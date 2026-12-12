@@ -42,6 +42,11 @@ review in PR #6, which waits for the human (it adds the draft
   milestone 3 (kim-em/lean-x86-64-asm#6), for floating point at the target
   (the floats slice). The
   branch itself is pinned and in use (commit `75260379`).
+- `lean-x86-float`: the C (Annex F) view of binary64 operations, in
+  particular which NaN results `0.0 / 0.0` and NaN operands permit, and an
+  evaluation function for constant folding (kim-em/lean-x86-float#6). Until
+  then the spike's NaN-bits item uses a toy float model (`nanFM`) and is
+  blocked on checking the folded NaN against the C view.
 - `lean-c-frontend`: elaborated AST and `WellTyped` (its milestones 5 and
   6), for milestone 3.
 - `lean-x86-64-asm`: instructions, program structure, frames and calls

@@ -223,7 +223,12 @@ theorem nan_payloads : nanA.extractLsb' 51 12 = 0xFFF ∧ nanB.extractLsb' 51 12
     nanPayload nanA = 0xABCD ∧ nanPayload nanB = 0x1234 := by decide
 
 /-- A toy floating-point model in which `0 / 0` may yield either NaN
-(constant folding picks `nanA`). The other results do not matter here. -/
+(constant folding picks `nanA`). The other results do not matter here.
+
+This model admits the fixture payloads by definition. Whether
+`lean-x86-float`'s C view permits `nanA` for `0.0 / 0.0` is not checked yet:
+that check is blocked on the C view (kim-em/lean-x86-float#6); see
+docs/design/MEMORY-SPIKE.md. -/
 def nanFM : FloatModel where
   Permitted op a b r := r = (if op = .div ∧ a = 0 ∧ b = 0 then nanA else a + b) ∨
     (op = .div ∧ a = 0 ∧ b = 0 ∧ r = nanB)

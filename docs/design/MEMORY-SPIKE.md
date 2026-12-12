@@ -616,6 +616,13 @@ first, so a test behind them is never reached), and in
   in the constprop and bridge steps only (decided by the human, ledger
   decision 4). It reaches the target with the floats slice, once Kraken
   has SSE (`lean-x86-64-asm` milestone 3).
+* The permitted NaN results come from a toy model, `nanFM` (Examples.lean),
+  which admits the fixture payloads by definition. PLAN.md requires them to
+  be those `lean-x86-float`'s C view allows, which doesn't exist yet. So
+  this part of the NaN item is **blocked**: the folded result (`nanA` for
+  `0.0 / 0.0`) must be re-checked against the C view once it lands
+  (requested in kim-em/lean-x86-float#6). The compiled fixtures prove only
+  that the bits `nanFM` selects are preserved exactly.
 
 Review of the spike (PR #6):
 
