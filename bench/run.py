@@ -173,6 +173,56 @@ def target_mode(w):
                               check=CM_RULES_CHECK))
 
 
+def build_id(w):
+    key = json.dumps([w["srcs"], w.get("incs", []), w.get("defs", []), w.get("libs", [])])
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def recorded_args(w):
+    return [x if isinstance(x, str) else x[1] for x in w["args"]]
+
+
+def canonical_target():
+    """{workload: {args, build_id}} of a target-mode run of the full suite.
+    compare.py --targets checks results files against this."""
+    return {w["name"]: dict(args=recorded_args(t), build_id=build_id(t))
+            for w in WORKLOADS for t in [target_mode(w)]}
+
+
+# Repository-owned inputs of the workloads. Each directory listed here that
+# is passed to the compiler with -I must contain exactly these files (so
+# that no stray header can shadow a system or workload header), and their
+# contents are fingerprinted into every results file.
+REPO_INPUTS = ["bench/embench/harness.c", "bench/embench/support.h",
+               "bench/lua/objects.lua", "bench/lua/tables.lua"]
+
+
+def manifest_path():
+    return os.path.abspath(os.environ.get("BENCH_MANIFEST", os.path.join(REPO, "tests", "MANIFEST")))
+
+
+def input_fingerprints(manifest=None):
+    """sha256 of the manifest the inputs were verified against (which pins
+    every fetched file) and of every repository-owned workload input."""
+    return dict(manifest_sha256=sha256_file(manifest or manifest_path()),
+                repo={p: sha256_file(os.path.join(REPO, p)) for p in REPO_INPUTS})
+
+
+def check_repo_include_dirs():
+    for w in WORKLOADS:
+        for root, d in w.get("incs", []):
+            if root != "repo":
+                continue
+            want = {os.path.basename(p) for p in REPO_INPUTS if os.path.dirname(p) == d}
+            have = set(os.listdir(os.path.join(REPO, d)))
+            if have != want:
+                raise Failure(f"include directory {d} must contain exactly {sorted(want)}; "
+                              f"unexpected: {sorted(have - want)}, missing: {sorted(want - have)}")
+
+
+TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]*")
+
+
 # The compile-time measurement (PLAN Testing 9): sqlite3.c to an object.
 COMPILE_TIME = dict(name="sqlite3.c", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
                     incs=[("cache", SQ_AMALG)], defs=SQ_DEFS)
@@ -397,11 +447,14 @@ class Bench:
         name = w["name"]
         self.log(f"== {name}")
         exe, bdir, size, ctimes, ltime = self.build(w, "main")
-        key = json.dumps([w["srcs"], w.get("incs", []), w.get("defs", []), w.get("libs", [])])
         res = dict(suite=w["suite"], manifest_record=w["record"],
-                   build_id=hashlib.sha256(key.encode()).hexdigest()[:16],
-                   args=[x if isinstance(x, str) else x[1] for x in w["args"]],
+                   build_id=build_id(w), args=recorded_args(w),
                    size=size, compile=ctimes, link_seconds=ltime)
+        if self.a.size_only:
+            # Sizes come from the build alone; no workload binary is run, so
+            # a size measurement cannot fail on a runtime check.
+            res["check"] = "not run (--size-only)"
+            return res
         out = os.path.join(self.outdir, name + ".out")
         err = os.path.join(bdir, "stderr.log")
         if "reference" in w:
@@ -423,9 +476,6 @@ class Bench:
                 raise Failure(f"{name}: validation run exited {rc}\n{tail(err)}")
             self.check(w, v["check"], out, record_value=False)
             res["validation_run"] = dict(args=v["args"], status="ok")
-        if self.a.size_only:
-            res["check"] = "not run (--size-only)"
-            return res
         walls, cpus, rsss, status = [], [], [], None
         for i in range(self.a.warmup + self.a.reps):
             wall, cpu, rss, rc = run_timed(self.argv(exe, w["args"]), out, err, bdir)
@@ -543,6 +593,15 @@ def host_info(cpu):
         info["libc"] = " ".join(platform.libc_ver())
     except Exception:
         pass
+    # Machine identity: a salted hash of /etc/machine-id (systemd's
+    # advice is never to publish the id itself). compare.py --targets
+    # requires BASE and NEW to come from the same machine.
+    try:
+        with open("/etc/machine-id", encoding="ascii") as f:
+            mid = f.read().strip()
+        info["machine_id"] = hashlib.sha256(f"lvcc-bench:{mid}".encode()).hexdigest()[:32] if mid else None
+    except OSError:
+        info["machine_id"] = None
     info["pinned_cpu"] = cpu
     info["online_cpus"] = os.cpu_count()
     info["loadavg_start"] = list(os.getloadavg())
@@ -589,7 +648,12 @@ def main():
         ap.error("--reps must be at least 1")
     if not a.tag:
         a.tag = re.sub(r"[^A-Za-z0-9.+-]+", "_",
-                       os.path.basename(shlex.split(a.cc)[0]) + "".join(extra)) or "cc"
+                       os.path.basename(shlex.split(a.cc)[0]) + "".join(extra)).lstrip(".") or "cc"
+    # The tag names the build directory under $BENCH_CACHE/build, which is
+    # deleted and recreated: it must be one plain path component.
+    if not TAG_RE.fullmatch(a.tag):
+        ap.error(f"--tag {a.tag!r}: must be one path component of letters, digits and . + _ - "
+                 "(starting with a letter or digit)")
     if a.compile_time_only and a.workloads:
         ap.error("--compile-time-only and --workloads are exclusive")
     if a.compile_time_only and (a.size_only or a.compile_reps < 1):
@@ -616,7 +680,7 @@ def main():
     results = dict(
         schema=SCHEMA, tag=a.tag,
         date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        cc=a.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else "unknown",
+        cc=a.cc, cc_argv=b.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else "unknown",
         cflags=a.cflags, ldflags=b.ldflags,
         host=host_info(a.cpu if a.cpu >= 0 else None),
         protocol=dict(version=PROTOCOL_VERSION, mode=a.mode,
@@ -628,8 +692,14 @@ def main():
                       # run.sh verified the inputs against this manifest
                       # (BENCH_MANIFEST overrides it only in the tests).
                       manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
+                      inputs=input_fingerprints(),
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
+    try:
+        check_repo_include_dirs()
+    except Failure as e:
+        print(f"run.sh: {e}", file=sys.stderr)
+        return 2
     failed = False
     for w in sel:
         try:

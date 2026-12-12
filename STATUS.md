@@ -7,9 +7,10 @@
 ## Milestones complete
 
 None yet. Milestone 1 (skeleton and boundaries) is complete except for
-the pinned-machine nightly benchmark runner, which waits on a decision by
-the human (registering a self-hosted runner on the pinned machine is a
-runner-security decision; see `docs/BENCHMARKS.md`, *Nightly runs*).
+two open items, both waiting on the human (see *Waiting on*): the
+pinned-machine nightly benchmark runner (a runner-security decision; see
+`docs/BENCHMARKS.md`, *Nightly runs*), and the parity recheck of the
+performance thresholds (blocked by the provenance rule).
 Milestone 2 (the memory-bridge spike) is in progress, except for its
 Kraken step.
 
@@ -44,8 +45,14 @@ Kraken step.
 
 - The human: whether and how to register a self-hosted GitHub Actions
   runner on the pinned benchmark machine (runner security). Needed for the
-  nightly benchmark runs of milestone 1, and then for a quiet-host
-  `gcc -O1` baseline under the protocol.
+  pinned-machine nightly benchmark gate of milestone 1 (open; the hosted
+  smoke job does not satisfy it), and then for a quiet-host `gcc -O1`
+  baseline under the protocol.
+- The human: the parity recheck of the performance thresholds on this
+  suite (PLAN.md, *Testing* 9; open). Measuring the reference compiler is
+  outside what this project may run under PLAN.md's provenance rule, so it
+  needs a permitted external measurement supplied by the human, or a
+  waiver of the recheck. See `docs/BENCHMARKS.md`, *The parity reference*.
 
 ## Notes for consumers
 

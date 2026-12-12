@@ -152,6 +152,26 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       rm -rf -- "$tmp"
     fi
   fi
+  # Nothing else may be in the record's directory: the compiler is given
+  # these directories (-I, and a source file's own directory), so a stray
+  # file such as a stale header could shadow a verified one.
+  local -A allowed=()
+  local e
+  for f in "${fetches[@]}"; do
+    read -r sha dest url <<<"$f"
+    allowed["$dest"]=f
+    e=$dest
+    while [[ "$e" == */* ]]; do e=${e%/*}; allowed["$e"]=d; done
+  done
+  ((${#unpacks[@]})) && allowed[unpacked]=d
+  while IFS= read -r -d '' e; do
+    e=${e#"$dir"/}
+    case "${allowed[$e]:-}" in
+      f) [[ -f "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a regular file" ;;
+      d) [[ -d "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a directory" ;;
+      *) die "$name: unexpected file in the cache: $dir/$e (not in tests/MANIFEST; remove it)" ;;
+    esac
+  done < <(find "$dir" -mindepth 1 -path "$dir/unpacked" -prune -print0 -o -print0)
   for f in "${selects[@]}"; do
     read -r sha dest <<<"$f"
     safe_rel "$dest" || die "$name: unsafe select '$dest'"

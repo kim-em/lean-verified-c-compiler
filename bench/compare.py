@@ -27,7 +27,14 @@
 import argparse
 import json
 import math
+import os
 import sys
+
+# The canonical workload table and input fingerprints come from run.py
+# itself (this repository's code; added explicitly, as python3 -I does not
+# put the script's directory on the path).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run as bench_run  # noqa: E402
 
 RUNTIME_GEOMEAN_MAX = 1.15
 RUNTIME_WORST_MAX = 2.0
@@ -39,6 +46,10 @@ NOISY_SPREAD = 0.05
 PROTOCOL_VERSION = 2
 PINNED_GCC = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
 PINNED_CPU = "AMD EPYC 9R14"
+PINNED_CPU_NUMBER = 8
+PINNED_ONLINE_CPUS = 192
+PINNED_KERNEL = "6.12.116-143.222.amzn2023.x86_64"
+PINNED_LIBC = "glibc 2.34"
 PINNED_REPS, PINNED_WARMUP, PINNED_COMPILE_REPS = 5, 1, 3
 HOST_KEYS = ("machine", "cpu_model", "kernel", "os", "libc")
 
@@ -65,8 +76,39 @@ def fmt(x, w=7, p=3):
 def protocol_problems(base, new):
     """Why BASE and NEW are not a protocol-grade pair (empty if they are)."""
     probs = []
+    canon = bench_run.canonical_target()
+    fps = bench_run.input_fingerprints(os.path.join(bench_run.REPO, "tests", "MANIFEST"))
     for h, d in (("BASE", base), ("NEW", new)):
         p, host = d.get("protocol", {}), d.get("host", {})
+        argv = d.get("cc_argv")
+        if not isinstance(argv, list):
+            probs.append(f"{h}: the full compiler command (cc_argv) is not recorded")
+        elif len(argv) != 1:
+            probs.append(f"{h}: compiler command {d.get('cc')!r} is not a single program "
+                         "(flags must go in the flag list, where they are checked)")
+        if p.get("inputs") != fps:
+            probs.append(f"{h}: input fingerprints (sha256 of tests/MANIFEST and of the "
+                         "repository's bench inputs) differ from this checkout's")
+        wl, fl = d.get("workloads", {}), d.get("failures", {})
+        missing = [n for n in canon if n not in wl and n not in fl]
+        extra = [n for n in list(wl) + list(fl) if n not in canon and n != "compile-time"]
+        if missing:
+            probs.append(f"{h}: workloads missing: {', '.join(missing)}")
+        if extra:
+            probs.append(f"{h}: unknown workloads: {', '.join(extra)}")
+        off = [n for n, w in wl.items() if n in canon and
+               (w.get("args") != canon[n]["args"] or w.get("build_id") != canon[n]["build_id"])]
+        if off:
+            probs.append(f"{h}: not the canonical target-mode arguments or build: {', '.join(off)}")
+        if host.get("pinned_cpu") != PINNED_CPU_NUMBER:
+            probs.append(f"{h}: pinned to CPU {host.get('pinned_cpu')!r}, not {PINNED_CPU_NUMBER}")
+        if host.get("online_cpus") != PINNED_ONLINE_CPUS or host.get("kernel") != PINNED_KERNEL \
+                or host.get("libc") != PINNED_LIBC:
+            probs.append(f"{h}: host is not the pinned machine configuration "
+                         f"({host.get('online_cpus')} CPUs, kernel {host.get('kernel')!r}, "
+                         f"{host.get('libc')!r})")
+        if not host.get("machine_id"):
+            probs.append(f"{h}: no machine identity recorded")
         if p.get("version") != PROTOCOL_VERSION:
             probs.append(f"{h}: protocol version {p.get('version')!r}, not {PROTOCOL_VERSION}")
         if p.get("mode") != "target":
@@ -82,8 +124,6 @@ def protocol_problems(base, new):
             probs.append(f"{h}: compile-time experiment is not the pinned sqlite3.c x{PINNED_COMPILE_REPS}")
         if p.get("manifest") != "tests/MANIFEST":
             probs.append(f"{h}: inputs verified against {p.get('manifest')!r}, not tests/MANIFEST")
-        if host.get("pinned_cpu") is None:
-            probs.append(f"{h}: not pinned to a CPU")
         if not str(host.get("cpu_model", "")).startswith(PINNED_CPU):
             probs.append(f"{h}: host CPU {host.get('cpu_model')!r} is not the pinned {PINNED_CPU}")
         la = host.get("loadavg_start", [99]) + host.get("loadavg_end", [99])
@@ -100,7 +140,7 @@ def protocol_problems(base, new):
     if new.get("cflags") != base.get("cflags") or new.get("ldflags") != base.get("ldflags"):
         probs.append("NEW: flags differ from BASE's")
     bh, nh = base.get("host", {}), new.get("host", {})
-    diff = [k for k in HOST_KEYS if bh.get(k) != nh.get(k)]
+    diff = [k for k in HOST_KEYS + ("machine_id", "pinned_cpu") if bh.get(k) != nh.get(k)]
     if diff:
         probs.append(f"BASE and NEW measured on different hosts ({', '.join(diff)} differ)")
     return probs

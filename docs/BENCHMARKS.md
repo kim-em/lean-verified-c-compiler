@@ -12,7 +12,7 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every third-party input listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git), verifies every sha256, refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum |
+| `bench/fetch.sh` | fetches every third-party input listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git), verifies every sha256, refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one) |
 | `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
@@ -133,12 +133,18 @@ workload, and a failed workload cannot drop out of a comparison silently
    `smoke` only shortens CoreMark, for checking the harness), `--reps N`
    (default 5), `--warmup N` (default 1), `--cpu N` (default 8; `-1`
    disables pinning), `--workloads a,b` (skips the compile-time
-   experiment), `--size-only` (no timed runs, and no compile-time
-   experiment), `--compile-reps N` (default 3; 0 skips),
+   experiment), `--size-only` (sizes from the build only: no workload
+   binary is run, not even the reference or validation runs, and no
+   compile-time experiment), `--compile-reps N` (default 3; 0 skips),
    `--compile-time-only`, `--update-expected`, `--list`, and, for the
-   tests only, `--compile-input=ARG` (see *Compile time*). A compiler given
-   by a relative path, and a relative `BENCH_CACHE`, are resolved against
-   the caller's directory.
+   tests only, `--compile-input=ARG` (see *Compile time*), and `--tag NAME`
+   (the name of the build directory under `$BENCH_CACHE/build`, which is
+   deleted and recreated: one path component of letters, digits and
+   `. + _ -`, starting with a letter or digit). A compiler given by a
+   relative path, and a relative `BENCH_CACHE`, are resolved against the
+   caller's directory. `run.py` refuses to start unless
+   `bench/embench/`, the repository directory on the include path, holds
+   exactly the files it expects.
 3. `python3 -I bench/compare.py <gcc-O1.json> <new.json> --targets`.
 
 `tests/bench-smoke.sh` (run by `tests/run.sh`) tests these entry points
@@ -194,19 +200,32 @@ From PLAN.md, *Testing* item 9. The base is `gcc -O1`.
 time, no exclusions) fails; the code-size target is reported only.
 
 **A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
-only when both results files were measured under this protocol: protocol
-version 2, `--mode target`, 5 timed runs after 1 warm-up, the full
-workload set and the pinned compile-time experiment (`sqlite3.c`, 3
-times), inputs verified against `tests/MANIFEST`, pinned to a CPU on the
-pinned machine's CPU model with a load average of at most 1 throughout, no
-noisy workload, and the same host (machine, CPU model, kernel, OS, libc)
-for both; BASE must be the pinned GCC with exactly `-O1` and no link flags,
-and NEW must use the same flags. Otherwise it lists every problem, reports
-the targets as "met"/"NOT MET" for information only, and exits 2. A
-workload whose run arguments or build differ between the files (for
-example CoreMark in smoke against target mode) is excluded from the
-ratios. Without `--targets`, informal ratios between any two files are
-always available.
+only when both results files were measured under this protocol:
+
+- protocol version 2, `--mode target`, 5 timed runs after 1 warm-up, and
+  the pinned compile-time experiment (`sqlite3.c`, 3 times);
+- every workload of the suite accounted for (measured, or recorded as a
+  failure, which then fails the "no excluded workloads" target), no
+  unknown workload, and every measured workload run with the canonical
+  target-mode arguments and build (for CoreMark, 400000 iterations);
+- the same input fingerprints as the checkout running `compare.py`: the
+  sha256 of `tests/MANIFEST` (which pins every fetched file) and of each
+  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`),
+  recorded by `run.py` as `protocol.inputs`;
+- the compiler command (`--cc`) a single program, with every flag in the
+  checked flag list; BASE the pinned GCC with exactly `-O1` and no link
+  flags, NEW with the same flags;
+- pinned to CPU 8, on the pinned machine's configuration (CPU model, 192
+  CPUs, kernel, libc), with a load average of at most 1 throughout and no
+  noisy workload;
+- BASE and NEW from the same machine: the same machine identity (a salted
+  hash of `/etc/machine-id`), CPU number, CPU model, kernel, OS and libc.
+
+Otherwise it lists every problem, reports the targets as "met"/"NOT MET"
+for information only, and exits 2. A workload whose run arguments or build
+differ between the files (for example CoreMark in smoke against target
+mode) is excluded from the ratios. Without `--targets`, informal ratios
+between any two files are always available.
 
 ### The parity reference
 
@@ -217,8 +236,14 @@ rechecked on this suite. That reference is another verified C compiler.
 The PLAN's provenance rules forbid running another verified C compiler or
 inspecting its output, so **we cannot re-measure the reference on this
 suite.** The thresholds stand as given: 1.15x geometric mean, 2.0x worst
-workload. A human may supply a re-measurement made outside this project;
-if one is recorded here, the thresholds may be revised.
+workload.
+
+**Open: the recheck is not done.** PLAN.md asks for it at milestone 1, and
+it stays outstanding. It is blocked: measuring the reference compiler is
+outside what this project may run under PLAN.md's provenance rule. It needs
+either a permitted external measurement of the reference on this suite,
+supplied by the human and recorded here (the thresholds may then be
+revised), or an explicit waiver of the recheck from the human.
 
 ## Code-size metrics
 
@@ -340,9 +365,14 @@ not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
 
 ## TODO
 
-- **Self-hosted nightly runner** on the pinned machine (human decision,
-  above), and a nightly workflow that runs `fetch.sh`, the `gcc -O1`
-  baseline and `lean-cc`, and `compare.py --targets`.
+- **Open: the pinned-machine nightly gate** (PLAN.md, *CI*: benchmarks
+  run nightly on the pinned machine). Not done: it waits on the human's
+  runner-security decision (above). Then: a nightly workflow on that
+  runner that runs `fetch.sh`, the `gcc -O1` baseline and `lean-cc` in
+  target mode, and `compare.py --targets`. The hosted smoke job does not
+  satisfy this.
+- **Open: the parity recheck** (see *The parity reference*): blocked on a
+  permitted external measurement or a waiver from the human.
 - **Quiet-host baseline.** Re-run the `gcc -O1` baseline on an otherwise
   idle machine, and replace the sample results.
 - **Per-pass compile time on `sqlite3.c`**, once `lean-cc` compiles C
