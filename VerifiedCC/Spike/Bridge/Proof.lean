@@ -713,6 +713,7 @@ theorem initRel_example (fs : List (String × Func)) :
     match i, hi with
     | 0, _ => rfl
     | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+  · intro g hg; simp only [List.mem_singleton] at hg; subst hg; decide
   · intro name b hg; split at hg <;> cases hg; rename_i h; exact ⟨exGlobal, by simp, h.symm⟩
   · intro n₁ n₂ b h₁ h₂; split at h₁ <;> cases h₁; split at h₂ <;> cases h₂; rename_i e₁ e₂; rw [e₁, e₂]
   · intro b hb; simp only [exMem] at hb; split at hb

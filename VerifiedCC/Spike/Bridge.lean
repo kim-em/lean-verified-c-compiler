@@ -85,6 +85,11 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   declared : ∀ g ∈ P.globals, ∃ b blk, genv g.name = some b ∧ m₀.blocks b = some blk ∧
     blk.size = g.size ∧ (∀ i, i < g.size → blk.contents i = g.init.getD i (.int 0)) ∧
     (g.exported = true → blk.exposed = true ∧ blk.addr = L.globalAddr g.name)
+  /-- Every global has a positive size. A zero-sized global could share its
+  address with the start of another exposed global and so become a third
+  candidate for an integer-to-pointer cast (`Mem.IntToPtr.two` resolves only
+  between an object ending and an object starting at the address). -/
+  positive : ∀ g ∈ P.globals, 0 < g.size
   /-- Nothing else: `genv` names declared globals only, distinct names name
   distinct blocks, and every block is a global's. -/
   onlyDeclared : ∀ name b, genv name = some b → ∃ g ∈ P.globals, g.name = name

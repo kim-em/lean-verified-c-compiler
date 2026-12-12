@@ -202,7 +202,11 @@ padded with zero bytes up to the size (static storage is zero-initialised,
 C11 6.7.9p10), at its layout address in flat memory; an exported global is
 exposed, at its layout address, from the start (memory is exposed to the
 environment through exported symbols); `genv` names declared globals only,
-injectively, and there are no other blocks. The initial memory is closed
+injectively, and there are no other blocks. Every global has a positive size
+(`InitRel.positive`): a zero-sized global could sit at the start of another
+exposed global and become a third candidate for an integer-to-pointer cast
+at that address, which `IntToPtr` (one object ending, one starting) does
+not resolve. The initial memory is closed
 under exposure (`InitRel.closed`): every block reachable through pointer
 fragments from exposed memory, transitively, is exposed, hence revealed at
 its loader address. This is the fixed point `ExposeClosure` reaches at
@@ -349,3 +353,11 @@ Second review of the spike (PR #6):
   again. `Mem.norm` now reads such a pointer as one past the end of the
   candidate still alive (*Lifetimes of the candidates*), so all uses
   agree.
+
+Third review of the spike (PR #6):
+
+* `InitRel` admitted zero-sized globals. One at the start of another
+  exposed global, with a third exposed object ending at that address, let
+  `IntToPtr.two` pick the ending object and the zero-sized one, so a load
+  that the two-candidate rule resolves to the nonempty global was UB.
+  Globals must now have a positive size (`InitRel.positive`).
