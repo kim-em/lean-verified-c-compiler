@@ -60,7 +60,7 @@ variable {I : Image} {prog : Program} [l : WellFormedLayout prog]
 access: its only step is to `fault`, and it takes it. -/
 theorem only_fault_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk : prog[k]? = some (.instr i))
     {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
-    {F : Fault → Prop} (hF : ∀ f, F f → GuardFault I f ∧ (StackInstr i ∨ ImplicitStackFault s.data.regs.rsp i f))
+    (hr : InCode I prog k) {F : Fault → Prop} (hF : ∀ f, F f → GuardFault I f ∧ (StackInstr i ∨ ImplicitStackFault s.data.regs.rsp i f))
     (ctl : List Ctl)
     (hw : letI := prog.toExecutable.labels
       WpF I F (fun _ => False)
@@ -79,8 +79,7 @@ theorem only_fault_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (
     | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hni
     | retOut h1 => exact absurd (Or.inl h1) hni
   · obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
-    have hsz : ∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size := by
-      rw [hexe, hpc]; exact sized_at hk (size_pos hk)
+    have hsz : Fetch I s.pc := hpc ▸ fetch_at hexe hk (size_pos hk) hr
     have := WpF.out hw ho
     match o, this with
     | .next s', h => exact (h.1 s' rfl).elim
@@ -93,13 +92,13 @@ theorem only_fault_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (
 /-- `only_fault_of` at a stack access. -/
 theorem only_fault {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk : prog[k]? = some (.instr i))
     {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
-    (hsi : StackInstr i) (ctl : List Ctl)
+    (hr : InCode I prog k) (hsi : StackInstr i) (ctl : List Ctl)
     (hw : letI := prog.toExecutable.labels
       WpF I (GuardFault I) (fun _ => False)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
           (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
     (∀ e t, X64.Step I (.run s ctl) e t → e = none ∧ t = .fault) ∧ X64.Step I (.run s ctl) none .fault :=
-  only_fault_of hexe hk hpc hni (fun _ h => ⟨h, .inl hsi⟩) ctl hw
+  only_fault_of hexe hk hpc hni hr (fun _ h => ⟨h, .inl hsi⟩) ctl hw
 
 /-- An instruction every outcome of which is a fault, at an address where
 the step is not a stack access or the fault is not in the guard: no step. -/
@@ -152,7 +151,7 @@ theorem probe_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
   have hr : (d.regs.get64 .rsp).toNat = 0x10800 := by
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
   have hb : byte d.dmem 0x10800 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
-  refine only_fault rfl hk rfl (hG.plain 2 _ hk) stackInstr_probe ctl ?_
+  refine only_fault rfl hk rfl (hG.plain 2 _ hk) (hG.inCode 2 (lt_length hk)) stackInstr_probe ctl ?_
   letI := tinyCode.toExecutable.labels
   refine wp_probe_none (hG.perm hk) (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb))
     (by rw [hm]; exact tiny_loaded.last) ?_
@@ -209,6 +208,9 @@ theorem guard_plain {k : Nat} (hk : k < 3) : ¬ Intercepted guardImage (guardCod
 theorem guard_perm1 : guardImage.perms.exec ⟨guardCode.toExecutable.addrOf 1, guardCode.toExecutable.addrOf 2⟩ := by
   simp only [Image.perms, guardImage]; decide +kernel
 
+theorem guard_inCode2 : InCode guardImage guardCode 2 := by
+  simp only [InCode, guardImage]; decide +kernel
+
 theorem guard_perm2 : guardImage.perms.exec ⟨guardCode.toExecutable.addrOf 2, guardCode.toExecutable.addrOf 3⟩ := by
   simp only [Image.perms, guardImage]; decide +kernel
 
@@ -261,7 +263,7 @@ theorem straddle_below_guard (d : MachineData) (hm : d.dmem = belowMem)
       X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) none .fault := by
   have hr : (d.regs.get64 .rsp).toNat = 0xFFFC := by
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
-  refine only_fault rfl guard_k2 rfl (guard_plain (by decide))
+  refine only_fault rfl guard_k2 rfl (guard_plain (by decide)) guard_inCode2
     (by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad]) ctl ?_
   letI := guardCode.toExecutable.labels
   refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
@@ -286,7 +288,7 @@ theorem straddle_stackLo (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
   have hr : (d.regs.get64 .rsp).toNat = 0x10FFC := by
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
   have hb : byte d.dmem 0x10FFC = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
-  refine only_fault rfl guard_k2 rfl (guard_plain (by decide))
+  refine only_fault rfl guard_k2 rfl (guard_plain (by decide)) guard_inCode2
     (by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad]) ctl ?_
   letI := guardCode.toExecutable.labels
   refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
@@ -392,6 +394,9 @@ theorem callMem_plain : ¬ Intercepted callMemImage (callMemCode.toExecutable.ad
       (Option.some.inj h').symm
   · cases hg
 
+theorem callMem_inCode : InCode callMemImage callMemCode 1 := by
+  simp only [InCode, callMemImage]; decide +kernel
+
 theorem callMem_perm : callMemImage.perms.exec ⟨callMemCode.toExecutable.addrOf 1, callMemCode.toExecutable.addrOf 2⟩ := by
   simp only [Image.perms, callMemImage, guardImage]; decide +kernel
 
@@ -415,7 +420,7 @@ theorem callMem_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     rw [hr]
     exact Option.isSome_iff_exists.mp (readBytes_isSome fun j hj => hsome _ (by omega) (by omega))
   refine only_fault_of (F := fun f => f = .unmappedStore d.dmem (d.regs.get64 .rsp - 8) 64) rfl callMem_k1 rfl
-    callMem_plain (fun f hf => ?_) ctl ?_
+    callMem_plain callMem_inCode (fun f hf => ?_) ctl ?_
   · subst hf
     refine ⟨?_, .inr ?_⟩
     · simp only [GuardFault]
@@ -495,6 +500,9 @@ theorem callRsp_plain : ¬ Intercepted callRspImage (callRspCode.toExecutable.ad
       (Option.some.inj h').symm
   · cases hg
 
+theorem callRsp_inCode : InCode callRspImage callRspCode 1 := by
+  simp only [InCode, callRspImage]; decide +kernel
+
 theorem callRsp_perm : callRspImage.perms.exec ⟨callRspCode.toExecutable.addrOf 1, callRspCode.toExecutable.addrOf 2⟩ := by
   simp only [Image.perms, callRspImage, guardImage]; decide +kernel
 
@@ -514,7 +522,7 @@ theorem callRsp_load_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     show d.regs.rsp.toBitVec + _ = _; rw [hsp]; rfl
   have hs' : (d.regs.get64 .rsp + BitVec.ofNat 64 (2 ^ 64 - 8)).toNat = 0x10FF8 := by rw [hs]; rfl
   have hb : byte d.dmem 0x10FF8 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
-  refine only_fault rfl callRsp_k1 rfl callRsp_plain
+  refine only_fault rfl callRsp_k1 rfl callRsp_plain callRsp_inCode
     (by simp [StackInstr, StackOp, OnStack, Ad]) ctl ?_
   letI := callRspCode.toExecutable.labels
   refine wp_callMem_load_none_bv callRsp_perm
@@ -576,6 +584,9 @@ theorem callMem32_plain : ¬ Intercepted callMem32Image (callMem32Code.toExecuta
       (Option.some.inj h').symm
   · cases hg
 
+theorem callMem32_inCode : InCode callMem32Image callMem32Code 1 := by
+  simp only [InCode, callMem32Image]; decide +kernel
+
 theorem callMem32_perm :
     callMem32Image.perms.exec ⟨callMem32Code.toExecutable.addrOf 1, callMem32Code.toExecutable.addrOf 2⟩ := by
   simp only [Image.perms, callMem32Image, guardImage]; decide +kernel
@@ -605,7 +616,7 @@ theorem callMem32_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dme
   obtain ⟨bs, hbs⟩ : ∃ bs, Flat.readBytes (byte d.dmem) 0x1FF00 8 = some bs :=
     Option.isSome_iff_exists.mp (readBytes_isSome fun j hj => hsome _ (by omega) (by omega))
   refine only_fault_of (F := fun f => f = .unmappedStore d.dmem (d.regs.get64 .rsp - 8) 64) rfl callMem32_k1 rfl
-    callMem32_plain (fun f hf => ?_) ctl ?_
+    callMem32_plain callMem32_inCode (fun f hf => ?_) ctl ?_
   · subst hf
     refine ⟨?_, .inr ?_⟩
     · simp only [GuardFault]
@@ -662,6 +673,9 @@ theorem ret32_plain : ¬ Intercepted ret32Image (ret32Code.toExecutable.addrOf 1
       (Option.some.inj h').symm
   · cases hg
 
+theorem ret32_inCode : InCode ret32Image ret32Code 1 := by
+  simp only [InCode, ret32Image]; decide +kernel
+
 theorem ret32_perm :
     ret32Image.perms.exec ⟨ret32Code.toExecutable.addrOf 1, ret32Code.toExecutable.addrOf 2⟩ := by
   simp only [Image.perms, ret32Image, guardImage]; decide +kernel
@@ -681,7 +695,7 @@ theorem ret32_load_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
   have hb : byte d.dmem 0x10FF8 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
   refine only_fault_of (F := fun f => f = .unmappedLoad d.dmem (d.regs.get64 .rsp) 64) rfl ret32_k1 rfl
-    ret32_plain (fun f hf => ?_) ctl ?_
+    ret32_plain ret32_inCode (fun f hf => ?_) ctl ?_
   · subst hf
     refine ⟨?_, .inr ?_⟩
     · simp only [GuardFault]

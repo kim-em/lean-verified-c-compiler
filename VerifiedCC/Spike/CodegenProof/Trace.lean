@@ -54,8 +54,7 @@ theorem runs_instr {I : Image} {prog : Program} [l : WellFormedLayout prog] {ctl
     rw [hG.exe, step_at hk (size_pos hk) s hpc, hpc, next_pc hk]
   rw [← hstep] at hw
   have hni : ¬ Intercepted I s.pc := hpc ▸ hG.plain k i hk
-  have hsz : ∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size := by
-    rw [hG.exe, hpc]; exact sized_at hk (size_pos hk)
+  have hsz : Fetch I s.pc := hpc ▸ fetch_at hG.exe hk (size_pos hk) (hG.inCode k (lt_length hk))
   obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
   have := WpF.out hw ho
   match o, this with

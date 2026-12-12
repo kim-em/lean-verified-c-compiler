@@ -24,7 +24,8 @@ open Kraken (WellFormedLayout Layout)
 boundary does not intercept. -/
 theorem step_exists {I : Image} {prog : Program} [l : WellFormedLayout prog] {Q : MachineState → Prop}
     (hexe : I.exe = prog.toExecutable) {k : Nat} {i : Instr} (hk : prog[k]? = some (.instr i))
-    {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc) (ctl : List Ctl)
+    {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
+    (hr : InCode I prog k) (ctl : List Ctl)
     (hw : letI := prog.toExecutable.labels
       WpF I (fun _ => False) Q
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
@@ -36,8 +37,7 @@ theorem step_exists {I : Image} {prog : Program} [l : WellFormedLayout prog] {Q 
     rw [hexe, step_at hk (size_pos hk) s hpc, hpc, next_pc hk]
   rw [← hstep] at hw
   obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
-  have hsz : ∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size := by
-    rw [hexe, hpc]; exact sized_at hk (size_pos hk)
+  have hsz : Fetch I s.pc := hpc ▸ fetch_at hexe hk (size_pos hk) hr
   have := WpF.out hw ho
   match o, this with
   | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
@@ -88,7 +88,8 @@ def tinyImage : Image where
 theorem tiny_first_step (d : MachineData) (ctl : List Ctl) :
     ∃ s', X64.Step tinyImage (.run ⟨d, tinyCode.toExecutable.addrOf 1⟩ ctl) none (.run s' ctl) := by
   have hk : tinyCode[1]? = some (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
-  refine step_exists (Q := fun _ => True) rfl hk rfl ?_ ctl ?_
+  refine step_exists (Q := fun _ => True) rfl hk rfl ?_
+    (by simp only [InCode, tinyImage]; decide +kernel) ctl ?_
   · have hl : tinyCode[10]? = some (.label Codegen.envRet) := by decide +kernel
     intro h
     rcases h with h | ⟨g, n, hg, -⟩

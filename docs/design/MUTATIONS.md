@@ -168,3 +168,19 @@ which progress rejects.
 | `lang-no-retout-ub` | Lang | `Step.retOutUB` removed: a value that cannot be converted for the environment is stuck, not UB | Progress `progress` | Bridge/Proof, ConstPropProof |
 
 Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).
+
+Eleventh review, target side (`scripts/mutation-check.sh -j 2 --full
+tgt-fetch-wrapped lift-exec-unchecked`: 2/2 killed, 11 s; the whole list
+without `--full`: 40/40 killed, 82 s). `tgt-fetch-wrapped` puts back the
+bug the review found: Kraken computes the end of a fetch span modulo
+`2^64`, so a directive of size `2^64` has an empty span that execute
+permission grants, and its step returns to the same state. `Exec.lean`
+rejects it only because `fetch_at` proves the unwrapped bound from the
+layout (the proof no longer matches the mutated statement); no other
+proof or test rejects the change of meaning. `lift-exec-unchecked`
+completes the tenth review's read and write pair for execute permission.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-wrapped` | X64 | `Fetch`: the directive's end computed modulo `2^64` (`(pc + size).toNat ≤ codeHi`) instead of on naturals, so the wrapped NOP at `0x1000` is fetched and `Step.exec` takes Kraken's self-loop (the semantics before review 11, in effect) | TargetTests `wrapNop_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+| `lift-exec-unchecked` | Lift | `Out.execOk`: no `P.exec span` premise, so a refused fetch may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `exec_refused` | CodegenProof/Wp, Target/Loaded (arity only) |

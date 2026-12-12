@@ -314,6 +314,27 @@ MUTATIONS += [
          test=(PROGRESS, "progress")),
 ]
 
+# --- Eleventh review, target side ---
+MUTATIONS += [
+    dict(id="tgt-fetch-wrapped",
+         what="Fetch: a directive's extent is computed modulo 2^64, so a NOP of size 2^64 "
+              "passes and Step.exec takes Kraken's self-loop (review 11)",
+         file=X64,
+         hunks=[("pc.toBitVec.toNat + d.size ≤ I.codeHi",
+                 "(pc + Int64.ofNat d.size).toBitVec.toNat ≤ I.codeHi")],
+         test=(TGTTESTS, "wrapNop_no_step")),
+    dict(id="lift-exec-unchecked",
+         what="Out.execOk: no execute permission needed, so a refused fetch may still continue "
+              "(with Out.exists and Out.all_of adjusted so that Lift.lean builds) (review 11)",
+         file=LIFT,
+         hunks=[("| execOk {span ok o} : P.exec span → Out P (ok ()) o →",
+                 "| execOk {span ok o} : Out P (ok ()) o →"),
+                ("exact ⟨o, .execOk h ho⟩", "exact ⟨o, .execOk ho⟩"),
+                ("  | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih =>",
+                 "  | readOk _ _ ih | writeOk _ _ ih | execOk _ ih =>")],
+         test=(TGTTESTS, "exec_refused")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

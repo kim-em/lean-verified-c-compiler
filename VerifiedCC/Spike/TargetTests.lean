@@ -47,7 +47,16 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   the fault `noRead` (resp. `noWrite`), never the successor state of its
   continuation. The spike's `Image.perms` grants every read and write, so
   nothing else checks that the lifting consults these permissions (tenth
-  review).
+  review);
+* `exec_refused`: the same for instruction fetch: under permissions that
+  refuse every fetch, an execute check has exactly one outcome, the fault
+  `noExec` (eleventh review);
+* `wrapNop_no_step`: a NOP whose directive claims `2 ^ 64` bytes, at
+  `0x1000` in a loaded image (`wrapNop_loaded`): Kraken fetches it on the
+  empty span `[0x1000, 0x1000)`, which `Image.perms` grants, and returns to
+  the same state (`wrapNop_stutters`), yet the machine has no step there,
+  since the directive's extent, computed without wrapping, runs past
+  `codeHi` (`Fetch`; eleventh review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -261,5 +270,85 @@ theorem write_refused (s : MachineState) (span : Std.Rco Kraken.AddressBound) (o
     -- case must be refuted from the refused permission.
     cases h <;> first | rfl | simp_all [noWritePerms]
   · rintro rfl; exact .writeBad fun h => h
+
+/-! ### Refused fetches and wrapped directives (eleventh review) -/
+
+/-- An address space that permits every read and write and no instruction
+fetch. -/
+def noExecPerms : Perms := ⟨fun _ => True, fun _ => True, fun _ => False⟩
+
+/-- **A refused fetch faults and does not continue.** Under permissions
+that refuse every instruction fetch, an execute check whose continuation
+would give the state `s` has exactly one outcome, the fault `noExec` of its
+span: never `.next s`. -/
+theorem exec_refused (s : MachineState) (span : Std.Rco Int64) (o : Outcome MachineData) :
+    Out noExecPerms (.require_exec_access span fun _ => .done s) o ↔ o = .fault (.noExec span) := by
+  constructor
+  · intro h
+    -- Not by constructor arity: whatever the premises of `execOk`, its
+    -- case must be refuted from the refused permission.
+    cases h <;> first | rfl | simp_all [noExecPerms]
+  · rintro rfl; exact .execBad fun h => h
+
+/-- A NOP whose directive claims `2 ^ 64` bytes. -/
+def wrapNop : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1)), size := 2 ^ 64 }
+
+/-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
+only `wrapNop`, at `0x1000`. -/
+def wrapImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [wrapNop]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem wrap_at : wrapImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [wrapNop] := by
+  simp [wrapImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses]
+
+theorem wrap_labels (l : Label) : wrapImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [wrapImage, Kraken.Executable.withAddresses, wrapNop, Kraken.Directive.isLabel]
+
+/-- The loader assumption holds of `wrapImage` with nothing mapped. -/
+theorem wrapNop_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded wrapImage s := by
+  have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [wrapImage] at h1 h2; omega,
+    by decide, hb _, .inl (by decide), by decide⟩
+
+/-- **Kraken's step at the wrapped NOP stutters.** Its span ends modulo
+`2 ^ 64`, at `0x1000`, so `Image.perms` grants the fetch, and the step
+returns the same state: without `Fetch`, `Step.exec` would take it as a
+silent self-loop. -/
+theorem wrapNop_stutters (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
+    Out wrapImage.perms (Executable.step wrapImage.exe s .done) (.next s) := by
+  unfold Executable.step
+  rw [hpc, wrap_at]
+  simp only [Directives.interp, wrapNop, Directive.interp, Instr.interp]
+  refine .execOk (by simp only [Image.perms, wrapImage]; decide) ?_
+  have he : Int64.ofNat 4096 + Int64.ofNat (2 ^ 64) = s.pc := by rw [hpc]; decide
+  simp only [Operation.interp, he]
+  exact .done s
+
+/-- **A directive whose extent wraps is not fetched.** At the wrapped NOP
+the machine has no step at all: the directive's extent, `0x1000 + 2 ^ 64`
+computed on natural numbers, runs past `codeHi`, so `Fetch` fails and
+neither `Step.exec` nor `Step.guard` applies (and the boundary intercepts
+nothing). The machine is stuck, not faulted: a fault outcome is only a
+guard-page stack access. -/
+theorem wrapNop_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
+    ∀ e t, ¬ X64.Step wrapImage (.run s ctl) e t := by
+  intro e t h
+  have hf : ¬ Fetch wrapImage s.pc := fun ⟨_, h⟩ => by
+    have := (h wrapNop (by rw [hpc, wrap_at]; simp)).2
+    simp [hpc, wrapImage, wrapNop] at this
+  cases h with
+  | exec _ h => exact hf h
+  | guard _ h => exact hf h
+  | extCall h => simp [wrapImage] at h
+  | retOut h => rw [wrap_labels] at h; cases h
 
 end VerifiedCC.Spike.TargetTests

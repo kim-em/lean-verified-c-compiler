@@ -59,9 +59,10 @@ theorem WpF.mono {I : Image} {F : Fault → Prop} {Q Q' : MachineState → Prop}
   | require_exec_access _ _ ih => simp only [WpF] at h ⊢; exact ⟨h.1, ih () h.2⟩
   | _ => exact h
 
-/-- A pc where the boundary does not intercept and an instruction lies. -/
+/-- A pc where the boundary does not intercept and an instruction may be
+fetched. -/
 def Plain (I : Image) (pc : Int64) : Prop :=
-  ¬ Intercepted I pc ∧ ∃ d ∈ I.exe.directivesAtAddress pc, 0 < d.size
+  ¬ Intercepted I pc ∧ Fetch I pc
 
 /-- Every step of an instruction whose effects satisfy `WpF` is silent and
 lands in `Q` or faults. -/

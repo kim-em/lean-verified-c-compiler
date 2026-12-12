@@ -23,10 +23,25 @@ namespace VerifiedCC.Spike.CodegenProof
 open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Spike VerifiedCC.Spike.Codegen
 open Kraken (WellFormedLayout Layout)
 
-/-- The image is the laid-out program; every instruction may execute and
-is not intercepted by the boundary. -/
+/-- The `k`-th directive lies inside the code, its extent computed on
+natural numbers (as `Fetch` requires). -/
+def InCode (I : Image) (prog : Program) [l : WellFormedLayout prog] (k : Nat) : Prop :=
+  I.codeLo ≤ (prog.toExecutable.addrOf k).toBitVec.toNat ∧
+    (prog.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
+
+/-- At the address of a sized directive inside the code, the image's
+directives may be fetched. -/
+theorem fetch_at {I : Image} {prog : Program} [l : WellFormedLayout prog] (hexe : I.exe = prog.toExecutable)
+    {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.size k) (hr : InCode I prog k) :
+    Fetch I (prog.toExecutable.addrOf k) := by
+  rw [Fetch, hexe]
+  exact ⟨sized_at hd hz, fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
+
+/-- The image is the laid-out program; every instruction lies inside the
+code, may execute and is not intercepted by the boundary. -/
 structure Good (I : Image) (prog : Program) [l : WellFormedLayout prog] : Prop where
   exe : I.exe = prog.toExecutable
+  inCode : ∀ k, k < prog.length → InCode I prog k
   exec : ∀ k, k < prog.length →
     I.perms.exec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf k + .ofNat (l.size k)⟩
   plain : ∀ k i, prog[k]? = some (.instr i) → ¬ Intercepted I (prog.toExecutable.addrOf k)
@@ -166,8 +181,7 @@ theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
   rcases hF with hF | hF
   · refine Or.inl ?_
     obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
-    have hsz : ∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size := by
-      rw [hG.exe, hpc]; exact sized_at hk (size_pos hk)
+    have hsz : Fetch I s.pc := hpc ▸ fetch_at hG.exe hk (size_pos hk) (hG.inCode k (lt_length hk))
     have := WpF.out hw ho
     match o, this with
     | .next s', _ => exact ⟨_, .exec hni hsz ho⟩

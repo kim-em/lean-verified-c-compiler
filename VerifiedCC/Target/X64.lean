@@ -66,9 +66,15 @@ the same instruction whose load of `[rax]` faults in the guard is stuck,
 while `call [rsp - 8]` whose target load faults in the guard is a permitted
 fault. Every
 other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
-sized directive, and a broken calling convention leave the machine stuck.
+sized directive, a directive at `pc` that does not lie inside the code
+(`Fetch`), and a broken calling convention leave the machine stuck.
 Requiring a sized directive at `pc` rules out silent stuttering: Kraken's
-step at an address holding only labels returns the same state.
+step at an address holding only labels returns the same state. Requiring
+every directive at `pc` to lie inside the code, its extent computed on
+natural numbers, rules out the other stutter: Kraken computes the end of a
+directive's span modulo `2 ^ 64`, so a directive whose size is a nonzero
+multiple of `2 ^ 64` has the empty span `[pc, pc)`, which execute
+permission alone would grant, and its step returns to `pc`.
 
 The loader assumption `Loaded` lists what the semantics assumes of the
 initial state: the code range is not mapped as data, the guard is
@@ -111,13 +117,30 @@ def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
 
 /-- Execute permission covers the code: a fetch span `[lower, upper)` may
 execute when, as unsigned addresses, `codeLo ≤ lower ≤ upper ≤ codeHi`
-(so a span that wraps around the address space is refused). Every mapped
-byte is readable and writable (the spike has no read-only data). -/
+(so a span that wraps around the address space is refused). Kraken's span
+ends modulo `2 ^ 64`, so the permission alone cannot see a directive whose
+size wraps all the way round; `Fetch` checks the directive's own extent
+before a step consults it. Every mapped byte is readable and writable (the
+spike has no read-only data). -/
 def Image.perms (I : Image) : Perms where
   read _ := True
   write _ := True
   exec span := I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
     span.upper.toBitVec.toNat ≤ I.codeHi
+
+/-- **The directives at `pc` may be fetched.** One of them has a size (at
+an address holding only zero-size directives Kraken's step returns the same
+state), and each lies inside the code, its extent computed on natural
+numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken checks execute
+permission on the span `[pc, pc + size)` with the end computed modulo
+`2 ^ 64`, so a directive whose size is a nonzero multiple of `2 ^ 64` has
+the empty span `[pc, pc)`, which `Image.perms` grants, and its step returns
+to `pc`: a silent self-loop. With this check (`codeHi < 2 ^ 64` by
+`Loaded.codeHi`) every directive at `pc` is shorter than `2 ^ 64`, so its
+span does not wrap and is the one `Image.perms` checks. -/
+def Fetch (I : Image) (pc : Int64) : Prop :=
+  (∃ d ∈ I.exe.directivesAtAddress pc, 0 < d.size) ∧
+    ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
 
 /-- The byte at an address, if mapped. -/
 def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
@@ -300,11 +323,12 @@ def load64 (m : DataMem) (a : Nat) : Option (BitVec 64) :=
   | _, _, _, _, _, _, _, _ => none
 
 inductive Step (I : Image) : XState → Option Event → XState → Prop
-  /-- One instruction of the unit. -/
-  | exec {s ctl s'} : ¬ Intercepted I s.pc → (∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size) →
+  /-- One instruction of the unit, at a `pc` whose directives may be
+  fetched (`Fetch`). -/
+  | exec {s ctl s'} : ¬ Intercepted I s.pc → Fetch I s.pc →
       Out I.perms (Executable.step I.exe s .done) (.next s') →
       Step I (.run s ctl) none (.run s' ctl)
-  | guard {s ctl f} : ¬ Intercepted I s.pc → (∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size) →
+  | guard {s ctl f} : ¬ Intercepted I s.pc → Fetch I s.pc →
       Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
       StackFaultAt I s.pc s.data.regs.rsp f →
       Step I (.run s ctl) none .fault
