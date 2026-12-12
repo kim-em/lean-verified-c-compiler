@@ -498,8 +498,9 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
     · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
     obtain ⟨hnf, -, hns⟩ := hstk
-    rcases sim.progress h' hnf with hu | ⟨l, t'', hstep⟩
+    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | ⟨l, t'', hstep⟩
     · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+    · exact ⟨.stuck tr, by simpa using Behaves.stuck (hs'.trans hs'') hstk', Or.inl rfl⟩
     · exact absurd hstep (hns l t'')
   | @diverge tr t' hst x hx =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
