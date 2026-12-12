@@ -189,7 +189,14 @@ padded with zero bytes up to the size (static storage is zero-initialised,
 C11 6.7.9p10), at its layout address in flat memory; an exported global is
 exposed, at its layout address, from the start (memory is exposed to the
 environment through exported symbols); `genv` names declared globals only,
-injectively, and there are no other blocks.
+injectively, and there are no other blocks. The initial memory is closed
+under exposure (`InitRel.closed`): every block reachable through pointer
+fragments from exposed memory, transitively, is exposed, hence revealed at
+its loader address. This is the fixed point `ExposeClosure` reaches at
+every transfer of control (its `done` condition with no roots), so the
+initial wait state is like any other: the environment can follow an
+exported pointer to a private static object before the unit runs, and the
+source sees that object's bytes.
 
 ### Environment contract violations
 PLAN.md's theorems quantify over environments that keep their contracts.
@@ -316,3 +323,10 @@ Second review of the spike (PR #6):
   order*, `Mem.EnvBadAccess`; the flat machine's reserved-byte violations
   likewise, `Flat.EnvBadAccess`). `envBad_after_match` and
   `no_step_after_mismatch` check both sides of the rule.
+* `InitRel` exposed the exported globals but not the objects their
+  initializers point to, so the environment could follow an exported
+  pointer to a private static object before the unit ran while the source
+  classed the read as a violation. `InitRel.closed` now requires the
+  initial memory to be closed under exposure (*The initial memory*);
+  `initRel_example` and `tiny_initRel` have no pointers in initializers,
+  so it holds trivially there.

@@ -724,5 +724,10 @@ theorem initRel_example (fs : List (String × Func)) :
   · intro b blk a hb hta; simp only [exMem] at hb; split at hb <;> cases hb
     rename_i h; subst h; cases hta; right; decide
   · intro g; simp [VerifiedCC.Spike.blockAlign]
+  · intro b blk hr _
+    rcases hr with ⟨p, hp, -⟩ | ⟨b', blk', i, p, j, hb', -, -, -, hc, -⟩
+    · cases hp
+    · simp only [exMem] at hb'; split at hb' <;> cases hb'
+      simp only [exBlock] at hc; split at hc <;> cases hc
 
 end VerifiedCC.Spike.Bridge
