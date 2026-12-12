@@ -495,11 +495,25 @@ theorem progress_edge (hS : Setup P L I prog exts eret) {t : XState} {s : Flat.F
         cases st with
         | ext x f args =>
           obtain ⟨c, jr, haddr, har, h6, hargs, hrsp, ⟨hsr, hra, hres, hsl⟩, hmem, hdf, hglob, hch⟩ := he
-          obtain ⟨-, -, h8, -, h16'⟩ := Resume.frame hres
+          obtain ⟨h1, h2, h8, -, h16'⟩ := Resume.frame hres
           have hfb' := frameBase_ge sp h8
+          have hfb := frameBase_le sp
           have hfb16 : Flat.frameBase sp % 16 = 0 := by unfold Flat.frameBase; omega
           have hr : m.data.regs.rsp.toNat = Flat.frameBase sp - 8 := hrsp
-          exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf (load_of_retAddr hra)⟩
+          obtain ⟨-, -, -, -, hA⟩ := hres
+          have hlo := hA.lo
+          have hhi := hA.hi
+          have hgs := hS.guard
+          have hld := load_of_retAddr hra
+          -- the slot is mapped, so it is not in the guard just below `stackLo`
+          have hslo : I.stackLo ≤ m.data.regs.rsp.toNat := by
+            refine Nat.le_of_not_lt fun hc => ?_
+            have hn := hglob.guard m.data.regs.rsp.toNat (by unfold guardSize at hgs; omega) (by omega)
+            rw [hr] at hn
+            rw [show (Saved.of m.data.regs).rsp = m.data.regs.rsp from rfl, hr] at hld
+            unfold load64 at hld; rw [hn] at hld; cases hld
+          exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf hld hslo
+            (by rw [hr]; omega)⟩
         | _ => exact False.elim he
       | _ => exact False.elim he
     | _ => exact False.elim he

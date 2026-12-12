@@ -245,6 +245,17 @@ MUTATIONS += [
          test=(SEMTESTS, "ret_mixed_only_ub")),
 ]
 
+# --- Ninth review, target side ---
+MUTATIONS += [
+    dict(id="x64-extcall-above-top",
+         what="Step.extCall: accept a return slot above `top` (mapped data), so the free stack "
+              "of the environment's return reaches above the stack (review 9)",
+         file=X64,
+         hunks=[("      I.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.top →\n",
+                 "      I.stackLo ≤ s.data.regs.rsp.toNat →\n")],
+         test=(TGTTESTS, "extCall_needs_stack_slot")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

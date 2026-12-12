@@ -36,7 +36,12 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `extRet_resumes_saved`, `extRet_slot_rewritten`: a return from the
   environment resumes at the return address saved at the call, and a
   response that writes a different byte to the return slot has no
-  `extRet` step (eighth review).
+  `extRet` step (eighth review);
+* `extCall_needs_stack_slot`: at an external function's label, with the
+  stack aligned, the direction flag clear and the eight bytes at `rsp`
+  mapped (say, as a global), but `rsp` above `top`, the machine is stuck:
+  no `extCall`, so the environment never gets a free stack reaching above
+  `top` (ninth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -128,6 +133,26 @@ theorem extCall_needs_return_slot (I : Image) (s : MachineState) (g : Label) (n 
   | exec hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
   | guard hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
   | extCall _ _ _ _ _ hs => rw [hslot] at hs; cases hs
+
+/-- **No call out above the stack.** At the label of an external
+function, with every other condition of `Step.extCall` met (arity, stack
+alignment, direction flag clear, the return slot mapped, here over data
+above the stack such as a global), but the slot not inside the stack
+(`rsp + 8 > top`), the machine has no step: in particular it emits no
+`extCall`. Otherwise the call's `rsp` would bound the free stack of the
+environment's return, which could then change the mapped bytes between
+`top` and `rsp` (ninth review). -/
+theorem extCall_needs_stack_slot (I : Image) (s : MachineState) (g : Label) (n : Nat) (ra : BitVec 64)
+    (har : I.extArity g = some n) (hn : n ≤ 6) (hpc : I.addr g = some s.pc)
+    (h16 : (s.data.regs.rsp.toNat + 8) % 16 = 0) (hdf : s.data.df = false)
+    (hslot : load64 s.data.dmem s.data.regs.rsp.toNat = some ra)
+    (habove : I.top < s.data.regs.rsp.toNat + 8) :
+    ∀ e t, ¬ X64.Step I (.run s []) e t := by
+  intro e t h
+  cases h with
+  | exec hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
+  | guard hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
+  | extCall _ _ _ _ _ _ _ hhi => omega
 
 /-- `s` with the adjust flag `b`. -/
 def withAf (s : MachineState) (b : Bool) : MachineState :=

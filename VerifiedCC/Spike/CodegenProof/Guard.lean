@@ -13,7 +13,8 @@ checks pin the rule down:
 
 * `probe_guard`: the generated stack probe `cmp byte [rsp], 0` of the
   compiled `tinyProg`, with `rsp` in the guard, steps to `fault`, and that
-  is its only step;
+  is its only step (`CodegenProof/Exhaustion.lean` reaches such a fault
+  from a loaded state, after `callIn`, and relates it to the source);
 * `load_guard_stuck`: a load through another register, `mov rax, [rbx]`
   with `rbx` in the guard and ample stack, is a fault in the guard
   (`GuardFault` holds of it) but not a stack access, so the machine has no

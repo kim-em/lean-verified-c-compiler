@@ -50,6 +50,11 @@ kernel) and turned into `Star` runs by `arun_sound`.
   takes `addrOf p`, loads the pointer, loads through it and returns the
   pointee: `callIn main, retOut 42`, from the state `globState`, which
   satisfies the loader assumption (`glob_loaded`).
+* `short_runs`: short and empty initializers. The 8-byte global `y` is
+  initialised with the one byte 42 and the 8-byte global `z` with nothing;
+  the data image maps all eight bytes of each, zero-padded (`shortSegs_eq`),
+  so `main` reads `y` and `z` as `i64` and returns `y + z`:
+  `callIn main, retOut 42`.
 -/
 
 set_option linter.unusedVariables false
@@ -369,12 +374,14 @@ def InitByte.toByte (ga : String → Option Nat) : InitByte → Option (BitVec 8
   | .sym name off i => (ga name).map fun a => (BitVec.ofNat 64 (a + off)).extractLsb' (8 * i) 8
 
 /-- The data image of the globals `gs` placed at `ga`: for each global, its
-address and its initial bytes (`none` if a global or a symbol has no
+address and its `g.size` initial bytes, the initializer padded with zero
+bytes up to the size and cut off at it, as `Bridge.InitRel.declared`
+specifies the global's object (`none` if a global or a symbol has no
 address). -/
 def dataImage (ga : String → Option Nat) (gs : List Global) : Option (List (Nat × List (BitVec 8))) :=
   gs.mapM fun g => do
     let a ← ga g.name
-    let bs ← g.init.mapM (InitByte.toByte ga)
+    let bs ← (List.range g.size).mapM fun i => InitByte.toByte ga (g.init.getD i (.int 0))
     pure (a, bs)
 
 /-- Map the bytes `bs` at `a, a + 1, …`. -/
@@ -511,5 +518,100 @@ theorem glob_runs : ∃ t, Star (X64.lts (fixImage globF globOut))
     (.wait globState []) [.callIn "main" [] [], .retOut 42] t ∧
       (X64.lts (fixImage globF globOut)).final t :=
   arun_sound glob_good (fixBnd_ok globF _) 20 (sc := [callMain]) (by decide +kernel) (globStart_rel _)
+
+/-! ### Short and empty initializers
+
+An initializer shorter than its global is padded with zero bytes (C11
+6.7.9p10), so the data image maps the whole object. -/
+
+/-- `y` at `0x9000`, `z` at `0x9008`. -/
+def shortAddr : String → Option Nat := fun g => if g = "y" then some 0x9000 else if g = "z" then some 0x9008 else none
+
+/-- `long y = 42; long z;`, with `y`'s initializer the single byte 42 and
+`z`'s empty. -/
+def shortVars : List Global :=
+  [{ name := "y", size := 8, init := [.int 42] }, { name := "z", size := 8, init := [] }]
+
+/-- `long main(void) { long *p = &y; long a = *p; long *q = &z; long b = *q;
+return a + b; }`. -/
+def shortMain : Func :=
+  { params := [], exported := true,
+    body := .seq (.addrOf "p" "y") (.seq (.load "a" .i64 (.var "p"))
+      (.seq (.addrOf "q" "z") (.seq (.load "b" .i64 (.var "q"))
+        (.ret (.binop .add (.var "a") (.var "b")))))) }
+
+def shortProg : Prog := { funcs := [("main", shortMain)], globals := shortVars }
+
+def shortF : Prog := fixProg shortProg
+
+def shortSegs : List (Nat × List (BitVec 8)) := (dataImage shortAddr shortVars).getD []
+
+/-- **The data image pads short initializers**: `y`'s eight bytes are 42
+and seven zeros, `z`'s are eight zeros. -/
+theorem shortSegs_eq : dataImage shortAddr shortVars = some shortSegs ∧
+    shortSegs = [(0x9000, [42, 0, 0, 0, 0, 0, 0, 0]), (0x9008, [0, 0, 0, 0, 0, 0, 0, 0])] := by
+  decide +kernel
+
+def shortState : MachineState := ⟨{ dmem := loadImage shortSegs (stackMem 0x11000 0xF000) }, 0⟩
+
+def shortStart : AM := { fixStart with mem := loadF shortSegs (stackF 0x11000 0xF000) }
+
+theorem shortStart_rel (prog : Program) [WellFormedLayout prog] : ARel prog shortStart (.wait shortState []) :=
+  ⟨shortState.data, ⟨rfl, byte_loadImage _ _ _ (by rw [shortSegs_eq.2]; decide) (byte_stackMem_eq (by decide)),
+    rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩, ⟨shortState.pc, rfl⟩⟩
+
+theorem byte_shortState : byte shortState.data.dmem = fun x =>
+    if 0x9008 ≤ x ∧ x < 0x9008 + 8 then [0, 0, 0, 0, 0, 0, 0, 0][x - 0x9008]?
+    else if 0x9000 ≤ x ∧ x < 0x9000 + 8 then [42, 0, 0, 0, 0, 0, 0, 0][x - 0x9000]?
+    else stackF 0x11000 0xF000 x := by
+  have h := byte_loadImage shortSegs (stackMem 0x11000 0xF000) _ (by rw [shortSegs_eq.2]; decide)
+    (byte_stackMem_eq (by decide))
+  rw [shortSegs_eq.2] at h
+  exact h
+
+theorem short_compiles : (compile shortF shortAddr).toBool = true := by decide +kernel
+
+def shortOut : Output :=
+  match compile shortF shortAddr with
+  | .ok o => o
+  | .error _ => ⟨[], [], fun _ => 0⟩
+
+theorem shortOut_ok : compile shortF shortAddr = .ok shortOut := by
+  have h := short_compiles
+  unfold shortOut
+  revert h
+  cases compile shortF shortAddr with
+  | ok o => intro _; rfl
+  | error e => intro h; cases h
+
+instance shortLayout : WellFormedLayout shortOut.code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+/-- The loader assumption holds of `shortState`. -/
+theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
+  have hb := byte_shortState
+  refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
+    Or.inl (by decide), by decide⟩
+  all_goals try simp only [fixImage] at *
+  all_goals rw [hb]; simp only [stackF]
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
+  · rw [ite_f (by omega), ite_f (by omega), ite_t (by omega)]; rfl
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
+
+theorem short_good : Good (fixImage shortF shortOut) shortOut.code :=
+  fix_good shortOut_ok (by decide) (by decide +kernel)
+
+/-- **Short and empty initializers are zero-padded.** `main` reads the
+8-byte `y`, initialised with the single byte 42, as 42, and the 8-byte
+`z`, with an empty initializer, as 0, and returns their sum. -/
+theorem short_runs : ∃ t, Star (X64.lts (fixImage shortF shortOut))
+    (.wait shortState []) [.callIn "main" [] [], .retOut 42] t ∧
+      (X64.lts (fixImage shortF shortOut)).final t :=
+  arun_sound short_good (fixBnd_ok shortF _) 28 (sc := [callMain]) (by decide +kernel) (shortStart_rel _)
 
 end VerifiedCC.Spike.CodegenProof

@@ -73,11 +73,11 @@ are written to be read.
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:299–340`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:302–344`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
-- **Returns** (`extRet`, `:318`). The environment returns only to the
+- **Returns** (`extRet`, `:322`). The environment returns only to the
   return address the unit pushed: `extCall` saves the eight bytes at
   `rsp` in the pending `ext` frame, `extRet` resumes there, and it
   requires the return slot to still hold that address after the
@@ -85,23 +85,27 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   `rbx, rbp, r12–r15`, and sets `rsp` to the call's `rsp + 8`. It
   leaves the direction flag clear and the result in `rax`. Every other
   register and flag is arbitrary.
-- **Memory** (`EnvMem`, `:154`; `Accesses`, `:145`). The environment may
+- **Memory** (`EnvMem`, `:157`; `Accesses`, `:148`). The environment may
   overwrite anything in the free stack below the pending call's `rsp`
-  (`bound`, `:196`). Beyond that it makes only the reads and writes it
+  (`bound`, `:199`). Beyond that it makes only the reads and writes it
   reports, and they hit mapped bytes. It never maps or unmaps a byte
   (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
   the code is not data memory (below).
-- **Calls in** (`callIn`, `:326`). The environment calls only exported
+- **Calls in** (`callIn`, `:330`). The environment calls only exported
   functions, with at most six integer arguments in registers. It gives
   an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
   with the return address `envRet` on top and the direction flag clear.
-- **Calls out** (`extCall`, `:309`). The unit's side of the convention is
-  not assumed. Its stack alignment, direction flag and return slot are
-  premises of the step, so the proof checks them for the compiled code.
+- **Calls out** (`extCall`, `:312`). The unit's side of the convention is
+  not assumed. Its stack alignment, direction flag and return slot (mapped,
+  and inside the stack `[stackLo, top)`) are premises of the step, so the
+  proof checks them for the compiled code. Because the slot is inside the
+  stack, the free stack the environment may overwrite (below the pending
+  call's `rsp`, or below `top`) never reaches memory above `top`, such as
+  globals.
 - **Not modelled:** concurrency, signals, MMIO, memory-mapping changes,
   and control transfers outside these rules (for example `longjmp`).
 
-## 3. The loader assumption `Loaded` (`X64.lean:133`)
+## 3. The loader assumption `Loaded` (`X64.lean:136`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -109,14 +113,14 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:134`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
-| `codeHi` (`:135`) | `codeHi < 2^64` | yes (`CodegenProof.lean:606`) | execute permission compares unsigned addresses |
-| `guard` (`:136`) | `[guardLo, stackLo)` is unmapped | yes (`:608`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:137`) | `[stackLo, top)` is mapped | yes (`:608`) | the frames the compiled code uses exist |
-| `top` (`:138`) | `top < 2^64` | yes (`:606`) | no stack address wraps |
-| `last` (`:139`) | the byte at `2^64 − 1` is unmapped | yes (`:608`) | no access wraps past the end of the address space onto mapped bytes |
-| `codeSep` (`:140`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:141`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `code` (`:137`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
+| `codeHi` (`:138`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
+| `guard` (`:139`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:140`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
+| `top` (`:141`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
+| `last` (`:142`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes |
+| `codeSep` (`:143`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:144`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
 
 The fields marked "no" are not needed by the current proof. They are
 still hypotheses, because they make the target semantics describe a real
@@ -192,7 +196,7 @@ the machine's `f₀`. Its fields fall into two groups.
 
 **Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:124`) discharges
 every hypothesis for a small program and image (`tiny_loaded`,
-`CodegenProof.lean:646`). So the hypotheses are not contradictory.
+`CodegenProof.lean:660`). So the hypotheses are not contradictory.
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
@@ -201,11 +205,17 @@ every hypothesis for a small program and image (`tiny_loaded`,
   (`GuardFault`), made by a stack access (`StackFaultAt`). The rule is in
   `docs/TARGET-SEMANTICS.md`, and its checks are in
   `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. Any
-  other fault, and an unmapped return slot at an external call, leaves
-  the machine stuck, which counts against the compiler.
+  other fault, and an unmapped return slot, or one outside the stack, at
+  an external call, leaves the machine stuck, which counts against the
+  compiler.
 - **Only after a matching prefix.** `Beh.Improves` allows a target
   fault only after a trace the source can also produce
-  (`Behaviour.lean:121`).
+  (`Behaviour.lean:121`). `spill_exhaustion_end_to_end`
+  (`Spike/CodegenProof/Exhaustion.lean`) checks one such run from a
+  loaded state: the environment calls a compiled function with too little
+  stack for its frame, its probe faults, the behaviour is
+  `fault [callIn main [5] []]`, and the source has an execution with that
+  trace.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,
