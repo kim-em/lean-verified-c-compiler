@@ -62,7 +62,12 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   image (`jmp0_loaded`): Kraken executes the jump first, on the empty span,
   and returns to the same state (`jmp0_stutters`), yet the machine has no
   step there, since an instruction at `pc` has no size (`Fetch`; twelfth
-  review).
+  review);
+* `sizedLabel_no_step`: a label whose directive claims one byte, at
+  `0x1000`, followed by a one-byte NOP at `0x1001`, in a loaded image
+  (`sizedLabel_loaded`): Kraken runs the label by moving on to `0x1001`
+  (`sizedLabel_steps`), yet the machine has no step there, since no
+  instruction at `pc` has a size (`Fetch`; thirteenth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -424,5 +429,66 @@ theorem jmp0_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl :
   | guard _ h => exact hf h
   | extCall h => simp [jmp0Image] at h
   | retOut h => rw [jmp0_labels] at h; cases h
+
+/-! ### Sized non-instructions (thirteenth review) -/
+
+/-- A label whose directive claims one byte. -/
+def label1 : Kraken.Sized Directive := { directive := .label "skip", size := 1 }
+
+/-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
+`label1` at `0x1000` then `nop1` at `0x1001`. -/
+def sizedLabelImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [label1, nop1]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem sizedLabel_at : sizedLabelImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [label1] := by
+  simp [sizedLabelImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, label1, nop1]
+
+theorem sizedLabel_env : sizedLabelImage.addr "env" = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [sizedLabelImage, Kraken.Executable.withAddresses, label1, nop1, Kraken.Directive.isLabel]
+
+/-- The loader assumption holds of `sizedLabelImage` with nothing mapped. -/
+theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded sizedLabelImage s := by
+  have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
+    by decide, hb _, .inl (by decide), by decide⟩
+
+/-- **Kraken's step at the sized label moves past it.** Kraken runs a label
+by moving on to `pc + size`, so its step at `0x1000` gives the same data at
+`0x1001`, the NOP: a `Fetch` that asked only for some sized directive at
+`pc` would let `Step.exec` take this as a silent step from a label. -/
+theorem sizedLabel_steps (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
+    Out sizedLabelImage.perms (Executable.step sizedLabelImage.exe s .done)
+      (.next ⟨s.data, Int64.ofNat 0x1001⟩) := by
+  unfold Executable.step
+  rw [hpc, sizedLabel_at]
+  simp only [Directives.interp, label1, Directive.interp]
+  exact .done _
+
+/-- **A sized label is not fetched.** At `0x1000` the image is loaded
+(`sizedLabel_loaded`) and a directive there is sized (`label1`), yet the
+machine has no step: no instruction there is sized, so `Fetch` fails and
+neither `Step.exec` nor `Step.guard` applies (and the boundary intercepts
+nothing). -/
+theorem sizedLabel_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
+    ∀ e t, ¬ X64.Step sizedLabelImage (.run s ctl) e t := by
+  intro e t h
+  have hf : ¬ Fetch sizedLabelImage s.pc := fun ⟨⟨d, hd, hi, _⟩, _⟩ => by
+    rw [hpc, sizedLabel_at, List.mem_singleton] at hd
+    subst hd
+    simp [label1] at hi
+  cases h with
+  | exec _ h => exact hf h
+  | guard _ h => exact hf h
+  | extCall h => simp [sizedLabelImage] at h
+  | retOut h => rw [show sizedLabelImage.envRet = "env" from rfl, sizedLabel_env] at h; cases h
 
 end VerifiedCC.Spike.TargetTests

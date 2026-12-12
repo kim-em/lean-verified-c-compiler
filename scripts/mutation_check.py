@@ -345,6 +345,18 @@ MUTATIONS += [
          test=(TGTTESTS, "jmp0_no_step")),
 ]
 
+# --- Thirteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-fetch-any-sized",
+         what="Fetch: the sized directive at pc need not be an instruction, so a one-byte "
+              "label before a NOP is fetched and Step.exec steps silently from the label to "
+              "the NOP (review 13)",
+         file=X64,
+         hunks=[("(∃ i, d.directive = .instr i) ∧ 0 < d.size) ∧",
+                 "True ∧ 0 < d.size) ∧")],
+         test=(TGTTESTS, "sizedLabel_no_step")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

@@ -29,13 +29,14 @@ def InCode (I : Image) (prog : Program) [l : WellFormedLayout prog] (k : Nat) : 
   I.codeLo ≤ (prog.toExecutable.addrOf k).toBitVec.toNat ∧
     (prog.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
 
-/-- At the address of a sized directive inside the code, the image's
+/-- At the address of an instruction inside the code, the image's
 directives may be fetched. -/
 theorem fetch_at {I : Image} {prog : Program} [l : WellFormedLayout prog] (hexe : I.exe = prog.toExecutable)
-    {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.size k) (hr : InCode I prog k) :
+    {k : Nat} {i : Instr} (hd : prog[k]? = some (.instr i)) (hz : 0 < l.size k) (hr : InCode I prog k) :
     Fetch I (prog.toExecutable.addrOf k) := by
   rw [Fetch, hexe]
-  exact ⟨sized_at hd hz, fun c hc _ hi => instrs_sized_at hd hz hc hi, fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
+  obtain ⟨pre, hpre, -⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
+  exact ⟨⟨_, by rw [hpre]; exact List.mem_append_right _ (List.mem_singleton_self _), ⟨i, rfl⟩, hz⟩, fun c hc _ hi => instrs_sized_at hd hz hc hi, fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
 
 /-- The image is the laid-out program; every instruction lies inside the
 code, may execute and is not intercepted by the boundary. -/

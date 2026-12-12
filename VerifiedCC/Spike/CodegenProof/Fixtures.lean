@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.CodegenProof.Trace
 import VerifiedCC.Spike.Examples
+import VerifiedCC.Spike.EndToEnd
 
 /-!
 # Codegen proof: complete x86 runs of the integer spike fixtures
@@ -50,6 +51,17 @@ kernel) and turned into `Star` runs by `arun_sound`.
   takes `addrOf p`, loads the pointer, loads through it and returns the
   pointee: `callIn main, retOut 42`, from the state `globState`, which
   satisfies the loader assumption (`glob_loaded`).
+* `share_runs`: initial sharing, followed by the environment (thirteenth
+  review). The exported global `g` is initialised with the address of the
+  private global `h`, which holds 1. The environment's first call of
+  `main` reads `g`'s eight bytes (`0x9008`, little-endian) and writes 5 to
+  `h`; `main` loads `h` and returns it: `callIn main [] shareAcc,
+  retOut 5`, from `shareState` (`share_loaded`). For the same loaded image
+  and the source memory `shMem` (`g` and `h` shared, `h` because `g`
+  points to it) `Bridge.InitRel` holds (`share_initRel`), the source has
+  the same trace, defined and final (`share_source_runs`: the accesses
+  are no contract violation), and `spike_correct` applies
+  (`share_spike_correct`).
 * `short_runs`: short and empty initializers. The 8-byte global `y` is
   initialised with the one byte 42 and the 8-byte global `z` with nothing;
   the data image maps all eight bytes of each, zero-padded (`shortSegs_eq`),
@@ -523,6 +535,354 @@ theorem glob_runs : ∃ t, Star (X64.lts (fixImage globF globOut))
     (.wait globState []) [.callIn "main" [] [], .retOut 42] t ∧
       (X64.lts (fixImage globF globOut)).final t :=
   arun_sound glob_good (fixBnd_ok globF _) 20 (sc := [callMain]) (by decide +kernel) (globStart_rel _)
+
+/-! ### Initial sharing, then the environment follows it (thirteenth review)
+
+The exported global `g` is initialised with the address of the private
+global `h` (`InitByte.sym "h" 0 i`), so `h` is reachable from shared
+memory before the unit runs and `Bridge.InitRel.closed` makes it shared.
+The environment's first call of `main` follows the exported initializer:
+its access list reads `g`'s eight bytes (the address of `h`, `0x9008`,
+little-endian) and then writes 5 to the low byte of `h`. `main` then
+loads `h` and returns it, observing the environment's write:
+`callIn main [] shareAcc, retOut 5`. The same loaded image is related to
+the source's initial memory by `InitRel` (`share_initRel`), and the
+source has the same trace, defined and ending in a final state
+(`share_source_runs`): no `envBad`. -/
+
+/-- `g` at `0x9000`, `h` at `0x9008`. -/
+def shareAddr : String → Option Nat := fun n => if n = "g" then some 0x9000 else if n = "h" then some 0x9008 else none
+
+/-- `long h = 1; long *g = &h;`, with `g` exported and `h` not. -/
+def shareVars : List Global :=
+  [{ name := "g", size := 8, init := (List.range 8).map (.sym "h" 0 ·), exported := true },
+   { name := "h", size := 8, init := [.int 1] }]
+
+/-- `long main(void) { long *q = &h; long v = *q; return v; }`, exported. -/
+def shareMain : Func :=
+  { params := [], exported := true,
+    body := .seq (.addrOf "q" "h") (.seq (.load "v" .i64 (.var "q")) (.ret (.var "v"))) }
+
+def shareProg : Prog := { funcs := [("main", shareMain)], globals := shareVars }
+
+def shareF : Prog := fixProg shareProg
+
+/-- Constant propagation leaves the program as it is. -/
+theorem share_transf (fm : FloatModel) : ConstProp.transfProg fm shareProg = shareProg := rfl
+
+def shareSegs : List (Nat × List (BitVec 8)) := (dataImage shareAddr shareVars).getD []
+
+/-- **The data image resolves the symbol**: `g`'s eight bytes are the
+address of `h`, `0x9008`, little-endian; `h` holds 1. -/
+theorem shareSegs_eq : dataImage shareAddr shareVars = some shareSegs ∧
+    shareSegs = [(0x9000, [0x08, 0x90, 0, 0, 0, 0, 0, 0]), (0x9008, [1, 0, 0, 0, 0, 0, 0, 0])] := by
+  decide +kernel
+
+/-- The environment's accesses when it first calls `main`: it reads `g`'s
+eight bytes, the address of `h`, and writes 5 to the low byte of `h`. -/
+def shareAcc : List Access :=
+  [.read 0x9000 0x08, .read 0x9001 0x90, .read 0x9002 0, .read 0x9003 0,
+   .read 0x9004 0, .read 0x9005 0, .read 0x9006 0, .read 0x9007 0, .write 0x9008 5]
+
+/-- The loaded state: the stack and the data image mapped. -/
+def shareState : MachineState := ⟨{ dmem := loadImage shareSegs (stackMem 0x11000 0xF000) }, 0⟩
+
+def shareStart : AM := { fixStart with mem := loadF shareSegs (stackF 0x11000 0xF000) }
+
+theorem shareStart_rel (prog : Program) [WellFormedLayout prog] : ARel prog shareStart (.wait shareState []) :=
+  ⟨shareState.data, ⟨rfl, byte_loadImage _ _ _ (by rw [shareSegs_eq.2]; decide) (byte_stackMem_eq (by decide)),
+    rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩, ⟨shareState.pc, rfl⟩⟩
+
+theorem byte_shareState : byte shareState.data.dmem = fun x =>
+    if 0x9008 ≤ x ∧ x < 0x9008 + 8 then [1, 0, 0, 0, 0, 0, 0, 0][x - 0x9008]?
+    else if 0x9000 ≤ x ∧ x < 0x9000 + 8 then [0x08, 0x90, 0, 0, 0, 0, 0, 0][x - 0x9000]?
+    else stackF 0x11000 0xF000 x := by
+  have h := byte_loadImage shareSegs (stackMem 0x11000 0xF000) _ (by rw [shareSegs_eq.2]; decide)
+    (byte_stackMem_eq (by decide))
+  rw [shareSegs_eq.2] at h
+  exact h
+
+theorem share_compiles : (compile shareF shareAddr).toBool = true := by decide +kernel
+
+/-- `shareF`'s output, read off its successful compilation. -/
+def shareOut : Output :=
+  match compile shareF shareAddr with
+  | .ok o => o
+  | .error _ => ⟨[], [], fun _ => 0⟩
+
+theorem shareOut_ok : compile shareF shareAddr = .ok shareOut := by
+  have h := share_compiles
+  unfold shareOut
+  revert h
+  cases compile shareF shareAddr with
+  | ok o => intro _; rfl
+  | error e => intro h; cases h
+
+instance shareLayout : WellFormedLayout shareOut.code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+/-- The loader assumption holds of `shareState`. -/
+theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
+  have hb := byte_shareState
+  refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
+    Or.inl (by decide), by decide⟩
+  all_goals try simp only [fixImage] at *
+  all_goals rw [hb]; simp only [stackF]
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
+  · rw [ite_f (by omega), ite_f (by omega), ite_t (by omega)]; rfl
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
+
+theorem share_good : Good (fixImage shareF shareOut) shareOut.code :=
+  fix_good shareOut_ok (by decide) (by decide +kernel)
+
+/-- **The environment follows the exported initializer.** It calls `main`
+after reading `g`'s eight bytes, `h`'s address, and writing 5 to `h`;
+`main` loads `h` and returns the environment's 5. -/
+theorem share_runs : ∃ t, Star (X64.lts (fixImage shareF shareOut))
+    (.wait shareState []) [.callIn "main" [] shareAcc, .retOut 5] t ∧
+      (X64.lts (fixImage shareF shareOut)).final t :=
+  arun_sound share_good (fixBnd_ok shareF _) 16 (sc := [.call "main" [] 0x1FFF8 shareAcc]) (by decide +kernel)
+    (shareStart_rel _)
+
+/-! #### The source side of the sharing fixture -/
+
+/-- The source's symbol table: `g` is block 0, `h` block 1. -/
+def shareGenv : String → Option BlockId := fun n => if n = "g" then some 0 else if n = "h" then some 1 else none
+
+/-- The block of `g`: the eight fragments of the pointer to `h`, exported,
+so shared and exposed at its loader address. -/
+def shBlkG : Block :=
+  { size := 8, contents := fun i => .frag (.blk 1 0) i, alive := true, addr := some 0x9000, exposed := true,
+    born := 0, died := none, shared := true }
+
+/-- The block of `h`, holding 1: not exported, but reachable from `g`, so
+shared and exposed at its loader address too (`Bridge.InitRel.closed`). -/
+def shBlkH : Block :=
+  { size := 8, contents := fun i => if i = 0 then .int 1 else .int 0, alive := true, addr := some 0x9008,
+    exposed := true, born := 0, died := none, shared := true }
+
+def shBlocks : BlockId → Option Block := fun b =>
+  if b = 0 then some shBlkG else if b = 1 then some shBlkH else none
+
+/-- The source's initial memory: the two globals. -/
+def shMem : Mem := { blocks := shBlocks, next := 2, clock := 1 }
+
+/-- Where the loader put the blocks. -/
+def shTa : Bridge.TA := fun b => if b = 0 then some 0x9000 else if b = 1 then some 0x9008 else none
+
+/-- The flat layout code generation uses. -/
+def shareFlat : Flat.Layout where
+  stackLo := 0x11000
+  globalAddr := shareAddr
+  overhead := shareOut.frame
+
+theorem shBlocks_cases {b : BlockId} {blk : Block} (h : shBlocks b = some blk) :
+    (b = 0 ∧ blk = shBlkG) ∨ (b = 1 ∧ blk = shBlkH) := by
+  simp only [shBlocks] at h
+  split at h
+  · cases h; left; exact ⟨‹_›, rfl⟩
+  · split at h
+    · cases h; right; exact ⟨‹_›, rfl⟩
+    · cases h
+
+theorem shareGenv_cases {n : String} {b : BlockId} (h : shareGenv n = some b) :
+    (n = "g" ∧ b = 0) ∨ (n = "h" ∧ b = 1) := by
+  simp only [shareGenv] at h
+  split at h
+  · cases h; left; exact ⟨‹_›, rfl⟩
+  · split at h
+    · cases h; right; exact ⟨‹_›, rfl⟩
+    · cases h
+
+/-- Every block of the initial memory is shared. -/
+theorem shMem_closed : ∀ b blk, Mem.Reachable shMem [] b → shMem.blocks b = some blk → blk.shared = true :=
+  fun _ _ _ hb => by rcases shBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+
+theorem shMem_update_h : shMem.update 1 { shBlkH with exposed := true } = shMem := by
+  simp only [Mem.update, shMem]
+  congr 1
+  funext b
+  split
+  · subst_vars; rfl
+  · rfl
+
+/-- **The loaded image and the source's initial memory are related**, by
+the layout code generation uses and the placement the loader chose:
+`g` exported at `0x9000`, `h` shared because `g` points to it, at
+`0x9008`. -/
+theorem share_initRel (fm : FloatModel) :
+    Bridge.InitRel (ConstProp.transfProg fm shareProg) shareGenv shareFlat shMem (byte shareState.data.dmem)
+      0x20000 shTa := by
+  rw [share_transf, byte_shareState]
+  constructor
+  · intro b hb
+    match b, hb with
+    | n + 2, _ => simp [shMem, shBlocks]
+  · intro b hb
+    match b, hb with
+    | 0, _ | 1, _ => rfl
+    | n + 2, h => exact absurd h (by simp [shMem])
+  · intro b blk hb
+    rcases shBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨rfl, rfl, by decide⟩
+  · intro b blk hb; rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact ⟨_, rfl, by decide, by decide, by decide⟩
+  · intro b blk a hb ha
+    rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ha <;> rfl
+  · intro b blk hb hx
+    rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · intro b b' blk blk' a a' hne hb hb' hta hta'
+    rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases shBlocks_cases hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    simp [shTa] at hta hta' <;> subst hta hta' <;> simp_all [shBlkG, shBlkH]
+  · intro b blk a i hb hta hi
+    rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [shTa] at hta <;>
+      subst hta <;> simp only [shBlkG, shBlkH] at hi ⊢
+    · refine ⟨(Mem.bytesOf (BitVec.ofNat 64 0x9008)).getD i 0, ?_, hi, _, _, rfl, by decide, rfl, ?_⟩
+      · match i, hi with
+        | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+      · match i, hi with
+        | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+    · match i, hi with
+      | 0, _ => exact ⟨1, rfl, rfl⟩
+      | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => exact ⟨0, rfl, rfl⟩
+  · intro g; constructor
+    · intro b hb
+      rcases shareGenv_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨_, rfl, rfl⟩
+    · intro hg
+      simp only [shareGenv] at hg; simp only [shareFlat, shareAddr]
+      split at hg
+      · cases hg
+      · split at hg
+        · cases hg
+        · simp [*]
+  · intro g b hg
+    rcases shareGenv_cases hg with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · intro g hg
+    simp only [shareProg, shareVars, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl
+    · refine ⟨0, shBlkG, rfl, rfl, rfl, fun i hi => ?_, fun _ => ⟨rfl, rfl, rfl⟩⟩
+      match i, hi with
+      | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+    · refine ⟨1, shBlkH, rfl, rfl, rfl, fun i hi => ?_, fun h => by cases h⟩
+      match i, hi with
+      | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+  · intro g hg; simp only [shareProg, shareVars, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl <;> decide
+  · intro name b hg
+    rcases shareGenv_cases hg with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨shareVars[0], by simp [shareProg, shareVars], rfl⟩
+    · exact ⟨shareVars[1], by simp [shareProg, shareVars], rfl⟩
+  · intro n₁ n₂ b h₁ h₂
+    rcases shareGenv_cases h₁ with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases shareGenv_cases h₂ with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> first | rfl | cases h
+  · intro b hb
+    obtain ⟨blk, hb⟩ := Option.isSome_iff_exists.1 hb
+    rcases shBlocks_cases hb with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    · exact ⟨"g", rfl⟩
+    · exact ⟨"h", rfl⟩
+  · intro a h1 h2; simp only [shareFlat] at h1
+    rw [ite_f (by omega), ite_f (by omega)]; simp only [stackF]; rw [ite_t (by omega)]; rfl
+  · decide
+  · decide
+  · intro b blk a hb hta
+    rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [shTa] at hta <;>
+      subst hta <;> left <;> decide
+  · intro g; have := EndToEnd.frame_aligned shareOut_ok g; simpa [shareFlat, VerifiedCC.Spike.blockAlign] using this
+  · exact shMem_closed
+  · intro b blk hb; rcases shBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+  · intro b blk hb hx
+    have hg : Bridge.ExportReach shareProg shareGenv shMem 0 :=
+      .root (g := shareVars[0]) (by simp [shareProg, shareVars]) rfl rfl
+    rcases shBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact hg
+    · exact .frag (b' := 0) (blk' := shBlkG) (i := 0) (p := .blk 1 0) hg rfl (by decide) (by decide)
+        (Or.inl ⟨0, rfl⟩)
+  · rfl
+  · intro _ _; rfl
+
+/-- An environment read of byte `a` of `g`: it sees byte `a - 0x9000` of
+`h`'s address, and leaves the memory as it was (`h` is already exposed at
+its address). -/
+theorem share_read {a : Nat} {v : BitVec 8} (h1 : 0x9000 ≤ a) (h2 : a < 0x9008)
+    (hv : Mem.intByte shMem (shBlkG.contents (a - 0x9000)) = some v) : Mem.ReadOK shMem a v shMem := by
+  have hpi : Mem.PtrToInt shMem (.blk 1 0) shMem (BitVec.ofNat 64 (0x9008 + 0)) := by
+    have := Mem.PtrToInt.blk (m := shMem) (b := 1) (off := 0) (blk := shBlkH) (a := 0x9008) rfl (by decide)
+      (.mk (.known rfl rfl rfl) rfl)
+    rwa [shMem_update_h] at this
+  exact ⟨0, shBlkG, 0x9000, shMem, ⟨rfl, rfl, rfl, rfl, h1, h2⟩, .fragLive ⟨shBlkH, rfl, rfl⟩ hpi .nil,
+    Or.inl hv, .done shMem_closed⟩
+
+/-- The memory after the environment's accesses: 5 in the low byte of `h`. -/
+def shMem1 : Mem := shMem.update 1 (Mem.setBytes shBlkH 0 [.int 5])
+
+/-- **The source accepts the environment's accesses**: the reads of `g`
+see the address of `h` (no read outside shared memory, so no
+contract violation), and the write hits `h`, which is shared. -/
+theorem share_env_accesses : Mem.EnvAccesses shMem shareAcc shMem1 :=
+  .read (share_read (by decide) (by decide) rfl) <| .read (share_read (by decide) (by decide) rfl) <|
+  .read (share_read (by decide) (by decide) rfl) <| .read (share_read (by decide) (by decide) rfl) <|
+  .read (share_read (by decide) (by decide) rfl) <| .read (share_read (by decide) (by decide) rfl) <|
+  .read (share_read (by decide) (by decide) rfl) <| .read (share_read (by decide) (by decide) rfl) <|
+  .write (b := 1) (blk := shBlkH) (base := 0x9008) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ .nil
+
+/-- `main`'s load of `h` sees the environment's 5. -/
+theorem share_load : Mem.Load shMem1 .i64 (.blk 1 0) shMem1 (.int 5) := by
+  have hb : Mem.getBytes (Mem.setBytes shBlkH 0 [.int 5]) 0 8 =
+      [.int 5, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] := by decide
+  have he : Mem.ExposeFrags shMem1 [.int 5, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] shMem1 := by
+    repeat (first | exact .nil | refine .other (fun p i h => by cases h) ?_)
+  have hd : Mem.Decode shMem1 .i64 [.int 5, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] shMem1
+      (.int 5) := by
+    have := Mem.Decode.int (c := .i64) (ints := [5, 0, 0, 0, 0, 0, 0, 0]) (by decide) he rfl
+    rwa [show Mem.ofBytes [5, 0, 0, 0, 0, 0, 0, 0] = 5 by decide] at this
+  refine Mem.Load.mk (b := 1) (off := 0) (blk := Mem.setBytes shBlkH 0 [.int 5])
+    (.blk rfl rfl (by decide) (by decide)) rfl ?_
+  show Mem.Decode shMem1 .i64 (Mem.getBytes _ 0 8) shMem1 (.int 5)
+  rw [hb]; exact hd
+
+/-- Every block of `shMem1` is shared. -/
+theorem shMem1_closed (roots : List Val) :
+    ∀ b blk, Mem.Reachable shMem1 roots b → shMem1.blocks b = some blk → blk.shared = true := by
+  intro b blk _ hb
+  simp only [shMem1, Mem.update] at hb
+  split at hb
+  · cases hb; rfl
+  · rcases shBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+
+/-- **The source has the same trace, defined.** From the initial memory
+`shMem`, the environment calls `main` with the accesses `shareAcc` (no
+contract violation), and `main` returns 5, ending in a final state: the
+behaviour `.term [callIn main [] shareAcc, retOut 5]`, neither UB nor
+`envBad`. -/
+theorem share_source_runs (fm : FloatModel) : ∃ t, Star (Spike.lts fm shareProg shareGenv) (.wait [] shMem)
+    [.callIn "main" [] shareAcc, .retOut 5] t ∧ (Spike.lts fm shareProg shareGenv).final t := by
+  have hnot : ∀ x k env stk', ([] : List Frame) ≠ .internal x k env :: stk' := fun _ _ _ _ h => by cases h
+  have h := Star.step (L := Spike.lts fm shareProg shareGenv)
+    (Step.callIn (f := "main") (args := []) (fn := shareMain) hnot rfl rfl rfl share_env_accesses) <|
+    Star.step Step.seq <| Star.step (Step.addrOf rfl) <| Star.step Step.skipSeq <| Star.step Step.seq <|
+    Star.step (Step.load rfl share_load) <| Star.step Step.skipSeq <|
+    Star.step (Step.retTop rfl hnot (.int .nil)) <|
+    Star.step (Step.retOut hnot (.int .nil) (.done (shMem1_closed _))) (.refl _)
+  exact ⟨.wait [] (freeAll shMem1 Cont.stop.scopes), by simpa using h, trivial⟩
+
+/-- **Every hypothesis of `spike_correct` holds for the sharing fixture**,
+with this loaded image and the related source memory, so the compiled run
+`share_runs` is one the source permits. -/
+theorem share_spike_correct (fm : FloatModel) :
+    Refines (X64.lts (fixImage shareF shareOut)) (.wait shareState []) (Spike.lts fm shareProg shareGenv)
+      (.wait [] shMem) := by
+  have hc : compile (ConstProp.transfProg fm shareProg) shareAddr = .ok shareOut := by
+    rw [share_transf]; exact shareOut_ok
+  have hsize : Kraken.Program.size shareOut.code ≤ 0x7000 := by decide +kernel
+  have hs : shareLayout.start.toBitVec.toNat = 0x1000 := by decide
+  exact EndToEnd.spike_correct (l := shareLayout) fm hc (fixImage shareF shareOut) rfl (fun _ => rfl)
+    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [fixImage]; omega) (by simp only [fixImage, guardSize]; omega)
+    shareFlat rfl rfl rfl shareState share_loaded _ (fun _ => rfl) _ _ _ (share_initRel fm)
 
 /-! ### Short and empty initializers
 
