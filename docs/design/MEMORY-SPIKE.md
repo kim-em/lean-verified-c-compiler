@@ -9,7 +9,7 @@ where each is exercised. The code is under `VerifiedCC/Spike/`.
 
 ```
 Spike source program  ──constprop──▶  Spike program  ──(identity)──▶  same program,      ──codegen──▶  x86-64 (Kraken)
-(provenance memory)       ConstProp     (provenance)      Bridge         flat memory (Flat)    pending
+(provenance memory)       ConstProp     (provenance)      Bridge         flat memory (Flat)    in progress
 ```
 
 * `Sem/Behaviour.lean`: behaviours (termination, divergence, reactive,
@@ -20,7 +20,11 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 * `Spike/Bridge.lean`: the memory bridge, isolated: the program text is
   unchanged, only the memory model changes (blocks with provenance → flat
   bytes and a machine stack). Codegen to Kraken then needs no change of
-  memory model. The Kraken step waits for the `bump/v4.37.0-rc2` branch.
+  memory model. Proved: `Spike/Bridge/Proof.lean`, `bridge`; the
+  invariant is `StateRel` in `Spike/Bridge/Invariant.lean`.
+* `Target/Lift.lean`: Kraken's effect trees as a relation, with access
+  permissions checked and faults kept apart from unimplemented
+  instructions.
 
 ## Decisions
 
@@ -118,3 +122,12 @@ permitted target behaviour only after a trace the source can also produce
   not know what is exposed); reads on response events can.
 * `scope` with size 0 had a flat rule but no source rule; the flat rule now
   needs a positive size too.
+* The initial-state relation must require every pointer fragment in the
+  initial image to name an existing block, in bounds or one past the end.
+  Without it there are counterexamples: a fragment naming a block that is
+  only allocated later lets flat memory return an address the source can
+  never reveal; a fragment with offset `2^64` compares equal in flat
+  memory but not in the source. A real loader only emits such pointers.
+* Releasing a scope must leave no live block in the freed region; this
+  relies on alignment (padding cannot hold a block start) and on size-0
+  blocks never lying strictly inside the stack.
