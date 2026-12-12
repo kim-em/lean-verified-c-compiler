@@ -1,0 +1,120 @@
+# The memory-bridge spike (milestone 2)
+
+PLAN.md, *The memory bridge*: before `docs/C-SEMANTICS.md` is frozen, prove
+one toy pass end to end down to Kraken, and use the spike to fix the memory
+model and the uninitialised-read rule. This note records the decisions and
+where each is exercised. The code is under `VerifiedCC/Spike/`.
+
+## The chain
+
+```
+Spike source program  ──constprop──▶  Spike program  ──(identity)──▶  same program,      ──codegen──▶  x86-64 (Kraken)
+(provenance memory)       ConstProp     (provenance)      Bridge         flat memory (Flat)    pending
+```
+
+* `Sem/Behaviour.lean`: behaviours (termination, divergence, reactive,
+  UB after a prefix, stuck, permitted fault after a source-producible
+  prefix), `Refines`, and the backward-simulation theorem `BSim.refines`.
+* `Spike/ConstProp*.lean`: the pass and its proof (lockstep backward
+  simulation).
+* `Spike/Bridge.lean`: the memory bridge, isolated: the program text is
+  unchanged, only the memory model changes (blocks with provenance → flat
+  bytes and a machine stack). Codegen to Kraken then needs no change of
+  memory model. The Kraken step waits for the `bump/v4.37.0-rc2` branch.
+
+## Decisions
+
+### Provenance: TS 6010 PNVI-ae-udi
+Pointer values are `blk b off` (provenance `b`), `addr a` (empty
+provenance), or `amb b₁ b₂` (an integer-to-pointer cast of an address one
+past the end of exposed `b₁` and at the start of exposed `b₂`; the first
+use that distinguishes them picks one). Pointer-to-integer conversion
+exposes; integer-to-pointer conversion finds exposed live blocks only.
+
+### Addresses are revealed lazily
+Every object has an address (TS 6010), but the semantics chooses it only
+when it is first observed: pointer-to-integer conversion, reading a
+pointer's representation bytes as integers, passing it to the environment
+(exposure closure). The choice is nondeterministic and must be aligned,
+nonzero, non-wrapping (one past the end fits), and disjoint from every
+revealed block whose lifetime overlaps.
+
+*Why:* an address that is never observed never constrains the layout, so
+the compiler may keep such objects in registers, merge their slots, or
+remove them, and the bridge can choose for every revealed block the
+address where the target actually keeps it.
+
+*Disjointness against dead blocks:* a block revealed late must also avoid
+blocks that were alive at the same time and revealed earlier, even if they
+are now dead (otherwise two simultaneously live objects could have shared
+an address, which no machine does). Only lifetimes that overlap matter, so
+dead stack slots may be reused.
+
+### Pointer equality never reveals
+Equality of pointers into different blocks compares addresses when both are
+revealed. Otherwise it is `false` unless the pointers could share an address
+(one past the end of one block and the start of another, or a bare nonzero
+address), in which case it is unspecified. So `&x == &y` can be folded
+to `false` and `x` still promoted. Relational comparison of pointers into
+different blocks is undefined (C11 6.5.8p5).
+
+### Bytes and the uninitialised-read rule
+Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
+* A character-type read of an indeterminate byte yields an indeterminate
+  value. Indeterminate values may be copied and stored (so byte-wise and
+  word-wise copies of partly uninitialised objects are defined) but any
+  other use — arithmetic, branching, dereferencing, passing to the
+  environment — is undefined.
+* A non-character read containing an indeterminate byte yields an
+  indeterminate value (the same rule applies at its use).
+* Justification: C11 6.2.6.1 (representations), 6.2.4p6 and 6.7.9p10
+  (indeterminate initial values), 6.3.2.1p2, J.2; the rule is a concrete
+  choice within the latitude of DR 451 ("wobbly" values), chosen so that
+  copies are defined and uses are not.
+
+### Pointers through bytes
+`memcpy`-style copies keep fragments, hence provenance. Reading fragments as
+integers exposes the pointer; reading integer bytes back as a pointer
+recovers provenance by the integer-to-pointer rule. (`load .u8` then
+`load .ptr` in the spike.)
+
+### Effective types
+Not enforced: the compiler must never use type-based aliasing.
+
+### The environment
+The unit is open: it calls external functions; while one is in progress,
+the environment may call exported functions back; it may read and write the
+memory exposed to it. Events carry ABI-level values (pointers as
+addresses). The environment's reads and writes are part of its response
+events (`extRet v reads writes`, `callIn f args reads writes`), so what it
+observes is in the trace. Reading or writing outside exposed memory, or
+calling a non-exported function, breaks the contract and the source goes
+`wrong` (no guarantee). At every transfer of control to the environment,
+everything reachable from the passed values and from exposed memory is
+exposed (`ExposeClosure`).
+
+### Finite stack
+The flat machine's stack grows down from `sp₀` to `stackLo`; an object
+that would reach below `stackLo` probes the guard and faults. A fault is a
+permitted target behaviour only after a trace the source can also produce
+(`Beh.Improves`).
+
+## Exercised by the spike (PLAN.md list)
+
+| Requirement | Where |
+|---|---|
+| returning an exposed `uintptr_t` | `ptrToInt` then `ret`/`retOut` |
+| copying a pointer through bytes | `Mem.Decode` (`ptrInts`, fragment exposure) |
+| reusing a dead stack slot | `scope` in a loop; lifetimes in `ValidAddr`, `Overlap` |
+| re-entering the unit through a callback | `callIn` while `ext` is pending |
+| observable NaN bits | `fop` within `FloatModel.Permitted`; constprop folds with `FloatModel.eval` |
+
+## Findings so far
+
+* `BSim` needed an explicit UB clause (a target state both final and UB
+  slipped through), a "both stuck" disjunct (states with no rule, such as
+  exhausted address space, are stuck on both sides), and a fault disjunct.
+* Memory views in events cannot work against flat memory (the target does
+  not know what is exposed); reads on response events can.
+* `scope` with size 0 had a flat rule but no source rule; the flat rule now
+  needs a positive size too.
