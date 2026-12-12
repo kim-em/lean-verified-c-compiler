@@ -108,20 +108,27 @@ theorem tempOff_eq (c : Ctx) {j : Nat} (hj : j < c.fi.temps) :
   simp only [Ctx.tempOff]; omega
 
 theorem varOff_ok {c : Ctx} {x : Var} {off : Nat} (h : c.varOff x = .ok off) :
-    ∃ i, c.fi.slots[i]? = some x ∧ off = c.slotOff i := by
+    ∃ i, c.fi.slots.idxOf? x = some i ∧ off = c.slotOff i := by
   unfold Ctx.varOff at h
   split at h
   · rename_i i hi
-    obtain ⟨hl, he, -⟩ := List.idxOf?_eq_some_iff.mp hi
-    refine ⟨i, by simp [hl, he], ?_⟩
-    cases h; rfl
+    exact ⟨i, hi, by cases h; rfl⟩
   · cases h
+
+theorem idxOf_lt {c : Ctx} {x : Var} {i : Nat} (h : c.fi.slots.idxOf? x = some i) : i < c.fi.slots.length :=
+  (List.idxOf?_eq_some_iff.mp h).1
+
+theorem idxOf_inj {c : Ctx} {x y : Var} {i : Nat} (hx : c.fi.slots.idxOf? x = some i)
+    (hy : c.fi.slots.idxOf? y = some i) : x = y := by
+  obtain ⟨_, h1, _⟩ := List.idxOf?_eq_some_iff.mp hx
+  obtain ⟨_, h2, _⟩ := List.idxOf?_eq_some_iff.mp hy
+  exact h1.symm.trans h2
 
 /-- The frame's variable slots hold `env`; its temporaries are mapped. -/
 structure Slots (c : Ctx) (env : Flat.FLocals) (d : MachineData) : Prop where
   pos : 0 < c.fi.temps
   fit : (d.regs.get64 .rsp).toNat + c.fi.overhead + c.depth ≤ 2 ^ 64
-  var : ∀ i x, c.fi.slots[i]? = some x →
+  var : ∀ i x, c.fi.slots.idxOf? x = some i →
     Flat.readBytes (byte d.dmem) ((d.regs.get64 .rsp).toNat + c.slotOff i) 8 = some (Mem.bytesOf (env x))
   temp : ∀ j, j < c.fi.temps → (Flat.readBytes (byte d.dmem) ((d.regs.get64 .rsp).toNat + c.tempOff j) 8).isSome
 
@@ -138,7 +145,7 @@ theorem Slots.keep {c : Ctx} {env : Flat.FLocals} {d d' : MachineData} (h : Slot
   · unfold TempKeeps at hm
     rw [hrsp, hm.readBytes ?_]
     · exact h.var i x hx
-    · have hi : i < c.fi.slots.length := (List.getElem?_eq_some_iff.mp hx).1
+    · have hi : i < c.fi.slots.length := idxOf_lt hx
       right
       have h1 := slotOff_eq c (i := i) (by omega)
       omega
