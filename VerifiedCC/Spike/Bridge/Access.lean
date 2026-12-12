@@ -119,11 +119,10 @@ theorem decode_u8 {ws : List (BitVec 8)} (hl : ws.length = 1) : Flat.decode .u8 
   match ws, hl with
   | [w], _ => simp [Flat.decode, ofBytes_single]
 
-/-- Decoding: whenever the source can decode the bytes of a live block, it
-can decode them to a value related to the word the flat machine reads. -/
+/-- Decoding: the source can decode the bytes of a live block to a value
+related to the word the flat machine reads. -/
 theorem Inv.decode (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {b : BlockId} {blk : Block} {a off : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (hta : ta b = some a) (hoff : off + c.size ≤ blk.size)
-    {m₀ : Mem} {v₀ : Val} (hD : Mem.Decode m c (Mem.getBytes blk off c.size) m₀ v₀)
     {ws : List (BitVec 8)} (hread : readBytes f (a + off) c.size = some ws) :
     ∃ m' v, Mem.Decode m c (Mem.getBytes blk off c.size) m' v ∧ Inv ta lo top sp m' f ∧
       MemLe ta ta 0 m m' ∧ ValRel ta m' v (Flat.decode c ws) := by
@@ -187,35 +186,10 @@ theorem Inv.decode (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {b : BlockId} {bl
       | i64 => rfl
       | ptr => exact absurd rfl hc
   | none =>
+    refine ⟨m₁, .undef, .indet (fun hc => ?_) hef hib, hI₁, hle₁, trivial⟩
     cases hwp : Mem.wholePtr (Mem.getBytes blk off c.size) with
-    | none => exact ⟨m₁, .undef, .indet hwp hef hib, hI₁, hle₁, trivial⟩
-    | some q =>
-      exfalso
-      have hc : c ≠ .ptr := fun hc => hw ⟨hc, q, hwp⟩
-      have hxs := wholePtr_eq hwp
-      -- The given decoding read the fragments as integers, so `q` is live.
-      have hlive : Mem.LivePtr m (m.norm q) := by
-        cases hD with
-        | ptrWhole => exact absurd rfl hc
-        | ptrInts => exact absurd rfl hc
-        | indet hwn => rw [hwp] at hwn; cases hwn
-        | int _ hef'' hib'' =>
-          obtain ⟨hl'', hall⟩ := (mapM_eq_some_iff _ _ _).1 hib''
-          have h0 := hall 0 (by rw [hxs]; simp)
-          simp only [hxs, List.getElem_map, List.getElem_range, Mem.intByte] at h0
-          obtain ⟨x, hx, -⟩ := Option.map_eq_some_iff.1 h0
-          have := ptrAddr_live hx
-          rw [(exposeFrags_grow hef'').norm] at this
-          exact ((exposeFrags_grow hef'').livePtr_iff _).1 this
-      obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (hrev q 0 (by rw [hxs]; simp) hlive)
-      have : Mem.intBytes m₁ (Mem.getBytes blk off c.size) ≠ none := by
-        obtain ⟨ints, h⟩ := mapM_some_of (Mem.intByte m₁) (Mem.getBytes blk off c.size) (by
-          intro y hy
-          rw [hxs] at hy
-          obtain ⟨i, -, rfl⟩ := List.mem_map.1 hy
-          simp [Mem.intByte, hx])
-        simp [Mem.intBytes, h]
-      exact this hib
+    | none => rfl
+    | some q => exact absurd ⟨hc, q, hwp⟩ hw
 
 /-- Loads: whenever the source can load, it can load a value related to the
 word the flat machine reads. -/
@@ -225,12 +199,12 @@ theorem Inv.load (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {p : Ptr} {t : Nat}
       ValRel ta m' v (Flat.decode c ws) := by
   obtain ⟨m₀, v₀, hL⟩ := hL
   cases hL with
-  | @mk b off blk _ _ hR hb hD =>
+  | @mk b off blk _ _ hR hb _ =>
   obtain ⟨blk', a, hb', hal, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
   rw [hb] at hb'; cases hb'
   have hIc : Inv ta lo top sp (m.commit p true) f := hI.congr (by simp) (by simp) (by simp)
   obtain ⟨m', v, hD', hI', hle, hv⟩ :=
-    hIc.decode (by simpa using hb) hal hta hoff hD hread
+    hIc.decode (by simpa using hb) hal hta hoff hread
   exact ⟨m', v, .mk hR hb hD', hI', (MemLe.ofBlocks (by simp)).trans hle, hv⟩
 
 theorem Inv.load_read (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {p : Ptr} {t : Nat} (hp : PtrTgt ta m p t)

@@ -369,8 +369,12 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
       IntToPtr m' (ofBytes ints) p → Decode m .ptr bs m'.bumpAmb (.ptr p)
   | int {c bs m' ints} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = some ints →
       Decode m c bs m' (.int (ofBytes ints))
-  /-- Any indeterminate byte makes the value read indeterminate. -/
-  | indet {c bs m'} : wholePtr bs = none → ExposeFrags m bs m' → intBytes m' bs = none →
+  /-- Any indeterminate byte makes the value read indeterminate. This
+  includes the eight intact fragments of a pointer whose object has died,
+  read as an integer: the value is indeterminate (so the load and copies of
+  its result are defined, and any other use of it is undefined). A pointer
+  read whole keeps its provenance instead (`ptrWhole`). -/
+  | indet {c bs m'} : (c = .ptr → wholePtr bs = none) → ExposeFrags m bs m' → intBytes m' bs = none →
       Decode m c bs m' .undef
 
 /-- Encode a value stored as `chunk`. `none` if the value does not fit the

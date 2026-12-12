@@ -95,7 +95,13 @@ Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
   other use — arithmetic, branching, dereferencing, passing to the
   environment — is undefined.
 * A non-character read containing an indeterminate byte yields an
-  indeterminate value (the same rule applies at its use).
+  indeterminate value (the same rule applies at its use). The fragments of
+  a pointer whose object has died are indeterminate as integers; so are
+  all eight intact fragments of such a pointer read as a 64-bit integer:
+  the load is defined and yields an indeterminate value (so a word-wise
+  copy of a struct holding a dangling pointer is defined), and using the
+  value is undefined. Read whole as a pointer, the eight fragments give the
+  dangling pointer itself, with its provenance.
 * Justification: C11 6.2.6.1 (representations), 6.2.4p6 and 6.7.9p10
   (indeterminate initial values), 6.3.2.1p2, J.2; the rule is a concrete
   choice within the latitude of DR 451 ("wobbly" values), chosen so that
@@ -213,3 +219,7 @@ Review of the spike (PR #6):
   now allocate an ambiguity identifier, and memory records the pick
   (`Mem.ambChoice`, `Mem.norm`). The bridge is unaffected beyond plumbing:
   both readings of an ambiguous pointer have the same target address.
+* A 64-bit integer load of the eight intact fragments of a dangling
+  pointer had no `Decode` rule, so the load itself was undefined, against
+  the uninitialised-read rule (copies defined, uses not). It now yields an
+  indeterminate value.
