@@ -20,6 +20,11 @@ trace `callIn main, extCall g, extRet 42, retOut 42` (`ext_runs`).
 The run is built forward, one instruction at a time, from the instruction
 lemmas of `CodegenProof/Instr.lean` (`runs_instr` is the existential
 counterpart of `Reach.instr`).
+
+For longer runs, `arun` interprets the generated instruction forms over a
+concrete register file and memory, with a script for the environment's
+side of the boundary; the kernel evaluates it, and `arun_sound` turns its
+verdict into a complete run (used in `CodegenProof/Fixtures.lean`).
 -/
 
 set_option linter.unusedVariables false
@@ -444,5 +449,671 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     exact ⟨t, .step hout (.step hback hs), ht⟩
   obtain ⟨t, hs, s', rfl⟩ := hrun
   exact ⟨s', .step hcall hs, trivial⟩
+
+/-! ### Checked runs by abstract interpretation
+
+Building a run instruction by instruction, as above, does not scale to the
+longer fixtures. `arun` is an interpreter for the instructions the
+generator emits, over a concrete register file and memory given as a
+function (`AM`), with the environment's side of the boundary given by a
+script (`EnvAct`). It is executable, so the kernel evaluates it
+(`decide +kernel`); `arun_sound` says that when it returns a trace, the
+x86 machine has a complete run with that trace. The step count `n` is the
+length of the run being checked, not a bound on anything the compiler does.
+
+Only the facts the code relies on are tracked: the registers, the bytes,
+and the zero and carry flags when an instruction determines them. Memory
+is tracked through `byte`, so every state of the abstract run stands for
+every Kraken memory with those bytes. -/
+
+/-- The bytes after a store of the `n`-byte integer `x` at `A`
+(`byte_storeInt`). -/
+def writeF (f : Nat → Option (BitVec 8)) (A n : Nat) (x : Int) : Nat → Option (BitVec 8) :=
+  fun a => if A ≤ a ∧ a < A + n then ((Int.toBytes n x)[a - A]?).map (·.toBitVec) else f a
+
+theorem byte_store_eq {m : DataMem} {f : Nat → Option (BitVec 8)} (hm : byte m = f) {A n : Nat} {x : Int}
+    (hA : A + n ≤ 2 ^ 64) : byte (Mem.storeInt m (BitVec.ofNat 64 A) n x) = writeF f A n x := by
+  funext a; rw [byte_storeInt m A n x hA, hm]; rfl
+
+/-- An instruction form the generator emits. -/
+inductive AI where
+  | movImm (R : Reg64) (v : BitVec 64)
+  | movReg (R S : Reg64)
+  | load8 (R B : Reg64) (off : Nat)
+  | store8 (B : Reg64) (off : Nat) (R : Reg64)
+  | load1 (R B : Reg64) (off : Nat)
+  | store1 (B : Reg64) (off : Nat) (R : Reg64)
+  | probe
+  | binop (op : BinOp)
+  | subRsp (n : Nat)
+  | addRsp (n : Nat)
+  | cmp
+  | setcc (cc : CondCode)
+  | movzxReg (R S : Reg64)
+  | test
+  | jcc (cc : CondCode) (l : String)
+  | jmp (l : String)
+  | call (l : String)
+  | ret
+
+def AI.enc : AI → Directive
+  | .movImm R v => i64 (.mov (.reg (.low R .W64)) (.imm (.int64 (Int64.ofBitVec v))))
+  | .movReg R S => i64 (.mov (.reg (.low R .W64)) (.reg (.low S .W64)))
+  | .load8 R B off => i64 (.mov (.reg (.low R .W64)) (.mem (Ad B off)))
+  | .store8 B off R => i64 (.mov (.mem (Ad B off)) (.reg (.low R .W64)))
+  | .load1 R B off => i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.mem (Ad B off)))
+  | .store1 B off R => i64 (w := .W8) (.mov (.mem (Ad B off)) (.reg (.low R .W8)))
+  | .probe => i64 (w := .W8) (.cmp (.mem (atRsp 0)) (.imm (.int64 0)))
+  | .binop op => ((Codegen.binop op).head?).getD (.label "")
+  | .subRsp n => i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))
+  | .addRsp n => i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))
+  | .cmp => i64 (.cmp (.reg Reg.rax) (.reg Reg.rcx))
+  | .setcc cc => i64 (w := .W8) (.setcc cc (.reg (.low .rax .W8)))
+  | .movzxReg R S => i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.reg (.low S .W8)))
+  | .test => i64 (.test (.reg Reg.rax) (.reg Reg.rax))
+  | .jcc cc l => i64 (w := .W64) (.jcc cc l)
+  | .jmp l => i64 (w := .W64) (.jmp (relTo l))
+  | .call l => i64 (w := .W64) (.call (relTo l))
+  | .ret => i64 (w := .W64) .ret
+
+/-- A guess at the form of a directive; `astep` checks it against `AI.enc`,
+so the guess need not be right. -/
+def AI.decode : Directive → Option AI
+  | .instr (.regular .W64 .W64 op) =>
+    match op with
+    | .mov (.reg (.low R _)) (.imm (.int64 v)) => some (.movImm R v.toBitVec)
+    | .mov (.reg (.low R _)) (.regOrMem (.reg (.low S _))) => some (.movReg R S)
+    | .mov (.reg (.low R _)) (.regOrMem (.mem { base := some (.reg B), disp := .int64 o, .. })) =>
+        some (.load8 R B o.toBitVec.toNat)
+    | .mov (.mem { base := some (.reg B), disp := .int64 o, .. }) (.regOrMem (.reg (.low R _))) =>
+        some (.store8 B o.toBitVec.toNat R)
+    | @Operation.movzx _ .W8 (.reg (.low R _)) (.mem { base := some (.reg B), disp := .int64 o, .. }) =>
+        some (.load1 R B o.toBitVec.toNat)
+    | @Operation.movzx _ .W8 (.reg (.low R _)) (.reg (.low S _)) => some (.movzxReg R S)
+    | .sub (.reg (.low .rsp _)) (.imm (.int64 n)) => some (.subRsp n.toBitVec.toNat)
+    | .add (.reg (.low .rsp _)) (.imm (.int64 n)) => some (.addRsp n.toBitVec.toNat)
+    | .add _ _ => some (.binop .add)
+    | .sub _ _ => some (.binop .sub)
+    | .imul _ _ _ => some (.binop .mul)
+    | .and _ _ => some (.binop .and)
+    | .or _ _ => some (.binop .or)
+    | .xor _ _ => some (.binop .xor)
+    | .cmp _ _ => some .cmp
+    | .test _ _ => some .test
+    | .jcc cc l => some (.jcc cc l)
+    | .jmp (.rel (.sub (.label l) _)) => some (.jmp l)
+    | .call (.rel (.sub (.label l) _)) => some (.call l)
+    | .ret => some .ret
+    | _ => none
+  | .instr (.regular .W64 .W8 op) =>
+    match op with
+    | .cmp _ _ => some .probe
+    | .setcc cc _ => some (.setcc cc)
+    | .mov (.mem { base := some (.reg B), disp := .int64 o, .. }) (.regOrMem (.reg (.low R _))) =>
+        some (.store1 B o.toBitVec.toNat R)
+    | _ => none
+  | _ => none
+
+/-- The abstract machine: registers, bytes, the zero and carry flags if
+known, the directive index of `pc`, the pending boundary crossings, and
+whether the environment has control. -/
+structure AM where
+  regs : Reg64s
+  mem : Nat → Option (BitVec 8)
+  zf : Option Bool := none
+  cf : Option Bool := none
+  k : Nat
+  ctl : List Ctl
+  waiting : Bool
+
+/-- What the environment does when it has control. -/
+inductive EnvAct where
+  /-- Return `v` from the pending external call, touching nothing. -/
+  | ret (v : BitVec 64)
+  /-- Call the exported `f` with `args`, at stack pointer `sp` (the return
+  address `envRet` pushed there, every other register zero). -/
+  | call (f : String) (args : List (BitVec 64)) (sp : Nat)
+
+/-- The boundary data of the image, as the interpreter sees it. -/
+structure ABnd where
+  exts : List (String × Nat)
+  exported : String → Bool
+  envRet : String
+  stackLo : Nat
+  top : Nat
+
+structure ABnd.OK (I : Image) (B : ABnd) : Prop where
+  ext : ∀ g, I.extArity g = B.exts.lookup g
+  exp : ∀ f, B.exported f = true → I.exported f
+  env : I.envRet = B.envRet
+  lo : I.stackLo = B.stackLo
+  top : I.top = B.top
+
+def ABnd.bound (B : ABnd) : List Ctl → Nat
+  | .ext sv :: _ => sv.rsp.toNat
+  | _ => B.top
+
+theorem ABnd.bound_eq {I : Image} {B : ABnd} (h : B.OK I) (ctl : List Ctl) : X64.bound I ctl = B.bound ctl := by
+  match ctl with
+  | .ext _ :: _ => rfl
+  | .env _ :: _ => exact h.top
+  | [] => exact h.top
+
+instance (sv : Saved) (r : Reg64s) : Decidable (sv.Holds r) := by unfold Saved.Holds; infer_instance
+
+/-- Load the argument registers. -/
+def setArgs (r : Reg64s) (args : List (BitVec 64)) : Reg64s :=
+  (Codegen.argRegs.zip args).foldl (fun r x => r.set64 x.1 x.2) r
+
+def ccval (a : AM) : CondCode → Option Bool
+  | .z => a.zf
+  | .nz => a.zf.map (!·)
+  | .c => a.cf
+  | .nc => a.cf.map (!·)
+  | _ => none
+
+def NotEnv : List Ctl → Bool
+  | .env _ :: _ => false
+  | _ => true
+
+section
+variable (prog : Program) [WellFormedLayout prog]
+
+def findLabel (l : String) : Option Nat :=
+  (List.range prog.length).find? fun j => decide (prog[j]? = some (.label l))
+
+def findAddr (pc : Int64) : Option Nat :=
+  (List.range prog.length).find? fun j => decide (prog.toExecutable.addrOf j = pc)
+
+/-- One instruction, at index `a.k`. -/
+def aexec (a : AM) : AI → Option AM
+  | .movImm R v => some { a with regs := a.regs.set64 R v, k := a.k + 1 }
+  | .movReg R S => some { a with regs := a.regs.set64 R (a.regs.get64 S), k := a.k + 1 }
+  | .load8 R B off => (Flat.readBytes a.mem ((a.regs.get64 B).toNat + off) 8).map fun bs =>
+      { a with regs := a.regs.set64 R (Mem.ofBytes bs), k := a.k + 1 }
+  | .store8 B off R =>
+      if (Flat.readBytes a.mem ((a.regs.get64 B).toNat + off) 8).isSome ∧ (a.regs.get64 B).toNat + off + 8 ≤ 2 ^ 64 then
+        some { a with mem := writeF a.mem ((a.regs.get64 B).toNat + off) 8 (a.regs.get64 R).toInt, k := a.k + 1 }
+      else none
+  | .load1 R B off => (Flat.readBytes a.mem ((a.regs.get64 B).toNat + off) 1).map fun bs =>
+      { a with regs := a.regs.set64 R ((bs.headD 0).zeroExtend 64), k := a.k + 1 }
+  | .store1 B off R =>
+      if (Flat.readBytes a.mem ((a.regs.get64 B).toNat + off) 1).isSome ∧ (a.regs.get64 B).toNat + off + 1 ≤ 2 ^ 64 then
+        some { a with
+          mem := writeF a.mem ((a.regs.get64 B).toNat + off) 1 ((a.regs.get64 R).truncate 8).toInt, k := a.k + 1 }
+      else none
+  | .probe =>
+      if (Flat.readBytes a.mem (a.regs.get64 .rsp).toNat 1).isSome then
+        some { a with zf := none, cf := none, k := a.k + 1 }
+      else none
+  | .binop op =>
+      if op ≠ .eq ∧ op ≠ .ltu then
+        some { a with
+          regs := a.regs.set64 .rax (op.eval (a.regs.get64 .rax) (a.regs.get64 .rcx)), zf := none, cf := none,
+          k := a.k + 1 }
+      else none
+  | .subRsp n => some
+      { a with
+        regs := a.regs.set64 .rsp (a.regs.get64 .rsp - BitVec.ofNat 64 n), zf := none, cf := none,
+        k := a.k + 1 }
+  | .addRsp n => some
+      { a with
+        regs := a.regs.set64 .rsp (a.regs.get64 .rsp + BitVec.ofNat 64 n), zf := none, cf := none,
+        k := a.k + 1 }
+  | .cmp => some
+      { a with
+        zf := some (decide (a.regs.get64 .rax = a.regs.get64 .rcx)),
+        cf := some (decide ((a.regs.get64 .rax).toNat < (a.regs.get64 .rcx).toNat)), k := a.k + 1 }
+  | .setcc cc => (ccval a cc).map fun b =>
+      { a with regs := a.regs.set (.low .rax .W8) (BitVec.ofNat 8 b.toNat), k := a.k + 1 }
+  | .movzxReg R S => some
+      { a with regs := a.regs.set64 R (((a.regs.get64 S).extractLsb' 0 8).zeroExtend 64), k := a.k + 1 }
+  | .test => some { a with zf := some (decide (a.regs.get64 .rax = 0)), cf := none, k := a.k + 1 }
+  | .jcc cc l =>
+      match ccval a cc with
+      | some true => (findLabel prog l).map fun j => { a with k := j }
+      | some false => some { a with k := a.k + 1 }
+      | none => none
+  | .jmp l => (findLabel prog l).map fun j => { a with k := j }
+  | .call l =>
+      if (Flat.readBytes a.mem (a.regs.get64 .rsp - 8).toNat 8).isSome ∧ (a.regs.get64 .rsp - 8).toNat + 8 ≤ 2 ^ 64 then
+        (findLabel prog l).map fun j =>
+          { a with
+            regs := a.regs.set64 .rsp (a.regs.get64 .rsp - 8),
+            mem := writeF a.mem (a.regs.get64 .rsp - 8).toNat 8 (prog.toExecutable.addrOf (a.k + 1)).toBitVec.toInt,
+            k := j }
+      else none
+  | .ret =>
+      match Flat.readBytes a.mem (a.regs.get64 .rsp).toNat 8 with
+      | some bs => (findAddr prog (Int64.ofBitVec (Mem.ofBytes bs))).map fun j =>
+          { a with regs := a.regs.set64 .rsp (a.regs.get64 .rsp + 8), k := j }
+      | none => none
+
+/-- One step of the abstract machine: an instruction, a label, a crossing
+of the boundary, or the environment's next action. -/
+def astep (B : ABnd) (a : AM) (sc : List EnvAct) : Option (Option Event × AM × List EnvAct) :=
+  if a.waiting then
+    match sc, a.ctl with
+    | .ret v :: sc', .ext sv :: ctl' =>
+      match Flat.readBytes a.mem sv.rsp.toNat 8 with
+      | some bs =>
+        match findAddr prog (Int64.ofBitVec (Mem.ofBytes bs)) with
+        | some j =>
+          if sv.Holds { a.regs with rsp := sv.rsp } then
+            some (some (.extRet v [] []),
+              { a with
+                regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 }, zf := none, cf := none,
+                k := j, ctl := ctl', waiting := false }, sc')
+          else none
+        | none => none
+      | none => none
+    | .call f args sp :: sc', ctl =>
+      match findLabel prog f, findLabel prog B.envRet with
+      | some j, some je =>
+        let regs := setArgs { rsp := UInt64.ofNat sp } args
+        if NotEnv ctl = true ∧ B.exported f = true ∧ args.length ≤ 6 ∧ (regs.rsp.toNat + 8) % 16 = 0 ∧
+            B.stackLo ≤ regs.rsp.toNat ∧ regs.rsp.toNat + 8 ≤ B.bound ctl ∧
+            (Flat.readBytes a.mem regs.rsp.toNat 8).isSome ∧ regs.rsp.toNat + 8 ≤ 2 ^ 64 ∧
+            (argRegs regs).take args.length = args then
+          some (some (.callIn f args [] []),
+            { regs
+              mem := writeF a.mem regs.rsp.toNat 8 (prog.toExecutable.addrOf je).toBitVec.toInt
+              k := j, ctl := .env { Saved.of regs with rsp := regs.rsp + 8 } :: ctl, waiting := false }, sc')
+        else none
+      | _, _ => none
+    | _, _ => none
+  else
+    match prog[a.k]? with
+    | some (.label g) =>
+      if g = B.envRet then
+        match a.ctl with
+        | .env sv :: ctl' =>
+          if sv.Holds a.regs then some (some (.retOut a.regs.rax.toBitVec), { a with ctl := ctl', waiting := true }, sc)
+          else none
+        | _ => none
+      else
+        match B.exts.lookup g with
+        | some n =>
+          if n ≤ 6 ∧ (a.regs.rsp.toNat + 8) % 16 = 0 then
+            some (some (.extCall g ((argRegs a.regs).take n)),
+              { a with ctl := .ext (Saved.of a.regs) :: a.ctl, waiting := true }, sc)
+          else none
+        | none => some (none, { a with k := a.k + 1 }, sc)
+    | some d =>
+      match AI.decode d with
+      | some ai => if prog[a.k]? = some ai.enc then (aexec prog a ai).map fun a' => (none, a', sc) else none
+      | none => none
+    | none => none
+
+/-- Run `n` steps; at the end the environment must have control with
+nothing pending and the script used up. -/
+def arun (B : ABnd) : Nat → List EnvAct → AM → Option (List Event)
+  | 0, sc, a => if a.waiting = true ∧ a.ctl = [] ∧ sc = [] then some [] else none
+  | n + 1, sc, a =>
+    match astep prog B a sc with
+    | some (e, a', sc') => (arun B n sc' a').map (e.toList ++ ·)
+    | none => none
+
+end
+
+/-- The machine data agree with the abstract machine. -/
+structure DRel (a : AM) (d : MachineData) : Prop where
+  regs : d.regs = a.regs
+  mem : byte d.dmem = a.mem
+  df : d.df = false
+  zf : ∀ b, a.zf = some b → d.status.zf = b
+  cf : ∀ b, a.cf = some b → d.status.cf = b
+
+def ARel (prog : Program) [WellFormedLayout prog] (a : AM) (x : XState) : Prop :=
+  ∃ d, DRel a d ∧
+    if a.waiting then ∃ pc, x = .wait ⟨d, pc⟩ a.ctl else x = .run ⟨d, prog.toExecutable.addrOf a.k⟩ a.ctl
+
+/-- From `x`, some run with trace `tr` ends in a final state. -/
+def Fin (I : Image) (tr : List Event) (x : XState) : Prop :=
+  ∃ t, Star (X64.lts I) x tr t ∧ (X64.lts I).final t
+
+theorem ccval_sound {a : AM} {d : MachineData} (hd : DRel a d) {cc : CondCode} {b : Bool} (h : ccval a cc = some b) :
+    cc.interp d.status = b := by
+  cases cc <;> simp only [ccval, reduceCtorEq] at h
+  · exact hd.cf b h
+  · obtain ⟨b', h', rfl⟩ := Option.map_eq_some_iff.mp h; simp [CondCode.interp, hd.cf b' h']
+  · exact hd.zf b h
+  · obtain ⟨b', h', rfl⟩ := Option.map_eq_some_iff.mp h; simp [CondCode.interp, hd.zf b' h']
+
+theorem findLabel_sound {prog : Program} [WellFormedLayout prog] {l : String} {j : Nat}
+    (h : findLabel prog l = some j) : prog[j]? = some (.label l) := by
+  have := List.find?_some h; simpa using this
+
+theorem findAddr_sound {prog : Program} [WellFormedLayout prog] {pc : Int64} {j : Nat}
+    (h : findAddr prog pc = some j) : prog.toExecutable.addrOf j = pc := by
+  have := List.find?_some h; simpa using this
+
+theorem binop_enc {op : BinOp} (h : op ≠ .eq ∧ op ≠ .ltu) : Codegen.binop op = [(AI.binop op).enc] := by
+  cases op <;> simp_all [Codegen.binop, AI.enc]
+
+section
+variable {I : Image} {prog : Program} [l : WellFormedLayout prog]
+
+theorem fin_of {a' : AM} {tr : List Event} (hc : ∀ x', ARel prog a' x' → Fin I tr x') (hw : a'.waiting = false)
+    {d : MachineData} (hd : DRel a' d) : Fin I tr (.run ⟨d, prog.toExecutable.addrOf a'.k⟩ a'.ctl) :=
+  hc _ ⟨d, hd, by simp [hw]⟩
+
+theorem DRel.setRegs {a a' : AM} {d : MachineData} (hd : DRel a d) {d' : MachineData} (hr : d'.regs = a'.regs)
+    (hm' : a'.mem = a.mem) (hz : a'.zf = none) (hc : a'.cf = none) (hm : d'.dmem = d.dmem) (hdf : d'.df = d.df) :
+    DRel a' d' :=
+  ⟨hr, (by rw [hm, hm']; exact hd.mem), hdf.trans hd.df, fun _ h => (by rw [hz] at h; cases h),
+    fun _ h => (by rw [hc] at h; cases h)⟩
+
+theorem addr_label (hG : Good I prog) {j : Nat} {g : String} (hj : prog[j]? = some (.label g)) :
+    I.addr g = some (prog.toExecutable.addrOf j) := by
+  unfold Image.addr; rw [hG.exe]; exact label_at hj
+
+/-- One abstract instruction is a step of the machine. -/
+theorem aexec_sound (hG : Good I prog) {a a' : AM} {ai : AI} (hk : prog[a.k]? = some ai.enc)
+    (h : aexec prog a ai = some a') (hrun : a.waiting = false) {d : MachineData} (hd : DRel a d) {tr : List Event}
+    (hc : ∀ x', ARel prog a' x' → Fin I tr x') : Fin I tr (.run ⟨d, prog.toExecutable.addrOf a.k⟩ a.ctl) := by
+  show Runs I a.ctl tr (X64.lts I).final ⟨d, prog.toExecutable.addrOf a.k⟩
+  letI := prog.toExecutable.labels
+  cases ai with
+  | movImm R v =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_movImm (hG.perm hk) ?_)
+    simp only [WpF]
+    exact fin_of hc hrun ⟨by rw [setReg64]; simp [hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+  | movReg R S =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_movReg (hG.perm hk) ?_)
+    simp only [WpF]
+    exact fin_of hc hrun ⟨by rw [setReg64]; simp [hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+  | load8 R B off =>
+    obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
+    refine runs_instr hG hk rfl (wp_load8 (bs := bs) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hbs) ?_)
+    simp only [WpF]
+    exact fin_of hc hrun ⟨by rw [setReg64]; simp [hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+  | store8 B off R =>
+    simp only [aexec] at h
+    split at h
+    · rename_i hcond
+      obtain ⟨hs, hA⟩ := hcond
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hs
+      refine runs_instr hG hk rfl (wp_store8 (old := old) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
+      simp only [WpF]
+      refine fin_of hc hrun ⟨hd.regs, ?_, hd.df, hd.zf, hd.cf⟩
+      rw [hd.regs]; exact byte_store_eq hd.mem hA
+    · cases h
+  | load1 R B off =>
+    obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
+    refine runs_instr hG hk rfl (wp_load1 (bs := bs) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hbs) ?_)
+    simp only [WpF]
+    exact fin_of hc hrun ⟨by rw [setReg64]; simp [hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+  | store1 B off R =>
+    simp only [aexec] at h
+    split at h
+    · rename_i hcond
+      obtain ⟨hs, hA⟩ := hcond
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hs
+      refine runs_instr hG hk rfl (wp_store1 (old := old) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
+      simp only [WpF]
+      refine fin_of hc hrun ⟨hd.regs, ?_, hd.df, hd.zf, hd.cf⟩
+      rw [hd.regs]; exact byte_store_eq hd.mem hA
+    · cases h
+  | probe =>
+    simp only [aexec] at h
+    split at h
+    · rename_i hs
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp hs
+      refine runs_instr hG hk rfl (wp_probe (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hbs) fun st => ?_)
+      simp only [WpF]
+      exact fin_of hc hrun ⟨hd.regs, hd.mem, hd.df, fun _ h => (by cases h), fun _ h => (by cases h)⟩
+    · cases h
+  | binop op =>
+    simp only [aexec] at h
+    split at h
+    · rename_i hop
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨i, hi⟩ : ∃ i, (AI.binop op).enc = .instr i := by
+        cases op <;> simp_all [AI.enc, Codegen.binop, i64]
+      have hk' := hk; rw [hi] at hk'
+      refine runs_instr hG hk' rfl ?_
+      rw [← hi]
+      refine binop_code op hop (hG.perm hk) (fun d' hd' => ?_) _ (binop_enc hop)
+      simp only [WpF]
+      exact fin_of hc hrun (hd.setRegs (by rw [hd'.1, hd.regs]) rfl rfl rfl hd'.2.1 hd'.2.2)
+    · cases h
+  | subRsp n =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_subRsp (hG.perm hk) fun d' hd' => ?_)
+    simp only [WpF]
+    exact fin_of hc hrun (hd.setRegs (by rw [hd'.1, hd.regs]) rfl rfl rfl hd'.2.1 hd'.2.2)
+  | addRsp n =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_addRsp (hG.perm hk) fun d' hd' => ?_)
+    simp only [WpF]
+    exact fin_of hc hrun (hd.setRegs (by rw [hd'.1, hd.regs]) rfl rfl rfl hd'.2.1 hd'.2.2)
+  | cmp =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_cmp (hG.perm hk) fun st hz hcf => ?_)
+    simp only [WpF]
+    rw [hd.regs] at hz hcf
+    refine fin_of hc hrun ⟨hd.regs, hd.mem, hd.df, fun b hb => ?_, fun b hb => ?_⟩
+    · cases hb; exact Bool.eq_iff_iff.mpr (by simpa using hz)
+    · cases hb; exact Bool.eq_iff_iff.mpr (by simpa using hcf)
+  | setcc cc =>
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp h
+    refine runs_instr hG hk rfl (wp_setcc (hG.perm hk) ?_)
+    simp only [WpF]
+    rw [ccval_sound hd hb]
+    exact fin_of hc hrun ⟨by simp [MachineData.setReg, hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+  | movzxReg R S =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_movzxReg (hG.perm hk) ?_)
+    simp only [WpF]
+    exact fin_of hc hrun ⟨by rw [setReg64]; simp [hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+  | test =>
+    simp only [aexec, Option.some.injEq] at h; subst h
+    refine runs_instr hG hk rfl (wp_test (hG.perm hk) fun st hz => ?_)
+    simp only [WpF]
+    rw [hd.regs] at hz
+    refine fin_of hc hrun ⟨hd.regs, hd.mem, hd.df, fun b hb => ?_, fun _ h => (by cases h)⟩
+    cases hb; exact Bool.eq_iff_iff.mpr (by simpa using hz)
+  | jcc cc lb =>
+    simp only [aexec] at h
+    refine runs_instr hG hk rfl (wp_jcc (hG.perm hk) ?_)
+    cases hcc : ccval a cc with
+    | none => rw [hcc] at h; cases h
+    | some b =>
+      rw [ccval_sound hd hcc]
+      cases b with
+      | true =>
+        rw [hcc] at h
+        obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp h
+        simp only [ite_true, WpF]
+        rw [label!_at (findLabel_sound hj)]
+        exact fin_of hc hrun ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩
+      | false =>
+        rw [hcc] at h; simp only [Option.some.injEq] at h; subst h
+        simp only [Bool.false_eq_true, ite_false, WpF]
+        exact fin_of hc hrun ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩
+  | jmp lb =>
+    obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp h
+    refine runs_instr hG hk rfl (wp_jmp (hG.perm hk) ?_)
+    simp only [WpF]
+    rw [label!_at (findLabel_sound hj)]
+    exact fin_of hc hrun ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩
+  | call lb =>
+    simp only [aexec] at h
+    split at h
+    · rename_i hcond
+      obtain ⟨hs, hA⟩ := hcond
+      obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hs
+      refine runs_instr hG hk rfl (wp_call (old := old) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
+      simp only [WpF]
+      rw [label!_at (findLabel_sound hj)]
+      refine fin_of hc hrun ⟨by simp [hd.regs], ?_, hd.df, hd.zf, hd.cf⟩
+      rw [hd.regs]; exact byte_store_eq hd.mem hA
+    · cases h
+  | ret =>
+    simp only [aexec] at h
+    split at h
+    · rename_i bs hbs
+      obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp h
+      refine runs_instr hG hk rfl (wp_ret (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hbs) ?_)
+      simp only [WpF]
+      rw [← findAddr_sound hj]
+      exact fin_of hc hrun ⟨by simp [hd.regs], hd.mem, hd.df, hd.zf, hd.cf⟩
+    · cases h
+
+/-- One step of the abstract machine is a step of the machine, or (at a
+label) none. -/
+theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc sc' : List EnvAct}
+    {e : Option Event} (h : astep prog B a sc = some (e, a', sc')) {x : XState} (hx : ARel prog a x)
+    {tr : List Event} (hc : ∀ x', ARel prog a' x' → Fin I tr x') : Fin I (e.toList ++ tr) x := by
+  obtain ⟨d, hd, hx⟩ := hx
+  unfold astep at h
+  by_cases hw : a.waiting = true
+  · simp only [hw, ↓reduceIte] at h hx
+    obtain ⟨pc, rfl⟩ := hx
+    split at h
+    · -- the environment returns
+      rename_i v sc'' sv ctl' hctl
+      split at h
+      · rename_i bs hbs
+        split at h
+        · rename_i j hj
+          split at h
+          · rename_i hH
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            let d' : MachineData := { d with regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 } }
+            have hstep := X64.Step.extRet (I := I) (s := ⟨d, pc⟩) (sv := sv) (ctl := ctl') (v := v) (r := [])
+              (w := []) (m' := d.dmem) (d' := d') (ra := Mem.ofBytes bs) (fun _ h => by cases h)
+              ⟨_, .nil, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+              (by rw [load64_cat8, hd.mem, hbs]; rfl) rfl hH rfl rfl hd.df
+            rw [← findAddr_sound hj] at hstep
+            obtain ⟨t, ht, hf⟩ := hc (.run ⟨d', prog.toExecutable.addrOf j⟩ ctl')
+              ⟨d', ⟨rfl, hd.mem, hd.df, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩
+            rw [hctl]
+            exact ⟨t, .step hstep ht, hf⟩
+          · cases h
+        · cases h
+      · cases h
+    · -- the environment calls in
+      rename_i f args sp sc''
+      split at h
+      · rename_i j je hj hje
+        split at h
+        · rename_i hcond
+          obtain ⟨hne, hexp, hlen, hal, hlo, hhi, hmapped, hA, hargs⟩ := hcond
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          generalize hregs : setArgs { rsp := UInt64.ofNat sp } args = regs at *
+          obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hmapped
+          let ret := prog.toExecutable.addrOf je
+          let m' := Mem.storeInt d.dmem (BitVec.ofNat 64 regs.rsp.toNat) 8 ret.toBitVec.toInt
+          have hkeep := MemKeeps.store8 (lo := I.stackLo) (hi := X64.bound I a.ctl) (m := d.dmem) ret.toBitVec
+            (by rw [hd.mem]; exact hold) hA
+            (by rw [hB.lo]; exact hlo) (by rw [ABnd.bound_eq hB]; exact hhi)
+          have hstep := X64.Step.callIn (I := I) (s := ⟨d, pc⟩) (ctl := a.ctl) (f := f) (args := args) (r := [])
+            (w := []) (m' := m') (d' := { regs, dmem := m' }) (pc := prog.toExecutable.addrOf j) (ret := ret)
+            (fun sv ctl' he => by rw [he] at hne; simp [NotEnv] at hne) (hB.exp f hexp) (addr_label hG (findLabel_sound hj))
+            (by rw [hB.env]; exact addr_label hG (findLabel_sound hje)) hlen (fun _ h => by cases h)
+            ⟨_, .nil, fun x => ⟨(hkeep x).2, fun _ => (hkeep x).1⟩⟩ hal (by rw [hB.lo]; exact hlo)
+            (by rw [ABnd.bound_eq hB]; exact hhi)
+            (by rw [load64_cat8, readBytes_storeInt8 _ _ _ hA]; simp [ofBytes_bytesOf]) hargs rfl rfl
+          obtain ⟨t, ht, hf⟩ := hc (.run ⟨{ regs, dmem := m' }, prog.toExecutable.addrOf j⟩
+              (.env { Saved.of regs with rsp := regs.rsp + 8 } :: a.ctl)) ⟨{ regs, dmem := m' },
+            ⟨rfl, byte_store_eq hd.mem hA, rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩
+          exact ⟨t, .step hstep ht, hf⟩
+        · cases h
+      · cases h
+    · cases h
+  · have hw' : a.waiting = false := by simpa using hw
+    simp only [hw', Bool.false_eq_true, ↓reduceIte] at h hx
+    subst hx
+    split at h
+    · rename_i g hk
+      split at h
+      · -- return to the environment
+        rename_i hg
+        split at h
+        · rename_i sv ctl' hctl
+          split at h
+          · rename_i hH
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have hstep := X64.Step.retOut (I := I) (s := ⟨d, prog.toExecutable.addrOf a.k⟩) (sv := sv) (ctl := ctl')
+              (by rw [hB.env, ← hg]; exact addr_label hG hk) (by rw [hd.regs]; exact hH) hd.df
+            obtain ⟨t, ht, hf⟩ := hc (.wait ⟨d, prog.toExecutable.addrOf a.k⟩ ctl')
+              ⟨d, ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩, by simp⟩
+            rw [← hctl] at hstep
+            rw [hd.regs] at hstep
+            exact ⟨t, .step hstep ht, hf⟩
+          · cases h
+        · cases h
+      · split at h
+        · -- a call out
+          rename_i hg n hn
+          split at h
+          · rename_i hcond
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have hstep := X64.Step.extCall (I := I) (s := ⟨d, prog.toExecutable.addrOf a.k⟩) (ctl := a.ctl) (g := g)
+              (n := n) (by rw [hB.ext]; exact hn) hcond.1 (addr_label hG hk) (by rw [hd.regs]; exact hcond.2) hd.df
+            obtain ⟨t, ht, hf⟩ := hc (.wait ⟨d, prog.toExecutable.addrOf a.k⟩ (.ext (Saved.of a.regs) :: a.ctl))
+              ⟨d, ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩, by simp⟩
+            rw [hd.regs] at hstep
+            exact ⟨t, .step hstep ht, hf⟩
+          · cases h
+        · -- a label: no step
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          have := fin_of hc rfl ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩ (d := d)
+          rwa [label_pc hk] at this
+    · rename_i dd hk hnl
+      split at h
+      · rename_i ai hai
+        split at h
+        · rename_i henc
+          obtain ⟨a'', ha'', he⟩ := Option.map_eq_some_iff.mp h
+          simp only [Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl, rfl⟩ := he
+          exact aexec_sound hG henc ha'' hw' hd hc
+        · cases h
+      · cases h
+    · cases h
+
+/-- **Soundness of the checker.** If `arun` returns a trace, the machine
+has a complete run with that trace from any state the start agrees with. -/
+theorem arun_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) :
+    ∀ (n : Nat) {sc : List EnvAct} {a : AM} {tr : List Event}, arun prog B n sc a = some tr →
+      ∀ {x : XState}, ARel prog a x → Fin I tr x := by
+  intro n
+  induction n with
+  | zero =>
+    intro sc a tr h x hx
+    simp only [arun] at h
+    split at h
+    · rename_i hcond
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨d, hd, hx⟩ := hx
+      simp only [hcond.1, ↓reduceIte] at hx
+      obtain ⟨pc, rfl⟩ := hx
+      rw [hcond.2.1]
+      exact ⟨_, .refl _, trivial⟩
+    · cases h
+  | succ n ih =>
+    intro sc a tr h x hx
+    simp only [arun] at h
+    split at h
+    · rename_i e a' sc' hs
+      obtain ⟨tr', htr, rfl⟩ := Option.map_eq_some_iff.mp h
+      exact astep_sound hG hB hs hx fun x' hx' => ih htr hx'
+    · cases h
+
+end
 
 end VerifiedCC.Spike.CodegenProof
