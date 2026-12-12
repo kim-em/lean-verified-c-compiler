@@ -207,6 +207,15 @@ At every transfer of control to the environment,
 everything reachable from the passed values and from shared memory is
 shared, and exposed (`ExposeClosure`).
 
+*What reaches the environment* (`Mem.Reachable`, `Mem.PtrBlock`). Only
+live blocks are shared. A block is reachable when one of the passed values
+or a value stored in shared memory designates it:
+* a pointer designates the block of its provenance (as read by
+  `Mem.norm`). An unresolved ambiguous pointer `amb A B i` designates both
+  candidates: the environment's first use may tell them apart either way
+  (subtracting one selects `A`, an access selects `B`), so the boundary
+  crossing is not a pick, and both are shared.
+
 *Sharing is not exposure.* Each block has two flags. `exposed` is TS 6010
 exposure: it governs which blocks an integer-to-pointer cast by the unit
 can find, and a pointer-to-integer cast (or reading a pointer's bytes as
@@ -437,3 +446,11 @@ Third review of the spike (PR #6):
   free-stack use comes first on the flat and x86 machines. This changes the
   x86 event format and `X64.EnvMem` (human review; `docs/TARGET-SEMANTICS.md`):
   `ReadsOK` and `ApplyWrites` are replaced by `X64.Accesses`.
+
+Fourth review of the spike (PR #6):
+
+* An unresolved `amb A B i` passed to the environment shared only `B`, so
+  an environment that subtracted one from the address it received and read
+  `A`'s last byte was classed as a contract violation, excusing the rest of
+  the target's trace. Both candidates are now shared (*What reaches the
+  environment*; `amb_escape_both`).

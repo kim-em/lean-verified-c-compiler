@@ -43,7 +43,7 @@ into it. -/
 inductive ExportReach (P : Prog) (genv : String → Option BlockId) (m₀ : Mem) : BlockId → Prop
   | root {g b} : g ∈ P.globals → g.exported = true → genv g.name = some b → ExportReach P genv m₀ b
   | frag {b' blk' i p j b} : ExportReach P genv m₀ b' → m₀.blocks b' = some blk' → i < blk'.size →
-      blk'.contents i = .frag p j → Mem.Reachable.PtrBlock (m₀.norm p) b → ExportReach P genv m₀ b
+      blk'.contents i = .frag p j → Mem.PtrBlock (m₀.norm p) b → ExportReach P genv m₀ b
 
 /-- The conditions on initial states, before any step.
 

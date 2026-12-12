@@ -191,15 +191,21 @@ to an integer by the unit) is not accessible to the environment. -/
 def SharedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Prop :=
   m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some base ∧ base ≤ a ∧ a < base + blk.size
 
-/-- A block is reachable by the environment: its pointer is among `roots`,
-or stored in a shared live block. -/
+/-- The blocks a pointer's provenance designates (as interpreted by `norm`):
+its block, or either candidate of an unresolved ambiguous pointer. An
+unresolved `amb b₁ b₂ i` that reaches the environment lets it reach both
+candidates: the environment's first use may tell them apart either way
+(subtracting from it selects `b₁`, an access selects `b₂`). -/
+def PtrBlock (p : Ptr) (b : BlockId) : Prop :=
+  (∃ o, p = .blk b o) ∨ ∃ b₁ b₂ i, p = .amb b₁ b₂ i ∧ (b = b₁ ∨ b = b₂)
+
+/-- A live block is reachable by the environment: a pointer among `roots`,
+or stored in a shared live block, designates it (`PtrBlock`). -/
 def Reachable (m : Mem) (roots : List Ptr) (b : BlockId) : Prop :=
-  (∃ p ∈ roots, LivePtr m (m.norm p) ∧ PtrBlock (m.norm p) b) ∨
-  ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
-    i < blk'.size ∧ blk'.contents i = .frag p j ∧ LivePtr m (m.norm p) ∧ PtrBlock (m.norm p) b
-where
-  /-- The block a pointer's address belongs to. -/
-  PtrBlock (p : Ptr) (b : BlockId) : Prop := (∃ o, p = .blk b o) ∨ ∃ b₁ i, p = .amb b₁ b i
+  m.isAlive b ∧
+  ((∃ p ∈ roots, PtrBlock (m.norm p) b) ∨
+   ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
+    i < blk'.size ∧ blk'.contents i = .frag p j ∧ PtrBlock (m.norm p) b)
 
 /-- One step of the exposure closure: share (and expose) an unshared
 reachable block. -/

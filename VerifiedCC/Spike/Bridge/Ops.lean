@@ -464,12 +464,7 @@ def unexposed (m : Mem) : Nat :=
     | none => false).length
 
 theorem reachable_alive {m : Mem} {roots : List Ptr} {b : BlockId} (h : Mem.Reachable m roots b) :
-    m.isAlive b := by
-  have key : ∀ p, Mem.LivePtr m p → Mem.Reachable.PtrBlock p b → m.isAlive b := by
-    rintro p hl (⟨o, rfl⟩ | ⟨b₁, i, rfl⟩) <;> exact hl
-  rcases h with ⟨p, -, hl, hpb⟩ | ⟨-, -, -, p, -, -, -, -, -, -, hl, hpb⟩
-  · exact key _ hl hpb
-  · exact key _ hl hpb
+    m.isAlive b := h.1
 
 theorem unexposed_lt (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (he : blk.shared = false) :

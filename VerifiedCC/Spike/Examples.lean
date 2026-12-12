@@ -38,7 +38,9 @@ one of them would break here:
   (`no_step_after_mismatch`);
 * an unresolved ambiguous pointer `amb A B i` whose `B` dies before its
   first use is one past the end of `A`, consistently for every use
-  (`amb_norm_dead` to `amb_no_load`).
+  (`amb_norm_dead` to `amb_no_load`); passed to the environment while
+  unresolved, it lets the environment reach both candidates
+  (`amb_escape_both`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -88,12 +90,11 @@ local macro "place" : tactic => `(tactic| first
 
 /-- The exposure closure has nothing to do when no root is a pointer and no
 block is alive. -/
-theorem closure_dead {m : Mem} {roots : List Ptr} (hr : roots = [])
+theorem closure_dead {m : Mem} {roots : List Ptr} (_hr : roots = [])
     (h : ∀ b blk, m.blocks b = some blk → blk.alive = false) : Mem.ExposeClosure roots m m := by
   refine .done fun b blk hre _ => ?_
-  rcases hre with ⟨p, hp, -⟩ | ⟨b', blk', i, p, j, hb', hal, -⟩
-  · subst hr; cases hp
-  · rw [h b' blk' hb'] at hal; cases hal
+  obtain ⟨blk', hb', hal⟩ := hre.1
+  rw [h b blk' hb'] at hal; cases hal
 
 /-- The exposure closure has nothing to do in an empty memory. -/
 theorem closure_empty {roots : List Ptr} (hr : roots = []) : Mem.ExposeClosure roots Mem.empty Mem.empty :=
@@ -752,5 +753,21 @@ theorem amb_no_load (m' : Mem) (v : Val) : ¬ Mem.Load ambMem .u8 (.amb 0 1 0) m
   rintro ⟨hR, -, -⟩
   cases hR with
   | blk hb _ h1 _ => simp [ambMem] at hb; subst hb; simp [ambBlkA, Mem.Chunk.size, Mem.blockSize, ambMem] at h1
+
+/-! ### An unresolved ambiguous pointer reaching the environment -/
+
+/-- `ambMem` with `B` still alive: `amb 0 1 0` is unresolved, both
+candidates alive. -/
+def ambMemLive : Mem :=
+  { blocks := fun b => if b = 0 then some ambBlkA else if b = 1 then some { ambBlkB with alive := true, died := none }
+      else none,
+    next := 2, clock := 2, ambNext := 1 }
+
+/-- Passed to the environment, the unresolved pointer lets it reach both
+candidates: the environment may subtract one and read `A`'s last byte, or
+dereference it and read `B`. -/
+theorem amb_escape_both : Mem.Reachable ambMemLive [.amb 0 1 0] 0 ∧ Mem.Reachable ambMemLive [.amb 0 1 0] 1 :=
+  ⟨⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inl rfl⟩⟩⟩,
+   ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inr rfl⟩⟩⟩⟩
 
 end VerifiedCC.Spike.Examples
