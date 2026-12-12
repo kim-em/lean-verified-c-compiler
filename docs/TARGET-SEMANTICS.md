@@ -1,0 +1,92 @@
+# Target semantics
+
+Status: **draft from the milestone-2 spike; waits for human review.**
+The definitions described here are in `VerifiedCC/Target/Lift.lean` and
+`VerifiedCC/Target/X64.lean`. Changes to this file, or to those
+definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
+
+The target is Kraken's x86-64 instruction semantics (`Executable.step`,
+pinned in `docs/TOOLCHAIN.md`), lifted to an open process: the compiled
+unit runs among other code (the environment) that is described only by
+the System V calling convention and the trace events it exchanges with the
+unit. The spike covers code, data in one flat mapping, and a stack with a
+guard; `.rodata` permissions, TLS, the GOT and PLT, the symbol table and
+preemption come with milestones 3 and 6.
+
+## Lifting Kraken's effects (`Target/Lift.lean`)
+
+`Executable.step` returns an effect tree. `Target.Out P e o` is the
+relation "tree `e` can end in outcome `o` under permissions `P`":
+
+| Kraken effect | Outcome |
+|---|---|
+| `done s` | `next s` |
+| `undefined k` | every `k a`, for every value `a` (all machine choices) |
+| `require_read_access span k` | `k ()` if `P.read span`, else fault `noRead` |
+| `require_write_access span k` | `k ()` if `P.write span`, else fault `noWrite` |
+| `require_exec_access span k` | `k ()` if `P.exec span`, else fault `noExec` |
+| `gp_unaligned`, `divide_error`, `unaligned_sp` | faults `gpUnaligned`, `divide`, `unalignedSp` |
+| `nonmem_load`, `nonmem_store` | faults `unmappedLoad`, `unmappedStore` (no MMIO) |
+| `unimplemented msg` | `unimplemented msg`, kept apart from faults |
+
+Every tree has an outcome (`Out.exists`). With every access permitted, the
+successor states are exactly those Kraken's `Effects.All` constrains
+(`Out.all_of`).
+
+## The open process (`Target/X64.lean`)
+
+An `Image` gives the laid-out executable, the external functions and their
+integer-argument counts (at most six in the spike), the exported
+functions, the label `envRet` of the environment's return address, the
+code range `[codeLo, codeHi)` (execute permission), and the stack
+`[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`. Every mapped
+byte of data memory is readable and writable. Code is not in data memory.
+
+States: `run s ctl` (the unit executes), `wait s ctl` (the environment has
+control), `fault` (a guard fault). `ctl` is the stack of pending boundary
+crossings: `ext sv` (the unit called out; `sv` holds the callee-saved
+registers and `rsp` at the call) or `env sv` (the environment called in;
+`sv` must hold on return).
+
+Steps:
+
+- **exec.** At a `pc` that is not a boundary label and holds a sized
+  directive, take any `next` outcome of `Executable.step`.
+- **guard.** An unmapped load or store whose address is in the guard steps
+  to `fault`. This is the only permitted fault.
+- **extCall.** At the label of external `g` with `n` arguments, with
+  `rsp + 8 ≡ 0 (mod 16)` and the direction flag clear: emit
+  `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait.
+- **extRet v reads writes.** The reads must see mapped bytes. The writes
+  must hit mapped bytes and are applied; the free stack below the call's
+  `rsp` may hold anything afterwards (same bytes mapped). `rax = v`;
+  `rbx, rbp, r12–r15` as at the call; `rsp` the call's plus 8; the return
+  address is popped into `pc`; every other register, flag and vector
+  register is any value; the direction flag is clear.
+- **callIn f args reads writes.** For exported `f`, when no `env` frame is
+  on top: reads and writes as above, with the free stack below the bound
+  (the pending call's `rsp`, or `top`); the environment's `rsp` is any
+  value with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤`
+  bound, the return address `envRet` at `[rsp]`; the argument registers
+  hold `args`; every other register is any value.
+- **retOut.** At `envRet`, if the callee-saved registers and `rsp` are as
+  the environment left them and the direction flag is clear: emit
+  `retOut rax` and wait.
+
+Anything else leaves the machine stuck: another fault, an unimplemented
+instruction or data executed, `pc` at an address with only labels or no
+directive, a broken calling convention. Stuck target states count against
+the compiler (`Beh.Improves` admits them only after source UB).
+
+The final states are `wait s []`: the environment has control and no call
+is pending.
+
+## Known gaps (spike)
+
+- No scalar SSE in Kraken, so no floating point at the target yet
+  (decision 4 in the ledger; `lean-x86-64-asm` milestone 3).
+- One read-write data mapping; no `.rodata` permissions yet.
+- At most six integer arguments; no stack-passed arguments, no struct
+  returns.
+- The linked-image check (that the bytes assembled match the `Executable`
+  the theorem is about) is milestone 3.
