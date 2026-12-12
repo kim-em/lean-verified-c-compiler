@@ -23,3 +23,5 @@ import VerifiedCC.Spike.CodegenProof.Example
 import VerifiedCC.Spike.CodegenProof.Grow
 import VerifiedCC.Spike.CodegenProof.Sim
 import VerifiedCC.Spike.CodegenProof.Bnd
+import VerifiedCC.Spike.CodegenProof.Env
+import VerifiedCC.Spike.CodegenProof

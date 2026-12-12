@@ -814,10 +814,6 @@ def Mid (i : Nat) (t : XState) (s : Flat.FState) : Prop :=
   ∃ m ctl, t = .run m ctl ∧ ∃ Q stk, Reach1 I ctl stk Q i m ∧ (stk → SilentStuck fm P L s) ∧
     ∀ m', Q m' → Next fm P L I prog exts eret s (.run m' ctl)
 
-/-- The simulation relation. -/
-def Rel (i : Nat) (t : XState) (s : Flat.FState) : Prop :=
-  s = .wrong ∨ t = .fault ∨ Mid fm P L I prog exts eret i t s ∨ WaitRel P L I prog exts eret t s
-
 /-- What the boundary lemma provides for the source state `s` at code
 index `j`: the source silently reaches undefined behaviour, or the code
 runs, from every related machine state, to a `Next` state within a
