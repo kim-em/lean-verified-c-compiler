@@ -38,3 +38,4 @@ import VerifiedCC.Spike.EndToEnd
 import VerifiedCC.Spike.Examples
 import VerifiedCC.Spike.FlatExamples
 import VerifiedCC.Spike.CodegenProof.Exhaustion
+import VerifiedCC.Spike.WitnessProbes
