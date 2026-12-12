@@ -123,14 +123,419 @@ structure BSim (T : LTS τ ε) (S : LTS σ ε) where
 
 end VerifiedCC.Sem
 
+/-! ## Execution lemmas and the simulation theorem -/
+
 namespace VerifiedCC.Sem
 
-variable {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε}
+variable {σ τ ε : Type}
+
+theorem Star.trans {L : LTS σ ε} {a b c : σ} {t₁ t₂ : List ε}
+    (h₁ : Star L a t₁ b) (h₂ : Star L b t₂ c) : Star L a (t₁ ++ t₂) c := by
+  induction h₁ with
+  | refl => simpa using h₂
+  | step hs _ ih => rw [List.append_assoc]; exact Star.step hs (ih h₂)
+
+theorem Star.single {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) :
+    Star L a l.toList b := by
+  simpa using Star.step h (Star.refl b)
+
+theorem Plus.star {L : LTS σ ε} {a b : σ} {t : List ε} (h : Plus L a t b) : Star L a t b := by
+  cases h with | step hs hr => exact Star.step hs hr
+
+theorem Star.trans_plus {L : LTS σ ε} {a b c : σ} {t₁ t₂ : List ε}
+    (h₁ : Star L a t₁ b) (h₂ : Plus L b t₂ c) : Plus L a (t₁ ++ t₂) c := by
+  induction h₁ with
+  | refl => simpa using h₂
+  | step hs _ ih => rw [List.append_assoc]; exact Plus.step hs (ih h₂).star
+
+theorem InfExec.traceUpTo_zero {L : LTS σ ε} {s : σ} (x : InfExec L s) : x.traceUpTo 0 = [] := by
+  simp [InfExec.traceUpTo]
+
+theorem InfExec.traceUpTo_succ {L : LTS σ ε} {s : σ} (x : InfExec L s) (k : Nat) :
+    x.traceUpTo (k + 1) = x.traceUpTo k ++ (x.lbl k).toList := by
+  simp only [InfExec.traceUpTo, List.range_succ, List.filterMap_append]
+  congr 1
+
+
+theorem InfExec.traceUpTo_mono {L : LTS σ ε} {s : σ} (x : InfExec L s) {k n : Nat} (h : k ≤ n) :
+    x.traceUpTo k <+: x.traceUpTo n := by
+  induction n with
+  | zero => cases Nat.le_zero.mp h; exact List.prefix_refl _
+  | succ n ih =>
+    rcases Nat.lt_or_eq_of_le h with h | rfl
+    · rw [x.traceUpTo_succ]; exact (ih (by omega)).trans (List.prefix_append _ _)
+    · exact List.prefix_refl _
+
+theorem InfExec.length_traceUpTo_succ_le {L : LTS σ ε} {s : σ} (x : InfExec L s) (k : Nat) :
+    (x.traceUpTo (k + 1)).length ≤ (x.traceUpTo k).length + 1 := by
+  rw [x.traceUpTo_succ]; cases x.lbl k <;> simp
+
+theorem streamTake_length (tr : Nat → ε) (n : Nat) : (streamTake tr n).length = n := by
+  simp [streamTake]
+
+theorem streamTake_prefix (tr : Nat → ε) {m n : Nat} (h : m ≤ n) :
+    streamTake tr m <+: streamTake tr n := by
+  induction n with
+  | zero => cases Nat.le_zero.mp h; exact List.prefix_refl _
+  | succ n ih =>
+    rcases Nat.lt_or_eq_of_le h with h | rfl
+    · have : streamTake tr (n + 1) = streamTake tr n ++ [tr n] := by
+        simp [streamTake, List.range_succ]
+      rw [this]; exact (ih (by omega)).trans (List.prefix_append _ _)
+    · exact List.prefix_refl _
+
+theorem eq_streamTake_of_prefix {tr : Nat → ε} {p : List ε} {n : Nat} (h : p <+: streamTake tr n) :
+    p = streamTake tr p.length := by
+  have hl : p.length ≤ n := by simpa [streamTake_length] using h.length_le
+  have h' := streamTake_prefix tr hl
+  exact (List.prefix_of_prefix_length_le h h' (by simp [streamTake_length])).eq_of_length
+    (by simp [streamTake_length])
+
+/-- Finite executions with an explicit step count. -/
+inductive StarN (L : LTS σ ε) : Nat → σ → List ε → σ → Prop
+  | refl (s : σ) : StarN L 0 s [] s
+  | step {n : Nat} {s s' s'' : σ} {l : Option ε} {tr : List ε} :
+      L.step s l s' → StarN L n s' tr s'' → StarN L (n + 1) s (l.toList ++ tr) s''
+
+theorem Plus.starN {L : LTS σ ε} {a b : σ} {t : List ε} (h : Plus L a t b) :
+    ∃ n, StarN L (n + 1) a t b := by
+  have key : ∀ {a b t}, Star L a t b → ∃ n, StarN L n a t b := by
+    intro a b t h
+    induction h with
+    | refl s => exact ⟨0, .refl s⟩
+    | step hs _ ih => obtain ⟨n, hn⟩ := ih; exact ⟨n + 1, .step hs hn⟩
+  cases h with
+  | step hs hr => obtain ⟨n, hn⟩ := key hr; exact ⟨n, .step hs hn⟩
+
+theorem StarN.zero_inv {L : LTS σ ε} {a b : σ} {t : List ε} (h : StarN L 0 a t b) :
+    a = b ∧ t = [] := by
+  cases h; exact ⟨rfl, rfl⟩
+
+theorem StarN.succ_inv {L : LTS σ ε} {n : Nat} {a b : σ} {t : List ε} (h : StarN L (n + 1) a t b) :
+    ∃ p : Option ε × σ × List ε,
+      L.step a p.1 p.2.1 ∧ StarN L n p.2.1 p.2.2 b ∧ t = p.1.toList ++ p.2.2 := by
+  cases h with | step hs hr => exact ⟨(_, _, _), hs, hr, rfl⟩
+
+/-- `concatUpTo w n = w 0 ++ ⋯ ++ w (n - 1)`. -/
+def concatUpTo (w : Nat → List ε) : Nat → List ε
+  | 0 => []
+  | n + 1 => concatUpTo w n ++ w n
+
+namespace Flat
+
+/-- A position inside a concatenation of finite executions: in segment `m`,
+at state `u`, with `r + 1` steps and the events `rest` still to go. -/
+structure Cfg (σ ε : Type) where
+  m : Nat
+  r : Nat
+  u : σ
+  rest : List ε
+
+variable (L : LTS σ ε) (a : Nat → σ) (w : Nat → List ε) (rr : Nat → Nat)
+
+/-- One step of the concatenated execution. -/
+noncomputable def next (c : Cfg σ ε) : Option ε × Cfg σ ε :=
+  open Classical in
+  if h : ∃ p : Option ε × σ × List ε, L.step c.u p.1 p.2.1 ∧
+      StarN L c.r p.2.1 p.2.2 (a (c.m + 1)) ∧ c.rest = p.1.toList ++ p.2.2 then
+    if c.r = 0 then ((Classical.choose h).1, ⟨c.m + 1, rr (c.m + 1), a (c.m + 1), w (c.m + 1)⟩)
+    else ((Classical.choose h).1, ⟨c.m, c.r - 1, (Classical.choose h).2.1, (Classical.choose h).2.2⟩)
+  else (none, c)
+
+noncomputable def cfg : Nat → Cfg σ ε
+  | 0 => ⟨0, rr 0, a 0, w 0⟩
+  | k + 1 => (next L a w rr (cfg k)).2
+
+def Inv (c : Cfg σ ε) : Prop := StarN L (c.r + 1) c.u c.rest (a (c.m + 1))
+
+variable {L a w rr}
+
+theorem next_spec (hrr : ∀ m, StarN L (rr m + 1) (a m) (w m) (a (m + 1)))
+    (c : Cfg σ ε) (hc : Inv L a c) :
+    L.step c.u (next L a w rr c).1 (next L a w rr c).2.u ∧ Inv L a (next L a w rr c).2 ∧
+    (c.r = 0 → (next L a w rr c).2.m = c.m + 1 ∧ (next L a w rr c).2.rest = w (c.m + 1) ∧
+      c.rest = (next L a w rr c).1.toList) ∧
+    (c.r ≠ 0 → (next L a w rr c).2.m = c.m ∧ (next L a w rr c).2.r = c.r - 1 ∧
+      c.rest = (next L a w rr c).1.toList ++ (next L a w rr c).2.rest) := by
+  unfold next
+  split
+  next h =>
+    have hs := Classical.choose_spec h
+    generalize Classical.choose h = p at hs
+    obtain ⟨h1, h2, h3⟩ := hs
+    split
+    next hr =>
+      rw [hr] at h2
+      obtain ⟨hu, hrest⟩ := h2.zero_inv
+      exact ⟨hu ▸ h1, hrr _, fun _ => ⟨rfl, rfl, by simp [h3, hrest]⟩, fun h => absurd hr h⟩
+    next hr =>
+      refine ⟨h1, ?_, fun h => absurd h hr, fun _ => ⟨rfl, rfl, h3⟩⟩
+      show StarN L (c.r - 1 + 1) _ _ _
+      rw [Nat.sub_add_cancel (Nat.pos_of_ne_zero hr)]; exact h2
+  next h => exact absurd (StarN.succ_inv hc) h
+
+theorem cfg_inv (hrr : ∀ m, StarN L (rr m + 1) (a m) (w m) (a (m + 1))) :
+    ∀ k, Inv L a (cfg L a w rr k)
+  | 0 => hrr 0
+  | k + 1 => (next_spec hrr _ (cfg_inv hrr k)).2.1
+
+/-- The concatenated infinite execution. -/
+noncomputable def exec (hrr : ∀ m, StarN L (rr m + 1) (a m) (w m) (a (m + 1))) :
+    InfExec L (a 0) where
+  st k := (cfg L a w rr k).u
+  lbl k := (next L a w rr (cfg L a w rr k)).1
+  start := rfl
+  steps k := (next_spec hrr _ (cfg_inv hrr k)).1
+
+end Flat
+namespace Flat
+variable {L : LTS σ ε} {a : Nat → σ} {w : Nat → List ε} {rr : Nat → Nat}
+
+theorem exec_trace (hrr : ∀ m, StarN L (rr m + 1) (a m) (w m) (a (m + 1))) (k : Nat) :
+    (exec hrr).traceUpTo k ++ (cfg L a w rr k).rest = concatUpTo w ((cfg L a w rr k).m + 1) := by
+  induction k with
+  | zero => simp [InfExec.traceUpTo_zero, cfg, concatUpTo]
+  | succ k ih =>
+    obtain ⟨-, -, h0, h1⟩ := next_spec hrr _ (cfg_inv hrr k)
+    rw [InfExec.traceUpTo_succ]
+    show _ ++ (next L a w rr (cfg L a w rr k)).1.toList ++ (next L a w rr (cfg L a w rr k)).2.rest =
+      concatUpTo w ((next L a w rr (cfg L a w rr k)).2.m + 1)
+    by_cases hr : (cfg L a w rr k).r = 0
+    · obtain ⟨hm, hrest, hl⟩ := h0 hr
+      rw [hm, hrest, ← hl, ih]; rfl
+    · obtain ⟨hm, -, hl⟩ := h1 hr
+      rw [hm, List.append_assoc, ← hl, ih]
+
+theorem cfg_advance (hrr : ∀ m, StarN L (rr m + 1) (a m) (w m) (a (m + 1))) :
+    ∀ r k, (cfg L a w rr k).r = r →
+      ∃ k', (cfg L a w rr k').m = (cfg L a w rr k).m + 1 ∧
+        (cfg L a w rr k').rest = w ((cfg L a w rr k).m + 1) := by
+  intro r
+  induction r with
+  | zero =>
+    intro k hr
+    obtain ⟨hm, hrest, -⟩ := (next_spec hrr _ (cfg_inv hrr k)).2.2.1 hr
+    exact ⟨k + 1, hm, hrest⟩
+  | succ r ih =>
+    intro k hr
+    obtain ⟨hm, hr', -⟩ := (next_spec hrr _ (cfg_inv hrr k)).2.2.2 (by omega)
+    obtain ⟨k', h1, h2⟩ := ih (k + 1) (by show (next L a w rr _).2.r = r; omega)
+    have : (cfg L a w rr (k + 1)).m = (cfg L a w rr k).m := hm
+    exact ⟨k', by rw [h1, this], by rw [h2, this]⟩
+
+theorem cfg_reach (hrr : ∀ m, StarN L (rr m + 1) (a m) (w m) (a (m + 1))) :
+    ∀ M, ∃ k, (cfg L a w rr k).m = M ∧ (cfg L a w rr k).rest = w M
+  | 0 => ⟨0, rfl, rfl⟩
+  | M + 1 => by
+    obtain ⟨k, hm, -⟩ := cfg_reach hrr M
+    obtain ⟨k', h1, h2⟩ := cfg_advance hrr _ k rfl
+    exact ⟨k', by rw [h1, hm], by rw [h2, hm]⟩
+
+end Flat
+
+/-- Infinitely many `Plus` segments concatenate to an infinite execution. -/
+theorem InfExec.flatten {L : LTS σ ε} {s₀ : σ} (a : Nat → σ) (w : Nat → List ε) (h₀ : a 0 = s₀)
+    (h : ∀ n, Plus L (a n) (w n) (a (n + 1))) :
+    ∃ y : InfExec L s₀, (∀ M, ∃ k, y.traceUpTo k = concatUpTo w M) ∧
+      (∀ k, ∃ M, y.traceUpTo k <+: concatUpTo w M) := by
+  have hrr : ∀ m, StarN L (Classical.choose (h m).starN + 1) (a m) (w m) (a (m + 1)) :=
+    fun m => Classical.choose_spec (h m).starN
+  subst h₀
+  refine ⟨Flat.exec hrr, fun M => ?_, fun k => ⟨_, _, Flat.exec_trace hrr k⟩⟩
+  obtain ⟨k, hm, hrest⟩ := Flat.cfg_reach hrr M
+  refine ⟨k, List.append_cancel_right (bs := w M) ?_⟩
+  have := Flat.exec_trace hrr k
+  rw [hm, hrest] at this
+  rw [this, concatUpTo]
+
+theorem InfExec.length_traceUpTo_le {L : LTS σ ε} {s : σ} (x : InfExec L s) (k : Nat) :
+    (x.traceUpTo k).length ≤ k := by
+  induction k with
+  | zero => simp [x.traceUpTo_zero]
+  | succ k ih => have := x.length_traceUpTo_succ_le k; omega
+
+/-- Traces grow by at most one event per step, so every length up to the
+current one is attained. -/
+theorem InfExec.exists_traceUpTo_length {L : LTS σ ε} {s : σ} (x : InfExec L s) {N : Nat} :
+    ∀ {k}, N ≤ (x.traceUpTo k).length →
+      ∃ k', (x.traceUpTo k').length = N ∧ x.traceUpTo k' <+: x.traceUpTo k := by
+  intro k
+  induction k with
+  | zero => intro h; simp [x.traceUpTo_zero] at h; subst h; exact ⟨0, by simp [x.traceUpTo_zero], List.prefix_refl _⟩
+  | succ k ih =>
+    intro h
+    by_cases hN : N ≤ (x.traceUpTo k).length
+    · obtain ⟨k', h1, h2⟩ := ih hN
+      exact ⟨k', h1, h2.trans (x.traceUpTo_mono (Nat.le_succ k))⟩
+    · have := x.length_traceUpTo_succ_le k
+      have hmono := (x.traceUpTo_mono (Nat.le_succ k)).length_le
+      exact ⟨k + 1, by omega, List.prefix_refl _⟩
+
+theorem InfExec.traceUpTo_silent {L : LTS σ ε} {s : σ} (x : InfExec L s) (hx : ∀ n, x.lbl n = none) :
+    ∀ k, x.traceUpTo k = []
+  | 0 => x.traceUpTo_zero
+  | k + 1 => by rw [x.traceUpTo_succ, traceUpTo_silent x hx k, hx k]; rfl
+
+theorem Behaves.ub_of_silentUB {S : LTS σ ε} {s v : σ} {tr : List ε} (h : Star S s tr v)
+    (hu : SilentUB S v) : Behaves S s (.ub tr) := by
+  obtain ⟨v', h', hv⟩ := hu
+  simpa using Behaves.ub (h.trans h') hv
+
+variable {T : LTS τ ε} {S : LTS σ ε}
+
+/-- Finite target executions are matched, unless the source reaches UB
+after a prefix of the target trace. -/
+theorem BSim.star (sim : BSim T S) {i : Nat} {t t' : τ} {s : σ} {tr : List ε}
+    (h : sim.R i t s) (ht : Star T t tr t') :
+    (∃ p, p <+: tr ∧ Behaves S s (.ub p)) ∨ ∃ i' s', sim.R i' t' s' ∧ Star S s tr s' := by
+  induction ht generalizing i s with
+  | refl => exact Or.inr ⟨i, s, h, .refl s⟩
+  | @step t₁ t₂ t₃ l tr hs _ ih =>
+    rcases sim.step h hs with hu | ⟨i₁, s₁, h₁, hst⟩
+    · exact Or.inl ⟨[], List.nil_prefix, Behaves.ub_of_silentUB (.refl s) hu⟩
+    have hst : Star S s l.toList s₁ := hst.elim Plus.star And.left
+    rcases ih h₁ with ⟨p, hp, hb⟩ | ⟨i', s', h', hs'⟩
+    · cases hb with
+      | ub hstar hub =>
+        exact Or.inl ⟨l.toList ++ p, List.prefix_append_right_inj _ |>.mpr hp,
+          Behaves.ub (hst.trans hstar) hub⟩
+    · exact Or.inr ⟨i', s', h', hst.trans hs'⟩
+
+/-- From any related pair along an infinite target execution, the source
+eventually makes a `Plus` step (or silently reaches UB). -/
+theorem BSim.eventually_plus (sim : BSim T S) {t : τ} (x : InfExec T t) :
+    ∀ j n v, sim.R j (x.st n) v →
+      (∃ m seg v'', x.traceUpTo m = x.traceUpTo n ++ seg ∧ Star S v seg v'' ∧ SilentUB S v'') ∨
+      ∃ m seg j' v', n < m ∧ x.traceUpTo m = x.traceUpTo n ++ seg ∧ sim.R j' (x.st m) v' ∧
+        Plus S v seg v' := by
+  intro j
+  induction j using Nat.strongRecOn with
+  | ind j ih =>
+  intro n v h
+  rcases sim.step h (x.steps n) with hu | ⟨i', s', h', hp | ⟨hst, hlt⟩⟩
+  · exact Or.inl ⟨n, [], v, by simp, .refl v, hu⟩
+  · exact Or.inr ⟨n + 1, _, i', s', by omega, x.traceUpTo_succ n, h', hp⟩
+  · rcases ih i' hlt (n + 1) s' h' with ⟨m, seg, v'', ht, hs, hu⟩ | ⟨m, seg, j', v', hnm, ht, hR, hp⟩
+    · exact Or.inl ⟨m, _, v'', by rw [ht, x.traceUpTo_succ, List.append_assoc], hst.trans hs, hu⟩
+    · exact Or.inr ⟨m, _, j', v', by omega, by rw [ht, x.traceUpTo_succ, List.append_assoc], hR,
+        hst.trans_plus hp⟩
+
+/-- Infinite target executions are matched by infinite source executions
+with the same trace, unless the source reaches UB after a prefix of it. -/
+theorem BSim.inf (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) (x : InfExec T t) :
+    (∃ m, Behaves S s (.ub (x.traceUpTo m))) ∨
+    ∃ y : InfExec S s, (∀ k, ∃ n, y.traceUpTo k <+: x.traceUpTo n) ∧
+      (∀ N, ∃ k n, N ≤ n ∧ y.traceUpTo k = x.traceUpTo n) := by
+  by_cases hA : ∃ m v'', Star S s (x.traceUpTo m) v'' ∧ SilentUB S v''
+  · obtain ⟨m, v'', hs, hu⟩ := hA
+    exact Or.inl ⟨m, Behaves.ub_of_silentUB hs hu⟩
+  refine Or.inr ?_
+  -- Checkpoints `(n, j, v)`: target position, index, source state.
+  let Good : Nat × Nat × σ → Prop := fun c =>
+    sim.R c.2.1 (x.st c.1) c.2.2 ∧ Star S s (x.traceUpTo c.1) c.2.2
+  let Next : Nat × Nat × σ → (Nat × Nat × σ) × List ε → Prop := fun c q =>
+    c.1 < q.1.1 ∧ x.traceUpTo q.1.1 = x.traceUpTo c.1 ++ q.2 ∧
+      sim.R q.1.2.1 (x.st q.1.1) q.1.2.2 ∧ Plus S c.2.2 q.2 q.1.2.2
+  have hnext : ∀ c, ∃ q, Good c → Next c q := by
+    rintro ⟨n, j, v⟩
+    by_cases hg : Good (n, j, v)
+    · obtain ⟨hR, hst⟩ := hg
+      rcases sim.eventually_plus x j n v hR with ⟨m, seg, v'', ht, hs, hu⟩ |
+          ⟨m, seg, j', v', hnm, ht, hR', hp⟩
+      · exact absurd ⟨m, v'', by rw [ht]; exact hst.trans hs, hu⟩ hA
+      · exact ⟨((m, j', v'), seg), fun _ => ⟨hnm, ht, hR', hp⟩⟩
+    · exact ⟨((n, j, v), []), fun h => absurd h hg⟩
+  obtain ⟨f, hf⟩ := Classical.axiomOfChoice hnext
+  obtain ⟨seq, h0, hsucc⟩ : ∃ seq : Nat → Nat × Nat × σ,
+      seq 0 = (0, i, s) ∧ ∀ k, seq (k + 1) = (f (seq k)).1 :=
+    ⟨fun k => Nat.rec (0, i, s) (fun _ c => (f c).1) k, rfl, fun _ => rfl⟩
+  have hgood : ∀ k, Good (seq k) := by
+    intro k
+    induction k with
+    | zero =>
+      rw [h0]
+      show sim.R i (x.st 0) s ∧ Star S s (x.traceUpTo 0) s
+      rw [x.start, x.traceUpTo_zero]; exact ⟨h, .refl s⟩
+    | succ k ih =>
+      obtain ⟨-, ht, hR, hp⟩ := hf _ ih
+      rw [hsucc]
+      exact ⟨hR, by rw [ht]; exact ih.2.trans hp.star⟩
+  have hplus : ∀ k, Plus S (seq k).2.2 (f (seq k)).2 (seq (k + 1)).2.2 := by
+    intro k; rw [hsucc]; exact (hf _ (hgood k)).2.2.2
+  have hcat : ∀ k, x.traceUpTo (seq k).1 = concatUpTo (fun k => (f (seq k)).2) k ∧ k ≤ (seq k).1 := by
+    intro k
+    induction k with
+    | zero => rw [h0]; exact ⟨x.traceUpTo_zero, Nat.le_refl 0⟩
+    | succ k ih =>
+      obtain ⟨hlt, ht, -⟩ := hf _ (hgood k)
+      rw [hsucc]
+      exact ⟨by rw [ht, ih.1]; rfl, by omega⟩
+  obtain ⟨y, hy1, hy2⟩ := InfExec.flatten (fun k => (seq k).2.2) (fun k => (f (seq k)).2)
+    (by rw [h0]) hplus
+  refine ⟨y, fun k => ?_, fun N => ?_⟩
+  · obtain ⟨M, hM⟩ := hy2 k
+    exact ⟨(seq M).1, (hcat M).1 ▸ hM⟩
+  · obtain ⟨k, hk⟩ := hy1 N
+    exact ⟨k, (seq N).1, (hcat N).2, (hcat N).1 ▸ hk⟩
 
 /-- **The simulation theorem.** A backward simulation implies behaviour
 refinement from every related pair of states. -/
 theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) :
     Refines T t S s := by
-  sorry
+  intro bt hb
+  cases hb with
+  | @term tr t' hst hf =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    rcases sim.final h' hf with hu | ⟨s'', hs'', hfin⟩
+    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+    · exact ⟨.term tr, by simpa using Behaves.term (hs'.trans hs'') hfin, Or.inl rfl⟩
+  | @ub tr t' hst hu =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    · exact ⟨_, Behaves.ub_of_silentUB hs' (sim.ub h' hu), Or.inl rfl⟩
+  | @stuck tr t' hst hstk =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    obtain ⟨hnf, -, hns⟩ := hstk
+    rcases sim.progress h' hnf with hu | ⟨l, t'', hstep⟩
+    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+    · exact absurd hstep (hns l t'')
+  | @diverge tr t' hst x hx =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    rcases sim.inf h' x with ⟨m, hub⟩ | ⟨y, hy1, -⟩
+    · rw [x.traceUpTo_silent hx] at hub
+      cases hub with
+      | ub hstar hu =>
+        exact ⟨_, by simpa using Behaves.ub (hs'.trans hstar) hu,
+          Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+    · have hy : ∀ n, y.lbl n = none := by
+        intro n
+        obtain ⟨n', hn'⟩ := hy1 (n + 1)
+        rw [x.traceUpTo_silent hx, List.prefix_nil, y.traceUpTo_succ, List.append_eq_nil_iff] at hn'
+        cases hl : y.lbl n with
+        | none => rfl
+        | some e => rw [hl] at hn'; simp at hn'
+      exact ⟨.diverge tr, Behaves.diverge hs' y hy, Or.inl rfl⟩
+  | @react tr x hx =>
+    rcases sim.inf h x with ⟨m, hub⟩ | ⟨y, -, hy2⟩
+    · refine ⟨_, hub, Or.inr ⟨_, rfl, ?_⟩⟩
+      show x.traceUpTo m = streamTake tr (x.traceUpTo m).length
+      obtain ⟨K, hK⟩ := hx m
+      have hc := List.prefix_of_prefix_length_le (x.traceUpTo_mono (Nat.le_max_left m K))
+        (x.traceUpTo_mono (Nat.le_max_right m K))
+        (by rw [hK, streamTake_length]; exact x.length_traceUpTo_le m)
+      rw [hK] at hc
+      exact eq_streamTake_of_prefix hc
+    · refine ⟨.react tr, Behaves.react y fun N => ?_, Or.inl rfl⟩
+      obtain ⟨K, hK⟩ := hx N
+      obtain ⟨k, n, hKn, hk⟩ := hy2 K
+      have hpre : x.traceUpTo K <+: y.traceUpTo k := hk ▸ x.traceUpTo_mono hKn
+      have hlen : (x.traceUpTo K).length = N := by rw [hK, streamTake_length]
+      obtain ⟨k', hk'len, hk'⟩ := y.exists_traceUpTo_length (hlen ▸ hpre.length_le)
+      refine ⟨k', ?_⟩
+      rw [← hK]
+      exact (List.prefix_of_prefix_length_le hk' hpre (by omega)).eq_of_length (by omega)
 
 end VerifiedCC.Sem
