@@ -287,7 +287,16 @@ per-pass records (pass name, nanoseconds) and peak RSS under
 compilers `per_pass` is `null`. Until `lean-cc` compiles C, this is
 exercised on the fixture: `--compile-time-only
 --compile-input=--fixture=two-unit/a` compiles that one argument instead of
-`sqlite3.c` (a testing option; such a result is not protocol-grade).
+`sqlite3.c` (a testing option; such a result is not protocol-grade). An
+input that names a file in the bench cache (the argument itself, or the
+value after its first `=`, as a path from the caller's directory, lexically
+or through symlinks) is verified, before anything is built, against the
+manifest record owning it (the first path component below
+`$BENCH_CACHE`): a modified cached file, or one no record owns, is refused
+like any other unverified input. An input outside the cache (a fixture, a
+repository file) needs no cache. An existing file named by a relative path
+is passed to the compiler as an absolute one, since the compile runs in its
+own directory.
 
 ## CoreMark and its run rules
 

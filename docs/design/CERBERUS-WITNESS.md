@@ -136,6 +136,26 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   cleanup, the cleanup would refuse to signal the group (whose id another
   process might by then have), as a runner error.
 
+  *Children and orphans.* The helper first resets SIGCHLD to its default
+  disposition: a launcher may start it with SIGCHLD ignored (`SIG_IGN` is
+  inherited across exec), and then Linux reaps exited children at once,
+  even with SIGCHLD blocked, so the run's leader would be gone before its
+  group is killed (the cleanup would refuse to signal the group, leaving
+  the leader's children running). The run inherits that default
+  disposition, not the launcher's `SIG_IGN`, so it does not depend on how
+  the helper was launched. The helper also makes itself a child subreaper
+  (`prctl(PR_SET_CHILD_SUBREAPER)`): every descendant of the run whose
+  parent exits is reparented to the helper. After killing the group and
+  reaping the leader, the helper kills (SIGKILL, by pid) and reaps each of
+  its children, listed from `/proc`, until none is left; an unreaped child's
+  pid cannot be reused, and a killed child's children are reparented to the
+  helper before it can be reaped, so this removes the whole remaining
+  tree, including processes that left the run's process group (`setsid`).
+  If the leader has been reaped too early (a bug; the group id may be
+  reused, so the group is not signalled) the same sweep still kills the
+  orphans before the runner error is reported. If `prctl` fails there is
+  no sweep, only the group kill.
+
   *Interruption.* The run is in its own session, so a Ctrl-C at the
   terminal reaches only the helper. Whatever ends the helper's wait (the
   bound, the run's exit, Ctrl-C, SIGTERM or SIGHUP to the helper, or any
@@ -194,7 +214,9 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
     unknown `status` or missing fields, a `blocked` execution, an `Error`
     record whose `msg` is missing, not a string, or empty or blank (the
     diagnostic is part of the recorded outcome, its first non-blank
-    line), an `Error` record next to others, non-contiguous `execution` indices, or all
+    line), an `Error` record next to others, `execution` indices that are not the
+    integers 0..n-1 (a lone record may omit its index, but one it has must
+    be 0), or all
     `Defined` with a non-zero exit. `-t` must be a positive integer.
     Each of these is reported for its probe and the remaining probes are
     still run. Any exception the helper does not diagnose (a bug, or
@@ -345,7 +367,16 @@ shell, so the group is killed by its id (the child is gone afterwards)
 and the run is a runner error by its status; a run reaped before the
 cleanup by the hook (`CERB_WITNESS_SELFTEST_RACE=reap-early`), which the
 cleanup refuses to signal (runner error) (with the earlier `poll()`-based
-check, both before-poll orderings above and the exiting shell fail); the helper sent SIGINT (as Ctrl-C does) and, separately,
+check, both before-poll orderings above and the exiting shell fail); the
+same early reap of a shell with a child `sleep` (runner error; the orphaned
+child is killed by the subreaper sweep); a run whose child leaves the
+process group (`setsid sleep`) and whose shell exits at once (the child is
+killed by the sweep); the helper launched with SIGCHLD ignored on a run
+whose shell exits before its child `sleep` (the shell is not auto-reaped,
+so the group, child included, is killed, and the run starts with SIGCHLD
+not ignored, its `SigIgn` bit 17 clear); a lone record with `"execution"`
+0 (accepted), 7, `true` or `"0"` (runner errors), a lone record without
+an index (accepted), and two records with indices 0, 2 (runner error); the helper sent SIGINT (as Ctrl-C does) and, separately,
 SIGTERM while it waits on a fake whose shell has started a child `sleep`
 (the shell and the child are both gone afterwards, exit 2), the same
 under a launcher that is a child subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`)

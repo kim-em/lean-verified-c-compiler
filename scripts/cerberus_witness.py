@@ -191,20 +191,71 @@ def unreaped(p):
     return True
 
 
+def own_children():
+    """The pids of this process's children, from /proc (each stays ours,
+    and its pid cannot be reused, until we reap it)."""
+    me, out = os.getpid(), []
+    for d in os.listdir('/proc'):
+        if not d.isdigit():
+            continue
+        try:
+            with open('/proc/%s/stat' % d) as f:
+                st = f.read()
+        except OSError:
+            continue
+        if int(st[st.rindex(')') + 2:].split()[1]) == me:
+            out.append(int(d))
+    return out
+
+
+def sweep_orphans():
+    """Kill and reap every child of this process until none is left. The
+    helper is a child subreaper (SUBREAPER), so every descendant of a run
+    whose parent has exited is reparented to it: once the run's leader is
+    reaped, whatever the run left behind (including processes that left
+    its process group, and the group's remaining members if the leader was
+    reaped too early) is a child of ours, signalled by its own pid, which
+    no other process can have while it is unreaped. A killed child's own
+    children are reparented to us before it can be reaped, so the loop
+    ends only when the whole tree is gone. The helper has no other
+    children at this point (host_accepts runs, and reaps, cc only later)."""
+    while True:
+        kids = own_children()
+        if not kids:
+            return
+        for k in kids:
+            try:
+                os.kill(k, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        for k in kids:
+            try:
+                os.waitpid(k, 0)
+            except ChildProcessError:
+                pass
+
+
 def kill_group(p):
     """SIGKILL P's process group, then reap P (called with WAITED blocked,
-    so no interruption can cut it short). This is the only place P is
-    reaped: everything before it checks P with waitid(WNOWAIT). If P has
-    been reaped all the same (a bug), its pid, and so the group id, may
-    have been reused, so the group is not signalled: a runner error."""
+    so no interruption can cut it short), then kill and reap what is left
+    (sweep_orphans, if the helper is a subreaper). This is the only place
+    P is reaped: everything before it checks P with waitid(WNOWAIT). If P
+    has been reaped all the same (a bug), its pid, and so the group id,
+    may have been reused, so the group is not signalled: the orphans are
+    swept (if the helper is a subreaper), and it is a runner error."""
     if not unreaped(p):
+        if SUBREAPER:
+            sweep_orphans()
         raise RunnerError('bug: the run (pid %d) was reaped before its process group was '
-                          'killed; not signalling the group, whose id may have been reused' % p.pid)
+                          'killed; not signalling the group, whose id may have been reused%s'
+                          % (p.pid, '; its orphans were killed' if SUBREAPER else ''))
     try:
         os.killpg(p.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     p.wait()
+    if SUBREAPER:
+        sweep_orphans()
 
 
 def run_cerberus(cmd, bound):
@@ -312,8 +363,14 @@ def classify(run, probe, bound):
         recs.append(r)
     if not recs:
         raise RunnerError('no result records (exit status %d)' % rc)
-    if len(recs) > 1 and [r.get('execution') for r in recs] != list(range(len(recs))):
-        raise RunnerError('execution indices are not 0..%d' % (len(recs) - 1))
+    # Several records carry indices 0..n-1 (ints, not booleans or floats);
+    # a lone record (the single-result format) may omit its index, but if
+    # it has one it must be 0.
+    idx = [r.get('execution', 0 if len(recs) == 1 else None) for r in recs]
+    if any(type(x) is not int for x in idx) or idx != list(range(len(recs))):
+        raise RunnerError('execution indices are not 0..%d' % (len(recs) - 1)
+                          if len(recs) > 1 else 'the lone record has execution index %r, not 0'
+                          % recs[0].get('execution'))
     outs = set()
     for r in recs:
         st, d = r.get('status'), r['details']
@@ -684,12 +741,38 @@ def on_signal(signum, _frame):
     raise Interrupted('interrupted by signal %d' % signum)
 
 
+# Whether this process is a child subreaper (set up by top).
+SUBREAPER = False
+
+
+def setup_children():
+    """SIGCHLD back to its default disposition, and the helper a child
+    subreaper. A launcher may start the helper with SIGCHLD ignored
+    (SIG_IGN is inherited across exec); then Linux reaps exited children
+    at once, even with SIGCHLD blocked, so the run's leader could vanish
+    before its group is killed (kill_group would then refuse to signal the
+    group, leaving the leader's children running), and waits would fail.
+    The run inherits SIG_DFL too (it is not the launcher's SIG_IGN given
+    back): the pinned Cerberus run does not depend on how the helper was
+    launched. PR_SET_CHILD_SUBREAPER (Linux 3.4+; if prctl fails, there is
+    no sweep) makes the run's orphans our children, so that sweep_orphans
+    can kill them by pid."""
+    global SUBREAPER
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    try:
+        import ctypes
+        SUBREAPER = ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        SUBREAPER = False
+
+
 def top():
     """main, with every way out other than its own status mapped to exit 2
     (a runner error), never 1 (which means a result differs): an
     interruption (SIGINT, SIGTERM, SIGHUP), after run_cerberus has killed
     the run's process group, and any unexpected exception (a bug, or
     malformed input this script fails to diagnose)."""
+    setup_children()
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGHUP, on_signal)
     try:
