@@ -328,7 +328,11 @@ theorem PtrTgt.norm {ta : TA} {m : Mem} {p : Ptr} {t : Nat} (h : PtrTgt ta m p t
     split
     · exact ⟨blk₁, a₁, h₁, hta₁, by simp [Mem.blockSize, h₁], by simp [Mem.blockSize, h₁]⟩
     · exact ⟨blk₂, a₁ + blk₁.size, h₂, hta₂, Nat.zero_le _, rfl⟩
-    · exact h
+    · split
+      · split
+        · exact h
+        · exact ⟨blk₂, a₁ + blk₁.size, h₂, hta₂, Nat.zero_le _, rfl⟩
+      · exact ⟨blk₁, a₁, h₁, hta₁, by simp [Mem.blockSize, h₁], by simp [Mem.blockSize, h₁]⟩
   | _ => exact h
 
 /-- The relations depend on the memory only through its blocks. -/

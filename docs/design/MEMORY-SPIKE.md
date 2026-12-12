@@ -49,9 +49,22 @@ operation first interprets a pointer value through `Mem.norm`, which turns
 a resolved `amb` into `blk b₁ (size b₁)` or `blk b₂ 0`, so later uses of
 the value and of all its copies agree with the first. Comparison and
 pointer-to-integer conversion do not tell the blocks apart (both have the
-same address) and pick nothing. Simplification: an unresolved ambiguous
-pointer counts as live while `b₂` is (an unresolved one whose `b₂` has died
-is treated as dangling, even if `b₁` is alive).
+same address) and pick nothing.
+
+*Lifetimes of the candidates.* An unresolved ambiguous pointer is usable
+while at least one candidate is alive. `Mem.norm` reads an unresolved
+`amb b₁ b₂ i` whose candidates are not both alive as the pointer to the one
+that is: one past the end of `b₁` once `b₂` has died, the start of `b₂`
+once `b₁` has died (if both have died, one past the end of the dead `b₁`:
+dangling). Lifetimes never restart, so this reading is permanent, exactly
+as if the use had recorded the pick, and every use agrees: liveness,
+comparison, integer conversion, pointer arithmetic (by zero, back into
+`b₁`, forward into `b₂`) and dereference all see the same pointer. The
+`amb` rules of `Mem` therefore only meet unresolved pointers with both
+candidates alive. Checked in `Spike/Examples.lean` (`amb_norm_dead` to
+`amb_no_load`): with `B` dead and `A` alive, the pointer is live, converts
+to its address, compares equal to one past the end of `A`, steps back into
+`A`, and can neither step forward nor be dereferenced.
 
 ### Addresses are revealed lazily
 Every object has an address (TS 6010), but the semantics chooses it only
@@ -330,3 +343,9 @@ Second review of the spike (PR #6):
   initial memory to be closed under exposure (*The initial memory*);
   `initRel_example` and `tiny_initRel` have no pointers in initializers,
   so it holds trivially there.
+* An unresolved `amb A B i` whose `B` had died while `A` was alive was
+  dangling for liveness, comparison, integer conversion and adding zero,
+  but subtracting one committed it to `A` and made every copy usable
+  again. `Mem.norm` now reads such a pointer as one past the end of the
+  candidate still alive (*Lifetimes of the candidates*), so all uses
+  agree.

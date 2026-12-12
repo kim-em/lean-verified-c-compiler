@@ -134,16 +134,28 @@ def blockSize (m : Mem) (b : BlockId) : Nat :=
   | some blk => blk.size
   | none => 0
 
+/-- Block `b` exists and is alive, as a `Bool`. -/
+def aliveB (m : Mem) (b : BlockId) : Bool :=
+  match m.blocks b with
+  | some blk => blk.alive
+  | none => false
+
 /-- A pointer value as memory currently interprets it: an ambiguous pointer
 whose ambiguity has been resolved is the pointer it was resolved to (one
-past the end of `b₁`, or the start of `b₂`). Every operation on pointer
-values goes through `norm`; the operations below on an `amb` pointer are
-those of an unresolved one. -/
+past the end of `b₁`, or the start of `b₂`). An unresolved one whose
+candidates are not both alive is the pointer to the candidate that is
+alive: one past the end of `b₁` if `b₂` has died (or both have, and the
+pointer is dangling), the start of `b₂` if only `b₁` has died. Lifetimes
+never restart, so this reading is permanent, as if the use had recorded the
+pick. Every operation on pointer values goes through `norm`; the operations
+below on an `amb` pointer are those of an unresolved one whose two
+candidates are both alive. -/
 def norm (m : Mem) : Ptr → Ptr
   | .amb b₁ b₂ i => match m.ambChoice i with
     | some false => .blk b₁ (m.blockSize b₁)
     | some true => .blk b₂ 0
-    | none => .amb b₁ b₂ i
+    | none => if m.aliveB b₂ then (if m.aliveB b₁ then .amb b₁ b₂ i else .blk b₂ 0)
+      else .blk b₁ (m.blockSize b₁)
   | p => p
 
 /-- Record that a use of `p` told its ambiguity apart, picking the second
@@ -202,7 +214,8 @@ def ptrAddr (m : Mem) : Ptr → Option Nat
 
 /-- A pointer that may be used: its block (if any) is alive. Using a
 pointer to an object whose lifetime has ended is undefined: its value is
-indeterminate (C11 6.2.4p2). -/
+indeterminate (C11 6.2.4p2). For an unresolved ambiguous pointer, as
+interpreted by `norm`, both candidates are alive. -/
 def LivePtr (m : Mem) : Ptr → Prop
   | .blk b _ => m.isAlive b
   | .addr _ => True
