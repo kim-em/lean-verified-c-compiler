@@ -91,7 +91,7 @@ theorem steps_of_wp {I : Image} {Q : MachineState → Prop} {s : MachineState} {
     have := WpF.out hw ho
     match o, this with
     | .next s', h => exact ⟨_, .exec hp.1 hp.2 ho⟩
-    | .fault f, h => exact ⟨_, .guard hp.1 hp.2 hst ho (h.2.1 f rfl)⟩
+    | .fault f, h => exact ⟨_, .guard hp.1 hp.2 ho (h.2.1 f rfl) (hst.fault _ _)⟩
     | .unimplemented m, h => exact absurd rfl (h.2.2 m)
 
 end VerifiedCC.Spike.CodegenProof

@@ -568,11 +568,20 @@ structure AM where
 
 /-- What the environment does when it has control. -/
 inductive EnvAct where
-  /-- Return `v` from the pending external call, touching nothing. -/
-  | ret (v : BitVec 64)
+  /-- Return `v` from the pending external call, after the accesses `acc`
+  in order (the free stack otherwise untouched). -/
+  | ret (v : BitVec 64) (acc : List Access := [])
   /-- Call the exported `f` with `args`, at stack pointer `sp` (the return
-  address `envRet` pushed there, every other register zero). -/
-  | call (f : String) (args : List (BitVec 64)) (sp : Nat)
+  address `envRet` pushed there, every other register zero), after the
+  accesses `acc` in order. -/
+  | call (f : String) (args : List (BitVec 64)) (sp : Nat) (acc : List Access := [])
+
+/-- The environment's accesses `acc`, in order, over the bytes `f`: a read
+must see the current byte, a write must hit a mapped byte. -/
+def aAcc (f : Nat → Option (BitVec 8)) : List Access → Option (Nat → Option (BitVec 8))
+  | [] => some f
+  | .read a v :: acc => if f a = some v then aAcc f acc else none
+  | .write a v :: acc => if (f a).isSome then aAcc (fun b => if b = a then some v else f b) acc else none
 
 /-- The boundary data of the image, as the interpreter sees it. -/
 structure ABnd where
@@ -694,30 +703,36 @@ of the boundary, or the environment's next action. -/
 def astep (B : ABnd) (a : AM) (sc : List EnvAct) : Option (Option Event × AM × List EnvAct) :=
   if a.waiting then
     match sc, a.ctl with
-    | .ret v :: sc', .ext sv :: ctl' =>
-      match Flat.readBytes a.mem sv.rsp.toNat 8 with
+    | .ret v acc :: sc', .ext sv :: ctl' =>
+      match aAcc a.mem acc with
+      | none => none
+      | some mem' =>
+      match Flat.readBytes mem' sv.rsp.toNat 8 with
       | some bs =>
         match findAddr prog (Int64.ofBitVec (Mem.ofBytes bs)) with
         | some j =>
           if sv.Holds { a.regs with rsp := sv.rsp } then
-            some (some (.extRet v []),
+            some (some (.extRet v acc),
               { a with
-                regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 }, zf := none, cf := none,
+                regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 }, mem := mem', zf := none, cf := none,
                 k := j, ctl := ctl', waiting := false }, sc')
           else none
         | none => none
       | none => none
-    | .call f args sp :: sc', ctl =>
+    | .call f args sp acc :: sc', ctl =>
       match findLabel prog f, findLabel prog B.envRet with
       | some j, some je =>
         let regs := setArgs { rsp := UInt64.ofNat sp } args
+        match aAcc (writeF a.mem regs.rsp.toNat 8 (prog.toExecutable.addrOf je).toBitVec.toInt) acc with
+        | none => none
+        | some mem' =>
         if NotEnv ctl = true ∧ B.exported f = true ∧ args.length ≤ 6 ∧ (regs.rsp.toNat + 8) % 16 = 0 ∧
             B.stackLo ≤ regs.rsp.toNat ∧ regs.rsp.toNat + 8 ≤ B.bound ctl ∧
             (Flat.readBytes a.mem regs.rsp.toNat 8).isSome ∧ regs.rsp.toNat + 8 ≤ 2 ^ 64 ∧
+            (Flat.readBytes mem' regs.rsp.toNat 8).map Mem.ofBytes = some (prog.toExecutable.addrOf je).toBitVec ∧
             (argRegs regs).take args.length = args then
-          some (some (.callIn f args []),
-            { regs
-              mem := writeF a.mem regs.rsp.toNat 8 (prog.toExecutable.addrOf je).toBitVec.toInt
+          some (some (.callIn f args acc),
+            { regs, mem := mem'
               k := j, ctl := .env { Saved.of regs with rsp := regs.rsp + 8 } :: ctl, waiting := false }, sc')
         else none
       | _, _ => none
@@ -787,6 +802,34 @@ theorem findLabel_sound {prog : Program} [WellFormedLayout prog] {l : String} {j
 theorem findAddr_sound {prog : Program} [WellFormedLayout prog] {pc : Int64} {j : Nat}
     (h : findAddr prog pc = some j) : prog.toExecutable.addrOf j = pc := by
   have := List.find?_some h; simpa using this
+
+theorem byte_lt_of_isSome {m : DataMem} {a : Nat} (h : (byte m a).isSome) : a < 2 ^ 64 := by
+  unfold byte at h; split at h
+  · assumption
+  · cases h
+
+/-- The interpreter's accesses are the environment's (`Accesses`). -/
+theorem aAcc_sound : ∀ (acc : List Access) {m : DataMem} {f f' : Nat → Option (BitVec 8)},
+    byte m = f → aAcc f acc = some f' → ∃ m', Accesses m acc m' ∧ byte m' = f'
+  | [], m, f, f', hm, h => by
+    simp only [aAcc, Option.some.injEq] at h; subst h; exact ⟨m, .nil, hm⟩
+  | .read a v :: acc, m, f, f', hm, h => by
+    simp only [aAcc] at h
+    split at h
+    · rename_i hv
+      obtain ⟨m', h1, h2⟩ := aAcc_sound acc hm h
+      exact ⟨m', .read (by rw [hm]; exact hv) h1, h2⟩
+    · cases h
+  | .write a v :: acc, m, f, f', hm, h => by
+    simp only [aAcc] at h
+    split at h
+    · rename_i hv
+      have hs : (byte m a).isSome := by rw [hm]; exact hv
+      have hm' : byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) = fun b => if b = a then some v else f b := by
+        funext b; rw [byte_insert _ (byte_lt_of_isSome hs), hm]
+      obtain ⟨m', h1, h2⟩ := aAcc_sound acc hm' h
+      exact ⟨m', .write hs h1, h2⟩
+    · cases h
 
 theorem binop_enc {op : BinOp} (h : op ≠ .eq ∧ op ≠ .ltu) : Codegen.binop op = [(AI.binop op).enc] := by
   cases op <;> simp_all [Codegen.binop, AI.enc]
@@ -979,7 +1022,11 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
     obtain ⟨pc, rfl⟩ := hx
     split at h
     · -- the environment returns
-      rename_i v sc'' sv ctl' hctl
+      rename_i v acc sc'' sv ctl' hctl
+      split at h
+      · cases h
+      rename_i mem' hacc
+      obtain ⟨m', hA, hm'⟩ := aAcc_sound acc hd.mem hacc
       split at h
       · rename_i bs hbs
         split at h
@@ -988,45 +1035,49 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
           · rename_i hH
             simp only [Option.some.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
-            let d' : MachineData := { d with regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 } }
-            have hstep := X64.Step.extRet (I := I) (s := ⟨d, pc⟩) (sv := sv) (ctl := ctl') (v := v) (acc := [])
-              (m' := d.dmem) (d' := d') (ra := Mem.ofBytes bs)
-              ⟨_, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
-              (by rw [load64_cat8, hd.mem, hbs]; rfl) rfl hH rfl rfl hd.df
+            let d' : MachineData := { d with regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 }, dmem := m' }
+            have hstep := X64.Step.extRet (I := I) (s := ⟨d, pc⟩) (sv := sv) (ctl := ctl') (v := v) (acc := acc)
+              (m' := m') (d' := d') (ra := Mem.ofBytes bs)
+              ⟨_, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, hA⟩
+              (by rw [load64_cat8, hm', hbs]; rfl) rfl hH rfl rfl hd.df
             rw [← findAddr_sound hj] at hstep
             obtain ⟨t, ht, hf⟩ := hc (.run ⟨d', prog.toExecutable.addrOf j⟩ ctl')
-              ⟨d', ⟨rfl, hd.mem, hd.df, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩
+              ⟨d', ⟨rfl, hm', hd.df, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩
             rw [hctl]
             exact ⟨t, .step hstep ht, hf⟩
           · cases h
         · cases h
       · cases h
     · -- the environment calls in
-      rename_i f args sp sc''
+      rename_i f args sp acc sc''
       split at h
       · rename_i j je hj hje
+        generalize hregs : setArgs { rsp := UInt64.ofNat sp } args = regs at *
+        split at h
+        · cases h
+        rename_i mem' hacc
         split at h
         · rename_i hcond
-          obtain ⟨hne, hexp, hlen, hal, hlo, hhi, hmapped, hA, hargs⟩ := hcond
+          obtain ⟨hne, hexp, hlen, hal, hlo, hhi, hmapped, hA, hret, hargs⟩ := hcond
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl, rfl⟩ := h
-          generalize hregs : setArgs { rsp := UInt64.ofNat sp } args = regs at *
           obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hmapped
           let ret := prog.toExecutable.addrOf je
-          let m' := Mem.storeInt d.dmem (BitVec.ofNat 64 regs.rsp.toNat) 8 ret.toBitVec.toInt
+          let mh := Mem.storeInt d.dmem (BitVec.ofNat 64 regs.rsp.toNat) 8 ret.toBitVec.toInt
+          obtain ⟨m', hAcc, hm'⟩ := aAcc_sound acc (byte_store_eq (m := d.dmem) hd.mem hA) hacc
           have hkeep := MemKeeps.store8 (lo := I.stackLo) (hi := X64.bound I a.ctl) (m := d.dmem) ret.toBitVec
             (by rw [hd.mem]; exact hold) hA
             (by rw [hB.lo]; exact hlo) (by rw [ABnd.bound_eq hB]; exact hhi)
-          have hstep := X64.Step.callIn (I := I) (s := ⟨d, pc⟩) (ctl := a.ctl) (f := f) (args := args) (acc := [])
+          have hstep := X64.Step.callIn (I := I) (s := ⟨d, pc⟩) (ctl := a.ctl) (f := f) (args := args) (acc := acc)
             (m' := m') (d' := { regs, dmem := m' }) (pc := prog.toExecutable.addrOf j) (ret := ret)
             (fun sv ctl' he => by rw [he] at hne; simp [NotEnv] at hne) (hB.exp f hexp) (addr_label hG (findLabel_sound hj))
             (by rw [hB.env]; exact addr_label hG (findLabel_sound hje)) hlen
-            ⟨_, fun x => ⟨(hkeep x).2, fun _ => (hkeep x).1⟩, .nil⟩ hal (by rw [hB.lo]; exact hlo)
+            ⟨mh, fun x => ⟨(hkeep x).2, fun _ => (hkeep x).1⟩, hAcc⟩ hal (by rw [hB.lo]; exact hlo)
             (by rw [ABnd.bound_eq hB]; exact hhi)
-            (by rw [load64_cat8, readBytes_storeInt8 _ _ _ hA]; simp [ofBytes_bytesOf]) hargs rfl rfl
+            (by rw [load64_cat8, hm']; exact hret) hargs rfl rfl
           obtain ⟨t, ht, hf⟩ := hc (.run ⟨{ regs, dmem := m' }, prog.toExecutable.addrOf j⟩
               (.env { Saved.of regs with rsp := regs.rsp + 8 } :: a.ctl)) ⟨{ regs, dmem := m' },
-            ⟨rfl, byte_store_eq hd.mem hA, rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩
+            ⟨rfl, hm', rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩
           exact ⟨t, .step hstep ht, hf⟩
         · cases h
       · cases h
