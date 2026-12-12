@@ -50,7 +50,21 @@ def tinyProg : Prog :=
 
 theorem tiny_compiles : (compile tinyProg (fun _ => none)).toBool = true := by decide +kernel
 
-def tinyCode : Code := ((compile tinyProg (fun _ => none)).toOption.map (·.code)).getD []
+/-- The compiler's output for `tinyProg`. -/
+def tinyOut : Output :=
+  match compile tinyProg (fun _ => none) with
+  | .ok o => o
+  | .error _ => ⟨[], [], fun _ => 0⟩
+
+theorem tiny_ok : compile tinyProg (fun _ => none) = .ok tinyOut := by
+  have h := tiny_compiles
+  unfold tinyOut
+  revert h
+  cases compile tinyProg (fun _ => none) with
+  | ok o => intro _; rfl
+  | error e => intro h; cases h
+
+abbrev tinyCode : Code := tinyOut.code
 
 instance tinyLayout : WellFormedLayout tinyCode where
   start := 0x1000
