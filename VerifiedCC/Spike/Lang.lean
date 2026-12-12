@@ -358,3 +358,17 @@ inductive Step : State → Option Event → State → Prop
 end Semantics
 
 end VerifiedCC.Spike
+
+namespace VerifiedCC.Spike
+
+open VerifiedCC.Sem
+
+/-- The spike semantics as a labelled transition system. The unit is
+quiescent, and may stop, when the environment has control and no external
+call is in progress. -/
+def lts (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) : LTS State Event where
+  step := Step fm P genv
+  final := fun | .wait [] _ => True | _ => False
+  ub := fun | .wrong => True | _ => False
+
+end VerifiedCC.Spike
