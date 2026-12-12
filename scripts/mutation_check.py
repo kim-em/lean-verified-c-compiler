@@ -3,7 +3,7 @@
 
 Each mutation is a small textual change to a definition of the source
 semantics (`VerifiedCC/Spike/Mem.lean`, `Lang.lean`) or of the target
-lifting (`VerifiedCC/Target/X64.lean`), paired with the regression test
+lifting (`VerifiedCC/Target/X64.lean`, `Lift.lean`), paired with the regression test
 that must reject it. For each mutation the script copies the repository
 (its tracked and untracked-but-not-ignored files, and `.lake`) to a
 scratch directory, applies the change there, runs `lake build` of the
@@ -157,6 +157,34 @@ MUTATIONS = [
          hunks=[("span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧",
                  "0 ≤ span.upper.toBitVec.toNat ∧")],
          test=(TGTTESTS, "exec_refuses_wrap")),
+]
+
+# --- Seventh review, target side (kept in a block of its own) ---
+LIFT = "VerifiedCC/Target/Lift.lean"
+MUTATIONS += [
+    dict(id="x64-callmem-stack",
+         what="StackOp: no memory forms of call/jmp (call [rsp - 8] into the guard stuck; review 7)",
+         file=X64,
+         hunks=[("  | .call (.mem a) | .jmp (.mem a) => OnStack a\n", "")],
+         test=(GUARD, "callRsp_load_guard")),
+    dict(id="x64-jmpmem-stack",
+         what="StackOp: no memory form of jmp (jmp [rsp + 8] not a stack access; review 7)",
+         file=X64,
+         hunks=[("  | .call (.mem a) | .jmp (.mem a) => OnStack a\n", "  | .call (.mem a) => OnStack a\n")],
+         test=(TGTTESTS, "jmpRsp_stackInstr")),
+    dict(id="x64-extcall-slot",
+         what="Step.extCall: no mapped return slot needed (review 7)",
+         file=X64,
+         hunks=[("      (load64 s.data.dmem s.data.regs.rsp.toNat).isSome →\n", "")],
+         test=(TGTTESTS, "extCall_needs_return_slot")),
+    dict(id="lift-one-choice",
+         what="Out.undefined: only the choice from_hash 0, not every choice (review 7)",
+         file=LIFT,
+         hunks=[("Out P (ret a) o → Out P (.undefined ret) o",
+                 "Out P (ret (NondetSupportingType.from_hash 0)) o → Out P (.undefined ret) o"),
+                ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
+                ("exact he a)", "exact he _)")],
+         test=(TGTTESTS, "undefined_all_choices")),
 ]
 
 def module_of(path):

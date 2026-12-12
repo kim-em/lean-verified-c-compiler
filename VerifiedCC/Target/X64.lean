@@ -18,8 +18,10 @@ with the environment is the SysV calling convention:
   label is a call to the environment. It emits `extCall g args`, with the
   arguments taken from `rdi, rsi, rdx, rcx, r8, r9` (at most six integer
   arguments in the spike). The stack must be aligned as the ABI requires
-  (`rsp + 8` a multiple of 16, the return address on top) and the direction
-  flag clear, or the machine is stuck.
+  (`rsp + 8` a multiple of 16), the return address's slot (the eight bytes
+  at `rsp`) mapped, and the direction flag clear, or the machine is stuck.
+  An unmapped return slot is stuck, not a fault: no instruction of the
+  unit accesses it at the boundary, so no stack access witnesses it.
 * **Returns from the environment.** The environment answers with
   `extRet v accesses`. `rax` becomes `v`; the callee-saved registers
   (`rbx, rbp, r12–r15`) keep their values; every other register, flag and
@@ -44,15 +46,18 @@ first unmapped byte (in address order from the access's base) is in the
 stack guard, `[guardLo, stackLo)`, by a stack access (`StackFaultAt`), so
 that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
 *Finite stack*). The faulting access is a stack access when every
-instruction at `pc` is `push`, `pop`, a direct or register `call`, `ret`,
-or a `mov`, `cmp` or `test` whose memory operands are all `rsp`-based with
-no index, at the 64-bit address size (`StackInstr`); or when the fault is
+instruction at `pc` is, at the 64-bit address size (`StackInstr`), `push`,
+`pop`, `call` or `jmp` whose memory operand, if any, is `rsp`-based with no
+index, `ret`, or a `mov`, `cmp` or `test` whose memory operands are all
+`rsp`-based with no index; or when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 store at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
 load at `rsp` by `pop` or `ret`, whatever their explicit operand and at any
 address size (the implicit access uses all of `rsp`). So `call [rax]`
 whose return-address push faults in the guard is a permitted fault, and
-the same instruction whose load of `[rax]` faults in the guard is stuck. Every
+the same instruction whose load of `[rax]` faults in the guard is stuck,
+while `call [rsp - 8]` whose target load faults in the guard is a permitted
+fault. Every
 other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
 sized directive, and a broken calling convention leave the machine stuck.
 Requiring a sized directive at `pc` rules out silent stuttering: Kraken's
@@ -216,13 +221,17 @@ def Operand.addrs {w : Width} : Operand w → List AddrExpr
   | .imm _ => []
 
 /-- An operation that accesses the stack and nothing else in memory:
-`push`, `pop`, `call` (direct or through a register) and `ret`, which access
-the stack implicitly, with no memory operand off the stack; or `mov`, `cmp`
-or `test` with at least one memory operand, every one on the stack. -/
+`push`, `pop`, `call` and `ret`, which access the stack implicitly, with no
+memory operand off the stack (so `call [m]` with `m` on the stack, whose
+target is loaded from the stack); `jmp [m]` with `m` on the stack; or
+`mov`, `cmp` or `test` with at least one memory operand, every one on the
+stack. These are all the forms of `push`, `pop`, `call` and `jmp` whose
+memory accesses are all on the stack. -/
 def StackOp {w : Width} : Operation w → Prop
   | .push src => ∀ a ∈ Operand.addrs src, OnStack a
   | .pop dst => ∀ a ∈ RegOrMem.addrs dst, OnStack a
   | .call (.rel _) | .call (.reg _) | .ret => True
+  | .call (.mem a) | .jmp (.mem a) => OnStack a
   | .mov a b | .cmp a b | .test a b =>
       RegOrMem.addrs a ++ Operand.addrs b ≠ [] ∧ ∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x
   | _ => False
@@ -293,6 +302,7 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
   /-- A call to the environment. -/
   | extCall {s ctl g n} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
       (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
+      (load64 s.data.dmem s.data.regs.rsp.toNat).isSome →
       Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
         (.wait s (.ext (Saved.of s.data.regs) :: ctl))
   /-- The environment returns `v`. -/

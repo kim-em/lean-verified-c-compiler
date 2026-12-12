@@ -36,6 +36,10 @@ checks pin the rule down:
   return-address push (which uses all of `rsp`) faults in the guard, an
   implicit stack access at any address size, so the only step is to
   `fault`;
+* `callRsp_load_guard`: `call [rsp - 8]` with `rsp` at `stackLo`: the load
+  of the target from the stack faults in the guard; the operand is on the
+  stack, so the instruction is a stack access and the only step is to
+  `fault` (seventh review);
 * `ret32_load_guard`: `ret` at the 32-bit address size with the full
   `rsp` in the guard: the return-address load (eight bytes at all of
   `rsp`) faults in the guard, an implicit stack access, so the only step
@@ -436,12 +440,87 @@ theorem callMem_load_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     firstUnmapped_base (I := callMemImage) (by decide) (by simpa using hb) (by simp [callMemImage, guardImage])
   refine ⟨guard_stuck_of (F := fun f => f = .unmappedLoad d.dmem (BitVec.ofNat 64 0x10800) 64) rfl callMem_k1 rfl
     callMem_plain (fun _ hf _ h => by
-      subst hf; simp [StackInstr, StackOp, ImplicitStackFault] at h) ctl ?_, hgf⟩
+      subst hf; simp [StackInstr, StackOp, ImplicitStackFault, OnStack, Ad] at h) ctl ?_, hgf⟩
   letI := callMemCode.toExecutable.labels
   refine wp_callMem_load_none (B := .rax) (off := 0) callMem_perm
     (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
     (by rw [hr]; decide) ?_
   simp only [hr]
+
+/-! ### `call [rsp - 8]`: a target loaded from the stack -/
+
+section
+variable [Kraken.Labels] {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineData}
+  {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+/-- `call [B + off]` (the displacement `off` modulo `2 ^ 64`, so possibly
+negative) whose target load reaches an unmapped byte. -/
+theorem wp_callMem_load_none_bv {B : Reg64} {off : Nat} (hp : I.perms.exec p)
+    (hr : Flat.readBytes (byte s.dmem) (s.regs.get64 B + BitVec.ofNat 64 off).toNat 8 = none)
+    (htop : byte s.dmem (2 ^ 64 - 1) = none)
+    (hf : F (.unmappedLoad s.dmem (s.regs.get64 B + BitVec.ofNat 64 off) 64)) :
+    WpF I F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, RelRegOrMem.interp,
+    MachineData.load, MachineData.store, AddrExpr.interp, Ad, ConstExpr.interp!]
+  refine ⟨hp, ?_⟩
+  rw [addr_eq _ _, wp_read]
+  simp only [Width.bytes, loadInt_none' hr htop, WpF]
+  exact hf
+
+end
+
+/-- `call [rsp - 8]` and the `envRet` stub. -/
+def callRspCode : Code :=
+  [.label "f", i64 (w := .W64) (.call (.mem (Ad .rsp (2 ^ 64 - 8)))), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+
+instance callRspLayout : WellFormedLayout callRspCode where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+/-- The address space of `guardImage`, with `callRspCode`. -/
+def callRspImage : Image := { guardImage with exe := callRspCode.toExecutable }
+
+theorem callRsp_k1 : callRspCode[1]? = some (i64 (w := .W64) (.call (.mem (Ad .rsp (2 ^ 64 - 8))))) := by
+  decide +kernel
+
+theorem callRsp_plain : ¬ Intercepted callRspImage (callRspCode.toExecutable.addrOf 1) := by
+  rintro (h | ⟨g, n, hg, -⟩)
+  · have h' : callRspCode.toExecutable.labels.label? Codegen.envRet = some (callRspCode.toExecutable.addrOf 1) := h
+    rw [label_at (prog := callRspCode) (j := 2) (by decide +kernel)] at h'
+    exact addrOf_lt_ne (prog := callRspCode) (by decide : 1 < 2) (size_pos callRsp_k1) (by decide +kernel)
+      (Option.some.inj h').symm
+  · cases hg
+
+theorem callRsp_perm : callRspImage.perms.exec ⟨callRspCode.toExecutable.addrOf 1, callRspCode.toExecutable.addrOf 2⟩ := by
+  simp only [Image.perms, callRspImage, guardImage]; decide +kernel
+
+/-- **A `call [rsp - 8]` whose target load hits the guard faults.** With
+`rsp` at `stackLo`, the instruction first loads its target from
+`rsp - 8`, the last eight bytes of the guard. That load is through a
+stack operand, so `call [rsp - 8]` is a stack access (`StackOp`) and the
+only step is to `fault`. (Seventh spike review: `StackOp` had no case for
+a memory-indirect `call`, and `ImplicitStackFault` accepts only its push,
+so this was stuck. Compare `callMem_load_stuck`, the same load through
+`rax`.) -/
+theorem callRsp_load_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hsp : d.regs.rsp = UInt64.ofNat 0x11000) (ctl : List Ctl) :
+    (∀ e t, X64.Step callRspImage (.run ⟨d, callRspCode.toExecutable.addrOf 1⟩ ctl) e t → e = none ∧ t = .fault) ∧
+      X64.Step callRspImage (.run ⟨d, callRspCode.toExecutable.addrOf 1⟩ ctl) none .fault := by
+  have hs : d.regs.get64 .rsp + BitVec.ofNat 64 (2 ^ 64 - 8) = BitVec.ofNat 64 0x10FF8 := by
+    show d.regs.rsp.toBitVec + _ = _; rw [hsp]; rfl
+  have hs' : (d.regs.get64 .rsp + BitVec.ofNat 64 (2 ^ 64 - 8)).toNat = 0x10FF8 := by rw [hs]; rfl
+  have hb : byte d.dmem 0x10FF8 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
+  refine only_fault rfl callRsp_k1 rfl callRsp_plain
+    (by simp [StackInstr, StackOp, OnStack, Ad]) ctl ?_
+  letI := callRspCode.toExecutable.labels
+  refine wp_callMem_load_none_bv callRsp_perm
+    (mapM_none_of (k := 0) (by decide) (by rw [hs']; simpa using hb)) (by rw [hm]; exact tiny_loaded.last) ?_
+  simp only [GuardFault]
+  exact firstUnmapped_base (I := callRspImage) (by decide) (by rw [hs']; exact hb)
+    (by rw [hs']; simp [callRspImage, guardImage])
 
 /-! ### `call [eax]`: the implicit push at the 32-bit address size -/
 

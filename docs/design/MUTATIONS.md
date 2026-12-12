@@ -81,4 +81,15 @@ test is the only thing standing between that bug and the semantics.
 | `x64-exec-hi` | X64 | `Image.perms`: exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
 | `x64-exec-wrap` | X64 | `Image.perms`: exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
 
+Seventh review, target side (`scripts/mutation-check.sh -j 4 --full` on
+these four: 4/4 killed, 86 s; the whole list without `--full`: 23/23
+killed, 80 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-callmem-stack` | X64 | `StackOp`: no memory forms of `call` and `jmp` | Guard `callRsp_load_guard` | TargetTests |
+| `x64-jmpmem-stack` | X64 | `StackOp`: no memory form of `jmp` | TargetTests `jmpRsp_stackInstr` | none |
+| `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed | TargetTests `extCall_needs_return_slot` | CodegenProof |
+| `lift-one-choice` | Lift | `Out.undefined`: only the choice `from_hash 0` (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `undefined_all_choices` | CodegenProof/Wp, Target/Loaded |
+
 Not mutated: `null + 0` in `PtrAdd` (being changed on another branch).

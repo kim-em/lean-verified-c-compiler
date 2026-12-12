@@ -435,14 +435,18 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     let m6 := Mem.storeInt d5.dmem (BitVec.ofNat 64 0x1FFD8) 8 (extCode.toExecutable.addrOf (6 + 1)).toBitVec.toInt
     have hm6 : ExtMem m6 := hm5.store _ _ (by omega) (by omega)
     let dr : MachineData := { regs := { rax := 42, rsp := UInt64.ofNat 0x1FFE0 }, dmem := m6 }
+    have hld : load64 m6 (UInt64.ofNat 0x1FFD8).toNat =
+        some (Mem.ofBytes (Mem.bytesOf (extCode.toExecutable.addrOf (6 + 1)).toBitVec)) := by
+      rw [load64_cat8]
+      exact congrArg (Option.map Mem.ofBytes) (readBytes_storeInt8 _ 0x1FFD8 _ (by decide))
     have hout := X64.Step.extCall (I := extImage) (ctl := [.env sv]) (g := "g") (n := 0)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (by simp [extImage]) (by decide) ext_addr_g (by dsimp only; decide) hdf5
+      (Option.isSome_iff_exists.mpr ⟨_, hld⟩)
     have hback := X64.Step.extRet (I := extImage) (acc := []) (v := 42) (d' := dr)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (sv := Saved.of { rsp := UInt64.ofNat 0x1FFD8 }) (ctl := [.env sv])
-      ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
-      (by rw [load64_cat8]; exact congrArg (Option.map Mem.ofBytes) (readBytes_storeInt8 _ _ _ (by decide)))
+      ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ hld
       rfl ext_holds₁ (by dsimp only [dr]; decide) (by dsimp only [dr]; decide) rfl
     simp only [ofBytes_bytesOf, Int64.ofBitVec_toBitVec] at hback
     obtain ⟨t, hs, ht⟩ := hafter dr rfl hm6 rfl
@@ -749,7 +753,7 @@ def astep (B : ABnd) (a : AM) (sc : List EnvAct) : Option (Option Event × AM ×
       else
         match B.exts.lookup g with
         | some n =>
-          if n ≤ 6 ∧ (a.regs.rsp.toNat + 8) % 16 = 0 then
+          if n ≤ 6 ∧ (a.regs.rsp.toNat + 8) % 16 = 0 ∧ (Flat.readBytes a.mem a.regs.rsp.toNat 8).isSome then
             some (some (.extCall g ((argRegs a.regs).take n)),
               { a with ctl := .ext (Saved.of a.regs) :: a.ctl, waiting := true }, sc)
           else none
@@ -1113,7 +1117,8 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
             simp only [Option.some.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
             have hstep := X64.Step.extCall (I := I) (s := ⟨d, prog.toExecutable.addrOf a.k⟩) (ctl := a.ctl) (g := g)
-              (n := n) (by rw [hB.ext]; exact hn) hcond.1 (addr_label hG hk) (by rw [hd.regs]; exact hcond.2) hd.df
+              (n := n) (by rw [hB.ext]; exact hn) hcond.1 (addr_label hG hk) (by rw [hd.regs]; exact hcond.2.1) hd.df
+              (by rw [load64_cat8, hd.regs, hd.mem, Option.isSome_map]; exact hcond.2.2)
             obtain ⟨t, ht, hf⟩ := hc (.wait ⟨d, prog.toExecutable.addrOf a.k⟩ (.ext (Saved.of a.regs) :: a.ctl))
               ⟨d, ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩, by simp⟩
             rw [hd.regs] at hstep

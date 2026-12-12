@@ -497,7 +497,8 @@ theorem progress_edge (hS : Setup P L I prog exts eret) {t : XState} {s : Flat.F
           have hfb' := frameBase_ge sp h8
           have hfb16 : Flat.frameBase sp % 16 = 0 := by unfold Flat.frameBase; omega
           have hr : m.data.regs.rsp.toNat = Flat.frameBase sp - 8 := hrsp
-          exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf⟩
+          exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf
+            (Option.isSome_iff_exists.mpr ⟨_, load_of_retAddr hra⟩)⟩
         | _ => exact False.elim he
       | _ => exact False.elim he
     | _ => exact False.elim he

@@ -97,7 +97,9 @@ Steps:
   either the instruction is a stack access whatever it touches
   (`StackInstr`): at the 64-bit address size,
   - `push` or `pop`, whose memory operand, if any, is on the stack;
-  - `call` with a direct (`rel`) or register target, or `ret`; or
+  - `call` with a direct (`rel`) or register target, or with a memory
+    target on the stack (the target is loaded from the stack), or `ret`;
+  - `jmp` with a memory target on the stack; or
   - `mov`, `cmp` or `test` with at least one memory operand, every memory
     operand on the stack;
 
@@ -124,13 +126,27 @@ Steps:
   whole instruction used to be classified, so `call [rax]` with `[rax]`
   mapped and `rsp - 8` in the guard was stuck. Sixth spike review: `ret`
   had no implicit case, so `ret` at the 32-bit address size whose
-  return-address load hit the guard was stuck.) An unmapped access in the
+  return-address load hit the guard was stuck. Seventh spike review:
+  `call [rsp - 8]` with `rsp` at `stackLo`, whose target load from the
+  stack hit the guard, was stuck, because `StackOp` had no memory form of
+  `call`; it and `jmp [m]` with `m` on the stack are now stack accesses,
+  which closes the class: every form of `push`, `pop`, `call` and `jmp`
+  whose memory accesses are all on the stack is one.) An unmapped access in the
   guard by any other instruction or operand (for example a load through
   another register) leaves the machine stuck. The generator's probe
   `cmp byte [rsp], 0` and its `call`s qualify.
 - **extCall.** At the label of external `g` with `n` arguments, with
-  `rsp + 8 ≡ 0 (mod 16)` and the direction flag clear: emit
-  `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait.
+  `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight
+  bytes at `rsp`, `load64 dmem rsp` defined; every mapped byte is readable)
+  and the direction flag clear: emit
+  `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait. An unmapped
+  return slot leaves the machine stuck rather than faulting: the
+  environment's code is not modelled, so no access of the unit's witnesses
+  exhaustion there, and a fault must be witnessed by one (PLAN.md,
+  *Finite stack*); a `call` that pushed the return address would itself
+  have faulted first, so reaching the label with an unmapped slot is a
+  broken calling convention. (Seventh spike review: `extCall` used to be
+  emitted with `rsp` in unmapped memory; only `extRet` noticed.)
 - **extRet v accesses.** The free stack below the call's `rsp` may hold
   anything (same bytes mapped); then the accesses, an ordered list of
   `read a v` and `write a v`, are applied in order (`Accesses`): a read

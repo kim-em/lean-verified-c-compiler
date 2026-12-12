@@ -13,7 +13,7 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 (docs/design/MUTATIONS.md):
 
 * `add_not_stackInstr`: `add [rsp], rax` is not a stack access (only
-  `push`, `pop`, `call`, `ret`, `mov`, `cmp` and `test` are);
+  `push`, `pop`, `call`, `jmp`, `ret`, `mov`, `cmp` and `test` are);
 * `pushMem_load_not_stack`, `popMem_store_not_stack`: the fault of the
   explicit operand of `push [rbx]` (a load) or `pop [rbx]` (a store) is
   not a stack access; the implicit accesses' faults are;
@@ -22,7 +22,17 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   below the guard is not a guard fault, whatever follows;
 * `exec_refuses_past_codeHi`, `exec_refuses_wrap`: execute permission
   stops at `codeHi`, and refuses a span that wraps around the address
-  space.
+  space;
+* `jmpRsp_stackInstr`: `jmp [rsp + 8]` and `call [rsp - 8]`, which load
+  their target from the stack, are stack accesses; `jmp [rbx]` and
+  `call [rbx]` are not (seventh review; `callRsp_load_guard` in
+  `CodegenProof/Guard.lean` checks the machine step);
+* `extCall_needs_return_slot`: at an external function's label, with the
+  stack aligned and the direction flag clear but the eight bytes at `rsp`
+  not all mapped, the machine is stuck: no `extCall` (seventh review);
+* `undefined_all_choices`: an undefined Boolean choice (as Kraken makes
+  for the flags it leaves undefined) whose two values lead to distinct
+  states has both as outcomes (seventh review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -86,5 +96,48 @@ theorem exec_refuses_wrap (I : Image) (hlo : I.codeLo = 0) (hhi : I.codeHi = 2 ^
     ¬ I.perms.exec ⟨Int64.ofNat (2 ^ 64 - 8), Int64.ofNat 8⟩ := by
   simp only [Image.perms, hlo, hhi]
   decide
+
+/-- `[B + off]`, any displacement. -/
+def atD (B : Reg64) (off : Int64) : AddrExpr := { base := some (.reg B), idx := none, disp := .int64 off }
+
+/-- A `jmp` or `call` whose target is loaded from the stack is a stack
+access; through another register it is not. -/
+theorem jmpRsp_stackInstr :
+    StackInstr (.regular .W64 .W64 (.jmp (.mem (atD .rsp 8)))) ∧
+      StackInstr (.regular .W64 .W64 (.call (.mem (atD .rsp (-8))))) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.jmp (.mem (at0 .rbx)))) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.call (.mem (at0 .rbx)))) := by
+  simp [StackInstr, StackOp, OnStack, atD, at0]
+
+/-- **No call out without a return slot.** At the label of an external
+function, with every other condition of `Step.extCall` met (arity, stack
+alignment, direction flag clear), but the return address's eight bytes at
+`rsp` not all mapped, the machine has no step: in particular it emits no
+`extCall`. -/
+theorem extCall_needs_return_slot (I : Image) (s : MachineState) (g : Label) (n : Nat)
+    (har : I.extArity g = some n) (hn : n ≤ 6) (hpc : I.addr g = some s.pc)
+    (h16 : (s.data.regs.rsp.toNat + 8) % 16 = 0) (hdf : s.data.df = false)
+    (hslot : load64 s.data.dmem s.data.regs.rsp.toNat = none) :
+    ∀ e t, ¬ X64.Step I (.run s []) e t := by
+  intro e t h
+  cases h with
+  | exec hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
+  | guard hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
+  | extCall _ _ _ _ _ hs => rw [hslot] at hs; cases hs
+
+/-- `s` with the adjust flag `b`. -/
+def withAf (s : MachineState) (b : Bool) : MachineState :=
+  { s with data := { s.data with status := { s.data.status with af := b } } }
+
+/-- **Every machine choice is an outcome.** An undefined Boolean (Kraken's
+`undefined`, as for a flag an instruction leaves undefined) whose two
+values give distinct states: both states are outcomes. -/
+theorem undefined_all_choices (P : Perms) (s : MachineState) :
+    Out P (.undefined fun b : Bool => .done (withAf s b)) (.next (withAf s true)) ∧
+      Out P (.undefined fun b : Bool => .done (withAf s b)) (.next (withAf s false)) ∧
+      withAf s true ≠ withAf s false :=
+  ⟨.undefined _ true (.done _), .undefined _ false (.done _), fun h => by
+    have := congrArg (fun t : MachineState => t.data.status.af) h
+    simp [withAf] at this⟩
 
 end VerifiedCC.Spike.TargetTests

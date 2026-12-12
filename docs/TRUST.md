@@ -1,0 +1,228 @@
+# Trusted base
+
+Status: **draft from the milestone-2 spike; waits for human review.**
+Changes to this file go through a `needs-human-review` PR (PLAN.md,
+*Ground rules*).
+
+This file lists what a reader must trust to believe the compiler's
+theorems (PLAN.md, *The correctness theorems*, *Finite stack*). So far
+the only end-to-end theorem is the spike's, `spike_correct`
+(`VerifiedCC/Spike/EndToEnd.lean:90`). It is not yet a main theorem:
+`scripts/main-theorems.txt` stays empty until milestone 3. Each entry
+says what is trusted, where it is stated, and whether the proof checks
+it or something outside the proof (the loader, the OS, the environment)
+must establish it. Line numbers are those of the commit that last
+changed this file.
+
+## 1. Lean
+
+- **The Lean kernel**, at the toolchain in `lean-toolchain`
+  (`docs/TOOLCHAIN.md`). Lean's own kernel checks every proof. No
+  independent kernel (`nanoda`, `lean4lean`) is run yet; PLAN.md
+  (*Proofs*) requires one in CI for the main theorems.
+- **Axioms.** Only the standard three: `propext`, `Classical.choice`
+  and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
+  lists exactly these. `scripts/audit.sh` checks every tracked module:
+  no `sorry`, no declared axiom, transitive axioms only the standard
+  three, so no `Lean.ofReduceBool` from `native_decide`, and no native
+  implementation attributes. `scripts/check-axioms.sh` checks the main
+  theorems once they exist.
+- **Native code.** The theorem is about Lean definitions, which the
+  kernel evaluates (`decide +kernel`). The compiler executable does not
+  run the spike's code generator yet: the driver calls the placeholder
+  back end (`Driver/Main.lean:112`). The inventory of native primitives
+  reachable from the executable (PLAN.md, *Proofs*) is therefore not
+  needed for `spike_correct`. It is to be added here when the verified
+  back end runs in the executable.
+
+## 2. Semantics
+
+These definitions give the theorem its meaning, so they are trusted. They
+are written to be read.
+
+- **The source semantics (spike).** `VerifiedCC/Spike/Lang.lean` and
+  `VerifiedCC/Spike/Mem.lean` (design: `docs/design/MEMORY-SPIKE.md`).
+  `Spike.lts fm P genv` is the right-hand side of `spike_correct`. The
+  floating-point model `fm : FloatModel` (`Lang.lean:61`) is a parameter,
+  so the theorem holds for every model. The source semantics also states
+  the environment contracts. An environment step that breaks one is
+  `envBad`, and after that any target behaviour is permitted
+  (`VerifiedCC/Sem/Behaviour.lean:121`).
+- **Behaviours and refinement.** `VerifiedCC/Sem/Behaviour.lean`:
+  `Behaves`, `Beh.Improves` (`:121`) and `Refines` (`:128`). A target
+  behaviour is permitted if it equals a source behaviour, or if it
+  extends a trace after which the source reaches UB or `envBad`, or if
+  it is a permitted fault after a trace the source can also produce.
+  Stuck target states (`LTS.Stuck`, `:83`) are permitted only after
+  source UB or `envBad`.
+- **Kraken's x86-64 model**, at the commit pinned in `lakefile.toml`
+  and `docs/TOOLCHAIN.md:25`. `Executable.step` is the meaning of every
+  instruction of the unit. PLAN.md (*Components*) treats Kraken as
+  trusted and differentially fuzzed against Intel SDE. The spike runs no
+  such fuzzing of its own.
+- **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
+  - `VerifiedCC/Target/Lift.lean`. `Out` (`:65`) turns Kraken's effect
+    trees into outcomes. Every `undefined` choice is a separate outcome
+    (`:76`). Access requests are checked against the image's permissions.
+    Faults are kept apart from unimplemented instructions.
+  - `VerifiedCC/Target/X64.lean`. The open process: `Image`, the
+    permissions `Image.perms` (`:109`), the guard rule (`GuardFault`
+    `:206`, `StackOp` `:230`, `ImplicitStackFault` `:260`,
+    `StackFaultAt` `:273`), and the steps `Step` (`:293`).
+
+### What the target semantics assumes of the environment
+
+The code around the unit is not modelled instruction by instruction. The
+rules of `X64.Step` (`X64.lean:293–331`) say what it may do. That makes
+them assumptions that the other code in the process follows the System V
+calling convention (psABI §3.2, `docs/SOURCES.md`):
+
+- **Returns** (`extRet`, `:309`). The environment returns only to the
+  return address the unit pushed (`load64 … sv.rsp`). It preserves
+  `rbx, rbp, r12–r15`, and sets `rsp` to the call's `rsp + 8`. It
+  leaves the direction flag clear and the result in `rax`. Every other
+  register and flag is arbitrary.
+- **Memory** (`EnvMem`, `:150`; `Accesses`, `:141`). The environment may
+  overwrite anything in the free stack below the pending call's `rsp`
+  (`bound`, `:190`). Beyond that it makes only the reads and writes it
+  reports, and they hit mapped bytes. It never maps or unmaps a byte
+  (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
+  the code is not data memory (below).
+- **Calls in** (`callIn`, `:317`). The environment calls only exported
+  functions, with at most six integer arguments in registers. It gives
+  an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
+  with the return address `envRet` on top and the direction flag clear.
+- **Calls out** (`extCall`, `:303`). The unit's side of the convention is
+  not assumed. Its stack alignment, direction flag and return slot are
+  premises of the step, so the proof checks them for the compiled code.
+- **Not modelled:** concurrency, signals, MMIO, memory-mapping changes,
+  and control transfers outside these rules (for example `longjmp`).
+
+## 3. The loader assumption `Loaded` (`X64.lean:129`)
+
+`compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
+The loader and the OS must establish it of the initial machine state.
+The proof does not check it.
+
+| Field | Statement | Used by the proof | Why it is assumed |
+|---|---|---|---|
+| `code` (`:130`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
+| `codeHi` (`:131`) | `codeHi < 2^64` | yes (`CodegenProof.lean:605`) | execute permission compares unsigned addresses |
+| `guard` (`:132`) | `[guardLo, stackLo)` is unmapped | yes (`:607`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:133`) | `[stackLo, top)` is mapped | yes (`:607`) | the frames the compiled code uses exist |
+| `top` (`:134`) | `top < 2^64` | yes (`:605`) | no stack address wraps |
+| `last` (`:135`) | the byte at `2^64 − 1` is unmapped | yes (`:607`) | no access wraps past the end of the address space onto mapped bytes |
+| `codeSep` (`:136`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:137`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+
+The fields marked "no" are not needed by the current proof. They are
+still hypotheses, because they make the target semantics describe a real
+process. The theorem then cannot rest on an image no loader produces.
+
+## 4. The other hypotheses of `spike_correct` (`EndToEnd.lean:90–101`)
+
+**Facts about the compiler's own output.** The theorem is about that
+output, so these are not trust assumptions:
+
+- `hc`: `compile (ConstProp.transfProg fm P) globalAddr = .ok out`.
+- `hov`, `hsl`, `hga` fix the flat layout `L` used inside the proof. `L`
+  has only these three fields (`Flat.lean:46`), so `L := ⟨I.stackLo,
+  globalAddr, out.frame⟩` always satisfies them.
+- `hmem`: `f₀` is the byte view of `s₀`'s memory, so
+  `f₀ := byte s₀.data.dmem` satisfies it.
+
+**Facts about how the output is placed and linked.** The linker, the
+loader and the link configuration must establish these. The proof does
+not check them. Milestone 3's linked-image check is to check the first
+three against the bytes loaded.
+
+- `[l : WellFormedLayout out.code]`: the start address and the size of
+  each instruction. Its fields `no_overflow` and `unique_labels` are
+  checked, but it is trusted that the assembler encodes each instruction
+  in that size at that address.
+- `hexe : I.exe = out.code.toExecutable`: the loaded code is the
+  compiler's output, laid out by `l`.
+- `hcode`: the code lies inside the executable range `[codeLo, codeHi)`.
+- `hext`: the image's external functions and their arities are those
+  the output declares (`out.externs`). Each is a label with a stub of its
+  own (checked inside the proof from `out.code`).
+- `hexp`: the functions the environment may call are exactly the
+  source's exported functions.
+- `henv`: the environment's return address is the label
+  `Codegen.envRet`.
+- `globalAddr`, an input of the compiler: every global is at a fixed
+  address, chosen before compilation (absolute addressing, no
+  relocations in the spike). `InitRel.globals` (below) requires the
+  loader to put each global there.
+
+**The guard width** (`hguard : I.guardLo + guardSize ≤ I.stackLo`, with
+`guardSize = 4096`, `Codegen.lean:49`). The loader and the OS must
+provide a guard of at least 4 KiB below the stack. The code generator
+rejects frames and objects larger than the guard, and probes each new
+stack extent (`Codegen.lean:30–43`). So with this guard no stack access
+skips it, and exhaustion is witnessed in the guard.
+
+**The initial memory** (`hinit : Bridge.InitRel … m₀ f₀ I.top ta`,
+`Bridge.lean:54–149`). This relates the source's initial memory `m₀` to
+the machine's `f₀`. Its fields fall into two groups.
+
+- *What the loader must establish of the machine memory:*
+  - `placed` (`:62`): each object's target address `ta b` is
+    8-aligned, nonzero, and does not wrap.
+  - `disjoint` (`:68`): distinct objects do not overlap.
+  - `contents` (`:75`): each object's bytes are mapped and hold its
+    initial value.
+  - `globals` (`:83`): each global is at `globalAddr`.
+  - `stackMapped` (`:115`): the stack below `top` is mapped.
+  - `stackAligned` (`:116`): `top` and `stackLo` are 8-aligned.
+  - `stackPos` (`:117`): `0 < stackLo ≤ top < 2^64`.
+  - `stackFree` (`:118`): no object lies in the stack or in the 16
+    bytes below `stackLo`.
+- *What makes `m₀` the program's initial source memory.* These are
+  conditions on the source state, not on the environment: `fresh`,
+  `allocated`, `alive`, `revealed`, `exposed`, `globalsAllocated`,
+  `declared` (each global's block holds its initializer, and an exported
+  global is shared and exposed at its address), `positive`,
+  `onlyDeclared`, `injective`, `onlyGlobals`, `closed`, `sharedExposed`,
+  `least`, `unobserved` and `ambFresh`. `overheadAligned` (`:121`)
+  follows from `hc` and `hov` (`frame_aligned`, `EndToEnd.lean:74`).
+
+**Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:124`) discharges
+every hypothesis for a small program and image (`tiny_loaded`,
+`CodegenProof.lean:645`). So the hypotheses are not contradictory.
+
+## 5. The finite stack (PLAN.md, *Finite stack*)
+
+- **Exhaustion is a behaviour only when witnessed.** The only permitted
+  fault is an unmapped access whose first unmapped byte is in the guard
+  (`GuardFault`), made by a stack access (`StackFaultAt`). The rule is in
+  `docs/TARGET-SEMANTICS.md`, and its checks are in
+  `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. Any
+  other fault, and an unmapped return slot at an external call, leaves
+  the machine stuck, which counts against the compiler.
+- **Only after a matching prefix.** `Beh.Improves` allows a target
+  fault only after a trace the source can also produce
+  (`Behaviour.lean:121`).
+- **Stack-bound certificate.** None yet. The spike's theorem permits
+  exhaustion at any depth.
+- **Address-space exhaustion, heap failure, alignment.** In the spike,
+  the address space is bounded by `Loaded.top` and `Loaded.last`. There
+  is no heap allocation, so no heap failure. Stack alignment at entry is
+  the environment's (`callIn`) and the loader's (`InitRel.stackAligned`).
+  The unit's own alignment at calls out is checked.
+
+## 6. Not yet in the trusted base
+
+These come with later milestones (PLAN.md, *The correctness theorems*).
+None of them is used by `spike_correct`:
+
+- the frontend's elaboration and the external preprocessor;
+- the asm library's printer;
+- the linker, the C library and the startup objects;
+- the driver;
+- the native compiler and runtime, with the inventory of native
+  primitives;
+- the remaining linker and loader facts: relocations, the GOT, the PLT,
+  TLS, `.rodata` permissions and preemption;
+- external-function contracts beyond the spike's;
+- inline-assembly contracts.
