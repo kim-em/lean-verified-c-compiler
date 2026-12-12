@@ -10,3 +10,4 @@ import VerifiedCC.Spike.Flat
 import VerifiedCC.Spike.Bridge
 import VerifiedCC.Spike.Bridge.Basic
 import VerifiedCC.Spike.Bridge.Invariant
+import VerifiedCC.Spike.Bridge.Lemmas
