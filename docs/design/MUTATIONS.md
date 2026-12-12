@@ -444,3 +444,18 @@ addresses comes out the other way.
 | `tgt-btc-none` | X64 | `Operation.memOperands`: `btc [m], r` has `none` (the semantics before review 18), so `btc qword [rsp - 8], rcx` with `rcx = 0` into the guard goes to `failHw` | TargetTests `btcGuard_faults` | not run with `--full` |
 | `tgt-btc-wordoff` | X64 | `StackAddr`: the displacement is ignored (`opAddrOff I aw a r p 0`), so the same instruction with `rsp = 0x10FF8` and `rcx = 64`, which reads the next word, in the guard, not `rsp - 8`, faults | TargetTests `btcMoved_fails` | not run with `--full` |
 | `tgt-btc-bitoff` | X64 | `Operation.wordOffset`: the bit index itself is the byte offset, so with `rsp` at `stackLo` and `rcx = 63`, whose bit is in the word at `rsp - 8`, the access is no stack access and goes to `failHw` | TargetTests `btcGuard_faults` | not run with `--full` |
+
+Nineteenth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 64/64 killed, 123 s). The `btc` tests used the bit indices `0`,
+`63` and `64` only, none negative, so dividing the bit index by truncation
+toward zero (`Int.tdiv`) instead of rounding down survived. Kraken rounds
+down (`b.toInt.fdiv w.bits * w.bytes` in `Operation.interp` of `btc`):
+with `rcx = -1` (or `-64`) the bit lies in the word below, so
+`btc qword [rsp - 8], rcx` with `rsp` at `stackLo` reads the guard bytes at
+`rsp - 16`, not the slot `rsp - 8`, and the step goes to `failHw`
+(`btcNeg_fails`). The mutation keeps the arity; the test fails on the
+meaning: `decide` on the computed address comes out the other way.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-btc-trunc` | X64 | `Operation.wordOffset`: the bit index is divided by truncation toward zero (`Int.tdiv`), so with `rsp` at `stackLo` and `rcx = -1`, whose bit is in the word at `rsp - 16`, the word offset is `0` and the refused read counts as stack exhaustion | TargetTests `btcNeg_fails` | not run with `--full` |

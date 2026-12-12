@@ -139,7 +139,11 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `btcMoved_fails`: the same instruction with `rsp = 0x10FF8` and
   `rcx = 64`: Kraken reads the next word, `0x10FF8`, in the guard, but not
   the slot `rsp - 8`, so the refused read is a guard fault but no stack
-  access: the step goes to `failHw` (eighteenth review).
+  access: the step goes to `failHw` (eighteenth review);
+* `btcNeg_fails`: the same instruction with `rsp` at `stackLo` and
+  `rcx = -1` or `rcx = -64`: Kraken divides the signed bit index rounding
+  down, so it reads the word below, `0x10FF0`, in the guard, not the slot
+  `rsp - 8`: the step goes to `failHw`, never `fault` (nineteenth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -1601,6 +1605,81 @@ theorem btcMoved_fails (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm 
     · exact h
   obtain ⟨hni, hf⟩ := btc_plain s hpc
   refine ⟨readAt_guard s hm, .hwFault hni hf ((hout _).2 rfl) fun ⟨_, h⟩ => hns _ h, fun h => ?_⟩
+  cases h with
+  | guard _ _ _ _ h => exact hns _ h
+
+/-- The refused read of the eight bytes at `0x10FF0`, the word below
+`readAt`'s. -/
+def readBelow : Fault := .noRead ⟨⟨0x10FF0, by decide⟩, ⟨0x10FF8, by decide⟩⟩
+
+theorem readBelow_guard (s : MachineState) (hm : s.data.dmem = ∅) : GuardFault btcImage s.data.dmem readBelow :=
+  ⟨0x10FF0, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+    by decide, by decide⟩
+
+/-- As `btc_out`, when Kraken's address is `0x10FF0`: only the refused
+read there. -/
+theorem btc_outBelow (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅) (sp c : BitVec 64)
+    (hr : s.data.regs.get64 .rsp = sp) (hc : s.data.regs.get (Reg.low .rcx .W64) = c)
+    (hA : (BitVec.ofInt 64 ((@BitVec.toAddressSize ⟨.W64⟩ sp).signed + 0 + (-8 : Int64).toInt) +
+        BitVec.ofInt 64 (c.toInt.fdiv 64 * 8)).zeroExtend 64 = BitVec.ofNat 64 0x10FF0) :
+    ∀ o, Out (btcImage.perms s.data.dmem) (Executable.step btcImage.exe s .done) o ↔ o = .fault readBelow := by
+  intro o
+  unfold Executable.step
+  rw [hpc, btc_at0]
+  simp only [Directives.interp, btcRcx, Directive.interp, Instr.interp, Operation.interp, Operand.interp,
+    RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr, hc, ConstExpr.interp!]
+  erw [hA]
+  rw [require_access_eq _ _ _ (by decide)]
+  have hbad : ¬ (btcImage.perms s.data.dmem).read ⟨⟨0x10FF0, by decide⟩, ⟨0x10FF8, by decide⟩⟩ := fun h => by
+    have := h 0x10FF0 (Nat.le_refl _) (by decide)
+    rw [hm, byte_empty] at this; cases this
+  have hex : (btcImage.perms s.data.dmem).exec ⟨Int64.ofNat 0x1000, Int64.ofNat 0x1000 + Int64.ofNat 1⟩ := by
+    simp only [Image.perms, Image.canExec, btcImage]; decide
+  constructor
+  · intro h
+    cases h with
+    | execBad hp => exact absurd hex hp
+    | execOk _ h =>
+      cases h with
+      | readOk hp _ => exact absurd hp hbad
+      | readBad _ => rfl
+  · rintro rfl
+    exact .execOk hex (.readBad hbad)
+
+/-- **`btc` with a negative bit index is no stack access.** The same
+instruction with `rsp` at `stackLo` and `rcx = -1` or `rcx = -64`, nothing
+mapped: Kraken divides the (signed) bit index by 64 rounding down
+(`Int.fdiv`), so the bit lies in the word below, and Kraken reads the eight
+bytes at `rsp - 8 - 8 = 0x10FF0`, in the guard; the refused read there is a
+guard fault, but the stack slot the operand names, `rsp - 8 = 0x10FF8`, is
+another word (`StackAddr` fails), so the only step records the fault in
+`failHw`, never the permitted `fault`. Dividing by truncation toward zero
+would give the word offset `0` for `rcx = -1` and wrongly call the access
+a stack access (nineteenth review). -/
+theorem btcNeg_fails (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x11000)
+    (hcx : s.data.regs.rcx = UInt64.ofNat 0xFFFFFFFFFFFFFFFF ∨ s.data.regs.rcx = UInt64.ofNat 0xFFFFFFFFFFFFFFC0)
+    (ctl : List Ctl) :
+    GuardFault btcImage s.data.dmem readBelow ∧ X64.Step btcImage (.run s ctl) none (.failHw s readBelow) ∧
+      ¬ X64.Step btcImage (.run s ctl) none .fault := by
+  have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
+    show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+  obtain ⟨c, hc, hc'⟩ : ∃ c : BitVec 64, s.data.regs.get (Reg.low .rcx .W64) = c ∧
+      (c = BitVec.ofNat 64 0xFFFFFFFFFFFFFFFF ∨ c = BitVec.ofNat 64 0xFFFFFFFFFFFFFFC0) := by
+    rcases hcx with h | h
+    · exact ⟨_, by show ((s.data.regs.rcx.toBitVec).drop 0).take 64 = _; rw [h]; rfl, .inl rfl⟩
+    · exact ⟨_, by show ((s.data.regs.rcx.toBitVec).drop 0).take 64 = _; rw [h]; rfl, .inr rfl⟩
+  have hout := btc_outBelow s hpc hm _ _ hr hc (by rcases hc' with rfl | rfl <;> decide)
+  have hns : ∀ f, ¬ StackFaultAt btcImage s.pc s.data.regs f := by
+    intro f h
+    rcases h btcRcx (by rw [hpc, btc_at0]; simp) _ rfl with ⟨_, h⟩ | h
+    · have := h (atD .rsp (-8)) (by simp [Operation.memOperands, RegOrMem.addrs, Operand.addrs])
+      simp only [StackAddr, opAddrOff, opAddr, AddrExpr.interp, atD, Operation.wordOffset, Operation.offsetReg,
+        Operation.accessRegs, hr, hc, ConstExpr.interp!] at this
+      rcases hc' with rfl | rfl <;> exact absurd this (by decide)
+    · exact h
+  obtain ⟨hni, hf⟩ := btc_plain s hpc
+  refine ⟨readBelow_guard s hm, .hwFault hni hf ((hout _).2 rfl) fun ⟨_, h⟩ => hns _ h, fun h => ?_⟩
   cases h with
   | guard _ _ _ _ h => exact hns _ h
 

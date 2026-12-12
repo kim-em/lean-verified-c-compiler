@@ -530,6 +530,19 @@ MUTATIONS += [
          test=(TGTTESTS, "btcGuard_faults")),
 ]
 
+# --- Nineteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-btc-trunc",
+         what="Operation.wordOffset: the bit index is divided by truncation toward zero (Int.tdiv), "
+              "not rounding down as Kraken does (Int.fdiv), so btc qword [rsp - 8], rcx with "
+              "rcx = -1 at rsp = stackLo, which reads the word below, faults as exhaustion "
+              "(review 19)",
+         file=X64,
+         hunks=[("  | some x => (r.get x).toInt.fdiv w.bits * w.bytes\n",
+                 "  | some x => (r.get x).toInt.tdiv w.bits * w.bytes\n")],
+         test=(TGTTESTS, "btcNeg_fails")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
