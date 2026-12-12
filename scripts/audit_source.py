@@ -11,12 +11,16 @@ Usage: python3 -I scripts/audit_source.py FILE...
 import re
 import sys
 
+# Lean identifier boundaries: identifiers may contain letters, digits, `_`,
+# `'`, `!`, `?` and `.` (namespaces), so `extern'` and `sorry?` are names.
+_L = r"(?<![\w'!?.])"
+_R = r"(?![\w'!?])"
 FORBIDDEN = [
-    (r"\bsorry\b", "sorry"),
-    (r"\badmit\b", "admit"),
-    (r"(?<![\w.'])axiom\b", "axiom"),
-    (r"\bextern\b", "extern"),
-    (r"\bimplemented_by\b", "implemented_by"),
+    (_L + r"sorry" + _R, "sorry"),
+    (_L + r"admit" + _R, "admit"),
+    (_L + r"axiom" + _R, "axiom"),
+    (_L + r"extern" + _R, "extern"),
+    (_L + r"implemented_by" + _R, "implemented_by"),
 ]
 
 IDENT = re.compile(r"[\w.'!?]")
@@ -65,6 +69,7 @@ def strip(src: str) -> str:
                     else:
                         j += 1
                 keep_newlines(src[i:j])
+                out.append(" ")  # a comment separates tokens
                 i = j
                 continue
             if src.startswith("--", i):

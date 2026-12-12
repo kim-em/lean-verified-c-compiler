@@ -21,7 +21,8 @@ check "implemented_by" 'def probeI (n : Nat) : Nat := n
 @[implemented_by probeI] def probeJ (n : Nat) : Nat := n' "implemented_by"
 # Textual check: Lean-aware lexing (fixtures are generated in a scratch
 # directory, never committed).
-scratch=$(mktemp -d); trap 'rm -rf "$scratch"; rm -f "$probe"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"; rm -f "$probe"; rm -rf .lake/build/lib/lean/VerifiedCC/AuditProbe.* .lake/build/ir/VerifiedCC/AuditProbe.*' EXIT
 lex() { # description, expected status (0 clean, 1 finding), source
   printf '%s\n' "$3" > "$scratch/t.lean"
   python3 -I scripts/audit_source.py "$scratch/t.lean" >/dev/null 2>&1; rc=$?
@@ -39,6 +40,10 @@ lex "quoted identifiers, name literals and raw strings are not code" 0 'def «so
 def f := `sorry
 def g := r#"sorry"#'
 lex "attribute command and multi-line attributes" 1 'attribute [extern "x"] f'
+lex "a block comment separates tokens" 1 'private/- note -/axiom p : True'
+lex "identifiers that merely contain a forbidden word" 0 "def extern' : Nat := 0
+def sorry? : Nat := 1
+def x.axiomatic := 2"
 lex "multi-line implemented_by" 1 '@[
   implemented_by g] def h := 1'
 chmod 000 "$scratch/t.lean"

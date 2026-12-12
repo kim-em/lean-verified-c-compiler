@@ -73,7 +73,10 @@ printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' 
 # Flags that change predefined macros reach the host preprocessor.
 printf '#ifdef __OPTIMIZE__\nopt\n#endif\n#ifdef __PIE__\npie\n#endif\n' > "$out/m.c"
 "$cc" -E -O2 "$out/m.c" | grep -qx opt && pass "driver: -O2 defines __OPTIMIZE__" || fail "driver: -O2 macro"
-"$cc" -E -fno-pie "$out/m.c" | grep -qx pie && fail "driver: -fno-pie ignored" || pass "driver: -fno-pie reaches the preprocessor"
+if "$cc" -E -fpie "$out/m.c" > "$out/pie.i" && grep -qx pie "$out/pie.i" \
+   && "$cc" -E -fno-pie "$out/m.c" > "$out/nopie.i" && ! grep -qx pie "$out/nopie.i"; then
+  pass "driver: -fpie/-fno-pie reach the preprocessor"
+else fail "driver: -fpie/-fno-pie"; fi
 printf '#warning w\n' > "$out/w.c"
 "$cc" -E -Werror "$out/w.c" >/dev/null 2>&1 && fail "driver: -Werror dropped" || pass "driver: -Werror reaches the preprocessor"
 # Other source languages are rejected, never compiled by the host.
@@ -86,14 +89,35 @@ gcc -c "$fx/a.c" -o "$out/la.o" && gcc -c "$fx/b.c" -o "$out/lb.o" && ar rcs "$o
 for i in $(seq 1 40); do echo "@$out/r$((i+1)).rsp" > "$out/r$i.rsp"; done; echo "--version" > "$out/r41.rsp"
 "$cc" @"$out/r1.rsp" | grep -q "^lean-cc " && pass "driver: 40 nested response files" || fail "driver: nested response files"
 echo "@$out/c2.rsp" > "$out/c1.rsp"; echo "@$out/c1.rsp" > "$out/c2.rsp"
-"$cc" @"$out/c1.rsp" >/dev/null 2>&1 && fail "driver: response-file cycle must fail" || pass "driver: response-file cycle rejected"
+if timeout 20 "$cc" @"$out/c1.rsp" >/dev/null 2>"$out/cyc.err"; then fail "driver: response-file cycle must fail"
+elif grep -q "includes itself" "$out/cyc.err"; then pass "driver: response-file cycle rejected"
+else fail "driver: response-file cycle: wrong diagnostic"; fi
 # -S on assembly with preprocessing preprocesses it.
 printf '#define N 7\n\t.long N\n' > "$out/k.S"
-(cd "$out" && "$cc" -S k.S) && grep -q "\.long 7" "$out/k.s" && pass "driver: -S preprocesses .S" || fail "driver: -S on .S"
+(cd "$out" && "$cc" -S k.S -o ignored.s > k.out) && grep -q "\.long 7" "$out/k.out" && [ ! -e "$out/ignored.s" ] \
+  && pass "driver: -S preprocesses .S to stdout, as GCC does" || fail "driver: -S on .S"
 # -MD in link mode names the dependency file after the output.
 printf '#include "h.h"\n\t.text\n' > "$out/dl.S"
-(cd "$out" && "$cc" -MD -I. dl.S --fixture=two-unit/a --fixture=two-unit/b -o dlmain) && grep -q "h.h" "$out/dlmain.d" \
-  && pass "driver: -MD in link mode" || fail "driver: -MD in link mode"
+(cd "$out" && "$cc" -MD -I. dl.S --fixture=two-unit/a --fixture=two-unit/b -o 'dl main') \
+  && grep -q '^dl\\ main: .*dl.S' "$out/dl main.d" && grep -q "h.h" "$out/dl main.d" \
+  && pass "driver: -MD in link mode (file and quoted target from -o)" || fail "driver: -MD in link mode"
+cp "$out/dl.S" "$out/dm.S"
+(cd "$out" && rm -f a-*.d && "$cc" -MD -I. dl.S dm.S --fixture=two-unit/a --fixture=two-unit/b) \
+  && grep -q '^dl.o:' "$out/a-dl.d" && grep -q '^dm.o:' "$out/a-dm.d" \
+  && pass "driver: -MD in link mode without -o (a-STEM.d)" || fail "driver: -MD without -o"
+(cd "$out" && "$cc" -MD -MF custom.d -I. dl.S --fixture=two-unit/a --fixture=two-unit/b -o dlapp) \
+  && grep -q '^dlapp:' "$out/custom.d" && pass "driver: -MD -MF in link mode targets the output" || fail "driver: -MD -MF"
+# The output may not be an input (it would overwrite the source).
+cp "$out/k.S" "$out/alias.S"
+"$cc" "$out/alias.S" -o "$out/alias.S" 2>/dev/null && fail "driver: output aliasing an input must fail" \
+  || { grep -q "define N" "$out/alias.S" && pass "driver: output aliasing an input rejected, source intact" || fail "driver: alias source destroyed"; }
+# Queries stop the driver: nothing is compiled.
+"$cc" --version "$fx/a.c" | grep -q "^lean-cc " && pass "driver: --version with inputs only answers" || fail "driver: --version with inputs"
+# -E ignores inputs that produce no preprocessor output.
+"$cc" -E -I"$out" "$out/p.c" "$out/gcc-a.o" -o "$out/p.i" 2>/dev/null && grep -q "int x = 41;" "$out/p.i" \
+  && pass "driver: -E -o with an object input" || fail "driver: -E with object"
+# -S -o - writes to standard output.
+"$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
 
 echo "---"; echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

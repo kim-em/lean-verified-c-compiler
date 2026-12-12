@@ -144,7 +144,8 @@ def hostRun (ref : IO.Ref Timing) (o : Options) (stage : String) (args : Array S
   timed ref s!"host:{stage}" (runOrDie "gcc" args o.verbose)
 
 def preprocess (ref : IO.Ref Timing) (o : Options) : IO Unit := do
-  let ins := o.inputs
+  -- Only these produce preprocessor output; others (objects, …) are unused, as in GCC.
+  let ins := o.inputs.filter fun i => i.lang == .c || i.lang == .asmCpp || i.lang == .cpp_output
   if ins.isEmpty then die "lean-cc: no input files"
   if o.output.isSome && ins.size > 1 && !o.depsOnly then
     die "lean-cc: cannot specify -o with -E and multiple files"
@@ -153,19 +154,46 @@ def preprocess (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     if let some out := o.output then args := args ++ #["-o", out]
     hostRun ref o "preprocess" args
 
-/-- In link mode GCC names the dependency file of a preprocessed input
-after the output (`out.d`, target `out`); keep that behaviour rather than
-naming it after a temporary object. -/
-def linkModeDeps (o : Options) (out : String) : Array String :=
+/-- Dependency options for a preprocessed input compiled to a temporary
+object in link mode, chosen as GCC chooses them, never from the temporary
+object: the file is `OUT.d` with `-o OUT`, else `a-STEM.d`; the target is
+`OUT`, else `STEM.o`, quoted for Make (`-MQ`). A user's `-MF`, `-MT` or
+`-MQ` is kept. -/
+def linkModeDeps (o : Options) (stemName : String) : Array String :=
   let wantsDeps := o.cppArgs.contains "-MD" || o.cppArgs.contains "-MMD"
-  if wantsDeps && !o.cppArgs.contains "-MF" then
-    #["-MF", (System.FilePath.mk out |>.withExtension "d").toString] ++
-      (if o.cppArgs.contains "-MT" || o.cppArgs.contains "-MQ" then #[] else #["-MT", out])
-  else #[]
+  if !wantsDeps then #[] else
+    let file := match o.output with
+      | some out => #["-MF", (match (System.FilePath.mk out).extension with
+          | some _ => (System.FilePath.mk out |>.withExtension "d").toString
+          | none => out ++ ".d")]
+      | none => #["-MF", s!"a-{stemName}.d"]
+    let target := match o.output with
+      | some out => out
+      | none => stemName ++ ".o"
+    (if o.cppArgs.contains "-MF" then #[] else file) ++
+      (if o.cppArgs.contains "-MT" || o.cppArgs.contains "-MQ" then #[] else #["-MQ", target])
+
+/-- Refuse an output path that is also an input (GCC refuses this too);
+otherwise a link could overwrite its own source. -/
+def checkOutputNotInput (o : Options) : IO Unit := do
+  let some out := o.output | return
+  if out == "-" || !(← System.FilePath.pathExists out) then return
+  let outReal ← IO.FS.realPath out
+  for i in o.inputs do
+    if i.lang != .fixture && (← System.FilePath.pathExists i.path) then
+      if (← IO.FS.realPath i.path) == outReal then
+        die s!"lean-cc: input file '{i.path}' is the same as output file"
+
+/-- Write assembly to a file, or to standard output for `-o -`. -/
+def writeOut (path : String) (s : String) : IO Unit :=
+  if path == "-" then IO.print s else IO.FS.writeFile path s
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
-  for q in o.queries do answerQuery q
-  if !o.queries.isEmpty && o.items.isEmpty then return
+  -- Informational queries are answered and nothing is compiled, as in GCC.
+  if !o.queries.isEmpty then
+    for q in o.queries do answerQuery q
+    return
+  checkOutputNotInput o
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
   -- In link mode, `-l` arguments alone are inputs too.
@@ -178,12 +206,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       if o.output.isSome && outs.size > 1 then
         die "lean-cc: cannot specify -o with -S and multiple files"
       for i in outs do
-        let out := o.output.getD (stem i.path ++ ".s")
         if isCompilable i then
-          IO.FS.writeFile out (← compileToAsm ref i)
+          writeOut (o.output.getD (stem i.path ++ ".s")) (← compileToAsm ref i)
         else
-          -- As with GCC, `-S` on assembly with preprocessing preprocesses it.
-          hostRun ref o "preprocess" (#["-E"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path, "-o", out])
+          -- As with GCC, `-S` on assembly with preprocessing preprocesses it
+          -- to standard output (GCC ignores `-o` here).
+          hostRun ref o "preprocess" (#["-E"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path])
     | .compile =>
       let objs := ins.filter fun i => isCompilable i || i.lang == .asm || i.lang == .asmCpp
       if o.output.isSome && objs.size > 1 then
@@ -215,7 +243,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             let objFile := tmp ++ s!"/{n}-{stem i.path}.o"
             n := n + 1
             hostRun ref o "assemble"
-              (#["-c"] ++ cppCommon o ++ linkModeDeps o out ++ #["-x", langFlag i.lang, i.path, "-o", objFile])
+              (#["-c"] ++ cppCommon o ++ linkModeDeps o (stem i.path) ++ #["-x", langFlag i.lang, i.path, "-o", objFile])
             linkArgs := linkArgs.push objFile
           else
             linkArgs := linkArgs.push i.path
