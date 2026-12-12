@@ -31,7 +31,10 @@ relation "tree `e` can end in outcome `o` under permissions `P`":
 
 Every tree has an outcome (`Out.exists`). With every access permitted, the
 successor states are exactly those Kraken's `Effects.All` constrains
-(`Out.all_of`).
+(`Out.all_of`). Every choice survives into the machine's steps: `shl rax,
+1` leaves the adjust flag undefined, and from the same state the machine
+has a step (`Step.exec`) to a state with `af` set and one with `af` clear
+(`shl_af_both` in `Spike/TargetTests.lean`, sixteenth review).
 
 ## The open process (`Target/X64.lean`)
 
@@ -158,13 +161,27 @@ Steps:
   below `guardLo` and runs into the guard is a guard fault, and one whose
   first unmapped byte lies outside the guard is not. This is the only permitted fault.
   Stack exhaustion must be witnessed by an actual stack access or probe
-  (PLAN.md, *Finite stack*), so `StackFaultAt I pc rsp f` requires, of
-  every instruction at `pc`, that the faulting access is a stack access:
-  either the instruction is a stack access whatever it touches
-  (`StackInstr`): at the 64-bit address size, an operation that accesses
-  memory, implicitly on the stack (`push`, `pop`, `call`, `ret`) or
-  through at least one memory operand, and every one of whose memory
-  operands is on the stack (`StackOp`). This holds whatever the operation:
+  (PLAN.md, *Finite stack*), so `StackFaultAt I pc r f` (`r` the
+  registers at the start of the step) requires, of every instruction at
+  `pc`, that the faulting access is a stack access: either the instruction
+  is a stack access whatever it touches (`StackInstrAt I r p`, `p` the
+  instruction's span `[pc, pc + size)` as Kraken runs it): an operation
+  that accesses memory, implicitly on the stack (`push`, `pop`, `call`,
+  `ret`) or through at least one memory operand, and every one of whose
+  memory operands is on the stack (`StackOp`), each memory operand
+  addressing, at the instruction's address size, the byte it addresses at
+  the 64-bit address size (`FullAddr`). The address is Kraken's
+  (`opAddr`: `AddrExpr.interp` at the address size, which takes the low
+  bits of the base register, adds the displacement and truncates the sum,
+  zero-extended to 64 bits as Kraken's loads and stores do), computed with
+  the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
+  destination after incrementing `rsp`, every other operation before it
+  changes a register). At the 64-bit address size the condition always
+  holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
+  `movzx rax, byte [esp - 8]` with `rsp = 0x11000` reads the stack slot
+  `[rsp - 8]` and is a stack access; with `rsp = 0x1_0001_1000` the
+  truncated address `0x10FF8` is another byte than `rsp - 8` and it is
+  not. This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
   `inc`, the shifts, `push [m]`, `pop [m]`, `call [m]` and `jmp [m]`
   (the target is loaded from the stack), the AVX moves, and so on.
@@ -207,7 +224,12 @@ Steps:
   hit the guard, was stuck, because among the operations with memory
   operands `StackOp` listed only `mov`, `cmp` and `test`; it now treats
   every operation alike (`movzxGuard_faults`, `addGuard_faults`,
-  `movzxRbx_stuck` in `Spike/TargetTests.lean`).) An access refused in the
+  `movzxRbx_stuck` in `Spike/TargetTests.lean`). Sixteenth spike review:
+  `movzx rax, byte [esp - 8]` with `rsp` at `stackLo`, which reads the
+  same byte as the `rsp` form, was stuck, because `StackInstr` refused
+  every explicit operand at an address size below 64 bits; it is now a
+  stack access exactly when the truncation does not move the address
+  (`movzxEspGuard_faults`, `movzxEspMoved_stuck`, `popEsp_accessRegs`).) An access refused in the
   guard by any other instruction or operand (for example a load through
   another register) leaves the machine stuck, as does any refused access
   outside the guard, including a read or write of the code

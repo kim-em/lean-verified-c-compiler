@@ -95,7 +95,24 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   accesses (fifteenth review; `movzx` was stuck);
 * `movzxRbx_stuck`: `movzx rax, byte [rbx]` with `rbx` in the guard: every
   outcome is the refused read, a guard fault, but not by a stack access,
-  so the machine has no step (fifteenth review).
+  so the machine has no step (fifteenth review);
+* `movzxEspGuard_faults`: `movzx rax, byte [esp - 8]`, at the 32-bit
+  address size, with `rsp` at `stackLo = 0x11000`: the truncated address
+  is the full `rsp - 8`, in the guard, so the refused read is a stack
+  access and the machine steps to `fault` (sixteenth review; it was
+  stuck);
+* `movzxEspMoved_stuck`: the same instruction with
+  `rsp = 0x1_0001_1000`: the truncated address `0x10FF8` is in the guard,
+  but it is not `rsp - 8`, so the refused read is not a stack access and
+  the machine has no step (sixteenth review);
+* `popEsp_accessRegs`: `pop [esp]` addresses its destination with `rsp`
+  after the increment (`Operation.accessRegs`): with `rsp = 0xFFFF_FFF8`
+  the truncation moves it, so it is not a stack access; with
+  `rsp = 0x11000` it is (sixteenth review);
+* `shl_af_both`: `shl rax, 1`, which leaves the adjust flag undefined, in
+  a raw image: from the same state the machine has a `Step.exec` to a
+  state with `af` set and one to a state with `af` clear, so the lifting
+  keeps every choice of a loaded instruction (sixteenth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -655,8 +672,8 @@ theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (h
   · intro d hd i hi
     rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd
     cases hi
-    exact .inl (by simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
-        Operand.addrs, RegOrMem.addrs])
+    exact .inl (StackInstr.at (by simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
+        Operand.addrs, RegOrMem.addrs]) _ _)
 
 /-- **A read of the guard by a non-stack instruction is refused and
 stuck.** `mov rax, [0x10800]` in the loaded `permImage` (nothing mapped):
@@ -698,7 +715,7 @@ theorem guardRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (h
   | guard _ _ ho _ hst =>
     obtain ⟨_, he, _⟩ := hout _ ho; cases he
     have := hst loadGuard (by rw [hpc, perm_at1]; simp) _ rfl
-    simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
+    simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
         Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
   | extCall h => simp [permImage] at h
   | retOut h => rw [perm_labels] at h; cases h
@@ -740,7 +757,7 @@ theorem codeRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm
   | guard _ _ ho _ hst =>
     obtain ⟨_, he, _⟩ := hout _ ho; cases he
     have := hst loadCode (by rw [hpc, perm_at2]; simp) _ rfl
-    simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
+    simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
         Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
   | extCall h => simp [permImage] at h
   | retOut h => rw [perm_labels] at h; cases h
@@ -829,7 +846,7 @@ theorem movzxGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (
   · intro d hd i hi
     rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd
     cases hi
-    exact .inl (by simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, OnStack, atD])
+    exact .inl (StackInstr.at (by simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, OnStack, atD]) _ _)
 
 /-- **Arithmetic on a stack slot in the guard faults as exhaustion.**
 `add [rsp - 8], rax`, which reads and writes `[rsp - 8]`, with `rsp` at
@@ -864,8 +881,8 @@ theorem addGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (hm
   · intro d hd i hi
     rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd
     cases hi
-    exact .inl (by simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs,
-        OnStack, atD])
+    exact .inl (StackInstr.at (by simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs,
+        OnStack, atD]) _ _)
 
 /-- **A `movzx` load from the guard through another register is stuck.**
 `movzx rax, byte [rbx]` with `rbx` in the guard, nothing mapped: every
@@ -908,11 +925,215 @@ theorem movzxRbx_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm 
   | guard _ _ ho _ hst =>
     obtain ⟨_, he, _⟩ := hout _ ho; cases he
     have := hst movzxRbx (by rw [hpc, stk_at2]; simp) _ rfl
-    simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, OnStack, at0,
+    simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, OnStack, at0,
       ImplicitStackFault] at this
   | extCall h => simp [stkImage] at h
   | retOut h => rw [stk_labels] at h; cases h
 
 end Stk15
+
+/-! ### Stack accesses at the 32-bit address size, and undefined flags (sixteenth review) -/
+
+namespace Stk16
+
+/-- `movzx rax, byte [esp - 8]`: the address-size override truncates the
+address to 32 bits. -/
+def movzxEsp : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W32 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8))))),
+    size := 1 }
+
+/-- `shl rax, 1`, which leaves the adjust flag undefined. -/
+def shlRax : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.shl (.reg (.low .rax .W64)) (.imm8 (.int64 1)))), size := 1 }
+
+/-- As `stkImage`, with `movzxEsp` at `0x1000` and `shlRax` at `0x1001`. -/
+def espImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [movzxEsp, shlRax]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem esp_at0 : espImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [movzxEsp] := by
+  simp [espImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, movzxEsp, shlRax]
+
+theorem esp_at1 : espImage.exe.directivesAtAddress (Int64.ofNat 0x1001) = [shlRax] := by
+  simp [espImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, movzxEsp, shlRax]
+
+theorem esp_labels (l : Label) : espImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [espImage, Kraken.Executable.withAddresses, movzxEsp, shlRax, Kraken.Directive.isLabel]
+
+/-- The address of `[esp - 8]` (or `[rsp - 8]`) at address size `aw`. -/
+theorem opAddr_esp (aw : Width) (r : Reg64s) (p : Std.Rco Int64) :
+    opAddr espImage aw (atD .rsp (-8)) r p =
+      (BitVec.ofInt aw.bits ((@BitVec.toAddressSize ⟨aw⟩ r.rsp.toBitVec).signed + 0 + (-8 : Int64).toInt)).zeroExtend 64 :=
+  rfl
+
+/-- **A 32-bit stack access that keeps its address faults as exhaustion.**
+`movzx rax, byte [esp - 8]` with `rsp` at `stackLo = 0x11000`, nothing
+mapped: the truncated address is the full one, `0x10FF8`, in the guard;
+the read is refused, and the instruction accesses the byte
+`movzx rax, byte [rsp - 8]` would, a stack access (`StackInstrAt`), so the
+machine steps to `fault`. Until the sixteenth review `StackInstr` refused
+every explicit operand at the 32-bit address size, so this step was
+stuck. -/
+theorem movzxEspGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x11000) (ctl : List Ctl) :
+    X64.Step espImage (.run s ctl) none .fault := by
+  have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
+    show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+  have ho : Out (espImage.perms s.data.dmem) (Executable.step espImage.exe s .done)
+      (.fault (.noRead ⟨⟨0x10FF8, by decide⟩, ⟨0x10FF9, by decide⟩⟩)) := by
+    unfold Executable.step
+    rw [hpc, esp_at0]
+    simp only [Directives.interp, movzxEsp, Directive.interp, Instr.interp]
+    refine .execOk (by simp only [Image.perms, Image.canExec, espImage]; decide) ?_
+    simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr]
+    rw [require_access_eq _ _ _ (by decide)]
+    refine .readBad fun h => ?_
+    have := h 0x10FF8 (Nat.le_refl _) (by decide)
+    rw [hm, byte_empty] at this; cases this
+  refine .guard (fun h => ?_) ⟨⟨movzxEsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  · rcases h with h | ⟨_, _, h, _⟩
+    · rw [esp_labels] at h; cases h
+    · cases h
+  · rw [hpc, esp_at0]; simp
+  · intro d hd _ _; rw [hpc, esp_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd; rw [hpc, esp_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
+  · exact ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+      by decide, by decide⟩
+  · intro d hd i hi
+    rw [hpc, esp_at0, List.mem_singleton] at hd; subst hd
+    cases hi
+    refine .inl ⟨by simp [StackOp, Operation.memOperands, RegOrMem.addrs, OnStack, atD], fun a ha => ?_⟩
+    simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.nil_append, List.mem_singleton] at ha
+    subst ha
+    simp only [FullAddr, Operation.accessRegs, opAddr_esp, hsp]
+    decide
+
+/-- **A 32-bit access whose truncation moves it is not a stack access.**
+The same `movzx rax, byte [esp - 8]` with `rsp = 0x1_0001_1000`, nothing
+mapped: Kraken truncates the address to `0x10FF8`, in the guard, and every
+outcome is the refused read there, a guard fault; but the full
+`rsp - 8 = 0x1_0001_0FF8` is another byte, so the read is not of the stack
+(`FullAddr` fails) and the machine has no step. -/
+theorem movzxEspMoved_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x100011000) (ctl : List Ctl) :
+    (∀ o, Out (espImage.perms s.data.dmem) (Executable.step espImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x10FF8 ∧
+        GuardFault espImage s.data.dmem (.noRead span)) ∧
+      ∀ e t, ¬ X64.Step espImage (.run s ctl) e t := by
+  have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x100011000 := by
+    show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+  have hout : ∀ o, Out (espImage.perms s.data.dmem) (Executable.step espImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x10FF8 ∧
+        span.upper.val = 0x10FF8 + 1 := by
+    intro o h
+    unfold Executable.step at h
+    rw [hpc, esp_at0] at h
+    simp only [Directives.interp, movzxEsp, Directive.interp, Instr.interp] at h
+    cases h with
+    | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, espImage]; decide) hp
+    | execOk _ h =>
+      simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr] at h
+      rw [require_access_eq] at h
+      rotate_left
+      · decide
+      cases h with
+      | readOk hp _ =>
+        have := hp 0x10FF8 (by decide) (by decide)
+        rw [hm, byte_empty] at this; cases this
+      | readBad _ => exact ⟨_, rfl, by decide, by decide⟩
+  refine ⟨fun o h => ?_, fun e t h => ?_⟩
+  · obtain ⟨span, ho, hl, hu⟩ := hout o h
+    exact ⟨span, ho, hl, ⟨0x10FF8, by omega, by omega, by rw [hm]; exact byte_empty _, fun b h1 h2 => by omega,
+      by decide, by decide⟩⟩
+  cases h with
+  | exec _ _ ho => obtain ⟨_, he, _⟩ := hout _ ho; cases he
+  | guard _ _ ho _ hst =>
+    obtain ⟨_, he, _⟩ := hout _ ho; cases he
+    rcases hst movzxEsp (by rw [hpc, esp_at0]; simp) _ rfl with ⟨_, hfull⟩ | himp
+    · revert hfull
+      simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.nil_append, List.mem_singleton,
+        forall_eq, FullAddr, Operation.accessRegs, opAddr_esp, hsp]
+      decide
+    · exact himp
+  | extCall h => simp [espImage] at h
+  | retOut h => rw [esp_labels] at h; cases h
+
+/-- `pop qword [esp]`. -/
+def popEsp : Instr := .regular .W32 .W64 (.pop (.mem (at0 .rsp)))
+
+/-- **`pop` addresses its operand after moving `rsp`.** Kraken computes the
+address of `pop [esp]` with `rsp` already incremented by eight
+(`Operation.accessRegs`): with `rsp = 0xFFFF_FFF8` the incremented
+`rsp = 2 ^ 32` truncates to `esp = 0`, so the destination is byte `0`,
+not the full `2 ^ 32`, and the instruction is not a stack access, though
+the address computed before the increment, `0xFFFF_FFF8`, survives
+truncation. With `rsp = 0x11000` it is a stack access. -/
+theorem popEsp_accessRegs (r : Reg64s) (p : Std.Rco Int64) :
+    (r.rsp = UInt64.ofNat 0xFFFFFFF8 → ¬ StackInstrAt espImage r p popEsp) ∧
+      (r.rsp = UInt64.ofNat 0x11000 → StackInstrAt espImage r p popEsp) := by
+  constructor
+  · intro hsp ⟨_, h⟩
+    have := h (at0 .rsp) (by simp [Operation.memOperands, RegOrMem.addrs])
+    simp only [FullAddr, opAddr, AddrExpr.interp, at0, Operation.accessRegs, Reg64s.get64, Reg64s.set64, hsp,
+      ConstExpr.interp!] at this
+    exact absurd this (by decide)
+  · intro hsp
+    refine ⟨by simp [StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, OnStack, at0],
+      fun a ha => ?_⟩
+    simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.mem_singleton] at ha
+    subst ha
+    simp only [FullAddr, opAddr, AddrExpr.interp, at0, Operation.accessRegs, Reg64s.get64, Reg64s.set64, hsp,
+      ConstExpr.interp!]
+    decide
+
+/-- **Both values of an undefined flag are steps.** `shl rax, 1` leaves the
+adjust flag undefined (Kraken's `undefined`): from the same state the
+machine has a step to a state with `af` set and a step to one with `af`
+clear. `undefined_all_choices` checks `Out` on a synthetic tree; this
+checks that `X64.Step.exec` keeps every choice of a loaded instruction
+(sixteenth review). -/
+theorem shl_af_both (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (ctl : List Ctl) :
+    ∃ s₁ s₂, X64.Step espImage (.run s ctl) none (.run s₁ ctl) ∧ X64.Step espImage (.run s ctl) none (.run s₂ ctl) ∧
+      s₁.data.status.af = true ∧ s₂.data.status.af = false := by
+  have hni : ¬ Intercepted espImage s.pc := fun h => by
+    rcases h with h | ⟨_, _, h, _⟩
+    · rw [esp_labels] at h; cases h
+    · cases h
+  have hf : Fetch espImage s.pc := by
+    refine ⟨⟨shlRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩
+    · rw [hpc, esp_at1]; simp
+    · intro d hd _ _; rw [hpc, esp_at1, List.mem_singleton] at hd; subst hd; decide
+    · intro d hd; rw [hpc, esp_at1, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
+  have hstep : ∀ b : Bool, ∃ s', X64.Step espImage (.run s ctl) none (.run s' ctl) ∧ s'.data.status.af = b := by
+    intro b
+    refine ⟨?s', .exec hni hf ?ho, ?haf⟩
+    case ho =>
+      unfold Executable.step
+      rw [hpc, esp_at1]
+      simp only [Directives.interp, shlRax, Directive.interp, Instr.interp]
+      refine .execOk (by simp only [Image.perms, Image.canExec, espImage]; decide) ?_
+      letI := espImage.exe.labels
+      have hc : (ShiftCountExpr.imm8 (.int64 1)).interpMasked s.data
+          ⟨Int64.ofNat 0x1001, Int64.ofNat 0x1001 + Int64.ofNat 1⟩ .W64 = 1 := by
+        simp only [ShiftCountExpr.interpMasked, ShiftCountExpr.interp, ConstExpr.interp!]; decide
+      simp only [Operation.interp, RegOrMem.interp, hc]
+      simp (config := { decide := true }) only [ite_false]
+      refine .undefined _ b ?_
+      simp (config := { decide := true }) only [ite_true, MachineData.set]
+      exact .done _
+    case haf => rfl
+  obtain ⟨s₁, h₁, a₁⟩ := hstep true
+  obtain ⟨s₂, h₂, a₂⟩ := hstep false
+  exact ⟨s₁, s₂, h₁, h₂, a₁, a₂⟩
+
+end Stk16
 
 end VerifiedCC.Spike.TargetTests

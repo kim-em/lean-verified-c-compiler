@@ -84,8 +84,9 @@ theorem only_fault_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (
     match o, this with
     | .next s', h => exact (h.1 s' rfl).elim
     | .fault f, h =>
-      have hst : StackFaultAt I s.pc s.data.regs.rsp f := fun c hc i' hi => by
-        rw [hexe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]; exact (hF f (h.2.1 f rfl)).2
+      have hst : StackFaultAt I s.pc s.data.regs f := fun c hc i' hi => by
+        rw [hexe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]
+        exact (hF f (h.2.1 f rfl)).2.imp_left (·.at _ _)
       exact .guard hni hsz ho (hF f (h.2.1 f rfl)).1 hst
     | .unimplemented m, h => exact absurd rfl (h.2.2 m)
 
@@ -104,7 +105,9 @@ theorem only_fault {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk 
 the step is not a stack access or the fault is not in the guard: no step. -/
 theorem guard_stuck_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk : prog[k]? = some (.instr i))
     {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
-    {F : Fault → Prop} (hF : ∀ f, F f → GuardFault I s.data.dmem f → ¬ (StackInstr i ∨ ImplicitStackFault s.data.regs.rsp i f)) (ctl : List Ctl)
+    {F : Fault → Prop}
+    (hF : ∀ f, F f → GuardFault I s.data.dmem f → ∀ p, ¬ (StackInstrAt I s.data.regs p i ∨ ImplicitStackFault s.data.regs.rsp i f))
+    (ctl : List Ctl)
     (hw : letI := prog.toExecutable.labels
       WpF I s.data.dmem F (fun _ => False)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
@@ -119,9 +122,8 @@ theorem guard_stuck_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) 
   cases h with
   | exec _ _ ho => exact ((WpF.out hw ho).1 _ rfl).elim
   | guard _ _ ho hg hst =>
-    refine hF _ ((WpF.out hw ho).2.1 _ rfl) hg ?_
     obtain ⟨pre, hpre, -⟩ := Kraken.Program.directivesAtAddress_addrOf prog hk (size_pos hk)
-    exact hst _ (by rw [hexe, hpc, hpre]; exact List.mem_append_right _ (List.mem_singleton_self _)) i rfl
+    exact hF _ ((WpF.out hw ho).2.1 _ rfl) hg _ <| hst _ (by rw [hexe, hpc, hpre]; exact List.mem_append_right _ (List.mem_singleton_self _)) i rfl
   | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hni
   | retOut h1 => exact absurd (Or.inl h1) hni
 
@@ -231,8 +233,8 @@ theorem load_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
   have hgf : GuardFault guardImage d.dmem (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) :=
     firstUnmapped_base (I := guardImage) (by decide) (by simpa using hb) (by simp [guardImage])
   refine ⟨guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) rfl guard_k1 rfl
-    (guard_plain (by decide)) (fun _ hf _ h => by
-      subst hf; simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
+    (guard_plain (by decide)) (fun _ hf _ _ h => by
+      subst hf; simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack,
           RegOrMem.addrs, Operand.addrs, OnStack, Ad, ImplicitStackFault] at h)
     ctl ?_, hgf⟩
   letI := guardCode.toExecutable.labels
@@ -316,7 +318,7 @@ theorem load_below_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.d
     | none => rfl
     | some _ => rw [h] at this; cases this
   refine guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0xFFFC) 8)) rfl guard_k2 rfl
-    (guard_plain (by decide)) (fun f hf hg _ => ?_) ctl ?_
+    (guard_plain (by decide)) (fun f hf hg _ _ => ?_) ctl ?_
   · subst hf
     obtain ⟨a, h1, h2, hnone, hlt, hlo, hhi⟩ := hg
     have hl : (accSpan (BitVec.ofNat 64 0xFFFC) 8).lower.val = 0xFFFC := rfl
@@ -447,8 +449,8 @@ theorem callMem_load_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     firstUnmapped_base (I := callMemImage) (by decide) (by simpa using hb) (by simp [callMemImage,
         guardImage])
   refine ⟨guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) rfl callMem_k1 rfl
-    callMem_plain (fun _ hf _ h => by
-      subst hf; simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
+    callMem_plain (fun _ hf _ _ h => by
+      subst hf; simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack,
           RelRegOrMem.addrs, ImplicitStackFault, OnStack, Ad] at h) ctl ?_, hgf⟩
   letI := callMemCode.toExecutable.labels
   refine wp_callMem_load_none (B := .rax) (off := 0) callMem_perm

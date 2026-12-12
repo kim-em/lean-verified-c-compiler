@@ -57,10 +57,14 @@ order from the access's base) is in the stack guard, `[guardLo, stackLo)`,
 by a stack access (`StackFaultAt`), so
 that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
 *Finite stack*). The faulting access is a stack access when every
-instruction at `pc` is, at the 64-bit address size (`StackInstr`), `push`,
-`pop`, `call` or `jmp` whose memory operand, if any, is `rsp`-based with no
-index, `ret`, or a `mov`, `cmp` or `test` whose memory operands are all
-`rsp`-based with no index; or when the fault is
+instruction at `pc` is a stack operation (`StackOp`: it accesses memory
+only at its implicit stack access and its memory operands, at least one
+access, every memory operand `rsp`-based with no index) each of whose
+memory operands addresses, at the instruction's address size, the byte it
+addresses at the 64-bit address size (`StackInstrAt`, `FullAddr`: Kraken
+truncates the address at a narrower address size, so `[esp - 8]` is the
+stack slot `[rsp - 8]` exactly when the truncation does not move it); or
+when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 write at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
 read at `rsp` by `pop` or `ret`, whatever their explicit operand and at any
@@ -383,6 +387,55 @@ def StackInstr : Instr → Prop
   | .avx .W64 _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a
   | _ => False
 
+/-- The address Kraken computes for the memory operand `a` of an
+instruction at address size `aw`, executing on the span `p` with registers
+`r`: `AddrExpr.interp` at that address size, with the image's labels,
+zero-extended to 64 bits as Kraken's loads and stores do
+(`RegOrMem.interp`, `MachineData.set`, `RelRegOrMem.interp`, and their AVX
+forms). At a narrower address size Kraken takes the low bits of the base
+register, adds the displacement and truncates the sum. -/
+def opAddr (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) : BitVec 64 :=
+  letI := I.exe.labels
+  (AddrExpr.interp (address_size := ⟨aw⟩) a r p).zeroExtend 64
+
+/-- At address size `aw`, the memory operand `a` addresses the byte it
+addresses at the 64-bit address size (registers `r`, span `p`): the
+truncation does not change the address. -/
+def FullAddr (I : Image) (aw : Width) (r : Reg64s) (p : Std.Rco Int64) (a : AddrExpr) : Prop :=
+  opAddr I aw a r p = opAddr I .W64 a r p
+
+/-- The registers with which Kraken computes the addresses of the explicit
+memory operands of `op`, from the registers `r` at the start of the step:
+`pop` computes its destination's address after incrementing `rsp` by the
+popped width; every other operation computes its operands' addresses
+before it changes a register. -/
+def Operation.accessRegs {w : Width} (r : Reg64s) : Operation w → Reg64s
+  | .pop _ => r.set64 .rsp (r.get64 .rsp + w.bytesv)
+  | _ => r
+
+/-- A stack access at any address size, with registers `r` at the start of
+the step and the instruction's span `p` (sixteenth review): a stack
+operation (`StackOp`; for AVX, at least one memory operand, every one on
+the stack) each of whose memory operands addresses, at the instruction's
+address size, the byte it addresses at the 64-bit address size
+(`FullAddr`, computed with the registers Kraken uses,
+`Operation.accessRegs`). So `movzx rax, byte [esp - 8]` accesses the
+same stack byte as `movzx rax, byte [rsp - 8]`, and is a stack access,
+exactly when `rsp - 8` (computed modulo `2 ^ 64`) lies below `2 ^ 32`:
+with `rsp = 0x11000` it does; with `rsp = 0x1_0001_1000` the truncated
+address `0x10FF8` is another byte, and it is not. At the 64-bit address size this is
+`StackInstr` (`StackInstr.at`). -/
+def StackInstrAt (I : Image) (r : Reg64s) (p : Std.Rco Int64) : Instr → Prop
+  | .regular aw _ op => StackOp op ∧
+      ∀ a ∈ (Operation.memOperands op).getD [], FullAddr I aw (Operation.accessRegs r op) p a
+  | .avx aw _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ FullAddr I aw r p a
+
+theorem StackInstr.at {I : Image} {i : Instr} (h : StackInstr i) (r : Reg64s) (p : Std.Rco Int64) :
+    StackInstrAt I r p i := by
+  cases i with
+  | regular aw _ op => cases aw <;> first | exact h.elim | exact ⟨h, fun _ _ => by simp [FullAddr]⟩
+  | avx aw _ op => cases aw <;> first | exact h.elim | exact ⟨h.1, fun a ha => ⟨h.2 a ha, by simp [FullAddr]⟩⟩
+
 /-- Every instruction at `pc` is a stack access. -/
 def StackAccessAt (I : Image) (pc : Int64) : Prop :=
   ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → StackInstr i
@@ -406,19 +459,20 @@ def ImplicitStackFault (rsp : UInt64) : Instr → Fault → Prop
   | .regular _ _ .ret, .noRead span => span.lower.val = rsp.toNat
   | _, _ => False
 
-/-- The fault `f` of the instruction at `pc`, at stack pointer `rsp`, is
-by a stack access (PLAN.md, *Finite stack*): every instruction at `pc` is
-a stack access whatever it touches (`StackInstr`), or `f` is the fault of
-its implicit stack access (`ImplicitStackFault`). So for `call [rax]`, a
-fault of the return-address push is a stack access, a fault of the load of
+/-- The fault `f` of the instruction at `pc`, with registers `r`, is by a
+stack access (PLAN.md, *Finite stack*): every instruction at `pc` is a
+stack access whatever it touches (`StackInstrAt`, on the instruction's
+span `[pc, pc + size)`, as Kraken runs it), or `f` is the fault of its
+implicit stack access (`ImplicitStackFault`). So for `call [rax]`, a fault
+of the return-address push is a stack access, a fault of the load of
 `[rax]` is not. -/
-def StackFaultAt (I : Image) (pc : Int64) (rsp : UInt64) (f : Fault) : Prop :=
+def StackFaultAt (I : Image) (pc : Int64) (r : Reg64s) (f : Fault) : Prop :=
   ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i →
-    StackInstr i ∨ ImplicitStackFault rsp i f
+    StackInstrAt I r ⟨pc, pc + Int64.ofNat d.size⟩ i ∨ ImplicitStackFault r.rsp i f
 
-theorem StackAccessAt.fault {I : Image} {pc : Int64} (h : StackAccessAt I pc) (rsp : UInt64) (f : Fault) :
-    StackFaultAt I pc rsp f :=
-  fun d hd i hi => .inl (h d hd i hi)
+theorem StackAccessAt.fault {I : Image} {pc : Int64} (h : StackAccessAt I pc) (r : Reg64s) (f : Fault) :
+    StackFaultAt I pc r f :=
+  fun d hd i hi => .inl ((h d hd i hi).at r _)
 
 /-- The label at `pc`, if it is one the boundary intercepts. -/
 def Intercepted (I : Image) (pc : Int64) : Prop :=
@@ -440,7 +494,7 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       Step I (.run s ctl) none (.run s' ctl)
   | guard {s ctl f} : ¬ Intercepted I s.pc → Fetch I s.pc →
       Out (I.perms s.data.dmem) (Executable.step I.exe s .done) (.fault f) → GuardFault I s.data.dmem f →
-      StackFaultAt I s.pc s.data.regs.rsp f →
+      StackFaultAt I s.pc s.data.regs f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/
   | extCall {s ctl g n ra} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
