@@ -9,7 +9,7 @@ where each is exercised. The code is under `VerifiedCC/Spike/`.
 
 ```
 Spike source program  ──constprop──▶  Spike program  ──(identity)──▶  same program,      ──codegen──▶  x86-64 (Kraken)
-(provenance memory)       ConstProp     (provenance)      Bridge         flat memory (Flat)    in progress
+(provenance memory)       ConstProp     (provenance)      Bridge         flat memory (Flat)    CodegenProof
 ```
 
 * `Sem/Behaviour.lean`: behaviours (termination, divergence, reactive,
@@ -22,6 +22,9 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
   bytes and a machine stack). Codegen to Kraken then needs no change of
   memory model. Proved: `Spike/Bridge/Proof.lean`, `bridge`; the
   invariant is `StateRel` in `Spike/Bridge/Invariant.lean`.
+* `Spike/Codegen.lean`, `Spike/CodegenProof.lean`: the code generator and
+  `compile_correct` (backward simulation from flat memory to `Target/X64`),
+  with `tiny_correct` showing its hypotheses are satisfiable.
 * `Target/Lift.lean`: Kraken's effect trees as a relation, with access
   permissions checked and faults kept apart from unimplemented
   instructions.
