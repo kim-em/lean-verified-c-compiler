@@ -26,7 +26,7 @@ def versionBanner : String :=
   "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
 
 /-- Fail with a message on stderr. -/
-def die (msg : String) : IO α := throw (IO.userError msg)
+def die {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
 file leaves the argument as it is). -/
@@ -66,7 +66,7 @@ def peakRssKb : IO Nat := do
 structure Timing where
   passes : Array (String × Nat) := #[]
 
-def timed (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
+def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
   let r ← act
   let t1 ← IO.monoNanosNow

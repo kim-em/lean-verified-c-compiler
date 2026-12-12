@@ -1,0 +1,360 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the MIT licence; see LICENSE.
+-/
+import VerifiedCC.Spike.Mem
+import VerifiedCC.Sem.Behaviour
+
+/-!
+# The spike language
+
+A tiny language with just enough to exercise the memory model and the open
+semantics (PLAN.md, *The memory bridge*): 64-bit integers, pointers, loads
+and stores of bytes, integers and pointers, pointer–integer casts, scoped
+stack objects, calls, external calls with callbacks into the unit, and a
+floating-point operation whose NaN results are chosen nondeterministically.
+
+The semantics is a labelled transition system in the sense of
+`VerifiedCC.Sem`. One translation unit interacts with an environment: it
+calls external functions, the environment may call exported functions back
+while an external call is in progress, and the environment may write the
+memory exposed to it. Every event carries ABI-level values (64-bit
+integers; pointers as addresses).
+-/
+
+namespace VerifiedCC.Spike
+
+open VerifiedCC.Sem
+
+abbrev Var := String
+
+/-- Integer operators. Comparisons yield `0` or `1`. -/
+inductive BinOp where
+  | add | sub | mul | and | or | xor | eq | ltu
+  deriving DecidableEq, Repr
+
+def BinOp.eval : BinOp → BitVec 64 → BitVec 64 → BitVec 64
+  | .add, a, b => a + b
+  | .sub, a, b => a - b
+  | .mul, a, b => a * b
+  | .and, a, b => a &&& b
+  | .or, a, b => a ||| b
+  | .xor, a, b => a ^^^ b
+  | .eq, a, b => if a = b then 1 else 0
+  | .ltu, a, b => if a < b then 1 else 0
+
+/-- Pure expressions. Variables may hold any value; operators need integers. -/
+inductive Expr where
+  | const (v : BitVec 64)
+  | var (x : Var)
+  | binop (op : BinOp) (a b : Expr)
+  deriving DecidableEq, Repr
+
+/-- Floating-point operations on binary64 bit patterns. -/
+inductive FOp where
+  | add | mul | div
+  deriving DecidableEq, Repr
+
+/-- The floating-point model: which results each operation may yield (NaN
+payload freedom), and one canonical result used for constant folding. It
+is a parameter of the spike; `lean-x86-float`'s C view instantiates it. -/
+structure FloatModel where
+  Permitted : FOp → BitVec 64 → BitVec 64 → BitVec 64 → Prop
+  eval : FOp → BitVec 64 → BitVec 64 → BitVec 64
+  eval_permitted : ∀ op a b, Permitted op a b (eval op a b)
+
+inductive Stmt where
+  | skip
+  | assign (x : Var) (e : Expr)
+  | load (x : Var) (c : Mem.Chunk) (p : Expr)
+  | store (c : Mem.Chunk) (p : Expr) (v : Expr)
+  /-- `x := p + k` on pointers, `k` a signed byte offset. -/
+  | ptrAdd (x : Var) (p k : Expr)
+  | ptrToInt (x : Var) (p : Expr)
+  | intToPtr (x : Var) (e : Expr)
+  /-- `x := (p == q)`. -/
+  | ptrEq (x : Var) (p q : Expr)
+  | addrOf (x : Var) (g : String)
+  /-- `x := fop(a, b)`. -/
+  | fop (x : Var) (op : FOp) (a b : Expr)
+  /-- A stack object of `size` bytes, alive during `body`, pointed to by `x`. -/
+  | scope (x : Var) (size : Nat) (body : Stmt)
+  | call (x : Var) (f : String) (args : List Expr)
+  | ext (x : Var) (f : String) (args : List Expr)
+  | seq (s₁ s₂ : Stmt)
+  | ite (c : Expr) (s₁ s₂ : Stmt)
+  | loop (c : Expr) (body : Stmt)
+  | ret (e : Expr)
+  deriving Repr
+
+structure Func where
+  params : List Var
+  body : Stmt
+  /-- Callable by the environment. -/
+  exported : Bool := false
+  deriving Repr
+
+structure Global where
+  name : String
+  size : Nat
+  init : List AByte
+  exported : Bool := false
+
+structure Prog where
+  funcs : List (String × Func)
+  globals : List Global
+
+abbrev Locals := Var → Val
+
+def Locals.set (env : Locals) (x : Var) (v : Val) : Locals := fun y => if y = x then v else env y
+
+def evalExpr (env : Locals) : Expr → Option Val
+  | .const v => some (.int v)
+  | .var x => some (env x)
+  | .binop op a b => do
+    match ← evalExpr env a, ← evalExpr env b with
+    | .int x, .int y => some (.int (op.eval x y))
+    | _, _ => none
+
+/-- Evaluate to an integer. Using an indeterminate value, or a pointer as
+an integer, is undefined. -/
+def evalInt (env : Locals) (e : Expr) : Option (BitVec 64) :=
+  match evalExpr env e with
+  | some (.int v) => some v
+  | _ => none
+
+def evalPtr (env : Locals) (e : Expr) : Option Ptr :=
+  match evalExpr env e with
+  | some (.ptr p) => some p
+  | _ => none
+
+/-- Continuations within one function activation. -/
+inductive Cont where
+  | stop
+  | seq (s : Stmt) (k : Cont)
+  | loop (c : Expr) (body : Stmt) (k : Cont)
+  /-- The end of a `scope`: its object's lifetime ends. -/
+  | endScope (b : BlockId) (k : Cont)
+
+/-- Blocks whose lifetime ends when the activation returns. -/
+def Cont.scopes : Cont → List BlockId
+  | .stop => []
+  | .seq _ k | .loop _ _ k => k.scopes
+  | .endScope b k => b :: k.scopes
+
+/-- Call-stack frames. -/
+inductive Frame where
+  /-- An internal call returning into `x`. -/
+  | internal (x : Var) (k : Cont) (env : Locals)
+  /-- An external call in progress, returning into `x`. -/
+  | pending (x : Var) (k : Cont) (env : Locals)
+
+/-! ### Events -/
+
+/-- The memory the environment can see: the bytes at the addresses of
+exposed live objects. -/
+abbrev View := Nat → Option (BitVec 8)
+
+/-- Writes by the environment: address and byte, applied in order. -/
+abbrev Writes := List (Nat × BitVec 8)
+
+inductive Event where
+  | extCall (f : String) (args : List (BitVec 64)) (view : View)
+  | extRet (v : BitVec 64) (w : Writes)
+  | callIn (f : String) (args : List (BitVec 64)) (w : Writes)
+  | retOut (v : BitVec 64) (view : View)
+
+inductive State where
+  | run (s : Stmt) (k : Cont) (env : Locals) (stk : List Frame) (m : Mem)
+  | ret (v : Val) (stk : List Frame) (m : Mem)
+  /-- The environment has control. -/
+  | wait (stk : List Frame) (m : Mem)
+  /-- Undefined behaviour, or an environment that broke its contract. -/
+  | wrong
+
+namespace Mem
+
+/-- An address inside an exposed live block: the block, its base, and the offset. -/
+def ExposedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Prop :=
+  m.blocks b = some blk ∧ blk.alive ∧ blk.exposed ∧ blk.addr = some base ∧ base ≤ a ∧ a < base + blk.size
+
+/-- A block is reachable by the environment: its pointer is among `roots`,
+or stored in an exposed live block. -/
+def Reachable (m : Mem) (roots : List Ptr) (b : BlockId) : Prop :=
+  (∃ p ∈ roots, LivePtr m p ∧ PtrBlock p b) ∨
+  ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.exposed ∧
+    i < blk'.size ∧ blk'.contents i = .frag p j ∧ LivePtr m p ∧ PtrBlock p b
+where
+  /-- The block a pointer's address belongs to. -/
+  PtrBlock (p : Ptr) (b : BlockId) : Prop := (∃ o, p = .blk b o) ∨ ∃ b₁, p = .amb b₁ b
+
+/-- One step of the exposure closure: expose an unexposed reachable block. -/
+inductive ExposeStep (roots : List Ptr) : Mem → Mem → Prop
+  | mk {m m' b blk a} : Reachable m roots b → m.blocks b = some blk → blk.exposed = false →
+      Expose m b m' a → ExposeStep roots m m'
+
+/-- Expose everything reachable from `roots` and from exposed memory
+(PLAN.md: exposure through escaped pointers or memory reachable from them). -/
+inductive ExposeClosure (roots : List Ptr) : Mem → Mem → Prop
+  | done {m} : (∀ b blk, Reachable m roots b → m.blocks b = some blk → blk.exposed = true) →
+      ExposeClosure roots m m
+  | step {m m₁ m₂} : ExposeStep roots m m₁ → ExposeClosure roots m₁ m₂ → ExposeClosure roots m m₂
+
+/-- A view of memory: defined exactly at exposed live addresses, with the
+integer value of each byte; an indeterminate byte may be seen as anything. -/
+def ViewOf (m : Mem) (view : View) : Prop :=
+  ∀ a, (view a = none ↔ ∀ b blk base, ¬ ExposedAt m a b blk base) ∧
+    ∀ b blk base v, ExposedAt m a b blk base → intByte m (blk.contents (a - base)) = some v →
+      view a = some v
+
+/-- Apply environment writes, relationally. -/
+inductive ApplyWrites : Mem → Writes → Mem → Prop
+  | nil {m} : ApplyWrites m [] m
+  | cons {m m' a v w b blk base} : ExposedAt m a b blk base →
+      ApplyWrites (m.update b (setBytes blk (a - base) [.int v])) w m' →
+      ApplyWrites m ((a, v) :: w) m'
+
+/-- Some write misses exposed memory. -/
+def WritesBad (m : Mem) (w : Writes) : Prop := ¬ ∃ m', ApplyWrites m w m'
+
+end Mem
+
+/-- Convert values passed to the environment to ABI integers. Pointers are
+converted to their addresses, exposing them. -/
+inductive ToAbi : Mem → List Val → Mem → List (BitVec 64) → Prop
+  | nil {m} : ToAbi m [] m []
+  | int {m m' v vs is} : ToAbi m vs m' is → ToAbi m (.int v :: vs) m' (v :: is)
+  | ptr {m m₁ m' p vs a is} : Mem.PtrToInt m p m₁ a → ToAbi m₁ vs m' is →
+      ToAbi m (.ptr p :: vs) m' (a :: is)
+
+def ptrsOf (vs : List Val) : List Ptr := vs.filterMap fun | .ptr p => some p | _ => none
+
+def bindParams (ps : List Var) (vs : List Val) : Locals :=
+  (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => .undef)
+
+/-- Free a list of blocks. -/
+def freeAll (m : Mem) : List BlockId → Mem
+  | [] => m
+  | b :: bs => match m.blocks b with
+    | some blk => freeAll (m.free b blk) bs
+    | none => freeAll m bs
+
+section Semantics
+
+variable (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+
+def findFunc (f : String) : Option Func := P.funcs.lookup f
+
+/-- The memory operation or conversion of `s` has no defined outcome. -/
+def MemOpUndefined : Stmt → Locals → Mem → Prop
+  | .assign _ e, env, _ => evalExpr env e = none
+  | .load _ c e, env, m => ∀ p, evalPtr env e = some p → ¬ ∃ m' v, Mem.Load m c p m' v
+  | .store c e₁ e₂, env, m => ∀ p v, evalPtr env e₁ = some p → evalExpr env e₂ = some v →
+      ¬ ∃ m', Mem.Store m c p v m'
+  | .ptrAdd _ e₁ e₂, env, m => ∀ p n, evalPtr env e₁ = some p → evalInt env e₂ = some n →
+      ¬ ∃ p', Mem.PtrAdd m p n.toInt p'
+  | .ptrToInt _ e, env, m => ∀ p, evalPtr env e = some p → ¬ (Mem.LivePtr m p ∧ ∃ m' v, Mem.PtrToInt m p m' v)
+  | .intToPtr _ e, env, _ => evalInt env e = none
+  | .ptrEq _ e₁ e₂, env, m => ∀ p q, evalPtr env e₁ = some p → evalPtr env e₂ = some q →
+      ¬ ∃ r, Mem.PtrEq m p q r
+  | .addrOf _ g, _, _ => genv g = none
+  | .fop _ _ e₁ e₂, env, _ => evalInt env e₁ = none ∨ evalInt env e₂ = none
+  | .ret e, env, _ => evalExpr env e = none
+  | _, _, _ => False
+/-- The environment broke its contract. -/
+def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
+  | .extRet _ w => Mem.WritesBad m w
+  | .callIn f args w => Mem.WritesBad m w ∨ ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
+  | _ => False
+
+
+/-- The step relation. UB rules are explicit and cite the reason. -/
+inductive Step : State → Option Event → State → Prop
+  -- Sequencing and control.
+  | skipSeq {s k env stk m} : Step (.run .skip (.seq s k) env stk m) none (.run s k env stk m)
+  | skipLoop {c body k env stk m} : Step (.run .skip (.loop c body k) env stk m) none
+      (.run (.loop c body) k env stk m)
+  | skipEnd {b k env stk m} : Step (.run .skip (.endScope b k) env stk m) none
+      (.run .skip k env stk (freeAll m [b]))
+  | skipStop {env stk m} : Step (.run .skip .stop env stk m) none (.ret (.int 0) stk m)
+  | seq {s₁ s₂ k env stk m} : Step (.run (.seq s₁ s₂) k env stk m) none (.run s₁ (.seq s₂ k) env stk m)
+  | iteT {c s₁ s₂ k env stk m v} : evalInt env c = some v → v ≠ 0 →
+      Step (.run (.ite c s₁ s₂) k env stk m) none (.run s₁ k env stk m)
+  | iteF {c s₁ s₂ k env stk m} : evalInt env c = some 0 →
+      Step (.run (.ite c s₁ s₂) k env stk m) none (.run s₂ k env stk m)
+  | loopT {c body k env stk m v} : evalInt env c = some v → v ≠ 0 →
+      Step (.run (.loop c body) k env stk m) none (.run body (.loop c body k) env stk m)
+  | loopF {c body k env stk m} : evalInt env c = some 0 →
+      Step (.run (.loop c body) k env stk m) none (.run .skip k env stk m)
+  /-- Branching on an indeterminate value or a pointer is undefined. -/
+  | condUB {s k env stk m c s₁ s₂ body} : (s = .ite c s₁ s₂ ∨ s = .loop c body) → evalInt env c = none →
+      Step (.run s k env stk m) none .wrong
+  -- Assignments and memory.
+  | assign {x e k env stk m v} : evalExpr env e = some v →
+      Step (.run (.assign x e) k env stk m) none (.run .skip k (env.set x v) stk m)
+  | load {x c e k env stk m p m' v} : evalPtr env e = some p → Mem.Load m c p m' v →
+      Step (.run (.load x c e) k env stk m) none (.run .skip k (env.set x v) stk m')
+  | store {c e₁ e₂ k env stk m p v m'} : evalPtr env e₁ = some p → evalExpr env e₂ = some v →
+      Mem.Store m c p v m' → Step (.run (.store c e₁ e₂) k env stk m) none (.run .skip k env stk m')
+  | ptrAdd {x e₁ e₂ k env stk m p n p'} : evalPtr env e₁ = some p → evalInt env e₂ = some n →
+      Mem.PtrAdd m p n.toInt p' → Step (.run (.ptrAdd x e₁ e₂) k env stk m) none
+        (.run .skip k (env.set x (.ptr p')) stk m)
+  | ptrToInt {x e k env stk m p m' v} : evalPtr env e = some p → Mem.LivePtr m p →
+      Mem.PtrToInt m p m' v → Step (.run (.ptrToInt x e) k env stk m) none
+        (.run .skip k (env.set x (.int v)) stk m')
+  | intToPtr {x e k env stk m v p} : evalInt env e = some v → Mem.IntToPtr m v p →
+      Step (.run (.intToPtr x e) k env stk m) none (.run .skip k (env.set x (.ptr p)) stk m)
+  | ptrEq {x e₁ e₂ k env stk m p q r} : evalPtr env e₁ = some p → evalPtr env e₂ = some q →
+      Mem.PtrEq m p q r → Step (.run (.ptrEq x e₁ e₂) k env stk m) none
+        (.run .skip k (env.set x (.int (if r then 1 else 0))) stk m)
+  | addrOf {x g k env stk m b} : genv g = some b →
+      Step (.run (.addrOf x g) k env stk m) none (.run .skip k (env.set x (.ptr (.blk b 0))) stk m)
+  | fop {x op e₁ e₂ k env stk m a b r} : evalInt env e₁ = some a → evalInt env e₂ = some b →
+      fm.Permitted op a b r → Step (.run (.fop x op e₁ e₂) k env stk m) none
+        (.run .skip k (env.set x (.int r)) stk m)
+  /-- An undefined memory operation or conversion: no defined outcome exists
+  (the reasons are given with each relation in `Spike.Mem`), or an operand
+  has the wrong kind or is indeterminate. -/
+  | memUB {s k env stk m} : MemOpUndefined genv s env m → Step (.run s k env stk m) none .wrong
+  | scope {x n body k env stk m} : 0 < n →
+      Step (.run (.scope x n body) k env stk m) none
+        (.run body (.endScope (m.alloc n).2 k) (env.set x (.ptr (.blk (m.alloc n).2 0))) stk (m.alloc n).1)
+  -- Calls.
+  | call {x f args k env stk m fn vs} : findFunc P f = some fn → args.mapM (evalExpr env) = some vs →
+      vs.length = fn.params.length →
+      Step (.run (.call x f args) k env stk m) none
+        (.run fn.body .stop (bindParams fn.params vs) (.internal x k env :: stk) m)
+  | ret {e k env stk m v} : evalExpr env e = some v →
+      Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))
+  | retInternal {v x k env stk m} : Step (.ret v (.internal x k env :: stk) m) none
+      (.run .skip k (env.set x v) stk m)
+  /-- A call with an unknown callee, wrong arity, or an undefined argument. -/
+  | callUB {x f args k env stk m} :
+      (∀ fn, findFunc P f = some fn → ∀ vs, args.mapM (evalExpr env) = some vs → vs.length ≠ fn.params.length) →
+      Step (.run (.call x f args) k env stk m) none .wrong
+  -- The environment.
+  | ext {x f args k env stk m vs m₁ is m' view} : args.mapM (evalExpr env) = some vs →
+      ToAbi m vs m₁ is → Mem.ExposeClosure (ptrsOf vs) m₁ m' → Mem.ViewOf m' view →
+      Step (.run (.ext x f args) k env stk m) (some (.extCall f is view)) (.wait (.pending x k env :: stk) m')
+  /-- Passing an indeterminate value to the environment is undefined. -/
+  | extUB {x f args k env stk m} : (∀ vs, args.mapM (evalExpr env) = some vs → ¬ ∃ m₁ is, ToAbi m vs m₁ is) →
+      Step (.run (.ext x f args) k env stk m) none .wrong
+  | extRet {x k env stk m v w m'} : Mem.ApplyWrites m w m' →
+      Step (.wait (.pending x k env :: stk) m) (some (.extRet v w)) (.run .skip k (env.set x (.int v)) stk m')
+  | callIn {stk m f args w fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      findFunc P f = some fn → fn.exported → args.length = fn.params.length → Mem.ApplyWrites m w m' →
+      Step (.wait stk m) (some (.callIn f args w))
+        (.run fn.body .stop (bindParams fn.params (args.map .int)) stk m')
+  | retOut {v stk m m₁ i m' view} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      ToAbi m [v] m₁ [i] → Mem.ExposeClosure (ptrsOf [v]) m₁ m' → Mem.ViewOf m' view →
+      Step (.ret v stk m) (some (.retOut i view)) (.wait stk m')
+  /-- Returning an indeterminate value to the environment is undefined. -/
+  | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
+  /-- An environment that writes outside exposed memory, or calls a function
+  that is not exported or with the wrong arity, broke its contract. -/
+  | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .wrong
+
+end Semantics
+
+end VerifiedCC.Spike

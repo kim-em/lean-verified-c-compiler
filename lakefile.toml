@@ -2,6 +2,10 @@ name = "verified-c-compiler"
 version = "0.1.0"
 defaultTargets = ["VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
 
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
 [[lean_lib]]
 name = "VerifiedCC"
 
