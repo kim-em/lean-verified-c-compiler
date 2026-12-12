@@ -92,8 +92,8 @@ test is the only thing standing between that bug and the semantics.
 | `x64-first-unmapped` | X64 | `FirstUnmappedInGuard`: earlier bytes need not be mapped | Guard `load_below_guard_stuck` | TargetTests |
 | `x64-guard-lo` | X64 | `FirstUnmappedInGuard`: no lower bound `guardLo` | TargetTests `unmapped_below_guard` | CodegenProof/Steps |
 | `x64-fault-kind` | X64 | `GuardFault`: every fault kind | TargetTests `only_unmapped_faults` | none |
-| `x64-exec-hi` | X64 | `Image.perms`: exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
-| `x64-exec-wrap` | X64 | `Image.perms`: exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
+| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
+| `x64-exec-wrap` | X64 | `Image.canExec` (`Image.perms` until review 14): exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
 
 Seventh review, target side (`scripts/mutation-check.sh -j 4 --full` on
 these four: 4/4 killed, 86 s; the whole list without `--full`: 23/23
@@ -315,3 +315,34 @@ so the goal `False` is left; there is no arity error.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `tgt-fetch-any-sized` | X64 | `Fetch`: the sized directive at `pc` need not be an instruction (`(∃ i, d.directive = .instr i) ∧ 0 < d.size` becomes `True ∧ 0 < d.size`), so the one-byte label at `0x1000` is fetched and `Step.exec` steps to the NOP at `0x1001` (the semantics before review 13) | TargetTests `sizedLabel_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+
+Fourteenth review, target side (`scripts/mutation-check.sh -j 3 --full
+--keep` on the three new mutations and the seven whose hunks changed:
+10/10 killed, 153 s; the whole list without `--full`: 45/45 killed,
+81 s). The review found that `Image.perms` granted every
+read and write, so a load or store outside the mapping reached Kraken's
+unmapped-memory faults, which no rule classified, and the guard was told
+apart only after Kraken's own check. Read and write permission is now the
+mapping's (`SpanMapped`: every byte of the span is mapped), so every
+access outside the mapping, the code included (the loader leaves it
+unmapped, `Loaded.code`), is a refused read or write, and `GuardFault`
+classifies refused spans by their first unmapped byte. The mutations put
+back the unconditional grants, keeping the structure's fields. In the
+`--keep` logs each named test fails on its meaning: the test refutes the
+`readOk`/`writeOk` case with the mapping (`hp`/`h` applied to a byte), and
+a granted permission `True` is not a function, so the case stays; there
+is no arity error. The full build also rejects them in
+`CodegenProof/Instr.lean` (the proofs of the access lemmas `wp_read` and
+`wp_write` only).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-read-granted` | X64 | `Image.perms`: `read := SpanMapped m` becomes `read _ := True`, so a load from the guard by a non-stack instruction passes the permission check (the semantics before review 14) | TargetTests `guardRead_denied` | CodegenProof/Instr |
+| `tgt-read-granted-code` | X64 | the same change, named against the read of the code | TargetTests `codeRead_denied` | CodegenProof/Instr |
+| `tgt-write-granted` | X64 | `Image.perms`: `write := SpanMapped m` becomes `write _ := True`, so `push` into the guard is no longer a refused write and has no guard step | TargetTests `pushGuard_faults` | CodegenProof/Instr |
+
+The seven earlier mutations whose hunks were rewritten for the
+span-based rules (`x64-call-explicit`, `x64-ret-implicit`,
+`x64-pop-addr`, `x64-push-addr`, `x64-first-unmapped`, `x64-guard-lo`,
+`x64-fault-kind`) are still killed by the same tests, with the same
+"also rejected by" columns as in the first table.

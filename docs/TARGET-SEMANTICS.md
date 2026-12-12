@@ -26,7 +26,7 @@ relation "tree `e` can end in outcome `o` under permissions `P`":
 | `require_write_access span k` | `k ()` if `P.write span`, else fault `noWrite` |
 | `require_exec_access span k` | `k ()` if `P.exec span`, else fault `noExec` |
 | `gp_unaligned`, `divide_error`, `unaligned_sp` | faults `gpUnaligned`, `divide`, `unalignedSp` |
-| `nonmem_load dmem addr bits`, `nonmem_store dmem addr v` | faults `unmappedLoad dmem addr bits`, `unmappedStore dmem addr bits` (no MMIO), keeping the memory, base address and width |
+| `nonmem_load dmem addr bits`, `nonmem_store dmem addr v` | faults `unmappedLoad dmem addr bits`, `unmappedStore dmem addr bits` (no MMIO), keeping the memory, base address and width (under the open process's permissions, which refuse every access touching an unmapped byte first, these do not arise) |
 | `unimplemented msg` | `unimplemented msg`, kept apart from faults |
 
 Every tree has an outcome (`Out.exists`). With every access permitted, the
@@ -43,9 +43,28 @@ code range `[codeLo, codeHi)` (execute permission: a fetch span
 unsigned addresses, so a span that wraps around `2^64` is refused; a
 directive whose size wraps all the way round has an empty span, which only
 `Fetch`, below, refuses), and the stack
-`[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`. Every mapped
-byte of data memory is readable and writable. Code is not in data memory
-(the loader assumption below).
+`[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`.
+
+Read and write permission is checked against the mapping
+(`Image.perms I m`, for the data memory `m` at the start of the step; the
+fourteenth review): a read or write of a span `[lower, upper)` is
+permitted exactly when every byte of it is mapped in `m`
+(`SpanMapped`), and refused (fault `noRead` or `noWrite`) otherwise.
+Execute permission is `Image.canExec`, the code range above. The spike has
+one read-write data mapping, so every mapped byte is readable and
+writable. Code is not in data memory (the loader assumption below), so
+every read or write of a byte of the code is refused, as is every access
+that touches the guard or any other unmapped byte. No step maps or unmaps a
+byte (`Target/Loaded.lean`), so the mapping is the same throughout a step
+and from the loaded state on. Kraken checks an access of `n` bytes at `a`
+that does not wrap as the one span `[a, a + n)`, and one that wraps as
+`[a, 2^64)` then `[0, …)`; the last byte of the address space is unmapped
+(the loader assumption), so the first span of a wrapping access is
+refused. Because the permission check comes first, Kraken's own
+unmapped-load and unmapped-store faults (`unmappedLoad`, `unmappedStore`)
+no longer arise. (Fourteenth review: read and write permission used to be
+granted unconditionally, so a refused access was seen only as Kraken's
+unmapped-access fault, contrary to PLAN.md, *The target semantics*.)
 
 ### The loader assumption (`Loaded I s₀`)
 
@@ -130,10 +149,11 @@ Steps:
   silently from the label to the NOP; `sizedLabel_no_step` checks that it
   now has no step. Compiled images satisfy it because the code proof
   fetches only at the address of a laid-out instruction, which is sized.)
-- **guard.** At a `pc` as for **exec**, an unmapped load or store whose first unmapped byte is in the
-  guard, by a stack access, steps to `fault`. The first unmapped byte of an
-  `n`-byte access at `a` is the least `a + i` (`i < n`, modulo `2^64`, as
-  Kraken addresses bytes) not mapped in the memory the access saw
+- **guard.** At a `pc` as for **exec**, a refused read or write (`noRead`,
+  `noWrite`) whose first unmapped byte is in the guard, by a stack access,
+  steps to `fault` (`GuardFault I m`, `m` the memory at the start of the
+  step). The first unmapped byte of the refused span `[lower, upper)` is
+  the least `a` with `lower ≤ a < upper` not mapped in `m`
   (`FirstUnmappedInGuard`); so an access that starts in mapped memory just
   below `guardLo` and runs into the guard is a guard fault, and one whose
   first unmapped byte lies outside the guard is not. This is the only permitted fault.
@@ -154,18 +174,19 @@ Steps:
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
-  - `push` of `n` bytes: an unmapped store at `rsp - n`;
-  - `call`: an unmapped store at `rsp - 8` (the return address);
-  - `pop`: an unmapped load at `rsp`;
-  - `ret`: an unmapped load at `rsp` (Kraken loads the eight-byte return
-    address from all of `rsp` whatever the address size);
+  - `push` of `n` bytes: a refused write of the span starting at `rsp - n`;
+  - `call`: a refused write of the span starting at `rsp - 8` (the return
+    address);
+  - `pop`: a refused read of the span starting at `rsp`;
+  - `ret`: a refused read of the span starting at `rsp` (Kraken loads the
+    eight-byte return address from all of `rsp` whatever the address size);
 
   these are all of Kraken's instructions with an implicit stack access
   (Kraken models no `enter` or `leave`; `movs` and `stos` address through
   `rsi`/`rdi`, not the stack);
 
-  where `rsp` is its value before the instruction. The fault's kind (load
-  or store) and base address identify the access, so for `call [rax]` a
+  where `rsp` is its value before the instruction. The fault's kind (read
+  or write) and the start of its span identify the access, so for `call [rax]` a
   fault of the return-address push is a stack access while a fault of the
   load of `[rax]` is not, and likewise for the explicit operand of
   `push [m]` (a load) and `pop [m]` (a store). (Fourth spike review: the
@@ -177,9 +198,11 @@ Steps:
   stack hit the guard, was stuck, because `StackOp` had no memory form of
   `call`; it and `jmp [m]` with `m` on the stack are now stack accesses,
   which closes the class: every form of `push`, `pop`, `call` and `jmp`
-  whose memory accesses are all on the stack is one.) An unmapped access in the
+  whose memory accesses are all on the stack is one.) An access refused in the
   guard by any other instruction or operand (for example a load through
-  another register) leaves the machine stuck. The generator's probe
+  another register) leaves the machine stuck, as does any refused access
+  outside the guard, including a read or write of the code
+  (`guardRead_denied`, `codeRead_denied` in `Spike/TargetTests.lean`). The generator's probe
   `cmp byte [rsp], 0` and its `call`s qualify.
 - **extCall.** At the label of external `g` with `n` arguments, with
   `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight

@@ -27,7 +27,7 @@ theorem step_exists {I : Image} {prog : Program} [l : WellFormedLayout prog] {Q 
     {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
     (hr : InCode I prog k) (ctl : List Ctl)
     (hw : letI := prog.toExecutable.labels
-      WpF I (fun _ => False) Q
+      WpF I s.data.dmem (fun _ => False) Q
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
           (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
     ∃ s', X64.Step I (.run s ctl) none (.run s' ctl) := by
@@ -36,7 +36,7 @@ theorem step_exists {I : Image} {prog : Program} [l : WellFormedLayout prog] {Q 
         (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
     rw [hexe, step_at hk (size_pos hk) s hpc, hpc, next_pc hk]
   rw [← hstep] at hw
-  obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
+  obtain ⟨o, ho⟩ := Out.exists (I.perms s.data.dmem) (Executable.step I.exe s .done)
   have hsz : Fetch I s.pc := hpc ▸ fetch_at hexe hk (size_pos hk) hr
   have := WpF.out hw ho
   match o, this with
@@ -100,7 +100,7 @@ theorem tiny_first_step (d : MachineData) (ctl : List Ctl) :
     · cases hg
   · letI := tinyCode.toExecutable.labels
     refine wp_subRsp ?_ fun _ _ => by simp only [WpF]
-    simp only [Image.perms, tinyImage]
+    simp only [Image.canExec, tinyImage]
     decide +kernel
 
 end VerifiedCC.Spike.CodegenProof

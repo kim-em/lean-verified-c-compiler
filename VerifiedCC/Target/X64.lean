@@ -48,9 +48,13 @@ with the environment is the SysV calling convention:
 The environment's reads must see mapped bytes (after its earlier writes in
 the same response). Its writes must hit mapped bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
 
-A fault is a permitted outcome only for an unmapped load or store whose
-first unmapped byte (in address order from the access's base) is in the
-stack guard, `[guardLo, stackLo)`, by a stack access (`StackFaultAt`), so
+Read and write permission is checked against the mapping (`Image.perms`):
+an access is permitted when every byte of its span is mapped, and refused
+otherwise, so an access to the guard, the code or any other unmapped byte
+is refused before Kraken touches memory. A fault is a permitted outcome
+only for a refused read or write whose first unmapped byte (in address
+order from the access's base) is in the stack guard, `[guardLo, stackLo)`,
+by a stack access (`StackFaultAt`), so
 that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
 *Finite stack*). The faulting access is a stack access when every
 instruction at `pc` is, at the 64-bit address size (`StackInstr`), `push`,
@@ -58,8 +62,8 @@ instruction at `pc` is, at the 64-bit address size (`StackInstr`), `push`,
 index, `ret`, or a `mov`, `cmp` or `test` whose memory operands are all
 `rsp`-based with no index; or when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
-store at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
-load at `rsp` by `pop` or `ret`, whatever their explicit operand and at any
+write at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
+read at `rsp` by `pop` or `ret`, whatever their explicit operand and at any
 address size (the implicit access uses all of `rsp`). So `call [rax]`
 whose return-address push faults in the guard is a permitted fault, and
 the same instruction whose load of `[rax]` faults in the guard is stuck,
@@ -117,18 +121,37 @@ structure Image where
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
 
+/-- The byte at an address, if mapped. -/
+def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
+  if a < 2 ^ 64 then (m.get? (BitVec.ofNat 64 a)).map (·.toBitVec) else none
+
 /-- Execute permission covers the code: a fetch span `[lower, upper)` may
 execute when, as unsigned addresses, `codeLo ≤ lower ≤ upper ≤ codeHi`
 (so a span that wraps around the address space is refused). Kraken's span
 ends modulo `2 ^ 64`, so the permission alone cannot see a directive whose
 size wraps all the way round; `Fetch` checks the directive's own extent
-before a step consults it. Every mapped byte is readable and writable (the
-spike has no read-only data). -/
-def Image.perms (I : Image) : Perms where
-  read _ := True
-  write _ := True
-  exec span := I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
+before a step consults it. -/
+def Image.canExec (I : Image) (span : Std.Rco Int64) : Prop :=
+  I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
     span.upper.toBitVec.toNat ≤ I.codeHi
+
+/-- Every byte of the span `[lower, upper)` (unsigned addresses, `upper ≤
+2 ^ 64`) is mapped in `m`. -/
+def SpanMapped (m : DataMem) (span : Std.Rco Kraken.AddressBound) : Prop :=
+  ∀ a, span.lower.val ≤ a → a < span.upper.val → (byte m a).isSome
+
+/-- **The permissions of the address space whose data memory is `m`.**
+Execute permission is `Image.canExec`. A read or write of a span is
+permitted exactly when every byte of the span is mapped in `m` (the spike
+has no read-only data). The code is not mapped (`Loaded.code`, and no step
+maps a byte), so every read or write of a byte of the code is refused, as
+is every access touching the guard or any other unmapped byte. A step's
+permissions are those of the memory at its start: no step maps or unmaps a
+byte (`Target/Loaded.lean`), so the mapping is the same throughout it. -/
+def Image.perms (I : Image) (m : DataMem) : Perms where
+  read := SpanMapped m
+  write := SpanMapped m
+  exec := I.canExec
 
 /-- **The directives at `pc` may be fetched.** One of them is an
 instruction with a size, every instruction among them has a size, and each
@@ -143,7 +166,7 @@ moves past them to whatever follows, which no compiled program does.
 
 Kraken's step runs every directive at `pc` in order, each on the span
 `[pc, pc + size)`, so an instruction of size zero executes on the empty
-span `[pc, pc)`, which `Image.perms` grants: a zero-size relative jump
+span `[pc, pc)`, which `Image.canExec` grants: a zero-size relative jump
 by `0` returns to `pc`, a silent self-loop, even when a sized instruction
 follows it at the same address (the twelfth review). Zero-size labels, and
 empty data, are inert and allowed.
@@ -153,15 +176,11 @@ Kraken checks execute permission with the span's end computed modulo
 has the empty span `[pc, pc)` and its step returns to `pc`. With the
 extent check (`codeHi < 2 ^ 64` by `Loaded.codeHi`) every directive at
 `pc` is shorter than `2 ^ 64`, so its span does not wrap and is the one
-`Image.perms` checks. -/
+`Image.canExec` checks. -/
 def Fetch (I : Image) (pc : Int64) : Prop :=
   (∃ d ∈ I.exe.directivesAtAddress pc, (∃ i, d.directive = .instr i) ∧ 0 < d.size) ∧
     (∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → 0 < d.size) ∧
     ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
-
-/-- The byte at an address, if mapped. -/
-def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
-  if a < 2 ^ 64 then (m.get? (BitVec.ofNat 64 a)).map (·.toBitVec) else none
 
 /-- **The loader assumption.** The facts the target semantics assumes of
 the initial machine state `s₀`, which the loader establishes: the code is
@@ -240,20 +259,26 @@ def bound (I : Image) : List Ctl → Nat
   | .ext sv _ :: _ => sv.rsp.toNat
   | _ => I.top
 
-/-- The first unmapped byte of the `n`-byte access at `a` in `m` lies in
-the guard: the bytes `a, a + 1, …` (Kraken's addressing, modulo `2 ^ 64`)
-are mapped up to some `a + i`, `i < n`, which is unmapped and in
-`[guardLo, stackLo)`. -/
-def FirstUnmappedInGuard (I : Image) (m : DataMem) (a : BitVec 64) (n : Nat) : Prop :=
-  ∃ i < n, m.get? (a + BitVec.ofNat 64 i) = none ∧ (∀ j < i, (m.get? (a + BitVec.ofNat 64 j)).isSome) ∧
-    I.guardLo ≤ (a + BitVec.ofNat 64 i).toNat ∧ (a + BitVec.ofNat 64 i).toNat < I.stackLo
+/-- The first unmapped byte of the span `[lower, upper)` in `m`, in address
+order, lies in the guard: the bytes `lower, lower + 1, …` are mapped up to
+some `a < upper`, which is unmapped and in `[guardLo, stackLo)`. -/
+def FirstUnmappedInGuard (I : Image) (m : DataMem) (span : Std.Rco Kraken.AddressBound) : Prop :=
+  ∃ a, span.lower.val ≤ a ∧ a < span.upper.val ∧ byte m a = none ∧
+    (∀ b, span.lower.val ≤ b → b < a → (byte m b).isSome) ∧ I.guardLo ≤ a ∧ a < I.stackLo
 
-/-- Faults the target may have: an unmapped load or store whose first
-unmapped byte is in the guard. An access that starts in mapped memory just
-below `guardLo` and runs into the guard qualifies; one whose first unmapped
-byte is outside the guard does not. -/
-def GuardFault (I : Image) : Fault → Prop
-  | .unmappedLoad m a bits | .unmappedStore m a bits => FirstUnmappedInGuard I m a (bits / 8)
+/-- Faults the target may have, with data memory `m` at the start of the
+step: a read or write refused by `Image.perms` (some byte of its span is
+unmapped) whose first unmapped byte is in the guard. An access that starts
+in mapped memory just below `guardLo` and runs into the guard qualifies;
+one whose first unmapped byte is outside the guard does not. Kraken checks
+an access that wraps around the address space as two spans, `[base, 2 ^
+64)` and then `[0, …)`; the last byte of the address space is unmapped
+(`Loaded.last`), so the first span of such an access is refused. Under
+`Image.perms` every unmapped byte is refused before Kraken loads or stores
+it, so Kraken's unmapped-load and unmapped-store faults do not arise and
+are not guard faults. -/
+def GuardFault (I : Image) (m : DataMem) : Fault → Prop
+  | .noRead span | .noWrite span => FirstUnmappedInGuard I m span
   | _ => False
 
 /-- A memory operand that addresses the stack: base `rsp`, any
@@ -296,21 +321,22 @@ def StackAccessAt (I : Image) (pc : Int64) : Prop :=
   ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → StackInstr i
 
 /-- The fault `f` is one of the implicit stack access of `i` at stack
-pointer `rsp`: for `push` and `call` (any operand), the store at
-`rsp - n` of the `n`-byte pushed value (the return address for `call`);
-for `pop` (any operand), the load at `rsp`; for `ret`, the eight-byte load
-of the return address at `rsp`. These are all of Kraken's instructions
-with an implicit stack access. The fault is identified by its
-kind (load or store) and base address, so a fault of the instruction's
-explicit memory operand (the load of `push [m]` or `call [m]`, the store of
-`pop [m]`) is not one, whatever its address. The implicit access uses all
-of `rsp` whatever the instruction's address size (which governs only the
-explicit operand), so the rule holds at every address size. -/
+pointer `rsp`: for `push` and `call` (any operand), the refused write of
+the span starting at `rsp - n`, the `n`-byte pushed value (the return
+address for `call`); for `pop` (any operand), the refused read of the span
+starting at `rsp`; for `ret`, the refused read of the return address's
+span at `rsp`. These are all of Kraken's instructions with an implicit
+stack access. The fault is identified by its kind (read or write) and the
+start of its span, so a fault of the instruction's explicit memory operand
+(the read of `push [m]` or `call [m]`, the write of `pop [m]`) is not one,
+whatever its address. The implicit access uses all of `rsp` whatever the
+instruction's address size (which governs only the explicit operand), so
+the rule holds at every address size. -/
 def ImplicitStackFault (rsp : UInt64) : Instr → Fault → Prop
-  | .regular _ w (.push _), .unmappedStore _ a _ => a = rsp.toBitVec - w.bytesv
-  | .regular _ _ (.call _), .unmappedStore _ a _ => a = rsp.toBitVec - 8
-  | .regular _ _ (.pop _), .unmappedLoad _ a _ => a = rsp.toBitVec
-  | .regular _ _ .ret, .unmappedLoad _ a _ => a = rsp.toBitVec
+  | .regular _ w (.push _), .noWrite span => span.lower.val = (rsp.toBitVec - w.bytesv).toNat
+  | .regular _ _ (.call _), .noWrite span => span.lower.val = (rsp.toBitVec - 8).toNat
+  | .regular _ _ (.pop _), .noRead span => span.lower.val = rsp.toNat
+  | .regular _ _ .ret, .noRead span => span.lower.val = rsp.toNat
   | _, _ => False
 
 /-- The fault `f` of the instruction at `pc`, at stack pointer `rsp`, is
@@ -343,10 +369,10 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
   /-- One instruction of the unit, at a `pc` whose directives may be
   fetched (`Fetch`). -/
   | exec {s ctl s'} : ¬ Intercepted I s.pc → Fetch I s.pc →
-      Out I.perms (Executable.step I.exe s .done) (.next s') →
+      Out (I.perms s.data.dmem) (Executable.step I.exe s .done) (.next s') →
       Step I (.run s ctl) none (.run s' ctl)
   | guard {s ctl f} : ¬ Intercepted I s.pc → Fetch I s.pc →
-      Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
+      Out (I.perms s.data.dmem) (Executable.step I.exe s .done) (.fault f) → GuardFault I s.data.dmem f →
       StackFaultAt I s.pc s.data.regs.rsp f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/

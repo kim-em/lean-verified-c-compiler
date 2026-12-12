@@ -47,8 +47,8 @@ variable {I : Image} {ctl : List Ctl} {stk : Prop} {prog : Program} [l : WellFor
   {Q : MachineState → Prop} {n k : Nat} {s : MachineState}
 
 
-theorem wpf_done {F : Fault → Prop} {R : MachineState → Prop} {t : MachineState} (h : R t) :
-    WpF I F R (.done t) := by simp only [WpF]; exact h
+theorem wpf_done {m : DataMem} {F : Fault → Prop} {R : MachineState → Prop} {t : MachineState} (h : R t) :
+    WpF I m F R (.done t) := by simp only [WpF]; exact h
 
 theorem reach_movImm {R : Reg64} {v : BitVec 64} (hG : Good I prog)
     (hk : prog[k]? = some (i64 (.mov (.reg (.low R .W64)) (.imm (.int64 (Int64.ofBitVec v))))))
@@ -224,11 +224,10 @@ theorem stackInstr_probe : StackInstr (.regular .W64 .W8 (.cmp (.mem (atRsp 0)) 
 /-- An access whose base byte is unmapped and in the guard is a guard
 fault: its first unmapped byte is the base. -/
 theorem firstUnmapped_base {m : DataMem} {a : BitVec 64} {n : Nat} (hn : 0 < n) (hb : byte m a.toNat = none)
-    (hg : I.guardLo ≤ a.toNat ∧ a.toNat < I.stackLo) : FirstUnmappedInGuard I m a n := by
-  refine ⟨0, hn, ?_, fun j hj => absurd hj (Nat.not_lt_zero _), ?_⟩
-  · simp only [byte, a.isLt, if_true, BitVec.ofNat_toNat, BitVec.setWidth_eq, Option.map_eq_none_iff] at hb
-    simpa using hb
-  · simpa using hg
+    (hg : I.guardLo ≤ a.toNat ∧ a.toNat < I.stackLo) : FirstUnmappedInGuard I m (accSpan a n) := by
+  have := a.isLt
+  exact ⟨a.toNat, by rw [accSpan_lower]; exact Nat.le_refl _, by rw [accSpan_upper]; omega, hb,
+    fun b h1 h2 => by simp only [accSpan_lower] at h1 h2; omega, hg.1, hg.2⟩
 
 /-- The probe of an unmapped byte in the guard faults. -/
 theorem reach_probe_guard (hG : Good I prog)
@@ -237,10 +236,10 @@ theorem reach_probe_guard (hG : Good I prog)
     (htop : byte s.data.dmem (2 ^ 64 - 1) = none)
     (hg : I.guardLo ≤ (s.data.regs.get64 .rsp).toNat ∧ (s.data.regs.get64 .rsp).toNat < I.stackLo) :
     Reach I ctl stk Q (n + 1) s := by
-  refine Reach.instr (F := GuardFault I) hG hk hpc (Or.inl fun _ h => ⟨h, stackInstr_probe⟩) ?_
+  refine Reach.instr (F := GuardFault I s.data.dmem) hG hk hpc (Or.inl fun _ h => ⟨h, stackInstr_probe⟩) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   refine wp_probe_none (hG.perm hk) (mapM_none_of (k := 0) (by decide) (by simpa using hr)) htop ?_
-  simp only [GuardFault, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  simp only [GuardFault]
   exact firstUnmapped_base (by decide) hr hg
 
 theorem reach_test (hG : Good I prog)

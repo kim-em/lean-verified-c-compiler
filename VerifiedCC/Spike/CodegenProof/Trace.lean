@@ -44,7 +44,7 @@ theorem runs_instr {I : Image} {prog : Program} [l : WellFormedLayout prog] {ctl
     {tr : List Event} {P : XState → Prop} (hG : Good I prog) {k : Nat} {i : Instr}
     (hk : prog[k]? = some (.instr i)) {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k)
     (hw : letI := prog.toExecutable.labels
-      WpF I (fun _ => False) (Runs I ctl tr P)
+      WpF I s.data.dmem (fun _ => False) (Runs I ctl tr P)
         (Directive.interp (.instr i) s.data ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf (k + 1)⟩
           (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
     Runs I ctl tr P s := by
@@ -55,7 +55,7 @@ theorem runs_instr {I : Image} {prog : Program} [l : WellFormedLayout prog] {ctl
   rw [← hstep] at hw
   have hni : ¬ Intercepted I s.pc := hpc ▸ hG.plain k i hk
   have hsz : Fetch I s.pc := hpc ▸ fetch_at hG.exe hk (size_pos hk) (hG.inCode k (lt_length hk))
-  obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
+  obtain ⟨o, ho⟩ := Out.exists (I.perms s.data.dmem) (Executable.step I.exe s .done)
   have := WpF.out hw ho
   match o, this with
   | .next s', h =>

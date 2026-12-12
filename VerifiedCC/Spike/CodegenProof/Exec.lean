@@ -44,7 +44,7 @@ structure Good (I : Image) (prog : Program) [l : WellFormedLayout prog] : Prop w
   exe : I.exe = prog.toExecutable
   inCode : ∀ k, k < prog.length → InCode I prog k
   exec : ∀ k, k < prog.length →
-    I.perms.exec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf k + .ofNat (l.size k)⟩
+    I.canExec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf k + .ofNat (l.size k)⟩
   plain : ∀ k i, prog[k]? = some (.instr i) → ¬ Intercepted I (prog.toExecutable.addrOf k)
 
 /-- `code` sits in `prog` from index `j`. -/
@@ -160,9 +160,9 @@ theorem lt_length {k : Nat} {d : Directive} (hk : prog[k]? = some d) : k < prog.
 /-- One instruction, through its effect tree (a strict run). -/
 theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : MachineState} {F : Fault → Prop}
     (hG : Good I prog) (hk : prog[k]? = some (.instr i)) (hpc : s.pc = prog.toExecutable.addrOf k)
-    (hF : (∀ f, F f → GuardFault I f ∧ StackInstr i) ∨ stk)
+    (hF : (∀ f, F f → GuardFault I s.data.dmem f ∧ StackInstr i) ∨ stk)
     (hw : letI := prog.toExecutable.labels
-      WpF I F (Reach I ctl stk Q n)
+      WpF I s.data.dmem F (Reach I ctl stk Q n)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
           (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
     Reach1 I ctl stk Q n s := by
@@ -181,7 +181,7 @@ theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
     · cases h1; exact h2
   rcases hF with hF | hF
   · refine Or.inl ?_
-    obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
+    obtain ⟨o, ho⟩ := Out.exists (I.perms s.data.dmem) (Executable.step I.exe s .done)
     have hsz : Fetch I s.pc := hpc ▸ fetch_at hG.exe hk (size_pos hk) (hG.inCode k (lt_length hk))
     have := WpF.out hw ho
     match o, this with
@@ -196,9 +196,9 @@ theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
 /-- One instruction, through its effect tree. -/
 theorem Reach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : MachineState} {F : Fault → Prop}
     (hG : Good I prog) (hk : prog[k]? = some (.instr i)) (hpc : s.pc = prog.toExecutable.addrOf k)
-    (hF : (∀ f, F f → GuardFault I f ∧ StackInstr i) ∨ stk)
+    (hF : (∀ f, F f → GuardFault I s.data.dmem f ∧ StackInstr i) ∨ stk)
     (hw : letI := prog.toExecutable.labels
-      WpF I F (Reach I ctl stk Q n)
+      WpF I s.data.dmem F (Reach I ctl stk Q n)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
           (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
     Reach I ctl stk Q (n + 1) s :=
@@ -230,7 +230,7 @@ theorem Reach.strict_ex {Q : MachineState → Prop} {n j : Nat} {i : Instr} {s :
 
 /-- The execute permission for the `k`-th instruction. -/
 theorem Good.perm (hG : Good I prog) {k : Nat} {d : Directive} (hk : prog[k]? = some d) :
-    I.perms.exec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf (k + 1)⟩ := by
+    I.canExec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf (k + 1)⟩ := by
   rw [← next_pc hk]; exact hG.exec k (lt_length hk)
 
 end VerifiedCC.Spike.CodegenProof

@@ -404,10 +404,10 @@ theorem reach_call_guard {lb : String} (hG : Good I prog)
     (htop : byte s.data.dmem (2 ^ 64 - 1) = none)
     (hg : I.guardLo ≤ (s.data.regs.get64 .rsp - 8).toNat ∧ (s.data.regs.get64 .rsp - 8).toNat < I.stackLo) :
     Reach1 I ctl stk Q n s := by
-  refine Reach.instr1 (F := GuardFault I) hG hk hpc (Or.inl fun _ h => ⟨h, stackInstr_call _⟩) ?_
+  refine Reach.instr1 (F := GuardFault I s.data.dmem) hG hk hpc (Or.inl fun _ h => ⟨h, stackInstr_call _⟩) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   refine wp_call_none (hG.perm hk) (mapM_none_of (k := 0) (by decide) (by simpa using hr)) htop ?_
-  simp only [GuardFault, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  simp only [GuardFault]
   exact firstUnmapped_base (by decide) hr hg
 
 theorem reach_ret {bs : List (BitVec 8)} (hG : Good I prog)
