@@ -43,11 +43,16 @@ printf 'plain\n' > "$t/cache/demo/plain.txt"
 sha() { sha256sum "$1" | cut -c1-64; }
 cat > "$t/MANIFEST" <<EOF
 [demo]
+kind: bench
 upstream: https://example.invalid/
 fetch: $(sha "$t/cache/demo/plain.txt") plain.txt https://example.invalid/plain.txt
 fetch: $(sha "$t/cache/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
 unpack: demo.tar.gz
 select: $(sha "$t/src/pkg/a.c") pkg/a.c
+
+[demotool]
+kind: tool
+fetch: $(printf x | sha256sum | cut -c1-64) LICENSE https://example.invalid/LICENSE
 EOF
 export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
 
@@ -56,6 +61,18 @@ bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record o
   || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only on a good cache" \
   || fail "fetch.sh --verify-only on a good cache"
+# A record of kind tool (never in this cache) is skipped unless named.
+if bench/fetch.sh --verify-only demotool > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only demotool must refuse (not cached)"
+elif grep -q "missing or corrupt" "$t/v.log"; then pass "fetch.sh processes a tool record when named"
+else fail "fetch.sh demotool: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+rm -rf "$t/cache/demotool"
+for k in '' 'kind: other' 'kind: bench
+kind: bench'; do
+  printf '[demo]\n%s\nupstream: https://example.invalid/\n' "$k" > "$t/BADKIND"
+  if BENCH_MANIFEST="$t/BADKIND" bench/fetch.sh --verify-only > "$t/v.log" 2>&1; then fail "record with kind '${k//$'\n'/;}' accepted"
+  elif grep -q "needs exactly one 'kind: bench' or 'kind: tool'" "$t/v.log"; then pass "record with kind '${k//$'\n'/;}' refused"
+  else fail "record with kind '${k//$'\n'/;}': wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+done
 u="$t/cache/demo/unpacked/pkg"
 expect_refused() { # description
   if bench/fetch.sh --verify-only > "$t/v.log" 2>&1; then fail "$1 not detected"

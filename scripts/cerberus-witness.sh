@@ -14,22 +14,25 @@
 # Usage: scripts/cerberus-witness.sh [-t SECONDS] [--lean-check|--no-lean-check]
 #                                    [PROBE.c ...]
 #   -t SECONDS       wall-clock bound per Cerberus run, a positive integer
-#                    (default 60); a run killed by the script's own watchdog
-#                    at the bound is "exhausted", one killed by anything
-#                    else is a runner error
-#   --lean-check     require, for every probe in the overlap, a theorem
-#                    probe_<pNN>_<spike verdict> in
-#                    VerifiedCC/Spike/WitnessProbes.lean (default: on
-#                    exactly when that file exists)
+#                    (default 60); a run still running at the bound and
+#                    then dead of SIGKILL is "exhausted" (the watchdog's
+#                    kill; an outside SIGKILL at that same moment cannot be
+#                    told apart, a known limit), one killed by any other
+#                    signal, or before the bound, is a runner error
+#   --lean-check     require that VerifiedCC/Spike/WitnessCheck.lean, which
+#                    `lake build` elaborates, lists exactly the in-overlap
+#                    probes of tests/cerberus/EXPECTED, each with its
+#                    verdict (default: on exactly when that file exists)
 #   --no-lean-check  skip that check
 # Environment: CERB_OPAM_SWITCH (default "cerberus"), OPAM (default
 # ~/.local/bin/opam, else opam on PATH).
 #
 # Exit status: 0 every result matches tests/cerberus/EXPECTED; 1 some
 # result differs from it (or a probe has no entry, or, with no PROBE
-# arguments, an entry has no probe), or a Lean theorem is missing or names
-# another verdict; 2 a setup error, a runner error, or a
-# malformed or unknown Cerberus result.
+# arguments, an entry has no probe), or the Lean verdict list differs
+# from EXPECTED's; 2 a setup error (including a malformed or unimported
+# WitnessCheck.lean), a runner error, or a malformed or unknown Cerberus
+# result.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 pinned_version=cn-pin-164-g956cec5   # commit 956cec5c9318f38c2b077f7552e6ccec99838fa6
@@ -71,5 +74,6 @@ if [ $# -eq 0 ]; then set -- "$root"/tests/cerberus/p*.c; full=(--full); fi
 for f in "$@"; do [ -f "$f" ] || die "no such probe: $f"; done
 exec python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$cerb" --version "$version" \
   --bound "$bound" --expected "$root/tests/cerberus/EXPECTED" \
-  --lean-file "$root/VerifiedCC/Spike/WitnessProbes.lean" --lean-check "$lean" \
+  --lean-file "$root/VerifiedCC/Spike/WitnessCheck.lean" --lean-root "$root/VerifiedCC.lean" \
+  --lean-check "$lean" \
   "${full[@]}" -- "$@"

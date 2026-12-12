@@ -32,9 +32,11 @@ run showed internal file names; nothing else was read.
   The source is registered in `tests/MANIFEST`, record `[cerberus]`
   (PLAN.md, *Licence manifest*): the commit, the URL, the licence and its
   evidence, what is redistributed (nothing), and the two licence files as
-  `fetch:` lines with these checksums. `bench/fetch.sh cerberus` fetches
-  them at the commit and verifies them; no other file of the source is
-  fetched or read.
+  `fetch:` lines with these checksums. The record has `kind: tool`, so
+  `bench/fetch.sh` with no record names (and `bench/run.sh`, which
+  verifies the benchmark inputs) skips it; `bench/fetch.sh cerberus`
+  fetches the two files at the commit and verifies them; no other file of
+  the source is fetched or read.
 * Build: a dedicated opam switch, so nothing else is affected:
 
   ```
@@ -120,12 +122,25 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   process group, with stdout and stderr going to files, waits for the
   process itself to exit, and if it has not after the bound, polls it once
   more and, if it is still running, kills the group with SIGKILL. The
-  watchdog is credited only if its kill is what ended the run: the process
-  was still running when it was signalled and its status is death by
-  SIGKILL. So a run killed by anything else (the kernel's OOM killer, an
-  external `kill`, at any time, even just before the bound or between the
-  timeout and the watchdog's kill) is told apart; a run found exited at
-  that poll is classified by its real status. From these observations the rules are:
+  watchdog is credited only if the process was still running at that poll
+  and its status is then death by SIGKILL. So a run that exits, or is
+  killed by any signal other than SIGKILL (an external `kill -TERM`, at
+  any time), or by SIGKILL before the poll (the kernel's OOM killer, an
+  external `kill -KILL`, before the bound or after it), is told apart: a
+  run found exited at the poll is classified by its real status, and a
+  signal death the watchdog did not send is a runner error.
+
+  *Known limit.* What the status cannot establish is which SIGKILL ended
+  the run. An external SIGKILL that lands after the bound, between the
+  poll that finds the process running and the watchdog's own kill, leaves
+  the same exit status (death by SIGKILL; the kernel records no sender,
+  and the second SIGKILL is a no-op), so that run is reported `exhausted`.
+  The window is the few instructions between the two system calls, at
+  the bound, and only an OOM kill or an operator's `kill -9` at that
+  moment falls in it; the self-test reproduces it with the hook below,
+  to record the limit rather than to want it. Narrowing it further (for
+  example stopping the group first) leaves the same window after the
+  check, so it is not attempted. From these observations the rules are:
   * `none`: exit 0 and every record `Defined` (with `blocked` false).
   * `some`: some, but not all, records `Undefined`.
   * `every`: every record `Undefined`.
@@ -134,10 +149,12 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
     frontend error on a probe the host rejects means the probe is broken,
     which is a runner error, not an unsupported input. An example is
     `_Complex`; no probe uses it.
-  * `exhausted`: the run was still running after the bound and was ended
-    by the helper's own SIGKILL.
+  * `exhausted`: the run was still running after the bound, and its
+    status after the helper's SIGKILL is death by SIGKILL (the helper's
+    own kill, or, the known limit above, an external SIGKILL at that same
+    moment).
   * **Runner error** (exit 2), never a category: death by a signal the
-    watchdog did not send, any exit status other than 0 and 1 (including
+    watchdog did not send (other than the known limit), any exit status other than 0 and 1 (including
     124 and 137), non-empty stderr (Cerberus warns there, for example on an
     unknown switch name), no records, a non-JSON line, a record with an
     unknown `status` or missing fields, a `blocked` execution, an `Error`
@@ -166,19 +183,66 @@ taken from the file: `agree` when the categories are equal,
 it is investigated below and recorded. The script is not part of
 `tests/run.sh`. It takes about 6 s locally (about 0.3 s per probe).
 
-**Lean check.** Each probe in the overlap is to have a checked Lean
-theorem stating its spike verdict, in `VerifiedCC/Spike/WitnessProbes.lean`,
-named `probe_<id>_<verdict>`: `<id>` is the `pNN` prefix of the probe's
-file name, `<verdict>` its recorded `// spike-verdict:` (`none`, `some` or
-`every`). With `--lean-check`, and by default whenever that file exists,
-the script requires, for every probe in the overlap that it runs, that the
-file declares `theorem probe_<id>_<verdict>` (outside comments) and no
-`theorem probe_<id>_X` with another `X`; otherwise it exits 1 (column
-`lean`: `MISSING` or `WRONG`). Probes outside the overlap are not checked
-(`-`). `--lean-check` with no such file is a setup error (exit 2);
-`--no-lean-check` skips the check. The check is by name only: the theorems
-themselves are checked by `lake build` (CI and the nightly `long` job), so
-the `cerberus` job does not build Lean.
+**Lean check.** Each probe in the overlap has a Lean theorem
+`probe_<id>_<verdict>` in `VerifiedCC/Spike/WitnessProbes.lean` (`<id>` is
+the `pNN` prefix of the probe's file name, `<verdict>` its recorded
+`// spike-verdict:`), whose statement is the verdict's predicate, defined
+in that file: `VerdictNone fm pNN v vs` (the results `v` and `vs` are
+reachable, and the program is `Safe`), `VerdictSome fm pNN v` (some
+execution reaches UB, another returns `v`) or `VerdictEvery fm pNN` (some
+execution reaches UB, every behaviour is UB), for every float model `fm`.
+`VerifiedCC/Spike/WitnessCheck.lean`, imported by `VerifiedCC.lean` and so
+elaborated by `lake build`, has one line per such probe:
+
+```
+example (fm : FloatModel) : VerdictNone fm p01 2 [] := probe_p01_none fm
+```
+
+The line type-checks only if the theorem proves that predicate about that
+program. With `--lean-check`, and by default whenever WitnessCheck.lean
+exists, the script reads that file in its fixed format: the copyright
+header, the import, an optional module docstring containing no comment
+delimiter, the namespace, then only blank lines and verdict lines of the
+three forms (the program's `pNN` and the theorem's must be equal, one line
+per probe), and the `end` of the namespace. Anything else, a theorem
+named `probe_pNN_none` of type `True`, a line commented out, a `#exit`, an
+option, trailing text, is refused as a setup error (exit 2), so every line
+it counts is a declaration that `lake build` elaborates. It is also a
+setup error if `VerifiedCC.lean` does not import the module. The script
+then requires that the file's (probe id, verdict) pairs equal those of
+the in-overlap entries of `tests/cerberus/EXPECTED` (the `ours` column),
+and, for every probe it runs, that its line has the probe's
+`// spike-verdict:` (column `lean`: `ok`, `MISSING` or `WRONG`); a
+difference exits 1. Probes outside the overlap are not checked (`-`).
+`--lean-check` with no such file is a setup error; `--no-lean-check`
+skips the check. The script itself does not run Lean: the `cerberus` job
+does not build Lean, and the theorems' types are checked by `lake build`
+(CI on every change, and the nightly `long` job), which fails on any line
+whose theorem does not have the line's type. For example, a scratch build
+of WitnessCheck.lean (not committed) with the p04 line changed to
+`VerdictEvery fm p04 := probe_p04_some fm` and the p03 line to
+`VerdictNone fm p03 11 [] := probe_p03_none fm` fails with
+
+```
+error: VerifiedCC/Spike/WitnessCheck.lean:24:56: Type mismatch
+  probe_p03_none fm
+has type
+  VerdictNone fm p03 11 [0]
+but is expected to have type
+  VerdictNone fm p03 11 []
+error: VerifiedCC/Spike/WitnessCheck.lean:25:51: Type mismatch
+  probe_p04_some fm
+has type
+  VerdictSome fm p04 0
+but is expected to have type
+  VerdictEvery fm p04
+```
+
+(the script also reports the p04 line as a list mismatch). What the
+check rests on is therefore elaboration plus a strict line format, not
+the spelling of a name; what it does not cover is whether the predicates
+say what this document says they do, which is reviewed in
+WitnessProbes.lean.
 
 **Self-test.** `tests/cerberus/selftest.sh` runs the helper with fake
 Cerberus binaries: one that never exits, under a 1 s bound (`exhausted`);
@@ -187,10 +251,19 @@ while a child it started still holds its output open (runner error, exit
 2); one that exits 137 by itself (runner error); a run that dies of
 SIGTERM after the bound, just before the watchdog polls it and just before
 its kill (runner error both times; the ordering is made deterministic by
-the helper's test-only hook `CERB_WITNESS_SELFTEST_RACE`); and the Lean check
-(theorem present; another verdict; a second theorem with another verdict;
-theorems only in comments or for another id; check off; no file under
-`auto` and under `on`). If the pinned switch is installed it also runs
+the helper's test-only hook `CERB_WITNESS_SELFTEST_RACE=POINT[:SIG]`); the
+same two orderings with an external SIGKILL (before the poll: runner
+error; just before the watchdog's kill: `exhausted`, recording the known
+limit above); and the Lean check (a line with the recorded verdict; with
+another verdict; a line for a probe EXPECTED lacks; no line; refused as
+not of the fixed format: a theorem by name only, a line commented out
+with `--` or `/- -/`, trailing text, `#exit`, `set_option`, one probe's
+program with another's theorem, a duplicate line, a comment opened inside
+the docstring, text after the namespace; not imported by the root
+module; check off; no file under `auto` and under `on`; and the
+repository's own WitnessCheck.lean against the real EXPECTED). A theorem
+of the wrong type is not a self-test case, since it is a `lake build`
+failure, shown above. If the pinned switch is installed it also runs
 the real binary on `tests/cerberus/selftest/p90_loop.c`, which loops
 forever, with `-t 2`, and expects `exhausted`. Its inputs are in
 `tests/cerberus/selftest/`, outside the probe set.
@@ -206,7 +279,7 @@ checksums verified). On a cold cache it installs the opam release binary
 `THIRD_PARTY_FILES.md` have the checksums of the record's `fetch:` lines,
 and only then builds Cerberus with the commands above and the dependency
 versions of `tests/cerberus/opam-lock.txt`. It then runs the script (with
-the Lean check on once `WitnessProbes.lean` exists) and the self-test. The opam root is
+the Lean check on, since `WitnessCheck.lean` exists) and the self-test. The opam root is
 cached with `actions/cache`, keyed on the commit, the OCaml and opam
 versions and the lock file, and saved as soon as the build succeeds.
 Expected runtime: about 30-45 minutes with a cold cache (estimated: the

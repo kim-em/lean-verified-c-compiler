@@ -8,7 +8,10 @@
 # mismatch. Nothing fetched is ever committed.
 #
 # Usage: bench/fetch.sh [--verify-only] [record ...]
-#   With no records, processes every record in tests/MANIFEST.
+#   With no records, processes every record of kind "bench" in
+#   tests/MANIFEST (the benchmark inputs; bench/run.sh verifies these).
+#   Records of kind "tool" (Cerberus's licence files) are processed only
+#   when named.
 #   --verify-only: no network; only check what is already in the cache.
 #
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
@@ -33,7 +36,7 @@ want=()
 for a in "$@"; do
   case "$a" in
     --verify-only) verify_only=1 ;;
-    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}"; exit 0 ;;
     -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
     *) want+=("$a") ;;
   esac
@@ -197,11 +200,18 @@ parsed=$(awk '
 if grep -q $'^ERR\t' <<<"$parsed"; then die "tests/MANIFEST: $(grep $'^ERR\t' <<<"$parsed" | cut -f2-)"; fi
 
 mapfile -t records < <(cut -f1 <<<"$parsed" | awk '!seen[$0]++')
+# Every record has exactly one kind, bench or tool.
+for r in "${records[@]}"; do
+  k=$(awk -F'\t' -v r="$r" '$1 == r && $2 == "kind" { print $3 }' <<<"$parsed")
+  [[ "$k" == bench || "$k" == tool ]] || die "tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'"
+done
 if ((${#want[@]})); then
   for w in "${want[@]}"; do
     printf '%s\n' "${records[@]}" | grep -qxF -- "$w" || die "no record [$w] in tests/MANIFEST"
   done
   records=("${want[@]}")
+else
+  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' <<<"$parsed")
 fi
 
 for r in "${records[@]}"; do

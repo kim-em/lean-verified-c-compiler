@@ -8,26 +8,34 @@ the pinned flags (FLAGS), bounded by its own wall-clock watchdog: the run
 is started in a fresh process group, and if it has not finished after
 BOUND seconds this script kills the group with SIGKILL. Only a run that
 was still running at the bound and whose status is then death by SIGKILL
-is `exhausted`; a run killed by any other signal (the kernel's OOM killer,
-an external `kill`, even one landing between the timeout and our kill) is
-a runner error. The categories and the black-box evidence for how each is
-recognised are in docs/design/CERBERUS-WITNESS.md, *Classification*.
+is `exhausted`; a run that exits, or is killed by any other signal (the
+kernel's OOM killer, an external `kill`), before or after the bound, is
+classified by its own status or is a runner error. Known limit: a SIGKILL
+from outside that lands after the bound, between our check that the run
+is still running and our own SIGKILL, leaves the same status as ours, so
+such a run is reported `exhausted` (the self-test reproduces it). The
+categories and the black-box evidence for how each is recognised are in
+docs/design/CERBERUS-WITNESS.md, *Classification*.
 
-With the Lean check on (the default when the Lean file exists), every
-probe in the overlap must have a theorem `probe_<id>_<verdict>` in that
-file, where <id> is the `pNN` prefix of the probe's file name and
-<verdict> its recorded `// spike-verdict:`; no theorem `probe_<id>_X` with
-another X may exist. The check is by name only; `lake build` checks the
-theorems themselves.
+With the Lean check on (the default when the Lean file exists), the Lean
+file is VerifiedCC/Spike/WitnessCheck.lean: one line per probe in the
+overlap, `example (fm : FloatModel) : VerdictX fm pNN ... :=
+probe_pNN_x fm`, in a fixed format (anything else is refused). Its
+(probe id, verdict) pairs must be exactly those of the in-overlap entries
+of EXPECTED (id: the `pNN` prefix of the name, verdict: the `ours`
+column), and the root module (--lean-root) must import it, so that
+`lake build` elaborates every line: each line type-checks only if the
+probe's theorem proves the predicate of that verdict about that program.
 
 Usage: python3 -I cerberus_witness.py --cerberus PATH --version V
          --bound SECONDS --expected EXPECTED --lean-file FILE
-         [--lean-check auto|on|off] [--full] PROBE.c...
+         --lean-root FILE [--lean-check auto|on|off] [--full] PROBE.c...
 --full means every probe was run (then EXPECTED must list exactly the
 probes given). Exit status: 0 every result matches EXPECTED and the Lean
-check passes (or is off); 1 some result differs from EXPECTED, or a Lean
-theorem is missing or disagrees; 2 a setup error, a runner error, or a
-malformed or unknown result.
+check passes (or is off); 1 some result differs from EXPECTED, or the
+Lean file's list of verdicts differs from EXPECTED's; 2 a setup error
+(including a Lean file not in the fixed format, or not imported), a
+runner error, or a malformed or unknown result.
 """
 import argparse
 import json
@@ -90,27 +98,36 @@ class Run:
         self.out, self.err, self.sec = out, err, sec
 
 
-# Test-only hook (tests/cerberus/selftest.sh): name a point of the
-# watchdog, `before-poll` or `before-kill`, at which the helper makes the
-# run die of SIGTERM (left unreaped), reproducing deterministically a run
-# that exits from another signal between the timeout and our kill.
-RACE_HOOK = os.environ.get('CERB_WITNESS_SELFTEST_RACE', '')
+# Test-only hook (tests/cerberus/selftest.sh): `POINT` or `POINT:SIG`,
+# where POINT is a point of the watchdog, `before-poll` or `before-kill`,
+# at which the helper makes the run die of signal SIG (TERM by default;
+# KILL to reproduce the known limit), left unreaped, reproducing
+# deterministically a run that a signal from outside ends between the
+# timeout and our kill.
+RACE_POINT, _, RACE_SIG = os.environ.get('CERB_WITNESS_SELFTEST_RACE', '').partition(':')
 
 
 def race_hook(p, point):
-    if RACE_HOOK == point:
-        os.kill(p.pid, signal.SIGTERM)
+    if RACE_POINT == point:
+        os.kill(p.pid, getattr(signal, 'SIG' + (RACE_SIG or 'TERM')))
         os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
 
 
 def run_cerberus(cmd, bound):
     """Run CMD with stdin from /dev/null, in its own process group, under
     a watchdog of BOUND seconds that kills the whole group with SIGKILL.
-    `watchdog` is True exactly when the watchdog fired and its kill is what
-    ended CMD: CMD had not exited after BOUND seconds, we then sent SIGKILL,
-    and CMD's status is death by SIGKILL. `kill_sent` records that we sent
-    it at the bound. If CMD exits in between (it is found exited after the
-    timeout, before we signal), the run is classified by its real status.
+    `kill_sent`: CMD had not exited after BOUND seconds (poll() found it
+    running), and we then sent SIGKILL. `watchdog`: kill_sent, and CMD's
+    status is death by SIGKILL. If CMD exits in between (it is found exited
+    after the timeout, before we signal), the run is classified by its
+    real status, and if it dies of another signal after our check, kill_sent
+    without watchdog makes it a runner error. What `watchdog` does not
+    establish: that our SIGKILL, rather than one from outside landing
+    between poll() and killpg(), ended CMD. The kernel delivers one SIGKILL
+    and records no sender in the exit status, so the two are
+    indistinguishable here; such a run is reported `exhausted` (a known
+    limit, docs/design/CERBERUS-WITNESS.md, *Classification*). The window
+    is the few instructions between the two calls, at the bound.
     Output goes to files, not pipes, so the wait is for CMD's own exit (not
     for EOF, which a leftover child holding the pipe would delay)."""
     t0 = time.monotonic()
@@ -146,10 +163,11 @@ def run_cerberus(cmd, bound):
 def classify(run, probe, bound):
     rc, out, err = run.rc, run.out, run.err
     if run.watchdog:
-        # Our own watchdog killed it: the run did not finish within the bound.
+        # Still running at the bound, and then dead of SIGKILL (ours, or,
+        # the known limit, one from outside at the same moment).
         return 'exhausted', 0, ['bound %ss' % bound]
     if run.kill_sent:
-        # We sent SIGKILL at the bound, but CMD ended some other way first.
+        # We sent SIGKILL at the bound, but CMD ended some other way.
         raise RunnerError('cerberus still running at the %ss bound, but its status after the '
                           "watchdog's SIGKILL is %d, not death by that SIGKILL: %s"
                           % (bound, rc, err.strip()[:160]))
@@ -226,38 +244,120 @@ def relation(ours, outside, cat):
     return 'agree' if ours == cat else 'known-disagreement'
 
 
-THEOREM_RE = re.compile(r'^[ \t]*(?:@\[[^\]\n]*\][ \t]*)?(?:(?:private|protected)[ \t]+)?'
-                        r'theorem[ \t]+probe_(p[0-9]+)_([A-Za-z0-9_]+)\b', re.M)
+CHECK_MODULE = 'VerifiedCC.Spike.WitnessCheck'
+CHECK_HEAD = [r'/-',
+              r'Copyright \(c\) [0-9]{4} the lean-verified-c-compiler contributors\.',
+              r'Released under the Apache License 2\.0; see LICENSE and NOTICE\.',
+              r'-/',
+              r'import VerifiedCC\.Spike\.WitnessProbes']
+CHECK_NS = 'VerifiedCC.Spike.WitnessProbes'
+N = r'[0-9]+'
+CHECK_LINE = {
+    'none': r'VerdictNone fm (p[0-9]+) %s \[(?:%s(?:, %s)*)?\]' % (N, N, N),
+    'some': r'VerdictSome fm (p[0-9]+) %s' % N,
+    'every': r'VerdictEvery fm (p[0-9]+)',
+}
+CHECK_LINE = {v: re.compile(r'example \(fm : FloatModel\) : %s := probe_(p[0-9]+)_%s fm' % (t, v))
+              for v, t in CHECK_LINE.items()}
 
 
-def lean_theorems(path):
-    """{probe id: [verdict suffixes]} of the `theorem probe_pNN_X`
-    declarations in PATH, ignoring comments."""
-    src = read(path)
-    src = re.sub(r'/-.*?-/', '', src, flags=re.S)
-    src = re.sub(r'--[^\n]*', '', src)
-    thms = {}
-    for pid, v in THEOREM_RE.findall(src):
-        thms.setdefault(pid, []).append(v)
-    return thms
+def lean_verdicts(path):
+    """{probe id: verdict} from the check file PATH, which must be in the
+    fixed format: the copyright header, the import, an optional module
+    docstring `/-!` ... `-/` with no `/-` or `-/` inside, the namespace,
+    then only blank lines and lines `example (fm : FloatModel) : VerdictX
+    fm pNN ... := probe_pNN_x fm`, and the `end` of the namespace. Nothing
+    else (no other command, comment or attribute) may appear, so every
+    listed line is a declaration that `lake build` elaborates."""
+    lines = read(path).split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    bad = lambda n, why: RunnerError('%s:%d: %s (the file has a fixed format; '
+                                     'docs/design/CERBERUS-WITNESS.md, Lean check)' % (path, n, why))
+    for n, pat in enumerate(CHECK_HEAD):
+        if n >= len(lines) or not re.fullmatch(pat, lines[n]):
+            raise bad(n + 1, 'expected the line %r' % pat)
+    k = len(CHECK_HEAD)
+    skip = lambda k: next((m for m in range(k, len(lines)) if lines[m] != ''), len(lines))
+    k = skip(k)
+    if k < len(lines) and lines[k] == '/-!':
+        k += 1
+        while k < len(lines) and lines[k] != '-/':
+            if '/-' in lines[k] or '-/' in lines[k]:
+                raise bad(k + 1, 'comment delimiter inside the module docstring')
+            k += 1
+        if k == len(lines):
+            raise bad(k, 'unterminated module docstring')
+        k = skip(k + 1)
+    if k >= len(lines) or lines[k] != 'namespace ' + CHECK_NS:
+        raise bad(k + 1, 'expected "namespace %s"' % CHECK_NS)
+    out = {}
+    for n in range(k + 1, len(lines)):
+        line = lines[n]
+        if line == '':
+            continue
+        if line == 'end ' + CHECK_NS:
+            if any(x != '' for x in lines[n + 1:]):
+                raise bad(n + 2, 'text after the end of the namespace')
+            return out
+        for v, pat in CHECK_LINE.items():
+            m = pat.fullmatch(line)
+            if m:
+                break
+        else:
+            raise bad(n + 1, 'not a verdict line: %s' % line[:100])
+        if m.group(1) != m.group(2):
+            raise bad(n + 1, 'program %s used with the theorem of %s' % (m.group(1), m.group(2)))
+        if m.group(1) in out:
+            raise bad(n + 1, 'a second line for %s' % m.group(1))
+        out[m.group(1)] = v
+    raise bad(len(lines), 'no "end %s"' % CHECK_NS)
 
 
-def lean_status(thms, name, ours, outside):
+def lean_imported(root):
+    """Whether the root module file ROOT imports the check module (so that
+    `lake build` elaborates it)."""
+    return ('import ' + CHECK_MODULE) in read(root).split('\n')
+
+
+def probe_id(name):
+    m = re.match(r'(p[0-9]+)_', name)
+    return m.group(1) if m else None
+
+
+def lean_list_diff(verdicts, exp):
+    """Problems where the check file's (probe id, verdict) pairs differ from
+    those of EXPECTED's in-overlap entries."""
+    want, problems = {}, []
+    for n, (ours, _, rel, _, _) in sorted(exp.items()):
+        if rel == 'outside-overlap':
+            continue
+        pid = probe_id(n)
+        if pid is None or pid in want:
+            problems.append('EXPECTED entry %s: no pNN_ prefix, or a second entry with it' % n)
+            continue
+        want[pid] = ours
+    for pid in sorted(set(want) | set(verdicts)):
+        w, g = want.get(pid), verdicts.get(pid)
+        if w != g:
+            problems.append('%s: EXPECTED has verdict %s, the Lean file %s' % (
+                pid, w or '(no in-overlap entry)', g or '(no line)'))
+    return problems
+
+
+def lean_status(verdicts, name, ours, outside):
     """('ok' or '-', None) or (status, problem)."""
     if outside:
         return '-', None
-    m = re.match(r'(p[0-9]+)_', name)
-    if not m:
+    pid = probe_id(name)
+    if not pid:
         return 'NO-ID', 'probe name has no pNN_ prefix, so no Lean theorem can be named for it'
-    pid = m.group(1)
-    want = 'probe_%s_%s' % (pid, ours)
-    got = thms.get(pid, [])
-    if got == [ours]:
+    got = verdicts.get(pid)
+    if got == ours:
         return 'ok', None
-    if not got:
-        return 'MISSING', 'no theorem %s' % want
-    return 'WRONG', 'expected exactly theorem %s, found %s' % (
-        want, ', '.join('probe_%s_%s' % (pid, v) for v in got))
+    if got is None:
+        return 'MISSING', 'no line for probe_%s_%s' % (pid, ours)
+    return 'WRONG', 'expected verdict %s (probe_%s_%s), found probe_%s_%s' % (ours, pid, ours, pid, got)
 
 
 def main():
@@ -267,6 +367,7 @@ def main():
     ap.add_argument('--bound', type=int, required=True)
     ap.add_argument('--expected', required=True)
     ap.add_argument('--lean-file', required=True)
+    ap.add_argument('--lean-root', required=True)
     ap.add_argument('--lean-check', choices=('auto', 'on', 'off'), default='auto')
     ap.add_argument('--full', action='store_true')
     ap.add_argument('probes', nargs='+')
@@ -280,7 +381,10 @@ def main():
         exp = load_expected(a.expected)
         if lean_on and not os.path.isfile(a.lean_file):
             raise RunnerError('--lean-check: no Lean file %s' % a.lean_file)
-        thms = lean_theorems(a.lean_file) if lean_on else {}
+        thms = lean_verdicts(a.lean_file) if lean_on else {}
+        if lean_on and not lean_imported(a.lean_root):
+            raise RunnerError('%s does not import %s, so lake build would not check it'
+                              % (a.lean_root, CHECK_MODULE))
     except (RunnerError, OSError) as e:
         print('error: %s' % e, file=sys.stderr)
         return 2
@@ -289,6 +393,8 @@ def main():
         ('on (%s)' % a.lean_file) if lean_on else 'off (no %s)' % a.lean_file
         if a.lean_check == 'auto' else 'off'))
     rows, errors, changes, lean_fail = [], [], [], []
+    if lean_on:
+        lean_fail += ['list: %s' % c for c in lean_list_diff(thms, exp)]
     names = []
     for i, f in enumerate(probes):
         n = os.path.basename(f)[:-2] if f.endswith('.c') else os.path.basename(f)
@@ -344,7 +450,7 @@ def main():
     if changes or lean_fail:
         return 1
     print('all results match tests/cerberus/EXPECTED' +
-          ('; every probe in the overlap has its Lean theorem' if lean_on else ''))
+          ('; the Lean verdict list is that of EXPECTED' if lean_on else ''))
     return 0
 
 

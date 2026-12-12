@@ -12,7 +12,7 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every third-party input listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git), verifies every sha256, refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one) |
+| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`, so `bench/run.sh`'s `--verify-only` check covers exactly the benchmark inputs; it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one) |
 | `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 

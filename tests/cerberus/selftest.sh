@@ -3,8 +3,10 @@
 # *Self-test*). Runs scripts/cerberus_witness.py with fake Cerberus
 # binaries, to check that only a run killed by the script's own watchdog is
 # `exhausted`, that a run killed by any other signal (even one landing
-# between the timeout and the watchdog's kill) is a runner error, and
-# the Lean theorem-name check; then, if the pinned Cerberus is installed,
+# between the timeout and the watchdog's kill) is a runner error, except
+# for the known limit (an outside SIGKILL at the moment of the watchdog's
+# own), and the Lean check of VerifiedCC/Spike/WitnessCheck.lean's format
+# and verdict list; then, if the pinned Cerberus is installed,
 # runs scripts/cerberus-witness.sh on a probe that loops forever.
 # Usage: tests/cerberus/selftest.sh   (exit 0 when every check passes)
 set -uo pipefail
@@ -28,7 +30,7 @@ fake defined 'echo "{\"status\":\"Defined\",\"details\":{\"value\":\"Specified(0
 
 helper() { # cerberus bound expected lean-file lean-mode probe -> rc, output in $t/out
   python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$1" --version fake --bound "$2" \
-    --expected "$3" --lean-file "$4" --lean-check "$5" -- "$6" > "$t/out" 2>&1
+    --expected "$3" --lean-file "$4" --lean-root /nonexistent --lean-check "$5" -- "$6" > "$t/out" 2>&1
 }
 expect() { # name want-rc got-rc [grep pattern]
   if [ "$3" -eq "$2" ] && { [ $# -lt 4 ] || grep -qE -- "$4" "$t/out"; }; then pass "$1"
@@ -48,29 +50,92 @@ CERB_WITNESS_SELFTEST_RACE=before-poll helper "$t/sleeper" 1 "$st/EXPECTED" /non
 expect "SIGTERM after the bound, before the watchdog polls: runner error" 2 $rc 'killed by signal 15 .* not by the 1s watchdog'
 CERB_WITNESS_SELFTEST_RACE=before-kill helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
 expect "SIGTERM after the bound, just before the watchdog's kill: runner error" 2 $rc 'status after the watchdog.s SIGKILL is -15'
+# The same orderings with an outside SIGKILL. Before the poll, the run is
+# found dead of a signal we did not send: a runner error. Just before our
+# kill, its status is that of our own kill: reported `exhausted`, the
+# known limit (docs/design/CERBERUS-WITNESS.md, *Classification*). This
+# test records that limit; it is not a property wanted.
+CERB_WITNESS_SELFTEST_RACE=before-poll:KILL helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "outside SIGKILL after the bound, before the watchdog polls: runner error" 2 $rc 'killed by signal 9 .* not by the 1s watchdog'
+CERB_WITNESS_SELFTEST_RACE=before-kill:KILL helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "outside SIGKILL just before the watchdog's kill: indistinguishable, exhausted (known limit)" 0 $rc '^p90_loop +none +exhausted '
 
-# The Lean name check, on a probe Cerberus (faked) finds defined.
+# The Lean check, on a probe Cerberus (faked) finds defined. The check
+# file must have the fixed format, list exactly EXPECTED's in-overlap
+# verdicts, and be imported by the root module.
 cp "$probe" "$t/p91_def.c"
 echo 'p91_def  none  none  agree  1 | Specified(0)' > "$t/EXPECTED"
-lean() { printf '%s\n' "$@" > "$t/W.lean"; }
-lean 'theorem probe_p91_none : True := trivial'
-helper "$t/defined" 5 "$t/EXPECTED" "$t/W.lean" auto "$t/p91_def.c"; rc=$?
-expect "lean check: theorem with the recorded verdict" 0 $rc '^p91_def .* ok +1 exec'
-lean 'theorem probe_p91_every : True := trivial'
-helper "$t/defined" 5 "$t/EXPECTED" "$t/W.lean" auto "$t/p91_def.c"; rc=$?
-expect "lean check: theorem names another verdict" 1 $rc 'found probe_p91_every'
-lean 'theorem probe_p91_none : True := trivial' 'theorem probe_p91_some : True := trivial'
-helper "$t/defined" 5 "$t/EXPECTED" "$t/W.lean" auto "$t/p91_def.c"; rc=$?
-expect "lean check: a second theorem with another verdict" 1 $rc 'WRONG'
-lean '-- theorem probe_p91_none : True := trivial' '/- theorem probe_p91_none -/' 'theorem probe_p910_none : True := trivial'
-helper "$t/defined" 5 "$t/EXPECTED" "$t/W.lean" auto "$t/p91_def.c"; rc=$?
-expect "lean check: commented-out or other-id theorems do not count" 1 $rc 'no theorem probe_p91_none'
-helper "$t/defined" 5 "$t/EXPECTED" "$t/W.lean" off "$t/p91_def.c"; rc=$?
+echo 'import VerifiedCC.Spike.WitnessCheck' > "$t/Root.lean"
+head='/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Spike.WitnessProbes
+
+/-!
+# Check
+-/
+
+namespace VerifiedCC.Spike.WitnessProbes
+'
+lean() { { printf '%s' "$head"; printf '%s\n' "$@" 'end VerifiedCC.Spike.WitnessProbes'; } > "$t/W.lean"; }
+lh() { # cerberus-mode root -> as helper, with $t/W.lean
+  python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version fake --bound 5 \
+    --expected "$t/EXPECTED" --lean-file "$t/W.lean" --lean-root "$2" --lean-check "$1" \
+    -- "$t/p91_def.c" > "$t/out" 2>&1
+}
+ok91='example (fm : FloatModel) : VerdictNone fm p91 0 [] := probe_p91_none fm'
+lean "$ok91"
+lh auto "$t/Root.lean"; rc=$?
+expect "lean check: the line with the recorded verdict" 0 $rc '^p91_def .* ok +1 exec'
+lean 'example (fm : FloatModel) : VerdictEvery fm p91 := probe_p91_every fm'
+lh auto "$t/Root.lean"; rc=$?
+expect "lean check: the line has another verdict" 1 $rc 'found probe_p91_every'
+lean "$ok91" 'example (fm : FloatModel) : VerdictEvery fm p92 := probe_p92_every fm'
+lh auto "$t/Root.lean"; rc=$?
+expect "lean check: a line for a probe EXPECTED does not have" 1 $rc 'p92: EXPECTED has verdict \(no in-overlap entry\)'
+lean
+lh auto "$t/Root.lean"; rc=$?
+expect "lean check: no line for the probe" 1 $rc 'p91: EXPECTED has verdict none, the Lean file \(no line\)'
+# Anything not of the fixed forms is refused, whatever it says: a theorem
+# by name only, a commented-out line, a comment opened in the docstring,
+# a command that would stop elaboration, a line pairing one probe's
+# program with another's theorem, a duplicate.
+for bad in 'theorem probe_p91_none : True := trivial' "-- $ok91" "/- $ok91 -/" \
+           "$ok91 -- x" '#exit' "set_option maxHeartbeats 0 in" \
+           'example (fm : FloatModel) : VerdictNone fm p92 0 [] := probe_p91_none fm' \
+           "$ok91
+$ok91"; do
+  lean "$bad" "$ok91"
+  lh auto "$t/Root.lean"; rc=$?
+  expect "lean check refuses: $(head -1 <<<"$bad")" 2 $rc 'fixed format'
+done
+lean "$ok91"; sed -i 's|^# Check$|# Check /- nested|' "$t/W.lean"
+lh auto "$t/Root.lean"; rc=$?
+expect "lean check refuses: a comment opened inside the docstring" 2 $rc 'comment delimiter'
+lean "$ok91"; echo 'theorem x : True := trivial' >> "$t/W.lean"
+lh auto "$t/Root.lean"; rc=$?
+expect "lean check refuses: text after the namespace" 2 $rc 'after the end'
+lean "$ok91"
+echo '-- import VerifiedCC.Spike.WitnessCheck' > "$t/NoRoot.lean"
+lh auto "$t/NoRoot.lean"; rc=$?
+expect "lean check: check file not imported by the root module" 2 $rc 'does not import'
+lh off "$t/NoRoot.lean"; rc=$?
 expect "lean check off: not checked" 0 $rc
-helper "$t/defined" 5 "$t/EXPECTED" "$t/none.lean" auto "$t/p91_def.c"; rc=$?
+rm -f "$t/W.lean"
+lh auto "$t/Root.lean"; rc=$?
 expect "lean check auto, no Lean file: off" 0 $rc 'Lean check: off'
-helper "$t/defined" 5 "$t/EXPECTED" "$t/none.lean" on "$t/p91_def.c"; rc=$?
+lh on "$t/Root.lean"; rc=$?
 expect "lean check on, no Lean file: setup error" 2 $rc
+# The repository's own check file against the real EXPECTED: one probe
+# run with the fake (so its Cerberus result differs, exit 1), but no Lean
+# problem, and its Lean column ok.
+python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version fake --bound 5 \
+  --expected "$root/tests/cerberus/EXPECTED" --lean-file "$root/VerifiedCC/Spike/WitnessCheck.lean" \
+  --lean-root "$root/VerifiedCC.lean" --lean-check on -- "$root/tests/cerberus/p01_roundtrip_exposed.c" \
+  > "$t/out" 2>&1; rc=$?
+if grep -q '^lean:' "$t/out"; then fail "repository WitnessCheck.lean matches EXPECTED"; sed 's/^/    /' "$t/out"
+else expect "repository WitnessCheck.lean matches EXPECTED" 1 $rc '^p01_roundtrip_exposed .* ok +1 exec'; fi
 
 # The real binary on a probe that loops forever (no EXPECTED entry, so 1).
 opam=${OPAM:-$HOME/.local/bin/opam}

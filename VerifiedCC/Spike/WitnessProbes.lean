@@ -13,14 +13,20 @@ in `tests/cerberus/` with Cerberus's. This file checks the spike side: for
 every probe in the overlap (p01 to p19 except p18), a hand translation of
 the C program into a spike `Stmt` (the C line beside each statement), and a
 theorem `probe_pNN_<verdict>` about it under the spike semantics `lts`, for
-every float model:
+every float model, whose statement is the verdict's predicate:
 
-* `none`: the expected results are reachable (`Behaves ... (.term
-  [.retOut v])`, one for each permitted result), and no execution reaches
-  UB (`Safe`, from `NoUB`);
-* `some`: some execution reaches UB, and another terminates;
-* `every`: some execution reaches UB, and every behaviour is UB
-  (`MustUB`).
+* `none` (`VerdictNone fm pNN v vs`): the expected results are reachable
+  (`Behaves ... (.term [.retOut v])`, one for each permitted result), and
+  no execution reaches UB (`Safe`, from `NoUB`);
+* `some` (`VerdictSome fm pNN v`): some execution reaches UB, and another
+  returns `v`;
+* `every` (`VerdictEvery fm pNN`): some execution reaches UB, and every
+  behaviour is UB (`MustUB`).
+
+Each proof starts with `show` and the predicate unfolded, so the statement
+is visibly the conjunction it abbreviates. `VerifiedCC/Spike/WitnessCheck.lean`
+uses every theorem at its probe's recorded verdict, so that `lake build`
+checks the verdicts the witness script reports.
 
 | probe | theorem |
 |---|---|
@@ -172,6 +178,33 @@ def start (body : Stmt) : State := .run body .stop (bindParams [] []) [] Mem.emp
 
 /-- The spike semantics of a probe: no globals (`genv` is empty). -/
 abbrev PL (fm : FloatModel) (body : Stmt) : LTS State Event := lts fm (mainProg body) fun _ => none
+
+/-! ### The verdicts
+
+The statement of each probe theorem is one of these predicates;
+`VerifiedCC/Spike/WitnessCheck.lean` checks, by elaboration, that every
+probe's theorem has the predicate of its recorded verdict
+(docs/design/CERBERUS-WITNESS.md, *Lean check*). -/
+
+/-- The results `vs` are reachable and no execution reaches UB. -/
+def Returns (fm : FloatModel) (body : Stmt) : List (BitVec 64) → Prop
+  | [] => Safe (PL fm body) (start body)
+  | v :: vs => Behaves (PL fm body) (start body) (.term [.retOut v]) ∧ Returns fm body vs
+
+/-- Verdict `none`: the result `v`, and each of the results `vs`, is
+reachable, and no execution reaches UB. -/
+def VerdictNone (fm : FloatModel) (body : Stmt) (v : BitVec 64) (vs : List (BitVec 64)) : Prop :=
+  Returns fm body (v :: vs)
+
+/-- Verdict `some`: some execution reaches UB, and another returns `v`. -/
+def VerdictSome (fm : FloatModel) (body : Stmt) (v : BitVec 64) : Prop :=
+  (∃ tr, Behaves (PL fm body) (start body) (.ub tr)) ∧
+    Behaves (PL fm body) (start body) (.term [.retOut v])
+
+/-- Verdict `every`: some execution reaches UB, and every behaviour is UB. -/
+def VerdictEvery (fm : FloatModel) (body : Stmt) : Prop :=
+  (∃ tr, Behaves (PL fm body) (start body) (.ub tr)) ∧
+    ∀ b, Behaves (PL fm body) (start body) b → ∃ tr, b = .ub tr
 
 theorem ubDead (fm : FloatModel) (body : Stmt) : UBDead (PL fm body) := by
   intro s hs
@@ -888,7 +921,8 @@ theorem p08_noUB : NoUB (PL fm p08) (start p08) := by
   nu_auto
   exact noUB_ret _ _ _ _ _ _ 0 rfl
 
-theorem probe_p08_none : Behaves (PL fm p08) (start p08) (.term [.retOut 0]) ∧ Safe (PL fm p08) (start p08) := by
+theorem probe_p08_none : VerdictNone fm p08 0 [] := by
+  show Behaves (PL fm p08) (start p08) (.term [.retOut 0]) ∧ Safe (PL fm p08) (start p08)
   refine ⟨?_, (p08_noUB fm).safe⟩
   apply term_of_ret
   · unfold start p08
@@ -928,8 +962,9 @@ def p10 : Stmt :=
   (.seq (.load "t" .i64 (.var "p"))                   -- *p
     (.ret (.var "t")))                                -- return (int)...;
 
-theorem probe_p10_every : (∃ tr, Behaves (PL fm p10) (start p10) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p10) (start p10) b → ∃ tr, b = .ub tr := by
+theorem probe_p10_every : VerdictEvery fm p10 := by
+  show (∃ tr, Behaves (PL fm p10) (start p10) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p10) (start p10) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p10
   apply mu_seq
@@ -962,8 +997,9 @@ def p09 : Stmt :=
   (.seq (.ptrToInt "i" (.var "p"))                    -- uintptr_t i = (uintptr_t)p;
     (.ret (.binop .and (.var "i") (.const 1))))       -- return (int)(i & 1);
 
-theorem probe_p09_every : (∃ tr, Behaves (PL fm p09) (start p09) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p09) (start p09) b → ∃ tr, b = .ub tr := by
+theorem probe_p09_every : VerdictEvery fm p09 := by
+  show (∃ tr, Behaves (PL fm p09) (start p09) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p09) (start p09) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p09
   apply mu_seq
@@ -992,8 +1028,9 @@ def p02 : Stmt :=
   (.seq (.load "t" .i64 (.var "p"))                   -- *p
     (.ret (.var "t")))                                -- return (int)...;
 
-theorem probe_p02_every : (∃ tr, Behaves (PL fm p02) (start p02) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p02) (start p02) b → ∃ tr, b = .ub tr := by
+theorem probe_p02_every : VerdictEvery fm p02 := by
+  show (∃ tr, Behaves (PL fm p02) (start p02) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p02) (start p02) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p02
   apply mu_seq
@@ -1029,8 +1066,9 @@ def p11 : Stmt :=
   (.seq (.ptrEq "r" (.var "q") (.var "z"))            -- q == 0
     (.ret (.var "r")))))                              -- return ...;
 
-theorem probe_p11_every : (∃ tr, Behaves (PL fm p11) (start p11) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p11) (start p11) b → ∃ tr, b = .ub tr := by
+theorem probe_p11_every : VerdictEvery fm p11 := by
+  show (∃ tr, Behaves (PL fm p11) (start p11) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p11) (start p11) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p11
   apply mu_seq
@@ -1067,8 +1105,9 @@ def p13 : Stmt :=
       (.ret (.const 1)) .skip)                        --   return 1;
     (.ret (.const 2))))))                             -- return 2;
 
-theorem probe_p13_every : (∃ tr, Behaves (PL fm p13) (start p13) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p13) (start p13) b → ∃ tr, b = .ub tr := by
+theorem probe_p13_every : VerdictEvery fm p13 := by
+  show (∃ tr, Behaves (PL fm p13) (start p13) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p13) (start p13) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p13
   apply mu_scope; intro _ _
@@ -1104,8 +1143,9 @@ def p14 : Stmt :=
   (.seq (.load "v" .i64 (.var "t"))                   -- p[0]
     (.ret (.binop .add (.var "v") (.const 1))))))     -- return (int)(p[0] + 1);
 
-theorem probe_p14_every : (∃ tr, Behaves (PL fm p14) (start p14) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p14) (start p14) b → ∃ tr, b = .ub tr := by
+theorem probe_p14_every : VerdictEvery fm p14 := by
+  show (∃ tr, Behaves (PL fm p14) (start p14) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p14) (start p14) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p14
   apply mu_scope; intro _ _
@@ -1144,8 +1184,9 @@ def p07 : Stmt :=
     (.seq (.ptrEq "r" (.var "p") (.var "y"))          -- p == &y
       (.ret (.var "r")))))                            -- return ...;
 
-theorem probe_p07_every : (∃ tr, Behaves (PL fm p07) (start p07) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p07) (start p07) b → ∃ tr, b = .ub tr := by
+theorem probe_p07_every : VerdictEvery fm p07 := by
+  show (∃ tr, Behaves (PL fm p07) (start p07) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p07) (start p07) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p07
   apply mu_seq
@@ -1223,7 +1264,8 @@ theorem p12_noUB : NoUB (PL fm p12) (start p12) := by
     nu_auto
     exact noUB_ret _ _ _ _ _ _ 0 rfl
 
-theorem probe_p12_none : Behaves (PL fm p12) (start p12) (.term [.retOut 0]) ∧ Safe (PL fm p12) (start p12) := by
+theorem probe_p12_none : VerdictNone fm p12 0 [] := by
+  show Behaves (PL fm p12) (start p12) (.term [.retOut 0]) ∧ Safe (PL fm p12) (start p12)
   refine ⟨?_, (p12_noUB fm).safe⟩
   apply term_of_ret
   · unfold start p12
@@ -1350,7 +1392,8 @@ theorem p15_noUB : NoUB (PL fm p15) (start p15) := by
       subst this
       simp [Mem.intBytes, Mem.intByte, Mem.intAByte, List.range, List.range.loop] at hi
 
-theorem probe_p15_none : Behaves (PL fm p15) (start p15) (.term [.retOut 42]) ∧ Safe (PL fm p15) (start p15) := by
+theorem probe_p15_none : VerdictNone fm p15 42 [] := by
+  show Behaves (PL fm p15) (start p15) (.term [.retOut 42]) ∧ Safe (PL fm p15) (start p15)
   refine ⟨?_, (p15_noUB fm).safe⟩
   apply term_of_ret
   · unfold start p15
@@ -1473,7 +1516,8 @@ theorem p17_noUB : NoUB (PL fm p17) (start p17) := by
     nu_auto
     exact noUB_ret _ _ _ _ _ _ _ rfl
 
-theorem probe_p17_none : Behaves (PL fm p17) (start p17) (.term [.retOut 0]) ∧ Safe (PL fm p17) (start p17) := by
+theorem probe_p17_none : VerdictNone fm p17 0 [] := by
+  show Behaves (PL fm p17) (start p17) (.term [.retOut 0]) ∧ Safe (PL fm p17) (start p17)
   refine ⟨?_, (p17_noUB fm).safe⟩
   apply term_of_ret
   · unfold start p17
@@ -1594,7 +1638,8 @@ theorem p01_noUB : NoUB (PL fm p01) (start p01) := by
       subst this
       simp [Mem.intBytes, Mem.intByte, Mem.intAByte, List.range, List.range.loop, Mem.bytesOf] at hi
 
-theorem probe_p01_none : Behaves (PL fm p01) (start p01) (.term [.retOut 2]) ∧ Safe (PL fm p01) (start p01) := by
+theorem probe_p01_none : VerdictNone fm p01 2 [] := by
+  show Behaves (PL fm p01) (start p01) (.term [.retOut 2]) ∧ Safe (PL fm p01) (start p01)
   refine ⟨?_, (p01_noUB fm).safe⟩
   apply term_of_ret
   · unfold start p01
@@ -1658,8 +1703,9 @@ def p19 : Stmt :=
   (.seq (.load "t" .i64 (.var "y"))                   -- y
     (.ret (.var "t")))))))))                          -- return (int)y;
 
-theorem probe_p19_every : (∃ tr, Behaves (PL fm p19) (start p19) (.ub tr)) ∧
-    ∀ b, Behaves (PL fm p19) (start p19) b → ∃ tr, b = .ub tr := by
+theorem probe_p19_every : VerdictEvery fm p19 := by
+  show (∃ tr, Behaves (PL fm p19) (start p19) (.ub tr)) ∧
+      ∀ b, Behaves (PL fm p19) (start p19) b → ∃ tr, b = .ub tr
   refine everyUB ?_
   unfold start p19
   apply mu_scope; intro _ _
@@ -1824,8 +1870,9 @@ theorem addrTest_apart (rest : Stmt) :
   · all_dead
 
 set_option maxHeartbeats 1000000 in
-theorem probe_p04_some : (∃ tr, Behaves (PL fm p04) (start p04) (.ub tr)) ∧
-    Behaves (PL fm p04) (start p04) (.term [.retOut 0]) := by
+theorem probe_p04_some : VerdictSome fm p04 0 := by
+  show (∃ tr, Behaves (PL fm p04) (start p04) (.ub tr)) ∧
+      Behaves (PL fm p04) (start p04) (.term [.retOut 0])
   constructor
   · -- `x` at 8, `y` at 16: adjacent, and `q - 1` is UB.
     refine ⟨[], .ub (s' := .wrong) ?_ (by simp [PL, lts])⟩
@@ -2035,8 +2082,9 @@ theorem p03_noUB : NoUB (PL fm p03) (start p03) := by
       exact noUB_ret _ _ _ _ _ _ 0 rfl
 
 set_option maxHeartbeats 1000000 in
-theorem probe_p03_none : Behaves (PL fm p03) (start p03) (.term [.retOut 11]) ∧
-    Behaves (PL fm p03) (start p03) (.term [.retOut 0]) ∧ Safe (PL fm p03) (start p03) := by
+theorem probe_p03_none : VerdictNone fm p03 11 [0] := by
+  show Behaves (PL fm p03) (start p03) (.term [.retOut 11]) ∧
+      Behaves (PL fm p03) (start p03) (.term [.retOut 0]) ∧ Safe (PL fm p03) (start p03)
   refine ⟨?_, addrTest_apart fm rest03, (p03_noUB fm).safe⟩
   apply term_of_ret
   · unfold start p03 twoLongs addrTest rest03
@@ -2704,7 +2752,8 @@ theorem p05_noUB : NoUB (PL fm p05) (start p05) := by
     simp [Mem.alloc, Mem.update, Mem.empty, h0, h1, h2]
 
 set_option maxHeartbeats 1000000 in
-theorem probe_p05_none : Behaves (PL fm p05) (start p05) (.term [.retOut 5]) ∧ Safe (PL fm p05) (start p05) := by
+theorem probe_p05_none : VerdictNone fm p05 5 [] := by
+  show Behaves (PL fm p05) (start p05) (.term [.retOut 5]) ∧ Safe (PL fm p05) (start p05)
   refine ⟨?_, (p05_noUB fm).safe⟩
   apply term_via
   · unfold start p05
@@ -3138,8 +3187,9 @@ theorem p06_noUB : NoUB (PL fm p06) (start p06) := by
       exact noUB_ret _ _ _ _ _ _ 0 rfl
 
 set_option maxHeartbeats 1000000 in
-theorem probe_p06_none : Behaves (PL fm p06) (start p06) (.term [.retOut 7]) ∧
-    Behaves (PL fm p06) (start p06) (.term [.retOut 0]) ∧ Safe (PL fm p06) (start p06) := by
+theorem probe_p06_none : VerdictNone fm p06 7 [0] := by
+  show Behaves (PL fm p06) (start p06) (.term [.retOut 7]) ∧
+      Behaves (PL fm p06) (start p06) (.term [.retOut 0]) ∧ Safe (PL fm p06) (start p06)
   refine ⟨?_, addrTest_apart fm rest06, (p06_noUB fm).safe⟩
   apply term_via
   · unfold start p06 twoLongs addrTest rest06
@@ -3381,8 +3431,9 @@ local macro "p16_run " a:term : tactic => `(tactic| (
   · all_dead))
 
 set_option maxHeartbeats 1000000 in
-theorem probe_p16_none : Behaves (PL fm p16) (start p16) (.term [.retOut 1]) ∧
-    Behaves (PL fm p16) (start p16) (.term [.retOut 0]) ∧ Safe (PL fm p16) (start p16) := by
+theorem probe_p16_none : VerdictNone fm p16 1 [0] := by
+  show Behaves (PL fm p16) (start p16) (.term [.retOut 1]) ∧
+      Behaves (PL fm p16) (start p16) (.term [.retOut 0]) ∧ Safe (PL fm p16) (start p16)
   refine ⟨?_, ?_, (p16_noUB fm).safe⟩
   · p16_run 32
   · p16_run 40
