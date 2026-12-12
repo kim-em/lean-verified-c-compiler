@@ -19,11 +19,14 @@ trial. Its design, in brief:
 * **Addresses are revealed lazily.** Every object has an address in TS
   6010. Here the address is chosen only when it is first needed: when the
   pointer is converted to an integer, its representation bytes are read as
-  integers, or it is compared with a pointer to another block. The choice
-  is nondeterministic, aligned, does not wrap (one past the end is
+  integers, or it is passed to the environment. The choice is
+  nondeterministic, aligned, does not wrap (one past the end is
   representable), and is disjoint from every other revealed block whose
-  lifetime overlaps. An address that is never revealed never constrains the
-  layout, which is what lets the compiler move, merge and remove
+  lifetime overlaps. Comparing pointers into different blocks reveals
+  nothing, but an outcome left unspecified is recorded (`constraints`), and
+  later comparisons and revelations must agree with one placement of all
+  blocks (`Consistent`). An address that is never revealed never constrains
+  the layout, which is what lets the compiler move, merge and remove
   allocations whose address is never observed.
 * **Exposure** (TS 6010) is separate from revelation: converting a pointer
   to an integer exposes its block, and only exposed blocks can be found by
@@ -107,6 +110,13 @@ structure Block where
   environment can cast too). -/
   shared : Bool := false
 
+/-- A recorded pointer comparison whose result was unspecified: `p == q`
+returned `eq` (`Mem.observe`). Every later placement must agree with it. -/
+structure PlaceCon where
+  p : Ptr
+  q : Ptr
+  eq : Bool
+
 structure Mem where
   blocks : BlockId → Option Block
   /-- The next fresh block identifier. -/
@@ -119,6 +129,12 @@ structure Mem where
   ambChoice : Nat → Option Bool := fun _ => none
   /-- The next fresh ambiguity identifier. -/
   ambNext : Nat := 0
+  /-- The outcomes of the pointer comparisons made so far, as constraints
+  on the placement of blocks. They are kept when blocks die: the placement
+  covers every block ever allocated, and a block allocated later never has
+  a lifetime overlapping a dead one, so constraints about dead blocks
+  never restrict it. -/
+  constraints : List PlaceCon := []
 
 namespace Mem
 
@@ -193,13 +209,35 @@ def lifetimesOverlap (b₁ b₂ : Block) : Prop :=
   | none => True
   | some d => b₁.born < d
 
+/-- The address of pointer `p` when every block `b` is at `pl b`. -/
+def locOf (pl : BlockId → Nat) : Ptr → Nat
+  | .blk b off => pl b + off
+  | .addr a => a.toNat
+  | .amb _ b₂ _ => pl b₂
+
+/-- `pl` is a placement of all the blocks of `m`, dead or alive, that one
+execution of a real machine could have used and that agrees with
+everything observed so far: each block aligned, nonzero, not wrapping, and
+at its revealed address if it has one; blocks whose lifetimes overlap
+disjoint; and every recorded comparison (`constraints`) with the outcome
+it had. -/
+def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
+  (∀ b blk, m.blocks b = some blk → pl b % blockAlign = 0 ∧ 0 < pl b ∧ pl b + blk.size < 2 ^ 64 ∧
+    ∀ a, blk.addr = some a → pl b = a) ∧
+  (∀ b b' blk blk', b ≠ b' → m.blocks b = some blk → m.blocks b' = some blk' →
+    lifetimesOverlap blk blk' → lifetimesOverlap blk' blk →
+    pl b + blk.size ≤ pl b' ∨ pl b' + blk'.size ≤ pl b) ∧
+  ∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq
+
 /-- `a` is a valid address for block `b` of `m`: aligned, nonzero, no wrap
 (one past the end fits in 64 bits), disjoint from every other revealed
-block whose lifetime overlaps `b`'s. -/
+block whose lifetime overlaps `b`'s, and the address of `b` in some
+consistent placement (so that it respects the comparisons made so far). -/
 def ValidAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
   a % blockAlign = 0 ∧ 0 < a ∧ a + blk.size < 2 ^ 64 ∧
-  ∀ b' blk' a', b' ≠ b → m.blocks b' = some blk' → blk'.addr = some a' →
-    lifetimesOverlap blk blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a
+  (∀ b' blk' a', b' ≠ b → m.blocks b' = some blk' → blk'.addr = some a' →
+    lifetimesOverlap blk blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a) ∧
+  ∃ pl, Consistent m pl ∧ pl b = a
 
 /-- Reveal the address of a live block: the existing one, or a
 nondeterministically chosen valid one. -/
@@ -281,40 +319,33 @@ def ptrBlock : Ptr → Option (BlockId × Nat)
   | .blk b off => some (b, off)
   | _ => none
 
-/-- `a` is a possible address of block `b`: its revealed address, or, if
-it is not revealed yet, any address `Reveal` could still choose for it. -/
-def CanPlace (m : Mem) (b : BlockId) (a : Nat) : Prop :=
-  ∃ blk, m.blocks b = some blk ∧ (blk.addr = some a ∨ (blk.addr = none ∧ ValidAddr m b blk a))
+/-- Some consistent placement gives `p == q` the outcome `r`. -/
+def PlaceWith (m : Mem) (p q : Ptr) (r : Bool) : Prop :=
+  ∃ pl, Consistent m pl ∧ decide (locOf pl p = locOf pl q) = r
 
-/-- Blocks `b` at `a` and `b'` at `a'` do not overlap. -/
-def Apart (m : Mem) (b : BlockId) (a : Nat) (b' : BlockId) (a' : Nat) : Prop :=
-  ∀ blk blk', m.blocks b = some blk → m.blocks b' = some blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a
+/-- Two pointers may share an address: some consistent placement (aligned,
+nonzero, not wrapping, revealed blocks where they are, blocks with
+overlapping lifetimes disjoint, the comparisons made so far with their
+outcomes) makes their addresses equal. For two `blk` pointers into
+unrevealed blocks with no recorded comparisons this is, in effect, "one
+points one past the end of its block, the other to the start of its block,
+and the first block's size is a multiple of `blockAlign`" (plus room in the
+address space). -/
+def MayAlias (m : Mem) (p q : Ptr) : Prop := PlaceWith m p q true
 
-/-- Two pointers into different live blocks, at least one of whose address
-is not revealed, may share an address: some placement allowed by
-`ValidAddr` (aligned, nonzero, not wrapping, disjoint from the revealed
-blocks whose lifetimes overlap, and the two blocks disjoint from each
-other) makes their addresses equal. For two `blk` pointers into
-unrevealed blocks this is, in effect, "one points one past the end of its
-block, the other to the start of its block, and the first block's size is
-a multiple of `blockAlign`" (plus room in the address space); against a
-known address `x` it is "some valid base plus the offset is `x`". The
-condition is necessary for equality under every later placement, and
-sufficient as far as these blocks are concerned (the other unrevealed
-blocks can be put elsewhere). -/
-def MayAlias (m : Mem) (p q : Ptr) : Prop :=
-  (∃ b o b' o' a a', p = .blk b o ∧ q = .blk b' o' ∧ CanPlace m b a ∧ CanPlace m b' a' ∧
-    Apart m b a b' a' ∧ a + o = a' + o') ∨
-  (∃ b o a x, p = .blk b o ∧ m.ptrAddr q = some x ∧ CanPlace m b a ∧ a + o = x) ∨
-  (∃ b o a x, q = .blk b o ∧ m.ptrAddr p = some x ∧ CanPlace m b a ∧ a + o = x)
+/-- Record the outcome `r` of comparing `p` and `q`. -/
+def observe (m : Mem) (p q : Ptr) (r : Bool) : Mem :=
+  { m with constraints := ⟨p, q, r⟩ :: m.constraints }
 
 /-- Pointer equality (C11 6.5.9p6). Pointers into the same block compare
 by offset; otherwise by address when both are known. When an address is
-not revealed, equality is possible only if some valid placement makes the
-addresses equal (`MayAlias`); then the result is unspecified, otherwise
-it is `false`. Comparison never reveals an
-address, so that an object whose address is only compared can still be
-moved or removed. -/
+not revealed, equality is possible only if some consistent placement makes
+the addresses equal (`MayAlias`); then the result is unspecified, but must
+be the outcome of some consistent placement (`PlaceWith`), otherwise it is
+`false`. The step records the outcome (`observe`), so that later
+comparisons and revelations agree with one placement. Comparison never
+reveals an address, so that an object whose address is only compared can
+still be moved or removed. -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → PtrEq m (.blk b o₁) (.blk b o₂) (o₁ == o₂)
   | known {p q a₁ a₂} : LivePtr m p → LivePtr m q →
@@ -327,7 +358,7 @@ inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
   /-- Some address is unrevealed, and the pointers may be equal: unspecified. -/
   | unknownMay {p q r} : LivePtr m p → LivePtr m q →
       (∀ b o₁ o₂, ¬ (p = .blk b o₁ ∧ q = .blk b o₂)) →
-      (ptrAddr m p = none ∨ ptrAddr m q = none) → MayAlias m p q → PtrEq m p q r
+      (ptrAddr m p = none ∨ ptrAddr m q = none) → MayAlias m p q → PlaceWith m p q r → PtrEq m p q r
 
 /-- Resolve a pointer for an access of `n` bytes: a live block, in bounds,
 aligned to `n` (blocks are aligned to `blockAlign`). An access through any

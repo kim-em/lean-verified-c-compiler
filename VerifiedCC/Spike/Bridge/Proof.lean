@@ -315,7 +315,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         have hen := evalInt_rel hE hn
         obtain ⟨t', ht', heq⟩ := hI.ptrAdd_tgt ht.norm hpa
         have hle : MemLe ta ta 0 m (m.commitAdd p n.toInt) := MemLe.ofBlocks (by simp)
-        exact Or.inr ⟨_, .run (hI.congr (by simp) (by simp) (by simp)) hsp (hle.globOK hG) (hle.contRel hK hz)
+        exact Or.inr ⟨_, .run (hI.congr (by simp) (by simp) (by simp) (by simp)) hsp (hle.globOK hG) (hle.contRel hK hz)
           ((hle.locRel hE).set (hle.valRel (show ValRel ta m (.ptr p') (Flat.evalExpr env' e₁ + Flat.evalExpr env' e₂) from
           ⟨t', ht', by rw [hev, hen, heq]⟩)) x) hP (hle.stackRel hS (Nat.zero_le _)), .ptrAdd hp hn hpa⟩
       · exact Or.inl (silent_ub (.memUB fun p n hp hn ⟨p', h⟩ => hex ⟨p, n, p', hp, hn, h⟩))
@@ -340,7 +340,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         have hev := evalInt_rel hE hv
         obtain ⟨q, hq⟩ := hI.intToPtr_exists v
         have hle : MemLe ta ta 0 m m.bumpAmb := MemLe.ofBlocks rfl
-        exact Or.inr ⟨_, .run (m := m.bumpAmb) (hI.congr rfl rfl rfl) hsp (hle.globOK hG) (hle.contRel hK hz)
+        exact Or.inr ⟨_, .run (m := m.bumpAmb) (hI.congr rfl rfl rfl rfl) hsp (hle.globOK hG) (hle.contRel hK hz)
           ((hle.locRel hE).set (hle.valRel (show ValRel ta m (.ptr q) (Flat.evalExpr env' e) from
           ⟨v.toNat, hI.intToPtr_tgt hq, by rw [hev, ofNat_toNat_bv]⟩)) x) hP (hle.stackRel hS (Nat.zero_le _)),
           .intToPtr hv hq⟩
@@ -353,7 +353,16 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨t₁, ht₁, he₁⟩ := evalPtr_rel hE hp
         obtain ⟨t₂, ht₂, he₂⟩ := evalPtr_rel hE hq
         have hr' := hI.ptrEq ht₁.norm ht₂.norm hr
-        refine Or.inr ⟨_, .run hI hsp hG hK (hE.set ?_ x) hP hS, .ptrEq hp hq hr'⟩
+        have hle := MemLe.ofBlocks (ta := ta) (lo := 0)
+          (show (m.observe (m.norm p) (m.norm q) (decide (t₁ = t₂))).blocks = m.blocks from rfl)
+        have hI' : Inv ta L.stackLo top sp (m.observe (m.norm p) (m.norm q) (decide (t₁ = t₂))) f := by
+          refine { hI with cons := fun c hc => ?_ }
+          rcases List.mem_cons.1 hc with rfl | hc
+          · exact ⟨t₁, t₂, ht₁.norm, ht₂.norm, rfl⟩
+          · obtain ⟨u₁, u₂, h₁, h₂, h₃⟩ := hI.cons c hc
+            exact ⟨u₁, u₂, h₁, h₂, h₃⟩
+        refine Or.inr ⟨_, .run hI' hsp (hle.globOK hG) (hle.contRel hK hz) ((hle.locRel hE).set ?_ x) hP
+          (hle.stackRel hS (Nat.zero_le _)), .ptrEq hp hq hr'⟩
         show (if Flat.evalExpr env' e₁ = Flat.evalExpr env' e₂ then 1 else 0) =
           (if decide (t₁ = t₂) = true then 1 else 0)
         rw [he₁, he₂]
@@ -639,6 +648,7 @@ theorem InitRel.inv (h : InitRel P genv L m₀ f₀ sp₀ ta) : Inv ta L.stackLo
     have := h.stackFree b blk a hb hta
     rw [hz] at this; omega
   loLe := h.stackPos.2.1
+  cons c hc := by rw [h.unobserved] at hc; cases hc
 
 theorem InitRel.globOK (h : InitRel P genv L m₀ f₀ sp₀ ta) : GlobOK genv L ta m₀ := by
   intro g b hg
@@ -734,5 +744,6 @@ theorem initRel_example (fs : List (String × Func)) :
   · intro b blk hb; simp only [exMem] at hb; split at hb <;> cases hb; rfl
   · intro b blk hb _; simp only [exMem] at hb; split at hb <;> cases hb
     rename_i h _; subst h; exact .root (g := exGlobal) (by simp) rfl rfl
+  · rfl
 
 end VerifiedCC.Spike.Bridge

@@ -24,7 +24,9 @@ one of them would break here:
   and constant propagation's folded result among them (`nan_spike_a`,
   `nan_spike_b`, `nan_folded`, `nan_flat_b`);
 * pointer equality: one past the end of an unrevealed 1-byte object never
-  compares equal to the start of another (`not_mayAlias_one_byte`);
+  compares equal to the start of another (`not_mayAlias_one_byte`); an
+  unspecified comparison is recorded, and repeating it gives the same
+  result (`ptrEq_repeats`);
 * exposure is not sharing: the environment reading an object whose address
   the unit only cast to an integer breaks its contract
   (`envBad_exposed_unshared`);
@@ -53,11 +55,36 @@ theorem Star.silent {σ ε : Type} {L : LTS σ ε} {s s' s'' : σ} {tr : List ε
 theorem Star.event {σ ε : Type} {L : LTS σ ε} {s s' s'' : σ} {e : ε} {tr : List ε}
     (h : L.step s (some e) s') (h' : Star L s' tr s'') : Star L s (e :: tr) s'' := Star.step h h'
 
-/-- An address is valid for `b` if no other block is revealed. -/
+/-- An address is valid for `b` if no other block is revealed and some
+consistent placement puts `b` there. -/
 theorem validAddr_of {m : Mem} {b : BlockId} {blk : Block} {a : Nat}
     (h : ∀ b' blk', b' ≠ b → m.blocks b' = some blk' → blk'.addr = none)
-    (h8 : a % 8 = 0) (hp : 0 < a) (hw : a + blk.size < 2 ^ 64) : Mem.ValidAddr m b blk a :=
-  ⟨h8, hp, hw, fun b' blk' a' hne hb ha _ => by rw [h b' blk' hne hb] at ha; cases ha⟩
+    (h8 : a % 8 = 0) (hp : 0 < a) (hw : a + blk.size < 2 ^ 64) (pl : BlockId → Nat)
+    (hpl : Mem.Consistent m pl) (hpb : pl b = a) : Mem.ValidAddr m b blk a :=
+  ⟨h8, hp, hw, fun b' blk' a' hne hb ha _ => (by rw [h b' blk' hne hb] at ha; cases ha), pl, hpl, hpb⟩
+
+/-- A placement of the blocks of a memory with no recorded comparisons. -/
+theorem consistent_of {m : Mem} {pl : BlockId → Nat} (hc : m.constraints = [])
+    (hblk : ∀ b blk, m.blocks b = some blk → pl b % blockAlign = 0 ∧ 0 < pl b ∧ pl b + blk.size < 2 ^ 64 ∧
+      ∀ a, blk.addr = some a → pl b = a)
+    (hdis : ∀ b b' blk blk', b ≠ b' → m.blocks b = some blk → m.blocks b' = some blk' →
+      Mem.lifetimesOverlap blk blk' → Mem.lifetimesOverlap blk' blk →
+      pl b + blk.size ≤ pl b' ∨ pl b' + blk'.size ≤ pl b) : Mem.Consistent m pl :=
+  ⟨hblk, hdis, by rw [hc]; simp⟩
+
+/-- Discharges the conditions of `consistent_of` for the small concrete
+memories of the examples (blocks `0` and `1`). -/
+local macro "place" : tactic => `(tactic| first
+  | (intro b blk hb
+     by_cases h0 : b = 0 <;> by_cases h1 : b = 1 <;> (try subst h0) <;> (try subst h1) <;>
+       simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes,
+         Mem.bumpAmb, Mem.observe, freeAll, Cont.scopes, *] at hb <;> subst_vars <;> simp [VerifiedCC.Spike.blockAlign])
+  | (intro b b' blk blk' hne hb hb' ho ho'
+     by_cases h0 : b = 0 <;> by_cases h1 : b = 1 <;> by_cases h0' : b' = 0 <;> by_cases h1' : b' = 1 <;>
+       (try subst h0) <;> (try subst h1) <;> (try subst h0') <;> (try subst h1') <;>
+       simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes,
+         Mem.bumpAmb, Mem.observe, freeAll, Cont.scopes, *] at hb hb' hne <;> subst_vars <;>
+       simp_all [Mem.lifetimesOverlap]))
 
 /-- The exposure closure has nothing to do when no root is a pointer and no
 block is alive. -/
@@ -99,7 +126,8 @@ theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ 
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt (p := .blk 0 0) rfl ⟨_, rfl, rfl⟩
     (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
-      have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide))) rfl))) ?_
+      have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide)
+      (fun _ => 0x1FE8) (consistent_of rfl (by place) (by place)) rfl)) rfl))) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
   refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
@@ -258,7 +286,8 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt rfl ⟨_, rfl, rfl⟩
     (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
-      have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide))) rfl))) ?_
+      have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide)
+      (fun _ => 0x1FE8) (consistent_of rfl (by place) (by place)) rfl)) rfl))) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.assign rfl) ?_
   refine Star.silent .skipEnd ?_
@@ -272,7 +301,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt rfl ⟨_, rfl, rfl⟩
     (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
-      fun b' blk' a' hne hb _ hov => ?_⟩) rfl))) ?_
+      fun b' blk' a' hne hb _ hov => ?_, fun _ => 0x1FE8, consistent_of rfl (by place) (by place), rfl⟩) rfl))) ?_
   · -- Block 0 died before block 1 was born.
     by_cases h0 : b' = 0
     · subst h0
@@ -418,7 +447,8 @@ theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun 
         have hne' : b' ≠ 0 := hne
         by_cases h1 : b' = 1
         · subst h1; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb]
-        · simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes, hne', h1] at hb) (by decide) (by decide) (by decide))) rfl)) .nil) rfl))) ?_
+        · simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes, hne', h1] at hb) (by decide) (by decide) (by decide)
+      (fun b => if b = 0 then 0x1FE8 else 0x1FE0) (consistent_of rfl (by place) (by place)) rfl)) rfl)) .nil) rfl))) ?_
   refine Star.silent (.skipSeq) ?_
   refine Star.silent (.seq) ?_
   refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
@@ -551,24 +581,46 @@ def twoBytes : Mem :=
 another is 0 modulo 8, so no placement makes them equal: the comparison
 is `false`, not unspecified. -/
 theorem not_mayAlias_one_byte : ¬ Mem.MayAlias twoBytes (.blk 0 1) (.blk 1 0) := by
-  rintro (⟨b, o, b', o', a, a', h1, h2, ⟨blk, hb, ha⟩, ⟨blk', hb', ha'⟩, -, he⟩ | ⟨b, o, a, x, -, hx, -⟩ |
-    ⟨b, o, a, x, -, hx, -⟩)
-  · cases h1; cases h2
-    simp [twoBytes, Mem.alloc, Mem.update, Mem.empty] at hb hb'
-    subst hb hb'
-    simp at ha ha'
-    obtain ⟨h8, -⟩ := ha
-    obtain ⟨h8', -⟩ := ha'
-    simp [VerifiedCC.Spike.blockAlign] at h8 h8'
-    omega
-  · simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at hx
-  · simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at hx
+  rintro ⟨pl, ⟨hblk, -, -⟩, he⟩
+  have h0 := (hblk 0 _ rfl).1
+  have h1 := (hblk 1 _ rfl).1
+  have he' : pl 0 + 1 = pl 1 + 0 := of_decide_eq_true he
+  simp only [VerifiedCC.Spike.blockAlign] at h0 h1
+  omega
 
 theorem ptrEq_one_byte (r : Bool) (h : Mem.PtrEq twoBytes (.blk 0 1) (.blk 1 0) r) : r = false := by
   cases h with
   | known _ _ _ ha => simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at ha
   | unknownNe => rfl
-  | unknownMay _ _ _ _ hm => exact absurd hm not_mayAlias_one_byte
+  | unknownMay _ _ _ _ hm _ => exact absurd hm not_mayAlias_one_byte
+
+/-- Two unrevealed 8-byte objects: one past the end of the first may be the
+start of the second. -/
+def twoWords : Mem := ((Mem.empty.alloc 8).1.alloc 8).1
+
+/-- `twoWords` after `&A[8] == &B[0]` returned `true`. -/
+def twoWordsEq : Mem := twoWords.observe (.blk 0 8) (.blk 1 0) true
+
+/-- A placement in which the comparison holds: `A` at 8, `B` at 16. -/
+theorem twoWordsEq_consistent : Mem.Consistent twoWordsEq fun b => if b = 0 then 8 else 16 := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold twoWordsEq twoWords; place
+  · unfold twoWordsEq twoWords; place
+  · intro c hc
+    simp [twoWordsEq, Mem.observe, twoWords, Mem.alloc, Mem.update, Mem.empty] at hc
+    subst hc; decide
+
+/-- Once `&A[8] == &B[0]` has returned `true`, comparing the same pointers
+again (neither lifetime has ended) returns `true` again: one placement
+explains both results. -/
+theorem ptrEq_repeats (r : Bool) (h : Mem.PtrEq twoWordsEq (.blk 0 8) (.blk 1 0) r) : r = true := by
+  cases h with
+  | known _ _ _ ha => simp [twoWordsEq, Mem.observe, twoWords, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at ha
+  | unknownNe _ _ _ _ hna => exact absurd ⟨_, twoWordsEq_consistent, by decide⟩ hna
+  | unknownMay _ _ _ _ _ hpw =>
+    obtain ⟨pl, ⟨-, -, hc⟩, he⟩ := hpw
+    rw [← he]
+    exact hc _ (List.mem_cons_self ..)
 
 /-! ### Environment accesses are taken in order -/
 

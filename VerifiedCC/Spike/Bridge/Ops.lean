@@ -28,12 +28,13 @@ structure Grow (m m' : Mem) : Prop where
     blk'.died = blk.died ∧ (blk.exposed = true → blk'.exposed = true) ∧
     (∀ a, blk.addr = some a → blk'.addr = some a)
   amb : m'.ambChoice = m.ambChoice
+  cons : m'.constraints = m.constraints
 
 namespace Grow
 variable {m m' m'' : Mem}
 
 theorem refl (m : Mem) : Grow m m :=
-  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩, rfl⟩
+  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩, rfl, rfl⟩
 
 theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
   next := by rw [h₂.next, h₁.next]
@@ -45,6 +46,7 @@ theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
     exact ⟨blk'', h'', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, f5.trans e5,
       fun h => f6 (e6 h), fun a h => f7 a (e7 a h)⟩
   amb := h₂.amb.trans h₁.amb
+  cons := h₂.cons.trans h₁.cons
 
 theorem back (h : Grow m m') {b : BlockId} {blk' : Block} (hb : m'.blocks b = some blk') :
     ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
@@ -74,6 +76,7 @@ theorem update_flags {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) {a
       exact ⟨_, update_self _ _ _, rfl, rfl, rfl, rfl, rfl, hexp, haddr⟩
     · exact ⟨blk', by simp [hbb, h], rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
   amb := rfl
+  cons := rfl
 
 theorem memLe (h : Grow m m') (ta : TA) (lo : Nat) : MemLe ta ta lo m m' where
   ta_eq _ _ := rfl
@@ -268,12 +271,28 @@ theorem grow (hI : Inv ta lo top sp m f) {m' : Mem} (hg : Grow m m')
     obtain ⟨blk, hb, hs, -⟩ := hg.back h
     exact hI.zeroSize b blk a hb hta (by rw [← hs]; exact hz)
   · exact hI.loLe
+  · exact hle.cons hg.cons hI.cons
+
+/-- Every block at its target address: a placement consistent with the
+source memory (the flat machine's comparisons are real). -/
+theorem consistent (hI : Inv ta lo top sp m f) : Mem.Consistent m (taTot ta) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' h1 h2 => ?_, fun c hc => ?_⟩
+  · obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
+    simp only [taTot, ha, Option.getD_some]
+    exact ⟨h8, hpos, hlt, fun a' hadd => by
+      have := hI.revealed b blk a' hb hadd; rw [ha] at this; cases this; rfl⟩
+  · obtain ⟨a, ha, -⟩ := hI.placed b blk hb
+    obtain ⟨a', ha', -⟩ := hI.placed b' blk' hb'
+    simp only [taTot, ha, ha', Option.getD_some]
+    exact hI.disjoint b b' blk blk' a a' hne hb hb' ha ha' ⟨h1, h2⟩
+  · obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hI.cons c hc
+    rw [h₁.locOf, h₂.locOf]; exact h₃
 
 theorem validAddr (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.ValidAddr m b blk a := by
   obtain ⟨a', ha', h8, hpos, hlt⟩ := hI.placed b blk hb
   rw [ha] at ha'; cases ha'
-  refine ⟨h8, hpos, hlt, fun b' blk' a' hne hb' hadd hov => ?_⟩
+  refine ⟨h8, hpos, hlt, fun b' blk' a' hne hb' hadd hov => ?_, taTot ta, hI.consistent, by simp [taTot, ha]⟩
   have hta' := hI.revealed b' blk' a' hb' hadd
   have hd := (hI.aliveIff b blk hb).1 hal
   have := hI.disjoint b b' blk blk' a a' (Ne.symm hne) hb hb' ha hta' (by

@@ -72,7 +72,9 @@ when it is first observed: pointer-to-integer conversion, reading a
 pointer's representation bytes as integers, passing it to the environment
 (exposure closure). The choice is nondeterministic and must be aligned,
 nonzero, non-wrapping (one past the end fits), and disjoint from every
-revealed block whose lifetime overlaps.
+revealed block whose lifetime overlaps, and it must be the block's address
+in some placement consistent with the comparisons made so far (*One
+placement explains every observation*).
 
 *Why:* an address that is never observed never constrains the layout, so
 the compiler may keep such objects in registers, merge their slots, or
@@ -89,16 +91,37 @@ dead stack slots may be reused.
 Equality of pointers into different blocks compares addresses when both are
 revealed. Otherwise it is `false` unless the pointers could share an address,
 in which case it is unspecified. "Could share" (`Mem.MayAlias`) means that
-some placement allowed by `ValidAddr` makes the two addresses equal: each
-unrevealed block at an aligned, nonzero, non-wrapping address disjoint from
-the revealed blocks whose lifetimes overlap, the two blocks disjoint from
-each other, revealed blocks where they are. For two unrevealed blocks this
+some consistent placement (`Mem.Consistent`) makes the two addresses equal.
+A consistent placement puts every block ever allocated, dead or alive, at
+an aligned, nonzero, non-wrapping address, revealed blocks where they are,
+blocks whose lifetimes overlap disjoint, and agrees with every comparison
+recorded so far. For two unrevealed blocks with nothing recorded this
 amounts to one pointer one past the end of its block, the other at the
 start of its block, and the first block's size a multiple of 8; so one past
 the end of a 1-byte block never equals the start of another (1 and 0
 modulo 8). So `&x == &y` can be folded
 to `false` and `x` still promoted. Relational comparison of pointers into
 different blocks is undefined (C11 6.5.8p5).
+
+*One placement explains every observation.* The result of an unspecified
+comparison must be the outcome of some consistent placement
+(`Mem.PlaceWith`), and the step records it as a placement constraint
+(`Mem.observe`, `Mem.constraints`; every comparison is recorded, which is
+harmless for the determined ones). Later comparisons and revelations see
+it: `MayAlias` and `PlaceWith` quantify over consistent placements, and
+`ValidAddr` (hence `Reveal`) asks that the chosen address be the block's
+address in some consistent placement. So comparing one past the end of
+`A` with the start of `B` twice, with neither lifetime ending, gives the
+same result both times (`ptrEq_repeats`), and a later revelation of `A`
+and `B` puts them where the first result says. Constraints are kept when
+a block dies: the placement covers dead blocks, and a block allocated
+later never has a lifetime overlapping a dead one, so they never restrict
+it, while they remain true facts about what the program observed. In the
+bridge the target placement is consistent (`Inv.consistent`; the new
+invariant `Inv.cons` says every recorded comparison holds of the target
+addresses, as flat comparisons are real), so the source can always follow
+the target's comparison results and revelations. `InitRel.unobserved`: the
+initial memory records no comparison.
 
 ### Bytes and the uninitialised-read rule
 Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
@@ -378,6 +401,16 @@ Second review of the spike (PR #6):
 
 Third review of the spike (PR #6):
 
+* `PtrEq.unknownMay` let one past the end of an unrevealed 8-byte block
+  compare equal to the start of another and then, with neither pointer
+  nor lifetime changed, unequal; and the first result did not constrain a
+  later `Reveal`. Refinement thus accepted traces that no single placement
+  produces. Comparison outcomes are now recorded as placement constraints
+  and every later comparison and revelation must be explained by one
+  consistent placement of all blocks (*One placement explains every
+  observation*; `ptrEq_repeats`). The bridge's invariant gains `Inv.cons`
+  (recorded comparisons hold of the target addresses), and `InitRel`
+  gains `unobserved`.
 * `InitRel` admitted zero-sized globals. One at the start of another
   exposed global, with a third exposed object ending at that address, let
   `IntToPtr.two` pick the ending object and the zero-sized one, so a load

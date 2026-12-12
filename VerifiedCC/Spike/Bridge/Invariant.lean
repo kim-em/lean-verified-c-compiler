@@ -87,6 +87,9 @@ structure Inv (ta : TA) (lo top sp : Nat) (m : Mem) (f : FMem) : Prop where
     a + blk.size + 16 ≤ lo ∨ sp ≤ a
   zeroSize : ∀ b blk a, m.blocks b = some blk → ta b = some a → blk.size = 0 → a + 16 ≤ lo ∨ top ≤ a
   loLe : lo ≤ sp
+  /-- The recorded comparisons hold of the target addresses (flat
+  comparisons are real). -/
+  cons : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p t₁ ∧ PtrTgt ta m c.q t₂ ∧ decide (t₁ = t₂) = c.eq
 
 /-- Continuations. `ContRel ta m sp base k k'`: `k'` resumes with stack
 pointer `sp`, and the activation returns to stack pointer `base`. Between
@@ -301,6 +304,14 @@ theorem globOK (h : MemLe ta ta' lo m m') {genv : String → Option BlockId} {L 
   obtain ⟨blk', h₁', -⟩ := h.blk b blk h₁
   exact ⟨blk', a, h₁', by rw [h.ta_eq b (by simp [h₁]), h₂], h₃⟩
 
+theorem cons (h : MemLe ta ta' lo m m') (hcs : m'.constraints = m.constraints)
+    (hc : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p t₁ ∧ PtrTgt ta m c.q t₂ ∧ decide (t₁ = t₂) = c.eq) :
+    ∀ c ∈ m'.constraints, ∃ t₁ t₂, PtrTgt ta' m' c.p t₁ ∧ PtrTgt ta' m' c.q t₂ ∧ decide (t₁ = t₂) = c.eq := by
+  intro c hmem
+  rw [hcs] at hmem
+  obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hc c hmem
+  exact ⟨t₁, t₂, h.ptrTgt h₁, h.ptrTgt h₂, h₃⟩
+
 /-- Memories with the same blocks (they differ only in the bookkeeping of
 ambiguous pointers). -/
 theorem ofBlocks {ta : TA} {lo : Nat} {m m' : Mem} (h : m'.blocks = m.blocks) : MemLe ta ta lo m m' where
@@ -311,13 +322,30 @@ theorem ofBlocks {ta : TA} {lo : Nat} {m m' : Mem} (h : m'.blocks = m.blocks) : 
 
 end MemLe
 
-/-- The invariant depends on the memory only through its blocks, `next` and `clock`. -/
+/-- The invariant depends on the memory only through its blocks, `next`,
+`clock` and `constraints`. -/
 theorem Inv.congr {ta : TA} {lo top sp : Nat} {m m' : Mem} {f : FMem} (hI : Inv ta lo top sp m f)
-    (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) (hc : m'.clock = m.clock) : Inv ta lo top sp m' f := by
-  obtain ⟨B, N, C, A, X⟩ := m
-  obtain ⟨B', N', C', A', X'⟩ := m'
-  simp only at hb hn hc; subst hb hn hc
-  exact ⟨hI.1, hI.2, hI.3, hI.4, hI.5, hI.6, hI.7, hI.8, hI.9, hI.10, hI.11, hI.12, hI.13⟩
+    (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) (hc : m'.clock = m.clock)
+    (hcs : m'.constraints = m.constraints) : Inv ta lo top sp m' f := by
+  obtain ⟨B, N, C, A, X, K⟩ := m
+  obtain ⟨B', N', C', A', X', K'⟩ := m'
+  simp only at hb hn hc hcs; subst hb hn hc hcs
+  exact ⟨hI.1, hI.2, hI.3, hI.4, hI.5, hI.6, hI.7, hI.8, hI.9, hI.10, hI.11, hI.12, hI.13, hI.14⟩
+
+/-- The target placement as a total function (`0` for identifiers with no block). -/
+def taTot (ta : TA) : BlockId → Nat := fun b => (ta b).getD 0
+
+/-- The target address of a pointer is its address under the target placement. -/
+theorem PtrTgt.locOf {ta : TA} {m : Mem} {p : Ptr} {t : Nat} (h : PtrTgt ta m p t) :
+    Mem.locOf (taTot ta) p = t := by
+  cases p with
+  | blk b off =>
+    obtain ⟨blk, a, -, hta, -, rfl⟩ := h
+    simp [Mem.locOf, taTot, hta]
+  | addr a => exact h.symm
+  | amb b₁ b₂ i =>
+    obtain ⟨-, -, -, -, -, -, hta, -⟩ := h
+    simp [Mem.locOf, taTot, hta]
 
 /-- A resolved ambiguous pointer has the target address of the unresolved one. -/
 theorem PtrTgt.norm {ta : TA} {m : Mem} {p : Ptr} {t : Nat} (h : PtrTgt ta m p t) : PtrTgt ta m (m.norm p) t := by
@@ -351,6 +379,15 @@ theorem PtrTgt.congr {ta : TA} {m m' : Mem} (h : m'.blocks = m.blocks) {p : Ptr}
   unfold Mem.commitAdd; split <;> simp
 @[simp] theorem Mem.commitAdd_clock (m : Mem) (p : Ptr) (k : Int) : (m.commitAdd p k).clock = m.clock := by
   unfold Mem.commitAdd; split <;> simp
+@[simp] theorem Mem.commit_constraints (m : Mem) (p : Ptr) (c : Bool) :
+    (m.commit p c).constraints = m.constraints := by
+  unfold Mem.commit; split <;> (try split) <;> rfl
+@[simp] theorem Mem.commitAdd_constraints (m : Mem) (p : Ptr) (k : Int) :
+    (m.commitAdd p k).constraints = m.constraints := by
+  unfold Mem.commitAdd; split <;> simp
+@[simp] theorem Mem.bumpAmb_constraints (m : Mem) : m.bumpAmb.constraints = m.constraints := rfl
+@[simp] theorem Mem.update_constraints (m : Mem) (b : BlockId) (blk : Block) :
+    (m.update b blk).constraints = m.constraints := rfl
 @[simp] theorem Mem.bumpAmb_blocks (m : Mem) : m.bumpAmb.blocks = m.blocks := rfl
 @[simp] theorem Mem.bumpAmb_next (m : Mem) : m.bumpAmb.next = m.next := rfl
 @[simp] theorem Mem.bumpAmb_clock (m : Mem) : m.bumpAmb.clock = m.clock := rfl

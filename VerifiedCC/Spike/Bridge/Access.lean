@@ -176,7 +176,7 @@ theorem Inv.decode (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {b : BlockId} {bl
         | none => rfl
         | some q => exact absurd ⟨rfl, q, h⟩ hw
       obtain ⟨q, hq⟩ := hI₁.intToPtr_exists (Mem.ofBytes ints)
-      refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn hef hib hq, hI₁.congr rfl rfl rfl,
+      refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn hef hib hq, hI₁.congr rfl rfl rfl rfl,
         hle₁.trans (MemLe.ofBlocks rfl), ?_⟩
       exact ⟨_, (hI₁.intToPtr_tgt hq).congr rfl, by simp [Flat.decode]⟩
     · refine ⟨m₁, .int (Mem.ofBytes ints), .int hc hef hib, hI₁, hle₁, ?_⟩
@@ -202,7 +202,7 @@ theorem Inv.load (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {p : Ptr} {t : Nat}
   | @mk b off blk _ _ hR hb _ =>
   obtain ⟨blk', a, hb', hal, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
   rw [hb] at hb'; cases hb'
-  have hIc : Inv ta lo top sp (m.commit p true) f := hI.congr (by simp) (by simp) (by simp)
+  have hIc : Inv ta lo top sp (m.commit p true) f := hI.congr (by simp) (by simp) (by simp) (by simp)
   obtain ⟨m', v, hD', hI', hle, hv⟩ :=
     hIc.decode (by simpa using hb) hal hta hoff hread
   exact ⟨m', v, .mk hR hb hD', hI', (MemLe.ofBlocks (by simp)).trans hle, hv⟩
@@ -251,7 +251,7 @@ theorem Inv.store (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {p : Ptr} {t : Nat
     obtain ⟨blk', a, hb', hal, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
     rw [hb] at hb'; cases hb'
     obtain ⟨hl, hsz, hrel⟩ := encode_rel hv henc
-    have hIc : Inv ta lo top sp (m.commit p true) f := hI.congr (by simp) (by simp) (by simp)
+    have hIc : Inv ta lo top sp (m.commit p true) f := hI.congr (by simp) (by simp) (by simp) (by simp)
     have hbc : (m.commit p true).blocks b = some blk := by simpa using hb
     have hlec : ∀ lo', MemLe ta ta lo' m (m.commit p true) := fun _ => MemLe.ofBlocks (by simp)
     exact ⟨hIc.setBytes hbc hal hta hl (by omega) (fun i hi => (hlec 0).byteRel (hrel i hi)) (writeBytes_eq hw),

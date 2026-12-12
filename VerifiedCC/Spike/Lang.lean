@@ -339,7 +339,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.run (.intToPtr x e) k env stk m) none (.run .skip k (env.set x (.ptr p)) stk m.bumpAmb)
   | ptrEq {x e₁ e₂ k env stk m p q r} : evalPtr env e₁ = some p → evalPtr env e₂ = some q →
       Mem.PtrEq m (m.norm p) (m.norm q) r → Step (.run (.ptrEq x e₁ e₂) k env stk m) none
-        (.run .skip k (env.set x (.int (if r then 1 else 0))) stk m)
+        (.run .skip k (env.set x (.int (if r then 1 else 0))) stk (m.observe (m.norm p) (m.norm q) r))
   | addrOf {x g k env stk m b} : genv g = some b →
       Step (.run (.addrOf x g) k env stk m) none (.run .skip k (env.set x (.ptr (.blk b 0))) stk m)
   | fop {x op e₁ e₂ k env stk m a b r} : evalInt env e₁ = some a → evalInt env e₂ = some b →

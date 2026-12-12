@@ -135,6 +135,8 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   global reaches starts unexposed, so an integer-to-pointer cast cannot find
   it before the unit has run. -/
   least : ∀ b blk, m₀.blocks b = some blk → blk.exposed = true → ExportReach P genv m₀ b
+  /-- No pointer comparison has been made yet. -/
+  unobserved : m₀.constraints = []
 
 -- `bridge` and `initRel_example` are stated and proved in `VerifiedCC.Spike.Bridge.Proof`.
 

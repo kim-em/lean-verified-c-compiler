@@ -11,9 +11,9 @@ import VerifiedCC.Spike.Bridge.Ops
   live blocks are disjoint in the target, so at most two exposed live blocks
   contain an address (with one-past-the-end), and then it is the end of one
   and the start of the other.
-* `PtrEq` results agree with comparing target addresses: in the
-  deterministic cases, pointers into different live blocks that are not in
-  the one-past/start shapes have different target addresses.
+* `PtrEq` results agree with comparing target addresses: the target
+  placement is consistent with the source memory (`Inv.consistent`), so it
+  is one of the placements `MayAlias` and `PlaceWith` consider.
 * `PtrAdd` is 64-bit addition on target addresses.
 -/
 
@@ -63,55 +63,20 @@ theorem tgt_pos (hI : Inv ta lo top sp m f) {b : BlockId} {off t : Nat} (hp : Pt
   obtain ⟨a', hta', -, hpos, -⟩ := hI.placed b blk hb
   rw [hta] at hta'; cases hta'; omega
 
-/-- The target address of a live block is a possible placement. -/
-theorem canPlace (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
-    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.CanPlace m b a := by
-  refine ⟨blk, hb, ?_⟩
-  cases hadd : blk.addr with
-  | none => exact Or.inr ⟨rfl, hI.validAddr hb hal ha⟩
-  | some a' =>
-    have := hI.revealed b blk a' hb hadd
-    rw [ha] at this; cases this; exact Or.inl rfl
+/-- The target placement gives `p == q` the outcome of comparing target addresses. -/
+theorem placeWith (hI : Inv ta lo top sp m f) {p q : Ptr} {t₁ t₂ : Nat}
+    (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) : Mem.PlaceWith m p q (decide (t₁ = t₂)) :=
+  ⟨taTot ta, hI.consistent, by rw [hp.locOf, hq.locOf]⟩
 
 /-- The key fact for `PtrEq.unknownNe`: the target placement is one of the
 placements `MayAlias` considers. -/
 theorem tgt_ne_of_not_mayAlias (hI : Inv ta lo top sp m f) {p q : Ptr} {t₁ t₂ : Nat}
-    (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) (hlp : Mem.LivePtr m p) (hlq : Mem.LivePtr m q)
-    (hns : ∀ b o₁ o₂, ¬ (p = .blk b o₁ ∧ q = .blk b o₂))
-    (hun : m.ptrAddr p = none ∨ m.ptrAddr q = none) (hna : ¬ Mem.MayAlias m p q) : t₁ ≠ t₂ := by
+    (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) (hna : ¬ Mem.MayAlias m p q) : t₁ ≠ t₂ := by
   intro heq
+  have := hI.placeWith hp hq
   subst heq
-  -- The address of a pointer that is not a `blk` pointer is known.
-  have known : ∀ r t, PtrTgt ta m r t → Mem.LivePtr m r → (∀ b o, r ≠ .blk b o) → m.ptrAddr r = some t := by
-    intro r t hr hl hnb
-    cases r with
-    | blk b o => exact absurd rfl (hnb b o)
-    | addr a => simp [Mem.ptrAddr, show t = a.toNat from hr]
-    | amb b₁ b₂ => exact hI.ptrAddr_amb hr hl
-  cases p with
-  | blk b o =>
-    obtain ⟨blk, a, hb, hta, ho, h1⟩ := hp
-    obtain ⟨c, hc, hal⟩ := hlp; rw [hb] at hc; cases hc
-    cases q with
-    | blk b' o' =>
-      have hne : b ≠ b' := fun h => hns b o o' ⟨rfl, by rw [h]⟩
-      obtain ⟨blk', a', hb', hta', ho', h2⟩ := hq
-      obtain ⟨c', hc', hal'⟩ := hlq; rw [hb'] at hc'; cases hc'
-      refine hna (Or.inl ⟨b, o, b', o', a, a', rfl, rfl, hI.canPlace hb hal hta, hI.canPlace hb' hal' hta',
-        fun x y hx hy => ?_, by omega⟩)
-      rw [hb] at hx; cases hx; rw [hb'] at hy; cases hy
-      exact hI.disjoint_alive hne hb hb' hal hal' hta hta'
-    | _ =>
-      exact hna (Or.inr (Or.inl ⟨b, o, a, _, rfl, known _ _ hq hlq (by simp), hI.canPlace hb hal hta, h1.symm⟩))
-  | _ =>
-    cases q with
-    | blk b o =>
-      obtain ⟨blk, a, hb, hta, ho, h1⟩ := hq
-      obtain ⟨c, hc, hal⟩ := hlq; rw [hb] at hc; cases hc
-      exact hna (Or.inr (Or.inr ⟨b, o, a, _, rfl, known _ _ hp hlp (by simp), hI.canPlace hb hal hta, h1.symm⟩))
-    | _ =>
-      rw [known _ _ hp hlp (by simp), known _ _ hq hlq (by simp)] at hun
-      simp at hun
+  simp only [decide_true] at this
+  exact hna this
 
 theorem beq_eq_decide' (a b : Nat) : (a == b) = decide (a = b) := by
   by_cases h : a = b <;> simp [h]
@@ -136,9 +101,9 @@ theorem ptrEq (hI : Inv ta lo top sp m f) {p q : Ptr} {t₁ t₂ : Nat} {r : Boo
     subst e₁ e₂
     rw [← beq_eq_decide']; exact .known hlp hlq hns ha hb
   | unknownNe hlp hlq hns hun hna =>
-    have := hI.tgt_ne_of_not_mayAlias hp hq hlp hlq hns hun hna
+    have := hI.tgt_ne_of_not_mayAlias hp hq hna
     simp only [this, decide_false]; exact .unknownNe hlp hlq hns hun hna
-  | unknownMay hlp hlq hns hun hma => exact .unknownMay hlp hlq hns hun hma
+  | unknownMay hlp hlq hns hun hma _ => exact .unknownMay hlp hlq hns hun hma (hI.placeWith hp hq)
 
 /-- Pointer arithmetic is 64-bit addition of target addresses. -/
 theorem ptrAdd_tgt (_hI : Inv ta lo top sp m f) {p p' : Ptr} {t : Nat} {n : BitVec 64}

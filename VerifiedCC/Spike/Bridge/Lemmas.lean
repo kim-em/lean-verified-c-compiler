@@ -155,6 +155,7 @@ theorem expose (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     · exact hI.zeroSize b' blk a' hb
     · exact hI.zeroSize b' blk' a' h
   · exact hI.loLe
+  · exact hle.cons rfl hI.cons
 
 /-! ### Writing bytes -/
 
@@ -270,6 +271,7 @@ theorem setBytes (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Na
     · exact hI.zeroSize b' blk a' hb
     · exact hI.zeroSize b' blk' a' h
   · exact hI.loLe
+  · exact hle.cons rfl hI.cons
 
 end Inv
 
@@ -402,6 +404,7 @@ theorem Inv.alloc' (hI : Inv ta lo top sp m f) {n : Nat} (hlo : 0 < lo) (hn : 0 
     · simp [newBlock] at hz; omega
     · rw [hta b' hne] at hta'; exact hI.zeroSize b' blk' a' h hta' hz
   · omega
+  · exact hle.cons rfl hI.cons
 
 /-! ### Deallocation -/
 
@@ -514,6 +517,7 @@ theorem Inv.free (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block}
     · exact hI.zeroSize b' blk a' hb
     · exact hI.zeroSize b' blk' a' h
   · have := hI.loLe; omega
+  · exact hle.cons rfl hI.cons
 
 end VerifiedCC.Spike.Bridge
 
