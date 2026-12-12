@@ -681,4 +681,57 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
       rw [← hK]
       exact (List.prefix_of_prefix_length_le hk' hpre (by omega)).eq_of_length (by omega)
 
+/-! ## Transitivity of refinement -/
+
+/-- Prefixes of a behaviour's trace are closed under taking prefixes. -/
+theorem Beh.HasPrefix.of_prefix {b : Beh ε} {p q : List ε} (h : b.HasPrefix p) (hq : q <+: p) :
+    b.HasPrefix q := by
+  cases b with
+  | react t =>
+    simp only [Beh.HasPrefix] at h ⊢
+    rw [h] at hq
+    exact eq_streamTake_of_prefix hq
+  | _ t => exact hq.trans h
+
+/-- Two prefixes of one behaviour's trace are comparable. -/
+theorem Beh.HasPrefix.comparable {b : Beh ε} {p q : List ε} (hp : b.HasPrefix p) (hq : b.HasPrefix q) :
+    p <+: q ∨ q <+: p := by
+  cases b with
+  | react t =>
+    simp only [Beh.HasPrefix] at hp hq
+    rcases Nat.le_total p.length q.length with h | h
+    · exact Or.inl (by rw [hp, hq]; exact streamTake_prefix t h)
+    · exact Or.inr (by rw [hp, hq]; exact streamTake_prefix t h)
+  | _ t =>
+    rcases Nat.le_total p.length q.length with h | h
+    · exact Or.inl (List.prefix_of_prefix_length_le hp hq h)
+    · exact Or.inr (List.prefix_of_prefix_length_le hq hp h)
+
+theorem Beh.Improves.refl (b : Beh ε) : b.Improves b := Or.inl rfl
+
+theorem Beh.Improves.trans {bt bm bs : Beh ε} (h₁ : bt.Improves bm) (h₂ : bm.Improves bs) :
+    bt.Improves bs := by
+  rcases h₁ with rfl | ⟨tr₁, rfl, hp₁⟩ | ⟨tr₁, rfl, hp₁⟩
+  · exact h₂
+  · rcases h₂ with rfl | ⟨tr₂, rfl, hp₂⟩ | ⟨tr₂, h, -⟩
+    · exact Or.inr (Or.inl ⟨tr₁, rfl, hp₁⟩)
+    · exact Or.inr (Or.inl ⟨tr₂, rfl, hp₁.of_prefix hp₂⟩)
+    · cases h
+  · rcases h₂ with rfl | ⟨tr₂, rfl, hp₂⟩ | ⟨tr₂, h, hp₂⟩
+    · exact Or.inr (Or.inr ⟨tr₁, rfl, hp₁⟩)
+    · rcases hp₁.comparable hp₂ with h | h
+      · exact Or.inr (Or.inr ⟨tr₁, rfl, h⟩)
+      · exact Or.inr (Or.inl ⟨tr₂, rfl, h⟩)
+    · cases h
+      exact Or.inr (Or.inr ⟨tr₁, rfl, hp₂.of_prefix hp₁⟩)
+
+theorem Refines.refl (L : LTS σ ε) (s : σ) : Refines L s L s := fun b hb => ⟨b, hb, .refl b⟩
+
+theorem Refines.trans {υ : Type} {A : LTS τ ε} {B : LTS σ ε} {C : LTS υ ε} {a : τ} {b : σ} {c : υ}
+    (h₁ : Refines A a B b) (h₂ : Refines B b C c) : Refines A a C c := by
+  intro bt ht
+  obtain ⟨bm, hm, i₁⟩ := h₁ bt ht
+  obtain ⟨bs, hs, i₂⟩ := h₂ bm hm
+  exact ⟨bs, hs, i₁.trans i₂⟩
+
 end VerifiedCC.Sem
