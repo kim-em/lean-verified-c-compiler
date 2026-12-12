@@ -261,6 +261,21 @@ for f in emptymsg blankmsg; do
     expect "Error record with a $f: runner error, every probe still run" 2 $rc 'summary: 2 probes.* 2 runner errors'
   else fail "Error record with a $f: not diagnosed for both probes"; sed 's/^/    /' "$t/out"; fi
 done
+# After a Cerberus Error record the host cc checks the probe; a cc that
+# stalls is killed at the bound (with its group) and is a runner error
+# (exit 2), not `unsupported` (twenty-first review).
+fake errrec 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"no\"}}"; exit 1'
+mkdir -p "$t/stallcc"
+printf '#!/bin/sh\necho $$ > "$CERB_PIDS.tmp"; mv "$CERB_PIDS.tmp" "$CERB_PIDS"\nexec sleep 1000\n' > "$t/stallcc/cc"
+chmod +x "$t/stallcc/cc"
+rm -f "$t/pids"
+CERB_PIDS="$t/pids" PATH="$t/stallcc:$PATH" helper "$t/errrec" 2 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+left=""
+for pid in $(cat "$t/pids" 2>/dev/null); do live "$pid" && { left=$pid; kill -KILL "$pid"; }; done
+if [ ! -s "$t/pids" ]; then fail "stalling host cc after an Error record: fake cc not run"
+elif [ -n "$left" ]; then fail "stalling host cc after an Error record: cc left running ($left)"
+else expect "stalling host cc after an Error record: killed at the bound, runner error" 2 $rc \
+  'host cc -fsyntax-only still running at the 2s bound'; fi
 # A deeply nested JSON record (json raises RecursionError, not ValueError).
 fake deepjson 'python3 -c "print(\"[\" * 100000 + \"]\" * 100000)"'
 helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
@@ -410,6 +425,34 @@ python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version
   > "$t/out" 2>&1; rc=$?
 expect "repository WitnessCheck.lean: a same-named replacement of p01 is refused" 1 $rc \
   'lean: p01_roundtrip_exposed: the C source has sha256 .* re-review'
+
+# The wrapper with --lean-check and no WitnessCheck.lean: a setup error
+# (exit 2), found before Lake is invoked (twenty-first review). It runs
+# from a copy of the scripts in a scratch root that has no check file, with
+# a fake opam whose switch holds a fake cerberus of the pinned version, and
+# a fake lake that records any invocation.
+fr="$t/fakeroot"; mkdir -p "$fr/scripts" "$fr/tests/cerberus" "$t/fsw/bin" "$t/fbin"
+cp "$root/scripts/cerberus-witness.sh" "$root/scripts/cerberus_witness.py" "$fr/scripts/"
+cp "$root/tests/cerberus/EXPECTED" "$fr/tests/cerberus/"
+pin=$(sed -n 's/^pinned_version=\([^ ]*\).*/\1/p' "$root/scripts/cerberus-witness.sh")
+printf '#!/bin/sh\necho %s\n' "$pin" > "$t/fsw/bin/cerberus"
+cat > "$t/fbin/opam" <<SH
+#!/bin/sh
+case "\$1" in
+  switch) echo cerberus ;;
+  env) echo "OPAM_SWITCH_PREFIX='$t/fsw'; export OPAM_SWITCH_PREFIX; PATH='$t/fsw/bin':\\\$PATH; export PATH" ;;
+  var) echo "$t/fsw" ;;
+  *) exit 1 ;;
+esac
+SH
+printf '#!/bin/sh\ntouch "%s/lake-ran"\nexit 1\n' "$t" > "$t/fbin/lake"
+chmod +x "$t/fsw/bin/cerberus" "$t/fbin/opam" "$t/fbin/lake"
+rm -f "$t/lake-ran"
+OPAM="$t/fbin/opam" CERB_OPAM_SWITCH=cerberus PATH="$t/fbin:$PATH" \
+  "$fr/scripts/cerberus-witness.sh" --lean-check "$probe" > "$t/out" 2>&1; rc=$?
+if [ -e "$t/lake-ran" ]; then fail "wrapper --lean-check, no WitnessCheck.lean: lake was invoked"
+else expect "wrapper --lean-check, no WitnessCheck.lean: setup error before lake" 2 $rc \
+  'lean-check: .*WitnessCheck.lean does not exist'; fi
 
 # The real binary on a probe that loops forever, on one with an
 # unspecified order of calls of which one divides by zero, and on a valid

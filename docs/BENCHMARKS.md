@@ -288,13 +288,18 @@ compilers `per_pass` is `null`. Until `lean-cc` compiles C, this is
 exercised on the fixture: `--compile-time-only
 --compile-input=--fixture=two-unit/a` compiles that one argument instead of
 `sqlite3.c` (a testing option; such a result is not protocol-grade). An
-input that names a file in the bench cache (the argument itself, or the
-value after its first `=`, as a path from the caller's directory, as named
-or through a final symlink) is verified, before anything is built, against the
+input that names a file in the bench cache is verified, before anything is built, against the
 manifest record owning it (the first path component below
 `$BENCH_CACHE`): a modified cached file, or one no record owns, is refused
-like any other unverified input. An input outside the cache (a fixture, a
-repository file) needs no cache. An existing file named by a relative path
+like any other unverified input. Which file the input names is taken
+from the argument the compiler actually receives: an argument that is not
+an option names one path, the file itself (from the caller's directory if
+it exists there, else from the compile's directory), and is never split at
+`=`, since a filename may contain one (twenty-first review); only an
+option (starting with `-`) is read as `OPTION=VALUE`, and its value is
+checked as a path from the caller's directory and from the compile's
+directory. Either is checked as named and through a final symlink. An
+input outside the cache (a fixture, a repository file) needs no cache. An existing file named by a relative path
 is passed to the compiler as an absolute one, since the compile runs in its
 own directory. Both the check and that absolute path resolve the name as
 the kernel does when it opens the file: each directory component,

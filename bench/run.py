@@ -251,34 +251,51 @@ def fs_path(p, base=None):
     return os.path.join(os.path.realpath(head), tail)
 
 
+def compile_input_arg(arg):
+    """The argument the compiler receives for --compile-input=ARG. The
+    compiler runs in its own build directory, so an ARG that is not an
+    option (does not start with "-") and exists relative to the caller's
+    directory is passed absolute, resolved as the kernel resolves it
+    (fs_path); any other ARG is passed unchanged."""
+    if arg and not arg.startswith("-") and os.path.exists(arg):
+        return fs_path(arg)
+    return arg
+
+
 def compile_input_records(arg, bdir):
     """The manifest records owning the cached files that the compiler
-    argument --compile-input=ARG names. ARG itself, and the value after
-    the first "=" if it has one, are each read as a path relative to the
-    caller's directory (and, if it exists there, to the build directory
-    bdir, where the compiler runs), resolved as the kernel resolves it
+    argument --compile-input=ARG names. The actual compiler argument is
+    resolved first (compile_input_arg). An argument that is not an option
+    names one path: the file itself (absolute if it exists relative to the
+    caller's directory, otherwise relative to the build directory bdir,
+    where the compiler runs). It is never split at "=": a filename may
+    contain one. Only an option (starting with "-") with a "=" is read as
+    OPTION=VALUE, and VALUE is read as a path relative to the caller's
+    directory and to bdir. Paths are resolved as the kernel resolves them
     (fs_path: no lexical collapsing of `..`); a candidate that exists and
     lies in the bench cache, as named or after resolving its last symlink
     too, belongs to the record named by its first path component below
     the cache (fetch.sh keeps record R in $BENCH_CACHE/R). Such a record
-    must verify like any other used record; one the manifest does not have (e.g. build/) is
-    refused by fetch.sh. Paths outside the cache (fixture overrides,
-    repository files) need no cache at all."""
+    must verify like any other used record; one the manifest does not have
+    (e.g. build/) is refused by fetch.sh. Paths outside the cache (fixture
+    overrides, repository files) need no cache at all."""
     cache_real = os.path.realpath(CACHE)
-    cands = [arg] + ([arg.split("=", 1)[1]] if "=" in arg else [])
+    if not arg:
+        return []
+    if arg.startswith("-"):
+        value = arg.split("=", 1)[1] if "=" in arg else ""
+        paths = [fs_path(value, base) for base in (os.getcwd(), bdir)] if value else []
+    else:
+        paths = [fs_path(compile_input_arg(arg), bdir)]
     recs = []
-    for c in cands:
-        if not c:
+    for p in paths:
+        if not os.path.lexists(p):
             continue
-        for base in (os.getcwd(), bdir):
-            p = fs_path(c, base)
-            if not os.path.lexists(p):
-                continue
-            for path, root in ((p, cache_real), (os.path.realpath(p), cache_real)):
-                if within(path, root):
-                    rel = os.path.relpath(path, root)
-                    # The cache directory itself is no record's file.
-                    recs.append(rel.split(os.sep)[0] if rel != "." else ".")
+        for path, root in ((p, cache_real), (os.path.realpath(p), cache_real)):
+            if within(path, root):
+                rel = os.path.relpath(path, root)
+                # The cache directory itself is no record's file.
+                recs.append(rel.split(os.sep)[0] if rel != "." else ".")
     return list(dict.fromkeys(recs))
 
 
@@ -780,11 +797,7 @@ def main():
     # existing file relative to the caller's directory is passed absolute,
     # resolved as the kernel resolves it (fs_path), so that it names the
     # file compile_input_records checked.
-    if a.compile_input and not a.compile_input.startswith("-") \
-            and os.path.exists(a.compile_input):
-        a.compile_input_arg = fs_path(a.compile_input)
-    else:
-        a.compile_input_arg = a.compile_input
+    a.compile_input_arg = compile_input_arg(a.compile_input)
 
     b = Bench(a)
     try:

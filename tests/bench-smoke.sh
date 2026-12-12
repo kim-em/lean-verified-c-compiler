@@ -258,6 +258,15 @@ for v in "$rel/sqdir/../sqlite-amalgamation-3550000/sqlite3.c" "--src=$t/sqdir/.
     pass "--compile-input=${v#"$root/"}: modified cached file named through a directory symlink and .. refused"
   else fail "--compile-input=$v, symlink/..: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
 done
+# A filename containing "=" (twenty-first review) is one path: the text
+# after "=" is not a second one. Here it names the (modified) cached file,
+# but the input is the file outside the cache, which needs no record.
+eqf="$rel/eq/x=$sq"; mkdir -p "$(dirname "$eqf")"; printf 'int eq_named;\n' > "$eqf"
+ci_run "$eqf" ci-eq \
+  && json_has "$t/ci-eq.json" "\"$eqf\" in d[\"compile_time\"]" \
+  && pass "--compile-input of a file whose name contains = is one path" \
+  || fail "--compile-input with = in the filename: $(tail -3 "$t/ci-eq.log")"
+rm -rf "$t/eq"
 cp "$t/sqlite3.c.good" "$root/$sq"; rm -f "$t/sqlink.c"
 # Intact, the same path is the cached file, compiled as named.
 ci_run "$rel/sqdir/../sqlite-amalgamation-3550000/sqlite3.c" ci-dotdot \

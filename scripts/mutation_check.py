@@ -15,7 +15,17 @@ test's module, and reports
   either not reached or still passes);
 * `SURVIVED` the build succeeds;
 * `NOPATCH`  the text to replace does not occur exactly once (the
-  definition has changed; update the mutation).
+  definition has changed; update the mutation);
+* `COPYFAIL` the scratch copy could not be made of private files (see
+  copy_private).
+
+The copies never share files with the working tree or each other:
+symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
+through as real files, so no mutant's build writes outside its scratch
+directory; a dangling or cyclic symlink is refused (exit 2).
+
+A test's span (decl_span) runs from its declaration to the next line that
+starts a top-level command in column 0, whatever the command.
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -586,9 +596,35 @@ def run(cmd, cwd):
     return p.returncode, p.stdout
 
 
+class CopyError(Exception):
+    pass
+
+
+def copy_private(src, dst):
+    """Copy the tree SRC to DST so that nothing in DST is shared with
+    another tree: every symlink under SRC (or SRC itself, e.g. a
+    symlinked `.lake` or `.lake/build`, which a cache setup may point at a
+    shared directory) is copied through, as the real files and directories
+    it points to. Otherwise a mutant's `lake build` would write its
+    outputs (.olean, .ilean, traces) through the symlink into the shared
+    target, corrupting the baseline, the other mutants and the working
+    tree's build. A dangling or cyclic symlink is refused (CopyError), and
+    DST is checked to contain no symlink at all."""
+    try:
+        shutil.copytree(src, dst, symlinks=False)
+    except (shutil.Error, OSError) as e:
+        raise CopyError(f"cannot copy {src} as private files (a dangling or cyclic symlink?): "
+                        + str(e)[:600])
+    for d, dirs, files in os.walk(dst):
+        for n in dirs + files:
+            if os.path.islink(os.path.join(d, n)):
+                raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
+
+
 def make_copy(dest):
     """Copy the working tree's files (tracked, and untracked but not
-    ignored) and `.lake` to `dest`."""
+    ignored) and `.lake` to `dest`, all as private files (copy_private:
+    symlinks are copied through, so no build output is shared)."""
     rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
     if rc != 0:
         sys.exit("mutation-check: git ls-files failed:\n" + out)
@@ -600,25 +636,87 @@ def make_copy(dest):
         shutil.copy2(os.path.join(ROOT, rel), os.path.join(dest, rel))
     lake = os.path.join(ROOT, ".lake")
     if os.path.isdir(lake):
-        shutil.copytree(lake, os.path.join(dest, ".lake"), symlinks=True)
+        copy_private(lake, os.path.join(dest, ".lake"))
 
 
-DECL = re.compile(r"^(theorem|lemma|def|example|abbrev|instance|structure|inductive|end|section|"
-                  r"namespace|open|variable|set_option|/--|/-!|@\[|#|private|protected|noncomputable)\b")
+# Declaration spans. A declaration ends at the first later line that, at
+# top level (outside block comments and string literals), starts in column
+# 0 and is not a continuation of the declaration: whatever command it
+# starts (theorem, def, opaque, axiom, instance, structure, inductive,
+# class, abbrev, example, namespace, section, end, open, variable,
+# set_option, #guard, #eval, @[...], a doc comment, a modifier such as
+# private/noncomputable/partial/unsafe/nonrec, macro, syntax, notation,
+# elab, mutual, initialization, ...), so no list of commands is needed.
+# The continuations in column 0 are the clauses of a declaration and
+# closing brackets; a `--` comment or a plain `/-` comment starting in
+# column 0 continues the declaration too (a `/--` or `/-!` comment does
+# not: it starts the next command).
+CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
+                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
+NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
+
+
+def lex_state(line, depth, in_str):
+    """The (block-comment depth, inside a string literal) after LINE, given
+    those before it. Nested `/- -/` comments, `--` line comments, string
+    literals with escapes, and character literals such as '"' (so that
+    they open no string) are recognised."""
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif depth > 0:
+            if line.startswith("/-", i):
+                depth += 1
+                i += 2
+                continue
+            if line.startswith("-/", i):
+                depth -= 1
+                i += 2
+                continue
+        elif line.startswith("--", i):
+            break
+        elif line.startswith("/-", i):
+            depth += 1
+            i += 2
+            continue
+        elif c == '"':
+            in_str = True
+        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
+            if m:
+                i += m.end()
+                continue
+        i += 1
+    return depth, in_str
+
+
+def decl_span_lines(lines, name):
+    """The 1-based line range [start, end) of top-level declaration `name`
+    in LINES (see CONTINUATION), or None."""
+    pat = re.compile(r"^(?:@\[[^\]]*\]\s*)*" + MODIFIERS + NAMED + r"\s+"
+                     + re.escape(name) + r"(?![\w'!?.])")
+    depth, in_str, start = 0, False, None
+    for i, l in enumerate(lines):
+        top = depth == 0 and not in_str
+        if start is None:
+            if top and pat.match(l):
+                start = i
+        elif top and l[:1] not in ("", " ", "\t") and not CONTINUATION.match(l):
+            return start + 1, i + 1
+        depth, in_str = lex_state(l, depth, in_str)
+    return None if start is None else (start + 1, len(lines) + 1)
 
 
 def decl_span(path, name):
     """The 1-based line range [start, end) of top-level declaration `name`."""
-    lines = open(path, encoding="utf-8").read().split("\n")
-    pat = re.compile(r"^(?:private |protected )?(?:theorem|lemma|def|example|abbrev|instance)\s+"
-                     + re.escape(name) + r"(?![\w'!?.])")
-    for i, l in enumerate(lines):
-        if pat.match(l):
-            j = i + 1
-            while j < len(lines) and not DECL.match(lines[j]):
-                j += 1
-            return i + 1, j + 1
-    return None
+    return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
 
 
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
@@ -660,8 +758,11 @@ def first_errors(out, n=2):
 def check(base, work, m, keep, full):
     t0 = time.time()
     scratch = os.path.join(work, m["id"])
-    shutil.copytree(base, scratch, symlinks=True)
     try:
+        try:
+            copy_private(base, scratch)
+        except CopyError as e:
+            return m, "COPYFAIL", str(e), time.time() - t0
         err = apply(os.path.join(scratch, m["file"]), m["hunks"])
         if err:
             return m, "NOPATCH", err, time.time() - t0
@@ -711,7 +812,11 @@ def main(argv):
     status = 0
     try:
         base = os.path.join(work, "base")
-        make_copy(base)
+        try:
+            make_copy(base)
+        except CopyError as e:
+            print(f"mutation-check: {e}", file=sys.stderr)
+            return 2
         rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
         if rc != 0:
             print(out[-4000:])

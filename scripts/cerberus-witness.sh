@@ -78,6 +78,11 @@ version=$("$cerb" --version) || die "'cerberus --version' failed"
 # which builds the module explicitly), and the helper still checks the
 # file's format, its verdict list and that VerifiedCC.lean imports it.
 check_lean="$root/VerifiedCC/Spike/WitnessCheck.lean"
+# --lean-check with no check file is a setup error (exit 2), found before
+# Lake is invoked (which would fail on the missing module: exit 1).
+if [ "$lean" = on ] && [ ! -f "$check_lean" ]; then
+  die "--lean-check: $check_lean does not exist"
+fi
 if [ "$lean" = on ] || { [ "$lean" = auto ] && [ -f "$check_lean" ]; }; then
   if lake=$(command -v lake); then
     echo "lake build VerifiedCC.Spike.WitnessCheck"

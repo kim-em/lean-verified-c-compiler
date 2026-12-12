@@ -86,13 +86,22 @@ def probe_verdict(src):
     return sv[0], False
 
 
-def host_accepts(probe):
+def host_accepts(probe, bound):
     """Whether the host C compiler accepts the probe as C11. A Cerberus
     frontend error on a probe the host accepts is `unsupported`; on one it
-    rejects, the probe itself is broken (a runner error)."""
-    r = subprocess.run(['cc', '-std=c11', '-pedantic-errors', '-fsyntax-only', probe],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return r.returncode == 0
+    rejects, the probe itself is broken (a runner error). The host `cc`
+    runs under the same watchdog as Cerberus (run_cerberus: its own
+    process group and session, killed with SIGKILL at BOUND seconds, the
+    group and any orphans killed and reaped afterwards), so a stalled `cc`
+    cannot hang the witness: still running at the bound, or killed by a
+    signal, is a runner error, never `unsupported`."""
+    r = run_cerberus(['cc', '-std=c11', '-pedantic-errors', '-fsyntax-only', probe], bound)
+    if r.kill_sent:
+        raise RunnerError('host cc -fsyntax-only still running at the %ss bound (killed); '
+                          'cannot tell whether the probe is valid C11' % bound)
+    if r.rc < 0:
+        raise RunnerError('host cc -fsyntax-only killed by signal %d' % -r.rc)
+    return r.rc == 0
 
 
 class Run:
@@ -224,7 +233,8 @@ def sweep_orphans():
     no other process can have while it is unreaped. A killed child's own
     children are reparented to us before it can be reaped, so the loop
     ends only when the whole tree is gone. The helper has no other
-    children at this point (host_accepts runs, and reaps, cc only later)."""
+    children at this point (host_accepts runs the host cc only after the
+    Cerberus run is cleaned up, through run_cerberus too)."""
     while True:
         kids = own_children()
         if not kids:
@@ -394,7 +404,7 @@ def classify(run, probe, bound):
             if len(recs) != 1 or rc != 1 or not isinstance(d.get('msg'), str) \
                     or not d['msg'].strip() or not isinstance(d.get('kind', ''), str):
                 raise RunnerError('malformed Error record: %s' % json.dumps(r)[:160])
-            if not host_accepts(probe):
+            if not host_accepts(probe, bound):
                 raise RunnerError('probe is not valid C11 for the host cc; Cerberus: %s' % d['msg'][:120])
             first = next(x for x in d['msg'].splitlines() if x.strip()).strip()
             return 'unsupported', 1, ['%s: %s' % (d.get('kind', '?'), first)]

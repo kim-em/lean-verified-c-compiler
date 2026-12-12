@@ -18,7 +18,36 @@ replaces a short distinctive piece of text in one definition, runs
   never reached);
 * `SURVIVED`: the build succeeds;
 * `NOPATCH`: the text to replace does not occur exactly once (the
-  definition changed; update the mutation).
+  definition changed; update the mutation);
+* `COPYFAIL`: the mutant's scratch copy could not be made of private
+  files (see below).
+
+The copies share no file with the working tree or with each other: the
+baseline copy and every mutant's copy of it are made with every symlink
+copied through, as the real files and directories it points to. A
+symlinked `.lake` or `.lake/build` (e.g. pointing at a shared build
+cache) therefore becomes a private writable build directory, and a
+mutant's `lake build` cannot write its outputs into the shared target,
+the baseline or another mutant (twenty-first review). A dangling or
+cyclic symlink is refused with a clear error (exit 2 for the baseline),
+and each copy is checked to contain no symlink.
+
+"Inside the named test" means inside its span: from the line declaring it
+(after any attributes and modifiers such as `@[simp] private`) to the
+next line, outside block comments and string literals, that starts in
+column 0 and is not a continuation of the declaration (a `|` match arm,
+`where`, `termination_by`, `decreasing_by`, a `deriving` clause, `with`,
+`by`, `:=`, a closing bracket, a `--` comment or a plain `/-` comment).
+Any other column-0 line starts a command (`opaque`, `axiom`, `instance`,
+`#guard`, a doc comment, `namespace`, `set_option`, a modifier, `macro`,
+...), so no list of commands is needed and an error in the following
+declaration, whatever it is, is never attributed to the named test
+(twenty-first review; before it, a list of commands missed `opaque` and
+others, and `/--` doc comments, so a span could run into the next
+declaration). `tests/mutation_check_test.py`, run by `tests/run.sh`,
+tests the span classifier (an `opaque` after the named theorem, every
+kind of command, the continuations, comments and strings) and the
+private copies (a symlinked `.lake/build`, a dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a

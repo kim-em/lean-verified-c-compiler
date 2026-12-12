@@ -204,7 +204,12 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   * `unsupported`: exactly one `Error` record, exit 1, **and** the host
     `cc -std=c11 -pedantic-errors -fsyntax-only` accepts the probe. A
     frontend error on a probe the host rejects means the probe is broken,
-    which is a runner error, not an unsupported input. An example is
+    which is a runner error, not an unsupported input. The host `cc`
+    runs under the same watchdog as Cerberus (its own session and process
+    group, SIGKILL at the bound, the group and any orphans killed and
+    reaped afterwards), so a `cc` that stalls cannot hang the witness: one
+    still running at the bound, or killed by a signal, is a runner error,
+    never `unsupported` (twenty-first review). An example is
     `_Complex`; no probe uses it, but the self-test input
     `tests/cerberus/selftest/p93_complex_unsupported.c` does.
   * `exhausted`: the run was still running after the bound, and its
@@ -319,7 +324,9 @@ the in-overlap entries of `tests/cerberus/EXPECTED` (the `ours` column),
 and, for every probe it runs, that its line has the probe's
 `// spike-verdict:` (column `lean`: `ok`, `MISSING` or `WRONG`); a
 difference exits 1. Probes outside the overlap are not checked (`-`).
-`--lean-check` with no such file is a setup error; `--no-lean-check`
+`--lean-check` with no such file is a setup error (exit 2), which the
+wrapper reports before it invokes Lake (twenty-first review; it used to
+run `lake build` first and exit 1 on the missing module); `--no-lean-check`
 skips the check. The Python helper itself does not run Lean. The wrapper
 `scripts/cerberus-witness.sh`, with the Lean check on and `lake` on
 `PATH`, first runs `lake build VerifiedCC.Spike.WitnessProbes
@@ -397,7 +404,13 @@ left running only if `/proc/PID/stat` exists and its state is not `Z`
 under a subreaper that delays reaping `kill -0` reports a dead process
 alive (the subreaper case is there to show it). An `Error`
 record with an empty `msg` and one with a blank `msg`, each on two probes
-(a runner error for both probes, so the second is still run); a JSON line
+(a runner error for both probes, so the second is still run); a valid
+`Error` record followed by a host `cc` (first on `PATH`) that stalls,
+under a 2 s bound (the `cc` is killed, and it is a runner error, exit 2);
+the wrapper `scripts/cerberus-witness.sh --lean-check`, run from a copy of
+the scripts in a scratch root with no WitnessCheck.lean, a fake `opam`
+whose switch holds a fake `cerberus` of the pinned version, and a fake
+`lake` (setup error, exit 2, and `lake` never invoked); a JSON line
 nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
 (setup error, exit 2); and the Lean check (a line with the recorded verdict, the
 probe's source unchanged; a same-named probe with other contents, refused

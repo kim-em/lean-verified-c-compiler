@@ -1,0 +1,141 @@
+"""Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
+the test-span classifier (decl_span, classify) and the private scratch
+copies (copy_private). Needs no Lean build. Prints one PASS/FAIL line per
+test; exits non-zero if any fails.
+Usage: python3 -I tests/mutation_check_test.py"""
+import os
+import shutil
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import mutation_check as mc  # noqa: E402
+
+fails = 0
+
+
+def check(name, ok):
+    global fails
+    print(("PASS " if ok else "FAIL ") + "mutation-check: " + name)
+    if not ok:
+        fails += 1
+
+
+def span(text, name="t"):
+    return mc.decl_span_lines(text.split("\n"), name)
+
+
+work = tempfile.mkdtemp(prefix="vcc-mutation-test-")
+try:
+    # --- The classifier: an `opaque` (and every other command) after the
+    #     named theorem ends its span, so an error there is not KILLED.
+    src = ("theorem t : True := by\n"
+           "  trivial\n"
+           "\n"
+           "opaque o : Nat\n"
+           "theorem u : True := trivial\n")
+    os.makedirs(os.path.join(work, "T"), exist_ok=True)
+    with open(os.path.join(work, "T", "X.lean"), "w", encoding="utf-8") as f:
+        f.write(src)
+    m = dict(test=("T/X.lean", "t"))
+    check("span of a theorem followed by opaque ends at the opaque", span(src) == (1, 4))
+    st, _ = mc.classify(work, m, 1, "error: T/X.lean:4:7: unknown\n")
+    check("an error in an opaque after the named test is ELSEWHERE", st == "ELSEWHERE")
+    st, _ = mc.classify(work, m, 1, "error: ./T/X.lean:2:2: failed\n")
+    check("an error inside the named test is KILLED", st == "KILLED")
+    st, _ = mc.classify(work, m, 0, "")
+    check("no error is SURVIVED", st == "SURVIVED")
+
+    body = "theorem t : True := by\n  trivial\n"
+    starts = ["opaque o : Nat", "axiom a : False", "instance : Inhabited Nat := ⟨0⟩",
+              "abbrev A := Nat", "structure S where", "inductive I where", "class C where",
+              "def d := 0", "lemma l : True := trivial", "example : True := trivial",
+              "namespace N", "end N", "section", "open Nat", "set_option pp.all true",
+              "#guard 1 = 1", "#eval 1", "@[simp] theorem s : True := trivial",
+              "/-- doc -/", "/-! section doc -/", "private def p := 0", "protected def q := 0",
+              "noncomputable def r := 0", "partial def f : Nat → Nat", "unsafe def g := 0",
+              "nonrec def h := 0", "macro \"m\" : term => `(0)", "syntax \"s\" : term",
+              "notation \"n\" => 0", "elab \"e\" : term => pure default", "variable (x : Nat)",
+              "mutual", "initialization pure ()", "attribute [simp] foo", "universe u",
+              "deriving instance Repr for Nat", "someFutureCommand x"]
+    bad = [c for c in starts if span(body + c + "\n") != (1, 3)]
+    check("every column-0 command ends the span", bad == [])
+
+    # Continuations in column 0, blank lines and comments do not end it.
+    cont = ("def t : Nat → Nat\n"
+            "| 0 => 0\n"
+            "| n + 1 => t n\n"
+            "termination_by n => n\n"
+            "decreasing_by\n"
+            "  omega\n"
+            "\n"
+            "-- a comment\n"
+            "/- a plain block comment\n"
+            "theorem notADecl : True := trivial\n"
+            "-/\n"
+            "  -- indented\n"
+            "where\n"
+            "  aux := 0\n"
+            "theorem next : True := trivial\n")
+    check("match arms, clauses, blank lines and comments continue the span", span(cont) == (1, 15))
+    strs = ('def t : String := "line one\n'
+            'opaque inside the string\n'
+            'still"\n'
+            "  ++ toString '\"'\n"
+            "opaque o : Nat\n")
+    check("column-0 text inside a string literal does not end the span", span(strs) == (1, 5))
+    nested = ("theorem t : True := by\n"
+              "  /- outer /- inner -/\n"
+              "opaque still_comment\n"
+              "  -/\n"
+              "  trivial\n"
+              "opaque o : Nat\n")
+    check("nested block comments are skipped", span(nested) == (1, 6))
+    check("a doc comment after the test ends its span",
+          span(body + "/-- doc\nof the next -/\ntheorem u : True := trivial\n") == (1, 3))
+    check("a test introduced by attributes and modifiers is found",
+          span("@[simp] private theorem t : True := trivial\nopaque o : Nat\n") == (1, 2))
+    check("a test whose name is only a prefix is not found", span("theorem t' : True := trivial\n") is None)
+    check("a test inside a block comment is not found",
+          span("/-\ntheorem t : True := trivial\n-/\n") is None)
+    check("a test at the end of the file spans to the end", span(body) == (1, 4))
+
+    # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
+    #     is copied through, so writing into the copy leaves it intact.
+    shared = os.path.join(work, "shared-build")
+    os.makedirs(shared)
+    with open(os.path.join(shared, "x.olean"), "w") as f:
+        f.write("shared")
+    src_lake = os.path.join(work, "src", ".lake")
+    os.makedirs(src_lake)
+    os.symlink(shared, os.path.join(src_lake, "build"))
+    dst = os.path.join(work, "dst", ".lake")
+    mc.copy_private(src_lake, dst)
+    b = os.path.join(dst, "build")
+    check("a symlinked .lake/build is copied as a real directory",
+          os.path.isdir(b) and not os.path.islink(b)
+          and open(os.path.join(b, "x.olean")).read() == "shared")
+    with open(os.path.join(b, "x.olean"), "w") as f:
+        f.write("mutant")
+    with open(os.path.join(b, "new.olean"), "w") as f:
+        f.write("mutant")
+    check("writes to the copy's build do not reach the shared build",
+          open(os.path.join(shared, "x.olean")).read() == "shared"
+          and sorted(os.listdir(shared)) == ["x.olean"])
+    # The per-mutant copy of a copy is private too.
+    mc.copy_private(os.path.join(work, "dst"), os.path.join(work, "dst2"))
+    check("a copy of the baseline has no symlink",
+          not any(os.path.islink(os.path.join(d, n))
+                  for d, ds, fs in os.walk(os.path.join(work, "dst2")) for n in ds + fs))
+    # A dangling symlink is refused with a clear error.
+    os.symlink(os.path.join(work, "nowhere"), os.path.join(src_lake, "dangling"))
+    try:
+        mc.copy_private(src_lake, os.path.join(work, "dst3"))
+        check("a dangling symlink is refused", False)
+    except mc.CopyError as e:
+        check("a dangling symlink is refused", "dangling or cyclic symlink" in str(e))
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+
+sys.exit(1 if fails else 0)
