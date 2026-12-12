@@ -28,5 +28,6 @@ import VerifiedCC.Spike.CodegenProof.Env
 import VerifiedCC.Spike.CodegenProof.Compile
 import VerifiedCC.Spike.CodegenProof
 import VerifiedCC.Spike.CodegenProof.Trace
+import VerifiedCC.Spike.CodegenProof.Guard
 import VerifiedCC.Spike.EndToEnd
 import VerifiedCC.Spike.Examples

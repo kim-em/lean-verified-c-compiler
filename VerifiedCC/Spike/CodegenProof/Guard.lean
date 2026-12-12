@@ -1,0 +1,298 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Spike.CodegenProof
+
+/-!
+# Checks of the guard rule
+
+The target permits a fault only for a stack access whose first unmapped
+byte is in the guard (`Step.guard`, `GuardFault`, `StackAccessAt`). These
+checks pin the rule down:
+
+* `probe_guard`: the generated stack probe `cmp byte [rsp], 0` of the
+  compiled `tinyProg`, with `rsp` in the guard, steps to `fault`, and that
+  is its only step;
+* `load_guard_stuck`: a load through another register, `mov rax, [rbx]`
+  with `rbx` in the guard and ample stack, is a fault in the guard
+  (`GuardFault` holds of it) but not a stack access, so the machine has no
+  step;
+* `straddle_below_guard`: an eight-byte `mov rax, [rsp]` at `guardLo - 4`,
+  whose first four bytes are mapped and whose fifth is the first byte of
+  the guard, is a guard fault;
+* `straddle_stackLo`: an eight-byte `mov rax, [rsp]` at `stackLo - 4`,
+  starting in the guard and ending in the stack, is a guard fault;
+* `load_below_guard_stuck`: the same load at `guardLo - 4` with nothing
+  mapped below the guard faults outside the guard: no step.
+-/
+
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Spike.CodegenProof
+
+open VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Spike VerifiedCC.Spike.Codegen
+open Kraken (WellFormedLayout Layout)
+
+variable {I : Image} {prog : Program} [l : WellFormedLayout prog]
+
+/-- An instruction every outcome of which is a guard fault, at a stack
+access: its only step is to `fault`, and it takes it. -/
+theorem only_fault {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk : prog[k]? = some (.instr i))
+    {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
+    (hsi : StackInstr i) (ctl : List Ctl)
+    (hw : letI := prog.toExecutable.labels
+      WpF I (GuardFault I) (fun _ => False)
+        (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
+          (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
+    (∀ e t, X64.Step I (.run s ctl) e t → e = none ∧ t = .fault) ∧ X64.Step I (.run s ctl) none .fault := by
+  have hstep : Executable.step I.exe s .done = (letI := prog.toExecutable.labels
+      Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
+        (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
+    rw [hexe, step_at hk (size_pos hk) s hpc, hpc, next_pc hk]
+  rw [← hstep] at hw
+  refine ⟨fun e t h => ?_, ?_⟩
+  · cases h with
+    | exec _ _ ho => exact ((WpF.out hw ho).1 _ rfl).elim
+    | guard => exact ⟨rfl, rfl⟩
+    | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hni
+    | retOut h1 => exact absurd (Or.inl h1) hni
+  · obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
+    have hsz : ∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size := by
+      rw [hexe, hpc]; exact sized_at hk (size_pos hk)
+    have hst : StackAccessAt I s.pc := fun c hc i' hi => by
+      rw [hexe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]; exact hsi
+    have := WpF.out hw ho
+    match o, this with
+    | .next s', h => exact (h.1 s' rfl).elim
+    | .fault f, h => exact .guard hni hsz hst ho (h.2.1 f rfl)
+    | .unimplemented m, h => exact absurd rfl (h.2.2 m)
+
+/-- An instruction every outcome of which is a fault, at an address where
+the step is not a stack access or the fault is not in the guard: no step. -/
+theorem guard_stuck_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk : prog[k]? = some (.instr i))
+    {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
+    {F : Fault → Prop} (hF : ∀ f, F f → GuardFault I f → ¬ StackInstr i) (ctl : List Ctl)
+    (hw : letI := prog.toExecutable.labels
+      WpF I F (fun _ => False)
+        (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
+          (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
+    ∀ e t, ¬ X64.Step I (.run s ctl) e t := by
+  have hstep : Executable.step I.exe s .done = (letI := prog.toExecutable.labels
+      Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
+        (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
+    rw [hexe, step_at hk (size_pos hk) s hpc, hpc, next_pc hk]
+  rw [← hstep] at hw
+  intro e t h
+  cases h with
+  | exec _ _ ho => exact ((WpF.out hw ho).1 _ rfl).elim
+  | guard _ _ hst ho hg =>
+    refine hF _ ((WpF.out hw ho).2.1 _ rfl) hg ?_
+    obtain ⟨pre, hpre, -⟩ := Kraken.Program.directivesAtAddress_addrOf prog hk (size_pos hk)
+    exact hst _ (by rw [hexe, hpc, hpre]; exact List.mem_append_right _ (List.mem_singleton_self _)) i rfl
+  | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hni
+  | retOut h1 => exact absurd (Or.inl h1) hni
+
+/-- A mapped byte, read through Kraken's map. -/
+theorem get?_isSome_of_byte {m : DataMem} {a : Nat} (h : (byte m a).isSome) :
+    (m.get? (BitVec.ofNat 64 a)).isSome := by
+  unfold byte at h; split at h
+  · simpa using h
+  · cases h
+
+/-! ### The generated probe -/
+
+theorem tinyGuard_good : Good tinyImage tinyCode := by
+  obtain ⟨_, hS⟩ := setup_of_compile (l := tinyLayout) (L := tinyFlat) tiny_ok (I := tinyImage) rfl tiny_ext
+    tiny_exp rfl ⟨tiny_code.1, tiny_code.2, by decide⟩ tiny_guard (by decide) (fun _ => rfl) rfl rfl
+  exact hS.good
+
+/-- **The generated probe faults in the guard.** At `main`'s probe
+`cmp byte [rsp], 0`, with `rsp` in the guard of the loaded memory, the only
+step is to `fault`, and the machine takes it. -/
+theorem probe_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hsp : d.regs.rsp = UInt64.ofNat 0x10800) (ctl : List Ctl) :
+    (∀ e t, X64.Step tinyImage (.run ⟨d, tinyCode.toExecutable.addrOf 2⟩ ctl) e t → e = none ∧ t = .fault) ∧
+      X64.Step tinyImage (.run ⟨d, tinyCode.toExecutable.addrOf 2⟩ ctl) none .fault := by
+  have hG := tinyGuard_good
+  have hk : tinyCode[2]? = some (i64 (w := .W8) (.cmp (.mem (atRsp 0)) (.imm (.int64 0)))) := by decide +kernel
+  have hr : (d.regs.get64 .rsp).toNat = 0x10800 := by
+    show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
+  have hb : byte d.dmem 0x10800 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
+  refine only_fault rfl hk rfl (hG.plain 2 _ hk) stackInstr_probe ctl ?_
+  letI := tinyCode.toExecutable.labels
+  refine wp_probe_none (hG.perm hk) (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb))
+    (by rw [hm]; exact tiny_loaded.last) ?_
+  simp only [GuardFault]
+  exact firstUnmapped_base (by decide) (by rw [hr]; exact hb) (by rw [hr]; decide)
+
+/-! ### A hand-written program: loads near the guard -/
+
+/-- `mov rax, [rbx]`; `mov rax, [rsp]`; and the `envRet` stub. -/
+def guardCode : Code :=
+  [.label "f", i64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))),
+    i64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 0))), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+
+instance guardLayout : WellFormedLayout guardCode where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+/-- The same address space as `tinyImage`: guard `[0x10000, 0x11000)`,
+stack `[0x11000, 0x20000)`. -/
+def guardImage : Image where
+  exe := guardCode.toExecutable
+  extArity := fun _ => none
+  exported := fun f => f = "f"
+  envRet := Codegen.envRet
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x20000
+
+theorem guard_plain {k : Nat} (hk : k < 3) : ¬ Intercepted guardImage (guardCode.toExecutable.addrOf k) := by
+  rintro (h | ⟨g, n, hg, -⟩)
+  · have h' : guardCode.toExecutable.labels.label? Codegen.envRet = some (guardCode.toExecutable.addrOf k) := h
+    rw [label_at (prog := guardCode) (j := 3) (by decide +kernel)] at h'
+    have hz : 0 < guardLayout.size k := by
+      rcases (by omega : k = 0 ∨ k = 1 ∨ k = 2) with rfl | rfl | rfl
+      · -- index 0 is a label; it shares the address of index 1
+        exact absurd h' (by
+          rw [show guardCode.toExecutable.addrOf 0 = guardCode.toExecutable.addrOf 1 from
+            (label_pc (prog := guardCode) (k := 0) (lb := "f") (by decide +kernel)).symm]
+          exact fun e => addrOf_lt_ne (prog := guardCode) (by decide : 1 < 3)
+            (size_pos (prog := guardCode) (k := 1) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))))
+              (by decide +kernel)) (by decide +kernel) (Option.some.inj e).symm)
+      · exact size_pos (prog := guardCode) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))))
+          (by decide +kernel)
+      · exact size_pos (prog := guardCode) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 0))))
+          (by decide +kernel)
+    exact addrOf_lt_ne (prog := guardCode) (by omega : k < 3) hz (by show k < 5; omega) (Option.some.inj h').symm
+  · cases hg
+
+theorem guard_perm1 : guardImage.perms.exec ⟨guardCode.toExecutable.addrOf 1, guardCode.toExecutable.addrOf 2⟩ := by
+  simp only [Image.perms, guardImage]; decide +kernel
+
+theorem guard_perm2 : guardImage.perms.exec ⟨guardCode.toExecutable.addrOf 2, guardCode.toExecutable.addrOf 3⟩ := by
+  simp only [Image.perms, guardImage]; decide +kernel
+
+theorem guard_k1 : guardCode[1]? = some (i64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0)))) := by decide +kernel
+theorem guard_k2 : guardCode[2]? = some (i64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 0)))) := by decide +kernel
+
+/-- **A non-stack load from the guard is stuck.** `mov rax, [rbx]` with
+`rbx` in the guard and `rsp` high in the stack: the load faults at a byte
+of the guard (`GuardFault` holds of every fault it has), yet it is not a
+stack access, so the machine has no step. -/
+theorem load_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hbx : d.regs.rbx = UInt64.ofNat 0x10800) (hsp : d.regs.rsp = UInt64.ofNat 0x1FFF0) (ctl : List Ctl) :
+    (∀ e t, ¬ X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 1⟩ ctl) e t) ∧
+      GuardFault guardImage (.unmappedLoad d.dmem (BitVec.ofNat 64 0x10800) 64) := by
+  have hr : (d.regs.get64 .rbx).toNat = 0x10800 := by
+    show d.regs.rbx.toBitVec.toNat = _; rw [hbx]; rfl
+  have hb : byte d.dmem 0x10800 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
+  have hgf : GuardFault guardImage (.unmappedLoad d.dmem (BitVec.ofNat 64 0x10800) 64) :=
+    firstUnmapped_base (I := guardImage) (by decide) (by simpa using hb) (by simp [guardImage])
+  refine ⟨guard_stuck_of (F := fun f => f = .unmappedLoad d.dmem (BitVec.ofNat 64 0x10800) 64) rfl guard_k1 rfl
+    (guard_plain (by decide)) (fun _ _ _ h => by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad] at h)
+    ctl ?_, hgf⟩
+  letI := guardCode.toExecutable.labels
+  refine wp_load8_none (B := .rbx) (off := 0) guard_perm1
+    (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
+    (by rw [hr]; decide) ?_
+  simp only [hr]
+
+/-- Memory mapped just below the guard, `[0xFF00, 0x10000)`, and nothing
+else. -/
+def belowMem : DataMem := stackMem 0xFF00 0x100
+
+theorem belowMem_byte (a : Nat) : (byte belowMem a).isSome = decide (0xFF00 ≤ a ∧ a < 0xFF00 + 0x100) :=
+  byte_stackMem (by decide) a
+
+theorem belowMem_none {a : Nat} (h : ¬ (0xFF00 ≤ a ∧ a < 0x10000)) : byte belowMem a = none := by
+  have := belowMem_byte a; rw [decide_eq_false (by omega)] at this
+  cases hb : byte belowMem a with
+  | none => rfl
+  | some _ => rw [hb] at this; cases this
+
+/-- **An access running into the guard from below is a guard fault.** The
+eight-byte `mov rax, [rsp]` at `guardLo - 4`: its first four bytes are
+mapped, its fifth (the first unmapped one) is `guardLo`; its only step is to
+`fault`, and the machine takes it. -/
+theorem straddle_below_guard (d : MachineData) (hm : d.dmem = belowMem)
+    (hsp : d.regs.rsp = UInt64.ofNat 0xFFFC) (ctl : List Ctl) :
+    (∀ e t, X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) e t → e = none ∧ t = .fault) ∧
+      X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) none .fault := by
+  have hr : (d.regs.get64 .rsp).toNat = 0xFFFC := by
+    show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
+  refine only_fault rfl guard_k2 rfl (guard_plain (by decide))
+    (by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad]) ctl ?_
+  letI := guardCode.toExecutable.labels
+  refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
+    (mapM_none_of (k := 4) (by decide) (by rw [hm, hr]; exact belowMem_none (by decide)))
+    (by rw [hm]; exact belowMem_none (by decide)) (by rw [hr]; decide) ?_
+  simp only [GuardFault, hr, Nat.add_zero]
+  refine ⟨4, by decide, ?_, fun j hj => ?_, by decide, by decide⟩
+  · rw [hm]; exact get_none_of_byte (a := 0x10000) (belowMem_none (by decide)) (by decide)
+  · have : BitVec.ofNat 64 0xFFFC + BitVec.ofNat 64 j = BitVec.ofNat 64 (0xFFFC + j) := by
+      rw [BitVec.ofNat_add]
+    rw [this, hm]
+    refine get?_isSome_of_byte ?_
+    rw [belowMem_byte]; simp only [decide_eq_true_eq]; omega
+
+/-- **An access from the guard into the stack is a guard fault.** The
+eight-byte `mov rax, [rsp]` at `stackLo - 4` in the loaded memory: its first
+byte is in the guard; its only step is to `fault`. -/
+theorem straddle_stackLo (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hsp : d.regs.rsp = UInt64.ofNat 0x10FFC) (ctl : List Ctl) :
+    (∀ e t, X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) e t → e = none ∧ t = .fault) ∧
+      X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) none .fault := by
+  have hr : (d.regs.get64 .rsp).toNat = 0x10FFC := by
+    show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
+  have hb : byte d.dmem 0x10FFC = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
+  refine only_fault rfl guard_k2 rfl (guard_plain (by decide))
+    (by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad]) ctl ?_
+  letI := guardCode.toExecutable.labels
+  refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
+    (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
+    (by rw [hr]; decide) ?_
+  simp only [GuardFault, hr, Nat.add_zero]
+  exact firstUnmapped_base (I := guardImage) (by decide) (by simpa using hb) (by simp [guardImage])
+
+/-- **An unmapped access below the guard is stuck.** The same load at
+`guardLo - 4` with nothing mapped below the guard: its first unmapped byte
+is `guardLo - 4`, outside the guard, so it has no step although the access
+reaches into the guard. -/
+theorem load_below_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hsp : d.regs.rsp = UInt64.ofNat 0xFFFC) (ctl : List Ctl) :
+    ∀ e t, ¬ X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) e t := by
+  have hr : (d.regs.get64 .rsp).toNat = 0xFFFC := by
+    show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
+  have hb : byte d.dmem 0xFFFC = none := by
+    rw [hm]
+    have := byte_stackMem (lo := 0x11000) (n := 0xF000) (by decide) 0xFFFC
+    rw [decide_eq_false (by decide)] at this
+    show byte (stackMem 0x11000 0xF000) 0xFFFC = none
+    cases h : byte (stackMem 0x11000 0xF000) 0xFFFC with
+    | none => rfl
+    | some _ => rw [h] at this; cases this
+  refine guard_stuck_of (F := fun f => f = .unmappedLoad d.dmem (BitVec.ofNat 64 0xFFFC) 64) rfl guard_k2 rfl
+    (guard_plain (by decide)) (fun f hf hg _ => ?_) ctl ?_
+  · subst hf
+    obtain ⟨i, hi, hnone, hlt, hlo, hhi⟩ := hg
+    -- the first unmapped byte is the base, which is below the guard
+    cases i with
+    | zero => simp [guardImage] at hlo
+    | succ i =>
+      have := hlt 0 (by omega)
+      rw [BitVec.add_zero, get_none_of_byte hb (by decide)] at this
+      cases this
+  · letI := guardCode.toExecutable.labels
+    refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
+      (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
+      (by rw [hr]; decide) ?_
+    simp only [hr]
+
+end VerifiedCC.Spike.CodegenProof
