@@ -232,6 +232,40 @@ def verify_inputs(records):
     return r.returncode == 0
 
 
+def within(path, root):
+    return os.path.commonpath([path, root]) == root
+
+
+def compile_input_records(arg, bdir):
+    """The manifest records owning the cached files that the compiler
+    argument --compile-input=ARG names. ARG itself, and the value after
+    the first "=" if it has one, are each read as a path relative to the
+    caller's directory (and, if it exists there, to the build directory
+    bdir, where the compiler runs); a candidate that exists and lies in the
+    bench cache, lexically or after resolving symlinks, belongs to the
+    record named by its first path component below the cache (fetch.sh
+    keeps record R in $BENCH_CACHE/R). Such a record must verify like any
+    other used record; one the manifest does not have (e.g. build/) is
+    refused by fetch.sh. Paths outside the cache (fixture overrides,
+    repository files) need no cache at all."""
+    cache_real = os.path.realpath(CACHE)
+    cands = [arg] + ([arg.split("=", 1)[1]] if "=" in arg else [])
+    recs = []
+    for c in cands:
+        if not c:
+            continue
+        for base in (os.getcwd(), bdir):
+            p = os.path.abspath(os.path.join(base, c))
+            if not os.path.lexists(p):
+                continue
+            for path, root in ((p, CACHE), (os.path.realpath(p), cache_real)):
+                if within(path, root):
+                    rel = os.path.relpath(path, root)
+                    # The cache directory itself is no record's file.
+                    recs.append(rel.split(os.sep)[0] if rel != "." else ".")
+    return list(dict.fromkeys(recs))
+
+
 def check_repo_include_dirs():
     for w in WORKLOADS:
         for root, d in w.get("incs", []):
@@ -550,7 +584,7 @@ class Bench:
         if self.a.compile_input:
             # Testing only (--compile-input): one compiler argument instead
             # of sqlite3.c and its includes and defines.
-            cmd = self.cc + self.cflags + ["-c", self.a.compile_input, "-o", obj]
+            cmd = self.cc + self.cflags + ["-c", self.a.compile_input_arg, "-o", obj]
         else:
             cmd = self.compile_cmd(c["src"], obj, c)
         log = os.path.join(bdir, "compile.log")
@@ -703,10 +737,20 @@ def main():
                        and (a.compile_time_only or not a.workloads))
     # Verify exactly the manifest records whose cached files this run
     # compiles or reads, and require each to be of kind "bench", before
-    # anything is built. (--compile-input compiles no cached file.)
+    # anything is built. A --compile-input naming a file in the cache must
+    # verify against its owning record; one outside the cache needs none.
+    ci_records = []
+    if do_compile_time and a.compile_input:
+        ci_records = compile_input_records(
+            a.compile_input, os.path.join(CACHE, "build", a.tag, "compile-time"))
+        if "." in ci_records:
+            print(f"run.sh: --compile-input {a.compile_input!r} names the bench cache "
+                  "directory itself, not a file of a manifest record", file=sys.stderr)
+            return 1
     records = list(dict.fromkeys(
         [w["record"] for w in sel]
-        + ([COMPILE_TIME["record"]] if do_compile_time and not a.compile_input else [])))
+        + ([COMPILE_TIME["record"]] if do_compile_time and not a.compile_input else [])
+        + ci_records))
     try:
         check_record_paths()
     except Failure as e:
@@ -716,6 +760,13 @@ def main():
         print("run.sh: benchmark inputs missing or corrupt, or a used record is not "
               f"kind: bench (records {', '.join(records)}); run bench/fetch.sh", file=sys.stderr)
         return 1
+    # The compiler runs in its own directory: a --compile-input that is an
+    # existing file relative to the caller's directory is passed absolute.
+    if a.compile_input and not a.compile_input.startswith("-") \
+            and os.path.exists(a.compile_input):
+        a.compile_input_arg = os.path.abspath(a.compile_input)
+    else:
+        a.compile_input_arg = a.compile_input
 
     b = Bench(a)
     try:

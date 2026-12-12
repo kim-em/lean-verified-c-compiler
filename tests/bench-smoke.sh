@@ -225,6 +225,38 @@ bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 \
   && json_has "$t/relcache.json" '"sqlite3.c" in d["compile_time"]' \
   && pass "relative BENCH_CACHE" || fail "relative BENCH_CACHE: $(tail -3 "$t/relcache.log")"
 
+# --- --compile-input naming a cached file is verified against its owning
+#     record (relative, absolute, and through a symlink from outside the
+#     cache); one outside the cache needs no cache.
+sq="$rel/cache/sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c"
+ln -sf "$root/$sq" "$t/sqlink.c"; ci_n=0
+ci_run() { # compile-input out-name
+  bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 \
+    --compile-input="$1" --out "$rel/$2.json" > "$t/$2.log" 2>&1
+}
+ci_run "$sq" ci-good && json_has "$t/ci-good.json" "\"$sq\" in d[\"compile_time\"]" \
+  && pass "--compile-input of an intact cached file" || fail "--compile-input cached, intact: $(tail -3 "$t/ci-good.log")"
+cp "$root/$sq" "$t/sqlite3.c.good"; printf 'int planted;\n' >> "$root/$sq"
+for v in "$sq" "$root/$sq" "--src=$sq" "$t/sqlink.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a modified cached file must be refused"
+  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: modified cached file refused"
+  else fail "--compile-input=$v, modified: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+cp "$t/sqlite3.c.good" "$root/$sq"; rm -f "$t/sqlink.c"
+mkdir -p "$rel/cache/build"; printf 'int x;\n' > "$rel/cache/build/stray.c"
+ci_run "$rel/cache/build/stray.c" ci-norec \
+  && fail "--compile-input of a cached file owned by no record must be refused" \
+  || { grep -q "no record \[build\]" "$t/ci-norec.log" && pass "--compile-input of a cached file owned by no record refused" \
+       || fail "--compile-input no record: wrong diagnostic: $(tail -2 "$t/ci-norec.log")"; }
+rm -f "$rel/cache/build/stray.c"
+BENCH_CACHE="$t/nocache" ci_run "$rel/src/pkg/a.c" ci-outside \
+  && json_has "$t/ci-outside.json" "\"$rel/src/pkg/a.c\" in d[\"compile_time\"]" \
+  && pass "--compile-input outside the cache needs no cache" \
+  || fail "--compile-input outside the cache: $(tail -3 "$t/ci-outside.log")"
+rm -rf "$t/nocache"
+
 # --- CoreMark's run rules in target mode, on the fake's output.
 cm_run() { # FAKE_COREMARK-value mode
   FAKE_COREMARK=$1 bench/run.sh --cc gcc -O1 --workloads coremark --mode "$2" --reps 1 --warmup 0 \

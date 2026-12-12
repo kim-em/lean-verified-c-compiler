@@ -162,6 +162,64 @@ CERB_WITNESS_SELFTEST_RACE=reap-early helper "$t/sleeper" 1 "$st/EXPECTED" /none
 expect "leader reaped before the cleanup: group not signalled, runner error" 2 $rc \
   'reaped before its process group was killed'
 
+# No child left running, whatever happened to the leader (checks the pids
+# in $t/pids after the helper has returned).
+none_left() { # label want-rc rc [pattern]
+  local left="" pid
+  for pid in $(cat "$t/pids" 2>/dev/null); do
+    for _ in $(seq 20); do live "$pid" || break; sleep 0.1; done
+    live "$pid" && { left="$left $pid"; kill -KILL "$pid" 2>/dev/null; }
+  done
+  if [ -s "$t/pids" ] && [ -z "$left" ]; then expect "$1" "$2" "$3" "${4:-.}"
+  else fail "$1: left running:${left:- (no run started)}"; sed 's/^/    /' "$t/out"; fi
+}
+# The same early reap, of a leader that has a child: the group is still
+# not signalled, but the helper is a child subreaper, so the orphaned
+# child is its own and is killed by its pid.
+rm -f "$t/pids"
+CERB_PIDS="$t/pids" CERB_WITNESS_SELFTEST_RACE=reap-early helper "$t/pidsleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+none_left "leader with a child reaped before the cleanup: the orphan is killed, runner error" 2 $rc \
+  'reaped before its process group was killed.*; its orphans were killed'
+# A child that leaves the run's process group (setsid) is not reached by
+# the group kill; as an orphan of the subreaper helper it is killed too.
+defrec='echo "{\"status\":\"Defined\",\"details\":{\"value\":\"Specified(0)\",\"blocked\":false}}"'
+fake escaper "setsid sleep 1000 & echo \$! > \"\$CERB_PIDS.tmp\"; mv \"\$CERB_PIDS.tmp\" \"\$CERB_PIDS\"; $defrec"
+rm -f "$t/pids"
+CERB_PIDS="$t/pids" helper "$t/escaper" 30 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+none_left "a child that left the run's process group is killed (subreaper)" 1 $rc '^p90_loop +none +none '
+# A launcher that ignores SIGCHLD (inherited across exec): Linux would
+# reap the run's leader at once, so the helper resets SIGCHLD to SIG_DFL,
+# and the leader, exiting before its child, stays unreaped until the
+# group (and the child) is killed. The run also starts with SIGCHLD not
+# ignored (SigIgn bit 17 clear).
+fake leaver "grep '^SigIgn' /proc/\$\$/status > \"\$CERB_SIGIGN\"; sleep 1000 & echo \$! > \"\$CERB_PIDS.tmp\"; mv \"\$CERB_PIDS.tmp\" \"\$CERB_PIDS\"; $defrec"
+rm -f "$t/pids" "$t/sigign"
+CERB_PIDS="$t/pids" CERB_SIGIGN="$t/sigign" python3 -I -c 'import os, signal, sys
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+os.execvp(sys.argv[1], sys.argv[1:])' python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/leaver" \
+  --version fake --bound 30 --expected "$st/EXPECTED" --lean-file /nonexistent --lean-root /nonexistent \
+  --lean-check off -- "$probe" > "$t/out" 2>&1; rc=$?
+none_left "helper launched with SIGCHLD ignored, leader exits before its child: child killed" 1 $rc \
+  '^p90_loop +none +none '
+grep -q 'reaped before' "$t/out" && fail "SIGCHLD ignored: the leader was reaped before the cleanup"
+m=$(awk '{ print $2 }' "$t/sigign" 2>/dev/null)
+if [ -n "$m" ] && [ $(( 0x$m & 0x10000 )) -eq 0 ]; then pass "the run starts with SIGCHLD not ignored"
+else fail "the run starts with SIGCHLD not ignored (SigIgn ${m:-?})"; fi
+
+# A lone result record may omit its execution index, but one it has must
+# be 0 (an integer).
+for x in 0 7 true '"0"'; do
+  fake "exec$x" "echo '{\"execution\":$x,\"status\":\"Defined\",\"details\":{\"value\":\"Specified(0)\",\"blocked\":false}}'"
+  helper "$t/exec$x" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+  if [ "$x" = 0 ]; then expect "lone record with execution 0: accepted" 1 $rc '^p90_loop +none +none '
+  else expect "lone record with execution $x: runner error" 2 $rc "lone record has execution index"; fi
+done
+helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "lone record without an execution index: accepted" 1 $rc '^p90_loop +none +none '
+fake twoexec "for i in 0 2; do echo \"{\\\"execution\\\":\$i,\\\"status\\\":\\\"Defined\\\",\\\"details\\\":{\\\"value\\\":\\\"Specified(0)\\\",\\\"blocked\\\":false}}\"; done"
+helper "$t/twoexec" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "two records with execution 0, 2: runner error" 2 $rc 'execution indices are not 0..1'
+
 # Malformed output: an Error record with an empty or blank diagnostic is a
 # runner error (exit 2), and the other probes are still run.
 fake emptymsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\"}}"; exit 1'
