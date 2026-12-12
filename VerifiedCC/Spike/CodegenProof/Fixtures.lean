@@ -28,6 +28,12 @@ kernel) and turned into `Star` runs by `arun_sound`.
   pending call's stack pointer, `cb` returns 5, then `f` returns 7 and
   `main` returns it: `callIn main, extCall f, callIn cb, retOut 5,
   extRet 7, retOut 7`.
+* `envAccess_runs`: ordered environment accesses. `main` passes the address
+  of its one-byte object to the external `f`; `f`'s response writes 5 to
+  that byte and then reads it back, seeing 5; after the return `main` loads
+  the byte and returns it: `callIn main, extCall f [0x1FFC8],
+  extRet 0 [write 0x1FFC8 5, read 0x1FFC8 5], retOut 5`. A lifting that
+  applied the reads before the writes, or dropped the writes, fails here.
 -/
 
 set_option linter.unusedVariables false
@@ -225,5 +231,36 @@ theorem callback_runs : ∃ t, Star (X64.lts (fixImage Examples.cbProg (fixOut E
     [.callIn "main" [] [], .extCall "f" [], .callIn "cb" [] [], .retOut 5, .extRet 7 [], .retOut 7] t ∧
       (X64.lts (fixImage Examples.cbProg (fixOut Examples.cbProg))).final t :=
   fix_runs callback_good (n := 25) (sc := [callMain, .call "cb" [] 0x1FF08, .ret 7]) (by decide +kernel)
+
+/-! ### Ordered environment accesses -/
+
+/-- `long main(void) { unsigned char x[1]; f(x); return x[0]; }`, with `f`
+external. -/
+def envAccMain : Func :=
+  { params := [], exported := true,
+    body := .scope "x" 1 (.seq (.ext "r" "f" [.var "x"]) (.seq (.load "t" .u8 (.var "x")) (.ret (.var "t")))) }
+
+def envAccProg : Prog := { funcs := [("main", envAccMain)], globals := [] }
+
+theorem envAcc_compiles : (compile envAccProg (fun _ => none)).toBool = true := by decide +kernel
+
+instance envAccLayout : WellFormedLayout (fixOut envAccProg).code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+theorem envAcc_good : Good (fixImage envAccProg (fixOut envAccProg)) (fixOut envAccProg).code :=
+  fix_good (fixOut_ok envAcc_compiles) (by decide) (by decide +kernel)
+
+/-- **The environment's write is seen by its own later read and by the
+unit.** `main`'s object is at `0x1FFC8`; the response of `f` writes 5 there
+and reads 5 back; `main` then returns the byte. -/
+theorem envAccess_runs : ∃ t, Star (X64.lts (fixImage envAccProg (fixOut envAccProg)))
+    (.wait tinyState [])
+    [.callIn "main" [] [], .extCall "f" [0x1FFC8], .extRet 0 [.write 0x1FFC8 5, .read 0x1FFC8 5], .retOut 5] t ∧
+      (X64.lts (fixImage envAccProg (fixOut envAccProg))).final t :=
+  fix_runs envAcc_good (n := 28) (sc := [callMain, .ret 0 [.write 0x1FFC8 5, .read 0x1FFC8 5]]) (by decide +kernel)
 
 end VerifiedCC.Spike.CodegenProof

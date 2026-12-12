@@ -174,7 +174,7 @@ theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
     | .fault f, h =>
       have hst : StackAccessAt I s.pc := fun c hc i' hi => by
         rw [hG.exe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]; exact (hF f (h.2.1 f rfl)).2
-      exact ⟨_, .guard hni hsz hst ho (hF f (h.2.1 f rfl)).1⟩
+      exact ⟨_, .guard hni hsz ho (hF f (h.2.1 f rfl)).1 (hst.fault _ _)⟩
     | .unimplemented m, h => exact absurd rfl (h.2.2 m)
   · exact Or.inr hF
 

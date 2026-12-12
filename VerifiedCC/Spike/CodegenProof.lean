@@ -649,7 +649,7 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
     cases h : byte (stackMem 0x11000 0xF000) a with
     | none => rfl
     | some => rw [h] at this; cases this
-  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega), Or.inl (by decide)⟩
+  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega), Or.inl (by decide), by decide⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega

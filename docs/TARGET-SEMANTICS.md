@@ -62,6 +62,10 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   excused as exhaustion at an address the image maps as code.
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
   around the address space).
+- **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
+  without it an inverted stack range, `top < stackLo`, satisfied the
+  separation condition while executable code lay inside the declared
+  guard.)
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -88,19 +92,33 @@ Steps:
   below `guardLo` and runs into the guard is a guard fault, and one whose
   first unmapped byte lies outside the guard is not. This is the only permitted fault.
   Stack exhaustion must be witnessed by an actual stack access or probe
-  (PLAN.md, *Finite stack*), so `StackAccessAt I pc` requires every
-  instruction at `pc` to be a stack access (`StackInstr`): at the 64-bit
-  address size, either
+  (PLAN.md, *Finite stack*), so `StackFaultAt I pc rsp f` requires, of
+  every instruction at `pc`, that the faulting access is a stack access:
+  either the instruction is a stack access whatever it touches
+  (`StackInstr`): at the 64-bit address size,
   - `push` or `pop`, whose memory operand, if any, is on the stack;
   - `call` with a direct (`rel`) or register target, or `ret`; or
   - `mov`, `cmp` or `test` with at least one memory operand, every memory
     operand on the stack;
 
   where a memory operand is on the stack when its base is `rsp` and it has
-  no index (any displacement). An unmapped access in the guard by any
-  other instruction (for example a load through another register) leaves
-  the machine stuck. The generator's probe `cmp byte [rsp], 0` and its
-  `call`s qualify.
+  no index (any displacement); or the fault is that of the instruction's
+  implicit stack access (`ImplicitStackFault`), at the 64-bit address size
+  and whatever the explicit operand:
+  - `push` of `n` bytes: an unmapped store at `rsp - n`;
+  - `call`: an unmapped store at `rsp - 8` (the return address);
+  - `pop`: an unmapped load at `rsp`;
+
+  where `rsp` is its value before the instruction. The fault's kind (load
+  or store) and base address identify the access, so for `call [rax]` a
+  fault of the return-address push is a stack access while a fault of the
+  load of `[rax]` is not, and likewise for the explicit operand of
+  `push [m]` (a load) and `pop [m]` (a store). (Fourth spike review: the
+  whole instruction used to be classified, so `call [rax]` with `[rax]`
+  mapped and `rsp - 8` in the guard was stuck.) An unmapped access in the
+  guard by any other instruction or operand (for example a load through
+  another register) leaves the machine stuck. The generator's probe
+  `cmp byte [rsp], 0` and its `call`s qualify.
 - **extCall.** At the label of external `g` with `n` arguments, with
   `rsp + 8 ≡ 0 (mod 16)` and the direction flag clear: emit
   `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait.

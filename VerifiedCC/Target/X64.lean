@@ -41,11 +41,17 @@ the same response). Its writes must hit mapped bytes. Memory is Kraken's `DataMe
 
 A fault is a permitted outcome only for an unmapped load or store whose
 first unmapped byte (in address order from the access's base) is in the
-stack guard, `[guardLo, stackLo)`, by a stack access (`StackAccessAt`:
-every instruction at `pc` is `push`, `pop`, a direct or register `call`,
-`ret`, or a `mov`, `cmp` or `test` whose memory operands are all `rsp`-based
-with no index, at the 64-bit address size), so that exhaustion is witnessed
-by an actual stack access or probe (PLAN.md, *Finite stack*). Every
+stack guard, `[guardLo, stackLo)`, by a stack access (`StackFaultAt`), so
+that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
+*Finite stack*). The faulting access is a stack access when every
+instruction at `pc` is `push`, `pop`, a direct or register `call`, `ret`,
+or a `mov`, `cmp` or `test` whose memory operands are all `rsp`-based with
+no index, at the 64-bit address size (`StackInstr`); or when the fault is
+that of the instruction's implicit stack access (`ImplicitStackFault`): a
+store at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
+load at `rsp` by `pop`, whatever their explicit operand. So `call [rax]`
+whose return-address push faults in the guard is a permitted fault, and
+the same instruction whose load of `[rax]` faults in the guard is stuck. Every
 other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
 sized directive, and a broken calling convention leave the machine stuck.
 Requiring a sized directive at `pc` rules out silent stuttering: Kraken's
@@ -54,7 +60,8 @@ step at an address holding only labels returns the same state.
 The loader assumption `Loaded` lists what the semantics assumes of the
 initial state: the code range is not mapped as data, the guard is
 unmapped, the stack is mapped, the code range is disjoint from the guard
-and the stack, the last byte of the address space is unmapped. No step maps a byte (`Target/Loaded.lean`), so code and data stay
+and the stack, the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the
+last byte of the address space is unmapped. No step maps a byte (`Target/Loaded.lean`), so code and data stay
 disjoint.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
@@ -109,8 +116,9 @@ not data (no byte of `[codeLo, codeHi)` is mapped), the guard
 `[guardLo, stackLo)` is unmapped, the stack `[stackLo, top)` is mapped, the
 code lies outside the guard and the stack (`[codeLo, codeHi)` and
 `[guardLo, top)` are disjoint, so no instruction is fetched from the
-guard), the last byte of the address space is unmapped, and the code and
-the stack lie below `2 ^ 64`. Nothing maps a byte later (`Step.unmapped` in
+guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
+of the address space is unmapped, and the code and the stack lie below
+`2 ^ 64`. Nothing maps a byte later (`Step.unmapped` in
 `Target/Loaded.lean`), so the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   code : ∀ a, I.codeLo ≤ a → a < I.codeHi → byte s₀.data.dmem a = none
@@ -120,6 +128,7 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   top : I.top < 2 ^ 64
   last : byte s₀.data.dmem (2 ^ 64 - 1) = none
   codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
+  order : I.guardLo ≤ I.stackLo ∧ I.stackLo ≤ I.top
 
 /-- The environment's accesses, in order: a read sees the mapped byte
 (after the earlier writes), a write hits a mapped byte. -/
@@ -223,10 +232,36 @@ def StackInstr : Instr → Prop
   | .regular .W64 _ op => StackOp op
   | _ => False
 
-/-- Every instruction at `pc` is a stack access. A guard fault must be
-witnessed by one (PLAN.md, *Finite stack*). -/
+/-- Every instruction at `pc` is a stack access. -/
 def StackAccessAt (I : Image) (pc : Int64) : Prop :=
   ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → StackInstr i
+
+/-- The fault `f` is one of the implicit stack access of `i` at stack
+pointer `rsp`: for `push` and `call` (any operand), the store at
+`rsp - n` of the `n`-byte pushed value (the return address for `call`);
+for `pop` (any operand), the load at `rsp`. The fault is identified by its
+kind (load or store) and base address, so a fault of the instruction's
+explicit memory operand (the load of `push [m]` or `call [m]`, the store of
+`pop [m]`) is not one, whatever its address. -/
+def ImplicitStackFault (rsp : UInt64) : Instr → Fault → Prop
+  | .regular .W64 w (.push _), .unmappedStore _ a _ => a = rsp.toBitVec - w.bytesv
+  | .regular .W64 _ (.call _), .unmappedStore _ a _ => a = rsp.toBitVec - 8
+  | .regular .W64 _ (.pop _), .unmappedLoad _ a _ => a = rsp.toBitVec
+  | _, _ => False
+
+/-- The fault `f` of the instruction at `pc`, at stack pointer `rsp`, is
+by a stack access (PLAN.md, *Finite stack*): every instruction at `pc` is
+a stack access whatever it touches (`StackInstr`), or `f` is the fault of
+its implicit stack access (`ImplicitStackFault`). So for `call [rax]`, a
+fault of the return-address push is a stack access, a fault of the load of
+`[rax]` is not. -/
+def StackFaultAt (I : Image) (pc : Int64) (rsp : UInt64) (f : Fault) : Prop :=
+  ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i →
+    StackInstr i ∨ ImplicitStackFault rsp i f
+
+theorem StackAccessAt.fault {I : Image} {pc : Int64} (h : StackAccessAt I pc) (rsp : UInt64) (f : Fault) :
+    StackFaultAt I pc rsp f :=
+  fun d hd i hi => .inl (h d hd i hi)
 
 /-- The label at `pc`, if it is one the boundary intercepts. -/
 def Intercepted (I : Image) (pc : Int64) : Prop :=
@@ -246,7 +281,8 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       Out I.perms (Executable.step I.exe s .done) (.next s') →
       Step I (.run s ctl) none (.run s' ctl)
   | guard {s ctl f} : ¬ Intercepted I s.pc → (∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size) →
-      StackAccessAt I s.pc → Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
+      Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
+      StackFaultAt I s.pc s.data.regs.rsp f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/
   | extCall {s ctl g n} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
