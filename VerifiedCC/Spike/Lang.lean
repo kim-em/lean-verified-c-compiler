@@ -326,6 +326,16 @@ def MemOpUndefined : Stmt → Locals → Mem → Prop
   | .addrOf _ g, _, _ => genv g = none
   | .fop _ _ e₁ e₂, env, _ => evalInt env e₁ = none ∨ evalInt env e₂ = none
   | .ret e, env, _ => evalExpr env e = none
+  /- An object that cannot be placed: no placement of every block, the new
+  one included, is consistent (`Mem.Consistent`: aligned, nonzero, not
+  wrapping, disjoint from the blocks whose lifetimes overlap, agreeing
+  with the revealed addresses and the comparisons made so far). This is
+  an explicit restriction of the supported source domain, not UB from the
+  standard (PLAN.md, *Undefined behaviour must be justified*): "object too
+  large to place", either too large for the address space at all (`n +
+  blockAlign ≥ 2 ^ 64`) or with the address space exhausted by the objects
+  alive with it. -/
+  | .scope _ n _, _, m => 0 < n ∧ ¬ ∃ pl, Mem.Consistent (m.alloc n).1 pl
   | _, _, _ => False
 /-- The environment broke its contract: its accesses do (`Mem.EnvBadAccess`),
 or it calls a function that is not exported, or with the wrong arity (this
@@ -386,7 +396,8 @@ inductive Step : State → Option Event → State → Prop
   (the reasons are given with each relation in `Spike.Mem`), or an operand
   has the wrong kind or is indeterminate. -/
   | memUB {s k env stk m} : MemOpUndefined genv s env m → Step (.run s k env stk m) none .wrong
-  | scope {x n body k env stk m} : 0 < n →
+  /-- A stack object, if it can be placed (otherwise `memUB`). -/
+  | scope {x n body k env stk m} : 0 < n → (∃ pl, Mem.Consistent (m.alloc n).1 pl) →
       Step (.run (.scope x n body) k env stk m) none
         (.run body (.endScope (m.alloc n).2 k) (env.set x (.ptr (.blk (m.alloc n).2 0))) stk (m.alloc n).1)
   -- Calls.

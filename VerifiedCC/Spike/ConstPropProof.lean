@@ -443,7 +443,8 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
       rw [transf_scope] at hst hK
       dsimp only at hst hK
       cases hst with
-      | scope hn => exact ⟨_, .run (ae := ae.set x none) (hA.set_none _ _) (.endScope hK) hS, .scope hn⟩
+      | scope hn hpl => exact ⟨_, .run (ae := ae.set x none) (hA.set_none _ _) (.endScope hK) hS, .scope hn hpl⟩
+      | memUB h => exact ⟨_, .wrong, .memUB h⟩
       | _ => junk
     | call x f args =>
       simp only [transf] at hst hK
@@ -606,7 +607,8 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     | scope x n body =>
       rw [transf_scope]
       cases hst with
-      | scope hn => exact ⟨_, _, .scope hn⟩
+      | scope hn hpl => exact ⟨_, _, .scope hn hpl⟩
+      | memUB h => exact ⟨_, _, .memUB h⟩
       | _ => junk
     | call x f args =>
       simp only [transf]

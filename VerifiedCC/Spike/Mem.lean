@@ -246,6 +246,21 @@ inductive Reveal (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | fresh {blk a} : m.blocks b = some blk → blk.alive → blk.addr = none →
       ValidAddr m b blk a → Reveal m b (m.update b { blk with addr := some a }) a
 
+/-- While some placement is consistent, revealing a live block always
+succeeds (at its address in that placement). Allocation keeps a consistent
+placement (`Step.scope` requires one), so revelation, hence
+pointer-to-integer conversion of a live pointer, never fails for lack of
+room: an object that cannot be placed is rejected when it is allocated. -/
+theorem reveal_of_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) (hal : blk.alive) (hd : blk.died = none) : ∃ m' a, Reveal m b m' a := by
+  cases ha : blk.addr with
+  | some a => exact ⟨m, a, .known hb hal ha⟩
+  | none =>
+    obtain ⟨h8, hpos, hlt, -⟩ := hc.1 b blk hb
+    refine ⟨_, pl b, .fresh hb hal ha ⟨h8, hpos, hlt, fun b' blk' a' hne hb' ha' hov => ?_, pl, hc, rfl⟩⟩
+    have := hc.2.1 b b' blk blk' (Ne.symm hne) hb hb' hov (by simp [lifetimesOverlap, hd])
+    rwa [(hc.1 b' blk' hb').2.2.2 a' ha'] at this
+
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | mk {m' blk a} : Reveal m b m' a → m'.blocks b = some blk →

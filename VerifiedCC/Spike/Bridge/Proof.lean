@@ -412,8 +412,11 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         ((hle.locRel hE).set (show ValRel (extTa ta m.next (sp - alignUp n)) (m.alloc n).1
           (.ptr (.blk m.next 0)) (BitVec.ofNat 64 (sp - alignUp n)) from
           ⟨sp - alignUp n, ⟨newBlock m n, sp - alignUp n, by simp [alloc_blocks], by simp [extTa],
-          Nat.zero_le _, rfl⟩, rfl⟩) x) hP (hle.stackRel hS hK.le), .scope hn⟩
-    | scopeFault hn _ => exact Or.inr ⟨_, .fault, .scope hn⟩
+          Nat.zero_le _, rfl⟩, rfl⟩) x) hP (hle.stackRel hS hK.le), .scope hn ⟨_, hI'.consistent⟩⟩
+    | scopeFault hn _ =>
+      by_cases hpl : ∃ pl, Mem.Consistent (m.alloc n).1 pl
+      · exact Or.inr ⟨_, .fault, .scope hn hpl⟩
+      · exact Or.inl (silent_ub (.memUB ⟨hn, hpl⟩))
   | call x g args =>
     cases hst with
     | call hf hlen hfit =>
@@ -530,7 +533,7 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
     · refine Or.inr (Or.inl ⟨_, .refl _, nofun, nofun, nofun, nofun, fun l s' h => ?_⟩)
       cases h with
       | scope h => exact hn h
-      | memUB h => exact h
+      | memUB h => exact hn h.1
       | condUB h => rcases h with h | h <;> cases h
   | call x g args =>
     by_cases hc : ∃ fn, findFunc P g = some fn ∧ args.length = fn.params.length

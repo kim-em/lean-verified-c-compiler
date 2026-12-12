@@ -46,7 +46,9 @@ one of them would break here:
 * integer escapes: an integer passed to the environment, or stored in
   shared memory, shares the exposed live block whose address range
   contains it (`int_escape_shares`, `int_escape_outside`,
-  `int_word_reaches`).
+  `int_word_reaches`);
+* an object too large to place is UB at its allocation
+  (`scope_too_large`, `scope_largest_fits`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -129,7 +131,7 @@ theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ 
     [.callIn "main" [] [], .retOut 0x1FE8] (.wait [] m) := by
   apply Exists.intro
   refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
-  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt (p := .blk 0 0) rfl ⟨_, rfl, rfl⟩
     (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
@@ -289,7 +291,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   -- First iteration: block 0.
   refine Star.silent (.loopT rfl (by decide)) ?_
   refine Star.silent .seq ?_
-  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt rfl ⟨_, rfl, rfl⟩
     (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
@@ -304,7 +306,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   -- Second iteration: block 1, revealed at the same address.
   refine Star.silent (.loopT rfl (by decide)) ?_
   refine Star.silent .seq ?_
-  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt rfl ⟨_, rfl, rfl⟩
     (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
@@ -440,8 +442,8 @@ theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun 
     [.callIn "main" [] [], .retOut 42] (.wait [] m) := by
   apply Exists.intro
   refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
-  refine Star.silent (.scope (by decide)) ?_
-  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
+  refine Star.silent (.scope (by decide) (by exact ⟨fun b => if b = 0 then 0x1FE8 else 0x1FE0, consistent_of rfl (by place) (by place)⟩)) ?_
   refine Star.silent (.seq) ?_
   refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
   refine Star.silent (.skipSeq) ?_
@@ -857,5 +859,22 @@ def intWordMem : Mem :=
 theorem int_word_reaches : Mem.Reachable intWordMem [] 1 :=
   ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, rfl, rfl, rfl, by decide,
     Or.inr ⟨Mem.bytesOf 24, by decide, ⟨_, 24, rfl, rfl, rfl, rfl, by decide, by decide⟩⟩⟩⟩
+
+/-! ### Objects that cannot be placed -/
+
+/-- An object of `2 ^ 64 - 8` bytes has no placement at all (aligned,
+nonzero, one past the end representable): allocating it is the explicit
+"object too large to place" UB, and there is no `scope` step. -/
+theorem scope_too_large (genv : String → Option BlockId) (x : Var) (body : Stmt) (env : Locals) :
+    MemOpUndefined genv (.scope x (2 ^ 64 - 8) body) env Mem.empty := by
+  refine ⟨by decide, ?_⟩
+  rintro ⟨pl, hblk, -, -⟩
+  obtain ⟨h8, hpos, hlt, -⟩ := hblk 0 _ rfl
+  simp only [VerifiedCC.Spike.blockAlign] at h8 hlt
+  omega
+
+/-- An object of `2 ^ 64 - 16` bytes fits, at address 8. -/
+theorem scope_largest_fits : ∃ pl, Mem.Consistent (Mem.empty.alloc (2 ^ 64 - 16)).1 pl :=
+  ⟨fun _ => 8, consistent_of rfl (by place) (by place)⟩
 
 end VerifiedCC.Spike.Examples

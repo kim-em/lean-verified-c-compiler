@@ -308,6 +308,42 @@ every unit has executions in which the environment misbehaves. The source
 (`State.envWrong`) and the flat machine (`FState.envWrong`) have such
 states; x86 has none (the machine cannot tell).
 
+### Objects that cannot be placed
+An object that no placement can hold is UB at its allocation: "object too
+large to place" (`MemOpUndefined` for `scope`). Allocation succeeds only
+if some placement of every block, the new one included, is consistent
+(`Mem.Consistent`); that fails when the object is too large for the
+address space at all (size `≥ 2^64 - blockAlign`: the lowest valid
+address is `blockAlign` and one past the end must be representable,
+`scope_too_large`, `scope_largest_fits`), and when the objects alive with
+it, the revealed addresses and the recorded comparisons leave no room
+(a genuinely exhausted address space).
+
+*Why UB, and not a separate outcome:* PLAN.md (*Undefined behaviour must
+be justified*) admits UB that cites the standard or "is listed as an
+explicit restriction of the supported source domain". The standard has no
+clause for this (C11 5.2.4.1 only bounds the object size an implementation
+must support), so it is listed here as a restriction: programs that
+allocate objects which cannot be placed are outside the supported domain.
+A separate exhaustion behaviour would be a new kind of outcome in
+`Sem.Beh` for a case that no compiled program reaches before the target's
+own stack check (the flat machine faults first, `scopeFault`; the bridge
+uses the target placement, `Inv.consistent`, as the witness).
+
+*No hidden UB at later uses.* Previously `scope` always succeeded, and an
+unplaceable object's later pointer-to-integer conversion (or exposure, or
+passing to the environment) failed `ValidAddr` and was UB there
+(`MemOpUndefined.ptrToInt`). Now, while a consistent placement exists,
+revealing a live block always succeeds (`Mem.reveal_of_consistent`).
+Allocation establishes one, and the other steps keep it: revelation puts
+the block where the witnessing placement does, comparisons are recorded
+with an outcome some consistent placement gives (determined outcomes hold
+in every consistent placement), deallocation only ends lifetimes (no
+existing block is born after it), and the other steps change neither
+sizes, addresses, lifetimes nor constraints. This preservation is argued
+here, not proved; `reveal_of_consistent` is. So the remaining
+`ptrToInt` UB is for dangling pointers only.
+
 ### Finite stack
 The flat machine's stack grows down from `sp₀` to `stackLo`; an object
 that would reach below `stackLo` probes the guard and faults. A fault is a
@@ -502,3 +538,12 @@ Fourth review of the spike (PR #6):
   are already revealed, at their target address. `InitRel.closed` now
   also covers integers in shared initial memory, which it does for free
   (initially an exposed block is shared, `InitRel.sharedExposed`).
+* `Step.scope` succeeded for any positive size, even `2^64`, for which no
+  placement exists; the object's later pointer-to-integer conversion then
+  failed `ValidAddr` and was UB at that use, an undocumented UB case.
+  Allocation now requires a consistent placement of every block, the new
+  one included, and is otherwise the explicit, documented UB "object too
+  large to place", a restriction of the supported source domain (*Objects
+  that cannot be placed*). The bridge uses the target placement as the
+  witness; when the flat machine faults on the stack check, the source
+  either allocates or is UB. ConstProp passes the new UB through.
