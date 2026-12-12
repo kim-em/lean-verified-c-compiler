@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
-Released under the MIT licence; see LICENSE.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.Lang
 

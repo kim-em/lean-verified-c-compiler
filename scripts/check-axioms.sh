@@ -4,7 +4,9 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 status=0
-names=$(grep -v '^\s*#' scripts/main-theorems.txt | grep -v '^\s*$' || true)
+list=scripts/main-theorems.txt
+[ -r "$list" ] || { echo "check-axioms: cannot read $list" >&2; exit 2; }
+names=$(grep -v '^\s*#' "$list" | grep -v '^\s*$' || true)
 if [ -z "$names" ]; then
   echo "check-axioms: no main theorems stated yet (they arrive in milestone 3)"
 else

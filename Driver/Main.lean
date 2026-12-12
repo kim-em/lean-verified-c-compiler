@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
-Released under the MIT licence; see LICENSE.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import VerifiedCC
@@ -29,16 +29,18 @@ def versionBanner : String :=
 def die {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
-file leaves the argument as it is). -/
-partial def expandResponse (args : List String) (depth : Nat := 0) : IO (List String) := do
-  if depth > 32 then die "lean-cc: response files nested too deeply"
+file leaves the argument as it is). A file that is already being expanded
+(a cycle) is an error; there is no depth limit. -/
+partial def expandResponse (args : List String) (active : List String := []) : IO (List String) := do
   let mut out := #[]
   for a in args do
     if a.startsWith "@" && a.length > 1 then
       let path := dropS a 1
       if ← System.FilePath.pathExists path then
+        let real := (← IO.FS.realPath path).toString
+        if active.contains real then die s!"lean-cc: response file '{path}' includes itself"
         let s ← IO.FS.readFile path
-        out := out ++ (← expandResponse (splitResponse s).toList (depth + 1))
+        out := out ++ (← expandResponse (splitResponse s).toList (real :: active))
       else out := out.push a
     else out := out.push a
   return out.toList
@@ -83,10 +85,14 @@ def jsonEscape (s : String) : String :=
     else if c.toNat < 0x20 then acc ++ "\\u" ++ hex4 c.toNat
     else acc.push c) ""
 
-def writeTiming (file : String) (unit : String) (t : Timing) : IO Unit := do
+/-- One JSON line per invocation. Passes named `host:…` are stages
+delegated to the host toolchain (wall time of the child process); the peak
+memory is this process's own and excludes children. -/
+def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
-  let line := s!"\{\"unit\":\"{jsonEscape unit}\",\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
+  let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
+  let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
   let h ← IO.FS.Handle.mk file .append
   h.putStr line
 
@@ -98,17 +104,13 @@ def stem (p : String) : String :=
   | none => base
 
 /-- Compile one compilable input to assembly text. -/
-def compileToAsm (o : Options) (i : Input) : IO String := do
+def compileToAsm (ref : IO.Ref Timing) (i : Input) : IO String := do
   match i.lang with
   | .fixture =>
     let some tu := Fixture.registry.lookup i.path
       | die s!"lean-cc: unknown fixture '{i.path}' (known: {Fixture.registry.map (·.1)})"
-    let ref ← IO.mkRef ({} : Timing)
-    let r ← timed ref "placeholder-backend" (IO.lazyPure fun _ => Backend.compileUnit tu)
-    match r with
-    | .ok s =>
-      if let some f := o.timeReport then writeTiming f i.path (← ref.get)
-      return s
+    match ← timed ref s!"placeholder-backend:{i.path}" (IO.lazyPure fun _ => Backend.compileUnit tu) with
+    | .ok s => return s
     | .error e => die s!"lean-cc: {i.path}: {e}"
   | .c | .cpp_output =>
     die s!"lean-cc: {i.path}: compiling C requires lean-c-frontend, which is not yet available; milestone 1 compiles only the hand-built fixtures (--fixture=NAME)"
@@ -134,34 +136,82 @@ def answerQuery : Query → IO Unit
   | .printFileName f => do let _ ← run "gcc" #[s!"-print-file-name={f}"] false
   | .printProgName p => do let _ ← run "gcc" #[s!"-print-prog-name={p}"] false
 
-def preprocess (o : Options) : IO Unit := do
-  let ins := o.inputs
+/-- Arguments common to every host preprocessing step. -/
+def cppCommon (o : Options) : Array String :=
+  o.cppFlags ++ o.cppArgs ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+
+def hostRun (ref : IO.Ref Timing) (o : Options) (stage : String) (args : Array String) : IO Unit :=
+  timed ref s!"host:{stage}" (runOrDie "gcc" args o.verbose)
+
+def preprocess (ref : IO.Ref Timing) (o : Options) : IO Unit := do
+  -- Only these produce preprocessor output; others (objects, …) are unused, as in GCC.
+  let ins := o.inputs.filter fun i => i.lang == .c || i.lang == .asmCpp || i.lang == .cpp_output
   if ins.isEmpty then die "lean-cc: no input files"
   if o.output.isSome && ins.size > 1 && !o.depsOnly then
     die "lean-cc: cannot specify -o with -E and multiple files"
   for i in ins do
-    let mut args := #["-E"] ++ o.cppArgs
-    if let some s := o.std then args := args.push s!"-std={s}"
-    args := args ++ #["-x", langFlag i.lang, i.path]
+    let mut args := #["-E"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path]
     if let some out := o.output then args := args ++ #["-o", out]
-    runOrDie "gcc" args o.verbose
+    hostRun ref o "preprocess" args
 
-def driver (o : Options) : IO Unit := do
-  for q in o.queries do answerQuery q
-  if !o.queries.isEmpty && o.inputs.isEmpty then return
-  if o.mode == .preprocess || o.depsOnly then return (← preprocess o)
+/-- Dependency options for a preprocessed input compiled to a temporary
+object in link mode, chosen as GCC chooses them, never from the temporary
+object: the file is `OUT.d` with `-o OUT`, else `a-STEM.d`; the target is
+`OUT`, else `STEM.o`, quoted for Make (`-MQ`). A user's `-MF`, `-MT` or
+`-MQ` is kept. -/
+def linkModeDeps (o : Options) (stemName : String) : Array String :=
+  let wantsDeps := o.cppArgs.contains "-MD" || o.cppArgs.contains "-MMD"
+  if !wantsDeps then #[] else
+    let file := match o.output with
+      | some out => #["-MF", (match (System.FilePath.mk out).extension with
+          | some _ => (System.FilePath.mk out |>.withExtension "d").toString
+          | none => out ++ ".d")]
+      | none => #["-MF", s!"a-{stemName}.d"]
+    let target := match o.output with
+      | some out => out
+      | none => stemName ++ ".o"
+    (if o.cppArgs.contains "-MF" then #[] else file) ++
+      (if o.cppArgs.contains "-MT" || o.cppArgs.contains "-MQ" then #[] else #["-MQ", target])
+
+/-- Refuse an output path that is also an input (GCC refuses this too);
+otherwise a link could overwrite its own source. -/
+def checkOutputNotInput (o : Options) : IO Unit := do
+  let some out := o.output | return
+  if out == "-" || !(← System.FilePath.pathExists out) then return
+  let outReal ← IO.FS.realPath out
+  for i in o.inputs do
+    if i.lang != .fixture && (← System.FilePath.pathExists i.path) then
+      if (← IO.FS.realPath i.path) == outReal then
+        die s!"lean-cc: input file '{i.path}' is the same as output file"
+
+/-- Write assembly to a file, or to standard output for `-o -`. -/
+def writeOut (path : String) (s : String) : IO Unit :=
+  if path == "-" then IO.print s else IO.FS.writeFile path s
+
+def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
+  -- Informational queries are answered and nothing is compiled, as in GCC.
+  if !o.queries.isEmpty then
+    for q in o.queries do answerQuery q
+    return
+  checkOutputNotInput o
+  if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
-  if ins.isEmpty then die "lean-cc: no input files"
+  -- In link mode, `-l` arguments alone are inputs too.
+  if ins.isEmpty && (o.mode != .link || o.items.isEmpty) then die "lean-cc: no input files"
   let tmp ← mkTempDir
   try
     match o.mode with
     | .assemble =>
-      if o.output.isSome && (ins.filter isCompilable).size > 1 then
+      let outs := ins.filter fun i => isCompilable i || i.lang == .asmCpp
+      if o.output.isSome && outs.size > 1 then
         die "lean-cc: cannot specify -o with -S and multiple files"
-      for i in ins do
+      for i in outs do
         if isCompilable i then
-          let s ← compileToAsm o i
-          IO.FS.writeFile (o.output.getD (stem i.path ++ ".s")) s
+          writeOut (o.output.getD (stem i.path ++ ".s")) (← compileToAsm ref i)
+        else
+          -- As with GCC, `-S` on assembly with preprocessing preprocesses it
+          -- to standard output (GCC ignores `-o` here).
+          hostRun ref o "preprocess" (#["-E"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path])
     | .compile =>
       let objs := ins.filter fun i => isCompilable i || i.lang == .asm || i.lang == .asmCpp
       if o.output.isSome && objs.size > 1 then
@@ -169,13 +219,13 @@ def driver (o : Options) : IO Unit := do
       for i in objs do
         let out := o.output.getD (stem i.path ++ ".o")
         if isCompilable i then
-          let s ← compileToAsm o i
           let asmFile := tmp ++ "/" ++ stem i.path ++ ".s"
-          IO.FS.writeFile asmFile s
-          runOrDie "gcc" #["-c", "-x", "assembler", asmFile, "-o", out] o.verbose
+          IO.FS.writeFile asmFile (← compileToAsm ref i)
+          hostRun ref o "assemble" #["-c", "-x", "assembler", asmFile, "-o", out]
         else
-          runOrDie "gcc" (#["-c"] ++ o.cppArgs ++ #["-x", langFlag i.lang, i.path, "-o", out]) o.verbose
+          hostRun ref o "assemble" (#["-c"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path, "-o", out])
     | _ =>
+      let out := o.output.getD "a.out"
       let mut linkArgs : Array String := #[]
       let mut n := 0
       for it in o.items do
@@ -183,22 +233,21 @@ def driver (o : Options) : IO Unit := do
         | .arg a => linkArgs := linkArgs.push a
         | .input i =>
           if isCompilable i then
-            let s ← compileToAsm o i
             let asmFile := tmp ++ s!"/{n}-{stem i.path}.s"
             let objFile := tmp ++ s!"/{n}-{stem i.path}.o"
             n := n + 1
-            IO.FS.writeFile asmFile s
-            runOrDie "gcc" #["-c", "-x", "assembler", asmFile, "-o", objFile] o.verbose
+            IO.FS.writeFile asmFile (← compileToAsm ref i)
+            hostRun ref o "assemble" #["-c", "-x", "assembler", asmFile, "-o", objFile]
             linkArgs := linkArgs.push objFile
           else if i.lang == .asm || i.lang == .asmCpp then
             let objFile := tmp ++ s!"/{n}-{stem i.path}.o"
             n := n + 1
-            runOrDie "gcc" (#["-c"] ++ o.cppArgs ++ #["-x", langFlag i.lang, i.path, "-o", objFile]) o.verbose
+            hostRun ref o "assemble"
+              (#["-c"] ++ cppCommon o ++ linkModeDeps o (stem i.path) ++ #["-x", langFlag i.lang, i.path, "-o", objFile])
             linkArgs := linkArgs.push objFile
           else
             linkArgs := linkArgs.push i.path
-      let out := o.output.getD "a.out"
-      runOrDie "gcc" (linkArgs ++ #["-o", out]) o.verbose
+      hostRun ref o "link" (linkArgs ++ #["-o", out])
   finally
     IO.FS.removeDirAll tmp
 
@@ -207,7 +256,12 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     match parse args with
     | .error e => IO.eprintln e; return 1
-    | .ok o => driver o; return 0
+    | .ok o =>
+      let ref ← IO.mkRef ({} : Timing)
+      try driver ref o
+      finally
+        if let some f := o.timeReport then writeTiming f args (← ref.get)
+      return 0
   catch e =>
     IO.eprintln (toString e)
     return 1

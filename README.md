@@ -42,4 +42,4 @@ scripts/check-axioms.sh    # #print axioms of the main theorems (none stated yet
 
 ## Licence
 
-MIT; see `LICENSE`.
+Apache License 2.0; see `LICENSE` and `NOTICE`.

@@ -1,4 +1,4 @@
-/* Two-translation-unit fixture, unit B (original work, MIT).
+/* Two-translation-unit fixture, unit B (original work, Apache-2.0).
    The hand-built AST in VerifiedCC/Skeleton/Fixture.lean must stay in
    step with this file. */
 int counter = 5;

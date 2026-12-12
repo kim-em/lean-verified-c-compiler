@@ -22,7 +22,7 @@ and only to commits on the producer's `main` with green CI.
 | `lean-c-frontend` | `github.com/kim-em/lean-c-frontend` | — | not yet depended on (no code published) |
 | `lean-x86-float` | `github.com/kim-em/lean-x86-float` | — | not yet depended on (no code published) |
 | `lean-x86-64-asm` | `github.com/kim-em/lean-x86-64-asm` | — | not yet depended on (no code published) |
-| Kraken | branch `bump/v4.37.0-rc2` of `github.com/kim-em/kraken` | `75260379d082e8ceb7d87a13bfc7427e9c615609` | pinned in `lakefile.toml`; only `Kraken.X64.*` and `Kraken.OmniSemantics` are built (Kraken's test modules use relative paths and are not imported) |
+| Kraken | branch `bump/v4.37.0-rc2` of `github.com/kim-em/kraken` | `75260379d082e8ceb7d87a13bfc7427e9c615609` | pinned in `lakefile.toml`; only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
 `v4.37.0-rc2` or later, switch back to upstream `main`.
