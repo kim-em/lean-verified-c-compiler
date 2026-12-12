@@ -3,3 +3,4 @@
 /.cache/
 /tests/out/
 /.claude/
+__pycache__/
