@@ -1,0 +1,205 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Kraken.X64.Semantics
+import VerifiedCC.Target.Lift
+import VerifiedCC.Spike.Lang
+
+/-!
+# An open x86-64 process (spike)
+
+The compiled unit runs inside a SysV x86-64 process whose other code (the
+environment) is not modelled instruction by instruction. Instructions of the
+unit are Kraken's (`Executable.step`, lifted by `Target.Out`). The boundary
+with the environment is the SysV calling convention:
+
+* **Calls out.** Control reaching the address of an external function's
+  label is a call to the environment. It emits `extCall g args`, with the
+  arguments taken from `rdi, rsi, rdx, rcx, r8, r9` (at most six integer
+  arguments in the spike). The stack must be aligned as the ABI requires
+  (`rsp + 8` a multiple of 16, the return address on top) and the direction
+  flag clear, or the machine is stuck.
+* **Returns from the environment.** The environment answers with
+  `extRet v reads writes`. `rax` becomes `v`; the callee-saved registers
+  (`rbx, rbp, r12–r15`) keep their values; every other register, flag and
+  vector register may hold anything; the return address is popped. Besides
+  its listed writes, the environment may have used the free stack below the
+  call's stack pointer, so those bytes may hold anything.
+* **Calls in.** The environment may call an exported function with
+  `callIn f args reads writes`, with its own choice of stack pointer below
+  the bound (the pending call's stack pointer, or the top of the stack), the
+  return address of `envRet` pushed, and any values in the other registers.
+* **Returns to the environment.** Reaching `envRet` returns to the
+  environment, emitting `retOut rax`; the callee-saved registers and the
+  stack pointer must be as the environment left them, or the machine is
+  stuck.
+
+The environment's reads must see mapped bytes. Its writes must hit mapped
+bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
+
+A fault is a permitted outcome only for an access in the stack guard,
+`[guardLo, stackLo)`, which is unmapped (PLAN.md, *Finite stack*). Every
+other fault, an unimplemented instruction, a jump to an address with no
+directive, and a broken calling convention leave the machine stuck.
+
+This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
+describe; that document and the definitions it describes wait for human
+review.
+-/
+
+namespace VerifiedCC.Target.X64
+
+open VerifiedCC.Sem
+open VerifiedCC.Spike (Event Reads Writes)
+
+
+/-- The process around the compiled unit. -/
+structure Image where
+  exe : Executable
+  /-- External functions, with their number of integer arguments. Each has
+  a label in `exe` at an address of its own that holds no instruction. -/
+  extern : Label → Option Nat
+  /-- The functions the environment may call. -/
+  exported : Label → Prop
+  /-- The label of the return address the environment pushes. -/
+  envRet : Label
+  /-- Executable code: `[codeLo, codeHi)`. -/
+  codeLo : Nat
+  codeHi : Nat
+  /-- The guard `[guardLo, stackLo)` is unmapped; the stack is
+  `[stackLo, top)`. -/
+  guardLo : Nat
+  stackLo : Nat
+  top : Nat
+
+def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
+
+/-- Execute permission covers the code; every mapped byte is readable and
+writable (the spike has no read-only data). -/
+def Image.perms (I : Image) : Perms where
+  read _ := True
+  write _ := True
+  exec span := I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.upper.toBitVec.toNat ≤ I.codeHi
+
+/-- The byte at an address, if mapped. -/
+def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
+  if a < 2 ^ 64 then (m.get? (BitVec.ofNat 64 a)).map (·.toBitVec) else none
+
+def ReadsOK (m : DataMem) (r : Reads) : Prop := ∀ av ∈ r, byte m av.1 = some av.2
+
+/-- The environment's writes hit mapped bytes and are applied in order. -/
+inductive ApplyWrites : DataMem → Writes → DataMem → Prop
+  | nil {m} : ApplyWrites m [] m
+  | cons {m a v w m'} : (byte m a).isSome →
+      ApplyWrites (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) w m' →
+      ApplyWrites m ((a, v) :: w) m'
+
+/-- Memory after the environment had control: its writes, and anything in
+the free stack below `bound`, with the same bytes mapped. -/
+def EnvMem (I : Image) (bound : Nat) (m : DataMem) (w : Writes) (m' : DataMem) : Prop :=
+  ∃ mw, ApplyWrites m w mw ∧
+    ∀ a, (¬ (I.stackLo ≤ a ∧ a < bound) → byte m' a = byte mw a) ∧
+      (I.stackLo ≤ a ∧ a < bound → (byte m' a).isSome = (byte mw a).isSome)
+
+/-- The registers the callee preserves, and the stack pointer. -/
+structure Saved where
+  rbx : UInt64
+  rbp : UInt64
+  r12 : UInt64
+  r13 : UInt64
+  r14 : UInt64
+  r15 : UInt64
+  rsp : UInt64
+
+def Saved.Holds (sv : Saved) (r : Reg64s) : Prop :=
+  r.rbx = sv.rbx ∧ r.rbp = sv.rbp ∧ r.r12 = sv.r12 ∧ r.r13 = sv.r13 ∧
+    r.r14 = sv.r14 ∧ r.r15 = sv.r15 ∧ r.rsp = sv.rsp
+
+def Saved.of (r : Reg64s) : Saved := ⟨r.rbx, r.rbp, r.r12, r.r13, r.r14, r.r15, r.rsp⟩
+
+/-- Who is waiting for a return. -/
+inductive Ctl where
+  /-- The unit called the environment; `sv` is as at the call. -/
+  | ext (sv : Saved)
+  /-- The environment called the unit; on return `sv` must hold. -/
+  | env (sv : Saved)
+
+inductive XState where
+  | run (s : MachineState) (ctl : List Ctl)
+  /-- The environment has control. -/
+  | wait (s : MachineState) (ctl : List Ctl)
+  /-- A guard-page fault. -/
+  | fault
+
+/-- The integer argument registers, in order. -/
+def argRegs (r : Reg64s) : List (BitVec 64) :=
+  [r.rdi.toBitVec, r.rsi.toBitVec, r.rdx.toBitVec, r.rcx.toBitVec, r.r8.toBitVec, r.r9.toBitVec]
+
+/-- The stack the environment may use when it has control. -/
+def bound (I : Image) : List Ctl → Nat
+  | .ext sv :: _ => sv.rsp.toNat
+  | _ => I.top
+
+/-- Faults the target may have: an access in the guard. -/
+def GuardFault (I : Image) : Fault → Prop
+  | .unmappedLoad a | .unmappedStore a => I.guardLo ≤ a.toNat ∧ a.toNat < I.stackLo
+  | _ => False
+
+/-- The label at `pc`, if it is one the boundary intercepts. -/
+def Intercepted (I : Image) (pc : Int64) : Prop :=
+  I.addr I.envRet = some pc ∨ ∃ g n, I.extern g = some n ∧ I.addr g = some pc
+
+/-- Eight bytes, little-endian. -/
+def load64 (m : DataMem) (a : Nat) : Option (BitVec 64) :=
+  match byte m a, byte m (a+1), byte m (a+2), byte m (a+3),
+      byte m (a+4), byte m (a+5), byte m (a+6), byte m (a+7) with
+  | some b0, some b1, some b2, some b3, some b4, some b5, some b6, some b7 =>
+      some (b7 ++ b6 ++ b5 ++ b4 ++ b3 ++ b2 ++ b1 ++ b0)
+  | _, _, _, _, _, _, _, _ => none
+
+inductive Step (I : Image) : XState → Option Event → XState → Prop
+  /-- One instruction of the unit. -/
+  | exec {s ctl s'} : ¬ Intercepted I s.pc → I.exe.directivesAtAddress s.pc ≠ [] →
+      Out I.perms (Executable.step I.exe s .done) (.next s') →
+      Step I (.run s ctl) none (.run s' ctl)
+  | guard {s ctl f} : ¬ Intercepted I s.pc → I.exe.directivesAtAddress s.pc ≠ [] →
+      Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
+      Step I (.run s ctl) none .fault
+  /-- A call to the environment. -/
+  | extCall {s ctl g n} : I.extern g = some n → n ≤ 6 → I.addr g = some s.pc →
+      (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
+      Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
+        (.wait s (.ext (Saved.of s.data.regs) :: ctl))
+  /-- The environment returns `v`. -/
+  | extRet {s sv ctl v r w m' d' ra} : ReadsOK s.data.dmem r →
+      EnvMem I sv.rsp.toNat s.data.dmem w m' →
+      load64 m' sv.rsp.toNat = some ra →
+      d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } →
+      d'.regs.rsp = sv.rsp + 8 → d'.regs.rax = UInt64.ofBitVec v → d'.df = false →
+      Step I (.wait s (.ext sv :: ctl)) (some (.extRet v r w))
+        (.run ⟨d', Int64.ofBitVec ra⟩ ctl)
+  /-- The environment calls an exported function. -/
+  | callIn {s ctl f args r w m' d' pc ret} :
+      (∀ sv ctl', ctl ≠ .env sv :: ctl') →
+      I.exported f → I.addr f = some pc → I.addr I.envRet = some ret →
+      args.length ≤ 6 → ReadsOK s.data.dmem r →
+      EnvMem I (bound I ctl) s.data.dmem w m' →
+      (d'.regs.rsp.toNat + 8) % 16 = 0 → I.stackLo ≤ d'.regs.rsp.toNat →
+      d'.regs.rsp.toNat + 8 ≤ bound I ctl →
+      load64 m' d'.regs.rsp.toNat = some ret.toBitVec →
+      (argRegs d'.regs).take args.length = args → d'.dmem = m' → d'.df = false →
+      Step I (.wait s ctl) (some (.callIn f args r w))
+        (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } :: ctl))
+  /-- The unit returns to the environment. -/
+  | retOut {s sv ctl} : I.addr I.envRet = some s.pc → sv.Holds s.data.regs →
+      s.data.df = false →
+      Step I (.run s (.env sv :: ctl)) (some (.retOut s.data.regs.rax.toBitVec)) (.wait s ctl)
+
+def lts (I : Image) : LTS XState Event where
+  step := Step I
+  final := fun | .wait _ [] => True | _ => False
+  ub := fun _ => False
+  fault := fun | .fault => True | _ => False
+
+end VerifiedCC.Target.X64
