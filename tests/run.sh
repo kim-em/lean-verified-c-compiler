@@ -119,7 +119,7 @@ cp "$out/k.S" "$out/alias.S"
 # Queries stop the driver: nothing is compiled.
 "$cc" --version "$fx/a.c" | grep -q "^lean-cc " && pass "driver: --version with inputs only answers" || fail "driver: --version with inputs"
 # -E ignores inputs that produce no preprocessor output.
-"$cc" -E -I"$out" "$out/p.c" "$out/gcc-a.o" -o "$out/p.i" 2>/dev/null && grep -q "int x = 41;" "$out/p.i" \
+"$cc" -E -I"$out" "$out/p.c" "$out/two-unit/gcc-a.o" -o "$out/p.i" 2>/dev/null && grep -q "int x = 41;" "$out/p.i" \
   && pass "driver: -E -o with an object input" || fail "driver: -E with object"
 # -S -o - writes to standard output.
 "$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
