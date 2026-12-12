@@ -35,7 +35,14 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
   stored in memory and reloaded whole after another copy picked the second
   block shares that pick, so subtracting from it has no normal successor;
 * `ret_local_top` (`Step.retTop`): returning the address of a local object
-  to the environment converts it while the object is alive.
+  to the environment converts it while the object is alive;
+* `call_undef_arg_only_ub` (`Step.call`): a call passing an uninitialised
+  variable has only the UB step, even to a function that ignores its
+  parameter (`call_undef_arg_ub`: that step exists; `call_int_arg_steps`:
+  the same call with an integer argument is defined); `ret_mixed_only_ub`
+  (`Step.ret`): returning a partly indeterminate value into the unit has
+  only the UB step; `copy_undef_defined`: copying an uninitialised variable
+  stays defined.
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -349,5 +356,63 @@ theorem ret_local_top (fm : FloatModel) (P : Prog) (genv : String → Option Blo
     simp [m, Mem.alloc, Mem.update, Mem.empty, hne'] at h'
   exact ⟨_, _, .retTop rfl (by simp) (.ptr (p := .blk 0 0) (.blk hb (by decide)
     (.mk (blk := { liveBlk with addr := some 8 }) (.fresh hb rfl rfl hva) (by simp [Mem.update]))) .nil)⟩
+
+/-! ### Indeterminate arguments and results -/
+
+/-- A function that ignores its one parameter. -/
+def ignoreProg : Prog := { funcs := [("f", { params := ["a"], body := .ret (.const 0) })], globals := [] }
+
+/-- Passing an uninitialised variable to a function of the unit is
+undefined, whatever the program and even if the callee ignores it: the
+only step is to UB. -/
+theorem call_undef_arg_only_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (k : Cont) (stk : List Frame) (m : Mem) (e : Option Event) (s : State) :
+    Step fm P genv (.run (.call "r" "f" [.var "u"]) k (fun _ => .undef) stk m) e s → s = .wrong := by
+  intro h
+  cases h with
+  | memUB => rfl
+  | condUB hs => rcases hs with hs | hs <;> cases hs
+  | callUB => rfl
+  | callArgUB => rfl
+  | call _ hargs _ hdet =>
+    simp only [List.mapM_cons, List.mapM_nil, evalExpr] at hargs
+    cases hargs
+    exact absurd trivial (hdet .undef (by simp))
+
+/-- The UB step exists. -/
+theorem call_undef_arg_ub (fm : FloatModel) (genv : String → Option BlockId) (m : Mem) :
+    Step fm ignoreProg genv (.run (.call "r" "f" [.var "u"]) .stop (fun _ => .undef) [] m) none .wrong :=
+  .callArgUB (vs := [.undef]) rfl ⟨_, List.mem_singleton_self _, trivial⟩
+
+/-- With an integer argument, the same call is defined. -/
+theorem call_int_arg_steps (fm : FloatModel) (genv : String → Option BlockId) (m : Mem) :
+    ∃ s, s ≠ .wrong ∧
+      Step fm ignoreProg genv (.run (.call "r" "f" [.const 3]) .stop (fun _ => .undef) [] m) none s := by
+  refine ⟨_, ?_, .call rfl (vs := [.int 3]) rfl rfl (by simp [Val.Indet])⟩
+  exact nofun
+
+/-- Returning a partly indeterminate value to a caller in the unit is
+undefined: the only step is to UB. -/
+theorem ret_mixed_only_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (bs : List AByte) (k k' : Cont) (env' : Locals) (stk : List Frame) (m : Mem) (e : Option Event) (s : State) :
+    Step fm P genv (.run (.ret (.var "u")) k (fun _ => .mixed bs) (.internal "r" k' env' :: stk) m) e s →
+      s = .wrong := by
+  intro h
+  cases h with
+  | memUB => rfl
+  | condUB hs => rcases hs with hs | hs <;> cases hs
+  | retUB => rfl
+  | retTopUB => rfl
+  | retTop _ hni => exact absurd rfl (hni _ _ _ _)
+  | ret hv _ hdet =>
+    simp only [evalExpr] at hv
+    cases hv
+    exact absurd trivial hdet
+
+/-- Copying an uninitialised variable is defined. -/
+theorem copy_undef_defined (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (m : Mem) :
+    Step fm P genv (.run (.assign "x" (.var "u")) .stop (fun _ => .undef) [] m) none
+      (.run .skip .stop (Locals.set (fun _ => .undef) "x" .undef) [] m) :=
+  .assign rfl
 
 end VerifiedCC.Spike.SemTests

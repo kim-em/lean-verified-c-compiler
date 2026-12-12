@@ -461,15 +461,18 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
     | call x f args =>
       simp only [transf] at hst hK
       cases hst with
-      | call hf hargs hlen =>
+      | call hf hargs hlen hdet =>
         rw [findFunc_transf] at hf
         obtain ⟨fn, hfn, rfl⟩ := Option.map_eq_some_iff.1 hf
         rw [mapM_simp hA] at hargs
         exact ⟨_, .run (ae := AEnv.top) (s := fn.body) (Agree.top _) .stop (.cons (.internal hA hK) hS),
-          .call hfn hargs hlen⟩
+          .call hfn hargs hlen hdet⟩
       | callUB h =>
         exact ⟨_, .wrong, .callUB fun fn hfn vs hvs =>
           h (transfFunc fm fn) (by rw [findFunc_transf, hfn]; rfl) vs (by rw [mapM_simp hA]; exact hvs)⟩
+      | callArgUB hargs hind =>
+        rw [mapM_simp hA] at hargs
+        exact ⟨_, .wrong, .callArgUB hargs hind⟩
       | _ => junk
     | ext x f args =>
       simp only [transf] at hst hK
@@ -517,10 +520,11 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
     | ret e =>
       simp only [transf] at hst hK
       cases hst with
-      | ret hv hint =>
+      | ret hv hint hdet =>
         refine ⟨_, .ret hS, ?_⟩
         rw [hK.scopes]
-        exact .ret (by rwa [evalExpr_simp hA] at hv) (hS.isInt hint)
+        exact .ret (by rwa [evalExpr_simp hA] at hv) (hS.isInt hint) hdet
+      | retUB hv hint hind => exact ⟨_, .wrong, .retUB (by rwa [evalExpr_simp hA] at hv) (hS.isInt hint) hind⟩
       | retTop hv hni ha =>
         refine ⟨_, .ret hS, ?_⟩
         rw [hK.scopes]
@@ -630,9 +634,10 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     | call x f args =>
       simp only [transf]
       cases hst with
-      | call hf hargs hlen =>
+      | call hf hargs hlen hdet =>
         exact ⟨_, _, .call (fn := transfFunc fm _) (by rw [findFunc_transf, hf]; rfl)
-          (by rw [mapM_simp hA]; exact hargs) hlen⟩
+          (by rw [mapM_simp hA]; exact hargs) hlen hdet⟩
+      | callArgUB hargs hind => exact ⟨_, _, .callArgUB (by rw [mapM_simp hA]; exact hargs) hind⟩
       | callUB h =>
         refine ⟨_, _, .callUB fun fn hfn vs hvs => ?_⟩
         rw [findFunc_transf] at hfn
@@ -670,7 +675,8 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     | ret e =>
       simp only [transf]
       cases hst with
-      | ret hv hint => exact ⟨_, _, .ret (by rwa [evalExpr_simp hA]) (hS.isInt' hint)⟩
+      | ret hv hint hdet => exact ⟨_, _, .ret (by rwa [evalExpr_simp hA]) (hS.isInt' hint) hdet⟩
+      | retUB hv hint hind => exact ⟨_, _, .retUB (by rwa [evalExpr_simp hA]) (hS.isInt' hint) hind⟩
       | retTop hv hni ha => exact ⟨_, _, .retTop (by rwa [evalExpr_simp hA]) (hS.noInt' hni) ha⟩
       | retTopUB hv hni ha => exact ⟨_, _, .retTopUB (by rwa [evalExpr_simp hA]) (hS.noInt' hni) ha⟩
       | memUB h => exact ⟨_, _, .memUB (by simpa [MemOpUndefined, evalExpr_simp hA] using h)⟩

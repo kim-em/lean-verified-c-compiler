@@ -423,6 +423,9 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       cases hv : args.mapM (evalExpr env) with
       | none => exact Or.inl (silent_ub (.callUB fun fn _ vs hvs => by rw [hv] at hvs; cases hvs))
       | some vs =>
+        by_cases hind : ∃ v ∈ vs, v.Indet
+        · exact Or.inl (silent_ub (.callArgUB hv hind))
+        have hdet : ∀ v ∈ vs, ¬ v.Indet := fun v hm hi => hind ⟨v, hm, hi⟩
         have hlr := mapM_rel hE args vs hv
         have ho := hLo.ovh_align g
         have hfb : frameBase sp ≤ sp ∧ frameBase sp % 16 = 0 := by unfold frameBase; omega
@@ -430,11 +433,15 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         exact Or.inr ⟨_, .run (hI.lower hsp₀ (by omega)) (by omega) hG
           (.stop (by omega) hfb.1 hsp (hI.clear hsp₀)) (bindParams_rel hlr)
           (fun _ _ _ _ h => by cases h) (.internal hK hE hP hS),
-          .call hf hv (by rw [mapM_length hv, hlen])⟩
+          .call hf hv (by rw [mapM_length hv, hlen]) hdet⟩
     | callFault hf hlen _ =>
       cases hv : args.mapM (evalExpr env) with
       | none => exact Or.inl (silent_ub (.callUB fun fn _ vs hvs => by rw [hv] at hvs; cases hvs))
-      | some vs => exact Or.inr ⟨_, .fault, .call hf hv (by rw [mapM_length hv, hlen])⟩
+      | some vs =>
+        by_cases hind : ∃ v ∈ vs, v.Indet
+        · exact Or.inl (silent_ub (.callArgUB hv hind))
+        exact Or.inr ⟨_, .fault, .call hf hv (by rw [mapM_length hv, hlen])
+          (fun v hm hi => hind ⟨v, hm, hi⟩)⟩
   | ret e =>
     cases hst with
     | ret hfm =>
@@ -445,10 +452,12 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         have hfr := hK.frame
         have hIf := hI.frameMem (hfr.2.2.2.2.mono (Nat.le_refl _) hfr.2.2.1) hfm
         by_cases hint : ∃ x k' env' s, stk = .internal x k' env' :: s
-        · obtain ⟨hI', hle⟩ := freeScopes k hK hIf hsp hS.le
+        · by_cases hind : v.Indet
+          · exact Or.inl (silent_ub (.retUB hv hint hind))
+          obtain ⟨hI', hle⟩ := freeScopes k hK hIf hsp hS.le
           rw [hK.base_eq]
           exact Or.inr ⟨_, .ret hI' (hK.aligned hsp) (hle.globOK hG) (hle.valRel hvw)
-            (hle.stackRel hS (Nat.le_refl _)), .ret hv hint⟩
+            (hle.stackRel hS (Nat.le_refl _)), .ret hv hint hind⟩
         · -- Returning to the environment: convert before the objects die.
           have hni : ∀ x k' env' s, stk ≠ .internal x k' env' :: s := fun x k' env' s h => hint ⟨x, k', env', s, h⟩
           by_cases hex : ∃ m₁ i, ToAbi m [v] m₁ [i]

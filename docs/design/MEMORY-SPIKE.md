@@ -133,7 +133,23 @@ Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
   value. Indeterminate values may be copied and stored (so byte-wise and
   word-wise copies of partly uninitialised objects are defined) but any
   other use — arithmetic, branching, dereferencing, passing to the
-  environment — is undefined.
+  environment, passing to or returning from a function of the unit — is
+  undefined (`Val.Indet`; `Step.callArgUB`, `Step.retUB`, as `Step.extUB`
+  and `Step.retTopUB` at the boundary). "Copied" means assigned to a local
+  variable or stored to memory; argument passing and returning are not
+  copies in this sense, although C converts arguments as if by assignment
+  (C11 6.5.2.2p4, 6.8.6.4p3). For an uninitialised local variable this is
+  the standard's rule: the spike's locals never have their address taken,
+  and reading such an automatic object while uninitialised is undefined
+  (6.3.2.1p2). For an indeterminate value loaded from memory (an `undef`
+  from a character read, or a `mixed` word) C would pass or return an
+  indeterminate value, defined if the callee or caller only copies it;
+  making that undefined is an explicit restriction of the supported
+  source domain (PLAN.md, *Undefined behaviour must be justified*), chosen
+  so that the unit's internal calls and the environment boundary treat
+  indeterminate values alike. A dangling pointer is not `Val.Indet`: it is
+  passed and returned inside the unit as a pointer, and every use of it
+  that needs its object is undefined.
 * A non-character (word) read containing an indeterminate byte yields a
   partly indeterminate value, `Val.mixed bs`, which carries its eight bytes
   read as integers (integer bytes and the bytes of exposed live pointer
@@ -262,7 +278,9 @@ of a local object is thus defined: the environment receives a dangling
 address, which it may discard (`dangling_return_spike`, `ret_local_top`).
 Returning an indeterminate value, including a pointer to an object that
 died before the `return`, is undefined (`Step.retTopUB`). Returning into
-the unit (`Step.ret`) passes the value on unconverted.
+the unit (`Step.ret`) passes the value on unconverted; returning an
+indeterminate or partly indeterminate value into the unit is undefined
+(`Step.retUB`; *Bytes and the uninitialised-read rule*).
 
 At every transfer of control to the environment,
 everything reachable from the passed values, from the exposed blocks and
@@ -780,3 +798,28 @@ Seventh review of the spike (PR #6):
   of 16 is a fresh ambiguity and subtracting one from it picks `A`
   (`Spike/SemTests.lean`; mutations `mem-commit`, `mem-bumpamb`, and
   `lang-ret-order` for the return rule). (Test only.)
+
+Ninth review of the spike (PR #6):
+
+* `Step.call` accepted an indeterminate (`undef`) or partly indeterminate
+  (`mixed`) argument, so `f(u)` with `u` uninitialised returned normally
+  when `f` ignored its parameter, and `Step.ret` passed such a result to a
+  caller in the unit, although the uninitialised-read rule allows only
+  copies and stores, and the same values were already undefined at the
+  environment boundary (`extUB`, `retTopUB`). Decision: argument passing
+  and returning into the unit are uses, not copies, so both are now
+  undefined (*Bytes and the uninitialised-read rule*, for the
+  justification and the part that is a source-domain restriction).
+  `Val.Indet` (in `Spike/Lang.lean`) is `undef` or `mixed`; `Step.call`
+  gains the premise `∀ v ∈ vs, ¬ v.Indet` and the new `Step.callArgUB`
+  goes to `wrong` when some argument value is `Val.Indet`; `Step.ret`
+  gains `¬ v.Indet` and the new `Step.retUB` goes to `wrong` when the value
+  returned into the unit is `Val.Indet`. Assignment and stores are
+  unchanged. Constant propagation passes the new premises and rules
+  through (the transformed arguments evaluate to the same values); the
+  bridge, where the flat machine has no indeterminate values, matches the
+  flat call or return with source UB (`callArgUB`, `retUB`) when a value is
+  `Val.Indet`. `call_undef_arg_only_ub`, `call_undef_arg_ub`,
+  `call_int_arg_steps`, `ret_mixed_only_ub` and `copy_undef_defined`
+  (`Spike/SemTests.lean`) check the rules; mutations `lang-call-indet` and
+  `lang-ret-indet`.

@@ -328,6 +328,14 @@ inductive ToAbi : Mem → List Val → Mem → List (BitVec 64) → Prop
   | ptr {m m₁ m' p vs a is} : Mem.PtrToInt m (m.norm p) m₁ a → ToAbi m₁ vs m' is →
       ToAbi m (.ptr p :: vs) m' (a :: is)
 
+/-- An indeterminate (`undef`) or partly indeterminate (`mixed`) value. It
+may be copied (assigned) and stored, but not otherwise used: passing it to
+a function or returning it to a caller, inside the unit or to the
+environment, is undefined. -/
+def Val.Indet : Val → Prop
+  | .undef | .mixed _ => True
+  | .int _ | .ptr _ => False
+
 def bindParams (ps : List Var) (vs : List Val) : Locals :=
   (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => .undef)
 
@@ -436,13 +444,13 @@ inductive Step : State → Option Event → State → Prop
         (.run body (.endScope (m.alloc n).2 k) (env.set x (.ptr (.blk (m.alloc n).2 0))) stk (m.alloc n).1)
   -- Calls.
   | call {x f args k env stk m fn vs} : findFunc P f = some fn → args.mapM (evalExpr env) = some vs →
-      vs.length = fn.params.length →
+      vs.length = fn.params.length → (∀ v ∈ vs, ¬ v.Indet) →
       Step (.run (.call x f args) k env stk m) none
         (.run fn.body .stop (bindParams fn.params vs) (.internal x k env :: stk) m)
   /-- Returning into the unit: the activation's objects die; the value is
   passed on as it is (a pointer to one of them is now dangling). -/
   | ret {e k env stk m v} : evalExpr env e = some v → (∃ x k' env' stk', stk = .internal x k' env' :: stk') →
-      Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))
+      ¬ v.Indet → Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))
   /-- Returning to the environment: the value is converted to its ABI bits
   (`ToAbi`, exposing a pointer's block) while the activation's objects are
   still alive, and only then do their lifetimes end. So returning the
@@ -457,11 +465,28 @@ inductive Step : State → Option Event → State → Prop
   `return` (its value is indeterminate, C11 6.2.4p2). -/
   | retTopUB {e k env stk m v} : evalExpr env e = some v → (∀ x k' env' stk', stk ≠ .internal x k' env' :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.run (.ret e) k env stk m) none .wrong
+  /-- Returning an indeterminate or partly indeterminate value into the
+  unit is undefined, as returning it to the environment is (`retTopUB`):
+  see `callArgUB`. -/
+  | retUB {e k env stk m v} : evalExpr env e = some v → (∃ x k' env' stk', stk = .internal x k' env' :: stk') →
+      v.Indet → Step (.run (.ret e) k env stk m) none .wrong
   | retInternal {v x k env stk m} : Step (.ret v (.internal x k env :: stk) m) none
       (.run .skip k (env.set x v) stk m)
   /-- A call with an unknown callee, wrong arity, or an undefined argument. -/
   | callUB {x f args k env stk m} :
       (∀ fn, findFunc P f = some fn → ∀ vs, args.mapM (evalExpr env) = some vs → vs.length ≠ fn.params.length) →
+      Step (.run (.call x f args) k env stk m) none .wrong
+  /-- Passing an indeterminate or partly indeterminate value to a function
+  of the unit is undefined, as passing it to the environment is (`extUB`).
+  The argument expression is converted as by assignment from the caller's
+  local variable (C11 6.5.2.2p4, 6.3.2.1p2: an automatic object whose address
+  is never taken, as the spike's locals are, read while uninitialised, is
+  undefined); for a value loaded from memory (`mixed`, or `undef` from a
+  character read), C would pass an indeterminate value instead, so there
+  this is an explicit restriction of the supported source domain
+  (docs/design/MEMORY-SPIKE.md, *Bytes and the uninitialised-read rule*).
+  Copying the value into a local variable or memory stays defined. -/
+  | callArgUB {x f args k env stk m vs} : args.mapM (evalExpr env) = some vs → (∃ v ∈ vs, v.Indet) →
       Step (.run (.call x f args) k env stk m) none .wrong
   -- The environment.
   | ext {x f args k env stk m vs m₁ is m'} : args.mapM (evalExpr env) = some vs →

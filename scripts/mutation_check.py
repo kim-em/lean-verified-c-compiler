@@ -229,6 +229,22 @@ MUTATIONS += [
          test=(TGTTESTS, "extRet_slot_rewritten")),
 ]
 
+# --- Ninth review, source side ---
+MUTATIONS += [
+    dict(id="lang-call-indet",
+         what="Step.call: an indeterminate argument may be passed into the unit (review 9)",
+         file=LANG,
+         hunks=[("      vs.length = fn.params.length → (∀ v ∈ vs, ¬ v.Indet) →\n",
+                 "      vs.length = fn.params.length →\n")],
+         test=(SEMTESTS, "call_undef_arg_only_ub")),
+    dict(id="lang-ret-indet",
+         what="Step.ret: an indeterminate result may be returned into the unit (review 9)",
+         file=LANG,
+         hunks=[("      ¬ v.Indet → Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))",
+                 "      Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))")],
+         test=(SEMTESTS, "ret_mixed_only_ub")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

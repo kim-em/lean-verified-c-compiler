@@ -121,4 +121,12 @@ without `--full`: 27/27 killed, 75 s):
 |---|---|---|---|---|
 | `x64-extret-reload` | X64 | `Step.extRet`: resume at the address the slot holds after the environment's accesses, not the one saved at the call (the semantics before review 8) | TargetTests `extRet_slot_rewritten` (and `extRet_resumes_saved`) | CodegenProof |
 
+Ninth review, source side (`scripts/mutation-check.sh -j 4 --full
+lang-call-indet lang-ret-indet`: 2/2 killed, 37 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lang-call-indet` | Lang | `Step.call`: no premise that the arguments are not `Val.Indet` (an uninitialised argument may be passed into the unit) | SemTests `call_undef_arg_only_ub` | Bridge/Proof, ConstPropProof |
+| `lang-ret-indet` | Lang | `Step.ret`: no premise that the value is not `Val.Indet` (an indeterminate result may be returned into the unit) | SemTests `ret_mixed_only_ub` | Bridge/Proof, ConstPropProof |
+
 Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).
