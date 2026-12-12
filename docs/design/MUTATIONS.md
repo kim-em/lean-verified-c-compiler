@@ -522,3 +522,28 @@ case).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `mem-ptrload-exposes` | Mem | `RevealPtr`: the `blk` and `amb` rules take `Expose` instead of `Reveal`, so a pointer-typed load of non-whole bytes exposes the fragments' blocks and the reload of a partly overwritten `&X` (`X` unexposed) is `&X[4]` (the semantics before review 20) | SemTests `overwrite_reload_no_access` | Bridge/Ops |
+
+Twenty-first review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 72/72 killed, 126 s; `--full` on the new ones: 5/5, 44 s).
+The review found that `Fetch` did not look at the directives Kraken runs
+before the instruction at `pc` (a nonempty `byteArray` declared with size
+zero passed, and Kraken's step returned `unimplemented`); that `Boundary`
+constrained only the labels that resolve (an external with no address, an
+exported function with no `envRet`, an exported label at no instruction
+were loaded); and that `IntToPtr.two` admitted the same block as both
+candidates (a zero-size exposed block). Each mutation replaces the new
+condition by `True`, keeping the arity. In the `--keep` logs the named
+test fails where it uses the condition: `zData_no_step` and
+`entryNoInstr_not_boundary` can no longer refute `Fetch` (the conjunct
+they apply is `True`), `extNoAddr_not_boundary` and
+`envNoAddr_not_boundary` derive only `True` from `Boundary` and the goal
+`False` stays open, and `zero_block_cast_one` can no longer refute the
+ambiguity of the block with itself.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-inert` | X64 | `Fetch`: a non-instruction directive at `pc` need not be `Inert`, so a one-byte `byteArray` declared with size zero before a NOP is fetched and the step goes to `unsupported` (the semantics before review 21) | TargetTests `zData_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+| `tgt-bnd-extaddr` | X64 | `Boundary.extAddr`: an external need not have an address | TargetTests `extNoAddr_not_boundary` | CodegenProof/Compile |
+| `tgt-bnd-envaddr` | X64 | `Boundary.envAddr`: `envRet` need not have an address when a function is exported, so `callIn` may have no step | TargetTests `envNoAddr_not_boundary` | CodegenProof/Compile |
+| `tgt-bnd-entryfetch` | X64 | `Boundary.entryFetch`: an exported function's address need not be fetchable, so the state right after `callIn` may be stuck | TargetTests `entryNoInstr_not_boundary` | CodegenProof/Compile |
+| `mem-inttoptr-distinct` | Mem | `IntToPtr.two`: the candidates need not be distinct, so casting the address of the one exposed zero-size block is also `.amb b b` (the semantics before review 21) | SemTests `zero_block_cast_one` | Bridge/Ptr, Progress |

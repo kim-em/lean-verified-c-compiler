@@ -113,8 +113,11 @@ theorem fix_good {P : Prog} {ga : String → Option Nat} {out : Output} (hc : co
 /-- The boundary's addresses hold in the image of a compiled fixture
 (`boundary_of_compile`). -/
 theorem fix_boundary {P : Prog} {ga : String → Option Nat} {out : Output} (hc : compile P ga = .ok out)
-    [WellFormedLayout out.code] : Boundary (fixImage P out) :=
+    [l : WellFormedLayout out.code]
+    (hstart : l.start.toBitVec.toNat = 0x1000) (hsize : Kraken.Program.size out.code ≤ 0x7000) :
+    Boundary (fixImage P out) :=
   boundary_of_compile hc rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
+    ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
 
 /-- The boundary as the interpreter sees it. -/
 def fixBnd (P : Prog) (out : Output) : ABnd where
@@ -523,7 +526,7 @@ outside the code, the guard and the stack. -/
 theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
   have hb := byte_globState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide, fix_boundary globOut_ok⟩
+    Or.inl (by decide), by decide, fix_boundary globOut_ok (by decide) (by decide +kernel)⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -635,7 +638,7 @@ instance shareLayout : WellFormedLayout shareOut.code where
 theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
   have hb := byte_shareState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide, fix_boundary shareOut_ok⟩
+    Or.inl (by decide), by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel)⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -966,7 +969,7 @@ instance shortLayout : WellFormedLayout shortOut.code where
 theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
   have hb := byte_shortState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide, fix_boundary shortOut_ok⟩
+    Or.inl (by decide), by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel)⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]

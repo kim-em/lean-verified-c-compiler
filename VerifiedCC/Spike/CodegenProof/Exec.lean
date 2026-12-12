@@ -32,13 +32,22 @@ def InCode (I : Image) (prog : Program) [l : WellFormedLayout prog] (k : Nat) : 
     (prog.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
 
 /-- At the address of an instruction inside the code, the image's
-directives may be fetched. -/
+directives may be fetched. The directives before the instruction at its
+address are laid out with size zero, so (by Kraken's layout sizes, the
+size of a `byteArray` its length and of a `word` its width) they are
+inert (`inert_of_size_zero`). -/
 theorem fetch_at {I : Image} {prog : Program} [l : WellFormedLayout prog] (hexe : I.exe = prog.toExecutable)
     {k : Nat} {i : Instr} (hd : prog[k]? = some (.instr i)) (hz : 0 < l.size k) (hr : InCode I prog k) :
     Fetch I (prog.toExecutable.addrOf k) := by
   rw [Fetch, hexe]
-  obtain ⟨pre, hpre, -⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
-  exact ⟨⟨_, by rw [hpre]; exact List.mem_append_right _ (List.mem_singleton_self _), ⟨i, rfl⟩, hz⟩, fun c hc _ hi => instrs_sized_at hd hz hc hi, fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
+  obtain ⟨pre, hpre, hzpre⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
+  refine ⟨⟨_, by rw [hpre]; exact List.mem_append_right _ (List.mem_singleton_self _), ⟨i, rfl⟩, hz⟩,
+    fun c hc _ hi => instrs_sized_at hd hz hc hi, fun c hc hni => ?_,
+    fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
+  rcases List.mem_append.mp (hpre ▸ hc) with hc' | hc'
+  · obtain ⟨m, d, hm, rfl, hmz⟩ := Kraken.Program.mem_of_zeroSizePrefix hpre hzpre hc'
+    exact fun s p next jmp => @inert_of_size_zero _ _ I.exe.labels _ _ hm hmz s p next jmp
+  · rw [List.mem_singleton] at hc'; subst hc'; exact absurd rfl (hni i)
 
 /-- The image is the laid-out program; every instruction lies inside the
 code, may execute and is not intercepted by the boundary. -/

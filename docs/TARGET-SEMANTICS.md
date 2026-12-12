@@ -102,7 +102,22 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   review: `Loaded` did not require them, so an image marking the exported
   `main` as external was loaded, and the environment's `callIn main` was
   followed at once by `extCall main`; `tinyMis_not_loaded` checks that
-  such an image is not loaded.)
+  such an image is not loaded.) And the boundary's labels resolve
+  (twenty-first review): every external has an address (`extAddr`); if
+  some function is exported, `envRet` has an address (`envAddr`), the
+  return address `callIn` pushes; and every exported function's label is
+  at an address whose directives may be fetched (`entryFetch`: `Fetch`),
+  so the unit's first step after `callIn` exists or records a failure.
+  Before, `Boundary` constrained only the labels that resolve: an image
+  could declare an external with no label, export a function with no
+  `envRet` (so `callIn` had no step), or export a function whose label
+  was at no instruction (so the state after `callIn` was stuck at once).
+  `extNoAddr_not_boundary`, `envNoAddr_not_boundary` and
+  `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`) check that such
+  images are not loaded. For a compiled unit the new fields are part of
+  `boundary_of_compile`, which now takes the code range (`hcode`): the
+  stubs give the addresses, and a function's label is followed at once
+  by the first instruction of its prologue (`grow`), inside the code.
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -138,14 +153,23 @@ Steps:
 - **exec.** At a `pc` that is not a boundary label and whose directives
   may be fetched (`Fetch I pc`), take any `next` outcome of
   `Executable.step`. `Fetch I pc` holds when some instruction at `pc` has a
-  nonzero size, every instruction at `pc` has a nonzero size, and every
+  nonzero size, every instruction at `pc` has a nonzero size, every other
+  directive at `pc` is inert as Kraken runs it (`Inert`: Kraken's
+  `Directive.interp` of it is its fall-through continuation, on any span,
+  data and continuations), and every
   directive at `pc` lies inside the code, its extent computed on natural
   numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken's step runs
   every directive at `pc` in order, each on its span `[pc, pc + size)`, so
   a zero-size instruction executes on the empty span `[pc, pc)`, which
   execute permission grants: a zero-size relative jump by `0` returns to
   `pc`, even when a sized instruction follows it at the same address.
-  Zero-size labels and empty data are inert and allowed. A label (or
+  Zero-size labels and empty data are inert and allowed. Kraken runs the
+  directives at `pc` whatever sizes they declare: a nonempty `byteArray`
+  (or a `word` of positive width) declared with size zero, before the
+  instruction at the same address, is run first and the step is
+  `unimplemented`; so `Fetch` asks that every non-instruction there be
+  inert as Kraken runs it, not that it have size zero (twenty-first
+  review, below). A label (or
   empty data) that claims bytes is not an instruction: Kraken runs it by
   moving on to `pc + size`, so an address holding only such directives
   has no step.
@@ -170,7 +194,17 @@ Steps:
   `0x1000` before a NOP at `0x1001` satisfied `Loaded` and stepped
   silently from the label to the NOP; `sizedLabel_no_step` checks that it
   now has no step. Compiled images satisfy it because the code proof
-  fetches only at the address of a laid-out instruction, which is sized.)
+  fetches only at the address of a laid-out instruction, which is sized.
+  Twenty-first review: `Fetch` did not look at the directives before the
+  instruction, and a one-byte `byteArray` declared with size zero before
+  a NOP at `0x1000` satisfied `Loaded` and `Fetch`, while Kraken's step
+  ran the data and returned `unimplemented`, so the machine stepped to
+  `unsupported`, not to the NOP; `zData_no_step` checks that it now has no
+  step. Compiled images satisfy the new conjunct because the directives
+  before a laid-out instruction at its address are laid out with size
+  zero, and Kraken's layout gives a `byteArray` its length and a `word`
+  its width, so they are labels, empty data or empty words, all inert
+  (`inert_of_size_zero`, in `fetch_at`).)
 - **guard.** At a `pc` as for **exec**, a refused read or write (`noRead`,
   `noWrite`) whose first unmapped byte is in the guard, by a stack access,
   steps to `fault` (`GuardFault I m`, `m` the memory at the start of the
@@ -300,8 +334,8 @@ Steps:
   `failHw` (`unimpl_unsupported`). By inspection of Kraken, no
   instruction reaches this outcome under `Fetch` and the mapping's
   permissions: Kraken reports it for data directives that execution
-  reaches (which `Fetch` excludes: every directive at `pc` but the last
-  has size zero, the sized one is an instruction, and empty data is inert)
+  reaches (which `Fetch` excludes: every directive at `pc` but the
+  instruction is inert, `Inert`)
   and for AVX loads and stores of unmapped bytes (which the permission
   check refuses first). The rule keeps the reason should another Kraken
   version add such outcomes. (Seventeenth spike review: both kinds of

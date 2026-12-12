@@ -41,10 +41,20 @@ namespace Mem
 /-! ### Well-formed memory -/
 
 /-- A well-formed memory: every block is below `next`, live blocks have not
-died, and some placement is consistent (`Consistent`). -/
+died, live blocks are not empty, and some placement is consistent
+(`Consistent`).
+
+Live blocks have a positive size (`pos`, twenty-first review): a scope
+allocates only a positive size (`Step.scope`; a zero-size object is
+undefined, `MemOpUndefined`) and the initial memory holds only the
+globals, each of positive size (`InitRel.positive`). With it, two exposed
+live blocks containing an address are the one ending there and the one
+starting there, so an integer-to-pointer cast has at most two candidates
+(`intToPtr_exists`, `Mem.IntToPtr`). -/
 structure WF (m : Mem) : Prop where
   bounded : ∀ b, m.next ≤ b → m.blocks b = none
   died : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none
+  pos : ∀ b blk, m.blocks b = some blk → blk.alive = true → 0 < blk.size
   consistent : ∃ pl, Consistent m pl
 
 theorem WF.lt_next {m : Mem} (hw : m.WF) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
@@ -117,6 +127,9 @@ theorem Shape.wf {m m' : Mem} (h : Shape m m') (hw : m.WF) (hc : ∃ pl, Consist
   died b blk' hb ha := by
     obtain ⟨blk, hb₀, -, hal, -, hd, -⟩ := h.back b blk' hb
     rw [hd]; exact hw.died b blk hb₀ (hal ▸ ha)
+  pos b blk' hb ha := by
+    obtain ⟨blk, hb₀, hs, hal, -⟩ := h.back b blk' hb
+    rw [hs]; exact hw.pos b blk hb₀ (hal ▸ ha)
   consistent := hc
 
 theorem Shape.consistent {m m' : Mem} (h : Shape m m') {pl : BlockId → Nat} (hc : Consistent m pl)
@@ -167,13 +180,16 @@ theorem reveal_pres {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
   | @fresh blk _ hb hal hna hv =>
     intro hw
     obtain ⟨-, -, -, -, pl, hc, hpl⟩ := hv
-    refine ⟨⟨fun b' hb' => ?_, fun b' x hx hxa => ?_, pl, consistent_of hc (fun b' x hx => ?_)
+    refine ⟨⟨fun b' hb' => ?_, fun b' x hx hxa => ?_, fun b' x hx hxa => ?_, pl, consistent_of hc (fun b' x hx => ?_)
       (fun b' x hx a' ha' => ?_) hc.2.2⟩, halive⟩
     · have hne : b' ≠ b := fun e => by subst e; rw [hw.bounded b' hb'] at hb; cases hb
       rw [update_ne _ _ hne]; exact hw.bounded b' hb'
     · by_cases hbb : b' = b
       · subst hbb; rw [update_self] at hx; cases hx; exact hw.died b' blk hb hxa
       · rw [update_ne _ _ hbb] at hx; exact hw.died b' x hx hxa
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; exact hw.pos b' blk hb hxa
+      · rw [update_ne _ _ hbb] at hx; exact hw.pos b' x hx hxa
     · by_cases hbb : b' = b
       · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, .inl rfl⟩
       · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, .inl rfl⟩
@@ -311,9 +327,9 @@ theorem observe_pres {m : Mem} {p q : Ptr} {r : Bool} (h : PtrEq m p q r) : Pres
   · exact hd
   · exact hc.2.2 c hc'
 
-theorem alloc_pres {m : Mem} {n : Nat} (hw : m.WF) (hc : ∃ pl, Consistent (m.alloc n).1 pl) :
+theorem alloc_pres {m : Mem} {n : Nat} (hw : m.WF) (hn : 0 < n) (hc : ∃ pl, Consistent (m.alloc n).1 pl) :
     (m.alloc n).1.WF ∧ (∀ b, m.isAlive b → (m.alloc n).1.isAlive b) ∧ (m.alloc n).1.isAlive m.next := by
-  refine ⟨⟨fun b hb => ?_, fun b blk hb hal => ?_, hc⟩, fun b ⟨blk, hb, hal⟩ => ?_, ?_⟩
+  refine ⟨⟨fun b hb => ?_, fun b blk hb hal => ?_, fun b blk hb hal => ?_, hc⟩, fun b ⟨blk, hb, hal⟩ => ?_, ?_⟩
   · have hb' : m.next + 1 ≤ b := hb
     simp only [Bridge.alloc_blocks, Nat.ne_of_gt (Nat.lt_of_succ_le hb'), ↓reduceIte]
     exact hw.bounded b (Nat.le_of_succ_le hb')
@@ -321,6 +337,10 @@ theorem alloc_pres {m : Mem} {n : Nat} (hw : m.WF) (hc : ∃ pl, Consistent (m.a
     split at hb
     · cases hb; rfl
     · exact hw.died b blk hb hal
+  · rw [Bridge.alloc_blocks] at hb
+    split at hb
+    · cases hb; exact hn
+    · exact hw.pos b blk hb hal
   · refine ⟨blk, ?_, hal⟩
     simp only [Bridge.alloc_blocks, Nat.ne_of_lt (hw.lt_next hb), ↓reduceIte]; exact hb
   · exact ⟨Bridge.newBlock m n, by simp only [Bridge.alloc_blocks, ↓reduceIte], rfl⟩
@@ -330,7 +350,7 @@ theorem free_pres {m : Mem} (hw : m.WF) {b : BlockId} {blk : Block} (hb : m.bloc
     (m.free b blk).WF ∧ ∀ b', b' ≠ b → ((m.free b blk).isAlive b' ↔ m.isAlive b') := by
   have hd := hw.died b blk hb hal
   obtain ⟨pl, hc⟩ := hw.consistent
-  refine ⟨⟨fun b' hb' => ?_, fun b' x hx hxa => ?_, pl, consistent_of hc (fun b' x hx => ?_)
+  refine ⟨⟨fun b' hb' => ?_, fun b' x hx hxa => ?_, fun b' x hx hxa => ?_, pl, consistent_of hc (fun b' x hx => ?_)
     (fun b' x hx a ha => ?_) hc.2.2⟩, fun b' hne => ?_⟩
   · have hb'' : m.next ≤ b' := hb'
     have hne : b' ≠ b := fun e => by subst e; exact absurd (hw.lt_next hb) (Nat.not_lt.2 hb'')
@@ -340,6 +360,10 @@ theorem free_pres {m : Mem} (hw : m.WF) {b : BlockId} {blk : Block} (hb : m.bloc
     split at hx
     · cases hx; cases hxa
     · exact hw.died b' x hx hxa
+  · rw [Bridge.free_blocks] at hx
+    split at hx
+    · cases hx; cases hxa
+    · exact hw.pos b' x hx hxa
   · rw [Bridge.free_blocks] at hx
     split at hx
     · cases hx; rename_i e; subst e; exact ⟨blk, hb, rfl, rfl, .inr hd⟩
@@ -374,8 +398,8 @@ theorem intToPtr_exists {m : Mem} (hw : m.WF) (v : BitVec 64) : ∃ p, IntToPtr 
         (by simp [lifetimesOverlap, hd])
       rw [e, e'] at this
       rcases this with h | h
-      · exact ⟨_, .two hcd hcd' (by omega) (by omega)⟩
-      · exact ⟨_, .two hcd' hcd (by omega) (by omega)⟩
+      · exact ⟨_, .two (Ne.symm hne) hcd hcd' (by omega) (by omega)⟩
+      · exact ⟨_, .two hne hcd' hcd (by omega) (by omega)⟩
   · exact ⟨_, .none fun b blk a hc => h0 ⟨b, blk, a, hc⟩⟩
 
 theorem reveal_blocks_ne {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) {x : BlockId} (hx : x ≠ b) :
@@ -614,9 +638,9 @@ theorem SInv.step {s : State} {l : Option Event} {s' : State} (h : Step fm P gen
   | ptrToInt _ _ hp => exact pres_inv (Mem.ptrToInt_pres hp) hs
   | intToPtr => exact pres_inv (Mem.bumpAmb_pres _) hs
   | ptrEq _ _ he => exact pres_inv (Mem.observe_pres he) hs
-  | @scope x n body k env stk m _ hpl =>
+  | @scope x n body k env stk m hn hpl =>
     obtain ⟨hw, hnd, hal⟩ := hs
-    obtain ⟨hw', hold, hnew⟩ := Mem.alloc_pres hw hpl
+    obtain ⟨hw', hold, hnew⟩ := Mem.alloc_pres hw hn hpl
     refine ⟨hw', List.nodup_cons.2 ⟨fun hm => ?_, hnd⟩, fun b hb => ?_⟩
     · obtain ⟨blk, hb, -⟩ := hal _ hm
       exact Nat.lt_irrefl _ (hw.lt_next hb)

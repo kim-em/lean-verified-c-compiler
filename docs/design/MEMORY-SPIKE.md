@@ -210,7 +210,8 @@ The spike follows TS 6010 PNVI-ae-udi here, deliberately:
   not one pointer's fragments in order) gets its provenance as by an
   integer-to-pointer cast of the integer they spell (`Decode.ptrInts`,
   `IntToPtr`): the exposed live block containing the address, or the
-  user-disambiguation ambiguity, or empty provenance;
+  user-disambiguation ambiguity between two distinct blocks (one ending
+  and one starting there; twenty-first review), or empty provenance;
 * that pointer-typed load itself exposes nothing (twentieth review). The
   fragments among its bytes stand for their integer value, so their blocks
   get an address (`RevealFrags`: revealed, not exposed), and the cast
@@ -527,8 +528,10 @@ reaches UB or the environment breaks its contract.
 
 The invariant `SInv` has two parts.
 
-* `Mem.WF`: every block is below `next`, live blocks have not died, and
-  some placement is consistent. The bridge's `Inv` implies it at the
+* `Mem.WF`: every block is below `next`, live blocks have not died, live
+  blocks have a positive size (`WF.pos`, twenty-first review; a scope
+  allocates a positive size, `Step.scope`, and every global has one,
+  `InitRel.positive`), and some placement is consistent. The bridge's `Inv` implies it at the
   initial state (`initRel_wf`). Every memory operation keeps it
   (`Mem.Pres`): steps that change only contents, flags or ambiguity
   choices keep the same placement (`Mem.Shape`); revelation moves to the
@@ -1045,3 +1048,30 @@ Twentieth review of the spike, source side:
   reloaded: `&X`, and `X` can be read through it). Mutation
   `mem-ptrload-exposes` (`RevealPtr` takes `Expose` instead of
   `Reveal`).
+
+Twenty-first review of the spike, source side:
+
+* With one live exposed zero-size block at address 8, `IntToPtr.one`
+  (the block is the unique candidate) and `IntToPtr.two` (the same block
+  as both candidates: it ends and starts at 8) both applied, so casting 8
+  could give `.amb b b`, an ambiguity of a block with itself. Decision:
+  `IntToPtr.two` requires distinct candidates (premise `b₁ ≠ b₂`, new),
+  and `Mem.WF` (`Spike/Progress.lean`) has a new field `pos`: every live
+  block has a positive size. That is consistent with the rest: `Step.scope`
+  allocates only a positive size (`0 < n`; a zero-size scope is UB), so
+  `alloc_pres` now takes `0 < n`; and the initial memory holds only the
+  globals, each of positive size (`InitRel.positive`, `declared`,
+  `onlyGlobals`, `onlyDeclared`), which `initRel_wf` (`EndToEnd.lean`)
+  now uses. Every other memory operation keeps sizes and only ends
+  lifetimes. `intToPtr_exists` (`Progress.lean`) and
+  `Inv.intToPtr_exists` (`Bridge/Ptr.lean`) already built `two` from two
+  distinct candidates; they now pass the distinctness on. The verdicts of
+  `spike_no_stuck`, the bridge and `Spike/WitnessProbes.lean` are
+  unchanged (the probes' ambiguous casts are between distinct blocks,
+  0 and 1, or `lo` and `hi`, whose revealed addresses differ). Definition
+  changes (human review): `Mem.IntToPtr.two` gains the premise
+  `b₁ ≠ b₂` (first); `Mem.WF` gains the field
+  `pos : ∀ b blk, m.blocks b = some blk → blk.alive = true → 0 < blk.size`
+  (third). New test `zero_block_cast_one` (`Spike/SemTests.lean`): the
+  only cast of 8 in that memory is the block itself. Mutation
+  `mem-inttoptr-distinct` (`b₁ ≠ b₂` becomes `True`).

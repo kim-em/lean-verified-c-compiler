@@ -36,7 +36,7 @@ theorem intToPtr_tgt (hI : Inv ta lo top sp m f) {v : BitVec 64} {p : Ptr} (h : 
   | one hc _ =>
     obtain ⟨hb, -, -, -, h1, h2⟩ := id hc
     exact ⟨_, _, hb, hI.cand_ta hc, by omega, by omega⟩
-  | two hc₁ hc₂ he₁ he₂ =>
+  | two _ hc₁ hc₂ he₁ he₂ =>
     refine ⟨_, _, _, hc₁.1, hc₂.1, hI.cand_ta hc₁, ?_, he₁, hc₁.2.2.1, hc₂.2.2.1⟩
     rw [he₂]; exact hI.cand_ta hc₂
 
@@ -53,8 +53,8 @@ theorem intToPtr_exists (hI : Inv ta lo top sp m f) (v : BitVec 64) : ∃ p, Mem
       obtain ⟨-, -, -, -, h1, h2⟩ := id hc
       obtain ⟨-, -, -, -, h1', h2'⟩ := id hc'
       rcases this with h | h
-      · exact ⟨_, .two hc hc' (by omega) (by omega)⟩
-      · exact ⟨_, .two hc' hc (by omega) (by omega)⟩
+      · exact ⟨_, .two (Ne.symm hne) hc hc' (by omega) (by omega)⟩
+      · exact ⟨_, .two hne hc' hc (by omega) (by omega)⟩
   · exact ⟨_, .none fun b blk a hc => h0 ⟨b, blk, a, hc⟩⟩
 
 theorem tgt_pos (hI : Inv ta lo top sp m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta m (.blk b off) t) :

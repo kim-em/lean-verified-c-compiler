@@ -143,7 +143,18 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `btcNeg_fails`: the same instruction with `rsp` at `stackLo` and
   `rcx = -1` or `rcx = -64`: Kraken divides the signed bit index rounding
   down, so it reads the word below, `0x10FF0`, in the guard, not the slot
-  `rsp - 8`: the step goes to `failHw`, never `fault` (nineteenth review).
+  `rsp - 8`: the step goes to `failHw`, never `fault` (nineteenth review);
+* `zData_no_step`: a one-byte `byteArray` declared with size zero before a
+  NOP at `0x1000`, in a loaded raw image: Kraken runs the data first and
+  reports `unimplemented` (`zData_unimplemented`), so the data is not
+  inert (`Inert`), `Fetch` fails and the machine has no step (twenty-first
+  review; it stepped to `unsupported`);
+* `extNoAddr_not_boundary`, `envNoAddr_not_boundary`,
+  `entryNoInstr_not_boundary`: an external with no address, an exported
+  function with no address for `envRet` (so `callIn` has no step), and an
+  exported function whose label is at no instruction (so the state after
+  `callIn` has no step) are not loaded (`Boundary.extAddr`, `envAddr`,
+  `entryFetch`; twenty-first review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -487,7 +498,7 @@ guard-page stack access. -/
 theorem wrapNop_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
     ∀ e t, ¬ X64.Step wrapImage (.run s ctl) e t := by
   intro e t h
-  have hf : ¬ Fetch wrapImage s.pc := fun ⟨_, _, h⟩ => by
+  have hf : ¬ Fetch wrapImage s.pc := fun ⟨_, _, _, h⟩ => by
     have := (h wrapNop (by rw [hpc, wrap_at]; simp)).2
     simp [hpc, wrapImage, wrapNop] at this
   cases h with
@@ -727,12 +738,13 @@ theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (h
     refine .writeBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by show 0x10FF8 < 0x10FF8 + 8; decide)
     rw [hm, byte_empty] at this; cases this
-  refine .guard (fun h => ?_) ⟨⟨pushRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  refine .guard (fun h => ?_) ⟨⟨pushRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩ ho ?_ ?_
   · rcases h with h | ⟨_, _, h, _⟩
     · rw [perm_labels] at h; cases h
     · cases h
   · rw [hpc, perm_at0]; simp
   · intro d hd _ _; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd hni; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
   · refine ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
       by decide, by decide⟩
@@ -907,12 +919,13 @@ theorem movzxGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
     rw [hm, byte_empty] at this; cases this
-  refine .guard (fun h => ?_) ⟨⟨movzxRsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  refine .guard (fun h => ?_) ⟨⟨movzxRsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩ ho ?_ ?_
   · rcases h with h | ⟨_, _, h, _⟩
     · rw [stk_labels] at h; cases h
     · cases h
   · rw [hpc, stk_at0]; simp
   · intro d hd _ _; rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd hni; rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
   · exact ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
       by decide, by decide⟩
@@ -942,12 +955,13 @@ theorem addGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (hm
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
     rw [hm, byte_empty] at this; cases this
-  refine .guard (fun h => ?_) ⟨⟨addRsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  refine .guard (fun h => ?_) ⟨⟨addRsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩ ho ?_ ?_
   · rcases h with h | ⟨_, _, h, _⟩
     · rw [stk_labels] at h; cases h
     · cases h
   · rw [hpc, stk_at1]; simp
   · intro d hd _ _; rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd hni; rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
   · exact ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
       by decide, by decide⟩
@@ -1040,12 +1054,13 @@ theorem idx_labels (l : Label) : idxImage.addr l = none := by
 
 theorem idx_plain (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
     ¬ Intercepted idxImage s.pc ∧ Fetch idxImage s.pc := by
-  refine ⟨fun h => ?_, ⟨⟨movzxIdx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩⟩
+  refine ⟨fun h => ?_, ⟨⟨movzxIdx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩⟩
   · rcases h with h | ⟨_, _, h, _⟩
     · rw [idx_labels] at h; cases h
     · cases h
   · rw [hpc, idx_at0]; simp
   · intro d hd _ _; rw [hpc, idx_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd hni; rw [hpc, idx_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, idx_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
 
 /-- **An indexed load from the guard through `rsp` faults as exhaustion
@@ -1228,9 +1243,10 @@ theorem divZero_failHw (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hcx
     · rw [div_labels] at h; cases h
     · cases h
   have hf : Fetch divImage s.pc := by
-    refine ⟨⟨divRcx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩
+    refine ⟨⟨divRcx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩
     · rw [hpc, div_at0]; simp
     · intro d hd _ _; rw [hpc, div_at0, List.mem_singleton] at hd; subst hd; decide
+    · intro d hd hni; rw [hpc, div_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
     · intro d hd; rw [hpc, div_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
   have hstep : X64.Step divImage (.run s ctl) none (.failHw s .divide) :=
     .hwFault hni hf ((hout _).2 rfl) fun ⟨h, _⟩ => h
@@ -1265,7 +1281,9 @@ fetched, an outcome Kraken reports as unimplemented is a silent step to
 `unsupported s msg`, a failed state apart from `failHw`: stuck, and not the
 permitted `fault`. (With the mapping's permissions and `Fetch`, no
 instruction of the current Kraken reaches this outcome: Kraken reports it
-only for data directives that execution reaches, which `Fetch` excludes,
+only for data directives that execution reaches, which `Fetch` excludes
+(every directive at `pc` other than the instruction is `Inert`; the
+twenty-first review, `zData_no_step`),
 and for AVX loads and stores of unmapped bytes, which the permission check
 refuses first; the rule keeps the reason should a Kraken version add
 others.) -/
@@ -1348,12 +1366,13 @@ theorem movzxEspGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
     rw [hm, byte_empty] at this; cases this
-  refine .guard (fun h => ?_) ⟨⟨movzxEsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  refine .guard (fun h => ?_) ⟨⟨movzxEsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩ ho ?_ ?_
   · rcases h with h | ⟨_, _, h, _⟩
     · rw [esp_labels] at h; cases h
     · cases h
   · rw [hpc, esp_at0]; simp
   · intro d hd _ _; rw [hpc, esp_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd hni; rw [hpc, esp_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, esp_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
   · exact ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
       by decide, by decide⟩
@@ -1463,9 +1482,10 @@ theorem shl_af_both (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (ctl : 
     · rw [esp_labels] at h; cases h
     · cases h
   have hf : Fetch espImage s.pc := by
-    refine ⟨⟨shlRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩
+    refine ⟨⟨shlRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩
     · rw [hpc, esp_at1]; simp
     · intro d hd _ _; rw [hpc, esp_at1, List.mem_singleton] at hd; subst hd; decide
+    · intro d hd hni; rw [hpc, esp_at1, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
     · intro d hd; rw [hpc, esp_at1, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
   have hstep : ∀ b : Bool, ∃ s', X64.Step espImage (.run s ctl) none (.run s' ctl) ∧ s'.data.status.af = b := by
     intro b
@@ -1521,12 +1541,13 @@ theorem btc_labels (l : Label) : btcImage.addr l = none := by
 
 theorem btc_plain (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
     ¬ Intercepted btcImage s.pc ∧ Fetch btcImage s.pc := by
-  refine ⟨fun h => ?_, ⟨⟨btcRcx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩⟩
+  refine ⟨fun h => ?_, ⟨⟨btcRcx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩⟩
   · rcases h with h | ⟨_, _, h, _⟩
     · rw [btc_labels] at h; cases h
     · cases h
   · rw [hpc, btc_at0]; simp
   · intro d hd _ _; rw [hpc, btc_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd hni; rw [hpc, btc_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, btc_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
 
 /-- The refused read of the eight bytes at `0x10FF8`. -/
@@ -1717,5 +1738,173 @@ theorem btcNeg_fails (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : 
   | guard _ _ _ _ h => exact hns _ h
 
 end Stk18
+
+/-! ### Data before the instruction, and the boundary's labels (twenty-first review) -/
+
+namespace Rev21
+
+/-- A one-byte data block whose directive declares size zero. -/
+def zData : Kraken.Sized Directive := { directive := .byteArray ⟨#[0xCC]⟩, size := 0 }
+
+/-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
+`zData` then `nop1`, both at `0x1000`. -/
+def zDataImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [zData, nop1]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem zData_at : zDataImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [zData, nop1] := by
+  simp [zDataImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, zData, nop1]
+
+theorem zData_labels (l : Label) : zDataImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [zDataImage, Kraken.Executable.withAddresses, zData, nop1, Kraken.Directive.isLabel]
+
+/-- The loader assumption holds of `zDataImage` with nothing mapped. -/
+theorem zData_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded zDataImage s := by
+  have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [zDataImage] at h1 h2; omega,
+    by decide, hb _, .inl (by decide), by decide,
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (zData_labels _)⟩
+
+/-- **Kraken runs the data before the instruction.** At `0x1000` Kraken's
+step runs `zData` first, whatever size it declares, and reports
+`unimplemented`: the NOP at the same address is never reached. -/
+theorem zData_unimplemented (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
+    ∃ msg, Out (zDataImage.perms s.data.dmem) (Executable.step zDataImage.exe s .done) (.unimplemented msg) := by
+  unfold Executable.step
+  rw [hpc, zData_at]
+  simp only [Directives.interp, zData, Directive.interp]
+  exact ⟨_, .unimplemented _⟩
+
+/-- **Data before the instruction is not fetched.** At `0x1000` the image
+is loaded (`zData_loaded`), a sized instruction is there and every
+instruction there is sized, yet the machine has no step: `zData` is not
+inert as Kraken runs it (`Inert`), so `Fetch` fails, and neither
+`Step.exec` nor `Step.unimpl` applies (and the boundary intercepts
+nothing). Before the twenty-first review `Fetch` held, and the step went
+to `unsupported`, although the image declares the NOP at `0x1000`. -/
+theorem zData_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
+    ∀ e t, ¬ X64.Step zDataImage (.run s ctl) e t := by
+  intro e t h
+  have hf : ¬ Fetch zDataImage s.pc := fun ⟨_, _, h, _⟩ => by
+    have := h zData (by rw [hpc, zData_at]; simp) (fun i hi => by cases hi)
+    have hne : (⟨#[0xCC]⟩ : ByteArray).isEmpty = false := by decide
+    have := this s.data ⟨s.pc, s.pc⟩ (fun d => .done ⟨d, s.pc⟩) (fun _ d => .done ⟨d, s.pc⟩)
+    simp only [zData, Directive.interp, hne] at this
+    cases this
+  cases h with
+  | exec _ h => exact hf h
+  | guard _ h | hwFault _ h | unimpl _ h => exact hf h
+  | extCall h => simp [zDataImage] at h
+  | retOut h => rw [zData_labels] at h; cases h
+
+/-- A raw image with the external `g` (no arguments) and no directive at
+all: `g` has no address. -/
+def extNoAddrImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [nop1]⟩
+  extArity := fun g => if g = "g" then some 0 else none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem extNoAddr_labels (l : Label) : extNoAddrImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [extNoAddrImage, Kraken.Executable.withAddresses, nop1, Kraken.Directive.isLabel]
+
+/-- **An external must have an address.** `extNoAddrImage` declares the
+external `g`, which has no label, so the unit's calls to it never reach
+the boundary: the image is not loaded (`Boundary.extAddr`; before the
+twenty-first review the boundary constrained only labels that resolve,
+and it was). -/
+theorem extNoAddr_not_boundary : ¬ Boundary extNoAddrImage := fun hB => by
+  have := hB.extAddr "g" 0 rfl
+  simp only [extNoAddr_labels, reduceCtorEq, exists_const] at this
+
+/-- An exported function `f` at `0x1000`, a NOP, and no label `envRet`. -/
+def envNoAddrImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "f", size := 0 }, nop1]⟩
+  extArity := fun _ => none
+  exported := fun f => f = "f"
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem envNoAddr_env : envNoAddrImage.addr "env" = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [envNoAddrImage, Kraken.Executable.withAddresses, nop1, Kraken.Directive.isLabel]
+
+/-- **`envRet` must have an address when a function is exported.** In
+`envNoAddrImage`, `f` is exported but `envRet` has no address, so the
+environment's `callIn f` has no step: the image is not loaded
+(`Boundary.envAddr`), and indeed no state waiting for the environment
+has a `callIn` step (before the twenty-first review it was loaded). -/
+theorem envNoAddr_not_boundary : ¬ Boundary envNoAddrImage ∧
+    ∀ s ctl f args acc t, ¬ X64.Step envNoAddrImage (.wait s ctl) (some (.callIn f args acc)) t := by
+  refine ⟨fun hB => ?_, fun s ctl f args acc t h => ?_⟩
+  · have := hB.envAddr "f" rfl
+    simp only [show envNoAddrImage.envRet = "env" from rfl, envNoAddr_env, reduceCtorEq, exists_const] at this
+  · cases h with
+    | callIn _ _ _ h => rw [show envNoAddrImage.envRet = "env" from rfl, envNoAddr_env] at h; cases h
+
+/-- An exported function `f` whose label is last, at `0x1001`, after the
+return label `env` and its one-byte stub at `0x1000`: no instruction
+follows `f`'s label. -/
+def entryNoInstrImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "env", size := 0 },
+    { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }, { directive := .label "f", size := 0 }]⟩
+  extArity := fun _ => none
+  exported := fun f => f = "f"
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem entryNoInstr_f : entryNoInstrImage.addr "f" = some (Int64.ofNat 0x1001) := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [entryNoInstrImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel]
+
+theorem entryNoInstr_at :
+    entryNoInstrImage.exe.directivesAtAddress (Int64.ofNat 0x1001) = [{ directive := .label "f", size := 0 }] := by
+  simp [entryNoInstrImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses]
+
+/-- **An exported function must be at a fetchable instruction.** In
+`entryNoInstrImage` the exported `f` is at `0x1001`, where only its label
+is: after `callIn f` the machine at `0x1001` has no step, a stuck state
+the environment's call reaches at once. So the image is not loaded
+(`Boundary.entryFetch`; before the twenty-first review it was). -/
+theorem entryNoInstr_not_boundary : ¬ Boundary entryNoInstrImage ∧
+    ∀ s ctl, s.pc = Int64.ofNat 0x1001 → ∀ e t, ¬ X64.Step entryNoInstrImage (.run s ctl) e t := by
+  have hf : ¬ Fetch entryNoInstrImage (Int64.ofNat 0x1001) := fun ⟨⟨d, hd, ⟨i, hi⟩, _⟩, _⟩ => by
+    rw [entryNoInstr_at, List.mem_singleton] at hd
+    subst hd; cases hi
+  refine ⟨fun hB => ?_, fun s ctl hpc e t h => ?_⟩
+  · obtain ⟨pc, h, hF⟩ := hB.entryFetch "f" rfl
+    rw [entryNoInstr_f] at h; cases h
+    exact hf hF
+  · cases h with
+    | exec _ h => exact hf (hpc ▸ h)
+    | guard _ h | hwFault _ h | unimpl _ h => exact hf (hpc ▸ h)
+    | extCall h => simp [entryNoInstrImage] at h
+    | retOut h =>
+      unfold Image.addr Kraken.Executable.labels at h
+      simp [entryNoInstrImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel, hpc] at h
+
+end Rev21
 
 end VerifiedCC.Spike.TargetTests
