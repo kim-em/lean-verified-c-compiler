@@ -1,0 +1,176 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the MIT licence; see LICENSE.
+-/
+import VerifiedCC.Spike.Lang
+
+/-!
+# The spike language over flat memory
+
+The same syntax as `Spike.Lang`, run over flat, byte-addressed memory, as
+on the target: memory is a partial map from addresses to bytes (Kraken's
+`DataMem` has this shape), values are 64-bit words, pointers are
+addresses, pointer–integer casts are no-ops, `scope` objects are carved
+from a machine stack that grows down, and touching the guard below the
+stack's lowest address is a fault. The environment may read and write any
+mapped byte.
+
+Relating this semantics to `Spike.Lang` is the memory bridge: the step from
+blocks with provenance to flat memory, with the program text unchanged.
+The last step of the spike, from this to Kraken's x86-64 semantics, is a
+code-generation proof with no change of memory model.
+-/
+
+namespace VerifiedCC.Spike.Flat
+
+open VerifiedCC.Sem
+
+/-- Flat memory: the mapped bytes. -/
+abbrev FMem := Nat → Option (BitVec 8)
+
+/-- Where the linker and loader put things. -/
+structure Layout where
+  /-- The lowest address the stack may use; the guard lies below it. -/
+  stackLo : Nat
+  /-- Addresses of globals. -/
+  globalAddr : String → Option Nat
+
+abbrev FLocals := Var → BitVec 64
+
+def FLocals.set (env : FLocals) (x : Var) (v : BitVec 64) : FLocals := fun y => if y = x then v else env y
+
+def evalExpr (env : FLocals) : Expr → BitVec 64
+  | .const v => v
+  | .var x => env x
+  | .binop op a b => op.eval (evalExpr env a) (evalExpr env b)
+
+inductive FCont where
+  /-- The end of the function body; `sp` is the stack pointer at entry. -/
+  | stop (sp : Nat)
+  | seq (s : Stmt) (k : FCont)
+  | loop (c : Expr) (body : Stmt) (k : FCont)
+  /-- The end of a `scope`: restore the stack pointer. -/
+  | endScope (sp : Nat) (k : FCont)
+
+/-- The stack pointer at entry to the current activation. -/
+def FCont.base : FCont → Nat
+  | .stop sp => sp
+  | .seq _ k | .loop _ _ k | .endScope _ k => k.base
+
+inductive FFrame where
+  | internal (x : Var) (k : FCont) (env : FLocals)
+  | pending (x : Var) (k : FCont) (env : FLocals)
+
+inductive FState where
+  | run (s : Stmt) (k : FCont) (env : FLocals) (stk : List FFrame) (m : FMem) (sp : Nat)
+  | ret (v : BitVec 64) (stk : List FFrame) (m : FMem) (sp : Nat)
+  | wait (stk : List FFrame) (m : FMem) (sp : Nat)
+  /-- Stack exhaustion, witnessed at the guard. -/
+  | fault
+
+/-- Read `n` mapped bytes. -/
+def readBytes (m : FMem) (a n : Nat) : Option (List (BitVec 8)) :=
+  (List.range n).mapM fun i => m (a + i)
+
+/-- Write bytes, if every target byte is mapped (stores never map memory). -/
+def writeBytes (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
+  if (List.range bs.length).all fun i => (m (a + i)).isSome then
+    some fun j => if a ≤ j ∧ j < a + bs.length then bs[j - a]? else m j
+  else none
+
+def decode : Mem.Chunk → List (BitVec 8) → BitVec 64
+  | .u8, bs => (bs.headD 0).zeroExtend 64
+  | _, bs => Mem.ofBytes bs
+
+def encode : Mem.Chunk → BitVec 64 → List (BitVec 8)
+  | .u8, v => [v.truncate 8]
+  | _, v => Mem.bytesOf v
+
+/-- Environment reads see mapped bytes. -/
+def ReadsOK (m : FMem) (r : Reads) : Prop := ∀ av ∈ r, m av.1 = some av.2
+
+inductive ApplyWrites : FMem → Writes → FMem → Prop
+  | nil {m} : ApplyWrites m [] m
+  | cons {m m₁ m' a v w} : writeBytes m a [v] = some m₁ → ApplyWrites m₁ w m' →
+      ApplyWrites m ((a, v) :: w) m'
+
+def bindParams (ps : List Var) (vs : List (BitVec 64)) : FLocals :=
+  (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => 0)
+
+/-- Round a size up to the block alignment. -/
+def alignUp (n : Nat) : Nat := (n + VerifiedCC.Spike.blockAlign - 1) / VerifiedCC.Spike.blockAlign * VerifiedCC.Spike.blockAlign
+
+section Semantics
+
+variable (fm : FloatModel) (P : Prog) (L : Layout)
+
+inductive Step : FState → Option Event → FState → Prop
+  | skipSeq {s k env stk m sp} : Step (.run .skip (.seq s k) env stk m sp) none (.run s k env stk m sp)
+  | skipLoop {c body k env stk m sp} : Step (.run .skip (.loop c body k) env stk m sp) none
+      (.run (.loop c body) k env stk m sp)
+  | skipEnd {sp₀ k env stk m sp} : Step (.run .skip (.endScope sp₀ k) env stk m sp) none
+      (.run .skip k env stk m sp₀)
+  | skipStop {sp₀ env stk m sp} : Step (.run .skip (.stop sp₀) env stk m sp) none (.ret 0 stk m sp₀)
+  | seq {s₁ s₂ k env stk m sp} : Step (.run (.seq s₁ s₂) k env stk m sp) none
+      (.run s₁ (.seq s₂ k) env stk m sp)
+  | iteT {c s₁ s₂ k env stk m sp} : evalExpr env c ≠ 0 →
+      Step (.run (.ite c s₁ s₂) k env stk m sp) none (.run s₁ k env stk m sp)
+  | iteF {c s₁ s₂ k env stk m sp} : evalExpr env c = 0 →
+      Step (.run (.ite c s₁ s₂) k env stk m sp) none (.run s₂ k env stk m sp)
+  | loopT {c body k env stk m sp} : evalExpr env c ≠ 0 →
+      Step (.run (.loop c body) k env stk m sp) none (.run body (.loop c body k) env stk m sp)
+  | loopF {c body k env stk m sp} : evalExpr env c = 0 →
+      Step (.run (.loop c body) k env stk m sp) none (.run .skip k env stk m sp)
+  | assign {x e k env stk m sp} :
+      Step (.run (.assign x e) k env stk m sp) none (.run .skip k (env.set x (evalExpr env e)) stk m sp)
+  | load {x c e k env stk m sp bs} : readBytes m (evalExpr env e).toNat c.size = some bs →
+      Step (.run (.load x c e) k env stk m sp) none (.run .skip k (env.set x (decode c bs)) stk m sp)
+  | store {c e₁ e₂ k env stk m sp m'} :
+      writeBytes m (evalExpr env e₁).toNat (encode c (evalExpr env e₂)) = some m' →
+      Step (.run (.store c e₁ e₂) k env stk m sp) none (.run .skip k env stk m' sp)
+  | ptrAdd {x e₁ e₂ k env stk m sp} : Step (.run (.ptrAdd x e₁ e₂) k env stk m sp) none
+      (.run .skip k (env.set x (evalExpr env e₁ + evalExpr env e₂)) stk m sp)
+  | ptrToInt {x e k env stk m sp} : Step (.run (.ptrToInt x e) k env stk m sp) none
+      (.run .skip k (env.set x (evalExpr env e)) stk m sp)
+  | intToPtr {x e k env stk m sp} : Step (.run (.intToPtr x e) k env stk m sp) none
+      (.run .skip k (env.set x (evalExpr env e)) stk m sp)
+  | ptrEq {x e₁ e₂ k env stk m sp} : Step (.run (.ptrEq x e₁ e₂) k env stk m sp) none
+      (.run .skip k (env.set x (if evalExpr env e₁ = evalExpr env e₂ then 1 else 0)) stk m sp)
+  | addrOf {x g k env stk m sp a} : L.globalAddr g = some a →
+      Step (.run (.addrOf x g) k env stk m sp) none (.run .skip k (env.set x (BitVec.ofNat 64 a)) stk m sp)
+  | fop {x op e₁ e₂ k env stk m sp r} : fm.Permitted op (evalExpr env e₁) (evalExpr env e₂) r →
+      Step (.run (.fop x op e₁ e₂) k env stk m sp) none (.run .skip k (env.set x r) stk m sp)
+  | scope {x n body k env stk m sp} : L.stackLo + alignUp n ≤ sp →
+      Step (.run (.scope x n body) k env stk m sp) none
+        (.run body (.endScope sp k) (env.set x (BitVec.ofNat 64 (sp - alignUp n))) stk m (sp - alignUp n))
+  /-- The new object would reach below the stack: the probe hits the guard. -/
+  | scopeFault {x n body k env stk m sp} : sp < L.stackLo + alignUp n →
+      Step (.run (.scope x n body) k env stk m sp) none .fault
+  | call {x f args k env stk m sp fn} : findFunc P f = some fn → args.length = fn.params.length →
+      Step (.run (.call x f args) k env stk m sp) none
+        (.run fn.body (.stop sp) (bindParams fn.params (args.map (evalExpr env))) (.internal x k env :: stk) m sp)
+  | ret {e k env stk m sp} :
+      Step (.run (.ret e) k env stk m sp) none (.ret (evalExpr env e) stk m k.base)
+  | retInternal {v x k env stk m sp} : Step (.ret v (.internal x k env :: stk) m sp) none
+      (.run .skip k (env.set x v) stk m sp)
+  | ext {x f args k env stk m sp} :
+      Step (.run (.ext x f args) k env stk m sp) (some (.extCall f (args.map (evalExpr env))))
+        (.wait (.pending x k env :: stk) m sp)
+  | extRet {x k env stk m sp v r w m'} : ReadsOK m r → ApplyWrites m w m' →
+      Step (.wait (.pending x k env :: stk) m sp) (some (.extRet v r w)) (.run .skip k (env.set x v) stk m' sp)
+  | callIn {stk m sp f args r w fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      findFunc P f = some fn → fn.exported → args.length = fn.params.length →
+      ReadsOK m r → ApplyWrites m w m' →
+      Step (.wait stk m sp) (some (.callIn f args r w)) (.run fn.body (.stop sp) (bindParams fn.params args) stk m' sp)
+  | retOut {v stk m sp} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      Step (.ret v stk m sp) (some (.retOut v)) (.wait stk m sp)
+
+end Semantics
+
+def lts (fm : FloatModel) (P : Prog) (L : Layout) : LTS FState Event where
+  step := Step fm P L
+  final := fun | .wait [] _ _ => True | _ => False
+  ub := fun _ => False
+  fault := fun | .fault => True | _ => False
+
+end VerifiedCC.Spike.Flat
