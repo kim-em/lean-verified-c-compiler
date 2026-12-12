@@ -83,7 +83,7 @@ test is the only thing standing between that bug and the semantics.
 | `mem-commit` | Mem | `commit` records no pick (review 7) | SemTests `amb_copy_sub_only_ub` | none |
 | `mem-bumpamb` | Mem | `bumpAmb`: casts get no fresh ambiguity identifier (review 7) | SemTests `amb_recast_sub` | none |
 | `lang-ret-order` | Lang | `Step.retTop`: objects die before the value is converted (review 7) | SemTests `ret_local_top` | Bridge/Proof, ConstPropProof |
-| `x64-stackop` | X64 | `StackOp`: an operation that accesses memory away from its operands (`movs`, `stos`, `btc [m], r`) is a stack access (until review 15: every operation other than the listed ones, killed by `add_not_stackInstr`) | TargetTests `nonOperand_not_stackInstr` | none |
+| `x64-stackop` | X64 | `StackOp`: an operation that accesses memory away from its operands (`movs`, `stos`; until review 18 also `btc [m], r`) is a stack access (until review 15: every operation other than the listed ones, killed by `add_not_stackInstr`) | TargetTests `nonOperand_not_stackInstr` | none |
 | `x64-onstack` | X64 | `OnStack`: any base register | Guard `load_guard_stuck` | TargetTests |
 | `x64-call-explicit` | X64 | `ImplicitStackFault`: any fault of `call` | Guard `callMem_load_stuck` | none |
 | `x64-ret-implicit` | X64 | `ImplicitStackFault`: no `ret` case (review 6) | Guard `ret32_load_guard` | none |
@@ -366,7 +366,7 @@ classification the test computes comes out the other way.
 | `tgt-movzx-stack` | X64 | `Operation.memOperands`: `movzx` accesses memory away from its operands (`none`), so `movzx rax, byte [rsp - 8]` into the guard is stuck (the semantics before review 15) | TargetTests `movzxGuard_faults` | none |
 | `tgt-arith-stack` | X64 | `Operation.memOperands`: `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor` have `none`, so `add [rsp - 8], rax` into the guard is stuck (the semantics before review 15) | TargetTests `addGuard_faults` | none |
 | `tgt-onstack-movzx` | X64 | `OnStack`: any base register (as `x64-onstack`), so `movzx rax, byte [rbx]` with `rbx` in the guard faults | TargetTests `movzxRbx_stuck` | Guard |
-| `tgt-btc-stack` | X64 | `Operation.memOperands`: `btc [m], r` counts its operand `m`, though it accesses the word at a bit offset `r` from `m` | TargetTests `nonOperand_not_stackInstr` | none |
+| `tgt-btc-stack` | X64 | `btc [m], r` counts as accessing its operand `m` itself, though it accesses the word holding bit `r` counted from `m`. Until review 18: `Operation.memOperands` lists `m` (it had `none`); since review 18: `Operation.offsetReg` gives `btc` no word-offset register (`none`), so `StackInstr` holds of `btc [rsp], rax` whatever `rax` (same test, same expectation) | TargetTests `nonOperand_not_stackInstr` | none |
 | `tgt-lea-stack` | X64 | `Operation.memOperands`: `lea` and `prefetch` access the memory at their address, so `lea rax, [rsp]` is a stack access | TargetTests `nonOperand_not_stackInstr` | none |
 
 Sixteenth review, target side (`scripts/mutation-check.sh -j 4 --full`
@@ -413,8 +413,34 @@ constructor and the arity of every definition and match arm.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `tgt-idx-syntactic` | X64 | `OnStack`: an indexed operand is never on the stack (the rule before review 17), so `movzx rax, byte [rsp + rcx*8 - 8]` with `rcx = 0` into the guard is stuck | TargetTests `movzxIdxGuard_faults` | not run with `--full` |
-| `tgt-idx-ignored` | X64 | `StackAddr`: compares with the 64-bit address with the index (`{ a with idx := a.idx }`), so the same load with `rcx = -1`, whose address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxIdxMoved_fails` | not run with `--full` |
+| `tgt-idx-ignored` | X64 | `StackAddr`: compares with the 64-bit address with the index (`{ a with idx := a.idx }`; since review 18 the left side is `opAddrOff I aw a r p off`), so the same load with `rcx = -1`, whose address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxIdxMoved_fails` | not run with `--full` |
 | `tgt-hw-as-fault` | X64 | `Step.hwFault`: steps to `fault`, so a divide error counts as stack exhaustion | TargetTests `divZero_failHw` | not run with `--full` |
 | `tgt-hw-any` | X64 | `Step.hwFault`: no side condition (`True`), so a permitted guard fault may also be recorded as a failure | TargetTests `movzxIdxGuard_faults` | not run with `--full` |
 | `tgt-unimpl-as-hw` | X64 | `Step.unimpl`: steps to `failHw s .divide`, not apart from hardware faults | TargetTests `unimpl_unsupported` | not run with `--full` |
 | `tgt-failed-final` | X64 | `lts.final`: `failHw` is final, so a divide error terminates normally | TargetTests `failed_stuck` | not run with `--full` |
+
+Eighteenth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 63/63 killed, 183 s). With `rsp` at `stackLo` and `rcx = 0`,
+`btc qword [rsp - 8], rcx` accesses the same eight guard bytes as
+`btc qword [rsp - 8], 0`, but went to `failHw`, because
+`Operation.memOperands` gave the register form of `btc` no operand
+(`none`). It now lists the operand `m`, and the word offset Kraken adds to
+its address (`Operation.offsetReg`, `Operation.wordOffset`: the bit index,
+signed, divided by the width in bits rounded down, times the width in
+bytes) is part of the address `StackAddr` checks (`opAddrOff`). `StackInstr`,
+a stack access whatever the registers, requires no word-offset register,
+so `tgt-btc-stack` now drops that register (`Operation.offsetReg` gives
+`none` for `btc`) and is still killed by `nonOperand_not_stackInstr`;
+`tgt-idx-ignored`, `tgt-narrow-stack` and `tgt-narrow-trunc` patch the
+new `StackAddr` body (`opAddrOff I aw a r p off = ...`) with the same
+expectations. Kraken has no other bit-test operation (`bt`, `bts`,
+`btr`). Each mutation keeps every constructor and the arity of every
+definition and match arm, and its named test fails on the meaning: the
+guard fault is no longer a stack access, or a `decide` on the computed
+addresses comes out the other way.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-btc-none` | X64 | `Operation.memOperands`: `btc [m], r` has `none` (the semantics before review 18), so `btc qword [rsp - 8], rcx` with `rcx = 0` into the guard goes to `failHw` | TargetTests `btcGuard_faults` | not run with `--full` |
+| `tgt-btc-wordoff` | X64 | `StackAddr`: the displacement is ignored (`opAddrOff I aw a r p 0`), so the same instruction with `rsp = 0x10FF8` and `rcx = 64`, which reads the next word, in the guard, not `rsp - 8`, faults | TargetTests `btcMoved_fails` | not run with `--full` |
+| `tgt-btc-bitoff` | X64 | `Operation.wordOffset`: the bit index itself is the byte offset, so with `rsp` at `stackLo` and `rcx = 63`, whose bit is in the word at `rsp - 8`, the access is no stack access and goes to `failHw` | TargetTests `btcGuard_faults` | not run with `--full` |
