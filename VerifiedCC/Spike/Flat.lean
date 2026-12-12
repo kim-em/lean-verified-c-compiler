@@ -15,6 +15,16 @@ from a machine stack that grows down, and touching the guard below the
 stack's lowest address is a fault. The environment may read and write any
 mapped byte.
 
+At function boundaries the machine behaves as a System V x86-64 process
+does: each call reserves the compiled function's frame overhead (return
+address, saved registers, spills) below the 16-byte-aligned stack pointer,
+and faults if that would reach the guard; the environment calls in with a
+16-byte-aligned stack pointer of its choice below the current one; and,
+whenever it has control, the environment may use (and so clobber) the free
+stack below the current stack pointer.
+The frame overheads, and a pending external call's pad and return address,
+are reserved for the code generator: touching them is undefined (`wrong`).
+
 Relating this semantics to `Spike.Lang` is the memory bridge: the step from
 blocks with provenance to flat memory, with the program text unchanged.
 The last step of the spike, from this to Kraken's x86-64 semantics, is a
@@ -34,6 +44,10 @@ structure Layout where
   stackLo : Nat
   /-- Addresses of globals. -/
   globalAddr : String → Option Nat
+  /-- The bytes the compiled function `f` reserves at the top of its frame
+  (return address, saved registers, spills), below the 16-byte-aligned
+  stack pointer of its caller. -/
+  overhead : String → Nat
 
 abbrev FLocals := Var → BitVec 64
 
@@ -45,17 +59,24 @@ def evalExpr (env : FLocals) : Expr → BitVec 64
   | .binop op a b => op.eval (evalExpr env a) (evalExpr env b)
 
 inductive FCont where
-  /-- The end of the function body; `sp` is the stack pointer at entry. -/
-  | stop (sp : Nat)
+  /-- The end of the function body; `sp` is the stack pointer to restore on
+  return (the caller's, above the callee's frame), and `[lo, hi)` is the
+  compiled function's frame overhead, reserved for the code generator. -/
+  | stop (sp lo hi : Nat)
   | seq (s : Stmt) (k : FCont)
   | loop (c : Expr) (body : Stmt) (k : FCont)
   /-- The end of a `scope`: restore the stack pointer. -/
   | endScope (sp : Nat) (k : FCont)
 
-/-- The stack pointer at entry to the current activation. -/
+/-- The stack pointer to restore when the current activation returns. -/
 def FCont.base : FCont → Nat
-  | .stop sp => sp
+  | .stop sp _ _ => sp
   | .seq _ k | .loop _ _ k | .endScope _ k => k.base
+
+/-- The reserved frame overhead `[lo, hi)` of the current activation. -/
+def FCont.frame : FCont → Nat × Nat
+  | .stop _ lo hi => (lo, hi)
+  | .seq _ k | .loop _ _ k | .endScope _ k => k.frame
 
 inductive FFrame where
   | internal (x : Var) (k : FCont) (env : FLocals)
@@ -67,6 +88,30 @@ inductive FState where
   | wait (stk : List FFrame) (m : FMem) (sp : Nat)
   /-- Stack exhaustion, witnessed at the guard. -/
   | fault
+  /-- Undefined behaviour: an access to reserved stack bytes, or an
+  environment that broke its contract. -/
+  | wrong
+
+/-- The reserved bytes of a call stack whose top frame resumes with stack
+pointer `sp`: each activation's frame overhead, and, for each pending
+external call, the 16 bytes below its stack pointer (the call's alignment
+pad and return address). -/
+def StackReserved : List FFrame → Nat → Nat → Prop
+  | [], _, _ => False
+  | .internal _ k _ :: stk, _, a => (k.frame.1 ≤ a ∧ a < k.frame.2) ∨ StackReserved stk k.base a
+  | .pending _ k _ :: stk, sp, a => (sp - 16 ≤ a ∧ a < sp) ∨ (k.frame.1 ≤ a ∧ a < k.frame.2) ∨
+      StackReserved stk k.base a
+
+/-- The reserved bytes of a running state with continuation `k` and call stack `stk`. -/
+def RunReserved (k : FCont) (stk : List FFrame) (a : Nat) : Prop :=
+  (k.frame.1 ≤ a ∧ a < k.frame.2) ∨ StackReserved stk k.base a
+
+/-- Some byte of `[a, a + n)` is reserved. -/
+def Touches (R : Nat → Prop) (a n : Nat) : Prop := ∃ i, i < n ∧ R (a + i)
+
+/-- An environment read or write touches a reserved byte. -/
+def EnvTouches (R : Nat → Prop) (r : Reads) (w : Writes) : Prop :=
+  (∃ av ∈ r, R av.1) ∨ (∃ aw ∈ w, R aw.1)
 
 /-- Read `n` mapped bytes. -/
 def readBytes (m : FMem) (a n : Nat) : Option (List (BitVec 8)) :=
@@ -97,6 +142,29 @@ inductive ApplyWrites : FMem → Writes → FMem → Prop
 def bindParams (ps : List Var) (vs : List (BitVec 64)) : FLocals :=
   (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => 0)
 
+/-- The 16-byte-aligned stack pointer at or below `sp` at which a frame
+starts (System V: the stack is 16-byte aligned at a call). -/
+def frameBase (sp : Nat) : Nat := sp / 16 * 16
+
+/-- What the environment may leave in memory when it hands control back:
+outside the free stack `[lo, sp)`, the result `mw` of its writes; inside
+it, any bytes (the environment's own calls use stack below the bound), with
+the mapping unchanged. -/
+def EnvMem (lo sp : Nat) (m mw m' : FMem) : Prop :=
+  ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → m' a = mw a)
+
+/-- The highest stack pointer the environment may call in with, from a
+wait state with call stack `stk` and stack pointer `sp`: below a pending
+external call's pad and return address, otherwise `sp`. -/
+def envTop : List FFrame → Nat → Nat
+  | .pending .. :: _, sp => sp - 16
+  | _, sp => sp
+
+/-- The stack pointers the environment may call in with: 16-byte aligned,
+above the guard with room for a return address, and at or below `envTop`. -/
+def EnvSP (L : Layout) (stk : List FFrame) (sp sp' : Nat) : Prop :=
+  sp' % 16 = 0 ∧ L.stackLo + 8 ≤ sp' ∧ sp' ≤ envTop stk sp
+
 /-- Round a size up to the block alignment. -/
 def alignUp (n : Nat) : Nat := (n + VerifiedCC.Spike.blockAlign - 1) / VerifiedCC.Spike.blockAlign * VerifiedCC.Spike.blockAlign
 
@@ -104,13 +172,21 @@ section Semantics
 
 variable (fm : FloatModel) (P : Prog) (L : Layout)
 
+/-- The environment breaks its contract at a wait state with call stack
+`stk` and stack pointer `sp`. -/
+def EnvWrong (stk : List FFrame) (sp : Nat) : Event → Prop
+  | .extRet _ r w => EnvTouches (StackReserved stk sp) r w
+  | .callIn f args r w => EnvTouches (StackReserved stk sp) r w ∨
+      ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
+  | _ => False
+
 inductive Step : FState → Option Event → FState → Prop
   | skipSeq {s k env stk m sp} : Step (.run .skip (.seq s k) env stk m sp) none (.run s k env stk m sp)
   | skipLoop {c body k env stk m sp} : Step (.run .skip (.loop c body k) env stk m sp) none
       (.run (.loop c body) k env stk m sp)
   | skipEnd {sp₀ k env stk m sp} : Step (.run .skip (.endScope sp₀ k) env stk m sp) none
       (.run .skip k env stk m sp₀)
-  | skipStop {sp₀ env stk m sp} : Step (.run .skip (.stop sp₀) env stk m sp) none (.ret 0 stk m sp₀)
+  | skipStop {sp₀ lo hi env stk m sp} : Step (.run .skip (.stop sp₀ lo hi) env stk m sp) none (.ret 0 stk m sp₀)
   | seq {s₁ s₂ k env stk m sp} : Step (.run (.seq s₁ s₂) k env stk m sp) none
       (.run s₁ (.seq s₂ k) env stk m sp)
   | iteT {c s₁ s₂ k env stk m sp} : evalExpr env c ≠ 0 →
@@ -123,11 +199,18 @@ inductive Step : FState → Option Event → FState → Prop
       Step (.run (.loop c body) k env stk m sp) none (.run .skip k env stk m sp)
   | assign {x e k env stk m sp} :
       Step (.run (.assign x e) k env stk m sp) none (.run .skip k (env.set x (evalExpr env e)) stk m sp)
-  | load {x c e k env stk m sp bs} : readBytes m (evalExpr env e).toNat c.size = some bs →
+  | load {x c e k env stk m sp bs} : ¬ Touches (RunReserved k stk) (evalExpr env e).toNat c.size →
+      readBytes m (evalExpr env e).toNat c.size = some bs →
       Step (.run (.load x c e) k env stk m sp) none (.run .skip k (env.set x (decode c bs)) stk m sp)
-  | store {c e₁ e₂ k env stk m sp m'} :
+  /-- A load from reserved stack bytes is undefined. -/
+  | loadWrong {x c e k env stk m sp} : Touches (RunReserved k stk) (evalExpr env e).toNat c.size →
+      Step (.run (.load x c e) k env stk m sp) none .wrong
+  | store {c e₁ e₂ k env stk m sp m'} : ¬ Touches (RunReserved k stk) (evalExpr env e₁).toNat c.size →
       writeBytes m (evalExpr env e₁).toNat (encode c (evalExpr env e₂)) = some m' →
       Step (.run (.store c e₁ e₂) k env stk m sp) none (.run .skip k env stk m' sp)
+  /-- A store to reserved stack bytes is undefined. -/
+  | storeWrong {c e₁ e₂ k env stk m sp} : Touches (RunReserved k stk) (evalExpr env e₁).toNat c.size →
+      Step (.run (.store c e₁ e₂) k env stk m sp) none .wrong
   | ptrAdd {x e₁ e₂ k env stk m sp} : Step (.run (.ptrAdd x e₁ e₂) k env stk m sp) none
       (.run .skip k (env.set x (evalExpr env e₁ + evalExpr env e₂)) stk m sp)
   | ptrToInt {x e k env stk m sp} : Step (.run (.ptrToInt x e) k env stk m sp) none
@@ -146,9 +229,18 @@ inductive Step : FState → Option Event → FState → Prop
   /-- The new object would reach below the stack: the probe hits the guard. -/
   | scopeFault {x n body k env stk m sp} : 0 < n → sp < L.stackLo + alignUp n →
       Step (.run (.scope x n body) k env stk m sp) none .fault
+  /-- An internal call: the callee's frame overhead is reserved below the
+  aligned stack pointer; the return restores the caller's `sp`. -/
   | call {x f args k env stk m sp fn} : findFunc P f = some fn → args.length = fn.params.length →
+      L.stackLo + L.overhead f ≤ frameBase sp →
       Step (.run (.call x f args) k env stk m sp) none
-        (.run fn.body (.stop sp) (bindParams fn.params (args.map (evalExpr env))) (.internal x k env :: stk) m sp)
+        (.run fn.body (.stop sp (frameBase sp - L.overhead f) (frameBase sp))
+          (bindParams fn.params (args.map (evalExpr env))) (.internal x k env :: stk) m
+          (frameBase sp - L.overhead f))
+  /-- The callee's frame would reach the guard. -/
+  | callFault {x f args k env stk m sp fn} : findFunc P f = some fn → args.length = fn.params.length →
+      frameBase sp < L.stackLo + L.overhead f →
+      Step (.run (.call x f args) k env stk m sp) none .fault
   | ret {e k env stk m sp} :
       Step (.run (.ret e) k env stk m sp) none (.ret (evalExpr env e) stk m k.base)
   | retInternal {v x k env stk m sp} : Step (.ret v (.internal x k env :: stk) m sp) none
@@ -156,12 +248,31 @@ inductive Step : FState → Option Event → FState → Prop
   | ext {x f args k env stk m sp} :
       Step (.run (.ext x f args) k env stk m sp) (some (.extCall f (args.map (evalExpr env))))
         (.wait (.pending x k env :: stk) m sp)
-  | extRet {x k env stk m sp v r w m'} : ReadsOK m r → ApplyWrites m w m' →
+  /-- The external call returns; the environment's writes are applied, and
+  it may have used the free stack below `sp`. -/
+  | extRet {x k env stk m sp v r w mw m'} : ¬ EnvTouches (StackReserved (.pending x k env :: stk) sp) r w →
+      ReadsOK m r → ApplyWrites m w mw → EnvMem L.stackLo sp m mw m' →
       Step (.wait (.pending x k env :: stk) m sp) (some (.extRet v r w)) (.run .skip k (env.set x v) stk m' sp)
-  | callIn {stk m sp f args r w fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+  /-- The environment calls in with stack pointer `sp'` of its choice; the
+  callee's frame overhead is reserved below it, and returning gives control
+  back to the environment at `sp`. -/
+  | callIn {stk m sp sp' f args r w fn mw m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       findFunc P f = some fn → fn.exported → args.length = fn.params.length →
-      ReadsOK m r → ApplyWrites m w m' →
-      Step (.wait stk m sp) (some (.callIn f args r w)) (.run fn.body (.stop sp) (bindParams fn.params args) stk m' sp)
+      ¬ EnvTouches (StackReserved stk sp) r w →
+      ReadsOK m r → ApplyWrites m w mw → EnvMem L.stackLo sp m mw m' →
+      EnvSP L stk sp sp' → L.stackLo + L.overhead f ≤ sp' →
+      Step (.wait stk m sp) (some (.callIn f args r w))
+        (.run fn.body (.stop sp (sp' - L.overhead f) sp') (bindParams fn.params args) stk m' (sp' - L.overhead f))
+  /-- The environment calls in with too little stack for the callee's frame. -/
+  | callInFault {stk m sp sp' f args r w fn mw} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      findFunc P f = some fn → fn.exported → args.length = fn.params.length →
+      ¬ EnvTouches (StackReserved stk sp) r w → ReadsOK m r → ApplyWrites m w mw →
+      EnvSP L stk sp sp' → sp' < L.stackLo + L.overhead f →
+      Step (.wait stk m sp) (some (.callIn f args r w)) .fault
+  /-- An environment that reads or writes reserved stack bytes, or calls a
+  function that is not exported or with the wrong arity, broke its
+  contract. -/
+  | envWrong {stk m sp e} : EnvWrong P stk sp e → Step (.wait stk m sp) (some e) .wrong
   | retOut {v stk m sp} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       Step (.ret v stk m sp) (some (.retOut v)) (.wait stk m sp)
 
@@ -170,7 +281,7 @@ end Semantics
 def lts (fm : FloatModel) (P : Prog) (L : Layout) : LTS FState Event where
   step := Step fm P L
   final := fun | .wait [] _ _ => True | _ => False
-  ub := fun _ => False
+  ub := fun | .wrong => True | _ => False
   fault := fun | .fault => True | _ => False
 
 end VerifiedCC.Spike.Flat

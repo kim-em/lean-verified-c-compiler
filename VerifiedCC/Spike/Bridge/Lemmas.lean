@@ -82,6 +82,10 @@ theorem memLe_expose {b : BlockId} {blk : Block} {a : Nat}
     · subst hbb; rw [hb] at h; cases h
       exact ⟨{ blk with addr := some a, exposed := true }, by simp [exposeM], ha⟩
     · exact ⟨blk', by simp [exposeM, hbb, h], ha⟩
+  back b' blk' a' h ha _ := by
+    by_cases hbb : b' = b
+    · subst hbb; simp [exposeM] at h; subst h; exact Or.inl ⟨blk, hb, ha⟩
+    · exact Or.inl ⟨blk', by simpa [exposeM, hbb] using h, ha⟩
 
 theorem expose (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (ha : ta b = some a) : Inv ta lo top sp (exposeM m b blk a) f := by
@@ -149,6 +153,7 @@ theorem expose (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
     · exact hI.zeroSize b' blk a' hb
     · exact hI.zeroSize b' blk' a' h
+  · exact hI.loLe
 
 /-! ### Writing bytes -/
 
@@ -165,6 +170,10 @@ theorem memLe_setBytes {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) 
     · subst hbb; rw [hb] at h; cases h
       exact ⟨Mem.setBytes blk off bs, by simp, ha⟩
     · exact ⟨blk', by simp [hbb, h], ha⟩
+  back b' blk' a' h ha _ := by
+    by_cases hbb : b' = b
+    · subst hbb; simp at h; subst h; exact Or.inl ⟨blk, hb, ha⟩
+    · exact Or.inl ⟨blk', by simpa [hbb] using h, ha⟩
 
 theorem setBytes (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a)
@@ -259,6 +268,7 @@ theorem setBytes (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Na
     rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
     · exact hI.zeroSize b' blk a' hb
     · exact hI.zeroSize b' blk' a' h
+  · exact hI.loLe
 
 end Inv
 
@@ -288,18 +298,24 @@ theorem Inv.ne_next (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} (hb 
     b ≠ m.next := by
   intro h; subst h; rw [hI.next_fresh] at hb; cases hb
 
-theorem Inv.memLe_alloc (hI : Inv ta lo top sp m f) (n x lo' : Nat) :
+theorem Inv.memLe_alloc (hI : Inv ta lo top sp m f) (n x lo' : Nat) (hx : x + n ≤ lo') :
     MemLe ta (extTa ta m.next x) lo' m (m.alloc n).1 where
   ta_eq b hb := by
     obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hb
     simp [extTa, hI.ne_next hblk]
   blk b blk h := ⟨blk, by simp [alloc_blocks, hI.ne_next h, h], rfl, id⟩
   alive b blk _ h ha _ _ := ⟨blk, by simp [alloc_blocks, hI.ne_next h, h], ha⟩
+  back b blk' a h ha hta := by
+    rw [alloc_blocks] at h
+    by_cases hbb : b = m.next
+    · subst hbb; simp at h; subst h; simp [extTa] at hta; subst hta
+      exact Or.inr (by simpa [newBlock] using hx)
+    · simp [hbb] at h; exact Or.inl ⟨blk', h, ha⟩
 
 theorem Inv.alloc' (hI : Inv ta lo top sp m f) {n : Nat} (hlo : 0 < lo) (hn : 0 < n)
     (hsp : sp % 8 = 0) (hlo8 : lo % 8 = 0) (hfit : lo + alignUp n ≤ sp) (htop : sp ≤ top) (htop' : top < 2 ^ 64) :
     Inv (extTa ta m.next (sp - alignUp n)) lo top (sp - alignUp n) (m.alloc n).1 f := by
-  have hle := hI.memLe_alloc n (sp - alignUp n) 0
+  have hle := hI.memLe_alloc n (sp - alignUp n) _ (Nat.le_refl _)
   have hal := le_alignUp n
   have ham := alignUp_mod n
   have hblk : ∀ b' blk', (m.alloc n).1.blocks b' = some blk' →
@@ -384,6 +400,7 @@ theorem Inv.alloc' (hI : Inv ta lo top sp m f) {n : Nat} (hlo : 0 < lo) (hn : 0 
     rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨hne, h⟩
     · simp [newBlock] at hz; omega
     · rw [hta b' hne] at hta'; exact hI.zeroSize b' blk' a' h hta' hz
+  · omega
 
 /-! ### Deallocation -/
 
@@ -406,6 +423,11 @@ theorem memLe_free {b : BlockId} {blk : Block} {a : Nat} (hb : m.blocks b = some
     by_cases hbb : b' = b
     · subst hbb; rw [ha] at hta; cases hta; omega
     · exact ⟨blk', by simp [free_blocks, hbb, h], hal⟩
+  back b' blk' a' h hal _ := by
+    rw [free_blocks] at h
+    by_cases hbb : b' = b
+    · subst hbb; simp at h; subst h; simp at hal
+    · simp [hbb] at h; exact Or.inl ⟨blk', h, hal⟩
 
 theorem Inv.free (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some sp)
@@ -490,6 +512,7 @@ theorem Inv.free (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block}
     rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
     · exact hI.zeroSize b' blk a' hb
     · exact hI.zeroSize b' blk' a' h
+  · have := hI.loLe; omega
 
 end VerifiedCC.Spike.Bridge
 
@@ -501,13 +524,37 @@ theorem freeAll_cons_some {m : Mem} {b : BlockId} {blk : Block} (bs : List Block
     freeAll m (b :: bs) = freeAll (m.free b blk) bs := by
   simp [freeAll, h]
 
+/-- Lower the stack pointer (the callee's frame is reserved below it). -/
+theorem Inv.lower (hI : Inv ta lo top sp m f) {sp' : Nat} (h1 : lo ≤ sp') (h2 : sp' ≤ sp) :
+    Inv ta lo top sp' m f :=
+  { hI with
+    stackFree := fun b blk a hb ha hta =>
+      (hI.stackFree b blk a hb ha hta).imp_right fun h => Nat.le_trans h2 h
+    loLe := h1 }
+
+/-- Raise the stack pointer over a region holding no live block. -/
+theorem Inv.raise (hI : Inv ta lo top sp m f) {base : Nat} (hc : Clear ta m sp base) (hle : sp ≤ base)
+    (htop : base ≤ top) : Inv ta lo top base m f :=
+  { hI with
+    stackFree := fun b blk a hb ha hta => by
+      rcases hI.stackFree b blk a hb ha hta with h | h
+      · exact Or.inl h
+      · rcases hc b blk a hb ha hta with h' | h'
+        · have hz : blk.size = 0 := by omega
+          rcases hI.zeroSize b blk a hb hta hz with h'' | h''
+          · have := hI.loLe; omega
+          · exact Or.inr (by omega)
+        · exact Or.inr h'
+    loLe := Nat.le_trans hI.loLe hle }
+
 /-- Leaving the scopes of an activation frees their blocks and restores the
 stack pointer to the activation's base. -/
 theorem freeScopes : ∀ (k : Cont) {m : Mem} {sp base : Nat} {k' : FCont},
     ContRel ta m sp base k k' → Inv ta lo top sp m f → sp % 8 = 0 → base ≤ top →
     Inv ta lo top base (freeAll m k.scopes) f ∧ MemLe ta ta base m (freeAll m k.scopes)
-  | .stop, m, sp, base, k', hk, hI, _, _ => by
-    cases hk; exact ⟨hI, MemLe.refl _ _ _⟩
+  | .stop, m, sp, base, k', hk, hI, _, htop => by
+    cases hk with
+    | stop h₁ h₂ _ hc => exact ⟨hI.raise hc (by omega) htop, MemLe.refl _ _ _⟩
   | .seq s k, m, sp, base, k', hk, hI, hsp, htop => by
     cases hk with | seq hk => exact freeScopes k hk hI hsp htop
   | .loop c body k, m, sp, base, k', hk, hI, hsp, htop => by
