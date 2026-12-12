@@ -2,7 +2,7 @@
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Kraken.X64.Semantics
+import VerifiedCC.Target.Kraken
 import VerifiedCC.Spike.Lang
 
 /-!

@@ -2,7 +2,7 @@
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Kraken.OmniSemantics
+import VerifiedCC.Target.Kraken
 
 /-!
 # Lifting Kraken's effect trees to a relation
