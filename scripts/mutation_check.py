@@ -256,6 +256,30 @@ MUTATIONS += [
          test=(TGTTESTS, "extCall_needs_stack_slot")),
 ]
 
+# --- Tenth review, target side ---
+MUTATIONS += [
+    dict(id="lift-read-unchecked",
+         what="Out.readOk: no read permission needed, so a refused read may still continue "
+              "(with Out.exists and Out.all_of adjusted so that Lift.lean builds) (review 10)",
+         file=LIFT,
+         hunks=[("| readOk {span ok o} : P.read span → Out P (ok ()) o →",
+                 "| readOk {span ok o} : Out P (ok ()) o →"),
+                ("exact ⟨o, .readOk h ho⟩", "exact ⟨o, .readOk ho⟩"),
+                ("  | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih =>",
+                 "  | readOk _ ih | writeOk _ _ ih | execOk _ _ ih =>")],
+         test=(TGTTESTS, "read_refused")),
+    dict(id="lift-write-unchecked",
+         what="Out.writeOk: no write permission needed, so a refused write may still continue "
+              "(with Out.exists and Out.all_of adjusted so that Lift.lean builds) (review 10)",
+         file=LIFT,
+         hunks=[("| writeOk {span ok o} : P.write span → Out P (ok ()) o →",
+                 "| writeOk {span ok o} : Out P (ok ()) o →"),
+                ("exact ⟨o, .writeOk h ho⟩", "exact ⟨o, .writeOk ho⟩"),
+                ("  | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih =>",
+                 "  | readOk _ _ ih | writeOk _ ih | execOk _ _ ih =>")],
+         test=(TGTTESTS, "write_refused")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
