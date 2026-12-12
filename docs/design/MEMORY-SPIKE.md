@@ -113,7 +113,11 @@ it: `MayAlias` and `PlaceWith` quantify over consistent placements, and
 address in some consistent placement. So comparing one past the end of
 `A` with the start of `B` twice, with neither lifetime ending, gives the
 same result both times (`ptrEq_repeats`), and a later revelation of `A`
-and `B` puts them where the first result says. Constraints are kept when
+and `B` puts them where the first result says: after a real `ptrEq` step
+from two live unrevealed 8-byte objects returns `true`
+(`ptrEq_step_true`) and `A` is revealed at 8, `B` can be revealed at 16
+but not at 24 (`reveal_B_consistent`, `no_reveal_B_inconsistent`), which
+it could have been without the comparison (`reveal_B_without_eq`). Constraints are kept when
 a block dies: the placement covers dead blocks, and a block allocated
 later never has a lifetime overlapping a dead one, so they never restrict
 it, while they remain true facts about what the program observed. In the
@@ -547,3 +551,9 @@ Fourth review of the spike (PR #6):
   that cannot be placed*). The bridge uses the target placement as the
   witness; when the flat machine faults on the stack check, the source
   either allocates or is UB. ConstProp passes the new UB through.
+* `ptrEq_repeats` started from a memory built with `Mem.observe` directly,
+  so no test checked that `Step.ptrEq` records the outcome or that a later
+  `Reveal` must obey it. `ptrEq_step_true` takes the step from two live
+  unrevealed objects, and `no_reveal_B_inconsistent`,
+  `reveal_B_consistent` and `reveal_B_without_eq` check the revelations
+  it allows and rejects. (Test only; no semantic change.)

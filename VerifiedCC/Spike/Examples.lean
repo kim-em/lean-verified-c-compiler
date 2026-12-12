@@ -26,7 +26,10 @@ one of them would break here:
 * pointer equality: one past the end of an unrevealed 1-byte object never
   compares equal to the start of another (`not_mayAlias_one_byte`); an
   unspecified comparison is recorded, and repeating it gives the same
-  result (`ptrEq_repeats`);
+  result (`ptrEq_repeats`); a real comparison step from two unrevealed
+  objects records its outcome, and a later revelation must agree with it
+  (`ptrEq_step_true`, `no_reveal_B_inconsistent`, `reveal_B_consistent`,
+  `reveal_B_without_eq`);
 * exposure is not sharing: the environment reading an object whose address
   the unit only cast to an integer breaks its contract
   (`envBad_exposed_unshared`);
@@ -630,6 +633,81 @@ theorem ptrEq_repeats (r : Bool) (h : Mem.PtrEq twoWordsEq (.blk 0 8) (.blk 1 0)
     obtain ⟨pl, ⟨-, -, hc⟩, he⟩ := hpw
     rw [← he]
     exact hc _ (List.mem_cons_self ..)
+
+/-! ### A comparison step constrains later revelation -/
+
+/-- The two blocks of `twoWords`, as allocated (unrevealed). -/
+def wordA : Block :=
+  { size := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0, died := none }
+
+def wordB : Block := { wordA with born := 1 }
+
+/-- Locals holding one past the end of `A` and the start of `B`. -/
+def eqEnv : Locals := (Locals.set (fun _ => .undef) "p" (.ptr (.blk 0 8))).set "q" (.ptr (.blk 1 0))
+
+/-- A real `ptrEq` step from two live unrevealed objects: `&A[8] == &B[0]`
+may return `true` (some placement puts `B` right after `A`), and the step
+records the outcome, leaving `twoWordsEq`. -/
+theorem ptrEq_step_true (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) :
+    Step fm P genv (.run (.ptrEq "r" (.var "p") (.var "q")) .stop eqEnv [] twoWords) none
+      (.run .skip .stop (eqEnv.set "r" (.int 1)) [] twoWordsEq) :=
+  .ptrEq (p := .blk 0 8) (q := .blk 1 0) (r := true) rfl rfl
+    (.unknownMay ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (fun _ _ _ ⟨h1, h2⟩ => by cases h1; cases h2) (Or.inl rfl)
+      ⟨_, consistent_of (pl := fun b => if b = 0 then 8 else 16) rfl (by unfold twoWords; place)
+        (by unfold twoWords; place), by decide⟩
+      ⟨_, consistent_of (pl := fun b => if b = 0 then 8 else 16) rfl (by unfold twoWords; place)
+        (by unfold twoWords; place), by decide⟩)
+
+/-- After the step, `A` revealed at 8 (consistent with the result). -/
+def twoWordsEqA : Mem := twoWordsEq.update 0 { wordA with addr := some 8 }
+
+theorem reveal_A_after_eq : Mem.Reveal twoWordsEq 0 twoWordsEqA 8 :=
+  .fresh (blk := wordA) rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
+      have hne' : b' ≠ 0 := hne
+      by_cases h1 : b' = 1
+      · subst h1; simp [twoWordsEq, twoWords, Mem.observe, Mem.alloc, Mem.update, Mem.empty] at hb; rw [← hb]
+      · simp [twoWordsEq, twoWords, Mem.observe, Mem.alloc, Mem.update, Mem.empty, hne', h1] at hb)
+    (by decide) (by decide) (by decide) _ twoWordsEq_consistent rfl)
+
+/-- `B` can then be revealed only where the comparison said, right after
+`A`: not at 24 (disjoint from `A`, and a valid address had the comparison
+not been made, `reveal_B_without_eq`), ... -/
+theorem no_reveal_B_inconsistent : ¬ ∃ m', Mem.Reveal twoWordsEqA 1 m' 24 := by
+  rintro ⟨m', h⟩
+  cases h with
+  | known hb _ ha => simp [twoWordsEqA, twoWordsEq, twoWords, Mem.observe, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; cases ha
+  | fresh _ _ _ hv =>
+    obtain ⟨-, -, -, -, pl, ⟨hblk, -, hc⟩, hpl⟩ := hv
+    have h0 : pl 0 = 8 := (hblk 0 { wordA with addr := some 8 } (by simp [twoWordsEqA, Mem.update])).2.2.2 8 rfl
+    have he := hc _ (List.mem_cons_self ..)
+    simp only [Mem.locOf] at he
+    have : pl 0 + 8 = pl 1 + 0 := of_decide_eq_true he
+    omega
+
+/-- ... but at 16. -/
+theorem reveal_B_consistent : ∃ m', Mem.Reveal twoWordsEqA 1 m' 16 := by
+  refine ⟨_, .fresh (blk := wordB) rfl rfl rfl ⟨by decide, by decide, by decide, fun b' blk' a' hne hb ha _ => ?_,
+    fun b => if b = 0 then 8 else 16, ⟨?_, ?_, ?_⟩, rfl⟩⟩
+  · by_cases h0 : b' = 0
+    · subst h0; simp [twoWordsEqA, Mem.update] at hb; subst hb; cases ha; right; decide
+    · have hne' : b' ≠ 1 := hne
+      simp [twoWordsEqA, twoWordsEq, twoWords, Mem.observe, Mem.alloc, Mem.update, Mem.empty, h0, hne'] at hb
+  · unfold twoWordsEqA twoWordsEq twoWords wordA; place
+  · unfold twoWordsEqA twoWordsEq twoWords wordA; place
+  · intro c hc
+    simp [twoWordsEqA, twoWordsEq, Mem.observe, Mem.update, twoWords, Mem.alloc, Mem.empty] at hc
+    subst hc; decide
+
+/-- Without the comparison, `B` could be revealed at 24. -/
+theorem reveal_B_without_eq : ∃ m', Mem.Reveal (twoWords.update 0 { wordA with addr := some 8 }) 1 m' 24 := by
+  refine ⟨_, .fresh (blk := wordB) rfl rfl rfl ⟨by decide, by decide, by decide, fun b' blk' a' hne hb ha _ => ?_,
+    fun b => if b = 0 then 8 else 24, consistent_of rfl ?_ ?_, rfl⟩⟩
+  · by_cases h0 : b' = 0
+    · subst h0; simp [Mem.update] at hb; subst hb; cases ha; right; decide
+    · have hne' : b' ≠ 1 := hne
+      simp [twoWords, Mem.alloc, Mem.update, Mem.empty, h0, hne'] at hb
+  · unfold twoWords wordA; place
+  · unfold twoWords wordA; place
 
 /-! ### Environment accesses are taken in order -/
 
