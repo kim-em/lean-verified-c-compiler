@@ -123,14 +123,14 @@ theorem tiny_holds : Saved.Holds { Saved.of tinyEntry.regs with rsp := tinyEntry
 the environment calls `main` with no arguments, and `main` returns 7: the
 machine has the trace `callIn main, retOut 7` and ends in a final state. -/
 theorem tiny_runs : ∃ s', Star (X64.lts tinyImage) (.wait tinyState [])
-    [.callIn "main" [] [] [], .retOut 7] (.wait s' []) ∧ (X64.lts tinyImage).final (.wait s' []) := by
+    [.callIn "main" [] [], .retOut 7] (.wait s' []) ∧ (X64.lts tinyImage).final (.wait s' []) := by
   have hG := tiny_good
   let sv : Saved := { Saved.of tinyEntry.regs with rsp := tinyEntry.regs.rsp + 8 }
   -- The environment calls `main`.
-  have hcall : X64.Step tinyImage (.wait tinyState []) (some (.callIn "main" [] [] []))
+  have hcall : X64.Step tinyImage (.wait tinyState []) (some (.callIn "main" [] []))
       (.run ⟨tinyEntry, tinyCode.toExecutable.addrOf 0⟩ [.env sv]) := by
-    refine .callIn (fun _ _ h => by cases h) rfl tiny_addr_main tiny_addr_ret (by decide) (fun _ h => by cases h)
-      ⟨_, .nil, fun a => ⟨(tiny_keeps a).2, fun h => (tiny_keeps a).1⟩⟩ (by decide) (by decide) (by decide)
+    refine .callIn (fun _ _ h => by cases h) rfl tiny_addr_main tiny_addr_ret (by decide)
+      ⟨_, fun a => ⟨(tiny_keeps a).2, fun h => (tiny_keeps a).1⟩, .nil⟩ (by decide) (by decide) (by decide)
       ?_ rfl rfl rfl
     rw [load64_cat8]
     show (Flat.readBytes (byte tinyMem) tinySp 8).map Mem.ofBytes = _
@@ -318,14 +318,14 @@ theorem ext_holds₂ : Saved.Holds { Saved.of extEntry.regs with rsp := extEntry
 calls `main`; `main` calls the external `g` (`extCall`), the environment
 returns 42 (`extRet`), and `main` returns 42 (`retOut`). -/
 theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
-    [.callIn "main" [] [] [], .extCall "g" [], .extRet 42 [] [], .retOut 42] (.wait s' []) ∧
+    [.callIn "main" [] [], .extCall "g" [], .extRet 42 [], .retOut 42] (.wait s' []) ∧
       (X64.lts extImage).final (.wait s' []) := by
   have hG := ext_good
   let sv : Saved := { Saved.of extEntry.regs with rsp := extEntry.regs.rsp + 8 }
-  have hcall : X64.Step extImage (.wait tinyState []) (some (.callIn "main" [] [] []))
+  have hcall : X64.Step extImage (.wait tinyState []) (some (.callIn "main" [] []))
       (.run ⟨extEntry, extCode.toExecutable.addrOf 0⟩ [.env sv]) := by
-    refine .callIn (fun _ _ h => by cases h) rfl ext_addr_main ext_addr_ret (by decide) (fun _ h => by cases h)
-      ⟨_, .nil, fun a => ⟨(extMem₀_keeps a).2, fun h => (extMem₀_keeps a).1⟩⟩ (by decide) (by decide) (by decide)
+    refine .callIn (fun _ _ h => by cases h) rfl ext_addr_main ext_addr_ret (by decide)
+      ⟨_, fun a => ⟨(extMem₀_keeps a).2, fun h => (extMem₀_keeps a).1⟩, .nil⟩ (by decide) (by decide) (by decide)
       ?_ rfl rfl rfl
     rw [load64_cat8]
     show (Flat.readBytes (byte extMem₀) tinySp 8).map Mem.ofBytes = _
@@ -389,7 +389,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     rw [hregs] at h ⊢
     exact ⟨_, h, _, rfl⟩
   -- From the entry to the call of `g`.
-  have hrun : Runs extImage [.env sv] [.extCall "g" [], .extRet 42 [] [], .retOut 42]
+  have hrun : Runs extImage [.env sv] [.extCall "g" [], .extRet 42 [], .retOut 42]
       (fun t => ∃ s', t = .wait s' []) ⟨extEntry, extCode.toExecutable.addrOf 0⟩ := by
     refine runs_label (k := 0) (lb := "main") (by decide +kernel) ?_
     -- sub rsp, 16
@@ -438,10 +438,10 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     have hout := X64.Step.extCall (I := extImage) (ctl := [.env sv]) (g := "g") (n := 0)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (by simp [extImage]) (by decide) ext_addr_g (by dsimp only; decide) hdf5
-    have hback := X64.Step.extRet (I := extImage) (r := []) (w := []) (v := 42) (d' := dr)
+    have hback := X64.Step.extRet (I := extImage) (acc := []) (v := 42) (d' := dr)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (sv := Saved.of { rsp := UInt64.ofNat 0x1FFD8 }) (ctl := [.env sv])
-      (fun _ h => by cases h) ⟨_, .nil, fun a => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+      ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
       (by rw [load64_cat8]; exact congrArg (Option.map Mem.ofBytes) (readBytes_storeInt8 _ _ _ (by decide)))
       rfl ext_holds₁ (by dsimp only [dr]; decide) (by dsimp only [dr]; decide) rfl
     simp only [ofBytes_bytesOf, Int64.ofBitVec_toBitVec] at hback
@@ -700,7 +700,7 @@ def astep (B : ABnd) (a : AM) (sc : List EnvAct) : Option (Option Event × AM ×
         match findAddr prog (Int64.ofBitVec (Mem.ofBytes bs)) with
         | some j =>
           if sv.Holds { a.regs with rsp := sv.rsp } then
-            some (some (.extRet v [] []),
+            some (some (.extRet v []),
               { a with
                 regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 }, zf := none, cf := none,
                 k := j, ctl := ctl', waiting := false }, sc')
@@ -715,7 +715,7 @@ def astep (B : ABnd) (a : AM) (sc : List EnvAct) : Option (Option Event × AM ×
             B.stackLo ≤ regs.rsp.toNat ∧ regs.rsp.toNat + 8 ≤ B.bound ctl ∧
             (Flat.readBytes a.mem regs.rsp.toNat 8).isSome ∧ regs.rsp.toNat + 8 ≤ 2 ^ 64 ∧
             (argRegs regs).take args.length = args then
-          some (some (.callIn f args [] []),
+          some (some (.callIn f args []),
             { regs
               mem := writeF a.mem regs.rsp.toNat 8 (prog.toExecutable.addrOf je).toBitVec.toInt
               k := j, ctl := .env { Saved.of regs with rsp := regs.rsp + 8 } :: ctl, waiting := false }, sc')
@@ -989,9 +989,9 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
             simp only [Option.some.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
             let d' : MachineData := { d with regs := { a.regs with rax := UInt64.ofBitVec v, rsp := sv.rsp + 8 } }
-            have hstep := X64.Step.extRet (I := I) (s := ⟨d, pc⟩) (sv := sv) (ctl := ctl') (v := v) (r := [])
-              (w := []) (m' := d.dmem) (d' := d') (ra := Mem.ofBytes bs) (fun _ h => by cases h)
-              ⟨_, .nil, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+            have hstep := X64.Step.extRet (I := I) (s := ⟨d, pc⟩) (sv := sv) (ctl := ctl') (v := v) (acc := [])
+              (m' := d.dmem) (d' := d') (ra := Mem.ofBytes bs)
+              ⟨_, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
               (by rw [load64_cat8, hd.mem, hbs]; rfl) rfl hH rfl rfl hd.df
             rw [← findAddr_sound hj] at hstep
             obtain ⟨t, ht, hf⟩ := hc (.run ⟨d', prog.toExecutable.addrOf j⟩ ctl')
@@ -1017,11 +1017,11 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
           have hkeep := MemKeeps.store8 (lo := I.stackLo) (hi := X64.bound I a.ctl) (m := d.dmem) ret.toBitVec
             (by rw [hd.mem]; exact hold) hA
             (by rw [hB.lo]; exact hlo) (by rw [ABnd.bound_eq hB]; exact hhi)
-          have hstep := X64.Step.callIn (I := I) (s := ⟨d, pc⟩) (ctl := a.ctl) (f := f) (args := args) (r := [])
-            (w := []) (m' := m') (d' := { regs, dmem := m' }) (pc := prog.toExecutable.addrOf j) (ret := ret)
+          have hstep := X64.Step.callIn (I := I) (s := ⟨d, pc⟩) (ctl := a.ctl) (f := f) (args := args) (acc := [])
+            (m' := m') (d' := { regs, dmem := m' }) (pc := prog.toExecutable.addrOf j) (ret := ret)
             (fun sv ctl' he => by rw [he] at hne; simp [NotEnv] at hne) (hB.exp f hexp) (addr_label hG (findLabel_sound hj))
-            (by rw [hB.env]; exact addr_label hG (findLabel_sound hje)) hlen (fun _ h => by cases h)
-            ⟨_, .nil, fun x => ⟨(hkeep x).2, fun _ => (hkeep x).1⟩⟩ hal (by rw [hB.lo]; exact hlo)
+            (by rw [hB.env]; exact addr_label hG (findLabel_sound hje)) hlen
+            ⟨_, fun x => ⟨(hkeep x).2, fun _ => (hkeep x).1⟩, .nil⟩ hal (by rw [hB.lo]; exact hlo)
             (by rw [ABnd.bound_eq hB]; exact hhi)
             (by rw [load64_cat8, readBytes_storeInt8 _ _ _ hA]; simp [ofBytes_bytesOf]) hargs rfl rfl
           obtain ⟨t, ht, hf⟩ := hc (.run ⟨{ regs, dmem := m' }, prog.toExecutable.addrOf j⟩

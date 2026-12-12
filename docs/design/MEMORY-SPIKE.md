@@ -154,20 +154,21 @@ Not enforced: the compiler must never use type-based aliasing.
 The unit is open: it calls external functions; while one is in progress,
 the environment may call exported functions back; it may read and write the
 memory shared with it. Events carry ABI-level values (pointers as
-addresses). The environment's reads and writes are part of its response
-events (`extRet v reads writes`, `callIn f args reads writes`), so what it
-observes is in the trace. Reading or writing outside shared memory, or
+addresses). The environment's accesses to memory are part of its response
+events (`extRet v acc`, `callIn f args acc`, with `acc` an ordered list of
+`read a v` and `write a v`), so what it observes is in the trace. Reading or writing outside shared memory, or
 calling a non-exported function, breaks the contract and the source goes
 to `envWrong`: an environment contract violation, not UB of the program
 (see *Environment contract violations*).
 
-*Accesses are taken in order* (`Mem.EnvBadAccess`): first the response's
-reads, in list order (they see the memory before its writes), then its
-writes, applied in list order. This is the order of `ReadsOK` and
-`ApplyWrites` on all three machines (source, flat, x86). A response is a
-violation only if its first access outside shared memory comes after
-reads that each saw the source's byte (or an indeterminate byte) and
-writes that each hit shared memory. A read of shared memory that
+*Accesses are taken in order* (`Mem.EnvAccesses`, `Mem.EnvBadAccess`):
+in list order, each read seeing the memory as left by the earlier writes
+of the same response, so an environment that writes a byte and reads it
+back is recorded as it happened (`read_after_write`). This is the order on
+all three machines (source `Mem.EnvAccesses`, flat `Flat.EnvAccesses`, x86
+`X64.Accesses`). A response is a violation only if its first access
+outside shared memory comes after reads that each saw the source's byte
+(or an indeterminate byte) and writes that each hit shared memory. A read of shared memory that
 disagrees with the source's byte before any violation makes the response
 impossible for the source: there is no step for it, neither `extRet` nor
 `envBad`, so a source execution that chose, say, a different address for
@@ -203,7 +204,9 @@ wait-state stack pointer (and below a pending external call's pad and
 return address); returning hands control back at the wait-state stack
 pointer. Whenever it has control it may use the free stack below that
 bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
-anything afterwards (the mapping is unchanged). Reading or writing reserved
+anything (the mapping is unchanged), and the response's accesses are
+applied after that use of the free stack (`Flat.EnvMem`, then
+`Flat.EnvAccesses`; likewise `X64.EnvMem`). Reading or writing reserved
 stack bytes (the first such access, in the order above), or calling a
 non-exported function or with the wrong arity, is a contract violation
 (`Flat.envWrong`), as in the source; a program
@@ -393,3 +396,11 @@ Third review of the spike (PR #6):
   guessing its address. Blocks now carry a separate `shared` flag
   (*Sharing is not exposure*); the bridge needed no new invariant (the
   source has more violations, never fewer steps).
+* Responses carried the environment's reads (checked against the memory
+  before its writes) and its writes separately, so an environment that
+  wrote a byte and read it back before returning could be recorded neither
+  by the source nor by the target. Responses now carry one ordered list of
+  accesses on all three machines (*Accesses are taken in order*); the
+  free-stack use comes first on the flat and x86 machines. This changes the
+  x86 event format and `X64.EnvMem` (human review; `docs/TARGET-SEMANTICS.md`):
+  `ReadsOK` and `ApplyWrites` are replaced by `X64.Accesses`.

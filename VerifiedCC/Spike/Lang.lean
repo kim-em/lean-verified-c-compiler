@@ -151,19 +151,25 @@ inductive Frame where
 
 /-! ### Events -/
 
-/-- Reads by the environment: address and the byte it saw. -/
-abbrev Reads := List (Nat × BitVec 8)
+/-- One access by the environment to the unit's memory: a read of address
+`a` that saw byte `v`, or a write of `v` to `a`. -/
+inductive Access where
+  | read (a : Nat) (v : BitVec 8)
+  | write (a : Nat) (v : BitVec 8)
+  deriving DecidableEq, Repr
 
-/-- Writes by the environment: address and byte, applied in order. -/
-abbrev Writes := List (Nat × BitVec 8)
+/-- The address an access touches. -/
+def Access.addr : Access → Nat
+  | .read a _ | .write a _ => a
 
-/-- Events. The environment's responses carry the memory it read (before
-its writes) and the memory it wrote, so that what it can observe and change
-is part of the trace. -/
+/-- Events. The environment's responses carry its accesses to memory, in
+the order it made them (a read sees the memory after the earlier writes of
+the same response), so that what it can observe and change is part of the
+trace. -/
 inductive Event where
   | extCall (f : String) (args : List (BitVec 64))
-  | extRet (v : BitVec 64) (r : Reads) (w : Writes)
-  | callIn (f : String) (args : List (BitVec 64)) (r : Reads) (w : Writes)
+  | extRet (v : BitVec 64) (acc : List Access)
+  | callIn (f : String) (args : List (BitVec 64)) (acc : List Access)
   | retOut (v : BitVec 64)
 
 inductive State where
@@ -215,31 +221,29 @@ def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) : Prop :=
   ∃ b blk base, SharedAt m a b blk base ∧
     (intByte m (blk.contents (a - base)) = some v ∨ intByte m (blk.contents (a - base)) = none)
 
-def ReadsOK (m : Mem) (r : Reads) : Prop := ∀ av ∈ r, ReadOK m av.1 av.2
-
-/-- Apply environment writes, relationally. -/
-inductive ApplyWrites : Mem → Writes → Mem → Prop
-  | nil {m} : ApplyWrites m [] m
-  | cons {m m' a v w b blk base} : SharedAt m a b blk base →
-      ApplyWrites (m.update b (setBytes blk (a - base) [.int v])) w m' →
-      ApplyWrites m ((a, v) :: w) m'
+/-- The environment's accesses, applied in order: each read sees a shared
+live byte (`ReadOK`, in the memory after the earlier writes), each write
+hits a shared live byte. -/
+inductive EnvAccesses : Mem → List Access → Mem → Prop
+  | nil {m} : EnvAccesses m [] m
+  | read {m m' a v acc} : ReadOK m a v → EnvAccesses m acc m' → EnvAccesses m (.read a v :: acc) m'
+  | write {m m' a v acc b blk base} : SharedAt m a b blk base →
+      EnvAccesses (m.update b (setBytes blk (a - base) [.int v])) acc m' → EnvAccesses m (.write a v :: acc) m'
 
 /-- The environment's accesses in a response break its contract. The
-accesses are taken in order: first the reads, in order (they see the memory
-before the writes), then the writes, each applied in turn (the order
-`ReadsOK`/`ApplyWrites` use, here and on the flat and x86 machines). The
-response is a violation if its first access outside shared memory comes
-after reads that each saw the source's byte (`ReadOK`) and writes that
-each hit shared memory. A read of shared memory that disagrees with the
-source's byte, before any violation, is neither: no source execution
-makes this response, so the source has no step for it (it can be neither
-excused as a violation nor accepted). -/
-inductive EnvBadAccess : Mem → Reads → Writes → Prop
-  | readBad {m a v r w} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m ((a, v) :: r) w
-  | read {m a v r w} : ReadOK m a v → EnvBadAccess m r w → EnvBadAccess m ((a, v) :: r) w
-  | writeBad {m a v w} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m [] ((a, v) :: w)
-  | write {m a v w b blk base} : SharedAt m a b blk base →
-      EnvBadAccess (m.update b (setBytes blk (a - base) [.int v])) [] w → EnvBadAccess m [] ((a, v) :: w)
+accesses are taken in order (as by `EnvAccesses`, here and on the flat and
+x86 machines). The response is a violation if its first access outside
+shared memory comes after reads that each saw the source's byte (`ReadOK`)
+and writes that each hit shared memory. A read of shared memory that
+disagrees with the source's byte, before any violation, is neither: no
+source execution makes this response, so the source has no step for it (it
+can be neither excused as a violation nor accepted). -/
+inductive EnvBadAccess : Mem → List Access → Prop
+  | readBad {m a v acc} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m (.read a v :: acc)
+  | read {m a v acc} : ReadOK m a v → EnvBadAccess m acc → EnvBadAccess m (.read a v :: acc)
+  | writeBad {m a v acc} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m (.write a v :: acc)
+  | write {m a v acc b blk base} : SharedAt m a b blk base →
+      EnvBadAccess (m.update b (setBytes blk (a - base) [.int v])) acc → EnvBadAccess m (.write a v :: acc)
 
 end Mem
 
@@ -291,8 +295,8 @@ or it calls a function that is not exported, or with the wrong arity (this
 depends on the event alone, so it is a violation whatever the response
 read). -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet _ r w => Mem.EnvBadAccess m r w
-  | .callIn f args r w => Mem.EnvBadAccess m r w ∨
+  | .extRet _ acc => Mem.EnvBadAccess m acc
+  | .callIn f args acc => Mem.EnvBadAccess m acc ∨
       ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
   | _ => False
 
@@ -368,12 +372,12 @@ inductive Step : State → Option Event → State → Prop
   /-- Passing an indeterminate value to the environment is undefined. -/
   | extUB {x f args k env stk m} : (∀ vs, args.mapM (evalExpr env) = some vs → ¬ ∃ m₁ is, ToAbi m vs m₁ is) →
       Step (.run (.ext x f args) k env stk m) none .wrong
-  | extRet {x k env stk m v r w m'} : Mem.ReadsOK m r → Mem.ApplyWrites m w m' →
-      Step (.wait (.pending x k env :: stk) m) (some (.extRet v r w)) (.run .skip k (env.set x (.int v)) stk m')
-  | callIn {stk m f args r w fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+  | extRet {x k env stk m v acc m'} : Mem.EnvAccesses m acc m' →
+      Step (.wait (.pending x k env :: stk) m) (some (.extRet v acc)) (.run .skip k (env.set x (.int v)) stk m')
+  | callIn {stk m f args acc fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       findFunc P f = some fn → fn.exported → args.length = fn.params.length →
-      Mem.ReadsOK m r → Mem.ApplyWrites m w m' →
-      Step (.wait stk m) (some (.callIn f args r w))
+      Mem.EnvAccesses m acc m' →
+      Step (.wait stk m) (some (.callIn f args acc))
         (.run fn.body .stop (bindParams fn.params (args.map .int)) stk m')
   | retOut {v stk m m₁ i m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       ToAbi m [v] m₁ [i] → Mem.ExposeClosure (ptrsOf [v]) m₁ m' →

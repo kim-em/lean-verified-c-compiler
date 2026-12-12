@@ -237,14 +237,14 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
 
 /-- The environment returns from an external call. -/
 theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : Saved} {ctl : List Ctl}
-    {stk : List Flat.FFrame} {fmem : Flat.FMem} {sp : Nat} {v : BitVec 64} {r : Reads} {w : Writes}
+    {stk : List Flat.FFrame} {fmem : Flat.FMem} {sp : Nat} {v : BitVec 64} {acc : List Access}
     {m' : DataMem} {d' : MachineData} {ra : BitVec 64}
     (hw : WaitRel P L I prog exts eret (.wait m (.ext sv :: ctl)) (.wait stk fmem sp))
-    (hrd : X64.ReadsOK m.data.dmem r) (hEnv : X64.EnvMem I sv.rsp.toNat m.data.dmem w m')
+    (hEnv : X64.EnvMem I sv.rsp.toNat m.data.dmem acc m')
     (hload : load64 m' sv.rsp.toNat = some ra) (hdm : d'.dmem = m') (hhold : sv.Holds { d'.regs with rsp := sv.rsp })
     (hrsp' : d'.regs.rsp = sv.rsp + 8) (hrax : d'.regs.rax = UInt64.ofBitVec v) (hdf' : d'.df = false) :
     ∃ i' s', Rel fm P L I prog exts eret i' (.run ⟨d', Int64.ofBitVec ra⟩ ctl) s' ∧
-      Plus (Flat.lts fm P L) (.wait stk fmem sp) [.extRet v r w] s' := by
+      Plus (Flat.lts fm P L) (.wait stk fmem sp) [.extRet v acc] s' := by
   have hG := hS.good
   obtain ⟨hwt, hmem, hglob⟩ := hw
   cases stk with
@@ -255,10 +255,6 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   | pending x k env =>
   obtain ⟨c, jr, sv₀, ctl₀, hctl, hpend, hch⟩ := hwt
   cases hctl
-  by_cases hT : Flat.EnvTouches (Flat.StackReserved (.pending x k env :: stk') sp) r w
-  · obtain ⟨mw, hmw, -⟩ := hEnv
-    exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
-      plus_ev (Flat.Step.envWrong (e := .extRet v r w) (envBadAccess_flat hmem hrd hmw hT))⟩
   obtain ⟨hsr, hra, hres, hsl⟩ := hpend
   obtain ⟨h1, h2, h8, h16, h16'⟩ := Resume.frame hres
   obtain ⟨hpad, hpad8⟩ := padOf_eq h1 h2 h16 h8
@@ -272,6 +268,10 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   have hfb := frameBase_le sp
   have hfb' := frameBase_ge sp h8
   have hfb16 : Flat.frameBase sp % 16 = 0 := by unfold Flat.frameBase; omega
+  by_cases hT : Flat.EnvTouches (Flat.StackReserved (.pending x k env :: stk') sp) acc
+  · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
+      plus_ev (Flat.Step.envWrong (e := .extRet v acc)
+        (by show ∃ _, _; rw [hS.stackLo]; exact env_flat_bad hmem hEnv (by omega) hT))⟩
   have hR : ∀ a, Flat.StackReserved (.pending x k env :: stk') sp a → ¬ Flat.RunReserved k stk' a →
       ¬ (I.stackLo ≤ a ∧ a < sp) → byte m.data.dmem a = none := by
     intro a hRa hR'a hout
@@ -280,16 +280,14 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
     · exact hglob.guard a (by omega) (by omega)
     · exact absurd (Or.inl ha) hR'a
     · exact absurd (Or.inr ha) hR'a
-  obtain ⟨hrdf, hmap, hkeep, mwf, hAW, hfin⟩ := env_flat (R' := Flat.RunReserved k stk') hmem hT hrd hEnv
+  obtain ⟨hmap, hkeep, fh, fe, hEM, hAcc, hrel'⟩ := env_flat (R' := Flat.RunReserved k stk') hmem hT hEnv
     (sp := sp) (by omega) hR
-  have hEM := envFlat_envMem (lo := I.stackLo) (sp := sp) (mwf := mwf) hmem hmap
-  have hrel' : MemRel (Flat.RunReserved k stk') (envFlat I.stackLo sp mwf m') m' := hfin _ hEM envFlat_in
-  have hfstep : Flat.Step fm P L (.wait (.pending x k env :: stk') fmem sp) (some (.extRet v r w))
-      (.run .skip k (env.set x v) stk' (envFlat I.stackLo sp mwf m') sp) :=
-    Flat.Step.extRet hT hrdf hAW (by rw [hS.stackLo]; exact hEM)
+  have hfstep : Flat.Step fm P L (.wait (.pending x k env :: stk') fmem sp) (some (.extRet v acc))
+      (.run .skip k (env.set x v) stk' fe sp) :=
+    Flat.Step.extRet hT (by rw [hS.stackLo]; exact hEM) hAcc
   have hkeepR : ∀ a, sv.rsp.toNat ≤ a → Flat.StackReserved (.pending x k env :: stk') sp a →
       byte m' a = byte m.data.dmem a :=
-    fun a h1 h2 => hkeep a (by omega) (fun aw haw e => hT (Or.inr ⟨aw, haw, e ▸ h2⟩))
+    fun a h1 h2 => hkeep a (by omega) (fun x hx e => hT ⟨x, hx, e ▸ h2⟩)
   have hra' : RetAddr m' sv.rsp.toNat (prog.toExecutable.addrOf jr) :=
     hra.congr fun b hb1 hb2 => hkeepR b hb1 (Or.inl ⟨by omega, by omega⟩)
   rw [load_of_retAddr hra'] at hload; cases hload
@@ -304,9 +302,9 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   have hcs : CSave.of d'.regs = CSave.ofSaved sv := csave_of_holds hhold
   generalize hJ : jr + (padAdd c ++ cx).length = J at hk
   have hres := resume_reach (ctl := ctl) (stk := SilentStuck fm P L (.run .skip k (env.set x v) stk'
-      (envFlat I.stackLo sp mwf m') sp)) (s := ⟨d', prog.toExecutable.addrOf jr⟩) hG hcx hat rfl hpad hpad8
+      (fe) sp)) (s := ⟨d', prog.toExecutable.addrOf jr⟩) hG hcx hat rfl hpad hpad8
     hrsp1 hsl' (by omega) (Q := fun t => ∃ d, t = ⟨d, prog.toExecutable.addrOf J⟩ ∧
-      Dyn P L I prog exts eret c k (env.set x v) stk' (envFlat I.stackLo sp mwf m') sp d ctl)
+      Dyn P L I prog exts eret c k (env.set x v) stk' (fe) sp d ctl)
     fun d hs3 hrsp3 hcs3 hdf3 hfk3 hrax3 => by
       refine ⟨d, by rw [hJ], ?_⟩
       simp only [] at hs3 hcs3 hdf3 hfk3
@@ -323,7 +321,7 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
         rcases ha' with ha' | ha'
         · exact Or.inr (Or.inl ⟨by omega, ha'.2⟩)
         · exact Or.inr (Or.inr ha')
-  rcases bnd_stmt (fm := fm) (env := env.set x v) (stk := stk') (fmem := envFlat I.stackLo sp mwf m') hS
+  rcases bnd_stmt (fm := fm) (env := env.set x v) (stk := stk') (fmem := fe) hS
       (skip_sat (j := J) hsl.pos) hk hA with hu | ⟨n, hn⟩
   · exact ⟨0, _, Or.inl hu, plus_ev hfstep⟩
   · have hr1 := Reach.then1 hres fun t ⟨d, e, hD⟩ => e ▸ hn d ctl hD
@@ -333,31 +331,31 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
 
 /-- The environment calls an exported function. -/
 theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : List Ctl}
-    {stk : List Flat.FFrame} {fmem : Flat.FMem} {sp : Nat} {f : String} {args : List (BitVec 64)} {r : Reads}
-    {w : Writes} {m' : DataMem} {d' : MachineData} {pc ret : Int64}
+    {stk : List Flat.FFrame} {fmem : Flat.FMem} {sp : Nat} {f : String} {args : List (BitVec 64)}
+    {acc : List Access} {m' : DataMem} {d' : MachineData} {pc ret : Int64}
     (hw : WaitRel P L I prog exts eret (.wait m ctl) (.wait stk fmem sp))
     (hexp : I.exported f) (haddr : I.addr f = some pc) (hret : I.addr I.envRet = some ret)
-    (hrd : X64.ReadsOK m.data.dmem r) (hEnv : X64.EnvMem I (bound I ctl) m.data.dmem w m')
+    (hEnv : X64.EnvMem I (bound I ctl) m.data.dmem acc m')
     (h16 : (d'.regs.rsp.toNat + 8) % 16 = 0) (hlo : I.stackLo ≤ d'.regs.rsp.toNat)
     (hbd : d'.regs.rsp.toNat + 8 ≤ bound I ctl) (hload : load64 m' d'.regs.rsp.toNat = some ret.toBitVec)
     (hargs : (X64.argRegs d'.regs).take args.length = args) (hdm : d'.dmem = m') (hdf' : d'.df = false) :
     ∃ i' s', Rel fm P L I prog exts eret i'
         (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } :: ctl)) s' ∧
-      Plus (Flat.lts fm P L) (.wait stk fmem sp) [.callIn f args r w] s' := by
+      Plus (Flat.lts fm P L) (.wait stk fmem sp) [.callIn f args acc] s' := by
   have hG := hS.good
   obtain ⟨hwt, hmem, hglob⟩ := hw
   have hni := wait_not_internal hwt
   obtain ⟨hsptop, hbsp, hnenv, henvt⟩ := hwt.facts
   have hret' : ret = eret := Option.some.inj (hret.symm.trans hS.envRet)
   rw [hret'] at hload
-  by_cases hT : Flat.EnvTouches (Flat.StackReserved stk sp) r w
+  by_cases hT : Flat.EnvTouches (Flat.StackReserved stk sp) acc
   · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
-      plus_ev (Flat.Step.envWrong (e := .callIn f args r w)
-        (Or.inl (envBadAccess_flat hmem hrd hEnv.choose_spec.1 hT)))⟩
+      plus_ev (Flat.Step.envWrong (e := .callIn f args acc)
+        (Or.inl (by rw [hS.stackLo]; exact env_flat_bad hmem hEnv hbsp hT)))⟩
   obtain ⟨fn, hfn, hfex⟩ := (hS.exported f).mp hexp
   by_cases hlen' : args.length ≠ fn.params.length
   · refine ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
-      plus_ev (Flat.Step.envWrong (e := .callIn f args r w) (Or.inr fun fn' hf' ⟨_, hl⟩ => hlen' ?_))⟩
+      plus_ev (Flat.Step.envWrong (e := .callIn f args acc) (Or.inr fun fn' hf' ⟨_, hl⟩ => hlen' ?_))⟩
     have : some fn = some fn' := hfn.symm.trans hf'
     cases this; exact hl
   have hlen : args.length = fn.params.length := by omega
@@ -376,18 +374,17 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
   have hd0 : (fctx L.globalAddr (arityOf P) fn).depth = 0 := rfl
   obtain ⟨hesp, hesp16⟩ := henvt (R + 8) h16 hbd
   have hEnvSP : Flat.EnvSP L stk sp (R + 8) := ⟨h16, by rw [hS.stackLo]; omega, hesp⟩
-  obtain ⟨hrdf, hmap, hkeep, mwf, hAW, hfin⟩ := env_flat
-    (R' := Flat.RunReserved (.stop sp (R + 8 - (FrameInfo.of fn).overhead) (R + 8)) stk) hmem hT hrd hEnv
+  obtain ⟨hmap, hkeep, fh, fe, hEM, hAcc, hrel'⟩ := env_flat
+    (R' := Flat.RunReserved (.stop sp (R + 8 - (FrameInfo.of fn).overhead) (R + 8)) stk) hmem hT hEnv
     (sp := sp) hbsp (fun a hRa hR'a _ => (hR'a (Or.inr hRa)).elim)
-  have hEM := envFlat_envMem (lo := I.stackLo) (sp := sp) (mwf := mwf) hmem hmap
-  have hrel' := hfin _ hEM envFlat_in
   have hglob' : Glob I m' := hglob.keep hmap
   have hkeepR : ∀ a, bound I ctl ≤ a → Flat.StackReserved stk sp a → byte m' a = byte m.data.dmem a :=
-    fun a h1 h2 => hkeep a (by omega) (fun aw haw e => hT (Or.inr ⟨aw, haw, e ▸ h2⟩))
+    fun a h1 h2 => hkeep a (by omega) (fun x hx e => hT ⟨x, hx, e ▸ h2⟩)
   have hraM : RetAddr m' R eret := by
     have := retAddr_of_load hload; rwa [Int64.ofBitVec_toBitVec] at this
   by_cases hfit' : R + 8 < L.stackLo + L.overhead f
-  · have hfstep := Flat.Step.callInFault (fm := fm) hni hfn hfex hlen hT hrdf hAW hEnvSP hfit'
+  · have hfstep := Flat.Step.callInFault (fm := fm) hni hfn hfex hlen hT (by rw [hS.stackLo]; exact hEM) hAcc
+      hEnvSP hfit'
     rw [hLov, hS.stackLo] at hfit'
     have hnok : ¬ (I.stackLo + ((fctx L.globalAddr (arityOf P) fn).fi.overhead - 8) ≤ (d'.regs.get64 .rsp).toNat) := by
       rw [hR', hovc]; omega
@@ -400,18 +397,18 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
     exact ⟨n' + 1, .fault, Or.inr (Or.inr (Or.inl ⟨n', by omega, _, _, rfl, _, _, hr1, id, fun _ h => h.elim⟩)),
       plus_ev hfstep⟩
   have hfit : L.stackLo + L.overhead f ≤ R + 8 := by omega
-  have hfstep := Flat.Step.callIn (fm := fm) (mw := mwf) (m' := envFlat I.stackLo sp mwf m') hni hfn hfex hlen hT
-    hrdf hAW (by rw [hS.stackLo]; exact hEM) hEnvSP hfit
+  have hfstep := Flat.Step.callIn (fm := fm) (mh := fh) (m' := fe) hni hfn hfex hlen hT
+    (by rw [hS.stackLo]; exact hEM) hAcc hEnvSP hfit
   rw [hLov] at hfstep hfit
   rw [hS.stackLo] at hfit
   have hpr := prologue_reach (ctl := .env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } :: ctl)
     (stk := SilentStuck fm P L (.run fn.body (.stop sp (R + 8 - (FrameInfo.of fn).overhead) (R + 8))
-      (Flat.bindParams fn.params args) stk (envFlat I.stackLo sp mwf m') (R + 8 - (FrameInfo.of fn).overhead)))
+      (Flat.bindParams fn.params args) stk (fe) (R + 8 - (FrameInfo.of fn).overhead)))
     (Q := fun t => ∃ d, t = ⟨d, prog.toExecutable.addrOf (jf + 1 + (grow ((FrameInfo.of fn).overhead - 8) ++
         zeroSlots (fctx L.globalAddr (arityOf P) fn) ++ cp).length)⟩ ∧
       Dyn P L I prog exts eret (fctx L.globalAddr (arityOf P) fn)
         (.stop sp (R + 8 - (FrameInfo.of fn).overhead) (R + 8)) (Flat.bindParams fn.params args) stk
-        (envFlat I.stackLo sp mwf m') (R + 8 - (FrameInfo.of fn).overhead) d
+        (fe) (R + 8 - (FrameInfo.of fn).overhead) d
         (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } :: ctl))
     (c := fctx L.globalAddr (arityOf P) fn)
     (s := ⟨d', prog.toExecutable.addrOf jf⟩) hG hgl hlab (Nat.succ_pos _) rfl hovg hcp hpro rfl
@@ -445,7 +442,7 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
     ⟨rfl, rfl, rfl, by dsimp only [Flat.FCont.frame]; omega, by omega, by omega,
       by dsimp only [Flat.FCont.frame]; omega⟩
   rcases bnd_stmt (fm := fm) (env := Flat.bindParams fn.params args) (stk := stk)
-      (fmem := envFlat I.stackLo sp mwf m') hS hsat hK hAK with hu | ⟨n, hn⟩
+      (fmem := fe) hS hsat hK hAK with hu | ⟨n, hn⟩
   · exact ⟨0, _, Or.inl hu, plus_ev hfstep⟩
   · have hr1 := Reach.then1 hpr fun t ⟨d, e, hD⟩ => e ▸ hn d _ hD
     exact ⟨_, _, Or.inr (Or.inr (Or.inl ⟨_, Nat.lt_succ_self _, _, _, rfl, _, _, hr1, id, fun _ h => h⟩)),
@@ -459,9 +456,9 @@ theorem step_wait (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
     cases s with
     | wait stk fmem sp =>
       cases hst with
-      | extRet hrd hEnv hload hdm hhold hrsp hrax hdf => exact step_extRet hS h hrd hEnv hload hdm hhold hrsp hrax hdf
-      | callIn _ hexp haddr hret _ hrd hEnv h16 hlo hbd hload hargs hdm hdf =>
-        exact step_callIn hS h hexp haddr hret hrd hEnv h16 hlo hbd hload hargs hdm hdf
+      | extRet hEnv hload hdm hhold hrsp hrax hdf => exact step_extRet hS h hEnv hload hdm hhold hrsp hrax hdf
+      | callIn _ hexp haddr hret _ hEnv h16 hlo hbd hload hargs hdm hdf =>
+        exact step_callIn hS h hexp haddr hret hEnv h16 hlo hbd hload hargs hdm hdf
     | _ => exact False.elim h
   | _ => exact False.elim h
 
@@ -480,9 +477,9 @@ theorem progress_wait {m : MachineState} {ctl : List Ctl} {s : Flat.FState}
       | internal => exact False.elim hwt
       | pending x k env =>
         obtain ⟨c, jr, sv, ctl', rfl, ⟨hsr, hra, -, -⟩, -⟩ := hwt
-        exact ⟨_, _, X64.Step.extRet (v := 0) (r := []) (w := []) (m' := m.data.dmem)
+        exact ⟨_, _, X64.Step.extRet (v := 0) (acc := []) (m' := m.data.dmem)
           (d' := { m.data with regs := { m.data.regs with rbx := sv.rbx, rbp := sv.rbp, r12 := sv.r12, r13 := sv.r13, r14 := sv.r14, r15 := sv.r15, rsp := sv.rsp + 8, rax := UInt64.ofBitVec 0 }, df := false })
-          (fun _ h => by cases h) ⟨_, .nil, fun a => ⟨fun _ => rfl, fun _ => rfl⟩⟩ (load_of_retAddr hra) rfl
+          ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ (load_of_retAddr hra) rfl
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl rfl⟩
   | _ => exact False.elim h
 

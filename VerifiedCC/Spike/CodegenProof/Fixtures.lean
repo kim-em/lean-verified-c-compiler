@@ -157,7 +157,7 @@ theorem exposed_good : Good (fixImage Examples.exposedProg (fixOut Examples.expo
 
 /-- **The compiled `exposedProg` returns its object's address.** -/
 theorem exposed_runs : ∃ t, Star (X64.lts (fixImage Examples.exposedProg (fixOut Examples.exposedProg)))
-    (.wait tinyState []) [.callIn "main" [] [] [], .retOut 0x1FFD8] t ∧
+    (.wait tinyState []) [.callIn "main" [] [], .retOut 0x1FFD8] t ∧
       (X64.lts (fixImage Examples.exposedProg (fixOut Examples.exposedProg))).final t :=
   fix_runs exposed_good (n := 17) (sc := [callMain]) (by decide +kernel)
 
@@ -179,7 +179,7 @@ theorem bytecopy_good : Good (fixImage Examples.bytecopyProg (fixOut Examples.by
 /-- **The compiled `bytecopyProg` stores through the copied pointer** and
 returns 42. -/
 theorem bytecopy_runs : ∃ t, Star (X64.lts (fixImage Examples.bytecopyProg (fixOut Examples.bytecopyProg)))
-    (.wait tinyState []) [.callIn "main" [] [] [], .retOut 42] t ∧
+    (.wait tinyState []) [.callIn "main" [] [], .retOut 42] t ∧
       (X64.lts (fixImage Examples.bytecopyProg (fixOut Examples.bytecopyProg))).final t :=
   fix_runs bytecopy_good (n := 216) (sc := [callMain]) (by decide +kernel)
 
@@ -200,7 +200,7 @@ theorem reuse_good : Good (fixImage Examples.reuseProg (fixOut Examples.reusePro
 /-- **Both iterations' objects of the compiled `reuseProg` share an
 address**: the xor of the two addresses, returned, is 0. -/
 theorem reuse_runs : ∃ t, Star (X64.lts (fixImage Examples.reuseProg (fixOut Examples.reuseProg)))
-    (.wait tinyState []) [.callIn "main" [] [] [], .retOut 0] t ∧
+    (.wait tinyState []) [.callIn "main" [] [], .retOut 0] t ∧
       (X64.lts (fixImage Examples.reuseProg (fixOut Examples.reuseProg))).final t :=
   fix_runs reuse_good (n := 95) (sc := [callMain]) (by decide +kernel)
 
@@ -222,7 +222,7 @@ theorem callback_good : Good (fixImage Examples.cbProg (fixOut Examples.cbProg))
 `cb` at `0x1FF08`, below the pending call's stack pointer. -/
 theorem callback_runs : ∃ t, Star (X64.lts (fixImage Examples.cbProg (fixOut Examples.cbProg)))
     (.wait tinyState [])
-    [.callIn "main" [] [] [], .extCall "f" [], .callIn "cb" [] [] [], .retOut 5, .extRet 7 [] [], .retOut 7] t ∧
+    [.callIn "main" [] [], .extCall "f" [], .callIn "cb" [] [], .retOut 5, .extRet 7 [], .retOut 7] t ∧
       (X64.lts (fixImage Examples.cbProg (fixOut Examples.cbProg))).final t :=
   fix_runs callback_good (n := 25) (sc := [callMain, .call "cb" [] 0x1FF08, .ret 7]) (by decide +kernel)
 

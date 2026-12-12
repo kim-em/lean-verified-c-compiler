@@ -106,22 +106,6 @@ theorem Inv.resolve_live (hI : Inv ta lo top sp m f) {p : Ptr} {t n : Nat} {b : 
 
 /-! ### The environment -/
 
-theorem applyWrites_live : ∀ {m m' : Mem} {w : Writes}, Mem.ApplyWrites m w m' → ∀ aw ∈ w,
-    ∃ b blk base, m.blocks b = some blk ∧ blk.alive = true ∧ blk.addr = some base ∧
-      base ≤ aw.1 ∧ aw.1 < base + blk.size
-  | _, _, _, .nil, _, h => by cases h
-  | m, _, _, @Mem.ApplyWrites.cons _ _ a v w b blk base he hrest, aw, hmem => by
-    obtain ⟨hb, hal, -, hadd, h1, h2⟩ := he
-    rcases List.mem_cons.1 hmem with rfl | hmem
-    · exact ⟨b, blk, base, hb, hal, hadd, h1, h2⟩
-    · obtain ⟨b', blk', base', hb', hal', hadd', h1', h2'⟩ := applyWrites_live hrest aw hmem
-      by_cases hbb : b' = b
-      · subst hbb
-        simp at hb'; subst hb'
-        exact ⟨b', blk, base', hb, hal', hadd', h1', h2'⟩
-      · simp [hbb] at hb'
-        exact ⟨b', blk', base', hb', hal', hadd', h1', h2'⟩
-
 /-- Writing a block's bytes keeps bytes free of live blocks. -/
 theorem NoLive.setBytes {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a) {b : BlockId} {blk : Block}
     (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
@@ -141,24 +125,23 @@ theorem Inv.not_sharedAt (hI : Inv ta lo top sp m f) {a : Nat} (hn : NoLive ta m
 byte that holds no live block breaks the source contract (at that access,
 or earlier). -/
 theorem Inv.envBadAccess (hI : Inv ta lo top sp m f) {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a)
-    {r : Reads} {w : Writes} (h : Flat.EnvBadAccess R f r w) : Mem.EnvBadAccess m r w := by
+    {acc : List Access} (h : Flat.EnvBadAccess R f acc) : Mem.EnvBadAccess m acc := by
   induction h generalizing m with
   | readBad hr => exact .readBad (hI.not_sharedAt (hR _ hr))
-  | @read f₀ a v r w _ hv _ ih =>
+  | @read f₀ a v acc _ hv _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
       exact .read (hI.readOK hv he) (ih hI hR)
     · exact .readBad fun b blk base h => hex ⟨b, blk, base, h⟩
   | writeBad hr => exact .writeBad (hI.not_sharedAt (hR _ hr))
-  | @write f₀ f₁ a v w _ hwb _ ih =>
+  | @write f₀ f₁ a v acc _ hwb _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
       exact .write he (ih (hI.envWrite hwb he) (NoLive.setBytes hR he.1 _ _))
     · exact .writeBad fun b blk base h => hex ⟨b, blk, base, h⟩
 
 /-- The environment's use of the free stack below `sp` touches no live block. -/
-theorem Inv.envMem (hI : Inv ta lo top sp m f) {f₀ f' : FMem}
-    (hmap : ∀ a, lo ≤ a → a < top → (f₀ a).isSome) (he : EnvMem lo sp f₀ f f') : Inv ta lo top sp m f' :=
+theorem Inv.envMem (hI : Inv ta lo top sp m f) {f' : FMem} (he : EnvMem lo sp f f') : Inv ta lo top sp m f' :=
   { hI with
     contents := fun b blk a i hb hal hta hi => by
       obtain ⟨w, hw, hr⟩ := hI.contents b blk a i hb hal hta hi
@@ -168,7 +151,7 @@ theorem Inv.envMem (hI : Inv ta lo top sp m f) {f₀ f' : FMem}
       rw [(he (a + i)).2 this, hw]
     mapped := fun a h1 h2 => by
       by_cases h : lo ≤ a ∧ a < sp
-      · rw [(he a).1 h]; exact hmap a h1 h2
+      · rw [(he a).1 h]; exact hI.mapped a h1 h2
       · rw [(he a).2 h]; exact hI.mapped a h1 h2 }
 
 /-- A returning activation's use of its frame overhead touches no live block. -/

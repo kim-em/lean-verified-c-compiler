@@ -7,11 +7,11 @@ import VerifiedCC.Spike.CodegenProof.Sim
 /-!
 # Codegen proof: the environment's memory
 
-When the environment hands control back, its reads and writes avoid the
-reserved bytes (otherwise the source goes wrong). The machine's reads are
-then reads the source can make, the machine's writes can be replayed on
-flat memory, and the flat memory after the environment had control can be
-chosen to agree with the machine's outside the bytes reserved afterwards.
+When the environment hands control back, its accesses avoid the reserved
+bytes (otherwise the source goes wrong). The flat machine can then make the
+same use of the free stack and replay the machine's accesses in order, and
+the flat memory after the environment had control agrees with the
+machine's outside the bytes reserved afterwards.
 -/
 
 set_option linter.unusedSimpArgs false
@@ -43,12 +43,15 @@ theorem byte_insert (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) (b 
       simp [this, hab]
   · rw [ite_f hb, ite_f hb, ite_f (by omega)]
 
-/-- The machine's writes keep the mapping, and the bytes they do not hit. -/
-theorem applyWrites_keep {m mw : DataMem} {w : Writes} (h : X64.ApplyWrites m w mw) :
-    ∀ a, (byte mw a).isSome = (byte m a).isSome ∧ ((∀ aw ∈ w, aw.1 ≠ a) → byte mw a = byte m a) := by
+/-- The machine's accesses keep the mapping, and the bytes they do not touch. -/
+theorem accesses_keep {m mw : DataMem} {acc : List Access} (h : X64.Accesses m acc mw) :
+    ∀ a, (byte mw a).isSome = (byte m a).isSome ∧ ((∀ x ∈ acc, x.addr ≠ a) → byte mw a = byte m a) := by
   induction h with
   | nil => exact fun a => ⟨rfl, fun _ => rfl⟩
-  | @cons m a₀ v w m' hs _ ih =>
+  | @read m a₀ v acc m' _ _ ih =>
+    intro a
+    exact ⟨(ih a).1, fun hw => (ih a).2 fun x hx => hw x (List.mem_cons_of_mem _ hx)⟩
+  | @write m a₀ v acc m' hs _ ih =>
     intro a
     have hlt := byte_isSome_lt hs
     obtain ⟨i1, i2⟩ := ih a
@@ -57,33 +60,8 @@ theorem applyWrites_keep {m mw : DataMem} {w : Writes} (h : X64.ApplyWrites m w 
     · rw [i1]; by_cases ha : a = a₀
       · subst ha; rw [ite_t rfl]; exact hs.symm
       · rw [ite_f ha]
-    · have ha : a ≠ a₀ := fun e => hw (a₀, v) (List.mem_cons_self ..) e.symm
-      rw [i2 fun aw haw => hw aw (List.mem_cons_of_mem _ haw), ite_f ha]
-
-/-- Replaying the machine's writes on flat memory. -/
-theorem applyWrites_flat {R : Nat → Prop} {m mw : DataMem} {w : Writes} (h : X64.ApplyWrites m w mw) :
-    ∀ {fmem : Flat.FMem}, MemRel R fmem m → (∀ aw ∈ w, ¬ R aw.1) →
-      ∃ mwf, Flat.ApplyWrites fmem w mwf ∧ MemRel R mwf mw := by
-  induction h with
-  | nil => exact fun hr _ => ⟨_, .nil, hr⟩
-  | @cons m a₀ v w m' hs _ ih =>
-    intro fmem hr hw
-    have hlt := byte_isSome_lt hs
-    have hR0 : ¬ R a₀ := hw (a₀, v) (List.mem_cons_self ..)
-    have hf0 : (fmem a₀).isSome := by rw [← (hr a₀).1]; exact hs
-    have hwb : Flat.writeBytes fmem a₀ [v] =
-        some fun j => if a₀ ≤ j ∧ j < a₀ + [v].length then [v][j - a₀]? else fmem j := by
-      unfold Flat.writeBytes
-      rw [ite_t (by simpa using hf0)]
-    have hr1 : MemRel R (fun j => if a₀ ≤ j ∧ j < a₀ + [v].length then [v][j - a₀]? else fmem j)
-        (m.insert (BitVec.ofNat 64 a₀) (UInt8.ofBitVec v)) := by
-      intro b
-      rw [byte_insert m hlt v b]
-      by_cases hb : b = a₀
-      · subst hb; simp
-      · rw [ite_f hb]; dsimp only; rw [ite_f (by simp; omega)]; exact hr b
-    obtain ⟨mwf, h1, h2⟩ := ih hr1 fun aw haw => hw aw (List.mem_cons_of_mem _ haw)
-    exact ⟨mwf, .cons hwb h1, h2⟩
+    · have ha : a ≠ a₀ := fun e => hw (.write a₀ v) (List.mem_cons_self ..) e.symm
+      rw [i2 fun x hx => hw x (List.mem_cons_of_mem _ hx), ite_f ha]
 
 /-- One machine write of a byte outside `R`, replayed on flat memory. -/
 theorem write_flat {R : Nat → Prop} {m : DataMem} {fmem : Flat.FMem} {a₀ : Nat} {v : BitVec 8}
@@ -101,99 +79,125 @@ theorem write_flat {R : Nat → Prop} {m : DataMem} {fmem : Flat.FMem} {a₀ : N
     · subst hb; simp
     · rw [ite_f hb]; dsimp only; rw [ite_f (by simp; omega)]; exact hr b
 
+/-- Replaying the machine's accesses on flat memory. -/
+theorem accesses_flat {R : Nat → Prop} {m mw : DataMem} {acc : List Access} (h : X64.Accesses m acc mw) :
+    ∀ {fmem : Flat.FMem}, MemRel R fmem m → (∀ x ∈ acc, ¬ R x.addr) →
+      ∃ f', Flat.EnvAccesses fmem acc f' ∧ MemRel R f' mw := by
+  induction h with
+  | nil => exact fun hr _ => ⟨_, .nil, hr⟩
+  | @read m a₀ v acc m' hv _ ih =>
+    intro fmem hr hw
+    have hR0 : ¬ R a₀ := hw (.read a₀ v) (List.mem_cons_self ..)
+    obtain ⟨f', h1, h2⟩ := ih hr fun x hx => hw x (List.mem_cons_of_mem _ hx)
+    exact ⟨f', .read (by rw [← (hr a₀).2 hR0]; exact hv) h1, h2⟩
+  | @write m a₀ v acc m' hs _ ih =>
+    intro fmem hr hw
+    have hR0 : ¬ R a₀ := hw (.write a₀ v) (List.mem_cons_self ..)
+    obtain ⟨f₁, hwb, hr₁⟩ := write_flat (v := v) hr hs hR0
+    obtain ⟨f', h1, h2⟩ := ih hr₁ fun x hx => hw x (List.mem_cons_of_mem _ hx)
+    exact ⟨f', .write hwb h1, h2⟩
+
 /-- A machine response that touches a byte of `R` is a flat contract
-violation: the flat machine makes the same reads and writes up to the
-first access to `R`. -/
-theorem envBadAccess_flat {R : Nat → Prop} {fmem : Flat.FMem} {m mw : DataMem} {r : Reads} {w : Writes}
-    (hrel : MemRel R fmem m) (hrd : X64.ReadsOK m r) (hw : X64.ApplyWrites m w mw)
-    (hT : Flat.EnvTouches R r w) : Flat.EnvBadAccess R fmem r w := by
-  induction r with
-  | nil =>
-    rcases hT with ⟨_, h, _⟩ | ⟨aw, haw, hRa⟩
-    · cases h
-    · clear hrd
-      induction hw generalizing fmem with
-      | nil => cases haw
-      | @cons m a₀ v w m' hs _ ih =>
-        by_cases hR0 : R a₀
-        · exact .writeBad hR0
-        · obtain ⟨f₁, hwb, hr₁⟩ := write_flat (v := v) hrel hs hR0
-          rcases List.mem_cons.1 haw with rfl | haw
-          · exact absurd hRa hR0
-          · exact .write hR0 hwb (ih hr₁ haw)
-  | cons av r ih =>
-    obtain ⟨a, v⟩ := av
-    by_cases hRa : R a
+violation: the flat machine makes the same accesses up to the first access
+to `R` (its memory agrees with the machine's outside `S ⊆ R`). -/
+theorem envBadAccess_flat {R S : Nat → Prop} (hSR : ∀ a, S a → R a) {m mw : DataMem} {acc : List Access}
+    (hacc : X64.Accesses m acc mw) :
+    ∀ {fmem : Flat.FMem}, MemRel S fmem m → Flat.EnvTouches R acc → Flat.EnvBadAccess R fmem acc := by
+  induction hacc with
+  | nil => exact fun _ ⟨_, h, _⟩ => by cases h
+  | @read m a₀ v acc m' hv _ ih =>
+    intro fmem hrel hT
+    by_cases hRa : R a₀
     · exact .readBad hRa
-    · have hv : fmem a = some v := by
-        rw [← (hrel a).2 hRa]; exact hrd (a, v) (List.mem_cons_self ..)
-      refine .read hRa hv (ih (fun x hx => hrd x (List.mem_cons_of_mem _ hx)) ?_)
-      rcases hT with ⟨av, h, hR⟩ | h
-      · rcases List.mem_cons.1 h with rfl | h
-        · exact absurd hR hRa
-        · exact Or.inl ⟨av, h, hR⟩
-      · exact Or.inr h
+    · have hfv : fmem a₀ = some v := by rw [← (hrel a₀).2 (fun h => hRa (hSR _ h))]; exact hv
+      refine .read hRa hfv (ih hrel ?_)
+      obtain ⟨x, hx, hRx⟩ := hT
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact absurd hRx hRa
+      · exact ⟨x, hx, hRx⟩
+  | @write m a₀ v acc m' hs _ ih =>
+    intro fmem hrel hT
+    by_cases hRa : R a₀
+    · exact .writeBad hRa
+    · obtain ⟨f₁, hwb, hr₁⟩ := write_flat (v := v) hrel hs (fun h => hRa (hSR _ h))
+      refine .write hRa hwb (ih hr₁ ?_)
+      obtain ⟨x, hx, hRx⟩ := hT
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact absurd hRx hRa
+      · exact ⟨x, hx, hRx⟩
 
-/-- What the environment's return gives the flat side: its reads are
-possible there, its writes can be replayed, and a flat memory after the
-environment's run agrees with the machine's outside `R'` (the bytes
-reserved afterwards). -/
-theorem env_flat {I : Image} {R R' : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {r : Reads} {w : Writes}
-    {B sp : Nat} (hrel : MemRel R fmem m) (hnt : ¬ Flat.EnvTouches R r w) (hrd : X64.ReadsOK m r)
-    (henv : X64.EnvMem I B m w m') (hB : B ≤ sp)
+/-- The flat memory after the environment's use of the free stack `[lo, sp)`:
+the machine's bytes there, the old flat bytes elsewhere. -/
+def envHavoc (lo sp : Nat) (fmem : Flat.FMem) (mh : DataMem) : Flat.FMem :=
+  fun a => if lo ≤ a ∧ a < sp then byte mh a else fmem a
+
+/-- The machine's use of the free stack below `B ≤ sp` is matched on flat
+memory, which then agrees with the machine's everywhere except at the
+bytes of `R` outside the flat free stack. -/
+theorem envHavoc_rel {R : Nat → Prop} {lo B sp : Nat} {fmem : Flat.FMem} {m mh : DataMem}
+    (hrel : MemRel R fmem m) (hB : B ≤ sp)
+    (hh : ∀ a, (¬ (lo ≤ a ∧ a < B) → byte mh a = byte m a) ∧ (lo ≤ a ∧ a < B → (byte mh a).isSome = (byte m a).isSome)) :
+    Flat.EnvMem lo sp fmem (envHavoc lo sp fmem mh) ∧
+      MemRel (fun a => R a ∧ ¬ (lo ≤ a ∧ a < sp)) (envHavoc lo sp fmem mh) mh := by
+  have hdom : ∀ a, (byte mh a).isSome = (byte m a).isSome := fun a => by
+    by_cases ha : lo ≤ a ∧ a < B
+    · exact (hh a).2 ha
+    · rw [(hh a).1 ha]
+  refine ⟨fun a => ⟨fun ha => ?_, fun ha => ?_⟩, fun a => ?_⟩
+  · simp only [envHavoc, ite_t ha]; rw [hdom, (hrel a).1]
+  · simp only [envHavoc, ite_f ha]
+  · by_cases ha : lo ≤ a ∧ a < sp
+    · simp only [envHavoc, ite_t ha]; exact ⟨trivial, fun _ => trivial⟩
+    · simp only [envHavoc, ite_f ha]
+      have hout : ¬ (lo ≤ a ∧ a < B) := fun ⟨h1, h2⟩ => ha ⟨h1, by omega⟩
+      rw [(hh a).1 hout]
+      exact ⟨(hrel a).1, fun hS => (hrel a).2 fun hR => hS ⟨hR, ha⟩⟩
+
+/-- A machine response that touches `R` is a flat contract violation. -/
+theorem env_flat_bad {I : Image} {R : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {acc : List Access}
+    {B sp : Nat} (hrel : MemRel R fmem m) (henv : X64.EnvMem I B m acc m') (hB : B ≤ sp)
+    (hT : Flat.EnvTouches R acc) :
+    ∃ fh, Flat.EnvMem I.stackLo sp fmem fh ∧ Flat.EnvBadAccess R fh acc := by
+  obtain ⟨mh, hh, hacc⟩ := henv
+  obtain ⟨hem, hrel'⟩ := envHavoc_rel hrel hB hh
+  exact ⟨_, hem, envBadAccess_flat (fun _ h => h.1) hacc hrel' hT⟩
+
+/-- What the environment's return gives the flat side: the mapping is kept,
+bytes outside the machine's free stack that no access touches keep their
+values, and the flat machine can make the same use of the free stack and
+the same accesses, ending in a memory that agrees with the machine's
+outside `R'` (the bytes reserved afterwards). -/
+theorem env_flat {I : Image} {R R' : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {acc : List Access}
+    {B sp : Nat} (hrel : MemRel R fmem m) (hnt : ¬ Flat.EnvTouches R acc)
+    (henv : X64.EnvMem I B m acc m') (hB : B ≤ sp)
     (hR : ∀ a, R a → ¬ R' a → ¬ (I.stackLo ≤ a ∧ a < sp) → byte m a = none) :
-    Flat.ReadsOK fmem r ∧ (∀ a, (byte m' a).isSome = (byte m a).isSome) ∧
-      (∀ a, ¬ (I.stackLo ≤ a ∧ a < B) → (∀ aw ∈ w, aw.1 ≠ a) → byte m' a = byte m a) ∧
-      ∃ mwf, Flat.ApplyWrites fmem w mwf ∧ ∀ mf', Flat.EnvMem I.stackLo sp fmem mwf mf' →
-        (∀ a, I.stackLo ≤ a → a < sp → mf' a = byte m' a) → MemRel R' mf' m' := by
-  have hnr : ∀ av ∈ r, ¬ R av.1 := fun av h hr => hnt (Or.inl ⟨av, h, hr⟩)
-  have hnw : ∀ aw ∈ w, ¬ R aw.1 := fun aw h hr => hnt (Or.inr ⟨aw, h, hr⟩)
-  obtain ⟨mw, hmw, hm'⟩ := henv
-  have hk := applyWrites_keep hmw
-  have hmap : ∀ a, (byte m' a).isSome = (byte m a).isSome := fun a => by
+    (∀ a, (byte m' a).isSome = (byte m a).isSome) ∧
+      (∀ a, ¬ (I.stackLo ≤ a ∧ a < B) → (∀ x ∈ acc, x.addr ≠ a) → byte m' a = byte m a) ∧
+      ∃ fh f', Flat.EnvMem I.stackLo sp fmem fh ∧ Flat.EnvAccesses fh acc f' ∧ MemRel R' f' m' := by
+  obtain ⟨mh, hh, hacc⟩ := henv
+  have hk := accesses_keep hacc
+  have hdom : ∀ a, (byte mh a).isSome = (byte m a).isSome := fun a => by
     by_cases ha : I.stackLo ≤ a ∧ a < B
-    · rw [(hm' a).2 ha, (hk a).1]
-    · rw [(hm' a).1 ha, (hk a).1]
-  refine ⟨fun av h => ?_, hmap, fun a ha hw => by rw [(hm' a).1 ha, (hk a).2 hw], ?_⟩
-  · rw [← (hrel av.1).2 (hnr av h)]; exact hrd av h
-  obtain ⟨mwf, h1, h2⟩ := applyWrites_flat hmw hrel hnw
-  refine ⟨mwf, h1, fun mf' hef hin a => ?_⟩
-  by_cases hin' : I.stackLo ≤ a ∧ a < sp
-  · rw [hin a hin'.1 hin'.2]
-    refine ⟨rfl, fun _ => rfl⟩
-  · have hout : ¬ (I.stackLo ≤ a ∧ a < B) := fun ⟨h1, h2⟩ => hin' ⟨h1, by omega⟩
-    rw [(hef a).2 hin', (hm' a).1 hout]
-    refine ⟨(h2 a).1, fun hR'a => ?_⟩
-    by_cases hRa : R a
-    · have hn := hR a hRa hR'a hin'
-      have e1 : byte mw a = none := by
-        have := (hk a).1; rw [hn] at this
-        cases hb : byte mw a with
-        | none => rfl
-        | some => rw [hb] at this; cases this
-      have e2 : mwf a = none := by
-        have := (h2 a).1; rw [e1] at this
-        cases hb : mwf a with
-        | none => rfl
-        | some => rw [hb] at this; cases this
-      rw [e1, e2]
-    · exact (h2 a).2 hRa
-
-/-- The flat memory after the environment had control: the machine's
-bytes in the free stack, the replayed writes elsewhere. -/
-def envFlat (lo sp : Nat) (mwf : Flat.FMem) (m' : DataMem) : Flat.FMem :=
-  fun a => if lo ≤ a ∧ a < sp then byte m' a else mwf a
-
-theorem envFlat_envMem {lo sp : Nat} {fmem mwf : Flat.FMem} {m m' : DataMem} {R : Nat → Prop}
-    (hrel : MemRel R fmem m) (hmap : ∀ a, (byte m' a).isSome = (byte m a).isSome) :
-    Flat.EnvMem lo sp fmem mwf (envFlat lo sp mwf m') := by
-  intro a
-  refine ⟨fun ha => ?_, fun ha => ?_⟩
-  · simp only [envFlat, ite_t ha]; rw [hmap, (hrel a).1]
-  · simp only [envFlat, ite_f ha]
-
-theorem envFlat_in {lo sp : Nat} {mwf : Flat.FMem} {m' : DataMem} :
-    ∀ a, lo ≤ a → a < sp → envFlat lo sp mwf m' a = byte m' a := fun a h1 h2 => by
-  simp only [envFlat, ite_t (And.intro h1 h2)]
+    · exact (hh a).2 ha
+    · rw [(hh a).1 ha]
+  have hmap : ∀ a, (byte m' a).isSome = (byte m a).isSome := fun a => (hk a).1.trans (hdom a)
+  refine ⟨hmap, fun a ha hw => by rw [(hk a).2 hw, (hh a).1 ha], ?_⟩
+  obtain ⟨hem, hrel'⟩ := envHavoc_rel hrel hB hh
+  obtain ⟨f', h1, h2⟩ := accesses_flat hacc hrel' fun x hx hS => hnt ⟨x, hx, hS.1⟩
+  refine ⟨_, f', hem, h1, fun a => ⟨(h2 a).1, fun hR'a => ?_⟩⟩
+  by_cases hS : R a ∧ ¬ (I.stackLo ≤ a ∧ a < sp)
+  · have hn := hR a hS.1 hR'a hS.2
+    have e1 : byte m' a = none := by
+      have := hmap a; rw [hn] at this
+      cases hb : byte m' a with
+      | none => rfl
+      | some => rw [hb] at this; cases this
+    have e2 : f' a = none := by
+      have := (h2 a).1; rw [e1] at this
+      cases hb : f' a with
+      | none => rfl
+      | some => rw [hb] at this; cases this
+    rw [e1, e2]
+  · exact (h2 a).2 hS
 
 end VerifiedCC.Spike.CodegenProof

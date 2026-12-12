@@ -48,7 +48,7 @@ theorem nan_good : Good (fixImage nanFolded (fixOut nanFolded)) (fixOut nanFolde
 
 /-- **The compiled folded NaN fixture returns exactly `nanA`.** -/
 theorem nan_folded_runs : ∃ t, Star (X64.lts (fixImage nanFolded (fixOut nanFolded)))
-    (.wait tinyState []) [.callIn "main" [] [] [], .retOut Examples.nanA] t ∧
+    (.wait tinyState []) [.callIn "main" [] [], .retOut Examples.nanA] t ∧
       (X64.lts (fixImage nanFolded (fixOut nanFolded))).final t :=
   fix_runs nan_good (n := 12) (sc := [callMain]) (by decide +kernel)
 

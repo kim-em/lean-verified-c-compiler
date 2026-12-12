@@ -281,7 +281,7 @@ theorem envViolation_transf {fm : FloatModel} {P : Prog} {stk' stk : List Frame}
   cases e with
   | extCall | retOut => exact h.elim
   | extRet => exact h
-  | callIn f args r w =>
+  | callIn f args acc =>
     rcases h with h | h
     · exact Or.inl h
     · refine Or.inr fun fn hfn => h (transfFunc fm fn) ?_
@@ -292,7 +292,7 @@ theorem envViolation_transf' {fm : FloatModel} {P : Prog} {stk' stk : List Frame
   cases e with
   | extCall | retOut => exact h.elim
   | extRet => exact h
-  | callIn f args r w =>
+  | callIn f args acc =>
     rcases h with h | h
     · exact Or.inl h
     · refine Or.inr fun fn hfn => ?_
@@ -320,15 +320,15 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
   | envWrong => cases hst
   | wait hS =>
     cases hst with
-    | extRet hr hw =>
+    | extRet hr =>
       cases hS with
       | cons hf hS => cases hf with
-        | pending hA hK => exact ⟨_, rel_skip (hA.set_none _ _) hK hS, .extRet hr hw⟩
-    | callIn hni hf hexp hlen hr hw =>
+        | pending hA hK => exact ⟨_, rel_skip (hA.set_none _ _) hK hS, .extRet hr⟩
+    | callIn hni hf hexp hlen hr =>
       rw [findFunc_transf] at hf
       obtain ⟨fn, hfn, rfl⟩ := Option.map_eq_some_iff.1 hf
       exact ⟨_, .run (ae := AEnv.top) (s := fn.body) (Agree.top _) .stop hS,
-        .callIn (hS.noInt hni) hfn hexp hlen hr hw⟩
+        .callIn (hS.noInt hni) hfn hexp hlen hr⟩
     | envBad hv => exact ⟨_, .envWrong, .envBad (envViolation_transf hv)⟩
   | ret hS =>
     cases hst with
@@ -520,12 +520,12 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
   | envWrong => cases hst
   | wait hS =>
     cases hst with
-    | extRet hr hw =>
+    | extRet hr =>
       cases hS with
       | cons hf hS => cases hf with
-        | pending hA hK => exact ⟨_, _, .extRet (v := 0) hr hw⟩
-    | @callIn _ _ f _ _ _ fn _ hni hf hexp hlen hr hw =>
-      refine ⟨_, _, Step.callIn (f := f) (fn := transfFunc fm fn) (hS.noInt' hni) ?_ hexp hlen hr hw⟩
+        | pending hA hK => exact ⟨_, _, .extRet (v := 0) hr⟩
+    | @callIn _ _ f _ _ fn _ hni hf hexp hlen hr =>
+      refine ⟨_, _, Step.callIn (f := f) (fn := transfFunc fm fn) (hS.noInt' hni) ?_ hexp hlen hr⟩
       rw [findFunc_transf, hf]; rfl
     | envBad hv => exact ⟨_, _, .envBad (envViolation_transf' hv)⟩
   | ret hS =>

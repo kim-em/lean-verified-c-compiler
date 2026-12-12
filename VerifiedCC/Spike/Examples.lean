@@ -28,7 +28,9 @@ one of them would break here:
 * exposure is not sharing: the environment reading an object whose address
   the unit only cast to an integer breaks its contract
   (`envBad_exposed_unshared`);
-* environment accesses are taken in order: a read outside shared memory
+* environment accesses are taken in order: a read sees the response's
+  earlier writes (`read_after_write`, `no_read_before_write`); a read
+  outside shared memory
   after a matching read is a violation (`envBad_after_match`), after a
   read that disagrees with the source's byte it is no step at all
   (`no_step_after_mismatch`);
@@ -76,7 +78,7 @@ def stk0 : FMem := fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none
 /-- The flat layout of the examples: no globals, 16 bytes of frame overhead. -/
 def lay : Layout := { stackLo := 4096, globalAddr := fun _ => none, overhead := fun _ => 16 }
 
-theorem envMem_refl (lo sp : Nat) (f : FMem) : EnvMem lo sp f f f := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+theorem envMem_refl (lo sp : Nat) (f : FMem) : EnvMem lo sp f f := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
 /-! ### Returning an exposed `uintptr_t` -/
 
@@ -90,9 +92,9 @@ def exposedProg : Prog := { funcs := [("main", exposedMain)], globals := [] }
 machine gives it below a frame at `0x2000`; the integer returned to the
 environment is that address. -/
 theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .retOut 0x1FE8] (.wait [] m) := by
+    [.callIn "main" [] [], .retOut 0x1FE8] (.wait [] m) := by
   apply Exists.intro
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent (.scope (by decide)) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.ptrToInt (p := .blk 0 0) rfl ⟨_, rfl, rfl⟩
@@ -108,9 +110,9 @@ theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ 
 /-- The flat machine: the environment calls in at stack pointer `0x2000`,
 the frame overhead takes 16 bytes, the object gets the next 8. -/
 theorem exposed_flat (fm : FloatModel) : Star (Flat.lts fm exposedProg lay) (.wait [] stk0 8192)
-    [.callIn "main" [] [] [], .retOut 0x1FE8] (.wait [] stk0 8192) := by
+    [.callIn "main" [] [], .retOut 0x1FE8] (.wait [] stk0 8192) := by
   refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
-    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+    (envMem_refl _ _ _) .nil ⟨by decide, by decide, by decide⟩ (by decide)) ?_
   refine Star.silent (.scope (by decide) (by decide)) ?_
   refine Star.silent .seq ?_
   refine Star.silent .ptrToInt ?_
@@ -140,8 +142,8 @@ def nanProg : Prog := { funcs := [("main", nanMain)], globals := [] }
 
 theorem nan_spike (r : BitVec 64) (hr : nanFM.Permitted .div 0 0 r) :
     Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
-      [.callIn "main" [] [] [], .retOut r] (.wait [] Mem.empty) := by
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+      [.callIn "main" [] [], .retOut r] (.wait [] Mem.empty) := by
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.fop rfl rfl hr) ?_
   refine Star.silent .skipSeq ?_
@@ -150,17 +152,17 @@ theorem nan_spike (r : BitVec 64) (hr : nanFM.Permitted .div 0 0 r) :
 
 /-- Both NaNs are reachable in the source. -/
 theorem nan_spike_a : Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .retOut nanA] (.wait [] Mem.empty) := nan_spike _ (Or.inl (by decide))
+    [.callIn "main" [] [], .retOut nanA] (.wait [] Mem.empty) := nan_spike _ (Or.inl (by decide))
 
 theorem nan_spike_b : Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .retOut nanB] (.wait [] Mem.empty) :=
+    [.callIn "main" [] [], .retOut nanB] (.wait [] Mem.empty) :=
   nan_spike _ (Or.inr ⟨rfl, rfl, rfl, rfl⟩)
 
 /-- Constant propagation folds the operation to `nanA`, one of the
 source's results. -/
 theorem nan_folded : Star (lts nanFM (ConstProp.transfProg nanFM nanProg) fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .retOut nanA] (.wait [] Mem.empty) := by
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+    [.callIn "main" [] [], .retOut nanA] (.wait [] Mem.empty) := by
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.assign rfl) ?_
   refine Star.silent .skipSeq ?_
@@ -169,9 +171,9 @@ theorem nan_folded : Star (lts nanFM (ConstProp.transfProg nanFM nanProg) fun _ 
 
 /-- The flat machine may produce the other NaN too. -/
 theorem nan_flat_b : Star (Flat.lts nanFM nanProg lay) (.wait [] stk0 8192)
-    [.callIn "main" [] [] [], .retOut nanB] (.wait [] stk0 8192) := by
+    [.callIn "main" [] [], .retOut nanB] (.wait [] stk0 8192) := by
   refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
-    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+    (envMem_refl _ _ _) .nil ⟨by decide, by decide, by decide⟩ (by decide)) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.fop (Or.inr ⟨rfl, rfl, rfl, rfl⟩)) ?_
   refine Star.silent .skipSeq ?_
@@ -191,15 +193,15 @@ def cbProg : Prog := { funcs := [("main", cbMain), ("cb", cbCallee)], globals :=
 /-- The environment calls `main`, which calls `f`; while `f` runs, the
 environment calls `cb` back, which returns 5; then `f` returns 7. -/
 theorem callback_spike (fm : FloatModel) : Star (lts fm cbProg fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .extCall "f" [], .callIn "cb" [] [] [], .retOut 5, .extRet 7 [] [], .retOut 7]
+    [.callIn "main" [] [], .extCall "f" [], .callIn "cb" [] [], .retOut 5, .extRet 7 [], .retOut 7]
     (.wait [] Mem.empty) := by
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent .seq ?_
   refine Star.event (.ext rfl .nil (closure_empty rfl)) ?_
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent (.ret rfl) ?_
   refine Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) ?_
-  refine Star.event (.extRet (fun _ h => by cases h) .nil) ?_
+  refine Star.event (.extRet .nil) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
   exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
@@ -207,17 +209,17 @@ theorem callback_spike (fm : FloatModel) : Star (lts fm cbProg fun _ => none) (.
 /-- The same on the flat machine: the callback comes in below the pending
 call's pad and return address (`0x1FF0 - 16`). -/
 theorem callback_flat (fm : FloatModel) : Star (Flat.lts fm cbProg lay) (.wait [] stk0 8192)
-    [.callIn "main" [] [] [], .extCall "f" [], .callIn "cb" [] [] [], .retOut 5, .extRet 7 [] [], .retOut 7]
+    [.callIn "main" [] [], .extCall "f" [], .callIn "cb" [] [], .retOut 5, .extRet 7 [], .retOut 7]
     (.wait [] stk0 8192) := by
   refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
-    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+    (envMem_refl _ _ _) .nil ⟨by decide, by decide, by decide⟩ (by decide)) ?_
   refine Star.silent .seq ?_
   refine Star.event .ext ?_
   refine Star.event (.callIn (sp' := 8160) (by simp) rfl rfl rfl (by simp [EnvTouches])
-    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+    (envMem_refl _ _ _) .nil ⟨by decide, by decide, by decide⟩ (by decide)) ?_
   refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
   refine Star.event (.retOut (by simp)) ?_
-  refine Star.event (.extRet (by simp [EnvTouches]) (fun _ h => by cases h) .nil (envMem_refl _ _ _)) ?_
+  refine Star.event (.extRet (by simp [EnvTouches]) (envMem_refl _ _ _) .nil) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
   exact Star.event (.retOut (by simp)) (.refl _)
@@ -239,9 +241,9 @@ def reuseProg : Prog := { funcs := [("main", reuseMain)], globals := [] }
 /-- The two objects (blocks 0 and 1) both get address `0x1FE8`: their
 lifetimes do not overlap. So `s` is 0. -/
 theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .retOut 0] (.wait [] m) := by
+    [.callIn "main" [] [], .retOut 0] (.wait [] m) := by
   apply Exists.intro
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.assign rfl) ?_
   refine Star.silent .skipSeq ?_
@@ -297,9 +299,9 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
 
 /-- The flat machine puts both objects at `0x1FE8`. -/
 theorem reuse_flat (fm : FloatModel) : Star (Flat.lts fm reuseProg lay) (.wait [] stk0 8192)
-    [.callIn "main" [] [] [], .retOut 0] (.wait [] stk0 8192) := by
+    [.callIn "main" [] [], .retOut 0] (.wait [] stk0 8192) := by
   refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
-    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+    (envMem_refl _ _ _) .nil ⟨by decide, by decide, by decide⟩ (by decide)) ?_
   refine Star.silent .seq ?_
   refine Star.silent .assign ?_
   refine Star.silent .skipSeq ?_
@@ -399,9 +401,9 @@ def bytecopyMain : Func := { params := [], body := bytecopyBody, exported := tru
 def bytecopyProg : Prog := { funcs := [("main", bytecopyMain)], globals := [] }
 
 theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun _ => none) (.wait [] Mem.empty)
-    [.callIn "main" [] [] [], .retOut 42] (.wait [] m) := by
+    [.callIn "main" [] [], .retOut 42] (.wait [] m) := by
   apply Exists.intro
-  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent (.scope (by decide)) ?_
   refine Star.silent (.scope (by decide)) ?_
   refine Star.silent (.seq) ?_
@@ -588,7 +590,7 @@ def castByte : Mem := { blocks := fun b => if b = 0 then some castByteBlk else n
 
 /-- The environment guessing the address of an object whose address the
 unit only cast to an integer breaks its contract. -/
-theorem envBad_exposed_unshared : Mem.EnvBadAccess castByte [(8, 5)] [] :=
+theorem envBad_exposed_unshared : Mem.EnvBadAccess castByte [.read 8 5] :=
   .readBad fun b blk base h => by
     obtain ⟨hb, -, hs, -⟩ := h
     simp only [castByte] at hb; split at hb <;> cases hb
@@ -603,18 +605,36 @@ theorem oneByte_sharedAt {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
     exact ⟨by omega, rfl, rfl⟩
   · simp [oneByte, h0] at hb
 
-/-- A read of the exposed byte that sees it, then a read outside exposed
+/-- A read of the shared byte that sees it, then a read outside shared
 memory: a contract violation. -/
-theorem envBad_after_match : Mem.EnvBadAccess oneByte [(8, 5), (100, 0)] [] :=
+theorem envBad_after_match : Mem.EnvBadAccess oneByte [.read 8 5, .read 100 0] :=
   .read ⟨0, oneByteBlk, 8, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, Or.inl rfl⟩
     (.readBad fun _ _ _ h => by have := (oneByte_sharedAt h).1; omega)
 
-/-- A read of the exposed byte that disagrees with it, then a read outside
-exposed memory: no source step makes this response, neither a return nor a
+/-- The environment writes 6 to the shared byte and then reads it back:
+the read sees its own write (accesses are applied in order). -/
+theorem read_after_write : ∃ m', Mem.EnvAccesses oneByte [.write 8 6, .read 8 6] m' :=
+  ⟨_, .write (b := 0) (blk := oneByteBlk) (base := 8) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩
+    (.read ⟨0, Mem.setBytes oneByteBlk 0 [.int 6], 8, ⟨by simp [Mem.update], rfl, rfl, rfl, by decide,
+      by decide⟩, Or.inl (by simp [Mem.setBytes, oneByteBlk, Mem.intByte])⟩ .nil)⟩
+
+/-- Before the write, reading 6 is impossible: the byte holds 5. -/
+theorem no_read_before_write : ¬ ∃ m', Mem.EnvAccesses oneByte [.read 8 6, .write 8 6] m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | read hr _ =>
+    obtain ⟨b, blk, base, he, hv⟩ := hr
+    obtain ⟨-, rfl, rfl⟩ := oneByte_sharedAt he
+    obtain ⟨-, -, -, hbase, -, -⟩ := he
+    simp [oneByteBlk] at hbase; subst hbase
+    simp [oneByteBlk, Mem.intByte] at hv
+
+/-- A read of the shared byte that disagrees with it, then a read outside
+shared memory: no source step makes this response, neither a return nor a
 contract violation. -/
 theorem no_step_after_mismatch (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (x : Var)
     (k : Cont) (env : Locals) (v : BitVec 64) (s : State) :
-    ¬ Step fm P genv (.wait [.pending x k env] oneByte) (some (.extRet v [(8, 6), (100, 0)] [])) s := by
+    ¬ Step fm P genv (.wait [.pending x k env] oneByte) (some (.extRet v [.read 8 6, .read 100 0])) s := by
   have hbad : ¬ Mem.ReadOK oneByte 8 6 := by
     rintro ⟨b, blk, base, he, hv⟩
     obtain ⟨-, rfl, rfl⟩ := oneByte_sharedAt he
@@ -623,7 +643,7 @@ theorem no_step_after_mismatch (fm : FloatModel) (P : Prog) (genv : String → O
     simp [oneByteBlk, Mem.intByte] at hv
   intro h
   cases h with
-  | extRet hr _ => exact hbad (hr (8, 6) (by simp))
+  | extRet hr => cases hr with | read h _ => exact hbad h
   | envBad hv =>
     cases hv with
     | readBad h => exact h 0 oneByteBlk 8 ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩

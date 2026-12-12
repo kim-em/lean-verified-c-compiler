@@ -10,7 +10,7 @@ import VerifiedCC.Target.X64
 No step of `X64.Step` maps a byte that was unmapped: a Kraken instruction
 stores only to mapped bytes (an unmapped store faults), and the
 environment's writes and its use of the free stack keep the same bytes
-mapped (`ApplyWrites`, `EnvMem`). So the loader's facts about unmapped
+mapped (`Accesses`, `EnvMem`). So the loader's facts about unmapped
 ranges, in particular that the code is not data (`Loaded.code`), hold in
 every reachable state (`Step.unmapped`, `Steps.code`).
 
@@ -21,7 +21,7 @@ successor state of the effect tree `e` has the same mapped bytes as `m`.
 namespace VerifiedCC.Target.X64
 
 open Kraken (Labels require_access NondetSupportingType AddressBound)
-open VerifiedCC.Spike (Event Writes)
+open VerifiedCC.Spike (Event Access)
 
 /-- The same bytes are mapped. -/
 def SameDom (m m' : DataMem) : Prop := ∀ a, a ∈ m' ↔ a ∈ m
@@ -332,10 +332,12 @@ theorem SameDom.byte {m m' : DataMem} (h : SameDom m m') (a : Nat) : (byte m' a)
     exact Bool.eq_iff_iff.mpr this
   · simp [X64.byte, ha]
 
-theorem applyWrites_sameDom {m : DataMem} {w : Writes} {m' : DataMem} (h : ApplyWrites m w m') : SameDom m m' := by
+theorem accesses_sameDom {m : DataMem} {acc : List Access} {m' : DataMem} (h : Accesses m acc m') :
+    SameDom m m' := by
   induction h with
   | nil => exact SameDom.rfl'
-  | @cons m a v w m' hm _ ih =>
+  | read _ _ ih => exact ih
+  | @write m a v acc m' hm _ ih =>
     refine SameDom.trans (fun k => ?_) ih
     rw [Std.ExtHashMap.mem_insert]
     constructor
@@ -350,10 +352,10 @@ theorem applyWrites_sameDom {m : DataMem} {w : Writes} {m' : DataMem} (h : Apply
       · exact hk
     · exact Or.inr
 
-theorem envMem_sameDom {I : Image} {b : Nat} {m : DataMem} {w : Writes} {m' : DataMem}
-    (h : EnvMem I b m w m') : SameDom m m' := by
-  obtain ⟨mw, hw, hm⟩ := h
-  refine (applyWrites_sameDom hw).trans (sameDom_of_byte fun a => ?_)
+theorem envMem_sameDom {I : Image} {b : Nat} {m : DataMem} {acc : List Access} {m' : DataMem}
+    (h : EnvMem I b m acc m') : SameDom m m' := by
+  obtain ⟨mh, hm, hw⟩ := h
+  refine (sameDom_of_byte fun a => ?_).trans (accesses_sameDom hw)
   by_cases hs : I.stackLo ≤ a ∧ a < b
   · exact (hm a).2 hs
   · rw [(hm a).1 hs]
@@ -373,9 +375,9 @@ theorem Step.sameDom {I : Image} {t : XState} {l : Option Event} {t' : XState} (
     exact (keeps_step I.exe _).out ho _ rfl
   | guard => cases hm'
   | extCall => cases hm; cases hm'; exact SameDom.rfl'
-  | extRet _ he _ hd =>
+  | extRet he _ hd =>
     cases hm; cases hm'; rw [hd]; exact envMem_sameDom he
-  | callIn _ _ _ _ _ _ he _ _ _ _ _ hd =>
+  | callIn _ _ _ _ _ he _ _ _ _ _ hd =>
     cases hm; cases hm'; rw [hd]; exact envMem_sameDom he
   | retOut => cases hm; cases hm'; exact SameDom.rfl'
 

@@ -115,9 +115,8 @@ def RunReserved (k : FCont) (stk : List FFrame) (a : Nat) : Prop :=
 /-- Some byte of `[a, a + n)` is reserved. -/
 def Touches (R : Nat → Prop) (a n : Nat) : Prop := ∃ i, i < n ∧ R (a + i)
 
-/-- An environment read or write touches a reserved byte. -/
-def EnvTouches (R : Nat → Prop) (r : Reads) (w : Writes) : Prop :=
-  (∃ av ∈ r, R av.1) ∨ (∃ aw ∈ w, R aw.1)
+/-- An environment access touches a reserved byte. -/
+def EnvTouches (R : Nat → Prop) (acc : List Access) : Prop := ∃ x ∈ acc, R x.addr
 
 /-- Read `n` mapped bytes. -/
 def readBytes (m : FMem) (a n : Nat) : Option (List (BitVec 8)) :=
@@ -137,25 +136,24 @@ def encode : Mem.Chunk → BitVec 64 → List (BitVec 8)
   | .u8, v => [v.truncate 8]
   | _, v => Mem.bytesOf v
 
-/-- Environment reads see mapped bytes. -/
-def ReadsOK (m : FMem) (r : Reads) : Prop := ∀ av ∈ r, m av.1 = some av.2
+/-- The environment's accesses, in order: reads see mapped bytes (after
+the earlier writes), writes hit mapped bytes. -/
+inductive EnvAccesses : FMem → List Access → FMem → Prop
+  | nil {m} : EnvAccesses m [] m
+  | read {m m' a v acc} : m a = some v → EnvAccesses m acc m' → EnvAccesses m (.read a v :: acc) m'
+  | write {m m₁ m' a v acc} : writeBytes m a [v] = some m₁ → EnvAccesses m₁ acc m' →
+      EnvAccesses m (.write a v :: acc) m'
 
 /-- The environment's accesses in a response touch a reserved byte, as in
-the source (`Mem.EnvBadAccess`): the accesses are taken in order, reads
-first (seeing memory before the writes), then writes applied in turn, and
-the first access to a reserved byte comes after reads that each saw the
-mapped byte and writes that each hit mapped memory. -/
-inductive EnvBadAccess (R : Nat → Prop) : FMem → Reads → Writes → Prop
-  | readBad {m a v r w} : R a → EnvBadAccess R m ((a, v) :: r) w
-  | read {m a v r w} : ¬ R a → m a = some v → EnvBadAccess R m r w → EnvBadAccess R m ((a, v) :: r) w
-  | writeBad {m a v w} : R a → EnvBadAccess R m [] ((a, v) :: w)
-  | write {m m₁ a v w} : ¬ R a → writeBytes m a [v] = some m₁ → EnvBadAccess R m₁ [] w →
-      EnvBadAccess R m [] ((a, v) :: w)
-
-inductive ApplyWrites : FMem → Writes → FMem → Prop
-  | nil {m} : ApplyWrites m [] m
-  | cons {m m₁ m' a v w} : writeBytes m a [v] = some m₁ → ApplyWrites m₁ w m' →
-      ApplyWrites m ((a, v) :: w) m'
+the source (`Mem.EnvBadAccess`): the accesses are taken in order, and the
+first access to a reserved byte comes after reads that each saw the mapped
+byte and writes that each hit mapped memory. -/
+inductive EnvBadAccess (R : Nat → Prop) : FMem → List Access → Prop
+  | readBad {m a v acc} : R a → EnvBadAccess R m (.read a v :: acc)
+  | read {m a v acc} : ¬ R a → m a = some v → EnvBadAccess R m acc → EnvBadAccess R m (.read a v :: acc)
+  | writeBad {m a v acc} : R a → EnvBadAccess R m (.write a v :: acc)
+  | write {m m₁ a v acc} : ¬ R a → writeBytes m a [v] = some m₁ → EnvBadAccess R m₁ acc →
+      EnvBadAccess R m (.write a v :: acc)
 
 def bindParams (ps : List Var) (vs : List (BitVec 64)) : FLocals :=
   (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => 0)
@@ -164,12 +162,12 @@ def bindParams (ps : List Var) (vs : List (BitVec 64)) : FLocals :=
 starts (System V: the stack is 16-byte aligned at a call). -/
 def frameBase (sp : Nat) : Nat := sp / 16 * 16
 
-/-- What the environment may leave in memory when it hands control back:
-outside the free stack `[lo, sp)`, the result `mw` of its writes; inside
-it, any bytes (the environment's own calls use stack below the bound), with
-the mapping unchanged. -/
-def EnvMem (lo sp : Nat) (m mw m' : FMem) : Prop :=
-  ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → m' a = mw a)
+/-- The environment's use of the free stack `[lo, sp)` while it has
+control (its own calls use stack below the bound): those bytes may hold
+anything, with the mapping unchanged; every other byte is as before. The
+response's accesses are applied afterwards. -/
+def EnvMem (lo sp : Nat) (m m' : FMem) : Prop :=
+  ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → m' a = m a)
 
 /-- What a returning activation leaves in memory: its frame overhead
 `[lo, hi)` may hold anything (the compiled code kept its return address,
@@ -198,10 +196,11 @@ section Semantics
 variable (fm : FloatModel) (P : Prog) (L : Layout)
 
 /-- The environment breaks its contract at a wait state with call stack
-`stk`, memory `m` and stack pointer `sp`. -/
+`stk`, memory `m` and stack pointer `sp`. Its use of the free stack comes
+first (`EnvMem`), then its accesses. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : Event → Prop
-  | .extRet _ r w => EnvBadAccess (StackReserved stk sp) m r w
-  | .callIn f args r w => EnvBadAccess (StackReserved stk sp) m r w ∨
+  | .extRet _ acc => ∃ mh, EnvMem L.stackLo sp m mh ∧ EnvBadAccess (StackReserved stk sp) mh acc
+  | .callIn f args acc => (∃ mh, EnvMem L.stackLo sp m mh ∧ EnvBadAccess (StackReserved stk sp) mh acc) ∨
       ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
   | _ => False
 
@@ -276,32 +275,32 @@ inductive Step : FState → Option Event → FState → Prop
   | ext {x f args k env stk m sp} :
       Step (.run (.ext x f args) k env stk m sp) (some (.extCall f (args.map (evalExpr env))))
         (.wait (.pending x k env :: stk) m sp)
-  /-- The external call returns; the environment's writes are applied, and
-  it may have used the free stack below `sp`. -/
-  | extRet {x k env stk m sp v r w mw m'} : ¬ EnvTouches (StackReserved (.pending x k env :: stk) sp) r w →
-      ReadsOK m r → ApplyWrites m w mw → EnvMem L.stackLo sp m mw m' →
-      Step (.wait (.pending x k env :: stk) m sp) (some (.extRet v r w)) (.run .skip k (env.set x v) stk m' sp)
+  /-- The external call returns; the environment may have used the free
+  stack below `sp`, and its accesses are applied in order. -/
+  | extRet {x k env stk m sp v acc mh m'} : ¬ EnvTouches (StackReserved (.pending x k env :: stk) sp) acc →
+      EnvMem L.stackLo sp m mh → EnvAccesses mh acc m' →
+      Step (.wait (.pending x k env :: stk) m sp) (some (.extRet v acc)) (.run .skip k (env.set x v) stk m' sp)
   /-- The environment calls in with stack pointer `sp'` of its choice; the
   callee's frame overhead is reserved below it, and returning gives control
   back to the environment at `sp`. -/
-  | callIn {stk m sp sp' f args r w fn mw m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+  | callIn {stk m sp sp' f args acc fn mh m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       findFunc P f = some fn → fn.exported → args.length = fn.params.length →
-      ¬ EnvTouches (StackReserved stk sp) r w →
-      ReadsOK m r → ApplyWrites m w mw → EnvMem L.stackLo sp m mw m' →
+      ¬ EnvTouches (StackReserved stk sp) acc →
+      EnvMem L.stackLo sp m mh → EnvAccesses mh acc m' →
       EnvSP L stk sp sp' → L.stackLo + L.overhead f ≤ sp' →
-      Step (.wait stk m sp) (some (.callIn f args r w))
+      Step (.wait stk m sp) (some (.callIn f args acc))
         (.run fn.body (.stop sp (sp' - L.overhead f) sp') (bindParams fn.params args) stk m' (sp' - L.overhead f))
   /-- The environment calls in with too little stack for the callee's frame. -/
-  | callInFault {stk m sp sp' f args r w fn mw} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+  | callInFault {stk m sp sp' f args acc fn mh m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       findFunc P f = some fn → fn.exported → args.length = fn.params.length →
-      ¬ EnvTouches (StackReserved stk sp) r w → ReadsOK m r → ApplyWrites m w mw →
+      ¬ EnvTouches (StackReserved stk sp) acc → EnvMem L.stackLo sp m mh → EnvAccesses mh acc m' →
       EnvSP L stk sp sp' → sp' < L.stackLo + L.overhead f →
-      Step (.wait stk m sp) (some (.callIn f args r w)) .fault
+      Step (.wait stk m sp) (some (.callIn f args acc)) .fault
   /-- An environment that reads or writes reserved stack bytes (its first
   such access, after accesses consistent with memory, `EnvBadAccess`), or
   calls a function that is not exported or with the wrong arity, broke its
   contract. -/
-  | envWrong {stk m sp e} : EnvWrong P stk m sp e → Step (.wait stk m sp) (some e) .envWrong
+  | envWrong {stk m sp e} : EnvWrong P L stk m sp e → Step (.wait stk m sp) (some e) .envWrong
   | retOut {v stk m sp} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       Step (.ret v stk m sp) (some (.retOut v)) (.wait stk m sp)
 

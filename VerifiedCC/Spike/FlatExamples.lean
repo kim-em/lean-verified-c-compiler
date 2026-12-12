@@ -36,10 +36,10 @@ macro "flat_step" : tactic => `(tactic| first
 
 /-- The flat machine runs the byte copy: `main` returns 42. -/
 theorem bytecopy_flat (fm : FloatModel) : ∃ m, Star (Flat.lts fm bytecopyProg lay) (.wait [] stk0 8192)
-    [.callIn "main" [] [] [], .retOut 42] (.wait [] m 8192) := by
+    [.callIn "main" [] [], .retOut 42] (.wait [] m 8192) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
-    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+    (envMem_refl _ _ _) .nil ⟨by decide, by decide, by decide⟩ (by decide)) ?_
   repeat flat_step
   refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
   exact Star.event (.retOut (by simp)) (.refl _)

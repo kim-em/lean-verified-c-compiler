@@ -169,19 +169,18 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
     SilentBad (lts fm P genv) (.wait stk m) ∨
       ∃ s', StateRel genv L top t' s' ∧ Step fm P genv (.wait stk m) l s' := by
   cases hst with
-  | @extRet x k' env' stk'' _ _ v r w fw f' _ hr hw hem =>
+  | @extRet x k' env' stk'' _ _ v acc fh f' _ hem hacc =>
     cases hS with
     | @pending _ base _ k _ env _ stk₀ _ hK hE hP hS =>
-      rcases hI.envAccess hr hw with hbad | ⟨hro, m', haw, hI', hle⟩
-      · exact Or.inr ⟨_, .envWrong, .envBad (e := .extRet v r w) hbad⟩
-      · exact Or.inr ⟨_, .run (hI'.envMem hI.mapped hem) hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
+      rcases (hI.envMem hem).envAccess hacc with hbad | ⟨m', haw, hI', hle⟩
+      · exact Or.inr ⟨_, .envWrong, .envBad (e := .extRet v acc) hbad⟩
+      · exact Or.inr ⟨_, .run hI' hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
           (((hle 0).locRel hE).set (show ValRel ta m' (.int v) v from rfl) _) hP
-          ((hle 0).stackRel hS (Nat.zero_le _)), .extRet hro haw⟩
-  | @callIn _ _ _ sp' g args r w fn fw f' hni' hf hexp hlen _ hr hw hem hsp' hfit =>
-    rcases hI.envAccess hr hw with hbad | ⟨hro, m', haw, hI', hle⟩
-    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args r w) (Or.inl hbad)⟩
-    · have hI'' := hI'.envMem hI.mapped hem
-      obtain ⟨h16, hlo8, htop'⟩ := hsp'
+          ((hle 0).stackRel hS (Nat.zero_le _)), .extRet haw⟩
+  | @callIn _ _ _ sp' g args acc fn fh f' hni' hf hexp hlen _ hem hacc hsp' hfit =>
+    rcases (hI.envMem hem).envAccess hacc with hbad | ⟨m', haw, hI'', hle⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args acc) (Or.inl hbad)⟩
+    · obtain ⟨h16, hlo8, htop'⟩ := hsp'
       have htl := envTop_le stk' sp
       have ho := hLo.ovh_align g
       have hsp₀ : L.stackLo ≤ sp' - L.overhead g := by omega
@@ -193,19 +192,21 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
         omega
       exact Or.inr ⟨_, .run (hI''.lower hsp₀ (by omega)) (by omega) ((hle 0).globOK hG)
         (.stop (by omega) (by omega) hsp (hI''.clear hsp₀)) (bindParams_rel (lrel_int args)) hpad
-        ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen hro haw⟩
-  | @callInFault _ _ _ sp' g args r w fn fw hni' hf hexp hlen _ hr hw _ _ =>
-    rcases hI.envAccess hr hw with hbad | ⟨hro, m', haw, -, -⟩
-    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args r w) (Or.inl hbad)⟩
-    · exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen hro haw⟩
+        ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen haw⟩
+  | @callInFault _ _ _ sp' g args acc fn fh f' hni' hf hexp hlen _ hem hacc _ _ =>
+    rcases (hI.envMem hem).envAccess hacc with hbad | ⟨m', haw, -, -⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args acc) (Or.inl hbad)⟩
+    · exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen haw⟩
   | @envWrong _ _ _ e he =>
     refine Or.inr ⟨_, .envWrong, .envBad ?_⟩
     have hR : ∀ a, StackReserved stk' sp a → NoLive ta m a := fun a hr => wait_reserved hI hS hr
     cases e with
-    | extRet v r w => exact hI.envBadAccess hR he
-    | callIn g args r w =>
-      rcases he with he | he
-      · exact Or.inl (hI.envBadAccess hR he)
+    | extRet v acc =>
+      obtain ⟨fh, hem, he⟩ := he
+      exact (hI.envMem hem).envBadAccess hR he
+    | callIn g args acc =>
+      rcases he with ⟨fh, hem, he⟩ | he
+      · exact Or.inl ((hI.envMem hem).envBadAccess hR he)
       · exact Or.inr he
     | _ => exact he.elim
 
@@ -580,8 +581,8 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
       | nil => exact (hnf trivial).elim
       | internal => exact (hni _ _ _ _ rfl).elim
       | pending =>
-        exact Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (r := []) (w := [])
-          (by simp [EnvTouches]) (fun _ h => by cases h) .nil (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)⟩))
+        exact Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (acc := [])
+          (by simp [EnvTouches]) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) .nil⟩))
   step := by
     intro _ t s l t' h hst
     have key : SilentBad (lts fm P genv) s ∨ ∃ s', StateRel genv L top t' s' ∧ Step fm P genv s l s' := by

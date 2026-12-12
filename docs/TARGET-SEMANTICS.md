@@ -104,14 +104,19 @@ Steps:
 - **extCall.** At the label of external `g` with `n` arguments, with
   `rsp + 8 ≡ 0 (mod 16)` and the direction flag clear: emit
   `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait.
-- **extRet v reads writes.** The reads must see mapped bytes. The writes
-  must hit mapped bytes and are applied; the free stack below the call's
-  `rsp` may hold anything afterwards (same bytes mapped). `rax = v`;
+- **extRet v accesses.** The free stack below the call's `rsp` may hold
+  anything (same bytes mapped); then the accesses, an ordered list of
+  `read a v` and `write a v`, are applied in order (`Accesses`): a read
+  must see the mapped byte as left by the earlier writes, a write must hit
+  a mapped byte. (Third spike review: responses used to carry a list of
+  reads, checked before, and a list of writes, applied after, which could
+  not record an environment that writes a byte and reads it back; the free
+  stack use still comes before the accesses.) `rax = v`;
   `rbx, rbp, r12–r15` as at the call; `rsp` the call's plus 8; the return
   address is popped into `pc`; every other register, flag and vector
   register is any value; the direction flag is clear.
-- **callIn f args reads writes.** For exported `f`, when no `env` frame is
-  on top: reads and writes as above, with the free stack below the bound
+- **callIn f args accesses.** For exported `f`, when no `env` frame is
+  on top: free stack and accesses as above, with the free stack below the bound
   (the pending call's `rsp`, or `top`); the environment's `rsp` is any
   value with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤`
   bound, the return address `envRet` at `[rsp]`; the argument registers

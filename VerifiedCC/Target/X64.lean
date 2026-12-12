@@ -21,13 +21,14 @@ with the environment is the SysV calling convention:
   (`rsp + 8` a multiple of 16, the return address on top) and the direction
   flag clear, or the machine is stuck.
 * **Returns from the environment.** The environment answers with
-  `extRet v reads writes`. `rax` becomes `v`; the callee-saved registers
+  `extRet v accesses`. `rax` becomes `v`; the callee-saved registers
   (`rbx, rbp, r12–r15`) keep their values; every other register, flag and
-  vector register may hold anything; the return address is popped. Besides
-  its listed writes, the environment may have used the free stack below the
-  call's stack pointer, so those bytes may hold anything.
+  vector register may hold anything; the return address is popped. The
+  environment may have used the free stack below the call's stack pointer,
+  so those bytes may hold anything; then its listed accesses (reads and
+  writes of bytes) are applied in order.
 * **Calls in.** The environment may call an exported function with
-  `callIn f args reads writes`, with its own choice of stack pointer below
+  `callIn f args accesses`, with its own choice of stack pointer below
   the bound (the pending call's stack pointer, or the top of the stack), the
   return address of `envRet` pushed, and any values in the other registers.
 * **Returns to the environment.** Reaching `envRet` returns to the
@@ -35,8 +36,8 @@ with the environment is the SysV calling convention:
   stack pointer must be as the environment left them, or the machine is
   stuck.
 
-The environment's reads must see mapped bytes. Its writes must hit mapped
-bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
+The environment's reads must see mapped bytes (after its earlier writes in
+the same response). Its writes must hit mapped bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
 
 A fault is a permitted outcome only for an unmapped load or store whose
 first unmapped byte (in address order from the access's base) is in the
@@ -64,7 +65,7 @@ review.
 namespace VerifiedCC.Target.X64
 
 open VerifiedCC.Sem
-open VerifiedCC.Spike (Event Reads Writes)
+open VerifiedCC.Spike (Event Access)
 
 
 /-- The process around the compiled unit. -/
@@ -120,21 +121,21 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   last : byte s₀.data.dmem (2 ^ 64 - 1) = none
   codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
 
-def ReadsOK (m : DataMem) (r : Reads) : Prop := ∀ av ∈ r, byte m av.1 = some av.2
+/-- The environment's accesses, in order: a read sees the mapped byte
+(after the earlier writes), a write hits a mapped byte. -/
+inductive Accesses : DataMem → List Access → DataMem → Prop
+  | nil {m} : Accesses m [] m
+  | read {m a v acc m'} : byte m a = some v → Accesses m acc m' → Accesses m (.read a v :: acc) m'
+  | write {m a v acc m'} : (byte m a).isSome →
+      Accesses (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) acc m' →
+      Accesses m (.write a v :: acc) m'
 
-/-- The environment's writes hit mapped bytes and are applied in order. -/
-inductive ApplyWrites : DataMem → Writes → DataMem → Prop
-  | nil {m} : ApplyWrites m [] m
-  | cons {m a v w m'} : (byte m a).isSome →
-      ApplyWrites (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) w m' →
-      ApplyWrites m ((a, v) :: w) m'
-
-/-- Memory after the environment had control: its writes, and anything in
-the free stack below `bound`, with the same bytes mapped. -/
-def EnvMem (I : Image) (bound : Nat) (m : DataMem) (w : Writes) (m' : DataMem) : Prop :=
-  ∃ mw, ApplyWrites m w mw ∧
-    ∀ a, (¬ (I.stackLo ≤ a ∧ a < bound) → byte m' a = byte mw a) ∧
-      (I.stackLo ≤ a ∧ a < bound → (byte m' a).isSome = (byte mw a).isSome)
+/-- Memory after the environment had control: anything in the free stack
+below `bound`, with the same bytes mapped, then its accesses in order. -/
+def EnvMem (I : Image) (bound : Nat) (m : DataMem) (acc : List Access) (m' : DataMem) : Prop :=
+  ∃ mh, (∀ a, (¬ (I.stackLo ≤ a ∧ a < bound) → byte mh a = byte m a) ∧
+      (I.stackLo ≤ a ∧ a < bound → (byte mh a).isSome = (byte m a).isSome)) ∧
+    Accesses mh acc m'
 
 /-- The registers the callee preserves, and the stack pointer. -/
 structure Saved where
@@ -253,24 +254,24 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
         (.wait s (.ext (Saved.of s.data.regs) :: ctl))
   /-- The environment returns `v`. -/
-  | extRet {s sv ctl v r w m' d' ra} : ReadsOK s.data.dmem r →
-      EnvMem I sv.rsp.toNat s.data.dmem w m' →
+  | extRet {s sv ctl v acc m' d' ra} :
+      EnvMem I sv.rsp.toNat s.data.dmem acc m' →
       load64 m' sv.rsp.toNat = some ra →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } →
       d'.regs.rsp = sv.rsp + 8 → d'.regs.rax = UInt64.ofBitVec v → d'.df = false →
-      Step I (.wait s (.ext sv :: ctl)) (some (.extRet v r w))
+      Step I (.wait s (.ext sv :: ctl)) (some (.extRet v acc))
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl)
   /-- The environment calls an exported function. -/
-  | callIn {s ctl f args r w m' d' pc ret} :
+  | callIn {s ctl f args acc m' d' pc ret} :
       (∀ sv ctl', ctl ≠ .env sv :: ctl') →
       I.exported f → I.addr f = some pc → I.addr I.envRet = some ret →
-      args.length ≤ 6 → ReadsOK s.data.dmem r →
-      EnvMem I (bound I ctl) s.data.dmem w m' →
+      args.length ≤ 6 →
+      EnvMem I (bound I ctl) s.data.dmem acc m' →
       (d'.regs.rsp.toNat + 8) % 16 = 0 → I.stackLo ≤ d'.regs.rsp.toNat →
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       load64 m' d'.regs.rsp.toNat = some ret.toBitVec →
       (argRegs d'.regs).take args.length = args → d'.dmem = m' → d'.df = false →
-      Step I (.wait s ctl) (some (.callIn f args r w))
+      Step I (.wait s ctl) (some (.callIn f args acc))
         (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } :: ctl))
   /-- The unit returns to the environment. -/
   | retOut {s sv ctl} : I.addr I.envRet = some s.pc → sv.Holds s.data.regs →
