@@ -128,7 +128,13 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   any time), or by SIGKILL before the poll (the kernel's OOM killer, an
   external `kill -KILL`, before the bound or after it), is told apart: a
   run found exited at the poll is classified by its real status, and a
-  signal death the watchdog did not send is a runner error.
+  signal death the watchdog did not send is a runner error. The poll does
+  not reap the run (`waitid(WNOHANG | WNOWAIT)`, not Python's `poll()`):
+  the run is reaped in one place only, after its group has been killed, so
+  until then its pid (held by it, a zombie if it has exited) still names
+  its group and cannot have been reused. Were the run reaped before the
+  cleanup, the cleanup would refuse to signal the group (whose id another
+  process might by then have), as a runner error.
 
   *Interruption.* The run is in its own session, so a Ctrl-C at the
   terminal reaches only the helper. Whatever ends the helper's wait (the
@@ -234,19 +240,32 @@ For p15 and p17 that is the claim that the spike permits only the one
 value (Cerberus permits others, (4) and (5) below). The `some` verdict's
 `v` is a witness only: p04 lists no complete set of results.
 `VerifiedCC/Spike/WitnessCheck.lean`, imported by `VerifiedCC.lean` and so
-elaborated by `lake build`, has one line per such probe:
+elaborated by `lake build`, has two lines per such probe:
 
 ```
+example : p01_source_sha256 = "cc5540e9...38430be" := rfl
 example (fm : FloatModel) : VerdictNone fm p01 2 [] := probe_p01_none fm
 ```
 
-The line type-checks only if the theorem proves that predicate about that
-program. With `--lean-check`, and by default whenever WitnessCheck.lean
+(the hash in full, 64 hex digits). The second line type-checks only if the
+theorem proves that predicate about that program. The first binds the
+translation to the C program it was reviewed against: `p01_source_sha256`
+is defined in WitnessProbes.lean, next to the translation, as the SHA-256
+of the probe's C source, so the line type-checks only if the hash in it is
+that one. For every in-overlap probe it runs, the script hashes the probe
+file and requires that hash (column `lean`: `STALE` otherwise, exit 1,
+with a message asking for the translation to be re-reviewed): the
+verdicts are matched by file name, so without it a same-named probe with
+other contents (say `int main(void) { return 2; }` in place of p01) would
+pass. Changing a probe therefore means re-reviewing its translation
+against the new source and then updating the hash beside it, and the
+line here. With `--lean-check`, and by default whenever WitnessCheck.lean
 exists, the script reads that file in its fixed format: the copyright
 header, the import, an optional module docstring containing no comment
 delimiter, the namespace, then only blank lines and verdict lines of the
-three forms (the program's `pNN` and the theorem's must be equal, one line
-per probe), and the `end` of the namespace. Anything else, a theorem
+three forms, each immediately after the hash line of its probe (the
+program's `pNN` and the theorem's must be equal, one pair of lines per
+probe), and the `end` of the namespace. Anything else, a theorem
 named `probe_pNN_none` of type `True`, a line commented out, a `#exit`, an
 option, trailing text, is refused as a setup error (exit 2), so every line
 it counts is a declaration that `lake build` elaborates. It is also a
@@ -296,7 +315,13 @@ its kill (runner error both times; the ordering is made deterministic by
 the helper's test-only hook `CERB_WITNESS_SELFTEST_RACE=POINT[:SIG]`); the
 same two orderings with an external SIGKILL (before the poll: runner
 error; just before the watchdog's kill: `exhausted`, recording the known
-limit above); the helper sent SIGINT (as Ctrl-C does) and, separately,
+limit above); a run whose shell exits (SIGTERM) after the bound, before
+the watchdog polls, leaving a child `sleep`: the poll does not reap the
+shell, so the group is killed by its id (the child is gone afterwards)
+and the run is a runner error by its status; a run reaped before the
+cleanup by the hook (`CERB_WITNESS_SELFTEST_RACE=reap-early`), which the
+cleanup refuses to signal (runner error) (with the earlier `poll()`-based
+check, both before-poll orderings above and the exiting shell fail); the helper sent SIGINT (as Ctrl-C does) and, separately,
 SIGTERM while it waits on a fake whose shell has started a child `sleep`
 (the shell and the child are both gone afterwards, exit 2), the same
 under a launcher that is a child subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`)
@@ -313,11 +338,17 @@ alive (the subreaper case is there to show it). An `Error`
 record with an empty `msg` and one with a blank `msg`, each on two probes
 (a runner error for both probes, so the second is still run); a JSON line
 nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
-(setup error, exit 2); and the Lean check (a line with the recorded verdict; with
+(setup error, exit 2); and the Lean check (a line with the recorded verdict, the
+probe's source unchanged; a same-named probe with other contents, refused
+as `STALE` (exit 1), both for a scratch probe and for a replacement of
+p01 against the repository's WitnessCheck.lean; with
 another verdict; a line for a probe EXPECTED lacks; no line; refused as
 not of the fixed format: a theorem by name only, a line commented out
 with `--` or `/- -/`, trailing text, `#exit`, `set_option`, one probe's
-program with another's theorem, a duplicate line, a comment opened inside
+program with another's theorem, a duplicate line, a verdict line with no
+hash line before it, a hash line with no verdict line after it, a
+duplicate hash line, a hash proved `by decide` or in upper case, a hash
+line for another probe, a comment opened inside
 the docstring, text after the namespace; not imported by the root
 module; check off; no file under `auto` and under `on`; and the
 repository's own WitnessCheck.lean against the real EXPECTED). A theorem

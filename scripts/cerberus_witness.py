@@ -20,24 +20,31 @@ docs/design/CERBERUS-WITNESS.md, *Classification*.
 With the Lean check on (the default when the Lean file exists), the Lean
 file is VerifiedCC/Spike/WitnessCheck.lean: one line per probe in the
 overlap, `example (fm : FloatModel) : VerdictX fm pNN ... :=
-probe_pNN_x fm`, in a fixed format (anything else is refused). Its
-(probe id, verdict) pairs must be exactly those of the in-overlap entries
-of EXPECTED (id: the `pNN` prefix of the name, verdict: the `ours`
-column), and the root module (--lean-root) must import it, so that
-`lake build` elaborates every line: each line type-checks only if the
-probe's theorem proves the predicate of that verdict about that program.
+probe_pNN_x fm`, each preceded by `example : pNN_source_sha256 = "HEX"
+:= rfl`, in a fixed format (anything else is refused). Its (probe id,
+verdict) pairs must be exactly those of the in-overlap entries of
+EXPECTED (id: the `pNN` prefix of the name, verdict: the `ours` column),
+and the root module (--lean-root) must import it, so that `lake build`
+elaborates every line: each verdict line type-checks only if the probe's
+theorem proves the predicate of that verdict about that program, and each
+hash line only if HEX is the hash recorded beside the translation in
+WitnessProbes.lean. Each in-overlap probe run must have the SHA-256 HEX:
+a probe whose C source is not the one its Lean translation was reviewed
+against is refused (exit 1) until the translation is re-reviewed.
 
 Usage: python3 -I cerberus_witness.py --cerberus PATH --version V
          --bound SECONDS --expected EXPECTED --lean-file FILE
          --lean-root FILE [--lean-check auto|on|off] [--full] PROBE.c...
 --full means every probe was run (then EXPECTED must list exactly the
 probes given). Exit status: 0 every result matches EXPECTED and the Lean
-check passes (or is off); 1 some result differs from EXPECTED, or the
-Lean file's list of verdicts differs from EXPECTED's; 2 a setup error
+check passes (or is off); 1 some result differs from EXPECTED, the Lean
+file's list of verdicts differs from EXPECTED's, or a probe's source hash
+is not that of its reviewed translation; 2 a setup error
 (including a Lean file not in the fixed format, or not imported), a
 runner error, or a malformed or unknown result.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -109,13 +116,20 @@ class Run:
 # timed out and before the cleanup (an interruption in the window between
 # the timeout and the cleanup). At those two points the helper first
 # waits (up to 10 s) for the file named by CERB_WITNESS_SELFTEST_WAIT, if
-# set, so that the run has started what it starts.
+# set, so that the run has started what it starts. Point `reap-early`
+# (after the timeout) instead reaps the run's leader before the cleanup,
+# the ordering the cleanup must never see: kill_group then refuses to
+# signal the group (a runner error), which the self-test checks.
 RACE_POINT, _, RACE_SIG = os.environ.get('CERB_WITNESS_SELFTEST_RACE', '').partition(':')
 SELF_POINTS = {'after-spawn', 'after-timeout'}
 
 
 def race_hook(p, point):
     if RACE_POINT != point:
+        return
+    if point == 'reap-early':
+        os.kill(p.pid, signal.SIGKILL)
+        p.wait()
         return
     sig = getattr(signal, 'SIG' + (RACE_SIG or 'TERM'))
     if point in SELF_POINTS:
@@ -164,9 +178,28 @@ def wait_run(p, bound):
             return 'interrupted', info.si_signo
 
 
+def unreaped(p):
+    """Whether P's leader is not yet reaped (running, or a zombie), so that
+    its pid, which no other process can then have, still names its group.
+    Non-reaping: waitid(WNOWAIT)."""
+    if p.returncode is not None:
+        return False
+    try:
+        os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        return False
+    return True
+
+
 def kill_group(p):
-    """SIGKILL P's process group and reap P (called with WAITED blocked,
-    so no interruption can cut it short)."""
+    """SIGKILL P's process group, then reap P (called with WAITED blocked,
+    so no interruption can cut it short). This is the only place P is
+    reaped: everything before it checks P with waitid(WNOWAIT). If P has
+    been reaped all the same (a bug), its pid, and so the group id, may
+    have been reused, so the group is not signalled: a runner error."""
+    if not unreaped(p):
+        raise RunnerError('bug: the run (pid %d) was reaped before its process group was '
+                          'killed; not signalling the group, whose id may have been reused' % p.pid)
     try:
         os.killpg(p.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -177,14 +210,14 @@ def kill_group(p):
 def run_cerberus(cmd, bound):
     """Run CMD with stdin from /dev/null, in its own process group, under
     a watchdog of BOUND seconds that kills the whole group with SIGKILL.
-    `kill_sent`: CMD had not exited after BOUND seconds (poll() found it
-    running), and we then sent SIGKILL. `watchdog`: kill_sent, and CMD's
+    `kill_sent`: CMD had not exited after BOUND seconds (a non-reaping
+    waitid(WNOWAIT) check found it running), and we then sent SIGKILL. `watchdog`: kill_sent, and CMD's
     status is death by SIGKILL. If CMD exits in between (it is found exited
     after the timeout, before we signal), the run is classified by its
     real status, and if it dies of another signal after our check, kill_sent
     without watchdog makes it a runner error. What `watchdog` does not
     establish: that our SIGKILL, rather than one from outside landing
-    between poll() and killpg(), ended CMD. The kernel delivers one SIGKILL
+    between that check and killpg(), ended CMD. The kernel delivers one SIGKILL
     and records no sender in the exit status, so the two are
     indistinguishable here; such a run is reported `exhausted` (a known
     limit, docs/design/CERBERUS-WITNESS.md, *Classification*). The window
@@ -216,11 +249,14 @@ def run_cerberus(cmd, bound):
                 how, sig = wait_run(p, bound)
                 if how == 'timeout':
                     race_hook(p, 'after-timeout')
+                    race_hook(p, 'reap-early')
                     race_hook(p, 'before-poll')
-                    # Only kill CMD if it is still running: poll() reaps it
-                    # if it has exited meanwhile, and then its real status
-                    # stands.
-                    if p.poll() is None:
+                    # Only kill CMD if it is still running; if it has exited
+                    # meanwhile, its real status stands. The check does not
+                    # reap CMD (WNOWAIT; poll() would), so that its pid
+                    # still names its group for kill_group, which reaps it
+                    # only after killing the group.
+                    if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
                         race_hook(p, 'before-kill')
                         kill_sent = True
             finally:
@@ -347,16 +383,19 @@ CHECK_LINE = {
 }
 CHECK_LINE = {v: re.compile(r'example \(fm : FloatModel\) : %s := probe_(p[0-9]+)_%s fm' % (t, v))
               for v, t in CHECK_LINE.items()}
+CHECK_HASH = re.compile(r'example : (p[0-9]+)_source_sha256 = "([0-9a-f]{64})" := rfl')
 
 
 def lean_verdicts(path):
-    """{probe id: verdict} from the check file PATH, which must be in the
-    fixed format: the copyright header, the import, an optional module
-    docstring `/-!` ... `-/` with no `/-` or `-/` inside, the namespace,
-    then only blank lines and lines `example (fm : FloatModel) : VerdictX
-    fm pNN ... := probe_pNN_x fm`, and the `end` of the namespace. Nothing
-    else (no other command, comment or attribute) may appear, so every
-    listed line is a declaration that `lake build` elaborates."""
+    """({probe id: verdict}, {probe id: source sha256}) from the check file
+    PATH, which must be in the fixed format: the copyright header, the
+    import, an optional module docstring `/-!` ... `-/` with no `/-` or
+    `-/` inside, the namespace, then only blank lines and, for each probe,
+    the line `example : pNN_source_sha256 = "HEX" := rfl` immediately
+    followed by the line `example (fm : FloatModel) : VerdictX fm pNN ...
+    := probe_pNN_x fm`, and the `end` of the namespace. Nothing else (no
+    other command, comment or attribute) may appear, so every listed line
+    is a declaration that `lake build` elaborates."""
     lines = read(path).split('\n')
     if lines and lines[-1] == '':
         lines.pop()
@@ -379,15 +418,24 @@ def lean_verdicts(path):
         k = skip(k + 1)
     if k >= len(lines) or lines[k] != 'namespace ' + CHECK_NS:
         raise bad(k + 1, 'expected "namespace %s"' % CHECK_NS)
-    out = {}
+    out, hashes, pending = {}, {}, None
     for n in range(k + 1, len(lines)):
         line = lines[n]
+        h = CHECK_HASH.fullmatch(line)
+        if pending is not None and (h or line == '' or line.startswith('end ')):
+            raise bad(n + 1, 'the hash line of %s is not followed by its verdict line' % pending)
+        if h:
+            if h.group(1) in hashes:
+                raise bad(n + 1, 'a second hash line for %s' % h.group(1))
+            hashes[h.group(1)] = h.group(2)
+            pending = h.group(1)
+            continue
         if line == '':
             continue
         if line == 'end ' + CHECK_NS:
             if any(x != '' for x in lines[n + 1:]):
                 raise bad(n + 2, 'text after the end of the namespace')
-            return out
+            return out, hashes
         for v, pat in CHECK_LINE.items():
             m = pat.fullmatch(line)
             if m:
@@ -398,6 +446,11 @@ def lean_verdicts(path):
             raise bad(n + 1, 'program %s used with the theorem of %s' % (m.group(1), m.group(2)))
         if m.group(1) in out:
             raise bad(n + 1, 'a second line for %s' % m.group(1))
+        if pending != m.group(1):
+            raise bad(n + 1, 'the verdict line of %s is not preceded by its hash line '
+                      '"example : %s_source_sha256 = \"<sha256 of the probe>\" := rfl"'
+                      % (m.group(1), m.group(1)))
+        pending = None
         out[m.group(1)] = v
     raise bad(len(lines), 'no "end %s"' % CHECK_NS)
 
@@ -433,19 +486,31 @@ def lean_list_diff(verdicts, exp):
     return problems
 
 
-def lean_status(verdicts, name, ours, outside):
-    """('ok' or '-', None) or (status, problem)."""
+def sha256_file(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def lean_status(verdicts, hashes, name, ours, outside, sha):
+    """('ok' or '-', None) or (status, problem). SHA: the sha256 of the
+    probe's C source, which must be the one recorded for its translation."""
     if outside:
         return '-', None
     pid = probe_id(name)
     if not pid:
         return 'NO-ID', 'probe name has no pNN_ prefix, so no Lean theorem can be named for it'
     got = verdicts.get(pid)
-    if got == ours:
-        return 'ok', None
     if got is None:
         return 'MISSING', 'no line for probe_%s_%s' % (pid, ours)
-    return 'WRONG', 'expected verdict %s (probe_%s_%s), found probe_%s_%s' % (ours, pid, ours, pid, got)
+    if got != ours:
+        return 'WRONG', 'expected verdict %s (probe_%s_%s), found probe_%s_%s' % (ours, pid, ours, pid, got)
+    if hashes.get(pid) != sha:
+        return 'STALE', ('the C source has sha256 %s, but the Lean translation %s was reviewed '
+                         'against the source with sha256 %s, so the theorem is not about this '
+                         'program; re-review the translation in VerifiedCC/Spike/WitnessProbes.lean '
+                         'against this source, then update %s_source_sha256 there and its line'
+                         % (sha, pid, hashes.get(pid), pid))
+    return 'ok', None
 
 
 def main():
@@ -469,7 +534,7 @@ def main():
         exp = load_expected(a.expected)
         if lean_on and not os.path.isfile(a.lean_file):
             raise RunnerError('--lean-check: no Lean file %s' % a.lean_file)
-        thms = lean_verdicts(a.lean_file) if lean_on else {}
+        thms, hashes = lean_verdicts(a.lean_file) if lean_on else ({}, {})
         if lean_on and not lean_imported(a.lean_root):
             raise RunnerError('%s does not import %s, so lake build would not check it'
                               % (a.lean_root, CHECK_MODULE))
@@ -489,6 +554,7 @@ def main():
         names.append(n)
         try:
             ours, outside = probe_verdict(read(f))
+            sha = sha256_file(f)
             run = run_cerberus([a.cerberus] + FLAGS + [f], bound)
             cat, execs, outs = classify(run, f, bound)
         except (RunnerError, OSError, ValueError, RecursionError) as e:
@@ -497,7 +563,7 @@ def main():
             continue
         lean = 'off'
         if lean_on:
-            lean, problem = lean_status(thms, n, ours, outside)
+            lean, problem = lean_status(thms, hashes, n, ours, outside, sha)
             if problem:
                 lean_fail.append('%s: %s in %s' % (n, problem, a.lean_file))
         rel = relation(ours, outside, cat)
