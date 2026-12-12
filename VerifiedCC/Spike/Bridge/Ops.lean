@@ -29,12 +29,16 @@ structure Grow (m m' : Mem) : Prop where
     (∀ a, blk.addr = some a → blk'.addr = some a)
   amb : m'.ambChoice = m.ambChoice
   cons : m'.constraints = m.constraints
+  /-- Shared blocks stay shared. -/
+  shared : ∀ b blk, m.blocks b = some blk → blk.shared = true →
+    ∃ blk', m'.blocks b = some blk' ∧ blk'.shared = true
 
 namespace Grow
 variable {m m' m'' : Mem}
 
 theorem refl (m : Mem) : Grow m m :=
-  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩, rfl, rfl⟩
+  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩, rfl, rfl,
+    fun _ blk h hs => ⟨blk, h, hs⟩⟩
 
 theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
   next := by rw [h₂.next, h₁.next]
@@ -47,6 +51,9 @@ theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
       fun h => f6 (e6 h), fun a h => f7 a (e7 a h)⟩
   amb := h₂.amb.trans h₁.amb
   cons := h₂.cons.trans h₁.cons
+  shared b blk h hs := by
+    obtain ⟨blk', h', hs'⟩ := h₁.shared b blk h hs
+    exact h₂.shared b blk' h' hs'
 
 theorem back (h : Grow m m') {b : BlockId} {blk' : Block} (hb : m'.blocks b = some blk') :
     ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
@@ -62,7 +69,7 @@ theorem back (h : Grow m m') {b : BlockId} {blk' : Block} (hb : m'.blocks b = so
 
 theorem update_flags {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) {addr' : Option Nat}
     {e' : Bool} (haddr : ∀ a, blk.addr = some a → addr' = some a) (hexp : blk.exposed = true → e' = true)
-    (s' : Bool := blk.shared) :
+    (s' : Bool := blk.shared) (hs : blk.shared = true → s' = true := by intro h; first | exact h | rfl) :
     Grow m (m.update b { blk with addr := addr', exposed := e', shared := s' }) where
   next := rfl
   clock := rfl
@@ -77,6 +84,11 @@ theorem update_flags {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) {a
     · exact ⟨blk', by simp [hbb, h], rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
   amb := rfl
   cons := rfl
+  shared b' blk' h hsh := by
+    by_cases hbb : b' = b
+    · subst hbb; rw [hb] at h; cases h
+      exact ⟨_, update_self _ _ _, hs hsh⟩
+    · exact ⟨blk', by simp [hbb, h], hsh⟩
 
 theorem memLe (h : Grow m m') (ta : TA) (lo : Nat) : MemLe ta ta lo m m' where
   ta_eq _ _ := rfl
@@ -503,10 +515,24 @@ decreasing_by exact unexposed_lt hI hb he
 
 end Inv
 
+/-- The exposure closure only grows the memory. -/
+theorem exposeClosure_grow {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosure roots m m') : Grow m m' := by
+  induction h with
+  | done => exact Grow.refl _
+  | step hs _ ih => cases hs with | mk _ _ _ hS => exact (share_grow hS).trans ih
+
+/-- The exposure closure does nothing when every reachable block is already shared. -/
+theorem exposeClosure_eq {roots : List Val} {m m' : Mem}
+    (hc : ∀ b blk, Mem.Reachable m roots b → m.blocks b = some blk → blk.shared = true)
+    (h : Mem.ExposeClosure roots m m') : m' = m := by
+  cases h with
+  | done => rfl
+  | step hs _ => cases hs with | mk hr hb hsh _ => rw [hc _ _ hr hb] at hsh; cases hsh
+
 /-! ### Values passed to the environment -/
 
 theorem toAbi_spec {m m' : Mem} {vs : List Val} {is : List (BitVec 64)} (h : ToAbi m vs m' is) :
-    (∀ v ∈ vs, v ≠ .undef) ∧ (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m (m.norm p)) := by
+    (∀ v ∈ vs, v ≠ .undef ∧ ∀ bs, v ≠ .mixed bs) ∧ (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m (m.norm p)) := by
   induction h with
   | nil => simp
   | int _ ih =>
@@ -529,14 +555,15 @@ theorem toAbi_spec {m m' : Mem} {vs : List Val} {is : List (BitVec 64)} (h : ToA
         exact ((ptrToInt_grow hpi).livePtr_iff _).1 this
 
 theorem Inv.toAbi_exists : ∀ (vs : List Val) (ws : List (BitVec 64)) {m : Mem}, Inv ta lo top sp m f →
-    LRel (ValRel ta m) vs ws → (∀ v ∈ vs, v ≠ .undef) → (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m (m.norm p)) →
+    LRel (ValRel ta m) vs ws → (∀ v ∈ vs, v ≠ .undef ∧ ∀ bs, v ≠ .mixed bs) → (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m (m.norm p)) →
     ∃ m', ToAbi m vs m' ws ∧ Inv ta lo top sp m' f ∧ Grow m m'
   | [], [], m, hI, _, _, _ => ⟨m, .nil, hI, Grow.refl m⟩
   | v :: vs, w :: ws, m, hI, hr, hu, hl => by
     cases hr with
     | cons hvw hr =>
       cases v with
-      | undef => exact absurd rfl (hu _ (by simp))
+      | undef => exact absurd rfl (hu _ (by simp)).1
+      | mixed bs => exact absurd rfl ((hu _ (by simp)).2 bs)
       | int v =>
         cases hvw
         obtain ⟨m', h, hI', hg⟩ := Inv.toAbi_exists vs ws hI hr (fun v hv => hu v (by simp [hv]))

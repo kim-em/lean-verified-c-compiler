@@ -121,6 +121,12 @@ theorem Inv.not_sharedAt (hI : Inv ta lo top sp m f) {a : Nat} (hn : NoLive ta m
   obtain ⟨hb, hal, -, hadd, h1, h2⟩ := he
   exact hn b blk base hb hal (hI.revealed b blk base hb hadd) ⟨h1, h2⟩
 
+/-- Growing the memory (revealing and exposing) keeps bytes free of live blocks. -/
+theorem NoLive.grow {m' : Mem} (hg : Grow m m') {a : Nat} (h : NoLive ta m a) : NoLive ta m' a := by
+  intro b blk' t hb' hal hta
+  obtain ⟨blk, hb, hs, ha, -⟩ := hg.back hb'
+  rw [hs]; exact h b blk t hb (by rw [← ha, hal]) hta
+
 /-- A flat environment response whose first violation is an access to a
 byte that holds no live block breaks the source contract (at that access,
 or earlier). -/
@@ -131,7 +137,8 @@ theorem Inv.envBadAccess (hI : Inv ta lo top sp m f) {R : Nat → Prop} (hR : �
   | @read f₀ a v acc _ hv _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
-      exact .read (hI.readOK hv he) (ih hI hR)
+      obtain ⟨m₁, hok, hI₁, hg₁⟩ := hI.readOK hv he
+      exact .read hok (ih hI₁ fun a hr => (hR a hr).grow hg₁)
     · exact .readBad fun b blk base h => hex ⟨b, blk, base, h⟩
   | writeBad hr => exact .writeBad (hI.not_sharedAt (hR _ hr))
   | @write f₀ f₁ a v acc _ hwb _ ih =>

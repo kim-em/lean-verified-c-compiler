@@ -98,6 +98,14 @@ theorem Inv.intByte_eq (hI : Inv ta lo top sp m f) {x : AByte} {w v : BitVec 8} 
     obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 h
     rw [hI.ptrAddr_eq ht.norm ha, List.getD_eq_getElem?_getD, hw]; rfl
 
+/-- A byte read as an integer byte stays related. -/
+theorem Inv.intAByte_rel (hI : Inv ta lo top sp m f) {x : AByte} {w : BitVec 8} (hr : ByteRel ta m x w) :
+    ByteRel ta m (Mem.intAByte m x) w := by
+  unfold Mem.intAByte
+  cases h : Mem.intByte m x with
+  | none => trivial
+  | some v => exact (hI.intByte_eq hr h).symm
+
 theorem wholePtr_eq {xs : List AByte} {q : Ptr} (h : Mem.wholePtr xs = some q) :
     xs = (List.range 8).map (AByte.frag q) := by
   unfold Mem.wholePtr at h
@@ -186,10 +194,26 @@ theorem Inv.decode (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {b : BlockId} {bl
       | i64 => rfl
       | ptr => exact absurd rfl hc
   | none =>
-    refine ⟨m₁, .undef, .indet (fun hc => ?_) hef hib, hI₁, hle₁, trivial⟩
-    cases hwp : Mem.wholePtr (Mem.getBytes blk off c.size) with
-    | none => rfl
-    | some q => exact absurd ⟨hc, q, hwp⟩ hw
+    refine ⟨m₁, _, .indet (fun hc => ?_) hef hib, hI₁, hle₁, ?_⟩
+    · cases hwp : Mem.wholePtr (Mem.getBytes blk off c.size) with
+      | none => rfl
+      | some q => exact absurd ⟨hc, q, hwp⟩ hw
+    · have hmix : c ≠ .u8 → ValRel ta m₁ (.mixed ((Mem.getBytes blk off c.size).map m₁.intAByte))
+          (Flat.decode c ws) := by
+        intro hc
+        have hc8 : c.size = 8 := by cases c <;> simp_all [Mem.Chunk.size]
+        have hdec : Flat.decode c ws = Mem.ofBytes ws := by cases c <;> simp_all [Flat.decode]
+        refine ⟨by simp [Mem.getBytes, hc8], fun i hi => ?_⟩
+        rw [hdec, bytesOf_ofBytes (by omega)]
+        have hix : i < (Mem.getBytes blk off c.size).length := by rw [hxl]; omega
+        have hix' : i < ((Mem.getBytes blk off c.size).map m₁.intAByte).length := by simpa using hix
+        have hiw : i < ws.length := by omega
+        rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hix', Option.getD_some,
+          List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hiw, Option.getD_some, List.getElem_map]
+        exact hI₁.intAByte_rel (hle₁.byteRel (hrel' i hix))
+      by_cases hc : c = .u8
+      · subst hc; trivial
+      · simp only [hc, ↓reduceIte]; exact hmix hc
 
 /-- Loads: whenever the source can load, it can load a value related to the
 word the flat machine reads. -/
@@ -240,6 +264,37 @@ theorem encode_rel {v : Val} {w : BitVec 64} {c : Mem.Chunk} {bs : List AByte}
       fun i hi => by
         simp only [List.getElem_map, List.getElem_range, ByteRel]
         exact ⟨by simpa using hi, t, ht, by simp [Flat.encode]⟩⟩
+  | mixed xs =>
+    obtain ⟨hl8, hrel⟩ := hv
+    have hword : ∀ c : Mem.Chunk, c ≠ .u8 → Mem.encode c (.mixed xs) = some bs → bs.length = 8 ∧
+        ∃ hl : (Flat.encode c w).length = bs.length,
+          ∀ i (hi : i < bs.length), ByteRel ta m bs[i] ((Flat.encode c w)[i]'(hl ▸ hi)) := by
+      intro c hc h
+      have he : Mem.encode c (.mixed xs) = some xs := by cases c <;> simp_all [Mem.encode]
+      rw [he] at h; cases h
+      have hfe : Flat.encode c w = Mem.bytesOf w := by cases c <;> simp_all [Flat.encode]
+      refine ⟨hl8, by rw [hfe, length_bytesOf, hl8], fun i hi => ?_⟩
+      have := hrel i (by omega)
+      simp only [hfe]
+      have hiw : i < (Mem.bytesOf w).length := by rw [length_bytesOf]; omega
+      rwa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi, Option.getD_some,
+        List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hiw, Option.getD_some] at this
+    cases c with
+    | u8 =>
+      simp only [Mem.encode, Option.some.injEq] at h; subst h
+      refine ⟨by simp [Flat.encode], by simp [Mem.Chunk.size], fun i hi => ?_⟩
+      simp at hi; subst hi
+      have := hrel 0 (by omega)
+      rw [bytesOf_getD_zero] at this
+      cases xs with
+      | nil => simp at hl8
+      | cons x xs => simpa [Flat.encode] using this
+    | i64 =>
+      obtain ⟨h8, hl, hr⟩ := hword .i64 (by simp) h
+      exact ⟨hl, by rw [h8]; rfl, hr⟩
+    | ptr =>
+      obtain ⟨h8, hl, hr⟩ := hword .ptr (by simp) h
+      exact ⟨hl, by rw [h8]; rfl, hr⟩
 
 /-- Stores preserve the invariant. -/
 theorem Inv.store (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {p : Ptr} {t : Nat} {v : Val} {w : BitVec 64}
@@ -275,17 +330,26 @@ theorem Inv.sharedAt (hI : Inv ta lo top sp m f) {a : Nat} {b : BlockId} {blk : 
     (h : Mem.SharedAt m a b blk base) : ta b = some base :=
   hI.revealed b blk base h.1 h.2.2.2.1
 
-/-- A read of exposed memory sees the source's byte. -/
+/-- A read of shared memory: the source can read the flat machine's byte,
+revealing (and exposing) a live fragment's block at its target address,
+and take the sharing closure again. -/
 theorem Inv.readOK (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} (hr : f a = some v)
-    {b : BlockId} {blk : Block} {base : Nat} (he : Mem.SharedAt m a b blk base) : Mem.ReadOK m a v := by
-  refine ⟨b, blk, base, he, ?_⟩
+    {b : BlockId} {blk : Block} {base : Nat} (he : Mem.SharedAt m a b blk base) :
+    ∃ m', Mem.ReadOK m a v m' ∧ Inv ta lo top sp m' f ∧ Grow m m' := by
   obtain ⟨hb, hal, -, -, h1, h2⟩ := id he
   obtain ⟨w, hw, hrel⟩ := hI.contents b blk base (a - base) hb hal (hI.sharedAt he) (by omega)
   rw [show base + (a - base) = a by omega, hr] at hw
   cases hw
-  cases hib : Mem.intByte m (blk.contents (a - base)) with
+  obtain ⟨m₁, hef, hI₁, hg₁, -⟩ := Inv.exposeFrags_exists [blk.contents (a - base)] hI fun p j hp => by
+    simp only [List.mem_singleton] at hp
+    rw [← hp] at hrel
+    obtain ⟨-, t, ht, -⟩ := hrel
+    exact ⟨t, ht⟩
+  obtain ⟨m', hc, hI', hg'⟩ := hI₁.exposeClosure_exists []
+  refine ⟨m', ⟨b, blk, base, m₁, he, hef, ?_, hc⟩, hI', hg₁.trans hg'⟩
+  cases hib : Mem.intByte m₁ (blk.contents (a - base)) with
   | none => exact Or.inr rfl
-  | some v => exact Or.inl (by rw [hI.intByte_eq hrel hib])
+  | some v => exact Or.inl (by rw [hI₁.intByte_eq ((hg₁.memLe ta 0).byteRel hrel) hib])
 
 /-- A write to exposed memory, on both sides. -/
 theorem Inv.envWrite (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} {f₁ : FMem}
@@ -308,10 +372,10 @@ theorem Inv.envAccess (hI : Inv ta lo top sp m f) {acc : List Access} {f' : FMem
   | @read f₀ f₁ a v acc hv _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
-      have hok := hI.readOK hv he
-      rcases ih hI with h | ⟨m', haw, hI', hle⟩
+      obtain ⟨m₁, hok, hI₁, hg₁⟩ := hI.readOK hv he
+      rcases ih hI₁ with h | ⟨m', haw, hI', hle⟩
       · exact Or.inl (.read hok h)
-      · exact Or.inr ⟨m', .read hok haw, hI', hle⟩
+      · exact Or.inr ⟨m', .read hok haw, hI', fun lo' => (hg₁.memLe ta lo').trans (hle lo')⟩
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
   | @write f₀ f₁ f₂ a v acc hwb _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base

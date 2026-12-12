@@ -25,6 +25,24 @@ theorem ofBytes_bytesOf (v : BitVec 64) : Mem.ofBytes (Mem.bytesOf v) = v := by
     by_cases h5 : i < 40 <;> by_cases h6 : i < 48 <;> by_cases h7 : i < 56 <;>
     simp (disch := omega) [h1, h2, h3, h4, h5, h6, h7, hi, decide_eq_true, decide_eq_false]
 
+/-- Eight bytes round-trip through their 64-bit value. -/
+theorem bytesOf_ofBytes {ws : List (BitVec 8)} (h : ws.length = 8) : Mem.bytesOf (Mem.ofBytes ws) = ws := by
+  match ws, h with
+  | [b0, b1, b2, b3, b4, b5, b6, b7], _ =>
+    simp only [Mem.bytesOf, Mem.ofBytes, List.zipIdx, List.range, List.range.loop, List.map, List.foldl,
+      List.cons.injEq, and_true]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    · apply BitVec.eq_of_getLsbD_eq
+      intro i hi
+      simp [BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_setWidth, BitVec.getLsbD_extractLsb']
+      simp (disch := omega) [hi, decide_eq_true, decide_eq_false]
+
+/-- The low byte of a word is its truncation. -/
+theorem bytesOf_getD_zero (w : BitVec 64) : (Mem.bytesOf w).getD 0 0 = w.truncate 8 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [Mem.bytesOf, List.range, List.range.loop, hi]
+
 theorem ofBytes_single (b : BitVec 8) : Mem.ofBytes [b] = b.zeroExtend 64 := by
   simp [Mem.ofBytes, List.zipIdx]
 

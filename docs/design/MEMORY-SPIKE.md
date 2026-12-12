@@ -134,13 +134,22 @@ Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
   word-wise copies of partly uninitialised objects are defined) but any
   other use — arithmetic, branching, dereferencing, passing to the
   environment — is undefined.
-* A non-character read containing an indeterminate byte yields an
-  indeterminate value (the same rule applies at its use). The fragments of
-  a pointer whose object has died are indeterminate as integers; so are
-  all eight intact fragments of such a pointer read as a 64-bit integer:
-  the load is defined and yields an indeterminate value (so a word-wise
-  copy of a struct holding a dangling pointer is defined), and using the
-  value is undefined. Read whole as a pointer, the eight fragments give the
+* A non-character (word) read containing an indeterminate byte yields a
+  partly indeterminate value, `Val.mixed bs`, which carries its eight bytes
+  read as integers (integer bytes and the bytes of exposed live pointer
+  fragments are kept, the others are indeterminate; `Mem.intAByte`). Like
+  an indeterminate value it may only be stored, and storing it as a word
+  writes the bytes back unchanged (as a character, its low byte), so a
+  word-wise copy of a partly uninitialised object keeps its initialised
+  bytes (`word_copy_keeps_byte`: copying a word whose byte 0 is 42 and
+  whose other bytes are indeterminate with a 64-bit load and store, then
+  reading the copy's byte 0 as a character, gives 42). Any other use is
+  undefined. The fragments of a pointer whose object has died are
+  indeterminate as integers; so are all eight intact fragments of such a
+  pointer read as a 64-bit integer: the load is defined and yields a value
+  all of whose bytes are indeterminate (so a word-wise copy of a struct
+  holding a dangling pointer is defined), and using the value is
+  undefined. Read whole as a pointer, the eight fragments give the
   dangling pointer itself, with its provenance.
 * Justification: C11 6.2.6.1 (representations), 6.2.4p6 and 6.7.9p10
   (indeterminate initial values), 6.3.2.1p2, J.2; the rule is a concrete
@@ -207,57 +216,72 @@ violations (`Flat.EnvBadAccess`) are ordered the same way: the first
 access to a reserved byte, after reads that saw the mapped bytes and
 writes to mapped bytes.
 
+*Reads choose addresses* (`Mem.ReadOK`). The environment reads a byte as
+the unit's character reads do (`ExposeFrags`): a fragment of a live
+pointer whose block is unrevealed reveals the block, at an address some
+consistent placement gives it and whose byte is the one read, and exposes
+it (reading a pointer's representation as integers exposes it). The read
+carries the memory after that choice to the rest of the response, and the
+sharing closure is taken again after it (the block may now be exposed,
+*What reaches the environment*), so later reads of the same pointer's
+fragments, and everything after the response, agree with the address the
+first read chose. Two reads of one unchanged fragment byte that see 0 and
+then 1 are therefore rejected, and cannot excuse a later violation either
+(`lone_frag_reads_inconsistent`, `lone_frag_reads_not_envBad`); a single
+read of 1 from the low byte of a pointer to an aligned block is rejected
+(`lone_frag_read_misaligned`); two reads that agree are accepted
+(`lone_frag_reads_consistent`).
+
 At every transfer of control to the environment,
-everything reachable from the passed values and from shared memory is
-shared, and exposed (`ExposeClosure`).
+everything reachable from the passed values, from the exposed blocks and
+from shared memory is shared, and exposed (`ExposeClosure`).
 
 *What reaches the environment* (`Mem.Reachable`, `Mem.ValReach`,
-`Mem.WordReach`). Only live blocks are shared. A block is reachable when
-one of the values crossing the boundary (the external call's arguments,
-the value returned to the environment) or a word of shared memory (eight
-consecutive bytes of a shared live block) designates it:
-* an integer `v` designates every exposed live block revealed at some
-  `base` with `base ≤ v ≤ base + size` (`Mem.IntEscape`: exactly the
-  blocks an integer-to-pointer cast of `v` could find, `Mem.Cand`). The
-  environment can cast too, so a unit that casts an object's address to
-  `uintptr_t` and passes the integer out has given the object away; a
-  cast whose result stays local shares nothing (`int_escape_shares`,
-  `int_escape_outside`, `envBad_exposed_unshared`). A word of shared
-  memory designates what the integer its bytes spell designates, when
-  none is indeterminate (integer bytes, fragments of revealed pointers, or
-  a mixture; `int_word_reaches`). Exposure is the PNVI condition: a block
-  that was never exposed is not found by an integer, whatever its address.
-* a pointer designates the block of its provenance (as read by
-  `Mem.norm`), and, as the environment receives its address, whatever
-  that address designates as an integer. An unresolved ambiguous pointer `amb A B i` designates both
+`Mem.WordReach`). Only live blocks are shared. A live block is reachable
+when:
+* it is exposed. The environment is like other C code under PNVI-ae-udi:
+  it may cast any integer to a pointer, and that yields the provenance of
+  the exposed live object at that address. So an address that escapes as
+  an integer, however disguised (`addr | 7` with the tag stripped by the
+  environment, `addr ^ k`, split across words; `tagged_int_escape`), gives
+  the environment the object, and so does a pointer-to-integer cast whose
+  result never leaves the unit (`exposed_shared_at_call`): exposure is the
+  condition, not the route the integer took. Exposure is the PNVI
+  condition in the other direction too: a block that was never exposed is
+  not found by any integer, whatever its address (`int_root_unexposed`).
+* one of the values crossing the boundary (the external call's arguments,
+  the value returned to the environment) is a pointer to it, as read by
+  `Mem.norm`. An unresolved ambiguous pointer `amb A B i` designates both
   candidates: the environment's first use may tell them apart either way
   (subtracting one selects `A`, an access selects `B`), so the boundary
-  crossing is not a pick, and both are shared.
-* a pointer stored in shared memory counts only if its representation is
-  recoverable: its eight fragments `frag p 0`, ..., `frag p 7`, in order,
-  at eight consecutive bytes. Any offset will do, aligned or not (the
-  environment may copy bytes as it likes; requiring alignment would only
-  add contract violations). A lone fragment, fragments out of order, or
-  fragments of different pointers carry no provenance and share nothing
-  through it (`lone_fragment_private`, `whole_pointer_reaches`); they
-  count only through the integer the word spells, by the integer rule
-  above. The same rule defines the initial sharing (`ExportReach`,
-  `InitRel.closed`).
+  crossing is not a pick, and both are shared (`amb_escape_both`). (Passing
+  a pointer also exposes its block, `ToAbi`.)
+* a pointer to it is stored whole in shared memory: its eight fragments
+  `frag p 0`, ..., `frag p 7`, in order, at eight consecutive bytes of a
+  shared live block. Any offset will do, aligned or not (the environment
+  may copy bytes as it likes; requiring alignment would only add contract
+  violations). A lone fragment, fragments out of order, or fragments of
+  different pointers carry no provenance and share nothing through it
+  (`lone_fragment_private`, `whole_pointer_reaches`); the integer a word
+  spells only designates exposed blocks, reachable anyway. The same rule
+  defines the initial sharing (`ExportReach`, `InitRel.closed`).
 
-*Sharing is not exposure.* Each block has two flags. `exposed` is TS 6010
-exposure: it governs which blocks an integer-to-pointer cast by the unit
-can find, and a pointer-to-integer cast (or reading a pointer's bytes as
-integers) sets it. `shared` says the environment can reach the block
-(PLAN.md, *Open semantics*: through exported symbols, escaped pointers, or
-memory reachable from either); the exposure closure and the initial memory
-set it, together with `exposed` (the environment can cast too), and the
-environment may access shared blocks only (`Mem.SharedAt`). So a function
-that casts a stack object's address to an integer, keeps it, and calls an
-external function without passing it, has not given the environment the
-object: an environment access to it by a guessed address is a contract
-violation (`envBad_exposed_unshared`). Passing the integer out does give
-it the object (*What reaches the environment*). The flat machine's
-reserved-byte rules are unaffected.
+The closure (`ExposeClosure`) is taken at every transfer of control to the
+environment, and again after every environment read (which may expose a
+block, *Reads choose addresses*); environment writes store integer bytes
+and so never make more blocks reachable.
+
+*Sharing and exposure.* Each block has two flags. `exposed` is TS 6010
+exposure: it governs which blocks an integer-to-pointer cast can find, and
+a pointer-to-integer cast (or reading a pointer's bytes as integers) sets
+it. `shared` says the environment can reach the block (PLAN.md, *Open
+semantics*: through exported symbols, escaped pointers, or memory
+reachable from either; an exposed address is an escaped pointer, since the
+environment can cast); the exposure closure and the initial memory set
+it, together with `exposed`, and the environment may access shared blocks
+only (`Mem.SharedAt`). The two differ only while the unit runs: a block
+the unit exposes is shared from the next transfer of control to the
+environment on. The flat machine's reserved-byte rules are unaffected.
 
 On the flat machine the environment behaves as System V code does. It calls
 in with a 16-byte-aligned stack pointer of its choice, at or below the
@@ -297,6 +321,14 @@ such set (`InitRel.least`): every exposed block is reachable from an
 exported global through pointers stored whole (`ExportReach`), so a private
 global that no exported global reaches starts unexposed and an
 integer-to-pointer cast cannot find it before the unit has run.
+`initRel_chain` checks both directions on an image with an exported
+global `g` holding a pointer to a private global `h`, and an unrelated
+private global `k`: before the unit runs, the environment can read `h`'s
+address out of `g` and then read `h` (`chain_env_follows`), and reading `k`
+is a contract violation that no source response accepts
+(`chain_env_private`). No ambiguity identifier from `ambNext` on has a pick
+recorded (`InitRel.ambFresh`), so an integer-to-pointer cast that yields an
+ambiguous pointer starts unresolved.
 
 ### Environment contract violations
 PLAN.md's theorems quantify over environments that keep their contracts.
@@ -501,7 +533,8 @@ Third review of the spike (PR #6):
   object's address to an integer and calling an external function without
   passing it, the environment could legitimately access the object by
   guessing its address. Blocks now carry a separate `shared` flag
-  (*Sharing is not exposure*); the bridge needed no new invariant (the
+  (*Sharing and exposure*; the fifth review shares every exposed block at
+  each transfer of control); the bridge needed no new invariant (the
   source has more violations, never fewer steps).
 * Responses carried the environment's reads (checked against the memory
   before its writes) and its writes separately, so an environment that
@@ -537,7 +570,8 @@ Fourth review of the spike (PR #6):
   (arguments, return values to the environment, words of shared memory)
   now share the exposed live blocks whose range, one past the end
   included, contains them (*What reaches the environment*;
-  `int_escape_shares`). The closure's roots are now the values themselves
+  `int_escape_shares`; replaced by the exposed roots in the fifth
+  review). The closure's roots are now the values themselves
   (`ExposeClosure vs`). The bridge needed no new invariant: such blocks
   are already revealed, at their target address. `InitRel.closed` now
   also covers integers in shared initial memory, which it does for free
@@ -557,3 +591,42 @@ Fourth review of the spike (PR #6):
   unrevealed objects, and `no_reveal_B_inconsistent`,
   `reveal_B_consistent` and `reveal_B_without_eq` check the revelations
   it allows and rejects. (Test only; no semantic change.)
+
+Fifth review of the spike (PR #6):
+
+* `ReadOK` treated a fragment of an unrevealed live pointer as an
+  indeterminate byte, so an environment could read 0 and then 1 from the
+  same unchanged byte (1 cannot even be the low byte of an aligned
+  pointer), and `EnvBadAccess` could accept such reads before excusing a
+  later access. An environment read of a live pointer's fragment now
+  reveals and exposes the pointer's block at an address consistent with
+  the byte read, and the response carries that choice
+  (`Mem.ReadOK m a v m'`, *Reads choose addresses*). The bridge chooses
+  the target address (`Inv.readOK`).
+* `IntEscape` shared only the blocks whose range contained an integer
+  crossing the boundary, so a tagged address (`addr | 7`) that the
+  environment untagged and dereferenced was classed as a contract
+  violation. Following PNVI-ae-udi, every exposed live block is now
+  reachable by the environment at each transfer of control, whatever
+  crosses the boundary (*What reaches the environment*; `IntEscape` is
+  gone, and integers designate nothing beyond the exposed blocks). This
+  reverses the third review's "exposure is not sharing" for transfers of
+  control: a unit that casts a stack object's address to an integer and
+  then calls an external function has given the environment the object.
+  The bridge needed no new invariant (exposed blocks are revealed at their
+  target addresses).
+* `InitRel` allowed a pick to be recorded for an ambiguity identifier not
+  yet allocated, so the first cast to use it would start resolved.
+  `InitRel.ambFresh` requires the identifiers from `ambNext` on to be
+  unassigned (a new hypothesis of `bridge` and `spike_correct`). That the
+  steps keep every identifier from `ambNext` on unassigned (`commit` only
+  records picks for identifiers of existing ambiguous pointers, all below
+  `ambNext`) is argued, not proved.
+* A word-wise copy (`load .i64`, `store .i64`) of a partly uninitialised
+  word made every destination byte indeterminate, so a character read of
+  an initialised byte of the copy no longer saw its value. Word reads with
+  an indeterminate byte now yield `Val.mixed`, which stores back byte for
+  byte (*Bytes and the uninitialised-read rule*; `word_copy_keeps_byte`).
+  The bridge relates such a value to the flat word with related bytes.
+* No test checked the initial image with a pointer chain. `initRel_chain`,
+  `chain_env_follows` and `chain_env_private` do (*The initial memory*).

@@ -118,6 +118,7 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   overheadAligned : ∀ g, L.overhead g % VerifiedCC.Spike.blockAlign = 0
   /-- The initial memory is closed under sharing: every block reachable
   from shared memory through pointers stored whole, transitively, is shared
+  (and so is every exposed block, which `sharedExposed` already gives)
   (PLAN.md: memory reachable from exported symbols is exposed to the
   environment before the unit runs). This is the fixed point the semantics
   reaches at every transfer of control to the environment
@@ -138,6 +139,11 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   least : ∀ b blk, m₀.blocks b = some blk → blk.exposed = true → ExportReach P genv m₀ b
   /-- No pointer comparison has been made yet. -/
   unobserved : m₀.constraints = []
+  /-- No ambiguity identifier still to be allocated (`ambNext` and above)
+  has a pick recorded: an integer-to-pointer cast that yields an ambiguous
+  pointer starts unresolved (a preselected pick would let the source
+  choose, before any use, which block the cast's first use tells apart). -/
+  ambFresh : ∀ i, m₀.ambNext ≤ i → m₀.ambChoice i = none
 
 -- `bridge` and `initRel_example` are stated and proved in `VerifiedCC.Spike.Bridge.Proof`.
 

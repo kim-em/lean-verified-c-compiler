@@ -186,8 +186,9 @@ inductive State where
 namespace Mem
 
 /-- An address inside a live block shared with the environment: the block,
-its base, and the offset. A block that is only exposed (its address was cast
-to an integer by the unit) is not accessible to the environment. -/
+its base, and the offset. A block becomes shared when control passes to
+the environment (`ExposeClosure`): a block the unit exposed while it ran is
+not accessible to the environment until then. -/
 def SharedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Prop :=
   m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some base ∧ base ≤ a ∧ a < base + blk.size
 
@@ -199,42 +200,41 @@ candidates: the environment's first use may tell them apart either way
 def PtrBlock (p : Ptr) (b : BlockId) : Prop :=
   (∃ o, p = .blk b o) ∨ ∃ b₁ b₂ i, p = .amb b₁ b₂ i ∧ (b = b₁ ∨ b = b₂)
 
-/-- An integer `v` that reaches the environment designates block `b`: `b`
-is an exposed live block revealed at some `base` with `base ≤ v ≤ base +
-size` (`Cand`), so an integer-to-pointer cast of `v` could find it. The
-environment can cast too, so an integer escape makes such a block shared.
-A block the unit only exposed is not shared until an integer designating
-it crosses a boundary; a cast whose result stays local shares nothing. -/
-def IntEscape (m : Mem) (v : Nat) (b : BlockId) : Prop := ∃ blk base, Cand m v b blk base
-
-/-- The blocks a value passed to the environment designates: a pointer's
-provenance (`PtrBlock`), and, since the environment receives its address,
-every block that address designates as an integer (`IntEscape`); an
-integer's blocks (`IntEscape`); an indeterminate value designates
-nothing. -/
+/-- The blocks a value passed to the environment designates beyond the
+exposed ones: a pointer's provenance (`PtrBlock`). Integers designate
+nothing more: every block an integer could designate is exposed, and
+exposed live blocks are reachable anyway (`Reachable`). An indeterminate
+value designates nothing. -/
 def ValReach (m : Mem) : Val → BlockId → Prop
-  | .ptr p, b => PtrBlock (m.norm p) b ∨ ∃ a, m.ptrAddr (m.norm p) = some a ∧ IntEscape m a b
-  | .int v, b => IntEscape m v.toNat b
-  | .undef, _ => False
+  | .ptr p, b => PtrBlock (m.norm p) b
+  | _, _ => False
 
 /-- The blocks a word of eight consecutive bytes of shared memory
-designates: the pointer stored there whole (`wholePtr`: its eight
-fragments in order), and the integer the bytes spell (`intBytes`, when
-none is indeterminate; this covers integer bytes, pointer fragments of
-revealed blocks, and mixtures). A lone fragment, or fragments out of order
-or of different pointers, carry no usable address of their own: they
-count only through the integer they spell, if any. -/
+designates beyond the exposed ones: the pointer stored there whole
+(`wholePtr`: its eight fragments in order). A lone fragment, or fragments
+out of order or of different pointers, carry no usable provenance of their
+own; the integer a word spells designates only exposed blocks, which are
+reachable anyway. -/
 def WordReach (m : Mem) (bs : List AByte) (b : BlockId) : Prop :=
-  (∃ p, wholePtr bs = some p ∧ PtrBlock (m.norm p) b) ∨
-  ∃ ints, intBytes m bs = some ints ∧ IntEscape m (ofBytes ints).toNat b
+  ∃ p, wholePtr bs = some p ∧ PtrBlock (m.norm p) b
 
-/-- A live block is reachable by the environment: a value among `roots`
-(`ValReach`), or a word stored in a shared live block (`WordReach`),
-designates it. A word is eight consecutive bytes `i, ..., i + 7` at any
-offset, aligned or not (the environment may copy bytes as it likes). -/
+/-- A live block is reachable by the environment: it is exposed, or a
+value among `roots` (`ValReach`), or a word stored in a shared live block
+(`WordReach`), designates it. A word is eight consecutive bytes `i, ...,
+i + 7` at any offset, aligned or not (the environment may copy bytes as it
+likes).
+
+Every exposed live block is reachable (PNVI-ae-udi): the environment is
+like other C code, and may cast any integer to a pointer, which yields the
+provenance of the exposed live object at that address. So an address that
+escapes as an integer, however disguised (`addr | 7`, `addr ^ k`, split
+across words), gives the environment the object, and so does a local
+pointer-to-integer cast whose result never leaves the unit: exposure is the
+condition, not the route the integer took. -/
 def Reachable (m : Mem) (roots : List Val) (b : BlockId) : Prop :=
   m.isAlive b ∧
-  ((∃ v ∈ roots, ValReach m v b) ∨
+  ((∃ blk, m.blocks b = some blk ∧ blk.exposed = true) ∨
+   (∃ v ∈ roots, ValReach m v b) ∨
    ∃ b' blk' i, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
     i + 8 ≤ blk'.size ∧ WordReach m (getBytes blk' i 8) b)
 
@@ -245,41 +245,56 @@ inductive ExposeStep (roots : List Val) : Mem → Mem → Prop
       Share m b m' a → ExposeStep roots m m'
 
 /-- Share with the environment, and expose, everything reachable from
-`roots` (the values crossing the boundary: pointers and integers alike)
+`roots` (the values crossing the boundary), from the exposed live blocks,
 and from shared memory (PLAN.md: the environment can access memory exposed
-to it through escaped pointers or memory reachable from them; an address
-escaping as an integer is an escaped pointer, `IntEscape`). -/
+to it through escaped pointers or memory reachable from them; under
+PNVI-ae-udi every exposed object is reachable by an integer-to-pointer
+cast). -/
 inductive ExposeClosure (roots : List Val) : Mem → Mem → Prop
   | done {m} : (∀ b blk, Reachable m roots b → m.blocks b = some blk → blk.shared = true) →
       ExposeClosure roots m m
   | step {m m₁ m₂} : ExposeStep roots m m₁ → ExposeClosure roots m₁ m₂ → ExposeClosure roots m m₂
 
-/-- The environment may read address `a` and see `v`: `a` is in a shared
-live object, and `v` is its byte (anything, if the byte is indeterminate). -/
-def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) : Prop :=
-  ∃ b blk base, SharedAt m a b blk base ∧
-    (intByte m (blk.contents (a - base)) = some v ∨ intByte m (blk.contents (a - base)) = none)
+/-- The environment may read address `a`, see `v`, and leave memory `m'`:
+`a` is in a shared live object, and reading its byte is as for the unit's
+character reads (`ExposeFrags`). An integer byte must be `v`; an
+indeterminate byte (or a fragment of a dangling pointer) may be anything.
+A fragment of a live pointer reveals the pointer's block if it is not yet
+revealed, at an address some consistent placement gives it and whose byte
+is `v`, and exposes it (reading a pointer's representation as integers
+exposes it, TS 6010). The memory after the read records that choice, so the
+response's later reads of the same or other fragments of that pointer, and
+everything after the response, agree with it. Then, as the block may have
+become exposed, the sharing closure is taken again (`ExposeClosure` with no
+roots), so that the response's later accesses see what the environment can
+now reach. -/
+def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) (m' : Mem) : Prop :=
+  ∃ b blk base m₁, SharedAt m a b blk base ∧ ExposeFrags m [blk.contents (a - base)] m₁ ∧
+    (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) ∧
+    ExposeClosure [] m₁ m'
 
 /-- The environment's accesses, applied in order: each read sees a shared
-live byte (`ReadOK`, in the memory after the earlier writes), each write
+live byte (`ReadOK`, in the memory after the earlier accesses), each write
 hits a shared live byte. -/
 inductive EnvAccesses : Mem → List Access → Mem → Prop
   | nil {m} : EnvAccesses m [] m
-  | read {m m' a v acc} : ReadOK m a v → EnvAccesses m acc m' → EnvAccesses m (.read a v :: acc) m'
+  | read {m m₁ m' a v acc} : ReadOK m a v m₁ → EnvAccesses m₁ acc m' → EnvAccesses m (.read a v :: acc) m'
   | write {m m' a v acc b blk base} : SharedAt m a b blk base →
       EnvAccesses (m.update b (setBytes blk (a - base) [.int v])) acc m' → EnvAccesses m (.write a v :: acc) m'
 
 /-- The environment's accesses in a response break its contract. The
 accesses are taken in order (as by `EnvAccesses`, here and on the flat and
 x86 machines). The response is a violation if its first access outside
-shared memory comes after reads that each saw the source's byte (`ReadOK`)
-and writes that each hit shared memory. A read of shared memory that
-disagrees with the source's byte, before any violation, is neither: no
-source execution makes this response, so the source has no step for it (it
-can be neither excused as a violation nor accepted). -/
+shared memory comes after reads that each saw the source's byte (`ReadOK`,
+including the address choices their pointer fragments forced) and writes
+that each hit shared memory. A read of shared memory that disagrees with
+the source's byte, or with an address an earlier read of the response
+chose, before any violation, is neither: no source execution makes this
+response, so the source has no step for it (it can be neither excused as a
+violation nor accepted). -/
 inductive EnvBadAccess : Mem → List Access → Prop
   | readBad {m a v acc} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m (.read a v :: acc)
-  | read {m a v acc} : ReadOK m a v → EnvBadAccess m acc → EnvBadAccess m (.read a v :: acc)
+  | read {m m₁ a v acc} : ReadOK m a v m₁ → EnvBadAccess m₁ acc → EnvBadAccess m (.read a v :: acc)
   | writeBad {m a v acc} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m (.write a v :: acc)
   | write {m a v acc b blk base} : SharedAt m a b blk base →
       EnvBadAccess (m.update b (setBytes blk (a - base) [.int v])) acc → EnvBadAccess m (.write a v :: acc)

@@ -30,9 +30,10 @@ one of them would break here:
   objects records its outcome, and a later revelation must agree with it
   (`ptrEq_step_true`, `no_reveal_B_inconsistent`, `reveal_B_consistent`,
   `reveal_B_without_eq`);
-* exposure is not sharing: the environment reading an object whose address
-  the unit only cast to an integer breaks its contract
-  (`envBad_exposed_unshared`);
+* exposure is sharing at the next transfer of control: an object whose
+  address the unit cast to an integer may be read by the environment once
+  it has control, whatever crosses the boundary (`exposed_shared_at_call`),
+  including a tagged integer `addr | 7` (`tagged_int_escape`);
 * environment accesses are taken in order: a read sees the response's
   earlier writes (`read_after_write`, `no_read_before_write`); a read
   outside shared memory
@@ -45,11 +46,17 @@ one of them would break here:
   unresolved, it lets the environment reach both candidates
   (`amb_escape_both`);
 * sharing through memory needs a pointer stored whole: a lone fragment
-  shares nothing (`lone_fragment_private`, `whole_pointer_reaches`);
-* integer escapes: an integer passed to the environment, or stored in
-  shared memory, shares the exposed live block whose address range
-  contains it (`int_escape_shares`, `int_escape_outside`,
-  `int_word_reaches`);
+  shares nothing (`lone_fragment_private`, `whole_pointer_reaches`), nor
+  does an integer designate an unexposed block (`int_root_unexposed`);
+* the environment's reads of a fragment of an unrevealed pointer choose
+  its address, consistently for the rest of the response: two reads of
+  the same byte that see 0 then 1 are rejected, and cannot excuse a later
+  violation (`lone_frag_reads_inconsistent`, `lone_frag_reads_not_envBad`),
+  nor can a read that sees a byte no aligned address has
+  (`lone_frag_read_misaligned`), while two reads that agree are accepted
+  (`lone_frag_reads_consistent`);
+* a word-wise copy (64-bit load and store) of a partly uninitialised word
+  keeps its initialised byte (`word_copy_keeps_byte`);
 * an object too large to place is UB at its allocation
   (`scope_too_large`, `scope_largest_fits`).
 -/
@@ -719,54 +726,76 @@ def oneByteBlk : Block :=
 /-- One shared live byte at address 8, holding 5. -/
 def oneByte : Mem := { blocks := fun b => if b = 0 then some oneByteBlk else none, next := 1, clock := 1 }
 
-/-! ### Exposure is not sharing -/
+/-- A memory whose blocks are all shared is closed under sharing. -/
+theorem closed_of_allShared {m : Mem} {roots : List Val} (h : ∀ b blk, m.blocks b = some blk → blk.shared = true) :
+    ∀ b blk, Mem.Reachable m roots b → m.blocks b = some blk → blk.shared = true :=
+  fun b blk _ hb => h b blk hb
 
-/-- The byte of `oneByte`, exposed (its address was cast to an integer by
-the unit) but not shared with the environment. -/
-def castByteBlk : Block := { oneByteBlk with shared := false }
+/-- A read of an integer byte of a memory closed under sharing sees that byte and changes nothing. -/
+theorem readOK_int {m : Mem} {a b base : Nat} {blk : Block} {w : BitVec 8} (he : Mem.SharedAt m a b blk base)
+    (hw : blk.contents (a - base) = .int w)
+    (hc : ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true) : Mem.ReadOK m a w m :=
+  ⟨b, blk, base, m, he, by rw [hw]; exact .other (by intro p i h; cases h) .nil, Or.inl (by rw [hw]; rfl), .done hc⟩
 
-def castByte : Mem := { blocks := fun b => if b = 0 then some castByteBlk else none, next := 1, clock := 1 }
+/-- Conversely, a read of a memory closed under sharing, at an address
+whose shared bytes are integers, sees one of them and changes nothing. -/
+theorem readOK_int_inv {m m' : Mem} {a : Nat} {v : BitVec 8} (h : Mem.ReadOK m a v m')
+    (hc : ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true)
+    (hint : ∀ b blk base, Mem.SharedAt m a b blk base → ∃ w, blk.contents (a - base) = .int w) :
+    m' = m ∧ ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.contents (a - base) = .int v := by
+  obtain ⟨b, blk, base, m₁, he, hef, hv, hcl⟩ := h
+  obtain ⟨w, hw⟩ := hint b blk base he
+  rw [hw] at hef hv
+  cases hef with
+  | other _ hn =>
+    cases hn
+    refine ⟨Bridge.exposeClosure_eq hc hcl, b, blk, base, he, ?_⟩
+    rw [hw]; simp [Mem.intByte] at hv; rw [hv]
 
-/-- The environment guessing the address of an object whose address the
-unit only cast to an integer breaks its contract. -/
-theorem envBad_exposed_unshared : Mem.EnvBadAccess castByte [.read 8 5] :=
-  .readBad fun b blk base h => by
-    obtain ⟨hb, -, hs, -⟩ := h
-    simp only [castByte] at hb; split at hb <;> cases hb
-    simp [castByteBlk] at hs
+theorem oneByte_closed : ∀ b blk, Mem.Reachable oneByte [] b → oneByte.blocks b = some blk → blk.shared = true :=
+  closed_of_allShared fun b blk hb => by
+    simp only [oneByte] at hb; split at hb <;> cases hb; rfl
 
 theorem oneByte_sharedAt {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
-    (h : Mem.SharedAt oneByte a b blk base) : a = 8 ∧ b = 0 ∧ blk = oneByteBlk := by
+    (h : Mem.SharedAt oneByte a b blk base) : a = 8 ∧ b = 0 ∧ blk = oneByteBlk ∧ base = 8 := by
   obtain ⟨hb, -, -, ha, h1, h2⟩ := h
   by_cases h0 : b = 0
   · subst h0; simp [oneByte] at hb; subst hb
     simp only [oneByteBlk, Option.some.injEq] at ha h1 h2; subst ha
-    exact ⟨by omega, rfl, rfl⟩
+    exact ⟨by omega, rfl, rfl, rfl⟩
   · simp [oneByte, h0] at hb
+
+theorem oneByte_int {a : Nat} {b : BlockId} {blk : Block} {base : Nat} (h : Mem.SharedAt oneByte a b blk base) :
+    ∃ w, blk.contents (a - base) = .int w := by
+  obtain ⟨-, -, rfl, -⟩ := oneByte_sharedAt h
+  exact ⟨5, rfl⟩
 
 /-- A read of the shared byte that sees it, then a read outside shared
 memory: a contract violation. -/
 theorem envBad_after_match : Mem.EnvBadAccess oneByte [.read 8 5, .read 100 0] :=
-  .read ⟨0, oneByteBlk, 8, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, Or.inl rfl⟩
+  .read (readOK_int (b := 0) (blk := oneByteBlk) (base := 8) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl
+      oneByte_closed)
     (.readBad fun _ _ _ h => by have := (oneByte_sharedAt h).1; omega)
 
 /-- The environment writes 6 to the shared byte and then reads it back:
 the read sees its own write (accesses are applied in order). -/
 theorem read_after_write : ∃ m', Mem.EnvAccesses oneByte [.write 8 6, .read 8 6] m' :=
   ⟨_, .write (b := 0) (blk := oneByteBlk) (base := 8) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩
-    (.read ⟨0, Mem.setBytes oneByteBlk 0 [.int 6], 8, ⟨by simp [Mem.update], rfl, rfl, rfl, by decide,
-      by decide⟩, Or.inl (by simp [Mem.setBytes, oneByteBlk, Mem.intByte])⟩ .nil)⟩
+    (.read (readOK_int (b := 0) (blk := Mem.setBytes oneByteBlk 0 [.int 6]) (base := 8)
+      ⟨by simp [Mem.update], rfl, rfl, rfl, by decide, by decide⟩ (by simp [Mem.setBytes])
+      (closed_of_allShared fun b blk hb => by
+        by_cases h0 : b = 0
+        · subst h0; simp [Mem.update] at hb; subst hb; rfl
+        · simp [Mem.update, oneByte, h0] at hb)) .nil)⟩
 
 /-- Before the write, reading 6 is impossible: the byte holds 5. -/
 theorem no_read_before_write : ¬ ∃ m', Mem.EnvAccesses oneByte [.read 8 6, .write 8 6] m' := by
   rintro ⟨m', h⟩
   cases h with
   | read hr _ =>
-    obtain ⟨b, blk, base, he, hv⟩ := hr
-    obtain ⟨-, rfl, rfl⟩ := oneByte_sharedAt he
-    obtain ⟨-, -, -, hbase, -, -⟩ := he
-    simp [oneByteBlk] at hbase; subst hbase
-    simp [oneByteBlk, Mem.intByte] at hv
+    obtain ⟨-, b, blk, base, he, hv⟩ := readOK_int_inv hr oneByte_closed fun _ _ _ h => oneByte_int h
+    obtain ⟨-, rfl, rfl, rfl⟩ := oneByte_sharedAt he
+    simp [oneByteBlk] at hv
 
 /-- A read of the shared byte that disagrees with it, then a read outside
 shared memory: no source step makes this response, neither a return nor a
@@ -774,19 +803,60 @@ contract violation. -/
 theorem no_step_after_mismatch (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (x : Var)
     (k : Cont) (env : Locals) (v : BitVec 64) (s : State) :
     ¬ Step fm P genv (.wait [.pending x k env] oneByte) (some (.extRet v [.read 8 6, .read 100 0])) s := by
-  have hbad : ¬ Mem.ReadOK oneByte 8 6 := by
-    rintro ⟨b, blk, base, he, hv⟩
-    obtain ⟨-, rfl, rfl⟩ := oneByte_sharedAt he
-    obtain ⟨-, -, -, hbase, -, -⟩ := he
-    simp [oneByte, oneByteBlk] at hbase; subst hbase
-    simp [oneByteBlk, Mem.intByte] at hv
+  have hbad : ∀ m', ¬ Mem.ReadOK oneByte 8 6 m' := by
+    intro m' hr
+    obtain ⟨-, b, blk, base, he, hv⟩ := readOK_int_inv hr oneByte_closed fun _ _ _ h => oneByte_int h
+    obtain ⟨-, rfl, rfl, rfl⟩ := oneByte_sharedAt he
+    simp [oneByteBlk] at hv
   intro h
   cases h with
-  | extRet hr => cases hr with | read h _ => exact hbad h
+  | extRet hr => cases hr with | read h _ => exact hbad _ h
   | envBad hv =>
     cases hv with
     | readBad h => exact h 0 oneByteBlk 8 ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩
-    | read h _ => exact hbad h
+    | read h _ => exact hbad _ h
+
+/-! ### Exposure is sharing at the next transfer of control -/
+
+/-- The byte of `oneByte`, exposed (its address was cast to an integer by
+the unit) but not yet shared with the environment. -/
+def castByteBlk : Block := { oneByteBlk with shared := false }
+
+def castByte : Mem := { blocks := fun b => if b = 0 then some castByteBlk else none, next := 1, clock := 1 }
+
+/-- `castByte` once the sharing closure has shared its byte. -/
+theorem castByte_closure (roots : List Val) :
+    Mem.ExposeClosure roots castByte (castByte.update 0 { castByteBlk with exposed := true, shared := true }) :=
+  .step (.mk ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl))
+    (.done (closed_of_allShared fun b blk hb => by
+      by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb; subst hb; rfl
+      · simp [Mem.update, castByte, h0] at hb))
+
+/-- An object whose address the unit cast to an integer is exposed, so at
+the next transfer of control the environment may reach it (PNVI-ae-udi: it
+may cast any integer to a pointer), whatever values cross the boundary:
+here none. -/
+theorem exposed_shared_at_call :
+    ∃ m', Mem.ExposeClosure [] castByte m' ∧ ∃ m'', Mem.EnvAccesses m' [.read 8 5] m'' :=
+  ⟨_, castByte_closure [], _, .read (readOK_int (b := 0) (base := 8)
+    ⟨by simp [Mem.update]; rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl
+    (closed_of_allShared fun b blk hb => by
+      by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb; subst hb; rfl
+      · simp [Mem.update, castByte, h0] at hb)) .nil⟩
+
+/-- The tagged case: the unit passes `addr | 7` for the byte's address 8;
+the environment strips the tag and reads the byte. This is not a contract
+violation: the byte is exposed, hence shared at the call. -/
+theorem tagged_int_escape :
+    ∃ m', Mem.ExposeClosure [.int (8 ||| 7)] castByte m' ∧ ∃ m'', Mem.EnvAccesses m' [.read 8 5] m'' :=
+  ⟨_, castByte_closure _, _, .read (readOK_int (b := 0) (base := 8)
+    ⟨by simp [Mem.update]; rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl
+    (closed_of_allShared fun b blk hb => by
+      by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb; subst hb; rfl
+      · simp [Mem.update, castByte, h0] at hb)) .nil⟩
 
 /-! ### An ambiguous pointer outlives one candidate -/
 
@@ -850,17 +920,18 @@ def ambMemLive : Mem :=
     next := 2, clock := 2, ambNext := 1 }
 
 /-- Passed to the environment, the unresolved pointer lets it reach both
-candidates: the environment may subtract one and read `A`'s last byte, or
-dereference it and read `B`. -/
+candidates (through the pointer itself, not only because both are exposed):
+the environment may subtract one and read `A`'s last byte, or dereference
+it and read `B`. -/
 theorem amb_escape_both :
     Mem.Reachable ambMemLive [.ptr (.amb 0 1 0)] 0 ∧ Mem.Reachable ambMemLive [.ptr (.amb 0 1 0)] 1 :=
-  ⟨⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inl (Or.inr ⟨0, 1, 0, rfl, Or.inl rfl⟩)⟩⟩,
-   ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inl (Or.inr ⟨0, 1, 0, rfl, Or.inr rfl⟩)⟩⟩⟩
+  ⟨⟨⟨_, rfl, rfl⟩, Or.inr (Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inl rfl⟩⟩)⟩,
+   ⟨⟨_, rfl, rfl⟩, Or.inr (Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inr rfl⟩⟩)⟩⟩
 
 /-! ### Sharing through memory needs a whole pointer -/
 
-/-- A shared 8-byte block holding one fragment of a pointer to block 1 and
-seven zero bytes. -/
+/-- A shared 8-byte block at address 8 holding one fragment of a pointer
+to block 1 and seven zero bytes. -/
 def loneFragBlk : Block :=
   { size := 8, contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else .int 0, alive := true,
     addr := some 8, exposed := true, born := 0, died := none, shared := true }
@@ -877,18 +948,16 @@ def fragMem (blk0 : Block) : Mem :=
 
 /-- The lone fragment carries no usable address: block 1 is not reachable. -/
 theorem lone_fragment_private : ¬ Mem.Reachable (fragMem loneFragBlk) [] 1 := by
-  rintro ⟨-, ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, hs, hi, hw⟩⟩
+  rintro ⟨-, ⟨blk, hb, hx⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, hs, hi, hw⟩⟩
+  · simp [fragMem] at hb; subst hb; simp [privBlk] at hx
   · cases hv
   · by_cases h0 : b' = 0
     · subst h0; simp only [fragMem] at hb'; cases hb'
       have : i = 0 := by simp [loneFragBlk] at hi; omega
       subst this
-      rcases hw with ⟨p, hw, -⟩ | ⟨ints, hw, -⟩
-      · have : Mem.wholePtr (Mem.getBytes loneFragBlk 0 8) = none := by decide
-        rw [this] at hw; cases hw
-      · -- The fragment's block is unrevealed: the bytes spell no integer.
-        simp [Mem.intBytes, Mem.getBytes, loneFragBlk, List.range, List.range.loop, Mem.intByte, Mem.norm,
-          Mem.ptrAddr, fragMem, privBlk] at hw
+      obtain ⟨p, hw, -⟩ := hw
+      have : Mem.wholePtr (Mem.getBytes loneFragBlk 0 8) = none := by decide
+      rw [this] at hw; cases hw
     · by_cases h1 : b' = 1
       · subst h1; simp [fragMem] at hb'; subst hb'; simp [privBlk] at hs
       · simp [fragMem, h0, h1] at hb'
@@ -896,47 +965,253 @@ theorem lone_fragment_private : ¬ Mem.Reachable (fragMem loneFragBlk) [] 1 := b
 /-- With all eight fragments in order, block 1 is reachable. -/
 theorem whole_pointer_reaches :
     Mem.Reachable (fragMem { loneFragBlk with contents := fun i => .frag (.blk 1 0) i }) [] 1 :=
-  ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, rfl, rfl, rfl, by decide, Or.inl ⟨.blk 1 0, by decide, Or.inl ⟨0, rfl⟩⟩⟩⟩
+  ⟨⟨_, rfl, rfl⟩, Or.inr (Or.inr ⟨0, _, 0, rfl, rfl, rfl, by decide, ⟨.blk 1 0, by decide, Or.inl ⟨0, rfl⟩⟩⟩)⟩
 
-/-! ### Integer escapes -/
+/-- An integer crossing the boundary designates no block that is not
+exposed: block 1 of `fragMem` has no address, so no integer can find it. -/
+theorem int_root_unexposed (v : BitVec 64) : ¬ Mem.Reachable (fragMem loneFragBlk) [.int v] 1 := by
+  rintro ⟨hl, hx | ⟨v', hv, hr⟩ | hw⟩
+  · exact lone_fragment_private ⟨hl, Or.inl hx⟩
+  · simp only [List.mem_singleton] at hv; subst hv; exact hr
+  · exact lone_fragment_private ⟨hl, Or.inr (Or.inr hw)⟩
 
-/-- Passing the integer 8 (the address of `castByte`'s byte, which the
-unit cast to an integer, so exposed but not yet shared) to the
-environment shares the byte: the exposure closure shares it, and the
-environment may then read it. -/
-theorem int_escape_reaches : Mem.Reachable castByte [.int 8] 0 :=
-  ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, ⟨castByteBlk, 8, rfl, rfl, rfl, rfl, by decide, by decide⟩⟩⟩
+/-! ### The environment's reads of pointer fragments choose an address -/
 
-theorem int_escape_shares :
-    ∃ m', Mem.ExposeClosure [.int 8] castByte m' ∧ ∃ m'', Mem.EnvAccesses m' [.read 8 5] m'' := by
-  refine ⟨_, .step (.mk int_escape_reaches rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_),
-    _, .read ⟨0, _, 8, ⟨by simp [Mem.update]; rfl, rfl, rfl, rfl, by decide, by decide⟩, Or.inl rfl⟩ .nil⟩
-  intro b blk _ hb
+/-- The low byte of an address. -/
+def lowByte (a : Nat) : BitVec 8 := (Mem.bytesOf (BitVec.ofNat 64 a)).getD 0 0
+
+theorem lowByte_ne_one {a : Nat} (h : a % 8 = 0) : lowByte a ≠ 1 := by
+  intro he
+  rw [lowByte, Bridge.bytesOf_getD_zero] at he
+  have := congrArg BitVec.toNat he
+  simp [BitVec.toNat_setWidth] at this
+  omega
+
+/-- The shape of `fragMem loneFragBlk` while the environment reads it:
+block 0 unchanged at 8, block 1 live, of size 8, at `oa` if revealed (and
+then at or above 16, clear of block 0), nothing else. -/
+def LoneOK (m : Mem) (oa : Option Nat) : Prop :=
+  (∃ blk0, m.blocks 0 = some blk0 ∧ blk0.contents = loneFragBlk.contents ∧ blk0.addr = some 8 ∧
+    blk0.size = 8 ∧ blk0.alive = true ∧ blk0.died = none ∧ blk0.shared = true) ∧
+  (∃ blk1, m.blocks 1 = some blk1 ∧ blk1.alive = true ∧ blk1.size = 8 ∧ blk1.addr = oa) ∧
+  (∀ b, 2 ≤ b → m.blocks b = none) ∧ (∀ a, oa = some a → 16 ≤ a ∧ a % 8 = 0)
+
+theorem LoneOK.grow {m m' : Mem} {oa : Option Nat} (h : LoneOK m oa) (hg : Bridge.Grow m m') {a : Nat}
+    (hex1 : ∃ blk1', m'.blocks 1 = some blk1' ∧ blk1'.addr = some a) (ha : 16 ≤ a ∧ a % 8 = 0) :
+    LoneOK m' (some a) := by
+  obtain ⟨⟨blk0, h0, hc0, ha0, hs0, hl0, hd0, hsh0⟩, ⟨blk1, h1, hl1, hs1, -⟩, hn, -⟩ := h
+  obtain ⟨blk0', h0', e1, e2, e3, -, e5, -, e7⟩ := hg.same 0 blk0 h0
+  obtain ⟨blk0'', h0'', hsh0'⟩ := hg.shared 0 blk0 h0 hsh0
+  obtain rfl : blk0' = blk0'' := Option.some.inj (h0'.symm.trans h0'')
+  obtain ⟨blk1', h1', f1, f2, -⟩ := hg.same 1 blk1 h1
+  obtain ⟨blk1'', h1'', ha'⟩ := hex1
+  rw [h1''] at h1'; cases h1'
+  exact ⟨⟨blk0', h0', by rw [e3, hc0], e7 8 ha0, by rw [e1, hs0], by rw [e2, hl0], by rw [e5, hd0], hsh0'⟩,
+    ⟨blk1', h1'', by rw [f2, hl1], by rw [f1, hs1], ha'⟩,
+    fun b hb => (hg.none_iff b).2 (hn b hb), fun x hx => by cases hx; exact ha⟩
+
+theorem fragMem_loneOK : LoneOK (fragMem loneFragBlk) none :=
+  ⟨⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ⟨_, rfl, rfl, rfl, rfl⟩, by
+    intro b hb
+    have h0 : b ≠ 0 := fun h => by subst h; exact absurd hb (by decide)
+    have h1 : b ≠ 1 := fun h => by subst h; exact absurd hb (by decide)
+    simp [fragMem, h0, h1], fun _ h => by cases h⟩
+
+/-- A read of address 8 in a memory of this shape sees the low byte of the
+address of block 1, revealing it if it was not yet revealed (at an aligned
+address clear of block 0); the memory keeps the shape, with that address. -/
+theorem loneOK_read {m m' : Mem} {oa : Option Nat} {v : BitVec 8} (h : LoneOK m oa)
+    (hr : Mem.ReadOK m 8 v m') :
+    ∃ a, (∀ a', oa = some a' → a' = a) ∧ v = lowByte a ∧ LoneOK m' (some a) := by
+  have hL := h
+  obtain ⟨⟨blk0, h0, hc0, ha0, hs0, hl0, hd0, -⟩, ⟨blk1, h1, hl1, hs1, ha1⟩, hn, hge⟩ := h
+  obtain ⟨b, blk, base, m₁, he, hef, hv, hcl⟩ := hr
+  have hg₁ := Bridge.exposeFrags_grow hef
+  have hg' := Bridge.exposeClosure_grow hcl
+  obtain ⟨hb, -, -, hbase, hb1, hb2⟩ := he
+  -- The byte read is block 0's first byte, a fragment of the pointer to block 1.
+  have hb0 : b = 0 := by
+    by_cases e0 : b = 0
+    · exact e0
+    · by_cases e1 : b = 1
+      · subst e1; rw [h1] at hb; cases hb; rw [ha1] at hbase; subst hbase
+        obtain ⟨h16, -⟩ := hge base rfl
+        omega
+      · rw [hn b (Nat.succ_le_of_lt (Nat.lt_of_le_of_ne (Nat.pos_of_ne_zero e0) (Ne.symm e1)))] at hb; cases hb
+  subst hb0; rw [h0] at hb; cases hb; rw [ha0] at hbase; cases hbase
+  have hx : blk0.contents (8 - 8) = .frag (.blk 1 0) 0 := by rw [hc0]; rfl
+  rw [hx] at hef hv
+  have hlive : Mem.LivePtr m (m.norm (.blk 1 0)) := ⟨blk1, h1, hl1⟩
+  cases hef with
+  | fragDead hd _ => exact absurd hlive hd
+  | other hne _ => exact absurd rfl (hne _ _)
+  | @fragLive _ m₂ _ _ _ _ _ _ hpi hn' =>
+    cases hn'
+    rw [show m.norm (.blk 1 0) = .blk 1 0 from rfl] at hpi
+    cases hpi with
+    | @blk _ _ _ a _ hb' _ hE =>
+      rw [h1] at hb'; cases hb'
+      cases hE with
+      | @mk m₃ blk₃ _ hR hb₃ =>
+        have key : blk₃.addr = some a ∧ blk₃.alive = true ∧ (∀ x, oa = some x → x = a) ∧ 16 ≤ a ∧ a % 8 = 0 := by
+          cases hR with
+          | known hb hal ha =>
+            rw [h1] at hb hb₃; cases hb; cases hb₃
+            have hoa : oa = some a := by rw [← ha1, ha]
+            exact ⟨ha, hal, fun x hx => by rw [hoa] at hx; cases hx; rfl, hge a hoa⟩
+          | fresh hb hal ha hva =>
+            rw [h1] at hb; cases hb
+            simp [Mem.update] at hb₃; subst hb₃
+            obtain ⟨h8, hpos, -, hdisj, -⟩ := hva
+            have := hdisj 0 blk0 8 (by decide) h0 ha0 (by simp [Mem.lifetimesOverlap, hd0])
+            rw [hs1, hs0] at this
+            simp only [VerifiedCC.Spike.blockAlign] at h8
+            refine ⟨rfl, hal, fun x hx => ?_, by omega, h8⟩
+            rw [← ha1, ha] at hx; cases hx
+        obtain ⟨hadd, hal₃, hoa, h16, h8⟩ := key
+        refine ⟨a, hoa, ?_, hL.grow (hg₁.trans hg') ?_ ⟨h16, h8⟩⟩
+        · simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, hadd, hal₃] at hv
+          rw [← hv]; rfl
+        · obtain ⟨blk', hb', -, -, -, -, -, -, ha'⟩ := hg'.same 1 { blk₃ with exposed := true } (by simp [Mem.update])
+          exact ⟨blk', hb', ha' a (by simp [hadd])⟩
+
+theorem LoneOK.sharedAt {m : Mem} {oa : Option Nat} (h : LoneOK m oa) : ∃ blk, Mem.SharedAt m 8 0 blk 8 := by
+  obtain ⟨⟨blk0, h0, -, ha0, hs0, hl0, -, hsh0⟩, -⟩ := h
+  exact ⟨blk0, h0, hl0, hsh0, ha0, by omega, by omega⟩
+
+/-- Two reads of the same byte, a fragment of an unrevealed pointer, that
+see 0 and then 1: no address of block 1 explains both, so the source
+accepts no such response. -/
+theorem lone_frag_reads_inconsistent :
+    ¬ ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 0, .read 8 1] m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | read h₁ h =>
+    cases h with
+    | read h₂ _ =>
+      obtain ⟨a, -, hv, hL⟩ := loneOK_read fragMem_loneOK h₁
+      obtain ⟨a', ha', hv', -⟩ := loneOK_read hL h₂
+      rw [← ha' a rfl, ← hv] at hv'
+      exact absurd hv' (by decide)
+
+/-- Nor can the impossible pair of reads excuse a later access outside
+shared memory as a contract violation. -/
+theorem lone_frag_reads_not_envBad :
+    ¬ Mem.EnvBadAccess (fragMem loneFragBlk) [.read 8 0, .read 8 1, .read 100 0] := by
+  intro h
+  cases h with
+  | readBad h => obtain ⟨blk, he⟩ := fragMem_loneOK.sharedAt; exact h _ _ _ he
+  | read h₁ h =>
+    obtain ⟨a, -, hv, hL⟩ := loneOK_read fragMem_loneOK h₁
+    cases h with
+    | readBad h => obtain ⟨blk, he⟩ := hL.sharedAt; exact h _ _ _ he
+    | read h₂ _ =>
+      obtain ⟨a', ha', hv', -⟩ := loneOK_read hL h₂
+      rw [← ha' a rfl, ← hv] at hv'
+      exact absurd hv' (by decide)
+
+/-- Even one read cannot see 1: the fragment is the low byte of an aligned
+address. -/
+theorem lone_frag_read_misaligned : ¬ ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 1] m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | read h₁ _ =>
+    obtain ⟨a, -, hv, hL⟩ := loneOK_read fragMem_loneOK h₁
+    exact lowByte_ne_one (hL.2.2.2 a rfl).2 hv.symm
+
+/-- Block 1 of `fragMem loneFragBlk` revealed at 16, exposed and shared. -/
+def privShared : Block := { privBlk with addr := some 16, exposed := true, shared := true }
+
+/-- `fragMem loneFragBlk` after the environment's first read of address 8
+saw 16: block 1 is revealed at 16 and exposed by the read, and shared by
+the closure after it. -/
+def fragShared : Mem := (fragMem loneFragBlk).update 1 privShared
+
+theorem fragShared_allShared : ∀ b blk, fragShared.blocks b = some blk → blk.shared = true := by
+  intro b blk hb
   by_cases h0 : b = 0
-  · subst h0; simp [Mem.update] at hb; subst hb; rfl
-  · simp [Mem.update, castByte, h0] at hb
+  · subst h0; simp [fragShared, fragMem, Mem.update] at hb; subst hb; rfl
+  · by_cases h1 : b = 1
+    · subst h1; simp [fragShared, Mem.update] at hb; subst hb; rfl
+    · simp [fragShared, fragMem, Mem.update, h0, h1] at hb
 
-/-- An integer outside every exposed block's range shares nothing. -/
-theorem int_escape_outside : ¬ Mem.Reachable castByte [.int 100] 0 := by
-  rintro ⟨-, ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, hs, -⟩⟩
-  · simp only [List.mem_singleton] at hv; subst hv
-    obtain ⟨blk, base, hb, -, -, ha, -, h2⟩ := hr
-    simp [castByte] at hb; subst hb; simp [castByteBlk, oneByteBlk] at ha; subst ha
-    simp [castByteBlk, oneByteBlk] at h2
-  · by_cases h0 : b' = 0
-    · subst h0; simp [castByte] at hb'; subst hb'; simp [castByteBlk] at hs
-    · simp [castByte, h0] at hb'
+/-- Two reads that both see 16, the low byte of address 16: the first
+reveals block 1 there, the second agrees. -/
+theorem lone_frag_reads_consistent :
+    ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 16, .read 8 16] m' := by
+  have hva : Mem.ValidAddr (fragMem loneFragBlk) 1 privBlk 16 := by
+    refine ⟨by decide, by decide, by decide, fun b' blk' a' hne hb ha _ => ?_,
+      fun b => if b = 0 then 8 else 16, consistent_of rfl ?_ ?_, rfl⟩
+    · by_cases h0 : b' = 0
+      · subst h0; simp [fragMem] at hb; subst hb; simp [loneFragBlk] at ha; subst ha; right; decide
+      · have hne' : b' ≠ 1 := hne
+        simp [fragMem, h0, hne'] at hb
+    · unfold fragMem loneFragBlk privBlk; place
+    · unfold fragMem loneFragBlk privBlk; place
+  have hx : loneFragBlk.contents (8 - 8) = .frag (.blk 1 0) 0 := rfl
+  -- The first read reveals block 1 at 16 and exposes it; the closure shares it.
+  let X : Block := { privBlk with addr := some 16 }
+  let m₁ := (fragMem loneFragBlk).update 1 X
+  let Y : Block := { X with exposed := true }
+  let m₂ := m₁.update 1 Y
+  have hb₂ : m₂.blocks 1 = some Y := Bridge.update_self _ _ _
+  have e₃ : m₂.update 1 { Y with exposed := true, shared := true } = fragShared := by
+    simp only [m₂, m₁, Bridge.update_update]; rfl
+  have r₁ : Mem.ReadOK (fragMem loneFragBlk) 8 16 fragShared := by
+    refine ⟨0, loneFragBlk, 8, m₂, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_, ?_, ?_⟩
+    · rw [hx]
+      exact .fragLive ⟨privBlk, rfl, rfl⟩
+        (.blk (blk := privBlk) rfl (by decide) (.mk (.fresh rfl rfl rfl hva) (Bridge.update_self _ _ _))) .nil
+    · rw [hx]; left; rfl
+    · refine .step (.mk (b := 1) ⟨⟨_, hb₂, rfl⟩, Or.inl ⟨_, hb₂, rfl⟩⟩ hb₂ rfl
+        (.mk (.known hb₂ rfl rfl) hb₂)) ?_
+      rw [e₃]
+      exact .done (closed_of_allShared fragShared_allShared)
+  -- The second read finds block 1 revealed at 16 already, and changes nothing.
+  have hbs : fragShared.blocks 1 = some privShared := Bridge.update_self _ _ _
+  have e₄ : fragShared.update 1 { privShared with exposed := true } = fragShared := by
+    simp only [fragShared, Bridge.update_update]; rfl
+  have r₂ : Mem.ReadOK fragShared 8 16 fragShared := by
+    refine ⟨0, loneFragBlk, 8, fragShared, ⟨by simp [fragShared, fragMem, Mem.update], rfl, rfl, rfl,
+      by decide, by decide⟩, ?_, ?_, .done (closed_of_allShared fragShared_allShared)⟩
+    · rw [hx]
+      have hpi := Mem.PtrToInt.blk (m := fragShared) (b := 1) (off := 0) (blk := privShared) (a := 16)
+        hbs (by decide) (.mk (.known hbs rfl rfl) hbs)
+      rw [e₄] at hpi
+      exact .fragLive ⟨privShared, hbs, rfl⟩ hpi .nil
+    · rw [hx]; left; rfl
+  exact ⟨_, .read r₁ (.read r₂ .nil)⟩
 
-/-- A shared word holding the integer 24, the address of an exposed
-private 8-byte block (block 1): the block is reachable through it. -/
-def intWordMem : Mem :=
-  { blocks := fun b => if b = 0 then some { loneFragBlk with contents := fun i => .int ((Mem.bytesOf 24).getD i 0) }
-      else if b = 1 then some { privBlk with addr := some 24, exposed := true } else none,
-    next := 2, clock := 2 }
+/-! ### Word-wise copies keep initialised bytes -/
 
-theorem int_word_reaches : Mem.Reachable intWordMem [] 1 :=
-  ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, rfl, rfl, rfl, by decide,
-    Or.inr ⟨Mem.bytesOf 24, by decide, ⟨_, 24, rfl, rfl, rfl, rfl, by decide, by decide⟩⟩⟩⟩
+/-- A private 16-byte object whose byte 0 is 42 and every other byte
+indeterminate. -/
+def copyBlk : Block :=
+  { size := 16, contents := fun i => if i = 0 then .int 42 else .undef, alive := true, addr := none,
+    exposed := false, born := 0, died := none }
+
+def copyMem : Mem := { blocks := fun b => if b = 0 then some copyBlk else none, next := 1, clock := 1 }
+
+/-- The word at offset 0, read as a 64-bit integer: partly indeterminate. -/
+def copyWord : Val := .mixed (.int 42 :: List.replicate 7 .undef)
+
+theorem copy_load : Mem.Load copyMem .i64 (.blk 0 0) copyMem copyWord :=
+  .mk (.blk rfl rfl (by decide) (by decide)) rfl
+    (.indet (by intro h; cases h) (exposeFrags_noFrag (by decide)) (by decide))
+
+/-- Copying bytes 0 to 7 to bytes 8 to 15 with a 64-bit load and store,
+then reading byte 8 as a character, gives 42: the store wrote back the
+initialised byte. -/
+theorem word_copy_keeps_byte :
+    ∃ m₂ m₃, Mem.Load copyMem .i64 (.blk 0 0) copyMem copyWord ∧
+      Mem.Store copyMem .i64 (.blk 0 8) copyWord m₂ ∧ Mem.Load m₂ .u8 (.blk 0 8) m₃ (.int 42) :=
+  ⟨_, _, copy_load, .mk (.blk rfl rfl (by decide) (by decide)) rfl rfl,
+    .mk (.blk (blk := Mem.setBytes copyBlk 8 (.int 42 :: List.replicate 7 .undef)) (Bridge.update_self _ _ _) rfl
+        (by decide) (by decide)) (Bridge.update_self _ _ _)
+      (by
+        have h := Mem.Decode.int (m := (copyMem.update 0 (Mem.setBytes copyBlk 8 (.int 42 :: List.replicate 7 .undef))).commit (.blk 0 8) true)
+          (c := .u8) (bs := [.int 42]) (ints := [42]) (by decide) (exposeFrags_noFrag rfl) rfl
+        exact h)⟩
 
 /-! ### Objects that cannot be placed -/
 

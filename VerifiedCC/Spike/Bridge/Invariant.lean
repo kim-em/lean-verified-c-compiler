@@ -13,7 +13,8 @@ address of every block (fixed once the block exists; a `scope` block gets
 the new stack pointer).
 
 * Values: `undef` is related to anything, `int v` to `v`, a pointer to its
-  target address (`PtrTgt`, which also says the pointer is well formed).
+  target address (`PtrTgt`, which also says the pointer is well formed), a
+  partly indeterminate value to a word with related bytes.
 * Bytes: `undef` to anything, `int v` to `v`, the fragment `frag p j` to
   byte `j` of the target address of `p`.
 * Memory (`Inv`): every block is placed (aligned, positive, not wrapping);
@@ -49,15 +50,18 @@ def PtrTgt : Ptr → Nat → Prop
   | .amb b₁ b₂ _, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
       ta b₁ = some a₁ ∧ ta b₂ = some t ∧ t = a₁ + blk₁.size ∧ blk₁.exposed = true ∧ blk₂.exposed = true
 
-def ValRel : Val → BitVec 64 → Prop
-  | .undef, _ => True
-  | .int v, w => w = v
-  | .ptr p, w => ∃ t, PtrTgt ta m p t ∧ w = BitVec.ofNat 64 t
-
 def ByteRel : AByte → BitVec 8 → Prop
   | .undef, _ => True
   | .int v, w => w = v
   | .frag p j, w => j < 8 ∧ ∃ t, PtrTgt ta m p t ∧ (Mem.bytesOf (BitVec.ofNat 64 t))[j]? = some w
+
+/-- A partly indeterminate value is related to a word whose bytes are
+related to its bytes. -/
+def ValRel : Val → BitVec 64 → Prop
+  | .undef, _ => True
+  | .int v, w => w = v
+  | .ptr p, w => ∃ t, PtrTgt ta m p t ∧ w = BitVec.ofNat 64 t
+  | .mixed bs, w => bs.length = 8 ∧ ∀ i, i < 8 → ByteRel ta m (bs.getD i .undef) ((Mem.bytesOf w).getD i 0)
 
 def LocRel (env : Locals) (env' : FLocals) : Prop := ∀ x, ValRel ta m (env x) (env' x)
 
@@ -257,19 +261,20 @@ theorem ptrTgt (h : MemLe ta ta' lo m m') {p : Ptr} {t : Nat} (hp : PtrTgt ta m 
     exact ⟨blk₁', blk₂', a₁, h₁', h₂', by rw [h.ta_eq b₁ (by simp [h₁]), hta₁],
       by rw [h.ta_eq b₂ (by simp [h₂]), hta₂], by rw [hs₁], he₁' he₁, he₂' he₂⟩
 
-theorem valRel (h : MemLe ta ta' lo m m') {v : Val} {w : BitVec 64} (hv : ValRel ta m v w) :
-    ValRel ta' m' v w := by
-  cases v with
-  | undef => trivial
-  | int => exact hv
-  | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
-
 theorem byteRel (h : MemLe ta ta' lo m m') {v : AByte} {w : BitVec 8} (hv : ByteRel ta m v w) :
     ByteRel ta' m' v w := by
   cases v with
   | undef => trivial
   | int => exact hv
   | frag p j => obtain ⟨hj, t, ht, hw⟩ := hv; exact ⟨hj, t, h.ptrTgt ht, hw⟩
+
+theorem valRel (h : MemLe ta ta' lo m m') {v : Val} {w : BitVec 64} (hv : ValRel ta m v w) :
+    ValRel ta' m' v w := by
+  cases v with
+  | undef => trivial
+  | int => exact hv
+  | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
+  | mixed bs => exact ⟨hv.1, fun i hi => h.byteRel (hv.2 i hi)⟩
 
 theorem locRel (h : MemLe ta ta' lo m m') {env : Locals} {env' : FLocals} (hv : LocRel ta m env env') :
     LocRel ta' m' env env' := fun x => h.valRel (hv x)

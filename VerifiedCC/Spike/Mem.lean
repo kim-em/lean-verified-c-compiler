@@ -31,19 +31,24 @@ trial. Its design, in brief:
 * **Exposure** (TS 6010) is separate from revelation: converting a pointer
   to an integer exposes its block, and only exposed blocks can be found by
   integer-to-pointer conversion.
-* **Sharing** with the environment is separate from exposure: a block is
-  shared once the environment can reach it (`Lang.lean`,
-  `Mem.ExposeClosure`), and the environment may access shared blocks only.
+* **Sharing** with the environment: a block is shared once the
+  environment can reach it, which is decided when control passes to the
+  environment (`Lang.lean`, `Mem.ExposeClosure`): every exposed live block
+  (the environment may cast integers to pointers too), the blocks of
+  pointers passed to it, and the blocks of pointers stored whole in shared
+  memory. The environment may access shared blocks only.
 * **Bytes** are abstract: indeterminate, an integer byte, or the `i`-th
   byte of a pointer's representation. Pointers copied with `memcpy` keep
   their fragments, hence their provenance; pointers copied byte by byte
   through `unsigned char` are exposed by the reads, and regain provenance
   when the bytes are read back as a pointer.
 * **Uninitialised reads.** Reading an indeterminate byte through a
-  character type yields an indeterminate value, which may only be stored
-  (so byte-wise copies of partly uninitialised objects are defined). Every
-  other use of an indeterminate value, and every non-character read that
-  includes an indeterminate byte, is undefined.
+  character type yields an indeterminate value; a word read that includes
+  an indeterminate byte yields a partly indeterminate value carrying its
+  bytes (`Val.mixed`). Such values may only be stored, which writes their
+  bytes back unchanged (so byte-wise and word-wise copies of partly
+  uninitialised objects are defined and preserve the initialised bytes).
+  Every other use of them is undefined.
 
 The model is relational: operations that may reveal addresses are
 relations from a memory to a memory.
@@ -85,6 +90,13 @@ inductive Val where
   | undef
   | int (v : BitVec 64)
   | ptr (p : Ptr)
+  /-- A partly indeterminate value: the result of a non-character read of
+  bytes some of which are indeterminate. It carries its bytes (integer or
+  indeterminate, `bytes.length = 8`), so that storing it writes them back
+  unchanged (word-wise copies of partly uninitialised objects preserve the
+  initialised bytes). Any use other than storing it is undefined, as for
+  `undef`. -/
+  | mixed (bytes : List AByte)
   deriving DecidableEq, Repr, Inhabited
 
 /-- Block alignment. All blocks are aligned to 8 bytes. -/
@@ -102,12 +114,12 @@ structure Block where
   born : Nat
   died : Option Nat
   /-- Shared with the environment: reachable by it through exported
-  symbols, pointers passed to it, or memory reachable from either (PLAN.md,
-  *Open semantics*). Only shared blocks may be read or written by the
-  environment. Separate from `exposed`, which only governs
-  integer-to-pointer casts by the unit: a local pointer-to-integer cast
-  exposes a block but does not share it. Shared blocks are exposed (the
-  environment can cast too). -/
+  symbols, pointers passed to it, exposure, or memory reachable from any of
+  these (PLAN.md, *Open semantics*). Only shared blocks may be read or
+  written by the environment. Set when control passes to the environment
+  (and after an environment read that exposes a block): a block the unit
+  exposes while it runs is shared from its next transfer of control on.
+  Shared blocks are exposed (the environment can cast too). -/
   shared : Bool := false
 
 /-- A recorded pointer comparison whose result was unspecified: `p == q`
@@ -426,6 +438,13 @@ def intByte (m : Mem) : AByte → Option (BitVec 8)
   | .frag p i => (m.ptrAddr (m.norm p)).map fun a => (bytesOf (BitVec.ofNat 64 a)).getD i 0
   | .undef => none
 
+/-- An abstract byte read as an integer byte: its integer value
+(`intByte`), or indeterminate. -/
+def intAByte (m : Mem) (x : AByte) : AByte :=
+  match intByte m x with
+  | some v => .int v
+  | none => .undef
+
 /-- The bytes of `bs` as integers, if none is indeterminate. -/
 def intBytes (m : Mem) (bs : List AByte) : Option (List (BitVec 8)) := bs.mapM (intByte m)
 
@@ -444,13 +463,18 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
       IntToPtr m' (ofBytes ints) p → Decode m .ptr bs m'.bumpAmb (.ptr p)
   | int {c bs m' ints} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = some ints →
       Decode m c bs m' (.int (ofBytes ints))
-  /-- Any indeterminate byte makes the value read indeterminate. This
-  includes the eight intact fragments of a pointer whose object has died,
-  read as an integer: the value is indeterminate (so the load and copies of
-  its result are defined, and any other use of it is undefined). A pointer
-  read whole keeps its provenance instead (`ptrWhole`). -/
+  /-- Any indeterminate byte makes the value read indeterminate. A
+  character read yields `undef`; a word read yields the partly
+  indeterminate value of its bytes read as integers (`mixed`, `intAByte`:
+  integer bytes, and the bytes of exposed live pointer fragments, are kept;
+  the others are indeterminate), so that storing it back preserves the
+  initialised bytes. This includes the eight intact fragments of a pointer
+  whose object has died, read as an integer: every byte is indeterminate
+  (so the load and copies of its result are defined, and any other use of
+  it is undefined). A pointer read whole keeps its provenance instead
+  (`ptrWhole`). -/
   | indet {c bs m'} : (c = .ptr → wholePtr bs = none) → ExposeFrags m bs m' → intBytes m' bs = none →
-      Decode m c bs m' .undef
+      Decode m c bs m' (if c = .u8 then .undef else .mixed (bs.map m'.intAByte))
 
 /-- Encode a value stored as `chunk`. `none` if the value does not fit the
 chunk (a type error in the spike language). -/
@@ -459,6 +483,10 @@ def encode : Chunk → Val → Option (List AByte)
   | .i64, .int v => some ((bytesOf v).map .int)
   | .ptr, .ptr p => some ((List.range 8).map (AByte.frag p))
   | c, .undef => some (List.replicate c.size .undef)
+  /- A partly indeterminate word is stored byte for byte; stored as a
+  character, its low byte. -/
+  | .u8, .mixed bs => some [bs.headD .undef]
+  | .i64, .mixed bs | .ptr, .mixed bs => if bs.length = 8 then some bs else none
   | _, _ => none
 
 /-- Load (C11 6.5.3.2p4). An access through an unresolved ambiguous pointer
