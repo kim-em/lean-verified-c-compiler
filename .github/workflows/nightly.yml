@@ -3,8 +3,8 @@ name: Nightly
 # Long jobs: large random test ranges, sweeps and benchmarks (PLAN.md,
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
 # (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
-# jobs run the full suite and a benchmark smoke check (`long`) and the
-# mutation checks (`mutation`).
+# jobs run the full suite and a benchmark smoke check (`long`), the
+# mutation checks (`mutation`) and the Cerberus witness (`cerberus`).
 #
 # The pinned machine is a self-hosted runner (label `bench-pinned`) on a
 # host that must not run untrusted code. So this workflow has no
@@ -80,6 +80,76 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
       - run: scripts/mutation-check.sh -j 4
+
+  # Cerberus differential witness (docs/design/CERBERUS-WITNESS.md): build
+  # Cerberus at the pinned commit in an opam switch, run the probes and
+  # fail on any change from tests/cerberus/EXPECTED. The opam root is
+  # cached, keyed on the commit, the OCaml and opam versions and the
+  # dependency lock; it is saved as soon as the build succeeds, so a
+  # witness failure does not discard it. Expected runtime: about 30-45
+  # minutes when the cache is cold (OCaml, the dependencies and Cerberus
+  # are built), about 2-3 minutes when warm (cache restore of about 2 GB,
+  # then 19 probes at about 0.3 s each).
+  cerberus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CERB_COMMIT: 956cec5c9318f38c2b077f7552e6ccec99838fa6
+      OPAM_VERSION: 2.3.0
+      OPAM_SHA256: 324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9
+      OPAMYES: "1"
+      OPAMCONFIRMLEVEL: unsafe-yes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore opam root
+        id: opam-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+          key: cerberus-${{ runner.os }}-956cec5c9318f38c2b077f7552e6ccec99838fa6-ocaml-4.14.2-opam-2.3.0-${{ hashFiles('tests/cerberus/opam-lock.txt') }}
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev pkg-config
+      - name: Install opam
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL -o "$HOME/.local/bin/opam" \
+            "https://github.com/ocaml/opam/releases/download/$OPAM_VERSION/opam-$OPAM_VERSION-x86_64-linux"
+          echo "$OPAM_SHA256  $HOME/.local/bin/opam" | sha256sum -c -
+          chmod +x "$HOME/.local/bin/opam"
+          "$HOME/.local/bin/opam" init --bare --disable-sandboxing --no-setup
+      # The commands recorded in docs/design/CERBERUS-WITNESS.md, *Pinned
+      # version and licence*, with the dependency versions of the local
+      # switch (tests/cerberus/opam-lock.txt).
+      - name: Build Cerberus at the pinned commit
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: |
+          opam="$HOME/.local/bin/opam"
+          src="$RUNNER_TEMP/cerberus-src"
+          git clone https://github.com/rems-project/cerberus.git "$src"
+          git -C "$src" checkout "$CERB_COMMIT"
+          "$opam" switch create cerberus ocaml-base-compiler.4.14.2 --no-switch
+          R="git+file://$src#$CERB_COMMIT"
+          "$opam" pin add --switch=cerberus -n -k git cerberus-lib "$R"
+          "$opam" pin add --switch=cerberus -n -k git cerberus "$R"
+          "$opam" install --switch=cerberus cerberus-lib cerberus $(grep -v '^#' tests/cerberus/opam-lock.txt)
+          "$opam" clean --all-switches --download-cache --logs
+      - name: Save opam root
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+          key: ${{ steps.opam-cache.outputs.cache-primary-key }}
+      - name: Witness
+        run: scripts/cerberus-witness.sh
 
   # Protocol-grade gcc baselines on the pinned machine (docs/BENCHMARKS.md).
   pinned:

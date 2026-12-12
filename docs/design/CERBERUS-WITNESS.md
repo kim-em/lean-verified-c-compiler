@@ -11,7 +11,9 @@ Cerberus's source, semantic definitions, documentation or papers. Its
 behaviour was learned only by running it: its allocation order (from a
 probe that prints addresses), which switch names it accepts (it warns
 `failed to parse switch` on unknown names), and the effect of the
-provenance switch (by comparing runs with and without it). The installed
+provenance switch (by comparing runs with and without it), and how it
+reports results, rejections and command-line errors (from its exit status
+and output on small test inputs; see *Classification*). The installed
 runtime directory was listed once, by file name, to find the available
 `--impl` files. An uncaught-exception backtrace from a misconfigured first
 run showed internal file names; nothing else was read.
@@ -40,9 +42,16 @@ run showed internal file names; nothing else was read.
   ```
 
   A `path` pin fails in `dune subst` (no version information without
-  `.git`), so a `git` pin is used. Resolved dependencies: OCaml 4.14.2,
-  dune 3.23.1, lem 2026-05-01, menhir 20260209, zarith 1.14. The binary
-  needs the switch's environment (`eval $(opam env --switch=cerberus)`).
+  `.git`), so a `git` pin is used. opam is the 2.3.0 release binary
+  (sha256 `324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9`),
+  with sandboxing disabled. Resolved dependencies: OCaml 4.14.2,
+  dune 3.23.1, lem 2026-05-01, menhir 20260209, zarith 1.14; the full list
+  of the switch's package versions is in `tests/cerberus/opam-lock.txt`.
+  The binary needs the switch's environment (`opam env --switch=cerberus`).
+  The script checks that the switch exists, that `opam env` succeeded and
+  activated it (`OPAM_SWITCH_PREFIX` is the switch's prefix), that
+  `cerberus` resolves to the switch's binary, and that `cerberus --version`
+  prints exactly `cn-pin-164-g956cec5`; otherwise it fails (exit 2).
   Preprocessing uses the host `cc` (GCC 11.5.0 here) with Cerberus's own
   headers (`-nostdinc`).
 
@@ -53,7 +62,9 @@ cerberus --exec --json-batch --mode=exhaustive --std=c11 \
   --impl=gcc_4.9.0_x86_64-apple-darwin10.8.0 --switches=PNVI_ae_udi PROBE.c
 ```
 
-Each run is bounded by 60 seconds of wall-clock time (`timeout 60`).
+Each run is bounded by 60 seconds of wall-clock time
+(`timeout --preserve-status -s KILL 60`; see *Classification* for why not
+plain `timeout`), with standard input from `/dev/null`.
 
 * **Dialect:** `--std=c11` (the default, stated explicitly).
 * **Implementation choices:** `--impl=gcc_4.9.0_x86_64-apple-darwin10.8.0`.
@@ -79,22 +90,96 @@ Each run is bounded by 60 seconds of wall-clock time (`timeout 60`).
   (`long`: 8 bytes apart; `char`: 1 byte). So Cerberus explores **one
   placement**, while the spike's verdicts range over every consistent
   placement. Random mode (`--mode=random`, the default) is not used.
-* **Classification** (`scripts/cerberus-witness.sh`), over the JSON
-  records, one per explored execution:
-  * `none`: every execution is `Defined`.
-  * `some`: some, but not all, executions are `Undefined`.
-  * `every`: every execution is `Undefined`.
-  * `unsupported`: an `Error` record (a frontend rejection). An example is
-    `_Complex`, "feature that will never supported", which no probe uses.
-  * `exhausted`: the 60-second bound was hit.
+* **Classification** (`scripts/cerberus-witness.sh` and its helper
+  `scripts/cerberus_witness.py`). How Cerberus reports each outcome was
+  established black-box only, by running the pinned binary with the pinned
+  flags on small inputs and recording its exit status, stdout and stderr:
 
-  The spike's verdict uses the same words, taken over all executions of
-  our semantics. They are recorded in each probe's `// spike-verdict:`
-  line and justified in its `// spike-cite:` line.
+  | Input | Exit status | stdout | stderr |
+  |---|---|---|---|
+  | `return 3;` | 0 | one `{"status":"Defined","details":{"value":"Specified(3)",...,"blocked":false}}` | empty |
+  | signed overflow | 1 | one `Undefined` record, `"ub":"UB036_exceptional_condition"` | empty |
+  | UB in 2 of 4 explored executions | 0 | four records with `"execution":0..3`, mixed `Undefined`/`Defined` | empty |
+  | p17 (4 executions, all defined) | 0 | four `Defined` records with `"execution":0..3` | empty |
+  | `_Complex double` | 1 | one `Error` record, `"kind":"desugar"`, `"msg":"feature that will never supported: _Complex types"` | empty |
+  | syntax error | 1 | one `Error` record, `"kind":"parser"` | empty |
+  | `for(;;){}` | none (killed by the bound) | empty | empty |
+  | unknown option, missing file, repeated `--switches` | **124** | empty | cmdliner usage message |
+  | unknown `--impl` name | 1 | empty | `error: couldn't find the implementation file` |
 
-`scripts/cerberus-witness.sh [-t SECONDS] [PROBE.c ...]` reruns the probes
-and prints the table. It is not part of `tests/run.sh`. Each run takes
-about 0.3 s.
+  So the exit status alone does not separate outcomes (mixed UB exits 0;
+  UB and rejection both exit 1), a rejection is an `Error` record, and a
+  command-line error exits 124, the same status GNU `timeout` uses for a
+  timeout. The bound therefore kills with SIGKILL under `--preserve-status`,
+  so hitting it gives 137, and the script also checks that 137 came after
+  at least 95% of the bound. From these observations the rules are:
+  * `none`: exit 0 and every record `Defined` (with `blocked` false).
+  * `some`: some, but not all, records `Undefined`.
+  * `every`: every record `Undefined`.
+  * `unsupported`: exactly one `Error` record, exit 1, **and** the host
+    `cc -std=c11 -pedantic-errors -fsyntax-only` accepts the probe. A
+    frontend error on a probe the host rejects means the probe is broken,
+    which is a runner error, not an unsupported input. An example is
+    `_Complex`; no probe uses it.
+  * `exhausted`: killed (137) at the wall-clock bound.
+  * **Runner error** (exit 2), never a category: any other exit status
+    (including 124 and 125, `timeout`'s own error, as for an invalid
+    `-t`), non-empty stderr (Cerberus warns there, for example on an
+    unknown switch name), no records, a non-JSON line, a record with an
+    unknown `status` or missing fields, a `blocked` execution, an `Error`
+    record next to others, non-contiguous `execution` indices, or all
+    `Defined` with a non-zero exit. `-t` must be a positive integer.
+
+  Results are stored per argument index, so two probes with the same
+  basename do not collide. The spike's verdict uses the same words, taken
+  over all executions of our semantics. They are recorded in each probe's
+  `// spike-verdict:` line and justified in its `// spike-cite:` line.
+
+`scripts/cerberus-witness.sh [-t SECONDS] [PROBE.c ...]` reruns the probes,
+prints the table and the agreement summary, and compares every result with
+the recorded expectations in `tests/cerberus/EXPECTED`. That file has one
+line per probe: our verdict (or `c11:` and the C11 expectation, for a probe
+outside the overlap), Cerberus's expected category, the relation (`agree`,
+`known-disagreement` or `outside-overlap`), the number of executions
+Cerberus explores, and the set of its outcomes (values and UB names). The
+script exits 0 when everything matches, 1 on any change in any field (or a
+probe without an entry, or, when run on all probes, an entry without a
+probe), and 2 on a setup or runner error. A relation is computed, not
+taken from the file: `agree` when the categories are equal,
+`known-disagreement` otherwise, and `outside-overlap` for probes marked
+`// overlap: outside`. A new disagreement therefore fails the check until
+it is investigated below and recorded. The script is not part of
+`tests/run.sh`. It takes about 6 s locally (about 0.3 s per probe).
+
+**Nightly CI.** The job `cerberus` in `.github/workflows/nightly.yml`
+(`ubuntu-latest`, `contents: read`, schedule and manual dispatch only)
+installs the opam release binary (checksum verified), builds Cerberus at
+the pinned commit with the commands above and the dependency versions of
+`tests/cerberus/opam-lock.txt`, and runs the script. The opam root is
+cached with `actions/cache`, keyed on the commit, the OCaml and opam
+versions and the lock file, and saved as soon as the build succeeds.
+Expected runtime: about 30-45 minutes with a cold cache (estimated: the
+local build took a few minutes on a large machine, and hosted runners have
+4 cores); about 2-3 minutes warm (restoring about 2 GB, then the probes).
+The CI install steps are derived only from the local install recorded
+here, not from Cerberus's build documentation.
+
+## The overlap
+
+A probe is in the documented overlap when the spike language
+(`VerifiedCC/Spike/Lang.lean`) can express every operation it uses. Each
+probe was checked against `Expr` (constants, variables, `add sub mul and
+or xor eq ltu` on integers) and `Stmt` (`load`/`store` at `u8`, `i64`,
+`ptr`; `ptrAdd`; `ptrToInt`; `intToPtr`; `ptrEq`; `scope`; `seq`; `ite`;
+`loop`; `ret`). Local objects are `scope` blocks; `&x + k` is `ptrAdd`;
+`||` is `ite`; `(int)` on the small non-negative values returned is the
+identity; the loop bounds `i < 2` and `i < sizeof p` are on non-negative
+values, where `ltu` agrees with `<`; the null pointer is `intToPtr 0`
+(`Examples.null_add_zero_ub`). Every probe except p18 is in the overlap.
+p18 uses relational pointer comparison (`&x < &y`), which the spike lacks
+(`ptrEq` is its only pointer comparison). It is marked
+`// overlap: outside`, carries a `// c11-expectation:` line instead of a
+spike verdict, and is not counted as an agreement or a disagreement.
 
 ## The probes
 
@@ -109,12 +194,12 @@ allocator puts the objects.
 | p01_roundtrip_exposed | `long*` → `uintptr_t` → `long*`, store | none, 2 (`PtrToInt` exposes, `IntToPtr.one`; `exposed_spike`) | none | `Specified(2)` | agree |
 | p02_fabricated_int | `*(long*)0x10` | every (`IntToPtr.none`: empty provenance, no `Resolve` rule) | every | `UB043_indirection_invalid_value` | agree |
 | p03_onepast_amb_deref | cast `&lo[1]` back, store: picks `hi` | none, 11 if adjacent, else 0 (`amb_cast`, `amb_deref`) | none | `Specified(11)` | agree |
-| p04_onepast_amb_conflict | as p03, then a copy steps back into `lo` | some: UB where adjacent (`amb_copy_sub_only_ub`) | every | `UB046_array_pointer_outside` at `q - 1` | agree within bounds (1) |
+| p04_onepast_amb_conflict | as p03, then a copy steps back into `lo` | some: UB where adjacent (`amb_copy_sub_only_ub`) | every | `UB046_array_pointer_outside` at `q - 1` | known disagreement: consistent on Cerberus's one placement (1) |
 | p05_bytewise_copy | `unsigned char` copy of `&x`, deref | none, 5 (`bytecopy_spike`, `Decode.ptrInts`) | none | `Specified(5)` | agree |
 | p06_bytewise_onepast | byte copy of `&lo[1]`, store through copy | none, 7 if adjacent (*Pointers through bytes*, `held_deref`) | none | `Specified(7)` | agree |
-| p07_dead_ptr_eq | `p == &y`, `p` dangling | every (`PtrEq` needs live operands) | none | `Specified(0)` ×2 | **disagree** (2) |
+| p07_dead_ptr_eq | `p == &y`, `p` dangling | every (`PtrEq` needs live operands) | none | `Specified(0)` ×2 | **known disagreement** (2) |
 | p08_dead_ptr_copy | `q = p`, `p` dangling | none (assignment copies the value) | none | `Specified(0)` | agree |
-| p09_dead_ptr_toint | `(uintptr_t)p`, `p` dangling | every (`MemOpUndefined.ptrToInt` needs `LivePtr`) | none | `Specified(0)` | **disagree** (2) |
+| p09_dead_ptr_toint | `(uintptr_t)p`, `p` dangling | every (`MemOpUndefined.ptrToInt` needs `LivePtr`) | none | `Specified(0)` | **known disagreement** (2) |
 | p10_dead_ptr_deref | `*p`, `p` dangling | every (`Resolve` needs a live block) | every | `UB043_indirection_invalid_value` | agree |
 | p11_null_plus_zero | `(char*)0 + 0` | every (`null_add_zero_ub`) | every | `UB046_array_pointer_outside` | agree |
 | p12_uninit_char_copy | `p[1] = p[0]`, `unsigned char`, uninitialised | none (u8 read of `undef` is `undef`, storable) | none | `Specified(0)` | agree |
@@ -123,17 +208,21 @@ allocator puts the objects.
 | p15_word_copy_partial | `a[1] = a[0]` with only byte 0 set, read byte 0 of copy | none, 42 (`word_copy_keeps_byte`) | none | `Unspecified('signed int')` | agree, values differ (4) |
 | p16_dead_slot_reuse | `&x` of two loop iterations equal? | none, 0 or 1 (`reuse_spike` gives 1) | none | `Specified(0)` | agree |
 | p17_onepast_eq_char | `&x+1 == &y \|\| &y+1 == &x`, `char` | none, always 0 (`not_mayAlias_one_byte`, `ptrEq_one_byte`) | none | `Specified(0)`, `Specified(1)` | agree, values differ (5) |
-| p18_relational_diff_objects | `&x < &y` | every (C11 6.5.8p5; MEMORY-SPIKE.md *Pointer equality never reveals*) | none | `Specified(0)` | **disagree** (6) |
+| p18_relational_diff_objects | `&x < &y` | outside the overlap; C11 expectation every (6.5.8p5) | none | `Specified(0)` | outside the overlap, not counted (6) |
 | p19_unexposed_guess | `*(long*)((uintptr_t)&x - 8)`, unexposed `y` there | every (`IntToPtr.none`; `int_root_unexposed`) | every | `UB043_indirection_invalid_value` | agree |
 
-Summary: 19 probes. 14 agree outright. p04 agrees within Cerberus's
-exploration bound. p15 and p17 agree on the category but permit different
-values. Three disagree: p07, p09 and p18. None was unsupported or hit the
-bound.
+Summary (also printed by the script): 19 probes, 18 in the overlap. Of
+those, 15 agree on the category (p15 and p17 permit different values) and
+3 are known disagreements: p04 (Cerberus explores one placement) and p07,
+p09 (Cerberus more permissive than C11). p18 is outside the overlap; its
+C11 expectation (`every`) differs from Cerberus's `none`. None was
+unsupported or hit the bound, and every result matches
+`tests/cerberus/EXPECTED`.
 
 ## Investigation of each difference
 
-**(1) p04: spike `some`, Cerberus `every`.** This is not a semantic
+**(1) p04: spike `some`, Cerberus `every`.** Recorded as a known
+disagreement in category, but it is not a semantic
 disagreement. Our verdict quantifies over placements: when the two objects
 are not adjacent, the program returns 0 without UB. Cerberus explores one
 placement, which is adjacent (see *Exploration*), and it reports UB at the
@@ -183,18 +272,20 @@ that compiled code must keep every object 8-aligned, as the bridge already
 assumes (`Consistent`, `Inv.consistent`); otherwise a target could compute 1
 where the source permits only 0. No change.
 
-**(6) p18: relational comparison of pointers to different objects. Spike
-UB, Cerberus defined.** C11 6.5.8p5 defines `<` on pointers only within
-the same array object (or one past it), or members of the same structure
-or union, and ends "In all other cases, the behavior is undefined". Our
-semantics follows the standard (the spike language has no relational
-pointer operation, and MEMORY-SPIKE.md records this UB). Cerberus under the
-pinned configuration compares the addresses. That is a more permissive
-choice, and the standard does not require it. Outcome: the spike's verdict
-stands. `docs/C-SEMANTICS.md` should cite 6.5.8p5 when relational pointer
+**(6) p18: relational comparison of pointers to different objects. Outside
+the overlap; C11 says UB, Cerberus defined.** C11 6.5.8p5 defines `<` on
+pointers only within the same array object (or one past it), or members of
+the same structure or union, and ends "In all other cases, the behavior is
+undefined". The spike language has no relational pointer operation, so
+there is no spike verdict and the probe is not counted; MEMORY-SPIKE.md
+records the intended UB. Cerberus under the pinned configuration compares
+the addresses. That is a more permissive choice, and the standard does not
+require it. Outcome: the C11 expectation is recorded;
+`docs/C-SEMANTICS.md` should cite 6.5.8p5 when relational pointer
 comparison is added to the full language.
 
 No difference led to a change of our semantics. Every difference is
 explained by Cerberus exploring a single placement (p04), by Cerberus
-being more permissive than C11 (p07, p09, p18), or by our semantics being
-more determined within the standard's latitude (p15, p17).
+being more permissive than C11 (p07, p09, and p18 outside the overlap), or
+by our semantics being more determined within the standard's latitude
+(p15, p17).

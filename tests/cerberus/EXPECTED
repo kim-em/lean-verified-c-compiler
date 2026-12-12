@@ -1,0 +1,32 @@
+# Recorded expectations of the Cerberus witness, checked by
+# scripts/cerberus-witness.sh (docs/design/CERBERUS-WITNESS.md). One line
+# per probe:
+#   probe  ours  cerberus  relation  execs | outcomes
+# ours      the probe's `// spike-verdict:` (none/some/every), or, for a
+#           probe outside the overlap, `c11:` and its `// c11-expectation:`
+# cerberus  the expected Cerberus category under the pinned version and
+#           configuration: none/some/every/unsupported/exhausted
+# relation  agree (ours = cerberus), known-disagreement (investigated in
+#           CERBERUS-WITNESS.md), or outside-overlap (not counted)
+# execs     the number of executions Cerberus explores
+# outcomes  the set of Cerberus results (values and UB names), `; `-separated
+# Any difference, in any field, makes the script exit 1.
+p01_roundtrip_exposed        none       none   agree               1 | Specified(2)
+p02_fabricated_int           every      every  agree               1 | UB043_indirection_invalid_value
+p03_onepast_amb_deref        none       none   agree               1 | Specified(11)
+p04_onepast_amb_conflict     some       every  known-disagreement  1 | UB046_array_pointer_outside
+p05_bytewise_copy            none       none   agree               1 | Specified(5)
+p06_bytewise_onepast         none       none   agree               1 | Specified(7)
+p07_dead_ptr_eq              every      none   known-disagreement  2 | Specified(0)
+p08_dead_ptr_copy            none       none   agree               1 | Specified(0)
+p09_dead_ptr_toint           every      none   known-disagreement  1 | Specified(0)
+p10_dead_ptr_deref           every      every  agree               1 | UB043_indirection_invalid_value
+p11_null_plus_zero           every      every  agree               1 | UB046_array_pointer_outside
+p12_uninit_char_copy         none       none   agree               1 | Specified(0)
+p13_uninit_char_use          every      every  agree               1 | UB_CERB004_unspecified__if
+p14_uninit_long_use          every      every  agree               1 | UB036_exceptional_condition
+p15_word_copy_partial        none       none   agree               1 | Unspecified('signed int')
+p16_dead_slot_reuse          none       none   agree               1 | Specified(0)
+p17_onepast_eq_char          none       none   agree               4 | Specified(0); Specified(1)
+p18_relational_diff_objects  c11:every  none   outside-overlap     1 | Specified(0)
+p19_unexposed_guess          every      every  agree               1 | UB043_indirection_invalid_value
