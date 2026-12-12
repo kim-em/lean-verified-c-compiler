@@ -5,5 +5,6 @@ import VerifiedCC.Sem.Behaviour
 import VerifiedCC.Spike.Mem
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.ConstProp
+import VerifiedCC.Spike.ConstPropProof
 import VerifiedCC.Spike.Flat
 import VerifiedCC.Spike.Bridge

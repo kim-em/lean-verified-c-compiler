@@ -140,11 +140,11 @@ inductive Step : FState → Option Event → FState → Prop
       Step (.run (.addrOf x g) k env stk m sp) none (.run .skip k (env.set x (BitVec.ofNat 64 a)) stk m sp)
   | fop {x op e₁ e₂ k env stk m sp r} : fm.Permitted op (evalExpr env e₁) (evalExpr env e₂) r →
       Step (.run (.fop x op e₁ e₂) k env stk m sp) none (.run .skip k (env.set x r) stk m sp)
-  | scope {x n body k env stk m sp} : L.stackLo + alignUp n ≤ sp →
+  | scope {x n body k env stk m sp} : 0 < n → L.stackLo + alignUp n ≤ sp →
       Step (.run (.scope x n body) k env stk m sp) none
         (.run body (.endScope sp k) (env.set x (BitVec.ofNat 64 (sp - alignUp n))) stk m (sp - alignUp n))
   /-- The new object would reach below the stack: the probe hits the guard. -/
-  | scopeFault {x n body k env stk m sp} : sp < L.stackLo + alignUp n →
+  | scopeFault {x n body k env stk m sp} : 0 < n → sp < L.stackLo + alignUp n →
       Step (.run (.scope x n body) k env stk m sp) none .fault
   | call {x f args k env stk m sp fn} : findFunc P f = some fn → args.length = fn.params.length →
       Step (.run (.call x f args) k env stk m sp) none

@@ -93,11 +93,6 @@ def transfFunc (fm : FloatModel) (f : Func) : Func :=
 def transfProg (fm : FloatModel) (P : Prog) : Prog :=
   { P with funcs := P.funcs.map fun (n, f) => (n, transfFunc fm f) }
 
-/-- **Correctness of the spike's constant propagation.** From the same
-initial memory and an environment-controlled initial state, every
-behaviour of the transformed program is permitted by the original. -/
-theorem transfProg_correct (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (m : Mem) :
-    Refines (lts fm (transfProg fm P) genv) (.wait [] m) (lts fm P genv) (.wait [] m) := by
-  sorry
+/-! The correctness theorem `transfProg_correct` is in `VerifiedCC.Spike.ConstPropProof`. -/
 
 end VerifiedCC.Spike.ConstProp
