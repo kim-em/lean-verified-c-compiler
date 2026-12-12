@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) the lean-verified-c-compiler contributors
+#
+# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).
+# Invoked by tests/run.sh; needs no network and no fetched input. The
+# entry points are run as docs/BENCHMARKS.md documents them (bench/fetch.sh,
+# bench/run.sh, from the repository root), against a small local manifest
+# and a fake cache whose files stand in for the real inputs.
+# Prints one PASS/FAIL line per test; exits non-zero if any test fails.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 1
+rel=tests/out/bench-smoke          # relative to $root, on purpose
+t="$root/$rel"
+rm -rf "$t"; mkdir -p "$t"
+fails=0; passes=0
+pass() { passes=$((passes+1)); echo "PASS bench: $1"; }
+fail() { fails=$((fails+1)); echo "FAIL bench: $1"; }
+py() { python3 -I "$@"; }
+json_has() { # file python-expression-over-d
+  py -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
+}
+
+# --- Entry points are executable (in the checkout and in git's index).
+for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh \
+         scripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh; do
+  mode=$(git ls-files -s -- "$f" 2>/dev/null | cut -d' ' -f1)
+  if [ -x "$f" ] && { [ -z "$mode" ] || [ "$mode" == 100755 ]; }; then pass "$f is executable"
+  else fail "$f is not executable (mode ${mode:-?})"; fi
+done
+
+# --- A local manifest and cache: one record with a plain file and an
+#     archive, already in the cache with the right checksums, so fetch.sh
+#     never downloads (the URLs are unreachable on purpose).
+mkdir -p "$t/src/pkg" "$t/cache/demo"
+printf 'int demo(void) { return 1; }\n' > "$t/src/pkg/a.c"
+printf '#define DEMO 1\n' > "$t/src/pkg/b.h"
+tar -czf "$t/cache/demo/demo.tar.gz" -C "$t/src" pkg
+printf 'plain\n' > "$t/cache/demo/plain.txt"
+sha() { sha256sum "$1" | cut -c1-64; }
+cat > "$t/MANIFEST" <<EOF
+[demo]
+upstream: https://example.invalid/
+fetch: $(sha "$t/cache/demo/plain.txt") plain.txt https://example.invalid/plain.txt
+fetch: $(sha "$t/cache/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
+unpack: demo.tar.gz
+select: $(sha "$t/src/pkg/a.c") pkg/a.c
+EOF
+export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
+
+bench/fetch.sh --help | grep -q "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
+bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
+  || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
+bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only on a good cache" \
+  || fail "fetch.sh --verify-only on a good cache"
+u="$t/cache/demo/unpacked/pkg"
+expect_refused() { # description
+  if bench/fetch.sh --verify-only > "$t/v.log" 2>&1; then fail "$1 not detected"
+  elif grep -q "differs from its verified archives\|checksum mismatch\|missing or corrupt\|unexpected file" "$t/v.log"; then pass "$1 detected"
+  else fail "$1: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  bench/fetch.sh > /dev/null 2>&1   # repair from the (verified) archive
+}
+# An unpacked file that no select line names: only re-verification
+# against the archive can notice the edit.
+printf '#define DEMO 2\n' > "$u/b.h";     expect_refused "edited extracted header (archive unchanged)"
+printf 'x\n' >> "$u/a.c";                 expect_refused "edited extracted source (archive unchanged)"
+printf 'int x;\n' > "$u/planted.h";       expect_refused "file added to an extracted tree"
+rm -f "$u/b.h";                           expect_refused "file removed from an extracted tree"
+bench/fetch.sh --verify-only > /dev/null 2>&1 && grep -q "DEMO 1" "$u/b.h" \
+  && pass "fetch.sh re-extracts a modified tree" || fail "fetch.sh repair"
+cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"; printf 'x' >> "$t/cache/demo/demo.tar.gz"
+expect_refused "corrupted archive"
+cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"
+# A stray file beside the fetched files (a directory the compiler sees).
+printf '#error stale\n' > "$t/cache/demo/stdio.h"
+expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
+bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
+  || fail "fetch.sh after removing the stray file"
+
+# --- run.sh as documented. It verifies the inputs with fetch.sh first.
+bench/run.sh --cc gcc --help > "$t/help.txt" 2>&1 && grep -q -- "--size-only" "$t/help.txt" \
+  && pass "run.sh --cc gcc --help" || fail "run.sh --help: $(tail -3 "$t/help.txt")"
+bench/run.sh --cc gcc --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
+  && pass "run.sh --cc gcc --list" || fail "run.sh --list: $(tail -3 "$t/list.txt")"
+if BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --list > "$t/e.log" 2>&1; then fail "run.sh with an empty cache must refuse"
+else grep -q "inputs missing or corrupt" "$t/e.log" && pass "run.sh refuses unverified inputs" || fail "run.sh empty cache: wrong diagnostic"; fi
+bench/run.sh --cc gcc --workloads coremark --compile-time-only > /dev/null 2>&1 \
+  && fail "run.sh: --workloads with --compile-time-only must be rejected" || pass "run.sh rejects contradictory options"
+for tag in ../escape /tmp/escape a/b .hidden; do
+  if bench/run.sh --cc gcc --compile-time-only --tag "$tag" --cpu -1 > "$t/tag.log" 2>&1; then
+    fail "run.sh --tag $tag must be rejected"
+  elif grep -q "must be one path component" "$t/tag.log"; then pass "run.sh rejects --tag $tag"
+  else fail "run.sh --tag $tag: wrong diagnostic"; fi
+done
+
+# Fake inputs at the real paths: a one-line "sqlite3.c" for the
+# compile-time experiment, and an "nbody" program with its "reference
+# output". The real workloads' other inputs are missing and fail.
+sq="$t/cache/sqlite/unpacked/sqlite-amalgamation-3550000"
+mkdir -p "$sq" "$t/cache/benchmarksgame/unpacked/nbody" "$t/bin"
+printf 'int sqlite3_fake(void) { return 3; }\n' > "$sq/sqlite3.c"
+printf '#include <stdio.h>\nint main(void) { puts("nbody"); return 0; }\n' \
+  > "$t/cache/benchmarksgame/unpacked/nbody/nbody.gcc"
+printf 'nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
+# A fake CoreMark (at the real source paths) printing CoreMark-style
+# output; $FAKE_COREMARK selects a fault in the performance run (seeds
+# 0,0,0x66) or the validation run (seeds 0x3415,0x3415,0x66).
+mkdir -p "$t/cache/coremark/posix"
+for f in core_list_join.c core_matrix.c core_state.c core_util.c posix/core_portme.c; do
+  printf 'int fake_%s;\n' "$(basename "$f" .c)" > "$t/cache/coremark/$f"
+done
+cat > "$t/cache/coremark/core_main.c" <<'EOF2'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+  const char *m = getenv("FAKE_COREMARK");
+  if (m == NULL) m = "ok";
+  int val = argc > 1 && strcmp(argv[1], "0x3415") == 0;
+  long its = argc > 4 ? atol(argv[4]) : 0;
+  int is = strcmp(m, "all-short") == 0;
+  int shrt = is || (!strcmp(m, "perf-short") && !val) || (!strcmp(m, "val-short") && val);
+  int crc = (!strcmp(m, "perf-crc") && !val) || (!strcmp(m, "val-crc") && val);
+  printf("2K %s run parameters for coremark.\nCoreMark Size    : 666\n",
+         val ? "validation" : "performance");
+  if (shrt) printf("ERROR! Must execute for at least 10 secs for a valid result!\n");
+  printf("Iterations       : %ld\n", its);
+  if (crc) printf("[0]ERROR! list crc 0x0000 - should be 0xe714\n");
+  printf("[0]crclist       : 0xe714\n");
+  printf("[0]crcfinal      : %s\n", its == 20000 ? "0x382f" : "0x65c5");
+  if (shrt || crc) printf("Errors detected\n");
+  else printf("Correct operation validated. See README.md for run and reporting rules.\n");
+  return 0;
+}
+EOF2
+# A compiler named by a relative path (a wrapper around gcc).
+printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
+
+# --- Relative paths: the build runs in its own directory, so a relative
+#     compiler path and a relative BENCH_CACHE must be resolved first.
+bench/run.sh --cc "$rel/bin/mycc" -O1 --compile-time-only --compile-reps 1 --cpu -1 \
+    --out "$rel/relcc.json" > "$t/relcc.log" 2>&1 \
+  && json_has "$t/relcc.json" '"sqlite3.c" in d["compile_time"]' \
+  && pass "relative --cc path" || fail "relative --cc path: $(tail -3 "$t/relcc.log")"
+bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 \
+    --out "$rel/relcache.json" > "$t/relcache.log" 2>&1 \
+  && json_has "$t/relcache.json" '"sqlite3.c" in d["compile_time"]' \
+  && pass "relative BENCH_CACHE" || fail "relative BENCH_CACHE: $(tail -3 "$t/relcache.log")"
+
+# --- CoreMark's run rules in target mode, on the fake's output.
+cm_run() { # FAKE_COREMARK-value mode
+  FAKE_COREMARK=$1 bench/run.sh --cc gcc -O1 --workloads coremark --mode "$2" --reps 1 --warmup 0 \
+    --cpu -1 --out "$rel/cm-$1-$2.json" > "$t/cm.log" 2>&1
+}
+cm_run ok target
+json_has "$t/cm-ok-target.json" 'd["workloads"]["coremark"]["check"] == "ok" and d["workloads"]["coremark"]["validation_run"]["status"] == "ok" and d["workloads"]["coremark"]["args"][3] == "400000" and not d["failures"]' \
+  && pass "CoreMark target mode accepts validated performance and validation runs" \
+  || fail "CoreMark target mode, valid output: $(tail -3 "$t/cm.log")"
+for fault in perf-short val-short perf-crc val-crc; do
+  cm_run $fault target
+  json_has "$t/cm-$fault-target.json" '"coremark" in d["failures"] and "coremark" not in d["workloads"]' \
+    && pass "CoreMark target mode rejects $fault" || fail "CoreMark target mode accepted $fault"
+done
+cm_run all-short smoke
+json_has "$t/cm-all-short-smoke.json" 'd["workloads"]["coremark"]["check"] == "ok" and d["workloads"]["coremark"]["args"][3] == "20000"' \
+  && pass "CoreMark smoke mode accepts a too-short run" || fail "CoreMark smoke mode: $(tail -3 "$t/cm.log")"
+
+# --- --size-only measures sizes after the build and runs nothing: not the
+#     compile-time experiment, not the reference or validation runs (here
+#     both would fail: the reference output is wrong and the fake CoreMark
+#     validation run too short).
+printf 'not nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
+FAKE_COREMARK=val-short bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out "$rel/size.json" > /dev/null 2>&1
+if json_has "$t/size.json" 'all("exe" in d["workloads"][n]["size"] and n not in d["failures"] and "reference_check" not in d["workloads"][n] and "validation_run" not in d["workloads"][n] for n in ("bg-nbody", "coremark")) and "compile_time" not in d and "compile-time" not in d["failures"] and d["protocol"]["size_only"]'; then
+  pass "--size-only: sizes only, no runs, no compile-time experiment"
+else fail "--size-only"; fi
+printf 'nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
+# A full run: the fake nbody passes its small reference check but its timed
+# output is not the recorded one, so it must fail as a wrong output and be
+# excluded from any comparison.
+bench/run.sh --cc gcc -O0 --cpu -1 --reps 1 --warmup 0 --compile-reps 1 --out "$rel/full.json" > /dev/null 2>&1
+json_has "$t/full.json" '"compile_time" in d and d["compile_time"]["sqlite3.c"]["per_pass"] is None' \
+  && pass "a full run includes the compile-time experiment" || fail "full run: compile time"
+json_has "$t/full.json" '"WRONG OUTPUT" in d["failures"]["bg-nbody"] and "bg-nbody" not in d["workloads"]' \
+  && pass "a wrong timed output fails the workload" || fail "bg-nbody wrong output not recorded as a failure"
+py bench/compare.py "$t/full.json" "$t/full.json" --json "$t/cmp-full.json" > /dev/null \
+  && json_has "$t/cmp-full.json" '"bg-nbody" in d["excluded"] and "bg-nbody" not in d["runtime"]' \
+  && pass "compare.py excludes a workload with wrong output" || fail "compare.py: wrong-output workload not excluded"
+
+# --- Per-pass timings from the driver's --time-report, on the fixture.
+cc="$root/.lake/build/bin/lean-cc"
+if [ -x "$cc" ]; then
+  bench/run.sh --cc .lake/build/bin/lean-cc -O1 --compile-time-only --compile-reps 2 --cpu -1 \
+      --compile-input=--fixture=two-unit/a --out "$rel/perpass.json" > "$t/perpass.log" 2>&1
+  if json_has "$t/perpass.json" 'len(d["compile_time"]["--fixture=two-unit/a"]["per_pass"]["reps"]) == 2 and all(any(p["name"] == "placeholder-backend:two-unit/a" and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["--fixture=two-unit/a"]["per_pass"]["reps"]) and "placeholder-backend:two-unit/a" in d["compile_time"]["--fixture=two-unit/a"]["per_pass"]["median_ns"]'; then
+    pass "compile time records lean-cc's per-pass --time-report"
+  else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
+else
+  echo "SKIP bench: per-pass compile time (lean-cc not built)"
+fi
+
+# --- compare.py.
+res="$root/bench/results"
+# Size-only comparisons have no runtime summary: strict JSON (null, not NaN).
+py bench/compare.py "$res/gcc-O1.json" "$res/gcc-Os-size.json" --json "$t/cmp-size.json" > /dev/null \
+  && py -c 'import json,sys
+def bad(c): raise ValueError("non-standard JSON constant " + c)
+d = json.loads(open(sys.argv[1]).read(), parse_constant=bad)
+assert d["runtime_geomean"] is None and d["size"], d["runtime_geomean"]' "$t/cmp-size.json" \
+  && pass "compare.py --json is strict JSON for a size-only comparison" || fail "compare.py strict JSON"
+# Protocol-grade inputs: the checked-in gcc -O1 results with the metadata of
+# a protocol run (synthesised here; the real one needs the pinned machine),
+# and variants that each break one requirement.
+py -c 'import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
+import run
+d = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))
+d["protocol"].update(version=2, mode="target", reps=5, warmup=1, size_only=False,
+                     workloads="all", compile_reps=3, compile_input=None, manifest="tests/MANIFEST",
+                     inputs=run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST")))
+d["cc_version"] = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
+d["cc"], d["cc_argv"] = "gcc", ["gcc"]
+d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192, machine_id="m1",
+                 kernel="6.12.116-143.222.amzn2023.x86_64", libc="glibc 2.34",
+                 loadavg_start=[0.1]*3, loadavg_end=[0.2]*3)
+canon = run.canonical_target()
+for n, w in d["workloads"].items():
+    w["args"] = canon[n]["args"]
+    if "runtime" in w: w["runtime"]["rel_spread"] = 0.01
+out = sys.argv[2]
+def write(name, f):
+    e = json.loads(json.dumps(d)); f(e)
+    json.dump(e, open(os.path.join(out, f"proto-{name}.json"), "w"))
+write("O1", lambda e: None)
+write("O0", lambda e: e.update(cflags=["-O0"]))
+write("ccargs", lambda e: e.update(cc="gcc -fno-inline", cc_argv=["gcc", "-fno-inline"]))
+write("cpu9", lambda e: e["host"].update(pinned_cpu=9))
+write("othermachine", lambda e: e["host"].update(machine_id="m2"))
+write("dropped", lambda e: e["workloads"].pop("bg-fasta"))
+write("smokeargs", lambda e: e["workloads"]["coremark"].update(args=["0x0", "0x0", "0x66", "20000", "7", "1", "2000"]))
+write("inputs", lambda e: e["protocol"]["inputs"].update(manifest_sha256="0" * 64))
+write("repoinput", lambda e: e["protocol"]["inputs"]["repo"].update({"bench/lua/tables.lua": "0" * 64}))
+' "$root" "$t"
+py bench/compare.py "$t/proto-O1.json" "$t/proto-O1.json" --targets > "$t/c1.txt"; rc=$?
+[ $rc -eq 0 ] && grep -q "PASS  runtime geomean" "$t/c1.txt" && pass "compare.py --targets: PASS on protocol-grade inputs" \
+  || fail "compare.py --targets on protocol-grade inputs (rc=$rc): $(grep '^  - ' "$t/c1.txt" | head -3)"
+py bench/compare.py "$t/proto-O0.json" "$t/proto-O0.json" --targets --json "$t/c0.json" > "$t/c0.txt"; rc=$?
+if [ $rc -eq 2 ] && ! grep -q "PASS" "$t/c0.txt" && grep -q "BASE: flags.*not exactly -O1" "$t/c0.txt" \
+   && json_has "$t/c0.json" 'd["targets_verdict"].startswith("no verdict")'; then
+  pass "compare.py --targets: no PASS with a gcc -O0 base"
+else fail "compare.py --targets with a gcc -O0 base (rc=$rc)"; fi
+no_verdict() { # variant which(base|new|both) expected-problem-regex description
+  local b="$t/proto-O1.json" n="$t/proto-O1.json"
+  case "$2" in base) b="$t/proto-$1.json" ;; new) n="$t/proto-$1.json" ;; both) b="$t/proto-$1.json"; n="$b" ;; esac
+  py bench/compare.py "$b" "$n" --targets > "$t/cv.txt"; local rc=$?
+  if [ $rc -eq 2 ] && ! grep -q "PASS" "$t/cv.txt" && grep -q -- "$3" "$t/cv.txt"; then pass "compare.py --targets: no verdict for $4"
+  else fail "compare.py --targets: $4 (rc=$rc)"; fi
+}
+no_verdict ccargs base "is not a single program" "extra arguments in the --cc command"
+no_verdict cpu9 new "pinned to CPU 9, not 8" "a different pinned CPU"
+no_verdict othermachine new "different hosts (machine_id" "a different machine"
+no_verdict dropped both "workloads missing: bg-fasta" "a workload missing from both files"
+no_verdict smokeargs both "canonical target-mode arguments or build: coremark" "CoreMark with smoke arguments labelled target"
+no_verdict inputs both "input fingerprints" "a different manifest"
+no_verdict repoinput new "input fingerprints" "a different repository input"
+py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.txt"; rc=$?
+[ $rc -eq 2 ] && ! grep -q "PASS" "$t/c00.txt" && pass "compare.py --targets: checked-in -O0 against itself gets no verdict" \
+  || fail "compare.py --targets: checked-in -O0 (rc=$rc)"
+py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
+  && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
+
+echo "bench: $passes passed, $fails failed"
+[ "$fails" -eq 0 ]

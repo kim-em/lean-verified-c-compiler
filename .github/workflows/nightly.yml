@@ -2,12 +2,20 @@ name: Nightly
 
 # Long jobs: large random test ranges, sweeps and benchmarks (PLAN.md,
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
-# (docs/BENCHMARKS.md), not on shared runners; until that runner exists,
-# the nightly job runs the full suite only.
+# (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
+# job runs the full suite and a benchmark smoke check.
+#
+# The pinned machine is a self-hosted runner (label `bench-pinned`) on a
+# host that must not run untrusted code. So this workflow has no
+# `push` or `pull_request` trigger, the pinned job runs only for `main`
+# of this repository, and it has read-only permissions.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   long:
@@ -22,3 +30,49 @@ jobs:
       - run: lake build
       - run: tests/run.sh
       - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh
+      # Benchmark smoke run: fetch every pinned input (checksums verified)
+      # and check every workload's output with gcc. Timings from shared
+      # runners are not used against the targets (docs/BENCHMARKS.md):
+      # --mode smoke keeps CoreMark short, and --cpu -1 disables pinning
+      # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
+      # The downloads are cached, keyed on the manifest and fetch script;
+      # fetch.sh re-verifies every checksum and every unpacked tree on a
+      # cache hit, and re-downloads anything that does not match.
+      - name: Restore benchmark downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bench
+            !.cache/bench/build
+            !.cache/bench/results
+            !.cache/bench/.tmp.*
+          key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
+      - name: Benchmark inputs and output checks
+        run: |
+          bench/fetch.sh
+          bench/run.sh --cc gcc -O1 --mode smoke --cpu -1 --out /tmp/bench-gcc-O1.json
+
+  # Protocol-grade gcc baselines on the pinned machine (docs/BENCHMARKS.md).
+  pinned:
+    if: github.repository == 'kim-em/lean-verified-c-compiler' && github.ref == 'refs/heads/main'
+    runs-on: [bench-pinned]
+    timeout-minutes: 240
+    concurrency:
+      group: bench-pinned
+      cancel-in-progress: false
+    # The download cache lives outside the workspace, which checkout cleans.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Benchmark inputs
+        run: BENCH_CACHE="$HOME/bench-cache" bench/fetch.sh
+      - name: gcc -O1 baseline (target mode, pinned CPU)
+        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc -O1 --out "$RUNNER_TEMP/bench-gcc-O1.json"
+      - name: gcc -Os sizes
+        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc -Os --size-only --out "$RUNNER_TEMP/bench-gcc-Os-size.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-pinned-${{ github.run_id }}
+          path: ${{ runner.temp }}/bench-*.json

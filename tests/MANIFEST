@@ -1,0 +1,151 @@
+# tests/MANIFEST -- licence manifest for fetched third-party inputs
+# SPDX-License-Identifier: Apache-2.0
+#
+# Every third-party input used by this repository's tests and benchmarks
+# (programs, test suites, benchmarks, generators and their runtime headers)
+# has exactly one record here. Nothing listed here is committed to this
+# repository: it is fetched at test time, at the pinned revision, and
+# checked against the sha256 checksums below. CI redistributes nothing.
+#
+# This file is also the machine-readable input of bench/fetch.sh, which is
+# why the format is strict.
+#
+# FORMAT
+#   - Lines starting with '#' and blank lines are ignored.
+#   - A record starts with a line "[name]". The name is [a-z0-9-]+ and is
+#     also the record's cache directory: .cache/bench/<name>/.
+#   - Every other line is "key: value". Keys marked (*) may repeat.
+#       upstream:          canonical project URL
+#       revision:          pinned revision (git commit, or release version)
+#       licence:           SPDX licence expression of the files selected
+#       licence-evidence:  (*) where the licence is stated upstream, at the
+#                          pinned revision, and how it was checked
+#       redistributed:     what this repository or CI redistributes
+#       used-by:           which harness in this repository uses it
+#       fetch:             (*) "<sha256> <dest> <url>": download <url> to
+#                          .cache/bench/<name>/<dest>; refuse unless its
+#                          sha256 is <sha256>
+#       unpack:            (*) "<dest>": extract the fetched archive <dest>
+#                          (.tar.gz or .zip) into a fresh directory
+#                          .cache/bench/<name>/unpacked/. fetch.sh
+#                          re-extracts the (checksummed) archives on every
+#                          run, including --verify-only, and refuses unless
+#                          the cached tree is identical to the extraction,
+#                          so every extracted file used is verified
+#       select:            (*) "<sha256> <path>": a file from the unpacked
+#                          archive, relative to unpacked/, whose sha256 is
+#                          also recorded (licence files, main sources);
+#                          fetch.sh verifies it after unpacking
+#       note:              (*) free text
+#   - <dest> and <path> are relative paths without "..".
+#
+# Checksums were computed on first download (December 2026) and, where
+# upstream publishes a checksum, compared with it (recorded under note).
+
+[coremark]
+upstream: https://github.com/eembc/coremark
+revision: git 1f483d5b8316753a742cbf5590caf5bd0a4e4777 (main, 2025-05-01)
+licence: Apache-2.0
+licence-evidence: LICENSE.md at the revision: the "COREMARK ACCEPTABLE USE AGREEMENT" (EEMBC trademark terms) followed by the full Apache License 2.0 text. GitHub's licence detector reports NOASSERTION because of the trademark preamble; read by hand.
+redistributed: nothing; fetched at test time by bench/fetch.sh
+used-by: bench/run.py workload "coremark"
+note: Built unmodified, by passing paths to the compiler (no upstream Makefile is run). Published CoreMark scores must come from an unmodified copy following its run and reporting rules (README.md "Run Rules"); see docs/BENCHMARKS.md.
+fetch: 9577b9c846f61fd69a0d8ac965998c6450c7d8969f71f0bb4a931b91aebad28a LICENSE.md https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/LICENSE.md
+fetch: 5581fb67dc1609cbd1865f150dbcb1050d96c602987792456850eb96eb0dd08c README.md https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/README.md
+fetch: 42642b9a06c7ed2b3bd9eda971b7c3868c4f5d27bf7ef6c4bba11291a0c2598a coremark.h https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/coremark.h
+fetch: ca00e4e010ece47d7f040cb92aa50a95345a00d3171b59d088f6b243be06ce7b core_list_join.c https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/core_list_join.c
+fetch: 17884c93c5b94378eb0ff02b4df3725756cf2addb9b8cbcaa6200a4649ff5ca7 core_main.c https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/core_main.c
+fetch: ecdff717b5a5c4907d221a606760e25499899cbf617582c05d40db71c91351e4 core_matrix.c https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/core_matrix.c
+fetch: f4b84bb0a3452c45a4daa664ab502bfdccbd31cb57d93e9ac490c60937717a4e core_state.c https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/core_state.c
+fetch: a3fbfcb9bb943b638624b8ece01c5836dd56a96d7bcde2697b248d077447327f core_util.c https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/core_util.c
+fetch: f2b48f062058d528a5907e339ffd05d98f64d59e7c40d500fe05563eb5247ad0 posix/core_portme.c https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/posix/core_portme.c
+fetch: a40e90ef4c5a5626d438afee1f8da628c2800105d4c3b5318e8810b34be554f2 posix/core_portme.h https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/posix/core_portme.h
+fetch: 1dc67b5c1b9c773cccc740b911d708333d3bf154c3313f77b8a52e18209eda59 posix/core_portme_posix_overrides.h https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/posix/core_portme_posix_overrides.h
+fetch: 25a50c96fe353523a331f3589fcda1702d6b622c94428df7766dee3e068940fb posix/core_portme.mak https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/posix/core_portme.mak
+
+[embench-iot]
+upstream: https://github.com/embench/embench-iot
+revision: git 09c2ed8c3b7008c95d08b038de4a3f6dc103ed70 (master, 2026-02-13)
+licence: MIT AND Apache-2.0 (per workload, see below)
+licence-evidence: per-file SPDX-License-Identifier headers at the revision: src/md5sum/md5.c "MIT" (also "Licensed under MIT" in its header comment, origin gist.github.com/creationix/4710780); src/tarfind/tarfind.c "MIT"; src/depthconv/depthconv.c "Apache-2.0". The repository's COPYING is GPL-3.0 and every other workload and every support file (support/*, examples/*/boardsupport.*) at this revision is SPDX "GPL-3.0-or-later"; none of those is fetched.
+redistributed: nothing; fetched at test time by bench/fetch.sh
+used-by: bench/run.py workloads "embench-md5sum", "embench-tarfind", "embench-depthconv"
+note: Only the three permissively licensed workloads are selected. They are linked with this repository's own harness (bench/embench/support.h, bench/embench/harness.c, Apache-2.0, original work written against the call interface the workloads use), not with Embench's GPL support files.
+note: The embench-1.0 tag (0466a18e) was considered and rejected: every workload in it is GPL-3.0-or-later.
+fetch: 3c3099e7c092d71a81f14eae5322365afdb2aae1f3d84ff23a41e4ec0b74176a COPYING https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/COPYING
+fetch: 59c2d7bb48faae3cf16dbd3330800dc544e86c1562ec3bebbcb177a6e761c3cf src/md5sum/md5.c https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/src/md5sum/md5.c
+fetch: 169eceee1116a517dd39403aeab4b48335e7d8577ea65fdfdb17bec1f56e6547 src/tarfind/tarfind.c https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/src/tarfind/tarfind.c
+fetch: a6aadf6e0741922d4b32b8a7821cbea64f9eae00ca8cb8603b1586ec49c94bad src/depthconv/depthconv.c https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/src/depthconv/depthconv.c
+
+[benchmarksgame]
+upstream: https://salsa.debian.org/benchmarksgame-team/benchmarksgame
+revision: git 40296663ed350d5fe4a6ab5e367bab61cb77c219 (master, 2025-03-07)
+licence: BSD-3-Clause
+licence-evidence: LICENSE.md at the revision (revised BSD, 3 clauses, "Copyright 2004-2008 Brent Fulgham, 2005-2024 Isaac Gouy"); inside public/download/benchmarksgame-sourcecode.zip, LICENSE and a per-benchmark <benchmark>/LICENSE with the same 3-clause text (checksums below). Programs are contributed under these terms (website page public/license.html).
+redistributed: nothing; fetched at test time by bench/fetch.sh
+used-by: bench/run.py workloads "bg-nbody", "bg-fannkuchredux", "bg-spectralnorm", "bg-mandelbrot", "bg-fasta", "bg-binarytrees"
+note: Selected programs are the scalar, single-threaded C versions: no pthreads, OpenMP, fork, SIMD intrinsics, vector extensions or __builtin calls, and no external libraries (checked by grep over every .gcc program in the zip).
+note: The *-output.txt files are the upstream reference outputs at the small sizes the site documents; bench/run.py compares each program's output at that size byte for byte.
+fetch: e5dd0024dd43d92434808c8e1df3c09870a2832744283232aa1dc16c737237b1 LICENSE.md https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/LICENSE.md
+fetch: aabcf6726cdc14f0f45b99e5daba48584f94bbb48883fd3711a1d040474d1cb4 benchmarksgame-sourcecode.zip https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/benchmarksgame-sourcecode.zip
+fetch: 76de83d6d51a74f82828547423f516e7815cfe8cfea6290a2831aa173f806de7 nbody-output.txt https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/nbody-output.txt
+fetch: 2dc0a3cd4a547ba69389f97f3b447bd4d487fe6216c3cacd2f9bf8c908dc127f fannkuchredux-output.txt https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/fannkuchredux-output.txt
+fetch: a95e11fa07f7b196ef488e73f67afbbbc16cf6a2c6de5f8d54ea49821fe604e6 spectralnorm-output.txt https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/spectralnorm-output.txt
+fetch: 97610473750700638fc63d13cfa49d339b67c18e7f26b3f9c9acb61e746472d5 mandelbrot-output.txt https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/mandelbrot-output.txt
+fetch: 62d1e8d0df7938d2aefda9a37887e0389231ea72c099c29a51afb6edca1bdc73 fasta-output.txt https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/fasta-output.txt
+fetch: b7f92c56b5d8aeb0a4d698842d1d87a57b4909865c3c84e5e10313e16663c3cb binarytrees-output.txt https://salsa.debian.org/benchmarksgame-team/benchmarksgame/-/raw/40296663ed350d5fe4a6ab5e367bab61cb77c219/public/download/binarytrees-output.txt
+unpack: benchmarksgame-sourcecode.zip
+select: 5bb4ce0a63be9ab37cd2e162375e4075535d341c18b3ca18d5cf3e4e07b7d010 LICENSE
+select: 97dcdfb027430b29c73e6b2eadec75a0cb898050fe45770083db3e5207e2dcff nbody/LICENSE
+select: 97dcdfb027430b29c73e6b2eadec75a0cb898050fe45770083db3e5207e2dcff fannkuchredux/LICENSE
+select: ccddb3b088a98bac79496da794178a265dca0fd6aa4befee753464872672f136 spectralnorm/LICENSE
+select: 97dcdfb027430b29c73e6b2eadec75a0cb898050fe45770083db3e5207e2dcff mandelbrot/LICENSE
+select: 97dcdfb027430b29c73e6b2eadec75a0cb898050fe45770083db3e5207e2dcff fasta/LICENSE
+select: 97dcdfb027430b29c73e6b2eadec75a0cb898050fe45770083db3e5207e2dcff binarytrees/LICENSE
+select: 6c7a44f4f242b8aafb2e72c1814f67c5568b3815abe0a19a005fe20645a03676 nbody/nbody.gcc
+select: d109b20a1ef2dcc601d3fc3dca2b7d06f423b72d3a0fa650afb4cef5fa8e9a18 fannkuchredux/fannkuchredux.gcc
+select: 5ae8e0c4d2cb97b744d682e4e974a22b727b5209ecc3293d4d1581ccf86d7574 spectralnorm/spectralnorm.gcc-8.gcc
+select: c785a5031762cb7818d4b3ca595dbce90c68279763aebd5625c0ef4956943246 mandelbrot/mandelbrot.gcc-8.gcc
+select: 628b37687acb8ae008116ed7dbbaf001308ee46de5367c60eb4743301de596ff fasta/fasta.gcc
+select: 730e4c677c1913d48d81535890070c6ca04b9768fc5edccb7600d1d251ea15ea binarytrees/binarytrees.gcc
+
+[sqlite]
+upstream: https://www.sqlite.org
+revision: release 3.55.0 (sqlite-amalgamation-3550000.zip and the matching sqlite-src-3550000.zip)
+licence: blessing
+licence-evidence: sqlite-src-3550000/LICENSE.md ("SQLite Is Public Domain"; covers src/, test/ and everything that ends up in sqlite3.c/sqlite3.h); public-domain header comment ("The author disclaims copyright to this source code") in sqlite3.c, sqlite3.h and test/speedtest1.c; https://sqlite.org/copyright.html. SPDX id "blessing" is the SQLite blessing/public-domain dedication.
+redistributed: nothing; fetched at test time by bench/fetch.sh
+used-by: bench/run.py workload "sqlite-speedtest1" and the compile-time measurement on sqlite3.c
+note: sqlite.org publishes SHA3-256 checksums on its download page; they match: amalgamation d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214, src 1f452f4ec87773effe57e6cb21a437383b90837d4ad68873de3cecca3c193f0f.
+note: Only test/speedtest1.c and LICENSE.md are used from the source release.
+fetch: c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782 sqlite-amalgamation-3550000.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+fetch: 253298b330bb5c78035db3334610b7aad3f03f92f6079a667ab22d58e3c91a8f sqlite-src-3550000.zip https://www.sqlite.org/2026/sqlite-src-3550000.zip
+unpack: sqlite-amalgamation-3550000.zip
+unpack: sqlite-src-3550000.zip
+select: d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a sqlite-amalgamation-3550000/sqlite3.c
+select: 40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6 sqlite-amalgamation-3550000/sqlite3.h
+select: e071ce555da9f0de59645fceab9a599fcb83e5b09d06d5efc9d9e5c88c3f2c16 sqlite-src-3550000/test/speedtest1.c
+select: c9053892d578840a196d588ff68baa9bc0f5240eb215fb9cf91cd6b0b3209305 sqlite-src-3550000/LICENSE.md
+
+[lua]
+upstream: https://www.lua.org
+revision: release 5.4.9 (lua-5.4.9.tar.gz, released 2026-08-10)
+licence: MIT
+licence-evidence: lua-5.4.9/doc/readme.html section "License" (MIT licence text, "Copyright 1994-2026 Lua.org, PUC-Rio"); copyright notice at the end of lua-5.4.9/src/lua.h.
+redistributed: nothing; fetched at test time by bench/fetch.sh
+used-by: bench/run.py workloads "lua-*" (the interpreter is built from src/*.c except luac.c; the Lua scripts run are this repository's own bench/lua/*.lua)
+note: The build uses 33 src/*.c files and the headers beside them; all are verified by re-extraction from the checksummed tarball (see "unpack" above), not only the two selected files.
+note: lua.org publishes the sha256 of the tarball on https://www.lua.org/ftp/; it matches.
+fetch: 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6 lua-5.4.9.tar.gz https://www.lua.org/ftp/lua-5.4.9.tar.gz
+unpack: lua-5.4.9.tar.gz
+select: 760d00c8b494ec2f170bcdd969e36b038027b0288232c60e15ffa6b0d784e9c7 lua-5.4.9/doc/readme.html
+select: 06138352a12f0710bc214eb3a2e134889979cadc9a7a761a4e43dafa926419af lua-5.4.9/src/lua.h
+
+# RETAINED TEST CASES
+#
+# Minimised regression cases derived from third-party programs, kept in this
+# repository, each with: the file in this repository, the record above it
+# was derived from (or the upstream URL and revision), the upstream file and
+# lines, the licence, and how it was minimised.
+#
+# (none yet)
