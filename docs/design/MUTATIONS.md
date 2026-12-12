@@ -136,4 +136,20 @@ x64-extcall-above-top`: killed, 33 s; the whole list without `--full`:
 |---|---|---|---|---|
 | `x64-extcall-above-top` | X64 | `Step.extCall`: drop `rsp + 8 ≤ top`, so a return slot above the stack over mapped data (a global) is accepted, and the free stack of the environment's return reaches above `top` (the semantics before review 9) | TargetTests `extCall_needs_stack_slot` | CodegenProof |
 
+
+Tenth review, target side (`scripts/mutation-check.sh -j 4 --full
+lift-read-unchecked lift-write-unchecked`: 2/2 killed, 10 s; the whole list
+without `--full`: 33/33 killed, 81 s). The spike's
+`Image.perms` grants every read and write, so before these tests nothing
+checked that `Out` consults the read and write permissions; the tests use
+permissions that refuse them. The "also rejected" files only fail to match
+the changed arity of the mutated constructor in their proofs (as
+`Lift.lean`'s own proofs would, adjusted by the mutation); no other proof
+or test rejects the change of meaning.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lift-read-unchecked` | Lift | `Out.readOk`: no `P.read span` premise, so a refused read may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `read_refused` | CodegenProof/Wp, Target/Loaded (arity only) |
+| `lift-write-unchecked` | Lift | `Out.writeOk`: no `P.write span` premise, so a refused write may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `write_refused` | CodegenProof/Wp, Target/Loaded (arity only) |
+
 Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).

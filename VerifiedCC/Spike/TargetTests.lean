@@ -41,7 +41,13 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   stack aligned, the direction flag clear and the eight bytes at `rsp`
   mapped (say, as a global), but `rsp` above `top`, the machine is stuck:
   no `extCall`, so the environment never gets a free stack reaching above
-  `top` (ninth review).
+  `top` (ninth review);
+* `read_refused`, `write_refused`: under permissions that refuse every
+  read (resp. write), a read (resp. write) check has exactly one outcome,
+  the fault `noRead` (resp. `noWrite`), never the successor state of its
+  continuation. The spike's `Image.perms` grants every read and write, so
+  nothing else checks that the lifting consults these permissions (tenth
+  review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -219,5 +225,41 @@ theorem extRet_slot_rewritten (I : Image) (s : MachineState) (sv : Saved) (ra : 
       have h1 := load64_low hload
       rw [byte_insert_self _ sv.rsp.toNat_lt] at h1
       exact hb (Option.some.inj h1)
+
+/-! ### Refused accesses (tenth review) -/
+
+/-- An address space that permits no read, every write and every
+instruction fetch. -/
+def noReadPerms : Perms := ⟨fun _ => False, fun _ => True, fun _ => True⟩
+
+/-- An address space that permits every read and instruction fetch and no
+write. -/
+def noWritePerms : Perms := ⟨fun _ => True, fun _ => False, fun _ => True⟩
+
+/-- **A refused read faults and does not continue.** Under permissions
+that refuse every read, a read check whose continuation would give the
+state `s` has exactly one outcome, the fault `noRead` of its span: never
+`.next s`. -/
+theorem read_refused (s : MachineState) (span : Std.Rco Kraken.AddressBound) (o : Outcome MachineData) :
+    Out noReadPerms (.require_read_access span fun _ => .done s) o ↔ o = .fault (.noRead span) := by
+  constructor
+  · intro h
+    -- Not by constructor arity: whatever the premises of `readOk`, its
+    -- case must be refuted from the refused permission.
+    cases h <;> first | rfl | simp_all [noReadPerms]
+  · rintro rfl; exact .readBad fun h => h
+
+/-- **A refused write faults and does not continue.** Under permissions
+that refuse every write, a write check whose continuation would give the
+state `s` has exactly one outcome, the fault `noWrite` of its span: never
+`.next s`. -/
+theorem write_refused (s : MachineState) (span : Std.Rco Kraken.AddressBound) (o : Outcome MachineData) :
+    Out noWritePerms (.require_write_access span fun _ => .done s) o ↔ o = .fault (.noWrite span) := by
+  constructor
+  · intro h
+    -- Not by constructor arity: whatever the premises of `writeOk`, its
+    -- case must be refuted from the refused permission.
+    cases h <;> first | rfl | simp_all [noWritePerms]
+  · rintro rfl; exact .writeBad fun h => h
 
 end VerifiedCC.Spike.TargetTests
