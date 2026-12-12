@@ -37,6 +37,14 @@ def Overlap (b₁ b₂ : Block) : Prop :=
   (match b₂.died with | none => True | some d => b₁.born < d) ∧
   (match b₁.died with | none => True | some d => b₂.born < d)
 
+/-- Block `b` of the initial memory `m₀` is reachable from an exported
+global: it is one, or a pointer fragment stored in a reachable block points
+into it. -/
+inductive ExportReach (P : Prog) (genv : String → Option BlockId) (m₀ : Mem) : BlockId → Prop
+  | root {g b} : g ∈ P.globals → g.exported = true → genv g.name = some b → ExportReach P genv m₀ b
+  | frag {b' blk' i p j b} : ExportReach P genv m₀ b' → m₀.blocks b' = some blk' → i < blk'.size →
+      blk'.contents i = .frag p j → Mem.Reachable.PtrBlock (m₀.norm p) b → ExportReach P genv m₀ b
+
 /-- The conditions on initial states, before any step.
 
 `m₀` holds the objects with static storage duration (all alive): exactly
@@ -117,6 +125,11 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   environment legitimately read the object while the source classed the
   read as a contract violation. -/
   closed : ∀ b blk, Mem.Reachable m₀ [] b → m₀.blocks b = some blk → blk.exposed = true
+  /-- And nothing more is exposed: the initial exposure is the least closed
+  set containing the exported globals. A private global that no exported
+  global reaches starts unexposed, so an integer-to-pointer cast cannot find
+  it before the unit has run. -/
+  least : ∀ b blk, m₀.blocks b = some blk → blk.exposed = true → ExportReach P genv m₀ b
 
 -- `bridge` and `initRel_example` are stated and proved in `VerifiedCC.Spike.Bridge.Proof`.
 

@@ -730,5 +730,7 @@ theorem initRel_example (fs : List (String × Func)) :
     · cases hp
     · simp only [exMem] at hb'; split at hb' <;> cases hb'
       simp only [exBlock] at hc; split at hc <;> cases hc
+  · intro b blk hb _; simp only [exMem] at hb; split at hb <;> cases hb
+    rename_i h _; subst h; exact .root (g := exGlobal) (by simp) rfl rfl
 
 end VerifiedCC.Spike.Bridge

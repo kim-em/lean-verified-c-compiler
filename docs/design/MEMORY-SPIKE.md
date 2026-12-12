@@ -213,7 +213,11 @@ its loader address. This is the fixed point `ExposeClosure` reaches at
 every transfer of control (its `done` condition with no roots), so the
 initial wait state is like any other: the environment can follow an
 exported pointer to a private static object before the unit runs, and the
-source sees that object's bytes.
+source sees that object's bytes. Conversely, the initial exposure is the least
+such set (`InitRel.least`): every exposed block is reachable from an
+exported global through pointer fragments (`ExportReach`), so a private
+global that no exported global reaches starts unexposed and an
+integer-to-pointer cast cannot find it before the unit has run.
 
 ### Environment contract violations
 PLAN.md's theorems quantify over environments that keep their contracts.
@@ -361,3 +365,9 @@ Third review of the spike (PR #6):
   `IntToPtr.two` pick the ending object and the zero-sized one, so a load
   that the two-candidate rule resolves to the nonempty global was UB.
   Globals must now have a positive size (`InitRel.positive`).
+* `InitRel` required the exported globals to be exposed and exposure to be
+  closed, but allowed more: an unexported global with no pointer to it
+  could start exposed at its loader address, and `IntToPtr` could then give
+  provenance to a guessed address before the unit ran. The initial exposure
+  is now the least closed set containing the exported globals
+  (`InitRel.least`, `ExportReach`).
