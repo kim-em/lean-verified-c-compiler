@@ -65,8 +65,12 @@ are written to be read.
   behaviour is permitted if it equals a source behaviour, or if it
   extends a trace after which the source reaches UB or `envBad`, or if
   it is a permitted fault after a trace the source can also produce.
-  Stuck target states (`LTS.Stuck`, `:83`) are permitted only after
-  source UB or `envBad`.
+  `Beh.Improves` alone also permits a stuck target behaviour
+  (`LTS.Stuck`, `:83`) equal to a stuck source behaviour; for the spike,
+  `spike_no_stuck` (above) shows that the source never gets stuck, so
+  under the hypotheses of `spike_correct` a stuck target behaviour is
+  possible only after a prefix of its trace after which the source
+  reaches UB or `envBad`.
 - **Kraken's x86-64 model**, at the commit pinned in `lakefile.toml`
   and `docs/TOOLCHAIN.md:25`. `Executable.step` is the meaning of every
   instruction of the unit. PLAN.md (*Components*) treats Kraken as
@@ -78,18 +82,19 @@ are written to be read.
     (`:76`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCC/Target/X64.lean`. The open process: `Image`, the
-    permissions `Image.perms` (`:113`), the guard rule (`GuardFault`
-    `:212`, `StackOp` `:236`, `ImplicitStackFault` `:266`,
-    `StackFaultAt` `:279`), and the steps `Step` (`:299`).
+    permissions `Image.perms` (`:125`), the fetch rule (`Fetch`, `:141`),
+    the guard rule (`GuardFault` `:238`, `StackOp` `:262`,
+    `ImplicitStackFault` `:292`, `StackFaultAt` `:305`), and the steps
+    `Step` (`:325`).
 
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:302–344`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:325–368`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
-- **Returns** (`extRet`, `:322`). The environment returns only to the
+- **Returns** (`extRet`, `:346`). The environment returns only to the
   return address the unit pushed: `extCall` saves the eight bytes at
   `rsp` in the pending `ext` frame, `extRet` resumes there, and it
   requires the return slot to still hold that address after the
@@ -97,17 +102,17 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   `rbx, rbp, r12–r15`, and sets `rsp` to the call's `rsp + 8`. It
   leaves the direction flag clear and the result in `rax`. Every other
   register and flag is arbitrary.
-- **Memory** (`EnvMem`, `:157`; `Accesses`, `:148`). The environment may
+- **Memory** (`EnvMem`, `:180`; `Accesses`, `:171`). The environment may
   overwrite anything in the free stack below the pending call's `rsp`
-  (`bound`, `:199`). Beyond that it makes only the reads and writes it
+  (`bound`, `:222`). Beyond that it makes only the reads and writes it
   reports, and they hit mapped bytes. It never maps or unmaps a byte
   (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
   the code is not data memory (below).
-- **Calls in** (`callIn`, `:330`). The environment calls only exported
+- **Calls in** (`callIn`, `:354`). The environment calls only exported
   functions, with at most six integer arguments in registers. It gives
   an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
   with the return address `envRet` on top and the direction flag clear.
-- **Calls out** (`extCall`, `:312`). The unit's side of the convention is
+- **Calls out** (`extCall`, `:336`). The unit's side of the convention is
   not assumed. Its stack alignment, direction flag and return slot (mapped,
   and inside the stack `[stackLo, top)`) are premises of the step, so the
   proof checks them for the compiled code. Because the slot is inside the
@@ -117,7 +122,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
 - **Not modelled:** concurrency, signals, MMIO, memory-mapping changes,
   and control transfers outside these rules (for example `longjmp`).
 
-## 3. The loader assumption `Loaded` (`X64.lean:136`)
+## 3. The loader assumption `Loaded` (`X64.lean:159`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -125,14 +130,14 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:137`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
-| `codeHi` (`:138`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
-| `guard` (`:139`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:140`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
-| `top` (`:141`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
-| `last` (`:142`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes |
-| `codeSep` (`:143`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:144`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `code` (`:160`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
+| `codeHi` (`:161`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
+| `guard` (`:162`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:163`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
+| `top` (`:164`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
+| `last` (`:165`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes |
+| `codeSep` (`:166`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:167`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
 
 The fields marked "no" are not needed by the current proof. They are
 still hypotheses, because they make the target semantics describe a real
@@ -217,9 +222,15 @@ every hypothesis for a small program and image (`tiny_loaded`,
   (`GuardFault`), made by a stack access (`StackFaultAt`). The rule is in
   `docs/TARGET-SEMANTICS.md`, and its checks are in
   `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. Any
-  other fault, and an unmapped return slot, or one outside the stack, at
-  an external call, leaves the machine stuck, which counts against the
-  compiler.
+  other fault, a directive at `pc` outside the code (`Fetch`), and an
+  unmapped return slot, or one outside the stack, at an external call,
+  leave the machine stuck, which counts against the compiler:
+  `Beh.Improves` alone accepts a stuck target run when the source run is
+  equally stuck or reaches UB or `envBad` after a prefix of its trace, so
+  the guarantee is `spike_no_stuck` (above): under the hypotheses of
+  `spike_correct`, a machine behaviour `.stuck tr` is possible only when
+  the source reaches UB or an environment contract violation after a
+  prefix of `tr`.
 - **Only after a matching prefix.** `Beh.Improves` allows a target
   fault only after a trace the source can also produce
   (`Behaviour.lean:121`). `spill_exhaustion_end_to_end`

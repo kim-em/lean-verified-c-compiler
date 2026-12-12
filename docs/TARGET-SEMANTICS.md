@@ -40,7 +40,9 @@ integer-argument counts (at most six in the spike), the exported
 functions, the label `envRet` of the environment's return address, the
 code range `[codeLo, codeHi)` (execute permission: a fetch span
 `[lower, upper)` may execute when `codeLo ≤ lower ≤ upper ≤ codeHi` as
-unsigned addresses, so a span that wraps around `2^64` is refused), and the stack
+unsigned addresses, so a span that wraps around `2^64` is refused; a
+directive whose size wraps all the way round has an empty span, which only
+`Fetch`, below, refuses), and the stack
 `[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`. Every mapped
 byte of data memory is readable and writable. Code is not in data memory
 (the loader assumption below).
@@ -83,9 +85,24 @@ registers and `rsp` at the call, `ra` the return address in the slot at
 
 Steps:
 
-- **exec.** At a `pc` that is not a boundary label and holds a sized
-  directive, take any `next` outcome of `Executable.step`.
-- **guard.** An unmapped load or store whose first unmapped byte is in the
+- **exec.** At a `pc` that is not a boundary label and whose directives
+  may be fetched (`Fetch I pc`), take any `next` outcome of
+  `Executable.step`. `Fetch I pc` holds when some directive at `pc` has a
+  nonzero size and every directive at `pc` lies inside the code, its extent
+  computed on natural numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`.
+  Kraken checks execute permission on the span `[pc, pc + size)` with the
+  end computed modulo `2^64`, so without the check a directive whose size
+  is a nonzero multiple of `2^64` (a raw image can declare a NOP of size
+  `2^64`) has the empty span `[pc, pc)`, which execute permission grants,
+  and its step returns to `pc`: a silent self-loop. With it (and
+  `codeHi < 2^64`) every directive at `pc` is shorter than `2^64`, so its
+  span does not wrap and is the span execute permission checks. Compiled
+  images satisfy it from the layout's code range (`hcode` of
+  `compile_correct`). (Eleventh spike review: `exec` and `guard` required
+  only a sized directive, and the wrapped NOP satisfied `Loaded` and
+  stepped to itself; `wrapNop_no_step` in `Spike/TargetTests.lean` checks
+  that it now has no step.)
+- **guard.** At a `pc` as for **exec**, an unmapped load or store whose first unmapped byte is in the
   guard, by a stack access, steps to `fault`. The first unmapped byte of an
   `n`-byte access at `a` is the least `a + i` (`i < n`, modulo `2^64`, as
   Kraken addresses bytes) not mapped in the memory the access saw
@@ -192,10 +209,26 @@ Steps:
   `retOut rax` and wait.
 
 Anything else leaves the machine stuck: another fault (including a guard
-access by an instruction that is not a stack access), an unimplemented
-instruction or data executed, `pc` at an address with only labels or no
-directive, a broken calling convention. Stuck target states count against
-the compiler (`Beh.Improves` admits them only after source UB).
+access by an instruction that is not a stack access, and a fetch execute
+permission refuses), an unimplemented instruction or data executed, `pc`
+at an address with only labels or no directive, a directive at `pc` that
+does not lie inside the code (`Fetch`), a broken calling convention. A
+directive whose extent leaves the code is stuck rather than a fault: the
+only fault outcome is a witnessed stack exhaustion, which the theorem
+permits, whereas such a directive is a malformed image that the compiler
+must never produce, and a stuck state is what the theorem rules out.
+
+Stuck target states count against the compiler, but `Beh.Improves` alone
+does not exclude them: it accepts a target `.stuck tr` when the source
+behaviour is the same `.stuck tr`, or when the source reaches UB or an
+environment contract violation (`envBad`) after a prefix of `tr`. The
+guarantee is `EndToEnd.spike_no_stuck`: under the hypotheses of
+`spike_correct` (a successful compilation, the image laid out from its
+output with its code inside `[codeLo, codeHi)`, `Loaded I s₀`, the initial
+memories related), every machine behaviour is permitted by a source
+behaviour that is not `.stuck` (the source never gets stuck), so a machine
+behaviour `.stuck tr` is possible only when the source reaches UB or an
+environment contract violation after a prefix of `tr` (`BadAfter`).
 
 The final states are `wait s []`: the environment has control and no call
 is pending.

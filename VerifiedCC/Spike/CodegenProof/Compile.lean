@@ -246,10 +246,21 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     · rw [henv, haddr hje] at h; exact ⟨_, _, hje, hje1, (Option.some.inj h).symm⟩
     · obtain ⟨j, hj, hj1⟩ := hstub g n hg
       rw [haddr hj] at h; exact ⟨_, _, hj, hj1, (Option.some.inj h).symm⟩
-  refine ⟨out.code.toExecutable.addrOf je, ⟨hexe, fun k hk => ?_, fun k i hk hi => ?_⟩, hsl, hguard, htop,
+  refine ⟨out.code.toExecutable.addrOf je, ⟨hexe, fun k hk => ?_, fun k hk => ?_, fun k i hk hi => ?_⟩, hsl, hguard, htop,
     fun f fn hf => by rw [hov, hframe, hf], fun f fn hf => funcAt_of hc L hga hf,
     fun g n h => by rw [hext]; exact lookup_of_mem hnd h, fun g n h => (hstub g n h).elim fun j hj => ⟨j, hj.1⟩,
     fun g g' n n' hg hg' h => ?_, by rw [henv]; exact haddr hje, fun g n hg h => ?_, hexp⟩
+  · obtain ⟨h1, h2, h3⟩ := hcode
+    have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
+    have hle := out.code.toExecutable.sizeBefore_le (k + 1)
+    rw [Kraken.Program.map_size_toExecutable_eq] at hle
+    have hsucc := out.code.toExecutable.sizeBefore_succ (n := k)
+      (c := {directive := out.code[k], size := l.size k}) (by simp [Kraken.Layout.apply_getElem?, hk])
+    dsimp only at hsucc
+    show I.codeLo ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
+      (out.code.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
+    rw [toNat_addrOf hlt]
+    omega
   · obtain ⟨h1, h2, h3⟩ := hcode
     have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
     have hle := out.code.toExecutable.sizeBefore_le (k + 1)

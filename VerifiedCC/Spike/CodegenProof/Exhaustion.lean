@@ -197,7 +197,7 @@ theorem spill_exhausts :
       | none => rfl
       | some => rw [hx] at h; cases h
     have hf := (only_fault (I := spillImage) (s := ⟨d1, spillCode.toExecutable.addrOf 2⟩) rfl hk2 rfl
-      (hG.plain 2 _ hk2) stackInstr_probe [.env sv]
+      (hG.plain 2 _ hk2) (hG.inCode 2 (lt_length hk2)) stackInstr_probe [.env sv]
       (wp_probe_none (hG.perm hk2) (mapM_none_of (k := 0) (by decide) (by simpa [hr1] using hb)) hlast
         (by simp only [GuardFault]
             exact firstUnmapped_base (by decide) (by rw [hr1]; exact hb) (by rw [hr1]; decide)))).2
