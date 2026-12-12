@@ -97,11 +97,29 @@ calling a non-exported function, breaks the contract and the source goes
 everything reachable from the passed values and from exposed memory is
 exposed (`ExposeClosure`).
 
+On the flat machine the environment behaves as System V code does. It calls
+in with a 16-byte-aligned stack pointer of its choice, at or below the
+wait-state stack pointer (and below a pending external call's pad and
+return address); returning hands control back at the wait-state stack
+pointer. Whenever it has control it may use the free stack below that
+bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
+anything afterwards (the mapping is unchanged). Reading or writing reserved
+stack bytes, or calling a non-exported function or with the wrong arity,
+is a contract violation (`Flat.wrong`), as in the source.
+
 ### Finite stack
 The flat machine's stack grows down from `sp₀` to `stackLo`; an object
 that would reach below `stackLo` probes the guard and faults. A fault is a
 permitted target behaviour only after a trace the source can also produce
 (`Beh.Improves`).
+
+Each call reserves the compiled function's frame (`Layout.overhead f`
+bytes: return address, saved registers, spills) below the 16-byte-aligned
+stack pointer, `frameBase sp - overhead f`, and faults (`callFault`,
+`callInFault`) if that reaches the guard. These bytes, and the 16 bytes
+below the stack pointer of a pending external call, are reserved for the
+code generator: a program load or store touching them is undefined
+(`Flat.wrong`). The bridge shows that they never hold a live object.
 
 ## Exercised by the spike (PLAN.md list)
 
@@ -131,3 +149,24 @@ permitted target behaviour only after a trace the source can also produce
 * Releasing a scope must leave no live block in the freed region; this
   relies on alignment (padding cannot hold a block start) and on size-0
   blocks never lying strictly inside the stack.
+* Frames at function boundaries (overhead, environment-chosen stack
+  pointer, environment use of the free stack, reserved bytes) needed these
+  extra conditions, each met by a real process:
+  * frame overheads are multiples of 8 (otherwise `scope` objects in the
+    callee are misaligned, and a revealed address is one the source cannot
+    choose);
+  * `stackLo ≤ sp₀`, and no initial object lies within 16 bytes below
+    `stackLo` (the guard page): an external call made with the stack nearly
+    exhausted has its reserved pad partly below `stackLo`, and an object
+    there that the environment legitimately reads would make the flat
+    machine go wrong where the source does not;
+  * a callback during an external call must start below that call's pad
+    (`envTop`). With `sp' ≤ sp` only, a callee with 8 bytes of overhead
+    would place a `scope` object inside the pad, and a store to it would be
+    undefined on the flat machine but defined in the source.
+* The invariant keeps live blocks out of `[stackLo - 16, sp)` and out of
+  each activation's frame overhead (`ContRel.stop`), and records that an
+  activation called in from a pending external call lies below that call's
+  pad (`PadOK`). New live blocks only appear below the current stack
+  pointer (`MemLe.back`).
+

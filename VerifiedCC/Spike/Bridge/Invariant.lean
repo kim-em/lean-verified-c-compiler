@@ -20,12 +20,17 @@ the new stack pointer).
   revealed addresses are target addresses; exposed blocks are revealed;
   blocks whose lifetimes overlap are disjoint in the target; the bytes of
   live blocks are mapped and related; timestamps are consistent; the stack
-  region `[lo, top)` is mapped; no live block lies in `[lo, sp)`; blocks of
-  size zero lie outside `(lo, top)`.
+  region `[lo, top)` is mapped; no live block lies in `[lo - 16, sp)`; blocks
+  of size zero lie outside `(lo - 16, top)`; `lo ≤ sp`.
 * Continuations (`ContRel`): `endScope b` is related to `endScope sp₀` when
   `b` is alive, positive-sized, placed at the stack pointer `sp` of its
-  scope, and `sp₀ = sp + alignUp (size b)`; `stop` to `stop sp` with `sp`
-  the current stack pointer.
+  scope, and `sp₀ = sp + alignUp (size b)`; `stop` to `stop base sp hi`
+  when `sp` (the stack pointer at entry) `≤ hi ≤ base` and no live block
+  meets `[sp, base)` (the frame overhead and alignment padding).
+* Reserved bytes: frame overheads are covered by `ContRel`; a pending
+  external call's pad lies inside the frame of the activation above it
+  (`PadOK`), or, at a wait state, in `[lo - 16, sp)`, which holds no live
+  block (`stackFree` keeps 16 bytes below `lo` clear).
 -/
 
 namespace VerifiedCC.Spike.Bridge
@@ -58,6 +63,10 @@ def LocRel (env : Locals) (env' : FLocals) : Prop := ∀ x, ValRel ta m (env x) 
 
 end Rel
 
+/-- No live block of `m` meets `[lo, hi)`. -/
+def Clear (ta : TA) (m : Mem) (lo hi : Nat) : Prop :=
+  ∀ b blk a, m.blocks b = some blk → blk.alive = true → ta b = some a → a + blk.size ≤ lo ∨ hi ≤ a
+
 /-- The memory invariant. `lo` is the lowest stack address, `top` the
 initial stack pointer, `sp` the current one. -/
 structure Inv (ta : TA) (lo top sp : Nat) (m : Mem) (f : FMem) : Prop where
@@ -75,13 +84,17 @@ structure Inv (ta : TA) (lo top sp : Nat) (m : Mem) (f : FMem) : Prop where
   aliveIff : ∀ b blk, m.blocks b = some blk → (blk.alive = true ↔ blk.died = none)
   mapped : ∀ a, lo ≤ a → a < top → (f a).isSome
   stackFree : ∀ b blk a, m.blocks b = some blk → blk.alive = true → ta b = some a →
-    a + blk.size ≤ lo ∨ sp ≤ a
-  zeroSize : ∀ b blk a, m.blocks b = some blk → ta b = some a → blk.size = 0 → a ≤ lo ∨ top ≤ a
+    a + blk.size + 16 ≤ lo ∨ sp ≤ a
+  zeroSize : ∀ b blk a, m.blocks b = some blk → ta b = some a → blk.size = 0 → a + 16 ≤ lo ∨ top ≤ a
+  loLe : lo ≤ sp
 
 /-- Continuations. `ContRel ta m sp base k k'`: `k'` resumes with stack
-pointer `sp`, and the activation was entered with stack pointer `base`. -/
+pointer `sp`, and the activation returns to stack pointer `base`. Between
+the stack pointer at entry and `base` lies the function's frame overhead
+(and alignment padding), which holds no live block. -/
 inductive ContRel (ta : TA) (m : Mem) : Nat → Nat → Cont → FCont → Prop
-  | stop {sp} : ContRel ta m sp sp .stop (.stop sp)
+  | stop {sp base hi} : sp ≤ hi → hi ≤ base → base % 8 = 0 → Clear ta m sp base →
+      ContRel ta m sp base .stop (.stop base sp hi)
   | seq {sp base s k k'} : ContRel ta m sp base k k' → ContRel ta m sp base (.seq s k) (.seq s k')
   | loop {sp base c body k k'} : ContRel ta m sp base k k' →
       ContRel ta m sp base (.loop c body k) (.loop c body k')
@@ -89,15 +102,20 @@ inductive ContRel (ta : TA) (m : Mem) : Nat → Nat → Cont → FCont → Prop
       ta b = some sp → ContRel ta m (sp + alignUp blk.size) base k k' →
       ContRel ta m sp base (.endScope b k) (.endScope (sp + alignUp blk.size) k')
 
+/-- If the call stack below the activation with continuation `k` is a
+pending external call, the activation's frame lies below that call's pad. -/
+def PadOK (k : FCont) (stk : List FFrame) : Prop :=
+  ∀ x k₁ env s, stk = .pending x k₁ env :: s → k.frame.2 + 16 ≤ k.base
+
 /-- Call stacks. `StackRel ta m top sp stk stk'`: the top frame resumes with
 stack pointer `sp`. -/
 inductive StackRel (ta : TA) (m : Mem) (top : Nat) : Nat → List Frame → List FFrame → Prop
   | nil {sp} : sp ≤ top → StackRel ta m top sp [] []
   | internal {sp base x k k' env env' stk stk'} : ContRel ta m sp base k k' → LocRel ta m env env' →
-      StackRel ta m top base stk stk' →
+      PadOK k' stk' → StackRel ta m top base stk stk' →
       StackRel ta m top sp (.internal x k env :: stk) (.internal x k' env' :: stk')
   | pending {sp base x k k' env env' stk stk'} : ContRel ta m sp base k k' → LocRel ta m env env' →
-      StackRel ta m top base stk stk' →
+      PadOK k' stk' → StackRel ta m top base stk stk' →
       StackRel ta m top sp (.pending x k env :: stk) (.pending x k' env' :: stk')
 
 /-- The fixed facts about the layout. -/
@@ -105,6 +123,7 @@ structure LayoutOK (L : Layout) (top : Nat) : Prop where
   lo_pos : 0 < L.stackLo
   lo_align : L.stackLo % 8 = 0
   top_lt : top < 2 ^ 64
+  ovh_align : ∀ g, L.overhead g % 8 = 0
 
 /-- Globals stay where the layout put them. -/
 def GlobOK (genv : String → Option BlockId) (L : Layout) (ta : TA) (m : Mem) : Prop :=
@@ -114,7 +133,7 @@ def GlobOK (genv : String → Option BlockId) (L : Layout) (ta : TA) (m : Mem) :
 whatever the source does; anything is related to a source in UB. -/
 inductive StateRel (genv : String → Option BlockId) (L : Layout) (top : Nat) : FState → State → Prop
   | run {ta s k k' env env' stk stk' m f sp base} : Inv ta L.stackLo top sp m f → sp % 8 = 0 →
-      GlobOK genv L ta m → ContRel ta m sp base k k' → LocRel ta m env env' →
+      GlobOK genv L ta m → ContRel ta m sp base k k' → LocRel ta m env env' → PadOK k' stk' →
       StackRel ta m top base stk stk' → StateRel genv L top (.run s k' env' stk' f sp) (.run s k env stk m)
   | ret {ta v w stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 → GlobOK genv L ta m →
       ValRel ta m v w → StackRel ta m top sp stk stk' → StateRel genv L top (.ret w stk' f sp) (.ret v stk m)
@@ -144,14 +163,14 @@ theorem le_add_alignUp {x n a : Nat} (hx : x % 8 = 0) (ha : a % 8 = 0) (h : x + 
 theorem ContRel.le {ta : TA} {m : Mem} {sp base : Nat} {k : Cont} {k' : FCont}
     (h : ContRel ta m sp base k k') : sp ≤ base := by
   induction h with
-  | stop => exact Nat.le_refl _
+  | stop h₁ h₂ _ _ => omega
   | seq _ ih | loop _ ih => exact ih
   | endScope _ _ _ _ _ ih => omega
 
 theorem ContRel.aligned {ta : TA} {m : Mem} {sp base : Nat} {k : Cont} {k' : FCont}
     (h : ContRel ta m sp base k k') (hsp : sp % 8 = 0) : base % 8 = 0 := by
   induction h with
-  | stop => exact hsp
+  | stop _ _ h _ => exact h
   | seq _ ih | loop _ ih => exact ih hsp
   | endScope _ _ _ _ _ ih => exact ih (by have := alignUp_mod ‹Block›.size; omega)
 
@@ -159,25 +178,29 @@ theorem StackRel.le {ta : TA} {m : Mem} {top sp : Nat} {stk : List Frame} {stk' 
     (h : StackRel ta m top sp stk stk') : sp ≤ top := by
   induction h with
   | nil h => exact h
-  | internal hk _ _ ih | pending hk _ _ ih => exact Nat.le_trans hk.le ih
+  | internal hk _ _ _ ih | pending hk _ _ _ ih => exact Nat.le_trans hk.le ih
 
 /-! ### Monotonicity of the relations in the memory -/
 
 /-- `m'` extends `m`: the target addresses of existing blocks are unchanged,
 blocks keep their size and exposure, and live blocks placed at or above
-`lo` stay alive. -/
+`lo` stay alive, and every other live block of `m'` was live in `m` or lies
+below `lo`. -/
 structure MemLe (ta ta' : TA) (lo : Nat) (m m' : Mem) : Prop where
   ta_eq : ∀ b, (m.blocks b).isSome → ta' b = ta b
   blk : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
     (blk.exposed = true → blk'.exposed = true)
   alive : ∀ b blk a, m.blocks b = some blk → blk.alive = true → ta b = some a → lo ≤ a →
     ∃ blk', m'.blocks b = some blk' ∧ blk'.alive = true
+  back : ∀ b blk' a, m'.blocks b = some blk' → blk'.alive = true → ta' b = some a →
+    (∃ blk, m.blocks b = some blk ∧ blk.alive = true) ∨ a + blk'.size ≤ lo
 
 namespace MemLe
 variable {ta ta' ta'' : TA} {lo lo' : Nat} {m m' m'' : Mem}
 
 theorem refl (ta : TA) (lo : Nat) (m : Mem) : MemLe ta ta lo m m :=
-  ⟨fun _ _ => rfl, fun _ blk h => ⟨blk, h, rfl, id⟩, fun _ blk _ h ha _ _ => ⟨blk, h, ha⟩⟩
+  ⟨fun _ _ => rfl, fun _ blk h => ⟨blk, h, rfl, id⟩, fun _ blk _ h ha _ _ => ⟨blk, h, ha⟩,
+    fun _ blk _ h ha _ => Or.inl ⟨blk, h, ha⟩⟩
 
 theorem trans (h₁ : MemLe ta ta' lo m m') (h₂ : MemLe ta' ta'' lo m' m'') : MemLe ta ta'' lo m m'' where
   ta_eq b hb := by
@@ -191,9 +214,28 @@ theorem trans (h₁ : MemLe ta ta' lo m m') (h₂ : MemLe ta' ta'' lo m' m'') : 
   alive b blk a h ha hta hlo := by
     obtain ⟨blk', h', ha'⟩ := h₁.alive b blk a h ha hta hlo
     exact h₂.alive b blk' a h' ha' (by rw [h₁.ta_eq b (by simp [h])]; exact hta) hlo
+  back b blk'' a h'' ha'' hta := by
+    rcases h₂.back b blk'' a h'' ha'' hta with ⟨blk', h', ha'⟩ | hlt
+    · obtain ⟨blk₂, h₂', hs, -⟩ := h₂.blk b blk' h'
+      rw [h''] at h₂'; cases h₂'
+      rcases h₁.back b blk' a h' ha' (by rw [← h₂.ta_eq b (by simp [h'])]; exact hta) with h | hlt
+      · exact Or.inl h
+      · exact Or.inr (by rw [hs]; exact hlt)
+    · exact Or.inr hlt
 
 theorem mono_lo (h : MemLe ta ta' lo m m') (hle : lo ≤ lo') : MemLe ta ta' lo' m m' :=
-  ⟨h.ta_eq, h.blk, fun b blk a hb ha hta hlo => h.alive b blk a hb ha hta (Nat.le_trans hle hlo)⟩
+  ⟨h.ta_eq, h.blk, fun b blk a hb ha hta hlo => h.alive b blk a hb ha hta (Nat.le_trans hle hlo),
+    fun b blk' a hb ha hta => (h.back b blk' a hb ha hta).imp_right fun h => Nat.le_trans h hle⟩
+
+theorem clear (h : MemLe ta ta' lo m m') {x y : Nat} (hc : Clear ta m x y) (hlo : lo ≤ x) :
+    Clear ta' m' x y := by
+  intro b blk' a hb' ha' hta'
+  rcases h.back b blk' a hb' ha' hta' with ⟨blk, hb, ha⟩ | hlt
+  · obtain ⟨blk₂, h₂, hs, -⟩ := h.blk b blk hb
+    rw [hb'] at h₂; cases h₂
+    rw [hs]
+    exact hc b blk a hb ha (by rw [← h.ta_eq b (by simp [hb])]; exact hta')
+  · exact Or.inl (Nat.le_trans hlt hlo)
 
 theorem ptrTgt (h : MemLe ta ta' lo m m') {p : Ptr} {t : Nat} (hp : PtrTgt ta m p t) :
     PtrTgt ta' m' p t := by
@@ -230,7 +272,7 @@ theorem locRel (h : MemLe ta ta' lo m m') {env : Locals} {env' : FLocals} (hv : 
 theorem contRel (h : MemLe ta ta' lo m m') {sp base : Nat} {k : Cont} {k' : FCont}
     (hk : ContRel ta m sp base k k') (hlo : lo ≤ sp) : ContRel ta' m' sp base k k' := by
   induction hk with
-  | stop => exact .stop
+  | stop h₁ h₂ h₃ hc => exact .stop h₁ h₂ h₃ (h.clear hc hlo)
   | seq _ ih => exact .seq (ih hlo)
   | loop _ ih => exact .loop (ih hlo)
   | @endScope sp base b blk k k' hb ha hs hta _ ih =>
@@ -245,10 +287,10 @@ theorem stackRel (h : MemLe ta ta' lo m m') {top sp : Nat} {stk : List Frame} {s
     (hs : StackRel ta m top sp stk stk') (hlo : lo ≤ sp) : StackRel ta' m' top sp stk stk' := by
   induction hs with
   | nil h => exact .nil h
-  | internal hk hl _ ih =>
-    exact .internal (h.contRel hk hlo) (h.locRel hl) (ih (Nat.le_trans hlo (ContRel.le hk)))
-  | pending hk hl _ ih =>
-    exact .pending (h.contRel hk hlo) (h.locRel hl) (ih (Nat.le_trans hlo (ContRel.le hk)))
+  | internal hk hl hp _ ih =>
+    exact .internal (h.contRel hk hlo) (h.locRel hl) hp (ih (Nat.le_trans hlo (ContRel.le hk)))
+  | pending hk hl hp _ ih =>
+    exact .pending (h.contRel hk hlo) (h.locRel hl) hp (ih (Nat.le_trans hlo (ContRel.le hk)))
 
 theorem globOK (h : MemLe ta ta' lo m m') {genv : String → Option BlockId} {L : Layout}
     (hg : GlobOK genv L ta m) : GlobOK genv L ta' m' := by

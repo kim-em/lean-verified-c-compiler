@@ -74,12 +74,16 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
     (genv g = none → L.globalAddr g = none)
   globalsAllocated : ∀ g b, genv g = some b → (m₀.blocks b).isSome
   /-- The stack `[stackLo, sp₀)` is mapped, aligned, above address 0, and
-  holds no object. -/
+  holds no object; nor do the 16 bytes below it (they are part of the
+  guard: a pending external call's pad and return address may reach into
+  them). -/
   stackMapped : ∀ a, L.stackLo ≤ a → a < sp₀ → (f₀ a).isSome
   stackAligned : sp₀ % VerifiedCC.Spike.blockAlign = 0 ∧ L.stackLo % VerifiedCC.Spike.blockAlign = 0
-  stackPos : 0 < L.stackLo ∧ sp₀ < 2 ^ 64
+  stackPos : 0 < L.stackLo ∧ L.stackLo ≤ sp₀ ∧ sp₀ < 2 ^ 64
   stackFree : ∀ b blk a, m₀.blocks b = some blk → ta b = some a →
-    a + blk.size ≤ L.stackLo ∨ sp₀ ≤ a
+    a + blk.size + 16 ≤ L.stackLo ∨ sp₀ ≤ a
+  /-- Frame overheads are whole words, so the stack stays word-aligned. -/
+  overheadAligned : ∀ g, L.overhead g % VerifiedCC.Spike.blockAlign = 0
 
 -- `bridge` and `initRel_example` are stated and proved in `VerifiedCC.Spike.Bridge.Proof`.
 

@@ -2,15 +2,18 @@
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
 Released under the MIT licence; see LICENSE.
 -/
-import VerifiedCC.Spike.Bridge.Access
+import VerifiedCC.Spike.Bridge.Reserved
 
 /-!
 # The memory bridge: the simulation
 
 A lockstep backward simulation from `Flat.lts` to `lts`: every flat step is
 matched by exactly one source step with the same label, unless the source
-silently reaches undefined behaviour. The flat stack-exhaustion fault is
-matched by the source `scope` step (anything is related to `fault`).
+silently reaches undefined behaviour. The flat stack-exhaustion faults are
+matched by the source `scope`, `call` and `callIn` steps (anything is
+related to `fault`). A flat access to reserved stack bytes (`.wrong`) is
+matched by source UB: those bytes hold no live block, so the program's
+pointer is invalid, or the environment's access is outside exposed memory.
 -/
 
 namespace VerifiedCC.Spike.Bridge
@@ -143,7 +146,7 @@ theorem step_ret {v : Val} {w : BitVec 64} {stk : List Frame} {stk' : List FFram
   cases hst with
   | retInternal =>
     cases hS with
-    | internal hK hE hS => exact Or.inr ⟨_, .run hI hsp hG hK (hE.set hv _) hS, .retInternal⟩
+    | internal hK hE hP hS => exact Or.inr ⟨_, .run hI hsp hG hK (hE.set hv _) hP hS, .retInternal⟩
   | retOut hni =>
     have hni' := hS.noInt' hni
     by_cases hex : ∃ m₁ i, ToAbi m [v] m₁ [i]
@@ -156,16 +159,19 @@ theorem step_ret {v : Val} {w : BitVec 64} {stk : List Frame} {stk' : List FFram
         .retOut hni' hab hc⟩
     · exact Or.inl (silent_ub (.retOutUB hni' hex))
 
-theorem step_wait {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp : Nat}
+theorem envTop_le (stk : List FFrame) (sp : Nat) : envTop stk sp ≤ sp := by
+  unfold envTop; split <;> omega
+
+theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp : Nat}
     (hI : Inv ta L.stackLo top sp m f) (hsp : sp % 8 = 0) (hG : GlobOK genv L ta m)
     (hS : StackRel ta m top sp stk stk') (hni : ∀ x k env s, stk ≠ .internal x k env :: s)
     {l : Option Event} {t' : FState} (hst : Flat.Step fm P L (.wait stk' f sp) l t') :
     SilentUB (lts fm P genv) (.wait stk m) ∨
       ∃ s', StateRel genv L top t' s' ∧ Step fm P genv (.wait stk m) l s' := by
   cases hst with
-  | @extRet x k' env' stk'' _ _ v r w f' hr hw =>
+  | @extRet x k' env' stk'' _ _ v r w fw f' _ hr hw hem =>
     cases hS with
-    | @pending _ base _ k _ env _ stk₀ _ hK hE hS =>
+    | @pending _ base _ k _ env _ stk₀ _ hK hE hP hS =>
       by_cases hbad : EnvViolation P (.pending x k env :: stk₀) m (.extRet v r w)
       · exact Or.inr ⟨_, .wrong, .envBad hbad⟩
       · simp only [EnvViolation, not_or] at hbad
@@ -173,9 +179,10 @@ theorem step_wait {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp : Nat}
         have hro := hI.readsOK hr hrb
         obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
         obtain ⟨hI', hle⟩ := hI.applyWrites haw hw
-        exact Or.inr ⟨_, .run hI' hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
-          (((hle 0).locRel hE).set (show ValRel ta m' (.int v) v from rfl) _) ((hle 0).stackRel hS (Nat.zero_le _)), .extRet hro haw⟩
-  | @callIn _ _ _ g args r w fn f' hni' hf hexp hlen hr hw =>
+        exact Or.inr ⟨_, .run (hI'.envMem hI.mapped hem) hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
+          (((hle 0).locRel hE).set (show ValRel ta m' (.int v) v from rfl) _) hP
+          ((hle 0).stackRel hS (Nat.zero_le _)), .extRet hro haw⟩
+  | @callIn _ _ _ sp' g args r w fn fw f' hni' hf hexp hlen _ hr hw hem hsp' hfit =>
     by_cases hbad : EnvViolation P stk m (.callIn g args r w)
     · exact Or.inr ⟨_, .wrong, .envBad hbad⟩
     · simp only [EnvViolation, not_or] at hbad
@@ -183,13 +190,46 @@ theorem step_wait {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp : Nat}
       have hro := hI.readsOK hr hrb
       obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
       obtain ⟨hI', hle⟩ := hI.applyWrites haw hw
-      exact Or.inr ⟨_, .run hI' hsp ((hle 0).globOK hG) .stop (bindParams_rel (lrel_int args))
+      have hI'' := hI'.envMem hI.mapped hem
+      obtain ⟨h16, hlo8, htop'⟩ := hsp'
+      have htl := envTop_le stk' sp
+      have ho := hLo.ovh_align g
+      have hsp₀ : L.stackLo ≤ sp' - L.overhead g := by omega
+      have hpad : PadOK (.stop sp (sp' - L.overhead g) sp') stk' := by
+        intro x k₁ env s hs
+        subst hs
+        simp only [envTop] at htop'
+        show sp' + 16 ≤ sp
+        omega
+      exact Or.inr ⟨_, .run (hI''.lower hsp₀ (by omega)) (by omega) ((hle 0).globOK hG)
+        (.stop (by omega) (by omega) hsp (hI''.clear hsp₀)) (bindParams_rel (lrel_int args)) hpad
         ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen hro haw⟩
+  | @callInFault _ _ _ sp' g args r w fn fw hni' hf hexp hlen _ hr hw _ _ =>
+    by_cases hbad : EnvViolation P stk m (.callIn g args r w)
+    · exact Or.inr ⟨_, .wrong, .envBad hbad⟩
+    · simp only [EnvViolation, not_or] at hbad
+      obtain ⟨hrb, hwb, -⟩ := hbad
+      have hro := hI.readsOK hr hrb
+      obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
+      exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen hro haw⟩
+  | @envWrong _ _ _ e he =>
+    refine Or.inr ⟨_, .wrong, .envBad ?_⟩
+    have hR : ∀ a, StackReserved stk' sp a → NoLive ta m a := fun a hr => wait_reserved hI hS hr
+    cases e with
+    | extRet v r w => exact hI.envTouches hR he
+    | callIn g args r w =>
+      rcases he with he | he
+      · rcases hI.envTouches hR he with h | h
+        · exact Or.inl h
+        · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr he)
+    | _ => exact he.elim
 
 theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
     {env' : FLocals} {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp base : Nat}
     (hI : Inv ta L.stackLo top sp m f) (hsp : sp % 8 = 0) (hG : GlobOK genv L ta m)
-    (hK : ContRel ta m sp base k k') (hE : LocRel ta m env env') (hS : StackRel ta m top base stk stk')
+    (hK : ContRel ta m sp base k k') (hE : LocRel ta m env env') (hP : PadOK k' stk')
+    (hS : StackRel ta m top base stk stk')
     {l : Option Event} {t' : FState} (hst : Flat.Step fm P L (.run s k' env' stk' f sp) l t') :
     SilentUB (lts fm P genv) (.run s k env stk m) ∨
       ∃ s', StateRel genv L top t' s' ∧ Step fm P genv (.run s k env stk m) l s' := by
@@ -197,8 +237,8 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
   cases s with
   | skip =>
     cases hst with
-    | skipSeq => cases hK with | seq hK => exact Or.inr ⟨_, .run hI hsp hG hK hE hS, .skipSeq⟩
-    | skipLoop => cases hK with | loop hK => exact Or.inr ⟨_, .run hI hsp hG hK hE hS, .skipLoop⟩
+    | skipSeq => cases hK with | seq hK => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .skipSeq⟩
+    | skipLoop => cases hK with | loop hK => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .skipLoop⟩
     | skipEnd =>
       cases hK with
       | @endScope _ _ b blk k₀ k₀' hb hal hpos hta hK =>
@@ -210,38 +250,42 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         have hle := memLe_free (ta := ta) hb hta
         have hfa : freeAll m [b] = m.free b blk := by simp [freeAll, hb]
         refine Or.inr ⟨_, .run hI' (by omega) (hle.globOK hG) (hle.contRel hK (by omega)) (hle.locRel hE)
-          (hle.stackRel hS (by omega)), ?_⟩
+          hP (hle.stackRel hS (by omega)), ?_⟩
         have := Step.skipEnd (fm := fm) (P := P) (genv := genv) (b := b) (k := k₀) (env := env) (stk := stk) (m := m)
         rwa [hfa] at this
-    | skipStop => cases hK with | stop => exact Or.inr ⟨_, (.ret hI hsp hG (show ValRel ta m (.int 0) 0 from rfl) hS), .skipStop⟩
+    | skipStop =>
+      cases hK with
+      | stop h₁ h₂ h₃ hc =>
+        exact Or.inr ⟨_, (.ret (hI.raise hc (by omega) hS.le) h₃ hG (show ValRel ta m (.int 0) 0 from rfl) hS),
+          .skipStop⟩
   | seq s₁ s₂ =>
     cases hst with
-    | seq => exact Or.inr ⟨_, .run hI hsp hG (.seq hK) hE hS, .seq⟩
+    | seq => exact Or.inr ⟨_, .run hI hsp hG (.seq hK) hE hP hS, .seq⟩
   | ite c s₁ s₂ =>
     cases hc : evalInt env c with
     | none => exact Or.inl (silent_ub (.condUB (body := .skip) (Or.inl rfl) hc))
     | some v =>
       have hev := evalInt_rel hE hc
       cases hst with
-      | iteT hne => exact Or.inr ⟨_, .run hI hsp hG hK hE hS, .iteT hc (by rw [← hev]; exact hne)⟩
-      | iteF heq => exact Or.inr ⟨_, .run hI hsp hG hK hE hS, .iteF (by rw [hc, ← hev, heq])⟩
+      | iteT hne => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .iteT hc (by rw [← hev]; exact hne)⟩
+      | iteF heq => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .iteF (by rw [hc, ← hev, heq])⟩
   | loop c body =>
     cases hc : evalInt env c with
     | none => exact Or.inl (silent_ub (.condUB (s₁ := .skip) (s₂ := .skip) (Or.inr rfl) hc))
     | some v =>
       have hev := evalInt_rel hE hc
       cases hst with
-      | loopT hne => exact Or.inr ⟨_, .run hI hsp hG (.loop hK) hE hS, .loopT hc (by rw [← hev]; exact hne)⟩
-      | loopF heq => exact Or.inr ⟨_, .run hI hsp hG hK hE hS, .loopF (by rw [hc, ← hev, heq])⟩
+      | loopT hne => exact Or.inr ⟨_, .run hI hsp hG (.loop hK) hE hP hS, .loopT hc (by rw [← hev]; exact hne)⟩
+      | loopF heq => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .loopF (by rw [hc, ← hev, heq])⟩
   | assign x e =>
     cases hst with
     | assign =>
       cases hv : evalExpr env e with
       | none => exact Or.inl (silent_ub (.memUB hv))
-      | some v => exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (evalExpr_rel hE e v hv) x) hS, .assign hv⟩
+      | some v => exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (evalExpr_rel hE e v hv) x) hP hS, .assign hv⟩
   | load x c e =>
     cases hst with
-    | load hread =>
+    | load _ hread =>
       by_cases hex : ∃ p m' v, evalPtr env e = some p ∧ Mem.Load m c p m' v
       · obtain ⟨p, m₀, v₀, hp, hL⟩ := hex
         obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
@@ -249,11 +293,18 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨m', v, hL', hI', hg, hv⟩ := hI.load ht ⟨m₀, v₀, hL⟩ hread
         have hle := hg.memLe ta 0
         exact Or.inr ⟨_, .run hI' hsp (hle.globOK hG) (hle.contRel hK hz) ((hle.locRel hE).set hv x)
-          (hle.stackRel hS (Nat.zero_le _)), .load hp hL'⟩
+          hP (hle.stackRel hS (Nat.zero_le _)), .load hp hL'⟩
       · exact Or.inl (silent_ub (.memUB fun p hp ⟨m', v, hL⟩ => hex ⟨p, m', v, hp, hL⟩))
+    | loadWrong htch =>
+      refine Or.inl (silent_ub (.memUB fun p hp ⟨m', v, hL⟩ => ?_))
+      obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
+      obtain ⟨i, hi, hr⟩ := htch
+      rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)] at hr
+      cases hL with
+      | mk hR _ _ => exact hI.resolve_live ht hR hi (run_reserved hK hP hS hr)
   | store c e₁ e₂ =>
     cases hst with
-    | store hw =>
+    | store _ hw =>
       by_cases hex : ∃ p v m', evalPtr env e₁ = some p ∧ evalExpr env e₂ = some v ∧ Mem.Store m c p v m'
       · obtain ⟨p, v, m', hp, hv, hS'⟩ := hex
         obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
@@ -261,8 +312,15 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)] at hw
         obtain ⟨hI', hle⟩ := hI.store ht hvw hS' hw
         exact Or.inr ⟨_, .run hI' hsp ((hle 0).globOK hG) ((hle 0).contRel hK hz) ((hle 0).locRel hE)
-          ((hle 0).stackRel hS (Nat.zero_le _)), .store hp hv hS'⟩
+          hP ((hle 0).stackRel hS (Nat.zero_le _)), .store hp hv hS'⟩
       · exact Or.inl (silent_ub (.memUB fun p v hp hv ⟨m', hs⟩ => hex ⟨p, v, m', hp, hv, hs⟩))
+    | storeWrong htch =>
+      refine Or.inl (silent_ub (.memUB fun p v hp hv ⟨m', hs⟩ => ?_))
+      obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
+      obtain ⟨i, hi, hr⟩ := htch
+      rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)] at hr
+      cases hs with
+      | mk hR _ _ => exact hI.resolve_live ht hR hi (run_reserved hK hP hS hr)
   | ptrAdd x e₁ e₂ =>
     cases hst with
     | ptrAdd =>
@@ -272,7 +330,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         have hen := evalInt_rel hE hn
         obtain ⟨t', ht', heq⟩ := hI.ptrAdd_tgt ht hpa
         exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.ptr p') (Flat.evalExpr env' e₁ + Flat.evalExpr env' e₂) from
-          ⟨t', ht', by rw [hev, hen, heq]⟩) x) hS, .ptrAdd hp hn hpa⟩
+          ⟨t', ht', by rw [hev, hen, heq]⟩) x) hP hS, .ptrAdd hp hn hpa⟩
       · exact Or.inl (silent_ub (.memUB fun p n hp hn ⟨p', h⟩ => hex ⟨p, n, p', hp, hn, h⟩))
   | ptrToInt x e =>
     cases hst with
@@ -283,7 +341,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨m', hpi, hI', hg, -⟩ := hI.ptrToInt_exists ht hl
         have hle := hg.memLe ta 0
         exact Or.inr ⟨_, .run hI' hsp (hle.globOK hG) (hle.contRel hK hz)
-          ((hle.locRel hE).set (show ValRel ta m' (.int _) _ from hev) x) (hle.stackRel hS (Nat.zero_le _)),
+          ((hle.locRel hE).set (show ValRel ta m' (.int _) _ from hev) x) hP (hle.stackRel hS (Nat.zero_le _)),
           .ptrToInt hp hl hpi⟩
       · exact Or.inl (silent_ub (.memUB fun p hp ⟨hl, _⟩ => hex ⟨p, hp, hl⟩))
   | intToPtr x e =>
@@ -295,7 +353,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         have hev := evalInt_rel hE hv
         obtain ⟨q, hq⟩ := hI.intToPtr_exists v
         exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.ptr q) (Flat.evalExpr env' e) from
-          ⟨v.toNat, hI.intToPtr_tgt hq, by rw [hev, ofNat_toNat_bv]⟩) x) hS,
+          ⟨v.toNat, hI.intToPtr_tgt hq, by rw [hev, ofNat_toNat_bv]⟩) x) hP hS,
           .intToPtr hv hq⟩
   | ptrEq x e₁ e₂ =>
     cases hst with
@@ -305,7 +363,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨t₁, ht₁, he₁⟩ := evalPtr_rel hE hp
         obtain ⟨t₂, ht₂, he₂⟩ := evalPtr_rel hE hq
         have hr' := hI.ptrEq ht₁ ht₂ hr
-        refine Or.inr ⟨_, .run hI hsp hG hK (hE.set ?_ x) hS, .ptrEq hp hq hr'⟩
+        refine Or.inr ⟨_, .run hI hsp hG hK (hE.set ?_ x) hP hS, .ptrEq hp hq hr'⟩
         show (if Flat.evalExpr env' e₁ = Flat.evalExpr env' e₂ then 1 else 0) =
           (if decide (t₁ = t₂) = true then 1 else 0)
         rw [he₁, he₂]
@@ -323,7 +381,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨blk, a', hb, hta, ha'⟩ := hG g b hg
         rw [ha] at ha'; cases ha'
         exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.ptr (.blk b 0)) (BitVec.ofNat 64 a) from
-          ⟨a, ⟨blk, a, hb, hta, Nat.zero_le _, rfl⟩, rfl⟩) x) hS,
+          ⟨a, ⟨blk, a, hb, hta, Nat.zero_le _, rfl⟩, rfl⟩) x) hP hS,
           .addrOf hg⟩
   | fop x op e₁ e₂ =>
     cases hst with
@@ -335,37 +393,46 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         | none => exact Or.inl (silent_ub (.memUB (Or.inr h₂)))
         | some b =>
           rw [evalInt_rel hE h₁, evalInt_rel hE h₂] at hp
-          exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.int r) r from rfl) x) hS, .fop h₁ h₂ hp⟩
+          exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.int r) r from rfl) x) hP hS, .fop h₁ h₂ hp⟩
   | scope x n body =>
     cases hst with
     | scope hn hfit =>
       have htop := Nat.le_trans hK.le hS.le
       have hI' := hI.alloc' hLo.lo_pos hn hsp hLo.lo_align hfit htop hLo.top_lt
-      have hle := hI.memLe_alloc n (sp - alignUp n) 0
       have hal := le_alignUp n
+      have hle := hI.memLe_alloc n (sp - alignUp n) sp (by omega)
       have ham := alignUp_mod n
       have hsp' : sp - alignUp n + alignUp n = sp := by omega
       have hK' : ContRel (extTa ta m.next (sp - alignUp n)) (m.alloc n).1 (sp - alignUp n) base
           (.endScope m.next k) (.endScope sp k') := by
         have := ContRel.endScope (ta := extTa ta m.next (sp - alignUp n)) (m := (m.alloc n).1) (k := k)
           (sp := sp - alignUp n) (base := base) (b := m.next) (blk := newBlock m n) (by simp [alloc_blocks]) rfl hn (by simp [extTa])
-          (by simp only [newBlock]; rw [hsp']; exact hle.contRel hK hz)
+          (by simp only [newBlock]; rw [hsp']; exact hle.contRel hK (Nat.le_refl _))
         simpa only [newBlock, hsp'] using this
       exact Or.inr ⟨_, .run hI' (by omega) (hle.globOK hG) hK'
         ((hle.locRel hE).set (show ValRel (extTa ta m.next (sp - alignUp n)) (m.alloc n).1
           (.ptr (.blk m.next 0)) (BitVec.ofNat 64 (sp - alignUp n)) from
           ⟨sp - alignUp n, ⟨newBlock m n, sp - alignUp n, by simp [alloc_blocks], by simp [extTa],
-          Nat.zero_le _, rfl⟩, rfl⟩) x) (hle.stackRel hS (Nat.zero_le _)), .scope hn⟩
+          Nat.zero_le _, rfl⟩, rfl⟩) x) hP (hle.stackRel hS hK.le), .scope hn⟩
     | scopeFault hn _ => exact Or.inr ⟨_, .fault, .scope hn⟩
   | call x g args =>
     cases hst with
-    | call hf hlen =>
+    | call hf hlen hfit =>
       cases hv : args.mapM (evalExpr env) with
       | none => exact Or.inl (silent_ub (.callUB fun fn _ vs hvs => by rw [hv] at hvs; cases hvs))
       | some vs =>
         have hlr := mapM_rel hE args vs hv
-        exact Or.inr ⟨_, .run hI hsp hG .stop (bindParams_rel hlr) (.internal hK hE hS),
+        have ho := hLo.ovh_align g
+        have hfb : frameBase sp ≤ sp ∧ frameBase sp % 16 = 0 := by unfold frameBase; omega
+        have hsp₀ : L.stackLo ≤ frameBase sp - L.overhead g := by omega
+        exact Or.inr ⟨_, .run (hI.lower hsp₀ (by omega)) (by omega) hG
+          (.stop (by omega) hfb.1 hsp (hI.clear hsp₀)) (bindParams_rel hlr)
+          (fun _ _ _ _ h => by cases h) (.internal hK hE hP hS),
           .call hf hv (by rw [mapM_length hv, hlen])⟩
+    | callFault hf hlen _ =>
+      cases hv : args.mapM (evalExpr env) with
+      | none => exact Or.inl (silent_ub (.callUB fun fn _ vs hvs => by rw [hv] at hvs; cases hvs))
+      | some vs => exact Or.inr ⟨_, .fault, .call hf hv (by rw [mapM_length hv, hlen])⟩
   | ret e =>
     cases hst with
     | ret =>
@@ -388,7 +455,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨m', hc, hI', hg'⟩ := hI₁.exposeClosure_exists (ptrsOf vs)
         have hle := (hg₁.trans hg').memLe ta 0
         exact Or.inr ⟨_, .wait hI' hsp (hle.globOK hG)
-          (.pending (hle.contRel hK hz) (hle.locRel hE) (hle.stackRel hS (Nat.zero_le _))) (by simp),
+          (.pending (hle.contRel hK hz) (hle.locRel hE) hP (hle.stackRel hS (Nat.zero_le _))) (by simp),
           .ext hv hab hc⟩
       · exact Or.inl (silent_ub (.extUB fun vs hvs ⟨m₁, is, h⟩ => hex ⟨vs, m₁, is, hvs, h⟩))
 
@@ -426,15 +493,19 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
   | ret => exact Or.inr (Or.inr ⟨_, _, .ret⟩)
   | fop x op a b => exact Or.inr (Or.inr ⟨_, _, .fop (fm.eval_permitted _ _ _)⟩)
   | load x c e =>
+    by_cases htch : Touches (RunReserved k' stk') (Flat.evalExpr env' e).toNat c.size
+    · exact Or.inr (Or.inr ⟨_, _, .loadWrong htch⟩)
     by_cases hrd : ∃ bs, readBytes f (Flat.evalExpr env' e).toNat c.size = some bs
-    · obtain ⟨bs, h⟩ := hrd; exact Or.inr (Or.inr ⟨_, _, .load h⟩)
+    · obtain ⟨bs, h⟩ := hrd; exact Or.inr (Or.inr ⟨_, _, .load htch h⟩)
     · refine Or.inl (silent_ub (.memUB fun p hp ⟨m', v, hL⟩ => hrd ?_))
       obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
       obtain ⟨ws, hws⟩ := hI.load_read ht hL
       exact ⟨ws, by rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)]; exact hws⟩
   | store c e₁ e₂ =>
+    by_cases htch : Touches (RunReserved k' stk') (Flat.evalExpr env' e₁).toNat c.size
+    · exact Or.inr (Or.inr ⟨_, _, .storeWrong htch⟩)
     by_cases hw : ∃ f', writeBytes f (Flat.evalExpr env' e₁).toNat (Flat.encode c (Flat.evalExpr env' e₂)) = some f'
-    · obtain ⟨f', h⟩ := hw; exact Or.inr (Or.inr ⟨_, _, .store h⟩)
+    · obtain ⟨f', h⟩ := hw; exact Or.inr (Or.inr ⟨_, _, .store htch h⟩)
     · refine Or.inl (silent_ub (.memUB fun p v hp hv ⟨m', hs⟩ => hw ?_))
       obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
       obtain ⟨f', h⟩ := hI.store_write ht (evalExpr_rel hE e₂ v hv) hs
@@ -462,7 +533,10 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
       | condUB h => rcases h with h | h <;> cases h
   | call x g args =>
     by_cases hc : ∃ fn, findFunc P g = some fn ∧ args.length = fn.params.length
-    · obtain ⟨fn, hf, hl⟩ := hc; exact Or.inr (Or.inr ⟨_, _, .call hf hl⟩)
+    · obtain ⟨fn, hf, hl⟩ := hc
+      by_cases hfit : L.stackLo + L.overhead g ≤ frameBase sp
+      · exact Or.inr (Or.inr ⟨_, _, .call hf hl hfit⟩)
+      · exact Or.inr (Or.inr ⟨_, _, .callFault hf hl (by omega)⟩)
     · refine Or.inl (silent_ub (.callUB fun fn hf vs hvs hl => hc ⟨fn, hf, ?_⟩))
       rw [← mapM_length hvs, hl]
 
@@ -481,14 +555,16 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
     | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
     | _ => exact hf.elim
   ub := by
-    intro _ t s _ hu
-    exact hu.elim
+    intro _ t s h hu
+    cases h with
+    | wrong => exact ⟨_, Star.refl _, trivial⟩
+    | _ => exact hu.elim
   progress := by
     intro _ t s h hnf
     cases h with
     | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
     | fault => exact Or.inr (Or.inr (Or.inl trivial))
-    | run hI _ hG hK hE _ =>
+    | run hI _ hG hK hE _ _ =>
       rcases progress_run (fm := fm) (P := P) (L := L) hI hG hK hE with h | h | h
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
@@ -504,16 +580,17 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
       | nil => exact (hnf trivial).elim
       | internal => exact (hni _ _ _ _ rfl).elim
       | pending =>
-        exact Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (r := []) (w := []) (fun _ h => by cases h) .nil⟩))
+        exact Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (r := []) (w := [])
+          (by simp [EnvTouches]) (fun _ h => by cases h) .nil (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)⟩))
   step := by
     intro _ t s l t' h hst
     have key : SilentUB (lts fm P genv) s ∨ ∃ s', StateRel genv L top t' s' ∧ Step fm P genv s l s' := by
       cases h with
       | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
       | fault => cases hst
-      | run hI hsp hG hK hE hS => exact step_run hLo hI hsp hG hK hE hS hst
+      | run hI hsp hG hK hE hP hS => exact step_run hLo hI hsp hG hK hE hP hS hst
       | ret hI hsp hG hv hS => exact step_ret hI hsp hG hv hS hst
-      | wait hI hsp hG hS hni => exact step_wait hI hsp hG hS hni hst
+      | wait hI hsp hG hS hni => exact step_wait hLo hI hsp hG hS hni hst
     rcases key with hu | ⟨s', h', hs⟩
     · exact Or.inl hu
     · refine Or.inr ⟨0, s', h', Or.inl ?_⟩
@@ -559,6 +636,7 @@ theorem InitRel.inv (h : InitRel P genv L m₀ f₀ sp₀ ta) : Inv ta L.stackLo
   zeroSize b blk a hb hta hz := by
     have := h.stackFree b blk a hb hta
     rw [hz] at this; omega
+  loLe := h.stackPos.2.1
 
 theorem InitRel.globOK (h : InitRel P genv L m₀ f₀ sp₀ ta) : GlobOK genv L ta m₀ := by
   intro g b hg
@@ -567,7 +645,7 @@ theorem InitRel.globOK (h : InitRel P genv L m₀ f₀ sp₀ ta) : GlobOK genv L
   exact ⟨blk, a, hb, hta, hga⟩
 
 theorem InitRel.layoutOK (h : InitRel P genv L m₀ f₀ sp₀ ta) : LayoutOK L sp₀ :=
-  ⟨h.stackPos.1, h.stackAligned.2, h.stackPos.2⟩
+  ⟨h.stackPos.1, h.stackAligned.2, h.stackPos.2.2, h.overheadAligned⟩
 
 theorem InitRel.stateRel (h : InitRel P genv L m₀ f₀ sp₀ ta) :
     StateRel genv L sp₀ (.wait [] f₀ sp₀) (.wait [] m₀) :=
@@ -585,9 +663,9 @@ theorem bridge (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (
   (sim fm P genv L sp₀ h.layoutOK).refines (i := 0) h.stateRel
 
 /-- The initial conditions are satisfiable (so `bridge` is not vacuous):
-no globals, a 4 KiB stack. -/
+no globals, a 4 KiB stack, 16 bytes of overhead per frame. -/
 theorem initRel_example (P : Prog) :
-    InitRel P (fun _ => none) { stackLo := 4096, globalAddr := fun _ => none } Mem.empty
+    InitRel P (fun _ => none) { stackLo := 4096, globalAddr := fun _ => none, overhead := fun _ => 16 } Mem.empty
       (fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none) 8192 (fun _ => none) := by
   constructor <;> simp [Mem.empty, VerifiedCC.Spike.blockAlign]
   intro a h1 h2

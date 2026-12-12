@@ -79,6 +79,9 @@ theorem memLe (h : Grow m m') (ta : TA) (lo : Nat) : MemLe ta ta lo m m' where
   alive b blk _ hb ha _ _ := by
     obtain ⟨blk', h', -, hal, -⟩ := h.same b blk hb
     exact ⟨blk', h', by rw [hal, ha]⟩
+  back b blk' _ hb ha _ := by
+    obtain ⟨blk, h', -, hal, -⟩ := h.back hb
+    exact Or.inl ⟨blk, h', by rw [← hal, ha]⟩
 
 theorem isAlive_iff (h : Grow m m') (b : BlockId) : m'.isAlive b ↔ m.isAlive b := by
   constructor
@@ -232,6 +235,7 @@ theorem grow (hI : Inv ta lo top sp m f) {m' : Mem} (hg : Grow m m')
   · intro b blk' a h hta hz
     obtain ⟨blk, hb, hs, -⟩ := hg.back h
     exact hI.zeroSize b blk a hb hta (by rw [← hs]; exact hz)
+  · exact hI.loLe
 
 theorem validAddr (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.ValidAddr m b blk a := by
