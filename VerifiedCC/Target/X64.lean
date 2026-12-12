@@ -130,16 +130,26 @@ def Image.perms (I : Image) : Perms where
 
 /-- **The directives at `pc` may be fetched.** One of them has a size (at
 an address holding only zero-size directives Kraken's step returns the same
-state), and each lies inside the code, its extent computed on natural
-numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken checks execute
-permission on the span `[pc, pc + size)` with the end computed modulo
-`2 ^ 64`, so a directive whose size is a nonzero multiple of `2 ^ 64` has
-the empty span `[pc, pc)`, which `Image.perms` grants, and its step returns
-to `pc`: a silent self-loop. With this check (`codeHi < 2 ^ 64` by
-`Loaded.codeHi`) every directive at `pc` is shorter than `2 ^ 64`, so its
-span does not wrap and is the one `Image.perms` checks. -/
+state), every instruction among them has a size, and each lies inside the
+code, its extent computed on natural numbers: `codeLo ≤ pc` and
+`pc + size ≤ codeHi`.
+
+Kraken's step runs every directive at `pc` in order, each on the span
+`[pc, pc + size)`, so an instruction of size zero executes on the empty
+span `[pc, pc)`, which `Image.perms` grants: a zero-size relative jump
+by `0` returns to `pc`, a silent self-loop, even when a sized instruction
+follows it at the same address (the twelfth review). Zero-size labels, and
+empty data, are inert and allowed.
+
+Kraken checks execute permission with the span's end computed modulo
+`2 ^ 64`, so a directive whose size is a nonzero multiple of `2 ^ 64` also
+has the empty span `[pc, pc)` and its step returns to `pc`. With the
+extent check (`codeHi < 2 ^ 64` by `Loaded.codeHi`) every directive at
+`pc` is shorter than `2 ^ 64`, so its span does not wrap and is the one
+`Image.perms` checks. -/
 def Fetch (I : Image) (pc : Int64) : Prop :=
   (∃ d ∈ I.exe.directivesAtAddress pc, 0 < d.size) ∧
+    (∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → 0 < d.size) ∧
     ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
 
 /-- The byte at an address, if mapped. -/

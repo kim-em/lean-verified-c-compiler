@@ -103,7 +103,7 @@ killed, 80 s):
 |---|---|---|---|---|
 | `x64-callmem-stack` | X64 | `StackOp`: no memory forms of `call` and `jmp` | Guard `callRsp_load_guard` | TargetTests |
 | `x64-jmpmem-stack` | X64 | `StackOp`: no memory form of `jmp` | TargetTests `jmpRsp_stackInstr` | none |
-| `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed (since review 8, the premise saving the return address is dropped, so it is also unconstrained) | TargetTests `extCall_needs_return_slot` | CodegenProof |
+| `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed (the premise saving the return address becomes `True`, so the address is also unconstrained; since review 12 the constructor keeps its arity) | TargetTests `extCall_needs_return_slot` | CodegenProof |
 | `lift-one-choice` | Lift | `Out.undefined`: only the choice `from_hash 0` (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `undefined_all_choices` | CodegenProof/Wp, Target/Loaded |
 
 Eighth review, source side (`scripts/mutation-check.sh -j 4 --full
@@ -134,7 +134,7 @@ x64-extcall-above-top`: killed, 33 s; the whole list without `--full`:
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `x64-extcall-above-top` | X64 | `Step.extCall`: drop `rsp + 8 ≤ top`, so a return slot above the stack over mapped data (a global) is accepted, and the free stack of the environment's return reaches above `top` (the semantics before review 9) | TargetTests `extCall_needs_stack_slot` | CodegenProof |
+| `x64-extcall-above-top` | X64 | `Step.extCall`: `rsp + 8 ≤ top` becomes `True` (arity kept since review 12), so a return slot above the stack over mapped data (a global) is accepted, and the free stack of the environment's return reaches above `top` (the semantics before review 9) | TargetTests `extCall_needs_stack_slot` | CodegenProof |
 
 
 Tenth review, target side (`scripts/mutation-check.sh -j 4 --full
@@ -145,12 +145,15 @@ checked that `Out` consults the read and write permissions; the tests use
 permissions that refuse them. The "also rejected" files only fail to match
 the changed arity of the mutated constructor in their proofs (as
 `Lift.lean`'s own proofs would, adjusted by the mutation); no other proof
-or test rejects the change of meaning.
+or test rejects the change of meaning. Since review 12 the premise is
+replaced by `True` instead of removed, so the arity is kept, `Out.exists`
+passes `trivial` and `Out.all_of` is unchanged; a `--full` run then finds
+no other file that rejects these mutants.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `lift-read-unchecked` | Lift | `Out.readOk`: no `P.read span` premise, so a refused read may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `read_refused` | CodegenProof/Wp, Target/Loaded (arity only) |
-| `lift-write-unchecked` | Lift | `Out.writeOk`: no `P.write span` premise, so a refused write may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `write_refused` | CodegenProof/Wp, Target/Loaded (arity only) |
+| `lift-read-unchecked` | Lift | `Out.readOk`: the `P.read span` premise becomes `True`, so a refused read may also continue (`Out.exists` passes `trivial`) | TargetTests `read_refused` | none (before review 12, when the premise was removed: CodegenProof/Wp, Target/Loaded, on arity only) |
+| `lift-write-unchecked` | Lift | `Out.writeOk`: the `P.write span` premise becomes `True`, so a refused write may also continue (`Out.exists` passes `trivial`) | TargetTests `write_refused` | none (before review 12, when the premise was removed: CodegenProof/Wp, Target/Loaded, on arity only) |
 Tenth review, source side (`scripts/mutation-check.sh -j 4 --full
 lang-ptrcond-ub lang-ptrcond-dangling lang-ptrcond-null lang-scope-zero
 lang-no-retout-ub`: 5/5 killed, about 40 s each). `lang-no-retout-ub` is
@@ -183,4 +186,59 @@ completes the tenth review's read and write pair for execute permission.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `tgt-fetch-wrapped` | X64 | `Fetch`: the directive's end computed modulo `2^64` (`(pc + size).toNat ≤ codeHi`) instead of on naturals, so the wrapped NOP at `0x1000` is fetched and `Step.exec` takes Kraken's self-loop (the semantics before review 11, in effect) | TargetTests `wrapNop_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
-| `lift-exec-unchecked` | Lift | `Out.execOk`: no `P.exec span` premise, so a refused fetch may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `exec_refused` | CodegenProof/Wp, Target/Loaded (arity only) |
+| `lift-exec-unchecked` | Lift | `Out.execOk`: the `P.exec span` premise becomes `True`, so a refused fetch may also continue (`Out.exists` passes `trivial`) | TargetTests `exec_refused` | none (before review 12, when the premise was removed: CodegenProof/Wp, Target/Loaded, on arity only) |
+
+Twelfth review, target side (`scripts/mutation-check.sh -j 3 --full
+x64-extcall-slot x64-extcall-above-top lift-read-unchecked
+lift-write-unchecked lift-exec-unchecked tgt-fetch-instr-unsized`: 6/6
+killed, 91 s; the whole list without `--full`: 41/41 killed, 81 s).
+`tgt-fetch-instr-unsized` puts back the bug the review
+found: Kraken runs every directive at `pc` in order, each on its span
+`[pc, pc + size)`, so a zero-size relative jump by `0` placed before a
+one-byte NOP at the same address executes on the empty span (which
+execute permission grants) and returns to `pc`, while a `Fetch` that only
+asks for *some* sized directive at `pc` accepts the address. `Exec.lean`
+rejects it only because `fetch_at` proves the instruction bound from the
+layout (the proof no longer matches the mutated statement).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-instr-unsized` | X64 | `Fetch`: an instruction at `pc` need not be sized (`… → 0 < d.size` becomes `… → True`), so the zero-size jump before the NOP at `0x1000` is fetched and `Step.exec` takes Kraken's self-loop (the semantics before review 12) | TargetTests `jmp0_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+
+The review also asked that the named test reject each target-side mutant
+on its meaning, not on the shape of a constructor: a mutation that removes
+a premise of a constructor changes its arity, and a test that names the
+constructor's arguments (`cases h with | extCall _ _ _ _ _ _ _ hhi`) then
+fails with "Too many variable names provided" whatever the semantics. Such
+mutations now replace the premise by `True` (`x64-extcall-slot`,
+`x64-extcall-above-top`, `lift-read-unchecked`, `lift-write-unchecked`,
+`lift-exec-unchecked`); `x64-extret-reload` adds only an implicit binder,
+and `lift-one-choice` keeps the binder `a` of `Out.undefined`. The
+failure of the named test in each mutant, from
+`scripts/mutation-check.sh -j 4 --keep` on the 22 target-side mutations
+(22/22 killed, 70 s; no log contains an arity error):
+
+| Mutation | Failure of the named test |
+|---|---|
+| `x64-stackop` | `add_not_stackInstr`: unsolved goal `False` (the `add` is now a stack access) |
+| `x64-onstack` | `load_guard_stuck`: unsolved goals (the `mov` fault through `rbx` now has a guard step) |
+| `x64-call-explicit` | `callMem_load_stuck`: unsolved goals (the load fault of `call [rax]` now counts) |
+| `x64-ret-implicit` | `ret32_load_guard`: `rfl` fails, the `ret` fault is no longer a stack fault |
+| `x64-pop-addr` | `popMem_store_not_stack`: type mismatch at `rfl` and unsolved goals (the store fault now counts) |
+| `x64-push-addr` | `pushMem_load_not_stack`: type mismatch at `rfl` and unsolved goals (the load fault now counts) |
+| `x64-first-unmapped` | `load_below_guard_stuck`: `omega` fails (a later unmapped byte now faults) |
+| `x64-guard-lo` | `unmapped_below_guard`: `omega` fails (no lower bound left to contradict) |
+| `x64-fault-kind` | `only_unmapped_faults`: unsolved goal `False` |
+| `x64-exec-hi` | `exec_refuses_past_codeHi`: `decide` evaluates the statement to false |
+| `x64-exec-wrap` | `exec_refuses_wrap`: `decide` evaluates the statement to false |
+| `x64-callmem-stack` | `callRsp_load_guard`: unsolved goals (`call [rsp - 8]` no longer a stack access) |
+| `x64-jmpmem-stack` | `jmpRsp_stackInstr`: unsolved goal `False` |
+| `x64-extcall-slot` | `extCall_needs_return_slot`: `rw [hslot]` finds no slot premise (the premise is `True`) |
+| `lift-one-choice` | `undefined_all_choices`: type mismatch, the outcome for `true` needs the choice `from_hash 0` |
+| `x64-extret-reload` | `extRet_slot_rewritten` (and `extRet_resumes_saved`): type mismatch, the slot's value is a fresh `ra'`, not `ra` |
+| `x64-extcall-above-top` | `extCall_needs_stack_slot`: `omega` fails (no `rsp + 8 ≤ top` left to contradict) |
+| `lift-read-unchecked` | `read_refused`: unsolved goal `o = .fault (.noRead span)` in the `readOk` case |
+| `lift-write-unchecked` | `write_refused`: unsolved goal `o = .fault (.noWrite span)` in the `writeOk` case |
+| `tgt-fetch-wrapped` | `wrapNop_no_step`: unsolved goals (the wrapped extent now fits) |
+| `lift-exec-unchecked` | `exec_refused`: unsolved goal `o = .fault (.noExec span)` in the `execOk` case |
+| `tgt-fetch-instr-unsized` | `jmp0_no_step`: `simp` makes no progress (the instruction-size premise is `True`) |

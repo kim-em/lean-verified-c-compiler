@@ -67,6 +67,22 @@ theorem instrs_at {k : Nat} {i : Instr} (hd : prog[k]? = some (.instr i)) (hz : 
     omega
   · rw [List.mem_singleton] at hc; subst hc; cases hi; rfl
 
+/-- At the address of the `k`-th directive, which is sized, every
+instruction is sized: the directives before it there are zero-size, so none
+is an instruction. -/
+theorem instrs_sized_at {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.size k)
+    {c : Kraken.Sized Directive} (hc : c ∈ prog.toExecutable.directivesAtAddress (prog.toExecutable.addrOf k))
+    {i : Instr} (hi : c.directive = .instr i) : 0 < c.size := by
+  obtain ⟨pre, hpre, hz'⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
+  rw [hpre] at hc
+  rcases List.mem_append.mp hc with hc | hc
+  · obtain ⟨m, d, hm, rfl, hsz⟩ := Kraken.Program.mem_of_zeroSizePrefix hpre hz' hc
+    cases hi
+    have := l.instrSize_pos m
+    simp only [Kraken.Layout.size, hm] at hsz
+    omega
+  · rw [List.mem_singleton] at hc; subst hc; exact hz
+
 /-- At the address of the `k`-th directive, which is sized, no directive is
 longer than it: the directives before it there are zero-size. -/
 theorem size_le_at {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.size k)

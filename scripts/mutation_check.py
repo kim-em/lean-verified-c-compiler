@@ -191,9 +191,10 @@ MUTATIONS += [
          hunks=[("  | .call (.mem a) | .jmp (.mem a) => OnStack a\n", "  | .call (.mem a) => OnStack a\n")],
          test=(TGTTESTS, "jmpRsp_stackInstr")),
     dict(id="x64-extcall-slot",
-         what="Step.extCall: no mapped return slot needed (review 7)",
+         what="Step.extCall: no mapped return slot needed; the premise saving the return "
+              "address becomes `True`, keeping the constructor's arity (reviews 7, 12)",
          file=X64,
-         hunks=[("      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →\n", "")],
+         hunks=[("      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →\n", "      True →\n")],
          test=(TGTTESTS, "extCall_needs_return_slot")),
     dict(id="lift-one-choice",
          what="Out.undefined: only the choice from_hash 0, not every choice (review 7)",
@@ -249,34 +250,31 @@ MUTATIONS += [
 MUTATIONS += [
     dict(id="x64-extcall-above-top",
          what="Step.extCall: accept a return slot above `top` (mapped data), so the free stack "
-              "of the environment's return reaches above the stack (review 9)",
+              "of the environment's return reaches above the stack; the premise becomes `True`, "
+              "keeping the constructor's arity (reviews 9, 12)",
          file=X64,
          hunks=[("      I.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.top →\n",
-                 "      I.stackLo ≤ s.data.regs.rsp.toNat →\n")],
+                 "      I.stackLo ≤ s.data.regs.rsp.toNat → True →\n")],
          test=(TGTTESTS, "extCall_needs_stack_slot")),
 ]
 
 # --- Tenth review, target side ---
 MUTATIONS += [
     dict(id="lift-read-unchecked",
-         what="Out.readOk: no read permission needed, so a refused read may still continue "
-              "(with Out.exists and Out.all_of adjusted so that Lift.lean builds) (review 10)",
+         what="Out.readOk: the read permission premise becomes `True`, so a refused read may "
+              "still continue (arity kept; Out.exists passes `trivial`) (reviews 10, 12)",
          file=LIFT,
          hunks=[("| readOk {span ok o} : P.read span → Out P (ok ()) o →",
-                 "| readOk {span ok o} : Out P (ok ()) o →"),
-                ("exact ⟨o, .readOk h ho⟩", "exact ⟨o, .readOk ho⟩"),
-                ("  | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih =>",
-                 "  | readOk _ ih | writeOk _ _ ih | execOk _ _ ih =>")],
+                 "| readOk {span ok o} : True → Out P (ok ()) o →"),
+                ("exact ⟨o, .readOk h ho⟩", "exact ⟨o, .readOk trivial ho⟩")],
          test=(TGTTESTS, "read_refused")),
     dict(id="lift-write-unchecked",
-         what="Out.writeOk: no write permission needed, so a refused write may still continue "
-              "(with Out.exists and Out.all_of adjusted so that Lift.lean builds) (review 10)",
+         what="Out.writeOk: the write permission premise becomes `True`, so a refused write may "
+              "still continue (arity kept; Out.exists passes `trivial`) (reviews 10, 12)",
          file=LIFT,
          hunks=[("| writeOk {span ok o} : P.write span → Out P (ok ()) o →",
-                 "| writeOk {span ok o} : Out P (ok ()) o →"),
-                ("exact ⟨o, .writeOk h ho⟩", "exact ⟨o, .writeOk ho⟩"),
-                ("  | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih =>",
-                 "  | readOk _ _ ih | writeOk _ ih | execOk _ _ ih =>")],
+                 "| writeOk {span ok o} : True → Out P (ok ()) o →"),
+                ("exact ⟨o, .writeOk h ho⟩", "exact ⟨o, .writeOk trivial ho⟩")],
          test=(TGTTESTS, "write_refused")),
 ]
 
@@ -324,15 +322,25 @@ MUTATIONS += [
                  "(pc + Int64.ofNat d.size).toBitVec.toNat ≤ I.codeHi")],
          test=(TGTTESTS, "wrapNop_no_step")),
     dict(id="lift-exec-unchecked",
-         what="Out.execOk: no execute permission needed, so a refused fetch may still continue "
-              "(with Out.exists and Out.all_of adjusted so that Lift.lean builds) (review 11)",
+         what="Out.execOk: the exec permission premise becomes `True`, so a refused fetch may "
+              "still continue (arity kept; Out.exists passes `trivial`) (reviews 11, 12)",
          file=LIFT,
          hunks=[("| execOk {span ok o} : P.exec span → Out P (ok ()) o →",
-                 "| execOk {span ok o} : Out P (ok ()) o →"),
-                ("exact ⟨o, .execOk h ho⟩", "exact ⟨o, .execOk ho⟩"),
-                ("  | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih =>",
-                 "  | readOk _ _ ih | writeOk _ _ ih | execOk _ ih =>")],
+                 "| execOk {span ok o} : True → Out P (ok ()) o →"),
+                ("exact ⟨o, .execOk h ho⟩", "exact ⟨o, .execOk trivial ho⟩")],
          test=(TGTTESTS, "exec_refused")),
+]
+
+# --- Twelfth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-fetch-instr-unsized",
+         what="Fetch: an instruction at pc need not be sized (only some directive there), so a "
+              "zero-size jmp before a sized NOP is fetched and Step.exec takes Kraken's "
+              "self-loop (review 12)",
+         file=X64,
+         hunks=[("∀ i, d.directive = .instr i → 0 < d.size) ∧",
+                 "∀ i, d.directive = .instr i → True) ∧")],
+         test=(TGTTESTS, "jmp0_no_step")),
 ]
 
 def module_of(path):

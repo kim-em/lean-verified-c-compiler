@@ -56,7 +56,13 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   empty span `[0x1000, 0x1000)`, which `Image.perms` grants, and returns to
   the same state (`wrapNop_stutters`), yet the machine has no step there,
   since the directive's extent, computed without wrapping, runs past
-  `codeHi` (`Fetch`; eleventh review).
+  `codeHi` (`Fetch`; eleventh review);
+* `jmp0_no_step`: a relative jump by `0` whose directive claims no bytes,
+  followed by a one-byte NOP at the same address `0x1000`, in a loaded
+  image (`jmp0_loaded`): Kraken executes the jump first, on the empty span,
+  and returns to the same state (`jmp0_stutters`), yet the machine has no
+  step there, since an instruction at `pc` has no size (`Fetch`; twelfth
+  review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -342,7 +348,7 @@ guard-page stack access. -/
 theorem wrapNop_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
     ∀ e t, ¬ X64.Step wrapImage (.run s ctl) e t := by
   intro e t h
-  have hf : ¬ Fetch wrapImage s.pc := fun ⟨_, h⟩ => by
+  have hf : ¬ Fetch wrapImage s.pc := fun ⟨_, _, h⟩ => by
     have := (h wrapNop (by rw [hpc, wrap_at]; simp)).2
     simp [hpc, wrapImage, wrapNop] at this
   cases h with
@@ -350,5 +356,73 @@ theorem wrapNop_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ct
   | guard _ h => exact hf h
   | extCall h => simp [wrapImage] at h
   | retOut h => rw [wrap_labels] at h; cases h
+
+/-! ### Zero-size instructions (twelfth review) -/
+
+/-- A relative jump by `0` whose directive claims no bytes. -/
+def jmp0 : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.jmp (.rel (.int64 0)))), size := 0 }
+
+/-- A one-byte NOP. -/
+def nop1 : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1)), size := 1 }
+
+/-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
+`jmp0` then `nop1`, both at `0x1000`. -/
+def jmp0Image : Image where
+  exe := ⟨Int64.ofNat 0x1000, [jmp0, nop1]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem jmp0_at : jmp0Image.exe.directivesAtAddress (Int64.ofNat 0x1000) = [jmp0, nop1] := by
+  simp [jmp0Image, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, jmp0, nop1]
+
+theorem jmp0_labels (l : Label) : jmp0Image.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [jmp0Image, Kraken.Executable.withAddresses, jmp0, nop1, Kraken.Directive.isLabel]
+
+/-- The loader assumption holds of `jmp0Image` with nothing mapped. -/
+theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Image s := by
+  have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [jmp0Image] at h1 h2; omega,
+    by decide, hb _, .inl (by decide), by decide⟩
+
+/-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
+directives at `0x1000` in order, so it executes `jmp0` first, on the empty
+span `[0x1000, 0x1000)`, which `Image.perms` grants, and the jump by `0`
+returns to the same state; the NOP after it is never reached. A `Fetch`
+that only asked for some sized directive at `pc` (here `nop1`) would let
+`Step.exec` take this as a silent self-loop. -/
+theorem jmp0_stutters (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
+    Out jmp0Image.perms (Executable.step jmp0Image.exe s .done) (.next s) := by
+  unfold Executable.step
+  rw [hpc, jmp0_at]
+  simp only [Directives.interp, jmp0, Directive.interp, Instr.interp]
+  refine .execOk (by simp only [Image.perms, jmp0Image]; decide) ?_
+  simp only [Operation.interp, RelRegOrMem.interp]
+  refine (fun x (hx : x = s) => by subst hx; exact .done x : ∀ x, x = s → Out _ (.done x) (.next s)) _ ?_
+  cases s with
+  | mk d pc => simp only at hpc; subst hpc; congr 1
+
+/-- **A zero-size instruction is not fetched.** At `0x1000` the image is
+loaded (`jmp0_loaded`) and a directive there is sized (`nop1`), yet the
+machine has no step: the instruction Kraken executes first, `jmp0`, has no
+size, so `Fetch` fails and neither `Step.exec` nor `Step.guard` applies
+(and the boundary intercepts nothing). -/
+theorem jmp0_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
+    ∀ e t, ¬ X64.Step jmp0Image (.run s ctl) e t := by
+  intro e t h
+  have hf : ¬ Fetch jmp0Image s.pc := fun ⟨_, h, _⟩ => by
+    have := h jmp0 (by rw [hpc, jmp0_at]; simp) _ rfl
+    simp [jmp0] at this
+  cases h with
+  | exec _ h => exact hf h
+  | guard _ h => exact hf h
+  | extCall h => simp [jmp0Image] at h
+  | retOut h => rw [jmp0_labels] at h; cases h
 
 end VerifiedCC.Spike.TargetTests
