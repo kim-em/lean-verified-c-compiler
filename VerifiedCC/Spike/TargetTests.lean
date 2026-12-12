@@ -17,8 +17,10 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   8]`, `xchg [rsp], rax` (fifteenth review; before, of the operations with
   memory operands only `mov`, `cmp` and `test` were);
 * `nonOperand_not_stackInstr`: `add [rbx], rax` is not a stack access, nor
-  are `movs`, `stos` and `btc [rsp], rax`, which access memory away from
-  their operands, nor `lea rax, [rsp]`, which accesses none;
+  are `movs` and `stos`, which access memory away from their operands, nor
+  `lea rax, [rsp]`, which accesses none; nor, whatever the registers,
+  `btc [rsp], rax`, which accesses the word of bit `rax` counted from
+  `rsp` (a stack access only for some values of `rax`, `btcGuard_faults`);
 * `pushMem_load_not_stack`, `popMem_store_not_stack`: the refused
   access of the explicit operand of `push [rbx]` (a read) or `pop [rbx]`
   (a write) is not a stack access; the implicit accesses' are;
@@ -128,7 +130,16 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `shl_af_both`: `shl rax, 1`, which leaves the adjust flag undefined, in
   a raw image: from the same state the machine has a `Step.exec` to a
   state with `af` set and one to a state with `af` clear, so the lifting
-  keeps every choice of a loaded instruction (sixteenth review).
+  keeps every choice of a loaded instruction (sixteenth review);
+* `btcGuard_faults`: `btc qword [rsp - 8], rcx` with `rsp` at `stackLo`
+  and `rcx = 0` or `rcx = 63`: the word offset is `0`, so Kraken reads the
+  eight bytes at `rsp - 8`, in the guard, the stack slot the operand names
+  (`StackAddr` with `Operation.wordOffset`), and the machine steps to
+  `fault` (eighteenth review; it went to `failHw`);
+* `btcMoved_fails`: the same instruction with `rsp = 0x10FF8` and
+  `rcx = 64`: Kraken reads the next word, `0x10FF8`, in the guard, but not
+  the slot `rsp - 8`, so the refused read is a guard fault but no stack
+  access: the step goes to `failHw` (eighteenth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -153,8 +164,11 @@ theorem operand_stackInstr :
 /-- **Accesses away from the stack are not stack accesses**: a memory
 operand through another register (`add [rbx], rax`), and the operations
 that access memory away from their operands, `movs` and `stos` (through
-`rsi` and `rdi`) and `btc [rsp], rax` (at a bit offset `rax` from `rsp`),
-are not; nor is `lea rax, [rsp]`, which accesses no memory. -/
+`rsi` and `rdi`), are not; nor is `lea rax, [rsp]`, which accesses no
+memory. Nor is `btc [rsp], rax` whatever the registers: it accesses the
+word of bit `rax` counted from `rsp` (`Operation.wordOffset`), which is
+the stack slot `[rsp]` only for some values of `rax` (`StackInstrAt`;
+`btcGuard_faults`, `btcMoved_fails`). -/
 theorem nonOperand_not_stackInstr :
     ¬ StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rbx)) (.regOrMem (.reg (.low .rax .W64))))) ∧
       ¬ StackInstr (.regular .W64 .W64 (.movs false)) ∧ ¬ StackInstr (.regular .W64 .W64 (.stos true)) ∧
@@ -1046,7 +1060,7 @@ theorem movzxIdxGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000
     refine .inl ⟨by simp [StackOp, Operation.memOperands, RegOrMem.addrs, OnStack, idxAt], fun a ha => ?_⟩
     simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.nil_append, List.mem_singleton] at ha
     subst ha
-    simp only [StackAddr, opAddr, AddrExpr.interp, idxAt, Operation.accessRegs, Reg64s.get64, hsp, hcx,
+    simp only [StackAddr, Operation.wordOffset, Operation.offsetReg, opAddrOff_zero, opAddr, AddrExpr.interp, idxAt, Operation.accessRegs, Reg64s.get64, hsp, hcx,
       ConstExpr.interp!]
     decide
   obtain ⟨hni, hf⟩ := idx_plain s hpc
@@ -1079,7 +1093,7 @@ theorem movzxIdxMoved_fails (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000)
     intro f h
     rcases h movzxIdx (by rw [hpc, idx_at0]; simp) _ rfl with ⟨_, h⟩ | h
     · have := h idxAt (by simp [Operation.memOperands, RegOrMem.addrs])
-      simp only [StackAddr, opAddr, AddrExpr.interp, idxAt, Operation.accessRegs, Reg64s.get64, hsp, hcx,
+      simp only [StackAddr, Operation.wordOffset, Operation.offsetReg, opAddrOff_zero, opAddr, AddrExpr.interp, idxAt, Operation.accessRegs, Reg64s.get64, hsp, hcx,
       ConstExpr.interp!] at this
       exact absurd this (by decide)
     · exact h
@@ -1312,7 +1326,7 @@ theorem movzxEspGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000
     refine .inl ⟨by simp [StackOp, Operation.memOperands, RegOrMem.addrs, OnStack, atD], fun a ha => ?_⟩
     simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.nil_append, List.mem_singleton] at ha
     subst ha
-    simp only [StackAddr, atD_noIdx, Operation.accessRegs, opAddr_esp, hsp]
+    simp only [StackAddr, Operation.wordOffset, Operation.offsetReg, opAddrOff_zero, atD_noIdx, Operation.accessRegs, opAddr_esp, hsp]
     decide
 
 /-- **A 32-bit access whose truncation moves it is not a stack access.**
@@ -1362,7 +1376,7 @@ theorem movzxEspMoved_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000)
     · revert hfull
       simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.nil_append, List.mem_singleton,
         forall_eq]
-      simp only [StackAddr, atD_noIdx, Operation.accessRegs, opAddr_esp, hsp]
+      simp only [StackAddr, Operation.wordOffset, Operation.offsetReg, opAddrOff_zero, atD_noIdx, Operation.accessRegs, opAddr_esp, hsp]
       decide
     · exact himp
   | hwFault => exact ⟨rfl, _, rfl⟩
@@ -1386,7 +1400,7 @@ theorem popEsp_accessRegs (r : Reg64s) (p : Std.Rco Int64) :
   constructor
   · intro hsp ⟨_, h⟩
     have := h (at0 .rsp) (by simp [Operation.memOperands, RegOrMem.addrs])
-    simp only [StackAddr, opAddr, AddrExpr.interp, at0, Operation.accessRegs, Reg64s.get64, Reg64s.set64, hsp,
+    simp only [StackAddr, Operation.wordOffset, Operation.offsetReg, opAddrOff_zero, opAddr, AddrExpr.interp, at0, Operation.accessRegs, Reg64s.get64, Reg64s.set64, hsp,
       ConstExpr.interp!] at this
     exact absurd this (by decide)
   · intro hsp
@@ -1394,7 +1408,7 @@ theorem popEsp_accessRegs (r : Reg64s) (p : Std.Rco Int64) :
       fun a ha => ?_⟩
     simp only [Operation.memOperands, RegOrMem.addrs, Option.getD, List.mem_singleton] at ha
     subst ha
-    simp only [StackAddr, opAddr, AddrExpr.interp, at0, Operation.accessRegs, Reg64s.get64, Reg64s.set64, hsp,
+    simp only [StackAddr, Operation.wordOffset, Operation.offsetReg, opAddrOff_zero, opAddr, AddrExpr.interp, at0, Operation.accessRegs, Reg64s.get64, Reg64s.set64, hsp,
       ConstExpr.interp!]
     decide
 
@@ -1439,5 +1453,157 @@ theorem shl_af_both (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (ctl : 
   exact ⟨s₁, s₂, h₁, h₂, a₁, a₂⟩
 
 end Stk16
+
+/-! ### Word offsets of `btc [m], r` (eighteenth review) -/
+
+namespace Stk18
+
+/-- `btc qword [rsp - 8], rcx`. -/
+def btcRcx : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.btc (.mem (atD .rsp (-8))) (.regOrMem (.reg (.low .rcx .W64))))),
+    size := 1 }
+
+/-- As `stkImage`, with `btcRcx` at `0x1000`. -/
+def btcImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [btcRcx]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem btc_at0 : btcImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [btcRcx] := by
+  simp [btcImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, btcRcx]
+
+theorem btc_labels (l : Label) : btcImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [btcImage, Kraken.Executable.withAddresses, btcRcx, Kraken.Directive.isLabel]
+
+theorem btc_plain (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
+    ¬ Intercepted btcImage s.pc ∧ Fetch btcImage s.pc := by
+  refine ⟨fun h => ?_, ⟨⟨btcRcx, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩⟩
+  · rcases h with h | ⟨_, _, h, _⟩
+    · rw [btc_labels] at h; cases h
+    · cases h
+  · rw [hpc, btc_at0]; simp
+  · intro d hd _ _; rw [hpc, btc_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd; rw [hpc, btc_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
+
+/-- The refused read of the eight bytes at `0x10FF8`. -/
+def readAt : Fault := .noRead ⟨⟨0x10FF8, by decide⟩, ⟨0x11000, by decide⟩⟩
+
+theorem readAt_guard (s : MachineState) (hm : s.data.dmem = ∅) : GuardFault btcImage s.data.dmem readAt :=
+  ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+    by decide, by decide⟩
+
+/-- The outcomes of `btcRcx` with nothing mapped, when Kraken's address
+(`rsp - 8` displaced by the word of bit `rcx`) is `0x10FF8`: only the
+refused read there. -/
+theorem btc_out (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅) (sp c : BitVec 64)
+    (hr : s.data.regs.get64 .rsp = sp) (hc : s.data.regs.get (Reg.low .rcx .W64) = c)
+    (hA : (BitVec.ofInt 64 ((@BitVec.toAddressSize ⟨.W64⟩ sp).signed + 0 + (-8 : Int64).toInt) +
+        BitVec.ofInt 64 (c.toInt.fdiv 64 * 8)).zeroExtend 64 = BitVec.ofNat 64 0x10FF8) :
+    ∀ o, Out (btcImage.perms s.data.dmem) (Executable.step btcImage.exe s .done) o ↔ o = .fault readAt := by
+  intro o
+  unfold Executable.step
+  rw [hpc, btc_at0]
+  simp only [Directives.interp, btcRcx, Directive.interp, Instr.interp, Operation.interp, Operand.interp,
+    RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr, hc, ConstExpr.interp!]
+  erw [hA]
+  rw [require_access_eq _ _ _ (by decide)]
+  have hbad : ¬ (btcImage.perms s.data.dmem).read ⟨⟨0x10FF8, by decide⟩, ⟨0x11000, by decide⟩⟩ := fun h => by
+    have := h 0x10FF8 (Nat.le_refl _) (by decide)
+    rw [hm, byte_empty] at this; cases this
+  have hex : (btcImage.perms s.data.dmem).exec ⟨Int64.ofNat 0x1000, Int64.ofNat 0x1000 + Int64.ofNat 1⟩ := by
+    simp only [Image.perms, Image.canExec, btcImage]; decide
+  constructor
+  · intro h
+    cases h with
+    | execBad hp => exact absurd hex hp
+    | execOk _ h =>
+      cases h with
+      | readOk hp _ => exact absurd hp hbad
+      | readBad _ => rfl
+  · rintro rfl
+    exact .execOk hex (.readBad hbad)
+
+/-- **`btc` whose word offset is zero faults as exhaustion.**
+`btc qword [rsp - 8], rcx` with `rsp` at `stackLo` and `rcx = 0` or
+`rcx = 63`, nothing mapped: the bit lies in the word at `rsp - 8`
+(Kraken's word offset, `rcx` divided by 64 rounded down, times 8 bytes, is
+`0`), so Kraken reads the eight bytes `btc qword [rsp - 8], 0` would, at
+`0x10FF8`, in the guard; the read is refused, and the operand, based on
+`rsp`, addresses the stack slot `rsp - 8` (`StackAddr` with
+`Operation.wordOffset`), so the machine steps to `fault`, its only step.
+Until the eighteenth review `Operation.memOperands` gave the register form
+of `btc` no operand, so it was never a stack access and the step went to
+`failHw`. -/
+theorem btcGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x11000)
+    (hcx : s.data.regs.rcx = UInt64.ofNat 0 ∨ s.data.regs.rcx = UInt64.ofNat 63) (ctl : List Ctl) :
+    X64.Step btcImage (.run s ctl) none .fault ∧
+      ∀ e t, X64.Step btcImage (.run s ctl) e t → e = none ∧ t = .fault := by
+  have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
+    show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+  obtain ⟨c, hc, hc'⟩ : ∃ c : BitVec 64, s.data.regs.get (Reg.low .rcx .W64) = c ∧ (c = 0 ∨ c = 63) := by
+    rcases hcx with h | h
+    · exact ⟨BitVec.ofNat 64 0, by show ((s.data.regs.rcx.toBitVec).drop 0).take 64 = _; rw [h]; rfl, .inl rfl⟩
+    · exact ⟨BitVec.ofNat 64 63, by show ((s.data.regs.rcx.toBitVec).drop 0).take 64 = _; rw [h]; rfl, .inr rfl⟩
+  have hout := btc_out s hpc hm _ _ hr hc (by rcases hc' with rfl | rfl <;> decide)
+  have hst : ∀ f, StackFaultAt btcImage s.pc s.data.regs f := by
+    intro f d hd i hi
+    rw [hpc, btc_at0, List.mem_singleton] at hd; subst hd
+    cases hi
+    refine .inl ⟨by simp [StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs, OnStack, atD],
+      fun a ha => ?_⟩
+    simp only [Operation.memOperands, RegOrMem.addrs, Operand.addrs, Option.getD, List.append_nil,
+      List.mem_singleton] at ha
+    subst ha
+    simp only [StackAddr, opAddrOff, opAddr, AddrExpr.interp, atD, Operation.wordOffset, Operation.offsetReg,
+      Operation.accessRegs, hr, hc, ConstExpr.interp!]
+    rcases hc' with rfl | rfl <;> decide
+  obtain ⟨hni, hf⟩ := btc_plain s hpc
+  refine ⟨.guard hni hf ((hout _).2 rfl) (readAt_guard s hm) (hst _), fun e t h => ?_⟩
+  cases h with
+  | exec _ _ ho => cases (hout _).1 ho
+  | guard => exact ⟨rfl, rfl⟩
+  | hwFault _ _ ho hn => cases (hout _).1 ho; exact absurd ⟨readAt_guard s hm, hst _⟩ hn
+  | unimpl _ _ ho => cases (hout _).1 ho
+  | extCall h => simp [btcImage] at h
+  | retOut h => rw [btc_labels] at h; cases h
+
+/-- **`btc` whose word offset moves the address is no stack access.** The
+same instruction with `rsp = 0x10FF8` and `rcx = 64`, nothing mapped: the
+bit lies in the next word, so Kraken reads the eight bytes at
+`rsp - 8 + 8 = 0x10FF8`, in the guard, and the refused read there is a
+guard fault, but the stack slot the operand names, `rsp - 8 = 0x10FF0`,
+is another word (`StackAddr` fails), so the only step records the fault
+in `failHw`, not the permitted `fault`. -/
+theorem btcMoved_fails (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x10FF8) (hcx : s.data.regs.rcx = UInt64.ofNat 64) (ctl : List Ctl) :
+    GuardFault btcImage s.data.dmem readAt ∧ X64.Step btcImage (.run s ctl) none (.failHw s readAt) ∧
+      ¬ X64.Step btcImage (.run s ctl) none .fault := by
+  have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x10FF8 := by
+    show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+  have hc : s.data.regs.get (Reg.low .rcx .W64) = BitVec.ofNat 64 64 := by
+    show ((s.data.regs.rcx.toBitVec).drop 0).take 64 = _; rw [hcx]; rfl
+  have hout := btc_out s hpc hm _ _ hr hc (by decide)
+  have hns : ∀ f, ¬ StackFaultAt btcImage s.pc s.data.regs f := by
+    intro f h
+    rcases h btcRcx (by rw [hpc, btc_at0]; simp) _ rfl with ⟨_, h⟩ | h
+    · have := h (atD .rsp (-8)) (by simp [Operation.memOperands, RegOrMem.addrs, Operand.addrs])
+      simp only [StackAddr, opAddrOff, opAddr, AddrExpr.interp, atD, Operation.wordOffset, Operation.offsetReg,
+        Operation.accessRegs, hr, hc, ConstExpr.interp!] at this
+      exact absurd this (by decide)
+    · exact h
+  obtain ⟨hni, hf⟩ := btc_plain s hpc
+  refine ⟨readAt_guard s hm, .hwFault hni hf ((hout _).2 rfl) fun ⟨_, h⟩ => hns _ h, fun h => ?_⟩
+  cases h with
+  | guard _ _ _ _ h => exact hns _ h
+
+end Stk18
 
 end VerifiedCC.Spike.TargetTests

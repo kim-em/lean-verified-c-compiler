@@ -176,9 +176,14 @@ Steps:
   `ret`) or through at least one memory operand, and every one of whose
   memory operands is based on `rsp` (`StackOp`, `OnStack`), each memory
   operand addressing the stack slot it names (`StackAddr`): the address
-  Kraken computes for it, at the instruction's address size, is
+  Kraken accesses for it, at the instruction's address size, is
   `rsp + disp` at the 64-bit address size (the address of the operand
-  without its index, untruncated). The address is Kraken's
+  without its index, untruncated). For `btc [m], r` Kraken accesses the
+  word holding bit `r` counted from `m`: it adds to the operand's address
+  the word offset `Operation.wordOffset` (`r`, signed, divided by the
+  operand width in bits rounded down, times its width in bytes), modulo
+  the address size, before the zero extension (`opAddrOff`); every other
+  operation has word offset `0`. The address is Kraken's
   (`opAddr`: `AddrExpr.interp` at the address size, which takes the low
   bits of the base and index registers, adds the scaled index and the
   displacement and truncates the sum, zero-extended to 64 bits as Kraken's
@@ -186,27 +191,33 @@ Steps:
   the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
   destination after incrementing `rsp`, every other operation before it
   changes a register). The condition is on the address, not the syntax:
-  neither the index nor the truncation may move it. At the 64-bit address
-  size, for an operand without an index, it always holds, and
-  `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
+  neither the index, nor the word offset, nor the truncation may move it.
+  At the 64-bit address size, for an operand without an index and an
+  operation without a word-offset register (`Operation.offsetReg`), it
+  always holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
   `movzx rax, byte [esp - 8]` with `rsp = 0x11000` reads the stack slot
   `[rsp - 8]` and is a stack access; with `rsp = 0x1_0001_1000` the
   truncated address `0x10FF8` is another byte than `rsp - 8` and it is
   not. Likewise `movzx rax, byte [rsp + rcx*8 - 8]` is a stack access
   when `rcx * 8` is `0` modulo `2^64` (for `rcx = 0` it reads the byte of
   `[rsp - 8]`), and not when the index moves the address (`rcx = -1`
-  reads `rsp - 16`). The base must be `rsp`: an access through another
+  reads `rsp - 16`). And `btc qword [rsp - 8], rcx` is a stack access
+  when the bit lies in the word at `rsp - 8` (`0 ≤ rcx < 64`: it accesses
+  the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
+  moves the address (`rcx = 64` accesses `rsp`). The base must be `rsp`: an access through another
   register (`[rbx]` with `rbx` pointing into the guard) is never a stack
   access, whatever its address, since no stack access of the unit
   witnesses it. This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
-  `inc`, the shifts, `push [m]`, `pop [m]`, `call [m]` and `jmp [m]`
-  (the target is loaded from the stack), the AVX moves, and so on.
+  `inc`, the shifts, `btc`, `push [m]`, `pop [m]`, `call [m]` and
+  `jmp [m]` (the target is loaded from the stack), the AVX moves, and so
+  on.
   `Operation.memOperands` lists each of Kraken's operations' memory
   operands, read off Kraken's `Operation.interp`; an operation that also
   accesses memory away from its operands is never a stack access this way:
-  `movs` and `stos` (through `rsi` and `rdi`) and `btc [m], r` (at a bit
-  offset `r` from `m`). `lea` and `prefetch` access no memory. A memory
+  `movs` and `stos` (through `rsi` and `rdi`). `btc [m], r` accesses its
+  operand displaced by the word offset; Kraken has no other bit-test
+  operation (`bt`, `bts`, `btr`). `lea` and `prefetch` access no memory. A memory
   operand is on the stack when its base is `rsp` (any index and
   displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
@@ -251,7 +262,13 @@ Steps:
   `rsp` at `stackLo` and `rcx = 0`, which reads the same byte as
   `[rsp - 8]`, was stuck, because `OnStack` refused every indexed operand;
   the condition is now on Kraken's address (`StackAddr`;
-  `movzxIdxGuard_faults`, `movzxIdxMoved_fails`).) An access refused in
+  `movzxIdxGuard_faults`, `movzxIdxMoved_fails`). Eighteenth spike
+  review: `btc qword [rsp - 8], rcx` with `rsp` at `stackLo` and
+  `rcx = 0`, which accesses the same eight guard bytes as
+  `btc qword [rsp - 8], 0`, went to `failHw`, because
+  `Operation.memOperands` gave the register form of `btc` no operand
+  (`none`); it now lists the operand, and `StackAddr` checks the address
+  displaced by the word offset (`btcGuard_faults`, `btcMoved_fails`).) An access refused in
   the guard by any other instruction or operand (for example a load
   through another register) is a failure (**hwFault**, below), as is any
   refused access outside the guard, including a read or write of the code

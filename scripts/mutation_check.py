@@ -114,8 +114,8 @@ MUTATIONS = [
                  "ToAbi (freeAll m k.scopes) [v] m₁ [i] → Step (.run (.ret e) k env stk m) none (.ret (.int i) stk m₁)")],
          test=(SEMTESTS, "ret_local_top")),
     dict(id="x64-stackop",
-         what="StackOp: operations that access memory away from their operands (movs, stos, "
-              "btc [m], r) count as stack accesses (non-stack guard faults allowed; review 15)",
+         what="StackOp: operations that access memory away from their operands (movs, stos) "
+              "count as stack accesses (non-stack guard faults allowed; review 15)",
          file=X64,
          hunks=[("  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a\n  | none => False",
                  "  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a\n  | none => True")],
@@ -407,11 +407,12 @@ MUTATIONS += [
          hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base ≠ none\n")],
          test=(TGTTESTS, "movzxRbx_stuck")),
     dict(id="tgt-btc-stack",
-         what="Operation.memOperands: btc [m], r counts its operand m only, though it accesses the "
-              "word at a bit offset r from m (review 15)",
+         what="Operation.offsetReg: btc [m], r has no word-offset register, so it counts as "
+              "accessing m itself, a stack access whatever r (review 15; since review 18 the "
+              "word offset is in Operation.offsetReg, not a none in Operation.memOperands)",
          file=X64,
-         hunks=[("    | .mem _, .regOrMem (.reg _) => none\n",
-                 "    | .mem _, .regOrMem (.reg _) => some (RegOrMem.addrs d ++ Operand.addrs o)\n")],
+         hunks=[("  | .btc (.mem _) (.regOrMem (.reg x)) => some x\n",
+                 "  | .btc (.mem _) (.regOrMem (.reg x)) => none\n")],
          test=(TGTTESTS, "nonOperand_not_stackInstr")),
     dict(id="tgt-lea-stack",
          what="Operation.memOperands: lea and prefetch access the memory at their address, so "
@@ -427,14 +428,14 @@ MUTATIONS += [
          what="StackAddr: only the 64-bit address size keeps the stack address, so "
               "movzx rax, byte [esp - 8] with rsp at stackLo is stuck instead of faulting (review 16)",
          file=X64,
-         hunks=[("  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p\n",
-                 "  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p ∧ aw = .W64\n")],
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p ∧ aw = .W64\n")],
          test=(TGTTESTS, "movzxEspGuard_faults")),
     dict(id="tgt-narrow-trunc",
          what="StackAddr: the address is ignored, so movzx rax, byte [esp - 8] whose truncated "
               "address is in the guard but whose full rsp - 8 is elsewhere faults (review 16)",
          file=X64,
-         hunks=[("  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p\n", "  aw = aw\n")],
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n", "  aw = aw\n")],
          test=(TGTTESTS, "movzxEspMoved_stuck")),
     dict(id="tgt-pop-regs",
          what="Operation.accessRegs: pop addresses its destination with rsp before the increment "
@@ -467,8 +468,8 @@ MUTATIONS += [
               "movzx rax, byte [rsp + rcx*8 - 8] with rcx = -1, whose address is in the guard but "
               "is not rsp - 8, faults (review 17)",
          file=X64,
-         hunks=[("  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p\n",
-                 "  opAddr I aw a r p = opAddr I .W64 { a with idx := a.idx } r p\n")],
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := a.idx } r p\n")],
          test=(TGTTESTS, "movzxIdxMoved_fails")),
     dict(id="tgt-hw-as-fault",
          what="Step.hwFault: a hardware fault that is no permitted exhaustion steps to fault, so a "
@@ -497,6 +498,36 @@ MUTATIONS += [
          hunks=[("  final := fun | .wait _ [] => True | _ => False\n",
                  "  final := fun | .wait _ [] => True | .failHw _ _ => True | _ => False\n")],
          test=(TGTTESTS, "failed_stuck")),
+]
+
+# --- Eighteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-btc-none",
+         what="Operation.memOperands: btc [m], r accesses memory away from its operand (none, the "
+              "semantics before review 18), so btc qword [rsp - 8], rcx with rcx = 0 into the guard "
+              "goes to failHw",
+         file=X64,
+         hunks=[("  | .btc d o => some (RegOrMem.addrs d ++ Operand.addrs o)\n",
+                 "  | .btc d o => match d, o with\n"
+                 "    | .mem _, .regOrMem (.reg _) => none\n"
+                 "    | _, _ => some (RegOrMem.addrs d ++ Operand.addrs o)\n")],
+         test=(TGTTESTS, "btcGuard_faults")),
+    dict(id="tgt-btc-wordoff",
+         what="StackAddr: the displacement (the word offset of btc [m], r) is ignored (0), so "
+              "btc qword [rsp - 8], rcx with rcx = 64, which reads the next word, in the guard, "
+              "faults (review 18)",
+         file=X64,
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddrOff I aw a r p 0 = opAddr I .W64 { a with idx := none } r p\n")],
+         test=(TGTTESTS, "btcMoved_fails")),
+    dict(id="tgt-btc-bitoff",
+         what="Operation.wordOffset: the bit index itself, not its word, is the byte offset, so "
+              "btc qword [rsp - 8], rcx with rcx = 63, whose bit is in the word at rsp - 8, goes "
+              "to failHw (review 18)",
+         file=X64,
+         hunks=[("  | some x => (r.get x).toInt.fdiv w.bits * w.bytes\n",
+                 "  | some x => (r.get x).toInt\n")],
+         test=(TGTTESTS, "btcGuard_faults")),
 ]
 
 def module_of(path):

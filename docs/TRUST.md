@@ -87,11 +87,11 @@ are written to be read.
     start of the step, `SpanMapped` `:150`; execute permission is
     `Image.canExec` `:144`), the fetch rule (`Fetch`, `:190`), the guard
     rule (`FirstUnmappedInGuard` `:292`, `GuardFault` `:307`, `OnStack`
-    `:316`, `StackOp` `:387`, `StackAddr` `:440`, `StackInstrAt` `:468`,
-    `ImplicitStackFault` `:501`, `StackFaultAt` `:515`), and the steps
-    `Step` (`:535`). A fault outcome that the guard rule does not permit
-    steps to the failed state `failHw` (`hwFault`, `:549`), an
-    unimplemented outcome to `unsupported` (`unimpl`, `:555`); the failed
+    `:316`, `StackOp` `:388`, `StackAddr` `:479`, `StackInstrAt` `:510`,
+    `ImplicitStackFault` `:545`, `StackFaultAt` `:559`), and the steps
+    `Step` (`:579`). A fault outcome that the guard rule does not permit
+    steps to the failed state `failHw` (`hwFault`, `:593`), an
+    unimplemented outcome to `unsupported` (`unimpl`, `:599`); the failed
     states (`XState.Failed`, `:276`) have no step and are not final, so an
     execution reaching one is `stuck`, which `spike_no_stuck` rules out,
     and is never the permitted `fault` (seventeenth review: both used to
@@ -102,28 +102,35 @@ are written to be read.
     every operation alike: it is a stack access when it accesses memory
     and every memory operand is on the stack, with the memory operands of
     each of Kraken's operations listed by `Operation.memOperands`
-    (`:346`), which must be checked against Kraken's `Operation.interp`
+    (`:349`), which must be checked against Kraken's `Operation.interp`
     (an operation that accesses memory away from its operands, `movs`,
-    `stos`, `btc [m], r`, has none). Since the sixteenth review a stack
+    `stos`, has none). Since the sixteenth review a stack
     operation at a narrower address size is a stack access when each
     memory operand's address, as Kraken computes and truncates it
-    (`opAddr` `:426`, with the registers of `Operation.accessRegs`
-    `:448`), is its 64-bit address; this ties the rule to Kraken's
+    (`opAddr` `:447`, with the registers of `Operation.accessRegs`
+    `:487`), is its 64-bit address; this ties the rule to Kraken's
     `AddrExpr.interp`. Since the seventeenth review the condition is on
-    the address alone (`StackAddr` `:440`): a memory operand based on
+    the address alone (`StackAddr` `:479`): a memory operand based on
     `rsp`, with or without an index, is a stack access when the address
     Kraken computes for it is `rsp + disp` at the 64-bit address size,
     so neither the index nor the truncation moves it; the base must still
-    be `rsp`.
+    be `rsp`. Since the eighteenth review `btc [m], r`, which accesses
+    the word holding bit `r` counted from `m`, has its operand `m` and a
+    word offset (`Operation.offsetReg` `:412`, `Operation.wordOffset`
+    `:423`, read off Kraken's `wordOff` and `effAddr` in
+    `Operation.interp`): it is a stack access when the operand's address
+    displaced by the word offset (`opAddrOff` `:456`) is `rsp + disp`,
+    so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
+    `rcx = 64` is not; Kraken has no other bit-test operation.
 
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:535–591`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:579–635`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
-- **Returns** (`extRet`, `:569`). The environment returns only to the
+- **Returns** (`extRet`, `:613`). The environment returns only to the
   return address the unit pushed: `extCall` saves the eight bytes at
   `rsp` in the pending `ext` frame, `extRet` resumes there, and it
   requires the return slot to still hold that address after the
@@ -137,11 +144,11 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   reports, and they hit mapped bytes. It never maps or unmaps a byte
   (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
   the code is not data memory (below).
-- **Calls in** (`callIn`, `:577`). The environment calls only exported
+- **Calls in** (`callIn`, `:621`). The environment calls only exported
   functions, with at most six integer arguments in registers. It gives
   an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
   with the return address `envRet` on top and the direction flag clear.
-- **Calls out** (`extCall`, `:559`). The unit's side of the convention is
+- **Calls out** (`extCall`, `:603`). The unit's side of the convention is
   not assumed. Its stack alignment, direction flag and return slot (mapped,
   and inside the stack `[stackLo, top)`) are premises of the step, so the
   proof checks them for the compiled code. Because the slot is inside the
