@@ -36,7 +36,7 @@ structure Act (c : Ctx) (env : Flat.FLocals) (R : Nat → Prop) (fm : Flat.FMem)
 theorem Act.keep {c : Ctx} {env env' : Flat.FLocals} {R : Nat → Prop} {fm : Flat.FMem} {d d' : MachineData}
     (h : Act c env R fm d) (hs : Slots c env' d') (hrsp : d'.regs.get64 .rsp = d.regs.get64 .rsp)
     (hk : FrameKeeps c (d.regs.get64 .rsp).toNat d.dmem d'.dmem) : Act c env' R fm d' := by
-  refine ⟨hs, h.mem.keep hk fun a h1 h2 => h.frame a h1 h2, hrsp ▸ h.frame, ?_⟩
+  refine ⟨hs, h.mem.keep hk fun a h1 h2 => h.frame a h1 (by omega), hrsp ▸ h.frame, ?_⟩
   have := (hk (2 ^ 64 - 1)).1; rw [h.top] at this
   cases hb : byte d'.dmem (2 ^ 64 - 1) with
   | none => rfl

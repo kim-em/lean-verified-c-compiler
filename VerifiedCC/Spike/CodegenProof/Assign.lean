@@ -34,14 +34,14 @@ theorem MemRel.keep {R : Nat → Prop} {fm : Flat.FMem} {m m' : DataMem} {lo hi 
   refine ⟨(hk a).1.trans (h a).1, fun ha => ?_⟩
   rw [(hk a).2 (fun ⟨h1, h2⟩ => ha (hR a h1 h2))]; exact (h a).2 ha
 
-/-- The bytes of the frame described by `c`, relative to `rsp`: slots,
-temporaries and the return address. -/
+/-- The bytes of the frame described by `c`, relative to `rsp`: slots and
+temporaries (not the return address in its top eight bytes). -/
 def FrameKeeps (c : Ctx) (rsp : Nat) (m m' : DataMem) : Prop :=
-  MemKeeps (rsp + c.depth) (rsp + c.depth + c.fi.overhead) m m'
+  MemKeeps (rsp + c.depth) (rsp + c.depth + c.fi.overhead - 8) m m'
 
 theorem TempKeeps.frame {c : Ctx} {j rsp : Nat} {m m' : DataMem} (h : TempKeeps c j rsp m m') :
     FrameKeeps c rsp m m' :=
-  MemKeeps.mono h (Nat.le_refl _) (by rw [overhead_eq]; have := Nat.sub_le c.fi.temps j; omega)
+  MemKeeps.mono h (Nat.le_refl _) (by rw [overhead_eq]; have := Nat.sub_le c.fi.temps j; rw [Nat.mul_sub]; omega)
 
 theorem slot_disj (c : Ctx) {i j : Nat} (hi : i < c.fi.slots.length + c.fi.temps)
     (hj : j < c.fi.slots.length + c.fi.temps) (hij : i ≠ j) :
