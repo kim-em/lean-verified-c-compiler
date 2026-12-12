@@ -1,0 +1,557 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) the lean-verified-c-compiler contributors
+#
+# bench/run.py: build and run the benchmark suite with one compiler and one
+# set of flags, check every output, and write a machine-readable results
+# file. Run it through bench/run.sh (which runs Python with -I). The
+# measurement protocol it implements is docs/BENCHMARKS.md; the workload
+# table below is part of that protocol, so changing a size or an argument
+# is a protocol change.
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE = os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench"))
+EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
+SCHEMA = "lvcc-bench-results/1"
+
+# ---------------------------------------------------------------------------
+# The workload table (pinned; see docs/BENCHMARKS.md).
+#
+# Source paths are ("cache", path) for fetched inputs under $BENCH_CACHE, or
+# ("repo", path) for this repository's own files. Every workload is built by
+# compiling each source file to an object with the compiler under test, then
+# linking the objects with the same compiler driver.
+#
+# check: how the output of every timed run is checked.
+#   require: regexes that must all match stdout
+#   forbid:  regexes that must not match stdout
+#   value:   "sha256" (sha256 of stdout) or a regex whose group 1 is
+#            extracted; the value must equal bench/expected.tsv's entry
+# reference: an extra, untimed run at a small size whose stdout must equal
+#   an upstream reference output byte for byte (Benchmarks Game).
+# validate: an extra build and untimed run (CoreMark's validation run).
+
+CM = "coremark"
+CM_SRCS = [("cache", f"{CM}/{f}") for f in
+           ["core_list_join.c", "core_main.c", "core_matrix.c",
+            "core_state.c", "core_util.c", "posix/core_portme.c"]]
+CM_INCS = [("cache", CM), ("cache", f"{CM}/posix")]
+CM_ITERATIONS = 20000
+CM_CHECK = {
+    "require": [r"(?m)^CoreMark Size    : 666$",
+                r"(?m)^\[0\]crclist       : 0x[0-9a-f]{4}$"],
+    "forbid": [r"\]ERROR!", r"Cannot validate operation"],
+}
+
+EMB = "embench-iot/src"
+EMB_HARNESS = [("repo", "bench/embench/harness.c")]
+EMB_INCS = [("repo", "bench/embench")]
+
+BG = "benchmarksgame/unpacked"
+BG_REF = "benchmarksgame"
+
+LUA_SRC = "lua/unpacked/lua-5.4.9/src"
+LUA_FILES = ["lapi.c", "lcode.c", "lctype.c", "ldebug.c", "ldo.c", "ldump.c",
+             "lfunc.c", "lgc.c", "llex.c", "lmem.c", "lobject.c",
+             "lopcodes.c", "lparser.c", "lstate.c", "lstring.c", "ltable.c",
+             "ltm.c", "lundump.c", "lvm.c", "lzio.c", "lauxlib.c",
+             "lbaselib.c", "lcorolib.c", "ldblib.c", "liolib.c",
+             "lmathlib.c", "loadlib.c", "loslib.c", "lstrlib.c",
+             "ltablib.c", "lutf8lib.c", "linit.c", "lua.c"]
+LUA = {
+    "srcs": [("cache", f"{LUA_SRC}/{f}") for f in LUA_FILES],
+    "incs": [("cache", LUA_SRC)],
+    "defs": ["-DLUA_COMPAT_5_3", "-DLUA_USE_LINUX"],
+    "libs": ["-Wl,-E", "-ldl", "-lm"],
+}
+
+SQ_AMALG = "sqlite/unpacked/sqlite-amalgamation-3550000"
+SQ_DEFS = ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION"]
+
+WORKLOADS = [
+    dict(name="coremark", suite="CoreMark", record="coremark",
+         srcs=CM_SRCS, incs=CM_INCS, defs=["-DPERFORMANCE_RUN=1"],
+         flags_str=True, libs=["-lrt"],
+         args=["0x0", "0x0", "0x66", str(CM_ITERATIONS), "7", "1", "2000"],
+         check=dict(CM_CHECK, value=r"(?m)^\[0\]crcfinal      : (0x[0-9a-f]{4})$"),
+         validate=dict(defs=["-DVALIDATION_RUN=1"],
+                       args=["0x3415", "0x3415", "0x66", "2000", "7", "1", "2000"],
+                       check=CM_CHECK)),
+    dict(name="embench-md5sum", suite="Embench-IoT", record="embench-iot",
+         srcs=[("cache", f"{EMB}/md5sum/md5.c")] + EMB_HARNESS, incs=EMB_INCS,
+         defs=["-DGLOBAL_SCALE_FACTOR=3000"], args=[],
+         check=dict(require=[r"(?m)^embench: verified "], value=r"(?m)^(embench: .*)$")),
+    dict(name="embench-tarfind", suite="Embench-IoT", record="embench-iot",
+         srcs=[("cache", f"{EMB}/tarfind/tarfind.c")] + EMB_HARNESS, incs=EMB_INCS,
+         defs=["-DGLOBAL_SCALE_FACTOR=3000"], args=[],
+         check=dict(require=[r"(?m)^embench: verified "], value=r"(?m)^(embench: .*)$")),
+    dict(name="embench-depthconv", suite="Embench-IoT", record="embench-iot",
+         srcs=[("cache", f"{EMB}/depthconv/depthconv.c")] + EMB_HARNESS, incs=EMB_INCS,
+         defs=["-DGLOBAL_SCALE_FACTOR=500"], args=[],
+         check=dict(require=[r"(?m)^embench: verified "], value=r"(?m)^(embench: .*)$")),
+    dict(name="bg-nbody", suite="Benchmarks Game", record="benchmarksgame",
+         srcs=[("cache", f"{BG}/nbody/nbody.gcc")], libs=["-lm"],
+         args=["7000000"], check=dict(value="sha256"),
+         reference=dict(args=["1000"], file=f"{BG_REF}/nbody-output.txt")),
+    dict(name="bg-fannkuchredux", suite="Benchmarks Game", record="benchmarksgame",
+         srcs=[("cache", f"{BG}/fannkuchredux/fannkuchredux.gcc")],
+         args=["10"], check=dict(value="sha256"),
+         reference=dict(args=["7"], file=f"{BG_REF}/fannkuchredux-output.txt")),
+    dict(name="bg-spectralnorm", suite="Benchmarks Game", record="benchmarksgame",
+         srcs=[("cache", f"{BG}/spectralnorm/spectralnorm.gcc-8.gcc")], libs=["-lm"],
+         args=["1800"], check=dict(value="sha256"),
+         reference=dict(args=["100"], file=f"{BG_REF}/spectralnorm-output.txt")),
+    dict(name="bg-mandelbrot", suite="Benchmarks Game", record="benchmarksgame",
+         srcs=[("cache", f"{BG}/mandelbrot/mandelbrot.gcc-8.gcc")],
+         args=["2800"], check=dict(value="sha256"),
+         reference=dict(args=["200"], file=f"{BG_REF}/mandelbrot-output.txt")),
+    dict(name="bg-fasta", suite="Benchmarks Game", record="benchmarksgame",
+         srcs=[("cache", f"{BG}/fasta/fasta.gcc")],
+         args=["2500000"], check=dict(value="sha256"),
+         reference=dict(args=["1000"], file=f"{BG_REF}/fasta-output.txt")),
+    dict(name="bg-binarytrees", suite="Benchmarks Game", record="benchmarksgame",
+         srcs=[("cache", f"{BG}/binarytrees/binarytrees.gcc")], libs=["-lm"],
+         args=["16"], check=dict(value="sha256"),
+         reference=dict(args=["10"], file=f"{BG_REF}/binarytrees-output.txt")),
+    dict(name="sqlite-speedtest1", suite="SQLite", record="sqlite",
+         srcs=[("cache", f"{SQ_AMALG}/sqlite3.c"),
+               ("cache", "sqlite/unpacked/sqlite-src-3550000/test/speedtest1.c")],
+         incs=[("cache", SQ_AMALG)], defs=SQ_DEFS, libs=["-lm"],
+         args=["--verify", "--memdb", "--size", "25"],
+         check=dict(require=[r"(?m)^\s+TOTAL\.+"],
+                    value=r"(?m)^Verification Hash: (.*\S)\s*$")),
+    dict(name="lua-tables", suite="Lua", record="lua", **LUA,
+         args=[("repo", "bench/lua/tables.lua"), "4"], check=dict(value="sha256")),
+    dict(name="lua-objects", suite="Lua", record="lua", **LUA,
+         args=[("repo", "bench/lua/objects.lua"), "2"], check=dict(value="sha256")),
+]
+
+# The compile-time measurement (PLAN Testing 9): sqlite3.c to an object.
+COMPILE_TIME = dict(name="sqlite3.c", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
+                    incs=[("cache", SQ_AMALG)], defs=SQ_DEFS)
+
+
+# ---------------------------------------------------------------------------
+# ELF size metrics (equivalent to reading `readelf -SW` and `readelf -lW`).
+
+SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
+SHT_NOBITS = 8
+PT_LOAD = 1
+
+
+def elf_sizes(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise ValueError(f"{path}: not a little-endian ELF64 file")
+    (phoff, shoff) = struct.unpack_from("<QQ", data, 0x20)
+    (phentsize, phnum, shentsize, shnum, shstrndx) = struct.unpack_from("<HHHHH", data, 0x36)
+    secs = []
+    for i in range(shnum):
+        name, typ, flags, _addr, off, size = struct.unpack_from("<IIQQQQ", data, shoff + i * shentsize)
+        secs.append((name, typ, flags, off, size))
+    stroff = secs[shstrndx][3] if shnum else 0
+
+    def secname(n):
+        end = data.index(b"\0", stroff + n)
+        return data[stroff + n:end].decode("ascii", "replace")
+
+    out = dict(text=0, rodata=0, eh_frame=0, data=0, bss=0)
+    for name, typ, flags, _off, size in secs:
+        if not flags & SHF_ALLOC:
+            continue
+        n = secname(name)
+        if flags & SHF_EXECINSTR:
+            out["text"] += size
+        elif typ == SHT_NOBITS:
+            out["bss"] += size
+        elif flags & SHF_WRITE:
+            out["data"] += size
+        elif n == ".rodata" or n.startswith(".rodata."):
+            out["rodata"] += size
+        elif n in (".eh_frame", ".eh_frame_hdr"):
+            out["eh_frame"] += size
+    load_mem = load_file = 0
+    for i in range(phnum):
+        typ, _fl, _off, _va, _pa, filesz, memsz = struct.unpack_from("<IIQQQQQ", data, phoff + i * phentsize)
+        if typ == PT_LOAD:
+            load_mem += memsz
+            load_file += filesz
+    if phnum:
+        out["load_memsz"] = load_mem
+        out["load_filesz"] = load_file
+    return out
+
+
+# ---------------------------------------------------------------------------
+
+def resolve(p):
+    if isinstance(p, tuple):
+        root, rel = p
+        return os.path.join(CACHE if root == "cache" else REPO, rel)
+    return p
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_expected():
+    exp = {}
+    if os.path.exists(EXPECTED):
+        with open(EXPECTED, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#") or not line.strip():
+                    continue
+                k, v = line.rstrip("\n").split("\t", 1)
+                exp[k] = v
+    return exp
+
+
+def save_expected(exp):
+    lines = ["# bench/expected.tsv: expected check values for bench/run.py, one per",
+             "# workload: <workload> TAB <value>. The value is the sha256 of stdout or the",
+             "# string extracted by the workload's check regex. Recorded with gcc -O0 and",
+             "# confirmed identical under gcc -O1 (see docs/BENCHMARKS.md).",
+             "# SPDX-License-Identifier: Apache-2.0"]
+    lines += [f"{k}\t{v}" for k, v in sorted(exp.items())]
+    with open(EXPECTED, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+class Failure(Exception):
+    pass
+
+
+def run_timed(cmd, stdout_path, stderr_path, cwd):
+    """Run cmd, return (wall seconds, user+sys seconds, max RSS KiB, status)."""
+    with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
+        t0 = time.perf_counter_ns()
+        p = subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, cwd=cwd)
+        _, status, ru = os.wait4(p.pid, 0)
+        t1 = time.perf_counter_ns()
+        p.returncode = os.waitstatus_to_exitcode(status)
+    return (t1 - t0) / 1e9, ru.ru_utime + ru.ru_stime, ru.ru_maxrss, p.returncode
+
+
+def tail(path, n=20):
+    try:
+        with open(path, "rb") as f:
+            return b"\n".join(f.read().splitlines()[-n:]).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+class Bench:
+    def __init__(self, a):
+        self.a = a
+        self.cc = shlex.split(a.cc)
+        self.cflags = a.cflags
+        self.ldflags = shlex.split(a.ldflags)
+        self.build_root = os.path.join(CACHE, "build", a.tag)
+        self.expected = load_expected()
+        self.expected_dirty = False
+        shm = "/dev/shm" if os.path.isdir("/dev/shm") else None
+        self.outdir = tempfile.mkdtemp(prefix="lvcc-bench-", dir=shm)
+
+    def log(self, msg):
+        print(msg, flush=True)
+
+    def compile_cmd(self, src, obj, w, extra_defs=()):
+        cmd = self.cc + self.cflags
+        for i in w.get("incs", []):
+            cmd.append("-I" + resolve(i))
+        cmd += list(w.get("defs", [])) + list(extra_defs)
+        if w.get("flags_str"):
+            fs = " ".join(self.cflags).replace("\\", "\\\\").replace('"', '\\"')
+            cmd.append(f'-DFLAGS_STR="{fs}"')
+        # -x c: the Benchmarks Game sources are named *.gcc.
+        cmd += ["-c", "-x", "c", resolve(src), "-o", obj]
+        return cmd
+
+    def build(self, w, subdir, extra_defs=()):
+        bdir = os.path.join(self.build_root, w["name"], subdir)
+        shutil.rmtree(bdir, ignore_errors=True)
+        os.makedirs(bdir)
+        objs, ctimes = [], {}
+        for k, src in enumerate(w["srcs"]):
+            path = resolve(src)
+            if not os.path.isfile(path):
+                raise Failure(f"missing source {path}; run bench/fetch.sh")
+            obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(path)}.o")
+            cmd = self.compile_cmd(src, obj, w, extra_defs)
+            log = os.path.join(bdir, f"{k:02d}.compile.log")
+            wall, _, rss, rc = run_timed(cmd, log, log, bdir)
+            if rc != 0:
+                raise Failure(f"compile failed ({rc}): {shlex.join(cmd)}\n{tail(log)}")
+            objs.append(obj)
+            ctimes[os.path.basename(path)] = dict(seconds=round(wall, 4), max_rss_kib=rss)
+        exe = os.path.join(bdir, w["name"])
+        cmd = self.cc + self.cflags + self.ldflags + objs + ["-o", exe] + list(w.get("libs", []))
+        log = os.path.join(bdir, "link.log")
+        wall, _, _, rc = run_timed(cmd, log, log, bdir)
+        if rc != 0:
+            raise Failure(f"link failed ({rc}): {shlex.join(cmd)}\n{tail(log)}")
+        size = dict(exe=elf_sizes(exe))
+        osum = dict(text=0, rodata=0, eh_frame=0, data=0, bss=0)
+        for o in objs:
+            for k2, v in elf_sizes(o).items():
+                osum[k2] += v
+        size["obj"] = osum
+        return exe, bdir, size, ctimes, round(wall, 4)
+
+    def check(self, w, spec, stdout_path, record_value=True):
+        with open(stdout_path, "rb") as f:
+            raw = f.read()
+        text = raw.decode("utf-8", "replace")
+        for r in spec.get("require", []):
+            if not re.search(r, text):
+                raise Failure(f"{w['name']}: output lacks /{r}/\n{tail(stdout_path)}")
+        for r in spec.get("forbid", []):
+            if re.search(r, text):
+                raise Failure(f"{w['name']}: output matches forbidden /{r}/\n{tail(stdout_path)}")
+        v = spec.get("value")
+        if v is None or not record_value:
+            return None
+        if v == "sha256":
+            got = hashlib.sha256(raw).hexdigest()
+        else:
+            m = re.search(v, text)
+            if not m:
+                raise Failure(f"{w['name']}: output lacks /{v}/\n{tail(stdout_path)}")
+            got = m.group(1)
+        want = self.expected.get(w["name"])
+        if want is None:
+            if self.a.update_expected:
+                self.expected[w["name"]] = got
+                self.expected_dirty = True
+                self.log(f"  recorded expected value {got}")
+                return "recorded"
+            raise Failure(f"{w['name']}: no expected value in bench/expected.tsv (observed {got}); "
+                          "rerun with --update-expected to record it")
+        if got != want:
+            raise Failure(f"{w['name']}: WRONG OUTPUT: check value {got}, expected {want}")
+        return "ok"
+
+    def argv(self, exe, args):
+        return [exe] + [resolve(x) for x in args]
+
+    def run_workload(self, w):
+        name = w["name"]
+        self.log(f"== {name}")
+        exe, bdir, size, ctimes, ltime = self.build(w, "main")
+        key = json.dumps([w["srcs"], w.get("incs", []), w.get("defs", []), w.get("libs", [])])
+        res = dict(suite=w["suite"], manifest_record=w["record"],
+                   build_id=hashlib.sha256(key.encode()).hexdigest()[:16],
+                   args=[x if isinstance(x, str) else x[1] for x in w["args"]],
+                   size=size, compile=ctimes, link_seconds=ltime)
+        out = os.path.join(self.outdir, name + ".out")
+        err = os.path.join(bdir, "stderr.log")
+        if "reference" in w:
+            ref = w["reference"]
+            wall, _, _, rc = run_timed(self.argv(exe, ref["args"]), out, err, bdir)
+            if rc != 0:
+                raise Failure(f"{name}: reference run exited {rc}\n{tail(err)}")
+            with open(out, "rb") as f1, open(resolve(("cache", ref["file"])), "rb") as f2:
+                if f1.read() != f2.read():
+                    raise Failure(f"{name}: output at {ref['args']} differs from upstream {ref['file']}")
+            res["reference_check"] = dict(args=ref["args"], file=ref["file"], status="ok")
+        if "validate" in w:
+            v = w["validate"]
+            # The validation build replaces the workload's defines (for
+            # CoreMark, -DPERFORMANCE_RUN=1 becomes -DVALIDATION_RUN=1).
+            vexe, vdir, _, _, _ = self.build(dict(w, defs=v["defs"]), "validate")
+            wall, _, _, rc = run_timed(self.argv(vexe, v["args"]), out, err, vdir)
+            if rc != 0:
+                raise Failure(f"{name}: validation run exited {rc}\n{tail(err)}")
+            self.check(w, v["check"], out, record_value=False)
+            res["validation_run"] = dict(args=v["args"], status="ok")
+        if self.a.size_only:
+            res["check"] = "not run (--size-only)"
+            return res
+        walls, cpus, rsss, status = [], [], [], None
+        for i in range(self.a.warmup + self.a.reps):
+            wall, cpu, rss, rc = run_timed(self.argv(exe, w["args"]), out, err, bdir)
+            if rc != 0:
+                raise Failure(f"{name}: run exited {rc}\n{tail(err)}")
+            st = self.check(w, w["check"], out)
+            status = status or st
+            if i >= self.a.warmup:
+                walls.append(wall)
+                cpus.append(cpu)
+                rsss.append(rss)
+        med = statistics.median(walls)
+        res["check"] = status or "ok"
+        res["runtime"] = dict(
+            median=round(med, 6), min=round(min(walls), 6), max=round(max(walls), 6),
+            mean=round(statistics.fmean(walls), 6),
+            stdev=round(statistics.stdev(walls), 6) if len(walls) > 1 else 0.0,
+            rel_spread=round((max(walls) - min(walls)) / med, 4),
+            cpu_median=round(statistics.median(cpus), 6),
+            max_rss_kib=max(rsss), samples=[round(x, 6) for x in walls])
+        self.log(f"  median {med:.4f}s  spread {res['runtime']['rel_spread']*100:.1f}%  "
+                 f"exe load {size['exe']['load_memsz']}  obj text {size['obj']['text']}")
+        return res
+
+    def compile_time(self):
+        c = COMPILE_TIME
+        self.log(f"== compile time: {c['name']} x{self.a.compile_reps}")
+        bdir = os.path.join(self.build_root, "compile-time")
+        shutil.rmtree(bdir, ignore_errors=True)
+        os.makedirs(bdir)
+        obj = os.path.join(bdir, "sqlite3.o")
+        cmd = self.compile_cmd(c["src"], obj, c)
+        log = os.path.join(bdir, "compile.log")
+        walls, rsss = [], []
+        for _ in range(self.a.compile_reps):
+            if os.path.exists(obj):
+                os.unlink(obj)
+            wall, _, rss, rc = run_timed(cmd, log, log, bdir)
+            if rc != 0:
+                raise Failure(f"compile failed ({rc}): {shlex.join(cmd)}\n{tail(log)}")
+            walls.append(wall)
+            rsss.append(rss)
+        med = statistics.median(walls)
+        self.log(f"  median {med:.3f}s  peak rss {max(rsss)} KiB")
+        return {c["name"]: dict(command=[os.path.basename(x) if x.startswith(CACHE)
+                                         else x.replace(CACHE, "$BENCH_CACHE").replace(REPO, "<repo>")
+                                         for x in cmd],
+                                median=round(med, 4), min=round(min(walls), 4),
+                                max=round(max(walls), 4), samples=[round(x, 4) for x in walls],
+                                max_rss_kib=max(rsss), per_pass="TODO: lean-cc per-pass timings")}
+
+
+def host_info(cpu):
+    info = dict(machine=platform.machine(), kernel=platform.release())
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            m = re.search(r"(?m)^model name\s*:\s*(.*)$", f.read())
+            info["cpu_model"] = m.group(1) if m else "unknown"
+    except OSError:
+        pass
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            m = re.search(r'(?m)^PRETTY_NAME="?(.*?)"?$', f.read())
+            info["os"] = m.group(1) if m else "unknown"
+    except OSError:
+        pass
+    try:
+        info["libc"] = " ".join(platform.libc_ver())
+    except Exception:
+        pass
+    info["pinned_cpu"] = cpu
+    info["online_cpus"] = os.cpu_count()
+    info["loadavg_start"] = list(os.getloadavg())
+    return info
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        prog="bench/run.sh", allow_abbrev=False,
+        description="Build, run and check the benchmark suite with one compiler. "
+                    "Unrecognised arguments (e.g. -O1, -Os) are compiler flags.")
+    ap.add_argument("--cc", required=True, help="compiler driver (also used to link)")
+    ap.add_argument("--ldflags", default="", help="extra link flags")
+    ap.add_argument("--tag", help="name for this configuration (default: from cc and flags)")
+    ap.add_argument("--out", help="results file (default: .cache/bench/results/<tag>.json)")
+    ap.add_argument("--reps", type=int, default=5, help="timed runs per workload (default 5)")
+    ap.add_argument("--warmup", type=int, default=1, help="untimed runs first (default 1)")
+    ap.add_argument("--cpu", type=int, default=8, help="CPU to pin to (default 8; -1: no pinning)")
+    ap.add_argument("--workloads", help="comma-separated subset (default: all)")
+    ap.add_argument("--size-only", action="store_true", help="build and measure size; do not time")
+    ap.add_argument("--compile-reps", type=int, default=3,
+                    help="repetitions of the sqlite3.c compile-time measurement (0: skip)")
+    ap.add_argument("--update-expected", action="store_true",
+                    help="record missing entries of bench/expected.tsv from this run")
+    ap.add_argument("--list", action="store_true", help="list workloads and exit")
+    a, extra = ap.parse_known_args()
+    a.cflags = extra
+    if a.list:
+        for w in WORKLOADS:
+            print(f"{w['name']:20} {w['suite']}")
+        return 0
+    if a.reps < 1:
+        ap.error("--reps must be at least 1")
+    if not a.tag:
+        a.tag = re.sub(r"[^A-Za-z0-9.+-]+", "_",
+                       os.path.basename(shlex.split(a.cc)[0]) + "".join(extra)) or "cc"
+    if a.cpu >= 0:
+        os.sched_setaffinity(0, {a.cpu})
+    sel = WORKLOADS
+    if a.workloads:
+        names = a.workloads.split(",")
+        unknown = set(names) - {w["name"] for w in WORKLOADS}
+        if unknown:
+            ap.error(f"unknown workloads: {', '.join(sorted(unknown))}")
+        sel = [w for w in WORKLOADS if w["name"] in names]
+
+    b = Bench(a)
+    try:
+        ver = subprocess.run(b.cc + ["--version"], capture_output=True, text=True).stdout.splitlines()
+    except OSError as e:
+        print(f"run.sh: cannot run {a.cc}: {e}", file=sys.stderr)
+        return 2
+    results = dict(
+        schema=SCHEMA, tag=a.tag,
+        date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        cc=a.cc, cc_version=ver[0] if ver else "unknown", cflags=a.cflags, ldflags=b.ldflags,
+        host=host_info(a.cpu if a.cpu >= 0 else None),
+        protocol=dict(metric="wall-clock seconds of the whole process", statistic="median",
+                      reps=a.reps, warmup=a.warmup, size_only=a.size_only,
+                      doc="docs/BENCHMARKS.md"),
+        workloads={}, failures={})
+    failed = False
+    for w in sel:
+        try:
+            results["workloads"][w["name"]] = b.run_workload(w)
+        except Failure as e:
+            failed = True
+            results["failures"][w["name"]] = str(e).splitlines()[0]
+            print(f"  FAILED: {e}", file=sys.stderr, flush=True)
+    if a.compile_reps > 0 and not a.workloads:
+        try:
+            results["compile_time"] = b.compile_time()
+        except Failure as e:
+            failed = True
+            results["failures"]["compile-time"] = str(e).splitlines()[0]
+            print(f"  FAILED: {e}", file=sys.stderr)
+    results["host"]["loadavg_end"] = list(os.getloadavg())
+    if max(results["host"]["loadavg_start"] + results["host"]["loadavg_end"]) > 1.0:
+        print("warning: the host was not idle (load average above 1); "
+              "these numbers are not protocol-grade (docs/BENCHMARKS.md)", file=sys.stderr)
+    if b.expected_dirty:
+        save_expected(b.expected)
+    shutil.rmtree(b.outdir, ignore_errors=True)
+    out = a.out or os.path.join(CACHE, "results", a.tag + ".json")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=1, sort_keys=False)
+        f.write("\n")
+    print(f"results: {out}")
+    if failed:
+        print(f"FAILURES: {', '.join(results['failures'])}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

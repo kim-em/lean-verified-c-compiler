@@ -6,15 +6,15 @@
 
 ## Milestones complete
 
-None yet. Milestone 1 (skeleton and boundaries) is in progress.
+None yet. Milestone 1 (skeleton and boundaries) completes with this PR; milestone 2 (the memory-bridge spike) is in progress, except for its Kraken step.
 
 ## Available
 
-- *(pending merge of milestone 1)* `lean-cc`: a GCC-compatible driver
+- *(milestone 1)* `lean-cc`: a GCC-compatible driver
   (`-c`, `-S`, `-E`, `-o`, `-x`, `-I/-D/-U/-include`, `-M` family, link
   arguments in order, response files, `--version`, `-dumpmachine`, …).
   It compiles the hand-built two-translation-unit fixture
-  (`--fixture=two-unit/a`, `--fixture=two-unit/b`) through an unverified
+  and the two integration-gate fixtures (`--fixture=two-unit/a`, `frontend-gate/a`, `asm-gate/a`, …, sources in `tests/fixtures/`) through an unverified
   placeholder backend that prints GAS text; `.c` input is rejected until
   `lean-c-frontend` is available.
 - *(pending)* The integration gates of `lean-c-frontend` and
@@ -32,6 +32,8 @@ None yet. Milestone 1 (skeleton and boundaries) is in progress.
   6), for milestone 3.
 - `lean-x86-64-asm`: instructions, program structure, frames and calls
   (its milestones 3–5), for milestone 3.
+
+- The benchmark protocol (`docs/BENCHMARKS.md`, `bench/`): gcc baselines measurable now.
 
 ## Notes for consumers
 

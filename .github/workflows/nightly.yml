@@ -22,3 +22,10 @@ jobs:
       - run: lake build
       - run: tests/run.sh
       - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh
+      # Benchmark smoke run: fetch every pinned input (checksums verified)
+      # and check every workload's output with gcc. Timings from shared
+      # runners are not used against the targets (docs/BENCHMARKS.md).
+      - name: Benchmark inputs and output checks
+        run: |
+          bench/fetch.sh
+          bench/run.sh --cc gcc -O1 --out /tmp/bench-gcc-O1.json
