@@ -200,7 +200,9 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
           cases hst with
           | exec hni _ _ => exact absurd hint hni
           | guard hni _ _ _ => exact absurd hint hni
-          | @extCall _ _ g n hg hn hga h16 hdf' =>
+          | @extCall _ _ g n _ hg hn hga h16 hdf' hld =>
+            rw [(load_of_retAddr hpend.2.1 : load64 m.data.dmem m.data.regs.rsp.toNat = _)] at hld
+            cases hld
             have hgf := hS.stub_inj g f n args.length hg har (hga.trans haddr.symm)
             subst hgf
             rw [har] at hg; cases hg
@@ -239,7 +241,7 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
 theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : Saved} {ctl : List Ctl}
     {stk : List Flat.FFrame} {fmem : Flat.FMem} {sp : Nat} {v : BitVec 64} {acc : List Access}
     {m' : DataMem} {d' : MachineData} {ra : BitVec 64}
-    (hw : WaitRel P L I prog exts eret (.wait m (.ext sv :: ctl)) (.wait stk fmem sp))
+    (hw : WaitRel P L I prog exts eret (.wait m (.ext sv ra :: ctl)) (.wait stk fmem sp))
     (hEnv : X64.EnvMem I sv.rsp.toNat m.data.dmem acc m')
     (hload : load64 m' sv.rsp.toNat = some ra) (hdm : d'.dmem = m') (hhold : sv.Holds { d'.regs with rsp := sv.rsp })
     (hrsp' : d'.regs.rsp = sv.rsp + 8) (hrax : d'.regs.rax = UInt64.ofBitVec v) (hdf' : d'.df = false) :
@@ -424,7 +426,7 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
         hglob.keep hm2, ?_⟩
       · simp only [hd0, hovc, p2] at h1 h2; dsimp only [Flat.FCont.frame]; omega
       · rw [p3]
-        refine (hwt.congr (X := bound I ctl) (fun sv ctl' e => by rw [e]; exact Nat.le_refl _) hm2
+        refine (hwt.congr (X := bound I ctl) (fun sv _ ctl' e => by rw [e]; exact Nat.le_refl _) hm2
           fun a ha hr => by rw [(p5 a).2 (by omega), hkeepR a ha hr]).chain ?_ ?_ hesp16
         · dsimp only [Flat.FCont.frame]
           rw [Nat.add_sub_cancel]; exact hraM.congr fun b h1 h2 => (p5 b).2 (by omega)
@@ -497,8 +499,7 @@ theorem progress_edge (hS : Setup P L I prog exts eret) {t : XState} {s : Flat.F
           have hfb' := frameBase_ge sp h8
           have hfb16 : Flat.frameBase sp % 16 = 0 := by unfold Flat.frameBase; omega
           have hr : m.data.regs.rsp.toNat = Flat.frameBase sp - 8 := hrsp
-          exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf
-            (Option.isSome_iff_exists.mpr ⟨_, load_of_retAddr hra⟩)⟩
+          exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf (load_of_retAddr hra)⟩
         | _ => exact False.elim he
       | _ => exact False.elim he
     | _ => exact False.elim he
