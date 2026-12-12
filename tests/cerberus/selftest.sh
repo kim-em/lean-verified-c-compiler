@@ -258,6 +258,46 @@ lean "$h91" "$ok91"
 echo '-- import VerifiedCC.Spike.WitnessCheck' > "$t/NoRoot.lean"
 lh auto "$t/NoRoot.lean"; rc=$?
 expect "lean check: check file not imported by the root module" 2 $rc 'does not import'
+# The import must be a real one in the root's import header: one inside a
+# block comment, a nested block comment (closing the inner one does not
+# end it), a doc comment, a line comment, after a module docstring (a
+# command, so Lean rejects an import after it) or after the first command
+# is refused; real ones are accepted, also after a block comment whose
+# `--` does not hide its `-/`, after a block comment containing `/-!`,
+# after a line comment containing `/-`, and among other imports. (Each
+# case was checked against `lean` on a scratch file.)
+imp='import VerifiedCC.Spike.WitnessCheck'
+for bad in "/-
+$imp
+-/" "/- outer /- inner -/
+$imp
+-/" "/-- doc
+$imp -/
+def x := 0" "/-! module doc -/
+$imp" "--$imp" "import VerifiedCC.Spike.WitnessProbes
+def x := 0
+$imp" "importVerifiedCC.Spike.WitnessCheck" "import VerifiedCC.Spike.WitnessCheckX"; do
+  printf '%s\n' "$bad" > "$t/NoRoot.lean"
+  lh auto "$t/NoRoot.lean"; rc=$?
+  expect "lean check: import refused: $(tr '\n' ' ' <<<"$bad" | cut -c1-60)" 2 $rc 'does not import'
+done
+for good in "/- /- -/ -- -/
+$imp" "/- /-! -/ -/
+$imp" "-- x /-
+$imp" "/-
+Copyright
+-/
+import VerifiedCC.Spike.WitnessProbes
+$imp" "/- a /- b -/ -/ $imp -- x" "module
+public import VerifiedCC.Spike.WitnessProbes
+-- c
+$imp
+def x := 0"; do
+  printf '%s\n' "$good" > "$t/Root2.lean"
+  lh auto "$t/Root2.lean"; rc=$?
+  expect "lean check: import accepted: $(tr '\n' ' ' <<<"$good" | cut -c1-60)" 0 $rc
+done
+rm -f "$t/Root2.lean"
 lh off "$t/NoRoot.lean"; rc=$?
 expect "lean check off: not checked" 0 $rc
 rm -f "$t/W.lean"

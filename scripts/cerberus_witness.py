@@ -455,10 +455,78 @@ def lean_verdicts(path):
     raise bad(len(lines), 'no "end %s"' % CHECK_NS)
 
 
+def lean_strip_comments(text):
+    """The start of TEXT with every Lean comment replaced by a space: a
+    line comment `--` to the end of its line, and a block comment `/-`
+    ... `-/`, which nests (inside it `--` and `/-!` start nothing). A doc
+    comment `/--` or `/-!` outside any comment is not a comment but the
+    start of a command (Lean rejects an import after one), so the result
+    stops there with the token `/-!`. An unterminated block comment runs
+    to the end of TEXT. String literals are not recognised: the only use
+    is the import header, which has none (lean_header_imports stops at
+    the first token that is not part of the header)."""
+    out, i, depth, n = [], 0, 0, len(text)
+    while i < n:
+        two = text[i:i + 2]
+        if depth:
+            if two == '/-':
+                depth, i = depth + 1, i + 2
+            elif two == '-/':
+                depth, i = depth - 1, i + 2
+                if not depth:
+                    out.append(' ')
+            else:
+                i += 1
+        elif text[i:i + 3] in ('/--', '/-!'):
+            out.append(' /-! ')
+            break
+        elif two == '/-':
+            depth, i = 1, i + 2
+        elif two == '--':
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            out.append(' ')
+        else:
+            out.append(text[i])
+            i += 1
+    return ''.join(out)
+
+
+def lean_header_imports(text):
+    """The modules imported by the import header of the Lean module TEXT:
+    after removing comments (up to the first doc comment, which ends
+    it), an optional `module` and an optional `prelude`, then the
+    `import` commands (each optionally after `public`,
+    `private` or `meta`, and with an optional `all`), up to the first
+    token that is not part of one. An import after that is not in the
+    header (Lean rejects it), so it is not returned."""
+    toks = lean_strip_comments(text).split()
+    i, out = 0, []
+    for kw in ('module', 'prelude'):
+        if i < len(toks) and toks[i] == kw:
+            i += 1
+    while i < len(toks):
+        j = i
+        while j < len(toks) and toks[j] in ('public', 'private', 'meta'):
+            j += 1
+        if j >= len(toks) or toks[j] != 'import':
+            break
+        j += 1
+        if j < len(toks) and toks[j] == 'all':
+            j += 1
+        if j >= len(toks):
+            break
+        out.append(toks[j])
+        i = j + 1
+    return out
+
+
 def lean_imported(root):
-    """Whether the root module file ROOT imports the check module (so that
-    `lake build` elaborates it)."""
-    return ('import ' + CHECK_MODULE) in read(root).split('\n')
+    """Whether the root module file ROOT imports the check module in its
+    import header, outside any comment (so that `lake build` of the
+    default targets elaborates it). CI also builds the check module
+    explicitly (.github/workflows/ci.yml), independently of this."""
+    return CHECK_MODULE in lean_header_imports(read(root))
 
 
 def probe_id(name):

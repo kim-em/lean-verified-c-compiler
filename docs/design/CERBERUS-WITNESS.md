@@ -240,7 +240,8 @@ For p15 and p17 that is the claim that the spike permits only the one
 value (Cerberus permits others, (4) and (5) below). The `some` verdict's
 `v` is a witness only: p04 lists no complete set of results.
 `VerifiedCC/Spike/WitnessCheck.lean`, imported by `VerifiedCC.lean` and so
-elaborated by `lake build`, has two lines per such probe:
+elaborated by `lake build`, and also built explicitly by PR CI (below),
+has two lines per such probe:
 
 ```
 example : p01_source_sha256 = "cc5540e9...38430be" := rfl
@@ -269,17 +270,40 @@ probe), and the `end` of the namespace. Anything else, a theorem
 named `probe_pNN_none` of type `True`, a line commented out, a `#exit`, an
 option, trailing text, is refused as a setup error (exit 2), so every line
 it counts is a declaration that `lake build` elaborates. It is also a
-setup error if `VerifiedCC.lean` does not import the module. The script
+setup error if `VerifiedCC.lean` does not import the module in its import
+header: the script removes Lean comments (`--` to the end of the line,
+and `/-` ... `-/`, nested; inside a block comment `--` and `/-!` start
+nothing), stops at the first doc comment `/--` or `/-!` outside a
+comment (a command, so Lean rejects an import after it), and then reads
+the header (an optional `module` and `prelude`, then the `import`
+commands, with any `public`, `private`, `meta` or `all`), stopping at
+the first other token. An exact import line inside a block comment, a
+nested block comment or a doc comment, a `--`-commented import, or an
+import after a module docstring or the first command is refused (each
+case checked against `lean` on a scratch file): an earlier version
+matched the exact line anywhere, so with the import inside `/- -/` and
+p01's verdict line changed it reported `lean ok` while Lean rejected
+WitnessCheck.lean. That check alone does not make the module elaborate,
+so PR CI (`.github/workflows/ci.yml`, step *Build the witness check
+module*) also runs `lake build VerifiedCC.Spike.WitnessProbes
+VerifiedCC.Spike.WitnessCheck` after the main build, which elaborates
+both modules whatever `VerifiedCC.lean` imports. The script
 then requires that the file's (probe id, verdict) pairs equal those of
 the in-overlap entries of `tests/cerberus/EXPECTED` (the `ours` column),
 and, for every probe it runs, that its line has the probe's
 `// spike-verdict:` (column `lean`: `ok`, `MISSING` or `WRONG`); a
 difference exits 1. Probes outside the overlap are not checked (`-`).
 `--lean-check` with no such file is a setup error; `--no-lean-check`
-skips the check. The script itself does not run Lean: the `cerberus` job
-does not build Lean, and the theorems' types are checked by `lake build`
-(CI on every change, and the nightly `long` job), which fails on any line
-whose theorem does not have the line's type. For example, a scratch build
+skips the check. The Python helper itself does not run Lean. The wrapper
+`scripts/cerberus-witness.sh`, with the Lean check on and `lake` on
+`PATH`, first runs `lake build VerifiedCC.Spike.WitnessProbes
+VerifiedCC.Spike.WitnessCheck` in the repository and exits 1 if it fails
+(the tail of its log on stderr), before running any probe. The nightly
+`cerberus` job installs no Lean, so there it prints `lake not on PATH`
+and skips that step; the theorems' types are then checked by PR CI (the
+explicit build above, on every change) and by `lake build` in the nightly
+`long` job, which fail on any line whose theorem does not have the line's
+type. For example, a scratch build
 of WitnessCheck.lean (not committed) with the p04 line changed to
 `VerdictEvery fm p04 := probe_p04_some fm` and the p03 line to
 `VerdictNone fm p03 11 [] := probe_p03_none fm` fails with
@@ -350,7 +374,13 @@ hash line before it, a hash line with no verdict line after it, a
 duplicate hash line, a hash proved `by decide` or in upper case, a hash
 line for another probe, a comment opened inside
 the docstring, text after the namespace; not imported by the root
-module; check off; no file under `auto` and under `on`; and the
+module, including an import inside a block comment, a nested block
+comment (closing the inner one does not end it), a doc comment, after
+`--`, after a module docstring, after a command, glued to `import`, or
+of a longer module name; imports accepted after a block comment
+containing `--` or `/-!`, after a line
+comment containing `/-`, after nested comments, and with `module` and
+`public import`; check off; no file under `auto` and under `on`; and the
 repository's own WitnessCheck.lean against the real EXPECTED). A theorem
 of the wrong type is not a self-test case, since it is a `lake build`
 failure, shown above. If the pinned switch is installed it also runs

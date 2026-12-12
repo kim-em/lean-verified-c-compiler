@@ -22,7 +22,9 @@
 #   --lean-check     require that VerifiedCC/Spike/WitnessCheck.lean, which
 #                    `lake build` elaborates, lists exactly the in-overlap
 #                    probes of tests/cerberus/EXPECTED, each with its
-#                    verdict (default: on exactly when that file exists)
+#                    verdict, is imported in VerifiedCC.lean's import
+#                    header, and (when `lake` is on PATH) builds
+#                    (default: on exactly when that file exists)
 #   --no-lean-check  skip that check
 # Environment: CERB_OPAM_SWITCH (default "cerberus"), OPAM (default
 # ~/.local/bin/opam, else opam on PATH).
@@ -30,9 +32,10 @@
 # Exit status: 0 every result matches tests/cerberus/EXPECTED; 1 some
 # result differs from it (or a probe has no entry, or, with no PROBE
 # arguments, an entry has no probe), or the Lean verdict list differs
-# from EXPECTED's; 2 a setup error (including a malformed or unimported
-# WitnessCheck.lean), a runner error, or a malformed or unknown Cerberus
-# result.
+# from EXPECTED's, or (with `lake` on PATH and the Lean check on)
+# `lake build VerifiedCC.Spike.WitnessCheck` fails; 2 a setup error
+# (including a malformed or unimported WitnessCheck.lean), a runner
+# error, or a malformed or unknown Cerberus result.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 pinned_version=cn-pin-164-g956cec5   # commit 956cec5c9318f38c2b077f7552e6ccec99838fa6
@@ -66,6 +69,30 @@ cerb=$(command -v cerberus) || die "cerberus is not installed in switch '$sw'"
 version=$("$cerb" --version) || die "'cerberus --version' failed"
 [ "$version" = "$pinned_version" ] ||
   die "cerberus is version '$version', not the pinned '$pinned_version'"
+
+# With the Lean check on and `lake` on PATH, elaborate the check module
+# itself (and the translations it imports), independently of what
+# VerifiedCC.lean imports: a verdict or hash line that does not
+# type-check fails here (exit 1). Without `lake` (the nightly `cerberus`
+# job installs no Lean) this is left to PR CI (.github/workflows/ci.yml,
+# which builds the module explicitly), and the helper still checks the
+# file's format, its verdict list and that VerifiedCC.lean imports it.
+check_lean="$root/VerifiedCC/Spike/WitnessCheck.lean"
+if [ "$lean" = on ] || { [ "$lean" = auto ] && [ -f "$check_lean" ]; }; then
+  if lake=$(command -v lake); then
+    echo "lake build VerifiedCC.Spike.WitnessCheck"
+    log=$(mktemp) || die "mktemp failed"
+    if ! (cd "$root" && "$lake" build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck) \
+         > "$log" 2>&1; then
+      tail -n 40 "$log" >&2; rm -f "$log"
+      echo "cerberus-witness: VerifiedCC.Spike.WitnessCheck does not elaborate (lake build failed)" >&2
+      exit 1
+    fi
+    rm -f "$log"
+  else
+    echo "lake not on PATH: elaboration of VerifiedCC.Spike.WitnessCheck left to PR CI"
+  fi
+fi
 
 # The runs, the watchdog, the pinned flags and the classification are in
 # the helper.
