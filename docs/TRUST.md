@@ -82,31 +82,36 @@ are written to be read.
     (`:76`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCC/Target/X64.lean`. The open process: `Image`, the
-    permissions `Image.perms` (`:151`: a read or write is permitted
+    permissions `Image.perms` (`:155`: a read or write is permitted
     exactly when every byte of its span is mapped in the memory at the
-    start of the step, `SpanMapped` `:140`; execute permission is
-    `Image.canExec` `:134`), the fetch rule (`Fetch`, `:180`), the guard
-    rule (`FirstUnmappedInGuard` `:265`, `GuardFault` `:280`, `StackOp`
-    `:356`, `ImplicitStackFault` `:402`, `StackFaultAt` `:415`), and the
-    steps `Step` (`:435`). Since the fourteenth review the read and write
+    start of the step, `SpanMapped` `:144`; execute permission is
+    `Image.canExec` `:138`), the fetch rule (`Fetch`, `:184`), the guard
+    rule (`FirstUnmappedInGuard` `:269`, `GuardFault` `:284`, `StackOp`
+    `:360`, `StackInstrAt` `:428`, `ImplicitStackFault` `:455`,
+    `StackFaultAt` `:469`), and the steps `Step` (`:489`). Since the fourteenth review the read and write
     permissions consult the mapping (before, every read and write was
     granted and an unmapped access surfaced only as Kraken's own
     unmapped-access fault). Since the fifteenth review `StackOp` treats
     every operation alike: it is a stack access when it accesses memory
     and every memory operand is on the stack, with the memory operands of
     each of Kraken's operations listed by `Operation.memOperands`
-    (`:316`), which must be checked against Kraken's `Operation.interp`
+    (`:320`), which must be checked against Kraken's `Operation.interp`
     (an operation that accesses memory away from its operands, `movs`,
-    `stos`, `btc [m], r`, has none).
+    `stos`, `btc [m], r`, has none). Since the sixteenth review a stack
+    operation at a narrower address size is a stack access when each
+    memory operand's address, as Kraken computes and truncates it
+    (`opAddr` `:397`, `FullAddr` `:404`, with the registers of
+    `Operation.accessRegs` `:412`), is its 64-bit address; this ties the
+    rule to Kraken's `AddrExpr.interp`.
 
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:435–478`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:489–532`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
-- **Returns** (`extRet`, `:456`). The environment returns only to the
+- **Returns** (`extRet`, `:510`). The environment returns only to the
   return address the unit pushed: `extCall` saves the eight bytes at
   `rsp` in the pending `ext` frame, `extRet` resumes there, and it
   requires the return slot to still hold that address after the
@@ -114,17 +119,17 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   `rbx, rbp, r12–r15`, and sets `rsp` to the call's `rsp + 8`. It
   leaves the direction flag clear and the result in `rax`. Every other
   register and flag is arbitrary.
-- **Memory** (`EnvMem`, `:216`; `Accesses`, `:207`). The environment may
+- **Memory** (`EnvMem`, `:220`; `Accesses`, `:211`). The environment may
   overwrite anything in the free stack below the pending call's `rsp`
-  (`bound`, `:258`). Beyond that it makes only the reads and writes it
+  (`bound`, `:262`). Beyond that it makes only the reads and writes it
   reports, and they hit mapped bytes. It never maps or unmaps a byte
   (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
   the code is not data memory (below).
-- **Calls in** (`callIn`, `:464`). The environment calls only exported
+- **Calls in** (`callIn`, `:518`). The environment calls only exported
   functions, with at most six integer arguments in registers. It gives
   an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
   with the return address `envRet` on top and the direction flag clear.
-- **Calls out** (`extCall`, `:446`). The unit's side of the convention is
+- **Calls out** (`extCall`, `:500`). The unit's side of the convention is
   not assumed. Its stack alignment, direction flag and return slot (mapped,
   and inside the stack `[stackLo, top)`) are premises of the step, so the
   proof checks them for the compiled code. Because the slot is inside the
@@ -144,7 +149,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   non-return (PLAN.md, *External functions*, lines 361–369; milestone 3,
   lines 969–971).
 
-## 3. The loader assumption `Loaded` (`X64.lean:195`)
+## 3. The loader assumption `Loaded` (`X64.lean:199`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -152,14 +157,14 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:196`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
-| `codeHi` (`:197`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
-| `guard` (`:198`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:199`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
-| `top` (`:200`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
-| `last` (`:201`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
-| `codeSep` (`:202`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:203`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `code` (`:200`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
+| `codeHi` (`:201`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
+| `guard` (`:202`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:203`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
+| `top` (`:204`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
+| `last` (`:205`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
+| `codeSep` (`:206`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:207`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
 
 The fields marked "no" are not needed by the current proof. They are
 still hypotheses, because they make the target semantics describe a real

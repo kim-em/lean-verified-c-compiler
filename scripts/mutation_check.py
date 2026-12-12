@@ -421,6 +421,39 @@ MUTATIONS += [
          test=(TGTTESTS, "nonOperand_not_stackInstr")),
 ]
 
+# --- Sixteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-narrow-stack",
+         what="FullAddr: only the 64-bit address size keeps the stack address, so "
+              "movzx rax, byte [esp - 8] with rsp at stackLo is stuck instead of faulting (review 16)",
+         file=X64,
+         hunks=[("  opAddr I aw a r p = opAddr I .W64 a r p\n",
+                 "  opAddr I aw a r p = opAddr I .W64 a r p ∧ aw = .W64\n")],
+         test=(TGTTESTS, "movzxEspGuard_faults")),
+    dict(id="tgt-narrow-trunc",
+         what="FullAddr: the truncation is ignored, so movzx rax, byte [esp - 8] whose truncated "
+              "address is in the guard but whose full rsp - 8 is elsewhere faults (review 16)",
+         file=X64,
+         hunks=[("  opAddr I aw a r p = opAddr I .W64 a r p\n", "  aw = aw\n")],
+         test=(TGTTESTS, "movzxEspMoved_stuck")),
+    dict(id="tgt-pop-regs",
+         what="Operation.accessRegs: pop addresses its destination with rsp before the increment "
+              "(review 16)",
+         file=X64,
+         hunks=[("  | .pop _ => r.set64 .rsp (r.get64 .rsp + w.bytesv)\n",
+                 "  | .pop _ => r.set64 .rsp (r.get64 .rsp)\n")],
+         test=(TGTTESTS, "popEsp_accessRegs")),
+    dict(id="tgt-shl-onechoice",
+         what="Out.undefined: only the choice from_hash 0 (the hunks of lift-one-choice), so "
+              "Step.exec from shl rax, 1 reaches one value of the adjust flag (review 16)",
+         file=LIFT,
+         hunks=[("Out P (ret a) o → Out P (.undefined ret) o",
+                 "Out P (ret (NondetSupportingType.from_hash 0)) o → Out P (.undefined ret) o"),
+                ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
+                ("exact he a)", "exact he _)")],
+         test=(TGTTESTS, "shl_af_both")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

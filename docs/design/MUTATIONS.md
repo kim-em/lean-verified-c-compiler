@@ -368,3 +368,27 @@ classification the test computes comes out the other way.
 | `tgt-onstack-movzx` | X64 | `OnStack`: any base register (as `x64-onstack`), so `movzx rax, byte [rbx]` with `rbx` in the guard faults | TargetTests `movzxRbx_stuck` | Guard |
 | `tgt-btc-stack` | X64 | `Operation.memOperands`: `btc [m], r` counts its operand `m`, though it accesses the word at a bit offset `r` from `m` | TargetTests `nonOperand_not_stackInstr` | none |
 | `tgt-lea-stack` | X64 | `Operation.memOperands`: `lea` and `prefetch` access the memory at their address, so `lea rax, [rsp]` is a stack access | TargetTests `nonOperand_not_stackInstr` | none |
+
+Sixteenth review, target side (`scripts/mutation-check.sh -j 4 --full`
+on these four: 4/4 killed, 67 s; the whole list without `--full`: 54/54
+killed, 103 s). `StackInstr` refused every explicit operand at an address
+size below 64 bits, so `movzx rax, byte [esp - 8]` with `rsp` at `stackLo`,
+which reads the same stack byte as the `rsp` form, was stuck. A stack
+operation is now a stack access at any address size when each memory
+operand's address as Kraken computes it (`opAddr`: `AddrExpr.interp` at
+the address size, truncated and zero-extended) is its 64-bit address
+(`FullAddr`), with the registers Kraken addresses it with
+(`Operation.accessRegs`: `pop` after incrementing `rsp`). And
+`undefined_all_choices` checked `Out` on a synthetic tree only; `shl_af_both`
+checks that `Step.exec` from a loaded `shl rax, 1` reaches both values of
+the adjust flag Kraken leaves undefined. Each mutation keeps every
+constructor and the arity of every definition, and its named test fails on
+the meaning: a `decide` on the computed addresses comes out the other way,
+or the reachable state has `af = from_hash 0` instead of the other value.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-narrow-stack` | X64 | `FullAddr`: also requires the 64-bit address size, so `movzx rax, byte [esp - 8]` with `rsp` at `stackLo` is stuck (the semantics before review 16) | TargetTests `movzxEspGuard_faults` | none |
+| `tgt-narrow-trunc` | X64 | `FullAddr`: the truncation is ignored (`aw = aw`), so `movzx rax, byte [esp - 8]` with `rsp = 0x1_0001_1000`, whose truncated address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxEspMoved_stuck` | none |
+| `tgt-pop-regs` | X64 | `Operation.accessRegs`: `pop` addresses its destination with `rsp` before the increment, so `pop [esp]` with `rsp = 0xFFFF_FFF8` counts as a stack access | TargetTests `popEsp_accessRegs` | none |
+| `tgt-shl-onechoice` | Lift | `Out.undefined`: only the choice `from_hash 0` (the hunks of `lift-one-choice`), so `Step.exec` from `shl rax, 1` reaches one value of the adjust flag | TargetTests `shl_af_both` | CodegenProof/Wp, Target/Loaded |
