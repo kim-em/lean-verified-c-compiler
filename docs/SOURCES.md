@@ -17,8 +17,8 @@ semantics.
 | ISO/IEC 9899:2011 (C11) | WG14 N1570 (committee draft, April 2011) | all, as needed | the C semantics; cited clause by clause in `docs/C-SEMANTICS.md` |
 | ISO/IEC 9899:2018 (C17) | final draft (WG14 N2176) | all, as needed | C17 differences from C11 |
 | ISO/IEC 9899:2024 (C23) | final draft; WG14 document number recorded when first used | the frontend's C23 subset | C23 features accepted by the frontend |
-| ISO/IEC TS 6010 | the published technical specification; edition recorded when first used | all | pointer provenance model (PNVI-ae-udi) |
-| System V AMD64 psABI | version 1.0 and the current x86-64 psABI repository revision, pinned when first used | calling convention, data layout, code models, relocations | ABI compliance and the target lifting |
+| ISO/IEC TS 6010 | ISO/IEC TS 6010:2025 (first used by the milestone-2 spike) | all | pointer provenance model (PNVI-ae-udi): `docs/design/MEMORY-SPIKE.md`, `VerifiedCC/Spike/Mem.lean` |
+| System V AMD64 psABI | version 1.0, and `gitlab.com/x86-psABIs/x86-64-ABI` at commit `e1ce098331da5dbd66e1ffc74162380bcc213236` (2025-03-12), pinned by the milestone-2 spike | calling convention (§3.2), data layout, code models, relocations | ABI compliance and the target lifting: `docs/TARGET-SEMANTICS.md`, `VerifiedCC/Target/X64.lean` |
 | ELF Handling for Thread-Local Storage | Drepper, the version current when first used | x86-64 sections | TLS access models |
 | System V gABI (ELF) | the current gABI | object files, symbols, relocations, dynamic linking | link model and linked-image check |
 | Intel 64 and IA-32 Architectures SDM | the edition current when first used | instruction descriptions | instruction semantics questions not answered by Kraken |
