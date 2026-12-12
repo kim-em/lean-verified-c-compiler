@@ -26,7 +26,7 @@ relation "tree `e` can end in outcome `o` under permissions `P`":
 | `require_write_access span k` | `k ()` if `P.write span`, else fault `noWrite` |
 | `require_exec_access span k` | `k ()` if `P.exec span`, else fault `noExec` |
 | `gp_unaligned`, `divide_error`, `unaligned_sp` | faults `gpUnaligned`, `divide`, `unalignedSp` |
-| `nonmem_load`, `nonmem_store` | faults `unmappedLoad`, `unmappedStore` (no MMIO) |
+| `nonmem_load dmem addr bits`, `nonmem_store dmem addr v` | faults `unmappedLoad dmem addr bits`, `unmappedStore dmem addr bits` (no MMIO), keeping the memory, base address and width |
 | `unimplemented msg` | `unimplemented msg`, kept apart from faults |
 
 Every tree has an outcome (`Out.exists`). With every access permitted, the
@@ -38,7 +38,9 @@ successor states are exactly those Kraken's `Effects.All` constrains
 An `Image` gives the laid-out executable, the external functions and their
 integer-argument counts (at most six in the spike), the exported
 functions, the label `envRet` of the environment's return address, the
-code range `[codeLo, codeHi)` (execute permission), and the stack
+code range `[codeLo, codeHi)` (execute permission: a fetch span
+`[lower, upper)` may execute when `codeLo ≤ lower ≤ upper ≤ codeHi` as
+unsigned addresses, so a span that wraps around `2^64` is refused), and the stack
 `[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`. Every mapped
 byte of data memory is readable and writable. Code is not in data memory
 (the loader assumption below).
@@ -74,8 +76,13 @@ Steps:
 
 - **exec.** At a `pc` that is not a boundary label and holds a sized
   directive, take any `next` outcome of `Executable.step`.
-- **guard.** An unmapped load or store whose address is in the guard, by
-  a stack access, steps to `fault`. This is the only permitted fault.
+- **guard.** An unmapped load or store whose first unmapped byte is in the
+  guard, by a stack access, steps to `fault`. The first unmapped byte of an
+  `n`-byte access at `a` is the least `a + i` (`i < n`, modulo `2^64`, as
+  Kraken addresses bytes) not mapped in the memory the access saw
+  (`FirstUnmappedInGuard`); so an access that starts in mapped memory just
+  below `guardLo` and runs into the guard is a guard fault, and one whose
+  first unmapped byte lies outside the guard is not. This is the only permitted fault.
   Stack exhaustion must be witnessed by an actual stack access or probe
   (PLAN.md, *Finite stack*), so `StackAccessAt I pc` requires every
   instruction at `pc` to be a stack access (`StackInstr`): at the 64-bit

@@ -254,7 +254,10 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
     have hle := out.code.toExecutable.sizeBefore_le (k + 1)
     rw [Kraken.Program.map_size_toExecutable_eq] at hle
+    have hmono := out.code.toExecutable.sizeBefore_mono (j := k) (k := k + 1) (by omega)
     show I.codeLo ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
+      (out.code.toExecutable.addrOf k).toBitVec.toNat ≤
+        (out.code.toExecutable.addrOf k + Int64.ofNat (l.size k)).toBitVec.toNat ∧
       (out.code.toExecutable.addrOf k + Int64.ofNat (l.size k)).toBitVec.toNat ≤ I.codeHi
     rw [next_pc (List.getElem?_eq_getElem hk), toNat_addrOf hlt, toNat_addrOf hlt]
     omega

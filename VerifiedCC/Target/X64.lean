@@ -38,7 +38,8 @@ with the environment is the SysV calling convention:
 The environment's reads must see mapped bytes. Its writes must hit mapped
 bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
 
-A fault is a permitted outcome only for an unmapped load or store in the
+A fault is a permitted outcome only for an unmapped load or store whose
+first unmapped byte (in address order from the access's base) is in the
 stack guard, `[guardLo, stackLo)`, by a stack access (`StackAccessAt`:
 every instruction at `pc` is `push`, `pop`, a direct or register `call`,
 `ret`, or a `mov`, `cmp` or `test` whose memory operands are all `rsp`-based
@@ -87,12 +88,15 @@ structure Image where
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
 
-/-- Execute permission covers the code; every mapped byte is readable and
-writable (the spike has no read-only data). -/
+/-- Execute permission covers the code: a fetch span `[lower, upper)` may
+execute when, as unsigned addresses, `codeLo ≤ lower ≤ upper ≤ codeHi`
+(so a span that wraps around the address space is refused). Every mapped
+byte is readable and writable (the spike has no read-only data). -/
 def Image.perms (I : Image) : Perms where
   read _ := True
   write _ := True
-  exec span := I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.upper.toBitVec.toNat ≤ I.codeHi
+  exec span := I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
+    span.upper.toBitVec.toNat ≤ I.codeHi
 
 /-- The byte at an address, if mapped. -/
 def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
@@ -168,9 +172,20 @@ def bound (I : Image) : List Ctl → Nat
   | .ext sv :: _ => sv.rsp.toNat
   | _ => I.top
 
-/-- Faults the target may have: an access in the guard. -/
+/-- The first unmapped byte of the `n`-byte access at `a` in `m` lies in
+the guard: the bytes `a, a + 1, …` (Kraken's addressing, modulo `2 ^ 64`)
+are mapped up to some `a + i`, `i < n`, which is unmapped and in
+`[guardLo, stackLo)`. -/
+def FirstUnmappedInGuard (I : Image) (m : DataMem) (a : BitVec 64) (n : Nat) : Prop :=
+  ∃ i < n, m.get? (a + BitVec.ofNat 64 i) = none ∧ (∀ j < i, (m.get? (a + BitVec.ofNat 64 j)).isSome) ∧
+    I.guardLo ≤ (a + BitVec.ofNat 64 i).toNat ∧ (a + BitVec.ofNat 64 i).toNat < I.stackLo
+
+/-- Faults the target may have: an unmapped load or store whose first
+unmapped byte is in the guard. An access that starts in mapped memory just
+below `guardLo` and runs into the guard qualifies; one whose first unmapped
+byte is outside the guard does not. -/
 def GuardFault (I : Image) : Fault → Prop
-  | .unmappedLoad a | .unmappedStore a => I.guardLo ≤ a.toNat ∧ a.toNat < I.stackLo
+  | .unmappedLoad m a bits | .unmappedStore m a bits => FirstUnmappedInGuard I m a (bits / 8)
   | _ => False
 
 /-- A memory operand that addresses the stack: base `rsp`, any

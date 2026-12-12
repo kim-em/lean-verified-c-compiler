@@ -26,8 +26,8 @@ def WpF (I : Image) (F : Fault → Prop) (Q : MachineState → Prop) : Effects �
   | .require_read_access _ ok => WpF I F Q (ok ())
   | .require_write_access _ ok => WpF I F Q (ok ())
   | .require_exec_access span ok => I.perms.exec span ∧ WpF I F Q (ok ())
-  | .nonmem_load _ addr _ _ => F (.unmappedLoad addr)
-  | .nonmem_store _ addr _ _ => F (.unmappedStore addr)
+  | .nonmem_load m addr bits _ => F (.unmappedLoad m addr bits)
+  | @Kraken.Effects.nonmem_store _ m addr bits _ _ => F (.unmappedStore m addr bits)
   | _ => False
 
 /-- Every outcome of the effect tree is a state in `Q` or a guard fault. -/

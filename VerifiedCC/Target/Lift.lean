@@ -45,8 +45,12 @@ inductive Fault where
   | noRead (span : Std.Rco AddressBound)
   | noWrite (span : Std.Rco AddressBound)
   | noExec (span : Std.Rco Int64)
-  | unmappedLoad (addr : BitVec 64)
-  | unmappedStore (addr : BitVec 64)
+  /-- A load of `bits` bits at `addr` from memory `dmem` touched an
+  unmapped byte (Kraken's `nonmem_load`). -/
+  | unmappedLoad (dmem : DataMem) (addr : BitVec 64) (bits : Nat)
+  /-- A store of `bits` bits at `addr` into memory `dmem` touched an
+  unmapped byte (Kraken's `nonmem_store`). -/
+  | unmappedStore (dmem : DataMem) (addr : BitVec 64) (bits : Nat)
 
 /-- The outcomes of one effect tree. -/
 inductive Outcome (Data : Type) where
@@ -55,7 +59,9 @@ inductive Outcome (Data : Type) where
   | unimplemented (msg : String)
 
 /-- `Out P e o`: the effect tree `e` can end in `o` under permissions `P`.
-There is no MMIO, so a load or store outside the mapped bytes faults. -/
+There is no MMIO, so a load or store outside the mapped bytes faults; the
+fault keeps the memory, the base address and the width Kraken reports, so
+that the target semantics can find the byte that faulted. -/
 inductive Out {Data : Type} (P : Perms) : Effects Data → Outcome Data → Prop
   | done (s : MachineState Data) : Out P (.done s) (.next s)
   | unimplemented (msg : String) : Out P (.unimplemented msg) (.unimplemented msg)
@@ -64,9 +70,9 @@ inductive Out {Data : Type} (P : Perms) : Effects Data → Outcome Data → Prop
   | divide : Out P .divide_error (.fault .divide)
   | unalignedSp (sp : BitVec 64) : Out P (.unaligned_sp sp) (.fault (.unalignedSp sp))
   | nonmemLoad (dmem : DataMem) (addr : BitVec 64) (bits : Nat) (ret) :
-      Out P (.nonmem_load dmem addr bits ret) (.fault (.unmappedLoad addr))
+      Out P (.nonmem_load dmem addr bits ret) (.fault (.unmappedLoad dmem addr bits))
   | nonmemStore (dmem : DataMem) (addr : BitVec 64) {bits : Nat} (v : BitVec bits) (ret) :
-      Out P (.nonmem_store dmem addr v ret) (.fault (.unmappedStore addr))
+      Out P (.nonmem_store dmem addr v ret) (.fault (.unmappedStore dmem addr bits))
   | undefined {α : Type} [NondetSupportingType α] (ret : α → Effects Data) (a : α) {o} :
       Out P (ret a) o → Out P (.undefined ret) o
   | readOk {span ok o} : P.read span → Out P (ok ()) o → Out P (.require_read_access span ok) o

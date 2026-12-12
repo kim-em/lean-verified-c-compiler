@@ -1515,7 +1515,7 @@ theorem bnd_call (hS : Setup P L I prog exts eret) {c : Ctx} {k : Flat.FCont} {e
     rw [toNat_sub_8 (by rw [hr1]; omega), hr1]
   by_cases hpush' : Flat.frameBase sp - 8 < I.stackLo
   · refine reach_call_guard hG hcc.hcall rfl ?_ hglob1.top ⟨by rw [hr18]; omega, by rw [hr18]; omega⟩
-    rw [hr18]; exact readBytes_none (hglob1.guard _ (by omega) (by omega))
+    rw [hr18]; exact hglob1.guard _ (by omega) (by omega)
   have hpush : I.stackLo ≤ Flat.frameBase sp - 8 := by omega
   have hm8 : (Flat.readBytes (byte d₁.dmem) (d₁.regs.get64 .rsp - 8).toNat 8).isSome := by
     rw [hr18]; exact readBytes_isSome fun i hi => hglob1.stack _ (by omega) (by omega)
@@ -1636,7 +1636,7 @@ theorem bnd_ext (hS : Setup P L I prog exts eret) {c : Ctx} {k : Flat.FCont} {en
     rw [toNat_sub_8 (by rw [hr1]; omega), hr1]
   by_cases hpush' : Flat.frameBase sp - 8 < I.stackLo
   · refine reach_call_guard hG hcc.hcall rfl ?_ hglob1.top ⟨by rw [hr18]; omega, by rw [hr18]; omega⟩
-    rw [hr18]; exact readBytes_none (hglob1.guard _ (by omega) (by omega))
+    rw [hr18]; exact hglob1.guard _ (by omega) (by omega)
   have hpush : I.stackLo ≤ Flat.frameBase sp - 8 := by omega
   have hm8 : (Flat.readBytes (byte d₁.dmem) (d₁.regs.get64 .rsp - 8).toNat 8).isSome := by
     rw [hr18]; exact readBytes_isSome fun i hi => hglob1.stack _ (by omega) (by omega)
