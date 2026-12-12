@@ -86,9 +86,6 @@ def spillFlat : Flat.Layout where
   overhead := spillOut.frame
 
 /-- The loaded state is `tinyState`: the stack mapped, nothing else. -/
-theorem spill_loaded : Loaded spillImage tinyState :=
-  have h := tiny_loaded
-  ⟨h.code, h.codeHi, h.guard, h.stack, h.top, h.last, h.codeSep, h.order⟩
 
 theorem spill_ext : ∀ g, spillImage.extArity g = spillOut.externs.lookup g := fun g => by
   have : spillOut.externs = [] := by decide +kernel
@@ -104,6 +101,11 @@ theorem spill_exp : ∀ f, spillImage.exported f ↔ ∃ fn, spillProg.funcs.loo
     simp only [List.lookup_cons, List.lookup_nil] at h
     have : (f == "main") = false := by simpa using hf
     rw [this] at h; cases h
+
+theorem spill_loaded : Loaded spillImage tinyState :=
+  have h := tiny_loaded
+  ⟨h.code, h.codeHi, h.guard, h.stack, h.top, h.last, h.codeSep, h.order,
+    boundary_of_compile (l := spillLayout) spill_ok rfl spill_ext spill_exp rfl⟩
 
 theorem spill_code : spillImage.codeLo ≤ spillLayout.start.toBitVec.toNat ∧
     spillLayout.start.toBitVec.toNat + Kraken.Program.size spillOut.code ≤ spillImage.codeHi := by

@@ -543,6 +543,25 @@ MUTATIONS += [
          test=(TGTTESTS, "btcNeg_fails")),
 ]
 
+# --- Twentieth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-retout-df",
+         what="Step.retOut: the direction flag need not be clear (the premise s.data.df = false "
+              "becomes True, same arity), so the unit returns to the environment with DF set "
+              "(review 20)",
+         file=X64,
+         hunks=[("      s.data.df = false →\n      Step I (.run s (.env sv :: ctl))",
+                 "      True →\n      Step I (.run s (.env sv :: ctl))")],
+         test=(TGTTESTS, "retOut_needs_df_clear")),
+    dict(id="tgt-extcall-df",
+         what="Step.extCall: the direction flag need not be clear (the premise s.data.df = false "
+              "becomes True, same arity), so the unit calls out with DF set (review 20)",
+         file=X64,
+         hunks=[("      (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →\n",
+                 "      (s.data.regs.rsp.toNat + 8) % 16 = 0 → True →\n")],
+         test=(TGTTESTS, "extCall_needs_df_clear")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

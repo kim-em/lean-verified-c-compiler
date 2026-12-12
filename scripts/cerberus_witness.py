@@ -193,17 +193,23 @@ def unreaped(p):
 
 def own_children():
     """The pids of this process's children, from /proc (each stays ours,
-    and its pid cannot be reused, until we reap it)."""
+    and its pid cannot be reused, until we reap it). Each record is read as
+    bytes: a process name (the field in parentheses, which any process may
+    set, e.g. by prctl(PR_SET_NAME)) need not be UTF-8 and may contain
+    spaces and parentheses, so the parent pid is taken from the fields
+    after the last `)`. An entry that vanishes or cannot be read or parsed
+    is not a child of ours that we could reap, and is skipped."""
     me, out = os.getpid(), []
     for d in os.listdir('/proc'):
         if not d.isdigit():
             continue
         try:
-            with open('/proc/%s/stat' % d) as f:
+            with open('/proc/%s/stat' % d, 'rb') as f:
                 st = f.read()
-        except OSError:
+            ppid = int(st[st.rindex(b')') + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
             continue
-        if int(st[st.rindex(')') + 2:].split()[1]) == me:
+        if ppid == me:
             out.append(int(d))
     return out
 

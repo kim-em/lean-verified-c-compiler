@@ -126,7 +126,7 @@ are written to be read.
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:579–635`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:615–671`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
@@ -168,7 +168,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   non-return (PLAN.md, *External functions*, lines 361–369; milestone 3,
   lines 969–971).
 
-## 3. The loader assumption `Loaded` (`X64.lean:205`)
+## 3. The loader assumption `Loaded` (`X64.lean:244`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -176,16 +176,20 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:206`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:411`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
-| `codeHi` (`:207`) | `codeHi < 2^64` | yes (`CodegenProof.lean:625`) | execute permission compares unsigned addresses |
-| `guard` (`:208`) | `[guardLo, stackLo)` is unmapped | yes (`:627`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:209`) | `[stackLo, top)` is mapped | yes (`:627`) | the frames the compiled code uses exist |
-| `top` (`:210`) | `top < 2^64` | yes (`:625`) | no stack address wraps |
-| `last` (`:211`) | the byte at `2^64 − 1` is unmapped | yes (`:627`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
-| `codeSep` (`:212`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:213`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `code` (`:245`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:411`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
+| `codeHi` (`:246`) | `codeHi < 2^64` | yes (`CodegenProof.lean:625`) | execute permission compares unsigned addresses |
+| `guard` (`:247`) | `[guardLo, stackLo)` is unmapped | yes (`:627`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:248`) | `[stackLo, top)` is mapped | yes (`:627`) | the frames the compiled code uses exist |
+| `top` (`:249`) | `top < 2^64` | yes (`:625`) | no stack address wraps |
+| `last` (`:250`) | the byte at `2^64 − 1` is unmapped | yes (`:627`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
+| `codeSep` (`:251`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:252`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `boundary` (`:253`) | `Boundary I` (`X64.lean:212`): no instruction directive at an intercepted address (an external's or `envRet`'s, `Intercepted`); two externals at one address are the same; no external at `envRet`'s address; no exported function at an intercepted address | no; for an image of a compiled unit it is a theorem (`boundary_of_compile`, `Spike/CodegenProof/Compile.lean:280`) | the `Image` invariant that externals have stubs of their own, holding no code of the unit. Without it an image could mark an exported function as external, and the environment's `callIn f` would be followed at once by `extCall f` without one instruction of the unit; `tinyMis_not_loaded` (`Spike/CodegenProof/Example.lean`) checks that such an image is not `Loaded` (twentieth review) |
 
-The fields marked "no" are not needed by the current proof. They are
+The fields marked "no" are not needed by the current proof (`boundary`
+is not used by it, and holds of every image of a compiled unit whose
+externals, exported functions and `envRet` are the unit's, which
+`compile_correct` already requires). They are
 still hypotheses, because they make the target semantics describe a real
 process. The theorem then cannot rest on an image no loader produces.
 
@@ -259,7 +263,7 @@ the machine's `f₀`. Its fields fall into two groups.
 
 **Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:197`) discharges
 every hypothesis for a small program and image (`tiny_loaded`,
-`CodegenProof.lean:665`), and `share_spike_correct`
+`CodegenProof.lean:680`), and `share_spike_correct`
 (`Spike/CodegenProof/Fixtures.lean`) does so for an image with globals:
 an exported global initialised with a pointer to a private one, which
 `InitRel.closed` shares. So the hypotheses are not contradictory.

@@ -661,23 +661,6 @@ def tinyFlat : Flat.Layout where
 /-- The initial machine state: the stack `[0x11000, 0x20000)` mapped. -/
 def tinyState : MachineState := ⟨{ dmem := stackMem 0x11000 0xF000 }, 0⟩
 
-/-- The loader assumption holds for `tinyState`. -/
-theorem tiny_loaded : Loaded tinyImage tinyState := by
-  have hb := byte_stackMem (lo := 0x11000) (n := 0xF000) (by decide)
-  have hnone : ∀ a, ¬ (0x11000 ≤ a ∧ a < 0x11000 + 0xF000) → byte tinyState.data.dmem a = none := fun a ha => by
-    have := hb a; rw [decide_eq_false ha] at this
-    show byte (stackMem 0x11000 0xF000) a = none
-    cases h : byte (stackMem 0x11000 0xF000) a with
-    | none => rfl
-    | some => rw [h] at this; cases this
-  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega), Or.inl (by decide), by decide⟩
-  all_goals simp only [tinyImage] at *
-  · omega
-  · omega
-  · omega
-  · have := hb a; rw [decide_eq_true (by omega)] at this; exact this
-  · omega
-
 theorem tiny_ext : ∀ g, tinyImage.extArity g = tinyOut.externs.lookup g := fun g => by
   have : tinyOut.externs = [] := by decide +kernel
   rw [this]; rfl
@@ -692,6 +675,24 @@ theorem tiny_exp : ∀ f, tinyImage.exported f ↔ ∃ fn, tinyProg.funcs.lookup
     simp only [List.lookup_cons, List.lookup_nil] at h
     have : (f == "main") = false := by simpa using hf
     rw [this] at h; cases h
+
+/-- The loader assumption holds for `tinyState`. -/
+theorem tiny_loaded : Loaded tinyImage tinyState := by
+  have hb := byte_stackMem (lo := 0x11000) (n := 0xF000) (by decide)
+  have hnone : ∀ a, ¬ (0x11000 ≤ a ∧ a < 0x11000 + 0xF000) → byte tinyState.data.dmem a = none := fun a ha => by
+    have := hb a; rw [decide_eq_false ha] at this
+    show byte (stackMem 0x11000 0xF000) a = none
+    cases h : byte (stackMem 0x11000 0xF000) a with
+    | none => rfl
+    | some => rw [h] at this; cases this
+  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega), Or.inl (by decide), by decide,
+    boundary_of_compile (l := tinyLayout) tiny_ok rfl tiny_ext tiny_exp rfl⟩
+  all_goals simp only [tinyImage] at *
+  · omega
+  · omega
+  · omega
+  · have := hb a; rw [decide_eq_true (by omega)] at this; exact this
+  · omega
 
 theorem tiny_code : tinyImage.codeLo ≤ tinyLayout.start.toBitVec.toNat ∧
     tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ tinyImage.codeHi := by

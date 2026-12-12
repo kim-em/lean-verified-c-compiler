@@ -147,7 +147,11 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   (`prctl(PR_SET_CHILD_SUBREAPER)`): every descendant of the run whose
   parent exits is reparented to the helper. After killing the group and
   reaping the leader, the helper kills (SIGKILL, by pid) and reaps each of
-  its children, listed from `/proc`, until none is left; an unreaped child's
+  its children, listed from `/proc`, until none is left (each
+  `/proc/PID/stat` is read as bytes and the parent pid taken from the
+  fields after the last `)`, since a process name may be any bytes,
+  including invalid UTF-8, spaces and parentheses; an entry that vanishes
+  or cannot be read or parsed is skipped; twentieth review); an unreaped child's
   pid cannot be reused, and a killed child's children are reparented to the
   helper before it can be reaped, so this removes the whole remaining
   tree, including processes that left the run's process group (`setsid`).
@@ -371,7 +375,9 @@ check, both before-poll orderings above and the exiting shell fail); the
 same early reap of a shell with a child `sleep` (runner error; the orphaned
 child is killed by the subreaper sweep); a run whose child leaves the
 process group (`setsid sleep`) and whose shell exits at once (the child is
-killed by the sweep); the helper launched with SIGCHLD ignored on a run
+killed by the sweep); the same with a child whose process name, set by
+`prctl(PR_SET_NAME)`, is not UTF-8 and holds `) x (` (the sweep finds and
+kills it; it used to die of a `UnicodeDecodeError`); the helper launched with SIGCHLD ignored on a run
 whose shell exits before its child `sleep` (the shell is not auto-reaped,
 so the group, child included, is killed, and the run starts with SIGCHLD
 not ignored, its `SigIgn` bit 17 clear); a lone record with `"execution"`

@@ -110,6 +110,12 @@ theorem fix_good {P : Prog} {ga : String → Option Nat} {out : Output} (hc : co
     (by simp only [fixImage, guardSize]; omega) (by simp only [fixImage]; omega) (fun _ => rfl) rfl rfl
   exact hS.good
 
+/-- The boundary's addresses hold in the image of a compiled fixture
+(`boundary_of_compile`). -/
+theorem fix_boundary {P : Prog} {ga : String → Option Nat} {out : Output} (hc : compile P ga = .ok out)
+    [WellFormedLayout out.code] : Boundary (fixImage P out) :=
+  boundary_of_compile hc rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
+
 /-- The boundary as the interpreter sees it. -/
 def fixBnd (P : Prog) (out : Output) : ABnd where
   exts := out.externs
@@ -517,7 +523,7 @@ outside the code, the guard and the stack. -/
 theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
   have hb := byte_globState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide⟩
+    Or.inl (by decide), by decide, fix_boundary globOut_ok⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -629,7 +635,7 @@ instance shareLayout : WellFormedLayout shareOut.code where
 theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
   have hb := byte_shareState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide⟩
+    Or.inl (by decide), by decide, fix_boundary shareOut_ok⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -960,7 +966,7 @@ instance shortLayout : WellFormedLayout shortOut.code where
 theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
   have hb := byte_shortState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide⟩
+    Or.inl (by decide), by decide, fix_boundary shortOut_ok⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]

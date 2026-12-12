@@ -71,8 +71,8 @@ unmapped-access fault, contrary to PLAN.md, *The target semantics*.)
 
 ### The loader assumption (`Loaded I s₀`)
 
-The semantics assumes these facts of the initial state `s₀`, which the
-loader establishes. They are one definition, `X64.Loaded`, and every
+The semantics assumes these facts of the image and of the initial state
+`s₀`, which the loader establishes. They are one definition, `X64.Loaded`, and every
 theorem about a loaded unit (`compile_correct`, `spike_correct`) takes it
 as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
 
@@ -90,6 +90,19 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   without it an inverted stack range, `top < stackLo`, satisfied the
   separation condition while executable code lay inside the declared
   guard.)
+- **Boundary addresses** (`Boundary`): an intercepted address (the
+  address of an external function's label, or of `envRet`) holds no
+  instruction directive of the unit; two externals with the same address
+  are the same external; no external is at `envRet`'s address; and the
+  address of an exported function is not intercepted. These are the
+  `Image` invariant that each external has a label at an address of its
+  own holding no instruction. For an image of a compiled unit they are a
+  theorem (`boundary_of_compile`: every external and `envRet` has a stub,
+  a label and one byte, after all the functions' code). (Twentieth
+  review: `Loaded` did not require them, so an image marking the exported
+  `main` as external was loaded, and the environment's `callIn main` was
+  followed at once by `extCall main`; `tinyMis_not_loaded` checks that
+  such an image is not loaded.)
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -348,7 +361,10 @@ Steps:
   hold `args`; every other register is any value.
 - **retOut.** At `envRet`, if the callee-saved registers and `rsp` are as
   the environment left them and the direction flag is clear: emit
-  `retOut rax` and wait.
+  `retOut rax` and wait. With the direction flag set there is no `retOut`
+  step (`retOut_needs_df_clear`), as there is no `extCall` step with it
+  set (`extCall_needs_df_clear`); the SysV ABI requires the flag clear at
+  calls and returns. (Twentieth review: neither check had a test.)
 
 A fault that is not a permitted exhaustion (including a guard access by
 an instruction that is not a stack access, and a fetch execute permission

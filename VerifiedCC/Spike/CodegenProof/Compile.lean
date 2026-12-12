@@ -12,7 +12,9 @@ of it whose externals, exported functions and environment return label
 are those of the unit: every function's code sits at its label, every
 external and `envRet` has a stub of its own (a label followed by one
 byte), so the stubs have distinct addresses that hold no instruction
-(`Setup`).
+(`Setup`). The same facts, with every exported function's label before an
+instruction of its code and so at an address no stub has, are the
+loader's `Boundary` of the image (`boundary_of_compile`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -220,6 +222,117 @@ theorem funcAt_of (hc : compile P ga = .ok out) (L : Flat.Layout) (hga : L.globa
   refine ⟨j, hlab, hovg, hp6, cp, _, hcp, hpro, ⟨cb, hcb, hbody, rfl, Nat.lt_succ_self _, fun e he => ?_⟩, hepi⟩
   rw [hext, List.mem_eraseDups]
   exact List.mem_flatten.mpr ⟨_, List.mem_map.mpr ⟨(f, fn), mem_of_lookup hf, rfl⟩, he⟩
+
+omit l in
+/-- An exported function's label comes before an instruction of its code,
+which comes before every stub. -/
+theorem entry_before_stubs (hc : compile P ga = .ok out) {f : String} {fn : Func}
+    (hf : P.funcs.lookup f = some fn) :
+    ∃ (jf k : Nat) (i : Instr), out.code[jf]? = some (.label f) ∧ jf ≤ k ∧ out.code[k]? = some (.instr i) ∧
+      ∀ g ∈ out.externs.map (·.1) ++ [envRet], ∃ j : Nat, k < j ∧ out.code[j]? = some (.label g) := by
+  obtain ⟨codes, n', hmap, hcode, hext, -, -, -⟩ := compile_ok hc
+  obtain ⟨hlen, hall⟩ := mapM_ok P.funcs 0 (codes, n') hmap
+  obtain ⟨i, hi, hfi⟩ := lookup_index hf
+  obtain ⟨n₁, n₂, b, hb, hfb⟩ := hall i hi
+  simp only [hfi] at hfb
+  obtain ⟨-, -, cp, cb, -, -, hbe⟩ := func_ok hfb
+  have hic : i < codes.length := by simp only at hlen; omega
+  simp only at hb hbe
+  have hcb : codes[i] = b := by rw [List.getElem?_eq_getElem hic] at hb; exact Option.some.inj hb
+  have hcs : codes = codes.take i ++ b :: codes.drop (i + 1) := by
+    conv => lhs; rw [← List.take_append_drop i codes]
+    rw [List.drop_eq_getElem_cons hic, hcb]
+  obtain ⟨X, Y, hXY⟩ : ∃ X Y, b = [Kraken.Directive.label f] ++ X ++ [movRaxImm 0] ++ Y :=
+    ⟨grow ((FrameInfo.of fn).overhead - 8) ++ zeroSlots (fctx ga (arityOf P) fn) ++ cp ++ cb,
+      retSeq (fctx ga (arityOf P) fn), by rw [hbe]; simp only [List.append_assoc]⟩
+  have hflat : codes.flatten = (codes.take i).flatten ++ b ++ (codes.drop (i + 1)).flatten := by
+    conv => lhs; rw [hcs]
+    simp
+  have e : out.code = (codes.take i).flatten ++ [Kraken.Directive.label f] ++ X ++ [movRaxImm 0] ++
+      (Y ++ (codes.drop (i + 1)).flatten ++ ((out.externs.map (·.1)).map
+        fun l => [Kraken.Directive.label l, .byteArray ⟨#[0xCC]⟩]).flatten ++
+          [.label envRet, .byteArray ⟨#[0xCC]⟩]) := by
+    rw [hcode, ← hext, hflat, hXY]; simp
+  have hlab := At.mid (prog := out.code) (X := (codes.take i).flatten) (b := [Kraken.Directive.label f])
+    (Y := X ++ [movRaxImm 0] ++ (Y ++ (codes.drop (i + 1)).flatten ++ ((out.externs.map (·.1)).map
+        fun l => [Kraken.Directive.label l, .byteArray ⟨#[0xCC]⟩]).flatten ++
+          [.label envRet, .byteArray ⟨#[0xCC]⟩])) (by rw [e]; simp)
+  have hmov := At.mid e (prog := out.code)
+  have hblen : ((codes.take i).flatten ++ [Kraken.Directive.label f] ++ X).length < codes.flatten.length := by
+    rw [hflat, hXY]; simp
+  refine ⟨_, _, _, by simpa using hlab 0 (by simp), by simp, hmov 0 (by simp), fun g hg => ?_⟩
+  rw [← hext] at hcode
+  rcases List.mem_append.mp hg with hg | hg
+  · obtain ⟨s, t, hst⟩ := List.append_of_mem hg
+    have e : out.code = (codes.flatten ++ (s.map fun l => [Kraken.Directive.label l, .byteArray ⟨#[0xCC]⟩]).flatten) ++
+        [.label g, .byteArray ⟨#[0xCC]⟩] ++ ((t.map fun l => [Kraken.Directive.label l, .byteArray ⟨#[0xCC]⟩]).flatten ++
+          [.label envRet, .byteArray ⟨#[0xCC]⟩]) := by
+      rw [hcode, hst]; simp
+    exact ⟨_, by simp only [List.length_append] at hblen ⊢ <;> omega, At.mid e 0 (by simp)⟩
+  · rw [List.mem_singleton.mp hg]
+    have := At.mid (prog := out.code) (X := codes.flatten ++ ((out.externs.map (·.1)).map
+      fun l => [Kraken.Directive.label l, .byteArray ⟨#[0xCC]⟩]).flatten)
+      (b := [.label envRet, .byteArray ⟨#[0xCC]⟩]) (Y := []) (by rw [hcode, List.append_nil])
+    exact ⟨_, by simp only [List.length_append] at hblen ⊢ <;> omega, this 0 (by simp)⟩
+
+/-- **The boundary's addresses, for an image of a compiled unit**
+(`Loaded.boundary`): every external and `envRet` has a stub of its own,
+which holds no instruction, and every exported function's label precedes
+an instruction of its code, which precedes every stub. -/
+theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
+    (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
+    (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
+    (henv : I.envRet = envRet) : Boundary I := by
+  obtain ⟨codes, n', -, -, hext', -, -, hnames⟩ := compile_ok hc
+  have hnd := exts_nodup hc
+  have hmemx : ∀ g n, I.extArity g = some n → g ∈ out.externs.map (·.1) ++ [envRet] := fun g n h => by
+    rw [hext] at h
+    exact List.mem_append_left _ (List.mem_map.mpr ⟨_, mem_of_lookup h, rfl⟩)
+  have hmeme : envRet ∈ out.externs.map (·.1) ++ [envRet] := List.mem_append_right _ (List.mem_singleton_self _)
+  obtain ⟨je, hje, hje1⟩ := stub_of_mem hc hmeme
+  have haddr : ∀ {g j}, out.code[j]? = some (.label g) → I.addr g = some (out.code.toExecutable.addrOf j) :=
+    fun h => by unfold Image.addr; rw [hexe]; exact label_at h
+  have hint : ∀ pc, Intercepted I pc → ∃ g ∈ out.externs.map (·.1) ++ [envRet], I.addr g = some pc := by
+    rintro pc (h | ⟨g, n, hg, h⟩)
+    · rw [henv] at h; exact ⟨_, hmeme, h⟩
+    · exact ⟨g, hmemx g n hg, h⟩
+  refine ⟨fun pc hpc d hd i hi => ?_, fun g g' n n' pc hg hg' h h' => ?_, fun g n pc hg h he => ?_,
+    fun f pc hf h hi => ?_⟩
+  · obtain ⟨g, hg, hgpc⟩ := hint pc hpc
+    obtain ⟨j, hj, hj1⟩ := stub_of_mem hc hg
+    rw [hexe] at hd
+    obtain ⟨k, rfl, hk⟩ := Kraken.Program.mem_directivesAtAddress out.code hd
+    have hki : out.code[k.1]? = some (.instr i) := by rw [List.getElem?_eq_getElem k.2]; exact congrArg some hi
+    rw [haddr hj, ← hk] at hgpc
+    refine addr_stub_ne hj hj1 (fun e => ?_) (fun e => ?_) (Or.inr (size_pos hki)) k.2 (Option.some.inj hgpc).symm
+    · rw [e, hj] at hki; cases hki
+    · rw [e, hj1] at hki; cases hki
+  · obtain ⟨j, hj, hj1⟩ := stub_of_mem hc (hmemx g n hg)
+    obtain ⟨j', hj', hj1'⟩ := stub_of_mem hc (hmemx g' n' hg')
+    rw [haddr hj] at h; rw [haddr hj'] at h'
+    exact stub_eq hj hj1 hj' hj1' (Option.some.inj (h.trans h'.symm))
+  · obtain ⟨j, hj, hj1⟩ := stub_of_mem hc (hmemx g n hg)
+    rw [haddr hj] at h; rw [henv, haddr hje] at he
+    have hge := stub_eq hj hj1 hje hje1 (Option.some.inj (h.trans he.symm))
+    rw [hext] at hg
+    have hmem : g ∈ out.externs.map (·.1) := List.mem_map.mpr ⟨_, mem_of_lookup hg, rfl⟩
+    rw [← hext'] at hnames
+    exact (List.nodup_append.mp hnames).2.2 g (List.mem_append_right _ hmem) envRet (List.mem_singleton_self _) hge
+  · obtain ⟨fn, hfn, -⟩ := (hexp f).mp hf
+    obtain ⟨jf, k, i, hjf, hle, hk, hst⟩ := entry_before_stubs hc hfn
+    obtain ⟨g, hg, hgpc⟩ := hint pc hi
+    obtain ⟨j, hkj, hj⟩ := hst g hg
+    rw [haddr hjf] at h; rw [haddr hj] at hgpc
+    have heq : (Kraken.Program.toExecutable out.code).sizeBefore jf =
+        (Kraken.Program.toExecutable out.code).sizeBefore j :=
+      Kraken.Program.sizeBefore_eq_of_addrOf_eq out.code (Option.some.inj (h.trans hgpc.symm))
+    have h1 : (Kraken.Program.toExecutable out.code).sizeBefore jf ≤
+        (Kraken.Program.toExecutable out.code).sizeBefore k :=
+      (Kraken.Program.toExecutable out.code).sizeBefore_mono hle
+    have h2 : (Kraken.Program.toExecutable out.code).sizeBefore k <
+        (Kraken.Program.toExecutable out.code).sizeBefore j :=
+      sizeBefore_lt_of_lt hkj (size_pos hk) (lt_length hk)
+    omega
 
 /-- The static facts, for an image of a compiled unit. -/
 theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Layout}

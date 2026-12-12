@@ -187,6 +187,35 @@ fake escaper "setsid sleep 1000 & echo \$! > \"\$CERB_PIDS.tmp\"; mv \"\$CERB_PI
 rm -f "$t/pids"
 CERB_PIDS="$t/pids" helper "$t/escaper" 30 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
 none_left "a child that left the run's process group is killed (subreaper)" 1 $rc '^p90_loop +none +none '
+# A child that left the group and whose process name (comm, set by
+# prctl(PR_SET_NAME)) is not UTF-8 and holds a space and parentheses: the
+# orphan sweep reads /proc/PID/stat as bytes, takes the parent pid from
+# the fields after the last `)`, and kills it (before the twentieth review
+# it died of a UnicodeDecodeError on the record of any such process). The
+# child records its comm (hex) so the test checks the name was set.
+cat > "$t/badcomm.py" <<'PY'
+import ctypes, os, sys, time
+if ctypes.CDLL(None).prctl(15, b'\xff\xfe) x (\xc3', 0, 0, 0) != 0:
+    sys.exit(1)
+pids = os.environ['CERB_PIDS']
+with open('/proc/self/comm', 'rb') as f, open(pids + '.comm', 'w') as g:
+    g.write(f.read().hex())
+with open(pids + '.tmp', 'w') as f:
+    f.write('%d\n' % os.getpid())
+os.rename(pids + '.tmp', pids)
+time.sleep(1000)
+PY
+fake badcomm "setsid python3 -I \"$t/badcomm.py\" &
+for _ in \$(seq 100); do [ -s \"\$CERB_PIDS\" ] && break; sleep 0.1; done; $defrec"
+rm -f "$t/pids" "$t/pids.comm"
+CERB_PIDS="$t/pids" helper "$t/badcomm" 30 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+case $(cat "$t/pids.comm" 2>/dev/null) in
+  fffe2920782028c3*) none_left "an orphan whose process name is not UTF-8 is killed (stat read as bytes)" 1 $rc \
+                       '^p90_loop +none +none ' ;;
+  *) fail "an orphan whose process name is not UTF-8: name not set ($(cat "$t/pids.comm" 2>/dev/null))"
+     for pid in $(cat "$t/pids" 2>/dev/null); do kill -KILL "$pid" 2>/dev/null; done ;;
+esac
+
 # A launcher that ignores SIGCHLD (inherited across exec): Linux would
 # reap the run's leader at once, so the helper resets SIGCHLD to SIG_DFL,
 # and the leader, exiting before its child, stays unreaped until the

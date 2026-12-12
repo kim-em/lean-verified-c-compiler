@@ -284,6 +284,35 @@ theorem extCall_needs_stack_slot (I : Image) (s : MachineState) (g : Label) (n :
   | guard hni | hwFault hni | unimpl hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
   | extCall _ _ _ _ _ _ _ hhi => omega
 
+/-- **No call out with the direction flag set** (twentieth review). At the
+label of an external function, with the arity and the stack alignment of
+`Step.extCall` met, but the direction flag set, the machine has no step:
+in particular it emits no `extCall`. The SysV ABI requires the flag clear
+at a call. -/
+theorem extCall_needs_df_clear (I : Image) (s : MachineState) (g : Label) (n : Nat)
+    (har : I.extArity g = some n) (hpc : I.addr g = some s.pc)
+    (hdf : s.data.df = true) :
+    ∀ e t, ¬ X64.Step I (.run s []) e t := by
+  intro e t h
+  cases h with
+  | exec hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
+  | guard hni | hwFault hni | unimpl hni => exact hni (Or.inr ⟨g, n, har, hpc⟩)
+  | extCall _ _ _ _ hdf' => rw [hdf] at hdf'; cases hdf'
+
+/-- **No return to the environment with the direction flag set**
+(twentieth review). At `envRet`, with the callee-saved registers and the
+stack pointer as the environment left them, the machine emits `retOut`
+when the direction flag is clear, and has no `retOut` step when it is set:
+the SysV ABI requires the flag clear on return. -/
+theorem retOut_needs_df_clear (I : Image) (s : MachineState) (sv : Saved) (ctl : List Ctl)
+    (hpc : I.addr I.envRet = some s.pc) (hsv : sv.Holds s.data.regs) :
+    (s.data.df = true → ∀ v t, ¬ X64.Step I (.run s (.env sv :: ctl)) (some (.retOut v)) t) ∧
+      (s.data.df = false →
+        X64.Step I (.run s (.env sv :: ctl)) (some (.retOut s.data.regs.rax.toBitVec)) (.wait s ctl)) := by
+  refine ⟨fun hdf v t h => ?_, fun hdf => .retOut hpc hsv (by simp [hdf])⟩
+  cases h with
+  | retOut _ _ hdf' => rw [hdf] at hdf'; cases hdf'
+
 /-- `s` with the adjust flag `b`. -/
 def withAf (s : MachineState) (b : Bool) : MachineState :=
   { s with data := { s.data with status := { s.data.status with af := b } } }
@@ -432,7 +461,8 @@ theorem wrap_labels (l : Label) : wrapImage.addr l = none := by
 theorem wrapNop_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded wrapImage s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [wrapImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide⟩
+    by decide, hb _, .inl (by decide), by decide,
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (wrap_labels _)⟩
 
 /-- **Kraken's step at the wrapped NOP stutters.** Its span ends modulo
 `2 ^ 64`, at `0x1000`, so `Image.canExec` grants the fetch, and the step
@@ -498,7 +528,8 @@ theorem jmp0_labels (l : Label) : jmp0Image.addr l = none := by
 theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Image s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [jmp0Image] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide⟩
+    by decide, hb _, .inl (by decide), by decide,
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (jmp0_labels _)⟩
 
 /-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
 directives at `0x1000` in order, so it executes `jmp0` first, on the empty
@@ -564,7 +595,8 @@ theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded s
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a,
       fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide⟩
+    by decide, hb _, .inl (by decide), by decide,
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (sizedLabel_env)⟩
 
 /-- **Kraken's step at the sized label moves past it.** Kraken runs a label
 by moving on to `pc + size`, so its step at `0x1000` gives the same data at
@@ -649,7 +681,8 @@ theorem byte_empty (a : Nat) : byte (∅ : DataMem) a = none := by unfold byte; 
 theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permImage s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [permImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide⟩
+    by decide, hb _, .inl (by decide), by decide,
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (perm_labels _)⟩
 
 /-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
 single span `[a, a + n)`. -/

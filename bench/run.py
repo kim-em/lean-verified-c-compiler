@@ -236,16 +236,32 @@ def within(path, root):
     return os.path.commonpath([path, root]) == root
 
 
+def fs_path(p, base=None):
+    """P (relative to BASE, by default the current directory) made absolute
+    as the kernel resolves it when opening it: every directory component is
+    followed, symlinks included, before a later `..` is applied, and only
+    the last component is kept as named (unless it is `.` or `..`).
+    os.path.abspath instead collapses `link/..` lexically, which names
+    another file than the one opened when `link` is a symlink to a
+    directory elsewhere."""
+    p = os.path.join(base or os.getcwd(), p)
+    head, tail = os.path.split(p)
+    if tail in ("", ".", ".."):
+        return os.path.realpath(p)
+    return os.path.join(os.path.realpath(head), tail)
+
+
 def compile_input_records(arg, bdir):
     """The manifest records owning the cached files that the compiler
     argument --compile-input=ARG names. ARG itself, and the value after
     the first "=" if it has one, are each read as a path relative to the
     caller's directory (and, if it exists there, to the build directory
-    bdir, where the compiler runs); a candidate that exists and lies in the
-    bench cache, lexically or after resolving symlinks, belongs to the
-    record named by its first path component below the cache (fetch.sh
-    keeps record R in $BENCH_CACHE/R). Such a record must verify like any
-    other used record; one the manifest does not have (e.g. build/) is
+    bdir, where the compiler runs), resolved as the kernel resolves it
+    (fs_path: no lexical collapsing of `..`); a candidate that exists and
+    lies in the bench cache, as named or after resolving its last symlink
+    too, belongs to the record named by its first path component below
+    the cache (fetch.sh keeps record R in $BENCH_CACHE/R). Such a record
+    must verify like any other used record; one the manifest does not have (e.g. build/) is
     refused by fetch.sh. Paths outside the cache (fixture overrides,
     repository files) need no cache at all."""
     cache_real = os.path.realpath(CACHE)
@@ -255,10 +271,10 @@ def compile_input_records(arg, bdir):
         if not c:
             continue
         for base in (os.getcwd(), bdir):
-            p = os.path.abspath(os.path.join(base, c))
+            p = fs_path(c, base)
             if not os.path.lexists(p):
                 continue
-            for path, root in ((p, CACHE), (os.path.realpath(p), cache_real)):
+            for path, root in ((p, cache_real), (os.path.realpath(p), cache_real)):
                 if within(path, root):
                     rel = os.path.relpath(path, root)
                     # The cache directory itself is no record's file.
@@ -761,10 +777,12 @@ def main():
               f"kind: bench (records {', '.join(records)}); run bench/fetch.sh", file=sys.stderr)
         return 1
     # The compiler runs in its own directory: a --compile-input that is an
-    # existing file relative to the caller's directory is passed absolute.
+    # existing file relative to the caller's directory is passed absolute,
+    # resolved as the kernel resolves it (fs_path), so that it names the
+    # file compile_input_records checked.
     if a.compile_input and not a.compile_input.startswith("-") \
             and os.path.exists(a.compile_input):
-        a.compile_input_arg = os.path.abspath(a.compile_input)
+        a.compile_input_arg = fs_path(a.compile_input)
     else:
         a.compile_input_arg = a.compile_input
 

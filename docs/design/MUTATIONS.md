@@ -459,3 +459,16 @@ meaning: `decide` on the computed address comes out the other way.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `tgt-btc-trunc` | X64 | `Operation.wordOffset`: the bit index is divided by truncation toward zero (`Int.tdiv`), so with `rsp` at `stackLo` and `rcx = -1`, whose bit is in the word at `rsp - 16`, the word offset is `0` and the refused read counts as stack exhaustion | TargetTests `btcNeg_fails` | not run with `--full` |
+
+Twentieth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 66/66 killed, 113 s). Neither direction-flag check of the
+boundary had a test: `retOut` with DF set, and `extCall` with DF set
+(every `extCall` test assumed DF clear). Each mutation replaces the
+premise `s.data.df = false` by `True`, keeping the arity; the test then
+fails on the meaning: with DF set the `retOut` (`extCall`) case of the
+step is no longer refuted.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-retout-df` | X64 | `Step.retOut`: the direction flag need not be clear, so the unit returns to the environment with DF set | TargetTests `retOut_needs_df_clear` | not run with `--full` |
+| `tgt-extcall-df` | X64 | `Step.extCall`: the direction flag need not be clear, so the unit calls out with DF set | TargetTests `extCall_needs_df_clear` | not run with `--full` |

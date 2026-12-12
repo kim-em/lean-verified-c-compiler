@@ -244,7 +244,27 @@ for v in "$sq" "$root/$sq" "--src=$sq" "$t/sqlink.c"; do
     pass "--compile-input=${v#"$root/"}: modified cached file refused"
   else fail "--compile-input=$v, modified: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
 done
+# A directory symlink followed by `..` (twentieth review): the kernel
+# follows the symlink first, so "$t/sqdir/../sqlite-amalgamation-3550000/sqlite3.c"
+# is the cached file, while a lexical collapse names the decoy
+# "$t/sqlite-amalgamation-3550000/sqlite3.c" outside the cache. Both the
+# check and the compiler must name the cached (modified) file: refused.
+ln -sfn "$root/$(dirname "$sq")" "$t/sqdir"
+mkdir -p "$t/sqlite-amalgamation-3550000"; printf '#error decoy\n' > "$t/sqlite-amalgamation-3550000/sqlite3.c"
+for v in "$rel/sqdir/../sqlite-amalgamation-3550000/sqlite3.c" "--src=$t/sqdir/../sqlite-amalgamation-3550000/sqlite3.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a modified cached file named through symlink/.. must be refused"
+  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: modified cached file named through a directory symlink and .. refused"
+  else fail "--compile-input=$v, symlink/..: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
 cp "$t/sqlite3.c.good" "$root/$sq"; rm -f "$t/sqlink.c"
+# Intact, the same path is the cached file, compiled as named.
+ci_run "$rel/sqdir/../sqlite-amalgamation-3550000/sqlite3.c" ci-dotdot \
+  && json_has "$t/ci-dotdot.json" 'd["protocol"]["compile_input"].endswith("sqdir/../sqlite-amalgamation-3550000/sqlite3.c")' \
+  && pass "--compile-input through a directory symlink and .. of an intact cached file" \
+  || fail "--compile-input symlink/.., intact: $(tail -3 "$t/ci-dotdot.log")"
+rm -rf "$t/sqdir" "$t/sqlite-amalgamation-3550000"
 mkdir -p "$rel/cache/build"; printf 'int x;\n' > "$rel/cache/build/stray.c"
 ci_run "$rel/cache/build/stray.c" ci-norec \
   && fail "--compile-input of a cached file owned by no record must be refused" \

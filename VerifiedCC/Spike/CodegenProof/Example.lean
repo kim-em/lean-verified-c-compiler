@@ -84,6 +84,22 @@ def tinyImage : Image where
   stackLo := 0x11000
   top := 0x20000
 
+/-- `tinyImage` with its exported function `main` also marked as external
+(twentieth review): the environment's `callIn main` would land on an
+intercepted address and the machine would at once call out with
+`extCall main`, without running a single instruction of the unit. -/
+def tinyMisImage : Image := { tinyImage with extArity := fun g => if g = "main" then some 0 else none }
+
+/-- **A misrouted image is not loaded.** No initial state of
+`tinyMisImage` satisfies the loader assumption: the address of the
+exported `main` is intercepted, which `Loaded.boundary` (`Boundary.entry`)
+rules out. -/
+theorem tinyMis_not_loaded (s : MachineState) : ¬ Loaded tinyMisImage s := by
+  intro hL
+  have hl : tinyCode[0]? = some (.label "main") := by decide +kernel
+  have ha : tinyMisImage.addr "main" = some (tinyCode.toExecutable.addrOf 0) := label_at hl
+  exact hL.boundary.entry "main" _ rfl ha (Or.inr ⟨"main", 0, by simp [tinyMisImage], ha⟩)
+
 /-- The first instruction of `main`, `sub rsp, 8`, steps. -/
 theorem tiny_first_step (d : MachineData) (ctl : List Ctl) :
     ∃ s', X64.Step tinyImage (.run ⟨d, tinyCode.toExecutable.addrOf 1⟩ ctl) none (.run s' ctl) := by

@@ -96,7 +96,10 @@ The loader assumption `Loaded` lists what the semantics assumes of the
 initial state: the code range is not mapped as data, the guard is
 unmapped, the stack is mapped, the code range is disjoint from the guard
 and the stack, the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the
-last byte of the address space is unmapped. No step maps a byte (`Target/Loaded.lean`), so code and data stay
+last byte of the address space is unmapped, and the boundary's addresses
+are the loader's (`Boundary`): an intercepted address holds no
+instruction, externals have distinct addresses other than `envRet`'s, and
+no exported function is at an intercepted address. No step maps a byte (`Target/Loaded.lean`), so code and data stay
 disjoint.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
@@ -114,7 +117,8 @@ open VerifiedCC.Spike (Event Access)
 structure Image where
   exe : Executable
   /-- External functions, with their number of integer arguments. Each has
-  a label in `exe` at an address of its own that holds no instruction. -/
+  a label in `exe` at an address of its own that holds no instruction
+  (the loader assumption, `Loaded.boundary`). -/
   extArity : Label → Option Nat
   /-- The functions the environment may call. -/
   exported : Label → Prop
@@ -192,6 +196,38 @@ def Fetch (I : Image) (pc : Int64) : Prop :=
     (∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → 0 < d.size) ∧
     ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
 
+/-- The label at `pc`, if it is one the boundary intercepts. -/
+def Intercepted (I : Image) (pc : Int64) : Prop :=
+  I.addr I.envRet = some pc ∨ ∃ g n, I.extArity g = some n ∧ I.addr g = some pc
+
+/-- **The boundary's addresses** (the invariant documented on `Image`,
+which the loader establishes; twentieth review). An intercepted address
+(an external function's, or `envRet`'s) holds no instruction of the unit;
+two externals at the same address are the same external; no external is
+at `envRet`'s address; and the address of an exported function is not
+intercepted. Without it an image may route the boundary through the unit's
+code: marking an exported function as external gives `callIn f` and then,
+at once, `extCall f`, and an exported function at `envRet`'s address
+returns to the environment before it runs. -/
+structure Boundary (I : Image) : Prop where
+  stub : ∀ pc, Intercepted I pc → ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive ≠ .instr i
+  extInj : ∀ g g' n n' pc, I.extArity g = some n → I.extArity g' = some n' →
+    I.addr g = some pc → I.addr g' = some pc → g = g'
+  extRet : ∀ g n pc, I.extArity g = some n → I.addr g = some pc → I.addr I.envRet ≠ some pc
+  entry : ∀ f pc, I.exported f → I.addr f = some pc → ¬ Intercepted I pc
+
+/-- An image with no external functions, no exported functions and no
+address for `envRet` has nothing at the boundary. -/
+theorem Boundary.of_none {I : Image} (hext : ∀ g, I.extArity g = none) (hexp : ∀ f, ¬ I.exported f)
+    (henv : I.addr I.envRet = none) : Boundary I where
+  stub := by
+    rintro pc (h | ⟨g, n, hg, -⟩)
+    · rw [henv] at h; cases h
+    · rw [hext] at hg; cases hg
+  extInj := fun g _ _ _ _ hg => by rw [hext] at hg; cases hg
+  extRet := fun g _ _ hg => by rw [hext] at hg; cases hg
+  entry := fun f _ hf => absurd hf (hexp f)
+
 /-- **The loader assumption.** The facts the target semantics assumes of
 the initial machine state `s₀`, which the loader establishes: the code is
 not data (no byte of `[codeLo, codeHi)` is mapped), the guard
@@ -200,8 +236,11 @@ code lies outside the guard and the stack (`[codeLo, codeHi)` and
 `[guardLo, top)` are disjoint, so no instruction is fetched from the
 guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
 of the address space is unmapped, and the code and the stack lie below
-`2 ^ 64`. Nothing maps a byte later (`Step.unmapped` in
-`Target/Loaded.lean`), so the code stays out of data memory. -/
+`2 ^ 64`; and the boundary's addresses are the loader's (`Boundary`: no
+instruction at an intercepted address, externals at distinct addresses
+other than `envRet`'s, no exported function at an intercepted address).
+Nothing maps a byte later (`Step.unmapped` in `Target/Loaded.lean`), so
+the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   code : ∀ a, I.codeLo ≤ a → a < I.codeHi → byte s₀.data.dmem a = none
   codeHi : I.codeHi < 2 ^ 64
@@ -211,6 +250,7 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   last : byte s₀.data.dmem (2 ^ 64 - 1) = none
   codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
   order : I.guardLo ≤ I.stackLo ∧ I.stackLo ≤ I.top
+  boundary : Boundary I
 
 /-- The environment's accesses, in order: a read sees the mapped byte
 (after the earlier writes), a write hits a mapped byte. -/
@@ -563,10 +603,6 @@ def StackFaultAt (I : Image) (pc : Int64) (r : Reg64s) (f : Fault) : Prop :=
 theorem StackAccessAt.fault {I : Image} {pc : Int64} (h : StackAccessAt I pc) (r : Reg64s) (f : Fault) :
     StackFaultAt I pc r f :=
   fun d hd i hi => .inl ((h d hd i hi).at r _)
-
-/-- The label at `pc`, if it is one the boundary intercepts. -/
-def Intercepted (I : Image) (pc : Int64) : Prop :=
-  I.addr I.envRet = some pc ∨ ∃ g n, I.extArity g = some n ∧ I.addr g = some pc
 
 /-- Eight bytes, little-endian. -/
 def load64 (m : DataMem) (a : Nat) : Option (BitVec 64) :=
