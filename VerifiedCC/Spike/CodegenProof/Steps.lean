@@ -219,7 +219,8 @@ theorem reach_probe (hG : Good I prog)
 
 /-- The probe is a stack access. -/
 theorem stackInstr_probe : StackInstr (.regular .W64 .W8 (.cmp (.mem (atRsp 0)) (.imm (.int64 0)))) := by
-  simp [StackInstr, StackOp, OnStack, RegOrMem.addrs, Operand.addrs, atRsp]
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs, OnStack,
+      RegOrMem.addrs, Operand.addrs, atRsp]
 
 /-- An access whose base byte is unmapped and in the guard is a guard
 fault: its first unmapped byte is the base. -/

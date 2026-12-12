@@ -161,16 +161,20 @@ Steps:
   (PLAN.md, *Finite stack*), so `StackFaultAt I pc rsp f` requires, of
   every instruction at `pc`, that the faulting access is a stack access:
   either the instruction is a stack access whatever it touches
-  (`StackInstr`): at the 64-bit address size,
-  - `push` or `pop`, whose memory operand, if any, is on the stack;
-  - `call` with a direct (`rel`) or register target, or with a memory
-    target on the stack (the target is loaded from the stack), or `ret`;
-  - `jmp` with a memory target on the stack; or
-  - `mov`, `cmp` or `test` with at least one memory operand, every memory
-    operand on the stack;
-
-  where a memory operand is on the stack when its base is `rsp` and it has
-  no index (any displacement); or the fault is that of the instruction's
+  (`StackInstr`): at the 64-bit address size, an operation that accesses
+  memory, implicitly on the stack (`push`, `pop`, `call`, `ret`) or
+  through at least one memory operand, and every one of whose memory
+  operands is on the stack (`StackOp`). This holds whatever the operation:
+  `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
+  `inc`, the shifts, `push [m]`, `pop [m]`, `call [m]` and `jmp [m]`
+  (the target is loaded from the stack), the AVX moves, and so on.
+  `Operation.memOperands` lists each of Kraken's operations' memory
+  operands, read off Kraken's `Operation.interp`; an operation that also
+  accesses memory away from its operands is never a stack access this way:
+  `movs` and `stos` (through `rsi` and `rdi`) and `btc [m], r` (at a bit
+  offset `r` from `m`). `lea` and `prefetch` access no memory. A memory
+  operand is on the stack when its base is `rsp` and it has no index (any
+  displacement); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
@@ -198,7 +202,12 @@ Steps:
   stack hit the guard, was stuck, because `StackOp` had no memory form of
   `call`; it and `jmp [m]` with `m` on the stack are now stack accesses,
   which closes the class: every form of `push`, `pop`, `call` and `jmp`
-  whose memory accesses are all on the stack is one.) An access refused in the
+  whose memory accesses are all on the stack is one. Fifteenth spike
+  review: `movzx rax, byte [rsp - 8]` with `rsp` at `stackLo`, whose load
+  hit the guard, was stuck, because among the operations with memory
+  operands `StackOp` listed only `mov`, `cmp` and `test`; it now treats
+  every operation alike (`movzxGuard_faults`, `addGuard_faults`,
+  `movzxRbx_stuck` in `Spike/TargetTests.lean`).) An access refused in the
   guard by any other instruction or operand (for example a load through
   another register) leaves the machine stuck, as does any refused access
   outside the guard, including a read or write of the code

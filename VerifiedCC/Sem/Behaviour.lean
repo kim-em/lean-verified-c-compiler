@@ -452,6 +452,77 @@ theorem Behaves.diverge_of_cycle {L : LTS σ ε} {s s' : σ} {tr : List ε} (hst
   let ⟨x, hx⟩ := InfExec.of_silent_cycle P h hs'
   .diverge hst x hx
 
+/-- The infinite trace that is `tr` followed by `e :: w` repeated forever.
+The cycle is given as `e :: w` so that it is not empty. -/
+def cycleStream (tr : List ε) (e : ε) (w : List ε) (n : Nat) : ε :=
+  if h : n < tr.length then tr[n] else (e :: w)[(n - tr.length) % (w.length + 1)]'(Nat.mod_lt _ (Nat.succ_pos _))
+
+/-- The first `tr.length + M * (w.length + 1)` events of `cycleStream tr e
+w` are `tr` and `M` copies of `e :: w`. -/
+theorem streamTake_cycleStream (tr : List ε) (e : ε) (w : List ε) :
+    ∀ M, streamTake (cycleStream tr e w) (tr.length + M * (w.length + 1)) =
+      tr ++ concatUpTo (fun _ => e :: w) M
+  | 0 => by
+    refine List.ext_getElem (by simp [streamTake_length, concatUpTo]) fun i h₁ h₂ => ?_
+    have hi : i < tr.length := by simpa [streamTake_length] using h₁
+    simp [streamTake, cycleStream, hi, concatUpTo]
+  | M + 1 => by
+    have hsplit : tr.length + (M + 1) * (w.length + 1) = (tr.length + M * (w.length + 1)) + (w.length + 1) := by
+      rw [Nat.succ_mul]; omega
+    have hrest : (List.range (w.length + 1)).map
+        (fun j => cycleStream tr e w (tr.length + M * (w.length + 1) + j)) = e :: w := by
+      refine List.ext_getElem (by simp) fun j h₁ h₂ => ?_
+      have hj : j < w.length + 1 := by simpa using h₁
+      have hmod : (tr.length + M * (w.length + 1) + j - tr.length) % (w.length + 1) = j := by
+        rw [show tr.length + M * (w.length + 1) + j - tr.length = j + M * (w.length + 1) by omega,
+          Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hj]
+      have hlt : ¬ (tr.length + M * (w.length + 1) + j < tr.length) := by omega
+      simp only [List.getElem_map, List.getElem_range, cycleStream, hlt, ↓reduceDIte, hmod]
+    rw [hsplit, streamTake, List.range_add, List.map_append, List.map_map]
+    rw [show (List.range (tr.length + M * (w.length + 1))).map (cycleStream tr e w) =
+      streamTake (cycleStream tr e w) (tr.length + M * (w.length + 1)) from rfl,
+      streamTake_cycleStream tr e w M]
+    rw [show (cycleStream tr e w ∘ fun x => tr.length + M * (w.length + 1) + x) =
+      fun j => cycleStream tr e w (tr.length + M * (w.length + 1) + j) from rfl, hrest]
+    simp [concatUpTo]
+
+/-- **Infinitely many events from a cycle.** A run with trace `tr` to a
+state satisfying `P`, from which every state satisfying `P` reaches another
+by a run with trace `e :: w`, gives the behaviour `.react` of the stream
+`tr`, then `e :: w` forever (`cycleStream tr e w`). -/
+theorem Behaves.react_of_cycle {L : LTS σ ε} {s s' : σ} {tr : List ε} (hst : Star L s tr s')
+    (P : σ → Prop) (hs' : P s') (e : ε) (w : List ε)
+    (h : ∀ s, P s → ∃ s'', Plus L s (e :: w) s'' ∧ P s'') :
+    Behaves L s (.react (cycleStream tr e w)) := by
+  have h' : ∀ c : {s // P s}, ∃ c' : {s // P s}, Plus L c.1 (e :: w) c'.1 :=
+    fun c => let ⟨s'', h1, h2⟩ := h c.1 c.2; ⟨⟨s'', h2⟩, h1⟩
+  obtain ⟨g, hg⟩ := Classical.axiomOfChoice h'
+  -- The states after each cycle.
+  let b : Nat → {s // P s} := fun n => Nat.rec (g ⟨s', hs'⟩) (fun _ c => g c) n
+  let a : Nat → σ := fun n => Nat.casesOn n s fun n => (b n).1
+  let W : Nat → List ε := fun n => Nat.casesOn n (tr ++ e :: w) fun _ => e :: w
+  obtain ⟨y, hy, -⟩ := InfExec.flatten (L := L) a W rfl (by
+    intro n
+    cases n with
+    | zero => exact Star.trans_plus hst (hg ⟨s', hs'⟩)
+    | succ n => exact hg (b n))
+  have hW : ∀ M, concatUpTo W (M + 1) = tr ++ concatUpTo (fun _ => e :: w) (M + 1) := by
+    intro M
+    induction M with
+    | zero => rfl
+    | succ M ih =>
+      show concatUpTo W (M + 1) ++ W (M + 1) = tr ++ (concatUpTo (fun _ => e :: w) (M + 1) ++ e :: w)
+      rw [ih, List.append_assoc]
+  refine Behaves.react y fun n => ?_
+  obtain ⟨k, hk⟩ := hy (n + 1)
+  rw [hW, ← streamTake_cycleStream] at hk
+  have hn : n ≤ (y.traceUpTo k).length := by
+    have : n ≤ n * (w.length + 1) := Nat.le_mul_of_pos_right n (Nat.succ_pos w.length)
+    rw [hk, streamTake_length, Nat.succ_mul]; omega
+  obtain ⟨k', hlen, hpre⟩ := y.exists_traceUpTo_length hn
+  rw [hk] at hpre
+  exact ⟨k', by rw [eq_streamTake_of_prefix hpre, hlen]⟩
+
 theorem BadAfter.of_silentBad {S : LTS σ ε} {s v : σ} {tr : List ε} (h : Star S s tr v)
     (hu : SilentBad S v) : BadAfter S s tr := by
   obtain ⟨v', h', hv | hv⟩ := hu

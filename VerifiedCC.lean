@@ -35,6 +35,7 @@ import VerifiedCC.Spike.CodegenProof.Guard
 import VerifiedCC.Spike.CodegenProof.Fixtures
 import VerifiedCC.Spike.CodegenProof.NanFixture
 import VerifiedCC.Spike.CodegenProof.Diverge
+import VerifiedCC.Spike.CodegenProof.React
 import VerifiedCC.Spike.EndToEnd
 import VerifiedCC.Spike.Examples
 import VerifiedCC.Spike.FlatExamples

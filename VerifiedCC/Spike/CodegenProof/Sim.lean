@@ -394,7 +394,8 @@ theorem reach_call {lb : String} {j : Nat} {old : List (BitVec 8)} (hG : Good I 
 
 /-- A direct `call` is a stack access. -/
 theorem stackInstr_call (c : ConstExpr) : StackInstr (.regular .W64 .W64 (.call (.rel c))) := by
-  simp [StackInstr, StackOp]
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs,
+      RegOrMem.addrs, Operand.addrs]
 
 /-- A `call` whose push hits the unmapped guard faults. -/
 theorem reach_call_guard {lb : String} (hG : Good I prog)

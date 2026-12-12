@@ -87,20 +87,26 @@ are written to be read.
     start of the step, `SpanMapped` `:140`; execute permission is
     `Image.canExec` `:134`), the fetch rule (`Fetch`, `:180`), the guard
     rule (`FirstUnmappedInGuard` `:265`, `GuardFault` `:280`, `StackOp`
-    `:304`, `ImplicitStackFault` `:335`, `StackFaultAt` `:348`), and the
-    steps `Step` (`:368`). Since the fourteenth review the read and write
+    `:356`, `ImplicitStackFault` `:402`, `StackFaultAt` `:415`), and the
+    steps `Step` (`:435`). Since the fourteenth review the read and write
     permissions consult the mapping (before, every read and write was
     granted and an unmapped access surfaced only as Kraken's own
-    unmapped-access fault).
+    unmapped-access fault). Since the fifteenth review `StackOp` treats
+    every operation alike: it is a stack access when it accesses memory
+    and every memory operand is on the stack, with the memory operands of
+    each of Kraken's operations listed by `Operation.memOperands`
+    (`:316`), which must be checked against Kraken's `Operation.interp`
+    (an operation that accesses memory away from its operands, `movs`,
+    `stos`, `btc [m], r`, has none).
 
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:368–411`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:435–478`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
-- **Returns** (`extRet`, `:389`). The environment returns only to the
+- **Returns** (`extRet`, `:456`). The environment returns only to the
   return address the unit pushed: `extCall` saves the eight bytes at
   `rsp` in the pending `ext` frame, `extRet` resumes there, and it
   requires the return slot to still hold that address after the
@@ -114,11 +120,11 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   reports, and they hit mapped bytes. It never maps or unmaps a byte
   (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
   the code is not data memory (below).
-- **Calls in** (`callIn`, `:397`). The environment calls only exported
+- **Calls in** (`callIn`, `:464`). The environment calls only exported
   functions, with at most six integer arguments in registers. It gives
   an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
   with the return address `envRet` on top and the direction flag clear.
-- **Calls out** (`extCall`, `:379`). The unit's side of the convention is
+- **Calls out** (`extCall`, `:446`). The unit's side of the convention is
   not assumed. Its stack alignment, direction flag and return slot (mapped,
   and inside the stack `[stackLo, top)`) are premises of the step, so the
   proof checks them for the compiled code. Because the slot is inside the
@@ -240,7 +246,16 @@ compiled machine's behaviour is `.diverge [callIn main]`
 (`spin_source_diverges`), so the divergence case of `spike_correct` has a
 compiled witness (`Behaves.diverge_of_cycle`, `Sem/Behaviour.lean`, builds
 the infinite silent run from a state predicate that recurs after each
-nonempty silent run).
+nonempty silent run). `react_spike_correct`
+(`Spike/CodegenProof/React.lean`) does so for an exported `main` that
+calls an external `f` forever, and the same file proves that, with an
+environment that always returns `0` from `f` with no accesses, the
+compiled machine's behaviour is `.react reactStream`, the stream `callIn
+main`, then `extCall f []`, `extRet 0 []` forever (`react_machine`), and
+that the source's is the same (`react_source`), so the infinite-trace
+case has a compiled witness too (`Behaves.react_of_cycle`,
+`Sem/Behaviour.lean`, builds the infinite run from a state predicate that
+recurs after each run with the cycle's events).
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 

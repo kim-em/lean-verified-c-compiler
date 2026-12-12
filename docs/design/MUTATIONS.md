@@ -83,7 +83,7 @@ test is the only thing standing between that bug and the semantics.
 | `mem-commit` | Mem | `commit` records no pick (review 7) | SemTests `amb_copy_sub_only_ub` | none |
 | `mem-bumpamb` | Mem | `bumpAmb`: casts get no fresh ambiguity identifier (review 7) | SemTests `amb_recast_sub` | none |
 | `lang-ret-order` | Lang | `Step.retTop`: objects die before the value is converted (review 7) | SemTests `ret_local_top` | Bridge/Proof, ConstPropProof |
-| `x64-stackop` | X64 | `StackOp`: every other operation is a stack access | TargetTests `add_not_stackInstr` | Guard |
+| `x64-stackop` | X64 | `StackOp`: an operation that accesses memory away from its operands (`movs`, `stos`, `btc [m], r`) is a stack access (until review 15: every operation other than the listed ones, killed by `add_not_stackInstr`) | TargetTests `nonOperand_not_stackInstr` | none |
 | `x64-onstack` | X64 | `OnStack`: any base register | Guard `load_guard_stuck` | TargetTests |
 | `x64-call-explicit` | X64 | `ImplicitStackFault`: any fault of `call` | Guard `callMem_load_stuck` | none |
 | `x64-ret-implicit` | X64 | `ImplicitStackFault`: no `ret` case (review 6) | Guard `ret32_load_guard` | none |
@@ -101,8 +101,8 @@ killed, 80 s):
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `x64-callmem-stack` | X64 | `StackOp`: no memory forms of `call` and `jmp` | Guard `callRsp_load_guard` | TargetTests |
-| `x64-jmpmem-stack` | X64 | `StackOp`: no memory form of `jmp` | TargetTests `jmpRsp_stackInstr` | none |
+| `x64-callmem-stack` | X64 | `StackOp`: no memory forms of `call` and `jmp` (since review 15 in `Operation.memOperands`: `call` with a memory target has `none`, `jmp` no operand) | Guard `callRsp_load_guard` | TargetTests |
+| `x64-jmpmem-stack` | X64 | `StackOp`: no memory form of `jmp` (since review 15: `Operation.memOperands` gives `jmp` no operand) | TargetTests `jmpRsp_stackInstr` | none |
 | `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed (the premise saving the return address becomes `True`, so the address is also unconstrained; since review 12 the constructor keeps its arity) | TargetTests `extCall_needs_return_slot` | CodegenProof |
 | `lift-one-choice` | Lift | `Out.undefined`: only the choice `from_hash 0` (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `undefined_all_choices` | CodegenProof/Wp, Target/Loaded |
 
@@ -346,3 +346,25 @@ span-based rules (`x64-call-explicit`, `x64-ret-implicit`,
 `x64-pop-addr`, `x64-push-addr`, `x64-first-unmapped`, `x64-guard-lo`,
 `x64-fault-kind`) are still killed by the same tests, with the same
 "also rejected by" columns as in the first table.
+
+Fifteenth review, target side (`scripts/mutation-check.sh -j 4 --full`
+on these five and the three changed rows above, `x64-stackop`,
+`x64-callmem-stack`, `x64-jmpmem-stack`: 8/8 killed, 118 s; the whole list
+without `--full`: 50/50 killed, 86 s). `StackOp`
+listed `mov`, `cmp` and `test` among the operations with memory operands,
+so `movzx rax, byte [rsp - 8]` with `rsp` at `stackLo` was stuck instead
+of a witnessed exhaustion. It now treats every operation alike, through
+`Operation.memOperands`, which lists the memory operands of every one of
+Kraken's operations (or `none` for one that accesses memory elsewhere).
+Each mutation keeps every constructor and the arity of every match arm,
+and its named test fails on the meaning: the guard fault is no longer a
+stack access (an unsolved `False` in the `StackFaultAt` premise), or a
+classification the test computes comes out the other way.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-movzx-stack` | X64 | `Operation.memOperands`: `movzx` accesses memory away from its operands (`none`), so `movzx rax, byte [rsp - 8]` into the guard is stuck (the semantics before review 15) | TargetTests `movzxGuard_faults` | none |
+| `tgt-arith-stack` | X64 | `Operation.memOperands`: `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor` have `none`, so `add [rsp - 8], rax` into the guard is stuck (the semantics before review 15) | TargetTests `addGuard_faults` | none |
+| `tgt-onstack-movzx` | X64 | `OnStack`: any base register (as `x64-onstack`), so `movzx rax, byte [rbx]` with `rbx` in the guard faults | TargetTests `movzxRbx_stuck` | Guard |
+| `tgt-btc-stack` | X64 | `Operation.memOperands`: `btc [m], r` counts its operand `m`, though it accesses the word at a bit offset `r` from `m` | TargetTests `nonOperand_not_stackInstr` | none |
+| `tgt-lea-stack` | X64 | `Operation.memOperands`: `lea` and `prefetch` access the memory at their address, so `lea rax, [rsp]` is a stack access | TargetTests `nonOperand_not_stackInstr` | none |
