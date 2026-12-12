@@ -25,6 +25,9 @@ structure LTS (σ : Type) (ε : Type) where
   final : σ → Prop
   /-- Undefined behaviour has been reached. -/
   ub : σ → Prop
+  /-- A permitted target fault, such as stack exhaustion witnessed at the
+  guard page (PLAN.md, *Finite stack*). Source semantics have none. -/
+  fault : σ → Prop := fun _ => False
 
 variable {σ τ ε : Type}
 
@@ -57,6 +60,8 @@ def streamTake (tr : Nat → ε) (n : Nat) : List ε := (List.range n).map tr
 inductive Beh (ε : Type) where
   /-- Normal termination after a finite trace. -/
   | term (tr : List ε)
+  /-- A permitted fault after a finite trace. -/
+  | fault (tr : List ε)
   /-- Undefined behaviour after a finite trace. -/
   | ub (tr : List ε)
   /-- Stuck in a state that is neither final nor undefined behaviour. -/
@@ -68,12 +73,13 @@ inductive Beh (ε : Type) where
 
 /-- A state is stuck if it has no step and is neither final nor UB. -/
 def LTS.Stuck (L : LTS σ ε) (s : σ) : Prop :=
-  ¬ L.final s ∧ ¬ L.ub s ∧ ∀ l s', ¬ L.step s l s'
+  ¬ L.final s ∧ ¬ L.ub s ∧ ¬ L.fault s ∧ ∀ l s', ¬ L.step s l s'
 
 /-- `Behaves L s b`: some execution of `L` from `s` has behaviour `b`. -/
 inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
   | term {tr s'} : Star L s tr s' → L.final s' → Behaves L s (.term tr)
   | ub {tr s'} : Star L s tr s' → L.ub s' → Behaves L s (.ub tr)
+  | fault {tr s'} : Star L s tr s' → L.fault s' → Behaves L s (.fault tr)
   | stuck {tr s'} : Star L s tr s' → L.Stuck s' → Behaves L s (.stuck tr)
   | diverge {tr s'} : Star L s tr s' → (x : InfExec L s') → (∀ n, x.lbl n = none) →
       Behaves L s (.diverge tr)
@@ -82,7 +88,7 @@ inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
 
 /-- `tr` is a prefix of the trace of behaviour `b`. -/
 def Beh.HasPrefix : Beh ε → List ε → Prop
-  | .term t, p | .ub t, p | .stuck t, p | .diverge t, p => p <+: t
+  | .term t, p | .fault t, p | .ub t, p | .stuck t, p | .diverge t, p => p <+: t
   | .react t, p => p = streamTake t p.length
 
 /-- A target behaviour `bt` is permitted by a source behaviour `bs` if
@@ -90,7 +96,9 @@ they are equal, or `bs` reaches undefined behaviour after a prefix of
 `bt`'s trace (PLAN.md, *The correctness theorems*, the version with
 undefined behaviour). -/
 def Beh.Improves (bt bs : Beh ε) : Prop :=
-  bt = bs ∨ ∃ tr, bs = .ub tr ∧ bt.HasPrefix tr
+  bt = bs ∨ (∃ tr, bs = .ub tr ∧ bt.HasPrefix tr) ∨
+  -- A target fault is permitted after a trace the source can also produce.
+  (∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
 
 /-- Behaviour refinement: every behaviour of `T` from `t` is permitted by
 some behaviour of `S` from `s`. -/
@@ -115,7 +123,7 @@ structure BSim (T : LTS τ ε) (S : LTS σ ε) where
   /-- The target gets stuck only if the source silently reaches UB, or
   silently gets stuck too. -/
   progress : ∀ {i t s}, R i t s → ¬ T.final t →
-    SilentUB S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ ∃ l t', T.step t l t'
+    SilentUB S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ ∃ l t', T.step t l t'
   /-- Each target step is matched. -/
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
     SilentUB S s ∨ ∃ i' s', R i' t' s' ∧
