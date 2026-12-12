@@ -108,10 +108,31 @@ Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
   copies are defined and uses are not.
 
 ### Pointers through bytes
-`memcpy`-style copies keep fragments, hence provenance. Reading fragments as
-integers exposes the pointer; reading integer bytes back as a pointer
-recovers provenance by the integer-to-pointer rule. (`load .u8` then
-`load .ptr` in the spike.)
+The spike follows TS 6010 PNVI-ae-udi here, deliberately:
+* a whole-pointer copy (`load .ptr` of the pointer's eight fragments in
+  order, then `store .ptr`), like a `memcpy` that moves fragments, keeps
+  the provenance (`Decode.ptrWhole`);
+* reading a pointer's representation bytes as integers (`load .u8`, or
+  `load .i64` of the whole pointer) exposes the pointer's block, exactly as
+  a pointer-to-integer cast does (`ExposeFrags`);
+* a pointer reassembled from integer bytes (a `load .ptr` of bytes that are
+  not one pointer's fragments in order) gets its provenance as by an
+  integer-to-pointer cast of the integer they spell (`Decode.ptrInts`,
+  `IntToPtr`): the exposed live block containing the address, or the
+  user-disambiguation ambiguity, or empty provenance.
+
+So the provenance a byte-wise copy ends up with need not be the original's.
+Example: exposed blocks `A` and `B`, with `B` starting where `A` ends. Copy
+`p = &A[size A]` (one past the end) byte by byte through `unsigned char`,
+and read the copy back as a pointer `q`. The byte reads expose `A` (already
+exposed); `q`'s address is the end of `A` and the start of `B`, so `q` is
+ambiguous between them (`amb A B i`), and dereferencing `q` accesses `B`,
+which `p` could not. This is permitted: both blocks are exposed, and an
+integer-to-pointer cast may yield a pointer to any exposed object at that
+address (TS 6010, 6.2.4 and the disambiguation rule); a byte-wise copy is
+an integer round trip. Once a use picks `B` (the dereference), every later
+use of `q` and its copies agrees (*First use picks one*). Only a copy that
+moves the pointer whole keeps its provenance exactly.
 
 ### Effective types
 Not enforced: the compiler must never use type-based aliasing.
