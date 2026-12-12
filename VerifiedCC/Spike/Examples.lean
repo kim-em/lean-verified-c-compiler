@@ -1328,18 +1328,22 @@ theorem scope_largest_not_ub : ¬ MemOpUndefined genv (.scope x (2 ^ 64 - 16) bo
 
 end ScopeSteps
 
-/-! ### Null plus zero -/
+/-! ### Arithmetic on pointers with empty provenance -/
 
-/-- Adding zero to the null pointer has no defined outcome (C11 6.5.6p8). -/
-theorem null_add_zero_no_result (m : Mem) : ¬ ∃ p', Mem.PtrAdd m (.addr 0) 0 p' := by
+/-- Adding anything, zero included, to a pointer with empty provenance has
+no defined outcome (C11 6.5.6p8: it points into no object). -/
+theorem addr_add_no_result (m : Mem) (a : BitVec 64) (k : Int) : ¬ ∃ p', Mem.PtrAdd m (.addr a) k p' := by
   rintro ⟨p', h⟩
-  cases h with
-  | addrZero h => exact h rfl
+  cases h
 
-/-- So `q = intToPtr 0; r = q + 0` is UB at the addition: `MemOpUndefined`
-holds, the step to `wrong` is taken, and no step succeeds normally. -/
-theorem null_add_zero_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
-    (env : Locals) (stk : List Frame) (m : Mem) (henv : env "q" = .ptr (.addr 0)) :
+theorem null_add_zero_no_result (m : Mem) : ¬ ∃ p', Mem.PtrAdd m (.addr 0) 0 p' :=
+  addr_add_no_result m 0 0
+
+/-- So `r = q + 0` with `q` a pointer with empty provenance is UB at the
+addition: `MemOpUndefined` holds, the step to `wrong` is taken, and no step
+succeeds normally. -/
+theorem addr_add_zero_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (env : Locals) (stk : List Frame) (m : Mem) (a : BitVec 64) (henv : env "q" = .ptr (.addr a)) :
     MemOpUndefined genv (.ptrAdd "r" (.var "q") (.const 0)) env m ∧
     Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) none .wrong ∧
     ∀ e s', Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) e s' → s' = .wrong := by
@@ -1348,7 +1352,7 @@ theorem null_add_zero_ub (fm : FloatModel) (P : Prog) (genv : String → Option 
     simp [evalPtr, evalExpr, henv] at hp
     simp [evalInt, evalExpr] at hn
     subst hp hn
-    simpa [Mem.norm] using null_add_zero_no_result m
+    simpa [Mem.norm] using addr_add_no_result m a _
   refine ⟨hub, .memUB hub, fun e s' h => ?_⟩
   cases h with
   | memUB _ => rfl
@@ -1358,7 +1362,15 @@ theorem null_add_zero_ub (fm : FloatModel) (P : Prog) (genv : String → Option 
     simp [evalInt, evalExpr] at hn
     subst hp hn
     simp [Mem.norm] at ha
-    exact absurd ⟨_, ha⟩ (null_add_zero_no_result m)
+    exact absurd ⟨_, ha⟩ (addr_add_no_result m a _)
+
+/-- `q = intToPtr 0; r = q + 0`: UB at the addition. -/
+theorem null_add_zero_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (env : Locals) (stk : List Frame) (m : Mem) (henv : env "q" = .ptr (.addr 0)) :
+    MemOpUndefined genv (.ptrAdd "r" (.var "q") (.const 0)) env m ∧
+    Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) none .wrong ∧
+    ∀ e s', Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) e s' → s' = .wrong :=
+  addr_add_zero_ub fm P genv k env stk m 0 henv
 
 /-- The cast itself is defined: `intToPtr 0` in a memory with no exposed
 block yields the null pointer. -/
@@ -1380,7 +1392,13 @@ theorem null_cast_then_add (fm : FloatModel) (P : Prog) (genv : String → Optio
       (by simp [Locals.set])
     ⟨h.1, h.2.2⟩⟩
 
-/-- A non-null pointer with empty provenance plus zero is itself. -/
-theorem addr_add_zero (m : Mem) : Mem.PtrAdd m (.addr 8) 0 (.addr 8) := .addrZero (by decide)
+/-- A non-null pointer with empty provenance plus zero is UB too: the
+address 8, with no provenance, points into no object. -/
+theorem addr_add_zero (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (env : Locals) (stk : List Frame) (m : Mem) (henv : env "q" = .ptr (.addr 8)) :
+    MemOpUndefined genv (.ptrAdd "r" (.var "q") (.const 0)) env m ∧
+    Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) none .wrong ∧
+    ∀ e s', Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) e s' → s' = .wrong :=
+  addr_add_zero_ub fm P genv k env stk m 8 henv
 
 end VerifiedCC.Spike.Examples

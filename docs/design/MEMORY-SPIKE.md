@@ -657,13 +657,12 @@ Sixth review of the spike (PR #6):
   `tiny_initRel` are unchanged. `chain_points_by_symbol` and
   `swapped_image_rejected` check it.
 * `PtrAdd.addrZero` let null plus zero step normally. C11 6.5.6p8 defines
-  `p + 0` only for a pointer into or one past an array object, which the
-  null pointer is not, so the rule now requires a nonzero address and null
-  plus zero is UB (`null_add_zero_no_result`, `null_add_zero_ub`,
-  `null_cast_then_add`). A non-null pointer with empty provenance plus zero
-  is still defined (`addr_add_zero`); by the same paragraph it arguably
-  should not be, which is left to the human. The bridge was unaffected (the
-  source has fewer normal steps).
+  `p + 0` only for a pointer into or one past an array object, which a
+  pointer with empty provenance (null or not) is not, so the rule is gone:
+  adding anything to an `addr` pointer, zero included, is UB
+  (`addr_add_no_result`, `addr_add_zero_ub`; null: `null_add_zero_ub`,
+  `null_cast_then_add`; non-null: `addr_add_zero`). The bridge lost one
+  case (the source has fewer normal steps).
 * `lone_frag_reads_inconsistent` and `lone_frag_reads_not_envBad` used 1 for
   the second read, which no single read can see, so they did not show that
   the pair is what is rejected. They now read 16 and then 24, each feasible

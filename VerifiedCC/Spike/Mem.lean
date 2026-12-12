@@ -328,7 +328,9 @@ inductive IntToPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
       v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)
 
 /-- Pointer arithmetic `p + k` (C11 6.5.6p8: the result must stay within
-the object or one past its end; otherwise undefined). On an unresolved
+the object or one past its end; otherwise undefined). A pointer with
+empty provenance, null included, points into no object, so there is no
+rule for it: adding anything to it, zero included, is undefined. On an unresolved
 ambiguous pointer a nonzero `k` tells the blocks apart (`commitAdd`
 records the pick). -/
 inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
@@ -339,11 +341,6 @@ inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
       PtrAdd m (.amb b₁ b₂ i) k (.blk b₂ k.toNat)
   | ambDown {b₁ b₂ i} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
       PtrAdd m (.amb b₁ b₂ i) k (.blk b₁ ((blk.size : Int) + k).toNat)
-  /-- Adding zero to a non-null pointer with empty provenance yields it
-  unchanged. Null plus zero has no rule, so it is undefined (C11 6.5.6p8:
-  the null pointer points to no object, so neither operand nor result is
-  in or one past the end of an array object). -/
-  | addrZero {a} : a ≠ 0 → PtrAdd m (.addr a) 0 (.addr a)
 
 /-- The block and offset of a pointer, as far as equality is concerned. -/
 def ptrBlock : Ptr → Option (BlockId × Nat)
