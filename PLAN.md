@@ -1,0 +1,1034 @@
+# lean-verified-c-compiler: a verified optimising C compiler in Lean 4
+
+## Goal
+
+Build an optimising compiler from C to x86-64 Linux (System V ABI, ELF),
+written in Lean 4, with two machine-checked main theorems:
+
+1. **Refinement.** For every environment that satisfies the stated
+   contracts, every observable behaviour of the generated code is allowed
+   by the C program. The C program is defined by a formal C semantics, and
+   the generated code by Kraken's x86-64 semantics lifted to linked
+   programs. If the C program has no undefined behaviour in that
+   environment, this is plain behaviour inclusion. If it does, the
+   generated code may deviate only after a trace prefix at which some
+   source execution reaches undefined behaviour.
+2. **Totality.** Compilation is a pure function from the frontend's
+   accepted AST to a named artifact. It succeeds on every translation unit
+   that satisfies `WellTyped` and a list of named, independently decidable
+   source predicates.
+
+There is no fallback path that would hide a failure.
+
+The compiler also has to be good:
+- it compiles real C code, including whole libraries and build systems;
+- it interoperates with GCC-compiled code at the ABI level, and the
+  theorem covers linking with such code under explicit contracts;
+- its generated code meets a measured performance target relative to GCC.
+
+## Components
+
+The ends of the pipeline are separate libraries. This repository contains
+everything between them, plus the formal C semantics, the linked-program
+target semantics and the proofs.
+
+| Library | Provides | Status in the proof |
+|---|---|---|
+| `github.com/kim-em/lean-c-frontend` | preprocessing, parsing and elaboration into a typed AST with every conversion and every sequencing constraint explicit; a checked `WellTyped` judgement; an executable reference interpreter | trusted for elaboration; `WellTyped` is a premise |
+| `github.com/kim-em/lean-x86-float` | bit-exact binary32/64 arithmetic, its C (Annex F) view, and its theory | shared by both semantics |
+| `github.com/kim-em/lean-x86-64-asm` | verified building blocks (frames, calls, varargs, block operations, jump tables, builtins, atomics, TLS), the link model, an encoder proved against a decoder, a verified peephole pass, and printing and object output | proved, except printing and ELF loading |
+| `github.com/AeneasVerif/kraken` | x86-64 instruction semantics | trusted, and differentially fuzzed against Intel SDE |
+
+The pipeline is: frontend → this compiler → the asm library's building
+blocks, peephole pass, encoder and output → link with `gcc`/`ld`.
+
+Interfaces follow the companion plans. The frontend's `docs/INTERFACE.md`
+says who supplies symbol names, fresh identifiers, linkage, sections,
+layouts and static data. The asm library's *Integration with the compiler
+core* section adds that the core and the asm library share one argument
+classifier and one frame-layout contract. The adapters from the
+companions' public types live in this repository, and are proved.
+
+**Shared decisions.** `docs/PROFILE.md` records one versioned target
+profile, agreed with the companions. Each decision has a single owning
+repository:
+- **Floating point:**
+  - the C dialect, and MXCSR at its default for every covered execution;
+  - which NaN bits each producing operation may yield, preserved
+    unchanged through stores, `memcpy` and `signbit`;
+  - the distinction between ordinary C's undefined out-of-range
+    conversion and Annex F's behaviour;
+  - the floating-point obligations on external calls.
+- **Atomics and TLS:**
+  - lock-free sizes, alignment and CPU features (`CX16`);
+  - the helper ABI for operations that are not lock-free (`libatomic`
+    entry points);
+  - the TLS access models used for each code model and binding.
+- **ABI and stack:**
+  - the shared classifier, red-zone use and the frame-layout contract;
+  - stack marks for VLAs, and function-lifetime `alloca`. An `alloca`
+    made after a VLA mark survives leaving the VLA's scope.
+
+## Ground rules
+
+- **Licence:** MIT. Add `LICENSE` with copyright "the
+  lean-verified-c-compiler contributors" in the first commit. Every file
+  in this repository is original work. Third-party material is fetched,
+  never committed, and dependencies keep their own notices.
+- **Sources.** Work only from this plan and the sources recorded in
+  `docs/SOURCES.md`. It starts with:
+  - **Standards:**
+    - the ISO C standards: N1570 for C11, and the C17 and C23 final
+      drafts;
+    - ISO/IEC TS 6010, the chosen pointer-provenance model;
+    - the System V AMD64 psABI and its TLS supplement;
+    - the ELF gABI;
+    - the Intel SDM, IEEE 754-2019 and the DWARF 5 specification;
+    - the documentation and public interfaces of the companion libraries
+      and Kraken.
+  - **Methods:**
+    - Plotkin, *A Structural Approach to Operational Semantics*;
+    - Cytron, Ferrante, Rosen, Wegman and Zadeck, *Efficiently Computing
+      Static Single Assignment Form and the Control Dependence Graph*;
+    - George and Appel, *Iterated Register Coalescing*.
+  - **Textbooks:**
+    - Appel, *Modern Compiler Implementation*;
+    - Muchnick, *Advanced Compiler Design and Implementation*;
+    - Cooper and Torczon, *Engineering a Compiler*;
+    - Rastello and Bouchez Tichadou (eds.), *SSA-based Compiler Design*.
+
+  **Adding sources.** Add a further work only for a stated design
+  question, by recording its edition, the sections used and the purpose in
+  `docs/SOURCES.md`, reviewed like code. Screen individual WG14 papers and
+  textbook chapters too, since a standards paper can describe another
+  implementation in detail.
+
+  **Excluded.** Do not use any publication whose primary subject is an
+  existing verified C compiler, its memory models, or systems derived from
+  it. Do not read, translate or adapt the source code or proof scripts of
+  any existing C compiler, verified compiler, formal C semantics, or port
+  of one. Do not run any other verified C compiler or inspect its output.
+  Design the intermediate languages, passes and proof architecture from
+  the requirements in this plan.
+
+  **Implementer inputs.** Implementers' inputs are this plan, the recorded
+  sources, the companion repositories and this repository. Comparison
+  notes, tests or fixtures from any earlier compiler, generated artifacts
+  from one, and agent context from other projects are never inputs.
+- **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
+  and the four libraries above. No Mathlib.
+  - **Toolchain: `leanprover/lean4:v4.37.0-rc2`.** All four repositories
+    (`lean-c-frontend`, `lean-x86-64-asm`, `lean-x86-float`,
+    `lean-verified-c-compiler`) and Kraken use this same toolchain, so
+    everything builds in one process.
+    - Upstream Kraken `main` is on an older nightly. Until it moves, take
+      Kraken from the `bump/v4.37.0-rc2` branch of `kim-em/kraken`. That
+      branch is an upstream toolchain-bump PR, with one commit per release
+      step. Once
+      upstream Kraken `main` is on `v4.37.0-rc2` or later, switch back to
+      upstream `main`.
+    - Bump the toolchain only for all four repositories and Kraken at
+      once.
+    - Record the pin in `docs/TOOLCHAIN.md`, and pin the whole dependency
+      graph by commit.
+  - Definitions the compiler runs are executable, and the compiler is a
+    native executable.
+- **Proofs:**
+  - No `sorry` and no `axiom`.
+  - Both main theorems' `#print axioms` show only `propext`,
+    `Classical.choice` and `Quot.sound`, and CI enforces this.
+  - No project-supplied `@[extern]` or `@[implemented_by]` on anything
+    either theorem depends on.
+  - **Native code audit:** Lean core's own primitives, such as the
+    fixed-width integer operations, have native implementations.
+    `docs/TRUST.md` inventories every native primitive reachable from the
+    compiler executable's dependency closure.
+  - **Independent kernel:** CI exports the full declaration closure of both
+    theorems and checks it with at least one independent kernel
+    implementation (`nanoda` or `lean4lean`), as well as Lean's own. That
+    closure covers definitions, inductives, axioms and the statements
+    themselves.
+- **No fuel and no iteration caps.** Nothing the compiler runs is bounded
+  by fuel or by an iteration limit. Iterative algorithms terminate by
+  well-founded recursion:
+  - dataflow solvers on lattice height, over a finite domain;
+  - worklists by a progress measure that also covers pops which change
+    nothing;
+  - allocators on an explicit measure.
+  Otherwise totality would mean only "succeeds unless the fuel runs out".
+- **Licence manifest.** From milestone 1, `tests/MANIFEST` records, for
+  every fetched third-party input, its upstream revision, the files
+  selected, a checksum, evidence of its licence, and what CI redistributes.
+  Third-party inputs include programs, test suites, benchmarks, generators
+  and their runtime headers. Specific constraints:
+  - **Redis:** only releases up to 7.2, which are BSD-3-Clause. Later
+    releases changed their terms.
+  - **CoreMark:** Apache-2.0 code under EEMBC's trademark agreement.
+    Published CoreMark scores must come from an unmodified copy following
+    its run and reporting rules.
+  - **Embench-IoT:** licences are mixed per workload and support file,
+    including GPL-family code. Record each workload selected.
+  - **c-testsuite:** licences are mixed per test, including LGPL tests.
+    Record the origin of each test selected.
+  - **Retained test cases:** keep the provenance of minimised regression
+    cases derived from third-party programs.
+- **CI.** Set it up in milestone 1, before other work:
+  - `.github/workflows/ci.yml` runs on every push and PR, on
+    `ubuntu-latest` (x86-64). It installs elan from `lean-toolchain`,
+    caches `~/.elan` and `.lake` keyed on the toolchain and
+    `lake-manifest.json`, runs `lake build` and the whole test suite, and
+    runs the audit for forbidden constructs (`sorry`, `axiom`, `@[extern]`,
+    `@[implemented_by]`).
+    It also checks both main theorems' axioms. Benchmarks run
+    nightly on the pinned machine, not on shared runners.
+  - Dependencies are fetched from their public GitHub repositories at the
+    commits pinned in `lake-manifest.json`, never through local paths.
+    Bumping a dependency is an ordinary commit that CI checks.
+  - A scheduled nightly workflow runs the long jobs (large random test
+    ranges, sweeps and benchmarks).
+  - Third-party test inputs are fetched by the workflow at pinned versions
+    with checksums, and cached.
+  - Main is always green: a red CI run on main is fixed before any other
+    work. `README.md` shows the CI status badge.
+- **Working practice.**
+  - Work on topic branches. Never push directly to `main`.
+  - **Questions for the human go through the `decisions-ledger` skill.**
+    This covers every decision or question that needs the human,
+    including every Kraken PR offer and every `needs-human-review` PR. Use
+    the skill's numbered decision files and its end-of-turn list, and
+    don't ask questions inline. Never block on an answer: carry on with
+    other work, and act on the answer when it comes.
+  - **Use subagents freely.** Run independent pieces of work in
+    parallel: separate proofs, test harnesses, instruction families,
+    language features, and investigations.
+    - Give each subagent its own git worktree and branch, and a precise
+      brief.
+    - Subagents follow every rule in this plan, including the provenance
+      rules, and their briefs must say so.
+    - Subagents don't open or merge PRs on `main`, and don't touch other
+      repositories. You integrate their work, and it goes through the
+      normal CI, Codex review and merge process.
+  - Open a PR at each significant point: the end of a milestone, or a
+    substantial coherent part of one. PR size is not a concern.
+  - **Second opinion from Codex.** Once CI is green, get an independent
+    review from Codex using the `gpt-6.2-sol` model, run from the
+    repository root on the PR branch:
+
+    ```bash
+    git fetch origin main
+    codex review \
+      -c model=global.openai.gpt-6.2-sol \
+      -c model_reasoning_effort=high \
+      "Review the changes on this branch relative to origin/main \
+       (git diff origin/main...HEAD). Look for correctness bugs, proofs \
+       that are unsound or vacuous (for example, false or unused \
+       hypotheses, or statements weaker than PLAN.md requires), tests \
+       that cannot fail, and departures from PLAN.md. List each finding \
+       with its severity and file:line." \
+      > /tmp/codex-review-$(git rev-parse --short HEAD).md 2>/dev/null
+    ```
+
+    - `codex review` prints the final review on stdout. Stderr is its
+      working transcript; discard it, or keep it when debugging.
+    - Don't combine `--base` with a prompt; the CLI rejects that, which
+      is why the prompt names the diff itself.
+    - Large PRs take a while, so allow up to an hour.
+  - Post the review verbatim as a PR comment, headed with the commit it
+    reviewed: `gh pr comment <PR> --body-file <file>`.
+  - Address every finding, with a fix or with a reasoned reply in the PR.
+    If the fixes are substantial, run the review again on the new head.
+  - Then squash-merge the PR yourself (`gh pr merge --squash`), and
+    continue.
+  - **Changes that wait for the human** instead of being merged by you:
+    changes to this `PLAN.md`, and to the trusted base: `docs/C-SEMANTICS.md`,
+    `docs/TARGET-SEMANTICS.md`, `docs/TRUST.md`, the definitions they
+    describe, and the statements of the main theorems. This is the
+    per-slice review gate. Label such a PR
+    `needs-human-review`, and carry on with other work meanwhile.
+  - **Interface changes across repositories** land in the producing
+    repository first. Each consumer then updates its pinned commit in a
+    separate PR.
+
+## Provenance statement
+
+The author of this plan is familiar with CompCert. The implementers work
+only from this plan and the sources it records, and they do not consult
+CompCert. We believe the resulting compiler is clearly independent of
+CompCert.
+
+It differs from CompCert 3.17 in substance:
+- **Target semantics.** The theorem ends at Kraken's flat, byte-addressed
+  x86-64 semantics, lifted to linked programs, rather than at an
+  abstract-memory assembly language. These are all inside the proof:
+  - the bridge from C's memory model to flat memory;
+  - the finite stack;
+  - relocations with their range bounds;
+  - the GOT, PLT and TLS.
+- **Below the compiler.** Frames, calls, varargs and builtins are proved
+  building blocks rather than an unverified expansion after the proof. The
+  assembler's output is checked rather than trusted.
+- **Totality** is a main theorem. CompCert's theorem assumes that
+  compilation succeeds.
+- **Aggregates.** Struct and union passing is lowered to the ABI inside
+  the proof, not emulated outside it.
+- **Foreign code.** The separate-compilation theorem covers linking with
+  any ABI-conforming code that satisfies explicit contracts, including
+  GCC output, not only units produced by this compiler.
+- **Scope.** The proof covers thread-local storage, C11 atomics with a
+  concurrency theorem for the supported orders, and variable-length
+  arrays.
+- **Compiler design.** The design differs in several ways:
+  - intermediate languages whose operands are intrinsically typed, and
+    whose admissible operations are restricted by construction;
+  - an SSA middle end;
+  - a register allocator proved correct rather than validated;
+  - instruction selection from individually proved rewrite rules.
+- **Checking.** The main theorems are rechecked by an independent kernel.
+
+The similarities are limited to what ISO C, the psABI, ELF and the
+standard compiler literature fix: the language's semantics, the calling
+convention, the object format, and the standard repertoire of
+optimisations.
+
+## The source semantics
+
+Define a relational semantics for the frontend's elaborated AST that is
+faithful to C on this target. It is part of the trusted base, so it must be
+readable. `docs/C-SEMANTICS.md` explains every design choice, with
+citations to the standard's clauses.
+
+Requirements:
+- **Behaviours.** A program either terminates with an exit status and a
+  finite trace, or diverges with a finite or infinite trace, or reaches
+  undefined behaviour after some trace prefix.
+  - Traces consist of these events:
+    - calls to external functions and returns from them, with arguments
+      and results as ABI-level values;
+    - calls into the unit from outside, and returns from them;
+    - volatile accesses, each with its address, width and value;
+    - inline-assembly blocks (see *Language scope*).
+  - `exit` and returning from `main` are the termination events. `abort`,
+    `atexit` handlers and stdio flushing at exit are specified by the
+    external-function contracts.
+- **Open semantics.** Define the semantics of one translation unit
+  interacting with an environment. The environment can:
+  - respond to external calls;
+  - call into the unit, including as callbacks during an external call;
+  - read and write shared memory that has been exposed to it. Exposure
+    happens through exported symbols, escaped pointers, or memory reachable
+    from either.
+
+  The whole-program semantics is linking plus closing. Linking makes calls
+  between linked units internal, so they disappear from the trace, and the
+  definition says exactly how. Specify these too:
+  - symbol compatibility;
+  - tentative definitions;
+  - visibility and interposition;
+  - the startup state.
+
+  Build all of this from the first slice. Retrofitting an open semantics
+  onto a closed-program proof is very expensive.
+- **Nondeterminism.** Unspecified evaluation order is nondeterministic, as
+  given by the AST's sequencing information. Unsequenced conflicting
+  accesses are undefined.
+  - NaN payloads are chosen at the producing operation, as
+    `lean-x86-float`'s C view allows. They are then preserved exactly.
+  - Payload freedom justifies reordering the operands of commutative
+    floating-point operations. It does not justify reordering side effects
+    or ignoring exceptions.
+- **Undefined behaviour must be justified.** Every case of undefined
+  behaviour in the semantics cites the clause of the standard that makes
+  it undefined, or is listed as an explicit restriction of the supported
+  source domain. Extra UB weakens the theorem silently, so it is reviewed
+  like a change to the theorem.
+- **Memory.**
+  - Objects are blocks with provenance and a byte-level representation.
+    The representation supports `unsigned char` access, `memcpy`, unions
+    and indeterminate bytes.
+  - **Provenance follows ISO/IEC TS 6010**, so pointer-to-integer casts
+    expose provenance. Choose the details together with the bridge to flat
+    memory (see *The memory bridge*), so that the planned optimisations are
+    sound.
+  - **Uninitialised reads.** Choose a concrete rule, document it, and
+    justify it against the standard. For example, an indeterminate value
+    is undefined to use except through character types.
+  - **Effective types.** Decide, and document, whether the semantics
+    enforces the effective-type rules. If it doesn't, the compiler must
+    not exploit type-based aliasing.
+- **Floats:** every `float`/`double` operation is `lean-x86-float`'s C view
+  of it.
+- **External functions.** Each external function is specified by a
+  contract relating it to a source-level specification. A contract can
+  state:
+  - its effect on any memory exposed to the environment, including
+    exported globals it was never given a pointer to;
+  - callbacks into the unit;
+  - allocation and deallocation;
+  - observable I/O;
+  - non-return (`exit`, `abort`, `longjmp`-free divergence).
+  The contract format is shared with the frontend interpreter's libc
+  model.
+- **The reference interpreter is the frontend's.** The frontend provides
+  `LeanCFrontend.Interp`, which has bounded all-orders exploration and UB
+  detection. Prove two results in this repository:
+  - **Soundness.** Every termination or UB witness it reports is permitted
+    by the relational semantics. `unsupported` and `out-of-fuel` are
+    interpreter statuses, and carry no claim.
+  - **Bounded adequacy.** Within a stated exploration bound, every
+    supported finite derivation is found.
+  - **Observational uniqueness.** For a fixed environment, the program
+    has a unique observation if the interpreter shows it is defined and
+    every explored order gives the same observation.
+
+  Exact equality with compiled output is then required only for programs
+  whose observation is unique. Elsewhere, compiled output must be a member
+  of the set of permitted results.
+- **Validation.**
+  - Test the semantics against the examples in the standard, and against
+    GCC on the test corpora.
+  - **Mutation testing of the semantics.** Inject deliberate bugs into
+    the semantics and the target lifting, one at a time, and check that
+    the test suite catches each.
+  - **An independent witness.** Use Cerberus, run as a binary only, as a
+    differential witness on a documented overlap of small UB-probing
+    programs. Pin its dialect, implementation choices, provenance mode and
+    exploration bounds. Distinguish these results:
+    - some execution reaches UB;
+    - every execution reaches UB;
+    - unsupported input;
+    - search exhausted.
+
+    It is neither a unique oracle nor an adjudicator. Investigate each
+    disagreement and record the outcome. Check and record its licence
+    before use.
+
+## The target semantics
+
+The target is Kraken's x86-64 instruction semantics, lifted to linked
+programs using the asm library's link model. The lifting covers:
+- code, `.data`/`.rodata`/`.bss`, TLS blocks, the GOT and PLT;
+- the symbol table and preemption;
+- explicit loader assumptions: the mapping, its permissions, and a stack
+  region with a guard page.
+
+External calls follow the System V ABI and produce the same trace events
+as the source semantics.
+
+**Requirements on the lifting:**
+- **All machine choices.** Kraken leaves some results architecturally
+  undefined, for example some flags. Define a traced transition relation
+  that handles every Kraken effect, and quantifies over *all* machine
+  choices. Access-permission requests are checked against the stated
+  mapping, not discharged unconditionally. Faults are distinct from
+  unsupported instructions. Prove refinement for every choice, or prove
+  the choices the compiler doesn't constrain observationally irrelevant.
+  Rule out infinite target stuttering and unexpected stuck states.
+- **Finite stack.** Stack exhaustion is a target behaviour, but only when
+  witnessed: an actual stack access or probe that hits the guard page
+  under the stated mapping. The refinement theorem allows a target trace
+  to end in such a fault only after a prefix that matches a source trace.
+  Separately, prove a stack-bound certificate for programs where one can
+  be inferred. Such programs have no unbounded recursion, and every VLA
+  and `alloca` has a bounded size. The certificate discharges the
+  exhaustion case for them. Address-space exhaustion, heap allocation
+  failure and alignment are covered by the external contracts and the
+  loader assumptions. Record all of this in `docs/TRUST.md`.
+- **Volatile accesses.** Each volatile access is an event with its
+  address, width and value. The compiler emits a checked correspondence
+  from each volatile event to the instruction and PC that performs it,
+  which survives the peephole pass and relocation. Ordinary and volatile
+  accesses can use identical instructions, so this can't be recovered
+  from the bytes alone.
+
+Keep the lifting small, and document it in `docs/TARGET-SEMANTICS.md`.
+Put it in the Kraken fork or the asm library where it fits. Kraken changes follow `lean-x86-64-asm`'s *Working with Kraken*
+rules: they live on the project's Kraken fork, agents never act on the
+upstream repository, and complete changes are offered to the human as
+proposed upstream PRs.
+
+## The memory bridge
+
+The hardest proof is the step from blocks with provenance to Kraken's flat
+memory. A simulation has to map blocks to addresses and stack frames to
+the machine stack, under finite memory, with pointer–integer casts and the
+optimisations below. Pointers in trace events are related through the
+current address map. Treat this as the central design problem.
+
+**Requirements:**
+- Exposed addresses must stay stable for the object's lifetime.
+- Addresses of dead objects may be reused.
+- Mapped ranges must not wrap around the address space.
+- One-past-the-end pointers must be representable.
+- Pointer copies through bytes must preserve provenance as TS 6010
+  specifies.
+- Optimisations that move or remove allocations stay sound.
+
+**Spike first.** Before freezing `docs/C-SEMANTICS.md`, prove one toy pass
+end to end down to Kraken: constant propagation over a tiny language with
+pointers, pointer–integer casts and calls. The spike must exercise:
+- returning an exposed `uintptr_t`;
+- copying a pointer through bytes;
+- reusing a dead stack slot;
+- re-entering the unit through a callback;
+- observable NaN bits.
+
+Use the spike to fix the memory model and the uninitialised-read rule.
+
+## The correctness theorems
+
+State both in `Main/Correctness.lean`, in a form a reader can audit without
+reading the proofs. Every constant the statements depend on is reachable
+from `docs/C-SEMANTICS.md` and `docs/TARGET-SEMANTICS.md`. A CI script
+lists that set of constants, and fails if it changes without a matching
+change to the documentation.
+
+1. **Refinement.**
+   - **Environments:** the statements quantify over environments that
+     satisfy the external contracts. Source and target are each related
+     to a source-level specification of the environment. Calls, returns,
+     callbacks, permitted memory effects, lifetimes and observable traces
+     must match in both directions.
+   - **Safety:** a source program is safe in an environment if *no*
+     permitted source execution in that environment reaches UB. For safe
+     programs, every target behaviour is a source behaviour.
+   - **The version with undefined behaviour:** every target behaviour is
+     either a source behaviour, or extends the trace prefix of a source
+     execution that reaches UB, where that prefix matches the target's
+     observations so far. If some source execution reaches UB with an
+     empty trace, the guarantee is vacuous for that environment, and the
+     documentation says so.
+   - **Separate compilation, the primary form:** separately compiled and
+     linked translation units refine linking their sources. More
+     generally, linking compiled units with foreign components refines
+     linking the sources with the foreign components' specifications.
+     Foreign components must satisfy the ABI and a behavioural contract.
+     GCC output qualifies when it meets its contract. A theorem about the
+     *source* of a foreign object needs a separate premise relating that
+     source to the object. The whole-program statement is a corollary.
+   - **Linked bytes:** the theorem is about the bytes that are loaded.
+     It covers instruction boundaries, data, symbols, relocations and
+     resolved branch targets in the linked executable or shared object,
+     after linker relaxation.
+     - Each relocation expression actually used, `S + A − P`, is bounded,
+       not just each symbol address.
+     - The remaining linker and loader facts are listed in
+       `docs/TRUST.md`.
+   - **Concurrency:** for data-race-free programs using the supported
+     atomics, the compiled program refines the source under two
+     semantics. The source side is a precise C11-fragment memory model:
+     sequentially consistent, release and acquire orders, fences, RMW
+     operations and compare-exchange. The target side is a shared-memory
+     x86-TSO semantics for Kraken, built on the Kraken fork. The proof must cover:
+     - the supported orders, fences and RMWs, and their widths and
+       alignment;
+     - calls to atomic helpers;
+     - preservation by every optimisation.
+     Composing per-thread proofs alone is not enough.
+2. **Totality.** Compilation is a pure transformation from the frontend's
+   accepted AST to a precisely named artifact: the asm library's checked
+   program for each translation unit. It succeeds for every translation
+   unit that satisfies `WellTyped` and the named source predicates.
+   - Each predicate is decidable, and checkable independently of the
+     compiler. Examples: bounds on object sizes and on displacement
+     arguments, and the inline-assembly admissibility conditions. No
+     predicate may be equivalent to "the compiler succeeds".
+   - Where a bound would depend on compiler decisions, such as frame
+     sizes after spilling, the lowering is total instead. Oversized frames
+     and offsets have a general lowering.
+   - Constraints on final symbol distances, such as PLT entries within
+     `rel32` reach, are premises on the link configuration, not on the
+     source.
+   - Toolchain failures are specified at their own boundaries:
+     - driver I/O failures;
+     - assembler rejection, which the asm library's checker rules out;
+     - unresolved foreign symbols;
+     - final placement;
+     - host resource limits.
+
+The trusted base is listed in `docs/TRUST.md`:
+- the frontend's elaboration, and the external preprocessor when it is
+  used;
+- the C semantics, the target lifting and Kraken;
+- the asm library's printer, and the linker and loader assumptions;
+- the linker, the C library and the startup objects;
+- the Lean kernel, the native compiler and runtime, and the inventory of
+  native primitives;
+- the driver;
+- every external-function and inline-assembly contract.
+
+## Language scope
+
+The compiler accepts everything the frontend accepts, in slices (see
+*Milestones*):
+- C11/C17 and the frontend's C23 subset;
+- structs, unions, bit-fields, varargs, `switch`/`goto`, VLAs and
+  `alloca`;
+- `_Thread_local`/`__thread`;
+- `_Atomic` and the atomic builtins, with the concurrency theorem for
+  data-race-free programs;
+- the frontend's GNU extensions and builtins, including
+  `__builtin_object_size`, `__builtin_dynamic_object_size` and the `__*_chk`
+  builtins that `_FORTIFY_SOURCE` uses. Each must give correct object
+  sizes, including the specified unknown-size results.
+
+Each builtin has a semantics and is covered by the theorem, including the
+overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
+`fmin`/`fmax`, block copies and the volatile helpers.
+
+**Inline assembly**, GNU extended `asm`, is a late slice:
+- the frontend parses it, with operands, constraints and clobbers, and
+  file-scope basic `asm`;
+- the compiler supports a documented subset of constraints;
+- the theorem treats each block as an external event with a trusted,
+  explicit contract: its outputs, inputs, clobbers, and effects on memory
+  and control flow;
+- the admissibility premise covers whether the constraints can be
+  satisfied together, and whether the template parses after
+  substitution, not only the constraint spellings.
+
+**Not supported** (rejected by the frontend): `long double` values,
+`_Complex`, `_BitInt` and decimal floating point. `setjmp`/`longjmp` and
+signals compile as external calls outside the theorem; document this.
+
+## The compiler
+
+The architecture, the intermediate languages and the passes are designed
+for this project, within these requirements:
+- **Typed intermediate languages, restricted by construction.**
+  - Registers and temporaries carry types, so well-typedness is
+    structural and needs no inference-completeness proof.
+  - Each language admits only what the next pass handles. An unsupported
+    operation, addressing form or memory access width is unrepresentable,
+    not proved absent.
+  - Runtime helpers and builtins are referenced by construction, never
+    looked up by name.
+  - Invariants that are not structural (CFG dominance, liveness, symbol
+    resolution, displacement bounds) are stated explicitly, and checked
+    by proved checkers.
+- **SSA middle end.** The middle end uses an SSA language. Its invariant
+  is specified independently of its encoding:
+  - edge arity and types;
+  - definitions dominate their uses at the use site;
+  - simultaneous transfer on incoming edges, including loop back edges.
+  Prove SSA construction and destruction once. State every SSA pass's
+  proof against the SSA semantics.
+- **Register allocation, proved correct.** Use SSA-based allocation. For
+  strict SSA with edge liveness and interchangeable registers, greedy
+  colouring in reverse perfect-elimination order is optimal. Handle the
+  constraints outside that result explicitly:
+  - precoloured registers, and overlapping x86 register views;
+  - register classes and tied operands;
+  - spilling, coalescing, and scratch availability for spill reloads and
+    parallel copies.
+
+  Prove the allocator correct, terminating and total: it always produces
+  legal code. A validator may remain as a debugging aid only.
+- **Instruction selection from proved rewrite rules.** Write the rules in
+  a small DSL, each one an IR pattern, the machine code it produces, and
+  its side conditions, each with a proof against Kraken's semantics.
+  - **Baseline:** every legal operation has a total baseline lowering, so
+    selection never depends on a side condition holding.
+  - **Termination:** prove that tiling terminates.
+  - **Composition:** prove that rules compose correctly, accounting for
+    live flags, clobbers, memory effects, traps and shared uses.
+  - **Coverage:** a check at build time confirms that every IR operation
+    at every type has a baseline rule.
+- **Optimisations.** The repertoire is driven by profiling the benchmark
+  suite against the performance target. Record each optimisation in
+  `docs/OPTIMISATIONS.md`, with its expected benefit before implementation
+  and its measured benefit afterwards. The candidate repertoire, so that
+  the intermediate languages accommodate it from the start:
+  - **Scalar optimisations:**
+    - SSA construction and destruction;
+    - sparse conditional constant propagation;
+    - global value numbering or partial redundancy elimination;
+    - dead code and dead store elimination;
+    - copy propagation and strength reduction.
+  - **Control flow:** jump threading, if-conversion to `cmov`, block
+    layout, and tail calls.
+  - **Loops:** loop-invariant code motion, induction-variable
+    simplification, and unrolling.
+  - **Inlining**, with a size model. A callee's definition is inlined only
+    when it is known to bind at run time, since a visible ELF definition
+    can be interposed.
+  - **Memory:** provenance-based alias analysis, scalar replacement of
+    aggregates, and promotion of stack slots to registers.
+  - **Back end:** addressing-mode folding, coalescing and
+    rematerialisation.
+- **Verified optimisation.** Each optional pass either is proved, or is
+  checked on each run by a proved validator. A pass returns either a
+  proved improvement or an explicit "no change" decision, and the
+  compiler then uses its input unchanged. A malformed certificate is a
+  distinct internal error, proved unreachable. Totality therefore never
+  depends on an optimiser heuristic.
+- **Failure census.** `docs/COMPLETENESS.md` lists every error branch in
+  the compiler. Each is either:
+  - a documented rejection, decided by a source predicate that appears as
+    a premise of the totality theorem; or
+  - proved unreachable.
+- **ABI compliance:** argument and return classification for every type,
+  using the asm library's shared classifier. This includes structs and
+  unions of every size and shape, varargs, hidden return pointers and the
+  red zone. Aggregate lowering is inside the proof. Code compiled here
+  must link and interoperate with GCC-compiled code in both directions.
+- **Code models:** non-PIC, PIE, and `-fpic` shared libraries, each with
+  the link model's lowering theorems.
+- **Hardening options.** Each one states its guarantee:
+  - `-fstack-protector-strong`: the canary check provably never fails
+    spuriously on covered executions. A failed check is a stated trap
+    behaviour, which can occur only after a stack-overwriting UB prefix.
+  - `-fstack-clash-protection`: the probes provably never skip the guard
+    page the stack premise assumes.
+  - `-fcf-protection`: the CET targets and the ELF GNU property bits match
+    the selected IBT or shadow-stack mode. A property note alone does not
+    enforce CET.
+  - `-D_FORTIFY_SOURCE`: through the object-size builtins above.
+- **Debug information:**
+  - `-g` emits line information, plus CFI through the asm library's frame
+    blocks, so that `gdb` and `backtrace()` unwind through every frame.
+  - In a later slice, DWARF variable locations: location lists for
+    parameters and locals. A proved validator checks that each location
+    entry describes a register or stack slot holding the variable's value
+    under the simulation relation. It covers DWARF expressions, pieces, PC
+    ranges and inline scopes. Claim only the subset the validator covers.
+- **Reproducibility.** Output is byte-identical for identical inputs.
+  Identical inputs means the same target, toolchain, sysroot, headers,
+  date and time policy, paths and linker options. Support
+  `-ffile-prefix-map` and `-fdebug-prefix-map`.
+- **Compile time:** measured per pass, and for peak memory, from the first
+  milestone. Validators must be fast enough for the compile-time target.
+
+**Driver.** Provide `lean-cc`, usable as `CC=lean-cc` for ordinary Make,
+Autoconf, CMake and Meson builds. It supports:
+- `-c`, `-S`, `-E` and `-o`, and `-x <lang>`;
+- `-I`, `-D`, `-U` and `-include`, and `-Wp,…`;
+- `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT` and `-MP`, with correct escaping
+  in dependency files;
+- `-L`, `-l`, `-shared`, `-static`, `-pie`/`-no-pie`, `-Wl,…` and
+  `-Xlinker`, keeping the order of link arguments;
+- `-fpic`/`-fPIC`, `-fpie`, `-fvisibility=`, `-ffunction-sections` and
+  `-fdata-sections`;
+- `-pthread` during preprocessing and linking, and `-m64`;
+- `-g`, and `-O0`/`-O`/`-O1`/`-O2`, where `-O0` means no optional
+  optimisations;
+- `-std=` for the frontend's dialects, and `-w`;
+- the hardening options above;
+- `--version`, `-dumpversion`, `-dumpmachine`, `-print-file-name` and
+  `-print-prog-name`, all answered honestly;
+- response files (`@file`);
+- C, assembly, object and archive inputs in link order.
+
+Flags that don't affect semantics are accepted and ignored. Anything that
+would change semantics is rejected.
+
+## Testing
+
+All of this runs in CI, apart from long runs, which are nightly. Fetch
+third-party code at test time at the versions pinned in `tests/MANIFEST`,
+with checksums, and never commit it.
+
+1. **Differential testing.** Compare `lean-cc` output, the frontend
+   interpreter and `gcc -O0` on:
+   - the frontend corpus;
+   - c-testsuite;
+   - Csmith and YARPGen, with fixed seed ranges in CI and open-ended runs
+     nightly.
+
+   Require exact equality only where the interpreter establishes a unique
+   observation. Elsewhere, require membership of the permitted set.
+   Inconclusive interpreter statuses are reported, not counted as passes.
+2. **ABI interop.** Generate random function signatures: scalars, floats,
+   structs and unions of every size up to 64 bytes, packed aggregates, and
+   varargs.
+   - Include aggregates with both integer and SSE parts when one register
+     bank is exhausted, and hidden return pointers combined with varargs.
+   - Compile caller and callee by each of `lean-cc` and `gcc`, in all four
+     combinations, and check every value. Include `va_arg` in both
+     directions.
+3. **Real programs.** Each must build with `CC=lean-cc` and pass its own
+   tests. Record which objects `lean-cc` produced, which tests ran, and
+   which exclusions apply.
+   - SQLite: the amalgamation, the shell, `speedtest1` with a named query
+     script, and its Tcl test suite;
+   - Lua 5.4 and its official test suite;
+   - zlib, with `make test`;
+   - musl libc, with the test programs linked against the musl `lean-cc`
+     built. Its `long double` code, assembly sources and nonlocal control
+     transfer are excluded, and the exclusions are recorded;
+   - Redis up to 7.2, or curl, as a large multithreaded application;
+   - CPython and its test suite;
+   - an Autoconf project, a CMake project and a Meson project, each named
+     in the manifest;
+   - the frontend plan's larger applications, once their slices are done.
+4. **Generated-C bootstrap test.** `lean-cc` is a Lean program, and Lean
+   emits C.
+   - Pin Lean, and inventory the emitted modules, headers, native objects
+     and FFI dependencies.
+   - Compile the emitted C of `lean-cc` and of the Lean libraries it uses
+     *with `lean-cc`*. Link it against the host-built Lean runtime.
+   - Check that the resulting compiler's output is byte-identical to the
+     normal build's on the whole test corpus.
+   - Do the same for a Lean stage built from its emitted C, and run
+     Lean's test suite on it.
+   - Lean's runtime and native components stay in the execution chain.
+     The test is evidence of robustness, not a verified bootstrap.
+5. **Debugging.**
+   - `gdb` `bt` and `backtrace()` through compiled frames, under `-g`.
+   - Variable locations under optimisation: at identifiable observation
+     points (calls, volatile accesses, explicit breakpoints on marked
+     statements), every variable reported as available must have the value
+     it has at `-O0`.
+   - Track availability separately, as a coverage goal: "everything
+     optimised out" fails it.
+6. **Linked-image check.** For every compiled program, check the linked
+   executable or shared object against the program the theorem talks
+   about. This covers instruction boundaries, data, symbols, resolved
+   relocations and branch targets. Use the asm library's decoder and an
+   independent disassembler.
+   - The check is part of the delivery path. `lean-cc` fails if the
+     linked image doesn't match.
+   - Two mutually consistent bugs, one in the encoder and one in the
+     decoder, can pass a round trip, so the independent comparison is
+     required.
+7. **Zero fallbacks, zero validator rejections and zero malformed
+   certificates** across the whole test suite. Any occurrence is a
+   failure.
+8. **Reproducibility.** Build SQLite twice, in different directories and
+   on different hosts, with debug information, `__FILE__`, date and time
+   macros, and archives. Compare the outputs.
+9. **Performance.** Pin the machine, CPU, GCC version, flags, inputs and
+   repetitions before setting thresholds. Do this at milestone 1, and
+   measure from then on.
+   - **Benchmarks:**
+     - CoreMark, following its run rules;
+     - selected Embench-IoT workloads;
+     - selected scalar, single-threaded Benchmarks Game C programs, each
+       named and checked for output;
+     - SQLite `speedtest1`;
+     - named Lua workloads.
+   - **Targets:** the geometric mean of runtime is at most **1.15×**
+     `gcc -O1`, and no single benchmark exceeds 2×. Report per-workload
+     ratios.
+     - These thresholds were calibrated in December 2026. On a 29-workload
+       suite on this platform, the parity reference measured a geometric
+       mean of 1.14× `gcc -O1`. Its worst workload was 1.90×, and its
+       range was 0.90–1.90×.
+     - The benchmarks here differ from that suite, so recheck the ratio
+       once the suite is pinned at milestone 1. If the reference ratio on
+       this suite is materially different, record the new numbers.
+   - **Code size:** report `.text`, read-only tables and total loadable
+     size against `gcc -O1` and `-Os`, with a soft target of 1.25× `-O1`
+     total loadable size.
+   - **Compile time:** at most 3× `gcc -O1` on `sqlite3.c`, timing
+     equivalent stages over repeated runs. Report peak memory and per-pass
+     time.
+10. **Semantics mutation testing.** Every injected semantics or lifting
+    bug must be caught by some test (see *The source semantics*).
+11. **Proof hygiene:**
+    - the axiom check on both main theorems;
+    - the independent-kernel check;
+    - the check that the statements' set of dependencies is stable;
+    - the audit of native primitives.
+
+## Coordination between the four repositories
+
+This project is four repositories, each built by its own agent running
+`/goal PLAN.md`, all at the same time:
+- `kim-em/lean-x86-float`;
+- `kim-em/lean-c-frontend`;
+- `kim-em/lean-x86-64-asm`;
+- `kim-em/lean-verified-c-compiler`.
+
+This section is identical in all four plans.
+
+**Ownership.**
+- Each agent owns only its own repository. Never push to, open PRs
+  against, or edit another one. Communicate through `STATUS.md` and
+  issues, as described below.
+- The `kim-em/kraken` fork belongs to the `lean-x86-64-asm` agent. If
+  another repository needs a Kraken change, it asks for it as a request to
+  `lean-x86-64-asm`.
+
+**`STATUS.md`.** Each repository keeps `STATUS.md` at its root on `main`,
+and updates it in every merged PR. It has these headings:
+- `Toolchain`;
+- `Milestones complete`, as a list of milestone numbers from its
+  `PLAN.md`;
+- `Available`: each capability other repositories may depend on, with the
+  commit where it first appeared on `main` and a one-line description of
+  its interface;
+- `Waiting on`: each thing this repository is blocked on, naming the
+  repository and the request issue;
+- `Notes for consumers`: interface changes and planned breaking changes.
+
+Read another repository's status with
+`gh api repos/kim-em/<repo>/contents/STATUS.md -H "Accept: application/vnd.github.raw"`.
+
+**Requests.**
+- **Asking.** If you need something from another repository that isn't
+  listed under its `Available` heading, open an issue there:
+  - title `[from <your-repo>] <what you need>`, with the label
+    `cross-repo`;
+  - the exact interface you need;
+  - which of your milestones it blocks.
+
+  Check first that there isn't already one, and don't open duplicates.
+- **Answering.** Read your own open `cross-repo` issues at the start of
+  each working session and before opening each PR. Reply to each one
+  with the milestone in which you'll provide it, or with a question.
+  Prioritise requests that block someone else's current milestone.
+- **Closing.** When the capability lands on `main`, close the issue with
+  a comment giving the commit, and add the capability to `Available`.
+
+**When something you need isn't ready.**
+1. Work on something else in your plan that isn't blocked: a later
+   milestone's independent parts, proofs, tests, documentation or
+   performance. Record the blocker under `Waiting on`.
+2. Don't build a stand-in for another repository's deliverable, unless
+   your plan explicitly allows one. Two stand-ins are allowed:
+   `lean-c-frontend`'s temporary floating-point module, and
+   `lean-verified-c-compiler`'s milestone-1 hand-built AST and
+   assembly-text printer.
+3. Only if *everything* left in your plan is blocked, wait. Poll the
+   dependency's `STATUS.md` and issues every 30 minutes, using your
+   harness's facility for waiting on a condition, or a background
+   `until …; do sleep 1800; done` loop. Never busy-wait. Resume as soon as
+   the dependency is available.
+4. If you have been completely blocked for more than 24 hours, say so at
+   the top of `STATUS.md`, and keep polling.
+
+**Consuming another repository.**
+- Depend on it through Lake, pinned by commit in `lake-manifest.json`,
+  never through a local path.
+- Move the pin forward in a separate PR, only to commits that are on the
+  producer's `main` with green CI.
+- When a producer announces a breaking change under `Notes for
+  consumers`, adapt to it in that same kind of separate PR.
+
+**Kraken.**
+- `lean-x86-64-asm` and `lean-verified-c-compiler` build against the
+  `bump/v4.37.0-rc2` branch of `kim-em/kraken`, which the human prepares
+  outside this process. If that branch doesn't exist yet or doesn't build,
+  treat Kraken as a dependency that isn't ready, as above.
+- After that, Kraken is the `lean-x86-64-asm` agent's responsibility (see
+  its *Working with Kraken*).
+
+**Expected dependencies.** These are milestone numbers in each
+repository's `PLAN.md`. They are approximate: the details go through
+requests.
+
+| Consumer milestone | Needs |
+|---|---|
+| `lean-x86-float`, all | nothing |
+| `lean-c-frontend` 1 | nothing |
+| `lean-c-frontend` 2 (integration gate) | `lean-verified-c-compiler` 1 |
+| `lean-c-frontend` 4 | `lean-x86-float` 6 and 7 (literals, C view). A temporary stand-in is allowed until then |
+| `lean-c-frontend` 9, 10 (tests through the core) | `lean-x86-64-asm` 10, 11, and the matching `lean-verified-c-compiler` slices |
+| `lean-x86-64-asm` 1 | the Kraken branch |
+| `lean-x86-64-asm` 2 (integration gate) | `lean-verified-c-compiler` 1 |
+| `lean-x86-64-asm` 3 (SSE instructions) | `lean-x86-float` 3, and 7 for the C view |
+| `lean-verified-c-compiler` 1 | nothing (it uses its allowed stand-ins) |
+| `lean-verified-c-compiler` 2 | the Kraken branch |
+| `lean-verified-c-compiler` 3 | `lean-c-frontend` 5 and 6, and `lean-x86-64-asm` 3–5 |
+| `lean-verified-c-compiler` floats slice | `lean-x86-float` 7 |
+| `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-x86-64-asm` 4 and 6 |
+| `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-x86-64-asm` 10 and 11 |
+
+`lean-verified-c-compiler` milestone 1 unblocks two integration gates, so
+it goes first. `lean-x86-float` milestones 3, 6 and 7 unblock the most
+work in other repositories, so they take priority within its plan.
+
+## Milestones
+
+Each milestone after the first is a vertical slice. It extends the source
+semantics, the compiler and the theorems together. It passes a review gate
+on its additions to `docs/C-SEMANTICS.md`, `docs/TARGET-SEMANTICS.md` and
+`docs/SOURCES.md`. Each milestone has measurable exit criteria, together
+with the test items above that apply to it: for example, a number of
+Csmith seeds with zero disagreements.
+
+1. **Skeleton and boundaries.**
+   - CI, the driver, the licence manifest, `docs/SOURCES.md` and
+     `docs/PROFILE.md`.
+   - The common toolchain pin (see *Ground rules*) in `docs/TOOLCHAIN.md`.
+   - The two-translation-unit fixture, shared with the companion plans
+     (integers, globals and an external call), running end to end through
+     an unverified placeholder backend, so the test harnesses exist from
+     day one.
+   - **Do this first, and don't wait for the companions.** Their
+     integration gates depend on this skeleton. Where the frontend can't
+     yet parse the fixture, use a hand-built elaborated AST. Where the asm
+     library isn't ready, the placeholder backend prints assembly text
+     itself. Switch to each companion as soon as it can do the job.
+   - The benchmark measurement protocol on the pinned machine, and
+     per-pass compile-time tracking.
+2. **The memory-bridge spike** (see *The memory bridge*). Fix the memory
+   model, the uninitialised-read rule and the all-choices lifting of
+   Kraken.
+3. **First slice:** `int`, pointers, functions, `if`/`while`, globals and
+   external calls. It includes:
+   - the open semantics with callbacks and the external-contract format;
+   - the lifting, a non-optimising compiler with total baseline
+     selection, and the linked-image check;
+   - both theorems end to end, including separate compilation with a
+     foreign component;
+   - the independent-kernel check and the dependency check on the
+     statements.
+
+   Remove the placeholder backend.
+4. **Language slices**, one at a time:
+   - all the integer types;
+   - structs and unions, and their passing under the ABI;
+   - bit-fields;
+   - `switch`/`goto`;
+   - floats;
+   - varargs;
+   - volatile;
+   - the builtins, including the object-size builtins.
+5. **Driver for real builds:** the full driver flag set, and the
+   Autoconf, CMake and Meson projects. This milestone comes early, so that
+   real builds exercise every later slice.
+6. **Code-model slices:** PIE, then PIC shared libraries.
+7. **SSA and the proved allocator:** SSA construction and destruction, the
+   proved SSA-based register allocator, and rule-based instruction
+   selection with the coverage check.
+8. **Optimisation slices**, one optimisation at a time, each with its
+   proof or its proved validator, until the performance, code-size and
+   compile-time targets are met.
+9. **Further language slices:**
+   - VLAs and `alloca`, with the stack-bound certificate;
+   - TLS;
+   - atomics under the sequential semantics;
+   - inline assembly.
+10. **Concurrency:** the C11-fragment memory model, the x86-TSO lifting,
+    and the concurrency theorem, including its preservation by every
+    optimisation.
+11. **Hardening and debug information:** the hardening options with their
+    guarantees, DWARF variable locations with their validator, and
+    reproducibility.
+12. **Real code at scale:** musl, Redis or curl, CPython, SQLite's Tcl
+    suite, and the generated-C bootstrap test.
+13. **AArch64**, as a separately scoped target. It is built on:
+    - Kraken's AArch64 semantics;
+    - the companions' AArch64 instances;
+    - AAPCS64 aggregate and varargs rules, relocations, FP/SIMD register
+      preservation, and an Arm floating-point environment.
+
+    The intermediate languages stay target-neutral above instruction
+    selection, with the target as an explicit parameter from milestone 3,
+    so this milestone adds a back end, not a redesign.
+
+## Definition of done
+
+- Both main theorems, and the concurrency theorem, are proved with only
+  the standard axioms, and checked by an independent kernel.
+- `docs/COMPLETENESS.md` accounts for every error branch.
+- Every item in Testing passes, including the performance targets.
+- These documents are complete:
+  - `docs/C-SEMANTICS.md` and `docs/TARGET-SEMANTICS.md`;
+  - `docs/TRUST.md`, `docs/COMPLETENESS.md` and `docs/OPTIMISATIONS.md`;
+  - `docs/TOOLCHAIN.md`, `docs/SOURCES.md` and `docs/PROFILE.md`;
+  - `tests/MANIFEST`.
+
+  `README.md` explains how to build the compiler, use it, run the tests,
+  and audit the theorems.
