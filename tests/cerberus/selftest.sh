@@ -7,7 +7,9 @@
 # for the known limit (an outside SIGKILL at the moment of the watchdog's
 # own), and the Lean check of VerifiedCC/Spike/WitnessCheck.lean's format
 # and verdict list; then, if the pinned Cerberus is installed,
-# runs scripts/cerberus-witness.sh on a probe that loops forever.
+# runs scripts/cerberus-witness.sh on a probe that loops forever (`exhausted`),
+# one with an unspecified order of calls (`some`) and a valid C11 program
+# Cerberus rejects (`unsupported`).
 # Usage: tests/cerberus/selftest.sh   (exit 0 when every check passes)
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -60,30 +62,75 @@ expect "outside SIGKILL after the bound, before the watchdog polls: runner error
 CERB_WITNESS_SELFTEST_RACE=before-kill:KILL helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
 expect "outside SIGKILL just before the watchdog's kill: indistinguishable, exhausted (known limit)" 0 $rc '^p90_loop +none +exhausted '
 
-# Interrupting the helper while it waits (Ctrl-C, i.e. SIGINT, or SIGTERM)
-# must not leave the run, which is in its own session, running: the helper
-# kills the run's whole group (here a shell and its child sleep) and exits
-# 2 (a runner error). The launcher resets SIGINT to its default, because a
-# background job of a non-interactive shell starts with SIGINT ignored.
+# Interrupting the helper (Ctrl-C, i.e. SIGINT, or SIGTERM) must not leave
+# the run, which is in its own session, running: the helper kills the
+# run's whole group (here a shell and its child sleep) and exits 2 (a
+# runner error). The launcher starts the helper with SIGINT reset to its
+# default (a background job of a non-interactive shell starts with SIGINT
+# ignored), records its pid and, once it has been reaped, its exit status.
+# In mode `subreaper` the launcher is a child subreaper (prctl
+# PR_SET_CHILD_SUBREAPER) that never reaps the orphans reparented to it, so
+# the killed sleep stays a zombie while it is checked: a process counts as
+# left running only if it exists and is not a zombie (/proc/PID/stat), not
+# merely if `kill -0` still finds it.
+cat > "$t/launch.py" <<'PY'
+import ctypes, os, signal, sys, time
+mode, hpid, rcf, cmd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[5:]
+if mode == 'subreaper' and ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+    sys.exit('prctl(PR_SET_CHILD_SUBREAPER) failed: errno %d' % ctypes.get_errno())
+pid = os.fork()
+if pid == 0:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.execvp(cmd[0], cmd)
+with open(hpid + '.tmp', 'w') as f:
+    f.write('%d\n' % pid)
+os.rename(hpid + '.tmp', hpid)
+_, st = os.waitpid(pid, 0)
+with open(rcf + '.tmp', 'w') as f:
+    f.write('%d\n' % os.waitstatus_to_exitcode(st))
+os.rename(rcf + '.tmp', rcf)
+if mode == 'subreaper':
+    time.sleep(600)  # killed by the test; orphans stay unreaped meanwhile
+PY
+live() { # pid: exists and is not a zombie (or dead)
+  local s
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  s=${s##*) }
+  case ${s%% *} in Z|X|x) return 1 ;; esac
+}
+waitfor() { for _ in $(seq 100); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1; }
 fake pidsleeper 'echo $$ > "$CERB_PIDS.tmp"; sleep 1000 & echo $! >> "$CERB_PIDS.tmp"; mv "$CERB_PIDS.tmp" "$CERB_PIDS"; wait'
-for sig in INT TERM; do
-  rm -f "$t/pids"
-  CERB_PIDS="$t/pids" python3 -I -c 'import os, signal, sys
-signal.signal(signal.SIGINT, signal.SIG_DFL)
-os.execvp(sys.argv[1], sys.argv[1:])' python3 -I "$root/scripts/cerberus_witness.py" \
+interrupt() { # label mode sig point: point "" (the test signals the helper
+              # while it waits) or after-spawn (the helper's hook signals it
+              # in the startup window, once the run has written its pids)
+  local lp rc left pid
+  rm -f "$t/pids" "$t/hpid" "$t/rc"
+  CERB_PIDS="$t/pids" CERB_WITNESS_SELFTEST_RACE=${4:+$4:$3} CERB_WITNESS_SELFTEST_WAIT=${4:+$t/pids} \
+    python3 -I "$t/launch.py" "$2" "$t/hpid" "$t/rc" -- python3 -I "$root/scripts/cerberus_witness.py" \
     --cerberus "$t/pidsleeper" --version fake --bound 600 --expected "$st/EXPECTED" \
     --lean-file /nonexistent --lean-root /nonexistent --lean-check off -- "$probe" > "$t/out" 2>&1 &
-  hp=$!
-  for _ in $(seq 100); do [ -s "$t/pids" ] && break; sleep 0.1; done
-  kill -"$sig" "$hp"; wait "$hp"; rc=$?
+  lp=$!
+  if [ -z "$4" ]; then
+    waitfor "$t/pids" && waitfor "$t/hpid" && kill -"$3" "$(cat "$t/hpid")"
+  fi
+  waitfor "$t/rc"; rc=$(cat "$t/rc" 2>/dev/null || echo 99)
   left=""
-  for pid in $(cat "$t/pids" 2>/dev/null); do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+  for pid in $(cat "$t/pids" 2>/dev/null); do
+    for _ in $(seq 20); do live "$pid" || break; sleep 0.1; done
+    live "$pid" && left="$left $pid"
+  done
   if [ -s "$t/pids" ] && [ -z "$left" ]; then
-    expect "SIG$sig to the helper while it waits: run's group killed, runner error" 2 $rc 'interrupted'
+    expect "$1" 2 "$rc" 'interrupted'
   else
-    fail "SIG$sig to the helper while it waits: left running:${left:- (no run started)}"
+    fail "$1: left running:${left:- (no run started)}"
     for pid in $left; do kill -KILL "$pid" 2>/dev/null; done
   fi
+  kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+}
+for sig in INT TERM; do
+  interrupt "SIG$sig to the helper while it waits: run's group killed, runner error" plain "$sig" ""
+  interrupt "SIG$sig to the helper while it waits, under a subreaper that delays reaping" subreaper "$sig" ""
+  interrupt "SIG$sig to the helper right after the run starts, before its cleanup is set up" plain "$sig" after-spawn
 done
 
 # Malformed output: an Error record with an empty or blank diagnostic is a
@@ -184,12 +231,20 @@ python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version
 if grep -q '^lean:' "$t/out"; then fail "repository WitnessCheck.lean matches EXPECTED"; sed 's/^/    /' "$t/out"
 else expect "repository WitnessCheck.lean matches EXPECTED" 1 $rc '^p01_roundtrip_exposed .* ok +1 exec'; fi
 
-# The real binary on a probe that loops forever (no EXPECTED entry, so 1).
+# The real binary on a probe that loops forever, on one with an
+# unspecified order of calls of which one divides by zero, and on a valid
+# C11 program it rejects (no EXPECTED entries, so 1, each row NEW).
 opam=${OPAM:-$HOME/.local/bin/opam}
 if { [ -x "$opam" ] || opam=$(command -v opam); } &&
    "$opam" switch list --short 2>/dev/null | grep -qxF "${CERB_OPAM_SWITCH:-cerberus}"; then
   "$root/scripts/cerberus-witness.sh" -t 2 --no-lean-check "$probe" > "$t/out" 2>&1; rc=$?
   expect "real cerberus, infinite loop, 2s bound: exhausted" 1 $rc '^p90_loop +none +exhausted '
+  "$root/scripts/cerberus-witness.sh" --no-lean-check "$st/p92_order_some.c" > "$t/out" 2>&1; rc=$?
+  expect "real cerberus, unspecified call order, one UB: some" 1 $rc \
+    '^p92_order_some +some +some +agree +NEW +off +2 exec: Specified\(1\); UB045a_division_by_zero$'
+  "$root/scripts/cerberus-witness.sh" --no-lean-check "$st/p93_complex_unsupported.c" > "$t/out" 2>&1; rc=$?
+  expect "real cerberus, _Complex (valid C11): unsupported" 1 $rc \
+    '^p93_complex_unsupported +none +unsupported +known-disagreement +NEW +off +1 exec: desugar: .*_Complex'
 else
   echo "SKIP real cerberus (switch not installed)"
 fi
