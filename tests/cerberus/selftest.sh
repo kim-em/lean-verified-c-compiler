@@ -2,7 +2,8 @@
 # Self-test of the Cerberus witness tooling (docs/design/CERBERUS-WITNESS.md,
 # *Self-test*). Runs scripts/cerberus_witness.py with fake Cerberus
 # binaries, to check that only a run killed by the script's own watchdog is
-# `exhausted`, that a run killed by any other signal is a runner error, and
+# `exhausted`, that a run killed by any other signal (even one landing
+# between the timeout and the watchdog's kill) is a runner error, and
 # the Lean theorem-name check; then, if the pinned Cerberus is installed,
 # runs scripts/cerberus-witness.sh on a probe that loops forever.
 # Usage: tests/cerberus/selftest.sh   (exit 0 when every check passes)
@@ -41,6 +42,12 @@ helper "$t/extkill" 30 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
 expect "killed by an external SIGKILL before the bound: runner error" 2 $rc 'killed by signal 9 .* not by the 30s watchdog'
 helper "$t/exit137" 30 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
 expect "exit status 137 without the watchdog: runner error" 2 $rc 'exit status 137'
+# A run that dies of SIGTERM between the timeout and the watchdog's kill
+# (made deterministic by the helper's test-only hook): never `exhausted`.
+CERB_WITNESS_SELFTEST_RACE=before-poll helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "SIGTERM after the bound, before the watchdog polls: runner error" 2 $rc 'killed by signal 15 .* not by the 1s watchdog'
+CERB_WITNESS_SELFTEST_RACE=before-kill helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "SIGTERM after the bound, just before the watchdog's kill: runner error" 2 $rc 'status after the watchdog.s SIGKILL is -15'
 
 # The Lean name check, on a probe Cerberus (faked) finds defined.
 cp "$probe" "$t/p91_def.c"

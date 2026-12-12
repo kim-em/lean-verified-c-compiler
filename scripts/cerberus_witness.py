@@ -6,10 +6,11 @@ Cerberus (opam switch, binary, version) and then hands over to this
 script. This script runs the binary, as a black box, on each probe with
 the pinned flags (FLAGS), bounded by its own wall-clock watchdog: the run
 is started in a fresh process group, and if it has not finished after
-BOUND seconds this script kills the group with SIGKILL and records that
-its watchdog fired. Only such a run is `exhausted`; a run killed by any
-other signal (the kernel's OOM killer, an external `kill`) is a runner
-error. The categories and the black-box evidence for how each is
+BOUND seconds this script kills the group with SIGKILL. Only a run that
+was still running at the bound and whose status is then death by SIGKILL
+is `exhausted`; a run killed by any other signal (the kernel's OOM killer,
+an external `kill`, even one landing between the timeout and our kill) is
+a runner error. The categories and the black-box evidence for how each is
 recognised are in docs/design/CERBERUS-WITNESS.md, *Classification*.
 
 With the Lean check on (the default when the Lean file exists), every
@@ -81,30 +82,54 @@ def host_accepts(probe):
 
 class Run:
     """One Cerberus run: exit status (negative: killed by that signal),
-    whether our watchdog fired, stdout, stderr, elapsed seconds."""
+    whether our watchdog's kill ended it, whether the watchdog sent its
+    kill at all, stdout, stderr, elapsed seconds."""
 
-    def __init__(self, rc, watchdog, out, err, sec):
-        self.rc, self.watchdog, self.out, self.err, self.sec = rc, watchdog, out, err, sec
+    def __init__(self, rc, watchdog, kill_sent, out, err, sec):
+        self.rc, self.watchdog, self.kill_sent = rc, watchdog, kill_sent
+        self.out, self.err, self.sec = out, err, sec
+
+
+# Test-only hook (tests/cerberus/selftest.sh): name a point of the
+# watchdog, `before-poll` or `before-kill`, at which the helper makes the
+# run die of SIGTERM (left unreaped), reproducing deterministically a run
+# that exits from another signal between the timeout and our kill.
+RACE_HOOK = os.environ.get('CERB_WITNESS_SELFTEST_RACE', '')
+
+
+def race_hook(p, point):
+    if RACE_HOOK == point:
+        os.kill(p.pid, signal.SIGTERM)
+        os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
 
 
 def run_cerberus(cmd, bound):
     """Run CMD with stdin from /dev/null, in its own process group, under
     a watchdog of BOUND seconds that kills the whole group with SIGKILL.
-    `watchdog` is True exactly when the watchdog fired, that is when CMD
-    itself had not exited after BOUND seconds. Output goes to files, not
-    pipes, so the wait is for CMD's own exit (not for EOF, which a
-    leftover child holding the pipe would delay)."""
+    `watchdog` is True exactly when the watchdog fired and its kill is what
+    ended CMD: CMD had not exited after BOUND seconds, we then sent SIGKILL,
+    and CMD's status is death by SIGKILL. `kill_sent` records that we sent
+    it at the bound. If CMD exits in between (it is found exited after the
+    timeout, before we signal), the run is classified by its real status.
+    Output goes to files, not pipes, so the wait is for CMD's own exit (not
+    for EOF, which a leftover child holding the pipe would delay)."""
     t0 = time.monotonic()
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe,
                              start_new_session=True)
-        watchdog = False
+        kill_sent = False
         try:
             p.wait(timeout=bound)
         except subprocess.TimeoutExpired:
-            watchdog = True
-        # Kill the group: CMD itself if the watchdog fired, and in any
-        # case anything it left behind.
+            race_hook(p, 'before-poll')
+            # Only kill CMD if it is still running: poll() reaps it if it
+            # has exited meanwhile, and then its real status stands.
+            if p.poll() is None:
+                race_hook(p, 'before-kill')
+                kill_sent = True
+        # Kill the group: CMD itself if it is still running at the bound,
+        # and in any case anything it left behind. CMD is not reaped yet if
+        # kill_sent, so its pid still names the group.
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -114,7 +139,8 @@ def run_cerberus(cmd, bound):
         fo.seek(0)
         fe.seek(0)
         dec = lambda b: b.decode('utf-8', errors='replace')
-        return Run(p.returncode, watchdog, dec(fo.read()), dec(fe.read()), sec)
+        watchdog = kill_sent and p.returncode == -signal.SIGKILL
+        return Run(p.returncode, watchdog, kill_sent, dec(fo.read()), dec(fe.read()), sec)
 
 
 def classify(run, probe, bound):
@@ -122,6 +148,11 @@ def classify(run, probe, bound):
     if run.watchdog:
         # Our own watchdog killed it: the run did not finish within the bound.
         return 'exhausted', 0, ['bound %ss' % bound]
+    if run.kill_sent:
+        # We sent SIGKILL at the bound, but CMD ended some other way first.
+        raise RunnerError('cerberus still running at the %ss bound, but its status after the '
+                          "watchdog's SIGKILL is %d, not death by that SIGKILL: %s"
+                          % (bound, rc, err.strip()[:160]))
     if rc < 0:
         # Killed by a signal we did not send (OOM killer, external kill).
         raise RunnerError('cerberus killed by signal %d after %.1fs, not by the %ss watchdog: %s'

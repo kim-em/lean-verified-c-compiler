@@ -118,11 +118,14 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   timeout. So the bound is not GNU `timeout`, and not inferred from an
   exit status or the elapsed time: the helper starts each run in a fresh
   process group, with stdout and stderr going to files, waits for the
-  process itself to exit, and if it has not after the bound, kills the
-  group with SIGKILL and records that its watchdog fired. Whether a run hit
-  the bound is that record, so a run killed by anything else (the kernel's
-  OOM killer, an external `kill`, at any time, even just before the bound)
-  is told apart. From these observations the rules are:
+  process itself to exit, and if it has not after the bound, polls it once
+  more and, if it is still running, kills the group with SIGKILL. The
+  watchdog is credited only if its kill is what ended the run: the process
+  was still running when it was signalled and its status is death by
+  SIGKILL. So a run killed by anything else (the kernel's OOM killer, an
+  external `kill`, at any time, even just before the bound or between the
+  timeout and the watchdog's kill) is told apart; a run found exited at
+  that poll is classified by its real status. From these observations the rules are:
   * `none`: exit 0 and every record `Defined` (with `blocked` false).
   * `some`: some, but not all, records `Undefined`.
   * `every`: every record `Undefined`.
@@ -131,8 +134,8 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
     frontend error on a probe the host rejects means the probe is broken,
     which is a runner error, not an unsupported input. An example is
     `_Complex`; no probe uses it.
-  * `exhausted`: the helper's watchdog fired (the run had not exited
-    after the bound).
+  * `exhausted`: the run was still running after the bound and was ended
+    by the helper's own SIGKILL.
   * **Runner error** (exit 2), never a category: death by a signal the
     watchdog did not send, any exit status other than 0 and 1 (including
     124 and 137), non-empty stderr (Cerberus warns there, for example on an
@@ -181,7 +184,10 @@ the `cerberus` job does not build Lean.
 Cerberus binaries: one that never exits, under a 1 s bound (`exhausted`);
 one whose run is killed from outside by SIGKILL, well before a 30 s bound,
 while a child it started still holds its output open (runner error, exit
-2); one that exits 137 by itself (runner error); and the Lean check
+2); one that exits 137 by itself (runner error); a run that dies of
+SIGTERM after the bound, just before the watchdog polls it and just before
+its kill (runner error both times; the ordering is made deterministic by
+the helper's test-only hook `CERB_WITNESS_SELFTEST_RACE`); and the Lean check
 (theorem present; another verdict; a second theorem with another verdict;
 theorems only in comments or for another id; check off; no file under
 `auto` and under `on`). If the pinned switch is installed it also runs
