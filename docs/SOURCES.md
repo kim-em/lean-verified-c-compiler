@@ -47,4 +47,12 @@ Chapters are recorded here as they are used.
 
 ## Additions
 
-None yet.
+### Tools run as black-box binaries
+
+A tool listed here is run as a binary only. Its source code, semantic
+definitions, documentation (beyond its command-line usage) and papers about
+it are not read; the files read are listed.
+
+| Tool | Version | Licence | Files read | Purpose |
+|---|---|---|---|---|
+| Cerberus (`github.com/rems-project/cerberus`) | commit `956cec5c9318f38c2b077f7552e6ccec99838fa6` (2026-12-11; `cerberus --version`: `cn-pin-164-g956cec5`), built with opam into the switch `cerberus` (OCaml 4.14.2) | BSD 2-Clause, with third-party exceptions (MIT, BSD 3/4-Clause, ISC, GPL 2.0+ files, none of them used here); `LICENSE` sha256 `34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb`, `THIRD_PARTY_FILES.md` sha256 `4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09` | `LICENSE`, `THIRD_PARTY_FILES.md` (licence exceptions), `cerberus --help` output | differential witness for the memory model, PLAN.md *Validation*: [design/CERBERUS-WITNESS.md](design/CERBERUS-WITNESS.md), `scripts/cerberus-witness.sh` |
