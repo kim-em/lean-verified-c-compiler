@@ -420,6 +420,38 @@ theorem InfExec.traceUpTo_silent {L : LTS σ ε} {s : σ} (x : InfExec L s) (hx 
   | 0 => x.traceUpTo_zero
   | k + 1 => by rw [x.traceUpTo_succ, traceUpTo_silent x hx k, hx k]; rfl
 
+theorem concatUpTo_nil (M : Nat) : concatUpTo (fun _ => ([] : List ε)) M = [] := by
+  induction M with
+  | zero => rfl
+  | succ M ih => simp [concatUpTo, ih]
+
+/-- **Infinite silent runs from a silent cycle.** If every state satisfying
+`P` reaches another state satisfying `P` by at least one silent step, an
+execution from a state satisfying `P` runs forever without an event. -/
+theorem InfExec.of_silent_cycle {L : LTS σ ε} (P : σ → Prop)
+    (h : ∀ s, P s → ∃ s', Plus L s [] s' ∧ P s') {s : σ} (hs : P s) :
+    ∃ x : InfExec L s, ∀ n, x.lbl n = none := by
+  have h' : ∀ c : {s // P s}, ∃ c' : {s // P s}, Plus L c.1 [] c'.1 :=
+    fun c => let ⟨s', h1, h2⟩ := h c.1 c.2; ⟨⟨s', h2⟩, h1⟩
+  obtain ⟨g, hg⟩ := Classical.axiomOfChoice h'
+  let a : Nat → {s // P s} := fun n => Nat.rec ⟨s, hs⟩ (fun _ c => g c) n
+  obtain ⟨y, -, hy⟩ := InfExec.flatten (L := L) (fun n => (a n).1) (fun _ => []) rfl (fun n => hg (a n))
+  refine ⟨y, fun n => ?_⟩
+  obtain ⟨M, hM⟩ := hy (n + 1)
+  rw [concatUpTo_nil, List.prefix_nil, y.traceUpTo_succ, List.append_eq_nil_iff] at hM
+  cases hl : y.lbl n with
+  | none => rfl
+  | some e => rw [hl] at hM; simp at hM
+
+/-- **Divergence from a silent cycle.** A run with trace `tr` to a state
+satisfying `P`, from which every state satisfying `P` reaches another by at
+least one silent step, gives the behaviour `.diverge tr`. -/
+theorem Behaves.diverge_of_cycle {L : LTS σ ε} {s s' : σ} {tr : List ε} (hst : Star L s tr s')
+    (P : σ → Prop) (hs' : P s') (h : ∀ s, P s → ∃ s'', Plus L s [] s'' ∧ P s'') :
+    Behaves L s (.diverge tr) :=
+  let ⟨x, hx⟩ := InfExec.of_silent_cycle P h hs'
+  .diverge hst x hx
+
 theorem BadAfter.of_silentBad {S : LTS σ ε} {s v : σ} {tr : List ε} (h : Star S s tr v)
     (hu : SilentBad S v) : BadAfter S s tr := by
   obtain ⟨v', h', hv | hv⟩ := hu

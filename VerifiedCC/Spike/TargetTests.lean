@@ -14,10 +14,10 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 
 * `add_not_stackInstr`: `add [rsp], rax` is not a stack access (only
   `push`, `pop`, `call`, `jmp`, `ret`, `mov`, `cmp` and `test` are);
-* `pushMem_load_not_stack`, `popMem_store_not_stack`: the fault of the
-  explicit operand of `push [rbx]` (a load) or `pop [rbx]` (a store) is
-  not a stack access; the implicit accesses' faults are;
-* `only_unmapped_faults`: only unmapped accesses are guard faults;
+* `pushMem_load_not_stack`, `popMem_store_not_stack`: the refused
+  access of the explicit operand of `push [rbx]` (a read) or `pop [rbx]`
+  (a write) is not a stack access; the implicit accesses' are;
+* `only_unmapped_faults`: only refused reads and writes are guard faults;
 * `unmapped_below_guard`: an access whose first byte is unmapped and
   below the guard is not a guard fault, whatever follows;
 * `exec_refuses_past_codeHi`, `exec_refuses_wrap`: execute permission
@@ -45,15 +45,15 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `read_refused`, `write_refused`: under permissions that refuse every
   read (resp. write), a read (resp. write) check has exactly one outcome,
   the fault `noRead` (resp. `noWrite`), never the successor state of its
-  continuation. The spike's `Image.perms` grants every read and write, so
-  nothing else checks that the lifting consults these permissions (tenth
-  review);
+  continuation (tenth review; until the fourteenth review the spike's
+  `Image.perms` granted every read and write, so nothing else checked that
+  the lifting consults these permissions);
 * `exec_refused`: the same for instruction fetch: under permissions that
   refuse every fetch, an execute check has exactly one outcome, the fault
   `noExec` (eleventh review);
 * `wrapNop_no_step`: a NOP whose directive claims `2 ^ 64` bytes, at
   `0x1000` in a loaded image (`wrapNop_loaded`): Kraken fetches it on the
-  empty span `[0x1000, 0x1000)`, which `Image.perms` grants, and returns to
+  empty span `[0x1000, 0x1000)`, which `Image.canExec` grants, and returns to
   the same state (`wrapNop_stutters`), yet the machine has no step there,
   since the directive's extent, computed without wrapping, runs past
   `codeHi` (`Fetch`; eleventh review);
@@ -67,7 +67,22 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   `0x1000`, followed by a one-byte NOP at `0x1001`, in a loaded image
   (`sizedLabel_loaded`): Kraken runs the label by moving on to `0x1001`
   (`sizedLabel_steps`), yet the machine has no step there, since no
-  instruction at `pc` has a size (`Fetch`; thirteenth review).
+  instruction at `pc` has a size (`Fetch`; thirteenth review);
+* `loaded_code_refused`: in a loaded image every read or write of a span
+  starting in the code is refused (`Image.perms` grants only mapped
+  bytes; fourteenth review);
+* `pushGuard_faults`: `push rax` with `rsp` at `stackLo`, in a loaded
+  image (`perm_loaded`), steps to `fault`: its write into the guard is
+  refused (`noWrite`), and the refusal is a witnessed exhaustion
+  (fourteenth review);
+* `guardRead_denied`: `mov rax, [0x10800]`, a load from the guard by an
+  instruction that is not a stack access, in the same image: every
+  outcome is the refused read (`noRead`) of `[0x10800, 0x10808)`, never a
+  successor state; the refusal is a guard fault, but not by a stack
+  access, so the machine has no step (fourteenth review);
+* `codeRead_denied`: `mov rax, [0x1000]`, a load from the code: every
+  outcome is the refused read of `[0x1000, 0x1008)`, which is no guard
+  fault, so the machine has no step (fourteenth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -82,54 +97,59 @@ theorem add_not_stackInstr :
     ¬ StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64))))) := by
   simp [StackInstr, StackOp]
 
-/-- `push [rbx]`: a fault of the load of `[rbx]` is not a stack access,
-whatever its address; the fault of the store at `rsp - 8` is. -/
-theorem pushMem_load_not_stack (rsp : UInt64) (m : DataMem) (a : BitVec 64) :
+/-- `push [rbx]`: a refused read (of `[rbx]`) is not a stack access,
+whatever its span; the refused write of the span at `rsp - 8` is. -/
+theorem pushMem_load_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.AddressBound)
+    (h : span'.lower.val = (rsp.toBitVec - 8).toNat) :
     ¬ (StackInstr (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) ∨
-        ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.unmappedLoad m a 64)) ∧
-      ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx)))))
-        (.unmappedStore m (rsp.toBitVec - 8) 64) := by
-  refine ⟨?_, rfl⟩
+        ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.noRead span)) ∧
+      ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.noWrite span') := by
+  refine ⟨?_, h⟩
   simp [StackInstr, StackOp, ImplicitStackFault, Operand.addrs, RegOrMem.addrs, OnStack, at0]
 
-/-- `pop [rbx]`: a fault of the store to `[rbx]` is not a stack access,
-whatever its address; the fault of the load at `rsp` is. -/
-theorem popMem_store_not_stack (rsp : UInt64) (m : DataMem) (a : BitVec 64) :
+/-- `pop [rbx]`: a refused write (to `[rbx]`) is not a stack access,
+whatever its span; the refused read of the span at `rsp` is. -/
+theorem popMem_store_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.AddressBound)
+    (h : span'.lower.val = rsp.toNat) :
     ¬ (StackInstr (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) ∨
-        ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.unmappedStore m a 64)) ∧
-      ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.unmappedLoad m rsp.toBitVec 64) := by
-  refine ⟨?_, rfl⟩
+        ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.noWrite span)) ∧
+      ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.noRead span') := by
+  refine ⟨?_, h⟩
   simp [StackInstr, StackOp, ImplicitStackFault, RegOrMem.addrs, OnStack, at0]
 
-/-- A divide error, a misaligned stack pointer, or an access the
-permissions refuse is never a guard fault. -/
-theorem only_unmapped_faults (I : Image) (a : BitVec 64) (sp : Std.Rco Int64) :
-    ¬ GuardFault I .divide ∧ ¬ GuardFault I (.unalignedSp a) ∧ ¬ GuardFault I (.noExec sp) := by
+/-- A divide error, a misaligned stack pointer, a refused fetch, or one of
+Kraken's unmapped-load and unmapped-store faults (which `Image.perms`
+pre-empts) is never a guard fault: only refused reads and writes are. -/
+theorem only_unmapped_faults (I : Image) (m m' : DataMem) (a : BitVec 64) (n : Nat) (sp : Std.Rco Int64) :
+    ¬ GuardFault I m .divide ∧ ¬ GuardFault I m (.unalignedSp a) ∧ ¬ GuardFault I m (.noExec sp) ∧
+      ¬ GuardFault I m (.unmappedLoad m' a n) ∧ ¬ GuardFault I m (.unmappedStore m' a n) := by
   simp [GuardFault]
 
 /-- An access whose first byte is unmapped and below `guardLo` is not a
 guard fault: its first unmapped byte is outside the guard, whatever the
 bytes after it. -/
-theorem unmapped_below_guard (I : Image) (m : DataMem) (a : BitVec 64) (hlo : a.toNat < I.guardLo)
-    (ha : m.get? a = none) : ¬ GuardFault I (.unmappedLoad m a 64) := by
-  intro h
-  obtain ⟨i, -, -, hall, hge, -⟩ := h
-  cases i with
-  | zero => simp at hge; omega
-  | succ i => have := hall 0 (by omega); rw [BitVec.add_zero, ha] at this; cases this
+theorem unmapped_below_guard (I : Image) (m : DataMem) (span : Std.Rco Kraken.AddressBound)
+    (hlo : span.lower.val < I.guardLo) (ha : byte m span.lower.val = none) :
+    ¬ GuardFault I m (.noRead span) ∧ ¬ GuardFault I m (.noWrite span) := by
+  have : ¬ FirstUnmappedInGuard I m span := fun ⟨a, h1, _, _, hall, hge, _⟩ => by
+    by_cases he : a = span.lower.val
+    · omega
+    · have := hall span.lower.val (Nat.le_refl _) (by omega)
+      rw [ha] at this; cases this
+  exact ⟨this, this⟩
 
 /-- With code `[0x1000, 0x2000)`, an instruction straddling `codeHi` may
 not execute; one ending at `codeHi` may. -/
 theorem exec_refuses_past_codeHi (I : Image) (hlo : I.codeLo = 0x1000) (hhi : I.codeHi = 0x2000) :
-    ¬ I.perms.exec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ ∧ I.perms.exec ⟨Int64.ofNat 0x1FF0, Int64.ofNat 0x2000⟩ := by
-  simp only [Image.perms, hlo, hhi]
+    ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ ∧ I.canExec ⟨Int64.ofNat 0x1FF0, Int64.ofNat 0x2000⟩ := by
+  simp only [Image.canExec, hlo, hhi]
   decide
 
 /-- Even with code covering the whole address space, a span that wraps
 past `2 ^ 64` may not execute. -/
 theorem exec_refuses_wrap (I : Image) (hlo : I.codeLo = 0) (hhi : I.codeHi = 2 ^ 64) :
-    ¬ I.perms.exec ⟨Int64.ofNat (2 ^ 64 - 8), Int64.ofNat 8⟩ := by
-  simp only [Image.perms, hlo, hhi]
+    ¬ I.canExec ⟨Int64.ofNat (2 ^ 64 - 8), Int64.ofNat 8⟩ := by
+  simp only [Image.canExec, hlo, hhi]
   decide
 
 /-- `[B + off]`, any displacement. -/
@@ -331,15 +351,15 @@ theorem wrapNop_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded wrap
     by decide, hb _, .inl (by decide), by decide⟩
 
 /-- **Kraken's step at the wrapped NOP stutters.** Its span ends modulo
-`2 ^ 64`, at `0x1000`, so `Image.perms` grants the fetch, and the step
+`2 ^ 64`, at `0x1000`, so `Image.canExec` grants the fetch, and the step
 returns the same state: without `Fetch`, `Step.exec` would take it as a
 silent self-loop. -/
 theorem wrapNop_stutters (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
-    Out wrapImage.perms (Executable.step wrapImage.exe s .done) (.next s) := by
+    Out (wrapImage.perms s.data.dmem) (Executable.step wrapImage.exe s .done) (.next s) := by
   unfold Executable.step
   rw [hpc, wrap_at]
   simp only [Directives.interp, wrapNop, Directive.interp, Instr.interp]
-  refine .execOk (by simp only [Image.perms, wrapImage]; decide) ?_
+  refine .execOk (by simp only [Image.perms, Image.canExec, wrapImage]; decide) ?_
   have he : Int64.ofNat 4096 + Int64.ofNat (2 ^ 64) = s.pc := by rw [hpc]; decide
   simp only [Operation.interp, he]
   exact .done s
@@ -398,16 +418,16 @@ theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Ima
 
 /-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
 directives at `0x1000` in order, so it executes `jmp0` first, on the empty
-span `[0x1000, 0x1000)`, which `Image.perms` grants, and the jump by `0`
+span `[0x1000, 0x1000)`, which `Image.canExec` grants, and the jump by `0`
 returns to the same state; the NOP after it is never reached. A `Fetch`
 that only asked for some sized directive at `pc` (here `nop1`) would let
 `Step.exec` take this as a silent self-loop. -/
 theorem jmp0_stutters (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
-    Out jmp0Image.perms (Executable.step jmp0Image.exe s .done) (.next s) := by
+    Out (jmp0Image.perms s.data.dmem) (Executable.step jmp0Image.exe s .done) (.next s) := by
   unfold Executable.step
   rw [hpc, jmp0_at]
   simp only [Directives.interp, jmp0, Directive.interp, Instr.interp]
-  refine .execOk (by simp only [Image.perms, jmp0Image]; decide) ?_
+  refine .execOk (by simp only [Image.perms, Image.canExec, jmp0Image]; decide) ?_
   simp only [Operation.interp, RelRegOrMem.interp]
   refine (fun x (hx : x = s) => by subst hx; exact .done x : ∀ x, x = s → Out _ (.done x) (.next s)) _ ?_
   cases s with
@@ -466,7 +486,7 @@ by moving on to `pc + size`, so its step at `0x1000` gives the same data at
 `0x1001`, the NOP: a `Fetch` that asked only for some sized directive at
 `pc` would let `Step.exec` take this as a silent step from a label. -/
 theorem sizedLabel_steps (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) :
-    Out sizedLabelImage.perms (Executable.step sizedLabelImage.exe s .done)
+    Out (sizedLabelImage.perms s.data.dmem) (Executable.step sizedLabelImage.exe s .done)
       (.next ⟨s.data, Int64.ofNat 0x1001⟩) := by
   unfold Executable.step
   rw [hpc, sizedLabel_at]
@@ -490,5 +510,202 @@ theorem sizedLabel_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) 
   | guard _ h => exact hf h
   | extCall h => simp [sizedLabelImage] at h
   | retOut h => rw [show sizedLabelImage.envRet = "env" from rfl, sizedLabel_env] at h; cases h
+
+/-! ### Permissions from the mapping (fourteenth review) -/
+
+/-- An absolute memory operand `[c]`: no base, no index. -/
+def absAt (c : Nat) : AddrExpr := { base := none, idx := none, disp := .int64 (Int64.ofNat c) }
+
+/-- `push rax`. -/
+def pushRax : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.push (.regOrMem (.reg (.low .rax .W64))))), size := 1 }
+
+/-- `mov rax, [0x10800]`, a load from the guard through no register. -/
+def loadGuard : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (absAt 0x10800)))), size := 1 }
+
+/-- `mov rax, [0x1000]`, a load from the code. -/
+def loadCode : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (absAt 0x1000)))), size := 1 }
+
+/-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
+`pushRax` at `0x1000`, `loadGuard` at `0x1001` and `loadCode` at `0x1002`,
+with guard `[0x10000, 0x11000)` and an empty stack at `0x11000`. -/
+def permImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [pushRax, loadGuard, loadCode]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem perm_at0 : permImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [pushRax] := by
+  simp [permImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, pushRax, loadGuard,
+    loadCode]
+
+theorem perm_at1 : permImage.exe.directivesAtAddress (Int64.ofNat 0x1001) = [loadGuard] := by
+  simp [permImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, pushRax, loadGuard,
+    loadCode]
+
+theorem perm_at2 : permImage.exe.directivesAtAddress (Int64.ofNat 0x1002) = [loadCode] := by
+  simp [permImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, pushRax, loadGuard,
+    loadCode]
+
+theorem perm_labels (l : Label) : permImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [permImage, Kraken.Executable.withAddresses, pushRax, loadGuard, loadCode, Kraken.Directive.isLabel]
+
+theorem byte_empty (a : Nat) : byte (∅ : DataMem) a = none := by unfold byte; split <;> simp
+
+/-- The loader assumption holds of `permImage` with nothing mapped. -/
+theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permImage s := by
+  have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [permImage] at h1 h2; omega,
+    by decide, hb _, .inl (by decide), by decide⟩
+
+/-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
+single span `[a, a + n)`. -/
+theorem require_access_eq {acc : Std.Rco Kraken.AddressBound → (Unit → Effects) → Effects}
+    (a : BitVec 64) (n : UInt64) (ok : Unit → Effects) (hA : a.toNat + n.toNat ≤ 2 ^ 64) :
+    Kraken.require_access acc a n ok =
+      acc ⟨a.toFin.castSucc, ⟨a.toNat + n.toNat, by simp only [UInt64.size]; omega⟩⟩ ok := by
+  unfold Kraken.require_access
+  rw [dite_eq_left (by simpa [UInt64.size] using hA)]; rfl
+
+/-- **In a loaded image the code is neither readable nor writable.** Every
+nonempty span starting in the code `[codeLo, codeHi)` is refused, for reads
+and writes alike: the loader leaves the code unmapped (`Loaded.code`), and
+permission is the mapping's. -/
+theorem loaded_code_refused (I : Image) (s : MachineState) (hL : Loaded I s) (span : Std.Rco Kraken.AddressBound)
+    (h1 : I.codeLo ≤ span.lower.val) (h2 : span.lower.val < I.codeHi) (h3 : span.lower.val < span.upper.val) :
+    ¬ (I.perms s.data.dmem).read span ∧ ¬ (I.perms s.data.dmem).write span := by
+  have : ¬ SpanMapped s.data.dmem span := fun h => by
+    have := h _ (Nat.le_refl _) h3
+    rw [hL.code _ h1 h2] at this; cases this
+  exact ⟨this, this⟩
+
+/-- **A stack access into the guard still faults as exhaustion.** `push
+rax` with `rsp` at `stackLo`, in the loaded `permImage`: the write of
+`[0x10FF8, 0x11000)`, all in the guard, is refused (`noWrite`), its first
+unmapped byte is in the guard and `push` is a stack access, so the machine
+steps to `fault`. With every write granted, Kraken would go on to its
+unmapped-store fault, which is no guard fault. -/
+theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x11000) (ctl : List Ctl) :
+    X64.Step permImage (.run s ctl) none .fault := by
+  have hr : (s.data.regs.get64 .rsp - Width.W64.bytesv) = BitVec.ofNat 64 0x10FF8 := by
+    show s.data.regs.rsp.toBitVec - _ = _; rw [hsp]; decide
+  have ho : Out (permImage.perms s.data.dmem) (Executable.step permImage.exe s .done)
+      (.fault (.noWrite ⟨⟨0x10FF8, by decide⟩, ⟨0x11000, by decide⟩⟩)) := by
+    unfold Executable.step
+    rw [hpc, perm_at0]
+    simp only [Directives.interp, pushRax, Directive.interp, Instr.interp]
+    refine .execOk (by simp only [Image.perms, Image.canExec, permImage]; decide) ?_
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.store, hr]
+    rw [require_access_eq _ _ _ (by decide)]
+    refine .writeBad fun h => ?_
+    have := h 0x10FF8 (Nat.le_refl _) (by show 0x10FF8 < 0x10FF8 + 8; decide)
+    rw [hm, byte_empty] at this; cases this
+  refine .guard (fun h => ?_) ⟨⟨pushRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  · rcases h with h | ⟨_, _, h, _⟩
+    · rw [perm_labels] at h; cases h
+    · cases h
+  · rw [hpc, perm_at0]; simp
+  · intro d hd _ _; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
+  · refine ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+      by decide, by decide⟩
+  · intro d hd i hi
+    rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd
+    cases hi
+    exact .inl (by simp [StackInstr, StackOp, Operand.addrs, RegOrMem.addrs])
+
+/-- **A read of the guard by a non-stack instruction is refused and
+stuck.** `mov rax, [0x10800]` in the loaded `permImage` (nothing mapped):
+every outcome of the step is the refused read (`noRead`) of the span
+`[0x10800, 0x10808)`, never a successor state, and although that is a
+guard fault (its first unmapped byte is in the guard), the load is not a
+stack access, so the machine has no step. With every read granted, the
+step would go on to Kraken's own unmapped-load fault instead. -/
+theorem guardRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (hm : s.data.dmem = ∅) (ctl : List Ctl) :
+    (∀ o, Out (permImage.perms s.data.dmem) (Executable.step permImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x10800 ∧
+        GuardFault permImage s.data.dmem (.noRead span)) ∧
+      ∀ e t, ¬ X64.Step permImage (.run s ctl) e t := by
+  have hout : ∀ o, Out (permImage.perms s.data.dmem) (Executable.step permImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x10800 ∧
+        span.upper.val = 0x10800 + 8 := by
+    intro o h
+    unfold Executable.step at h
+    rw [hpc, perm_at1] at h
+    simp only [Directives.interp, loadGuard, Directive.interp, Instr.interp] at h
+    cases h with
+    | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, permImage]; decide) hp
+    | execOk _ h =>
+      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, absAt] at h
+      rw [require_access_eq] at h
+      rotate_left
+      · decide
+      cases h with
+      | readOk hp _ =>
+        -- A granted read would continue to Kraken's load; the mapping refuses it.
+        have := hp 0x10800 (by decide) (by decide)
+        rw [hm, byte_empty] at this; cases this
+      | readBad _ => exact ⟨_, rfl, by decide, by decide⟩
+  refine ⟨fun o h => ?_, fun e t h => ?_⟩
+  · obtain ⟨span, ho, hl, hu⟩ := hout o h
+    exact ⟨span, ho, hl, ⟨0x10800, by omega, by omega, by rw [hm]; exact byte_empty _, fun b h1 h2 => by omega, by decide, by decide⟩⟩
+  cases h with
+  | exec _ _ ho => obtain ⟨_, he, _⟩ := hout _ ho; cases he
+  | guard _ _ ho _ hst =>
+    obtain ⟨_, he, _⟩ := hout _ ho; cases he
+    have := hst loadGuard (by rw [hpc, perm_at1]; simp) _ rfl
+    simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
+  | extCall h => simp [permImage] at h
+  | retOut h => rw [perm_labels] at h; cases h
+
+/-- **A read of the code is refused.** `mov rax, [0x1000]`, a load of the
+first bytes of the code, in the loaded `permImage`: every outcome of the
+step is the refused read (`noRead`) of the span `[0x1000, 0x1008)`, never
+a successor state, and it is no guard fault, so the machine has no step. -/
+theorem codeRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm : s.data.dmem = ∅) (ctl : List Ctl) :
+    (∀ o, Out (permImage.perms s.data.dmem) (Executable.step permImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x1000 ∧
+        ¬ GuardFault permImage s.data.dmem (.noRead span)) ∧
+      ∀ e t, ¬ X64.Step permImage (.run s ctl) e t := by
+  have hout : ∀ o, Out (permImage.perms s.data.dmem) (Executable.step permImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x1000 ∧
+        span.upper.val = 0x1000 + 8 := by
+    intro o h
+    unfold Executable.step at h
+    rw [hpc, perm_at2] at h
+    simp only [Directives.interp, loadCode, Directive.interp, Instr.interp] at h
+    cases h with
+    | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, permImage]; decide) hp
+    | execOk _ h =>
+      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, absAt] at h
+      rw [require_access_eq] at h
+      rotate_left
+      · decide
+      cases h with
+      | readOk hp _ =>
+        -- A granted read would continue to Kraken's load; the mapping refuses it.
+        have := hp 0x1000 (by decide) (by decide)
+        rw [hm, byte_empty] at this; cases this
+      | readBad _ => exact ⟨_, rfl, by decide, by decide⟩
+  refine ⟨fun o h => ?_, fun e t h => ?_⟩
+  · obtain ⟨span, ho, hl, hu⟩ := hout o h
+    exact ⟨span, ho, hl, fun ⟨_, h1, _, _, _, hg, _⟩ => by simp only [permImage] at hg; omega⟩
+  cases h with
+  | exec _ _ ho => obtain ⟨_, he, _⟩ := hout _ ho; cases he
+  | guard _ _ ho _ hst =>
+    obtain ⟨_, he, _⟩ := hout _ ho; cases he
+    have := hst loadCode (by rw [hpc, perm_at2]; simp) _ rfl
+    simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
+  | extCall h => simp [permImage] at h
+  | retOut h => rw [perm_labels] at h; cases h
 
 end VerifiedCC.Spike.TargetTests
