@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
-Released under the MIT licence; see LICENSE.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 
@@ -51,3 +51,19 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 #guard rejected ["-x", "fortran", "x.f"]
 #guard rejected ["-o"]
 #guard rejected ["-fwrapv-pointer", "x.c"]
+
+-- GCC's mode precedence: -E over -S over -c, in any order.
+#guard (ok ["-E", "-c", "x.c"]).map (·.mode) == some .preprocess
+#guard (ok ["-c", "-S", "x.c"]).map (·.mode) == some .assemble
+#guard (ok ["-S", "-c", "x.c"]).map (·.mode) == some .assemble
+
+-- Joined dependency operands.
+#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.cppArgs) == some #["-MM", "-MF", "deps.d", "-MT", "tgt"]
+
+-- Flags that change the host preprocessor's macros or diagnostics are forwarded.
+#guard (ok ["-O2", "-fno-pie", "-Werror", "x.c"]).map (·.cppFlags) == some #["-O2", "-fno-pie", "-Werror"]
+
+-- Sources in other languages are rejected, not passed to the host compiler.
+#guard rejected ["main.cc"]
+#guard rejected ["x.cpp", "-o", "x"]
+#guard (ok ["-x", "c", "main.cc"]).isSome

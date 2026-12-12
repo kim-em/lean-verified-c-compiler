@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 the lean-verified-c-compiler contributors.
-Released under the MIT licence; see LICENSE.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Lean
 
@@ -14,13 +14,15 @@ catches constructs in files that are not imported.
 
 open Lean
 
-/-- Root modules of this repository. Every module under these is audited. -/
-def roots : Array Name := #[`VerifiedCC, `Main, `Driver.Args, `Driver.Main, `DriverTests]
+/-- Modules of this repository: every module named on the command line
+(`scripts/audit.sh` passes all tracked modules), and any module under these
+prefixes that they import. -/
 def ourPrefixes : List Name := [`VerifiedCC, `Main, `Driver, `DriverTests]
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
-def isOurs (m : Name) : Bool := ourPrefixes.any (·.isPrefixOf m)
+def isOurs (extra : Array Name) (m : Name) : Bool :=
+  extra.contains m || ourPrefixes.any (·.isPrefixOf m)
 
 /-- Lean core generates `T.ctorIdx` for every inductive `T`, with
 `@[implemented_by T.ctorIdx._impl]`. That is not project-supplied, so it
@@ -35,13 +37,14 @@ unsafe def main (args : List String) : IO UInt32 := do
   enableInitializersExecution
   initSearchPath (← findSysroot)
   let extra := args.toArray.map String.toName
-  let env ← importModules ((roots ++ extra).map ({ module := · })) {} (loadExts := true)
+  if extra.isEmpty then IO.eprintln "usage: Audit MODULE..."; return 2
+  let env ← importModules (extra.map ({ module := · })) {} (loadExts := true)
   let mut bad : Array String := #[]
   let mut count := 0
   for (n, ci) in env.constants.toList do
     let some idx := env.getModuleIdxFor? n | continue
     let m := env.header.moduleNames[idx.toNat]!
-    unless isOurs m do continue
+    unless isOurs extra m do continue
     count := count + 1
     if ci matches .axiomInfo _ then bad := bad.push s!"{m}: axiom {n}"
     -- Transitive axioms: only the three standard ones are permitted. This

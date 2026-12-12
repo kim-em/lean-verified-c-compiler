@@ -16,10 +16,10 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 #     combinations of lean-cc and gcc for the two units.
 fx="$root/tests/fixtures/two-unit"
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
-check_run() { # name exe
-  local got rc
-  got=$("$2"); rc=$?
-  if [ "$got" == "$(cat "$exp_out")" ] && [ "$rc" == "$exp_rc" ]; then pass "$1"
+check_run() { # name exe   (stdout compared byte for byte, and the exit status)
+  local rc
+  "$2" > "$out/stdout.txt"; rc=$?
+  if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
 gcc -O0 -c "$fx/a.c" -o "$out/gcc-a.o" && gcc -O0 -c "$fx/b.c" -o "$out/gcc-b.o"
@@ -47,6 +47,10 @@ rm -f "$out/time.jsonl"
 "$cc" -S --fixture=two-unit/b -o "$out/t.s" --time-report="$out/time.jsonl"
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["passes"] and r["peak_rss_kb"]>0' \
   "$out/time.jsonl" && pass "time report is valid JSON with passes and peak memory" || fail "time report"
+rm -f "$out/time.jsonl"
+"$cc" --fixture=two-unit/a --fixture=two-unit/b -o "$out/tl" --time-report="$out/time.jsonl"
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n, n' \
+  "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
 # --- Driver behaviour.
 "$cc" --version | grep -q "^lean-cc " && pass "driver: --version" || fail "driver: --version"
@@ -62,7 +66,34 @@ else pass "driver: semantics-changing flag rejected"; fi
 "$cc" -E -DFOO=3 -x c - <<<"" >/dev/null 2>&1 && fail "driver: stdin must be rejected" || pass "driver: stdin rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
 "$cc" -E -I"$out" "$out/p.c" | grep -q "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
-"$cc" -MM -I"$out" "$out/p.c" | grep -q "h.h" && pass "driver: -MM" || fail "driver: -MM"
+"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | grep -Eq "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
+"$cc" -MM -MF"$out/dep.d" -I"$out" "$out/p.c" && grep -q "h.h" "$out/dep.d" && pass "driver: joined -MF" || fail "driver: joined -MF"
+# Mode precedence: -E wins over -c whatever the order.
+"$cc" -E -c -I"$out" "$out/p.c" | grep -q "int x = 41;" && pass "driver: -E takes precedence over -c" || fail "driver: mode precedence"
+# Flags that change predefined macros reach the host preprocessor.
+printf '#ifdef __OPTIMIZE__\nopt\n#endif\n#ifdef __PIE__\npie\n#endif\n' > "$out/m.c"
+"$cc" -E -O2 "$out/m.c" | grep -qx opt && pass "driver: -O2 defines __OPTIMIZE__" || fail "driver: -O2 macro"
+"$cc" -E -fno-pie "$out/m.c" | grep -qx pie && fail "driver: -fno-pie ignored" || pass "driver: -fno-pie reaches the preprocessor"
+printf '#warning w\n' > "$out/w.c"
+"$cc" -E -Werror "$out/w.c" >/dev/null 2>&1 && fail "driver: -Werror dropped" || pass "driver: -Werror reaches the preprocessor"
+# Other source languages are rejected, never compiled by the host.
+printf 'int main(){}\n' > "$out/x.cc"
+"$cc" "$out/x.cc" -o "$out/xcc" 2>/dev/null && fail "driver: C++ source must be rejected" || pass "driver: foreign source rejected"
+# A link whose only inputs are libraries.
+gcc -c "$fx/a.c" -o "$out/la.o" && gcc -c "$fx/b.c" -o "$out/lb.o" && ar rcs "$out/libfx.a" "$out/la.o" "$out/lb.o"
+"$cc" -L"$out" -lfx -o "$out/libonly" && check_run "driver: link with only -l inputs" "$out/libonly" || fail "driver: -l-only link"
+# Response files: long acyclic chains work, cycles are rejected.
+for i in $(seq 1 40); do echo "@$out/r$((i+1)).rsp" > "$out/r$i.rsp"; done; echo "--version" > "$out/r41.rsp"
+"$cc" @"$out/r1.rsp" | grep -q "^lean-cc " && pass "driver: 40 nested response files" || fail "driver: nested response files"
+echo "@$out/c2.rsp" > "$out/c1.rsp"; echo "@$out/c1.rsp" > "$out/c2.rsp"
+"$cc" @"$out/c1.rsp" >/dev/null 2>&1 && fail "driver: response-file cycle must fail" || pass "driver: response-file cycle rejected"
+# -S on assembly with preprocessing preprocesses it.
+printf '#define N 7\n\t.long N\n' > "$out/k.S"
+(cd "$out" && "$cc" -S k.S) && grep -q "\.long 7" "$out/k.s" && pass "driver: -S preprocesses .S" || fail "driver: -S on .S"
+# -MD in link mode names the dependency file after the output.
+printf '#include "h.h"\n\t.text\n' > "$out/dl.S"
+(cd "$out" && "$cc" -MD -I. dl.S --fixture=two-unit/a --fixture=two-unit/b -o dlmain) && grep -q "h.h" "$out/dlmain.d" \
+  && pass "driver: -MD in link mode" || fail "driver: -MD in link mode"
 
 echo "---"; echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

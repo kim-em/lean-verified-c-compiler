@@ -9,7 +9,7 @@ status=0
 check() { # description, lean source, expected message
   printf '%s\n' "$2" > "$probe"
   lake build VerifiedCC.AuditProbe >/dev/null 2>&1 || { echo "selftest: probe '$1' did not build"; status=1; return; }
-  if out=$(lake env lean --run scripts/Audit.lean VerifiedCC.AuditProbe 2>&1); then
+  if out=$(lake env lean --run scripts/Audit.lean VerifiedCC VerifiedCC.AuditProbe 2>&1); then
     echo "FAIL audit missed: $1"; status=1
   elif grep -q "$3" <<<"$out"; then echo "PASS audit catches: $1"
   else echo "FAIL audit wrong message for $1: $out"; status=1; fi
@@ -19,4 +19,31 @@ check "sorry" 'theorem probeS : 1 = 2 := by sorry' "uses sorry"
 check "extern" '@[extern "probe_c"] def probeE (n : Nat) : Nat := n' "is @\[extern\]"
 check "implemented_by" 'def probeI (n : Nat) : Nat := n
 @[implemented_by probeI] def probeJ (n : Nat) : Nat := n' "implemented_by"
+# Textual check: Lean-aware lexing (fixtures are generated in a scratch
+# directory, never committed).
+scratch=$(mktemp -d); trap 'rm -rf "$scratch"; rm -f "$probe"' EXIT
+lex() { # description, expected status (0 clean, 1 finding), source
+  printf '%s\n' "$3" > "$scratch/t.lean"
+  python3 -I scripts/audit_source.py "$scratch/t.lean" >/dev/null 2>&1; rc=$?
+  [ "$rc" -eq "$2" ] && echo "PASS textual audit: $1" || { echo "FAIL textual audit: $1 (rc=$rc)"; status=1; }
+}
+lex "block-comment opener in a string does not hide code" 1 'def a := "/-"
+axiom bad : False'
+lex "strings, line comments and nested block comments are ignored" 0 'def b := "sorry" -- sorry
+/- nested /- sorry -/ still -/
+def c := 1'
+lex "interpolation holes are code" 1 'def d := s!"x{(sorry : Nat)}y"'
+lex "character literal holding a quote" 1 "def e := '\"'
+axiom z : True"
+lex "quoted identifiers, name literals and raw strings are not code" 0 'def «sorry» := 1
+def f := `sorry
+def g := r#"sorry"#'
+lex "attribute command and multi-line attributes" 1 'attribute [extern "x"] f'
+lex "multi-line implemented_by" 1 '@[
+  implemented_by g] def h := 1'
+chmod 000 "$scratch/t.lean"
+if [ -r "$scratch/t.lean" ]; then echo "SKIP textual audit: unreadable file (running as a user who can read it)"
+else python3 -I scripts/audit_source.py "$scratch/t.lean" >/dev/null 2>&1; rc=$?
+  [ "$rc" -eq 2 ] && echo "PASS textual audit: unreadable file is a scan failure" || { echo "FAIL textual audit: unreadable file (rc=$rc)"; status=1; }
+fi
 exit $status
