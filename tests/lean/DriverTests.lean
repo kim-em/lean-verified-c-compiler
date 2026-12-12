@@ -1,0 +1,53 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the MIT licence; see LICENSE.
+-/
+import Driver.Args
+
+/-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
+
+open Driver
+
+private def ok (args : List String) : Option Options :=
+  match parse args with | .ok o => some o | .error _ => none
+
+private def rejected (args : List String) : Bool := (ok args).isNone
+
+-- Response-file splitting.
+#guard splitResponse "a b\n  c" == #["a", "b", "c"]
+#guard splitResponse "'a b' \"c d\" e\\ f" == #["a b", "c d", "e f"]
+#guard splitResponse "\"\"" == #[""]
+#guard splitResponse "" == #[]
+
+-- Modes and outputs.
+#guard (ok ["-c", "x.c", "-o", "x.o"]).map (·.mode) == some .compile
+#guard (ok ["-S", "x.c", "-ofoo.s"]).map (·.output) == some (some "foo.s")
+#guard (ok ["-E", "x.c"]).map (·.mode) == some .preprocess
+
+-- Link order is preserved, including -Wl, and -Xlinker.
+#guard (ok ["a.o", "-lm", "b.c", "-Wl,--as-needed", "-Xlinker", "-z", "c.a", "-L", "d"]).map (·.items) ==
+  some #[.input ⟨"a.o", .object⟩, .arg "-lm", .input ⟨"b.c", .c⟩, .arg "-Wl,--as-needed",
+         .arg "-Xlinker", .arg "-z", .input ⟨"c.a", .archive⟩, .arg "-Ld"]
+
+-- -x applies to later inputs only.
+#guard (ok ["a.s", "-x", "c", "b.txt", "-x", "none", "c.s"]).map (·.inputs) ==
+  some #[⟨"a.s", .asm⟩, ⟨"b.txt", .c⟩, ⟨"c.s", .asm⟩]
+
+-- Preprocessor arguments, joined and separate.
+#guard (ok ["-DX=1", "-I", "inc", "-include", "h.h", "-MF", "d.d", "-MD", "x.c"]).map (·.cppArgs) ==
+  some #["-DX=1", "-I", "inc", "-include", "h.h", "-MF", "d.d", "-MD"]
+
+-- Ignored flags do not change semantics.
+#guard (ok ["-Wall", "-Wextra", "-pipe", "-m64", "-w", "x.c"]).map (·.cppArgs) == some #[]
+
+-- Semantics-changing or unsupported flags are rejected, not ignored.
+#guard rejected ["-ffast-math", "x.c"]
+#guard rejected ["-fwrapv", "x.c"]
+#guard rejected ["-funsigned-char", "x.c"]
+#guard rejected ["-shared", "x.c"]
+#guard rejected ["-fPIC", "x.c"]
+#guard rejected ["-O9", "x.c"]
+#guard rejected ["-std=c++17", "x.c"]
+#guard rejected ["-x", "fortran", "x.f"]
+#guard rejected ["-o"]
+#guard rejected ["-fwrapv-pointer", "x.c"]

@@ -1,0 +1,50 @@
+# Sources
+
+Implementers work only from `PLAN.md`, the sources recorded here, the
+companion repositories and this repository (PLAN.md, *Ground rules*).
+A further source is added only for a stated design question, recording its
+edition, the sections used and the purpose. Additions are reviewed like
+code. Individual WG14 papers and textbook chapters are screened too: a
+work whose primary subject is an existing verified C compiler, its memory
+models or systems derived from it is excluded, as is the source code or
+proof script of any existing C compiler, verified compiler or formal C
+semantics.
+
+## Standards
+
+| Work | Edition | Sections used | Purpose |
+|---|---|---|---|
+| ISO/IEC 9899:2011 (C11) | WG14 N1570 (committee draft, April 2011) | all, as needed | the C semantics; cited clause by clause in `docs/C-SEMANTICS.md` |
+| ISO/IEC 9899:2018 (C17) | final draft (WG14 N2176) | all, as needed | C17 differences from C11 |
+| ISO/IEC 9899:2024 (C23) | final draft; WG14 document number recorded when first used | the frontend's C23 subset | C23 features accepted by the frontend |
+| ISO/IEC TS 6010 | the published technical specification; edition recorded when first used | all | pointer provenance model (PNVI-ae-udi) |
+| System V AMD64 psABI | version 1.0 and the current x86-64 psABI repository revision, pinned when first used | calling convention, data layout, code models, relocations | ABI compliance and the target lifting |
+| ELF Handling for Thread-Local Storage | Drepper, the version current when first used | x86-64 sections | TLS access models |
+| System V gABI (ELF) | the current gABI | object files, symbols, relocations, dynamic linking | link model and linked-image check |
+| Intel 64 and IA-32 Architectures SDM | the edition current when first used | instruction descriptions | instruction semantics questions not answered by Kraken |
+| IEEE 754-2019 | 2019 | all | floating point, via `lean-x86-float` |
+| DWARF 5 | DWARF Debugging Information Format, Version 5 | line tables, CFI, location lists | debug information |
+| Companion libraries and Kraken | the pinned commits | documentation and public interfaces | the interfaces this compiler consumes |
+
+## Methods
+
+| Work | Sections used | Purpose |
+|---|---|---|
+| G. D. Plotkin, *A Structural Approach to Operational Semantics* (1981; J. Log. Algebr. Program. 2004) | all | style of the relational semantics |
+| R. Cytron, J. Ferrante, B. K. Rosen, M. N. Wegman, F. K. Zadeck, *Efficiently Computing Static Single Assignment Form and the Control Dependence Graph*, TOPLAS 13(4), 1991 | all | SSA construction |
+| L. George and A. W. Appel, *Iterated Register Coalescing*, TOPLAS 18(3), 1996 | all | coalescing in the register allocator |
+
+## Textbooks
+
+| Work | Purpose |
+|---|---|
+| A. W. Appel, *Modern Compiler Implementation* | general compiler design |
+| S. S. Muchnick, *Advanced Compiler Design and Implementation* | optimisations |
+| K. D. Cooper and L. Torczon, *Engineering a Compiler* | general compiler design, instruction selection |
+| F. Rastello and F. Bouchez Tichadou (eds.), *SSA-based Compiler Design* | SSA middle end and SSA-based register allocation |
+
+Chapters are recorded here as they are used.
+
+## Additions
+
+None yet.
