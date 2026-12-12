@@ -21,7 +21,9 @@ address, saved registers, spills) below the 16-byte-aligned stack pointer,
 and faults if that would reach the guard; the environment calls in with a
 16-byte-aligned stack pointer of its choice below the current one; and,
 whenever it has control, the environment may use (and so clobber) the free
-stack below the current stack pointer.
+stack below the current stack pointer. A returning activation leaves its
+frame overhead holding anything (the compiled code keeps its return
+address and slots there, and those bytes become free stack again).
 The frame overheads, and a pending external call's pad and return address,
 are reserved for the code generator: touching them is undefined (`wrong`).
 
@@ -153,6 +155,13 @@ the mapping unchanged. -/
 def EnvMem (lo sp : Nat) (m mw m' : FMem) : Prop :=
   ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → m' a = mw a)
 
+/-- What a returning activation leaves in memory: its frame overhead
+`[lo, hi)` may hold anything (the compiled code kept its return address,
+saved registers and spills there), with the mapping unchanged; every other
+byte is as before. -/
+def FrameMem (lo hi : Nat) (m m' : FMem) : Prop :=
+  ∀ a, (lo ≤ a ∧ a < hi → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < hi) → m' a = m a)
+
 /-- The highest stack pointer the environment may call in with, from a
 wait state with call stack `stk` and stack pointer `sp`: below a pending
 external call's pad and return address, otherwise `sp`. -/
@@ -186,7 +195,9 @@ inductive Step : FState → Option Event → FState → Prop
       (.run (.loop c body) k env stk m sp)
   | skipEnd {sp₀ k env stk m sp} : Step (.run .skip (.endScope sp₀ k) env stk m sp) none
       (.run .skip k env stk m sp₀)
-  | skipStop {sp₀ lo hi env stk m sp} : Step (.run .skip (.stop sp₀ lo hi) env stk m sp) none (.ret 0 stk m sp₀)
+  /-- Falling off the end returns 0; the frame overhead may hold anything. -/
+  | skipStop {sp₀ lo hi env stk m sp m'} : FrameMem lo hi m m' →
+      Step (.run .skip (.stop sp₀ lo hi) env stk m sp) none (.ret 0 stk m' sp₀)
   | seq {s₁ s₂ k env stk m sp} : Step (.run (.seq s₁ s₂) k env stk m sp) none
       (.run s₁ (.seq s₂ k) env stk m sp)
   | iteT {c s₁ s₂ k env stk m sp} : evalExpr env c ≠ 0 →
@@ -241,8 +252,9 @@ inductive Step : FState → Option Event → FState → Prop
   | callFault {x f args k env stk m sp fn} : findFunc P f = some fn → args.length = fn.params.length →
       frameBase sp < L.stackLo + L.overhead f →
       Step (.run (.call x f args) k env stk m sp) none .fault
-  | ret {e k env stk m sp} :
-      Step (.run (.ret e) k env stk m sp) none (.ret (evalExpr env e) stk m k.base)
+  /-- A return; the frame overhead may hold anything afterwards. -/
+  | ret {e k env stk m sp m'} : FrameMem k.frame.1 k.frame.2 m m' →
+      Step (.run (.ret e) k env stk m sp) none (.ret (evalExpr env e) stk m' k.base)
   | retInternal {v x k env stk m sp} : Step (.ret v (.internal x k env :: stk) m sp) none
       (.run .skip k (env.set x v) stk m sp)
   | ext {x f args k env stk m sp} :

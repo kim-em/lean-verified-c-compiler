@@ -1,0 +1,157 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Spike.CodegenProof.Layout
+import VerifiedCC.Spike.CodegenProof.Instr
+
+/-!
+# Codegen proof: running straight-line code
+
+`Reach I ctl stk Q n s`: every execution of the open process from `run s
+ctl` takes silent steps through states `run · ctl`, faults in the guard
+or reaches a state in `Q`, within `n` steps; while it has not reached `Q`
+it can step, unless `stk` (the source is stuck) holds. The instruction
+lemmas below build it backwards, one instruction at a time.
+-/
+
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Spike.CodegenProof
+
+open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Spike VerifiedCC.Spike.Codegen
+open Kraken (WellFormedLayout Layout)
+
+/-- The image is the laid-out program; every instruction may execute and
+is not intercepted by the boundary. -/
+structure Good (I : Image) (prog : Program) [l : WellFormedLayout prog] : Prop where
+  exe : I.exe = prog.toExecutable
+  exec : ∀ k, k < prog.length →
+    I.perms.exec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf k + .ofNat (l.size k)⟩
+  plain : ∀ k i, prog[k]? = some (.instr i) → ¬ Intercepted I (prog.toExecutable.addrOf k)
+
+/-- `code` sits in `prog` from index `j`. -/
+def At (prog : Program) (j : Nat) (code : List Directive) : Prop :=
+  ∀ i (h : i < code.length), prog[j + i]? = some code[i]
+
+theorem At.nil {prog : Program} {j : Nat} : At prog j [] := fun _ h => absurd h (Nat.not_lt_zero _)
+
+theorem At.append {prog : Program} {j : Nat} {a b : List Directive} :
+    At prog j (a ++ b) ↔ At prog j a ∧ At prog (j + a.length) b := by
+  constructor
+  · intro h
+    refine ⟨fun i hi => by have := h i (by simp; omega); rwa [List.getElem_append_left hi] at this,
+      fun i hi => ?_⟩
+    have := h (a.length + i) (by simp; omega)
+    rw [List.getElem_append_right (by omega)] at this
+    simpa [Nat.add_assoc] using this
+  · intro ⟨ha, hb⟩ i hi
+    by_cases hia : i < a.length
+    · rw [List.getElem_append_left hia]; exact ha i hia
+    · rw [List.getElem_append_right (by omega)]
+      have := hb (i - a.length) (by simp at hi; omega)
+      rwa [show j + a.length + (i - a.length) = j + i by omega] at this
+
+theorem At.cons {prog : Program} {j : Nat} {d : Directive} {cs : List Directive} :
+    At prog j (d :: cs) ↔ prog[j]? = some d ∧ At prog (j + 1) cs := by
+  have := @At.append prog j [d] cs
+  simp only [List.cons_append, List.nil_append, List.length_singleton] at this
+  rw [this]
+  constructor
+  · intro ⟨h1, h2⟩; exact ⟨by simpa using h1 0 (by simp), h2⟩
+  · intro ⟨h1, h2⟩; exact ⟨fun i hi => by simp at hi; subst hi; simpa using h1, h2⟩
+
+theorem At.lt {prog : Program} {j : Nat} {code : List Directive} (h : At prog j code) (hne : code ≠ []) :
+    j + code.length ≤ prog.length := by
+  have := h (code.length - 1) (by cases code <;> simp_all)
+  have : j + (code.length - 1) < prog.length := Classical.byContradiction fun hc => by
+    rw [List.getElem?_eq_none (by omega)] at this; cases this
+  have : code.length ≠ 0 := fun h0 => hne (List.length_eq_zero_iff.mp h0)
+  omega
+
+inductive Reach (I : Image) (ctl : List Ctl) (stk : Prop) (Q : MachineState → Prop) : Nat → MachineState → Prop
+  | done {n s} : Q s → Reach I ctl stk Q n s
+  | step {n s} : (∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧ (t' = .fault ∨ ∃ s', t' = XState.run s' ctl)) →
+      (∀ s', X64.Step I (.run s ctl) none (.run s' ctl) → Reach I ctl stk Q n s') →
+      ((∃ t', X64.Step I (.run s ctl) none t') ∨ stk) → Reach I ctl stk Q (n + 1) s
+
+variable {I : Image} {ctl : List Ctl} {stk : Prop}
+
+theorem Reach.mono {Q Q' : MachineState → Prop} (hQ : ∀ s, Q s → Q' s) {n m : Nat} (hnm : n ≤ m) {s : MachineState}
+    (h : Reach I ctl stk Q n s) : Reach I ctl stk Q' m s := by
+  induction h generalizing m with
+  | done hq => exact .done (hQ _ hq)
+  | @step n s h₁ h₂ h₃ ih =>
+    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    exact .step h₁ (fun s' ht => ih s' ht (by omega)) h₃
+
+theorem Reach.trans {Q R : MachineState → Prop} {n m : Nat} {s : MachineState}
+    (h : Reach I ctl stk Q n s) (hR : ∀ s', Q s' → Reach I ctl stk R m s') : Reach I ctl stk R (n + m) s := by
+  induction h with
+  | done hq => exact (hR _ hq).mono (fun _ h => h) (by omega)
+  | @step n s h₁ h₂ h₃ ih =>
+    rw [show n + 1 + m = (n + m) + 1 by omega]
+    exact .step h₁ (fun s' ht => ih s' ht) h₃
+
+variable {prog : Program} [l : WellFormedLayout prog]
+
+theorem next_pc {k : Nat} {d : Directive} (hk : prog[k]? = some d) :
+    prog.toExecutable.addrOf k + .ofNat (l.size k) = prog.toExecutable.addrOf (k + 1) := by
+  have hc : prog.toExecutable.program[k]? = some {directive := d, size := l.size k} := by
+    simp [Kraken.Layout.apply_getElem?, hk]
+  rw [prog.toExecutable.addrOf_succ hc]
+
+theorem label_pc {k : Nat} {lb : String} (hk : prog[k]? = some (.label lb)) :
+    prog.toExecutable.addrOf (k + 1) = prog.toExecutable.addrOf k := by
+  rw [← next_pc hk]
+  have : l.size k = 0 := by simp [Kraken.Layout.size, hk]
+  rw [this]; simp
+
+theorem size_pos {k : Nat} {i : Instr} (hk : prog[k]? = some (.instr i)) : 0 < l.size k := by
+  simp only [Kraken.Layout.size, hk]; exact l.instrSize_pos k
+
+omit l in
+theorem lt_length {k : Nat} {d : Directive} (hk : prog[k]? = some d) : k < prog.length :=
+  Classical.byContradiction fun h => by rw [List.getElem?_eq_none (by omega)] at hk; cases hk
+
+/-- One instruction, through its effect tree. -/
+theorem Reach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : MachineState} {F : Fault → Prop}
+    (hG : Good I prog) (hk : prog[k]? = some (.instr i)) (hpc : s.pc = prog.toExecutable.addrOf k)
+    (hF : (∀ f, F f → GuardFault I f) ∨ stk)
+    (hw : letI := prog.toExecutable.labels
+      WpF I F (Reach I ctl stk Q n)
+        (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
+          (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
+    Reach I ctl stk Q (n + 1) s := by
+  have hstep : Executable.step I.exe s .done = (letI := prog.toExecutable.labels
+      Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
+        (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
+    rw [hG.exe, step_at hk (size_pos hk) s hpc, hpc, next_pc hk]
+  rw [← hstep] at hw
+  have hni : ¬ Intercepted I s.pc := hpc ▸ hG.plain k i hk
+  refine .step (fun l t' ht => ?_) (fun s' ht => ?_) ?_
+  · obtain ⟨hl, h⟩ := steps_all hni hw l t' ht
+    exact ⟨hl, h.imp id fun ⟨s', h1, _⟩ => ⟨s', h1⟩⟩
+  · obtain ⟨-, h⟩ := steps_all hni hw none _ ht
+    rcases h with h | ⟨s'', h1, h2⟩
+    · cases h
+    · cases h1; exact h2
+  rcases hF with hF | hF
+  · refine Or.inl ?_
+    obtain ⟨o, ho⟩ := Out.exists I.perms (Executable.step I.exe s .done)
+    have hsz : ∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size := by
+      rw [hG.exe, hpc]; exact sized_at hk (size_pos hk)
+    have := WpF.out hw ho
+    match o, this with
+    | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
+    | .fault f, h => exact ⟨_, .guard hni hsz ho (hF f (h.2.1 f rfl))⟩
+    | .unimplemented m, h => exact absurd rfl (h.2.2 m)
+  · exact Or.inr hF
+
+/-- The execute permission for the `k`-th instruction. -/
+theorem Good.perm (hG : Good I prog) {k : Nat} {d : Directive} (hk : prog[k]? = some d) :
+    I.perms.exec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf (k + 1)⟩ := by
+  rw [← next_pc hk]; exact hG.exec k (lt_length hk)
+
+end VerifiedCC.Spike.CodegenProof

@@ -149,4 +149,21 @@ theorem Inv.envMem (hI : Inv ta lo top sp m f) {f₀ f' : FMem}
       · rw [(he a).1 h]; exact hmap a h1 h2
       · rw [(he a).2 h]; exact hI.mapped a h1 h2 }
 
+/-- A returning activation's use of its frame overhead touches no live block. -/
+theorem Inv.frameMem (hI : Inv ta lo top sp m f) {f' : FMem} {x y : Nat} (hc : Clear ta m x y)
+    (he : FrameMem x y f f') : Inv ta lo top sp m f' :=
+  { hI with
+    contents := fun b blk a i hb hal hta hi => by
+      obtain ⟨w, hw, hr⟩ := hI.contents b blk a i hb hal hta hi
+      refine ⟨w, ?_, hr⟩
+      have : ¬ (x ≤ a + i ∧ a + i < y) := by
+        rcases hc b blk a hb hal hta with h | h <;> omega
+      rw [(he (a + i)).2 this, hw]
+    mapped := fun a h1 h2 => by
+      by_cases h : x ≤ a ∧ a < y
+      · rw [(he a).1 h]; exact hI.mapped a h1 h2
+      · rw [(he a).2 h]; exact hI.mapped a h1 h2 }
+
+theorem FrameMem.refl (x y : Nat) (f : FMem) : FrameMem x y f f := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+
 end VerifiedCC.Spike.Bridge

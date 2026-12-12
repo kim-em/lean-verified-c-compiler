@@ -253,10 +253,10 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
           hP (hle.stackRel hS (by omega)), ?_⟩
         have := Step.skipEnd (fm := fm) (P := P) (genv := genv) (b := b) (k := k₀) (env := env) (stk := stk) (m := m)
         rwa [hfa] at this
-    | skipStop =>
+    | skipStop hfm =>
       cases hK with
       | stop h₁ h₂ h₃ hc =>
-        exact Or.inr ⟨_, (.ret (hI.raise hc (by omega) hS.le) h₃ hG (show ValRel ta m (.int 0) 0 from rfl) hS),
+        exact Or.inr ⟨_, (.ret ((hI.frameMem (hc.mono (Nat.le_refl _) h₂) hfm).raise hc (by omega) hS.le) h₃ hG (show ValRel ta m (.int 0) 0 from rfl) hS),
           .skipStop⟩
   | seq s₁ s₂ =>
     cases hst with
@@ -435,12 +435,14 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       | some vs => exact Or.inr ⟨_, .fault, .call hf hv (by rw [mapM_length hv, hlen])⟩
   | ret e =>
     cases hst with
-    | ret =>
+    | ret hfm =>
       cases hv : evalExpr env e with
       | none => exact Or.inl (silent_ub (.memUB hv))
       | some v =>
         have hvw := evalExpr_rel hE e v hv
-        obtain ⟨hI', hle⟩ := freeScopes k hK hI hsp hS.le
+        have hfr := hK.frame
+        obtain ⟨hI', hle⟩ := freeScopes k hK (hI.frameMem (hfr.2.2.2.2.mono (Nat.le_refl _) hfr.2.2.1) hfm)
+          hsp hS.le
         rw [hK.base_eq]
         exact Or.inr ⟨_, .ret hI' (hK.aligned hsp) (hle.globOK hG) (hle.valRel hvw)
           (hle.stackRel hS (Nat.le_refl _)), .ret hv⟩
@@ -471,7 +473,7 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
   cases s with
   | skip =>
     cases hK with
-    | stop => exact Or.inr (Or.inr ⟨_, _, .skipStop⟩)
+    | stop => exact Or.inr (Or.inr ⟨_, _, .skipStop (FrameMem.refl _ _ _)⟩)
     | seq => exact Or.inr (Or.inr ⟨_, _, .skipSeq⟩)
     | loop => exact Or.inr (Or.inr ⟨_, _, .skipLoop⟩)
     | endScope => exact Or.inr (Or.inr ⟨_, _, .skipEnd⟩)
@@ -490,7 +492,7 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
   | intToPtr => exact Or.inr (Or.inr ⟨_, _, .intToPtr⟩)
   | ptrEq => exact Or.inr (Or.inr ⟨_, _, .ptrEq⟩)
   | ext => exact Or.inr (Or.inr ⟨_, _, .ext⟩)
-  | ret => exact Or.inr (Or.inr ⟨_, _, .ret⟩)
+  | ret => exact Or.inr (Or.inr ⟨_, _, .ret (FrameMem.refl _ _ _)⟩)
   | fop x op a b => exact Or.inr (Or.inr ⟨_, _, .fop (fm.eval_permitted _ _ _)⟩)
   | load x c e =>
     by_cases htch : Touches (RunReserved k' stk') (Flat.evalExpr env' e).toNat c.size
