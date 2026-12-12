@@ -432,6 +432,29 @@ inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'
   | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → ExposeFrags m bs m' → ExposeFrags m (b :: bs) m'
 
+/-- Reveal the address of a pointer's block (for an unresolved ambiguous
+pointer, of its second block), without exposing it. -/
+inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
+  | blk {b off m' a} : Reveal m b m' a → RevealPtr m (.blk b off) m'
+  | addr {a} : RevealPtr m (.addr a) m
+  | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'
+
+/-- Reveal the address of the block of every pointer fragment in `bs` that
+is still alive, without exposing it: the bytes then have integer values
+(`intByte`), but no block becomes a candidate for an integer-to-pointer
+conversion. This is how a pointer-typed load of bytes that are not one
+pointer's fragments in order reads them (`Decode.ptrInts`,
+`Decode.ptrIndet`): such a load is not a read of the representation as
+integers, so it exposes nothing (TS 6010: only a pointer-to-integer
+conversion or a read of the representation bytes as integers, before the
+load, exposes). -/
+inductive RevealFrags : Mem → List AByte → Mem → Prop
+  | nil {m} : RevealFrags m [] m
+  | fragLive {m m₁ m₂ p i bs} : LivePtr m (m.norm p) → RevealPtr m (m.norm p) m₁ → RevealFrags m₁ bs m₂ →
+      RevealFrags m (.frag p i :: bs) m₂
+  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → RevealFrags m bs m' → RevealFrags m (.frag p i :: bs) m'
+  | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → RevealFrags m bs m' → RevealFrags m (b :: bs) m'
+
 /-- The integer value of an abstract byte, once its fragments are exposed.
 The fragment of a pointer to a dead object is indeterminate. -/
 def intByte (m : Mem) : AByte → Option (BitVec 8)
@@ -455,12 +478,19 @@ def wholePtr (bs : List AByte) : Option Ptr :=
   | .frag p 0 :: _ => if bs = (List.range 8).map (AByte.frag p) then some p else none
   | _ => none
 
-/-- Decode bytes read as `chunk`, exposing pointer fragments read as integers. -/
+/-- Decode bytes read as `chunk`, exposing pointer fragments read as
+integers (`int`, `indet`). A pointer-typed load exposes nothing. -/
 inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   /-- A pointer copied whole keeps its provenance. -/
   | ptrWhole {bs p} : wholePtr bs = some p → Decode m .ptr bs m (.ptr p)
-  /-- Integer bytes read as a pointer: provenance as for an integer-to-pointer cast. -/
-  | ptrInts {bs m' ints p} : wholePtr bs = none → ExposeFrags m bs m' → intBytes m' bs = some ints →
+  /-- Bytes that are not one pointer's fragments in order, read as a
+  pointer: their integer value, with provenance as for an
+  integer-to-pointer cast of it. The fragments' blocks are revealed but not
+  exposed (`RevealFrags`), so the cast finds only blocks exposed before
+  the load: overwriting part of a pointer to an unexposed object and
+  reloading it gives no access to the object, while a byte-wise copy
+  through character reads (which expose) does. -/
+  | ptrInts {bs m' ints p} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = some ints →
       IntToPtr m' (ofBytes ints) p → Decode m .ptr bs m'.bumpAmb (.ptr p)
   | int {c bs m' ints} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = some ints →
       Decode m c bs m' (.int (ofBytes ints))
@@ -473,9 +503,15 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   whose object has died, read as an integer: every byte is indeterminate
   (so the load and copies of its result are defined, and any other use of
   it is undefined). A pointer read whole keeps its provenance instead
-  (`ptrWhole`). -/
-  | indet {c bs m'} : (c = .ptr → wholePtr bs = none) → ExposeFrags m bs m' → intBytes m' bs = none →
+  (`ptrWhole`); bytes that are not a whole pointer read as a pointer are
+  `ptrIndet`. -/
+  | indet {c bs m'} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = none →
       Decode m c bs m' (if c = .u8 then .undef else .mixed (bs.map m'.intAByte))
+  /-- Bytes that are not a whole pointer, some indeterminate, read as a
+  pointer: the partly indeterminate value of their integer bytes, as for
+  `indet`, but exposing nothing (`RevealFrags`, as for `ptrInts`). -/
+  | ptrIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →
+      Decode m .ptr bs m' (.mixed (bs.map m'.intAByte))
 
 /-- Encode a value stored as `chunk`. `none` if the value does not fit the
 chunk (a type error in the spike language). -/

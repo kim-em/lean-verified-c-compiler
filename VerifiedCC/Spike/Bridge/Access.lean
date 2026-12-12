@@ -149,7 +149,14 @@ theorem Inv.decode (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {b : BlockId} {bl
     have := hrel' i hi; rw [he] at this
     obtain ⟨-, t, ht, -⟩ := this
     exact ⟨t, ht⟩
-  obtain ⟨m₁, hef, hI₁, hg₁, hrev⟩ := Inv.exposeFrags_exists _ hI hwf
+  -- A pointer-typed load reveals the fragments' blocks; any other load exposes them.
+  obtain ⟨m₁, hef₁, hef₂, hI₁, hg₁⟩ : ∃ m₁, (c = .ptr → Mem.RevealFrags m (Mem.getBytes blk off c.size) m₁) ∧
+      (c ≠ .ptr → Mem.ExposeFrags m (Mem.getBytes blk off c.size) m₁) ∧ Inv ta lo top sp m₁ f ∧ Grow m m₁ := by
+    by_cases hc : c = .ptr
+    · obtain ⟨m₁, h, hI₁, hg₁⟩ := Inv.revealFrags_exists _ hI hwf
+      exact ⟨m₁, fun _ => h, fun h' => absurd hc h', hI₁, hg₁⟩
+    · obtain ⟨m₁, h, hI₁, hg₁, -⟩ := Inv.exposeFrags_exists _ hI hwf
+      exact ⟨m₁, fun h' => absurd h' hc, fun _ => h, hI₁, hg₁⟩
   have hle₁ := hg₁.memLe ta 0
   -- Case: a pointer copied whole.
   by_cases hw : c = .ptr ∧ ∃ q, Mem.wholePtr (Mem.getBytes blk off c.size) = some q
@@ -184,33 +191,37 @@ theorem Inv.decode (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {b : BlockId} {bl
         | none => rfl
         | some q => exact absurd ⟨rfl, q, h⟩ hw
       obtain ⟨q, hq⟩ := hI₁.intToPtr_exists (Mem.ofBytes ints)
-      refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn hef hib hq, hI₁.congr rfl rfl rfl rfl,
+      refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn (hef₁ rfl) hib hq, hI₁.congr rfl rfl rfl rfl,
         hle₁.trans (MemLe.ofBlocks rfl), ?_⟩
       exact ⟨_, (hI₁.intToPtr_tgt hq).congr rfl, by simp [Flat.decode]⟩
-    · refine ⟨m₁, .int (Mem.ofBytes ints), .int hc hef hib, hI₁, hle₁, ?_⟩
+    · refine ⟨m₁, .int (Mem.ofBytes ints), .int hc (hef₂ hc) hib, hI₁, hle₁, ?_⟩
       show Flat.decode c ints = Mem.ofBytes ints
       cases c with
       | u8 => exact decode_u8 (by simpa [Mem.Chunk.size] using hl)
       | i64 => rfl
       | ptr => exact absurd rfl hc
   | none =>
-    refine ⟨m₁, _, .indet (fun hc => ?_) hef hib, hI₁, hle₁, ?_⟩
-    · cases hwp : Mem.wholePtr (Mem.getBytes blk off c.size) with
-      | none => rfl
-      | some q => exact absurd ⟨hc, q, hwp⟩ hw
-    · have hmix : c ≠ .u8 → ValRel ta m₁ (.mixed ((Mem.getBytes blk off c.size).map m₁.intAByte))
-          (Flat.decode c ws) := by
-        intro hc
-        have hc8 : c.size = 8 := by cases c <;> simp_all [Mem.Chunk.size]
-        have hdec : Flat.decode c ws = Mem.ofBytes ws := by cases c <;> simp_all [Flat.decode]
-        refine ⟨by simp [Mem.getBytes, hc8], fun i hi => ?_⟩
-        rw [hdec, bytesOf_ofBytes (by omega)]
-        have hix : i < (Mem.getBytes blk off c.size).length := by rw [hxl]; omega
-        have hix' : i < ((Mem.getBytes blk off c.size).map m₁.intAByte).length := by simpa using hix
-        have hiw : i < ws.length := by omega
-        rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hix', Option.getD_some,
-          List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hiw, Option.getD_some, List.getElem_map]
-        exact hI₁.intAByte_rel (hle₁.byteRel (hrel' i hix))
+    have hmix : c ≠ .u8 → ValRel ta m₁ (.mixed ((Mem.getBytes blk off c.size).map m₁.intAByte))
+        (Flat.decode c ws) := by
+      intro hc
+      have hc8 : c.size = 8 := by cases c <;> simp_all [Mem.Chunk.size]
+      have hdec : Flat.decode c ws = Mem.ofBytes ws := by cases c <;> simp_all [Flat.decode]
+      refine ⟨by simp [Mem.getBytes, hc8], fun i hi => ?_⟩
+      rw [hdec, bytesOf_ofBytes (by omega)]
+      have hix : i < (Mem.getBytes blk off c.size).length := by rw [hxl]; omega
+      have hix' : i < ((Mem.getBytes blk off c.size).map m₁.intAByte).length := by simpa using hix
+      have hiw : i < ws.length := by omega
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hix', Option.getD_some,
+        List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hiw, Option.getD_some, List.getElem_map]
+      exact hI₁.intAByte_rel (hle₁.byteRel (hrel' i hix))
+    by_cases hcp : c = .ptr
+    · subst hcp
+      have hwn : Mem.wholePtr (Mem.getBytes blk off Mem.Chunk.ptr.size) = none := by
+        cases h : Mem.wholePtr (Mem.getBytes blk off Mem.Chunk.ptr.size) with
+        | none => rfl
+        | some q => exact absurd ⟨rfl, q, h⟩ hw
+      exact ⟨m₁, _, .ptrIndet hwn (hef₁ rfl) hib, hI₁, hle₁, hmix (by decide)⟩
+    · refine ⟨m₁, _, .indet hcp (hef₂ hcp) hib, hI₁, hle₁, ?_⟩
       by_cases hc : c = .u8
       · subst hc; trivial
       · simp only [hc, ↓reduceIte]; exact hmix hc

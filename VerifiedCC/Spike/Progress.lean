@@ -209,6 +209,19 @@ theorem exposeFrags_pres {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m'
   | fragDead _ _ ih => exact ih
   | other _ _ ih => exact ih
 
+theorem revealPtr_pres {m m' : Mem} {p : Ptr} (h : RevealPtr m p m') : Pres m m' := by
+  cases h with
+  | blk hr => exact reveal_pres hr
+  | addr => exact Pres.refl m
+  | amb hr => exact reveal_pres hr
+
+theorem revealFrags_pres {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : Pres m m' := by
+  induction h with
+  | nil => exact Pres.refl _
+  | fragLive _ hp _ ih => exact (revealPtr_pres hp).trans ih
+  | fragDead _ _ ih => exact ih
+  | other _ _ ih => exact ih
+
 theorem exposeClosure_pres {roots : List Val} {m m' : Mem} (h : ExposeClosure roots m m') : Pres m m' := by
   induction h with
   | done => exact Pres.refl _
@@ -218,9 +231,10 @@ theorem decode_pres {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : De
     Pres m m' := by
   cases h with
   | ptrWhole => exact Pres.refl m
-  | ptrInts _ he _ _ => exact (exposeFrags_pres he).trans (bumpAmb_pres _)
+  | ptrInts _ he _ _ => exact (revealFrags_pres he).trans (bumpAmb_pres _)
   | int _ he _ => exact exposeFrags_pres he
   | indet _ he _ => exact exposeFrags_pres he
+  | ptrIndet _ he _ => exact revealFrags_pres he
 
 theorem load_pres {m m' : Mem} {c : Chunk} {p : Ptr} {v : Val} (h : Load m c p m' v) : Pres m m' := by
   cases h with
