@@ -8,3 +8,5 @@ import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
 import VerifiedCC.Spike.Flat
 import VerifiedCC.Spike.Bridge
+import VerifiedCC.Spike.Bridge.Basic
+import VerifiedCC.Spike.Bridge.Invariant

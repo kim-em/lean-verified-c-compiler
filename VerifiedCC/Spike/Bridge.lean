@@ -59,13 +59,15 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
     ta b = some a → ta b' = some a' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a
   /-- Each object's bytes are mapped and hold its initial value. Initial
   contents are integer bytes, indeterminate bytes, or fragments of pointers
-  to objects. -/
+  to objects, in bounds or one past the end (a pointer to an object that does
+  not exist yet, or far out of bounds, would let the flat and provenance
+  semantics disagree on its address or on comparisons). -/
   contents : ∀ b blk a i, m₀.blocks b = some blk → ta b = some a → i < blk.size →
     ∃ w, f₀ (a + i) = some w ∧ match blk.contents i with
       | .undef => True
       | .int v => v = w
-      | .frag (.blk b' off) j => j < 8 ∧ ∃ a', ta b' = some a' ∧
-          (Mem.bytesOf (BitVec.ofNat 64 (a' + off)))[j]? = some w
+      | .frag (.blk b' off) j => j < 8 ∧ ∃ blk' a', m₀.blocks b' = some blk' ∧ off ≤ blk'.size ∧
+          ta b' = some a' ∧ (Mem.bytesOf (BitVec.ofNat 64 (a' + off)))[j]? = some w
       | .frag _ _ => False
   /-- Globals are where the layout says. -/
   globals : ∀ g, (∀ b, genv g = some b → ∃ a, ta b = some a ∧ L.globalAddr g = some a) ∧
