@@ -153,14 +153,14 @@ theorem ptrAdd_tgt (_hI : Inv ta lo top sp m f) {p p' : Ptr} {t : Nat} {n : BitV
     subst hk; exact ofNat_add_toInt a off n h0
   | ambZero =>
     rw [toInt_eq_zero hk]; exact ⟨t, hp, by simp⟩
-  | @ambUp b₁ b₂ _ blk hb _ h0 h1 =>
+  | @ambUp b₁ b₂ _ _ blk hb _ h0 h1 =>
     obtain ⟨-, blk₂, -, -, hb₂, -, hta, -⟩ := hp
     rw [hb] at hb₂; cases hb₂
     refine ⟨t + k.toNat, ⟨blk, t, hb, hta, by omega, rfl⟩, ?_⟩
     subst hk
     have := ofNat_add_toInt t 0 n (by simp; omega)
     simpa using this
-  | @ambDown b₁ b₂ _ blk hb _ h0 h1 =>
+  | @ambDown b₁ b₂ _ _ blk hb _ h0 h1 =>
     obtain ⟨blk₁, -, a₁, hb₁, -, hta₁, -, rfl, -⟩ := hp
     rw [hb] at hb₁; cases hb₁
     refine ⟨a₁ + ((blk.size : Int) + k).toNat, ⟨blk, a₁, hb, hta₁, by omega, rfl⟩, ?_⟩

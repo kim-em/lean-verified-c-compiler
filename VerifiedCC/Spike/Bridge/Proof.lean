@@ -290,8 +290,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       · obtain ⟨p, m₀, v₀, hp, hL⟩ := hex
         obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
         rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)] at hread
-        obtain ⟨m', v, hL', hI', hg, hv⟩ := hI.load ht ⟨m₀, v₀, hL⟩ hread
-        have hle := hg.memLe ta 0
+        obtain ⟨m', v, hL', hI', hle, hv⟩ := hI.load ht ⟨m₀, v₀, hL⟩ hread
         exact Or.inr ⟨_, .run hI' hsp (hle.globOK hG) (hle.contRel hK hz) ((hle.locRel hE).set hv x)
           hP (hle.stackRel hS (Nat.zero_le _)), .load hp hL'⟩
       · exact Or.inl (silent_ub (.memUB fun p hp ⟨m', v, hL⟩ => hex ⟨p, m', v, hp, hL⟩))
@@ -301,7 +300,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       obtain ⟨i, hi, hr⟩ := htch
       rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)] at hr
       cases hL with
-      | mk hR _ _ => exact hI.resolve_live ht hR hi (run_reserved hK hP hS hr)
+      | mk hR _ _ => exact hI.resolve_live ht.norm hR hi (run_reserved hK hP hS hr)
   | store c e₁ e₂ =>
     cases hst with
     | store _ hw =>
@@ -320,25 +319,28 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       obtain ⟨i, hi, hr⟩ := htch
       rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)] at hr
       cases hs with
-      | mk hR _ _ => exact hI.resolve_live ht hR hi (run_reserved hK hP hS hr)
+      | mk hR _ _ => exact hI.resolve_live ht.norm hR hi (run_reserved hK hP hS hr)
   | ptrAdd x e₁ e₂ =>
     cases hst with
     | ptrAdd =>
-      by_cases hex : ∃ p n p', evalPtr env e₁ = some p ∧ evalInt env e₂ = some n ∧ Mem.PtrAdd m p n.toInt p'
+      by_cases hex : ∃ p n p', evalPtr env e₁ = some p ∧ evalInt env e₂ = some n ∧
+          Mem.PtrAdd m (m.norm p) n.toInt p'
       · obtain ⟨p, n, p', hp, hn, hpa⟩ := hex
         obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
         have hen := evalInt_rel hE hn
-        obtain ⟨t', ht', heq⟩ := hI.ptrAdd_tgt ht hpa
-        exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.ptr p') (Flat.evalExpr env' e₁ + Flat.evalExpr env' e₂) from
-          ⟨t', ht', by rw [hev, hen, heq]⟩) x) hP hS, .ptrAdd hp hn hpa⟩
+        obtain ⟨t', ht', heq⟩ := hI.ptrAdd_tgt ht.norm hpa
+        have hle : MemLe ta ta 0 m (m.commitAdd p n.toInt) := MemLe.ofBlocks (by simp)
+        exact Or.inr ⟨_, .run (hI.congr (by simp) (by simp) (by simp)) hsp (hle.globOK hG) (hle.contRel hK hz)
+          ((hle.locRel hE).set (hle.valRel (show ValRel ta m (.ptr p') (Flat.evalExpr env' e₁ + Flat.evalExpr env' e₂) from
+          ⟨t', ht', by rw [hev, hen, heq]⟩)) x) hP (hle.stackRel hS (Nat.zero_le _)), .ptrAdd hp hn hpa⟩
       · exact Or.inl (silent_ub (.memUB fun p n hp hn ⟨p', h⟩ => hex ⟨p, n, p', hp, hn, h⟩))
   | ptrToInt x e =>
     cases hst with
     | ptrToInt =>
-      by_cases hex : ∃ p, evalPtr env e = some p ∧ Mem.LivePtr m p
+      by_cases hex : ∃ p, evalPtr env e = some p ∧ Mem.LivePtr m (m.norm p)
       · obtain ⟨p, hp, hl⟩ := hex
         obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
-        obtain ⟨m', hpi, hI', hg, -⟩ := hI.ptrToInt_exists ht hl
+        obtain ⟨m', hpi, hI', hg, -⟩ := hI.ptrToInt_exists ht.norm hl
         have hle := hg.memLe ta 0
         exact Or.inr ⟨_, .run hI' hsp (hle.globOK hG) (hle.contRel hK hz)
           ((hle.locRel hE).set (show ValRel ta m' (.int _) _ from hev) x) hP (hle.stackRel hS (Nat.zero_le _)),
@@ -352,17 +354,20 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       | some v =>
         have hev := evalInt_rel hE hv
         obtain ⟨q, hq⟩ := hI.intToPtr_exists v
-        exact Or.inr ⟨_, .run hI hsp hG hK (hE.set (show ValRel ta m (.ptr q) (Flat.evalExpr env' e) from
-          ⟨v.toNat, hI.intToPtr_tgt hq, by rw [hev, ofNat_toNat_bv]⟩) x) hP hS,
+        have hle : MemLe ta ta 0 m m.bumpAmb := MemLe.ofBlocks rfl
+        exact Or.inr ⟨_, .run (m := m.bumpAmb) (hI.congr rfl rfl rfl) hsp (hle.globOK hG) (hle.contRel hK hz)
+          ((hle.locRel hE).set (hle.valRel (show ValRel ta m (.ptr q) (Flat.evalExpr env' e) from
+          ⟨v.toNat, hI.intToPtr_tgt hq, by rw [hev, ofNat_toNat_bv]⟩)) x) hP (hle.stackRel hS (Nat.zero_le _)),
           .intToPtr hv hq⟩
   | ptrEq x e₁ e₂ =>
     cases hst with
     | ptrEq =>
-      by_cases hex : ∃ p q r, evalPtr env e₁ = some p ∧ evalPtr env e₂ = some q ∧ Mem.PtrEq m p q r
+      by_cases hex : ∃ p q r, evalPtr env e₁ = some p ∧ evalPtr env e₂ = some q ∧
+          Mem.PtrEq m (m.norm p) (m.norm q) r
       · obtain ⟨p, q, r, hp, hq, hr⟩ := hex
         obtain ⟨t₁, ht₁, he₁⟩ := evalPtr_rel hE hp
         obtain ⟨t₂, ht₂, he₂⟩ := evalPtr_rel hE hq
-        have hr' := hI.ptrEq ht₁ ht₂ hr
+        have hr' := hI.ptrEq ht₁.norm ht₂.norm hr
         refine Or.inr ⟨_, .run hI hsp hG hK (hE.set ?_ x) hP hS, .ptrEq hp hq hr'⟩
         show (if Flat.evalExpr env' e₁ = Flat.evalExpr env' e₂ then 1 else 0) =
           (if decide (t₁ = t₂) = true then 1 else 0)

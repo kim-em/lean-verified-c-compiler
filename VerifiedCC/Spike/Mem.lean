@@ -14,7 +14,8 @@ trial. Its design, in brief:
   contents, a lifetime, and two flags. Pointer values carry provenance
   (ISO/IEC TS 6010, PNVI-ae-udi): a block identifier and an offset, or no
   provenance and a bare address, or (for the "user-disambiguation" case)
-  a pair of adjacent blocks.
+  a pair of adjacent blocks with an ambiguity identifier; memory records
+  which block the first use that tells them apart picked.
 * **Addresses are revealed lazily.** Every object has an address in TS
   6010. Here the address is chosen only when it is first needed: when the
   pointer is converted to an integer, its representation bytes are read as
@@ -55,8 +56,11 @@ inductive Ptr where
   | addr (a : BitVec 64)
   /-- TS 6010 user disambiguation: an integer-to-pointer conversion of an
   address that is one past the end of exposed block `b₁` and the start of
-  exposed block `b₂`. The first use that tells them apart picks one. -/
-  | amb (b₁ b₂ : BlockId)
+  exposed block `b₂`. The first use that tells them apart picks one, and
+  memory records the pick under the ambiguity identifier `i` (one per
+  conversion; copies of the value share it), so every later use, of this
+  value or of any copy, agrees (`Mem.norm`). -/
+  | amb (b₁ b₂ : BlockId) (i : Nat)
   deriving DecidableEq, Repr, Inhabited
 
 /-- Abstract bytes. -/
@@ -98,10 +102,16 @@ structure Mem where
   next : BlockId
   /-- Logical clock, advanced by every allocation and deallocation. -/
   clock : Nat
+  /-- The provenance picked for the ambiguous pointers of each ambiguity
+  identifier: `some false` for the first block, `some true` for the second,
+  `none` while no use has told them apart. -/
+  ambChoice : Nat → Option Bool := fun _ => none
+  /-- The next fresh ambiguity identifier. -/
+  ambNext : Nat := 0
 
 namespace Mem
 
-def empty : Mem := ⟨fun _ => none, 0, 0⟩
+def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0 }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
@@ -117,6 +127,41 @@ def free (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { (m.update b { blk with alive := false, died := some m.clock }) with clock := m.clock + 1 }
 
 def isAlive (m : Mem) (b : BlockId) : Prop := ∃ blk, m.blocks b = some blk ∧ blk.alive
+
+/-- The size of block `b` (`0` if it does not exist). -/
+def blockSize (m : Mem) (b : BlockId) : Nat :=
+  match m.blocks b with
+  | some blk => blk.size
+  | none => 0
+
+/-- A pointer value as memory currently interprets it: an ambiguous pointer
+whose ambiguity has been resolved is the pointer it was resolved to (one
+past the end of `b₁`, or the start of `b₂`). Every operation on pointer
+values goes through `norm`; the operations below on an `amb` pointer are
+those of an unresolved one. -/
+def norm (m : Mem) : Ptr → Ptr
+  | .amb b₁ b₂ i => match m.ambChoice i with
+    | some false => .blk b₁ (m.blockSize b₁)
+    | some true => .blk b₂ 0
+    | none => .amb b₁ b₂ i
+  | p => p
+
+/-- Record that a use of `p` told its ambiguity apart, picking the second
+block (`second = true`) or the first. Nothing changes if `p` is not
+ambiguous or its ambiguity is already resolved. -/
+def commit (m : Mem) (p : Ptr) (second : Bool) : Mem :=
+  match p with
+  | .amb _ _ i => if m.ambChoice i = none then
+      { m with ambChoice := fun j => if j = i then some second else m.ambChoice j } else m
+  | _ => m
+
+/-- Pointer arithmetic by `k` on an ambiguous pointer picks the second block
+if `k > 0` and the first if `k < 0`; adding `0` picks nothing. -/
+def commitAdd (m : Mem) (p : Ptr) (k : Int) : Mem :=
+  if k = 0 then m else m.commit p (decide (0 < k))
+
+/-- Allocate a fresh ambiguity identifier (`ambNext`). -/
+def bumpAmb (m : Mem) : Mem := { m with ambNext := m.ambNext + 1 }
 
 /-- The lifetimes of two blocks overlap (`b₁` alive now, `b₂` alive at
 some point while `b₁` has been). -/
@@ -151,7 +196,7 @@ def ptrAddr (m : Mem) : Ptr → Option Nat
     | some blk => if blk.alive then blk.addr.map (· + off) else none
     | none => none
   | .addr a => some a.toNat
-  | .amb _ b₂ => match m.blocks b₂ with
+  | .amb _ b₂ _ => match m.blocks b₂ with
     | some blk => if blk.alive then blk.addr else none
     | none => none
 
@@ -161,7 +206,7 @@ indeterminate (C11 6.2.4p2). -/
 def LivePtr (m : Mem) : Ptr → Prop
   | .blk b _ => m.isAlive b
   | .addr _ => True
-  | .amb _ b₂ => m.isAlive b₂
+  | .amb _ b₂ _ => m.isAlive b₂
 
 /-- Pointer-to-integer conversion (C11 6.3.2.3p6; TS 6010: exposes the
 provenance). -/
@@ -169,7 +214,7 @@ inductive PtrToInt (m : Mem) : Ptr → Mem → BitVec 64 → Prop
   | blk {b off m' a blk} : m.blocks b = some blk → off ≤ blk.size → Expose m b m' a →
       PtrToInt m (.blk b off) m' (BitVec.ofNat 64 (a + off))
   | addr {a} : PtrToInt m (.addr a) m a
-  | amb {b₁ b₂ m' a} : Expose m b₂ m' a → PtrToInt m (.amb b₁ b₂) m' (BitVec.ofNat 64 a)
+  | amb {b₁ b₂ i m' a} : Expose m b₂ m' a → PtrToInt m (.amb b₁ b₂ i) m' (BitVec.ofNat 64 a)
 
 /-- `b` is an exposed live block whose range, including one past the end,
 contains address `v`. -/
@@ -178,24 +223,28 @@ def Cand (m : Mem) (v : Nat) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
 
 /-- Integer-to-pointer conversion (TS 6010, PNVI-ae-udi): the result has
 the provenance of the unique exposed live block containing the address,
-or is ambiguous between two adjacent ones, or has empty provenance. -/
+or is ambiguous between two adjacent ones (with the fresh ambiguity
+identifier `m.ambNext`; the conversion then advances it, `bumpAmb`), or
+has empty provenance. -/
 inductive IntToPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
   | none : (∀ b blk a, ¬ Cand m v.toNat b blk a) → IntToPtr m v (.addr v)
   | one {b blk a} : Cand m v.toNat b blk a → (∀ b' blk' a', Cand m v.toNat b' blk' a' → b' = b) →
       IntToPtr m v (.blk b (v.toNat - a))
   | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : Cand m v.toNat b₁ blk₁ a₁ → Cand m v.toNat b₂ blk₂ a₂ →
-      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂)
+      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)
 
 /-- Pointer arithmetic `p + k` (C11 6.5.6p8: the result must stay within
-the object or one past its end; otherwise undefined). -/
+the object or one past its end; otherwise undefined). On an unresolved
+ambiguous pointer a nonzero `k` tells the blocks apart (`commitAdd`
+records the pick). -/
 inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
   | blk {b : BlockId} {off : Nat} {k : Int} {blk} : m.blocks b = some blk → blk.alive → 0 ≤ (off : Int) + k →
       (off : Int) + k ≤ blk.size → PtrAdd m (.blk b off) k (.blk b ((off : Int) + k).toNat)
-  | ambZero {b₁ b₂} : m.isAlive b₂ → PtrAdd m (.amb b₁ b₂) 0 (.amb b₁ b₂)
-  | ambUp {b₁ b₂ : BlockId} {k : Int} {blk} : m.blocks b₂ = some blk → blk.alive → 0 < k → k ≤ blk.size →
-      PtrAdd m (.amb b₁ b₂) k (.blk b₂ k.toNat)
-  | ambDown {b₁ b₂ : BlockId} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
-      PtrAdd m (.amb b₁ b₂) k (.blk b₁ ((blk.size : Int) + k).toNat)
+  | ambZero {b₁ b₂ i} : m.isAlive b₂ → PtrAdd m (.amb b₁ b₂ i) 0 (.amb b₁ b₂ i)
+  | ambUp {b₁ b₂ i} {k : Int} {blk} : m.blocks b₂ = some blk → blk.alive → 0 < k → k ≤ blk.size →
+      PtrAdd m (.amb b₁ b₂ i) k (.blk b₂ k.toNat)
+  | ambDown {b₁ b₂ i} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
+      PtrAdd m (.amb b₁ b₂ i) k (.blk b₁ ((blk.size : Int) + k).toNat)
   | addrZero {a} : PtrAdd m (.addr a) 0 (.addr a)
 
 /-- The block and offset of a pointer, as far as equality is concerned. -/
@@ -258,8 +307,10 @@ empty provenance). -/
 inductive Resolve (m : Mem) : Ptr → Nat → BlockId → Nat → Prop
   | blk {b off n blk} : m.blocks b = some blk → blk.alive → off + n ≤ blk.size → off % n = 0 →
       Resolve m (.blk b off) n b off
-  | amb {b₁ b₂ n blk} : m.blocks b₂ = some blk → blk.alive → n ≤ blk.size →
-      Resolve m (.amb b₁ b₂) n b₂ 0
+  /-- An access through an unresolved ambiguous pointer can only be to
+  `b₂` (it picks `b₂`, recorded by `Load` and `Store`). -/
+  | amb {b₁ b₂ i n blk} : m.blocks b₂ = some blk → blk.alive → n ≤ blk.size →
+      Resolve m (.amb b₁ b₂ i) n b₂ 0
 
 /-! ### Bytes, loads and stores -/
 
@@ -288,16 +339,16 @@ def setBytes (blk : Block) (off : Nat) (bs : List AByte) : Block :=
 reading a pointer's representation as integers exposes it (TS 6010). -/
 inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | nil {m} : ExposeFrags m [] m
-  | fragLive {m m₁ m₂ p i bs v} : LivePtr m p → PtrToInt m p m₁ v → ExposeFrags m₁ bs m₂ →
+  | fragLive {m m₁ m₂ p i bs v} : LivePtr m (m.norm p) → PtrToInt m (m.norm p) m₁ v → ExposeFrags m₁ bs m₂ →
       ExposeFrags m (.frag p i :: bs) m₂
-  | fragDead {m m' p i bs} : ¬ LivePtr m p → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'
+  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'
   | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → ExposeFrags m bs m' → ExposeFrags m (b :: bs) m'
 
 /-- The integer value of an abstract byte, once its fragments are exposed.
 The fragment of a pointer to a dead object is indeterminate. -/
 def intByte (m : Mem) : AByte → Option (BitVec 8)
   | .int v => some v
-  | .frag p i => (m.ptrAddr p).map fun a => (bytesOf (BitVec.ofNat 64 a)).getD i 0
+  | .frag p i => (m.ptrAddr (m.norm p)).map fun a => (bytesOf (BitVec.ofNat 64 a)).getD i 0
   | .undef => none
 
 /-- The bytes of `bs` as integers, if none is indeterminate. -/
@@ -315,7 +366,7 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   | ptrWhole {bs p} : wholePtr bs = some p → Decode m .ptr bs m (.ptr p)
   /-- Integer bytes read as a pointer: provenance as for an integer-to-pointer cast. -/
   | ptrInts {bs m' ints p} : wholePtr bs = none → ExposeFrags m bs m' → intBytes m' bs = some ints →
-      IntToPtr m' (ofBytes ints) p → Decode m .ptr bs m' (.ptr p)
+      IntToPtr m' (ofBytes ints) p → Decode m .ptr bs m'.bumpAmb (.ptr p)
   | int {c bs m' ints} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = some ints →
       Decode m c bs m' (.int (ofBytes ints))
   /-- Any indeterminate byte makes the value read indeterminate. -/
@@ -331,15 +382,16 @@ def encode : Chunk → Val → Option (List AByte)
   | c, .undef => some (List.replicate c.size .undef)
   | _, _ => none
 
-/-- Load (C11 6.5.3.2p4). -/
+/-- Load (C11 6.5.3.2p4). An access through an unresolved ambiguous pointer
+picks its second block. -/
 inductive Load (m : Mem) (c : Chunk) (p : Ptr) : Mem → Val → Prop
-  | mk {b off blk m' v} : Resolve m p c.size b off → m.blocks b = some blk →
-      Decode m c (getBytes blk off c.size) m' v → Load m c p m' v
+  | mk {b off blk m' v} : Resolve m (m.norm p) c.size b off → m.blocks b = some blk →
+      Decode (m.commit p true) c (getBytes blk off c.size) m' v → Load m c p m' v
 
 /-- Store. -/
 inductive Store (m : Mem) (c : Chunk) (p : Ptr) (v : Val) : Mem → Prop
-  | mk {b off blk bs} : Resolve m p c.size b off → m.blocks b = some blk → encode c v = some bs →
-      Store m c p v (m.update b (setBytes blk off bs))
+  | mk {b off blk bs} : Resolve m (m.norm p) c.size b off → m.blocks b = some blk → encode c v = some bs →
+      Store m c p v ((m.commit p true).update b (setBytes blk off bs))
 
 end Mem
 

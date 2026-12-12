@@ -33,10 +33,25 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 
 ### Provenance: TS 6010 PNVI-ae-udi
 Pointer values are `blk b off` (provenance `b`), `addr a` (empty
-provenance), or `amb b₁ b₂` (an integer-to-pointer cast of an address one
+provenance), or `amb b₁ b₂ i` (an integer-to-pointer cast of an address one
 past the end of exposed `b₁` and at the start of exposed `b₂`; the first
 use that distinguishes them picks one). Pointer-to-integer conversion
 exposes; integer-to-pointer conversion finds exposed live blocks only.
+
+*First use picks one.* Each cast that yields an ambiguous pointer takes a
+fresh ambiguity identifier `i` (`Mem.ambNext`); the value carries it, and
+copies of the value (whole-pointer loads and stores, assignments) share it.
+Memory records the pick (`Mem.ambChoice i`). The uses that tell `b₁` and
+`b₂` apart are pointer arithmetic by a nonzero offset (positive picks `b₂`,
+negative picks `b₁`) and accesses (only `b₂` can be accessed, so an access
+picks `b₂`); they record the pick if none is recorded (`Mem.commit`). Every
+operation first interprets a pointer value through `Mem.norm`, which turns
+a resolved `amb` into `blk b₁ (size b₁)` or `blk b₂ 0`, so later uses of
+the value and of all its copies agree with the first. Comparison and
+pointer-to-integer conversion do not tell the blocks apart (both have the
+same address) and pick nothing. Simplification: an unresolved ambiguous
+pointer counts as live while `b₂` is (an unresolved one whose `b₂` has died
+is treated as dangling, even if `b₁` is alive).
 
 ### Addresses are revealed lazily
 Every object has an address (TS 6010), but the semantics chooses it only
@@ -193,3 +208,8 @@ Review of the spike (PR #6):
   when the first size is not a multiple of 8, so refinement accepted a
   comparison result no placement produces. It now asks for a valid
   placement; the bridge shows the target's own placement is one.
+* An ambiguous pointer did not remember which block its first
+  distinguishing use picked, so a copy could later pick the other one. Casts
+  now allocate an ambiguity identifier, and memory records the pick
+  (`Mem.ambChoice`, `Mem.norm`). The bridge is unaffected beyond plumbing:
+  both readings of an ambiguous pointer have the same target address.

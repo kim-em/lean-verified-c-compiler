@@ -46,7 +46,7 @@ ambiguous pointer names two adjacent exposed blocks. -/
 def PtrTgt : Ptr → Nat → Prop
   | .blk b off, t => ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ off ≤ blk.size ∧ t = a + off
   | .addr a, t => t = a.toNat
-  | .amb b₁ b₂, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
+  | .amb b₁ b₂ _, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
       ta b₁ = some a₁ ∧ ta b₂ = some t ∧ t = a₁ + blk₁.size ∧ blk₁.exposed = true ∧ blk₂.exposed = true
 
 def ValRel : Val → BitVec 64 → Prop
@@ -245,7 +245,7 @@ theorem ptrTgt (h : MemLe ta ta' lo m m') {p : Ptr} {t : Nat} (hp : PtrTgt ta m 
     obtain ⟨blk', hb', hs, -⟩ := h.blk b blk hb
     exact ⟨blk', a, hb', by rw [h.ta_eq b (by simp [hb]), hta], by omega, rfl⟩
   | addr a => exact hp
-  | amb b₁ b₂ =>
+  | amb b₁ b₂ _ =>
     obtain ⟨blk₁, blk₂, a₁, h₁, h₂, hta₁, hta₂, rfl, he₁, he₂⟩ := hp
     obtain ⟨blk₁', h₁', hs₁, he₁'⟩ := h.blk b₁ blk₁ h₁
     obtain ⟨blk₂', h₂', -, he₂'⟩ := h.blk b₂ blk₂ h₂
@@ -299,6 +299,54 @@ theorem globOK (h : MemLe ta ta' lo m m') {genv : String → Option BlockId} {L 
   obtain ⟨blk', h₁', -⟩ := h.blk b blk h₁
   exact ⟨blk', a, h₁', by rw [h.ta_eq b (by simp [h₁]), h₂], h₃⟩
 
+/-- Memories with the same blocks (they differ only in the bookkeeping of
+ambiguous pointers). -/
+theorem ofBlocks {ta : TA} {lo : Nat} {m m' : Mem} (h : m'.blocks = m.blocks) : MemLe ta ta lo m m' where
+  ta_eq _ _ := rfl
+  blk b blk hb := ⟨blk, by rw [h]; exact hb, rfl, id⟩
+  alive b blk _ hb ha _ _ := ⟨blk, by rw [h]; exact hb, ha⟩
+  back b blk' _ hb ha _ := Or.inl ⟨blk', by rw [← h]; exact hb, ha⟩
+
 end MemLe
+
+/-- The invariant depends on the memory only through its blocks, `next` and `clock`. -/
+theorem Inv.congr {ta : TA} {lo top sp : Nat} {m m' : Mem} {f : FMem} (hI : Inv ta lo top sp m f)
+    (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) (hc : m'.clock = m.clock) : Inv ta lo top sp m' f := by
+  obtain ⟨B, N, C, A, X⟩ := m
+  obtain ⟨B', N', C', A', X'⟩ := m'
+  simp only at hb hn hc; subst hb hn hc
+  exact ⟨hI.1, hI.2, hI.3, hI.4, hI.5, hI.6, hI.7, hI.8, hI.9, hI.10, hI.11, hI.12, hI.13⟩
+
+/-- A resolved ambiguous pointer has the target address of the unresolved one. -/
+theorem PtrTgt.norm {ta : TA} {m : Mem} {p : Ptr} {t : Nat} (h : PtrTgt ta m p t) : PtrTgt ta m (m.norm p) t := by
+  cases p with
+  | amb b₁ b₂ i =>
+    obtain ⟨blk₁, blk₂, a₁, h₁, h₂, hta₁, hta₂, rfl, -, -⟩ := id h
+    simp only [Mem.norm]
+    split
+    · exact ⟨blk₁, a₁, h₁, hta₁, by simp [Mem.blockSize, h₁], by simp [Mem.blockSize, h₁]⟩
+    · exact ⟨blk₂, a₁ + blk₁.size, h₂, hta₂, Nat.zero_le _, rfl⟩
+    · exact h
+  | _ => exact h
+
+/-- The relations depend on the memory only through its blocks. -/
+theorem PtrTgt.congr {ta : TA} {m m' : Mem} (h : m'.blocks = m.blocks) {p : Ptr} {t : Nat}
+    (hp : PtrTgt ta m p t) : PtrTgt ta m' p t := (MemLe.ofBlocks (lo := 0) h).ptrTgt hp
+
+@[simp] theorem Mem.commit_blocks (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).blocks = m.blocks := by
+  unfold Mem.commit; split <;> (try split) <;> rfl
+@[simp] theorem Mem.commit_next (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).next = m.next := by
+  unfold Mem.commit; split <;> (try split) <;> rfl
+@[simp] theorem Mem.commit_clock (m : Mem) (p : Ptr) (c : Bool) : (m.commit p c).clock = m.clock := by
+  unfold Mem.commit; split <;> (try split) <;> rfl
+@[simp] theorem Mem.commitAdd_blocks (m : Mem) (p : Ptr) (k : Int) : (m.commitAdd p k).blocks = m.blocks := by
+  unfold Mem.commitAdd; split <;> simp
+@[simp] theorem Mem.commitAdd_next (m : Mem) (p : Ptr) (k : Int) : (m.commitAdd p k).next = m.next := by
+  unfold Mem.commitAdd; split <;> simp
+@[simp] theorem Mem.commitAdd_clock (m : Mem) (p : Ptr) (k : Int) : (m.commitAdd p k).clock = m.clock := by
+  unfold Mem.commitAdd; split <;> simp
+@[simp] theorem Mem.bumpAmb_blocks (m : Mem) : m.bumpAmb.blocks = m.blocks := rfl
+@[simp] theorem Mem.bumpAmb_next (m : Mem) : m.bumpAmb.next = m.next := rfl
+@[simp] theorem Mem.bumpAmb_clock (m : Mem) : m.bumpAmb.clock = m.clock := rfl
 
 end VerifiedCC.Spike.Bridge
