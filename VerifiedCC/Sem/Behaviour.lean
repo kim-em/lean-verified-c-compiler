@@ -110,8 +110,10 @@ structure BSim (T : LTS τ ε) (S : LTS σ ε) where
   R : Nat → τ → σ → Prop
   /-- Target termination is matched by source termination. -/
   final : ∀ {i t s}, R i t s → T.final t → SilentUB S s ∨ ∃ s', Star S s [] s' ∧ S.final s'
-  /-- The target never gets stuck, and never reaches UB, unless the source silently reaches UB. -/
-  progress : ∀ {i t s}, R i t s → ¬ T.final t → SilentUB S s ∨ ¬ T.ub t ∧ ∃ l t', T.step t l t'
+  /-- The target reaches UB only if the source silently does. -/
+  ub : ∀ {i t s}, R i t s → T.ub t → SilentUB S s
+  /-- The target never gets stuck unless the source silently reaches UB. -/
+  progress : ∀ {i t s}, R i t s → ¬ T.final t → SilentUB S s ∨ ∃ l t', T.step t l t'
   /-- Each target step is matched. -/
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
     SilentUB S s ∨ ∃ i' s', R i' t' s' ∧
