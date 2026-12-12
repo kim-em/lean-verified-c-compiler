@@ -188,4 +188,40 @@ theorem expr_reach (hG : Good I prog) (c : Ctx) (env : Flat.FLocals) :
       rw [← hr1]
       exact (hs1.store_temp htd _ hold).trans (hb4.mono (Nat.le_succ _))
 
+/-- The code of an expression starts with an instruction. -/
+theorem expr_head {c : Ctx} {dd : Nat} {e : Expr} {code : Code} (h : expr c dd e = .ok code) :
+    ∃ i, code[0]? = some (.instr i) := by
+  induction e generalizing dd code with
+  | const v => simp only [expr] at h; cases pure_ok h; exact ⟨_, rfl⟩
+  | var x =>
+    simp only [expr] at h
+    obtain ⟨off, -, h⟩ := bind_ok h; cases pure_ok h; exact ⟨_, rfl⟩
+  | binop op a b iha ihb =>
+    simp only [expr] at h
+    obtain ⟨ca, hca, h⟩ := bind_ok h
+    obtain ⟨cb, -, h⟩ := bind_ok h
+    cases pure_ok h
+    obtain ⟨i, hi⟩ := iha hca
+    have : 0 < ca.length := by
+      cases ca with
+      | nil => simp at hi
+      | cons => simp
+    exact ⟨i, by simp only [List.append_assoc]; rw [List.getElem?_append_left this]; exact hi⟩
+
+omit l in
+theorem expr_at {c : Ctx} {dd : Nat} {e : Expr} {code rest : Code} {j : Nat} (h : expr c dd e = .ok code)
+    (hat : At prog j (code ++ rest)) : ∃ i, prog[j]? = some (.instr i) := by
+  obtain ⟨i, hi⟩ := expr_head h
+  have : 0 < code.length := by
+    cases code with
+    | nil => simp at hi
+    | cons => simp
+  exact ⟨i, by simpa using hat.get (i := 0) (by rw [List.getElem?_append_left this]; exact hi)⟩
+
+theorem expr_len {c : Ctx} {dd : Nat} {e : Expr} {code : Code} (h : expr c dd e = .ok code) : 0 < code.length := by
+  obtain ⟨i, hi⟩ := expr_head h
+  cases code with
+  | nil => simp at hi
+  | cons => simp
+
 end VerifiedCC.Spike.CodegenProof
