@@ -11,3 +11,4 @@ import VerifiedCC.Spike.Bridge
 import VerifiedCC.Spike.Bridge.Basic
 import VerifiedCC.Spike.Bridge.Invariant
 import VerifiedCC.Spike.Bridge.Lemmas
+import VerifiedCC.Spike.Bridge.Ops

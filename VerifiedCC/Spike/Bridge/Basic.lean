@@ -59,6 +59,50 @@ theorem toInt_eq_zero {n : BitVec 64} (h : n.toInt = 0) : n = 0 := by
 
 /-! ### `mapM` over lists -/
 
+/-- Two lists related elementwise. -/
+inductive LRel {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | nil : LRel R [] []
+  | cons {a b as bs} : R a b → LRel R as bs → LRel R (a :: as) (b :: bs)
+
+theorem LRel.imp {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b → S a b) {as : List α} {bs : List β}
+    (hr : LRel R as bs) : LRel S as bs := by
+  induction hr with
+  | nil => exact .nil
+  | cons hab _ ih => exact .cons (h _ _ hab) ih
+
+theorem LRel.length_eq {α β : Type} {R : α → β → Prop} {as : List α} {bs : List β} (hr : LRel R as bs) :
+    as.length = bs.length := by
+  induction hr with
+  | nil => rfl
+  | cons _ _ ih => simp [ih]
+
+/-- Counting: removing an element from a filter shortens it. -/
+theorem filter_length_le {α : Type} (p q : α → Bool) :
+    ∀ l : List α, (∀ x ∈ l, q x = true → p x = true) → (l.filter q).length ≤ (l.filter p).length
+  | [], _ => Nat.le_refl _
+  | y :: l, h => by
+    have ih := filter_length_le p q l fun x hx => h x (by simp [hx])
+    cases hq : q y <;> cases hp : p y <;> simp [hq, hp]
+    · exact ih
+    · omega
+    · simp [h y (by simp) hq] at hp
+    · exact ih
+
+theorem filter_length_lt {α : Type} (p q : α → Bool) :
+    ∀ l : List α, (∀ x ∈ l, q x = true → p x = true) → ∀ x₀ ∈ l, p x₀ = true → q x₀ = false →
+      (l.filter q).length < (l.filter p).length
+  | [], _, _, hx, _, _ => by simp at hx
+  | y :: l, h, x₀, hx, hpx, hqx => by
+    have hle := filter_length_le p q l fun x hx => h x (by simp [hx])
+    rcases List.mem_cons.1 hx with rfl | hx
+    · simp [hpx, hqx]; omega
+    · have ih := filter_length_lt p q l (fun x hx => h x (by simp [hx])) x₀ hx hpx hqx
+      cases hq : q y <;> cases hp : p y <;> simp [hq, hp]
+      · omega
+      · omega
+      · simp [h y (by simp) hq] at hp
+      · omega
+
 theorem mapM_eq_some_iff {α β : Type} (g : α → Option β) :
     ∀ (l : List α) (bs : List β), l.mapM g = some bs ↔
       ∃ h : bs.length = l.length, ∀ i (hi : i < l.length), g l[i] = some (bs[i]'(h ▸ hi))
