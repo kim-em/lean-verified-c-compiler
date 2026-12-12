@@ -41,7 +41,9 @@ bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
 A fault is a permitted outcome only for an access in the stack guard,
 `[guardLo, stackLo)`, which is unmapped (PLAN.md, *Finite stack*). Every
 other fault, an unimplemented instruction, a jump to an address with no
-directive, and a broken calling convention leave the machine stuck.
+sized directive, and a broken calling convention leave the machine stuck.
+Requiring a sized directive at `pc` rules out silent stuttering: Kraken's
+step at an address holding only labels returns the same state.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
 describe; that document and the definitions it describes wait for human
@@ -160,10 +162,10 @@ def load64 (m : DataMem) (a : Nat) : Option (BitVec 64) :=
 
 inductive Step (I : Image) : XState → Option Event → XState → Prop
   /-- One instruction of the unit. -/
-  | exec {s ctl s'} : ¬ Intercepted I s.pc → I.exe.directivesAtAddress s.pc ≠ [] →
+  | exec {s ctl s'} : ¬ Intercepted I s.pc → (∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size) →
       Out I.perms (Executable.step I.exe s .done) (.next s') →
       Step I (.run s ctl) none (.run s' ctl)
-  | guard {s ctl f} : ¬ Intercepted I s.pc → I.exe.directivesAtAddress s.pc ≠ [] →
+  | guard {s ctl f} : ¬ Intercepted I s.pc → (∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size) →
       Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/
