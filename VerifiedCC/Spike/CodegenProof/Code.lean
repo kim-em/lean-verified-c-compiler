@@ -43,7 +43,7 @@ inductive CodeK (prog : Program) (exts : List (String × Nat)) : Ctx → Flat.FC
   | seq {c s k sp j j'} : SAt prog exts c s j j' → CodeK prog exts c k sp j' → CodeK prog exts c (.seq s k) sp j
   | loop {c e b k sp j j'} : SAt prog exts c (.loop e b) j j' → CodeK prog exts c k sp j' →
       CodeK prog exts c (.loop e b k) sp j
-  | endScope {c sz k sp j} : 0 < sz → prog[j]? = some (i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat sz))))) →
+  | endScope {c sz k sp j} : 0 < sz → sz % 8 = 0 → prog[j]? = some (i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat sz))))) →
       CodeK prog exts c k (sp + sz) (j + 1) → CodeK prog exts (c.grow sz) (.endScope (sp + sz) k) sp j
   | stop {c sp' sp j} : c.depth = 0 → At prog j (movRaxImm 0 :: retSeq c) →
       CodeK prog exts c (.stop sp' sp (sp + c.fi.overhead)) sp j
@@ -58,7 +58,7 @@ theorem CodeK.frame {prog : Program} {exts : List (String × Nat)} {c : Ctx} {k 
   induction h with
   | goto _ _ _ ih | label _ _ ih => exact ih
   | seq _ _ ih | loop _ _ ih => exact ih
-  | endScope _ _ _ ih =>
+  | endScope _ _ _ _ ih =>
     simp only [Flat.FCont.frame, Ctx.grow_depth, Ctx.grow_fi] at ih ⊢; omega
   | stop h0 _ => simp [Flat.FCont.frame, h0]
 
