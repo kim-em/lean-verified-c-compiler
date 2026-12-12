@@ -318,16 +318,27 @@ two modes:
 reports runtime ratios only; a published score must also follow
 CoreMark's reporting rules.
 
-## Nightly runs: pending
+## Nightly runs
 
 PLAN.md requires benchmarks to run nightly on the pinned machine, not on
-shared CI runners. That needs a GitHub Actions self-hosted runner on this
-machine (or an equivalent quiet machine of the same type, recorded here),
-with exclusive use while it runs. **This is not set up.** Registering a
-self-hosted runner gives the repository's workflows code execution on the
-machine, so it is a decision for the human (which machine, which account,
-which workflows may use it, and isolation). Until then the nightly
-workflow cannot run benchmarks against the targets; they are run by hand.
+shared CI runners. The pinned machine has a GitHub Actions self-hosted
+runner (decided by the human, ledger decision 3), with these restrictions:
+
+- it carries only the label `bench-pinned`, and only the `pinned` job of
+  `.github/workflows/nightly.yml` uses it;
+- that workflow has no `push` or `pull_request` trigger (only `schedule`
+  and `workflow_dispatch`), the job runs only for `main` of this
+  repository, and its token is read-only;
+- the repository requires approval for workflows from every outside
+  contributor;
+- the runner runs as a separate unprivileged local user with no cloud
+  credentials and no access to other users' files, as a systemd service.
+
+The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline in target
+mode pinned to CPU 8, and the `-Os` sizes, and uploads the result files as
+an artifact. The host is a shared development machine, so a result whose
+recorded load average exceeds the protocol's limit gets no verdict from
+`compare.py --targets`; the job still records it.
 
 The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
 check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
@@ -365,12 +376,9 @@ not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
 
 ## TODO
 
-- **Open: the pinned-machine nightly gate** (PLAN.md, *CI*: benchmarks
-  run nightly on the pinned machine). Not done: it waits on the human's
-  runner-security decision (above). Then: a nightly workflow on that
-  runner that runs `fetch.sh`, the `gcc -O1` baseline and `lean-cc` in
-  target mode, and `compare.py --targets`. The hosted smoke job does not
-  satisfy this.
+- **The pinned-machine nightly gate** (PLAN.md, *CI*): the `pinned` job
+  (see *Nightly runs*). Once `lean-cc` compiles the workloads, add its
+  target-mode run and `compare.py --targets` against the baseline.
 - **Open: the parity recheck** (see *The parity reference*): blocked on a
   permitted external measurement or a waiver from the human.
 - **Quiet-host baseline.** Re-run the `gcc -O1` baseline on an otherwise
