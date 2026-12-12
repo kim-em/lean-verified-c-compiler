@@ -100,7 +100,14 @@ As for every refinement here, a behaviour in which the environment breaks
 its contract permits anything after it. That includes an environment that
 accesses an address it guessed from bytes of a pointer it only partly read:
 the source has an execution in which the guess misses, whatever the target
-did (docs/design/MEMORY-SPIKE.md, *Guessed addresses*). -/
+did (docs/design/MEMORY-SPIKE.md, *Guessed addresses*).
+
+First-use disambiguation of an ambiguous pointer (TS 6010) is by the
+unit's uses only: the environment's accesses carry addresses, not
+provenance, and resolve no ambiguity (*The environment's uses*). So after
+an environment access to the upper candidate the unit's copy may still
+select the lower one, which is defined here. This defines more than C
+does, so it only strengthens the guarantee. -/
 theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
     (hc : compile (ConstProp.transfProg fm P) globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)

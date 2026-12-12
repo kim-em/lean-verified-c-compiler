@@ -51,6 +51,30 @@ the value and of all its copies agree with the first. Comparison and
 pointer-to-integer conversion do not tell the blocks apart (both have the
 same address) and pick nothing.
 
+*The environment's uses.* The unit's uses pick for every copy; the
+environment's accesses pick nothing (`Mem.EnvAccesses` leaves
+`ambChoice` unchanged), even when the environment holds a copy of the
+pointer. This limits first-use disambiguation at the environment boundary,
+deliberately. The environment is seen only through its accesses, which
+carry addresses, not provenance. An access to `B` (or to `A`) is
+explained equally by an environment that used the copy it was passed
+(which in C would pick `B` for every copy, the unit's included) and by
+one that cast the integer it received to a pointer of its own: that is
+a fresh ambiguity, or `B`'s provenance outright, and it resolves nothing of
+the unit's (`amb_recast_sub`). Both candidates are exposed, since `amb`
+needs them exposed, so the second environment is always possible. For it
+the unit's later `q - 1` is defined, and the trace is the same for both.
+A rule that resolved the unit's copies at an environment access would
+make that `q - 1` undefined for both environments, so it would excuse a
+miscompilation against the second, legitimate one. Not resolving makes
+the source defined in the first environment's executions too, which C
+leaves undefined. That only adds behaviours the compiler must preserve,
+and the theorems are proved with it. The cost is for future
+optimisations: none may assume that an environment's access resolved an
+ambiguity. `env_write_upper_keeps_amb` (`Spike/SemTests.lean`) checks
+this: after a response that writes the first byte of `B`, the unit's
+`q - 1` is the last byte of `A`.
+
 *Lifetimes of the candidates.* An unresolved ambiguous pointer is usable
 while at least one candidate is alive. `Mem.norm` reads an unresolved
 `amb b₁ b₂ i` whose candidates are not both alive as the pointer to the one
@@ -927,3 +951,34 @@ Tenth review of the spike (PR #6):
   (`evalCond_simp`). `ite_live_ptr_only_true`, `ite_null_only_false` and
   `loop_dangling_ptr_only_ub` (`Spike/SemTests.lean`) check it; mutations
   `lang-ptrcond-ub`, `lang-ptrcond-null`, `lang-ptrcond-dangling`.
+
+Twelfth review of the spike (PR #6), source side:
+
+* When an external function dereferences the ambiguous pointer it was
+  passed, C (first use picks one) selects the upper block for every copy,
+  but `EnvAccesses` leaves `ambChoice` unchanged, so after a foreign write
+  to `B` the unit could still subtract one from its copy and select `A`.
+  Decision: keep it, and state the limit (*First use picks one*, *The
+  environment's uses*; `spike_correct`'s docstring). Under PNVI-ae-udi,
+  committing at environment accesses is unsound for the guarantee wanted.
+  The trace carries addresses only, and every such access is also made by
+  an environment that cast the received integer itself. For that
+  environment the unit's later `q - 1` is defined, so making it undefined
+  would excuse a miscompilation against a legitimate environment. Not
+  committing defines a behaviour C leaves undefined (for the environment
+  that did use the copy), which only strengthens what the compiler must
+  preserve. No definition or theorem changed. New test:
+  `env_write_upper_keeps_amb` (`Spike/SemTests.lean`). The extRet
+  response writes address 16, the start of `B`, and `q - 1` then steps
+  normally to the last byte of `A`, pinning the decision: a change that made
+  environment accesses commit would break it. There is no mutation for
+  it: committing at an environment access is not a small textual change
+  of `EnvAccesses`. The argument that committing would weaken the theorem
+  is argued, not proved.
+* The ninth review's mutations `lang-call-indet` and `lang-ret-indet`
+  deleted a constructor argument, so their named tests failed on the
+  changed arity ("too many variable names provided", unknown `hdet`), not
+  on the meaning. They now weaken the premise in place, to
+  `∀ v ∈ vs, True` and `True`. Every source-side mutation (`mem-*`,
+  `lang-*`) was run with `--keep` and its failure inspected; the kind of
+  failure is recorded per mutation in `docs/design/MUTATIONS.md`.

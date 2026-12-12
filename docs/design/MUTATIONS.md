@@ -111,7 +111,7 @@ mem-ptrwhole`: 1/1 killed, 53 s):
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `mem-ptrwhole` | Mem | `Decode`: no `ptrWhole`; a whole pointer is reloaded through `ptrInts`, as a fresh integer-to-pointer cast | SemTests `held_reload_sub_only_ub` | Bridge/Access |
+| `mem-ptrwhole` | Mem | `Decode`: the premise `wholePtr bs = none` of `ptrInts` weakened to `… ∨ True`, so a whole pointer may also be reloaded as a fresh integer-to-pointer cast (until review 12: `ptrWhole` removed, which changed the constructors) | SemTests `held_reload_sub_only_ub` | Bridge/Access |
 
 Eighth review, target side (`scripts/mutation-check.sh -j 4 --full
 x64-extret-reload x64-extcall-slot`: 2/2 killed, 33 s; the whole list
@@ -126,8 +126,9 @@ lang-call-indet lang-ret-indet`: 2/2 killed, 37 s):
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `lang-call-indet` | Lang | `Step.call`: no premise that the arguments are not `Val.Indet` (an uninitialised argument may be passed into the unit) | SemTests `call_undef_arg_only_ub` | Bridge/Proof, ConstPropProof |
-| `lang-ret-indet` | Lang | `Step.ret`: no premise that the value is not `Val.Indet` (an indeterminate result may be returned into the unit) | SemTests `ret_mixed_only_ub` | Bridge/Proof, ConstPropProof |
+| `lang-call-indet` | Lang | `Step.call`: the premise `∀ v ∈ vs, ¬ v.Indet` weakened to `∀ v ∈ vs, True` (an uninitialised argument may be passed into the unit; until review 12 the premise was deleted, changing the arity) | SemTests `call_undef_arg_only_ub` | Bridge/Proof, Progress |
+| `lang-ret-indet` | Lang | `Step.ret`: the premise `¬ v.Indet` weakened to `True` (an indeterminate result may be returned into the unit; until review 12 the premise was deleted, changing the arity) | SemTests `ret_mixed_only_ub` | Bridge/Proof, Progress |
+
 Ninth review, target side (`scripts/mutation-check.sh --full
 x64-extcall-above-top`: killed, 33 s; the whole list without `--full`:
 29/29 killed, 76 s):
@@ -164,8 +165,8 @@ which progress rejects.
 | `lang-ptrcond-ub` | Lang | `Mem.ptrTruth`: a pointer with provenance has no truth value, so `if (p)` on a live pointer is UB (the semantics before review 10) | SemTests `ite_live_ptr_only_true` | Bridge/Proof, Progress |
 | `lang-ptrcond-dangling` | Lang | `Mem.ptrTruth`: a pointer to a dead object is true instead of UB | SemTests `loop_dangling_ptr_only_ub` | Bridge/Proof, Progress |
 | `lang-ptrcond-null` | Lang | `Mem.ptrTruth`: the null pointer is true | SemTests `ite_null_only_false` | Bridge/Proof, Progress |
-| `lang-scope-zero` | Lang | `MemOpUndefined` for `scope`: `0 < n ∧ ...` again, so a zero-size scope has no step (stuck, the semantics before review 10) | SemTests `scope_zero_only_ub` | Bridge/Proof, Progress |
-| `lang-no-retout-ub` | Lang | `Step.retOutUB` removed: a value that cannot be converted for the environment is stuck, not UB | Progress `progress` | Bridge/Proof, ConstPropProof |
+| `lang-scope-zero` | Lang | `MemOpUndefined` for `scope`: the disjunct `n = 0` becomes `n = 0 ∧ False`, so a zero-size scope has no step (stuck, the semantics before review 10; until review 12 the mutation restored `0 < n ∧ ...`, changing the shape of the definition) | SemTests `scope_zero_only_ub` | Bridge/Proof, Progress |
+| `lang-no-retout-ub` | Lang | `Step.retOutUB` disabled (its premise becomes `… ∧ False`): a value that cannot be converted for the environment is stuck, not UB (until review 12 the constructor was removed) | Progress `progress` | Bridge/Proof |
 
 Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).
 
@@ -184,3 +185,58 @@ completes the tenth review's read and write pair for execute permission.
 |---|---|---|---|---|
 | `tgt-fetch-wrapped` | X64 | `Fetch`: the directive's end computed modulo `2^64` (`(pc + size).toNat ≤ codeHi`) instead of on naturals, so the wrapped NOP at `0x1000` is fetched and `Step.exec` takes Kraken's self-loop (the semantics before review 11, in effect) | TargetTests `wrapNop_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
 | `lift-exec-unchecked` | Lift | `Out.execOk`: no `P.exec span` premise, so a refused fetch may also continue (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `exec_refused` | CodegenProof/Wp, Target/Loaded (arity only) |
+
+Twelfth review, source side. The review found that `lang-call-indet` and
+`lang-ret-indet` deleted a constructor argument, so their named tests
+failed on the arity ("too many variable names provided", unknown `hdet`),
+not on the meaning. A mutation must change the meaning while keeping
+every constructor and its arity, so that the named test fails because the
+semantics changed. Every source-side mutation was run with `--keep`, and
+the first error in its named test inspected (`scripts/mutation-check.sh
+-j 4 --keep` on the 19 `mem-*` and `lang-*` mutations). Three more did not
+keep the shape: `mem-ptrwhole` removed the constructor `ptrWhole`
+("unknown constant", "invalid alternative name"), `lang-scope-zero`
+turned a disjunction into a conjunction (`.inl` unknown), and
+`lang-no-retout-ub` removed `Step.retOutUB` ("unknown constant"). All
+five now weaken or disable a premise in place (rows above). After the
+change: 19/19 killed, 34 s; `--full` on the five changed ones: 5/5, 53 s.
+
+The kinds of failure are:
+
+* *unsolved goal*: a case the test closed by computation or contradiction
+  is now open, because the mutated definition admits it;
+* *tactic failure*: `omega` or `decide` cannot prove the fact the test
+  needs (the arithmetic of the placement changed);
+* *mismatch*: the evidence the test supplies no longer has the type the
+  mutated rule asks for. It can no longer prove a premise the mutation made
+  stronger (`∧ False`, a changed memory). Or a hypothesis the mutation
+  made weaker (`True`, `… ∨ True`) no longer yields the contradiction or
+  equality the test drew from it. In every such case the types differ in
+  the mutated proposition, not in the number or names of arguments.
+
+| Mutation | Failure in the named test |
+|---|---|
+| `mem-align` | tactic failure: `omega` cannot rule out a 1-aligned placement |
+| `mem-nowrap` | tactic failure: `omega` finds a placement past `2 ^ 64` |
+| `mem-nonzero` | tactic failure: `omega` (and `decide` on `¬ 0 ≤ 0`) cannot exclude address 0 |
+| `mem-lifetime` | unsolved goal `False` from a valid address overlapping the dead block |
+| `mem-constraints` | mismatch: the recorded constraint is now `… ∨ True`, which yields no equality |
+| `mem-observe` | unsolved goal: the comparison is not among the constraints |
+| `lang-scope` | mismatch: unplaceability no longer refutes the weakened premise `… ∨ True` |
+| `lang-readok` | unsolved goal: the read of 6 from a byte holding 5 is accepted (`True`) |
+| `mem-commit` | unsolved goal: the copy's `norm` is still ambiguous, so `q - 1` steps into `A` |
+| `mem-bumpamb` | mismatch: the second cast gets identifier 0, not a fresh 1 |
+| `lang-ret-order` | mismatch: the conversion now needs the object dead, the test's proof has it alive |
+| `mem-ptrwhole` | unsolved goal: the `ptrInts` case (a fresh cast of a whole pointer) is open |
+| `lang-call-indet` | mismatch: `hdet` gives `True`, not the contradiction `¬ True` |
+| `lang-ret-indet` | mismatch: `hdet` gives `True`, not the contradiction `¬ True` |
+| `lang-ptrcond-ub` | mismatch: `evalCond` on a live pointer is no longer `some true` |
+| `lang-ptrcond-dangling` | mismatch: `evalCond` on a dangling pointer is no longer `none` |
+| `lang-ptrcond-null` | mismatch: `evalCond` on null is no longer `some false` |
+| `lang-scope-zero` | mismatch: the UB disjunct is `0 = 0 ∧ False`, which `rfl` cannot prove |
+| `lang-no-retout-ub` | mismatch (in `progress`): `Step.retOutUB` now asks for `… ∧ False` |
+
+There is no mutation for the twelfth review's source decision
+(environment accesses resolve no ambiguity, docs/design/MEMORY-SPIKE.md):
+committing at an environment access is not a small textual change of
+`EnvAccesses`. `env_write_upper_keeps_amb` pins it.

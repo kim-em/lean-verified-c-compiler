@@ -208,12 +208,12 @@ MUTATIONS += [
 # --- Eighth review, source side ---
 MUTATIONS += [
     dict(id="mem-ptrwhole",
-         what="Decode: a whole pointer is reloaded as a fresh integer-to-pointer cast (review 8)",
+         what="Decode: a whole pointer may also be reloaded as a fresh integer-to-pointer cast "
+              "(review 8; since review 12 `ptrWhole` is kept and the premise of `ptrInts` "
+              "weakened in place, keeping the arity)",
          file=MEM,
-         hunks=[("  /-- A pointer copied whole keeps its provenance. -/\n"
-                 "  | ptrWhole {bs p} : wholePtr bs = some p → Decode m .ptr bs m (.ptr p)\n", ""),
-                ("| ptrInts {bs m' ints p} : wholePtr bs = none → ExposeFrags",
-                 "| ptrInts {bs m' ints p} : ExposeFrags")],
+         hunks=[("| ptrInts {bs m' ints p} : wholePtr bs = none → ExposeFrags",
+                 "| ptrInts {bs m' ints p} : (wholePtr bs = none ∨ True) → ExposeFrags")],
          test=(SEMTESTS, "held_reload_sub_only_ub")),
 ]
 
@@ -232,16 +232,18 @@ MUTATIONS += [
 # --- Ninth review, source side ---
 MUTATIONS += [
     dict(id="lang-call-indet",
-         what="Step.call: an indeterminate argument may be passed into the unit (review 9)",
+         what="Step.call: an indeterminate argument may be passed into the unit (review 9; "
+              "the premise is weakened to `∀ v ∈ vs, True`, keeping the arity, review 12)",
          file=LANG,
          hunks=[("      vs.length = fn.params.length → (∀ v ∈ vs, ¬ v.Indet) →\n",
-                 "      vs.length = fn.params.length →\n")],
+                 "      vs.length = fn.params.length → (∀ v ∈ vs, True) →\n")],
          test=(SEMTESTS, "call_undef_arg_only_ub")),
     dict(id="lang-ret-indet",
-         what="Step.ret: an indeterminate result may be returned into the unit (review 9)",
+         what="Step.ret: an indeterminate result may be returned into the unit (review 9; "
+              "the premise is weakened to `True`, keeping the arity, review 12)",
          file=LANG,
          hunks=[("      ¬ v.Indet → Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))",
-                 "      Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))")],
+                 "      True → Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))")],
          test=(SEMTESTS, "ret_mixed_only_ub")),
 ]
 
@@ -299,18 +301,18 @@ MUTATIONS += [
          hunks=[("  | .addr a => some (a != 0)", "  | .addr a => some true")],
          test=(SEMTESTS, "ite_null_only_false")),
     dict(id="lang-scope-zero",
-         what="MemOpUndefined: a zero-size scope is not UB, so it is stuck (review 10)",
+         what="MemOpUndefined: a zero-size scope is not UB, so it is stuck (review 10; "
+              "since review 12 the disjunct `n = 0` becomes `n = 0 ∧ False`, keeping the shape)",
          file=LANG,
-         hunks=[("  | .scope _ n _, _, m => n = 0 ∨ ¬ ∃ pl", "  | .scope _ n _, _, m => 0 < n ∧ ¬ ∃ pl")],
+         hunks=[("  | .scope _ n _, _, m => n = 0 ∨ ¬ ∃ pl", "  | .scope _ n _, _, m => (n = 0 ∧ False) ∨ ¬ ∃ pl")],
          test=(SEMTESTS, "scope_zero_only_ub")),
     dict(id="lang-no-retout-ub",
-         what="Step.retOutUB removed: a value that cannot be handed to the environment is stuck, "
-              "not UB (review 10: caught by source progress)",
+         what="Step.retOutUB disabled (premise `∧ False`, keeping the arity; review 12): a value "
+              "that cannot be handed to the environment is stuck, not UB (review 10: caught by "
+              "source progress)",
          file=LANG,
-         hunks=[("  /-- Returning an indeterminate value to the environment is undefined\n"
-                 "  (not reached: `retTopUB` comes first). -/\n"
-                 "  | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →\n"
-                 "      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong\n", "")],
+         hunks=[("      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong\n",
+                 "      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) ∧ False → Step (.ret v stk m) none .wrong\n")],
          test=(PROGRESS, "progress")),
 ]
 
