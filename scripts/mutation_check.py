@@ -1,0 +1,321 @@
+"""Mutation checks of the semantics' regression tests (PLAN.md,
+*Validation*: mutation testing of the semantics and the target lifting).
+
+Each mutation is a small textual change to a definition of the source
+semantics (`VerifiedCC/Spike/Mem.lean`, `Lang.lean`) or of the target
+lifting (`VerifiedCC/Target/X64.lean`), paired with the regression test
+that must reject it. For each mutation the script copies the repository
+(its tracked and untracked-but-not-ignored files, and `.lake`) to a
+scratch directory, applies the change there, runs `lake build` of the
+test's module, and reports
+
+* `KILLED`   the build fails with an error inside the named test;
+* `ELSEWHERE` the build fails, but not in the named test (a proof or
+  another declaration rejects the mutant first, so the named test is
+  either not reached or still passes);
+* `SURVIVED` the build succeeds;
+* `NOPATCH`  the text to replace does not occur exactly once (the
+  definition has changed; update the mutation).
+
+Only `KILLED` passes. With `--full`, the script then also runs a full
+`lake build` of the mutant and lists the other files (proofs, other
+tests) with errors, so that one sees what else rejects it. The working
+tree is never modified. Before the
+mutations, the unmutated copy must build every test module (`BASELINE`).
+
+Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [ID...]
+(see scripts/mutation-check.sh). The mutations are documented in
+docs/design/MUTATIONS.md.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+MEM = "VerifiedCC/Spike/Mem.lean"
+LANG = "VerifiedCC/Spike/Lang.lean"
+X64 = "VerifiedCC/Target/X64.lean"
+SEMTESTS = "VerifiedCC/Spike/SemTests.lean"
+GUARD = "VerifiedCC/Spike/CodegenProof/Guard.lean"
+TGTTESTS = "VerifiedCC/Spike/TargetTests.lean"
+
+# Each mutation: an identifier, what it breaks, the file, the hunks
+# (old, new) replaced (each `old` must occur exactly once), and the test
+# (file, declaration) that must reject it. Patterns are short and
+# distinctive so that unrelated edits to the files do not disturb them.
+MUTATIONS = [
+    dict(id="mem-align",
+         what="placement: blocks need no alignment (blockAlign 8 -> 1)",
+         file=MEM,
+         hunks=[("def blockAlign : Nat := 8", "def blockAlign : Nat := 1")],
+         test=(SEMTESTS, "one_byte_no_alias")),
+    dict(id="mem-nowrap",
+         what="placement: a block may run past the end of the address space",
+         file=MEM,
+         hunks=[("pl b + blk.size < 2 ^ 64", "pl b + blk.size < 2 ^ 65"),
+                ("a + blk.size < 2 ^ 64 ∧", "a + blk.size < 2 ^ 65 ∧")],
+         test=(SEMTESTS, "huge_unplaceable")),
+    dict(id="mem-nonzero",
+         what="placement: a block may be at address 0",
+         file=MEM,
+         hunks=[("0 < pl b ∧", "0 ≤ pl b ∧"), ("0 < a ∧ a + blk.size", "0 ≤ a ∧ a + blk.size")],
+         test=(SEMTESTS, "no_block_at_zero")),
+    dict(id="mem-lifetime",
+         what="placement: a dead block constrains no block, even one alive with it",
+         file=MEM,
+         hunks=[("  | some d => b₁.born < d", "  | some d => b₁.born < d ∧ False")],
+         test=(SEMTESTS, "dead_block_constrains")),
+    dict(id="mem-constraints",
+         what="placement: recorded comparisons do not constrain it",
+         file=MEM,
+         hunks=[("∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq",
+                 "∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq ∨ True")],
+         test=(SEMTESTS, "observed_eq_constrains")),
+    dict(id="mem-observe",
+         what="observe: a comparison's outcome is not recorded",
+         file=MEM,
+         hunks=[("{ m with constraints := ⟨p, q, r⟩ :: m.constraints }",
+                 "{ m with constraints := m.constraints }")],
+         test=(SEMTESTS, "observed_eq_constrains")),
+    dict(id="lang-scope",
+         what="Step.scope: no placement premise (an unplaceable object is allocated)",
+         file=LANG,
+         hunks=[("0 < n → (∃ pl, Mem.Consistent (m.alloc n).1 pl) →\n      Step (.run (.scope",
+                 "0 < n → (∃ pl, Mem.Consistent (m.alloc n).1 pl) ∨ True →\n      Step (.run (.scope")],
+         test=(SEMTESTS, "huge_scope_only_ub")),
+    dict(id="lang-readok",
+         what="ReadOK: an environment read need not see the source's byte",
+         file=LANG,
+         hunks=[("(intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) ∧",
+                 "(intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none ∨ True) ∧")],
+         test=(SEMTESTS, "env_read_sees_byte")),
+    dict(id="x64-stackop",
+         what="StackOp: every operation counts as a stack access (non-stack guard faults allowed)",
+         file=X64,
+         hunks=[("∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x\n  | _ => False",
+                 "∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x\n  | _ => True")],
+         test=(TGTTESTS, "add_not_stackInstr")),
+    dict(id="x64-onstack",
+         what="OnStack: any base register is the stack (mov rax, [rbx] faults allowed)",
+         file=X64,
+         hunks=[(":= a.base = some (.reg .rsp) ∧ a.idx = none", ":= a.idx = none")],
+         test=(GUARD, "load_guard_stuck")),
+    dict(id="x64-call-explicit",
+         what="ImplicitStackFault: any fault of call counts (the load of [rax] too)",
+         file=X64,
+         hunks=[("| .regular _ _ (.call _), .unmappedStore _ a _ => a = rsp.toBitVec - 8",
+                 "| .regular _ _ (.call _), _ => True")],
+         test=(GUARD, "callMem_load_stuck")),
+    dict(id="x64-ret-implicit",
+         what="ImplicitStackFault: no ret case (review 6)",
+         file=X64,
+         hunks=[("  | .regular _ _ .ret, .unmappedLoad _ a _ => a = rsp.toBitVec\n", "")],
+         test=(GUARD, "ret32_load_guard")),
+    dict(id="x64-pop-addr",
+         what="ImplicitStackFault: any pop fault counts (the store of pop [m] too)",
+         file=X64,
+         hunks=[("| .regular _ _ (.pop _), .unmappedLoad _ a _ => a = rsp.toBitVec",
+                 "| .regular _ _ (.pop _), _ => True")],
+         test=(TGTTESTS, "popMem_store_not_stack")),
+    dict(id="x64-push-addr",
+         what="ImplicitStackFault: any push fault counts (the load of push [m] too)",
+         file=X64,
+         hunks=[("| .regular _ w (.push _), .unmappedStore _ a _ => a = rsp.toBitVec - w.bytesv",
+                 "| .regular _ _ (.push _), _ => True")],
+         test=(TGTTESTS, "pushMem_load_not_stack")),
+    dict(id="x64-first-unmapped",
+         what="GuardFault: any unmapped byte of the access in the guard, not the first",
+         file=X64,
+         hunks=[("(∀ j < i, (m.get? (a + BitVec.ofNat 64 j)).isSome)",
+                 "(∀ j < 0, (m.get? (a + BitVec.ofNat 64 j)).isSome)")],
+         test=(GUARD, "load_below_guard_stuck")),
+    dict(id="x64-guard-lo",
+         what="GuardFault: no lower bound (an unmapped byte below the guard counts)",
+         file=X64,
+         hunks=[("I.guardLo ≤ (a + BitVec.ofNat 64 i).toNat ∧", "0 ≤ (a + BitVec.ofNat 64 i).toNat ∧")],
+         test=(TGTTESTS, "unmapped_below_guard")),
+    dict(id="x64-fault-kind",
+         what="GuardFault: every fault kind is permitted (not only unmapped accesses)",
+         file=X64,
+         hunks=[("FirstUnmappedInGuard I m a (bits / 8)\n  | _ => False",
+                 "FirstUnmappedInGuard I m a (bits / 8)\n  | _ => True")],
+         test=(TGTTESTS, "only_unmapped_faults")),
+    dict(id="x64-exec-hi",
+         what="Image.perms: no upper bound on executable spans",
+         file=X64,
+         hunks=[("span.upper.toBitVec.toNat ≤ I.codeHi", "span.upper.toBitVec.toNat < 2 ^ 64")],
+         test=(TGTTESTS, "exec_refuses_past_codeHi")),
+    dict(id="x64-exec-wrap",
+         what="Image.perms: an executable span may wrap around the address space",
+         file=X64,
+         hunks=[("span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧",
+                 "0 ≤ span.upper.toBitVec.toNat ∧")],
+         test=(TGTTESTS, "exec_refuses_wrap")),
+]
+
+def module_of(path):
+    return path[:-len(".lean")].replace("/", ".")
+
+
+def run(cmd, cwd):
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return p.returncode, p.stdout
+
+
+def make_copy(dest):
+    """Copy the working tree's files (tracked, and untracked but not
+    ignored) and `.lake` to `dest`."""
+    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
+    if rc != 0:
+        sys.exit("mutation-check: git ls-files failed:\n" + out)
+    for rel in out.split("\0"):
+        if not rel or not os.path.isfile(os.path.join(ROOT, rel)):
+            continue
+        d = os.path.join(dest, os.path.dirname(rel))
+        os.makedirs(d, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, rel), os.path.join(dest, rel))
+    lake = os.path.join(ROOT, ".lake")
+    if os.path.isdir(lake):
+        shutil.copytree(lake, os.path.join(dest, ".lake"), symlinks=True)
+
+
+DECL = re.compile(r"^(theorem|lemma|def|example|abbrev|instance|structure|inductive|end|section|"
+                  r"namespace|open|variable|set_option|/--|/-!|@\[|#|private|protected|noncomputable)\b")
+
+
+def decl_span(path, name):
+    """The 1-based line range [start, end) of top-level declaration `name`."""
+    lines = open(path, encoding="utf-8").read().split("\n")
+    pat = re.compile(r"^(?:private |protected )?(?:theorem|lemma|def|example|abbrev|instance)\s+"
+                     + re.escape(name) + r"(?![\w'!?.])")
+    for i, l in enumerate(lines):
+        if pat.match(l):
+            j = i + 1
+            while j < len(lines) and not DECL.match(lines[j]):
+                j += 1
+            return i + 1, j + 1
+    return None
+
+
+ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
+
+
+def classify(scratch, m, rc, out):
+    tfile, tdecl = m["test"]
+    span = decl_span(os.path.join(scratch, tfile), tdecl)
+    if span is None:
+        return "NOTEST", f"no declaration {tdecl} in {tfile}"
+    errs = []
+    for line in out.split("\n"):
+        g = ERR.match(line)
+        if g:
+            errs.append((g.group(1), int(g.group(2))))
+    if any(f == tfile and span[0] <= l < span[1] for f, l in errs):
+        return "KILLED", f"{tfile}:{span[0]} {tdecl}"
+    if rc != 0:
+        return "ELSEWHERE", first_errors(out, 3)
+    return "SURVIVED", ""
+
+
+def apply(path, hunks):
+    s = open(path, encoding="utf-8").read()
+    for old, new in hunks:
+        n = s.count(old)
+        if n != 1:
+            return f"pattern occurs {n} times: {old[:60]!r}"
+        s = s.replace(old, new)
+    open(path, "w", encoding="utf-8").write(s)
+    return None
+
+
+def first_errors(out, n=2):
+    errs = [g.group(1) + ":" + g.group(2) for g in map(ERR.match, out.split("\n")) if g]
+    return ", ".join(errs[:n]) or "(no located error)"
+
+
+def check(base, work, m, keep, full):
+    t0 = time.time()
+    scratch = os.path.join(work, m["id"])
+    shutil.copytree(base, scratch, symlinks=True)
+    try:
+        err = apply(os.path.join(scratch, m["file"]), m["hunks"])
+        if err:
+            return m, "NOPATCH", err, time.time() - t0
+        rc, out = run(["lake", "build", module_of(m["test"][0])], scratch)
+        with open(os.path.join(work, m["id"] + ".log"), "w", encoding="utf-8") as f:
+            f.write(out)
+        st, info = classify(scratch, m, rc, out)
+        if full:
+            rc2, out2 = run(["lake", "build"], scratch)
+            with open(os.path.join(work, m["id"] + ".full.log"), "w", encoding="utf-8") as f:
+                f.write(out2)
+            others = []
+            for g in map(ERR.match, out2.split("\n")):
+                if g and g.group(1) != m["test"][0] and g.group(1) + ":" + g.group(2) not in others:
+                    others.append(g.group(1) + ":" + g.group(2))
+            files = sorted({o.rsplit(":", 1)[0] for o in others})
+            info += "; full build: " + ("passes" if rc2 == 0 else
+                                        "also rejected in " + (", ".join(files) or "(no other file)"))
+        return m, st, info, time.time() - t0
+    finally:
+        if not keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def main(argv):
+    jobs, keep, full, ids = 4, False, False, []
+    it = iter(argv)
+    for a in it:
+        if a == "-j":
+            jobs = int(next(it))
+        elif a == "--full":
+            full = True
+        elif a == "--keep":
+            keep = True
+        elif a == "--list":
+            for m in MUTATIONS:
+                print(f"{m['id']:20} {m['file']:30} {m['test'][1]:28} {m['what']}")
+            return 0
+        else:
+            ids.append(a)
+    muts = [m for m in MUTATIONS if not ids or m["id"] in ids]
+    unknown = set(ids) - {m["id"] for m in MUTATIONS}
+    if unknown:
+        sys.exit("mutation-check: unknown mutation " + ", ".join(sorted(unknown)))
+    t0 = time.time()
+    work = tempfile.mkdtemp(prefix="vcc-mutation-")
+    status = 0
+    try:
+        base = os.path.join(work, "base")
+        make_copy(base)
+        rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
+        if rc != 0:
+            print(out[-4000:])
+            print("BASELINE FAIL: the unmutated copy does not build the test modules")
+            return 1
+        print(f"BASELINE ok ({time.time() - t0:.0f}s)")
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
+        print()
+        print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
+        for m, st, info, dt in results:
+            print(f"{m['id']:20} {st:10} {dt:4.0f}s  {info}")
+            if st != "KILLED":
+                status = 1
+        n = sum(1 for r in results if r[1] == "KILLED")
+        print(f"\n{n}/{len(results)} mutants killed by their named test "
+              f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

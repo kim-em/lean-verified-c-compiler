@@ -408,6 +408,16 @@ The traces are built step by step from the rules (`Star`), so a semantics
 that lost one of these behaviours would break them; `not_mayAlias_one_byte`
 and `ptrEq_one_byte` check the placement condition on pointer equality.
 
+Mutation checks (PLAN.md, *Validation*): `scripts/mutation-check.sh`
+applies deliberate changes to the definitions of `Spike/Mem.lean`,
+`Spike/Lang.lean` and `Target/X64.lean`, one at a time in a scratch copy,
+and checks that a named regression test rejects each. The tests it names
+live in `Spike/SemTests.lean` and `Spike/TargetTests.lean`, which import
+only the definitions (the bridge proofs reject most source mutations
+first, so a test behind them is never reached), and in
+`CodegenProof/Guard.lean`. The mutations and results are in
+[MUTATIONS.md](MUTATIONS.md).
+
 ## Findings so far
 
 * `BSim` needed an explicit UB clause (a target state both final and UB

@@ -109,6 +109,12 @@ Steps:
   - `push` of `n` bytes: an unmapped store at `rsp - n`;
   - `call`: an unmapped store at `rsp - 8` (the return address);
   - `pop`: an unmapped load at `rsp`;
+  - `ret`: an unmapped load at `rsp` (Kraken loads the eight-byte return
+    address from all of `rsp` whatever the address size);
+
+  these are all of Kraken's instructions with an implicit stack access
+  (Kraken models no `enter` or `leave`; `movs` and `stos` address through
+  `rsi`/`rdi`, not the stack);
 
   where `rsp` is its value before the instruction. The fault's kind (load
   or store) and base address identify the access, so for `call [rax]` a
@@ -116,7 +122,9 @@ Steps:
   load of `[rax]` is not, and likewise for the explicit operand of
   `push [m]` (a load) and `pop [m]` (a store). (Fourth spike review: the
   whole instruction used to be classified, so `call [rax]` with `[rax]`
-  mapped and `rsp - 8` in the guard was stuck.) An unmapped access in the
+  mapped and `rsp - 8` in the guard was stuck. Sixth spike review: `ret`
+  had no implicit case, so `ret` at the 32-bit address size whose
+  return-address load hit the guard was stuck.) An unmapped access in the
   guard by any other instruction or operand (for example a load through
   another register) leaves the machine stuck. The generator's probe
   `cmp byte [rsp], 0` and its `call`s qualify.

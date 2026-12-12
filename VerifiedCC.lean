@@ -4,6 +4,7 @@ import VerifiedCC.Skeleton.Backend
 import VerifiedCC.Sem.Behaviour
 import VerifiedCC.Spike.Mem
 import VerifiedCC.Spike.Lang
+import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
 import VerifiedCC.Spike.Flat
@@ -19,6 +20,7 @@ import VerifiedCC.Spike.Bridge.Reserved
 import VerifiedCC.Spike.Bridge.Proof
 import VerifiedCC.Target.X64
 import VerifiedCC.Target.Loaded
+import VerifiedCC.Spike.TargetTests
 import VerifiedCC.Spike.Codegen
 import VerifiedCC.Spike.CodegenProof.Example
 import VerifiedCC.Spike.CodegenProof.Grow
