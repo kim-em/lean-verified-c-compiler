@@ -443,6 +443,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     have hout := X64.Step.extCall (I := extImage) (ctl := [.env sv]) (g := "g") (n := 0)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (by simp [extImage]) (by decide) ext_addr_g (by dsimp only; decide) hdf5 hld
+      (by dsimp only [extImage]; decide) (by dsimp only [extImage]; decide)
     have hback := X64.Step.extRet (I := extImage) (acc := []) (v := 42) (d' := dr)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (sv := Saved.of { rsp := UInt64.ofNat 0x1FFD8 }) (ctl := [.env sv])
@@ -756,7 +757,8 @@ def astep (B : ABnd) (a : AM) (sc : List EnvAct) : Option (Option Event × AM ×
       else
         match B.exts.lookup g with
         | some n =>
-          if n ≤ 6 ∧ (a.regs.rsp.toNat + 8) % 16 = 0 ∧ (Flat.readBytes a.mem a.regs.rsp.toNat 8).isSome then
+          if n ≤ 6 ∧ (a.regs.rsp.toNat + 8) % 16 = 0 ∧ (Flat.readBytes a.mem a.regs.rsp.toNat 8).isSome ∧
+              B.stackLo ≤ a.regs.rsp.toNat ∧ a.regs.rsp.toNat + 8 ≤ B.top then
             some (some (.extCall g ((argRegs a.regs).take n)),
               { a with ctl := .ext (Saved.of a.regs) a.retAddr :: a.ctl, waiting := true }, sc)
           else none
@@ -1124,8 +1126,9 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
               (n := n) (by rw [hB.ext]; exact hn) hcond.1 (addr_label hG hk) (by rw [hd.regs]; exact hcond.2.1) hd.df
               (ra := a.retAddr)
               (by
-                obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp hcond.2.2
+                obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp hcond.2.2.1
                 rw [load64_cat8, hd.regs, hd.mem, hbs]; simp [AM.retAddr, hbs])
+              (by rw [hd.regs, hB.lo]; exact hcond.2.2.2.1) (by rw [hd.regs, hB.top]; exact hcond.2.2.2.2)
             obtain ⟨t, ht, hf⟩ := hc (.wait ⟨d, prog.toExecutable.addrOf a.k⟩
               (.ext (Saved.of a.regs) a.retAddr :: a.ctl))
               ⟨d, ⟨hd.regs, hd.mem, hd.df, hd.zf, hd.cf⟩, by simp⟩

@@ -121,4 +121,12 @@ without `--full`: 27/27 killed, 75 s):
 |---|---|---|---|---|
 | `x64-extret-reload` | X64 | `Step.extRet`: resume at the address the slot holds after the environment's accesses, not the one saved at the call (the semantics before review 8) | TargetTests `extRet_slot_rewritten` (and `extRet_resumes_saved`) | CodegenProof |
 
+Ninth review, target side (`scripts/mutation-check.sh --full
+x64-extcall-above-top`: killed, 33 s; the whole list without `--full`:
+29/29 killed, 76 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extcall-above-top` | X64 | `Step.extCall`: drop `rsp + 8 ≤ top`, so a return slot above the stack over mapped data (a global) is accepted, and the free stack of the environment's return reaches above `top` (the semantics before review 9) | TargetTests `extCall_needs_stack_slot` | CodegenProof |
+
 Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).

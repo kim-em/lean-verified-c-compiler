@@ -19,10 +19,13 @@ with the environment is the SysV calling convention:
   arguments taken from `rdi, rsi, rdx, rcx, r8, r9` (at most six integer
   arguments in the spike). The stack must be aligned as the ABI requires
   (`rsp + 8` a multiple of 16), the return address's slot (the eight bytes
-  at `rsp`) mapped, and the direction flag clear, or the machine is stuck.
-  The pending call saves the return address the slot holds.
-  An unmapped return slot is stuck, not a fault: no instruction of the
-  unit accesses it at the boundary, so no stack access witnesses it.
+  at `rsp`) mapped and inside the stack `[stackLo, top)`, and the direction
+  flag clear, or the machine is stuck. The pending call saves the return
+  address the slot holds. An unmapped return slot is stuck, not a fault: no
+  instruction of the unit accesses it at the boundary, so no stack access
+  witnesses it. A slot outside the stack is stuck too: the call's `rsp`
+  bounds the free stack the environment may use until it returns (and the
+  stack of its calls in), which must not reach memory above `top`.
 * **Returns from the environment.** The environment answers with
   `extRet v accesses`. `rax` becomes `v`; the callee-saved registers
   (`rbx, rbp, r12–r15`) keep their values; every other register, flag and
@@ -309,6 +312,7 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
   | extCall {s ctl g n ra} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
       (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
       load64 s.data.dmem s.data.regs.rsp.toNat = some ra →
+      I.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.top →
       Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
         (.wait s (.ext (Saved.of s.data.regs) ra :: ctl))
   /-- The environment returns `v`, to the return address saved at the call.

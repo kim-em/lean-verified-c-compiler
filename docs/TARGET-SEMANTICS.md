@@ -139,6 +139,7 @@ Steps:
 - **extCall.** At the label of external `g` with `n` arguments, with
   `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight
   bytes at `rsp`, `load64 dmem rsp` defined; every mapped byte is readable)
+  and inside the stack (`stackLo ≤ rsp` and `rsp + 8 ≤ top`)
   and the direction flag clear: emit
   `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait, saving the
   return address `ra = load64 dmem rsp` in the pending `ext` frame. An unmapped
@@ -148,7 +149,16 @@ Steps:
   *Finite stack*); a `call` that pushed the return address would itself
   have faulted first, so reaching the label with an unmapped slot is a
   broken calling convention. (Seventh spike review: `extCall` used to be
-  emitted with `rsp` in unmapped memory; only `extRet` noticed.)
+  emitted with `rsp` in unmapped memory; only `extRet` noticed.) The slot
+  must lie in `[stackLo, top)` because the call's `rsp` bounds the free
+  stack while the environment has control: the `extRet` response and any
+  `callIn` before it may change the bytes in `[stackLo, rsp)`, so an `rsp`
+  above `top` (over mapped data such as globals) would let the environment
+  silently change those bytes. A call at such an `rsp` is a broken calling
+  convention and is stuck. (Ninth spike review: `extCall` used to accept
+  any aligned `rsp` whose slot was mapped. With it, every bound on the free
+  stack, the pending call's `rsp` or `top`, is at most `top`, so the
+  free stack of `extRet` and of `callIn` is always inside the stack.)
 - **extRet v accesses.** The free stack below the call's `rsp` may hold
   anything (same bytes mapped); then the accesses, an ordered list of
   `read a v` and `write a v`, are applied in order (`Accesses`): a read
