@@ -200,12 +200,17 @@ def PtrBlock (p : Ptr) (b : BlockId) : Prop :=
   (∃ o, p = .blk b o) ∨ ∃ b₁ b₂ i, p = .amb b₁ b₂ i ∧ (b = b₁ ∨ b = b₂)
 
 /-- A live block is reachable by the environment: a pointer among `roots`,
-or stored in a shared live block, designates it (`PtrBlock`). -/
+or stored in a shared live block, designates it (`PtrBlock`). A pointer
+stored in memory counts only if its representation is recoverable: its
+eight fragments `frag p 0`, ..., `frag p 7`, in order, at eight consecutive
+bytes `i, ..., i + 7` of the block (at any offset, aligned or not: the
+environment may copy bytes as it likes). A lone fragment, or fragments
+out of order or of different pointers, carry no usable address. -/
 def Reachable (m : Mem) (roots : List Ptr) (b : BlockId) : Prop :=
   m.isAlive b ∧
   ((∃ p ∈ roots, PtrBlock (m.norm p) b) ∨
-   ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
-    i < blk'.size ∧ blk'.contents i = .frag p j ∧ PtrBlock (m.norm p) b)
+   ∃ b' blk' i p, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
+    i + 8 ≤ blk'.size ∧ wholePtr (getBytes blk' i 8) = some p ∧ PtrBlock (m.norm p) b)
 
 /-- One step of the exposure closure: share (and expose) an unshared
 reachable block. -/

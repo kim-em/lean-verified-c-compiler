@@ -38,12 +38,13 @@ def Overlap (b₁ b₂ : Block) : Prop :=
   (match b₁.died with | none => True | some d => b₂.born < d)
 
 /-- Block `b` of the initial memory `m₀` is reachable from an exported
-global: it is one, or a pointer fragment stored in a reachable block points
-into it. -/
+global: it is one, or a pointer stored whole in a reachable block (its
+eight fragments in order at consecutive bytes, as in `Mem.Reachable`)
+points into it. -/
 inductive ExportReach (P : Prog) (genv : String → Option BlockId) (m₀ : Mem) : BlockId → Prop
   | root {g b} : g ∈ P.globals → g.exported = true → genv g.name = some b → ExportReach P genv m₀ b
-  | frag {b' blk' i p j b} : ExportReach P genv m₀ b' → m₀.blocks b' = some blk' → i < blk'.size →
-      blk'.contents i = .frag p j → Mem.PtrBlock (m₀.norm p) b → ExportReach P genv m₀ b
+  | frag {b' blk' i p b} : ExportReach P genv m₀ b' → m₀.blocks b' = some blk' → i + 8 ≤ blk'.size →
+      Mem.wholePtr (Mem.getBytes blk' i 8) = some p → Mem.PtrBlock (m₀.norm p) b → ExportReach P genv m₀ b
 
 /-- The conditions on initial states, before any step.
 
@@ -116,7 +117,7 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   /-- Frame overheads are whole words, so the stack stays word-aligned. -/
   overheadAligned : ∀ g, L.overhead g % VerifiedCC.Spike.blockAlign = 0
   /-- The initial memory is closed under sharing: every block reachable
-  from shared memory through pointer fragments, transitively, is shared
+  from shared memory through pointers stored whole, transitively, is shared
   (PLAN.md: memory reachable from exported symbols is exposed to the
   environment before the unit runs). This is the fixed point the semantics
   reaches at every transfer of control to the environment

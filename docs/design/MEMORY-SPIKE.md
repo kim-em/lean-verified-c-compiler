@@ -215,6 +215,14 @@ or a value stored in shared memory designates it:
   candidates: the environment's first use may tell them apart either way
   (subtracting one selects `A`, an access selects `B`), so the boundary
   crossing is not a pick, and both are shared.
+* a pointer stored in shared memory counts only if its representation is
+  recoverable: its eight fragments `frag p 0`, ..., `frag p 7`, in order,
+  at eight consecutive bytes. Any offset will do, aligned or not (the
+  environment may copy bytes as it likes; requiring alignment would only
+  add contract violations). A lone fragment, fragments out of order, or
+  fragments of different pointers carry no usable address and share
+  nothing (`lone_fragment_private`, `whole_pointer_reaches`); the same rule
+  defines the initial sharing (`ExportReach`, `InitRel.closed`).
 
 *Sharing is not exposure.* Each block has two flags. `exposed` is TS 6010
 exposure: it governs which blocks an integer-to-pointer cast by the unit
@@ -258,14 +266,14 @@ at that address, which `IntToPtr` (one object ending, one starting) does
 not resolve. Initially exposure and sharing coincide
 (`InitRel.sharedExposed`: the unit has not run). The initial memory is
 closed under sharing (`InitRel.closed`): every block reachable through
-pointer fragments from shared memory, transitively, is shared, hence
+pointers stored whole in shared memory, transitively, is shared, hence
 revealed at its loader address. This is the fixed point `ExposeClosure` reaches at
 every transfer of control (its `done` condition with no roots), so the
 initial wait state is like any other: the environment can follow an
 exported pointer to a private static object before the unit runs, and the
 source sees that object's bytes. Conversely, the initial exposure is the least
 such set (`InitRel.least`): every exposed block is reachable from an
-exported global through pointer fragments (`ExportReach`), so a private
+exported global through pointers stored whole (`ExportReach`), so a private
 global that no exported global reaches starts unexposed and an
 integer-to-pointer cast cannot find it before the unit has run.
 
@@ -454,3 +462,12 @@ Fourth review of the spike (PR #6):
   `A`'s last byte was classed as a contract violation, excusing the rest of
   the target's trace. Both candidates are now shared (*What reaches the
   environment*; `amb_escape_both`).
+* `Mem.Reachable` (and `ExportReach` for the initial memory) shared a
+  block through any single fragment of a pointer to it in shared memory,
+  even one byte left after the other seven were overwritten, so the
+  environment could access a guessed address legitimately although no
+  usable address had escaped. Sharing through memory now needs the
+  pointer's eight fragments in order at consecutive bytes (*What reaches
+  the environment*). `InitRel.closed` is weaker and `InitRel.least`
+  stronger accordingly (a change to `bridge`'s and `spike_correct`'s
+  hypotheses; both examples satisfy them unchanged).

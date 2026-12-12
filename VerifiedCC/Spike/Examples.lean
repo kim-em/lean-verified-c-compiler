@@ -40,7 +40,9 @@ one of them would break here:
   first use is one past the end of `A`, consistently for every use
   (`amb_norm_dead` to `amb_no_load`); passed to the environment while
   unresolved, it lets the environment reach both candidates
-  (`amb_escape_both`).
+  (`amb_escape_both`);
+* sharing through memory needs a pointer stored whole: a lone fragment
+  shares nothing (`lone_fragment_private`, `whole_pointer_reaches`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -769,5 +771,42 @@ dereference it and read `B`. -/
 theorem amb_escape_both : Mem.Reachable ambMemLive [.amb 0 1 0] 0 ∧ Mem.Reachable ambMemLive [.amb 0 1 0] 1 :=
   ⟨⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inl rfl⟩⟩⟩,
    ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inr rfl⟩⟩⟩⟩
+
+/-! ### Sharing through memory needs a whole pointer -/
+
+/-- A shared 8-byte block holding one fragment of a pointer to block 1 and
+seven zero bytes. -/
+def loneFragBlk : Block :=
+  { size := 8, contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else .int 0, alive := true,
+    addr := some 8, exposed := true, born := 0, died := none, shared := true }
+
+/-- A private live 8-byte block. -/
+def privBlk : Block :=
+  { size := 8, contents := fun _ => .int 0, alive := true, addr := none, exposed := false, born := 1,
+    died := none }
+
+/-- Block 0 is `blk0`, shared; block 1 is `privBlk`, private. -/
+def fragMem (blk0 : Block) : Mem :=
+  { blocks := fun b => if b = 0 then some blk0 else if b = 1 then some privBlk else none,
+    next := 2, clock := 2 }
+
+/-- The lone fragment carries no usable address: block 1 is not reachable. -/
+theorem lone_fragment_private : ¬ Mem.Reachable (fragMem loneFragBlk) [] 1 := by
+  rintro ⟨-, ⟨p, hp, -⟩ | ⟨b', blk', i, p, hb', -, hs, hi, hw, -⟩⟩
+  · cases hp
+  · by_cases h0 : b' = 0
+    · subst h0; simp only [fragMem] at hb'; cases hb'
+      have : i = 0 := by simp [loneFragBlk] at hi; omega
+      subst this
+      have : Mem.wholePtr (Mem.getBytes loneFragBlk 0 8) = none := by decide
+      rw [this] at hw; cases hw
+    · by_cases h1 : b' = 1
+      · subst h1; simp [fragMem] at hb'; subst hb'; simp [privBlk] at hs
+      · simp [fragMem, h0, h1] at hb'
+
+/-- With all eight fragments in order, block 1 is reachable. -/
+theorem whole_pointer_reaches :
+    Mem.Reachable (fragMem { loneFragBlk with contents := fun i => .frag (.blk 1 0) i }) [] 1 :=
+  ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, .blk 1 0, rfl, rfl, rfl, by decide, by decide, Or.inl ⟨0, rfl⟩⟩⟩
 
 end VerifiedCC.Spike.Examples
