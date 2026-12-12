@@ -109,10 +109,18 @@ theorem blockSize (h : Grow m m') (b : BlockId) : m'.blockSize b = m.blockSize b
     obtain ⟨blk', h', hs, -⟩ := h.same b blk hb
     rw [h']; exact hs
 
+theorem aliveB (h : Grow m m') (b : BlockId) : m'.aliveB b = m.aliveB b := by
+  unfold Mem.aliveB
+  cases hb : m.blocks b with
+  | none => rw [(h.none_iff b).2 hb]
+  | some blk =>
+    obtain ⟨blk', h', -, hal, -⟩ := h.same b blk hb
+    rw [h']; exact hal
+
 /-- Exposure does not resolve ambiguities. -/
 theorem norm (h : Grow m m') (p : Ptr) : m'.norm p = m.norm p := by
   cases p with
-  | amb b₁ b₂ i => simp only [Mem.norm, h.amb, h.blockSize]
+  | amb b₁ b₂ i => simp only [Mem.norm, h.amb, h.blockSize, h.aliveB]
   | _ => rfl
 
 theorem ptrAddr (h : Grow m m') {p : Ptr} {x : Nat} (hp : m.ptrAddr p = some x) : m'.ptrAddr p = some x := by

@@ -213,9 +213,6 @@ def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) : Prop :=
 
 def ReadsOK (m : Mem) (r : Reads) : Prop := ∀ av ∈ r, ReadOK m av.1 av.2
 
-/-- Some read is outside exposed memory. -/
-def ReadsBad (m : Mem) (r : Reads) : Prop := ∃ av ∈ r, ∀ b blk base, ¬ ExposedAt m av.1 b blk base
-
 /-- Apply environment writes, relationally. -/
 inductive ApplyWrites : Mem → Writes → Mem → Prop
   | nil {m} : ApplyWrites m [] m
@@ -223,8 +220,22 @@ inductive ApplyWrites : Mem → Writes → Mem → Prop
       ApplyWrites (m.update b (setBytes blk (a - base) [.int v])) w m' →
       ApplyWrites m ((a, v) :: w) m'
 
-/-- Some write misses exposed memory. -/
-def WritesBad (m : Mem) (w : Writes) : Prop := ¬ ∃ m', ApplyWrites m w m'
+/-- The environment's accesses in a response break its contract. The
+accesses are taken in order: first the reads, in order (they see the memory
+before the writes), then the writes, each applied in turn (the order
+`ReadsOK`/`ApplyWrites` use, here and on the flat and x86 machines). The
+response is a violation if its first access outside exposed memory comes
+after reads that each saw the source's byte (`ReadOK`) and writes that
+each hit exposed memory. A read of exposed memory that disagrees with the
+source's byte, before any violation, is neither: no source execution
+makes this response, so the source has no step for it (it can be neither
+excused as a violation nor accepted). -/
+inductive EnvBadAccess : Mem → Reads → Writes → Prop
+  | readBad {m a v r w} : (∀ b blk base, ¬ ExposedAt m a b blk base) → EnvBadAccess m ((a, v) :: r) w
+  | read {m a v r w} : ReadOK m a v → EnvBadAccess m r w → EnvBadAccess m ((a, v) :: r) w
+  | writeBad {m a v w} : (∀ b blk base, ¬ ExposedAt m a b blk base) → EnvBadAccess m [] ((a, v) :: w)
+  | write {m a v w b blk base} : ExposedAt m a b blk base →
+      EnvBadAccess (m.update b (setBytes blk (a - base) [.int v])) [] w → EnvBadAccess m [] ((a, v) :: w)
 
 end Mem
 
@@ -271,10 +282,14 @@ def MemOpUndefined : Stmt → Locals → Mem → Prop
   | .fop _ _ e₁ e₂, env, _ => evalInt env e₁ = none ∨ evalInt env e₂ = none
   | .ret e, env, _ => evalExpr env e = none
   | _, _, _ => False
-/-- The environment broke its contract. -/
+/-- The environment broke its contract: its accesses do (`Mem.EnvBadAccess`),
+or it calls a function that is not exported, or with the wrong arity (this
+depends on the event alone, so it is a violation whatever the response
+read). -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet _ r w => Mem.ReadsBad m r ∨ Mem.WritesBad m w
-  | .callIn f args r w => Mem.ReadsBad m r ∨ Mem.WritesBad m w ∨ ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
+  | .extRet _ r w => Mem.EnvBadAccess m r w
+  | .callIn f args r w => Mem.EnvBadAccess m r w ∨
+      ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
   | _ => False
 
 
@@ -362,8 +377,10 @@ inductive Step : State → Option Event → State → Prop
   /-- Returning an indeterminate value to the environment is undefined. -/
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
-  /-- An environment that reads or writes outside exposed memory, or calls a function
-  that is not exported or with the wrong arity, broke its contract. This is
+  /-- An environment that reads or writes outside exposed memory (its first
+  such access, after accesses consistent with the source, `Mem.EnvBadAccess`),
+  or calls a function that is not exported or with the wrong arity, broke its
+  contract. This is
   not undefined behaviour: the correctness theorems are about environments
   that keep their contracts. -/
   | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .envWrong

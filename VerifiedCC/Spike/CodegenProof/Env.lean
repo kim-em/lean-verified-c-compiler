@@ -85,6 +85,55 @@ theorem applyWrites_flat {R : Nat → Prop} {m mw : DataMem} {w : Writes} (h : X
     obtain ⟨mwf, h1, h2⟩ := ih hr1 fun aw haw => hw aw (List.mem_cons_of_mem _ haw)
     exact ⟨mwf, .cons hwb h1, h2⟩
 
+/-- One machine write of a byte outside `R`, replayed on flat memory. -/
+theorem write_flat {R : Nat → Prop} {m : DataMem} {fmem : Flat.FMem} {a₀ : Nat} {v : BitVec 8}
+    (hr : MemRel R fmem m) (hs : (byte m a₀).isSome) (hR0 : ¬ R a₀) :
+    ∃ f₁, Flat.writeBytes fmem a₀ [v] = some f₁ ∧
+      MemRel R f₁ (m.insert (BitVec.ofNat 64 a₀) (UInt8.ofBitVec v)) := by
+  have hlt := byte_isSome_lt hs
+  have hf0 : (fmem a₀).isSome := by rw [← (hr a₀).1]; exact hs
+  refine ⟨fun j => if a₀ ≤ j ∧ j < a₀ + [v].length then [v][j - a₀]? else fmem j, ?_, ?_⟩
+  · unfold Flat.writeBytes
+    rw [ite_t (by simpa using hf0)]
+  · intro b
+    rw [byte_insert m hlt v b]
+    by_cases hb : b = a₀
+    · subst hb; simp
+    · rw [ite_f hb]; dsimp only; rw [ite_f (by simp; omega)]; exact hr b
+
+/-- A machine response that touches a byte of `R` is a flat contract
+violation: the flat machine makes the same reads and writes up to the
+first access to `R`. -/
+theorem envBadAccess_flat {R : Nat → Prop} {fmem : Flat.FMem} {m mw : DataMem} {r : Reads} {w : Writes}
+    (hrel : MemRel R fmem m) (hrd : X64.ReadsOK m r) (hw : X64.ApplyWrites m w mw)
+    (hT : Flat.EnvTouches R r w) : Flat.EnvBadAccess R fmem r w := by
+  induction r with
+  | nil =>
+    rcases hT with ⟨_, h, _⟩ | ⟨aw, haw, hRa⟩
+    · cases h
+    · clear hrd
+      induction hw generalizing fmem with
+      | nil => cases haw
+      | @cons m a₀ v w m' hs _ ih =>
+        by_cases hR0 : R a₀
+        · exact .writeBad hR0
+        · obtain ⟨f₁, hwb, hr₁⟩ := write_flat (v := v) hrel hs hR0
+          rcases List.mem_cons.1 haw with rfl | haw
+          · exact absurd hRa hR0
+          · exact .write hR0 hwb (ih hr₁ haw)
+  | cons av r ih =>
+    obtain ⟨a, v⟩ := av
+    by_cases hRa : R a
+    · exact .readBad hRa
+    · have hv : fmem a = some v := by
+        rw [← (hrel a).2 hRa]; exact hrd (a, v) (List.mem_cons_self ..)
+      refine .read hRa hv (ih (fun x hx => hrd x (List.mem_cons_of_mem _ hx)) ?_)
+      rcases hT with ⟨av, h, hR⟩ | h
+      · rcases List.mem_cons.1 h with rfl | h
+        · exact absurd hR hRa
+        · exact Or.inl ⟨av, h, hR⟩
+      · exact Or.inr h
+
 /-- What the environment's return gives the flat side: its reads are
 possible there, its writes can be replayed, and a flat memory after the
 environment's run agrees with the machine's outside `R'` (the bytes

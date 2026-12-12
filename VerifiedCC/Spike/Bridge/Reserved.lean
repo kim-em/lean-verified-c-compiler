@@ -122,17 +122,39 @@ theorem applyWrites_live : ∀ {m m' : Mem} {w : Writes}, Mem.ApplyWrites m w m'
       · simp [hbb] at hb'
         exact ⟨b', blk', base', hb', hal', hadd', h1', h2'⟩
 
-/-- An environment access to a byte that holds no live block breaks the
-source contract. -/
-theorem Inv.envTouches (hI : Inv ta lo top sp m f) {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a)
-    {r : Reads} {w : Writes} (h : EnvTouches R r w) : Mem.ReadsBad m r ∨ Mem.WritesBad m w := by
-  rcases h with ⟨av, hav, hr⟩ | ⟨aw, haw, hr⟩
-  · refine Or.inl ⟨av, hav, fun b blk base he => ?_⟩
-    obtain ⟨hb, hal, -, hadd, h1, h2⟩ := he
-    exact hR _ hr b blk base hb hal (hI.revealed b blk base hb hadd) ⟨h1, h2⟩
-  · refine Or.inr fun ⟨m', haw'⟩ => ?_
-    obtain ⟨b, blk, base, hb, hal, hadd, h1, h2⟩ := applyWrites_live haw' aw haw
-    exact hR _ hr b blk base hb hal (hI.revealed b blk base hb hadd) ⟨h1, h2⟩
+/-- Writing a block's bytes keeps bytes free of live blocks. -/
+theorem NoLive.setBytes {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
+    ∀ a, R a → NoLive ta (m.update b (Mem.setBytes blk off bs)) a := by
+  intro a hr b' blk' t hb' hal hta
+  by_cases h : b' = b
+  · subst h; simp [Mem.update] at hb'; subst hb'; exact hR a hr b' blk t hb hal hta
+  · simp [Mem.update, h] at hb'; exact hR a hr b' blk' t hb' hal hta
+
+theorem Inv.not_exposedAt (hI : Inv ta lo top sp m f) {a : Nat} (hn : NoLive ta m a) :
+    ∀ b blk base, ¬ Mem.ExposedAt m a b blk base := by
+  intro b blk base he
+  obtain ⟨hb, hal, -, hadd, h1, h2⟩ := he
+  exact hn b blk base hb hal (hI.revealed b blk base hb hadd) ⟨h1, h2⟩
+
+/-- A flat environment response whose first violation is an access to a
+byte that holds no live block breaks the source contract (at that access,
+or earlier). -/
+theorem Inv.envBadAccess (hI : Inv ta lo top sp m f) {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a)
+    {r : Reads} {w : Writes} (h : Flat.EnvBadAccess R f r w) : Mem.EnvBadAccess m r w := by
+  induction h generalizing m with
+  | readBad hr => exact .readBad (hI.not_exposedAt (hR _ hr))
+  | @read f₀ a v r w _ hv _ ih =>
+    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    · obtain ⟨b, blk, base, he⟩ := hex
+      exact .read (hI.readOK hv he) (ih hI hR)
+    · exact .readBad fun b blk base h => hex ⟨b, blk, base, h⟩
+  | writeBad hr => exact .writeBad (hI.not_exposedAt (hR _ hr))
+  | @write f₀ f₁ a v w _ hwb _ ih =>
+    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    · obtain ⟨b, blk, base, he⟩ := hex
+      exact .write he (ih (hI.envWrite hwb he) (NoLive.setBytes hR he.1 _ _))
+    · exact .writeBad fun b blk base h => hex ⟨b, blk, base, h⟩
 
 /-- The environment's use of the free stack below `sp` touches no live block. -/
 theorem Inv.envMem (hI : Inv ta lo top sp m f) {f₀ f' : FMem}
