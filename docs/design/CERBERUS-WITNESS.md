@@ -137,6 +137,12 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   and reaps the run before going on (with those signals blocked meanwhile,
   so a second Ctrl-C cannot cut the cleanup short); an interrupted helper
   then exits 2 (runner error), without classifying the remaining probes.
+  The same signals are blocked from just before the run is started until
+  the `try` whose `finally` does that cleanup has begun, so an
+  interruption that arrives after the run has started but before the
+  cleanup is in place stays pending and is taken inside the `try` (then
+  cleaned up like any other); the run itself starts with the helper's
+  original signal mask, restored in the child before the exec.
 
   *Known limit.* What the status cannot establish is which SIGKILL ended
   the run. An external SIGKILL that lands after the bound, between the
@@ -156,7 +162,8 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
     `cc -std=c11 -pedantic-errors -fsyntax-only` accepts the probe. A
     frontend error on a probe the host rejects means the probe is broken,
     which is a runner error, not an unsupported input. An example is
-    `_Complex`; no probe uses it.
+    `_Complex`; no probe uses it, but the self-test input
+    `tests/cerberus/selftest/p93_complex_unsupported.c` does.
   * `exhausted`: the run was still running after the bound, and its
     status after the helper's SIGKILL is death by SIGKILL (the helper's
     own kill, or, the known limit above, an external SIGKILL at that same
@@ -271,7 +278,16 @@ same two orderings with an external SIGKILL (before the poll: runner
 error; just before the watchdog's kill: `exhausted`, recording the known
 limit above); the helper sent SIGINT (as Ctrl-C does) and, separately,
 SIGTERM while it waits on a fake whose shell has started a child `sleep`
-(the shell and the child are both gone afterwards, exit 2); an `Error`
+(the shell and the child are both gone afterwards, exit 2), the same
+under a launcher that is a child subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`)
+and never reaps the orphaned `sleep`, and the same signals delivered by
+the helper's hook to itself right after the run is started, before its
+cleanup is in place (`CERB_WITNESS_SELFTEST_RACE=after-spawn:SIG`, which
+first waits for the run to have started its child). A process counts as
+left running only if `/proc/PID/stat` exists and its state is not `Z`
+(zombie) or `X`: a killed process answers `kill -0` until it is reaped, so
+under a subreaper that delays reaping `kill -0` reports a dead process
+alive (the subreaper case is there to show it). An `Error`
 record with an empty `msg` and one with a blank `msg`, each on two probes
 (a runner error for both probes, so the second is still run); a JSON line
 nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
@@ -286,7 +302,14 @@ repository's own WitnessCheck.lean against the real EXPECTED). A theorem
 of the wrong type is not a self-test case, since it is a `lake build`
 failure, shown above. If the pinned switch is installed it also runs
 the real binary on `tests/cerberus/selftest/p90_loop.c`, which loops
-forever, with `-t 2`, and expects `exhausted`. Its inputs are in
+forever, with `-t 2`, and expects `exhausted`; on `p92_order_some.c`,
+whose `return set() + dv();` calls in unspecified order a function that
+sets a global to 1 and one that divides by it, and expects `some` (2
+executions: `Specified(1)` and `UB045a_division_by_zero`); and on
+`p93_complex_unsupported.c`, a `_Complex double` program the host
+`cc -std=c11 -pedantic-errors` accepts, and expects `unsupported` (a
+`desugar` error). These have no EXPECTED entries, so each run exits 1
+with its row `NEW`, and the self-test checks the row. Its inputs are in
 `tests/cerberus/selftest/`, outside the probe set.
 
 **Nightly CI.** The job `cerberus` in `.github/workflows/nightly.yml`
