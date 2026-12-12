@@ -323,6 +323,11 @@ when:
   condition, not the route the integer took. Exposure is the PNVI
   condition in the other direction too: a block that was never exposed is
   not found by any integer, whatever its address (`int_root_unexposed`).
+  This rule was chosen by the human over two alternatives, tracking which
+  integers carry an address, and sharing only through pointers and
+  in-range integers with an explicit scope exclusion (ledger decision 7,
+  2026-12-12). Its cost: an exposed object is never optimised across an
+  external call.
 * one of the values crossing the boundary (the external call's arguments,
   the value returned to the environment) is a pointer to it, as read by
   `Mem.norm`. An unresolved ambiguous pointer `amb A B i` designates both
