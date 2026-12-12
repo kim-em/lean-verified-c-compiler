@@ -463,7 +463,7 @@ def unexposed (m : Mem) : Nat :=
     | some blk => !blk.shared
     | none => false).length
 
-theorem reachable_alive {m : Mem} {roots : List Ptr} {b : BlockId} (h : Mem.Reachable m roots b) :
+theorem reachable_alive {m : Mem} {roots : List Val} {b : BlockId} (h : Mem.Reachable m roots b) :
     m.isAlive b := h.1
 
 theorem unexposed_lt (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
@@ -480,7 +480,7 @@ theorem unexposed_lt (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a 
 namespace Inv
 
 /-- The exposure closure exists, revealing every block it shares at its target address. -/
-theorem exposeClosure_exists (roots : List Ptr) {m : Mem} (hI : Inv ta lo top sp m f) :
+theorem exposeClosure_exists (roots : List Val) {m : Mem} (hI : Inv ta lo top sp m f) :
     ∃ m', Mem.ExposeClosure roots m m' ∧ Inv ta lo top sp m' f ∧ Grow m m' := by
   by_cases hall : ∀ b blk, Mem.Reachable m roots b → m.blocks b = some blk → blk.shared = true
   · exact ⟨m, .done hall, hI, Grow.refl m⟩

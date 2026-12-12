@@ -207,11 +207,25 @@ At every transfer of control to the environment,
 everything reachable from the passed values and from shared memory is
 shared, and exposed (`ExposeClosure`).
 
-*What reaches the environment* (`Mem.Reachable`, `Mem.PtrBlock`). Only
-live blocks are shared. A block is reachable when one of the passed values
-or a value stored in shared memory designates it:
+*What reaches the environment* (`Mem.Reachable`, `Mem.ValReach`,
+`Mem.WordReach`). Only live blocks are shared. A block is reachable when
+one of the values crossing the boundary (the external call's arguments,
+the value returned to the environment) or a word of shared memory (eight
+consecutive bytes of a shared live block) designates it:
+* an integer `v` designates every exposed live block revealed at some
+  `base` with `base ≤ v ≤ base + size` (`Mem.IntEscape`: exactly the
+  blocks an integer-to-pointer cast of `v` could find, `Mem.Cand`). The
+  environment can cast too, so a unit that casts an object's address to
+  `uintptr_t` and passes the integer out has given the object away; a
+  cast whose result stays local shares nothing (`int_escape_shares`,
+  `int_escape_outside`, `envBad_exposed_unshared`). A word of shared
+  memory designates what the integer its bytes spell designates, when
+  none is indeterminate (integer bytes, fragments of revealed pointers, or
+  a mixture; `int_word_reaches`). Exposure is the PNVI condition: a block
+  that was never exposed is not found by an integer, whatever its address.
 * a pointer designates the block of its provenance (as read by
-  `Mem.norm`). An unresolved ambiguous pointer `amb A B i` designates both
+  `Mem.norm`), and, as the environment receives its address, whatever
+  that address designates as an integer. An unresolved ambiguous pointer `amb A B i` designates both
   candidates: the environment's first use may tell them apart either way
   (subtracting one selects `A`, an access selects `B`), so the boundary
   crossing is not a pick, and both are shared.
@@ -220,9 +234,11 @@ or a value stored in shared memory designates it:
   at eight consecutive bytes. Any offset will do, aligned or not (the
   environment may copy bytes as it likes; requiring alignment would only
   add contract violations). A lone fragment, fragments out of order, or
-  fragments of different pointers carry no usable address and share
-  nothing (`lone_fragment_private`, `whole_pointer_reaches`); the same rule
-  defines the initial sharing (`ExportReach`, `InitRel.closed`).
+  fragments of different pointers carry no provenance and share nothing
+  through it (`lone_fragment_private`, `whole_pointer_reaches`); they
+  count only through the integer the word spells, by the integer rule
+  above. The same rule defines the initial sharing (`ExportReach`,
+  `InitRel.closed`).
 
 *Sharing is not exposure.* Each block has two flags. `exposed` is TS 6010
 exposure: it governs which blocks an integer-to-pointer cast by the unit
@@ -235,8 +251,9 @@ environment may access shared blocks only (`Mem.SharedAt`). So a function
 that casts a stack object's address to an integer, keeps it, and calls an
 external function without passing it, has not given the environment the
 object: an environment access to it by a guessed address is a contract
-violation (`envBad_exposed_unshared`). The flat machine's reserved-byte
-rules are unaffected.
+violation (`envBad_exposed_unshared`). Passing the integer out does give
+it the object (*What reaches the environment*). The flat machine's
+reserved-byte rules are unaffected.
 
 On the flat machine the environment behaves as System V code does. It calls
 in with a 16-byte-aligned stack pointer of its choice, at or below the
@@ -471,3 +488,17 @@ Fourth review of the spike (PR #6):
   the environment*). `InitRel.closed` is weaker and `InitRel.least`
   stronger accordingly (a change to `bridge`'s and `spike_correct`'s
   hypotheses; both examples satisfy them unchanged).
+* Only pointers were roots of the sharing closure (`ptrsOf` dropped
+  integers), and only pointer fragments were followed in shared memory.
+  A unit that cast a private object's address to `uintptr_t` and passed
+  the integer to an external function, which cast it back and read the
+  object, was classed as having an environment that broke its contract,
+  excusing the rest of the target's trace. Integers crossing the boundary
+  (arguments, return values to the environment, words of shared memory)
+  now share the exposed live blocks whose range, one past the end
+  included, contains them (*What reaches the environment*;
+  `int_escape_shares`). The closure's roots are now the values themselves
+  (`ExposeClosure vs`). The bridge needed no new invariant: such blocks
+  are already revealed, at their target address. `InitRel.closed` now
+  also covers integers in shared initial memory, which it does for free
+  (initially an exposed block is shared, `InitRel.sharedExposed`).

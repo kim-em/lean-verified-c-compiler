@@ -199,29 +199,57 @@ candidates: the environment's first use may tell them apart either way
 def PtrBlock (p : Ptr) (b : BlockId) : Prop :=
   (∃ o, p = .blk b o) ∨ ∃ b₁ b₂ i, p = .amb b₁ b₂ i ∧ (b = b₁ ∨ b = b₂)
 
-/-- A live block is reachable by the environment: a pointer among `roots`,
-or stored in a shared live block, designates it (`PtrBlock`). A pointer
-stored in memory counts only if its representation is recoverable: its
-eight fragments `frag p 0`, ..., `frag p 7`, in order, at eight consecutive
-bytes `i, ..., i + 7` of the block (at any offset, aligned or not: the
-environment may copy bytes as it likes). A lone fragment, or fragments
-out of order or of different pointers, carry no usable address. -/
-def Reachable (m : Mem) (roots : List Ptr) (b : BlockId) : Prop :=
+/-- An integer `v` that reaches the environment designates block `b`: `b`
+is an exposed live block revealed at some `base` with `base ≤ v ≤ base +
+size` (`Cand`), so an integer-to-pointer cast of `v` could find it. The
+environment can cast too, so an integer escape makes such a block shared.
+A block the unit only exposed is not shared until an integer designating
+it crosses a boundary; a cast whose result stays local shares nothing. -/
+def IntEscape (m : Mem) (v : Nat) (b : BlockId) : Prop := ∃ blk base, Cand m v b blk base
+
+/-- The blocks a value passed to the environment designates: a pointer's
+provenance (`PtrBlock`), and, since the environment receives its address,
+every block that address designates as an integer (`IntEscape`); an
+integer's blocks (`IntEscape`); an indeterminate value designates
+nothing. -/
+def ValReach (m : Mem) : Val → BlockId → Prop
+  | .ptr p, b => PtrBlock (m.norm p) b ∨ ∃ a, m.ptrAddr (m.norm p) = some a ∧ IntEscape m a b
+  | .int v, b => IntEscape m v.toNat b
+  | .undef, _ => False
+
+/-- The blocks a word of eight consecutive bytes of shared memory
+designates: the pointer stored there whole (`wholePtr`: its eight
+fragments in order), and the integer the bytes spell (`intBytes`, when
+none is indeterminate; this covers integer bytes, pointer fragments of
+revealed blocks, and mixtures). A lone fragment, or fragments out of order
+or of different pointers, carry no usable address of their own: they
+count only through the integer they spell, if any. -/
+def WordReach (m : Mem) (bs : List AByte) (b : BlockId) : Prop :=
+  (∃ p, wholePtr bs = some p ∧ PtrBlock (m.norm p) b) ∨
+  ∃ ints, intBytes m bs = some ints ∧ IntEscape m (ofBytes ints).toNat b
+
+/-- A live block is reachable by the environment: a value among `roots`
+(`ValReach`), or a word stored in a shared live block (`WordReach`),
+designates it. A word is eight consecutive bytes `i, ..., i + 7` at any
+offset, aligned or not (the environment may copy bytes as it likes). -/
+def Reachable (m : Mem) (roots : List Val) (b : BlockId) : Prop :=
   m.isAlive b ∧
-  ((∃ p ∈ roots, PtrBlock (m.norm p) b) ∨
-   ∃ b' blk' i p, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
-    i + 8 ≤ blk'.size ∧ wholePtr (getBytes blk' i 8) = some p ∧ PtrBlock (m.norm p) b)
+  ((∃ v ∈ roots, ValReach m v b) ∨
+   ∃ b' blk' i, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
+    i + 8 ≤ blk'.size ∧ WordReach m (getBytes blk' i 8) b)
 
 /-- One step of the exposure closure: share (and expose) an unshared
 reachable block. -/
-inductive ExposeStep (roots : List Ptr) : Mem → Mem → Prop
+inductive ExposeStep (roots : List Val) : Mem → Mem → Prop
   | mk {m m' b blk a} : Reachable m roots b → m.blocks b = some blk → blk.shared = false →
       Share m b m' a → ExposeStep roots m m'
 
 /-- Share with the environment, and expose, everything reachable from
-`roots` and from shared memory (PLAN.md: the environment can access memory
-exposed to it through escaped pointers or memory reachable from them). -/
-inductive ExposeClosure (roots : List Ptr) : Mem → Mem → Prop
+`roots` (the values crossing the boundary: pointers and integers alike)
+and from shared memory (PLAN.md: the environment can access memory exposed
+to it through escaped pointers or memory reachable from them; an address
+escaping as an integer is an escaped pointer, `IntEscape`). -/
+inductive ExposeClosure (roots : List Val) : Mem → Mem → Prop
   | done {m} : (∀ b blk, Reachable m roots b → m.blocks b = some blk → blk.shared = true) →
       ExposeClosure roots m m
   | step {m m₁ m₂} : ExposeStep roots m m₁ → ExposeClosure roots m₁ m₂ → ExposeClosure roots m m₂
@@ -265,8 +293,6 @@ inductive ToAbi : Mem → List Val → Mem → List (BitVec 64) → Prop
   | int {m m' v vs is} : ToAbi m vs m' is → ToAbi m (.int v :: vs) m' (v :: is)
   | ptr {m m₁ m' p vs a is} : Mem.PtrToInt m (m.norm p) m₁ a → ToAbi m₁ vs m' is →
       ToAbi m (.ptr p :: vs) m' (a :: is)
-
-def ptrsOf (vs : List Val) : List Ptr := vs.filterMap fun | .ptr p => some p | _ => none
 
 def bindParams (ps : List Var) (vs : List Val) : Locals :=
   (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => .undef)
@@ -378,7 +404,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.run (.call x f args) k env stk m) none .wrong
   -- The environment.
   | ext {x f args k env stk m vs m₁ is m'} : args.mapM (evalExpr env) = some vs →
-      ToAbi m vs m₁ is → Mem.ExposeClosure (ptrsOf vs) m₁ m' →
+      ToAbi m vs m₁ is → Mem.ExposeClosure vs m₁ m' →
       Step (.run (.ext x f args) k env stk m) (some (.extCall f is)) (.wait (.pending x k env :: stk) m')
   /-- Passing an indeterminate value to the environment is undefined. -/
   | extUB {x f args k env stk m} : (∀ vs, args.mapM (evalExpr env) = some vs → ¬ ∃ m₁ is, ToAbi m vs m₁ is) →
@@ -391,7 +417,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait stk m) (some (.callIn f args acc))
         (.run fn.body .stop (bindParams fn.params (args.map .int)) stk m')
   | retOut {v stk m m₁ i m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
-      ToAbi m [v] m₁ [i] → Mem.ExposeClosure (ptrsOf [v]) m₁ m' →
+      ToAbi m [v] m₁ [i] → Mem.ExposeClosure [v] m₁ m' →
       Step (.ret v stk m) (some (.retOut i)) (.wait stk m')
   /-- Returning an indeterminate value to the environment is undefined. -/
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →

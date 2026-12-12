@@ -153,7 +153,7 @@ theorem step_ret {v : Val} {w : BitVec 64} {stk : List Frame} {stk' : List FFram
     · obtain ⟨m₁₀, i₀, h₀⟩ := hex
       obtain ⟨hu, hl⟩ := toAbi_spec h₀
       obtain ⟨m₁, hab, hI₁, hg₁⟩ := Inv.toAbi_exists [v] [w] hI (.cons hv .nil) hu hl
-      obtain ⟨m', hc, hI', hg'⟩ := hI₁.exposeClosure_exists (ptrsOf [v])
+      obtain ⟨m', hc, hI', hg'⟩ := hI₁.exposeClosure_exists [v]
       have hle := (hg₁.trans hg').memLe ta 0
       exact Or.inr ⟨_, .wait hI' hsp (hle.globOK hG) (hle.stackRel hS (Nat.zero_le _)) hni',
         .retOut hni' hab hc⟩
@@ -453,7 +453,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
         obtain ⟨hu, hl⟩ := toAbi_spec hta₀
         have hlr := mapM_rel hE args vs hv
         obtain ⟨m₁, hab, hI₁, hg₁⟩ := Inv.toAbi_exists vs _ hI hlr hu hl
-        obtain ⟨m', hc, hI', hg'⟩ := hI₁.exposeClosure_exists (ptrsOf vs)
+        obtain ⟨m', hc, hI', hg'⟩ := hI₁.exposeClosure_exists vs
         have hle := (hg₁.trans hg').memLe ta 0
         exact Or.inr ⟨_, .wait hI' hsp (hle.globOK hG)
           (.pending (hle.contRel hK hz) (hle.locRel hE) hP (hle.stackRel hS (Nat.zero_le _))) (by simp),

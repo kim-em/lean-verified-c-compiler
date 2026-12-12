@@ -42,7 +42,11 @@ one of them would break here:
   unresolved, it lets the environment reach both candidates
   (`amb_escape_both`);
 * sharing through memory needs a pointer stored whole: a lone fragment
-  shares nothing (`lone_fragment_private`, `whole_pointer_reaches`).
+  shares nothing (`lone_fragment_private`, `whole_pointer_reaches`);
+* integer escapes: an integer passed to the environment, or stored in
+  shared memory, shares the exposed live block whose address range
+  contains it (`int_escape_shares`, `int_escape_outside`,
+  `int_word_reaches`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -92,15 +96,15 @@ local macro "place" : tactic => `(tactic| first
 
 /-- The exposure closure has nothing to do when no root is a pointer and no
 block is alive. -/
-theorem closure_dead {m : Mem} {roots : List Ptr} (_hr : roots = [])
+theorem closure_dead {m : Mem} {roots : List Val}
     (h : ∀ b blk, m.blocks b = some blk → blk.alive = false) : Mem.ExposeClosure roots m m := by
   refine .done fun b blk hre _ => ?_
   obtain ⟨blk', hb', hal⟩ := hre.1
   rw [h b blk' hb'] at hal; cases hal
 
 /-- The exposure closure has nothing to do in an empty memory. -/
-theorem closure_empty {roots : List Ptr} (hr : roots = []) : Mem.ExposeClosure roots Mem.empty Mem.empty :=
-  closure_dead hr fun _ _ h => by cases h
+theorem closure_empty {roots : List Val} : Mem.ExposeClosure roots Mem.empty Mem.empty :=
+  closure_dead fun _ _ h => by cases h
 
 /-- The initial flat memory of the examples: a stack `[0x1000, 0x2000)`. -/
 def stk0 : FMem := fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none
@@ -133,7 +137,7 @@ theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ 
       (fun _ => 0x1FE8) (consistent_of rfl (by place) (by place)) rfl)) rfl))) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
-  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
   by_cases h : b = 0
   · subst h; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
   · simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty, h] at hb
@@ -179,7 +183,7 @@ theorem nan_spike (r : BitVec 64) (hr : nanFM.Permitted .div 0 0 r) :
   refine Star.silent (.fop rfl rfl hr) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
-  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
+  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty)) (.refl _)
 
 /-- Both NaNs are reachable in the source. -/
 theorem nan_spike_a : Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
@@ -198,7 +202,7 @@ theorem nan_folded : Star (lts nanFM (ConstProp.transfProg nanFM nanProg) fun _ 
   refine Star.silent (.assign rfl) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
-  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
+  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty)) (.refl _)
 
 /-- The flat machine may produce the other NaN too. -/
 theorem nan_flat_b : Star (Flat.lts nanFM nanProg lay) (.wait [] stk0 8192)
@@ -228,14 +232,14 @@ theorem callback_spike (fm : FloatModel) : Star (lts fm cbProg fun _ => none) (.
     (.wait [] Mem.empty) := by
   refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent .seq ?_
-  refine Star.event (.ext rfl .nil (closure_empty rfl)) ?_
+  refine Star.event (.ext rfl .nil (closure_empty)) ?_
   refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
   refine Star.silent (.ret rfl) ?_
-  refine Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) ?_
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_empty)) ?_
   refine Star.event (.extRet .nil) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
-  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
+  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty)) (.refl _)
 
 /-- The same on the flat machine: the callback comes in below the pending
 call's pad and return address (`0x1FF0 - 16`). -/
@@ -322,7 +326,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   refine Star.silent (.loopF rfl) ?_
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret rfl) ?_
-  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
   by_cases h0 : b = 0
   · subst h0; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
   by_cases h1 : b = 1
@@ -567,7 +571,7 @@ theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun 
   refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide) (exposeFrags_noFrag rfl) rfl))) ?_
   refine Star.silent (.skipSeq) ?_
   refine Star.silent (.ret rfl) ?_
-  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
   by_cases h0 : b = 0
   · subst h0; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb]
   by_cases h1 : b = 1
@@ -768,9 +772,10 @@ def ambMemLive : Mem :=
 /-- Passed to the environment, the unresolved pointer lets it reach both
 candidates: the environment may subtract one and read `A`'s last byte, or
 dereference it and read `B`. -/
-theorem amb_escape_both : Mem.Reachable ambMemLive [.amb 0 1 0] 0 ∧ Mem.Reachable ambMemLive [.amb 0 1 0] 1 :=
-  ⟨⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inl rfl⟩⟩⟩,
-   ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inr ⟨0, 1, 0, rfl, Or.inr rfl⟩⟩⟩⟩
+theorem amb_escape_both :
+    Mem.Reachable ambMemLive [.ptr (.amb 0 1 0)] 0 ∧ Mem.Reachable ambMemLive [.ptr (.amb 0 1 0)] 1 :=
+  ⟨⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inl (Or.inr ⟨0, 1, 0, rfl, Or.inl rfl⟩)⟩⟩,
+   ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, Or.inl (Or.inr ⟨0, 1, 0, rfl, Or.inr rfl⟩)⟩⟩⟩
 
 /-! ### Sharing through memory needs a whole pointer -/
 
@@ -792,14 +797,18 @@ def fragMem (blk0 : Block) : Mem :=
 
 /-- The lone fragment carries no usable address: block 1 is not reachable. -/
 theorem lone_fragment_private : ¬ Mem.Reachable (fragMem loneFragBlk) [] 1 := by
-  rintro ⟨-, ⟨p, hp, -⟩ | ⟨b', blk', i, p, hb', -, hs, hi, hw, -⟩⟩
-  · cases hp
+  rintro ⟨-, ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, hs, hi, hw⟩⟩
+  · cases hv
   · by_cases h0 : b' = 0
     · subst h0; simp only [fragMem] at hb'; cases hb'
       have : i = 0 := by simp [loneFragBlk] at hi; omega
       subst this
-      have : Mem.wholePtr (Mem.getBytes loneFragBlk 0 8) = none := by decide
-      rw [this] at hw; cases hw
+      rcases hw with ⟨p, hw, -⟩ | ⟨ints, hw, -⟩
+      · have : Mem.wholePtr (Mem.getBytes loneFragBlk 0 8) = none := by decide
+        rw [this] at hw; cases hw
+      · -- The fragment's block is unrevealed: the bytes spell no integer.
+        simp [Mem.intBytes, Mem.getBytes, loneFragBlk, List.range, List.range.loop, Mem.intByte, Mem.norm,
+          Mem.ptrAddr, fragMem, privBlk] at hw
     · by_cases h1 : b' = 1
       · subst h1; simp [fragMem] at hb'; subst hb'; simp [privBlk] at hs
       · simp [fragMem, h0, h1] at hb'
@@ -807,6 +816,46 @@ theorem lone_fragment_private : ¬ Mem.Reachable (fragMem loneFragBlk) [] 1 := b
 /-- With all eight fragments in order, block 1 is reachable. -/
 theorem whole_pointer_reaches :
     Mem.Reachable (fragMem { loneFragBlk with contents := fun i => .frag (.blk 1 0) i }) [] 1 :=
-  ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, .blk 1 0, rfl, rfl, rfl, by decide, by decide, Or.inl ⟨0, rfl⟩⟩⟩
+  ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, rfl, rfl, rfl, by decide, Or.inl ⟨.blk 1 0, by decide, Or.inl ⟨0, rfl⟩⟩⟩⟩
+
+/-! ### Integer escapes -/
+
+/-- Passing the integer 8 (the address of `castByte`'s byte, which the
+unit cast to an integer, so exposed but not yet shared) to the
+environment shares the byte: the exposure closure shares it, and the
+environment may then read it. -/
+theorem int_escape_reaches : Mem.Reachable castByte [.int 8] 0 :=
+  ⟨⟨_, rfl, rfl⟩, Or.inl ⟨_, List.mem_singleton_self _, ⟨castByteBlk, 8, rfl, rfl, rfl, rfl, by decide, by decide⟩⟩⟩
+
+theorem int_escape_shares :
+    ∃ m', Mem.ExposeClosure [.int 8] castByte m' ∧ ∃ m'', Mem.EnvAccesses m' [.read 8 5] m'' := by
+  refine ⟨_, .step (.mk int_escape_reaches rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_),
+    _, .read ⟨0, _, 8, ⟨by simp [Mem.update]; rfl, rfl, rfl, rfl, by decide, by decide⟩, Or.inl rfl⟩ .nil⟩
+  intro b blk _ hb
+  by_cases h0 : b = 0
+  · subst h0; simp [Mem.update] at hb; subst hb; rfl
+  · simp [Mem.update, castByte, h0] at hb
+
+/-- An integer outside every exposed block's range shares nothing. -/
+theorem int_escape_outside : ¬ Mem.Reachable castByte [.int 100] 0 := by
+  rintro ⟨-, ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, hs, -⟩⟩
+  · simp only [List.mem_singleton] at hv; subst hv
+    obtain ⟨blk, base, hb, -, -, ha, -, h2⟩ := hr
+    simp [castByte] at hb; subst hb; simp [castByteBlk, oneByteBlk] at ha; subst ha
+    simp [castByteBlk, oneByteBlk] at h2
+  · by_cases h0 : b' = 0
+    · subst h0; simp [castByte] at hb'; subst hb'; simp [castByteBlk] at hs
+    · simp [castByte, h0] at hb'
+
+/-- A shared word holding the integer 24, the address of an exposed
+private 8-byte block (block 1): the block is reachable through it. -/
+def intWordMem : Mem :=
+  { blocks := fun b => if b = 0 then some { loneFragBlk with contents := fun i => .int ((Mem.bytesOf 24).getD i 0) }
+      else if b = 1 then some { privBlk with addr := some 24, exposed := true } else none,
+    next := 2, clock := 2 }
+
+theorem int_word_reaches : Mem.Reachable intWordMem [] 1 :=
+  ⟨⟨_, rfl, rfl⟩, Or.inr ⟨0, _, 0, rfl, rfl, rfl, by decide,
+    Or.inr ⟨Mem.bytesOf 24, by decide, ⟨_, 24, rfl, rfl, rfl, rfl, by decide, by decide⟩⟩⟩⟩
 
 end VerifiedCC.Spike.Examples
