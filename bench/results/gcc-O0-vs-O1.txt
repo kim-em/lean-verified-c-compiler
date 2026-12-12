@@ -1,0 +1,41 @@
+BASE: gcc-O1 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O1)
+NEW:  gcc-O0 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O0)
+ratio = NEW / BASE; summary = geometric mean
+
+workload                  base s     new s   ratio  notes
+coremark                  1.5449    4.3879   2.840  noisy (spread 12%/0%); > 2x
+embench-md5sum            1.0687    1.8025   1.687  noisy (spread 3%/7%)
+embench-tarfind           0.9317    0.5854   0.628  
+embench-depthconv         0.9599    2.8215   2.939  > 2x
+bg-nbody                  1.0154    1.9367   1.907  noisy (spread 5%/142%)
+bg-fannkuchredux          0.4014    0.6626   1.651  
+bg-spectralnorm           0.9296    0.9408   1.012  
+bg-mandelbrot             1.1740    2.9819   2.540  > 2x
+bg-fasta                  0.8892    0.9546   1.073  noisy (spread 2%/10%)
+bg-binarytrees            0.5888    0.5786   0.983  noisy (spread 5%/6%)
+sqlite-speedtest1         1.3773    2.4783   1.799  
+lua-tables                0.9349    1.3207   1.413  noisy (spread 7%/1%)
+lua-objects               1.4693    2.8723   1.955  noisy (spread 8%/1%)
+runtime geomean                              1.578  over 13 workloads; worst 2.939
+
+code size (one entry per distinct build):
+workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
+coremark                          1.378            1.722            0.923            1.763            0.930
+embench-md5sum                    1.038            1.134            1.000            1.155            1.000
+embench-tarfind                   1.028            1.265            1.000            1.368            1.000
+embench-depthconv                 1.149            1.363            1.000            1.447            1.000
+bg-nbody                          1.109            1.368            1.000            1.467            1.043
+bg-fannkuchredux                  1.201            1.762            1.105            2.311            1.000
+bg-spectralnorm                   1.146            1.607            1.000            1.918            1.067
+bg-mandelbrot                     1.045            1.197            1.000            1.333            1.176
+bg-fasta                          1.045            1.223            1.020            1.329            1.020
+bg-binarytrees                    1.034            1.212            1.000            1.364            1.054
+sqlite-speedtest1                 1.368            1.496            0.997            1.497            0.987
+lua-tables                        1.464            1.676            1.076            1.684            1.015
+geomean                           1.158            1.403            1.009            1.526            1.023
+
+compile time sqlite3.c: base 21.097s new 6.703s ratio 0.318; peak RSS 342440 / 280884 KiB
+
+warning: BASE was measured on a host that was not idle; not protocol-grade
+
+warning: NEW was measured on a host that was not idle; not protocol-grade

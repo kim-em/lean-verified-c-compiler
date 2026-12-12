@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) the lean-verified-c-compiler contributors
+#
+# bench/fetch.sh: fetch the third-party benchmark inputs recorded in
+# tests/MANIFEST into the ignored cache directory, at their pinned
+# revisions, and verify every sha256 checksum. Refuses (exit 1) on any
+# mismatch. Nothing fetched is ever committed.
+#
+# Usage: bench/fetch.sh [--verify-only] [record ...]
+#   With no records, processes every record in tests/MANIFEST.
+#   --verify-only: no network; only check what is already in the cache.
+#
+# Environment: BENCH_CACHE (default: <repo>/.cache/bench)
+#
+# Safety: downloads go to a fresh temporary directory and are moved into
+# place only after their checksum matches. Archives are listed first and
+# refused if any member is absolute, contains "..", or is not a regular
+# file or directory; they are then extracted into a fresh directory. No
+# fetched file is ever executed or interpreted by this script.
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+manifest="$repo/tests/MANIFEST"
+cache=${BENCH_CACHE:-"$repo/.cache/bench"}
+verify_only=0
+want=()
+
+for a in "$@"; do
+  case "$a" in
+    --verify-only) verify_only=1 ;;
+    -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
+    *) want+=("$a") ;;
+  esac
+done
+
+die() { echo "fetch.sh: error: $*" >&2; exit 1; }
+
+safe_rel() { # a relative path with no empty, "." or ".." components
+  local p=$1
+  [[ -n "$p" && "$p" != /* && "$p" != *//* ]] || return 1
+  local IFS=/ c
+  for c in $p; do [[ "$c" != ".." && "$c" != "." && -n "$c" ]] || return 1; done
+  return 0
+}
+
+sha_of() { sha256sum -- "$1" | cut -c1-64; }
+
+check_sha() { # file expected
+  local got; got=$(sha_of "$1")
+  [[ "$got" == "$2" ]] || die "checksum mismatch for $1: expected $2, got $got (refusing)"
+}
+
+download() { # url dest-abs expected-sha
+  local url=$1 dest=$2 sha=$3
+  case "$url" in https://*) ;; *) die "refusing non-https URL $url" ;; esac
+  if [[ -f "$dest" ]] && [[ "$(sha_of "$dest")" == "$sha" ]]; then return 0; fi
+  ((verify_only)) && die "missing or corrupt in cache (run without --verify-only): $dest"
+  local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
+  echo "  fetch $url"
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tmp/file" -- "$url" \
+    || { rm -rf -- "$tmp"; die "download failed: $url"; }
+  local got; got=$(sha_of "$tmp/file")
+  if [[ "$got" != "$sha" ]]; then
+    rm -rf -- "$tmp"
+    die "checksum mismatch for $url: expected $sha, got $got (refusing)"
+  fi
+  mkdir -p -- "$(dirname "$dest")"
+  mv -f -- "$tmp/file" "$dest"
+  rm -rf -- "$tmp"
+}
+
+list_safe_tar() { # archive: fail unless every member is a safe regular file/dir
+  local line
+  tar -tvzf "$1" >/dev/null || die "cannot list $1"
+  while IFS= read -r line; do
+    case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
+  done < <(tar -tvzf "$1")
+  while IFS= read -r line; do
+    safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
+  done < <(tar -tzf "$1")
+}
+
+list_safe_zip() {
+  local line
+  while IFS= read -r line; do
+    safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
+  done < <(unzip -Z1 "$1")
+  # Symlinks in zip files show as 'l' in the mode column of zipinfo.
+  while IFS= read -r line; do
+    case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
+  done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
+}
+
+process_record() { # name, then fields on stdin as "key<TAB>value"
+  local name=$1 key val
+  local -a fetches=() unpacks=() selects=()
+  while IFS=$'\t' read -r key val; do
+    case "$key" in
+      fetch) fetches+=("$val") ;;
+      unpack) unpacks+=("$val") ;;
+      select) selects+=("$val") ;;
+    esac
+  done
+  echo "[$name]"
+  local dir="$cache/$name"
+  mkdir -p -- "$dir"
+  local f sha dest url
+  for f in "${fetches[@]}"; do
+    read -r sha dest url <<<"$f"
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
+    safe_rel "$dest" || die "$name: unsafe dest '$dest'"
+    [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
+    download "$url" "$dir/$dest" "$sha"
+  done
+  if ((${#unpacks[@]})); then
+    local stamp_want stamp_file="$dir/unpacked/.fetch-stamp"
+    stamp_want=$(for f in "${unpacks[@]}"; do echo "$f $(sha_of "$dir/$f")"; done)
+    if [[ ! -f "$stamp_file" ]] || [[ "$(cat "$stamp_file")" != "$stamp_want" ]]; then
+      ((verify_only)) && die "$name: archives not unpacked (run without --verify-only)"
+      local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
+      mkdir "$tmp/unpacked"
+      for f in "${unpacks[@]}"; do
+        safe_rel "$f" || die "$name: unsafe unpack '$f'"
+        echo "  unpack $f"
+        case "$f" in
+          *.tar.gz|*.tgz)
+            list_safe_tar "$dir/$f"
+            tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
+          *.zip)
+            list_safe_zip "$dir/$f"
+            unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
+          *) die "$name: don't know how to unpack $f" ;;
+        esac
+      done
+      printf '%s\n' "$stamp_want" > "$tmp/unpacked/.fetch-stamp"
+      rm -rf -- "$dir/unpacked"
+      mv -- "$tmp/unpacked" "$dir/unpacked"
+      rm -rf -- "$tmp"
+    fi
+  fi
+  for f in "${selects[@]}"; do
+    read -r sha dest <<<"$f"
+    safe_rel "$dest" || die "$name: unsafe select '$dest'"
+    [[ -f "$dir/unpacked/$dest" ]] || die "$name: selected file missing: $dest"
+    check_sha "$dir/unpacked/$dest" "$sha"
+  done
+  echo "  ok: ${#fetches[@]} fetched, ${#selects[@]} selected files verified"
+}
+
+[[ -f "$manifest" ]] || die "no manifest at $manifest"
+mkdir -p -- "$cache"
+
+# Parse the manifest into records: "name<TAB>key<TAB>value" lines.
+parsed=$(awk '
+  /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+  /^\[[a-z0-9-]+\][[:space:]]*$/ { gsub(/[][[:space:]]/, ""); rec = $0; next }
+  {
+    if (rec == "") { print "ERR\tline " NR ": field outside a record"; exit }
+    i = index($0, ": ")
+    if (i == 0) { print "ERR\tline " NR ": expected key: value"; exit }
+    printf "%s\t%s\t%s\n", rec, substr($0, 1, i - 1), substr($0, i + 2)
+  }' "$manifest")
+if grep -q $'^ERR\t' <<<"$parsed"; then die "tests/MANIFEST: $(grep $'^ERR\t' <<<"$parsed" | cut -f2-)"; fi
+
+mapfile -t records < <(cut -f1 <<<"$parsed" | awk '!seen[$0]++')
+if ((${#want[@]})); then
+  for w in "${want[@]}"; do
+    printf '%s\n' "${records[@]}" | grep -qxF -- "$w" || die "no record [$w] in tests/MANIFEST"
+  done
+  records=("${want[@]}")
+fi
+
+for r in "${records[@]}"; do
+  awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"
+done
+echo "fetch.sh: all checksums verified"

@@ -1,0 +1,39 @@
+BASE: gcc-O1 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O1)
+NEW:  gcc-Os (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -Os)
+ratio = NEW / BASE; summary = geometric mean
+
+workload                  base s     new s   ratio  notes
+coremark                       -         -       -  excluded: not timed in NEW
+embench-md5sum                 -         -       -  excluded: not timed in NEW
+embench-tarfind                -         -       -  excluded: not timed in NEW
+embench-depthconv              -         -       -  excluded: not timed in NEW
+bg-nbody                       -         -       -  excluded: not timed in NEW
+bg-fannkuchredux               -         -       -  excluded: not timed in NEW
+bg-spectralnorm                -         -       -  excluded: not timed in NEW
+bg-mandelbrot                  -         -       -  excluded: not timed in NEW
+bg-fasta                       -         -       -  excluded: not timed in NEW
+bg-binarytrees                 -         -       -  excluded: not timed in NEW
+sqlite-speedtest1              -         -       -  excluded: not timed in NEW
+lua-tables                     -         -       -  excluded: not timed in NEW
+lua-objects                    -         -       -  excluded: not timed in NEW
+runtime geomean                                nan  over 0 workloads; worst nan
+
+code size (one entry per distinct build):
+workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
+coremark                          0.879            0.814            0.980            0.802            0.974
+embench-md5sum                    0.871            0.461            4.643            0.387            4.976
+embench-tarfind                   0.971            0.785            0.951            0.711            0.945
+embench-depthconv                 0.954            0.924            0.951            0.911            0.945
+bg-nbody                          0.928            0.800            1.000            0.736            1.000
+bg-fannkuchredux                  1.009            0.953            1.000            0.882            1.000
+bg-spectralnorm                   0.926            0.813            1.000            0.715            1.000
+bg-mandelbrot                     0.978            0.914            1.000            0.840            1.000
+bg-fasta                          0.935            0.846            1.000            0.779            1.000
+bg-binarytrees                    0.973            0.898            0.947            0.811            0.953
+sqlite-speedtest1                 0.856            0.816            0.945            0.816            0.947
+lua-tables                        0.900            0.884            0.810            0.883            0.824
+geomean                           0.931            0.814            1.095            0.757            1.102
+
+warning: BASE was measured on a host that was not idle; not protocol-grade
+
+warning: NEW was measured on a host that was not idle; not protocol-grade
