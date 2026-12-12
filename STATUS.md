@@ -6,11 +6,9 @@
 
 ## Milestones complete
 
-None yet. Milestone 1 (skeleton and boundaries) is complete except for
-the parity recheck of the performance thresholds, which waits on the
-human (blocked by the provenance rule; see *Waiting on*). The
-pinned-machine nightly benchmark job is set up (`docs/BENCHMARKS.md`,
-*Nightly runs*); its first protocol-grade baseline is pending.
+- 1 (skeleton and boundaries). The pinned-machine nightly benchmark job
+  is set up (`docs/BENCHMARKS.md`, *Nightly runs*). The human waived the
+  parity recheck of the performance thresholds (ledger decision 5).
 Milestone 2 (the memory-bridge spike) is in progress, except for its
 Kraken step.
 
@@ -43,11 +41,6 @@ Kraken step.
 - `lean-x86-64-asm`: instructions, program structure, frames and calls
   (its milestones 3–5), for milestone 3.
 
-- The human: the parity recheck of the performance thresholds on this
-  suite (PLAN.md, *Testing* 9; open). Measuring the reference compiler is
-  outside what this project may run under PLAN.md's provenance rule, so it
-  needs a permitted external measurement supplied by the human, or a
-  waiver of the recheck. See `docs/BENCHMARKS.md`, *The parity reference*.
 
 ## Notes for consumers
 

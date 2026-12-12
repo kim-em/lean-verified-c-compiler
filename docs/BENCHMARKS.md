@@ -238,12 +238,8 @@ inspecting its output, so **we cannot re-measure the reference on this
 suite.** The thresholds stand as given: 1.15x geometric mean, 2.0x worst
 workload.
 
-**Open: the recheck is not done.** PLAN.md asks for it at milestone 1, and
-it stays outstanding. It is blocked: measuring the reference compiler is
-outside what this project may run under PLAN.md's provenance rule. It needs
-either a permitted external measurement of the reference on this suite,
-supplied by the human and recorded here (the thresholds may then be
-revised), or an explicit waiver of the recheck from the human.
+**The recheck is waived.** The human waived it (ledger decision 5,
+December 2026), so the thresholds above stand as calibrated.
 
 ## Code-size metrics
 
@@ -379,8 +375,6 @@ not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
 - **The pinned-machine nightly gate** (PLAN.md, *CI*): the `pinned` job
   (see *Nightly runs*). Once `lean-cc` compiles the workloads, add its
   target-mode run and `compare.py --targets` against the baseline.
-- **Open: the parity recheck** (see *The parity reference*): blocked on a
-  permitted external measurement or a waiver from the human.
 - **Quiet-host baseline.** Re-run the `gcc -O1` baseline on an otherwise
   idle machine, and replace the sample results.
 - **Per-pass compile time on `sqlite3.c`**, once `lean-cc` compiles C
