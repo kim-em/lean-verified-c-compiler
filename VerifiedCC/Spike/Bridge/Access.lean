@@ -271,16 +271,16 @@ theorem Inv.store_write (hI : Inv ta lo top sp m f) {c : Mem.Chunk} {p : Ptr} {t
 
 /-! ### The environment's accesses -/
 
-theorem Inv.exposedAt (hI : Inv ta lo top sp m f) {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
-    (h : Mem.ExposedAt m a b blk base) : ta b = some base :=
+theorem Inv.sharedAt (hI : Inv ta lo top sp m f) {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
+    (h : Mem.SharedAt m a b blk base) : ta b = some base :=
   hI.revealed b blk base h.1 h.2.2.2.1
 
 /-- A read of exposed memory sees the source's byte. -/
 theorem Inv.readOK (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} (hr : f a = some v)
-    {b : BlockId} {blk : Block} {base : Nat} (he : Mem.ExposedAt m a b blk base) : Mem.ReadOK m a v := by
+    {b : BlockId} {blk : Block} {base : Nat} (he : Mem.SharedAt m a b blk base) : Mem.ReadOK m a v := by
   refine ⟨b, blk, base, he, ?_⟩
   obtain ⟨hb, hal, -, -, h1, h2⟩ := id he
-  obtain ⟨w, hw, hrel⟩ := hI.contents b blk base (a - base) hb hal (hI.exposedAt he) (by omega)
+  obtain ⟨w, hw, hrel⟩ := hI.contents b blk base (a - base) hb hal (hI.sharedAt he) (by omega)
   rw [show base + (a - base) = a by omega, hr] at hw
   cases hw
   cases hib : Mem.intByte m (blk.contents (a - base)) with
@@ -290,10 +290,10 @@ theorem Inv.readOK (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} (hr : f 
 /-- A write to exposed memory, on both sides. -/
 theorem Inv.envWrite (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} {f₁ : FMem}
     (hw : writeBytes f a [v] = some f₁) {b : BlockId} {blk : Block} {base : Nat}
-    (he : Mem.ExposedAt m a b blk base) :
+    (he : Mem.SharedAt m a b blk base) :
     Inv ta lo top sp (m.update b (Mem.setBytes blk (a - base) [.int v])) f₁ := by
   obtain ⟨hb, hal, -, -, h1, h2⟩ := id he
-  exact hI.setBytes (off := a - base) (bs := [.int v]) (ws := [v]) hb hal (hI.exposedAt he) rfl
+  exact hI.setBytes (off := a - base) (bs := [.int v]) (ws := [v]) hb hal (hI.sharedAt he) rfl
     (by simp; omega) (fun i hi => by simp at hi; subst hi; simp [ByteRel])
     (by rw [show base + (a - base) = a by omega]; exact writeBytes_eq hw)
 
@@ -305,7 +305,7 @@ theorem Inv.envWrites (hI : Inv ta lo top sp m f) {w : Writes} {f' : FMem} (hw :
   induction hw generalizing m with
   | nil => exact Or.inr ⟨m, .nil, hI, fun _ => MemLe.refl _ _ _⟩
   | @cons f₀ f₁ f₂ a v w hwb _ ih =>
-    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
       rcases ih (hI.envWrite hwb he) with h | ⟨m', haw, hI', hle⟩
       · exact Or.inl (.write he h)
@@ -326,7 +326,7 @@ theorem Inv.envAccess (hI : Inv ta lo top sp m f) {r : Reads} {w : Writes} {f' :
   | cons av r ih =>
     obtain ⟨a, v⟩ := av
     have hrest : Flat.ReadsOK f r := fun x hx => hr x (List.mem_cons_of_mem _ hx)
-    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
       have hok := hI.readOK (hr (a, v) (List.mem_cons_self ..)) he
       rcases ih hrest with h | ⟨hro, h⟩

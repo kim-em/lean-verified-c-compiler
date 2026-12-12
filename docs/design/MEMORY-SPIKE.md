@@ -153,10 +153,10 @@ Not enforced: the compiler must never use type-based aliasing.
 ### The environment
 The unit is open: it calls external functions; while one is in progress,
 the environment may call exported functions back; it may read and write the
-memory exposed to it. Events carry ABI-level values (pointers as
+memory shared with it. Events carry ABI-level values (pointers as
 addresses). The environment's reads and writes are part of its response
 events (`extRet v reads writes`, `callIn f args reads writes`), so what it
-observes is in the trace. Reading or writing outside exposed memory, or
+observes is in the trace. Reading or writing outside shared memory, or
 calling a non-exported function, breaks the contract and the source goes
 to `envWrong`: an environment contract violation, not UB of the program
 (see *Environment contract violations*).
@@ -165,9 +165,9 @@ to `envWrong`: an environment contract violation, not UB of the program
 reads, in list order (they see the memory before its writes), then its
 writes, applied in list order. This is the order of `ReadsOK` and
 `ApplyWrites` on all three machines (source, flat, x86). A response is a
-violation only if its first access outside exposed memory comes after
+violation only if its first access outside shared memory comes after
 reads that each saw the source's byte (or an indeterminate byte) and
-writes that each hit exposed memory. A read of exposed memory that
+writes that each hit shared memory. A read of shared memory that
 disagrees with the source's byte before any violation makes the response
 impossible for the source: there is no step for it, neither `extRet` nor
 `envBad`, so a source execution that chose, say, a different address for
@@ -180,8 +180,22 @@ access to a reserved byte, after reads that saw the mapped bytes and
 writes to mapped bytes.
 
 At every transfer of control to the environment,
-everything reachable from the passed values and from exposed memory is
-exposed (`ExposeClosure`).
+everything reachable from the passed values and from shared memory is
+shared, and exposed (`ExposeClosure`).
+
+*Sharing is not exposure.* Each block has two flags. `exposed` is TS 6010
+exposure: it governs which blocks an integer-to-pointer cast by the unit
+can find, and a pointer-to-integer cast (or reading a pointer's bytes as
+integers) sets it. `shared` says the environment can reach the block
+(PLAN.md, *Open semantics*: through exported symbols, escaped pointers, or
+memory reachable from either); the exposure closure and the initial memory
+set it, together with `exposed` (the environment can cast too), and the
+environment may access shared blocks only (`Mem.SharedAt`). So a function
+that casts a stack object's address to an integer, keeps it, and calls an
+external function without passing it, has not given the environment the
+object: an environment access to it by a guessed address is a contract
+violation (`envBad_exposed_unshared`). The flat machine's reserved-byte
+rules are unaffected.
 
 On the flat machine the environment behaves as System V code does. It calls
 in with a 16-byte-aligned stack pointer of its choice, at or below the
@@ -200,16 +214,17 @@ The initial source memory is exactly the program's globals (`InitRel`):
 each declared global has a block of its size holding its initializer,
 padded with zero bytes up to the size (static storage is zero-initialised,
 C11 6.7.9p10), at its layout address in flat memory; an exported global is
-exposed, at its layout address, from the start (memory is exposed to the
-environment through exported symbols); `genv` names declared globals only,
+shared and exposed, at its layout address, from the start (memory is
+exposed to the environment through exported symbols); `genv` names declared globals only,
 injectively, and there are no other blocks. Every global has a positive size
 (`InitRel.positive`): a zero-sized global could sit at the start of another
 exposed global and become a third candidate for an integer-to-pointer cast
 at that address, which `IntToPtr` (one object ending, one starting) does
-not resolve. The initial memory is closed
-under exposure (`InitRel.closed`): every block reachable through pointer
-fragments from exposed memory, transitively, is exposed, hence revealed at
-its loader address. This is the fixed point `ExposeClosure` reaches at
+not resolve. Initially exposure and sharing coincide
+(`InitRel.sharedExposed`: the unit has not run). The initial memory is
+closed under sharing (`InitRel.closed`): every block reachable through
+pointer fragments from shared memory, transitively, is shared, hence
+revealed at its loader address. This is the fixed point `ExposeClosure` reaches at
 every transfer of control (its `done` condition with no roots), so the
 initial wait state is like any other: the environment can follow an
 exported pointer to a private static object before the unit runs, and the
@@ -371,3 +386,10 @@ Third review of the spike (PR #6):
   provenance to a guessed address before the unit ran. The initial exposure
   is now the least closed set containing the exported globals
   (`InitRel.least`, `ExportReach`).
+* The environment's accesses were checked against the PNVI `exposed` flag,
+  which a local pointer-to-integer cast sets: after casting a stack
+  object's address to an integer and calling an external function without
+  passing it, the environment could legitimately access the object by
+  guessing its address. Blocks now carry a separate `shared` flag
+  (*Sharing is not exposure*); the bridge needed no new invariant (the
+  source has more violations, never fewer steps).

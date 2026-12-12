@@ -59,8 +59,9 @@ theorem back (h : Grow m m') {b : BlockId} {blk' : Block} (hb : m'.blocks b = so
     exact ⟨blk, rfl, rest⟩
 
 theorem update_flags {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) {addr' : Option Nat}
-    {e' : Bool} (haddr : ∀ a, blk.addr = some a → addr' = some a) (hexp : blk.exposed = true → e' = true) :
-    Grow m (m.update b { blk with addr := addr', exposed := e' }) where
+    {e' : Bool} (haddr : ∀ a, blk.addr = some a → addr' = some a) (hexp : blk.exposed = true → e' = true)
+    (s' : Bool := blk.shared) :
+    Grow m (m.update b { blk with addr := addr', exposed := e', shared := s' }) where
   next := rfl
   clock := rfl
   none_iff b' := by
@@ -170,6 +171,12 @@ theorem expose_grow {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Expose m b m' 
   cases h with
   | @mk m₁ blk _ hr hb =>
     exact (reveal_grow hr).trans (Grow.update_flags (addr' := blk.addr) (e' := true) hb (fun _ h => h) (fun _ => rfl))
+
+theorem share_grow {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Share m b m' a) : Grow m m' := by
+  cases h with
+  | @mk m₁ blk _ hr hb =>
+    exact (reveal_grow hr).trans
+      (Grow.update_flags (addr' := blk.addr) (e' := true) hb (fun _ h => h) (fun _ => rfl) true)
 
 theorem expose_alive {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Expose m b m' a) : m.isAlive b := by
   cases h with
@@ -286,6 +293,23 @@ theorem expose_exposeM (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {
     rw [ha] at this; cases this
     have := Mem.Expose.mk (blk := blk) (Mem.Reveal.known hb hal hadd) hb
     have e : ({ blk with exposed := true } : Block) = { blk with addr := some a, exposed := true } := by
+      cases blk; simp_all
+    rw [e] at this; exact this
+
+theorem share_shareM (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) :
+    Mem.Share m b (exposeM m b blk a true) a := by
+  cases hadd : blk.addr with
+  | none =>
+    have hr := Mem.Reveal.fresh hb hal hadd (hI.validAddr hb hal ha)
+    have := Mem.Share.mk (blk := { blk with addr := some a }) hr (update_self _ _ _)
+    rwa [update_update] at this
+  | some a' =>
+    have := hI.revealed b blk a' hb hadd
+    rw [ha] at this; cases this
+    have := Mem.Share.mk (blk := blk) (Mem.Reveal.known hb hal hadd) hb
+    have e : ({ blk with exposed := true, shared := true } : Block) =
+        { blk with addr := some a, exposed := true, shared := true } := by
       cases blk; simp_all
     rw [e] at this; exact this
 
@@ -414,10 +438,10 @@ end Inv
 
 /-! ### The exposure closure -/
 
-/-- The number of unexposed blocks. -/
+/-- The number of unshared blocks. -/
 def unexposed (m : Mem) : Nat :=
   ((List.range m.next).filter fun b => match m.blocks b with
-    | some blk => !blk.exposed
+    | some blk => !blk.shared
     | none => false).length
 
 theorem reachable_alive {m : Mem} {roots : List Ptr} {b : BlockId} (h : Mem.Reachable m roots b) :
@@ -429,8 +453,8 @@ theorem reachable_alive {m : Mem} {roots : List Ptr} {b : BlockId} (h : Mem.Reac
   · exact key _ hl hpb
 
 theorem unexposed_lt (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
-    (hb : m.blocks b = some blk) (he : blk.exposed = false) :
-    unexposed (Inv.exposeM m b blk a) < unexposed m := by
+    (hb : m.blocks b = some blk) (he : blk.shared = false) :
+    unexposed (Inv.exposeM m b blk a true) < unexposed m := by
   have hlt : b < m.next := (hI.alloc b).1 (by simp [hb])
   unfold unexposed
   refine filter_length_lt _ _ _ (fun x _ hx => ?_) b (List.mem_range.2 hlt) (by simp [hb, he])
@@ -441,25 +465,25 @@ theorem unexposed_lt (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a 
 
 namespace Inv
 
-/-- The exposure closure exists, revealing every block at its target address. -/
+/-- The exposure closure exists, revealing every block it shares at its target address. -/
 theorem exposeClosure_exists (roots : List Ptr) {m : Mem} (hI : Inv ta lo top sp m f) :
     ∃ m', Mem.ExposeClosure roots m m' ∧ Inv ta lo top sp m' f ∧ Grow m m' := by
-  by_cases hall : ∀ b blk, Mem.Reachable m roots b → m.blocks b = some blk → blk.exposed = true
+  by_cases hall : ∀ b blk, Mem.Reachable m roots b → m.blocks b = some blk → blk.shared = true
   · exact ⟨m, .done hall, hI, Grow.refl m⟩
-  · have : ∃ b blk, Mem.Reachable m roots b ∧ m.blocks b = some blk ∧ blk.exposed = false := by
+  · have : ∃ b blk, Mem.Reachable m roots b ∧ m.blocks b = some blk ∧ blk.shared = false := by
       apply Classical.byContradiction; intro hne
       apply hall; intro b blk hr hb
-      cases he : blk.exposed
+      cases he : blk.shared
       · exact absurd ⟨b, blk, hr, hb, he⟩ hne
       · rfl
     obtain ⟨b, blk, hr, hb, he⟩ := this
     obtain ⟨blk₀, hb₀, hal⟩ := reachable_alive hr
     rw [hb] at hb₀; cases hb₀
     obtain ⟨a, ha⟩ := hI.ta_of_blocks hb
-    have hE := hI.expose_exposeM hb hal ha
-    have hI₁ := hI.expose hb ha
+    have hE := hI.share_shareM hb hal ha
+    have hI₁ := hI.expose (sh := true) hb ha
     obtain ⟨m', hc, hI', hg⟩ := exposeClosure_exists roots hI₁
-    exact ⟨m', .step (.mk hr hb he hE) hc, hI', (expose_grow hE).trans hg⟩
+    exact ⟨m', .step (.mk hr hb he hE) hc, hI', (share_grow hE).trans hg⟩
 termination_by unexposed m
 decreasing_by exact unexposed_lt hI hb he
 

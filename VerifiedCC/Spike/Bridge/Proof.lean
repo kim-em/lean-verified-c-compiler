@@ -666,10 +666,10 @@ theorem bridge (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (
 /-- The exported global of `initRel_example`: eight bytes, initialised to 1. -/
 def exGlobal : Global := { name := "g", size := 8, init := [.int 1], exported := true }
 
-/-- The block of `exGlobal`, exposed at address `0x4000`. -/
+/-- The block of `exGlobal`, shared and exposed at address `0x4000`. -/
 def exBlock : Block :=
   { size := 8, contents := fun i => if i = 0 then .int 1 else .int 0, alive := true, addr := some 0x4000,
-    exposed := true, born := 0, died := none }
+    exposed := true, born := 0, died := none, shared := true }
 
 /-- The initial memory of `initRel_example`: the one global. -/
 def exMem : Mem := { blocks := fun b => if b = 0 then some exBlock else none, next := 1, clock := 1 }
@@ -708,7 +708,7 @@ theorem initRel_example (fs : List (String × Func)) :
     · intro hg; split at hg <;> simp_all
   · intro g b hg; split at hg <;> cases hg; rfl
   · intro g hg; simp only [List.mem_singleton] at hg; subst hg
-    refine ⟨0, exBlock, rfl, rfl, rfl, fun i hi => ?_, fun _ => ⟨rfl, rfl⟩⟩
+    refine ⟨0, exBlock, rfl, rfl, rfl, fun i hi => ?_, fun _ => ⟨rfl, rfl, rfl⟩⟩
     simp only [exBlock, exGlobal] at hi ⊢
     match i, hi with
     | 0, _ => rfl
@@ -730,6 +730,7 @@ theorem initRel_example (fs : List (String × Func)) :
     · cases hp
     · simp only [exMem] at hb'; split at hb' <;> cases hb'
       simp only [exBlock] at hc; split at hc <;> cases hc
+  · intro b blk hb; simp only [exMem] at hb; split at hb <;> cases hb; rfl
   · intro b blk hb _; simp only [exMem] at hb; split at hb <;> cases hb
     rename_i h _; subst h; exact .root (g := exGlobal) (by simp) rfl rfl
 

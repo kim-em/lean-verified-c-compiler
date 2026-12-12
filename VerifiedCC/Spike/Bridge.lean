@@ -87,12 +87,13 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   zero bytes up to the size (C11 6.7.9p10: what is not explicitly
   initialised in static storage is zero; initializer bytes beyond the size
   are ignored). The flat bytes at its layout address match, by `globals`
-  and `contents`. An exported global is exposed, at its layout address
-  (PLAN.md: memory is exposed through exported symbols), and so is
-  everything reachable from it (`closed`). -/
+  and `contents`. An exported global is shared with the environment and
+  exposed, at its layout address (PLAN.md: memory is exposed to the
+  environment through exported symbols), and so is everything reachable
+  from it (`closed`). -/
   declared : ∀ g ∈ P.globals, ∃ b blk, genv g.name = some b ∧ m₀.blocks b = some blk ∧
     blk.size = g.size ∧ (∀ i, i < g.size → blk.contents i = g.init.getD i (.int 0)) ∧
-    (g.exported = true → blk.exposed = true ∧ blk.addr = L.globalAddr g.name)
+    (g.exported = true → blk.shared = true ∧ blk.exposed = true ∧ blk.addr = L.globalAddr g.name)
   /-- Every global has a positive size. A zero-sized global could share its
   address with the start of another exposed global and so become a third
   candidate for an integer-to-pointer cast (`Mem.IntToPtr.two` resolves only
@@ -114,17 +115,21 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
     a + blk.size + 16 ≤ L.stackLo ∨ sp₀ ≤ a
   /-- Frame overheads are whole words, so the stack stays word-aligned. -/
   overheadAligned : ∀ g, L.overhead g % VerifiedCC.Spike.blockAlign = 0
-  /-- The initial memory is closed under exposure: every block reachable
-  from exposed memory through pointer fragments, transitively, is exposed
+  /-- The initial memory is closed under sharing: every block reachable
+  from shared memory through pointer fragments, transitively, is shared
   (PLAN.md: memory reachable from exported symbols is exposed to the
   environment before the unit runs). This is the fixed point the semantics
   reaches at every transfer of control to the environment
-  (`Mem.ExposeClosure.done`, with no roots), and by `exposed` and
-  `revealed` every such block is revealed at its loader address. Without
+  (`Mem.ExposeClosure.done`, with no roots), and by `sharedExposed`,
+  `exposed` and `revealed` every such block is revealed at its loader
+  address. Without
   it, an exported pointer initialised to a private object would let the
   environment legitimately read the object while the source classed the
   read as a contract violation. -/
-  closed : ∀ b blk, Mem.Reachable m₀ [] b → m₀.blocks b = some blk → blk.exposed = true
+  closed : ∀ b blk, Mem.Reachable m₀ [] b → m₀.blocks b = some blk → blk.shared = true
+  /-- Initially, exposure is sharing: the unit has not run, so the only
+  exposed blocks are those the environment can reach. -/
+  sharedExposed : ∀ b blk, m₀.blocks b = some blk → blk.exposed = blk.shared
   /-- And nothing more is exposed: the initial exposure is the least closed
   set containing the exported globals. A private global that no exported
   global reaches starts unexposed, so an integer-to-pointer cast cannot find

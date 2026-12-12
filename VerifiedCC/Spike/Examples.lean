@@ -25,7 +25,10 @@ one of them would break here:
   `nan_spike_b`, `nan_folded`, `nan_flat_b`);
 * pointer equality: one past the end of an unrevealed 1-byte object never
   compares equal to the start of another (`not_mayAlias_one_byte`);
-* environment accesses are taken in order: a read outside exposed memory
+* exposure is not sharing: the environment reading an object whose address
+  the unit only cast to an integer breaks its contract
+  (`envBad_exposed_unshared`);
+* environment accesses are taken in order: a read outside shared memory
   after a matching read is a violation (`envBad_after_match`), after a
   read that disagrees with the source's byte it is no step at all
   (`no_step_after_mismatch`);
@@ -567,16 +570,32 @@ theorem ptrEq_one_byte (r : Bool) (h : Mem.PtrEq twoBytes (.blk 0 1) (.blk 1 0) 
 
 /-! ### Environment accesses are taken in order -/
 
-/-- The exposed byte of `oneByte`: address 8, holding 5. -/
+/-- The shared byte of `oneByte`: address 8, holding 5. -/
 def oneByteBlk : Block :=
   { size := 1, contents := fun _ => .int 5, alive := true, addr := some 8, exposed := true, born := 0,
-    died := none }
+    died := none, shared := true }
 
-/-- One exposed live byte at address 8, holding 5. -/
+/-- One shared live byte at address 8, holding 5. -/
 def oneByte : Mem := { blocks := fun b => if b = 0 then some oneByteBlk else none, next := 1, clock := 1 }
 
-theorem oneByte_exposedAt {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
-    (h : Mem.ExposedAt oneByte a b blk base) : a = 8 ∧ b = 0 ∧ blk = oneByteBlk := by
+/-! ### Exposure is not sharing -/
+
+/-- The byte of `oneByte`, exposed (its address was cast to an integer by
+the unit) but not shared with the environment. -/
+def castByteBlk : Block := { oneByteBlk with shared := false }
+
+def castByte : Mem := { blocks := fun b => if b = 0 then some castByteBlk else none, next := 1, clock := 1 }
+
+/-- The environment guessing the address of an object whose address the
+unit only cast to an integer breaks its contract. -/
+theorem envBad_exposed_unshared : Mem.EnvBadAccess castByte [(8, 5)] [] :=
+  .readBad fun b blk base h => by
+    obtain ⟨hb, -, hs, -⟩ := h
+    simp only [castByte] at hb; split at hb <;> cases hb
+    simp [castByteBlk] at hs
+
+theorem oneByte_sharedAt {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
+    (h : Mem.SharedAt oneByte a b blk base) : a = 8 ∧ b = 0 ∧ blk = oneByteBlk := by
   obtain ⟨hb, -, -, ha, h1, h2⟩ := h
   by_cases h0 : b = 0
   · subst h0; simp [oneByte] at hb; subst hb
@@ -588,7 +607,7 @@ theorem oneByte_exposedAt {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
 memory: a contract violation. -/
 theorem envBad_after_match : Mem.EnvBadAccess oneByte [(8, 5), (100, 0)] [] :=
   .read ⟨0, oneByteBlk, 8, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, Or.inl rfl⟩
-    (.readBad fun _ _ _ h => by have := (oneByte_exposedAt h).1; omega)
+    (.readBad fun _ _ _ h => by have := (oneByte_sharedAt h).1; omega)
 
 /-- A read of the exposed byte that disagrees with it, then a read outside
 exposed memory: no source step makes this response, neither a return nor a
@@ -598,7 +617,7 @@ theorem no_step_after_mismatch (fm : FloatModel) (P : Prog) (genv : String → O
     ¬ Step fm P genv (.wait [.pending x k env] oneByte) (some (.extRet v [(8, 6), (100, 0)] [])) s := by
   have hbad : ¬ Mem.ReadOK oneByte 8 6 := by
     rintro ⟨b, blk, base, he, hv⟩
-    obtain ⟨-, rfl, rfl⟩ := oneByte_exposedAt he
+    obtain ⟨-, rfl, rfl⟩ := oneByte_sharedAt he
     obtain ⟨-, -, -, hbase, -, -⟩ := he
     simp [oneByte, oneByteBlk] at hbase; subst hbase
     simp [oneByteBlk, Mem.intByte] at hv

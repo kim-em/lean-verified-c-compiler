@@ -65,33 +65,34 @@ theorem ta_of_blocks (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} (hb
 
 /-! ### Exposure -/
 
-/-- Reveal (at its target address) and expose block `b`. -/
-def exposeM (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Mem :=
-  m.update b { blk with addr := some a, exposed := true }
+/-- Reveal (at its target address) and expose block `b`, and set its
+sharing flag to `sh` (by default, unchanged). -/
+def exposeM (m : Mem) (b : BlockId) (blk : Block) (a : Nat) (sh : Bool := blk.shared) : Mem :=
+  m.update b { blk with addr := some a, exposed := true, shared := sh }
 
-theorem memLe_expose {b : BlockId} {blk : Block} {a : Nat}
-    (hb : m.blocks b = some blk) (lo' : Nat) : MemLe ta ta lo' m (exposeM m b blk a) where
+theorem memLe_expose {b : BlockId} {blk : Block} {a : Nat} {sh : Bool}
+    (hb : m.blocks b = some blk) (lo' : Nat) : MemLe ta ta lo' m (exposeM m b blk a sh) where
   ta_eq _ _ := rfl
   blk b' blk' h := by
     by_cases hbb : b' = b
     · subst hbb; rw [hb] at h; cases h
-      exact ⟨{ blk with addr := some a, exposed := true }, by simp [exposeM], rfl, fun _ => rfl⟩
+      exact ⟨{ blk with addr := some a, exposed := true, shared := sh }, by simp [exposeM], rfl, fun _ => rfl⟩
     · exact ⟨blk', by simp [exposeM, hbb, h], rfl, id⟩
   alive b' blk' a' h ha _ _ := by
     by_cases hbb : b' = b
     · subst hbb; rw [hb] at h; cases h
-      exact ⟨{ blk with addr := some a, exposed := true }, by simp [exposeM], ha⟩
+      exact ⟨{ blk with addr := some a, exposed := true, shared := sh }, by simp [exposeM], ha⟩
     · exact ⟨blk', by simp [exposeM, hbb, h], ha⟩
   back b' blk' a' h ha _ := by
     by_cases hbb : b' = b
     · subst hbb; simp [exposeM] at h; subst h; exact Or.inl ⟨blk, hb, ha⟩
     · exact Or.inl ⟨blk', by simpa [exposeM, hbb] using h, ha⟩
 
-theorem expose (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
-    (hb : m.blocks b = some blk) (ha : ta b = some a) : Inv ta lo top sp (exposeM m b blk a) f := by
-  have hle := memLe_expose (ta := ta) (a := a) hb 0
-  have hblk : ∀ b' blk', (exposeM m b blk a).blocks b' = some blk' →
-      (b' = b ∧ blk' = { blk with addr := some a, exposed := true }) ∨ (b' ≠ b ∧ m.blocks b' = some blk') := by
+theorem expose (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat} {sh : Bool}
+    (hb : m.blocks b = some blk) (ha : ta b = some a) : Inv ta lo top sp (exposeM m b blk a sh) f := by
+  have hle := memLe_expose (ta := ta) (a := a) (sh := sh) hb 0
+  have hblk : ∀ b' blk', (exposeM m b blk a sh).blocks b' = some blk' →
+      (b' = b ∧ blk' = { blk with addr := some a, exposed := true, shared := sh }) ∨ (b' ≠ b ∧ m.blocks b' = some blk') := by
     intro b' blk' h
     by_cases hbb : b' = b
     · subst hbb; simp [exposeM] at h; exact Or.inl ⟨rfl, h.symm⟩

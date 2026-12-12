@@ -18,7 +18,7 @@ The semantics is a labelled transition system in the sense of
 `VerifiedCC.Sem`. One translation unit interacts with an environment: it
 calls external functions, the environment may call exported functions back
 while an external call is in progress, and the environment may write the
-memory exposed to it. Every event carries ABI-level values (64-bit
+memory shared with it. Every event carries ABI-level values (64-bit
 integers; pointers as addresses).
 -/
 
@@ -179,36 +179,40 @@ inductive State where
 
 namespace Mem
 
-/-- An address inside an exposed live block: the block, its base, and the offset. -/
-def ExposedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Prop :=
-  m.blocks b = some blk ∧ blk.alive ∧ blk.exposed ∧ blk.addr = some base ∧ base ≤ a ∧ a < base + blk.size
+/-- An address inside a live block shared with the environment: the block,
+its base, and the offset. A block that is only exposed (its address was cast
+to an integer by the unit) is not accessible to the environment. -/
+def SharedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Prop :=
+  m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some base ∧ base ≤ a ∧ a < base + blk.size
 
 /-- A block is reachable by the environment: its pointer is among `roots`,
-or stored in an exposed live block. -/
+or stored in a shared live block. -/
 def Reachable (m : Mem) (roots : List Ptr) (b : BlockId) : Prop :=
   (∃ p ∈ roots, LivePtr m (m.norm p) ∧ PtrBlock (m.norm p) b) ∨
-  ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.exposed ∧
+  ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧
     i < blk'.size ∧ blk'.contents i = .frag p j ∧ LivePtr m (m.norm p) ∧ PtrBlock (m.norm p) b
 where
   /-- The block a pointer's address belongs to. -/
   PtrBlock (p : Ptr) (b : BlockId) : Prop := (∃ o, p = .blk b o) ∨ ∃ b₁ i, p = .amb b₁ b i
 
-/-- One step of the exposure closure: expose an unexposed reachable block. -/
+/-- One step of the exposure closure: share (and expose) an unshared
+reachable block. -/
 inductive ExposeStep (roots : List Ptr) : Mem → Mem → Prop
-  | mk {m m' b blk a} : Reachable m roots b → m.blocks b = some blk → blk.exposed = false →
-      Expose m b m' a → ExposeStep roots m m'
+  | mk {m m' b blk a} : Reachable m roots b → m.blocks b = some blk → blk.shared = false →
+      Share m b m' a → ExposeStep roots m m'
 
-/-- Expose everything reachable from `roots` and from exposed memory
-(PLAN.md: exposure through escaped pointers or memory reachable from them). -/
+/-- Share with the environment, and expose, everything reachable from
+`roots` and from shared memory (PLAN.md: the environment can access memory
+exposed to it through escaped pointers or memory reachable from them). -/
 inductive ExposeClosure (roots : List Ptr) : Mem → Mem → Prop
-  | done {m} : (∀ b blk, Reachable m roots b → m.blocks b = some blk → blk.exposed = true) →
+  | done {m} : (∀ b blk, Reachable m roots b → m.blocks b = some blk → blk.shared = true) →
       ExposeClosure roots m m
   | step {m m₁ m₂} : ExposeStep roots m m₁ → ExposeClosure roots m₁ m₂ → ExposeClosure roots m m₂
 
-/-- The environment may read address `a` and see `v`: `a` is in an exposed
+/-- The environment may read address `a` and see `v`: `a` is in a shared
 live object, and `v` is its byte (anything, if the byte is indeterminate). -/
 def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) : Prop :=
-  ∃ b blk base, ExposedAt m a b blk base ∧
+  ∃ b blk base, SharedAt m a b blk base ∧
     (intByte m (blk.contents (a - base)) = some v ∨ intByte m (blk.contents (a - base)) = none)
 
 def ReadsOK (m : Mem) (r : Reads) : Prop := ∀ av ∈ r, ReadOK m av.1 av.2
@@ -216,7 +220,7 @@ def ReadsOK (m : Mem) (r : Reads) : Prop := ∀ av ∈ r, ReadOK m av.1 av.2
 /-- Apply environment writes, relationally. -/
 inductive ApplyWrites : Mem → Writes → Mem → Prop
   | nil {m} : ApplyWrites m [] m
-  | cons {m m' a v w b blk base} : ExposedAt m a b blk base →
+  | cons {m m' a v w b blk base} : SharedAt m a b blk base →
       ApplyWrites (m.update b (setBytes blk (a - base) [.int v])) w m' →
       ApplyWrites m ((a, v) :: w) m'
 
@@ -224,17 +228,17 @@ inductive ApplyWrites : Mem → Writes → Mem → Prop
 accesses are taken in order: first the reads, in order (they see the memory
 before the writes), then the writes, each applied in turn (the order
 `ReadsOK`/`ApplyWrites` use, here and on the flat and x86 machines). The
-response is a violation if its first access outside exposed memory comes
+response is a violation if its first access outside shared memory comes
 after reads that each saw the source's byte (`ReadOK`) and writes that
-each hit exposed memory. A read of exposed memory that disagrees with the
+each hit shared memory. A read of shared memory that disagrees with the
 source's byte, before any violation, is neither: no source execution
 makes this response, so the source has no step for it (it can be neither
 excused as a violation nor accepted). -/
 inductive EnvBadAccess : Mem → Reads → Writes → Prop
-  | readBad {m a v r w} : (∀ b blk base, ¬ ExposedAt m a b blk base) → EnvBadAccess m ((a, v) :: r) w
+  | readBad {m a v r w} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m ((a, v) :: r) w
   | read {m a v r w} : ReadOK m a v → EnvBadAccess m r w → EnvBadAccess m ((a, v) :: r) w
-  | writeBad {m a v w} : (∀ b blk base, ¬ ExposedAt m a b blk base) → EnvBadAccess m [] ((a, v) :: w)
-  | write {m a v w b blk base} : ExposedAt m a b blk base →
+  | writeBad {m a v w} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadAccess m [] ((a, v) :: w)
+  | write {m a v w b blk base} : SharedAt m a b blk base →
       EnvBadAccess (m.update b (setBytes blk (a - base) [.int v])) [] w → EnvBadAccess m [] ((a, v) :: w)
 
 end Mem
@@ -377,7 +381,7 @@ inductive Step : State → Option Event → State → Prop
   /-- Returning an indeterminate value to the environment is undefined. -/
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
-  /-- An environment that reads or writes outside exposed memory (its first
+  /-- An environment that reads or writes outside shared memory (its first
   such access, after accesses consistent with the source, `Mem.EnvBadAccess`),
   or calls a function that is not exported or with the wrong arity, broke its
   contract. This is

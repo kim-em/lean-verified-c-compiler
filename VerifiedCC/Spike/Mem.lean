@@ -28,6 +28,9 @@ trial. Its design, in brief:
 * **Exposure** (TS 6010) is separate from revelation: converting a pointer
   to an integer exposes its block, and only exposed blocks can be found by
   integer-to-pointer conversion.
+* **Sharing** with the environment is separate from exposure: a block is
+  shared once the environment can reach it (`Lang.lean`,
+  `Mem.ExposeClosure`), and the environment may access shared blocks only.
 * **Bytes** are abstract: indeterminate, an integer byte, or the `i`-th
   byte of a pointer's representation. Pointers copied with `memcpy` keep
   their fragments, hence their provenance; pointers copied byte by byte
@@ -95,6 +98,14 @@ structure Block where
   /-- Logical time of allocation and (if dead) of deallocation. -/
   born : Nat
   died : Option Nat
+  /-- Shared with the environment: reachable by it through exported
+  symbols, pointers passed to it, or memory reachable from either (PLAN.md,
+  *Open semantics*). Only shared blocks may be read or written by the
+  environment. Separate from `exposed`, which only governs
+  integer-to-pointer casts by the unit: a local pointer-to-integer cast
+  exposes a block but does not share it. Shared blocks are exposed (the
+  environment can cast too). -/
+  shared : Bool := false
 
 structure Mem where
   blocks : BlockId → Option Block
@@ -201,6 +212,11 @@ inductive Reveal (m : Mem) (b : BlockId) : Mem → Nat → Prop
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | mk {m' blk a} : Reveal m b m' a → m'.blocks b = some blk →
       Expose m b (m'.update b { blk with exposed := true }) a
+
+/-- Reveal, expose and share a live block with the environment. -/
+inductive Share (m : Mem) (b : BlockId) : Mem → Nat → Prop
+  | mk {m' blk a} : Reveal m b m' a → m'.blocks b = some blk →
+      Share m b (m'.update b { blk with exposed := true, shared := true }) a
 
 /-- The address of a pointer whose block is alive and revealed. -/
 def ptrAddr (m : Mem) : Ptr → Option Nat

@@ -131,8 +131,8 @@ theorem NoLive.setBytes {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a) {
   · subst h; simp [Mem.update] at hb'; subst hb'; exact hR a hr b' blk t hb hal hta
   · simp [Mem.update, h] at hb'; exact hR a hr b' blk' t hb' hal hta
 
-theorem Inv.not_exposedAt (hI : Inv ta lo top sp m f) {a : Nat} (hn : NoLive ta m a) :
-    ∀ b blk base, ¬ Mem.ExposedAt m a b blk base := by
+theorem Inv.not_sharedAt (hI : Inv ta lo top sp m f) {a : Nat} (hn : NoLive ta m a) :
+    ∀ b blk base, ¬ Mem.SharedAt m a b blk base := by
   intro b blk base he
   obtain ⟨hb, hal, -, hadd, h1, h2⟩ := he
   exact hn b blk base hb hal (hI.revealed b blk base hb hadd) ⟨h1, h2⟩
@@ -143,15 +143,15 @@ or earlier). -/
 theorem Inv.envBadAccess (hI : Inv ta lo top sp m f) {R : Nat → Prop} (hR : ∀ a, R a → NoLive ta m a)
     {r : Reads} {w : Writes} (h : Flat.EnvBadAccess R f r w) : Mem.EnvBadAccess m r w := by
   induction h generalizing m with
-  | readBad hr => exact .readBad (hI.not_exposedAt (hR _ hr))
+  | readBad hr => exact .readBad (hI.not_sharedAt (hR _ hr))
   | @read f₀ a v r w _ hv _ ih =>
-    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
       exact .read (hI.readOK hv he) (ih hI hR)
     · exact .readBad fun b blk base h => hex ⟨b, blk, base, h⟩
-  | writeBad hr => exact .writeBad (hI.not_exposedAt (hR _ hr))
+  | writeBad hr => exact .writeBad (hI.not_sharedAt (hR _ hr))
   | @write f₀ f₁ a v w _ hwb _ ih =>
-    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex
       exact .write he (ih (hI.envWrite hwb he) (NoLive.setBytes hR he.1 _ _))
     · exact .writeBad fun b blk base h => hex ⟨b, blk, base, h⟩
