@@ -388,7 +388,33 @@ or the reachable state has `af = from_hash 0` instead of the other value.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `tgt-narrow-stack` | X64 | `FullAddr`: also requires the 64-bit address size, so `movzx rax, byte [esp - 8]` with `rsp` at `stackLo` is stuck (the semantics before review 16) | TargetTests `movzxEspGuard_faults` | none |
-| `tgt-narrow-trunc` | X64 | `FullAddr`: the truncation is ignored (`aw = aw`), so `movzx rax, byte [esp - 8]` with `rsp = 0x1_0001_1000`, whose truncated address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxEspMoved_stuck` | none |
+| `tgt-narrow-stack` | X64 | `FullAddr` (`StackAddr` since review 17): also requires the 64-bit address size, so `movzx rax, byte [esp - 8]` with `rsp` at `stackLo` is stuck (the semantics before review 16) | TargetTests `movzxEspGuard_faults` | none |
+| `tgt-narrow-trunc` | X64 | `FullAddr` (`StackAddr` since review 17): the truncation is ignored (`aw = aw`), so `movzx rax, byte [esp - 8]` with `rsp = 0x1_0001_1000`, whose truncated address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxEspMoved_stuck` | none |
 | `tgt-pop-regs` | X64 | `Operation.accessRegs`: `pop` addresses its destination with `rsp` before the increment, so `pop [esp]` with `rsp = 0xFFFF_FFF8` counts as a stack access | TargetTests `popEsp_accessRegs` | none |
 | `tgt-shl-onechoice` | Lift | `Out.undefined`: only the choice `from_hash 0` (the hunks of `lift-one-choice`), so `Step.exec` from `shl rax, 1` reaches one value of the adjust flag | TargetTests `shl_af_both` | CodegenProof/Wp, Target/Loaded |
+
+Seventeenth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 60/60 killed, 132 s). `OnStack` refused every indexed operand,
+so `movzx rax, byte [rsp + rcx*8 - 8]` with `rcx = 0`, which reads the
+byte of `[rsp - 8]`, was stuck at the guard. A memory operand based on
+`rsp` is now a stack access when the address Kraken computes for it is
+`rsp + disp` at the 64-bit address size (`StackAddr`, replacing
+`FullAddr`). And a hardware fault that is no permitted exhaustion, or an
+unimplemented outcome, used to leave the machine without a step, so the
+two were the same `stuck` with no reason recorded; they now step silently
+to the failed states `failHw` and `unsupported` (`Step.hwFault`,
+`Step.unimpl`), which are stuck and are not `fault`. The OnStack
+mutations `x64-onstack` and `tgt-onstack-movzx` now replace
+`a.base = some (.reg .rsp)` by `a.base ≠ none`, and the tests they name
+(`load_guard_stuck`, `movzxRbx_stuck`, ...) now state that the only step
+is to `failHw`, not that there is none. Each mutation keeps every
+constructor and the arity of every definition and match arm.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-idx-syntactic` | X64 | `OnStack`: an indexed operand is never on the stack (the rule before review 17), so `movzx rax, byte [rsp + rcx*8 - 8]` with `rcx = 0` into the guard is stuck | TargetTests `movzxIdxGuard_faults` | not run with `--full` |
+| `tgt-idx-ignored` | X64 | `StackAddr`: compares with the 64-bit address with the index (`{ a with idx := a.idx }`), so the same load with `rcx = -1`, whose address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxIdxMoved_fails` | not run with `--full` |
+| `tgt-hw-as-fault` | X64 | `Step.hwFault`: steps to `fault`, so a divide error counts as stack exhaustion | TargetTests `divZero_failHw` | not run with `--full` |
+| `tgt-hw-any` | X64 | `Step.hwFault`: no side condition (`True`), so a permitted guard fault may also be recorded as a failure | TargetTests `movzxIdxGuard_faults` | not run with `--full` |
+| `tgt-unimpl-as-hw` | X64 | `Step.unimpl`: steps to `failHw s .divide`, not apart from hardware faults | TargetTests `unimpl_unsupported` | not run with `--full` |
+| `tgt-failed-final` | X64 | `lts.final`: `failHw` is final, so a divide error terminates normally | TargetTests `failed_stuck` | not run with `--full` |
