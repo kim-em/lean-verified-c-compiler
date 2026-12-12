@@ -35,7 +35,7 @@ theorem fetch_at {I : Image} {prog : Program} [l : WellFormedLayout prog] (hexe 
     {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.size k) (hr : InCode I prog k) :
     Fetch I (prog.toExecutable.addrOf k) := by
   rw [Fetch, hexe]
-  exact ⟨sized_at hd hz, fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
+  exact ⟨sized_at hd hz, fun c hc _ hi => instrs_sized_at hd hz hc hi, fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
 
 /-- The image is the laid-out program; every instruction lies inside the
 code, may execute and is not intercepted by the boundary. -/

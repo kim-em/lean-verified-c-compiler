@@ -55,6 +55,11 @@ kernel) and turned into `Star` runs by `arun_sound`.
   the data image maps all eight bytes of each, zero-padded (`shortSegs_eq`),
   so `main` reads `y` and `z` as `i64` and returns `y + z`:
   `callIn main, retOut 42`.
+* `icall_runs`: an internal call that resumes its caller (twelfth
+  review). The exported `main(a)` computes `l = a + 3`, calls the
+  non-exported `g(a, 7)`, which returns `x * 10 + y`, and returns `r + l`;
+  called with `a = 5`: `callIn main [5], retOut 65`, with no external event
+  (`57 + 8`: the arguments arrive in order, and `l` survives the call).
 -/
 
 set_option linter.unusedVariables false
@@ -613,5 +618,51 @@ theorem short_runs : ∃ t, Star (X64.lts (fixImage shortF shortOut))
     (.wait shortState []) [.callIn "main" [] [], .retOut 42] t ∧
       (X64.lts (fixImage shortF shortOut)).final t :=
   arun_sound short_good (fixBnd_ok shortF _) 28 (sc := [callMain]) (by decide +kernel) (shortStart_rel _)
+
+/-! ### An internal call that resumes its caller -/
+
+/-- `long main(long a) { long l = a + 3; long r = g(a, 7); return r + l; }`,
+exported. `l` is live across the call. -/
+def icallMain : Func :=
+  { params := ["a"], exported := true,
+    body := .seq (.assign "l" (.binop .add (.var "a") (.const 3)))
+      (.seq (.call "r" "g" [.var "a", .const 7]) (.ret (.binop .add (.var "r") (.var "l")))) }
+
+/-- `long g(long x, long y) { return x * 10 + y; }`, not exported. -/
+def icallG : Func :=
+  { params := ["x", "y"], exported := false,
+    body := .ret (.binop .add (.binop .mul (.var "x") (.const 10)) (.var "y")) }
+
+def icallProg : Prog := { funcs := [("main", icallMain), ("g", icallG)], globals := [] }
+
+def icallF : Prog := fixProg icallProg
+
+/-- Constant propagation leaves the call and its arguments in place: the
+run below goes through a compiled internal call. -/
+theorem icall_unfolded : icallF.funcs.map (fun p => p.2.body) = [icallMain.body, icallG.body] := by
+  decide +kernel
+
+theorem icall_compiles : (compile icallF (fun _ => none)).toBool = true := by decide +kernel
+
+instance icallLayout : WellFormedLayout (fixOut icallF).code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+theorem icall_good : Good (fixImage icallF (fixOut icallF)) (fixOut icallF).code :=
+  fix_good (fixOut_ok icall_compiles) (by decide) (by decide +kernel)
+
+/-- **A non-exported callee returns to its caller.** The environment calls
+`main` with `a = 5`; `main` computes `l = 8`, calls the internal `g(5, 7)`,
+which returns `5 * 10 + 7 = 57` to `main`, and `main` returns `57 + 8 = 65`.
+The trace has no external event: the call and the return of `g` stay inside
+the unit, and the caller resumes with its arguments passed in order and its
+local intact. -/
+theorem icall_runs : ∃ t, Star (X64.lts (fixImage icallF (fixOut icallF)))
+    (.wait tinyState []) [.callIn "main" [5] [], .retOut 65] t ∧
+      (X64.lts (fixImage icallF (fixOut icallF))).final t :=
+  fix_runs icall_good (n := 56) (sc := [.call "main" [5] 0x1FFF8]) (by decide +kernel)
 
 end VerifiedCC.Spike.CodegenProof

@@ -82,15 +82,15 @@ are written to be read.
     (`:76`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCC/Target/X64.lean`. The open process: `Image`, the
-    permissions `Image.perms` (`:125`), the fetch rule (`Fetch`, `:141`),
-    the guard rule (`GuardFault` `:238`, `StackOp` `:262`,
-    `ImplicitStackFault` `:292`, `StackFaultAt` `:305`), and the steps
-    `Step` (`:325`).
+    permissions `Image.perms` (`:125`), the fetch rule (`Fetch`, `:150`),
+    the guard rule (`GuardFault` `:248`, `StackOp` `:272`,
+    `ImplicitStackFault` `:302`, `StackFaultAt` `:315`), and the steps
+    `Step` (`:335`).
 
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:325–368`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:335–378`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
@@ -122,7 +122,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
 - **Not modelled:** concurrency, signals, MMIO, memory-mapping changes,
   and control transfers outside these rules (for example `longjmp`).
 
-## 3. The loader assumption `Loaded` (`X64.lean:159`)
+## 3. The loader assumption `Loaded` (`X64.lean:169`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -130,14 +130,14 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:160`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
-| `codeHi` (`:161`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
-| `guard` (`:162`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:163`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
-| `top` (`:164`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
-| `last` (`:165`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes |
-| `codeSep` (`:166`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:167`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `code` (`:170`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:410`) |
+| `codeHi` (`:171`) | `codeHi < 2^64` | yes (`CodegenProof.lean:620`) | execute permission compares unsigned addresses |
+| `guard` (`:172`) | `[guardLo, stackLo)` is unmapped | yes (`:622`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:173`) | `[stackLo, top)` is mapped | yes (`:622`) | the frames the compiled code uses exist |
+| `top` (`:174`) | `top < 2^64` | yes (`:620`) | no stack address wraps |
+| `last` (`:175`) | the byte at `2^64 − 1` is unmapped | yes (`:622`) | no access wraps past the end of the address space onto mapped bytes |
+| `codeSep` (`:176`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:177`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
 
 The fields marked "no" are not needed by the current proof. They are
 still hypotheses, because they make the target semantics describe a real
@@ -222,7 +222,8 @@ every hypothesis for a small program and image (`tiny_loaded`,
   (`GuardFault`), made by a stack access (`StackFaultAt`). The rule is in
   `docs/TARGET-SEMANTICS.md`, and its checks are in
   `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. Any
-  other fault, a directive at `pc` outside the code (`Fetch`), and an
+  other fault, a directive at `pc` outside the code or an instruction
+  there without a size (`Fetch`), and an
   unmapped return slot, or one outside the stack, at an external call,
   leave the machine stuck, which counts against the compiler:
   `Beh.Improves` alone accepts a stuck target run when the source run is

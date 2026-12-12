@@ -88,8 +88,14 @@ Steps:
 - **exec.** At a `pc` that is not a boundary label and whose directives
   may be fetched (`Fetch I pc`), take any `next` outcome of
   `Executable.step`. `Fetch I pc` holds when some directive at `pc` has a
-  nonzero size and every directive at `pc` lies inside the code, its extent
-  computed on natural numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`.
+  nonzero size, every instruction at `pc` has a nonzero size, and every
+  directive at `pc` lies inside the code, its extent computed on natural
+  numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken's step runs
+  every directive at `pc` in order, each on its span `[pc, pc + size)`, so
+  a zero-size instruction executes on the empty span `[pc, pc)`, which
+  execute permission grants: a zero-size relative jump by `0` returns to
+  `pc`, even when a sized instruction follows it at the same address.
+  Zero-size labels and empty data are inert and allowed.
   Kraken checks execute permission on the span `[pc, pc + size)` with the
   end computed modulo `2^64`, so without the check a directive whose size
   is a nonzero multiple of `2^64` (a raw image can declare a NOP of size
@@ -101,7 +107,12 @@ Steps:
   `compile_correct`). (Eleventh spike review: `exec` and `guard` required
   only a sized directive, and the wrapped NOP satisfied `Loaded` and
   stepped to itself; `wrapNop_no_step` in `Spike/TargetTests.lean` checks
-  that it now has no step.)
+  that it now has no step. Twelfth review: `Fetch` asked for some sized
+  directive at `pc`, not that the instructions there be sized, and a
+  zero-size jump before a one-byte NOP satisfied `Loaded` and stepped to
+  itself; `jmp0_no_step` checks that it now has no step. Compiled images
+  satisfy the new conjunct because every laid-out instruction is sized,
+  `instrSize_pos` of Kraken's layouts.)
 - **guard.** At a `pc` as for **exec**, an unmapped load or store whose first unmapped byte is in the
   guard, by a stack access, steps to `fault`. The first unmapped byte of an
   `n`-byte access at `a` is the least `a + i` (`i < n`, modulo `2^64`, as
