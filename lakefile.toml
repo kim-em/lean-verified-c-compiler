@@ -1,0 +1,28 @@
+name = "verified-c-compiler"
+version = "0.1.0"
+defaultTargets = ["VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "VerifiedCC"
+
+# The main theorems live in `Main/Correctness.lean` (see PLAN.md,
+# "The correctness theorems").
+[[lean_lib]]
+name = "Main"
+
+[[lean_exe]]
+name = "lean-cc"
+root = "Driver.Main"
+
+[[lean_lib]]
+name = "Driver"
+
+# Build-time unit tests (`#guard`). Built by `lake build Tests`.
+[[lean_lib]]
+name = "Tests"
+srcDir = "tests/lean"
+roots = ["DriverTests"]

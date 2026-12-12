@@ -1,0 +1,3 @@
+# The main theorems whose axioms CI checks (PLAN.md, *Proofs*), one fully
+# qualified name per line, all in module `Main`. Empty until milestone 3,
+# when the refinement and totality theorems are first stated and proved.

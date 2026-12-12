@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Audit for forbidden constructs: `sorry`, `axiom`, `@[extern]`,
+# `@[implemented_by]` (PLAN.md, *Proofs*). Two checks:
+#  1. textual, over every tracked .lean file (scripts/audit_source.py);
+#  2. semantic, over the elaborated environment of every tracked module
+#     (scripts/Audit.lean): no axioms declared, transitive axioms only the
+#     standard three, no extern or implemented_by.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
+[ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean files found" >&2; exit 2; }
+status=0
+python3 -I scripts/audit_source.py "${files[@]}" || status=1
+# Module names of every tracked library module (not the audit scripts).
+mods=()
+for f in "${files[@]}"; do
+  case "$f" in
+    scripts/*) ;;
+    tests/lean/*) m=${f#tests/lean/}; m=${m%.lean}; mods+=("${m//\//.}") ;;
+    *) m=${f%.lean}; mods+=("${m//\//.}") ;;
+  esac
+done
+lake build "${mods[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
+lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
+[ $status -eq 0 ] && echo "audit: textual check clean"
+exit $status

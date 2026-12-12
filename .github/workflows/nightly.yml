@@ -1,0 +1,24 @@
+name: Nightly
+
+# Long jobs: large random test ranges, sweeps and benchmarks (PLAN.md,
+# *CI*). Benchmarks with timing thresholds run on the pinned machine
+# (docs/BENCHMARKS.md), not on shared runners; until that runner exists,
+# the nightly job runs the full suite only.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  long:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          bash elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: lake build
+      - run: tests/run.sh
+      - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh

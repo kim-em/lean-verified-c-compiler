@@ -1,0 +1,45 @@
+# lean-verified-c-compiler
+
+[![CI](https://github.com/kim-em/lean-verified-c-compiler/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kim-em/lean-verified-c-compiler/actions/workflows/ci.yml)
+
+A verified optimising compiler from C to x86-64 Linux, written in Lean 4.
+See `PLAN.md` for the goal and the plan, and `STATUS.md` for progress.
+
+**Current state: milestone 1 (skeleton).** The driver and the test
+harnesses exist; code generation is an unverified placeholder that compiles
+only hand-built fixture ASTs. Nothing is verified yet.
+
+## Building
+
+Requires [elan](https://github.com/leanprover/elan) (the toolchain is
+pinned in `lean-toolchain`) and a host `gcc` with binutils.
+
+```bash
+lake build              # the libraries, the build-time unit tests and lean-cc
+```
+
+The driver is `.lake/build/bin/lean-cc`.
+
+## Using
+
+```bash
+lean-cc --fixture=two-unit/a --fixture=two-unit/b -o fixture && ./fixture
+lean-cc -S --fixture=two-unit/a -o a.s
+lean-cc -c --fixture=two-unit/b -o b.o --time-report=times.jsonl
+```
+
+C source input needs `lean-c-frontend` and is rejected until it is
+available. Preprocessing (`-E`, `-M`, `-MM`) uses the host preprocessor.
+
+## Testing and auditing
+
+```bash
+tests/run.sh               # end-to-end fixture (all lean-cc/gcc combinations) and driver tests
+scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
+scripts/audit-selftest.sh  # the audit catches each forbidden construct
+scripts/check-axioms.sh    # #print axioms of the main theorems (none stated yet)
+```
+
+## Licence
+
+Apache License 2.0; see `LICENSE` and `NOTICE`.
