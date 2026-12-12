@@ -75,10 +75,10 @@ theorem steps_all {I : Image} {F : Fault → Prop} {Q : MachineState → Prop} {
   | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hp
   | retOut h1 => exact absurd (Or.inl h1) hp
 
-/-- An instruction step whose effects satisfy `Wp`: every step is silent and
+/-- A stack-access step whose effects satisfy `Wp`: every step is silent and
 lands in `Q` or faults in the guard, and a step exists. -/
 theorem steps_of_wp {I : Image} {Q : MachineState → Prop} {s : MachineState} {ctl : List Ctl}
-    (hp : Plain I s.pc) (hw : Wp I Q (Executable.step I.exe s .done)) :
+    (hp : Plain I s.pc) (hst : StackAccessAt I s.pc) (hw : Wp I Q (Executable.step I.exe s .done)) :
     (∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧ (t' = .fault ∨ ∃ s', t' = XState.run s' ctl ∧ Q s')) ∧
       ∃ t', X64.Step I (.run s ctl) none t' := by
   refine ⟨fun l t' h => ?_, ?_⟩
@@ -91,7 +91,7 @@ theorem steps_of_wp {I : Image} {Q : MachineState → Prop} {s : MachineState} {
     have := WpF.out hw ho
     match o, this with
     | .next s', h => exact ⟨_, .exec hp.1 hp.2 ho⟩
-    | .fault f, h => exact ⟨_, .guard hp.1 hp.2 ho (h.2.1 f rfl)⟩
+    | .fault f, h => exact ⟨_, .guard hp.1 hp.2 hst ho (h.2.1 f rfl)⟩
     | .unimplemented m, h => exact absurd rfl (h.2.2 m)
 
 end VerifiedCC.Spike.CodegenProof

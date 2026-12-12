@@ -584,29 +584,25 @@ end
 for every layout of its code and every process image that loads it, whose
 externals and their argument counts, exported functions and environment
 return label are the unit's, whose code range covers the code, and whose
-guard is at least `guardSize` bytes: the machine started waiting, with the
-stack mapped and the guard and the last byte unmapped, refines the flat
-semantics (with the frame overheads and globals of the unit and the same
-stack bottom) started waiting with the same bytes and the stack pointer at
-the top of the stack. -/
+guard is at least `guardSize` bytes: the machine started waiting in a state
+the loader set up (`Loaded`: code unmapped, stack mapped, guard and last
+byte unmapped) refines the flat semantics (with the frame overheads and
+globals of the unit and the same stack bottom) started waiting with the
+same bytes and the stack pointer at the top of the stack. -/
 theorem compile_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
     (hc : compile P globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = Codegen.envRet)
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
-      I.codeHi < 2 ^ 64)
+    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi)
     (hguard : I.guardLo + guardSize ≤ I.stackLo)
     (L : Flat.Layout) (hov : L.overhead = out.frame) (hsl : L.stackLo = I.stackLo)
     (hga : L.globalAddr = globalAddr)
-    (s₀ : MachineState) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a)
-    (hlast : byte s₀.data.dmem (2 ^ 64 - 1) = none)
-    (hstack : ∀ a, I.stackLo ≤ a → a < I.top → (byte s₀.data.dmem a).isSome)
-    (hgu : ∀ a, I.guardLo ≤ a → a < I.stackLo → byte s₀.data.dmem a = none)
-    (htop : I.top < 2 ^ 64) :
+    (s₀ : MachineState) (hload : Loaded I s₀) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a) :
     Refines (X64.lts I) (.wait s₀ []) (Flat.lts fm P L) (.wait [] f₀ I.top) := by
-  obtain ⟨eret, hS⟩ := setup_of_compile hc hexe hext hexp henv hcode hguard htop (fun f => by rw [hov]) hsl hga
-  exact refines_of_setup hS hmem ⟨hstack, hgu, hlast⟩
+  obtain ⟨eret, hS⟩ := setup_of_compile hc hexe hext hexp henv ⟨hcode.1, hcode.2, hload.codeHi⟩ hguard hload.top
+    (fun f => by rw [hov]) hsl hga
+  exact refines_of_setup hS hmem ⟨hload.stack, hload.guard, hload.last⟩
 
 /-! ### The hypotheses are satisfiable -/
 
@@ -643,10 +639,8 @@ def tinyFlat : Flat.Layout where
 /-- The initial machine state: the stack `[0x11000, 0x20000)` mapped. -/
 def tinyState : MachineState := ⟨{ dmem := stackMem 0x11000 0xF000 }, 0⟩
 
-/-- Every hypothesis of `compile_correct` holds for `tinyProg`. -/
-theorem tiny_correct (fm : FloatModel) :
-    Refines (X64.lts tinyImage) (.wait tinyState []) (Flat.lts fm tinyProg tinyFlat)
-      (.wait [] (byte tinyState.data.dmem) tinyImage.top) := by
+/-- The loader assumption holds for `tinyState`. -/
+theorem tiny_loaded : Loaded tinyImage tinyState := by
   have hb := byte_stackMem (lo := 0x11000) (n := 0xF000) (by decide)
   have hnone : ∀ a, ¬ (0x11000 ≤ a ∧ a < 0x11000 + 0xF000) → byte tinyState.data.dmem a = none := fun a ha => by
     have := hb a; rw [decide_eq_false ha] at this
@@ -654,33 +648,42 @@ theorem tiny_correct (fm : FloatModel) :
     cases h : byte (stackMem 0x11000 0xF000) a with
     | none => rfl
     | some => rw [h] at this; cases this
-  have hext : ∀ g, tinyImage.extArity g = tinyOut.externs.lookup g := fun g => by
-    have : tinyOut.externs = [] := by decide +kernel
-    rw [this]; rfl
-  have hexp : ∀ f, tinyImage.exported f ↔ ∃ fn, tinyProg.funcs.lookup f = some fn ∧ fn.exported = true := by
-    intro f
-    simp only [tinyImage, tinyProg]
-    constructor
-    · rintro rfl; exact ⟨_, rfl, rfl⟩
-    · rintro ⟨fn, h, -⟩
-      refine Classical.byContradiction fun hf => ?_
-      simp only [List.lookup_cons, List.lookup_nil] at h
-      have : (f == "main") = false := by simpa using hf
-      rw [this] at h; cases h
+  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega)⟩
+  all_goals simp only [tinyImage] at *
+  · omega
+  · omega
+  · omega
+  · have := hb a; rw [decide_eq_true (by omega)] at this; exact this
+  · omega
+
+theorem tiny_ext : ∀ g, tinyImage.extArity g = tinyOut.externs.lookup g := fun g => by
+  have : tinyOut.externs = [] := by decide +kernel
+  rw [this]; rfl
+
+theorem tiny_exp : ∀ f, tinyImage.exported f ↔ ∃ fn, tinyProg.funcs.lookup f = some fn ∧ fn.exported = true := by
+  intro f
+  simp only [tinyImage, tinyProg]
+  constructor
+  · rintro rfl; exact ⟨_, rfl, rfl⟩
+  · rintro ⟨fn, h, -⟩
+    refine Classical.byContradiction fun hf => ?_
+    simp only [List.lookup_cons, List.lookup_nil] at h
+    have : (f == "main") = false := by simpa using hf
+    rw [this] at h; cases h
+
+theorem tiny_code : tinyImage.codeLo ≤ tinyLayout.start.toBitVec.toNat ∧
+    tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ tinyImage.codeHi := by
   have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-  have hcode : tinyImage.codeLo ≤ tinyLayout.start.toBitVec.toNat ∧
-      tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ tinyImage.codeHi ∧
-        tinyImage.codeHi < 2 ^ 64 := by
-    rw [tinyLayout_start]; simp only [tinyImage]; omega
-  have hguard : tinyImage.guardLo + guardSize ≤ tinyImage.stackLo := by simp only [tinyImage, guardSize]; omega
-  have hlast : byte tinyState.data.dmem (2 ^ 64 - 1) = none := hnone _ (by omega)
-  have hstack : ∀ a, tinyImage.stackLo ≤ a → a < tinyImage.top → (byte tinyState.data.dmem a).isSome :=
-    fun a h1 h2 => by
-      have := hb a; rw [decide_eq_true (by simp only [tinyImage] at h1 h2; omega)] at this; exact this
-  have hgu : ∀ a, tinyImage.guardLo ≤ a → a < tinyImage.stackLo → byte tinyState.data.dmem a = none :=
-    fun a h1 h2 => hnone a (by simp only [tinyImage] at h1 h2; omega)
-  have htop : tinyImage.top < 2 ^ 64 := by simp only [tinyImage]; omega
-  exact compile_correct (l := tinyLayout) fm tiny_ok tinyImage rfl hext hexp rfl hcode hguard tinyFlat rfl rfl rfl
-    tinyState _ (fun _ => rfl) hlast hstack hgu htop
+  rw [tinyLayout_start]; simp only [tinyImage]; omega
+
+theorem tiny_guard : tinyImage.guardLo + guardSize ≤ tinyImage.stackLo := by
+  simp only [tinyImage, guardSize]; omega
+
+/-- Every hypothesis of `compile_correct` holds for `tinyProg`. -/
+theorem tiny_correct (fm : FloatModel) :
+    Refines (X64.lts tinyImage) (.wait tinyState []) (Flat.lts fm tinyProg tinyFlat)
+      (.wait [] (byte tinyState.data.dmem) tinyImage.top) :=
+  compile_correct (l := tinyLayout) fm tiny_ok tinyImage rfl tiny_ext tiny_exp rfl tiny_code tiny_guard tinyFlat
+    rfl rfl rfl tinyState tiny_loaded _ (fun _ => rfl)
 
 end VerifiedCC.Spike.CodegenProof

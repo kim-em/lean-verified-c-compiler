@@ -40,7 +40,29 @@ integer-argument counts (at most six in the spike), the exported
 functions, the label `envRet` of the environment's return address, the
 code range `[codeLo, codeHi)` (execute permission), and the stack
 `[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`. Every mapped
-byte of data memory is readable and writable. Code is not in data memory.
+byte of data memory is readable and writable. Code is not in data memory
+(the loader assumption below).
+
+### The loader assumption (`Loaded I s₀`)
+
+The semantics assumes these facts of the initial state `s₀`, which the
+loader establishes. They are one definition, `X64.Loaded`, and every
+theorem about a loaded unit (`compile_correct`, `spike_correct`) takes it
+as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
+
+- **Code is not data:** no byte of `[codeLo, codeHi)` is mapped in
+  `s₀.data.dmem`, and `codeHi < 2^64`.
+- **Guard:** no byte of `[guardLo, stackLo)` is mapped.
+- **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
+- **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
+  around the address space).
+
+No step maps a byte or unmaps one (`Step.sameDom` in
+`Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
+writing, and the environment's writes and its use of the free stack keep
+the same bytes mapped. So code and data stay disjoint in every reachable
+state (`Step.code`, `Loaded.code_star`): a store can never change a byte
+that instruction fetch reads from `exe`.
 
 States: `run s ctl` (the unit executes), `wait s ctl` (the environment has
 control), `fault` (a guard fault). `ctl` is the stack of pending boundary
@@ -52,8 +74,22 @@ Steps:
 
 - **exec.** At a `pc` that is not a boundary label and holds a sized
   directive, take any `next` outcome of `Executable.step`.
-- **guard.** An unmapped load or store whose address is in the guard steps
-  to `fault`. This is the only permitted fault.
+- **guard.** An unmapped load or store whose address is in the guard, by
+  a stack access, steps to `fault`. This is the only permitted fault.
+  Stack exhaustion must be witnessed by an actual stack access or probe
+  (PLAN.md, *Finite stack*), so `StackAccessAt I pc` requires every
+  instruction at `pc` to be a stack access (`StackInstr`): at the 64-bit
+  address size, either
+  - `push` or `pop`, whose memory operand, if any, is on the stack;
+  - `call` with a direct (`rel`) or register target, or `ret`; or
+  - `mov`, `cmp` or `test` with at least one memory operand, every memory
+    operand on the stack;
+
+  where a memory operand is on the stack when its base is `rsp` and it has
+  no index (any displacement). An unmapped access in the guard by any
+  other instruction (for example a load through another register) leaves
+  the machine stuck. The generator's probe `cmp byte [rsp], 0` and its
+  `call`s qualify.
 - **extCall.** At the label of external `g` with `n` arguments, with
   `rsp + 8 ≡ 0 (mod 16)` and the direction flag clear: emit
   `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait.
@@ -73,7 +109,8 @@ Steps:
   the environment left them and the direction flag is clear: emit
   `retOut rax` and wait.
 
-Anything else leaves the machine stuck: another fault, an unimplemented
+Anything else leaves the machine stuck: another fault (including a guard
+access by an instruction that is not a stack access), an unimplemented
 instruction or data executed, `pc` at an address with only labels or no
 directive, a broken calling convention. Stuck target states count against
 the compiler (`Beh.Improves` admits them only after source UB).

@@ -361,7 +361,7 @@ theorem reach_jmp {lb : String} {j : Nat} (hG : Good I prog)
     (hk : prog[k]? = some (i64 (w := .W64) (.jmp (relTo lb)))) (hj : prog[j]? = some (.label lb))
     (hpc : s.pc = prog.toExecutable.addrOf k)
     (h : Reach I ctl stk Q n ⟨s.data, prog.toExecutable.addrOf j⟩) : Reach1 I ctl stk Q n s := by
-  refine Reach.instr1 (F := GuardFault I) hG hk hpc (Or.inl fun _ h => h) ?_
+  refine Reach.instr1 (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   exact wp_jmp (hG.perm hk) (wpf_done (by rw [label!_at hj]; exact h))
 
@@ -371,7 +371,7 @@ theorem reach_jcc {lb : String} {j : Nat} (hG : Good I prog)
     (h1 : s.data.status.zf = true → Reach I ctl stk Q n ⟨s.data, prog.toExecutable.addrOf j⟩)
     (h2 : s.data.status.zf = false → Reach I ctl stk Q n ⟨s.data, prog.toExecutable.addrOf (k + 1)⟩) :
     Reach I ctl stk Q (n + 1) s := by
-  refine Reach.instr (F := GuardFault I) hG hk hpc (Or.inl fun _ h => h) ?_
+  refine Reach.instr (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   refine wp_jcc (hG.perm hk) ?_
   cases hz : s.data.status.zf with
@@ -388,9 +388,13 @@ theorem reach_call {lb : String} {j : Nat} {old : List (BitVec 8)} (hG : Good I 
     (hr : Flat.readBytes (byte s.data.dmem) (s.data.regs.get64 .rsp - 8).toNat 8 = some old)
     (h : Reach I ctl stk Q n ⟨{ s.data with regs := s.data.regs.set64 .rsp (s.data.regs.get64 .rsp - 8), dmem := Mem.storeInt s.data.dmem (BitVec.ofNat 64 (s.data.regs.get64 .rsp - 8).toNat) 8 (prog.toExecutable.addrOf (k + 1)).toBitVec.toInt }, prog.toExecutable.addrOf j⟩) :
     Reach1 I ctl stk Q n s := by
-  refine Reach.instr1 (F := GuardFault I) hG hk hpc (Or.inl fun _ h => h) ?_
+  refine Reach.instr1 (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   exact wp_call (hG.perm hk) hr (wpf_done (by rw [label!_at hj]; exact h))
+
+/-- A direct `call` is a stack access. -/
+theorem stackInstr_call (c : ConstExpr) : StackInstr (.regular .W64 .W64 (.call (.rel c))) := by
+  simp [StackInstr, StackOp]
 
 /-- A `call` whose push hits the unmapped guard faults. -/
 theorem reach_call_guard {lb : String} (hG : Good I prog)
@@ -400,7 +404,7 @@ theorem reach_call_guard {lb : String} (hG : Good I prog)
     (htop : byte s.data.dmem (2 ^ 64 - 1) = none)
     (hg : I.guardLo ≤ (s.data.regs.get64 .rsp - 8).toNat ∧ (s.data.regs.get64 .rsp - 8).toNat < I.stackLo) :
     Reach1 I ctl stk Q n s := by
-  refine Reach.instr1 (F := GuardFault I) hG hk hpc (Or.inl fun _ h => h) ?_
+  refine Reach.instr1 (F := GuardFault I) hG hk hpc (Or.inl fun _ h => ⟨h, stackInstr_call _⟩) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   refine wp_call_none (hG.perm hk) hr htop ?_
   simp only [GuardFault, BitVec.ofNat_toNat, BitVec.setWidth_eq]; exact hg
@@ -411,7 +415,7 @@ theorem reach_ret {bs : List (BitVec 8)} (hG : Good I prog)
     (h : Reach I ctl stk Q n ⟨{ s.data with regs := s.data.regs.set64 .rsp (s.data.regs.get64 .rsp + 8) },
         Int64.ofBitVec (Mem.ofBytes bs)⟩) :
     Reach I ctl stk Q (n + 1) s := by
-  refine Reach.instr (F := GuardFault I) hG hk hpc (Or.inl fun _ h => h) ?_
+  refine Reach.instr (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
   exact wp_ret (hG.perm hk) hr (wpf_done h)
 

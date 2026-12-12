@@ -38,12 +38,22 @@ with the environment is the SysV calling convention:
 The environment's reads must see mapped bytes. Its writes must hit mapped
 bytes. Memory is Kraken's `DataMem`; a byte is mapped when the map holds it.
 
-A fault is a permitted outcome only for an access in the stack guard,
-`[guardLo, stackLo)`, which is unmapped (PLAN.md, *Finite stack*). Every
-other fault, an unimplemented instruction, a jump to an address with no
+A fault is a permitted outcome only for an unmapped load or store in the
+stack guard, `[guardLo, stackLo)`, by a stack access (`StackAccessAt`:
+every instruction at `pc` is `push`, `pop`, a direct or register `call`,
+`ret`, or a `mov`, `cmp` or `test` whose memory operands are all `rsp`-based
+with no index, at the 64-bit address size), so that exhaustion is witnessed
+by an actual stack access or probe (PLAN.md, *Finite stack*). Every
+other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
 sized directive, and a broken calling convention leave the machine stuck.
 Requiring a sized directive at `pc` rules out silent stuttering: Kraken's
 step at an address holding only labels returns the same state.
+
+The loader assumption `Loaded` lists what the semantics assumes of the
+initial state: the code range is not mapped as data, the guard is
+unmapped, the stack is mapped, the last byte of the address space is
+unmapped. No step maps a byte (`Target/Loaded.lean`), so code and data stay
+disjoint.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
 describe; that document and the definitions it describes wait for human
@@ -87,6 +97,21 @@ def Image.perms (I : Image) : Perms where
 /-- The byte at an address, if mapped. -/
 def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
   if a < 2 ^ 64 then (m.get? (BitVec.ofNat 64 a)).map (·.toBitVec) else none
+
+/-- **The loader assumption.** The facts the target semantics assumes of
+the initial machine state `s₀`, which the loader establishes: the code is
+not data (no byte of `[codeLo, codeHi)` is mapped), the guard
+`[guardLo, stackLo)` is unmapped, the stack `[stackLo, top)` is mapped, the
+last byte of the address space is unmapped, and the code and the stack lie
+below `2 ^ 64`. Nothing maps a byte later (`Step.unmapped` in
+`Target/Loaded.lean`), so the code stays out of data memory. -/
+structure Loaded (I : Image) (s₀ : MachineState) : Prop where
+  code : ∀ a, I.codeLo ≤ a → a < I.codeHi → byte s₀.data.dmem a = none
+  codeHi : I.codeHi < 2 ^ 64
+  guard : ∀ a, I.guardLo ≤ a → a < I.stackLo → byte s₀.data.dmem a = none
+  stack : ∀ a, I.stackLo ≤ a → a < I.top → (byte s₀.data.dmem a).isSome
+  top : I.top < 2 ^ 64
+  last : byte s₀.data.dmem (2 ^ 64 - 1) = none
 
 def ReadsOK (m : DataMem) (r : Reads) : Prop := ∀ av ∈ r, byte m av.1 = some av.2
 
@@ -148,6 +173,42 @@ def GuardFault (I : Image) : Fault → Prop
   | .unmappedLoad a | .unmappedStore a => I.guardLo ≤ a.toNat ∧ a.toNat < I.stackLo
   | _ => False
 
+/-- A memory operand that addresses the stack: base `rsp`, any
+displacement, no index. -/
+def OnStack (a : AddrExpr) : Prop := a.base = some (.reg .rsp) ∧ a.idx = none
+
+/-- The memory operands of an operand. -/
+def RegOrMem.addrs {w : Width} : RegOrMem w → List AddrExpr
+  | .reg _ => []
+  | .mem a => [a]
+
+def Operand.addrs {w : Width} : Operand w → List AddrExpr
+  | .regOrMem o => RegOrMem.addrs o
+  | .imm _ => []
+
+/-- An operation that accesses the stack and nothing else in memory:
+`push`, `pop`, `call` (direct or through a register) and `ret`, which access
+the stack implicitly, with no memory operand off the stack; or `mov`, `cmp`
+or `test` with at least one memory operand, every one on the stack. -/
+def StackOp {w : Width} : Operation w → Prop
+  | .push src => ∀ a ∈ Operand.addrs src, OnStack a
+  | .pop dst => ∀ a ∈ RegOrMem.addrs dst, OnStack a
+  | .call (.rel _) | .call (.reg _) | .ret => True
+  | .mov a b | .cmp a b | .test a b =>
+      RegOrMem.addrs a ++ Operand.addrs b ≠ [] ∧ ∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x
+  | _ => False
+
+/-- A stack access: a stack operation at the 64-bit address size (so that
+the base is all of `rsp`). -/
+def StackInstr : Instr → Prop
+  | .regular .W64 _ op => StackOp op
+  | _ => False
+
+/-- Every instruction at `pc` is a stack access. A guard fault must be
+witnessed by one (PLAN.md, *Finite stack*). -/
+def StackAccessAt (I : Image) (pc : Int64) : Prop :=
+  ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → StackInstr i
+
 /-- The label at `pc`, if it is one the boundary intercepts. -/
 def Intercepted (I : Image) (pc : Int64) : Prop :=
   I.addr I.envRet = some pc ∨ ∃ g n, I.extArity g = some n ∧ I.addr g = some pc
@@ -166,7 +227,7 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       Out I.perms (Executable.step I.exe s .done) (.next s') →
       Step I (.run s ctl) none (.run s' ctl)
   | guard {s ctl f} : ¬ Intercepted I s.pc → (∃ d ∈ I.exe.directivesAtAddress s.pc, 0 < d.size) →
-      Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
+      StackAccessAt I s.pc → Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/
   | extCall {s ctl g n} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →

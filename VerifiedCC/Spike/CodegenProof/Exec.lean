@@ -144,7 +144,7 @@ theorem lt_length {k : Nat} {d : Directive} (hk : prog[k]? = some d) : k < prog.
 /-- One instruction, through its effect tree (a strict run). -/
 theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : MachineState} {F : Fault → Prop}
     (hG : Good I prog) (hk : prog[k]? = some (.instr i)) (hpc : s.pc = prog.toExecutable.addrOf k)
-    (hF : (∀ f, F f → GuardFault I f) ∨ stk)
+    (hF : (∀ f, F f → GuardFault I f ∧ StackInstr i) ∨ stk)
     (hw : letI := prog.toExecutable.labels
       WpF I F (Reach I ctl stk Q n)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
@@ -171,14 +171,17 @@ theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
     have := WpF.out hw ho
     match o, this with
     | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
-    | .fault f, h => exact ⟨_, .guard hni hsz ho (hF f (h.2.1 f rfl))⟩
+    | .fault f, h =>
+      have hst : StackAccessAt I s.pc := fun c hc i' hi => by
+        rw [hG.exe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]; exact (hF f (h.2.1 f rfl)).2
+      exact ⟨_, .guard hni hsz hst ho (hF f (h.2.1 f rfl)).1⟩
     | .unimplemented m, h => exact absurd rfl (h.2.2 m)
   · exact Or.inr hF
 
 /-- One instruction, through its effect tree. -/
 theorem Reach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : MachineState} {F : Fault → Prop}
     (hG : Good I prog) (hk : prog[k]? = some (.instr i)) (hpc : s.pc = prog.toExecutable.addrOf k)
-    (hF : (∀ f, F f → GuardFault I f) ∨ stk)
+    (hF : (∀ f, F f → GuardFault I f ∧ StackInstr i) ∨ stk)
     (hw : letI := prog.toExecutable.labels
       WpF I F (Reach I ctl stk Q n)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩

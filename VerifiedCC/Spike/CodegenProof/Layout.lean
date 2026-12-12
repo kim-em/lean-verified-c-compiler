@@ -51,6 +51,22 @@ theorem sized_at {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.
   obtain ⟨pre, hpre, -⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
   exact ⟨_, by rw [hpre]; exact List.mem_append_right _ (List.mem_singleton_self _), hz⟩
 
+/-- At the address of the `k`-th directive, an instruction `i`, every
+instruction is `i`: the directives before it there are zero-size, so none is
+an instruction. -/
+theorem instrs_at {k : Nat} {i : Instr} (hd : prog[k]? = some (.instr i)) (hz : 0 < l.size k)
+    {c : Kraken.Sized Directive} (hc : c ∈ prog.toExecutable.directivesAtAddress (prog.toExecutable.addrOf k))
+    {i' : Instr} (hi : c.directive = .instr i') : i' = i := by
+  obtain ⟨pre, hpre, hz'⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
+  rw [hpre] at hc
+  rcases List.mem_append.mp hc with hc | hc
+  · obtain ⟨m, d, hm, rfl, hsz⟩ := Kraken.Program.mem_of_zeroSizePrefix hpre hz' hc
+    cases hi
+    have := l.instrSize_pos m
+    simp only [Kraken.Layout.size, hm] at hsz
+    omega
+  · rw [List.mem_singleton] at hc; subst hc; cases hi; rfl
+
 theorem sizeBefore_lt_of_lt {j k : Nat} (hjk : j < k) (hz : 0 < l.size j) (hj : j < prog.length) :
     prog.toExecutable.sizeBefore j < prog.toExecutable.sizeBefore k := by
   have hc : prog.toExecutable.program[j]? = some {directive := prog[j], size := l.size j} := by
