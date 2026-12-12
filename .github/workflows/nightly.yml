@@ -81,9 +81,14 @@ jobs:
       - run: lake build
       - run: scripts/mutation-check.sh -j 4
 
-  # Cerberus differential witness (docs/design/CERBERUS-WITNESS.md): build
-  # Cerberus at the pinned commit in an opam switch, run the probes and
-  # fail on any change from tests/cerberus/EXPECTED. The opam root is
+  # Cerberus differential witness (docs/design/CERBERUS-WITNESS.md): check
+  # the pinned commit against its tests/MANIFEST record [cerberus], build
+  # Cerberus at that commit in an opam switch (after checking the clone's
+  # commit and licence-file checksums against the record), run the probes
+  # and fail on any change from tests/cerberus/EXPECTED, or on a missing or
+  # disagreeing theorem in VerifiedCC/Spike/WitnessProbes.lean once that
+  # file exists (a name check; `lake build` in ci.yml and in the `long` job
+  # checks the theorems), then run the tooling's self-test. The opam root is
   # cached, keyed on the commit, the OCaml and opam versions and the
   # dependency lock; it is saved as soon as the build succeeds, so a
   # witness failure does not discard it. Expected runtime: about 30-45
@@ -105,6 +110,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The pinned commit must be the one registered in tests/MANIFEST and in
+      # the witness script; fetch.sh fetches the licence files at that
+      # commit and verifies their checksums.
+      - name: Check the Cerberus manifest record
+        run: |
+          rev=$(awk '/^\[cerberus\][[:space:]]*$/ { r = 1; next } /^\[/ { r = 0 }
+                     r && $1 == "revision:" && $2 == "git" { print $3 }' tests/MANIFEST)
+          [ "$rev" = "$CERB_COMMIT" ] || { echo "tests/MANIFEST [cerberus] revision '$rev' is not $CERB_COMMIT" >&2; exit 1; }
+          grep -qF "commit $CERB_COMMIT" scripts/cerberus-witness.sh ||
+            { echo "scripts/cerberus-witness.sh does not pin commit $CERB_COMMIT" >&2; exit 1; }
+          BENCH_CACHE="$RUNNER_TEMP/cerberus-manifest" bench/fetch.sh cerberus
       - name: Restore opam root
         id: opam-cache
         uses: actions/cache/restore@v4
@@ -112,7 +128,7 @@ jobs:
           path: |
             ~/.opam
             ~/.local/bin/opam
-          key: cerberus-${{ runner.os }}-956cec5c9318f38c2b077f7552e6ccec99838fa6-ocaml-4.14.2-opam-2.3.0-${{ hashFiles('tests/cerberus/opam-lock.txt') }}
+          key: cerberus-${{ runner.os }}-${{ env.CERB_COMMIT }}-ocaml-4.14.2-opam-2.3.0-${{ hashFiles('tests/cerberus/opam-lock.txt') }}
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y libgmp-dev pkg-config
       - name: Install opam
@@ -134,6 +150,14 @@ jobs:
           src="$RUNNER_TEMP/cerberus-src"
           git clone https://github.com/rems-project/cerberus.git "$src"
           git -C "$src" checkout "$CERB_COMMIT"
+          # Verify the clone against tests/MANIFEST before building it.
+          [ "$(git -C "$src" rev-parse HEAD)" = "$CERB_COMMIT" ] ||
+            { echo "clone is not at $CERB_COMMIT" >&2; exit 1; }
+          awk '/^\[cerberus\][[:space:]]*$/ { r = 1; next } /^\[/ { r = 0 }
+               r && $1 == "fetch:" { print $2 "  " $3 }' tests/MANIFEST > "$RUNNER_TEMP/cerberus-licence.sha256"
+          [ "$(wc -l < "$RUNNER_TEMP/cerberus-licence.sha256")" -eq 2 ] ||
+            { echo "tests/MANIFEST [cerberus] must record exactly the two licence files" >&2; exit 1; }
+          (cd "$src" && sha256sum -c --strict "$RUNNER_TEMP/cerberus-licence.sha256")
           "$opam" switch create cerberus ocaml-base-compiler.4.14.2 --no-switch
           R="git+file://$src#$CERB_COMMIT"
           "$opam" pin add --switch=cerberus -n -k git cerberus-lib "$R"
@@ -150,6 +174,8 @@ jobs:
           key: ${{ steps.opam-cache.outputs.cache-primary-key }}
       - name: Witness
         run: scripts/cerberus-witness.sh
+      - name: Witness tooling self-test
+        run: tests/cerberus/selftest.sh
 
   # Protocol-grade gcc baselines on the pinned machine (docs/BENCHMARKS.md).
   pinned:

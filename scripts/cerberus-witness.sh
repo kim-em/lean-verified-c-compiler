@@ -11,15 +11,24 @@
 # installation, the classification and the investigation of every
 # disagreement.
 #
-# Usage: scripts/cerberus-witness.sh [-t SECONDS] [PROBE.c ...]
-#   -t SECONDS  wall-clock bound per Cerberus run, a positive integer
-#               (default 60); a run that hits it is "exhausted"
+# Usage: scripts/cerberus-witness.sh [-t SECONDS] [--lean-check|--no-lean-check]
+#                                    [PROBE.c ...]
+#   -t SECONDS       wall-clock bound per Cerberus run, a positive integer
+#                    (default 60); a run killed by the script's own watchdog
+#                    at the bound is "exhausted", one killed by anything
+#                    else is a runner error
+#   --lean-check     require, for every probe in the overlap, a theorem
+#                    probe_<pNN>_<spike verdict> in
+#                    VerifiedCC/Spike/WitnessProbes.lean (default: on
+#                    exactly when that file exists)
+#   --no-lean-check  skip that check
 # Environment: CERB_OPAM_SWITCH (default "cerberus"), OPAM (default
 # ~/.local/bin/opam, else opam on PATH).
 #
 # Exit status: 0 every result matches tests/cerberus/EXPECTED; 1 some
 # result differs from it (or a probe has no entry, or, with no PROBE
-# arguments, an entry has no probe); 2 a setup error, a runner error, or a
+# arguments, an entry has no probe), or a Lean theorem is missing or names
+# another verdict; 2 a setup error, a runner error, or a
 # malformed or unknown Cerberus result.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,10 +36,17 @@ pinned_version=cn-pin-164-g956cec5   # commit 956cec5c9318f38c2b077f7552e6ccec99
 die() { echo "cerberus-witness: $*" >&2; exit 2; }
 
 bound=60
-if [ "${1:-}" = "-t" ]; then
-  [ $# -ge 2 ] || die "-t needs a value"
-  bound=$2; shift 2
-fi
+lean=auto
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -t) [ $# -ge 2 ] || die "-t needs a value"; bound=$2; shift 2 ;;
+    --lean-check) lean=on; shift ;;
+    --no-lean-check) lean=off; shift ;;
+    --) shift; break ;;
+    -*) die "unknown option $1" ;;
+    *) break ;;
+  esac
+done
 [[ "$bound" =~ ^[1-9][0-9]*$ ]] || die "-t: '$bound' is not a positive integer number of seconds"
 
 opam=${OPAM:-$HOME/.local/bin/opam}
@@ -48,29 +64,12 @@ version=$("$cerb" --version) || die "'cerberus --version' failed"
 [ "$version" = "$pinned_version" ] ||
   die "cerberus is version '$version', not the pinned '$pinned_version'"
 
-# The pinned configuration (docs/design/CERBERUS-WITNESS.md, Invocation).
-flags=(--exec --json-batch --mode=exhaustive --std=c11
-       --impl=gcc_4.9.0_x86_64-apple-darwin10.8.0 --switches=PNVI_ae_udi)
-
-full=0
-if [ $# -eq 0 ]; then set -- "$root"/tests/cerberus/p*.c; full=1; fi
+# The runs, the watchdog, the pinned flags and the classification are in
+# the helper.
+full=()
+if [ $# -eq 0 ]; then set -- "$root"/tests/cerberus/p*.c; full=(--full); fi
 for f in "$@"; do [ -f "$f" ] || die "no such probe: $f"; done
-tmp=$(mktemp -d) || die "mktemp failed"
-trap 'rm -rf "$tmp"' EXIT
-echo "cerberus $version ($cerb); flags: ${flags[*]}; bound ${bound}s per run"
-# Results are keyed by argument index, so probes with the same basename
-# do not collide. The bound kills with SIGKILL and --preserve-status, so a
-# run that hits it exits 137; timeout's own 124 is not used, because
-# Cerberus itself exits 124 on a command-line error.
-i=0
-for f in "$@"; do
-  t0=$(date +%s.%N)
-  timeout --preserve-status -s KILL "$bound" "$cerb" "${flags[@]}" "$f" \
-    > "$tmp/$i.out" 2> "$tmp/$i.err" < /dev/null
-  echo $? > "$tmp/$i.rc"
-  t1=$(date +%s.%N)
-  awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f\n", b - a }' > "$tmp/$i.sec"
-  i=$((i + 1))
-done
-python3 -I "$root/scripts/cerberus_witness.py" "$tmp" "$bound" \
-  "$root/tests/cerberus/EXPECTED" "$full" "$@"
+exec python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$cerb" --version "$version" \
+  --bound "$bound" --expected "$root/tests/cerberus/EXPECTED" \
+  --lean-file "$root/VerifiedCC/Spike/WitnessProbes.lean" --lean-check "$lean" \
+  "${full[@]}" -- "$@"

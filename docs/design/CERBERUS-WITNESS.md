@@ -29,6 +29,12 @@ run showed internal file names; nothing else was read.
   `LICENSE` sha256 `34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb`,
   `THIRD_PARTY_FILES.md` sha256
   `4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09`.
+  The source is registered in `tests/MANIFEST`, record `[cerberus]`
+  (PLAN.md, *Licence manifest*): the commit, the URL, the licence and its
+  evidence, what is redistributed (nothing), and the two licence files as
+  `fetch:` lines with these checksums. `bench/fetch.sh cerberus` fetches
+  them at the commit and verifies them; no other file of the source is
+  fetched or read.
 * Build: a dedicated opam switch, so nothing else is affected:
 
   ```
@@ -62,9 +68,8 @@ cerberus --exec --json-batch --mode=exhaustive --std=c11 \
   --impl=gcc_4.9.0_x86_64-apple-darwin10.8.0 --switches=PNVI_ae_udi PROBE.c
 ```
 
-Each run is bounded by 60 seconds of wall-clock time
-(`timeout --preserve-status -s KILL 60`; see *Classification* for why not
-plain `timeout`), with standard input from `/dev/null`.
+Each run is bounded by 60 seconds of wall-clock time by the helper's own
+watchdog (see *Classification*), with standard input from `/dev/null`.
 
 * **Dialect:** `--std=c11` (the default, stated explicitly).
 * **Implementation choices:** `--impl=gcc_4.9.0_x86_64-apple-darwin10.8.0`.
@@ -110,9 +115,14 @@ plain `timeout`), with standard input from `/dev/null`.
   So the exit status alone does not separate outcomes (mixed UB exits 0;
   UB and rejection both exit 1), a rejection is an `Error` record, and a
   command-line error exits 124, the same status GNU `timeout` uses for a
-  timeout. The bound therefore kills with SIGKILL under `--preserve-status`,
-  so hitting it gives 137, and the script also checks that 137 came after
-  at least 95% of the bound. From these observations the rules are:
+  timeout. So the bound is not GNU `timeout`, and not inferred from an
+  exit status or the elapsed time: the helper starts each run in a fresh
+  process group, with stdout and stderr going to files, waits for the
+  process itself to exit, and if it has not after the bound, kills the
+  group with SIGKILL and records that its watchdog fired. Whether a run hit
+  the bound is that record, so a run killed by anything else (the kernel's
+  OOM killer, an external `kill`, at any time, even just before the bound)
+  is told apart. From these observations the rules are:
   * `none`: exit 0 and every record `Defined` (with `blocked` false).
   * `some`: some, but not all, records `Undefined`.
   * `every`: every record `Undefined`.
@@ -121,21 +131,23 @@ plain `timeout`), with standard input from `/dev/null`.
     frontend error on a probe the host rejects means the probe is broken,
     which is a runner error, not an unsupported input. An example is
     `_Complex`; no probe uses it.
-  * `exhausted`: killed (137) at the wall-clock bound.
-  * **Runner error** (exit 2), never a category: any other exit status
-    (including 124 and 125, `timeout`'s own error, as for an invalid
-    `-t`), non-empty stderr (Cerberus warns there, for example on an
+  * `exhausted`: the helper's watchdog fired (the run had not exited
+    after the bound).
+  * **Runner error** (exit 2), never a category: death by a signal the
+    watchdog did not send, any exit status other than 0 and 1 (including
+    124 and 137), non-empty stderr (Cerberus warns there, for example on an
     unknown switch name), no records, a non-JSON line, a record with an
     unknown `status` or missing fields, a `blocked` execution, an `Error`
     record next to others, non-contiguous `execution` indices, or all
     `Defined` with a non-zero exit. `-t` must be a positive integer.
 
-  Results are stored per argument index, so two probes with the same
-  basename do not collide. The spike's verdict uses the same words, taken
+  Each run is classified as soon as it ends, from its own output files,
+  so two probes with the same basename do not collide. The spike's verdict uses the same words, taken
   over all executions of our semantics. They are recorded in each probe's
   `// spike-verdict:` line and justified in its `// spike-cite:` line.
 
-`scripts/cerberus-witness.sh [-t SECONDS] [PROBE.c ...]` reruns the probes,
+`scripts/cerberus-witness.sh [-t SECONDS] [--lean-check|--no-lean-check]
+[PROBE.c ...]` reruns the probes,
 prints the table and the agreement summary, and compares every result with
 the recorded expectations in `tests/cerberus/EXPECTED`. That file has one
 line per probe: our verdict (or `c11:` and the C11 expectation, for a probe
@@ -144,18 +156,51 @@ outside the overlap), Cerberus's expected category, the relation (`agree`,
 Cerberus explores, and the set of its outcomes (values and UB names). The
 script exits 0 when everything matches, 1 on any change in any field (or a
 probe without an entry, or, when run on all probes, an entry without a
-probe), and 2 on a setup or runner error. A relation is computed, not
+probe, or a Lean check failure, below), and 2 on a setup or runner error. A relation is computed, not
 taken from the file: `agree` when the categories are equal,
 `known-disagreement` otherwise, and `outside-overlap` for probes marked
 `// overlap: outside`. A new disagreement therefore fails the check until
 it is investigated below and recorded. The script is not part of
 `tests/run.sh`. It takes about 6 s locally (about 0.3 s per probe).
 
+**Lean check.** Each probe in the overlap is to have a checked Lean
+theorem stating its spike verdict, in `VerifiedCC/Spike/WitnessProbes.lean`,
+named `probe_<id>_<verdict>`: `<id>` is the `pNN` prefix of the probe's
+file name, `<verdict>` its recorded `// spike-verdict:` (`none`, `some` or
+`every`). With `--lean-check`, and by default whenever that file exists,
+the script requires, for every probe in the overlap that it runs, that the
+file declares `theorem probe_<id>_<verdict>` (outside comments) and no
+`theorem probe_<id>_X` with another `X`; otherwise it exits 1 (column
+`lean`: `MISSING` or `WRONG`). Probes outside the overlap are not checked
+(`-`). `--lean-check` with no such file is a setup error (exit 2);
+`--no-lean-check` skips the check. The check is by name only: the theorems
+themselves are checked by `lake build` (CI and the nightly `long` job), so
+the `cerberus` job does not build Lean.
+
+**Self-test.** `tests/cerberus/selftest.sh` runs the helper with fake
+Cerberus binaries: one that never exits, under a 1 s bound (`exhausted`);
+one whose run is killed from outside by SIGKILL, well before a 30 s bound,
+while a child it started still holds its output open (runner error, exit
+2); one that exits 137 by itself (runner error); and the Lean check
+(theorem present; another verdict; a second theorem with another verdict;
+theorems only in comments or for another id; check off; no file under
+`auto` and under `on`). If the pinned switch is installed it also runs
+the real binary on `tests/cerberus/selftest/p90_loop.c`, which loops
+forever, with `-t 2`, and expects `exhausted`. Its inputs are in
+`tests/cerberus/selftest/`, outside the probe set.
+
 **Nightly CI.** The job `cerberus` in `.github/workflows/nightly.yml`
 (`ubuntu-latest`, `contents: read`, schedule and manual dispatch only)
-installs the opam release binary (checksum verified), builds Cerberus at
-the pinned commit with the commands above and the dependency versions of
-`tests/cerberus/opam-lock.txt`, and runs the script. The opam root is
+first checks that its pinned commit is the `revision:` of the
+`tests/MANIFEST` record `[cerberus]` and the commit named in the script,
+and runs `bench/fetch.sh cerberus` (the licence files at that commit,
+checksums verified). On a cold cache it installs the opam release binary
+(checksum verified), clones the source, checks that the clone's
+`git rev-parse HEAD` is the commit and that its `LICENSE` and
+`THIRD_PARTY_FILES.md` have the checksums of the record's `fetch:` lines,
+and only then builds Cerberus with the commands above and the dependency
+versions of `tests/cerberus/opam-lock.txt`. It then runs the script (with
+the Lean check on once `WitnessProbes.lean` exists) and the self-test. The opam root is
 cached with `actions/cache`, keyed on the commit, the OCaml and opam
 versions and the lock file, and saved as soon as the build succeeds.
 Expected runtime: about 30-45 minutes with a cold cache (estimated: the

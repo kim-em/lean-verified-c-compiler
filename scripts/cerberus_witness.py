@@ -1,25 +1,46 @@
-"""Classify Cerberus runs and compare them with tests/cerberus/EXPECTED.
+"""Run Cerberus on the probes, classify each run and compare the results
+with tests/cerberus/EXPECTED.
 
-Helper of scripts/cerberus-witness.sh, which runs Cerberus (as a black
-box) on each probe and leaves, for argument index i, the files
-  i.out  Cerberus's stdout (JSON records, one per explored execution)
-  i.err  Cerberus's stderr
-  i.rc   Cerberus's exit status, or 137 if the wall-clock bound killed it
-  i.sec  elapsed wall-clock seconds
-in a temporary directory. The categories and the black-box evidence for
-how each is recognised are in docs/design/CERBERUS-WITNESS.md,
-*Classification*.
+Helper of scripts/cerberus-witness.sh, which sets up and checks the pinned
+Cerberus (opam switch, binary, version) and then hands over to this
+script. This script runs the binary, as a black box, on each probe with
+the pinned flags (FLAGS), bounded by its own wall-clock watchdog: the run
+is started in a fresh process group, and if it has not finished after
+BOUND seconds this script kills the group with SIGKILL and records that
+its watchdog fired. Only such a run is `exhausted`; a run killed by any
+other signal (the kernel's OOM killer, an external `kill`) is a runner
+error. The categories and the black-box evidence for how each is
+recognised are in docs/design/CERBERUS-WITNESS.md, *Classification*.
 
-Usage: python3 -I cerberus_witness.py TMPDIR BOUND EXPECTED FULL PROBE.c...
-FULL is 1 when every probe was run (then EXPECTED must list exactly the
-probes given). Exit status: 0 every result matches EXPECTED; 1 some result
-differs from EXPECTED; 2 a runner error or a malformed or unknown result.
+With the Lean check on (the default when the Lean file exists), every
+probe in the overlap must have a theorem `probe_<id>_<verdict>` in that
+file, where <id> is the `pNN` prefix of the probe's file name and
+<verdict> its recorded `// spike-verdict:`; no theorem `probe_<id>_X` with
+another X may exist. The check is by name only; `lake build` checks the
+theorems themselves.
+
+Usage: python3 -I cerberus_witness.py --cerberus PATH --version V
+         --bound SECONDS --expected EXPECTED --lean-file FILE
+         [--lean-check auto|on|off] [--full] PROBE.c...
+--full means every probe was run (then EXPECTED must list exactly the
+probes given). Exit status: 0 every result matches EXPECTED and the Lean
+check passes (or is off); 1 some result differs from EXPECTED, or a Lean
+theorem is missing or disagrees; 2 a setup error, a runner error, or a
+malformed or unknown result.
 """
+import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
+import time
+
+# The pinned configuration (docs/design/CERBERUS-WITNESS.md, Invocation).
+FLAGS = ['--exec', '--json-batch', '--mode=exhaustive', '--std=c11',
+         '--impl=gcc_4.9.0_x86_64-apple-darwin10.8.0', '--switches=PNVI_ae_udi']
 
 CATS = {'none', 'some', 'every', 'unsupported', 'exhausted'}
 RELS = {'agree', 'known-disagreement', 'outside-overlap'}
@@ -58,16 +79,53 @@ def host_accepts(probe):
     return r.returncode == 0
 
 
-def classify(tmp, i, probe, bound):
-    rc = int(read(os.path.join(tmp, '%d.rc' % i)))
-    sec = float(read(os.path.join(tmp, '%d.sec' % i)))
-    out = read(os.path.join(tmp, '%d.out' % i))
-    err = read(os.path.join(tmp, '%d.err' % i))
-    if rc == 137:
-        # Killed by SIGKILL. Only `exhausted` if it was our bound that did it.
-        if sec < bound * 0.95:
-            raise RunnerError('killed after %.1fs, before the %ss bound' % (sec, bound))
+class Run:
+    """One Cerberus run: exit status (negative: killed by that signal),
+    whether our watchdog fired, stdout, stderr, elapsed seconds."""
+
+    def __init__(self, rc, watchdog, out, err, sec):
+        self.rc, self.watchdog, self.out, self.err, self.sec = rc, watchdog, out, err, sec
+
+
+def run_cerberus(cmd, bound):
+    """Run CMD with stdin from /dev/null, in its own process group, under
+    a watchdog of BOUND seconds that kills the whole group with SIGKILL.
+    `watchdog` is True exactly when the watchdog fired, that is when CMD
+    itself had not exited after BOUND seconds. Output goes to files, not
+    pipes, so the wait is for CMD's own exit (not for EOF, which a
+    leftover child holding the pipe would delay)."""
+    t0 = time.monotonic()
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe,
+                             start_new_session=True)
+        watchdog = False
+        try:
+            p.wait(timeout=bound)
+        except subprocess.TimeoutExpired:
+            watchdog = True
+        # Kill the group: CMD itself if the watchdog fired, and in any
+        # case anything it left behind.
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+        sec = time.monotonic() - t0
+        fo.seek(0)
+        fe.seek(0)
+        dec = lambda b: b.decode('utf-8', errors='replace')
+        return Run(p.returncode, watchdog, dec(fo.read()), dec(fe.read()), sec)
+
+
+def classify(run, probe, bound):
+    rc, out, err = run.rc, run.out, run.err
+    if run.watchdog:
+        # Our own watchdog killed it: the run did not finish within the bound.
         return 'exhausted', 0, ['bound %ss' % bound]
+    if rc < 0:
+        # Killed by a signal we did not send (OOM killer, external kill).
+        raise RunnerError('cerberus killed by signal %d after %.1fs, not by the %ss watchdog: %s'
+                          % (-rc, run.sec, bound, err.strip()[:160]))
     if rc not in (0, 1):
         raise RunnerError('cerberus exit status %d: %s' % (rc, err.strip()[:200]))
     if err.strip():
@@ -137,26 +195,86 @@ def relation(ours, outside, cat):
     return 'agree' if ours == cat else 'known-disagreement'
 
 
+THEOREM_RE = re.compile(r'^[ \t]*(?:@\[[^\]\n]*\][ \t]*)?(?:(?:private|protected)[ \t]+)?'
+                        r'theorem[ \t]+probe_(p[0-9]+)_([A-Za-z0-9_]+)\b', re.M)
+
+
+def lean_theorems(path):
+    """{probe id: [verdict suffixes]} of the `theorem probe_pNN_X`
+    declarations in PATH, ignoring comments."""
+    src = read(path)
+    src = re.sub(r'/-.*?-/', '', src, flags=re.S)
+    src = re.sub(r'--[^\n]*', '', src)
+    thms = {}
+    for pid, v in THEOREM_RE.findall(src):
+        thms.setdefault(pid, []).append(v)
+    return thms
+
+
+def lean_status(thms, name, ours, outside):
+    """('ok' or '-', None) or (status, problem)."""
+    if outside:
+        return '-', None
+    m = re.match(r'(p[0-9]+)_', name)
+    if not m:
+        return 'NO-ID', 'probe name has no pNN_ prefix, so no Lean theorem can be named for it'
+    pid = m.group(1)
+    want = 'probe_%s_%s' % (pid, ours)
+    got = thms.get(pid, [])
+    if got == [ours]:
+        return 'ok', None
+    if not got:
+        return 'MISSING', 'no theorem %s' % want
+    return 'WRONG', 'expected exactly theorem %s, found %s' % (
+        want, ', '.join('probe_%s_%s' % (pid, v) for v in got))
+
+
 def main():
-    tmp, bound, exp_path, full = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4] == '1'
-    probes = sys.argv[5:]
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--cerberus', required=True)
+    ap.add_argument('--version', required=True)
+    ap.add_argument('--bound', type=int, required=True)
+    ap.add_argument('--expected', required=True)
+    ap.add_argument('--lean-file', required=True)
+    ap.add_argument('--lean-check', choices=('auto', 'on', 'off'), default='auto')
+    ap.add_argument('--full', action='store_true')
+    ap.add_argument('probes', nargs='+')
+    a = ap.parse_args()
+    bound, probes = a.bound, a.probes
+    if bound <= 0:
+        print('error: the bound must be positive', file=sys.stderr)
+        return 2
+    lean_on = a.lean_check == 'on' or (a.lean_check == 'auto' and os.path.isfile(a.lean_file))
     try:
-        exp = load_expected(exp_path)
+        exp = load_expected(a.expected)
+        if lean_on and not os.path.isfile(a.lean_file):
+            raise RunnerError('--lean-check: no Lean file %s' % a.lean_file)
+        thms = lean_theorems(a.lean_file) if lean_on else {}
     except (RunnerError, OSError) as e:
         print('error: %s' % e, file=sys.stderr)
         return 2
-    rows, errors, changes = [], [], []
+    print('cerberus %s (%s); flags: %s; watchdog %ss per run; Lean check: %s' % (
+        a.version, a.cerberus, ' '.join(FLAGS), bound,
+        ('on (%s)' % a.lean_file) if lean_on else 'off (no %s)' % a.lean_file
+        if a.lean_check == 'auto' else 'off'))
+    rows, errors, changes, lean_fail = [], [], [], []
     names = []
     for i, f in enumerate(probes):
         n = os.path.basename(f)[:-2] if f.endswith('.c') else os.path.basename(f)
         names.append(n)
         try:
             ours, outside = probe_verdict(read(f))
-            cat, execs, outs = classify(tmp, i, f, bound)
+            run = run_cerberus([a.cerberus] + FLAGS + [f], bound)
+            cat, execs, outs = classify(run, f, bound)
         except (RunnerError, OSError, ValueError) as e:
             errors.append('%s (argument %d): %s' % (f, i + 1, e))
-            rows.append((n, '?', 'ERROR', 'ERROR', '', str(e)[:80]))
+            rows.append((n, '?', 'ERROR', 'ERROR', '', '', str(e)[:80]))
             continue
+        lean = 'off'
+        if lean_on:
+            lean, problem = lean_status(thms, n, ours, outside)
+            if problem:
+                lean_fail.append('%s: %s in %s' % (n, problem, a.lean_file))
         rel = relation(ours, outside, cat)
         got = (ours, cat, rel, execs, outs)
         status = 'ok'
@@ -165,16 +283,16 @@ def main():
             status = 'NEW'
         elif exp[n] != got:
             e = exp[n]
-            diffs = [k for k, a, b in zip(('ours', 'cerberus', 'relation', 'execs', 'outcomes'), e, got) if a != b]
+            diffs = [k for k, x, y in zip(('ours', 'cerberus', 'relation', 'execs', 'outcomes'), e, got) if x != y]
             changes.append('%s: %s changed: expected %s, got %s' % (
                 n, ', '.join(diffs), fmt_entry(n, *e), fmt_entry(n, *got)))
             status = 'CHANGED'
-        rows.append((n, ours, cat, rel, status, '%d exec: %s' % (execs, '; '.join(outs))))
-    if full:
+        rows.append((n, ours, cat, rel, status, lean, '%d exec: %s' % (execs, '; '.join(outs))))
+    if a.full:
         for n in sorted(set(exp) - set(names)):
             changes.append('%s: in tests/cerberus/EXPECTED but no such probe was run' % n)
-    hdr = ('probe', 'ours', 'cerberus', 'relation', 'check', 'cerberus outcomes')
-    w = [max(len(r[k]) for r in rows + [hdr]) for k in range(5)]
+    hdr = ('probe', 'ours', 'cerberus', 'relation', 'check', 'lean', 'cerberus outcomes')
+    w = [max(len(r[k]) for r in rows + [hdr]) for k in range(6)]
     fmt = '  '.join('%%-%ds' % x for x in w) + '  %s'
     print(fmt % hdr)
     for r in rows:
@@ -188,11 +306,14 @@ def main():
         print('error: %s' % e, file=sys.stderr)
     for c in changes:
         print('changed: %s' % c, file=sys.stderr)
+    for c in lean_fail:
+        print('lean: %s' % c, file=sys.stderr)
     if errors:
         return 2
-    if changes:
+    if changes or lean_fail:
         return 1
-    print('all results match tests/cerberus/EXPECTED')
+    print('all results match tests/cerberus/EXPECTED' +
+          ('; every probe in the overlap has its Lean theorem' if lean_on else ''))
     return 0
 
 

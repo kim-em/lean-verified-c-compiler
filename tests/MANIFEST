@@ -141,6 +141,18 @@ unpack: lua-5.4.9.tar.gz
 select: 760d00c8b494ec2f170bcdd969e36b038027b0288232c60e15ffa6b0d784e9c7 lua-5.4.9/doc/readme.html
 select: 06138352a12f0710bc214eb3a2e134889979cadc9a7a761a4e43dafa926419af lua-5.4.9/src/lua.h
 
+[cerberus]
+upstream: https://github.com/rems-project/cerberus
+revision: git 956cec5c9318f38c2b077f7552e6ccec99838fa6 (master, 2026-12-11; cerberus --version prints cn-pin-164-g956cec5)
+licence: BSD-2-Clause (with third-party exceptions for some files: MIT, BSD-3-Clause, BSD-4-Clause, ISC, GPL-2.0-or-later)
+licence-evidence: LICENSE (BSD 2-Clause) and THIRD_PARTY_FILES.md (the files under other licences) at the revision, read by hand; the only files of the source read (docs/SOURCES.md, Tools run as black-box binaries; docs/design/CERBERUS-WITNESS.md).
+redistributed: nothing; the nightly job `cerberus` clones the source at the revision and builds a binary in an opam switch on the runner, only to run it; neither source nor binary is published (the opam root is kept only in the Actions cache)
+used-by: scripts/cerberus-witness.sh (differential witness, docs/design/CERBERUS-WITNESS.md), built by .github/workflows/nightly.yml job `cerberus`
+note: Not a benchmark input: bench/fetch.sh only fetches and verifies the two licence files. The nightly job runs "bench/fetch.sh cerberus", then checks that its clone is at the revision above (git rev-parse HEAD) and that the clone's LICENSE and THIRD_PARTY_FILES.md have the checksums below, before building.
+note: Provenance: Cerberus is run as a black-box binary only. No other file of its source is read, by people or by this repository's scripts.
+fetch: 34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb LICENSE https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/LICENSE
+fetch: 4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09 THIRD_PARTY_FILES.md https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/THIRD_PARTY_FILES.md
+
 # RETAINED TEST CASES
 #
 # Minimised regression cases derived from third-party programs, kept in this

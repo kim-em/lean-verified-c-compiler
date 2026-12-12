@@ -1,0 +1,2 @@
+# Expectations of tests/cerberus/selftest.sh (format as tests/cerberus/EXPECTED).
+p90_loop  none  exhausted  known-disagreement  0 | bound 1s
