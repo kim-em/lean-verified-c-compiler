@@ -151,18 +151,20 @@ inductive Frame where
 
 /-! ### Events -/
 
-/-- The memory the environment can see: the bytes at the addresses of
-exposed live objects. -/
-abbrev View := Nat → Option (BitVec 8)
+/-- Reads by the environment: address and the byte it saw. -/
+abbrev Reads := List (Nat × BitVec 8)
 
 /-- Writes by the environment: address and byte, applied in order. -/
 abbrev Writes := List (Nat × BitVec 8)
 
+/-- Events. The environment's responses carry the memory it read (before
+its writes) and the memory it wrote, so that what it can observe and change
+is part of the trace. -/
 inductive Event where
-  | extCall (f : String) (args : List (BitVec 64)) (view : View)
-  | extRet (v : BitVec 64) (w : Writes)
-  | callIn (f : String) (args : List (BitVec 64)) (w : Writes)
-  | retOut (v : BitVec 64) (view : View)
+  | extCall (f : String) (args : List (BitVec 64))
+  | extRet (v : BitVec 64) (r : Reads) (w : Writes)
+  | callIn (f : String) (args : List (BitVec 64)) (r : Reads) (w : Writes)
+  | retOut (v : BitVec 64)
 
 inductive State where
   | run (s : Stmt) (k : Cont) (env : Locals) (stk : List Frame) (m : Mem)
@@ -200,12 +202,16 @@ inductive ExposeClosure (roots : List Ptr) : Mem → Mem → Prop
       ExposeClosure roots m m
   | step {m m₁ m₂} : ExposeStep roots m m₁ → ExposeClosure roots m₁ m₂ → ExposeClosure roots m m₂
 
-/-- A view of memory: defined exactly at exposed live addresses, with the
-integer value of each byte; an indeterminate byte may be seen as anything. -/
-def ViewOf (m : Mem) (view : View) : Prop :=
-  ∀ a, (view a = none ↔ ∀ b blk base, ¬ ExposedAt m a b blk base) ∧
-    ∀ b blk base v, ExposedAt m a b blk base → intByte m (blk.contents (a - base)) = some v →
-      view a = some v
+/-- The environment may read address `a` and see `v`: `a` is in an exposed
+live object, and `v` is its byte (anything, if the byte is indeterminate). -/
+def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) : Prop :=
+  ∃ b blk base, ExposedAt m a b blk base ∧
+    (intByte m (blk.contents (a - base)) = some v ∨ intByte m (blk.contents (a - base)) = none)
+
+def ReadsOK (m : Mem) (r : Reads) : Prop := ∀ av ∈ r, ReadOK m av.1 av.2
+
+/-- Some read is outside exposed memory. -/
+def ReadsBad (m : Mem) (r : Reads) : Prop := ∃ av ∈ r, ∀ b blk base, ¬ ExposedAt m av.1 b blk base
 
 /-- Apply environment writes, relationally. -/
 inductive ApplyWrites : Mem → Writes → Mem → Prop
@@ -263,8 +269,8 @@ def MemOpUndefined : Stmt → Locals → Mem → Prop
   | _, _, _ => False
 /-- The environment broke its contract. -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet _ w => Mem.WritesBad m w
-  | .callIn f args w => Mem.WritesBad m w ∨ ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
+  | .extRet _ r w => Mem.ReadsBad m r ∨ Mem.WritesBad m w
+  | .callIn f args r w => Mem.ReadsBad m r ∨ Mem.WritesBad m w ∨ ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
   | _ => False
 
 
@@ -333,25 +339,26 @@ inductive Step : State → Option Event → State → Prop
       (∀ fn, findFunc P f = some fn → ∀ vs, args.mapM (evalExpr env) = some vs → vs.length ≠ fn.params.length) →
       Step (.run (.call x f args) k env stk m) none .wrong
   -- The environment.
-  | ext {x f args k env stk m vs m₁ is m' view} : args.mapM (evalExpr env) = some vs →
-      ToAbi m vs m₁ is → Mem.ExposeClosure (ptrsOf vs) m₁ m' → Mem.ViewOf m' view →
-      Step (.run (.ext x f args) k env stk m) (some (.extCall f is view)) (.wait (.pending x k env :: stk) m')
+  | ext {x f args k env stk m vs m₁ is m'} : args.mapM (evalExpr env) = some vs →
+      ToAbi m vs m₁ is → Mem.ExposeClosure (ptrsOf vs) m₁ m' →
+      Step (.run (.ext x f args) k env stk m) (some (.extCall f is)) (.wait (.pending x k env :: stk) m')
   /-- Passing an indeterminate value to the environment is undefined. -/
   | extUB {x f args k env stk m} : (∀ vs, args.mapM (evalExpr env) = some vs → ¬ ∃ m₁ is, ToAbi m vs m₁ is) →
       Step (.run (.ext x f args) k env stk m) none .wrong
-  | extRet {x k env stk m v w m'} : Mem.ApplyWrites m w m' →
-      Step (.wait (.pending x k env :: stk) m) (some (.extRet v w)) (.run .skip k (env.set x (.int v)) stk m')
-  | callIn {stk m f args w fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
-      findFunc P f = some fn → fn.exported → args.length = fn.params.length → Mem.ApplyWrites m w m' →
-      Step (.wait stk m) (some (.callIn f args w))
+  | extRet {x k env stk m v r w m'} : Mem.ReadsOK m r → Mem.ApplyWrites m w m' →
+      Step (.wait (.pending x k env :: stk) m) (some (.extRet v r w)) (.run .skip k (env.set x (.int v)) stk m')
+  | callIn {stk m f args r w fn m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      findFunc P f = some fn → fn.exported → args.length = fn.params.length →
+      Mem.ReadsOK m r → Mem.ApplyWrites m w m' →
+      Step (.wait stk m) (some (.callIn f args r w))
         (.run fn.body .stop (bindParams fn.params (args.map .int)) stk m')
-  | retOut {v stk m m₁ i m' view} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
-      ToAbi m [v] m₁ [i] → Mem.ExposeClosure (ptrsOf [v]) m₁ m' → Mem.ViewOf m' view →
-      Step (.ret v stk m) (some (.retOut i view)) (.wait stk m')
+  | retOut {v stk m m₁ i m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
+      ToAbi m [v] m₁ [i] → Mem.ExposeClosure (ptrsOf [v]) m₁ m' →
+      Step (.ret v stk m) (some (.retOut i)) (.wait stk m')
   /-- Returning an indeterminate value to the environment is undefined. -/
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
-  /-- An environment that writes outside exposed memory, or calls a function
+  /-- An environment that reads or writes outside exposed memory, or calls a function
   that is not exported or with the wrong arity, broke its contract. -/
   | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .wrong
 
