@@ -232,7 +232,8 @@ theorem load_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     firstUnmapped_base (I := guardImage) (by decide) (by simpa using hb) (by simp [guardImage])
   refine ⟨guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) rfl guard_k1 rfl
     (guard_plain (by decide)) (fun _ hf _ h => by
-      subst hf; simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad, ImplicitStackFault] at h)
+      subst hf; simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
+          RegOrMem.addrs, Operand.addrs, OnStack, Ad, ImplicitStackFault] at h)
     ctl ?_, hgf⟩
   letI := guardCode.toExecutable.labels
   refine wp_load8_none (B := .rbx) (off := 0) guard_perm1
@@ -264,7 +265,8 @@ theorem straddle_below_guard (d : MachineData) (hm : d.dmem = belowMem)
   have hr : (d.regs.get64 .rsp).toNat = 0xFFFC := by
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
   refine only_fault rfl guard_k2 rfl (guard_plain (by decide)) guard_inCode2
-    (by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad]) ctl ?_
+    (by simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
+        Operand.addrs, OnStack, Ad]) ctl ?_
   letI := guardCode.toExecutable.labels
   refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
     (mapM_none_of (k := 4) (by decide) (by rw [hm, hr]; exact belowMem_none (by decide)))
@@ -287,7 +289,8 @@ theorem straddle_stackLo (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
   have hb : byte d.dmem 0x10FFC = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
   refine only_fault rfl guard_k2 rfl (guard_plain (by decide)) guard_inCode2
-    (by simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, Ad]) ctl ?_
+    (by simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
+        Operand.addrs, OnStack, Ad]) ctl ?_
   letI := guardCode.toExecutable.labels
   refine wp_load8_none (B := .rsp) (off := 0) guard_perm2
     (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
@@ -441,10 +444,12 @@ theorem callMem_load_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     show d.regs.rax.toBitVec.toNat = _; rw [hax]; rfl
   have hb : byte d.dmem 0x10800 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
   have hgf : GuardFault callMemImage d.dmem (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) :=
-    firstUnmapped_base (I := callMemImage) (by decide) (by simpa using hb) (by simp [callMemImage, guardImage])
+    firstUnmapped_base (I := callMemImage) (by decide) (by simpa using hb) (by simp [callMemImage,
+        guardImage])
   refine ⟨guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) rfl callMem_k1 rfl
     callMem_plain (fun _ hf _ h => by
-      subst hf; simp [StackInstr, StackOp, ImplicitStackFault, OnStack, Ad] at h) ctl ?_, hgf⟩
+      subst hf; simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
+          RelRegOrMem.addrs, ImplicitStackFault, OnStack, Ad] at h) ctl ?_, hgf⟩
   letI := callMemCode.toExecutable.labels
   refine wp_callMem_load_none (B := .rax) (off := 0) callMem_perm
     (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
@@ -520,7 +525,8 @@ theorem callRsp_load_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
   have hs' : (d.regs.get64 .rsp + BitVec.ofNat 64 (2 ^ 64 - 8)).toNat = 0x10FF8 := by rw [hs]; rfl
   have hb : byte d.dmem 0x10FF8 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
   refine only_fault rfl callRsp_k1 rfl callRsp_plain callRsp_inCode
-    (by simp [StackInstr, StackOp, OnStack, Ad]) ctl ?_
+    (by simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs,
+        OnStack, Ad]) ctl ?_
   letI := callRspCode.toExecutable.labels
   refine wp_callMem_load_none_bv callRsp_perm
     (mapM_none_of (k := 0) (by decide) (by rw [hs']; simpa using hb)) (by rw [hm]; exact tiny_loaded.last) ?_

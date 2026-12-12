@@ -12,8 +12,13 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 `scripts/mutation-check.sh` checks that each rejects its mutation
 (docs/design/MUTATIONS.md):
 
-* `add_not_stackInstr`: `add [rsp], rax` is not a stack access (only
-  `push`, `pop`, `call`, `jmp`, `ret`, `mov`, `cmp` and `test` are);
+* `operand_stackInstr`: whatever the operation, a memory operand on the
+  stack makes a stack access: `add [rsp], rax`, `movzx rax, byte [rsp -
+  8]`, `xchg [rsp], rax` (fifteenth review; before, of the operations with
+  memory operands only `mov`, `cmp` and `test` were);
+* `nonOperand_not_stackInstr`: `add [rbx], rax` is not a stack access, nor
+  are `movs`, `stos` and `btc [rsp], rax`, which access memory away from
+  their operands, nor `lea rax, [rsp]`, which accesses none;
 * `pushMem_load_not_stack`, `popMem_store_not_stack`: the refused
   access of the explicit operand of `push [rbx]` (a read) or `pop [rbx]`
   (a write) is not a stack access; the implicit accesses' are;
@@ -82,7 +87,15 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   access, so the machine has no step (fourteenth review);
 * `codeRead_denied`: `mov rax, [0x1000]`, a load from the code: every
   outcome is the refused read of `[0x1000, 0x1008)`, which is no guard
-  fault, so the machine has no step (fourteenth review).
+  fault, so the machine has no step (fourteenth review);
+* `movzxGuard_faults`, `addGuard_faults`: `movzx rax, byte [rsp - 8]`
+  and `add [rsp - 8], rax` (a read and write of the slot) with `rsp` at
+  `stackLo`, in a raw image with nothing mapped (`stkImage`), step to
+  `fault`: the refused read is in the guard and the instructions are stack
+  accesses (fifteenth review; `movzx` was stuck);
+* `movzxRbx_stuck`: `movzx rax, byte [rbx]` with `rbx` in the guard: every
+  outcome is the refused read, a guard fault, but not by a stack access,
+  so the machine has no step (fifteenth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -92,10 +105,30 @@ open VerifiedCC.Target VerifiedCC.Target.X64
 /-- `[B]`. -/
 def at0 (B : Reg64) : AddrExpr := { base := some (.reg B), idx := none, disp := .int64 0 }
 
-/-- Arithmetic on a stack slot is not a stack access. -/
-theorem add_not_stackInstr :
-    ¬ StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64))))) := by
-  simp [StackInstr, StackOp]
+/-- `[B + off]`, any displacement. -/
+def atD (B : Reg64) (off : Int64) : AddrExpr := { base := some (.reg B), idx := none, disp := .int64 off }
+
+/-- **A memory operand on the stack makes a stack access, whatever the
+operation** (fifteenth review): `add [rsp], rax`, `movzx rax, byte [rsp -
+8]` and `xchg [rsp], rax` are stack accesses, as `mov` is. -/
+theorem operand_stackInstr :
+    StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64))))) ∧
+      StackInstr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8))))) ∧
+      StackInstr (.regular .W64 .W64 (.xchg (.mem (at0 .rsp)) (.low .rax .W64))) := by
+  simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs, OnStack, at0, atD]
+
+/-- **Accesses away from the stack are not stack accesses**: a memory
+operand through another register (`add [rbx], rax`), and the operations
+that access memory away from their operands, `movs` and `stos` (through
+`rsi` and `rdi`) and `btc [rsp], rax` (at a bit offset `rax` from `rsp`),
+are not; nor is `lea rax, [rsp]`, which accesses no memory. -/
+theorem nonOperand_not_stackInstr :
+    ¬ StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rbx)) (.regOrMem (.reg (.low .rax .W64))))) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.movs false)) ∧ ¬ StackInstr (.regular .W64 .W64 (.stos true)) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.btc (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64))))) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.lea (.low .rax .W64) (at0 .rsp))) := by
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, Operand.addrs,
+    OnStack, at0]
 
 /-- `push [rbx]`: a refused read (of `[rbx]`) is not a stack access,
 whatever its span; the refused write of the span at `rsp - 8` is. -/
@@ -105,7 +138,8 @@ theorem pushMem_load_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.Addre
         ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.noRead span)) ∧
       ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.noWrite span') := by
   refine ⟨?_, h⟩
-  simp [StackInstr, StackOp, ImplicitStackFault, Operand.addrs, RegOrMem.addrs, OnStack, at0]
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, ImplicitStackFault,
+      Operand.addrs, RegOrMem.addrs, OnStack, at0]
 
 /-- `pop [rbx]`: a refused write (to `[rbx]`) is not a stack access,
 whatever its span; the refused read of the span at `rsp` is. -/
@@ -115,7 +149,8 @@ theorem popMem_store_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.Addre
         ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.noWrite span)) ∧
       ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.noRead span') := by
   refine ⟨?_, h⟩
-  simp [StackInstr, StackOp, ImplicitStackFault, RegOrMem.addrs, OnStack, at0]
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, ImplicitStackFault,
+      RegOrMem.addrs, OnStack, at0]
 
 /-- A divide error, a misaligned stack pointer, a refused fetch, or one of
 Kraken's unmapped-load and unmapped-store faults (which `Image.perms`
@@ -152,9 +187,6 @@ theorem exec_refuses_wrap (I : Image) (hlo : I.codeLo = 0) (hhi : I.codeHi = 2 ^
   simp only [Image.canExec, hlo, hhi]
   decide
 
-/-- `[B + off]`, any displacement. -/
-def atD (B : Reg64) (off : Int64) : AddrExpr := { base := some (.reg B), idx := none, disp := .int64 off }
-
 /-- A `jmp` or `call` whose target is loaded from the stack is a stack
 access; through another register it is not. -/
 theorem jmpRsp_stackInstr :
@@ -162,7 +194,8 @@ theorem jmpRsp_stackInstr :
       StackInstr (.regular .W64 .W64 (.call (.mem (atD .rsp (-8))))) ∧
       ¬ StackInstr (.regular .W64 .W64 (.jmp (.mem (at0 .rbx)))) ∧
       ¬ StackInstr (.regular .W64 .W64 (.call (.mem (at0 .rbx)))) := by
-  simp [StackInstr, StackOp, OnStack, atD, at0]
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs, OnStack,
+      atD, at0]
 
 /-- **No call out without a return slot.** At the label of an external
 function, with every other condition of `Step.extCall` met (arity, stack
@@ -478,7 +511,8 @@ theorem sizedLabel_env : sizedLabelImage.addr "env" = none := by
 /-- The loader assumption holds of `sizedLabelImage` with nothing mapped. -/
 theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded sizedLabelImage s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a,
+      fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide⟩
 
 /-- **Kraken's step at the sized label moves past it.** Kraken runs a label
@@ -621,7 +655,8 @@ theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (h
   · intro d hd i hi
     rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd
     cases hi
-    exact .inl (by simp [StackInstr, StackOp, Operand.addrs, RegOrMem.addrs])
+    exact .inl (by simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack,
+        Operand.addrs, RegOrMem.addrs])
 
 /-- **A read of the guard by a non-stack instruction is refused and
 stuck.** `mov rax, [0x10800]` in the loaded `permImage` (nothing mapped):
@@ -663,7 +698,8 @@ theorem guardRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (h
   | guard _ _ ho _ hst =>
     obtain ⟨_, he, _⟩ := hout _ ho; cases he
     have := hst loadGuard (by rw [hpc, perm_at1]; simp) _ rfl
-    simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
+    simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
+        Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
   | extCall h => simp [permImage] at h
   | retOut h => rw [perm_labels] at h; cases h
 
@@ -704,8 +740,179 @@ theorem codeRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm
   | guard _ _ ho _ hst =>
     obtain ⟨_, he, _⟩ := hout _ ho; cases he
     have := hst loadCode (by rw [hpc, perm_at2]; simp) _ rfl
-    simp [StackInstr, StackOp, RegOrMem.addrs, Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
+    simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs,
+        Operand.addrs, OnStack, absAt, ImplicitStackFault] at this
   | extCall h => simp [permImage] at h
   | retOut h => rw [perm_labels] at h; cases h
+
+
+/-! ### Stack accesses through any operation (fifteenth review) -/
+
+namespace Stk15
+
+/-- `movzx rax, byte [rsp - 8]`. -/
+def movzxRsp : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8))))),
+    size := 1 }
+
+/-- `add [rsp - 8], rax`, a read and a write of the stack slot. -/
+def addRsp : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.add (.mem (atD .rsp (-8))) (.regOrMem (.reg (.low .rax .W64))))),
+    size := 1 }
+
+/-- `movzx rax, byte [rbx]`. -/
+def movzxRbx : Kraken.Sized Directive :=
+  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (at0 .rbx)))),
+    size := 1 }
+
+/-- As `permImage`, with `movzxRsp` at `0x1000`, `addRsp` at `0x1001` and
+`movzxRbx` at `0x1002`. -/
+def stkImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [movzxRsp, addRsp, movzxRbx]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem stk_at0 : stkImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [movzxRsp] := by
+  simp [stkImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, movzxRsp, addRsp,
+    movzxRbx]
+
+theorem stk_at1 : stkImage.exe.directivesAtAddress (Int64.ofNat 0x1001) = [addRsp] := by
+  simp [stkImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, movzxRsp, addRsp,
+    movzxRbx]
+
+theorem stk_at2 : stkImage.exe.directivesAtAddress (Int64.ofNat 0x1002) = [movzxRbx] := by
+  simp [stkImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, movzxRsp, addRsp,
+    movzxRbx]
+
+theorem stk_labels (l : Label) : stkImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [stkImage, Kraken.Executable.withAddresses, movzxRsp, addRsp, movzxRbx, Kraken.Directive.isLabel]
+
+/-- **A `movzx` load from the guard through `rsp` faults as exhaustion.**
+`movzx rax, byte [rsp - 8]` with `rsp` at `stackLo`, nothing mapped: the
+read of `[0x10FF8, 0x10FF9)`, in the guard, is refused, and the load is a
+stack access (its memory operand is on the stack), so the machine steps to
+`fault`. Until the fifteenth review `StackOp` counted only `mov`, `cmp`
+and `test` among the operations with a memory operand, so this step was
+stuck. -/
+theorem movzxGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x11000) (ctl : List Ctl) :
+    X64.Step stkImage (.run s ctl) none .fault := by
+  have ho : Out (stkImage.perms s.data.dmem) (Executable.step stkImage.exe s .done)
+      (.fault (.noRead ⟨⟨0x10FF8, by decide⟩, ⟨0x10FF9, by decide⟩⟩)) := by
+    unfold Executable.step
+    rw [hpc, stk_at0]
+    simp only [Directives.interp, movzxRsp, Directive.interp, Instr.interp]
+    refine .execOk (by simp only [Image.perms, Image.canExec, stkImage]; decide) ?_
+    have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
+      show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+    simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr]
+    rw [require_access_eq _ _ _ (by decide)]
+    refine .readBad fun h => ?_
+    have := h 0x10FF8 (Nat.le_refl _) (by decide)
+    rw [hm, byte_empty] at this; cases this
+  refine .guard (fun h => ?_) ⟨⟨movzxRsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  · rcases h with h | ⟨_, _, h, _⟩
+    · rw [stk_labels] at h; cases h
+    · cases h
+  · rw [hpc, stk_at0]; simp
+  · intro d hd _ _; rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd; rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
+  · exact ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+      by decide, by decide⟩
+  · intro d hd i hi
+    rw [hpc, stk_at0, List.mem_singleton] at hd; subst hd
+    cases hi
+    exact .inl (by simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, OnStack, atD])
+
+/-- **Arithmetic on a stack slot in the guard faults as exhaustion.**
+`add [rsp - 8], rax`, which reads and writes `[rsp - 8]`, with `rsp` at
+`stackLo`, nothing mapped: the read of `[0x10FF8, 0x11000)`, in the guard,
+is refused, and the instruction is a stack access (its memory operand is on
+the stack), so the machine steps to `fault`. -/
+theorem addGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (hm : s.data.dmem = ∅)
+    (hsp : s.data.regs.rsp = UInt64.ofNat 0x11000) (ctl : List Ctl) :
+    X64.Step stkImage (.run s ctl) none .fault := by
+  have ho : Out (stkImage.perms s.data.dmem) (Executable.step stkImage.exe s .done)
+      (.fault (.noRead ⟨⟨0x10FF8, by decide⟩, ⟨0x11000, by decide⟩⟩)) := by
+    unfold Executable.step
+    rw [hpc, stk_at1]
+    simp only [Directives.interp, addRsp, Directive.interp, Instr.interp]
+    refine .execOk (by simp only [Image.perms, Image.canExec, stkImage]; decide) ?_
+    have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
+      show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr]
+    rw [require_access_eq _ _ _ (by decide)]
+    refine .readBad fun h => ?_
+    have := h 0x10FF8 (Nat.le_refl _) (by decide)
+    rw [hm, byte_empty] at this; cases this
+  refine .guard (fun h => ?_) ⟨⟨addRsp, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_⟩ ho ?_ ?_
+  · rcases h with h | ⟨_, _, h, _⟩
+    · rw [stk_labels] at h; cases h
+    · cases h
+  · rw [hpc, stk_at1]; simp
+  · intro d hd _ _; rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd; decide
+  · intro d hd; rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
+  · exact ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+      by decide, by decide⟩
+  · intro d hd i hi
+    rw [hpc, stk_at1, List.mem_singleton] at hd; subst hd
+    cases hi
+    exact .inl (by simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs,
+        OnStack, atD])
+
+/-- **A `movzx` load from the guard through another register is stuck.**
+`movzx rax, byte [rbx]` with `rbx` in the guard, nothing mapped: every
+outcome is the refused read of `[0x10800, 0x10801)`, a guard fault, but the
+memory operand is not on the stack, so the machine has no step, as for
+`mov` (`guardRead_denied`). -/
+theorem movzxRbx_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm : s.data.dmem = ∅)
+    (hbx : s.data.regs.rbx = UInt64.ofNat 0x10800) (ctl : List Ctl) :
+    (∀ o, Out (stkImage.perms s.data.dmem) (Executable.step stkImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x10800 ∧
+        GuardFault stkImage s.data.dmem (.noRead span)) ∧
+      ∀ e t, ¬ X64.Step stkImage (.run s ctl) e t := by
+  have hout : ∀ o, Out (stkImage.perms s.data.dmem) (Executable.step stkImage.exe s .done) o →
+      ∃ span : Std.Rco Kraken.AddressBound, o = .fault (.noRead span) ∧ span.lower.val = 0x10800 ∧
+        span.upper.val = 0x10800 + 1 := by
+    intro o h
+    unfold Executable.step at h
+    rw [hpc, stk_at2] at h
+    simp only [Directives.interp, movzxRbx, Directive.interp, Instr.interp] at h
+    have hr : s.data.regs.get64 .rbx = BitVec.ofNat 64 0x10800 := by
+      show s.data.regs.rbx.toBitVec = _; rw [hbx]; rfl
+    cases h with
+    | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, stkImage]; decide) hp
+    | execOk _ h =>
+      simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, at0, hr] at h
+      rw [require_access_eq] at h
+      rotate_left
+      · decide
+      cases h with
+      | readOk hp _ =>
+        have := hp 0x10800 (by decide) (by decide)
+        rw [hm, byte_empty] at this; cases this
+      | readBad _ => exact ⟨_, rfl, by decide, by decide⟩
+  refine ⟨fun o h => ?_, fun e t h => ?_⟩
+  · obtain ⟨span, ho, hl, hu⟩ := hout o h
+    exact ⟨span, ho, hl, ⟨0x10800, by omega, by omega, by rw [hm]; exact byte_empty _, fun b h1 h2 => by omega,
+      by decide, by decide⟩⟩
+  cases h with
+  | exec _ _ ho => obtain ⟨_, he, _⟩ := hout _ ho; cases he
+  | guard _ _ ho _ hst =>
+    obtain ⟨_, he, _⟩ := hout _ ho; cases he
+    have := hst movzxRbx (by rw [hpc, stk_at2]; simp) _ rfl
+    simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, OnStack, at0,
+      ImplicitStackFault] at this
+  | extCall h => simp [stkImage] at h
+  | retOut h => rw [stk_labels] at h; cases h
+
+end Stk15
 
 end VerifiedCC.Spike.TargetTests

@@ -294,26 +294,93 @@ def Operand.addrs {w : Width} : Operand w → List AddrExpr
   | .regOrMem o => RegOrMem.addrs o
   | .imm _ => []
 
-/-- An operation that accesses the stack and nothing else in memory:
-`push`, `pop`, `call` and `ret`, which access the stack implicitly, with no
-memory operand off the stack (so `call [m]` with `m` on the stack, whose
-target is loaded from the stack); `jmp [m]` with `m` on the stack; or
-`mov`, `cmp` or `test` with at least one memory operand, every one on the
-stack. These are all the forms of `push`, `pop`, `call` and `jmp` whose
-memory accesses are all on the stack. -/
-def StackOp {w : Width} : Operation w → Prop
-  | .push src => ∀ a ∈ Operand.addrs src, OnStack a
-  | .pop dst => ∀ a ∈ RegOrMem.addrs dst, OnStack a
-  | .call (.rel _) | .call (.reg _) | .ret => True
-  | .call (.mem a) | .jmp (.mem a) => OnStack a
-  | .mov a b | .cmp a b | .test a b =>
-      RegOrMem.addrs a ++ Operand.addrs b ≠ [] ∧ ∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x
+def RelRegOrMem.addrs : RelRegOrMem → List AddrExpr
+  | .rel _ | .reg _ => []
+  | .mem a => [a]
+
+def AvxRegOrMem.addrs {w : AvxWidth} : AvxRegOrMem w → List AddrExpr
+  | .avx _ => []
+  | .mem a => [a]
+
+/-- The explicit memory accesses of an operation: `some as` when, apart
+from its implicit stack access (`Operation.ImplicitStack`), the operation
+reads or writes memory only at its memory operands, which are among `as`;
+`none` when it also accesses memory elsewhere. Every constructor of
+Kraken's `Operation` is listed. Kraken's semantics (`Operation.interp`)
+accesses memory only through `RegOrMem.interp`, `Operand.interp` and
+`RelRegOrMem.interp` at the operand's address, except for: the implicit
+stack accesses of `push`, `pop`, `call` and `ret`; `movs` and `stos`,
+which access `[rsi]` and `[rdi]` (`none`); and `btc [m], r`, which
+accesses the word at a bit offset from `m` given by `r` (`none`). `lea`
+and `prefetch` take an address but access no memory (`some []`). -/
+def Operation.memOperands {w : Width} : Operation w → Option (List AddrExpr)
+  | .mov d o | .cmp d o | .test d o => some (RegOrMem.addrs d ++ Operand.addrs o)
+  | .add d o | .adc d o | .sub d o | .sbb d o | .and d o | .or d o | .xor d o =>
+      some (RegOrMem.addrs d ++ Operand.addrs o)
+  | .movsx d m => some (RegOrMem.addrs d ++ RegOrMem.addrs m)
+  | .movzx d m => some (RegOrMem.addrs d ++ RegOrMem.addrs m)
+  | .push o => some (Operand.addrs o)
+  | .pop d => some (RegOrMem.addrs d)
+  | .setcc _ d | .inc d | .dec d | .neg d | .not d | .mul d | .imul1 d
+  | .div d | .idiv d | .xchg d _ => some (RegOrMem.addrs d)
+  | .cmovcc _ _ m | .adcx _ m | .adox _ m | .mulx _ _ m
+  | .tzcnt _ m | .lzcnt _ m | .bsf _ m | .bsr _ m | .popcnt _ m
+  | .shlx _ m _ | .shrx _ m _ | .sarx _ m _ | .rorx _ m _ => some (RegOrMem.addrs m)
+  | .imul d m o => some (d.elim [] RegOrMem.addrs ++ RegOrMem.addrs m ++ Operand.addrs o)
+  | .shl d _ | .shr d _ | .sar d _ | .rol d _ | .ror d _ | .rcl d _ | .rcr d _
+  | .shld d _ _ | .shrd d _ _ => some (RegOrMem.addrs d)
+  | .btc d o => match d, o with
+    | .mem _, .regOrMem (.reg _) => none
+    | _, _ => some (RegOrMem.addrs d ++ Operand.addrs o)
+  | .call t => some (RelRegOrMem.addrs t)
+  | .jmp t => some (RelRegOrMem.addrs t)
+  | .movs _ => none
+  | .stos _ => none
+  | .lea _ _ | .prefetch _ _ => some []
+  | .bswap _ | .cld | .std | .ret | .nop _ | .nopalign _ _ | .jcc _ _ | .jrcxz _ => some []
+
+/-- The operations with an implicit stack access: `push`, `pop`, `call`
+and `ret` (see `ImplicitStackFault`). -/
+def Operation.ImplicitStack {w : Width} : Operation w → Prop
+  | .push _ | .pop _ | .call _ | .ret => True
   | _ => False
 
+/-- An operation that accesses the stack and nothing else in memory: it
+accesses memory (implicitly on the stack, `Operation.ImplicitStack`, or
+through at least one memory operand), and every memory operand it
+accesses is on the stack. So, whatever the operation (`mov`, `movzx`,
+`add`, `cmp`, `xchg`, `call [m]`, `jmp [m]`, ...), a refused access is a
+stack access exactly when every explicit memory operand is on the stack;
+`movs`, `stos` and `btc [m], r`, which access memory away from their
+operands, never are. -/
+def StackOp {w : Width} (op : Operation w) : Prop :=
+  match Operation.memOperands op with
+  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a
+  | none => False
+
+/-- The memory operands of an AVX operation, all of which it may access;
+Kraken's AVX operations have no other memory access. Every constructor of
+Kraken's `AvxOperation` is listed. -/
+def AvxOperation.addrs {w : AvxWidth} : AvxOperation w → List AddrExpr
+  | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .vmovdqa d m | .subps d m | .addps d m
+  | .movdqu d m | .movdqa d m | .paddd d m | .pshufb d m | .vmovdqu d m | .sha256rnds2 d m
+  | .sha256msg1 d m | .sha256msg2 d m | .vmovdqu32 d m | .vmovdqa32 d m
+  | .pshufd d m _ | .palignr d m _ | .pblendw d m _ | .vprord d m _ | .vpsrld d m _ =>
+      AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m
+  | .vpaddd d m₁ m₂ | .vpshufb d m₁ m₂ | .vpermi2q d m₁ m₂ | .vpermi2d d m₁ m₂
+  | .vpternlogd d m₁ m₂ _ | .vshufps d m₁ m₂ _ =>
+      AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m₁ ++ AvxRegOrMem.addrs m₂
+  | .vinserti64x4 d m₁ m₂ _ => AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m₁ ++ AvxRegOrMem.addrs m₂
+  | .vmovIn _ _ m => RegOrMem.addrs m
+  | .vmovOut _ d _ => RegOrMem.addrs d
+  | .vmovq _ _ | .vzeroupper => []
+
 /-- A stack access: a stack operation at the 64-bit address size (so that
-the base is all of `rsp`). -/
+the base is all of `rsp`); for AVX, an operation with at least one memory
+operand, every one on the stack. -/
 def StackInstr : Instr → Prop
   | .regular .W64 _ op => StackOp op
+  | .avx .W64 _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a
   | _ => False
 
 /-- Every instruction at `pc` is a stack access. -/

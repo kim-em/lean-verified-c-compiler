@@ -114,11 +114,12 @@ MUTATIONS = [
                  "ToAbi (freeAll m k.scopes) [v] m₁ [i] → Step (.run (.ret e) k env stk m) none (.ret (.int i) stk m₁)")],
          test=(SEMTESTS, "ret_local_top")),
     dict(id="x64-stackop",
-         what="StackOp: every operation counts as a stack access (non-stack guard faults allowed)",
+         what="StackOp: operations that access memory away from their operands (movs, stos, "
+              "btc [m], r) count as stack accesses (non-stack guard faults allowed; review 15)",
          file=X64,
-         hunks=[("∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x\n  | _ => False",
-                 "∀ x ∈ RegOrMem.addrs a ++ Operand.addrs b, OnStack x\n  | _ => True")],
-         test=(TGTTESTS, "add_not_stackInstr")),
+         hunks=[("  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a\n  | none => False",
+                 "  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a\n  | none => True")],
+         test=(TGTTESTS, "nonOperand_not_stackInstr")),
     dict(id="x64-onstack",
          what="OnStack: any base register is the stack (mov rax, [rbx] faults allowed)",
          file=X64,
@@ -183,12 +184,13 @@ MUTATIONS += [
     dict(id="x64-callmem-stack",
          what="StackOp: no memory forms of call/jmp (call [rsp - 8] into the guard stuck; review 7)",
          file=X64,
-         hunks=[("  | .call (.mem a) | .jmp (.mem a) => OnStack a\n", "")],
+         hunks=[("  | .call t => some (RelRegOrMem.addrs t)\n  | .jmp t => some (RelRegOrMem.addrs t)\n",
+                 "  | .call t => if RelRegOrMem.addrs t = [] then some [] else none\n  | .jmp _ => some []\n")],
          test=(GUARD, "callRsp_load_guard")),
     dict(id="x64-jmpmem-stack",
          what="StackOp: no memory form of jmp (jmp [rsp + 8] not a stack access; review 7)",
          file=X64,
-         hunks=[("  | .call (.mem a) | .jmp (.mem a) => OnStack a\n", "  | .call (.mem a) => OnStack a\n")],
+         hunks=[("  | .jmp t => some (RelRegOrMem.addrs t)\n", "  | .jmp _ => some []\n")],
          test=(TGTTESTS, "jmpRsp_stackInstr")),
     dict(id="x64-extcall-slot",
          what="Step.extCall: no mapped return slot needed; the premise saving the return "
@@ -378,6 +380,45 @@ MUTATIONS += [
          file=X64,
          hunks=[("  write := SpanMapped m\n", "  write _ := True\n")],
          test=(TGTTESTS, "pushGuard_faults")),
+]
+
+# --- Fifteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-movzx-stack",
+         what="Operation.memOperands: movzx accesses memory away from its operands (`none`), so "
+              "movzx rax, byte [rsp - 8] into the guard is stuck instead of faulting (review 15)",
+         file=X64,
+         hunks=[("  | .movzx d m => some (RegOrMem.addrs d ++ RegOrMem.addrs m)\n", "  | .movzx _ _ => none\n")],
+         test=(TGTTESTS, "movzxGuard_faults")),
+    dict(id="tgt-arith-stack",
+         what="Operation.memOperands: the two-operand arithmetic and logic operations (add, adc, "
+              "sub, sbb, and, or, xor) access memory away from their operands (`none`), so "
+              "add [rsp - 8], rax into the guard is stuck (review 15)",
+         file=X64,
+         hunks=[("  | .add d o | .adc d o | .sub d o | .sbb d o | .and d o | .or d o | .xor d o =>\n"
+                 "      some (RegOrMem.addrs d ++ Operand.addrs o)\n",
+                 "  | .add _ _ | .adc _ _ | .sub _ _ | .sbb _ _ | .and _ _ | .or _ _ | .xor _ _ =>\n"
+                 "      none\n")],
+         test=(TGTTESTS, "addGuard_faults")),
+    dict(id="tgt-onstack-movzx",
+         what="OnStack: any base register is the stack, so movzx rax, byte [rbx] with rbx in the "
+              "guard faults instead of being stuck (review 15)",
+         file=X64,
+         hunks=[(":= a.base = some (.reg .rsp) ∧ a.idx = none", ":= a.idx = none")],
+         test=(TGTTESTS, "movzxRbx_stuck")),
+    dict(id="tgt-btc-stack",
+         what="Operation.memOperands: btc [m], r counts its operand m only, though it accesses the "
+              "word at a bit offset r from m (review 15)",
+         file=X64,
+         hunks=[("    | .mem _, .regOrMem (.reg _) => none\n",
+                 "    | .mem _, .regOrMem (.reg _) => some (RegOrMem.addrs d ++ Operand.addrs o)\n")],
+         test=(TGTTESTS, "nonOperand_not_stackInstr")),
+    dict(id="tgt-lea-stack",
+         what="Operation.memOperands: lea and prefetch access the memory at their address, so "
+              "lea rax, [rsp] counts as a stack access (review 15)",
+         file=X64,
+         hunks=[("  | .lea _ _ | .prefetch _ _ => some []\n", "  | .lea _ a | .prefetch _ a => some [a]\n")],
+         test=(TGTTESTS, "nonOperand_not_stackInstr")),
 ]
 
 def module_of(path):
