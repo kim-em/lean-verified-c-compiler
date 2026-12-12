@@ -823,7 +823,7 @@ index `j`: the source silently reaches undefined behaviour, or the code
 runs, from every related machine state, to a `Next` state within a
 bound that does not depend on the machine state. -/
 def BndOut (s : Flat.FState) (j : Nat) (D : MachineData → List Ctl → Prop) : Prop :=
-  SilentUB (Flat.lts fm P L) s ∨ ∃ n, ∀ d ctl, D d ctl →
+  SilentBad (Flat.lts fm P L) s ∨ ∃ n, ∀ d ctl, D d ctl →
     Reach1 I ctl (SilentStuck fm P L s) (fun m' => Next fm P L I prog exts eret s (.run m' ctl)) n
       ⟨d, prog.toExecutable.addrOf j⟩
 
@@ -846,8 +846,8 @@ theorem SilentStuck.of_star {s s' : Flat.FState} (h : Star (Flat.lts fm P L) s [
   obtain ⟨s'', h1, h2⟩ := hn
   exact ⟨s'', by simpa using h.trans h1, h2⟩
 
-theorem SilentUB.of_star {s s' : Flat.FState} (h : Star (Flat.lts fm P L) s [] s')
-    (hn : SilentUB (Flat.lts fm P L) s') : SilentUB (Flat.lts fm P L) s := by
+theorem SilentBad.of_star {s s' : Flat.FState} (h : Star (Flat.lts fm P L) s [] s')
+    (hn : SilentBad (Flat.lts fm P L) s') : SilentBad (Flat.lts fm P L) s := by
   obtain ⟨s'', h1, h2⟩ := hn
   exact ⟨s'', by simpa using h.trans h1, h2⟩
 
@@ -862,7 +862,7 @@ theorem BndOut.of_star {s s' : Flat.FState} {j : Nat} {D : MachineData → List 
     (h : Star (Flat.lts fm P L) s [] s') (hb : BndOut fm P L I prog exts eret s' j D) :
     BndOut fm P L I prog exts eret s j D := by
   rcases hb with hb | ⟨n, hb⟩
-  · exact Or.inl (SilentUB.of_star h hb)
+  · exact Or.inl (SilentBad.of_star h hb)
   · refine Or.inr ⟨n, fun d ctl hd => ?_⟩
     have h1 := (hb d ctl hd).mono (fun _ hq => hq.of_star h) (Nat.le_refl _)
     exact ⟨h1.1, fun s' ht => (h1.2.1 s' ht).mono_stk (SilentStuck.of_star h), h1.2.2.imp id (SilentStuck.of_star h)⟩
@@ -873,8 +873,8 @@ theorem star_one {s s' : Flat.FState} (h : Flat.Step fm P L s none s') : Star (F
 theorem plus_one {s s' : Flat.FState} (h : Flat.Step fm P L s none s') : Plus (Flat.lts fm P L) s [] s' :=
   by simpa using Plus.step (L := Flat.lts fm P L) h (Star.refl _)
 
-theorem silentUB_wrong {s : Flat.FState} (h : Flat.Step fm P L s none .wrong) : SilentUB (Flat.lts fm P L) s :=
-  ⟨.wrong, star_one h, trivial⟩
+theorem silentUB_wrong {s : Flat.FState} (h : Flat.Step fm P L s none .wrong) : SilentBad (Flat.lts fm P L) s :=
+  ⟨.wrong, star_one h, Or.inl trivial⟩
 
 end
 

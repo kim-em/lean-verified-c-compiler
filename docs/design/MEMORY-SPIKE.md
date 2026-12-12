@@ -13,8 +13,8 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 ```
 
 * `Sem/Behaviour.lean`: behaviours (termination, divergence, reactive,
-  UB after a prefix, stuck, permitted fault after a source-producible
-  prefix), `Refines`, and the backward-simulation theorem `BSim.refines`.
+  UB after a prefix, environment contract violation after a prefix,
+  stuck, permitted fault after a source-producible prefix), `Refines`, and the backward-simulation theorem `BSim.refines`.
 * `Spike/ConstProp*.lean`: the pass and its proof (lockstep backward
   simulation).
 * `Spike/Bridge.lean`: the memory bridge, isolated: the program text is
@@ -33,10 +33,25 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 
 ### Provenance: TS 6010 PNVI-ae-udi
 Pointer values are `blk b off` (provenance `b`), `addr a` (empty
-provenance), or `amb b₁ b₂` (an integer-to-pointer cast of an address one
+provenance), or `amb b₁ b₂ i` (an integer-to-pointer cast of an address one
 past the end of exposed `b₁` and at the start of exposed `b₂`; the first
 use that distinguishes them picks one). Pointer-to-integer conversion
 exposes; integer-to-pointer conversion finds exposed live blocks only.
+
+*First use picks one.* Each cast that yields an ambiguous pointer takes a
+fresh ambiguity identifier `i` (`Mem.ambNext`); the value carries it, and
+copies of the value (whole-pointer loads and stores, assignments) share it.
+Memory records the pick (`Mem.ambChoice i`). The uses that tell `b₁` and
+`b₂` apart are pointer arithmetic by a nonzero offset (positive picks `b₂`,
+negative picks `b₁`) and accesses (only `b₂` can be accessed, so an access
+picks `b₂`); they record the pick if none is recorded (`Mem.commit`). Every
+operation first interprets a pointer value through `Mem.norm`, which turns
+a resolved `amb` into `blk b₁ (size b₁)` or `blk b₂ 0`, so later uses of
+the value and of all its copies agree with the first. Comparison and
+pointer-to-integer conversion do not tell the blocks apart (both have the
+same address) and pick nothing. Simplification: an unresolved ambiguous
+pointer counts as live while `b₂` is (an unresolved one whose `b₂` has died
+is treated as dangling, even if `b₁` is alive).
 
 ### Addresses are revealed lazily
 Every object has an address (TS 6010), but the semantics chooses it only
@@ -59,9 +74,16 @@ dead stack slots may be reused.
 
 ### Pointer equality never reveals
 Equality of pointers into different blocks compares addresses when both are
-revealed. Otherwise it is `false` unless the pointers could share an address
-(one past the end of one block and the start of another, or a bare nonzero
-address), in which case it is unspecified. So `&x == &y` can be folded
+revealed. Otherwise it is `false` unless the pointers could share an address,
+in which case it is unspecified. "Could share" (`Mem.MayAlias`) means that
+some placement allowed by `ValidAddr` makes the two addresses equal: each
+unrevealed block at an aligned, nonzero, non-wrapping address disjoint from
+the revealed blocks whose lifetimes overlap, the two blocks disjoint from
+each other, revealed blocks where they are. For two unrevealed blocks this
+amounts to one pointer one past the end of its block, the other at the
+start of its block, and the first block's size a multiple of 8; so one past
+the end of a 1-byte block never equals the start of another (1 and 0
+modulo 8). So `&x == &y` can be folded
 to `false` and `x` still promoted. Relational comparison of pointers into
 different blocks is undefined (C11 6.5.8p5).
 
@@ -73,17 +95,44 @@ Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
   other use — arithmetic, branching, dereferencing, passing to the
   environment — is undefined.
 * A non-character read containing an indeterminate byte yields an
-  indeterminate value (the same rule applies at its use).
+  indeterminate value (the same rule applies at its use). The fragments of
+  a pointer whose object has died are indeterminate as integers; so are
+  all eight intact fragments of such a pointer read as a 64-bit integer:
+  the load is defined and yields an indeterminate value (so a word-wise
+  copy of a struct holding a dangling pointer is defined), and using the
+  value is undefined. Read whole as a pointer, the eight fragments give the
+  dangling pointer itself, with its provenance.
 * Justification: C11 6.2.6.1 (representations), 6.2.4p6 and 6.7.9p10
   (indeterminate initial values), 6.3.2.1p2, J.2; the rule is a concrete
   choice within the latitude of DR 451 ("wobbly" values), chosen so that
   copies are defined and uses are not.
 
 ### Pointers through bytes
-`memcpy`-style copies keep fragments, hence provenance. Reading fragments as
-integers exposes the pointer; reading integer bytes back as a pointer
-recovers provenance by the integer-to-pointer rule. (`load .u8` then
-`load .ptr` in the spike.)
+The spike follows TS 6010 PNVI-ae-udi here, deliberately:
+* a whole-pointer copy (`load .ptr` of the pointer's eight fragments in
+  order, then `store .ptr`), like a `memcpy` that moves fragments, keeps
+  the provenance (`Decode.ptrWhole`);
+* reading a pointer's representation bytes as integers (`load .u8`, or
+  `load .i64` of the whole pointer) exposes the pointer's block, exactly as
+  a pointer-to-integer cast does (`ExposeFrags`);
+* a pointer reassembled from integer bytes (a `load .ptr` of bytes that are
+  not one pointer's fragments in order) gets its provenance as by an
+  integer-to-pointer cast of the integer they spell (`Decode.ptrInts`,
+  `IntToPtr`): the exposed live block containing the address, or the
+  user-disambiguation ambiguity, or empty provenance.
+
+So the provenance a byte-wise copy ends up with need not be the original's.
+Example: exposed blocks `A` and `B`, with `B` starting where `A` ends. Copy
+`p = &A[size A]` (one past the end) byte by byte through `unsigned char`,
+and read the copy back as a pointer `q`. The byte reads expose `A` (already
+exposed); `q`'s address is the end of `A` and the start of `B`, so `q` is
+ambiguous between them (`amb A B i`), and dereferencing `q` accesses `B`,
+which `p` could not. This is permitted: both blocks are exposed, and an
+integer-to-pointer cast may yield a pointer to any exposed object at that
+address (TS 6010's user-disambiguation rule); a byte-wise copy is
+an integer round trip. Once a use picks `B` (the dereference), every later
+use of `q` and its copies agrees (*First use picks one*). Only a copy that
+moves the pointer whole keeps its provenance exactly.
 
 ### Effective types
 Not enforced: the compiler must never use type-based aliasing.
@@ -96,7 +145,8 @@ addresses). The environment's reads and writes are part of its response
 events (`extRet v reads writes`, `callIn f args reads writes`), so what it
 observes is in the trace. Reading or writing outside exposed memory, or
 calling a non-exported function, breaks the contract and the source goes
-`wrong` (no guarantee). At every transfer of control to the environment,
+to `envWrong`: an environment contract violation, not UB of the program
+(see *Environment contract violations*). At every transfer of control to the environment,
 everything reachable from the passed values and from exposed memory is
 exposed (`ExposeClosure`).
 
@@ -108,7 +158,31 @@ pointer. Whenever it has control it may use the free stack below that
 bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
 anything afterwards (the mapping is unchanged). Reading or writing reserved
 stack bytes, or calling a non-exported function or with the wrong arity,
-is a contract violation (`Flat.wrong`), as in the source.
+is a contract violation (`Flat.envWrong`), as in the source; a program
+access to reserved bytes stays UB (`Flat.wrong`).
+
+### The initial memory
+The initial source memory is exactly the program's globals (`InitRel`):
+each declared global has a block of its size holding its initializer,
+padded with zero bytes up to the size (static storage is zero-initialised,
+C11 6.7.9p10), at its layout address in flat memory; an exported global is
+exposed, at its layout address, from the start (memory is exposed to the
+environment through exported symbols); `genv` names declared globals only,
+injectively, and there are no other blocks.
+
+### Environment contract violations
+PLAN.md's theorems quantify over environments that keep their contracts.
+An LTS may mark states `envBad` (the environment broke its contract), and
+an execution reaching one has behaviour `Beh.envBad tr`. For refinement it
+is treated like UB (`Beh.Improves`: any target behaviour with prefix `tr`
+is permitted, because the theorem says nothing about such environments),
+and `BSim` has an `envBad` clause like its `ub` clause (a source that
+silently reaches either leaves the target unconstrained, `SilentBad`). But
+it is not UB: `Safe S s` says no execution reaches `Beh.ub`, and
+`Beh.envBad` executions do not count, so a unit can be safe even though
+every unit has executions in which the environment misbehaves. The source
+(`State.envWrong`) and the flat machine (`FState.envWrong`) have such
+states; x86 has none (the machine cannot tell).
 
 ### Finite stack
 The flat machine's stack grows down from `sp₀` to `stackLo`; an object
@@ -126,13 +200,17 @@ code generator: a program load or store touching them is undefined
 
 ## Exercised by the spike (PLAN.md list)
 
-| Requirement | Where |
-|---|---|
-| returning an exposed `uintptr_t` | `ptrToInt` then `ret`/`retOut` |
-| copying a pointer through bytes | `Mem.Decode` (`ptrInts`, fragment exposure) |
-| reusing a dead stack slot | `scope` in a loop; lifetimes in `ValidAddr`, `Overlap` |
-| re-entering the unit through a callback | `callIn` while `ext` is pending |
-| observable NaN bits | `fop` within `FloatModel.Permitted`; constprop folds with `FloatModel.eval` |
+| Requirement | Where | Checked trace (`Spike/Examples.lean`) |
+|---|---|---|
+| returning an exposed `uintptr_t` | `ptrToInt` then `ret`/`retOut` | `exposed_spike`, `exposed_flat` |
+| copying a pointer through bytes | `Mem.Decode` (`ptrInts`, fragment exposure) | `bytecopy_spike` |
+| reusing a dead stack slot | `scope` in a loop; lifetimes in `ValidAddr`, `Overlap` | `reuse_spike`, `reuse_flat` |
+| re-entering the unit through a callback | `callIn` while `ext` is pending | `callback_spike`, `callback_flat` |
+| observable NaN bits | `fop` within `FloatModel.Permitted`; constprop folds with `FloatModel.eval` | `nan_spike_a`, `nan_spike_b`, `nan_folded`, `nan_flat_b` |
+
+The traces are built step by step from the rules (`Star`), so a semantics
+that lost one of these behaviours would break them; `not_mayAlias_one_byte`
+and `ptrEq_one_byte` check the placement condition on pointer equality.
 
 ## Findings so far
 
@@ -178,3 +256,30 @@ code generator: a program load or store touching them is undefined
   in the constprop and bridge steps only (decided by the human, ledger
   decision 4). It reaches the target with the floats slice, once Kraken
   has SSE (`lean-x86-64-asm` milestone 3).
+
+Review of the spike (PR #6):
+
+* `MayAlias` admitted equality of one past the end of a block and the start
+  of another whatever the sizes; with 8-byte alignment that is impossible
+  when the first size is not a multiple of 8, so refinement accepted a
+  comparison result no placement produces. It now asks for a valid
+  placement; the bridge shows the target's own placement is one.
+* An ambiguous pointer did not remember which block its first
+  distinguishing use picked, so a copy could later pick the other one. Casts
+  now allocate an ambiguity identifier, and memory records the pick
+  (`Mem.ambChoice`, `Mem.norm`). The bridge is unaffected beyond plumbing:
+  both readings of an ambiguous pointer have the same target address.
+* A 64-bit integer load of the eight intact fragments of a dangling
+  pointer had no `Decode` rule, so the load itself was undefined, against
+  the uninitialised-read rule (copies defined, uses not). It now yields an
+  indeterminate value.
+* `InitRel` did not tie the initial memory to `P.globals`: an empty memory
+  satisfied it for every program, so a declared global could be missing,
+  wrongly initialised, or unexposed although exported (making a legitimate
+  environment read source UB). It now pins the memory to the globals
+  (*The initial memory*); `initRel_example` has one exported global.
+* Environment contract violations were source UB (`wrong`), so every unit
+  had UB behaviours (an environment calling an unknown function from the
+  initial state), and a safety statement over the semantics would hold for
+  no unit. They are now a separate behaviour, `Beh.envBad`, permitted like
+  UB in refinement but not counted by `Safe`.

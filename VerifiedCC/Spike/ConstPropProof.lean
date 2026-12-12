@@ -218,6 +218,7 @@ inductive StateRel : State → State → Prop
   | ret {v stk' stk m} : StackRel fm stk' stk → StateRel (.ret v stk' m) (.ret v stk m)
   | wait {stk' stk m} : StackRel fm stk' stk → StateRel (.wait stk' m) (.wait stk m)
   | wrong : StateRel .wrong .wrong
+  | envWrong : StateRel .envWrong .envWrong
 
 variable {fm}
 
@@ -318,6 +319,7 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
     ∃ s', StateRel fm t' s' ∧ Step fm P genv s l s' := by
   cases hR with
   | wrong => cases hst
+  | envWrong => cases hst
   | wait hS =>
     cases hst with
     | extRet hr hw =>
@@ -329,7 +331,7 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
       obtain ⟨fn, hfn, rfl⟩ := Option.map_eq_some_iff.1 hf
       exact ⟨_, .run (ae := AEnv.top) (s := fn.body) (Agree.top _) .stop hS,
         .callIn (hS.noInt hni) hfn hexp hlen hr hw⟩
-    | envBad hv => exact ⟨_, .wrong, .envBad (envViolation_transf hv)⟩
+    | envBad hv => exact ⟨_, .envWrong, .envBad (envViolation_transf hv)⟩
   | ret hS =>
     cases hst with
     | retInternal =>
@@ -517,6 +519,7 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     (hst : Step fm P genv s l s') : ∃ l' t', Step fm (transfProg fm P) genv t l' t' := by
   cases hR with
   | wrong => cases hst
+  | envWrong => cases hst
   | wait hS =>
     cases hst with
     | extRet hr hw =>
@@ -674,7 +677,12 @@ def sim : BSim (lts fm (transfProg fm P) genv) (lts fm P genv) where
   ub := by
     intro _ t s h hu
     cases h with
-    | wrong => exact ⟨_, Star.refl _, trivial⟩
+    | wrong => exact ⟨_, Star.refl _, Or.inl trivial⟩
+    | _ => exact hu.elim
+  envBad := by
+    intro _ t s h hu
+    cases h with
+    | envWrong => exact ⟨_, Star.refl _, Or.inr trivial⟩
     | _ => exact hu.elim
   progress := by
     intro _ t s h hnf
@@ -682,13 +690,14 @@ def sim : BSim (lts fm (transfProg fm P) genv) (lts fm P genv) where
     · exact Or.inr (Or.inr (Or.inr hex))
     have hstuck : ∀ l s', ¬ Step fm P genv s l s' := fun l s' hs => hex (fwd_step h hs)
     cases h with
-    | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
-    | run hA hK hS => exact Or.inr (Or.inl ⟨_, Star.refl _, nofun, nofun, nofun, hstuck⟩)
-    | ret hS => exact Or.inr (Or.inl ⟨_, Star.refl _, nofun, nofun, nofun, hstuck⟩)
+    | wrong => exact Or.inl ⟨_, Star.refl _, Or.inl trivial⟩
+    | envWrong => exact Or.inl ⟨_, Star.refl _, Or.inr trivial⟩
+    | run hA hK hS => exact Or.inr (Or.inl ⟨_, Star.refl _, nofun, nofun, nofun, nofun, hstuck⟩)
+    | ret hS => exact Or.inr (Or.inl ⟨_, Star.refl _, nofun, nofun, nofun, nofun, hstuck⟩)
     | wait hS =>
       cases hS with
       | nil => exact (hnf trivial).elim
-      | cons => exact Or.inr (Or.inl ⟨_, Star.refl _, nofun, nofun, nofun, hstuck⟩)
+      | cons => exact Or.inr (Or.inl ⟨_, Star.refl _, nofun, nofun, nofun, nofun, hstuck⟩)
   step := by
     intro _ t s l t' h hst
     obtain ⟨s', h', hs⟩ := step_sim h hst

@@ -49,7 +49,7 @@ def Edge (t : XState) (s : Flat.FState) : Prop :=
 
 /-- The simulation relation. -/
 def Rel (i : Nat) (t : XState) (s : Flat.FState) : Prop :=
-  SilentUB (Flat.lts fm P L) s ∨ t = .fault ∨ (∃ i₀ < i, Mid fm P L I prog exts eret i₀ t s) ∨
+  SilentBad (Flat.lts fm P L) s ∨ t = .fault ∨ (∃ i₀ < i, Mid fm P L I prog exts eret i₀ t s) ∨
     WaitRel P L I prog exts eret t s ∨ Edge fm P L I prog exts eret t s
 
 end
@@ -256,7 +256,7 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   obtain ⟨c, jr, sv₀, ctl₀, hctl, hpend, hch⟩ := hwt
   cases hctl
   by_cases hT : Flat.EnvTouches (Flat.StackReserved (.pending x k env :: stk') sp) r w
-  · exact ⟨0, .wrong, Or.inl ⟨.wrong, .refl _, trivial⟩, plus_ev (Flat.Step.envWrong (e := .extRet v r w) hT)⟩
+  · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩, plus_ev (Flat.Step.envWrong (e := .extRet v r w) hT)⟩
   obtain ⟨hsr, hra, hres, hsl⟩ := hpend
   obtain ⟨h1, h2, h8, h16, h16'⟩ := Resume.frame hres
   obtain ⟨hpad, hpad8⟩ := padOf_eq h1 h2 h16 h8
@@ -349,11 +349,11 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
   have hret' : ret = eret := Option.some.inj (hret.symm.trans hS.envRet)
   rw [hret'] at hload
   by_cases hT : Flat.EnvTouches (Flat.StackReserved stk sp) r w
-  · exact ⟨0, .wrong, Or.inl ⟨.wrong, .refl _, trivial⟩,
+  · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
       plus_ev (Flat.Step.envWrong (e := .callIn f args r w) (Or.inl hT))⟩
   obtain ⟨fn, hfn, hfex⟩ := (hS.exported f).mp hexp
   by_cases hlen' : args.length ≠ fn.params.length
-  · refine ⟨0, .wrong, Or.inl ⟨.wrong, .refl _, trivial⟩,
+  · refine ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
       plus_ev (Flat.Step.envWrong (e := .callIn f args r w) (Or.inr fun fn' hf' ⟨_, hl⟩ => hlen' ?_))⟩
     have : some fn = some fn' := hfn.symm.trans hf'
     cases this; exact hl
@@ -544,6 +544,7 @@ def sim (hS : Setup P L I prog exts eret) : BSim (X64.lts I) (Flat.lts fm P L) w
       | run => exact False.elim hf
       | _ => cases s' <;> exact False.elim he
   ub := fun _ h => h.elim
+  envBad := fun _ h => h.elim
   progress := by
     intro i t s h hnf
     rcases h with hu | rfl | ⟨i₀, -, m, ctl, rfl, Q, stk, hr, hstk, -⟩ | hw | he

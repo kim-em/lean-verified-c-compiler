@@ -171,8 +171,11 @@ inductive State where
   | ret (v : Val) (stk : List Frame) (m : Mem)
   /-- The environment has control. -/
   | wait (stk : List Frame) (m : Mem)
-  /-- Undefined behaviour, or an environment that broke its contract. -/
+  /-- Undefined behaviour. -/
   | wrong
+  /-- The environment broke its contract (not UB of the program; see
+  `Sem.Beh.envBad`). -/
+  | envWrong
 
 namespace Mem
 
@@ -183,12 +186,12 @@ def ExposedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Pro
 /-- A block is reachable by the environment: its pointer is among `roots`,
 or stored in an exposed live block. -/
 def Reachable (m : Mem) (roots : List Ptr) (b : BlockId) : Prop :=
-  (∃ p ∈ roots, LivePtr m p ∧ PtrBlock p b) ∨
+  (∃ p ∈ roots, LivePtr m (m.norm p) ∧ PtrBlock (m.norm p) b) ∨
   ∃ b' blk' i p j, m.blocks b' = some blk' ∧ blk'.alive ∧ blk'.exposed ∧
-    i < blk'.size ∧ blk'.contents i = .frag p j ∧ LivePtr m p ∧ PtrBlock p b
+    i < blk'.size ∧ blk'.contents i = .frag p j ∧ LivePtr m (m.norm p) ∧ PtrBlock (m.norm p) b
 where
   /-- The block a pointer's address belongs to. -/
-  PtrBlock (p : Ptr) (b : BlockId) : Prop := (∃ o, p = .blk b o) ∨ ∃ b₁, p = .amb b₁ b
+  PtrBlock (p : Ptr) (b : BlockId) : Prop := (∃ o, p = .blk b o) ∨ ∃ b₁ i, p = .amb b₁ b i
 
 /-- One step of the exposure closure: expose an unexposed reachable block. -/
 inductive ExposeStep (roots : List Ptr) : Mem → Mem → Prop
@@ -230,7 +233,7 @@ converted to their addresses, exposing them. -/
 inductive ToAbi : Mem → List Val → Mem → List (BitVec 64) → Prop
   | nil {m} : ToAbi m [] m []
   | int {m m' v vs is} : ToAbi m vs m' is → ToAbi m (.int v :: vs) m' (v :: is)
-  | ptr {m m₁ m' p vs a is} : Mem.PtrToInt m p m₁ a → ToAbi m₁ vs m' is →
+  | ptr {m m₁ m' p vs a is} : Mem.PtrToInt m (m.norm p) m₁ a → ToAbi m₁ vs m' is →
       ToAbi m (.ptr p :: vs) m' (a :: is)
 
 def ptrsOf (vs : List Val) : List Ptr := vs.filterMap fun | .ptr p => some p | _ => none
@@ -258,11 +261,12 @@ def MemOpUndefined : Stmt → Locals → Mem → Prop
   | .store c e₁ e₂, env, m => ∀ p v, evalPtr env e₁ = some p → evalExpr env e₂ = some v →
       ¬ ∃ m', Mem.Store m c p v m'
   | .ptrAdd _ e₁ e₂, env, m => ∀ p n, evalPtr env e₁ = some p → evalInt env e₂ = some n →
-      ¬ ∃ p', Mem.PtrAdd m p n.toInt p'
-  | .ptrToInt _ e, env, m => ∀ p, evalPtr env e = some p → ¬ (Mem.LivePtr m p ∧ ∃ m' v, Mem.PtrToInt m p m' v)
+      ¬ ∃ p', Mem.PtrAdd m (m.norm p) n.toInt p'
+  | .ptrToInt _ e, env, m => ∀ p, evalPtr env e = some p →
+      ¬ (Mem.LivePtr m (m.norm p) ∧ ∃ m' v, Mem.PtrToInt m (m.norm p) m' v)
   | .intToPtr _ e, env, _ => evalInt env e = none
   | .ptrEq _ e₁ e₂, env, m => ∀ p q, evalPtr env e₁ = some p → evalPtr env e₂ = some q →
-      ¬ ∃ r, Mem.PtrEq m p q r
+      ¬ ∃ r, Mem.PtrEq m (m.norm p) (m.norm q) r
   | .addrOf _ g, _, _ => genv g = none
   | .fop _ _ e₁ e₂, env, _ => evalInt env e₁ = none ∨ evalInt env e₂ = none
   | .ret e, env, _ => evalExpr env e = none
@@ -303,15 +307,15 @@ inductive Step : State → Option Event → State → Prop
   | store {c e₁ e₂ k env stk m p v m'} : evalPtr env e₁ = some p → evalExpr env e₂ = some v →
       Mem.Store m c p v m' → Step (.run (.store c e₁ e₂) k env stk m) none (.run .skip k env stk m')
   | ptrAdd {x e₁ e₂ k env stk m p n p'} : evalPtr env e₁ = some p → evalInt env e₂ = some n →
-      Mem.PtrAdd m p n.toInt p' → Step (.run (.ptrAdd x e₁ e₂) k env stk m) none
-        (.run .skip k (env.set x (.ptr p')) stk m)
-  | ptrToInt {x e k env stk m p m' v} : evalPtr env e = some p → Mem.LivePtr m p →
-      Mem.PtrToInt m p m' v → Step (.run (.ptrToInt x e) k env stk m) none
+      Mem.PtrAdd m (m.norm p) n.toInt p' → Step (.run (.ptrAdd x e₁ e₂) k env stk m) none
+        (.run .skip k (env.set x (.ptr p')) stk (m.commitAdd p n.toInt))
+  | ptrToInt {x e k env stk m p m' v} : evalPtr env e = some p → Mem.LivePtr m (m.norm p) →
+      Mem.PtrToInt m (m.norm p) m' v → Step (.run (.ptrToInt x e) k env stk m) none
         (.run .skip k (env.set x (.int v)) stk m')
   | intToPtr {x e k env stk m v p} : evalInt env e = some v → Mem.IntToPtr m v p →
-      Step (.run (.intToPtr x e) k env stk m) none (.run .skip k (env.set x (.ptr p)) stk m)
+      Step (.run (.intToPtr x e) k env stk m) none (.run .skip k (env.set x (.ptr p)) stk m.bumpAmb)
   | ptrEq {x e₁ e₂ k env stk m p q r} : evalPtr env e₁ = some p → evalPtr env e₂ = some q →
-      Mem.PtrEq m p q r → Step (.run (.ptrEq x e₁ e₂) k env stk m) none
+      Mem.PtrEq m (m.norm p) (m.norm q) r → Step (.run (.ptrEq x e₁ e₂) k env stk m) none
         (.run .skip k (env.set x (.int (if r then 1 else 0))) stk m)
   | addrOf {x g k env stk m b} : genv g = some b →
       Step (.run (.addrOf x g) k env stk m) none (.run .skip k (env.set x (.ptr (.blk b 0))) stk m)
@@ -359,8 +363,10 @@ inductive Step : State → Option Event → State → Prop
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
   /-- An environment that reads or writes outside exposed memory, or calls a function
-  that is not exported or with the wrong arity, broke its contract. -/
-  | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .wrong
+  that is not exported or with the wrong arity, broke its contract. This is
+  not undefined behaviour: the correctness theorems are about environments
+  that keep their contracts. -/
+  | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .envWrong
 
 end Semantics
 
@@ -377,5 +383,6 @@ def lts (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) : LTS St
   step := Step fm P genv
   final := fun | .wait [] _ => True | _ => False
   ub := fun | .wrong => True | _ => False
+  envBad := fun | .envWrong => True | _ => False
 
 end VerifiedCC.Spike

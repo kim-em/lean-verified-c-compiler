@@ -63,52 +63,55 @@ theorem tgt_pos (hI : Inv ta lo top sp m f) {b : BlockId} {off t : Nat} (hp : Pt
   obtain ⟨a', hta', -, hpos, -⟩ := hI.placed b blk hb
   rw [hta] at hta'; cases hta'; omega
 
-/-- The key fact for `PtrEq.unknownNe`. -/
+/-- The target address of a live block is a possible placement. -/
+theorem canPlace (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.CanPlace m b a := by
+  refine ⟨blk, hb, ?_⟩
+  cases hadd : blk.addr with
+  | none => exact Or.inr ⟨rfl, hI.validAddr hb hal ha⟩
+  | some a' =>
+    have := hI.revealed b blk a' hb hadd
+    rw [ha] at this; cases this; exact Or.inl rfl
+
+/-- The key fact for `PtrEq.unknownNe`: the target placement is one of the
+placements `MayAlias` considers. -/
 theorem tgt_ne_of_not_mayAlias (hI : Inv ta lo top sp m f) {p q : Ptr} {t₁ t₂ : Nat}
     (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) (hlp : Mem.LivePtr m p) (hlq : Mem.LivePtr m q)
     (hns : ∀ b o₁ o₂, ¬ (p = .blk b o₁ ∧ q = .blk b o₂))
     (hun : m.ptrAddr p = none ∨ m.ptrAddr q = none) (hna : ¬ Mem.MayAlias m p q) : t₁ ≠ t₂ := by
-  simp only [Mem.MayAlias] at hna
   intro heq
   subst heq
+  -- The address of a pointer that is not a `blk` pointer is known.
+  have known : ∀ r t, PtrTgt ta m r t → Mem.LivePtr m r → (∀ b o, r ≠ .blk b o) → m.ptrAddr r = some t := by
+    intro r t hr hl hnb
+    cases r with
+    | blk b o => exact absurd rfl (hnb b o)
+    | addr a => simp [Mem.ptrAddr, show t = a.toNat from hr]
+    | amb b₁ b₂ => exact hI.ptrAddr_amb hr hl
   cases p with
   | blk b o =>
+    obtain ⟨blk, a, hb, hta, ho, h1⟩ := hp
+    obtain ⟨c, hc, hal⟩ := hlp; rw [hb] at hc; cases hc
     cases q with
     | blk b' o' =>
       have hne : b ≠ b' := fun h => hns b o o' ⟨rfl, by rw [h]⟩
-      obtain ⟨blk, a, hb, hta, ho, h1⟩ := hp
       obtain ⟨blk', a', hb', hta', ho', h2⟩ := hq
-      obtain ⟨c, hc, hal⟩ := hlp; rw [hb] at hc; cases hc
       obtain ⟨c', hc', hal'⟩ := hlq; rw [hb'] at hc'; cases hc'
-      rcases hI.disjoint_alive hne hb hb' hal hal' hta hta' with h | h
-      · exact hna (Or.inl ⟨⟨b, o, blk, rfl, hb, by omega⟩, Or.inl ⟨b', by congr; omega⟩⟩)
-      · exact hna (Or.inr (Or.inl ⟨Or.inl ⟨b, by congr; omega⟩, ⟨b', o', blk', rfl, hb', by omega⟩⟩))
-    | addr a =>
-      have hpos := hI.tgt_pos hp
-      have hq : t₁ = a.toNat := hq
-      by_cases ha : a = 0
-      · subst ha; simp at hq; omega
-      · exact hna (Or.inr (Or.inr (Or.inr (Or.inl ⟨a, rfl, ha⟩))))
-    | amb b₁ b₂ => exact hna (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨b₁, b₂, rfl, b, o, rfl⟩)))))
-  | addr a =>
-    have hp' : t₁ = a.toNat := hp
-    by_cases ha : a = 0
-    · subst ha
-      cases q with
-      | blk b o => have := hI.tgt_pos hq; simp at hp'; omega
-      | addr a' => simp [Mem.ptrAddr] at hun
-      | amb b₁ b₂ => rw [hI.ptrAddr_amb hq hlq] at hun; simp [Mem.ptrAddr] at hun
-    · exact hna (Or.inr (Or.inr (Or.inl ⟨a, rfl, ha⟩)))
-  | amb b₁ b₂ =>
+      refine hna (Or.inl ⟨b, o, b', o', a, a', rfl, rfl, hI.canPlace hb hal hta, hI.canPlace hb' hal' hta',
+        fun x y hx hy => ?_, by omega⟩)
+      rw [hb] at hx; cases hx; rw [hb'] at hy; cases hy
+      exact hI.disjoint_alive hne hb hb' hal hal' hta hta'
+    | _ =>
+      exact hna (Or.inr (Or.inl ⟨b, o, a, _, rfl, known _ _ hq hlq (by simp), hI.canPlace hb hal hta, h1.symm⟩))
+  | _ =>
     cases q with
-    | blk b o => exact hna (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨b₁, b₂, rfl, b, o, rfl⟩)))))
-    | addr a' =>
-      have hq' : t₁ = a'.toNat := hq
-      by_cases ha : a' = 0
-      · rw [hI.ptrAddr_amb hp hlp] at hun; simp [Mem.ptrAddr] at hun
-      · exact hna (Or.inr (Or.inr (Or.inr (Or.inl ⟨a', rfl, ha⟩))))
-    | amb b₁' b₂' =>
-      rw [hI.ptrAddr_amb hp hlp, hI.ptrAddr_amb hq hlq] at hun; simp at hun
+    | blk b o =>
+      obtain ⟨blk, a, hb, hta, ho, h1⟩ := hq
+      obtain ⟨c, hc, hal⟩ := hlq; rw [hb] at hc; cases hc
+      exact hna (Or.inr (Or.inr ⟨b, o, a, _, rfl, known _ _ hp hlp (by simp), hI.canPlace hb hal hta, h1.symm⟩))
+    | _ =>
+      rw [known _ _ hp hlp (by simp), known _ _ hq hlq (by simp)] at hun
+      simp at hun
 
 theorem beq_eq_decide' (a b : Nat) : (a == b) = decide (a = b) := by
   by_cases h : a = b <;> simp [h]
@@ -150,14 +153,14 @@ theorem ptrAdd_tgt (_hI : Inv ta lo top sp m f) {p p' : Ptr} {t : Nat} {n : BitV
     subst hk; exact ofNat_add_toInt a off n h0
   | ambZero =>
     rw [toInt_eq_zero hk]; exact ⟨t, hp, by simp⟩
-  | @ambUp b₁ b₂ _ blk hb _ h0 h1 =>
+  | @ambUp b₁ b₂ _ _ blk hb _ h0 h1 =>
     obtain ⟨-, blk₂, -, -, hb₂, -, hta, -⟩ := hp
     rw [hb] at hb₂; cases hb₂
     refine ⟨t + k.toNat, ⟨blk, t, hb, hta, by omega, rfl⟩, ?_⟩
     subst hk
     have := ofNat_add_toInt t 0 n (by simp; omega)
     simpa using this
-  | @ambDown b₁ b₂ _ blk hb _ h0 h1 =>
+  | @ambDown b₁ b₂ _ _ blk hb _ h0 h1 =>
     obtain ⟨blk₁, -, a₁, hb₁, -, hta₁, -, rfl, -⟩ := hp
     rw [hb] at hb₁; cases hb₁
     refine ⟨a₁ + ((blk.size : Int) + k).toNat, ⟨blk, a₁, hb, hta₁, by omega, rfl⟩, ?_⟩

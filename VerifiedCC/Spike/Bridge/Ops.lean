@@ -27,12 +27,13 @@ structure Grow (m m' : Mem) : Prop where
     blk'.alive = blk.alive ∧ blk'.contents = blk.contents ∧ blk'.born = blk.born ∧
     blk'.died = blk.died ∧ (blk.exposed = true → blk'.exposed = true) ∧
     (∀ a, blk.addr = some a → blk'.addr = some a)
+  amb : m'.ambChoice = m.ambChoice
 
 namespace Grow
 variable {m m' m'' : Mem}
 
 theorem refl (m : Mem) : Grow m m :=
-  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩⟩
+  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩, rfl⟩
 
 theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
   next := by rw [h₂.next, h₁.next]
@@ -43,6 +44,7 @@ theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
     obtain ⟨blk'', h'', f1, f2, f3, f4, f5, f6, f7⟩ := h₂.same b blk' h'
     exact ⟨blk'', h'', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, f5.trans e5,
       fun h => f6 (e6 h), fun a h => f7 a (e7 a h)⟩
+  amb := h₂.amb.trans h₁.amb
 
 theorem back (h : Grow m m') {b : BlockId} {blk' : Block} (hb : m'.blocks b = some blk') :
     ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
@@ -70,6 +72,7 @@ theorem update_flags {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) {a
     · subst hbb; rw [hb] at h; cases h
       exact ⟨_, update_self _ _ _, rfl, rfl, rfl, rfl, rfl, hexp, haddr⟩
     · exact ⟨blk', by simp [hbb, h], rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+  amb := rfl
 
 theorem memLe (h : Grow m m') (ta : TA) (lo : Nat) : MemLe ta ta lo m m' where
   ta_eq _ _ := rfl
@@ -98,6 +101,20 @@ theorem livePtr_iff (h : Grow m m') (p : Ptr) : Mem.LivePtr m' p ↔ Mem.LivePtr
   | addr => exact Iff.rfl
   | amb _ b => exact h.isAlive_iff b
 
+theorem blockSize (h : Grow m m') (b : BlockId) : m'.blockSize b = m.blockSize b := by
+  unfold Mem.blockSize
+  cases hb : m.blocks b with
+  | none => rw [(h.none_iff b).2 hb]
+  | some blk =>
+    obtain ⟨blk', h', hs, -⟩ := h.same b blk hb
+    rw [h']; exact hs
+
+/-- Exposure does not resolve ambiguities. -/
+theorem norm (h : Grow m m') (p : Ptr) : m'.norm p = m.norm p := by
+  cases p with
+  | amb b₁ b₂ i => simp only [Mem.norm, h.amb, h.blockSize]
+  | _ => rfl
+
 theorem ptrAddr (h : Grow m m') {p : Ptr} {x : Nat} (hp : m.ptrAddr p = some x) : m'.ptrAddr p = some x := by
   cases p with
   | blk b off =>
@@ -115,7 +132,7 @@ theorem ptrAddr (h : Grow m m') {p : Ptr} {x : Nat} (hp : m.ptrAddr p = some x) 
         | some a => rw [hadd] at hp; rw [ha a hadd]; exact hp
       · cases hp
   | addr => exact hp
-  | amb b₁ b =>
+  | amb b₁ b _ =>
     simp only [Mem.ptrAddr] at hp ⊢
     cases hb : m.blocks b with
     | none => rw [hb] at hp; cases hp
@@ -181,7 +198,7 @@ theorem ptrAddr_live {m : Mem} {p : Ptr} {x : Nat} (h : m.ptrAddr p = some x) : 
       · cases h
     · cases h
   | addr => trivial
-  | amb b₁ b =>
+  | amb b₁ b _ =>
     simp only [Mem.ptrAddr] at h
     split at h
     · rename_i blk hb; split at h
@@ -307,7 +324,7 @@ theorem ptrAddr_eq (hI : Inv ta lo top sp m f) {p : Ptr} {t x : Nat} (hp : PtrTg
         rw [hta] at this; cases this; omega
     · cases hx
   | addr => simp [Mem.ptrAddr] at hx; rw [hp, hx]
-  | amb b₁ b₂ =>
+  | amb b₁ b₂ _ =>
     obtain ⟨-, blk₂, -, -, hb₂, -, hta, -⟩ := hp
     simp only [Mem.ptrAddr, hb₂] at hx
     split at hx
@@ -316,8 +333,8 @@ theorem ptrAddr_eq (hI : Inv ta lo top sp m f) {p : Ptr} {t x : Nat} (hp : PtrTg
     · cases hx
 
 /-- An ambiguous pointer's address is revealed while it is live. -/
-theorem ptrAddr_amb (hI : Inv ta lo top sp m f) {b₁ b₂ : BlockId} {t : Nat} (hp : PtrTgt ta m (.amb b₁ b₂) t)
-    (hl : Mem.LivePtr m (.amb b₁ b₂)) : m.ptrAddr (.amb b₁ b₂) = some t := by
+theorem ptrAddr_amb (hI : Inv ta lo top sp m f) {b₁ b₂ : BlockId} {i t : Nat} (hp : PtrTgt ta m (.amb b₁ b₂ i) t)
+    (hl : Mem.LivePtr m (.amb b₁ b₂ i)) : m.ptrAddr (.amb b₁ b₂ i) = some t := by
   obtain ⟨-, blk₂, -, -, hb₂, -, hta, -, -, he⟩ := hp
   obtain ⟨blk, hb, hal⟩ := hl
   rw [hb₂] at hb; cases hb
@@ -358,21 +375,21 @@ fragment's block at its target address. -/
 theorem exposeFrags_exists : ∀ (bs : List AByte) {m : Mem}, Inv ta lo top sp m f →
     (∀ p j, AByte.frag p j ∈ bs → ∃ t, PtrTgt ta m p t) →
     ∃ m', Mem.ExposeFrags m bs m' ∧ Inv ta lo top sp m' f ∧ Grow m m' ∧
-      ∀ p j, AByte.frag p j ∈ bs → Mem.LivePtr m p → (m'.ptrAddr p).isSome
+      ∀ p j, AByte.frag p j ∈ bs → Mem.LivePtr m (m.norm p) → (m'.ptrAddr (m'.norm p)).isSome
   | [], m, hI, _ => ⟨m, .nil, hI, Grow.refl m, fun _ _ h => by simp at h⟩
   | x :: bs, m, hI, hwf => by
     cases x with
     | frag p i =>
-      by_cases hl : Mem.LivePtr m p
+      by_cases hl : Mem.LivePtr m (m.norm p)
       · obtain ⟨t, ht⟩ := hwf p i (by simp)
-        obtain ⟨m₁, hpi, hI₁, hg₁, hadd₁⟩ := hI.ptrToInt_exists ht hl
+        obtain ⟨m₁, hpi, hI₁, hg₁, hadd₁⟩ := hI.ptrToInt_exists ht.norm hl
         obtain ⟨m₂, hef, hI₂, hg₂, hrev⟩ := exposeFrags_exists bs hI₁ fun q j hq => by
           obtain ⟨t, ht⟩ := hwf q j (by simp [hq])
           exact ⟨t, (hg₁.memLe ta 0).ptrTgt ht⟩
         refine ⟨m₂, .fragLive hl hpi hef, hI₂, hg₁.trans hg₂, fun q j hq hlq => ?_⟩
         rcases List.mem_cons.1 hq with hq | hq
-        · cases hq; simp [hg₂.ptrAddr hadd₁]
-        · exact hrev q j hq ((hg₁.livePtr_iff q).2 hlq)
+        · cases hq; simp [(hg₁.trans hg₂).norm, hg₂.ptrAddr hadd₁]
+        · exact hrev q j hq (by rw [hg₁.norm]; exact (hg₁.livePtr_iff _).2 hlq)
       · obtain ⟨m₂, hef, hI₂, hg₂, hrev⟩ := exposeFrags_exists bs hI fun q j hq => hwf q j (by simp [hq])
         refine ⟨m₂, .fragDead hl hef, hI₂, hg₂, fun q j hq hlq => ?_⟩
         rcases List.mem_cons.1 hq with hq | hq
@@ -398,10 +415,10 @@ def unexposed (m : Mem) : Nat :=
 theorem reachable_alive {m : Mem} {roots : List Ptr} {b : BlockId} (h : Mem.Reachable m roots b) :
     m.isAlive b := by
   have key : ∀ p, Mem.LivePtr m p → Mem.Reachable.PtrBlock p b → m.isAlive b := by
-    rintro p hl (⟨o, rfl⟩ | ⟨b₁, rfl⟩) <;> exact hl
+    rintro p hl (⟨o, rfl⟩ | ⟨b₁, i, rfl⟩) <;> exact hl
   rcases h with ⟨p, -, hl, hpb⟩ | ⟨-, -, -, p, -, -, -, -, -, -, hl, hpb⟩
-  · exact key p hl hpb
-  · exact key p hl hpb
+  · exact key _ hl hpb
+  · exact key _ hl hpb
 
 theorem unexposed_lt (hI : Inv ta lo top sp m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (he : blk.exposed = false) :
@@ -443,7 +460,7 @@ end Inv
 /-! ### Values passed to the environment -/
 
 theorem toAbi_spec {m m' : Mem} {vs : List Val} {is : List (BitVec 64)} (h : ToAbi m vs m' is) :
-    (∀ v ∈ vs, v ≠ .undef) ∧ (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m p) := by
+    (∀ v ∈ vs, v ≠ .undef) ∧ (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m (m.norm p)) := by
   induction h with
   | nil => simp
   | int _ ih =>
@@ -461,10 +478,12 @@ theorem toAbi_spec {m m' : Mem} {vs : List Val} {is : List (BitVec 64)} (h : ToA
       · exact ih.1 v hv
     · rcases List.mem_cons.1 hp with hp | hp
       · cases hp; exact ptrToInt_live hpi
-      · exact ((ptrToInt_grow hpi).livePtr_iff p).1 (ih.2 p hp)
+      · have := ih.2 p hp
+        rw [(ptrToInt_grow hpi).norm] at this
+        exact ((ptrToInt_grow hpi).livePtr_iff _).1 this
 
 theorem Inv.toAbi_exists : ∀ (vs : List Val) (ws : List (BitVec 64)) {m : Mem}, Inv ta lo top sp m f →
-    LRel (ValRel ta m) vs ws → (∀ v ∈ vs, v ≠ .undef) → (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m p) →
+    LRel (ValRel ta m) vs ws → (∀ v ∈ vs, v ≠ .undef) → (∀ p, Val.ptr p ∈ vs → Mem.LivePtr m (m.norm p)) →
     ∃ m', ToAbi m vs m' ws ∧ Inv ta lo top sp m' f ∧ Grow m m'
   | [], [], m, hI, _, _, _ => ⟨m, .nil, hI, Grow.refl m⟩
   | v :: vs, w :: ws, m, hI, hr, hu, hl => by
@@ -479,10 +498,10 @@ theorem Inv.toAbi_exists : ∀ (vs : List Val) (ws : List (BitVec 64)) {m : Mem}
         exact ⟨m', .int h, hI', hg⟩
       | ptr p =>
         obtain ⟨t, ht, rfl⟩ := hvw
-        obtain ⟨m₁, hpi, hI₁, hg₁, -⟩ := hI.ptrToInt_exists ht (hl p (by simp))
+        obtain ⟨m₁, hpi, hI₁, hg₁, -⟩ := hI.ptrToInt_exists ht.norm (hl p (by simp))
         obtain ⟨m', h, hI', hg⟩ := Inv.toAbi_exists vs ws hI₁
           (hr.imp fun _ _ h => (hg₁.memLe ta 0).valRel h) (fun v hv => hu v (by simp [hv]))
-          (fun q hq => (hg₁.livePtr_iff q).2 (hl q (by simp [hq])))
+          (fun q hq => by rw [hg₁.norm]; exact (hg₁.livePtr_iff _).2 (hl q (by simp [hq])))
         exact ⟨m', .ptr hpi h, hI', hg₁.trans hg⟩
   | [], _ :: _, _, _, hr, _, _ => by cases hr
   | _ :: _, [], _, _, hr, _, _ => by cases hr

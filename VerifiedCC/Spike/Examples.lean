@@ -1,0 +1,561 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Spike.Bridge.Proof
+import VerifiedCC.Spike.ConstPropProof
+
+/-!
+# Regression examples for the spike
+
+Concrete programs with executions checked step by step (each `Star` is
+built from the step rules, not computed), for the behaviours PLAN.md asks
+the spike to exercise (*The memory bridge*), so that a semantics that lost
+one of them would break here:
+
+* returning an exposed `uintptr_t` (`exposed_spike`, `exposed_flat`: the
+  same trace on both memory models);
+* copying a pointer through bytes and dereferencing the copy
+  (`bytecopy_spike`);
+* reusing a dead stack slot: two objects of a `scope` in a loop get the same
+  address (`reuse_spike`, `reuse_flat`);
+* a callback during an external call (`callback_spike`, `callback_flat`);
+* NaN bits: an operation with two permitted NaN results, both reachable,
+  and constant propagation's folded result among them (`nan_spike_a`,
+  `nan_spike_b`, `nan_folded`, `nan_flat_b`);
+* pointer equality: one past the end of an unrevealed 1-byte object never
+  compares equal to the start of another (`not_mayAlias_one_byte`).
+-/
+
+set_option linter.unusedSimpArgs false
+
+namespace VerifiedCC.Spike.Examples
+
+open VerifiedCC.Sem VerifiedCC.Spike.Flat
+
+/-! ### Helpers -/
+
+theorem Star.silent {σ ε : Type} {L : LTS σ ε} {s s' s'' : σ} {tr : List ε} (h : L.step s none s')
+    (h' : Star L s' tr s'') : Star L s tr s'' := Star.step h h'
+
+theorem Star.event {σ ε : Type} {L : LTS σ ε} {s s' s'' : σ} {e : ε} {tr : List ε}
+    (h : L.step s (some e) s') (h' : Star L s' tr s'') : Star L s (e :: tr) s'' := Star.step h h'
+
+/-- An address is valid for `b` if no other block is revealed. -/
+theorem validAddr_of {m : Mem} {b : BlockId} {blk : Block} {a : Nat}
+    (h : ∀ b' blk', b' ≠ b → m.blocks b' = some blk' → blk'.addr = none)
+    (h8 : a % 8 = 0) (hp : 0 < a) (hw : a + blk.size < 2 ^ 64) : Mem.ValidAddr m b blk a :=
+  ⟨h8, hp, hw, fun b' blk' a' hne hb ha _ => by rw [h b' blk' hne hb] at ha; cases ha⟩
+
+/-- The exposure closure has nothing to do when no root is a pointer and no
+block is alive. -/
+theorem closure_dead {m : Mem} {roots : List Ptr} (hr : roots = [])
+    (h : ∀ b blk, m.blocks b = some blk → blk.alive = false) : Mem.ExposeClosure roots m m := by
+  refine .done fun b blk hre _ => ?_
+  rcases hre with ⟨p, hp, -⟩ | ⟨b', blk', i, p, j, hb', hal, -⟩
+  · subst hr; cases hp
+  · rw [h b' blk' hb'] at hal; cases hal
+
+/-- The exposure closure has nothing to do in an empty memory. -/
+theorem closure_empty {roots : List Ptr} (hr : roots = []) : Mem.ExposeClosure roots Mem.empty Mem.empty :=
+  closure_dead hr fun _ _ h => by cases h
+
+/-- The initial flat memory of the examples: a stack `[0x1000, 0x2000)`. -/
+def stk0 : FMem := fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none
+
+/-- The flat layout of the examples: no globals, 16 bytes of frame overhead. -/
+def lay : Layout := { stackLo := 4096, globalAddr := fun _ => none, overhead := fun _ => 16 }
+
+theorem envMem_refl (lo sp : Nat) (f : FMem) : EnvMem lo sp f f f := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+
+/-! ### Returning an exposed `uintptr_t` -/
+
+/-- `uintptr_t main(void) { char x[8]; return (uintptr_t)&x; }` -/
+def exposedMain : Func :=
+  { params := [], body := .scope "x" 8 (.seq (.ptrToInt "y" (.var "x")) (.ret (.var "y"))), exported := true }
+
+def exposedProg : Prog := { funcs := [("main", exposedMain)], globals := [] }
+
+/-- The source may reveal the object at `0x1FE8`, the address the flat
+machine gives it below a frame at `0x2000`; the integer returned to the
+environment is that address. -/
+theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .retOut 0x1FE8] (.wait [] m) := by
+  apply Exists.intro
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.ptrToInt (p := .blk 0 0) rfl ⟨_, rfl, rfl⟩
+    (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
+      have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide))) rfl))) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret rfl) ?_
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
+  by_cases h : b = 0
+  · subst h; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
+  · simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty, h] at hb
+
+/-- The flat machine: the environment calls in at stack pointer `0x2000`,
+the frame overhead takes 16 bytes, the object gets the next 8. -/
+theorem exposed_flat (fm : FloatModel) : Star (Flat.lts fm exposedProg lay) (.wait [] stk0 8192)
+    [.callIn "main" [] [] [], .retOut 0x1FE8] (.wait [] stk0 8192) := by
+  refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
+    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+  refine Star.silent (.scope (by decide) (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent .ptrToInt ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
+  exact Star.event (.retOut (by simp)) (.refl _)
+
+/-! ### NaN bits -/
+
+/-- A quiet NaN, and the same with the sign bit set. -/
+def nanA : BitVec 64 := 0x7FF8000000000000
+def nanB : BitVec 64 := 0xFFF8000000000000
+
+/-- A toy floating-point model in which `0 / 0` may yield either NaN
+(constant folding picks `nanA`). The other results do not matter here. -/
+def nanFM : FloatModel where
+  Permitted op a b r := r = (if op = .div ∧ a = 0 ∧ b = 0 then nanA else a + b) ∨
+    (op = .div ∧ a = 0 ∧ b = 0 ∧ r = nanB)
+  eval op a b := if op = .div ∧ a = 0 ∧ b = 0 then nanA else a + b
+  eval_permitted _ _ _ := Or.inl rfl
+
+/-- `double main(void) { double x = 0.0 / 0.0; return x; }` (bit patterns as integers). -/
+def nanMain : Func :=
+  { params := [], body := .seq (.fop "x" .div (.const 0) (.const 0)) (.ret (.var "x")), exported := true }
+
+def nanProg : Prog := { funcs := [("main", nanMain)], globals := [] }
+
+theorem nan_spike (r : BitVec 64) (hr : nanFM.Permitted .div 0 0 r) :
+    Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
+      [.callIn "main" [] [] [], .retOut r] (.wait [] Mem.empty) := by
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.fop rfl rfl hr) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret rfl) ?_
+  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
+
+/-- Both NaNs are reachable in the source. -/
+theorem nan_spike_a : Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .retOut nanA] (.wait [] Mem.empty) := nan_spike _ (Or.inl (by decide))
+
+theorem nan_spike_b : Star (lts nanFM nanProg fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .retOut nanB] (.wait [] Mem.empty) :=
+  nan_spike _ (Or.inr ⟨rfl, rfl, rfl, rfl⟩)
+
+/-- Constant propagation folds the operation to `nanA`, one of the
+source's results. -/
+theorem nan_folded : Star (lts nanFM (ConstProp.transfProg nanFM nanProg) fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .retOut nanA] (.wait [] Mem.empty) := by
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret rfl) ?_
+  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
+
+/-- The flat machine may produce the other NaN too. -/
+theorem nan_flat_b : Star (Flat.lts nanFM nanProg lay) (.wait [] stk0 8192)
+    [.callIn "main" [] [] [], .retOut nanB] (.wait [] stk0 8192) := by
+  refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
+    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.fop (Or.inr ⟨rfl, rfl, rfl, rfl⟩)) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
+  exact Star.event (.retOut (by simp)) (.refl _)
+
+/-! ### A callback during an external call -/
+
+/-- `long main(void) { long x = f(); return x; }`, with `f` external. -/
+def cbMain : Func := { params := [], body := .seq (.ext "x" "f" []) (.ret (.var "x")), exported := true }
+
+/-- `long cb(void) { return 5; }`, exported. -/
+def cbCallee : Func := { params := [], body := .ret (.const 5), exported := true }
+
+def cbProg : Prog := { funcs := [("main", cbMain), ("cb", cbCallee)], globals := [] }
+
+/-- The environment calls `main`, which calls `f`; while `f` runs, the
+environment calls `cb` back, which returns 5; then `f` returns 7. -/
+theorem callback_spike (fm : FloatModel) : Star (lts fm cbProg fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .extCall "f" [], .callIn "cb" [] [] [], .retOut 5, .extRet 7 [] [], .retOut 7]
+    (.wait [] Mem.empty) := by
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent .seq ?_
+  refine Star.event (.ext rfl .nil (closure_empty rfl)) ?_
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent (.ret rfl) ?_
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) ?_
+  refine Star.event (.extRet (fun _ h => by cases h) .nil) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret rfl) ?_
+  exact Star.event (.retOut (by simp) (.int .nil) (closure_empty rfl)) (.refl _)
+
+/-- The same on the flat machine: the callback comes in below the pending
+call's pad and return address (`0x1FF0 - 16`). -/
+theorem callback_flat (fm : FloatModel) : Star (Flat.lts fm cbProg lay) (.wait [] stk0 8192)
+    [.callIn "main" [] [] [], .extCall "f" [], .callIn "cb" [] [] [], .retOut 5, .extRet 7 [] [], .retOut 7]
+    (.wait [] stk0 8192) := by
+  refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
+    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.event .ext ?_
+  refine Star.event (.callIn (sp' := 8160) (by simp) rfl rfl rfl (by simp [EnvTouches])
+    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+  refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
+  refine Star.event (.retOut (by simp)) ?_
+  refine Star.event (.extRet (by simp [EnvTouches]) (fun _ h => by cases h) .nil (envMem_refl _ _ _)) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
+  exact Star.event (.retOut (by simp)) (.refl _)
+
+/-! ### Reusing a dead stack slot -/
+
+/-- `long main(void) { long s = 0; for (long i = 0; i < 2; i++) { char x[8]; s ^= (uintptr_t)&x; } return s; }` -/
+def reuseBody : Stmt :=
+  .seq (.assign "i" (.const 0)) (.seq (.assign "s" (.const 0)) (.seq
+    (.loop (.binop .ltu (.var "i") (.const 2))
+      (.seq (.scope "x" 8 (.seq (.ptrToInt "y" (.var "x")) (.assign "s" (.binop .xor (.var "s") (.var "y")))))
+        (.assign "i" (.binop .add (.var "i") (.const 1)))))
+    (.ret (.var "s"))))
+
+def reuseMain : Func := { params := [], body := reuseBody, exported := true }
+
+def reuseProg : Prog := { funcs := [("main", reuseMain)], globals := [] }
+
+/-- The two objects (blocks 0 and 1) both get address `0x1FE8`: their
+lifetimes do not overlap. So `s` is 0. -/
+theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .retOut 0] (.wait [] m) := by
+  apply Exists.intro
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .seq ?_
+  -- First iteration: block 0.
+  refine Star.silent (.loopT rfl (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.ptrToInt rfl ⟨_, rfl, rfl⟩
+    (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
+      have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide))) rfl))) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipEnd ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipLoop ?_
+  -- Second iteration: block 1, revealed at the same address.
+  refine Star.silent (.loopT rfl (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.ptrToInt rfl ⟨_, rfl, rfl⟩
+    (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
+      fun b' blk' a' hne hb _ hov => ?_⟩) rfl))) ?_
+  · -- Block 0 died before block 1 was born.
+    by_cases h0 : b' = 0
+    · subst h0
+      simp [freeAll, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb
+      subst hb
+      simp [Mem.lifetimesOverlap, Mem.alloc, Mem.update, freeAll, Mem.free, Mem.empty] at hov
+    · have h1 : b' ≠ 1 := hne
+      simp [freeAll, Mem.free, Mem.update, Mem.alloc, Mem.empty, h0, h1] at hb
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipEnd ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.assign rfl) ?_
+  refine Star.silent .skipLoop ?_
+  refine Star.silent (.loopF rfl) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret rfl) ?_
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
+  by_cases h0 : b = 0
+  · subst h0; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
+  by_cases h1 : b = 1
+  · subst h1; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
+  · simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty, h0, h1] at hb
+
+/-- The flat machine puts both objects at `0x1FE8`. -/
+theorem reuse_flat (fm : FloatModel) : Star (Flat.lts fm reuseProg lay) (.wait [] stk0 8192)
+    [.callIn "main" [] [] [], .retOut 0] (.wait [] stk0 8192) := by
+  refine Star.event (.callIn (sp' := 8192) (by simp) rfl rfl rfl (by simp [EnvTouches, StackReserved])
+    (fun _ h => by cases h) .nil (envMem_refl _ _ _) ⟨by decide, by decide, by decide⟩ (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent .assign ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .seq ?_
+  refine Star.silent .assign ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.loopT (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.scope (by decide) (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent .ptrToInt ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .assign ?_
+  refine Star.silent .skipEnd ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .assign ?_
+  refine Star.silent .skipLoop ?_
+  refine Star.silent (.loopT (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent (.scope (by decide) (by decide)) ?_
+  refine Star.silent .seq ?_
+  refine Star.silent .ptrToInt ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .assign ?_
+  refine Star.silent .skipEnd ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent .assign ?_
+  refine Star.silent .skipLoop ?_
+  refine Star.silent (.loopF (by decide)) ?_
+  refine Star.silent .skipSeq ?_
+  refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
+  exact Star.event (.retOut (by simp)) (.refl _)
+
+/-! ### Copying a pointer through bytes -/
+
+/-- `AByte` is a pointer fragment. -/
+def isFrag : AByte → Bool
+  | .frag .. => true
+  | _ => false
+
+/-- Bytes with no pointer fragment are exposed as they are. -/
+theorem exposeFrags_noFrag {m : Mem} : ∀ {bs : List AByte}, bs.all (fun x => !isFrag x) = true →
+    Mem.ExposeFrags m bs m
+  | [], _ => .nil
+  | x :: bs, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    exact .other (fun p i hx => by subst hx; simp [isFrag] at h) (exposeFrags_noFrag h.2)
+
+/-- `long main(void) { long a; long *z; a = (long)&a;` (the object holds a
+pointer to itself) `for (i < 8) ((unsigned char *)&z)[i] = ((unsigned char *)&a)[i];
+*(long *)z = 42; return a; }`, unrolled. The byte reads expose `a`; the
+pointer read back from `z`'s integer bytes gets `a`'s provenance by the
+integer-to-pointer rule, and the store through it changes `a`. -/
+def bytecopyBody : Stmt :=
+  .scope "a" 8 (.scope "z" 8 (
+    .seq (.store .ptr (.var "a") (.var "a"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 0))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 0))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 1))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 1))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 2))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 2))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 3))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 3))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 4))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 4))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 5))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 5))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 6))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 6))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.ptrAdd "p" (.var "a") (.const 7))
+    (.seq (.load "t" .u8 (.var "p"))
+    (.seq (.ptrAdd "q" (.var "z") (.const 7))
+    (.seq (.store .u8 (.var "q") (.var "t"))
+    (.seq (.load "r" .ptr (.var "z"))
+    (.seq (.store .i64 (.var "r") (.const 42))
+    (.seq (.load "v" .i64 (.var "a"))
+    (.ret (.var "v")))))))))))))))))))))))))))))))))))))))
+
+def bytecopyMain : Func := { params := [], body := bytecopyBody, exported := true }
+
+def bytecopyProg : Prog := { funcs := [("main", bytecopyMain)], globals := [] }
+
+theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun _ => none) (.wait [] Mem.empty)
+    [.callIn "main" [] [] [], .retOut 42] (.wait [] m) := by
+  apply Exists.intro
+  refine Star.event (.callIn (by simp) rfl rfl rfl (fun _ h => by cases h) .nil) ?_
+  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent (.scope (by decide)) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (a := 0x1FE8) (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
+        have hne' : b' ≠ 0 := hne
+        by_cases h1 : b' = 1
+        · subst h1; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb]
+        · simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes, hne', h1] at hb) (by decide) (by decide) (by decide))) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+    (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.ptrAdd rfl rfl (.blk rfl rfl (by decide) (by decide))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.ptrInts rfl (exposeFrags_noFrag rfl) rfl
+    (.one (b := 0) (a := 0x1FE8) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ fun b' blk' a' hc => by
+      obtain ⟨hb, -, he, -⟩ := hc
+      by_cases h0 : b' = 0
+      · exact h0
+      by_cases h1 : b' = 1
+      · subst h1; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb] at he; cases he
+      · simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes, h0, h1] at hb)))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.seq) ?_
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide) (exposeFrags_noFrag rfl) rfl))) ?_
+  refine Star.silent (.skipSeq) ?_
+  refine Star.silent (.ret rfl) ?_
+  refine Star.event (.retOut (by simp) (.int .nil) (closure_dead (by rfl) fun b blk hb => ?_)) (.refl _)
+  by_cases h0 : b = 0
+  · subst h0; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb]
+  by_cases h1 : b = 1
+  · subst h1; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb]
+  · simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes, h0, h1] at hb
+
+/-! ### Pointer equality -/
+
+/-- Two unrevealed 1-byte objects. -/
+def twoBytes : Mem :=
+  ((Mem.empty.alloc 1).1.alloc 1).1
+
+/-- One past the end of a 1-byte object is 1 modulo 8 and the start of
+another is 0 modulo 8, so no placement makes them equal: the comparison
+is `false`, not unspecified. -/
+theorem not_mayAlias_one_byte : ¬ Mem.MayAlias twoBytes (.blk 0 1) (.blk 1 0) := by
+  rintro (⟨b, o, b', o', a, a', h1, h2, ⟨blk, hb, ha⟩, ⟨blk', hb', ha'⟩, -, he⟩ | ⟨b, o, a, x, -, hx, -⟩ |
+    ⟨b, o, a, x, -, hx, -⟩)
+  · cases h1; cases h2
+    simp [twoBytes, Mem.alloc, Mem.update, Mem.empty] at hb hb'
+    subst hb hb'
+    simp at ha ha'
+    obtain ⟨h8, -⟩ := ha
+    obtain ⟨h8', -⟩ := ha'
+    simp [VerifiedCC.Spike.blockAlign] at h8 h8'
+    omega
+  · simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at hx
+  · simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at hx
+
+theorem ptrEq_one_byte (r : Bool) (h : Mem.PtrEq twoBytes (.blk 0 1) (.blk 1 0) r) : r = false := by
+  cases h with
+  | known _ _ _ ha => simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at ha
+  | unknownNe => rfl
+  | unknownMay _ _ _ _ hm => exact absurd hm not_mayAlias_one_byte
+
+end VerifiedCC.Spike.Examples
