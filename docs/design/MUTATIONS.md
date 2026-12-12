@@ -1,0 +1,84 @@
+# Mutation checks of the semantics
+
+PLAN.md (*Validation*) asks for mutation testing of the semantics and the
+target lifting: deliberate bugs, injected one at a time, that the
+regression tests must catch. `scripts/mutation-check.sh` does this.
+
+## How it runs
+
+For each mutation the script copies the repository (tracked files,
+untracked files that are not ignored, and `.lake`) to a scratch directory,
+replaces a short distinctive piece of text in one definition, runs
+`lake build` of the module holding the named regression test, and reports:
+
+* `KILLED`: the build fails with an error inside the named test (the only
+  passing result);
+* `ELSEWHERE`: the build fails, but not in the named test (something
+  upstream, typically a proof, rejects the mutant first, so the test is
+  never reached);
+* `SURVIVED`: the build succeeds;
+* `NOPATCH`: the text to replace does not occur exactly once (the
+  definition changed; update the mutation).
+
+Before the mutations, the unmutated copy must build every test module
+(`BASELINE`). The working tree is never modified. `--full` also runs a
+full `lake build` of each mutant and lists the other files with errors;
+`--list` lists the mutations; `-j N` sets the number of mutants built in
+parallel (default 4); `--keep` keeps the scratch directory and build logs;
+mutation identifiers as arguments select a subset.
+
+It is not part of `tests/run.sh`. On a built tree it takes about 50
+seconds with `-j 4` (each X64 mutant rebuilds the codegen proofs for
+`Guard.lean`, about 30 seconds), and about 3.5 minutes with `--full`.
+
+## Where the tests live
+
+The bridge proofs (`Spike/Bridge/*`) reject nearly every change to the
+source definitions, so a test behind them (`Spike/Examples.lean` imports
+`Bridge.Proof`) is never reached by a source mutant: in a first run every
+source mutation named against `Examples.lean` was `ELSEWHERE`. The tests
+the source mutations name are therefore in `Spike/SemTests.lean`, which
+imports only `Spike.Lang`, and checks the definitions directly. Likewise
+`Spike/TargetTests.lean` imports only `Target.X64`. The machine-level
+guard checks of `CodegenProof/Guard.lean` sit behind the codegen proofs,
+which survive the X64 mutations named against them.
+
+A mutation must keep the mutated file itself compiling: `Spike/Mem.lean`
+proves `reveal_of_consistent` from `Consistent` and `ValidAddr`, so a
+change to one of their clauses that this proof does not survive (for
+example making overlapping live blocks need not be disjoint) is rejected
+by Mem.lean itself, and is replaced here by a change the proof survives
+(`mem-lifetime`), or by the same change to both definitions (`mem-nowrap`,
+`mem-nonzero`).
+
+## Mutations and results
+
+Run of 2026-12-12 (`scripts/mutation-check.sh -j 4 --full`): 19/19
+killed by their named test; 51 s without `--full`, 210 s with it. The
+last column is what else rejects the mutant in a full build: "none" means
+only the named test (and the tests in the same file) catches it, so the
+test is the only thing standing between that bug and the semantics.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mem-align` | Mem | `blockAlign` 8 → 1: blocks need no alignment | SemTests `one_byte_no_alias` | Bridge/Invariant, CodegenProof/Bnd |
+| `mem-nowrap` | Mem | `Consistent`, `ValidAddr`: a block may run past `2 ^ 64` | SemTests `huge_unplaceable` | Bridge/Ops |
+| `mem-nonzero` | Mem | `Consistent`, `ValidAddr`: a block may be at address 0 | SemTests `no_block_at_zero` | Bridge/Ops |
+| `mem-lifetime` | Mem | `lifetimesOverlap`: a dead block overlaps nothing | SemTests `dead_block_constrains` | Bridge/Ops |
+| `mem-constraints` | Mem | `Consistent`: recorded comparisons do not constrain it | SemTests `observed_eq_constrains` | Bridge/Ops |
+| `mem-observe` | Mem | `observe` records nothing | SemTests `observed_eq_constrains` | Bridge/Proof |
+| `lang-scope` | Lang | `Step.scope`: placement premise weakened to `… ∨ True` | SemTests `huge_scope_only_ub` | Bridge/Proof |
+| `lang-readok` | Lang | `ReadOK`: read need not see the source's byte (`… ∨ True`) | SemTests `env_read_sees_byte` | Bridge/Access |
+| `x64-stackop` | X64 | `StackOp`: every other operation is a stack access | TargetTests `add_not_stackInstr` | Guard |
+| `x64-onstack` | X64 | `OnStack`: any base register | Guard `load_guard_stuck` | TargetTests |
+| `x64-call-explicit` | X64 | `ImplicitStackFault`: any fault of `call` | Guard `callMem_load_stuck` | none |
+| `x64-ret-implicit` | X64 | `ImplicitStackFault`: no `ret` case (review 6) | Guard `ret32_load_guard` | none |
+| `x64-pop-addr` | X64 | `ImplicitStackFault`: any fault of `pop` | TargetTests `popMem_store_not_stack` | none |
+| `x64-push-addr` | X64 | `ImplicitStackFault`: any fault of `push` | TargetTests `pushMem_load_not_stack` | none |
+| `x64-first-unmapped` | X64 | `FirstUnmappedInGuard`: earlier bytes need not be mapped | Guard `load_below_guard_stuck` | TargetTests |
+| `x64-guard-lo` | X64 | `FirstUnmappedInGuard`: no lower bound `guardLo` | TargetTests `unmapped_below_guard` | CodegenProof/Steps |
+| `x64-fault-kind` | X64 | `GuardFault`: every fault kind | TargetTests `only_unmapped_faults` | none |
+| `x64-exec-hi` | X64 | `Image.perms`: exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
+| `x64-exec-wrap` | X64 | `Image.perms`: exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
+
+Not mutated: `null + 0` in `PtrAdd` (being changed on another branch).

@@ -35,7 +35,11 @@ checks pin the rule down:
   the truncated `[eax]` mapped and the full `rsp - 8` in the guard: the
   return-address push (which uses all of `rsp`) faults in the guard, an
   implicit stack access at any address size, so the only step is to
-  `fault`.
+  `fault`;
+* `ret32_load_guard`: `ret` at the 32-bit address size with the full
+  `rsp` in the guard: the return-address load (eight bytes at all of
+  `rsp`) faults in the guard, an implicit stack access, so the only step
+  is to `fault`.
 -/
 
 set_option linter.unusedVariables false
@@ -531,5 +535,81 @@ theorem callMem32_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dme
   · letI := callMem32Code.toExecutable.labels
     exact wp_callMem32_push_none callMem32_perm hA hbs
       (mapM_none_of (k := 0) (by decide) (by rw [hs']; simpa using hb)) (by rw [hm]; exact tiny_loaded.last) rfl
+
+
+/-! ### `ret` at the 32-bit address size: the implicit load -/
+
+section
+variable [Kraken.Labels] {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineData}
+  {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+/-- `ret` at the 32-bit address size whose return-address load (eight
+bytes at the full `rsp`) reaches an unmapped byte. -/
+theorem wp_ret32_load_none (hp : I.perms.exec p)
+    (hs : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 8 = none)
+    (htop : byte s.dmem (2 ^ 64 - 1) = none)
+    (hf : F (.unmappedLoad s.dmem (s.regs.get64 .rsp) 64)) :
+    WpF I F Q (Directive.interp (.instr (.regular .W32 .W64 .ret)) s p next jmp) := by
+  simp only [Directive.interp, Instr.interp, WpF, Operation.interp, MachineData.load]
+  refine ⟨hp, ?_⟩
+  rw [wp_read]
+  simp only [Width.bytes, loadInt_none' hs htop, WpF]
+  exact hf
+end
+
+/-- `ret` (the 32-bit address size) and the `envRet` stub. -/
+def ret32Code : Code :=
+  [.label "f", .instr (.regular .W32 .W64 .ret), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+
+instance ret32Layout : WellFormedLayout ret32Code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+/-- The address space of `guardImage`, with `ret32Code`. -/
+def ret32Image : Image := { guardImage with exe := ret32Code.toExecutable }
+
+theorem ret32_k1 : ret32Code[1]? = some (.instr (.regular .W32 .W64 .ret)) := by
+  decide +kernel
+
+theorem ret32_plain : ¬ Intercepted ret32Image (ret32Code.toExecutable.addrOf 1) := by
+  rintro (h | ⟨g, n, hg, -⟩)
+  · have h' : ret32Code.toExecutable.labels.label? Codegen.envRet = some (ret32Code.toExecutable.addrOf 1) := h
+    rw [label_at (prog := ret32Code) (j := 2) (by decide +kernel)] at h'
+    exact addrOf_lt_ne (prog := ret32Code) (by decide : 1 < 2) (size_pos ret32_k1) (by decide +kernel)
+      (Option.some.inj h').symm
+  · cases hg
+
+theorem ret32_perm :
+    ret32Image.perms.exec ⟨ret32Code.toExecutable.addrOf 1, ret32Code.toExecutable.addrOf 2⟩ := by
+  simp only [Image.perms, ret32Image, guardImage]; decide +kernel
+
+/-- **`ret` at the 32-bit address size whose return-address load hits the
+guard faults.** `ret` is not a `StackInstr` at the 32-bit address size,
+but Kraken loads the return address from all of `rsp` whatever the address
+size, so with `rsp` in the last eight bytes of the guard the load faults
+there, the fault is that of the implicit stack access, and the only step
+is to `fault`. (Sixth spike review: `ImplicitStackFault` had no `ret`
+case, so this was stuck.) -/
+theorem ret32_load_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hsp : d.regs.rsp = UInt64.ofNat 0x10FF8) (ctl : List Ctl) :
+    (∀ e t, X64.Step ret32Image (.run ⟨d, ret32Code.toExecutable.addrOf 1⟩ ctl) e t → e = none ∧ t = .fault) ∧
+      X64.Step ret32Image (.run ⟨d, ret32Code.toExecutable.addrOf 1⟩ ctl) none .fault := by
+  have hs : (d.regs.get64 .rsp).toNat = 0x10FF8 := by
+    show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
+  have hb : byte d.dmem 0x10FF8 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
+  refine only_fault_of (F := fun f => f = .unmappedLoad d.dmem (d.regs.get64 .rsp) 64) rfl ret32_k1 rfl
+    ret32_plain (fun f hf => ?_) ctl ?_
+  · subst hf
+    refine ⟨?_, .inr ?_⟩
+    · simp only [GuardFault]
+      exact firstUnmapped_base (I := ret32Image) (by decide) (by rw [hs]; exact hb)
+        (by rw [hs]; simp [ret32Image, guardImage])
+    · simp only [ImplicitStackFault]; rfl
+  · letI := ret32Code.toExecutable.labels
+    exact wp_ret32_load_none ret32_perm
+      (mapM_none_of (k := 0) (by decide) (by rw [hs]; simpa using hb)) (by rw [hm]; exact tiny_loaded.last) rfl
 
 end VerifiedCC.Spike.CodegenProof
