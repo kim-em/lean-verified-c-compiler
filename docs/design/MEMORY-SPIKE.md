@@ -49,9 +49,22 @@ operation first interprets a pointer value through `Mem.norm`, which turns
 a resolved `amb` into `blk b₁ (size b₁)` or `blk b₂ 0`, so later uses of
 the value and of all its copies agree with the first. Comparison and
 pointer-to-integer conversion do not tell the blocks apart (both have the
-same address) and pick nothing. Simplification: an unresolved ambiguous
-pointer counts as live while `b₂` is (an unresolved one whose `b₂` has died
-is treated as dangling, even if `b₁` is alive).
+same address) and pick nothing.
+
+*Lifetimes of the candidates.* An unresolved ambiguous pointer is usable
+while at least one candidate is alive. `Mem.norm` reads an unresolved
+`amb b₁ b₂ i` whose candidates are not both alive as the pointer to the one
+that is: one past the end of `b₁` once `b₂` has died, the start of `b₂`
+once `b₁` has died (if both have died, one past the end of the dead `b₁`:
+dangling). Lifetimes never restart, so this reading is permanent, exactly
+as if the use had recorded the pick, and every use agrees: liveness,
+comparison, integer conversion, pointer arithmetic (by zero, back into
+`b₁`, forward into `b₂`) and dereference all see the same pointer. The
+`amb` rules of `Mem` therefore only meet unresolved pointers with both
+candidates alive. Checked in `Spike/Examples.lean` (`amb_norm_dead` to
+`amb_no_load`): with `B` dead and `A` alive, the pointer is live, converts
+to its address, compares equal to one past the end of `A`, steps back into
+`A`, and can neither step forward nor be dereferenced.
 
 ### Addresses are revealed lazily
 Every object has an address (TS 6010), but the semantics chooses it only
@@ -146,7 +159,27 @@ events (`extRet v reads writes`, `callIn f args reads writes`), so what it
 observes is in the trace. Reading or writing outside exposed memory, or
 calling a non-exported function, breaks the contract and the source goes
 to `envWrong`: an environment contract violation, not UB of the program
-(see *Environment contract violations*). At every transfer of control to the environment,
+(see *Environment contract violations*).
+
+*Accesses are taken in order* (`Mem.EnvBadAccess`): first the response's
+reads, in list order (they see the memory before its writes), then its
+writes, applied in list order. This is the order of `ReadsOK` and
+`ApplyWrites` on all three machines (source, flat, x86). A response is a
+violation only if its first access outside exposed memory comes after
+reads that each saw the source's byte (or an indeterminate byte) and
+writes that each hit exposed memory. A read of exposed memory that
+disagrees with the source's byte before any violation makes the response
+impossible for the source: there is no step for it, neither `extRet` nor
+`envBad`, so a source execution that chose, say, a different address for
+an object whose pointer the environment has just read cannot use the
+violation to excuse the rest of the target's trace. Calling a non-exported
+function, or with the wrong arity, depends on the event alone and is a
+violation whatever the response read. The flat machine's reserved-byte
+violations (`Flat.EnvBadAccess`) are ordered the same way: the first
+access to a reserved byte, after reads that saw the mapped bytes and
+writes to mapped bytes.
+
+At every transfer of control to the environment,
 everything reachable from the passed values and from exposed memory is
 exposed (`ExposeClosure`).
 
@@ -157,8 +190,9 @@ return address); returning hands control back at the wait-state stack
 pointer. Whenever it has control it may use the free stack below that
 bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
 anything afterwards (the mapping is unchanged). Reading or writing reserved
-stack bytes, or calling a non-exported function or with the wrong arity,
-is a contract violation (`Flat.envWrong`), as in the source; a program
+stack bytes (the first such access, in the order above), or calling a
+non-exported function or with the wrong arity, is a contract violation
+(`Flat.envWrong`), as in the source; a program
 access to reserved bytes stays UB (`Flat.wrong`).
 
 ### The initial memory
@@ -168,7 +202,14 @@ padded with zero bytes up to the size (static storage is zero-initialised,
 C11 6.7.9p10), at its layout address in flat memory; an exported global is
 exposed, at its layout address, from the start (memory is exposed to the
 environment through exported symbols); `genv` names declared globals only,
-injectively, and there are no other blocks.
+injectively, and there are no other blocks. The initial memory is closed
+under exposure (`InitRel.closed`): every block reachable through pointer
+fragments from exposed memory, transitively, is exposed, hence revealed at
+its loader address. This is the fixed point `ExposeClosure` reaches at
+every transfer of control (its `done` condition with no roots), so the
+initial wait state is like any other: the environment can follow an
+exported pointer to a private static object before the unit runs, and the
+source sees that object's bytes.
 
 ### Environment contract violations
 PLAN.md's theorems quantify over environments that keep their contracts.
@@ -283,3 +324,28 @@ Review of the spike (PR #6):
   initial state), and a safety statement over the semantics would hold for
   no unit. They are now a separate behaviour, `Beh.envBad`, permitted like
   UB in refinement but not counted by `Safe`.
+
+Second review of the spike (PR #6):
+
+* `EnvViolation` classed a whole response as a contract violation as soon
+  as one access lay outside exposed memory, ignoring earlier reads that
+  disagreed with the source's memory. A source execution that put an
+  object at another address than the one the environment read through an
+  exported pointer could then use the violation to excuse the rest of the
+  target's trace. Accesses are now taken in order (*Accesses are taken in
+  order*, `Mem.EnvBadAccess`; the flat machine's reserved-byte violations
+  likewise, `Flat.EnvBadAccess`). `envBad_after_match` and
+  `no_step_after_mismatch` check both sides of the rule.
+* `InitRel` exposed the exported globals but not the objects their
+  initializers point to, so the environment could follow an exported
+  pointer to a private static object before the unit ran while the source
+  classed the read as a violation. `InitRel.closed` now requires the
+  initial memory to be closed under exposure (*The initial memory*);
+  `initRel_example` and `tiny_initRel` have no pointers in initializers,
+  so it holds trivially there.
+* An unresolved `amb A B i` whose `B` had died while `A` was alive was
+  dangling for liveness, comparison, integer conversion and adding zero,
+  but subtracting one committed it to `A` and made every copy usable
+  again. `Mem.norm` now reads such a pointer as one past the end of the
+  candidate still alive (*Lifetimes of the candidates*), so all uses
+  agree.

@@ -28,7 +28,8 @@ None yet. Milestone 1 (skeleton and boundaries) is in progress.
 
 - Kraken: scalar SSE instructions (`addsd`, `mulsd`, `divsd`, GPR/XMM
   moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-x86-64-asm`
-  milestone 3, for floating point at the target (the floats slice). The
+  milestone 3 (kim-em/lean-x86-64-asm#6), for floating point at the target
+  (the floats slice). The
   branch itself is pinned and in use (commit `75260379`).
 - `lean-c-frontend`: elaborated AST and `WellTyped` (its milestones 5 and
   6), for milestone 3.

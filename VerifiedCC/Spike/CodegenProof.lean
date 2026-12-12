@@ -256,7 +256,9 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   obtain ⟨c, jr, sv₀, ctl₀, hctl, hpend, hch⟩ := hwt
   cases hctl
   by_cases hT : Flat.EnvTouches (Flat.StackReserved (.pending x k env :: stk') sp) r w
-  · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩, plus_ev (Flat.Step.envWrong (e := .extRet v r w) hT)⟩
+  · obtain ⟨mw, hmw, -⟩ := hEnv
+    exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
+      plus_ev (Flat.Step.envWrong (e := .extRet v r w) (envBadAccess_flat hmem hrd hmw hT))⟩
   obtain ⟨hsr, hra, hres, hsl⟩ := hpend
   obtain ⟨h1, h2, h8, h16, h16'⟩ := Resume.frame hres
   obtain ⟨hpad, hpad8⟩ := padOf_eq h1 h2 h16 h8
@@ -350,7 +352,8 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
   rw [hret'] at hload
   by_cases hT : Flat.EnvTouches (Flat.StackReserved stk sp) r w
   · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
-      plus_ev (Flat.Step.envWrong (e := .callIn f args r w) (Or.inl hT))⟩
+      plus_ev (Flat.Step.envWrong (e := .callIn f args r w)
+        (Or.inl (envBadAccess_flat hmem hrd hEnv.choose_spec.1 hT)))⟩
   obtain ⟨fn, hfn, hfex⟩ := (hS.exported f).mp hexp
   by_cases hlen' : args.length ≠ fn.params.length
   · refine ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,

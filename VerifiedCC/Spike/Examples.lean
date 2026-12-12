@@ -24,7 +24,14 @@ one of them would break here:
   and constant propagation's folded result among them (`nan_spike_a`,
   `nan_spike_b`, `nan_folded`, `nan_flat_b`);
 * pointer equality: one past the end of an unrevealed 1-byte object never
-  compares equal to the start of another (`not_mayAlias_one_byte`).
+  compares equal to the start of another (`not_mayAlias_one_byte`);
+* environment accesses are taken in order: a read outside exposed memory
+  after a matching read is a violation (`envBad_after_match`), after a
+  read that disagrees with the source's byte it is no step at all
+  (`no_step_after_mismatch`);
+* an unresolved ambiguous pointer `amb A B i` whose `B` dies before its
+  first use is one past the end of `A`, consistently for every use
+  (`amb_norm_dead` to `amb_no_load`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -557,5 +564,102 @@ theorem ptrEq_one_byte (r : Bool) (h : Mem.PtrEq twoBytes (.blk 0 1) (.blk 1 0) 
   | known _ _ _ ha => simp [twoBytes, Mem.ptrAddr, Mem.alloc, Mem.update, Mem.empty] at ha
   | unknownNe => rfl
   | unknownMay _ _ _ _ hm => exact absurd hm not_mayAlias_one_byte
+
+/-! ### Environment accesses are taken in order -/
+
+/-- The exposed byte of `oneByte`: address 8, holding 5. -/
+def oneByteBlk : Block :=
+  { size := 1, contents := fun _ => .int 5, alive := true, addr := some 8, exposed := true, born := 0,
+    died := none }
+
+/-- One exposed live byte at address 8, holding 5. -/
+def oneByte : Mem := { blocks := fun b => if b = 0 then some oneByteBlk else none, next := 1, clock := 1 }
+
+theorem oneByte_exposedAt {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
+    (h : Mem.ExposedAt oneByte a b blk base) : a = 8 ∧ b = 0 ∧ blk = oneByteBlk := by
+  obtain ⟨hb, -, -, ha, h1, h2⟩ := h
+  by_cases h0 : b = 0
+  · subst h0; simp [oneByte] at hb; subst hb
+    simp only [oneByteBlk, Option.some.injEq] at ha h1 h2; subst ha
+    exact ⟨by omega, rfl, rfl⟩
+  · simp [oneByte, h0] at hb
+
+/-- A read of the exposed byte that sees it, then a read outside exposed
+memory: a contract violation. -/
+theorem envBad_after_match : Mem.EnvBadAccess oneByte [(8, 5), (100, 0)] [] :=
+  .read ⟨0, oneByteBlk, 8, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, Or.inl rfl⟩
+    (.readBad fun _ _ _ h => by have := (oneByte_exposedAt h).1; omega)
+
+/-- A read of the exposed byte that disagrees with it, then a read outside
+exposed memory: no source step makes this response, neither a return nor a
+contract violation. -/
+theorem no_step_after_mismatch (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (x : Var)
+    (k : Cont) (env : Locals) (v : BitVec 64) (s : State) :
+    ¬ Step fm P genv (.wait [.pending x k env] oneByte) (some (.extRet v [(8, 6), (100, 0)] [])) s := by
+  have hbad : ¬ Mem.ReadOK oneByte 8 6 := by
+    rintro ⟨b, blk, base, he, hv⟩
+    obtain ⟨-, rfl, rfl⟩ := oneByte_exposedAt he
+    obtain ⟨-, -, -, hbase, -, -⟩ := he
+    simp [oneByte, oneByteBlk] at hbase; subst hbase
+    simp [oneByteBlk, Mem.intByte] at hv
+  intro h
+  cases h with
+  | extRet hr _ => exact hbad (hr (8, 6) (by simp))
+  | envBad hv =>
+    cases hv with
+    | readBad h => exact h 0 oneByteBlk 8 ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩
+    | read h _ => exact hbad h
+
+/-! ### An ambiguous pointer outlives one candidate -/
+
+/-- Exposed blocks `A` (block 0, at 8) and `B` (block 1, at 16), adjacent,
+eight bytes each; `B`'s lifetime has ended, `A`'s has not, and the
+ambiguity `0` of `amb 0 1 0` (an integer-to-pointer cast of 16 made while
+both were alive) is unresolved. -/
+def ambBlkA : Block :=
+  { size := 8, contents := fun _ => .int 0, alive := true, addr := some 8, exposed := true, born := 0,
+    died := none }
+
+def ambBlkB : Block :=
+  { size := 8, contents := fun _ => .int 0, alive := false, addr := some 16, exposed := true, born := 1,
+    died := some 2 }
+
+def ambMem : Mem :=
+  { blocks := fun b => if b = 0 then some ambBlkA else if b = 1 then some ambBlkB else none,
+    next := 2, clock := 3, ambNext := 1 }
+
+/-- The first use after `B` died reads the pointer as one past the end of
+`A`, the candidate still alive. -/
+theorem amb_norm_dead : ambMem.norm (.amb 0 1 0) = .blk 0 8 := rfl
+
+/-- It is usable: live, ... -/
+theorem amb_live : Mem.LivePtr ambMem (ambMem.norm (.amb 0 1 0)) := ⟨ambBlkA, rfl, rfl⟩
+
+/-- ... converts to its address (`B`'s former start, one past the end of `A`), ... -/
+theorem amb_toInt : ∃ m', Mem.PtrToInt ambMem (ambMem.norm (.amb 0 1 0)) m' 16 :=
+  ⟨_, .blk (blk := ambBlkA) (a := 8) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)⟩
+
+/-- ... compares equal to one past the end of `A`, ... -/
+theorem amb_eq : Mem.PtrEq ambMem (ambMem.norm (.amb 0 1 0)) (ambMem.norm (.blk 0 8)) true :=
+  .sameBlock ⟨ambBlkA, rfl, rfl⟩
+
+/-- ... steps back into `A`, and adding zero keeps it, ... -/
+theorem amb_down : Mem.PtrAdd ambMem (ambMem.norm (.amb 0 1 0)) (-1) (.blk 0 7) :=
+  .blk (blk := ambBlkA) rfl rfl (by decide) (by decide)
+
+theorem amb_zero : Mem.PtrAdd ambMem (ambMem.norm (.amb 0 1 0)) 0 (.blk 0 8) :=
+  .blk (blk := ambBlkA) rfl rfl (by decide) (by decide)
+
+/-- ... but cannot step forward into `B` or be dereferenced (that would
+need `B`). -/
+theorem amb_no_up (p' : Ptr) : ¬ Mem.PtrAdd ambMem (ambMem.norm (.amb 0 1 0)) 1 p' := by
+  intro h
+  cases h with
+  | blk hb _ _ h1 => simp [ambMem] at hb; subst hb; simp [ambBlkA, Mem.blockSize, ambMem] at h1
+
+theorem amb_no_load (m' : Mem) (v : Val) : ¬ Mem.Load ambMem .u8 (.amb 0 1 0) m' v := by
+  rintro ⟨hR, -, -⟩
+  cases hR with
+  | blk hb _ h1 _ => simp [ambMem] at hb; subst hb; simp [ambBlkA, Mem.Chunk.size, Mem.blockSize, ambMem] at h1
 
 end VerifiedCC.Spike.Examples

@@ -172,25 +172,15 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
   | @extRet x k' env' stk'' _ _ v r w fw f' _ hr hw hem =>
     cases hS with
     | @pending _ base _ k _ env _ stk₀ _ hK hE hP hS =>
-      by_cases hbad : EnvViolation P (.pending x k env :: stk₀) m (.extRet v r w)
-      · exact Or.inr ⟨_, .envWrong, .envBad hbad⟩
-      · simp only [EnvViolation, not_or] at hbad
-        obtain ⟨hrb, hwb⟩ := hbad
-        have hro := hI.readsOK hr hrb
-        obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
-        obtain ⟨hI', hle⟩ := hI.applyWrites haw hw
-        exact Or.inr ⟨_, .run (hI'.envMem hI.mapped hem) hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
+      rcases hI.envAccess hr hw with hbad | ⟨hro, m', haw, hI', hle⟩
+      · exact Or.inr ⟨_, .envWrong, .envBad (e := .extRet v r w) hbad⟩
+      · exact Or.inr ⟨_, .run (hI'.envMem hI.mapped hem) hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
           (((hle 0).locRel hE).set (show ValRel ta m' (.int v) v from rfl) _) hP
           ((hle 0).stackRel hS (Nat.zero_le _)), .extRet hro haw⟩
   | @callIn _ _ _ sp' g args r w fn fw f' hni' hf hexp hlen _ hr hw hem hsp' hfit =>
-    by_cases hbad : EnvViolation P stk m (.callIn g args r w)
-    · exact Or.inr ⟨_, .envWrong, .envBad hbad⟩
-    · simp only [EnvViolation, not_or] at hbad
-      obtain ⟨hrb, hwb, -⟩ := hbad
-      have hro := hI.readsOK hr hrb
-      obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
-      obtain ⟨hI', hle⟩ := hI.applyWrites haw hw
-      have hI'' := hI'.envMem hI.mapped hem
+    rcases hI.envAccess hr hw with hbad | ⟨hro, m', haw, hI', hle⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args r w) (Or.inl hbad)⟩
+    · have hI'' := hI'.envMem hI.mapped hem
       obtain ⟨h16, hlo8, htop'⟩ := hsp'
       have htl := envTop_le stk' sp
       have ho := hLo.ovh_align g
@@ -205,24 +195,18 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
         (.stop (by omega) (by omega) hsp (hI''.clear hsp₀)) (bindParams_rel (lrel_int args)) hpad
         ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen hro haw⟩
   | @callInFault _ _ _ sp' g args r w fn fw hni' hf hexp hlen _ hr hw _ _ =>
-    by_cases hbad : EnvViolation P stk m (.callIn g args r w)
-    · exact Or.inr ⟨_, .envWrong, .envBad hbad⟩
-    · simp only [EnvViolation, not_or] at hbad
-      obtain ⟨hrb, hwb, -⟩ := hbad
-      have hro := hI.readsOK hr hrb
-      obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
-      exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen hro haw⟩
+    rcases hI.envAccess hr hw with hbad | ⟨hro, m', haw, -, -⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args r w) (Or.inl hbad)⟩
+    · exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen hro haw⟩
   | @envWrong _ _ _ e he =>
     refine Or.inr ⟨_, .envWrong, .envBad ?_⟩
     have hR : ∀ a, StackReserved stk' sp a → NoLive ta m a := fun a hr => wait_reserved hI hS hr
     cases e with
-    | extRet v r w => exact hI.envTouches hR he
+    | extRet v r w => exact hI.envBadAccess hR he
     | callIn g args r w =>
       rcases he with he | he
-      · rcases hI.envTouches hR he with h | h
-        · exact Or.inl h
-        · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr he)
+      · exact Or.inl (hI.envBadAccess hR he)
+      · exact Or.inr he
     | _ => exact he.elim
 
 theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
@@ -740,5 +724,10 @@ theorem initRel_example (fs : List (String × Func)) :
   · intro b blk a hb hta; simp only [exMem] at hb; split at hb <;> cases hb
     rename_i h; subst h; cases hta; right; decide
   · intro g; simp [VerifiedCC.Spike.blockAlign]
+  · intro b blk hr _
+    rcases hr with ⟨p, hp, -⟩ | ⟨b', blk', i, p, j, hb', -, -, -, hc, -⟩
+    · cases hp
+    · simp only [exMem] at hb'; split at hb' <;> cases hb'
+      simp only [exBlock] at hc; split at hc <;> cases hc
 
 end VerifiedCC.Spike.Bridge
