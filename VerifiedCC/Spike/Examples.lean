@@ -1079,11 +1079,96 @@ theorem LoneOK.sharedAt {m : Mem} {oa : Option Nat} (h : LoneOK m oa) : ∃ blk,
   obtain ⟨⟨blk0, h0, -, ha0, hs0, hl0, -, hsh0⟩, -⟩ := h
   exact ⟨blk0, h0, hl0, hsh0, ha0, by omega, by omega⟩
 
+/-- Block 1 of `fragMem loneFragBlk` revealed at `a`, exposed and shared. -/
+def privSharedAt (a : Nat) : Block := { privBlk with addr := some a, exposed := true, shared := true }
+
+/-- `fragMem loneFragBlk` after the environment's first read of address 8
+saw the low byte of `a`: block 1 is revealed at `a` and exposed by the
+read, and shared by the closure after it. -/
+def fragSharedAt (a : Nat) : Mem := (fragMem loneFragBlk).update 1 (privSharedAt a)
+
+/-- `fragSharedAt 16`. -/
+abbrev privShared : Block := privSharedAt 16
+abbrev fragShared : Mem := fragSharedAt 16
+
+theorem fragSharedAt_allShared (a : Nat) :
+    ∀ b blk, (fragSharedAt a).blocks b = some blk → blk.shared = true := by
+  intro b blk hb
+  by_cases h0 : b = 0
+  · subst h0; simp [fragSharedAt, fragMem, Mem.update] at hb; subst hb; rfl
+  · by_cases h1 : b = 1
+    · subst h1; simp [fragSharedAt, Mem.update] at hb; subst hb; rfl
+    · simp [fragSharedAt, fragMem, Mem.update, h0, h1] at hb
+
+theorem fragShared_allShared : ∀ b blk, fragShared.blocks b = some blk → blk.shared = true :=
+  fragSharedAt_allShared 16
+
+/-- A first read of address 8 may see the low byte of any aligned address
+`a` clear of block 0: it reveals block 1 at `a`. -/
+theorem lone_frag_read_at (a : Nat) (h8 : a % 8 = 0) (h16 : 16 ≤ a) (hlt : a + 8 < 2 ^ 64) :
+    Mem.ReadOK (fragMem loneFragBlk) 8 (lowByte a) (fragSharedAt a) := by
+  have hva : Mem.ValidAddr (fragMem loneFragBlk) 1 privBlk a := by
+    refine ⟨by simpa [VerifiedCC.Spike.blockAlign] using h8, by omega, by simpa [privBlk] using hlt,
+      fun b' blk' a' hne hb ha _ => ?_, fun b => if b = 0 then 8 else a, consistent_of rfl ?_ ?_, rfl⟩
+    · by_cases h0 : b' = 0
+      · subst h0; simp [fragMem] at hb; subst hb; simp [loneFragBlk] at ha; subst ha; right
+        simp [privBlk, loneFragBlk]; omega
+      · have hne' : b' ≠ 1 := hne
+        simp [fragMem, h0, hne'] at hb
+    · intro b blk hb
+      by_cases h0 : b = 0
+      · subst h0; simp [fragMem] at hb; subst hb; simp [loneFragBlk, VerifiedCC.Spike.blockAlign]
+      · by_cases h1 : b = 1
+        · subst h1; simp [fragMem] at hb; subst hb
+          simp [privBlk, VerifiedCC.Spike.blockAlign, h0]; omega
+        · simp [fragMem, h0, h1] at hb
+    · intro b b' blk blk' hne hb hb' _ _
+      by_cases h0 : b = 0
+      · subst h0
+        by_cases h1' : b' = 1
+        · subst h1'; simp [fragMem] at hb hb'; subst hb hb'; left; simp [loneFragBlk]; omega
+        · have h0' : b' ≠ 0 := fun h => hne h.symm
+          simp [fragMem, h0', h1'] at hb'
+      · by_cases h1 : b = 1
+        · subst h1
+          by_cases h0' : b' = 0
+          · subst h0'; simp [fragMem] at hb hb'; subst hb hb'; right; simp [loneFragBlk, privBlk]; omega
+          · have h1' : b' ≠ 1 := fun h => hne h.symm
+            simp [fragMem, h0', h1'] at hb'
+        · simp [fragMem, h0, h1] at hb
+  have hx : loneFragBlk.contents (8 - 8) = .frag (.blk 1 0) 0 := rfl
+  -- The read reveals block 1 at `a` and exposes it; the closure shares it.
+  let X : Block := { privBlk with addr := some a }
+  let m₁ := (fragMem loneFragBlk).update 1 X
+  let Y : Block := { X with exposed := true }
+  let m₂ := m₁.update 1 Y
+  have hb₂ : m₂.blocks 1 = some Y := Bridge.update_self _ _ _
+  have e₃ : m₂.update 1 { Y with exposed := true, shared := true } = fragSharedAt a := by
+    simp only [m₂, m₁, Bridge.update_update]; rfl
+  refine ⟨0, loneFragBlk, 8, m₂, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_, ?_, ?_⟩
+  · rw [hx]
+    exact .fragLive ⟨privBlk, rfl, rfl⟩
+      (.blk (blk := privBlk) rfl (by decide) (.mk (.fresh rfl rfl rfl hva) (Bridge.update_self _ _ _))) .nil
+  · rw [hx]; left; rfl
+  · refine .step (.mk (b := 1) ⟨⟨_, hb₂, rfl⟩, Or.inl ⟨_, hb₂, rfl⟩⟩ hb₂ rfl
+      (.mk (.known hb₂ rfl rfl) hb₂)) ?_
+    rw [e₃]
+    exact .done (closed_of_allShared (fragSharedAt_allShared a))
+
+/-- Each of the two reads below is feasible on its own: seeing 16 (block 1
+at 16) or seeing 24 (block 1 at 24). -/
+theorem lone_frag_read_16 : ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 16] m' :=
+  ⟨_, .read (lone_frag_read_at 16 (by decide) (by decide) (by decide)) .nil⟩
+
+theorem lone_frag_read_24 : ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 24] m' :=
+  ⟨_, .read (lone_frag_read_at 24 (by decide) (by decide) (by decide)) .nil⟩
+
 /-- Two reads of the same byte, a fragment of an unrevealed pointer, that
-see 0 and then 1: no address of block 1 explains both, so the source
-accepts no such response. -/
+see 16 and then 24, each the low byte of an aligned address clear of
+block 0: the first fixes block 1's address, so no address explains both,
+and the source accepts no such response. -/
 theorem lone_frag_reads_inconsistent :
-    ¬ ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 0, .read 8 1] m' := by
+    ¬ ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 16, .read 8 24] m' := by
   rintro ⟨m', h⟩
   cases h with
   | read h₁ h =>
@@ -1094,10 +1179,10 @@ theorem lone_frag_reads_inconsistent :
       rw [← ha' a rfl, ← hv] at hv'
       exact absurd hv' (by decide)
 
-/-- Nor can the impossible pair of reads excuse a later access outside
+/-- Nor can the inconsistent pair of reads excuse a later access outside
 shared memory as a contract violation. -/
 theorem lone_frag_reads_not_envBad :
-    ¬ Mem.EnvBadAccess (fragMem loneFragBlk) [.read 8 0, .read 8 1, .read 100 0] := by
+    ¬ Mem.EnvBadAccess (fragMem loneFragBlk) [.read 8 16, .read 8 24, .read 100 0] := by
   intro h
   cases h with
   | readBad h => obtain ⟨blk, he⟩ := fragMem_loneOK.sharedAt; exact h _ _ _ he
@@ -1110,6 +1195,23 @@ theorem lone_frag_reads_not_envBad :
       rw [← ha' a rfl, ← hv] at hv'
       exact absurd hv' (by decide)
 
+/-- Address 100 is in no shared block after a read that saw 16. -/
+theorem fragShared_not_sharedAt_100 (b : BlockId) (blk : Block) (base : Nat) :
+    ¬ Mem.SharedAt fragShared 100 b blk base := by
+  rintro ⟨hb, -, -, ha, h1, h2⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [fragSharedAt, fragMem, Mem.update] at hb; subst hb
+    simp [loneFragBlk] at ha; subst ha; simp [loneFragBlk] at h2
+  · by_cases h1' : b = 1
+    · subst h1'; simp [fragSharedAt, Mem.update] at hb; subst hb
+      simp [privSharedAt] at ha; subst ha; simp [privSharedAt, privBlk] at h2
+    · simp [fragSharedAt, fragMem, Mem.update, h0, h1'] at hb
+
+/-- Control: after one feasible read, the access to address 100 is a
+contract violation, so the rejection above is due to the inconsistent pair. -/
+theorem lone_frag_read_then_bad : Mem.EnvBadAccess (fragMem loneFragBlk) [.read 8 16, .read 100 0] :=
+  .read (lone_frag_read_at 16 (by decide) (by decide) (by decide)) (.readBad fragShared_not_sharedAt_100)
+
 /-- Even one read cannot see 1: the fragment is the low byte of an aligned
 address. -/
 theorem lone_frag_read_misaligned : ¬ ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 1] m' := by
@@ -1119,60 +1221,18 @@ theorem lone_frag_read_misaligned : ¬ ∃ m', Mem.EnvAccesses (fragMem loneFrag
     obtain ⟨a, -, hv, hL⟩ := loneOK_read fragMem_loneOK h₁
     exact lowByte_ne_one (hL.2.2.2 a rfl).2 hv.symm
 
-/-- Block 1 of `fragMem loneFragBlk` revealed at 16, exposed and shared. -/
-def privShared : Block := { privBlk with addr := some 16, exposed := true, shared := true }
-
-/-- `fragMem loneFragBlk` after the environment's first read of address 8
-saw 16: block 1 is revealed at 16 and exposed by the read, and shared by
-the closure after it. -/
-def fragShared : Mem := (fragMem loneFragBlk).update 1 privShared
-
-theorem fragShared_allShared : ∀ b blk, fragShared.blocks b = some blk → blk.shared = true := by
-  intro b blk hb
-  by_cases h0 : b = 0
-  · subst h0; simp [fragShared, fragMem, Mem.update] at hb; subst hb; rfl
-  · by_cases h1 : b = 1
-    · subst h1; simp [fragShared, Mem.update] at hb; subst hb; rfl
-    · simp [fragShared, fragMem, Mem.update, h0, h1] at hb
-
 /-- Two reads that both see 16, the low byte of address 16: the first
 reveals block 1 there, the second agrees. -/
 theorem lone_frag_reads_consistent :
     ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 16, .read 8 16] m' := by
-  have hva : Mem.ValidAddr (fragMem loneFragBlk) 1 privBlk 16 := by
-    refine ⟨by decide, by decide, by decide, fun b' blk' a' hne hb ha _ => ?_,
-      fun b => if b = 0 then 8 else 16, consistent_of rfl ?_ ?_, rfl⟩
-    · by_cases h0 : b' = 0
-      · subst h0; simp [fragMem] at hb; subst hb; simp [loneFragBlk] at ha; subst ha; right; decide
-      · have hne' : b' ≠ 1 := hne
-        simp [fragMem, h0, hne'] at hb
-    · unfold fragMem loneFragBlk privBlk; place
-    · unfold fragMem loneFragBlk privBlk; place
   have hx : loneFragBlk.contents (8 - 8) = .frag (.blk 1 0) 0 := rfl
-  -- The first read reveals block 1 at 16 and exposes it; the closure shares it.
-  let X : Block := { privBlk with addr := some 16 }
-  let m₁ := (fragMem loneFragBlk).update 1 X
-  let Y : Block := { X with exposed := true }
-  let m₂ := m₁.update 1 Y
-  have hb₂ : m₂.blocks 1 = some Y := Bridge.update_self _ _ _
-  have e₃ : m₂.update 1 { Y with exposed := true, shared := true } = fragShared := by
-    simp only [m₂, m₁, Bridge.update_update]; rfl
-  have r₁ : Mem.ReadOK (fragMem loneFragBlk) 8 16 fragShared := by
-    refine ⟨0, loneFragBlk, 8, m₂, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_, ?_, ?_⟩
-    · rw [hx]
-      exact .fragLive ⟨privBlk, rfl, rfl⟩
-        (.blk (blk := privBlk) rfl (by decide) (.mk (.fresh rfl rfl rfl hva) (Bridge.update_self _ _ _))) .nil
-    · rw [hx]; left; rfl
-    · refine .step (.mk (b := 1) ⟨⟨_, hb₂, rfl⟩, Or.inl ⟨_, hb₂, rfl⟩⟩ hb₂ rfl
-        (.mk (.known hb₂ rfl rfl) hb₂)) ?_
-      rw [e₃]
-      exact .done (closed_of_allShared fragShared_allShared)
+  have r₁ : Mem.ReadOK (fragMem loneFragBlk) 8 16 fragShared := lone_frag_read_at 16 (by decide) (by decide) (by decide)
   -- The second read finds block 1 revealed at 16 already, and changes nothing.
   have hbs : fragShared.blocks 1 = some privShared := Bridge.update_self _ _ _
   have e₄ : fragShared.update 1 { privShared with exposed := true } = fragShared := by
-    simp only [fragShared, Bridge.update_update]; rfl
+    simp only [fragShared, fragSharedAt, Bridge.update_update]; rfl
   have r₂ : Mem.ReadOK fragShared 8 16 fragShared := by
-    refine ⟨0, loneFragBlk, 8, fragShared, ⟨by simp [fragShared, fragMem, Mem.update], rfl, rfl, rfl,
+    refine ⟨0, loneFragBlk, 8, fragShared, ⟨by simp [fragSharedAt, fragMem, Mem.update], rfl, rfl, rfl,
       by decide, by decide⟩, ?_, ?_, .done (closed_of_allShared fragShared_allShared)⟩
     · rw [hx]
       have hpi := Mem.PtrToInt.blk (m := fragShared) (b := 1) (off := 0) (blk := privShared) (a := 16)
@@ -1229,5 +1289,98 @@ theorem scope_too_large (genv : String → Option BlockId) (x : Var) (body : Stm
 /-- An object of `2 ^ 64 - 16` bytes fits, at address 8. -/
 theorem scope_largest_fits : ∃ pl, Mem.Consistent (Mem.empty.alloc (2 ^ 64 - 16)).1 pl :=
   ⟨fun _ => 8, consistent_of rfl (by place) (by place)⟩
+
+section ScopeSteps
+
+variable (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (x : Var) (body : Stmt) (k : Cont)
+  (env : Locals) (stk : List Frame)
+
+/-- The normal `scope` rule has no successor for the unplaceable size:
+every step from it is the "object too large to place" UB. -/
+theorem scope_too_large_only_ub {e : Option Event} {s' : State}
+    (h : Step fm P genv (.run (.scope x (2 ^ 64 - 8) body) k env stk Mem.empty) e s') : s' = .wrong := by
+  cases h with
+  | memUB _ => rfl
+  | condUB hs _ => rcases hs with h | h <;> cases h
+  | scope _ hpl =>
+    exfalso
+    obtain ⟨pl, hblk, -, -⟩ := hpl
+    obtain ⟨h8, hpos, hlt, -⟩ := hblk 0 _ rfl
+    simp only [VerifiedCC.Spike.blockAlign] at h8 hlt
+    omega
+
+/-- And the UB transition is taken. -/
+theorem scope_too_large_step :
+    Step fm P genv (.run (.scope x (2 ^ 64 - 8) body) k env stk Mem.empty) none .wrong :=
+  .memUB (scope_too_large genv x body env)
+
+/-- A feasible size steps normally: the object of `2 ^ 64 - 16` bytes is
+allocated and the body runs. -/
+theorem scope_largest_step :
+    Step fm P genv (.run (.scope x (2 ^ 64 - 16) body) k env stk Mem.empty) none
+      (.run body (.endScope (Mem.empty.alloc (2 ^ 64 - 16)).2 k)
+        (env.set x (.ptr (.blk (Mem.empty.alloc (2 ^ 64 - 16)).2 0))) stk (Mem.empty.alloc (2 ^ 64 - 16)).1) :=
+  .scope (by decide) scope_largest_fits
+
+/-- But not as UB: the "too large to place" condition fails for it. -/
+theorem scope_largest_not_ub : ¬ MemOpUndefined genv (.scope x (2 ^ 64 - 16) body) env Mem.empty :=
+  fun h => h.2 scope_largest_fits
+
+end ScopeSteps
+
+/-! ### Null plus zero -/
+
+/-- Adding zero to the null pointer has no defined outcome (C11 6.5.6p8). -/
+theorem null_add_zero_no_result (m : Mem) : ¬ ∃ p', Mem.PtrAdd m (.addr 0) 0 p' := by
+  rintro ⟨p', h⟩
+  cases h with
+  | addrZero h => exact h rfl
+
+/-- So `q = intToPtr 0; r = q + 0` is UB at the addition: `MemOpUndefined`
+holds, the step to `wrong` is taken, and no step succeeds normally. -/
+theorem null_add_zero_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (env : Locals) (stk : List Frame) (m : Mem) (henv : env "q" = .ptr (.addr 0)) :
+    MemOpUndefined genv (.ptrAdd "r" (.var "q") (.const 0)) env m ∧
+    Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) none .wrong ∧
+    ∀ e s', Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k env stk m) e s' → s' = .wrong := by
+  have hub : MemOpUndefined genv (.ptrAdd "r" (.var "q") (.const 0)) env m := by
+    intro p n hp hn
+    simp [evalPtr, evalExpr, henv] at hp
+    simp [evalInt, evalExpr] at hn
+    subst hp hn
+    simpa [Mem.norm] using null_add_zero_no_result m
+  refine ⟨hub, .memUB hub, fun e s' h => ?_⟩
+  cases h with
+  | memUB _ => rfl
+  | condUB hs _ => rcases hs with h | h <;> cases h
+  | ptrAdd hp hn ha =>
+    simp [evalPtr, evalExpr, henv] at hp
+    simp [evalInt, evalExpr] at hn
+    subst hp hn
+    simp [Mem.norm] at ha
+    exact absurd ⟨_, ha⟩ (null_add_zero_no_result m)
+
+/-- The cast itself is defined: `intToPtr 0` in a memory with no exposed
+block yields the null pointer. -/
+theorem intToPtr_zero_null : Mem.IntToPtr Mem.empty 0 (.addr 0) :=
+  .none fun _ _ _ h => by cases h.1
+
+/-- The two statements in sequence: `q = intToPtr 0` steps normally to the
+null pointer, and then `r = q + 0` is UB, with no normal step. -/
+theorem null_cast_then_add (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (env : Locals) (stk : List Frame) :
+    Step fm P genv (.run (.intToPtr "q" (.const 0)) k env stk Mem.empty) none
+      (.run .skip k (env.set "q" (.ptr (.addr 0))) stk Mem.empty.bumpAmb) ∧
+    ∀ k', MemOpUndefined genv (.ptrAdd "r" (.var "q") (.const 0)) (env.set "q" (.ptr (.addr 0)))
+        Mem.empty.bumpAmb ∧
+      ∀ e s', Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const 0)) k' (env.set "q" (.ptr (.addr 0))) stk
+        Mem.empty.bumpAmb) e s' → s' = .wrong :=
+  ⟨.intToPtr rfl intToPtr_zero_null, fun k' =>
+    have h := null_add_zero_ub fm P genv k' (env.set "q" (.ptr (.addr 0))) stk Mem.empty.bumpAmb
+      (by simp [Locals.set])
+    ⟨h.1, h.2.2⟩⟩
+
+/-- A non-null pointer with empty provenance plus zero is itself. -/
+theorem addr_add_zero (m : Mem) : Mem.PtrAdd m (.addr 8) 0 (.addr 8) := .addrZero (by decide)
 
 end VerifiedCC.Spike.Examples

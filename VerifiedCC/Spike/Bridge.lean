@@ -87,13 +87,16 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   a block of exactly its size whose bytes are its initializer, padded with
   zero bytes up to the size (C11 6.7.9p10: what is not explicitly
   initialised in static storage is zero; initializer bytes beyond the size
-  are ignored). The flat bytes at its layout address match, by `globals`
+  are ignored). A pointer in an initializer names its target by symbol and
+  is resolved through `genv` (`InitByte.resolve`), so the image points to
+  the block `genv` gives that symbol, whatever identifiers the loader
+  assigned. The flat bytes at its layout address match, by `globals`
   and `contents`. An exported global is shared with the environment and
   exposed, at its layout address (PLAN.md: memory is exposed to the
   environment through exported symbols), and so is everything reachable
   from it (`closed`). -/
   declared : ∀ g ∈ P.globals, ∃ b blk, genv g.name = some b ∧ m₀.blocks b = some blk ∧
-    blk.size = g.size ∧ (∀ i, i < g.size → blk.contents i = g.init.getD i (.int 0)) ∧
+    blk.size = g.size ∧ (∀ i, i < g.size → (g.init.getD i (.int 0)).resolve genv = some (blk.contents i)) ∧
     (g.exported = true → blk.shared = true ∧ blk.exposed = true ∧ blk.addr = L.globalAddr g.name)
   /-- Every global has a positive size. A zero-sized global could share its
   address with the start of another exposed global and so become a third

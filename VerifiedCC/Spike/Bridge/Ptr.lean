@@ -130,7 +130,7 @@ theorem ptrAdd_tgt (_hI : Inv ta lo top sp m f) {p p' : Ptr} {t : Nat} {n : BitV
     rw [hb] at hb₁; cases hb₁
     refine ⟨a₁ + ((blk.size : Int) + k).toNat, ⟨blk, a₁, hb, hta₁, by omega, rfl⟩, ?_⟩
     subst hk; exact ofNat_add_toInt a₁ blk.size n h1
-  | addrZero =>
+  | addrZero _ =>
     rw [toInt_eq_zero hk]; exact ⟨t, hp, by simp⟩
 
 end Inv

@@ -748,133 +748,159 @@ theorem initRel_example (fs : List (String × Func)) :
 
 /-! ### An exported pointer chain -/
 
-/-- `g`, exported, holds a pointer to `h`; `h` is private; `k` is private
-and unrelated. -/
-def chG : Global := { name := "g", size := 8, init := (List.range 8).map (AByte.frag (.blk 1 0)), exported := true }
-def chH : Global := { name := "h", size := 8, init := [] }
+/-- `g`, exported, holds a pointer to `h`; `h`, private, holds a pointer to
+`j`; `j` is private; `k` is private and unrelated. The pointers name their
+targets by symbol. -/
+def chG : Global := { name := "g", size := 8, init := (List.range 8).map (InitByte.sym "h" 0), exported := true }
+def chH : Global := { name := "h", size := 8, init := (List.range 8).map (InitByte.sym "j" 0) }
 def chK : Global := { name := "k", size := 8, init := [.int 7] }
+def chJ : Global := { name := "j", size := 8, init := [] }
+
+/-- The globals of the chain fixture. -/
+def chGlobals : List Global := [chG, chH, chK, chJ]
 
 def chBlkG : Block :=
   { size := 8, contents := fun i => .frag (.blk 1 0) i, alive := true, addr := some 0x4000, exposed := true,
     born := 0, died := none, shared := true }
 /-- `h` is reachable from `g`, so it starts shared and exposed, at its loader address. -/
 def chBlkH : Block :=
-  { size := 8, contents := fun _ => .int 0, alive := true, addr := some 0x4008, exposed := true,
+  { size := 8, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := some 0x4008, exposed := true,
     born := 0, died := none, shared := true }
 /-- `k` is reachable from nothing exported, so it starts private, unrevealed. -/
 def chBlkK : Block :=
   { size := 8, contents := fun i => if i = 0 then .int 7 else .int 0, alive := true, addr := none,
     exposed := false, born := 0, died := none }
+/-- `j` is reachable from `g` through `h`, so it starts shared and exposed too. -/
+def chBlkJ : Block :=
+  { size := 8, contents := fun _ => .int 0, alive := true, addr := some 0x4018, exposed := true,
+    born := 0, died := none, shared := true }
 
 def chBlocks : BlockId → Option Block := fun b =>
-  if b = 0 then some chBlkG else if b = 1 then some chBlkH else if b = 2 then some chBlkK else none
+  if b = 0 then some chBlkG else if b = 1 then some chBlkH else if b = 2 then some chBlkK
+  else if b = 3 then some chBlkJ else none
 
-def chMem : Mem := { blocks := chBlocks, next := 3, clock := 1 }
+def chMem : Mem := { blocks := chBlocks, next := 4, clock := 1 }
 
 def chGenv : String → Option BlockId := fun g =>
-  if g = "g" then some 0 else if g = "h" then some 1 else if g = "k" then some 2 else none
-
-def chAddr : String → Option Nat := fun g =>
-  if g = "g" then some 0x4000 else if g = "h" then some 0x4008 else if g = "k" then some 0x4010 else none
-
-def chTa : TA := fun b => if b = 0 then some 0x4000 else if b = 1 then some 0x4008 else if b = 2 then some 0x4010
+  if g = "g" then some 0 else if g = "h" then some 1 else if g = "k" then some 2 else if g = "j" then some 3
   else none
 
-/-- The loaded image: the stack, `g` holding `h`'s address `0x4008`
-little-endian, `h` zero, `k` holding 7. -/
+def chAddr : String → Option Nat := fun g =>
+  if g = "g" then some 0x4000 else if g = "h" then some 0x4008 else if g = "k" then some 0x4010
+  else if g = "j" then some 0x4018 else none
+
+def chTa : TA := fun b => if b = 0 then some 0x4000 else if b = 1 then some 0x4008 else if b = 2 then some 0x4010
+  else if b = 3 then some 0x4018 else none
+
+/-- The loaded image: the stack, `g` holding `h`'s address `0x4008` and `h`
+holding `j`'s address `0x4018`, little-endian, `k` holding 7, `j` zero. -/
 def chFlat : FMem := fun a =>
   if 4096 ≤ a ∧ a < 8192 then some 0 else if a = 0x4000 then some 8 else if a = 0x4001 then some 0x40
-  else if a = 0x4010 then some 7 else if 0x4000 ≤ a ∧ a < 0x4018 then some 0 else none
+  else if a = 0x4008 then some 0x18 else if a = 0x4009 then some 0x40
+  else if a = 0x4010 then some 7 else if 0x4000 ≤ a ∧ a < 0x4020 then some 0 else none
 
 theorem chBlocks_cases {b : BlockId} {blk : Block} (h : chBlocks b = some blk) :
-    (b = 0 ∧ blk = chBlkG) ∨ (b = 1 ∧ blk = chBlkH) ∨ (b = 2 ∧ blk = chBlkK) := by
+    (b = 0 ∧ blk = chBlkG) ∨ (b = 1 ∧ blk = chBlkH) ∨ (b = 2 ∧ blk = chBlkK) ∨ (b = 3 ∧ blk = chBlkJ) := by
   simp only [chBlocks] at h
   split at h
   · cases h; left; exact ⟨‹_›, rfl⟩
   · split at h
     · cases h; right; left; exact ⟨‹_›, rfl⟩
     · split at h
-      · cases h; right; right; exact ⟨‹_›, rfl⟩
-      · cases h
+      · cases h; right; right; left; exact ⟨‹_›, rfl⟩
+      · split at h
+        · cases h; right; right; right; exact ⟨‹_›, rfl⟩
+        · cases h
 
 theorem chGenv_cases {n : String} {b : BlockId} (h : chGenv n = some b) :
-    (n = "g" ∧ b = 0) ∨ (n = "h" ∧ b = 1) ∨ (n = "k" ∧ b = 2) := by
+    (n = "g" ∧ b = 0) ∨ (n = "h" ∧ b = 1) ∨ (n = "k" ∧ b = 2) ∨ (n = "j" ∧ b = 3) := by
   simp only [chGenv] at h
   split at h
   · cases h; left; exact ⟨‹_›, rfl⟩
   · split at h
     · cases h; right; left; exact ⟨‹_›, rfl⟩
     · split at h
-      · cases h; right; right; exact ⟨‹_›, rfl⟩
-      · cases h
+      · cases h; right; right; left; exact ⟨‹_›, rfl⟩
+      · split at h
+        · cases h; right; right; right; exact ⟨‹_›, rfl⟩
+        · cases h
 
-/-- Only `g` and `h` are reachable by the environment. -/
-theorem ch_reachable {b : BlockId} (h : Mem.Reachable chMem [] b) : b = 0 ∨ b = 1 := by
+/-- Only `g`, `h` and `j` are reachable by the environment. -/
+theorem ch_reachable {b : BlockId} (h : Mem.Reachable chMem [] b) : b = 0 ∨ b = 1 ∨ b = 3 := by
   obtain ⟨⟨blk, hb, -⟩, ⟨blk', hb', hx⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, hs, hi, p, hw, hp⟩⟩ := h
-  · rcases chBlocks_cases hb' with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨-, rfl⟩
+  · rcases chBlocks_cases hb' with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨-, rfl⟩ | ⟨rfl, -⟩
     · exact Or.inl rfl
-    · exact Or.inr rfl
+    · exact Or.inr (Or.inl rfl)
     · cases hx
+    · exact Or.inr (Or.inr rfl)
   · cases hv
-  · rcases chBlocks_cases hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · rcases chBlocks_cases hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · have : i = 0 := by simp [chBlkG] at hi; omega
       subst this
       have : Mem.wholePtr (Mem.getBytes chBlkG 0 8) = some (.blk 1 0) := by decide
       rw [this] at hw; cases hw
       rcases hp with ⟨o, ho⟩ | ⟨_, _, _, ho, -⟩ <;> cases ho
-      exact Or.inr rfl
+      exact Or.inr (Or.inl rfl)
     · have : i = 0 := by simp [chBlkH] at hi; omega
       subst this
-      have : Mem.wholePtr (Mem.getBytes chBlkH 0 8) = none := by decide
+      have : Mem.wholePtr (Mem.getBytes chBlkH 0 8) = some (.blk 3 0) := by decide
       rw [this] at hw; cases hw
+      rcases hp with ⟨o, ho⟩ | ⟨_, _, _, ho, -⟩ <;> cases ho
+      exact Or.inr (Or.inr rfl)
     · cases hs
+    · have : i = 0 := by simp [chBlkJ] at hi; omega
+      subst this
+      have : Mem.wholePtr (Mem.getBytes chBlkJ 0 8) = none := by decide
+      rw [this] at hw; cases hw
 
 /-- Before the unit runs, the image with an exported pointer chain
 satisfies the initial conditions: `g` exported, `h` shared because `g`
-points to it, `k` private. -/
+points to it, `j` shared because `h` points to it, `k` private. -/
 theorem initRel_chain (fs : List (String × Func)) :
-    InitRel { funcs := fs, globals := [chG, chH, chK] } chGenv
+    InitRel { funcs := fs, globals := chGlobals } chGenv
       { stackLo := 4096, globalAddr := chAddr, overhead := fun _ => 16 } chMem chFlat 8192 chTa := by
   constructor
   · intro b hb
     match b, hb with
-    | n + 3, _ => simp [chMem, chBlocks]
+    | n + 4, _ => simp [chMem, chBlocks]
   · intro b hb
     match b, hb with
-    | 0, _ | 1, _ | 2, _ => rfl
-    | n + 3, h => exact absurd h (by simp [chMem])
-  · intro b blk hb; rcases chBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨rfl, rfl, by decide⟩
-  · intro b blk hb; rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    | 0, _ | 1, _ | 2, _ | 3, _ => rfl
+    | n + 4, h => exact absurd h (by simp [chMem])
+  · intro b blk hb
+    rcases chBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨rfl, rfl, by decide⟩
+  · intro b blk hb; rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       exact ⟨_, rfl, by decide, by decide, by decide⟩
-  · intro b blk a hb ha; rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ha <;> rfl
-  · intro b blk hb hx; rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | rfl | cases hx
+  · intro b blk a hb ha
+    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ha <;> rfl
+  · intro b blk hb hx
+    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | rfl | cases hx
   · intro b b' blk blk' a a' hne hb hb' hta hta'
-    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-    rcases chBlocks_cases hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-    simp [chTa] at hta hta' <;> subst hta hta' <;> simp_all [chBlkG, chBlkH, chBlkK]
+    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases chBlocks_cases hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    simp [chTa] at hta hta' <;> subst hta hta' <;> simp_all [chBlkG, chBlkH, chBlkK, chBlkJ]
   · intro b blk a i hb hta hi
-    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [chTa] at hta <;> subst hta <;>
-      simp only [chBlkG, chBlkH, chBlkK] at hi ⊢
+    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [chTa] at hta <;>
+      subst hta <;> simp only [chBlkG, chBlkH, chBlkK, chBlkJ] at hi ⊢
     · refine ⟨(Mem.bytesOf (BitVec.ofNat 64 0x4008)).getD i 0, ?_, hi, _, _, rfl, by decide, rfl, ?_⟩
       · match i, hi with
         | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
       · match i, hi with
         | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
-    · refine ⟨0, ?_, rfl⟩
-      match i, hi with
-      | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+    · refine ⟨(Mem.bytesOf (BitVec.ofNat 64 0x4018)).getD i 0, ?_, hi, _, _, rfl, by decide, rfl, ?_⟩
+      · match i, hi with
+        | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+      · match i, hi with
+        | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
     · match i, hi with
       | 0, _ => exact ⟨7, rfl, rfl⟩
       | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => exact ⟨0, rfl, rfl⟩
+    · refine ⟨0, ?_, rfl⟩
+      match i, hi with
+      | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
   · intro g; constructor
-    · intro b hb; simp only [chGenv] at hb
-      split at hb
-      · cases hb; exact ⟨0x4000, rfl, by simp [chAddr, *]⟩
-      · split at hb
-        · cases hb; exact ⟨0x4008, rfl, by simp [chAddr, *]⟩
-        · split at hb
-          · cases hb; exact ⟨0x4010, rfl, by simp [chAddr, *]⟩
-          · cases hb
+    · intro b hb
+      rcases chGenv_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨_, rfl, rfl⟩
     · intro hg
       simp only [chGenv] at hg; simp only [chAddr]
       split at hg
@@ -883,62 +909,66 @@ theorem initRel_chain (fs : List (String × Func)) :
         · cases hg
         · split at hg
           · cases hg
-          · simp [*]
-  · intro g b hg; simp only [chGenv] at hg
-    split at hg
-    · cases hg; rfl
-    · split at hg
-      · cases hg; rfl
-      · split at hg
-        · cases hg; rfl
-        · cases hg
+          · split at hg
+            · cases hg
+            · simp [*]
+  · intro g b hg
+    rcases chGenv_cases hg with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · intro g hg
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
-    rcases hg with rfl | rfl | rfl
+    simp only [chGlobals, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl | rfl | rfl
     · refine ⟨0, chBlkG, rfl, rfl, rfl, fun i hi => ?_, fun _ => ⟨rfl, rfl, rfl⟩⟩
-      simp only [chBlkG, chG] at hi ⊢
+      simp only [chG] at hi
       match i, hi with
       | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
-    · refine ⟨1, chBlkH, rfl, rfl, rfl, fun i hi => rfl, fun h => by cases h⟩
+    · refine ⟨1, chBlkH, rfl, rfl, rfl, fun i hi => ?_, fun h => by cases h⟩
+      simp only [chH] at hi
+      match i, hi with
+      | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
     · refine ⟨2, chBlkK, rfl, rfl, rfl, fun i hi => ?_, fun h => by cases h⟩
-      simp only [chBlkK, chK] at hi ⊢
+      simp only [chK] at hi
       match i, hi with
       | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
-  · intro g hg; simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
-    rcases hg with rfl | rfl | rfl <;> decide
-  · intro name b hg; simp only [chGenv] at hg
-    split at hg
-    · cases hg; exact ⟨chG, by simp, by simp [chG, *]⟩
-    · split at hg
-      · cases hg; exact ⟨chH, by simp, by simp [chH, *]⟩
-      · split at hg
-        · cases hg; exact ⟨chK, by simp, by simp [chK, *]⟩
-        · cases hg
+    · exact ⟨3, chBlkJ, rfl, rfl, rfl, fun i hi => rfl, fun h => by cases h⟩
+  · intro g hg; simp only [chGlobals, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl | rfl | rfl <;> decide
+  · intro name b hg
+    rcases chGenv_cases hg with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨chG, by simp [chGlobals], rfl⟩
+    · exact ⟨chH, by simp [chGlobals], rfl⟩
+    · exact ⟨chK, by simp [chGlobals], rfl⟩
+    · exact ⟨chJ, by simp [chGlobals], rfl⟩
   · intro n₁ n₂ b h₁ h₂
-    rcases chGenv_cases h₁ with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-    rcases chGenv_cases h₂ with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> first | rfl | cases h
+    rcases chGenv_cases h₁ with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases chGenv_cases h₂ with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> first | rfl | cases h
   · intro b hb
     obtain ⟨blk, hb⟩ := Option.isSome_iff_exists.1 hb
-    rcases chBlocks_cases hb with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+    rcases chBlocks_cases hb with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
     · exact ⟨"g", rfl⟩
     · exact ⟨"h", rfl⟩
     · exact ⟨"k", rfl⟩
+    · exact ⟨"j", rfl⟩
   · intro a h1 h2; simp [chFlat, h1, h2]
   · decide
   · decide
   · intro b blk a hb hta
-    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [chTa] at hta <;> subst hta <;>
-      right <;> decide
+    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [chTa] at hta <;>
+      subst hta <;> right <;> decide
   · intro g; simp [VerifiedCC.Spike.blockAlign]
   · intro b blk hr hb
-    rcases ch_reachable hr with rfl | rfl <;> simp [chMem, chBlocks] at hb <;> subst hb <;> rfl
-  · intro b blk hb; rcases chBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+    rcases ch_reachable hr with rfl | rfl | rfl <;> simp [chMem, chBlocks] at hb <;> subst hb <;> rfl
+  · intro b blk hb; rcases chBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
   · intro b blk hb hx
-    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact .root (g := chG) (by simp) rfl rfl
-    · exact .frag (b' := 0) (blk' := chBlkG) (i := 0) (p := .blk 1 0) (.root (g := chG) (by simp) rfl rfl) rfl
-        (by decide) (by decide) (Or.inl ⟨0, rfl⟩)
+    have hg : ExportReach { funcs := fs, globals := chGlobals } chGenv chMem 0 :=
+      .root (g := chG) (by simp [chGlobals]) rfl rfl
+    have hh : ExportReach { funcs := fs, globals := chGlobals } chGenv chMem 1 :=
+      .frag (b' := 0) (blk' := chBlkG) (i := 0) (p := .blk 1 0) hg rfl (by decide) (by decide) (Or.inl ⟨0, rfl⟩)
+    rcases chBlocks_cases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact hg
+    · exact hh
     · cases hx
+    · exact .frag (b' := 1) (blk' := chBlkH) (i := 0) (p := .blk 3 0) hh rfl (by decide) (by decide)
+        (Or.inl ⟨0, rfl⟩)
   · rfl
   · intro _ _; rfl
 
@@ -953,25 +983,42 @@ theorem chMem_update_h : chMem.update 1 { chBlkH with exposed := true } = chMem 
   · subst_vars; rfl
   · rfl
 
+theorem chMem_update_j : chMem.update 3 { chBlkJ with exposed := true } = chMem := by
+  simp only [Mem.update, chMem]
+  congr 1
+  funext b
+  split
+  · subst_vars; rfl
+  · rfl
+
 /-- Before the unit runs, the environment can follow the chain: it reads
-`h`'s address from `g` (its low byte, 8) and then reads `h`. -/
-theorem chain_env_follows : ∃ m', Mem.EnvAccesses chMem [.read 0x4000 8, .read 0x4008 0] m' := by
+`h`'s address from `g` (its low byte, 8), then `j`'s address from `h` (its
+low byte, `0x18`), and then reads `j`. -/
+theorem chain_env_follows :
+    ∃ m', Mem.EnvAccesses chMem [.read 0x4000 8, .read 0x4008 0x18, .read 0x4018 0] m' := by
   have hpi : Mem.PtrToInt chMem (.blk 1 0) chMem (BitVec.ofNat 64 (0x4008 + 0)) := by
     have := Mem.PtrToInt.blk (m := chMem) (b := 1) (off := 0) (blk := chBlkH) (a := 0x4008) rfl (by decide)
       (.mk (.known rfl rfl rfl) rfl)
     rwa [chMem_update_h] at this
+  have hpj : Mem.PtrToInt chMem (.blk 3 0) chMem (BitVec.ofNat 64 (0x4018 + 0)) := by
+    have := Mem.PtrToInt.blk (m := chMem) (b := 3) (off := 0) (blk := chBlkJ) (a := 0x4018) rfl (by decide)
+      (.mk (.known rfl rfl rfl) rfl)
+    rwa [chMem_update_j] at this
   refine ⟨_, .read ⟨0, chBlkG, 0x4000, chMem, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩,
     .fragLive ⟨chBlkH, rfl, rfl⟩ hpi .nil, Or.inl rfl, .done chMem_closed⟩
     (.read ⟨1, chBlkH, 0x4008, chMem, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩,
-      .other (by intro p i h; cases h) .nil, Or.inl rfl, .done chMem_closed⟩ .nil)⟩
+      .fragLive ⟨chBlkJ, rfl, rfl⟩ hpj .nil, Or.inl rfl, .done chMem_closed⟩
+    (.read ⟨3, chBlkJ, 0x4018, chMem, ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩,
+      .other (by intro p i h; cases h) .nil, Or.inl rfl, .done chMem_closed⟩ .nil))⟩
 
 /-- No live shared block contains `k`'s address. -/
 theorem ch_not_sharedAt_k (b : BlockId) (blk : Block) (base : Nat) : ¬ Mem.SharedAt chMem 0x4010 b blk base := by
   rintro ⟨hb, -, hs, ha, h1, h2⟩
-  rcases chBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
+  rcases chBlocks_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
   · cases ha; simp [chBlkG] at h2
   · cases ha; simp [chBlkH] at h2
   · cases hs
+  · cases ha; simp at h1
 
 /-- But it cannot access the unrelated private global `k`: reading it is a
 contract violation, and no source response accepts it. -/
@@ -983,5 +1030,84 @@ theorem chain_env_private : Mem.EnvBadAccess chMem [.read 0x4010 7] ∧
   | read hr _ =>
     obtain ⟨b, blk, base, -, he, -⟩ := hr
     exact ch_not_sharedAt_k b blk base he
+
+/-! ### Initializer pointers are resolved by symbol -/
+
+/-- In every initial image of the chain program, whatever block
+identifiers `genv` assigns, `g` holds a whole pointer to the block of `h`
+and `h` one to the block of `j`. -/
+theorem chain_points_by_symbol {fs : List (String × Func)} {genv : String → Option BlockId} {L : Layout}
+    {m₀ : Mem} {f₀ : FMem} {sp₀ : Nat} {ta : TA}
+    (h : InitRel { funcs := fs, globals := chGlobals } genv L m₀ f₀ sp₀ ta) :
+    (∃ bg bh blk, genv "g" = some bg ∧ genv "h" = some bh ∧ m₀.blocks bg = some blk ∧
+      ∀ i, i < 8 → blk.contents i = .frag (.blk bh 0) i) ∧
+    (∃ bh bj blk, genv "h" = some bh ∧ genv "j" = some bj ∧ m₀.blocks bh = some blk ∧
+      ∀ i, i < 8 → blk.contents i = .frag (.blk bj 0) i) := by
+  obtain ⟨bg, blkg, hg, hbg, -, hcg, -⟩ := h.declared chG (by simp [chGlobals])
+  obtain ⟨bh, blkh, hh, hbh, -, hch, -⟩ := h.declared chH (by simp [chGlobals])
+  obtain ⟨bj, -, hj, -⟩ := h.declared chJ (by simp [chGlobals])
+  change genv "g" = some bg at hg
+  change genv "h" = some bh at hh
+  change genv "j" = some bj at hj
+  refine ⟨⟨bg, bh, blkg, hg, hh, hbg, fun i hi => ?_⟩, ⟨bh, bj, blkh, hh, hj, hbh, fun i hi => ?_⟩⟩
+  · have := hcg i hi
+    simp only [chG, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hi, Option.map_some,
+      Option.getD_some, InitByte.resolve] at this
+    change (genv "h").map _ = _ at this
+    rw [hh] at this; exact (Option.some.inj this).symm
+  · have := hch i hi
+    simp only [chH, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hi, Option.map_some,
+      Option.getD_some, InitByte.resolve] at this
+    change (genv "j").map _ = _ at this
+    rw [hj] at this; exact (Option.some.inj this).symm
+
+/-- `genv` with the blocks of `h` and `k` swapped. -/
+def swGenv : String → Option BlockId := fun g =>
+  if g = "g" then some 0 else if g = "h" then some 2 else if g = "k" then some 1 else if g = "j" then some 3
+  else none
+
+/-- The image the swap admitted when initializers named raw block
+identifiers: block 0 (`g`) points to block 1, which `swGenv` makes `k`
+(holding 7, shared because `g` points to it, at `0x4008`); block 2 is `h`
+(holding a pointer to `j`, private). -/
+def swMem : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some chBlkG
+      else if b = 1 then some { chBlkK with addr := some 0x4008, exposed := true, shared := true }
+      else if b = 2 then some { chBlkH with addr := none, exposed := false, shared := false }
+      else if b = 3 then some { chBlkJ with addr := none, exposed := false, shared := false }
+      else none,
+    next := 4, clock := 1 }
+
+/-- The swapped image is rejected, for every layout, flat image and
+placement: `g`'s initializer names `h`, which `swGenv` makes block 2, but
+`g`'s block points to block 1. -/
+theorem swapped_image_rejected (fs : List (String × Func)) (L : Layout) (f₀ : FMem) (sp₀ : Nat) (ta : TA) :
+    ¬ InitRel { funcs := fs, globals := chGlobals } swGenv L swMem f₀ sp₀ ta := by
+  intro h
+  obtain ⟨⟨bg, bh, blk, hg, hh, hb, hc⟩, -⟩ := chain_points_by_symbol h
+  cases hg; cases hh; cases hb
+  have := hc 0 (by decide)
+  cases this
+
+/-! ### The end of the chain must be shared -/
+
+/-- The chain image with `j` left private: unrevealed, unexposed, unshared. -/
+def chMemJPriv : Mem :=
+  { chMem with blocks := fun b =>
+      if b = 3 then some { chBlkJ with addr := none, exposed := false, shared := false } else chBlocks b }
+
+/-- An image that leaves `j`, the end of the chain `g → h → j`, unshared
+is rejected before any environment read, for every symbol table, layout,
+flat image and placement: `j` is reachable through `h`, which is shared,
+so `InitRel.closed` requires it to be shared. -/
+theorem chain_end_unshared_rejected (P : Prog) (genv : String → Option BlockId) (L : Layout) (f₀ : FMem)
+    (sp₀ : Nat) (ta : TA) : ¬ InitRel P genv L chMemJPriv f₀ sp₀ ta := by
+  intro h
+  have hr : Mem.Reachable chMemJPriv [] 3 :=
+    ⟨⟨_, rfl, rfl⟩, Or.inr (Or.inr ⟨1, chBlkH, 0, rfl, rfl, rfl, by decide,
+      ⟨.blk 3 0, by decide, Or.inl ⟨0, rfl⟩⟩⟩)⟩
+  have := h.closed 3 _ hr rfl
+  cases this
 
 end VerifiedCC.Spike.Bridge

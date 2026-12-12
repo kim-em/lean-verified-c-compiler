@@ -339,7 +339,11 @@ inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
       PtrAdd m (.amb b₁ b₂ i) k (.blk b₂ k.toNat)
   | ambDown {b₁ b₂ i} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
       PtrAdd m (.amb b₁ b₂ i) k (.blk b₁ ((blk.size : Int) + k).toNat)
-  | addrZero {a} : PtrAdd m (.addr a) 0 (.addr a)
+  /-- Adding zero to a non-null pointer with empty provenance yields it
+  unchanged. Null plus zero has no rule, so it is undefined (C11 6.5.6p8:
+  the null pointer points to no object, so neither operand nor result is
+  in or one past the end of an array object). -/
+  | addrZero {a} : a ≠ 0 → PtrAdd m (.addr a) 0 (.addr a)
 
 /-- The block and offset of a pointer, as far as equality is concerned. -/
 def ptrBlock : Ptr → Option (BlockId × Nat)

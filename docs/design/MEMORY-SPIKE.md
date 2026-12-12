@@ -301,7 +301,11 @@ access to reserved bytes stays UB (`Flat.wrong`).
 The initial source memory is exactly the program's globals (`InitRel`):
 each declared global has a block of its size holding its initializer,
 padded with zero bytes up to the size (static storage is zero-initialised,
-C11 6.7.9p10), at its layout address in flat memory; an exported global is
+C11 6.7.9p10), at its layout address in flat memory. Initializers are
+integer bytes and bytes of the address of a symbol plus an offset
+(`InitByte`); a symbol is resolved through `genv` (`InitByte.resolve`), so
+which block an initializer points to is decided by name, not by the block
+identifiers the loader happened to assign; an exported global is
 shared and exposed, at its layout address, from the start (memory is
 exposed to the environment through exported symbols); `genv` names declared globals only,
 injectively, and there are no other blocks. Every global has a positive size
@@ -322,11 +326,16 @@ exported global through pointers stored whole (`ExportReach`), so a private
 global that no exported global reaches starts unexposed and an
 integer-to-pointer cast cannot find it before the unit has run.
 `initRel_chain` checks both directions on an image with an exported
-global `g` holding a pointer to a private global `h`, and an unrelated
-private global `k`: before the unit runs, the environment can read `h`'s
-address out of `g` and then read `h` (`chain_env_follows`), and reading `k`
-is a contract violation that no source response accepts
-(`chain_env_private`). No ambiguity identifier from `ambNext` on has a pick
+global `g` holding a pointer to a private global `h`, which holds a pointer
+to a private global `j`, and an unrelated private global `k`: before the
+unit runs, the environment can read `h`'s address out of `g`, `j`'s out of
+`h`, and then read `j` (`chain_env_follows`), and reading `k` is a contract
+violation that no source response accepts (`chain_env_private`). Every
+image of this program, whatever identifiers `genv` assigns, has `g`
+pointing to `genv`'s block for `h` and `h` to its block for `j`
+(`chain_points_by_symbol`), so an image with the blocks of `h` and `k`
+swapped under `g`'s pointer is rejected (`swapped_image_rejected`), and so
+is an image leaving `j` unshared (`chain_end_unshared_rejected`). No ambiguity identifier from `ambNext` on has a pick
 recorded (`InitRel.ambFresh`), so an integer-to-pointer cast that yields an
 ambiguous pointer starts unresolved.
 
@@ -630,3 +639,44 @@ Fifth review of the spike (PR #6):
   The bridge relates such a value to the flat word with related bytes.
 * No test checked the initial image with a pointer chain. `initRel_chain`,
   `chain_env_follows` and `chain_env_private` do (*The initial memory*).
+
+Sixth review of the spike (PR #6):
+
+* `InitRel.declared` copied the bytes of `Global.init`, including the raw
+  block identifiers of pointer fragments, into the initial memory, while
+  `genv` could assign those identifiers to any declared globals. Swapping
+  the blocks of `h` and `k` in the chain fixture admitted an image in which
+  `g` points to `k`. Initializers now name pointer targets by symbol
+  (`InitByte.sym name off i`, byte `i` of the address of `name` plus
+  `off`), and `declared` requires each byte of the block to be the
+  initializer byte resolved through `genv` (`InitByte.resolve`).
+  `Global.init` is now a `List InitByte` (integer bytes and symbol bytes;
+  indeterminate initializer bytes are gone: static storage is never
+  indeterminate, C11 6.7.9p10). This changes `bridge`'s and
+  `spike_correct`'s hypothesis `InitRel`; `initRel_example` and
+  `tiny_initRel` are unchanged. `chain_points_by_symbol` and
+  `swapped_image_rejected` check it.
+* `PtrAdd.addrZero` let null plus zero step normally. C11 6.5.6p8 defines
+  `p + 0` only for a pointer into or one past an array object, which the
+  null pointer is not, so the rule now requires a nonzero address and null
+  plus zero is UB (`null_add_zero_no_result`, `null_add_zero_ub`,
+  `null_cast_then_add`). A non-null pointer with empty provenance plus zero
+  is still defined (`addr_add_zero`); by the same paragraph it arguably
+  should not be, which is left to the human. The bridge was unaffected (the
+  source has fewer normal steps).
+* `lone_frag_reads_inconsistent` and `lone_frag_reads_not_envBad` used 1 for
+  the second read, which no single read can see, so they did not show that
+  the pair is what is rejected. They now read 16 and then 24, each feasible
+  on its own (`lone_frag_read_at`, `lone_frag_read_16`,
+  `lone_frag_read_24`), and the pair is rejected both as a normal response
+  and before a later access outside shared memory, which is a violation
+  after one feasible read (`lone_frag_read_then_bad`). (Test only.)
+* The chain fixture had one pointer edge, and `chain_env_follows` read `g`
+  first. It now has two (`g → h → j`), the environment follows both, and an
+  image leaving `j` unshared is rejected by `InitRel` itself, before any
+  environment read (`chain_end_unshared_rejected`). (Test only.)
+* `scope_too_large` proved only the UB predicate. `scope_too_large_only_ub`
+  shows the normal `scope` rule has no successor for the unplaceable size
+  (every step goes to `wrong`), `scope_too_large_step` that the UB step is
+  taken, and `scope_largest_step` and `scope_largest_not_ub` that a size
+  that fits steps normally and is not UB. (Test only.)

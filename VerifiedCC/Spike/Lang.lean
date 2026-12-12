@@ -94,10 +94,29 @@ structure Func where
   exported : Bool := false
   deriving Repr
 
+/-- Initializer bytes of a global (C11 6.7.9p4: the initializer of an
+object with static storage duration is a constant expression; 6.6p9: an
+address constant designates an object of static storage duration). A
+pointer in an initializer names its target by symbol, not by block
+identifier: the loader decides which block a symbol is, so the initial
+memory resolves the name through the symbol table (`InitByte.resolve`). -/
+inductive InitByte where
+  | int (v : BitVec 8)
+  /-- Byte `i` (`i < 8`, little-endian) of the address of symbol `name`
+  plus `off`. -/
+  | sym (name : String) (off : Nat) (i : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The abstract byte an initializer byte denotes, given the blocks of the
+symbols (`none` for an undeclared symbol). -/
+def InitByte.resolve (genv : String → Option BlockId) : InitByte → Option AByte
+  | .int v => some (.int v)
+  | .sym name off i => (genv name).map fun b => .frag (.blk b off) i
+
 structure Global where
   name : String
   size : Nat
-  init : List AByte
+  init : List InitByte
   exported : Bool := false
 
 structure Prog where
