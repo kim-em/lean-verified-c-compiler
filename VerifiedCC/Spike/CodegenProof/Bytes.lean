@@ -233,6 +233,12 @@ theorem loadInt_some {m : DataMem} {A n : Nat} {bs : List (BitVec 8)}
     rw [get_of_byte this, List.getElem?_map, hb]; rfl
   rw [this]; rfl
 
+theorem loadInt_some' {m : DataMem} {a : BitVec 64} {n : Nat} {bs : List (BitVec 8)}
+    (h : Flat.readBytes (byte m) a.toNat n = some bs) :
+    Mem.loadInt m a n = some (Int.ofBytes (bs.map UInt8.ofBitVec)) := by
+  have := loadInt_some h
+  rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at this
+
 theorem mapM_none_of {β : Type} {f : Nat → Option β} {n k : Nat} (hk : k < n) (h : f k = none) :
     (List.range n).mapM f = none := by
   cases hm : (List.range n).mapM f with
@@ -253,6 +259,11 @@ theorem loadInt_none {m : DataMem} {A n : Nat} (hr : Flat.readBytes (byte m) A n
   · have : A + (2 ^ 64 - 1 - A) = 2 ^ 64 - 1 := by omega
     rw [mapM_none_of (k := 2 ^ 64 - 1 - A) (by omega) (by rw [this]; exact get_none_of_byte htop (by omega))]
     rfl
+
+theorem loadInt_none' {m : DataMem} {a : BitVec 64} {n : Nat} (hr : Flat.readBytes (byte m) a.toNat n = none)
+    (htop : byte m (2 ^ 64 - 1) = none) : Mem.loadInt m a n = none := by
+  have := loadInt_none hr htop a.isLt
+  rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at this
 
 theorem sub_toNat_eq (a A : Nat) (ha : a < 2 ^ 64) (hA : A < 2 ^ 64) :
     (BitVec.ofNat 64 a - BitVec.ofNat 64 A).toNat = if A ≤ a then a - A else 2 ^ 64 + a - A := by
