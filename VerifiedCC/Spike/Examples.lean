@@ -15,6 +15,10 @@ one of them would break here:
 
 * returning an exposed `uintptr_t` (`exposed_spike`, `exposed_flat`: the
   same trace on both memory models);
+* returning the address of a local object to the environment
+  (`dangling_return_spike`: not UB, and the dead object is not shared);
+* an environment write to an address guessed from one byte of a pointer is
+  both accepted and a violation (`guess_write_ok`, `guess_write_bad`);
 * copying a pointer through bytes and dereferencing the copy
   (`bytecopy_spike`);
 * reusing a dead stack slot: two objects of a `scope` in a loop get the same
@@ -148,7 +152,7 @@ theorem exposed_spike (fm : FloatModel) : ∃ m, Star (lts fm exposedProg fun _ 
       have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide) (by decide)
       (fun _ => 0x1FE8) (consistent_of rfl (by place) (by place)) rfl)) rfl))) ?_
   refine Star.silent .skipSeq ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
   by_cases h : b = 0
   · subst h; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
@@ -166,6 +170,39 @@ theorem exposed_flat (fm : FloatModel) : Star (Flat.lts fm exposedProg lay) (.wa
   refine Star.silent .skipSeq ?_
   refine Star.silent (.ret (Bridge.FrameMem.refl _ _ _)) ?_
   exact Star.event (.retOut (by simp)) (.refl _)
+
+/-! ### Returning the address of a local object -/
+
+/-- `char *main(void) { char x[8]; return x; }` -/
+def danglingMain : Func := { params := [], body := .scope "x" 8 (.ret (.var "x")), exported := true }
+
+def danglingProg : Prog := { funcs := [("main", danglingMain)], globals := [] }
+
+/-- Returning the address of a local object to the environment is not UB:
+the address is converted while the object is alive (`Step.retTop`), the
+object dies, and the `retOut` event carries the address (the environment
+may discard it). The sharing closure comes after the unwinding, so the
+dead object is not shared. -/
+theorem dangling_return_spike (fm : FloatModel) : ∃ m, Star (lts fm danglingProg fun _ => none)
+    (.wait [] Mem.empty) [.callIn "main" [] [], .retOut 0x1FE8] (.wait [] m) ∧
+    ∀ b blk, m.blocks b = some blk → blk.alive = false ∧ blk.shared = false := by
+  apply Exists.intro
+  refine ⟨?_, ?_⟩
+  · refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
+    refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
+    refine Star.silent (.retTop rfl (by simp) (.ptr (p := .blk 0 0)
+      (.blk (a := 0x1FE8) rfl (by decide) (.mk (.fresh rfl rfl rfl (validAddr_of (fun b' blk' hne hb => by
+        have hne' : b' ≠ 0 := hne; simp [Mem.alloc, Mem.update, Mem.empty, hne'] at hb) (by decide) (by decide)
+        (by decide) (fun _ => 0x1FE8) (consistent_of rfl (by place) (by place)) rfl)) rfl)) .nil)) ?_
+    refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
+    by_cases h : b = 0
+    · subst h; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
+    · simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty, h] at hb
+  · intro b blk hb
+    by_cases h : b = 0
+    · subst h; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
+      exact ⟨rfl, rfl⟩
+    · simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty, h] at hb
 
 /-! ### NaN bits -/
 
@@ -194,7 +231,7 @@ theorem nan_spike (r : BitVec 64) (hr : nanFM.Permitted .div 0 0 r) :
   refine Star.silent .seq ?_
   refine Star.silent (.fop rfl rfl hr) ?_
   refine Star.silent .skipSeq ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   exact Star.event (.retOut (by simp) (.int .nil) (closure_empty)) (.refl _)
 
 /-- Both NaNs are reachable in the source. -/
@@ -213,7 +250,7 @@ theorem nan_folded : Star (lts nanFM (ConstProp.transfProg nanFM nanProg) fun _ 
   refine Star.silent .seq ?_
   refine Star.silent (.assign rfl) ?_
   refine Star.silent .skipSeq ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   exact Star.event (.retOut (by simp) (.int .nil) (closure_empty)) (.refl _)
 
 /-- The flat machine may produce the other NaN too. -/
@@ -246,11 +283,11 @@ theorem callback_spike (fm : FloatModel) : Star (lts fm cbProg fun _ => none) (.
   refine Star.silent .seq ?_
   refine Star.event (.ext rfl .nil (closure_empty)) ?_
   refine Star.event (.callIn (by simp) rfl rfl rfl .nil) ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   refine Star.event (.retOut (by simp) (.int .nil) (closure_empty)) ?_
   refine Star.event (.extRet .nil) ?_
   refine Star.silent .skipSeq ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   exact Star.event (.retOut (by simp) (.int .nil) (closure_empty)) (.refl _)
 
 /-- The same on the flat machine: the callback comes in below the pending
@@ -337,7 +374,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   refine Star.silent .skipLoop ?_
   refine Star.silent (.loopF rfl) ?_
   refine Star.silent .skipSeq ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
   by_cases h0 : b = 0
   · subst h0; simp [freeAll, Cont.scopes, Mem.free, Mem.update, Mem.alloc, Mem.empty] at hb; rw [← hb]
@@ -582,7 +619,7 @@ theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun 
   refine Star.silent (.seq) ?_
   refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide) (exposeFrags_noFrag rfl) rfl))) ?_
   refine Star.silent (.skipSeq) ?_
-  refine Star.silent (.ret rfl) ?_
+  refine Star.silent (.retTop rfl (by simp) (.int .nil)) ?_
   refine Star.event (.retOut (by simp) (.int .nil) (closure_dead fun b blk hb => ?_)) (.refl _)
   by_cases h0 : b = 0
   · subst h0; simp [Mem.alloc, Mem.update, Mem.empty, Mem.commit, Mem.commitAdd, Mem.free, Mem.setBytes, Mem.bumpAmb, freeAll, Cont.scopes] at hb; rw [← hb]
@@ -1241,6 +1278,50 @@ theorem lone_frag_reads_consistent :
       exact .fragLive ⟨privShared, hbs, rfl⟩ hpi .nil
     · rw [hx]; left; rfl
   exact ⟨_, .read r₁ (.read r₂ .nil)⟩
+
+/-! ### A guessed address (seventh review)
+
+The environment reads the lone fragment (the low byte of block 1's
+address, 16) and then writes address 16, guessing that the other bytes are
+zero. Whether that write is inside shared memory depends on the bytes the
+environment never read: if the read revealed block 1 at 16 it is, if at
+`0x110` (the same low byte) it is not. The source has both executions
+(`guess_write_ok`, `guess_write_bad`). That is not an artefact of the
+rules: the source state and the event are the same whichever address the
+target used, and a target that put block 1 at `0x110` and a private object
+at 16 does let the environment corrupt that object, so the source must have
+the violation for that target; it therefore has it for the target that put
+block 1 at 16 too (docs/design/MEMORY-SPIKE.md, *Seventh review*). -/
+
+/-- Address 16 is in block 1 once block 1 is revealed at 16. -/
+theorem fragShared_sharedAt_16 : Mem.SharedAt fragShared 16 1 privShared 16 :=
+  ⟨Bridge.update_self _ _ _, rfl, rfl, rfl, by decide, by decide⟩
+
+/-- Address 16 is in no shared block once block 1 is revealed at `0x110`. -/
+theorem fragSharedAt_110_not_sharedAt_16 (b : BlockId) (blk : Block) (base : Nat) :
+    ¬ Mem.SharedAt (fragSharedAt 0x110) 16 b blk base := by
+  rintro ⟨hb, -, -, ha, h1, h2⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [fragSharedAt, fragMem, Mem.update] at hb; subst hb
+    simp [loneFragBlk] at ha; subst ha; simp [loneFragBlk] at h2
+  · by_cases h1' : b = 1
+    · subst h1'; simp [fragSharedAt, Mem.update] at hb; subst hb
+      simp [privSharedAt] at ha; subst ha; omega
+    · simp [fragSharedAt, fragMem, Mem.update, h0, h1'] at hb
+
+/-- The guessed write is a valid response when the read revealed block 1
+at 16. -/
+theorem guess_write_ok :
+    ∃ m', Mem.EnvAccesses (fragMem loneFragBlk) [.read 8 16, .write 16 7] m' :=
+  ⟨_, .read (lone_frag_read_at 16 (by decide) (by decide) (by decide)) (.write fragShared_sharedAt_16 .nil)⟩
+
+/-- And a contract violation when it revealed block 1 at `0x110`, whose low
+byte is also 16. -/
+theorem guess_write_bad : Mem.EnvBadAccess (fragMem loneFragBlk) [.read 8 16, .write 16 7] := by
+  have h : lowByte 0x110 = 16 := by decide
+  have hr := lone_frag_read_at 0x110 (by decide) (by decide) (by decide)
+  rw [h] at hr
+  exact .read hr (.writeBad fragSharedAt_110_not_sharedAt_16)
 
 /-! ### Word-wise copies keep initialised bytes -/
 

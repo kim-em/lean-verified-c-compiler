@@ -53,8 +53,10 @@ by Mem.lean itself, and is replaced here by a change the proof survives
 
 ## Mutations and results
 
-Run of 2026-12-12 (`scripts/mutation-check.sh -j 4 --full`): 19/19
-killed by their named test; 51 s without `--full`, 210 s with it. The
+Run of 2026-12-12 (`scripts/mutation-check.sh -j 4`): 22/22 killed by
+their named test, in 50 s. The last column comes from `--full` runs (210 s
+for the first 19; the three review-7 mutations were run with `--full`
+separately). The
 last column is what else rejects the mutant in a full build: "none" means
 only the named test (and the tests in the same file) catches it, so the
 test is the only thing standing between that bug and the semantics.
@@ -69,6 +71,9 @@ test is the only thing standing between that bug and the semantics.
 | `mem-observe` | Mem | `observe` records nothing | SemTests `observed_eq_constrains` | Bridge/Proof |
 | `lang-scope` | Lang | `Step.scope`: placement premise weakened to `… ∨ True` | SemTests `huge_scope_only_ub` | Bridge/Proof |
 | `lang-readok` | Lang | `ReadOK`: read need not see the source's byte (`… ∨ True`) | SemTests `env_read_sees_byte` | Bridge/Access |
+| `mem-commit` | Mem | `commit` records no pick (review 7) | SemTests `amb_copy_sub_only_ub` | none |
+| `mem-bumpamb` | Mem | `bumpAmb`: casts get no fresh ambiguity identifier (review 7) | SemTests `amb_recast_sub` | none |
+| `lang-ret-order` | Lang | `Step.retTop`: objects die before the value is converted (review 7) | SemTests `ret_local_top` | Bridge/Proof, ConstPropProof |
 | `x64-stackop` | X64 | `StackOp`: every other operation is a stack access | TargetTests `add_not_stackInstr` | Guard |
 | `x64-onstack` | X64 | `OnStack`: any base register | Guard `load_guard_stuck` | TargetTests |
 | `x64-call-explicit` | X64 | `ImplicitStackFault`: any fault of `call` | Guard `callMem_load_stuck` | none |

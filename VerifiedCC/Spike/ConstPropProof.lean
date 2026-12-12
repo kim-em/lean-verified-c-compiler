@@ -253,6 +253,18 @@ theorem StackRel.noInt' {stk' stk} (h : StackRel fm stk' stk) :
     · intro h; exact (h _ _ _ _ rfl).elim
     · simp
 
+theorem StackRel.isInt {stk' stk} (h : StackRel fm stk' stk) :
+    (∃ x k env s, stk' = .internal x k env :: s) → (∃ x k env s, stk = .internal x k env :: s) := by
+  rintro ⟨x, k, env, s, rfl⟩
+  cases h with
+  | cons hf _ => cases hf; exact ⟨_, _, _, _, rfl⟩
+
+theorem StackRel.isInt' {stk' stk} (h : StackRel fm stk' stk) :
+    (∃ x k env s, stk = .internal x k env :: s) → (∃ x k env s, stk' = .internal x k env :: s) := by
+  rintro ⟨x, k, env, s, rfl⟩
+  cases h with
+  | cons hf _ => cases hf; exact ⟨_, _, _, _, rfl⟩
+
 theorem rel_run {ae s s' ae' k' k env stk' stk m} (h : transf fm ae s = (s', ae')) (hA : Agree env ae)
     (hK : ContRel fm ae' k' k) (hS : StackRel fm stk' stk) :
     StateRel fm (.run s' k' env stk' m) (.run s k env stk m) := by
@@ -505,10 +517,15 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
     | ret e =>
       simp only [transf] at hst hK
       cases hst with
-      | ret hv =>
+      | ret hv hint =>
         refine ⟨_, .ret hS, ?_⟩
         rw [hK.scopes]
-        exact .ret (by rwa [evalExpr_simp hA] at hv)
+        exact .ret (by rwa [evalExpr_simp hA] at hv) (hS.isInt hint)
+      | retTop hv hni ha =>
+        refine ⟨_, .ret hS, ?_⟩
+        rw [hK.scopes]
+        exact .retTop (by rwa [evalExpr_simp hA] at hv) (hS.noInt hni) ha
+      | retTopUB hv hni ha => exact ⟨_, .wrong, .retTopUB (by rwa [evalExpr_simp hA] at hv) (hS.noInt hni) ha⟩
       | memUB h => exact ⟨_, .wrong, .memUB (by simpa [MemOpUndefined, evalExpr_simp hA] using h)⟩
       | _ => junk
 
@@ -653,7 +670,9 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     | ret e =>
       simp only [transf]
       cases hst with
-      | ret hv => exact ⟨_, _, .ret (by rwa [evalExpr_simp hA])⟩
+      | ret hv hint => exact ⟨_, _, .ret (by rwa [evalExpr_simp hA]) (hS.isInt' hint)⟩
+      | retTop hv hni ha => exact ⟨_, _, .retTop (by rwa [evalExpr_simp hA]) (hS.noInt' hni) ha⟩
+      | retTopUB hv hni ha => exact ⟨_, _, .retTopUB (by rwa [evalExpr_simp hA]) (hS.noInt' hni) ha⟩
       | memUB h => exact ⟨_, _, .memUB (by simpa [MemOpUndefined, evalExpr_simp hA] using h)⟩
       | _ => junk
 
