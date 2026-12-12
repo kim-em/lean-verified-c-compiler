@@ -25,7 +25,14 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
 * `huge_scope_only_ub` (`Step.scope`): the only step of a scope whose
   object cannot be placed is to UB;
 * `env_read_sees_byte` (`ReadOK`): an environment read of a shared
-  integer byte sees that byte.
+  integer byte sees that byte;
+* `amb_copy_sub_only_ub` (`commit`, `norm`): once a dereference through one
+  copy of an ambiguous pointer has picked the second block, subtracting
+  through another copy has no normal successor; `amb_recast_sub` (`bumpAmb`):
+  a second cast of the same integer is a fresh ambiguity, and subtracting
+  from it still picks the first block;
+* `ret_local_top` (`Step.retTop`): returning the address of a local object
+  to the environment converts it while the object is alive.
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -125,5 +132,128 @@ theorem env_read_sees_byte (m' : Mem) : ¬ Mem.ReadOK oneByte 8 6 m' := by
       cases hn
       simp [Mem.intByte, oneByteBlk] at hv
   · simp [oneByte, h0] at hb
+
+/-! ### The ambiguity invariant (docs/design/MEMORY-SPIKE.md, *First use picks one*) -/
+
+/-- Two live exposed 8-byte objects, `A` (block 0) at 8 and `B` (block 1)
+right after it at 16, each holding zeros. -/
+def ambBlk (a : Nat) : Block :=
+  { size := 8, contents := fun _ => .int 0, alive := true, addr := some a, exposed := true, born := 0,
+    died := none }
+
+def ambMem : Mem :=
+  { blocks := fun b => if b = 0 then some (ambBlk 8) else if b = 1 then some (ambBlk 16) else none,
+    next := 2, clock := 2 }
+
+theorem ambMem_cand (b : BlockId) (blk : Block) (a : Nat) (m : Mem) (hm : m.blocks = ambMem.blocks)
+    (h : Mem.Cand m 16 b blk a) : (b = 0 ∧ a = 8) ∨ (b = 1 ∧ a = 16) := by
+  obtain ⟨hb, -, -, ha, h1, h2⟩ := h
+  rw [hm] at hb
+  by_cases h0 : b = 0
+  · subst h0; simp [ambMem] at hb; subst hb; simp [ambBlk] at ha; exact Or.inl ⟨rfl, ha.symm⟩
+  · by_cases h1' : b = 1
+    · subst h1'; simp [ambMem] at hb; subst hb; simp [ambBlk] at ha; exact Or.inr ⟨rfl, ha.symm⟩
+    · simp [ambMem, h0, h1'] at hb
+
+/-- Casting 16, the end of `A` and the start of `B`, is ambiguous, with
+the fresh identifier `ambNext`. -/
+theorem amb_cast (m : Mem) (hm : m.blocks = ambMem.blocks) : Mem.IntToPtr m 16 (.amb 0 1 m.ambNext) :=
+  .two (blk₁ := ambBlk 8) (blk₂ := ambBlk 16) (a₁ := 8) (a₂ := 16)
+    (by refine ⟨?_, rfl, rfl, rfl, by decide, by decide⟩; rw [hm]; rfl)
+    (by refine ⟨?_, rfl, rfl, rfl, by decide, by decide⟩; rw [hm]; rfl) rfl rfl
+
+/-- Locals holding two copies `p` and `q` of the ambiguous pointer of the
+first cast (identifier 0): `q := p` copies the value, identifier included. -/
+def env0 : Locals := fun _ => .undef
+
+def ambEnv : Locals := fun x => if x = "p" ∨ x = "q" then .ptr (.amb 0 1 0) else .undef
+
+/-- `ambMem` after the first cast (`bumpAmb`) and a dereference through `p`,
+which picked `B` for identifier 0. -/
+def ambPicked : Mem := ambMem.bumpAmb.commit (.amb 0 1 0) true
+
+/-- The first cast, then `q := p`, give `ambEnv`. -/
+theorem amb_cast_copy (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) :
+    Step fm P genv (.run (.intToPtr "p" (.const 16)) k env0 stk ambMem) none
+      (.run .skip k (env0.set "p" (.ptr (.amb 0 1 0))) stk ambMem.bumpAmb) ∧
+    Step fm P genv (.run (.assign "q" (.var "p")) k ((env0.set "p" (.ptr (.amb 0 1 0))))
+      stk ambMem.bumpAmb) none (.run .skip k ambEnv stk ambMem.bumpAmb) := by
+  refine ⟨.intToPtr rfl (amb_cast ambMem rfl), ?_⟩
+  have : ((env0.set "p" (.ptr (.amb 0 1 0))).set "q" (.ptr (.amb 0 1 0))) = ambEnv := by
+    funext x; simp only [Locals.set, ambEnv, env0]; split <;> split <;> simp_all
+  rw [← this]
+  exact .assign rfl
+
+/-- Dereferencing `p` reads `B`'s first byte and records the pick of `B`. -/
+theorem amb_deref (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont) (stk : List Frame) :
+    Step fm P genv (.run (.load "c" .u8 (.var "p")) k ambEnv stk ambMem.bumpAmb) none
+      (.run .skip k (ambEnv.set "c" (.int 0)) stk ambPicked) :=
+  .load rfl (.mk (b := 1) (off := 0) (blk := ambBlk 16) (.amb rfl rfl (by decide)) rfl
+    (.int (bs := [.int 0]) (by decide) (.other (fun _ _ h => by cases h) .nil) rfl))
+
+/-- After that, `q - 1` has no normal successor: the copy shares the pick,
+so it is the start of `B`, and moving before it is undefined. -/
+theorem amb_copy_sub_only_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) (e : Option Event) (s : State) :
+    Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const (-1))) k ambEnv stk ambPicked) e s → s = .wrong := by
+  intro h
+  cases h with
+  | memUB => rfl
+  | condUB hs => rcases hs with hs | hs <;> cases hs
+  | ptrAdd hp hn hadd =>
+    simp only [evalPtr, evalExpr, ambEnv] at hp; cases hp
+    simp only [evalInt, evalExpr] at hn; cases hn
+    have hnorm : ambPicked.norm (.amb 0 1 0) = .blk 1 0 := by
+      simp [Mem.norm, ambPicked, Mem.commit, Mem.bumpAmb, ambMem]
+    rw [hnorm] at hadd
+    cases hadd with
+    | blk _ _ h0 _ => exact absurd h0 (by decide)
+
+/-- A second cast of 16, after the pick, is a fresh ambiguity (identifier
+1), and subtracting one from it picks `A`: one before its end. -/
+theorem amb_recast_sub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) :
+    Step fm P genv (.run (.intToPtr "p2" (.const 16)) k ambEnv stk ambPicked) none
+      (.run .skip k (ambEnv.set "p2" (.ptr (.amb 0 1 1))) stk ambPicked.bumpAmb) ∧
+    Step fm P genv (.run (.ptrAdd "r" (.var "p2") (.const (-1))) k (ambEnv.set "p2" (.ptr (.amb 0 1 1))) stk
+        ambPicked.bumpAmb) none
+      (.run .skip k ((ambEnv.set "p2" (.ptr (.amb 0 1 1))).set "r" (.ptr (.blk 0 7))) stk
+        (ambPicked.bumpAmb.commitAdd (.amb 0 1 1) (-1 : BitVec 64).toInt)) := by
+  refine ⟨.intToPtr rfl (amb_cast ambPicked rfl), ?_⟩
+  have hnorm : ambPicked.bumpAmb.norm (.amb 0 1 1) = .amb 0 1 1 := by
+    simp [Mem.norm, ambPicked, Mem.commit, Mem.bumpAmb, ambMem, Mem.aliveB, ambBlk]
+  have := Step.ptrAdd (fm := fm) (P := P) (genv := genv) (x := "r") (e₁ := .var "p2") (e₂ := .const (-1)) (k := k)
+    (env := ambEnv.set "p2" (.ptr (.amb 0 1 1))) (stk := stk) (m := ambPicked.bumpAmb) (p := .amb 0 1 1)
+    (n := -1) (p' := .blk 0 7) (by simp [evalPtr, evalExpr, Locals.set]) rfl
+    (by rw [hnorm]; exact .ambDown (blk := ambBlk 8) rfl rfl (by decide) (by decide))
+  exact this
+
+/-! ### Returning the address of a local object -/
+
+/-- Returning `x`, the address of the object of the enclosing `scope`, to
+the environment: the address is converted while the object is alive, then
+the object dies. -/
+theorem ret_local_top (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) :
+    ∃ m' i, Step fm P genv
+      (.run (.ret (.var "x")) (.endScope 0 .stop) (fun _ => .ptr (.blk 0 0)) [] (Mem.empty.alloc 8).1) none
+      (.ret (.int i) [] m') := by
+  let m := (Mem.empty.alloc 8).1
+  have hb : m.blocks 0 = some (liveBlk) := rfl
+  have hc : Mem.Consistent m (fun _ => 8) := by
+    refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, by simp [m, Mem.alloc, Mem.update, Mem.empty]⟩
+    · by_cases h0 : b = 0
+      · subst h0; rw [hb] at h; cases h; simp [blockAlign, liveBlk]
+      · simp [m, Mem.alloc, Mem.update, Mem.empty, h0] at h
+    · by_cases h0 : b = 0
+      · have h0' : b' ≠ 0 := fun e => hne (h0.trans e.symm)
+        simp [m, Mem.alloc, Mem.update, Mem.empty, h0'] at h'
+      · simp [m, Mem.alloc, Mem.update, Mem.empty, h0] at h
+  have hva : Mem.ValidAddr m 0 liveBlk 8 := by
+    refine ⟨by decide, by decide, by decide, fun b' blk' a' hne h' _ _ => ?_, _, hc, rfl⟩
+    have hne' : b' ≠ 0 := hne
+    simp [m, Mem.alloc, Mem.update, Mem.empty, hne'] at h'
+  exact ⟨_, _, .retTop rfl (by simp) (.ptr (p := .blk 0 0) (.blk hb (by decide)
+    (.mk (blk := { liveBlk with addr := some 8 }) (.fresh hb rfl rfl hva) (by simp [Mem.update]))) .nil)⟩
 
 end VerifiedCC.Spike.SemTests

@@ -86,7 +86,13 @@ process image matching the unit, the initial machine state satisfies the
 loader assumption `Loaded`, and the initial machine memory is the flat
 memory `f₀` of an initial state related by `InitRel` to the source memory
 `m₀` (with stack pointer `I.top`, and the flat layout `L` that code
-generation uses), then the machine refines the original program `P`. -/
+generation uses), then the machine refines the original program `P`.
+
+As for every refinement here, a behaviour in which the environment breaks
+its contract permits anything after it. That includes an environment that
+accesses an address it guessed from bytes of a pointer it only partly read:
+the source has an execution in which the guess misses, whatever the target
+did (docs/design/MEMORY-SPIKE.md, *Guessed addresses*). -/
 theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
     (hc : compile (ConstProp.transfProg fm P) globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)

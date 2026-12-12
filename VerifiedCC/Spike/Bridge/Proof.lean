@@ -443,11 +443,24 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
       | some v =>
         have hvw := evalExpr_rel hE e v hv
         have hfr := hK.frame
-        obtain ⟨hI', hle⟩ := freeScopes k hK (hI.frameMem (hfr.2.2.2.2.mono (Nat.le_refl _) hfr.2.2.1) hfm)
-          hsp hS.le
-        rw [hK.base_eq]
-        exact Or.inr ⟨_, .ret hI' (hK.aligned hsp) (hle.globOK hG) (hle.valRel hvw)
-          (hle.stackRel hS (Nat.le_refl _)), .ret hv⟩
+        have hIf := hI.frameMem (hfr.2.2.2.2.mono (Nat.le_refl _) hfr.2.2.1) hfm
+        by_cases hint : ∃ x k' env' s, stk = .internal x k' env' :: s
+        · obtain ⟨hI', hle⟩ := freeScopes k hK hIf hsp hS.le
+          rw [hK.base_eq]
+          exact Or.inr ⟨_, .ret hI' (hK.aligned hsp) (hle.globOK hG) (hle.valRel hvw)
+            (hle.stackRel hS (Nat.le_refl _)), .ret hv hint⟩
+        · -- Returning to the environment: convert before the objects die.
+          have hni : ∀ x k' env' s, stk ≠ .internal x k' env' :: s := fun x k' env' s h => hint ⟨x, k', env', s, h⟩
+          by_cases hex : ∃ m₁ i, ToAbi m [v] m₁ [i]
+          · obtain ⟨m₁₀, i₀, h₀⟩ := hex
+            obtain ⟨hu, hl⟩ := toAbi_spec h₀
+            obtain ⟨m₁, hab, hI₁, hg₁⟩ := Inv.toAbi_exists [v] _ hIf (.cons hvw .nil) hu hl
+            obtain ⟨hI', hle⟩ := freeScopes k ((hg₁.memLe ta 0).contRel hK (Nat.zero_le _)) hI₁ hsp hS.le
+            have hle' := (hg₁.memLe ta _).trans hle
+            rw [hK.base_eq]
+            exact Or.inr ⟨_, .ret hI' (hK.aligned hsp) (hle'.globOK hG) (show ValRel ta _ (.int _) _ from rfl)
+              (hle'.stackRel hS (Nat.le_refl _)), .retTop hv hni hab⟩
+          · exact Or.inl (silent_ub (.retTopUB hv hni hex))
   | ext x g args =>
     cases hst with
     | ext =>

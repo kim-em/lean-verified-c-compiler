@@ -232,6 +232,38 @@ read of 1 from the low byte of a pointer to an aligned block is rejected
 (`lone_frag_read_misaligned`); two reads that agree are accepted
 (`lone_frag_reads_consistent`).
 
+*Guessed addresses.* A read of one fragment byte fixes the whole address
+of the pointer's block in the source execution, but the trace records only
+the byte. An environment that then accesses an address it computed from
+bytes it never read (it read the low byte 16 of a pointer and writes
+address 16, guessing the other bytes are zero) is inside shared memory in
+the source executions that revealed the block at 16 and outside it in
+those that revealed it at `0x110`, so the response is both accepted and a
+contract violation from the same source state (`guess_write_ok`,
+`guess_write_bad`). This is a limit of refinement over these traces, not
+of the rules: the source state and the event are the same whichever
+address the target used, and a target that put the block at `0x110` and a
+private object at 16 does let the environment overwrite that object, so the
+source must have the violation for that target, hence for every target.
+The theorems' guarantee therefore covers environments whose accesses are
+inside shared memory under every placement consistent with what they have
+observed, as an environment that reads a whole pointer before using it is
+(its eight reads pin the address). An environment that guesses, and is
+lucky, is treated as one that broke its contract: in C terms, its access
+is undefined in some execution the unspecified placement allows (*Seventh
+review*).
+
+*Returning to the environment* (`Step.retTop`, `Step.retOut`). A `return`
+from an activation that returns to the environment converts the value to
+its ABI bits (`ToAbi`) while the activation's objects are still alive, and
+only then ends their lifetimes; the sharing closure is taken after the
+unwinding (`retOut`), so a dead object is not shared. Returning the address
+of a local object is thus defined: the environment receives a dangling
+address, which it may discard (`dangling_return_spike`, `ret_local_top`).
+Returning an indeterminate value, including a pointer to an object that
+died before the `return`, is undefined (`Step.retTopUB`). Returning into
+the unit (`Step.ret`) passes the value on unconverted.
+
 At every transfer of control to the environment,
 everything reachable from the passed values, from the exposed blocks and
 from shared memory is shared, and exposed (`ExposeClosure`).
@@ -689,3 +721,62 @@ Sixth review of the spike (PR #6):
   (every step goes to `wrong`), `scope_too_large_step` that the UB step is
   taken, and `scope_largest_step` and `scope_largest_not_ub` that a size
   that fits steps normally and is not UB. (Test only.)
+
+Seventh review of the spike (PR #6):
+
+* With the lone fragment of `loneFragBlk`, the response `[read 8 16,
+  write 16 7]` is both valid (the read revealed block 1 at 16, and the
+  write hits it) and a contract violation (the read revealed it at `0x110`,
+  with the same low byte, and the write misses), so `Beh.Improves` can use
+  the violation to excuse the continuation of a target that put block 1 at
+  16. Not fixed, and not fixable by changing which source derivations
+  exist: the source state and the event are the same for a target that put
+  block 1 at 16 and one that put it at `0x110` (with, say, a private object
+  at 16, or reserved stack bytes there; the environment chooses the stack
+  pointer it calls in with, so the same source state is reached with both
+  layouts). The second target really lets the environment overwrite the
+  private object (or its own frame), so the source must have the violation
+  from that state (the bridge, `Inv.envAccess` and `Inv.envBadAccess`, uses
+  it); then the first target can use it too. The suggested rules (a
+  violation only when the access is outside shared memory under every
+  placement consistent with the constraints, or only when no derivation of
+  the prefix accepts it) remove that violation, and so make `bridge` and
+  `spike_correct` false for the second target. Making the read's address
+  choice deterministic for a placement fixed earlier (at allocation, say)
+  only moves the choice: the source still has one execution with each
+  placement, and `Beh.Improves` may still pick the one that disagrees with
+  the target. The guarantee
+  is stated instead (*Guessed addresses*): it covers environments whose
+  accesses are inside shared memory under every placement consistent with
+  what they observed. `guess_write_ok` and `guess_write_bad` check that
+  both derivations exist. A semantics that accepted such a response only
+  when no derivation is a violation (and otherwise only the violation)
+  would give the same guarantee with a single outcome per response; that
+  is left to a human decision.
+* An exported function returning the address of a local object (`return
+  x;` inside `x`'s scope) went wrong: `Step.ret` ended the object's
+  lifetime before `retOut` converted the pointer, and `ToAbi` of a dead
+  pointer has no result, so `retOutUB` made the source UB even if the
+  caller discarded the result. `Step.ret` is now for returns into the unit
+  only; a return to the environment (`Step.retTop`) converts the value
+  while the objects are alive, then ends their lifetimes, and `retOut`
+  takes the sharing closure after the unwinding (*Returning to the
+  environment*; `Step.retTopUB` for an indeterminate value).
+  `dangling_return_spike` checks the trace `callIn main, retOut 0x1FE8`
+  and that the dead object is not shared; `ret_local_top` checks the step.
+  The bridge converts with the target address before freeing the frame;
+  constant propagation passes the new rules through. The closure's root is
+  now the converted integer, not the pointer: every block a pointer
+  designates is exposed by then (`ToAbi` exposes its block; both
+  candidates of an ambiguous pointer were exposed when it was cast), so
+  the shared set is unchanged under the current rule that exposed blocks
+  are shared at handoffs (argued, not proved; if that rule changes, the
+  pointer must stay a root).
+* No test checked the ambiguity invariant across copies. `amb_cast_copy`
+  casts 16, the end of `A` and the start of `B` (both live and exposed),
+  and copies the result; `amb_deref` dereferences one copy, picking `B`;
+  `amb_copy_sub_only_ub` shows that subtracting one through the other copy
+  then has no normal successor; `amb_recast_sub` shows that a second cast
+  of 16 is a fresh ambiguity and subtracting one from it picks `A`
+  (`Spike/SemTests.lean`; mutations `mem-commit`, `mem-bumpamb`, and
+  `lang-ret-order` for the return rule). (Test only.)

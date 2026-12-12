@@ -439,8 +439,24 @@ inductive Step : State → Option Event → State → Prop
       vs.length = fn.params.length →
       Step (.run (.call x f args) k env stk m) none
         (.run fn.body .stop (bindParams fn.params vs) (.internal x k env :: stk) m)
-  | ret {e k env stk m v} : evalExpr env e = some v →
+  /-- Returning into the unit: the activation's objects die; the value is
+  passed on as it is (a pointer to one of them is now dangling). -/
+  | ret {e k env stk m v} : evalExpr env e = some v → (∃ x k' env' stk', stk = .internal x k' env' :: stk') →
       Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))
+  /-- Returning to the environment: the value is converted to its ABI bits
+  (`ToAbi`, exposing a pointer's block) while the activation's objects are
+  still alive, and only then do their lifetimes end. So returning the
+  address of a local object is defined (the environment receives a dangling
+  address, which it may discard); using that address is the environment's
+  business. The sharing closure is taken by `retOut`, after the unwinding,
+  so the dead object is not shared. -/
+  | retTop {e k env stk m v m₁ i} : evalExpr env e = some v → (∀ x k' env' stk', stk ≠ .internal x k' env' :: stk') →
+      ToAbi m [v] m₁ [i] → Step (.run (.ret e) k env stk m) none (.ret (.int i) stk (freeAll m₁ k.scopes))
+  /-- Returning an indeterminate value to the environment is undefined,
+  including a pointer to an object whose lifetime ended before the
+  `return` (its value is indeterminate, C11 6.2.4p2). -/
+  | retTopUB {e k env stk m v} : evalExpr env e = some v → (∀ x k' env' stk', stk ≠ .internal x k' env' :: stk') →
+      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.run (.ret e) k env stk m) none .wrong
   | retInternal {v x k env stk m} : Step (.ret v (.internal x k env :: stk) m) none
       (.run .skip k (env.set x v) stk m)
   /-- A call with an unknown callee, wrong arity, or an undefined argument. -/
@@ -461,10 +477,15 @@ inductive Step : State → Option Event → State → Prop
       Mem.EnvAccesses m acc m' →
       Step (.wait stk m) (some (.callIn f args acc))
         (.run fn.body .stop (bindParams fn.params (args.map .int)) stk m')
+  /-- Handing the returned value to the environment, and the sharing
+  closure. A `return` statement has already converted the value
+  (`retTop`), and falling off the end returns `0`, so `ToAbi` is the
+  identity here. -/
   | retOut {v stk m m₁ i m'} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       ToAbi m [v] m₁ [i] → Mem.ExposeClosure [v] m₁ m' →
       Step (.ret v stk m) (some (.retOut i)) (.wait stk m')
-  /-- Returning an indeterminate value to the environment is undefined. -/
+  /-- Returning an indeterminate value to the environment is undefined
+  (not reached: `retTopUB` comes first). -/
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
   /-- An environment that reads or writes outside shared memory (its first
