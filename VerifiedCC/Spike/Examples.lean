@@ -453,6 +453,14 @@ theorem exposeFrags_noFrag {m : Mem} : ∀ {bs : List AByte}, bs.all (fun x => !
     simp only [List.all_cons, Bool.and_eq_true] at h
     exact .other (fun p i hx => by subst hx; simp [isFrag] at h) (exposeFrags_noFrag h.2)
 
+/-- Bytes with no pointer fragment are revealed as they are. -/
+theorem revealFrags_noFrag {m : Mem} : ∀ {bs : List AByte}, bs.all (fun x => !isFrag x) = true →
+    Mem.RevealFrags m bs m
+  | [], _ => .nil
+  | x :: bs, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    exact .other (fun p i hx => by subst hx; simp [isFrag] at h) (revealFrags_noFrag h.2)
+
 /-- `long main(void) { long a; long *z; a = (long)&a;` (the object holds a
 pointer to itself) `for (i < 8) ((unsigned char *)&z)[i] = ((unsigned char *)&a)[i];
 *(long *)z = 42; return a; }`, unrolled. The byte reads expose `a`; the
@@ -621,7 +629,7 @@ theorem bytecopy_spike (fm : FloatModel) : ∃ m, Star (lts fm bytecopyProg fun 
   refine Star.silent (.store rfl rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)) ?_
   refine Star.silent (.skipSeq) ?_
   refine Star.silent (.seq) ?_
-  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.ptrInts rfl (exposeFrags_noFrag rfl) rfl
+  refine Star.silent (.load rfl (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.ptrInts rfl (revealFrags_noFrag rfl) rfl
     (.one (b := 0) (a := 0x1FE8) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ fun b' blk' a' hc => by
       obtain ⟨hb, -, he, -⟩ := hc
       by_cases h0 : b' = 0

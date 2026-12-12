@@ -176,8 +176,10 @@ Bytes are `undef`, `int v`, or `frag p i` (byte `i` of pointer `p`).
   that needs its object is undefined.
 * A non-character (word) read containing an indeterminate byte yields a
   partly indeterminate value, `Val.mixed bs`, which carries its eight bytes
-  read as integers (integer bytes and the bytes of exposed live pointer
-  fragments are kept, the others are indeterminate; `Mem.intAByte`). Like
+  read as integers (integer bytes and the bytes of live pointer fragments,
+  whose blocks the read revealed, are kept, the others are indeterminate;
+  `Mem.intAByte`; a read as an integer exposes those blocks, a read as a
+  pointer does not, *Pointers through bytes*). Like
   an indeterminate value it may only be stored, and storing it as a word
   writes the bytes back unchanged (as a character, its low byte), so a
   word-wise copy of a partly uninitialised object keeps its initialised
@@ -208,7 +210,18 @@ The spike follows TS 6010 PNVI-ae-udi here, deliberately:
   not one pointer's fragments in order) gets its provenance as by an
   integer-to-pointer cast of the integer they spell (`Decode.ptrInts`,
   `IntToPtr`): the exposed live block containing the address, or the
-  user-disambiguation ambiguity, or empty provenance.
+  user-disambiguation ambiguity, or empty provenance;
+* that pointer-typed load itself exposes nothing (twentieth review). The
+  fragments among its bytes stand for their integer value, so their blocks
+  get an address (`RevealFrags`: revealed, not exposed), and the cast
+  finds only blocks exposed *before* the load, by a character (or integer)
+  read of the representation or a pointer-to-integer cast. Overwriting one
+  byte of a stored pointer to an unexposed object and reloading it gives no
+  access to the object (`overwrite_reload_no_access`); a byte-wise copy
+  through `unsigned char` reads exposes the object first, so its reload
+  does (`bytecopy_reload_access`). The same holds when some of the bytes
+  are indeterminate (`Decode.ptrIndet`: a partly indeterminate value,
+  exposing nothing).
 
 So the provenance a byte-wise copy ends up with need not be the original's.
 Example: exposed blocks `A` and `B`, with `B` starting where `A` ends. Copy
@@ -994,3 +1007,41 @@ Twelfth review of the spike (PR #6), source side:
   `∀ v ∈ vs, True` and `True`. Every source-side mutation (`mem-*`,
   `lang-*`) was run with `--keep` and its failure inspected; the kind of
   failure is recorded per mutation in `docs/design/MUTATIONS.md`.
+
+Twentieth review of the spike, source side:
+
+* A pointer-typed load of bytes that were not one pointer's fragments in
+  order (`Decode.ptrInts`) exposed the blocks of the fragments among them
+  (`ExposeFrags`) before the integer-to-pointer conversion, so storing one
+  byte over a stored pointer to an unexposed object, without reading the
+  representation, and reloading it as a pointer gave a usable pointer to
+  that object. TS 6010 PNVI-ae-udi exposes an object when its address is
+  cast to an integer or its representation bytes are read as integers,
+  before the reassembled pointer is formed, not as a side effect of
+  forming it. Decision: the pointer-typed load only reveals the fragments'
+  blocks (`Mem.RevealPtr`, `Mem.RevealFrags`, new in `Spike/Mem.lean`:
+  `Reveal` without `Expose`), so the bytes have their integer value and
+  the cast finds only blocks exposed before the load. Definition changes
+  (human review): `Decode.ptrInts` takes `RevealFrags` instead of
+  `ExposeFrags`; `Decode.indet` is now for non-pointer chunks only
+  (premise `c ≠ .ptr`, was `c = .ptr → wholePtr bs = none`), and the new
+  `Decode.ptrIndet` covers a pointer-typed load of non-whole bytes some of
+  which are indeterminate, with the same `mixed` value as before but
+  revealing instead of exposing (the old `indet` had the same exposure
+  side effect). Character and integer reads still expose (`ExposeFrags`),
+  so the byte-wise copy fixtures keep their provenance:
+  `bytecopy_spike` (`Spike/Examples.lean`), and p05/p06 of
+  `Spike/WitnessProbes.lean`, whose verdicts are unchanged (their copies
+  read the bytes as characters, then reload integer bytes). The bridge
+  reveals the fragments' blocks at their target addresses
+  (`Inv.reveal_exists`, `Inv.revealPtr_exists`,
+  `Inv.revealFrags_exists`, `Bridge/Ops.lean`) for pointer-typed loads;
+  `decode_pres` (`Spike/Progress.lean`) covers the new rules. New tests
+  (`Spike/SemTests.lean`): `overwrite_reload_no_access` (byte 0 of a
+  stored `&X`, `X` revealed at `0x1000` and unexposed, overwritten by 4
+  and reloaded: every access through the result is undefined, although
+  `0x1004` is inside `X`) and `bytecopy_reload_access` (the same pointer
+  copied byte by byte through `unsigned char` reads and writes, then
+  reloaded: `&X`, and `X` can be read through it). Mutation
+  `mem-ptrload-exposes` (`RevealPtr` takes `Expose` instead of
+  `Reveal`).

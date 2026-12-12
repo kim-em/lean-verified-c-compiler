@@ -635,6 +635,15 @@ theorem exposeFrags_noFrag_inv {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFra
   | fragDead => simp [Examples.isFrag] at hf
   | other _ _ ih => simp only [List.all_cons, Bool.and_eq_true] at hf; exact ih hf.2
 
+/-- Bytes with no pointer fragment reveal nothing. -/
+theorem revealFrags_noFrag_inv {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m')
+    (hf : bs.all (fun x => !Examples.isFrag x) = true) : m' = m := by
+  induction h with
+  | nil => rfl
+  | fragLive => simp [Examples.isFrag] at hf
+  | fragDead => simp [Examples.isFrag] at hf
+  | other _ _ ih => simp only [List.all_cons, Bool.and_eq_true] at hf; exact ih hf.2
+
 /-- Pointer equality of two live pointers into different blocks, at least
 one unrevealed, always has an outcome. -/
 theorem ptrEq_exists_unknown {m : Mem} {p q : Ptr} (hp : Mem.LivePtr m p) (hq : Mem.LivePtr m q)
@@ -718,6 +727,7 @@ theorem decode_ints {m m' : Mem} {c : Mem.Chunk} {ws : List (BitVec 8)} {v : Val
   | indet _ hx hi =>
     have := exposeFrags_noFrag_inv hx (noFrag_ints ws); subst this
     rw [intBytes_ints] at hi; cases hi
+  | ptrIndet => exact absurd rfl hc
 
 theorem decode_ints_ex (m : Mem) {c : Mem.Chunk} (ws : List (BitVec 8)) (hc : c ≠ .ptr) :
     Mem.Decode m c (ws.map .int) m (.int (Mem.ofBytes ws)) :=
@@ -2444,16 +2454,17 @@ theorem decode_ptr_ints {m m' : Mem} {ws : List (BitVec 8)} {v : Val} (h : Mem.D
     | nil => simp [Mem.wholePtr] at hp
     | cons w ws => simp [Mem.wholePtr] at hp
   | ptrInts _ hx hi hp =>
-    have := exposeFrags_noFrag_inv hx (noFrag_ints ws); subst this
+    have := revealFrags_noFrag_inv hx (noFrag_ints ws); subst this
     rw [intBytes_ints] at hi; cases hi; exact ⟨_, hp, rfl, rfl⟩
   | int hc => exact absurd rfl hc
-  | indet _ hx hi =>
-    have := exposeFrags_noFrag_inv hx (noFrag_ints ws); subst this
+  | indet hc => exact absurd rfl hc
+  | ptrIndet _ hx hi =>
+    have := revealFrags_noFrag_inv hx (noFrag_ints ws); subst this
     rw [intBytes_ints] at hi; cases hi
 
 theorem decode_ptr_ints_ex {m : Mem} {ws : List (BitVec 8)} {p : Ptr} (hp : Mem.IntToPtr m (Mem.ofBytes ws) p) :
     Mem.Decode m .ptr (ws.map .int) m.bumpAmb (.ptr p) :=
-  .ptrInts (by cases ws <;> simp [Mem.wholePtr]) (Examples.exposeFrags_noFrag (noFrag_ints ws))
+  .ptrInts (by cases ws <;> simp [Mem.wholePtr]) (Examples.revealFrags_noFrag (noFrag_ints ws))
     (intBytes_ints m ws) hp
 
 /-- The bytes of a block holding the integer bytes of address `A`. -/

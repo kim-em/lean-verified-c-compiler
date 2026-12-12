@@ -472,3 +472,24 @@ step is no longer refuted.
 |---|---|---|---|---|
 | `tgt-retout-df` | X64 | `Step.retOut`: the direction flag need not be clear, so the unit returns to the environment with DF set | TargetTests `retOut_needs_df_clear` | not run with `--full` |
 | `tgt-extcall-df` | X64 | `Step.extCall`: the direction flag need not be clear, so the unit calls out with DF set | TargetTests `extCall_needs_df_clear` | not run with `--full` |
+
+Twentieth review, source side (`scripts/mutation-check.sh -j 4`, the
+whole list: 65/65 killed, 120 s; `--full` on the new one: 1/1, 43 s). The review found that
+a pointer-typed load of bytes that are not one pointer's fragments in order
+exposed the fragments' blocks before its integer-to-pointer conversion, so
+overwriting one byte of a stored pointer to an unexposed object, without
+reading it, and reloading it gave a usable pointer into the object. The
+load now only reveals them (`Mem.RevealPtr`, `Mem.RevealFrags`;
+docs/design/MEMORY-SPIKE.md, *Twentieth review*). `mem-ptrload-exposes`
+puts the exposure back by making `RevealPtr` expose (`Reveal` becomes
+`Expose`, same arguments). In the `--keep` log the named test fails on its
+meaning: its invariant that no block is exposed does not survive the
+load's step, whose result now has the block's `exposed` flag set
+(`assumption` finds no fact that the block is unexposed); there is no
+arity error. `mem-ptrwhole`'s pattern now names `RevealFrags` (the
+premise it weakens is unchanged; still an unsolved goal in the `ptrInts`
+case).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mem-ptrload-exposes` | Mem | `RevealPtr`: the `blk` and `amb` rules take `Expose` instead of `Reveal`, so a pointer-typed load of non-whole bytes exposes the fragments' blocks and the reload of a partly overwritten `&X` (`X` unexposed) is `&X[4]` (the semantics before review 20) | SemTests `overwrite_reload_no_access` | Bridge/Ops |

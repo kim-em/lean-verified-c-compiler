@@ -50,7 +50,13 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
 * `env_write_upper_keeps_amb` (`EnvAccesses`): an environment write to the
   upper candidate of an ambiguous pointer does not resolve the unit's
   copies, so the unit's `q - 1` afterwards is defined (a decision of the
-  twelfth review, docs/design/MEMORY-SPIKE.md).
+  twelfth review, docs/design/MEMORY-SPIKE.md);
+* `overwrite_reload_no_access` (`Decode.ptrInts`, `RevealFrags`): a
+  pointer-typed load exposes nothing, so overwriting one byte of a stored
+  pointer to an unexposed object and reloading it gives no access to the
+  object; `bytecopy_reload_access`: a byte-wise copy through character
+  reads exposes it first, and its reload does give access (twentieth
+  review).
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -336,7 +342,8 @@ theorem held_reload_sub_only_ub (fm : FloatModel) (P : Prog) (genv : String → 
         | blk _ _ h0 _ => exact absurd h0 (by decide)
     | ptrInts h => rw [hw] at h; cases h
     | int hc => exact absurd rfl hc
-    | indet hc => rw [hw] at hc; cases hc rfl
+    | indet hc => exact absurd rfl hc
+    | ptrIndet h => rw [hw] at h; cases h
 
 /-! ### Returning the address of a local object -/
 
@@ -526,5 +533,161 @@ theorem env_write_upper_keeps_amb (fm : FloatModel) (P : Prog) (genv : String �
     simp [Mem.norm, ambEnvWrote, ambSharedMem, Mem.update, Mem.aliveB, Mem.setBytes, ambBlk]
   exact .ptrAdd (p := .amb 0 1 0) (n := -1) (by simp [evalPtr, evalExpr, Locals.set, ambEnv]) rfl
     (by rw [hnorm]; exact .ambDown (blk := { ambBlk 8 with shared := true }) rfl rfl (by decide) (by decide))
+
+/-! ### Pointer-typed loads expose nothing (twentieth review)
+
+A pointer-typed load of bytes that are not one pointer's fragments in
+order resolves them to their integer value without exposing the blocks of
+the fragments (`Mem.RevealFrags`); the integer-to-pointer conversion then
+finds only blocks exposed before the load. Exposure happens when the
+representation bytes are read as integers (a character read) or by a
+pointer-to-integer cast. -/
+
+/-- `X` (block 0): a live 8-byte object at `0x1000`, revealed but not
+exposed. -/
+def ovX : Block :=
+  { size := 8, contents := fun _ => .int 0, alive := true, addr := some 0x1000, exposed := false, born := 0,
+    died := none }
+
+/-- `S` (block 1): an 8-byte object holding `&X` whole. -/
+def ovS : Block :=
+  { size := 8, contents := fun i => .frag (.blk 0 0) i, alive := true, addr := none, exposed := false,
+    born := 1, died := none }
+
+/-- `D` (block 2): an 8-byte object, the destination of the copy. -/
+def ovD : Block :=
+  { size := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 2,
+    died := none }
+
+/-- Nothing is exposed. -/
+def ovMem : Mem :=
+  { blocks := fun b => if b = 0 then some ovX else if b = 1 then some ovS else if b = 2 then some ovD else none,
+    next := 3, clock := 3 }
+
+/-- **Overwriting part of a pointer does not expose its object.** Storing
+the byte 4 over byte 0 of `S` (no read of the representation), then
+reloading `S` as a pointer, gives a pointer through which no access is
+defined: its address `0x1004` is inside `X`, but `X` was not exposed
+before the load, and the load exposes nothing, so the integer-to-pointer
+conversion finds no object (empty provenance). A load that exposed the
+fragments it reads would give `&X[4]`. -/
+theorem overwrite_reload_no_access (m₁ m₂ : Mem) (v : Val)
+    (hs : Mem.Store ovMem .u8 (.blk 1 0) (.int 4) m₁) (hl : Mem.Load m₁ .ptr (.blk 1 0) m₂ v)
+    (p : Ptr) (hp : v = .ptr p) (c : Mem.Chunk) (m₃ : Mem) (w : Val) : ¬ Mem.Load m₂ c p m₃ w := by
+  -- No block is exposed, and revealing addresses keeps it so.
+  let NoExp (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.exposed = false
+  have hP : ∀ {m q m'}, Mem.RevealPtr m q m' → NoExp m → NoExp m' := by
+    intro m q m' h hn
+    cases h
+    all_goals first
+      | exact hn
+      | (rename_i hR; intro b' blk' hb'; cases hR
+         all_goals first
+           | exact hn _ _ hb'
+           | (simp only [Mem.update] at hb'; split at hb'
+              · cases hb'; have := hn _ _ (by assumption); exact this
+              · exact hn _ _ hb'))
+  have hF : ∀ {m bs m'}, Mem.RevealFrags m bs m' → NoExp m → NoExp m' := by
+    intro m bs m' h
+    induction h with
+    | nil => exact id
+    | fragLive _ hq _ ih => exact fun hn => ih (hP hq hn)
+    | fragDead _ _ ih => exact ih
+    | other _ _ ih => exact ih
+  cases hs with
+  | mk hR hb he =>
+  cases hR with
+  | blk hb₀ _ _ _ =>
+  simp only [Mem.encode] at he; cases he
+  have hb₁ := hb.symm.trans hb₀; cases hb₁
+  have hS : ovMem.blocks 1 = some ovS := rfl
+  rw [hS] at hb₀; cases hb₀
+  have hn₁ : NoExp ((ovMem.commit (.blk 1 0) true).update 1 (Mem.setBytes ovS 0 [.int (BitVec.truncate 8 (4 : BitVec 64))])) := by
+    intro b blk h
+    simp only [Mem.update, Mem.commit, ovMem] at h
+    split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+      first | (cases h; rfl) | cases h
+  cases hl with
+  | mk hR' hb' hd =>
+  cases hR' with
+  | blk hb₂ _ _ _ =>
+  have hb₃ := hb'.symm.trans hb₂; cases hb₃
+  simp only [Mem.update, Mem.commit, ↓reduceIte] at hb₂; cases hb₂
+  cases hd with
+  | ptrWhole h =>
+    have h' : Mem.wholePtr (Mem.getBytes (Mem.setBytes ovS 0 [.int (BitVec.truncate 8 (4 : BitVec 64))]) 0
+        Mem.Chunk.ptr.size) = none := by decide
+    rw [h'] at h; cases h
+  | ptrInts _ hr _ hi =>
+    have hn := hF hr (by simpa [Mem.commit] using hn₁)
+    cases hi with
+    | none =>
+      cases hp
+      intro hL
+      cases hL with
+      | mk hR _ _ => simp only [Mem.norm] at hR; cases hR
+    | one hc => exact absurd (hn _ _ hc.1) (by simp [hc.2.2.1])
+    | two hc => exact absurd (hn _ _ hc.1) (by simp [hc.2.2.1])
+  | int hc => exact absurd rfl hc
+  | indet hc => exact absurd rfl hc
+  | ptrIndet => cases hp
+
+/-- `i` character copies from `S` to `D`, from byte `i` on: `D[j] = S[j]`
+through an `unsigned char` read and write. -/
+inductive CharCopy : Nat → Mem → Mem → Prop
+  | done {m} : CharCopy 8 m m
+  | step {i m m₁ m₂ m₃ v} : Mem.Load m .u8 (.blk 1 i) m₁ v → Mem.Store m₁ .u8 (.blk 2 i) v m₂ →
+      CharCopy (i + 1) m₂ m₃ → CharCopy i m m₃
+
+/-- **A byte-wise copy through character reads does expose.** Copying
+`S` into `D` byte by byte through `unsigned char` reads and writes, then
+reloading `D` as a pointer, gives `&X`, through which `X` can be read:
+the character reads of `&X`'s representation exposed `X` before the
+pointer-typed load (the contrast with `overwrite_reload_no_access`). -/
+theorem bytecopy_reload_access :
+    ∃ m m' m'' w, CharCopy 0 ovMem m ∧ Mem.Load m .ptr (.blk 2 0) m' (.ptr (.blk 0 0)) ∧
+      Mem.Load m' .i64 (.blk 0 0) m'' w := by
+  have hc : CharCopy 0 ovMem _ :=
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    (.step (.mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl))
+      (.mk (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+    .done))))))))
+  exact ⟨_, _, _, _, hc, .mk (.blk rfl rfl (by decide) (by decide)) rfl (.ptrInts (by decide)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+        (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+          (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))))))) rfl
+      (.one (b := 0) (a := 0x1000) ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ fun b' blk' a' hc => by
+        obtain ⟨hb, -, he, -⟩ := hc
+        by_cases h0 : b' = 0
+        · exact h0
+        · exfalso
+          simp [Mem.update, Mem.commit, Mem.setBytes, ovMem, h0] at hb
+          split at hb <;> (try split at hb) <;> (try split at hb) <;>
+            first | (cases hb; simp [ovS, ovD] at he; done) | cases hb)),
+    .mk (.blk rfl rfl (by decide) (by decide)) rfl (.int (by decide)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+        (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+          (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))))))) rfl)⟩
 
 end VerifiedCC.Spike.SemTests

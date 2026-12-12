@@ -215,8 +215,8 @@ MUTATIONS += [
               "(review 8; since review 12 `ptrWhole` is kept and the premise of `ptrInts` "
               "weakened in place, keeping the arity)",
          file=MEM,
-         hunks=[("| ptrInts {bs m' ints p} : wholePtr bs = none → ExposeFrags",
-                 "| ptrInts {bs m' ints p} : (wholePtr bs = none ∨ True) → ExposeFrags")],
+         hunks=[("| ptrInts {bs m' ints p} : wholePtr bs = none → RevealFrags",
+                 "| ptrInts {bs m' ints p} : (wholePtr bs = none ∨ True) → RevealFrags")],
          test=(SEMTESTS, "held_reload_sub_only_ub")),
 ]
 
@@ -560,6 +560,21 @@ MUTATIONS += [
          hunks=[("      (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →\n",
                  "      (s.data.regs.rsp.toNat + 8) % 16 = 0 → True →\n")],
          test=(TGTTESTS, "extCall_needs_df_clear")),
+]
+
+# --- Twentieth review, source side ---
+MUTATIONS += [
+    dict(id="mem-ptrload-exposes",
+         what="Mem.RevealPtr: a pointer-typed load of bytes that are not one pointer's fragments in "
+              "order exposes the fragments' blocks (`Reveal` becomes `Expose`, keeping the arity; "
+              "the semantics before review 20), so overwriting byte 0 of a stored pointer to an "
+              "unexposed object and reloading it gives a usable pointer into the object (review 20)",
+         file=MEM,
+         hunks=[("  | blk {b off m' a} : Reveal m b m' a → RevealPtr m (.blk b off) m'\n",
+                 "  | blk {b off m' a} : Expose m b m' a → RevealPtr m (.blk b off) m'\n"),
+                ("  | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'\n",
+                 "  | amb {b₁ b₂ i m' a} : Expose m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'\n")],
+         test=(SEMTESTS, "overwrite_reload_no_access")),
 ]
 
 def module_of(path):
