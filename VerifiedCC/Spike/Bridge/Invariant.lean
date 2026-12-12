@@ -1,0 +1,262 @@
+/-
+Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Released under the MIT licence; see LICENSE.
+-/
+import VerifiedCC.Spike.Bridge
+import VerifiedCC.Spike.Bridge.Basic
+
+/-!
+# The memory bridge: the simulation invariant
+
+Flat states are related to source states through `ta : TA`, the target
+address of every block (fixed once the block exists; a `scope` block gets
+the new stack pointer).
+
+* Values: `undef` is related to anything, `int v` to `v`, a pointer to its
+  target address (`PtrTgt`, which also says the pointer is well formed).
+* Bytes: `undef` to anything, `int v` to `v`, the fragment `frag p j` to
+  byte `j` of the target address of `p`.
+* Memory (`Inv`): every block is placed (aligned, positive, not wrapping);
+  revealed addresses are target addresses; exposed blocks are revealed;
+  blocks whose lifetimes overlap are disjoint in the target; the bytes of
+  live blocks are mapped and related; timestamps are consistent; the stack
+  region `[lo, top)` is mapped; no live block lies in `[lo, sp)`; blocks of
+  size zero lie outside `(lo, top)`.
+* Continuations (`ContRel`): `endScope b` is related to `endScope sp₀` when
+  `b` is alive, positive-sized, placed at the stack pointer `sp` of its
+  scope, and `sp₀ = sp + alignUp (size b)`; `stop` to `stop sp` with `sp`
+  the current stack pointer.
+-/
+
+namespace VerifiedCC.Spike.Bridge
+
+open VerifiedCC.Sem Flat
+
+section Rel
+variable (ta : TA) (m : Mem)
+
+/-- `t` is the target address of the pointer `p`, and `p` is well formed:
+its block exists and the offset is in bounds or one past the end; an
+ambiguous pointer names two adjacent exposed blocks. -/
+def PtrTgt : Ptr → Nat → Prop
+  | .blk b off, t => ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ off ≤ blk.size ∧ t = a + off
+  | .addr a, t => t = a.toNat
+  | .amb b₁ b₂, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
+      ta b₁ = some a₁ ∧ ta b₂ = some t ∧ t = a₁ + blk₁.size ∧ blk₁.exposed = true ∧ blk₂.exposed = true
+
+def ValRel : Val → BitVec 64 → Prop
+  | .undef, _ => True
+  | .int v, w => w = v
+  | .ptr p, w => ∃ t, PtrTgt ta m p t ∧ w = BitVec.ofNat 64 t
+
+def ByteRel : AByte → BitVec 8 → Prop
+  | .undef, _ => True
+  | .int v, w => w = v
+  | .frag p j, w => j < 8 ∧ ∃ t, PtrTgt ta m p t ∧ (Mem.bytesOf (BitVec.ofNat 64 t))[j]? = some w
+
+def LocRel (env : Locals) (env' : FLocals) : Prop := ∀ x, ValRel ta m (env x) (env' x)
+
+end Rel
+
+/-- The memory invariant. `lo` is the lowest stack address, `top` the
+initial stack pointer, `sp` the current one. -/
+structure Inv (ta : TA) (lo top sp : Nat) (m : Mem) (f : FMem) : Prop where
+  alloc : ∀ b, (m.blocks b).isSome ↔ b < m.next
+  placed : ∀ b blk, m.blocks b = some blk →
+    ∃ a, ta b = some a ∧ a % 8 = 0 ∧ 0 < a ∧ a + blk.size < 2 ^ 64
+  revealed : ∀ b blk a, m.blocks b = some blk → blk.addr = some a → ta b = some a
+  exposed : ∀ b blk, m.blocks b = some blk → blk.exposed = true → blk.addr.isSome
+  disjoint : ∀ b b' blk blk' a a', b ≠ b' → m.blocks b = some blk → m.blocks b' = some blk' →
+    ta b = some a → ta b' = some a' → Overlap blk blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a
+  contents : ∀ b blk a i, m.blocks b = some blk → blk.alive = true → ta b = some a → i < blk.size →
+    ∃ w, f (a + i) = some w ∧ ByteRel ta m (blk.contents i) w
+  born : ∀ b blk, m.blocks b = some blk → blk.born < m.clock
+  died : ∀ b blk d, m.blocks b = some blk → blk.died = some d → d < m.clock
+  aliveIff : ∀ b blk, m.blocks b = some blk → (blk.alive = true ↔ blk.died = none)
+  mapped : ∀ a, lo ≤ a → a < top → (f a).isSome
+  stackFree : ∀ b blk a, m.blocks b = some blk → blk.alive = true → ta b = some a →
+    a + blk.size ≤ lo ∨ sp ≤ a
+  zeroSize : ∀ b blk a, m.blocks b = some blk → ta b = some a → blk.size = 0 → a ≤ lo ∨ top ≤ a
+
+/-- Continuations. `ContRel ta m sp base k k'`: `k'` resumes with stack
+pointer `sp`, and the activation was entered with stack pointer `base`. -/
+inductive ContRel (ta : TA) (m : Mem) : Nat → Nat → Cont → FCont → Prop
+  | stop {sp} : ContRel ta m sp sp .stop (.stop sp)
+  | seq {sp base s k k'} : ContRel ta m sp base k k' → ContRel ta m sp base (.seq s k) (.seq s k')
+  | loop {sp base c body k k'} : ContRel ta m sp base k k' →
+      ContRel ta m sp base (.loop c body k) (.loop c body k')
+  | endScope {sp base b blk k k'} : m.blocks b = some blk → blk.alive = true → 0 < blk.size →
+      ta b = some sp → ContRel ta m (sp + alignUp blk.size) base k k' →
+      ContRel ta m sp base (.endScope b k) (.endScope (sp + alignUp blk.size) k')
+
+/-- Call stacks. `StackRel ta m top sp stk stk'`: the top frame resumes with
+stack pointer `sp`. -/
+inductive StackRel (ta : TA) (m : Mem) (top : Nat) : Nat → List Frame → List FFrame → Prop
+  | nil {sp} : sp ≤ top → StackRel ta m top sp [] []
+  | internal {sp base x k k' env env' stk stk'} : ContRel ta m sp base k k' → LocRel ta m env env' →
+      StackRel ta m top base stk stk' →
+      StackRel ta m top sp (.internal x k env :: stk) (.internal x k' env' :: stk')
+  | pending {sp base x k k' env env' stk stk'} : ContRel ta m sp base k k' → LocRel ta m env env' →
+      StackRel ta m top base stk stk' →
+      StackRel ta m top sp (.pending x k env :: stk) (.pending x k' env' :: stk')
+
+/-- The fixed facts about the layout. -/
+structure LayoutOK (L : Layout) (top : Nat) : Prop where
+  lo_pos : 0 < L.stackLo
+  lo_align : L.stackLo % 8 = 0
+  top_lt : top < 2 ^ 64
+
+/-- Globals stay where the layout put them. -/
+def GlobOK (genv : String → Option BlockId) (L : Layout) (ta : TA) (m : Mem) : Prop :=
+  ∀ g b, genv g = some b → ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ L.globalAddr g = some a
+
+/-- Flat states related to source states. The flat machine may fault
+whatever the source does; anything is related to a source in UB. -/
+inductive StateRel (genv : String → Option BlockId) (L : Layout) (top : Nat) : FState → State → Prop
+  | run {ta s k k' env env' stk stk' m f sp base} : Inv ta L.stackLo top sp m f → sp % 8 = 0 →
+      GlobOK genv L ta m → ContRel ta m sp base k k' → LocRel ta m env env' →
+      StackRel ta m top base stk stk' → StateRel genv L top (.run s k' env' stk' f sp) (.run s k env stk m)
+  | ret {ta v w stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 → GlobOK genv L ta m →
+      ValRel ta m v w → StackRel ta m top sp stk stk' → StateRel genv L top (.ret w stk' f sp) (.ret v stk m)
+  | wait {ta stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 → GlobOK genv L ta m →
+      StackRel ta m top sp stk stk' → (∀ x k env s, stk ≠ .internal x k env :: s) →
+      StateRel genv L top (.wait stk' f sp) (.wait stk m)
+  | fault {s} : StateRel genv L top .fault s
+  | wrong {t} : StateRel genv L top t .wrong
+
+/-! ### Alignment arithmetic -/
+
+theorem alignUp_eq (n : Nat) : alignUp n = (n + 7) / 8 * 8 := rfl
+
+theorem le_alignUp (n : Nat) : n ≤ alignUp n := by rw [alignUp_eq]; omega
+
+theorem alignUp_mod (n : Nat) : alignUp n % 8 = 0 := by rw [alignUp_eq]; omega
+
+theorem alignUp_pos {n : Nat} (h : 0 < n) : 0 < alignUp n := by rw [alignUp_eq]; omega
+
+theorem alignUp_lt (n : Nat) : alignUp n < n + 8 := by rw [alignUp_eq]; omega
+
+/-- An aligned address at or above the end of an aligned object of size `n`
+is at or above the end of its aligned slot. -/
+theorem le_add_alignUp {x n a : Nat} (hx : x % 8 = 0) (ha : a % 8 = 0) (h : x + n ≤ a) :
+    x + alignUp n ≤ a := by rw [alignUp_eq]; omega
+
+theorem ContRel.le {ta : TA} {m : Mem} {sp base : Nat} {k : Cont} {k' : FCont}
+    (h : ContRel ta m sp base k k') : sp ≤ base := by
+  induction h with
+  | stop => exact Nat.le_refl _
+  | seq _ ih | loop _ ih => exact ih
+  | endScope _ _ _ _ _ ih => omega
+
+theorem ContRel.aligned {ta : TA} {m : Mem} {sp base : Nat} {k : Cont} {k' : FCont}
+    (h : ContRel ta m sp base k k') (hsp : sp % 8 = 0) : base % 8 = 0 := by
+  induction h with
+  | stop => exact hsp
+  | seq _ ih | loop _ ih => exact ih hsp
+  | endScope _ _ _ _ _ ih => exact ih (by have := alignUp_mod ‹Block›.size; omega)
+
+theorem StackRel.le {ta : TA} {m : Mem} {top sp : Nat} {stk : List Frame} {stk' : List FFrame}
+    (h : StackRel ta m top sp stk stk') : sp ≤ top := by
+  induction h with
+  | nil h => exact h
+  | internal hk _ _ ih | pending hk _ _ ih => exact Nat.le_trans hk.le ih
+
+/-! ### Monotonicity of the relations in the memory -/
+
+/-- `m'` extends `m`: the target addresses of existing blocks are unchanged,
+blocks keep their size and exposure, and live blocks placed at or above
+`lo` stay alive. -/
+structure MemLe (ta ta' : TA) (lo : Nat) (m m' : Mem) : Prop where
+  ta_eq : ∀ b, (m.blocks b).isSome → ta' b = ta b
+  blk : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
+    (blk.exposed = true → blk'.exposed = true)
+  alive : ∀ b blk a, m.blocks b = some blk → blk.alive = true → ta b = some a → lo ≤ a →
+    ∃ blk', m'.blocks b = some blk' ∧ blk'.alive = true
+
+namespace MemLe
+variable {ta ta' ta'' : TA} {lo lo' : Nat} {m m' m'' : Mem}
+
+theorem refl (ta : TA) (lo : Nat) (m : Mem) : MemLe ta ta lo m m :=
+  ⟨fun _ _ => rfl, fun _ blk h => ⟨blk, h, rfl, id⟩, fun _ blk _ h ha _ _ => ⟨blk, h, ha⟩⟩
+
+theorem trans (h₁ : MemLe ta ta' lo m m') (h₂ : MemLe ta' ta'' lo m' m'') : MemLe ta ta'' lo m m'' where
+  ta_eq b hb := by
+    obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hb
+    obtain ⟨blk', h', -, -⟩ := h₁.blk b blk hblk
+    rw [h₂.ta_eq b (by simp [h']), h₁.ta_eq b hb]
+  blk b blk h := by
+    obtain ⟨blk', h', hs', he'⟩ := h₁.blk b blk h
+    obtain ⟨blk'', h'', hs'', he''⟩ := h₂.blk b blk' h'
+    exact ⟨blk'', h'', by rw [hs'', hs'], fun h => he'' (he' h)⟩
+  alive b blk a h ha hta hlo := by
+    obtain ⟨blk', h', ha'⟩ := h₁.alive b blk a h ha hta hlo
+    exact h₂.alive b blk' a h' ha' (by rw [h₁.ta_eq b (by simp [h])]; exact hta) hlo
+
+theorem mono_lo (h : MemLe ta ta' lo m m') (hle : lo ≤ lo') : MemLe ta ta' lo' m m' :=
+  ⟨h.ta_eq, h.blk, fun b blk a hb ha hta hlo => h.alive b blk a hb ha hta (Nat.le_trans hle hlo)⟩
+
+theorem ptrTgt (h : MemLe ta ta' lo m m') {p : Ptr} {t : Nat} (hp : PtrTgt ta m p t) :
+    PtrTgt ta' m' p t := by
+  cases p with
+  | blk b off =>
+    obtain ⟨blk, a, hb, hta, hoff, rfl⟩ := hp
+    obtain ⟨blk', hb', hs, -⟩ := h.blk b blk hb
+    exact ⟨blk', a, hb', by rw [h.ta_eq b (by simp [hb]), hta], by omega, rfl⟩
+  | addr a => exact hp
+  | amb b₁ b₂ =>
+    obtain ⟨blk₁, blk₂, a₁, h₁, h₂, hta₁, hta₂, rfl, he₁, he₂⟩ := hp
+    obtain ⟨blk₁', h₁', hs₁, he₁'⟩ := h.blk b₁ blk₁ h₁
+    obtain ⟨blk₂', h₂', -, he₂'⟩ := h.blk b₂ blk₂ h₂
+    exact ⟨blk₁', blk₂', a₁, h₁', h₂', by rw [h.ta_eq b₁ (by simp [h₁]), hta₁],
+      by rw [h.ta_eq b₂ (by simp [h₂]), hta₂], by rw [hs₁], he₁' he₁, he₂' he₂⟩
+
+theorem valRel (h : MemLe ta ta' lo m m') {v : Val} {w : BitVec 64} (hv : ValRel ta m v w) :
+    ValRel ta' m' v w := by
+  cases v with
+  | undef => trivial
+  | int => exact hv
+  | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
+
+theorem byteRel (h : MemLe ta ta' lo m m') {v : AByte} {w : BitVec 8} (hv : ByteRel ta m v w) :
+    ByteRel ta' m' v w := by
+  cases v with
+  | undef => trivial
+  | int => exact hv
+  | frag p j => obtain ⟨hj, t, ht, hw⟩ := hv; exact ⟨hj, t, h.ptrTgt ht, hw⟩
+
+theorem locRel (h : MemLe ta ta' lo m m') {env : Locals} {env' : FLocals} (hv : LocRel ta m env env') :
+    LocRel ta' m' env env' := fun x => h.valRel (hv x)
+
+theorem contRel (h : MemLe ta ta' lo m m') {sp base : Nat} {k : Cont} {k' : FCont}
+    (hk : ContRel ta m sp base k k') (hlo : lo ≤ sp) : ContRel ta' m' sp base k k' := by
+  induction hk with
+  | stop => exact .stop
+  | seq _ ih => exact .seq (ih hlo)
+  | loop _ ih => exact .loop (ih hlo)
+  | @endScope sp base b blk k k' hb ha hs hta _ ih =>
+    obtain ⟨blk', hb', hs', -⟩ := h.blk b blk hb
+    obtain ⟨blk'', hb'', ha''⟩ := h.alive b blk sp hb ha hta hlo
+    rw [hb'] at hb''; cases hb''
+    have := ContRel.endScope (ta := ta') (m := m') (k := k) (base := base) hb' ha'' (by omega)
+      (by rw [h.ta_eq b (by simp [hb]), hta]) (by rw [hs']; exact ih (by omega))
+    rwa [hs'] at this
+
+theorem stackRel (h : MemLe ta ta' lo m m') {top sp : Nat} {stk : List Frame} {stk' : List FFrame}
+    (hs : StackRel ta m top sp stk stk') (hlo : lo ≤ sp) : StackRel ta' m' top sp stk stk' := by
+  induction hs with
+  | nil h => exact .nil h
+  | internal hk hl _ ih =>
+    exact .internal (h.contRel hk hlo) (h.locRel hl) (ih (Nat.le_trans hlo (ContRel.le hk)))
+  | pending hk hl _ ih =>
+    exact .pending (h.contRel hk hlo) (h.locRel hl) (ih (Nat.le_trans hlo (ContRel.le hk)))
+
+theorem globOK (h : MemLe ta ta' lo m m') {genv : String → Option BlockId} {L : Layout}
+    (hg : GlobOK genv L ta m) : GlobOK genv L ta' m' := by
+  intro g b hb
+  obtain ⟨blk, a, h₁, h₂, h₃⟩ := hg g b hb
+  obtain ⟨blk', h₁', -⟩ := h.blk b blk h₁
+  exact ⟨blk', a, h₁', by rw [h.ta_eq b (by simp [h₁]), h₂], h₃⟩
+
+end MemLe
+
+end VerifiedCC.Spike.Bridge

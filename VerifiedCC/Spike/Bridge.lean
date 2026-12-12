@@ -59,13 +59,15 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
     ta b = some a → ta b' = some a' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a
   /-- Each object's bytes are mapped and hold its initial value. Initial
   contents are integer bytes, indeterminate bytes, or fragments of pointers
-  to objects. -/
+  to objects, in bounds or one past the end (a pointer to an object that does
+  not exist yet, or far out of bounds, would let the flat and provenance
+  semantics disagree on its address or on comparisons). -/
   contents : ∀ b blk a i, m₀.blocks b = some blk → ta b = some a → i < blk.size →
     ∃ w, f₀ (a + i) = some w ∧ match blk.contents i with
       | .undef => True
       | .int v => v = w
-      | .frag (.blk b' off) j => j < 8 ∧ ∃ a', ta b' = some a' ∧
-          (Mem.bytesOf (BitVec.ofNat 64 (a' + off)))[j]? = some w
+      | .frag (.blk b' off) j => j < 8 ∧ ∃ blk' a', m₀.blocks b' = some blk' ∧ off ≤ blk'.size ∧
+          ta b' = some a' ∧ (Mem.bytesOf (BitVec.ofNat 64 (a' + off)))[j]? = some w
       | .frag _ _ => False
   /-- Globals are where the layout says. -/
   globals : ∀ g, (∀ b, genv g = some b → ∃ a, ta b = some a ∧ L.globalAddr g = some a) ∧
@@ -79,20 +81,6 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   stackFree : ∀ b blk a, m₀.blocks b = some blk → ta b = some a →
     a + blk.size ≤ L.stackLo ∨ sp₀ ≤ a
 
-/-- **The spike's memory bridge.** Running a program over flat memory
-refines running it over the provenance model, from related initial states
-in which the environment has control. Stack exhaustion is a permitted
-target fault after a trace the source can also produce. -/
-theorem bridge (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Layout)
-    (m₀ : Mem) (f₀ : FMem) (sp₀ : Nat) (ta : TA) (h : InitRel P genv L m₀ f₀ sp₀ ta) :
-    Refines (Flat.lts fm P L) (.wait [] f₀ sp₀) (lts fm P genv) (.wait [] m₀) := by
-  sorry
-
-/-- The initial conditions are satisfiable (so `bridge` is not vacuous):
-no globals, a 4 KiB stack. -/
-theorem initRel_example (P : Prog) :
-    InitRel P (fun _ => none) { stackLo := 4096, globalAddr := fun _ => none } Mem.empty
-      (fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none) 8192 (fun _ => none) := by
-  sorry
+-- `bridge` and `initRel_example` are stated and proved in `VerifiedCC.Spike.Bridge.Proof`.
 
 end VerifiedCC.Spike.Bridge
