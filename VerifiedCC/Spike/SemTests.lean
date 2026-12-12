@@ -46,7 +46,11 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
 * `ite_live_ptr_only_true`, `ite_null_only_false`, `loop_dangling_ptr_only_ub`
   (`Mem.ptrTruth`, `evalCond`): a condition on a live pointer is true, on
   the null pointer false, on a dangling pointer undefined;
-  `scope_zero_only_ub` (`MemOpUndefined`): a zero-size object is undefined.
+  `scope_zero_only_ub` (`MemOpUndefined`): a zero-size object is undefined;
+* `env_write_upper_keeps_amb` (`EnvAccesses`): an environment write to the
+  upper candidate of an ambiguous pointer does not resolve the unit's
+  copies, so the unit's `q - 1` afterwards is defined (a decision of the
+  twelfth review, docs/design/MEMORY-SPIKE.md).
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -482,5 +486,45 @@ theorem scope_zero_only_ub (fm : FloatModel) (P : Prog) (genv : String → Optio
   | memUB => rfl
   | condUB hs => rcases hs with hs | hs <;> cases hs
   | scope hn => exact absurd hn (Nat.lt_irrefl 0)
+
+/-! ### Environment accesses do not resolve an ambiguity (twelfth review)
+
+The environment is modelled by its accesses, which carry addresses only
+(docs/design/MEMORY-SPIKE.md, *First use picks one*, *The environment's
+uses*). Any access it makes to `B` is explained by an environment that cast
+the integer it received to a pointer of its own (a fresh ambiguity), which
+does not resolve the unit's; so the unit's copies stay unresolved, and the
+unit's own first use picks. -/
+
+/-- `ambMem` after the first cast, with `A` and `B` shared with the
+environment (they are exposed, so every handoff shares them). -/
+def ambSharedMem : Mem :=
+  { blocks := fun b => if b = 0 then some { ambBlk 8 with shared := true }
+      else if b = 1 then some { ambBlk 16 with shared := true } else none,
+    next := 2, clock := 2, ambNext := 1 }
+
+/-- `ambSharedMem` after the environment wrote 5 at address 16, the first
+byte of `B`. -/
+def ambEnvWrote : Mem :=
+  ambSharedMem.update 1 (Mem.setBytes { ambBlk 16 with shared := true } 0 [.int 5])
+
+/-- **An environment write to `B` picks nothing.** An external call in
+progress (holding the copies `p` and `q`) returns with a response that
+writes address 16, the start of `B`; afterwards `q - 1` is defined and is
+the last byte of `A`. A rule by which environment accesses resolve
+ambiguities would leave this step only the UB successor. -/
+theorem env_write_upper_keeps_amb (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) (v : BitVec 64) :
+    Step fm P genv (.wait (.pending "r0" k ambEnv :: stk) ambSharedMem) (some (.extRet v [.write 16 5]))
+      (.run .skip k (ambEnv.set "r0" (.int v)) stk ambEnvWrote) ∧
+    Step fm P genv (.run (.ptrAdd "r" (.var "q") (.const (-1))) k (ambEnv.set "r0" (.int v)) stk ambEnvWrote)
+      none (.run .skip k ((ambEnv.set "r0" (.int v)).set "r" (.ptr (.blk 0 7))) stk
+        (ambEnvWrote.commitAdd (.amb 0 1 0) (-1 : BitVec 64).toInt)) := by
+  refine ⟨.extRet (.write (b := 1) (blk := { ambBlk 16 with shared := true }) (base := 16)
+    ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ .nil), ?_⟩
+  have hnorm : ambEnvWrote.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, ambEnvWrote, ambSharedMem, Mem.update, Mem.aliveB, Mem.setBytes, ambBlk]
+  exact .ptrAdd (p := .amb 0 1 0) (n := -1) (by simp [evalPtr, evalExpr, Locals.set, ambEnv]) rfl
+    (by rw [hnorm]; exact .ambDown (blk := { ambBlk 8 with shared := true }) rfl rfl (by decide) (by decide))
 
 end VerifiedCC.Spike.SemTests
