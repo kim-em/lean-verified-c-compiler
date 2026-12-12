@@ -129,7 +129,7 @@ exposed); `q`'s address is the end of `A` and the start of `B`, so `q` is
 ambiguous between them (`amb A B i`), and dereferencing `q` accesses `B`,
 which `p` could not. This is permitted: both blocks are exposed, and an
 integer-to-pointer cast may yield a pointer to any exposed object at that
-address (TS 6010, 6.2.4 and the disambiguation rule); a byte-wise copy is
+address (TS 6010's user-disambiguation rule); a byte-wise copy is
 an integer round trip. Once a use picks `B` (the dereference), every later
 use of `q` and its copies agrees (*First use picks one*). Only a copy that
 moves the pointer whole keeps its provenance exactly.
@@ -200,13 +200,17 @@ code generator: a program load or store touching them is undefined
 
 ## Exercised by the spike (PLAN.md list)
 
-| Requirement | Where |
-|---|---|
-| returning an exposed `uintptr_t` | `ptrToInt` then `ret`/`retOut` |
-| copying a pointer through bytes | `Mem.Decode` (`ptrInts`, fragment exposure) |
-| reusing a dead stack slot | `scope` in a loop; lifetimes in `ValidAddr`, `Overlap` |
-| re-entering the unit through a callback | `callIn` while `ext` is pending |
-| observable NaN bits | `fop` within `FloatModel.Permitted`; constprop folds with `FloatModel.eval` |
+| Requirement | Where | Checked trace (`Spike/Examples.lean`) |
+|---|---|---|
+| returning an exposed `uintptr_t` | `ptrToInt` then `ret`/`retOut` | `exposed_spike`, `exposed_flat` |
+| copying a pointer through bytes | `Mem.Decode` (`ptrInts`, fragment exposure) | `bytecopy_spike` |
+| reusing a dead stack slot | `scope` in a loop; lifetimes in `ValidAddr`, `Overlap` | `reuse_spike`, `reuse_flat` |
+| re-entering the unit through a callback | `callIn` while `ext` is pending | `callback_spike`, `callback_flat` |
+| observable NaN bits | `fop` within `FloatModel.Permitted`; constprop folds with `FloatModel.eval` | `nan_spike_a`, `nan_spike_b`, `nan_folded`, `nan_flat_b` |
+
+The traces are built step by step from the rules (`Star`), so a semantics
+that lost one of these behaviours would break them; `not_mayAlias_one_byte`
+and `ptrEq_one_byte` check the placement condition on pointer equality.
 
 ## Findings so far
 
