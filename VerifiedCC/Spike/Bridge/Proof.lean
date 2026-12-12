@@ -669,13 +669,66 @@ theorem bridge (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (
     Refines (Flat.lts fm P L) (.wait [] f₀ sp₀) (lts fm P genv) (.wait [] m₀) :=
   (sim fm P genv L sp₀ h.layoutOK).refines (i := 0) h.stateRel
 
+/-- The exported global of `initRel_example`: eight bytes, initialised to 1. -/
+def exGlobal : Global := { name := "g", size := 8, init := [.int 1], exported := true }
+
+/-- The block of `exGlobal`, exposed at address `0x4000`. -/
+def exBlock : Block :=
+  { size := 8, contents := fun i => if i = 0 then .int 1 else .int 0, alive := true, addr := some 0x4000,
+    exposed := true, born := 0, died := none }
+
+/-- The initial memory of `initRel_example`: the one global. -/
+def exMem : Mem := { blocks := fun b => if b = 0 then some exBlock else none, next := 1, clock := 1 }
+
 /-- The initial conditions are satisfiable (so `bridge` is not vacuous):
-no globals, a 4 KiB stack, 16 bytes of overhead per frame. -/
-theorem initRel_example (P : Prog) :
-    InitRel P (fun _ => none) { stackLo := 4096, globalAddr := fun _ => none, overhead := fun _ => 16 } Mem.empty
-      (fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none) 8192 (fun _ => none) := by
-  constructor <;> simp [Mem.empty, VerifiedCC.Spike.blockAlign]
-  intro a h1 h2
-  simp [h1, h2]
+one exported 8-byte global `g` holding 1, at `0x4000`; a 4 KiB stack
+`[0x1000, 0x2000)`; 16 bytes of overhead per frame; any functions. -/
+theorem initRel_example (fs : List (String × Func)) :
+    InitRel { funcs := fs, globals := [exGlobal] } (fun g => if g = "g" then some 0 else none)
+      { stackLo := 4096, globalAddr := fun g => if g = "g" then some 0x4000 else none, overhead := fun _ => 16 }
+      exMem
+      (fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else if a = 0x4000 then some 1
+        else if 0x4000 < a ∧ a < 0x4008 then some 0 else none)
+      8192 (fun b => if b = 0 then some 0x4000 else none) := by
+  constructor
+  · intro b hb; have : b ≠ 0 := Nat.pos_iff_ne_zero.mp hb
+    simp [exMem, this]
+  · intro b hb; have : b = 0 := by simp [exMem] at hb; omega
+    subst this; rfl
+  · intro b blk hb; simp only [exMem] at hb; split at hb <;> cases hb; exact ⟨rfl, rfl, by decide⟩
+  · intro b blk hb; simp only [exMem] at hb; split at hb <;> cases hb
+    rename_i h; subst h; exact ⟨0x4000, rfl, by decide, by decide, by decide⟩
+  · intro b blk a hb ha; simp only [exMem] at hb; split at hb <;> cases hb
+    rename_i h; subst h; cases ha; rfl
+  · intro b blk hb _; simp only [exMem] at hb; split at hb <;> cases hb; rfl
+  · intro b b' blk blk' a a' hne hb hb'; simp only [exMem] at hb hb'
+    split at hb <;> cases hb; split at hb' <;> cases hb'; rename_i h h'; exact absurd (h.trans h'.symm) hne
+  · intro b blk a i hb hta hi; simp only [exMem] at hb; split at hb <;> cases hb
+    rename_i h; subst h; cases hta
+    simp only [exBlock] at hi ⊢
+    by_cases h0 : i = 0
+    · subst h0; exact ⟨1, by simp, by simp⟩
+    · exact ⟨0, by simp [h0]; omega, by simp [h0]⟩
+  · intro g; constructor
+    · intro b hb; split at hb <;> cases hb; rename_i h; subst h; exact ⟨0x4000, rfl, rfl⟩
+    · intro hg; split at hg <;> simp_all
+  · intro g b hg; split at hg <;> cases hg; rfl
+  · intro g hg; simp only [List.mem_singleton] at hg; subst hg
+    refine ⟨0, exBlock, rfl, rfl, rfl, fun i hi => ?_, fun _ => ⟨rfl, rfl⟩⟩
+    simp only [exBlock, exGlobal] at hi ⊢
+    match i, hi with
+    | 0, _ => rfl
+    | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+  · intro name b hg; split at hg <;> cases hg; rename_i h; exact ⟨exGlobal, by simp, h.symm⟩
+  · intro n₁ n₂ b h₁ h₂; split at h₁ <;> cases h₁; split at h₂ <;> cases h₂; rename_i e₁ e₂; rw [e₁, e₂]
+  · intro b hb; simp only [exMem] at hb; split at hb
+    · rename_i h; subst h; exact ⟨"g", rfl⟩
+    · cases hb
+  · intro a h1 h2; simp [h1, h2]
+  · decide
+  · decide
+  · intro b blk a hb hta; simp only [exMem] at hb; split at hb <;> cases hb
+    rename_i h; subst h; cases hta; right; decide
+  · intro g; simp [VerifiedCC.Spike.blockAlign]
 
 end VerifiedCC.Spike.Bridge

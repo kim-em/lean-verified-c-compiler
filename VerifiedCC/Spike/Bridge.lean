@@ -39,7 +39,8 @@ def Overlap (b₁ b₂ : Block) : Prop :=
 
 /-- The conditions on initial states, before any step.
 
-`m₀` holds the objects with static storage duration (all alive), `f₀` the
+`m₀` holds the objects with static storage duration (all alive): exactly
+the globals of `P`, initialised and, if exported, exposed. `f₀` is the
 loaded image and the stack; `ta` says where the loader put each object. -/
 structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
     (m₀ : Mem) (f₀ : FMem) (sp₀ : Nat) (ta : TA) : Prop where
@@ -73,6 +74,21 @@ structure InitRel (P : Prog) (genv : String → Option BlockId) (L : Layout)
   globals : ∀ g, (∀ b, genv g = some b → ∃ a, ta b = some a ∧ L.globalAddr g = some a) ∧
     (genv g = none → L.globalAddr g = none)
   globalsAllocated : ∀ g b, genv g = some b → (m₀.blocks b).isSome
+  /-- The initial memory is the program's globals. Each declared global has
+  a block of exactly its size whose bytes are its initializer, padded with
+  zero bytes up to the size (C11 6.7.9p10: what is not explicitly
+  initialised in static storage is zero; initializer bytes beyond the size
+  are ignored). The flat bytes at its layout address match, by `globals`
+  and `contents`. An exported global is exposed, at its layout address
+  (PLAN.md: memory is exposed through exported symbols). -/
+  declared : ∀ g ∈ P.globals, ∃ b blk, genv g.name = some b ∧ m₀.blocks b = some blk ∧
+    blk.size = g.size ∧ (∀ i, i < g.size → blk.contents i = g.init.getD i (.int 0)) ∧
+    (g.exported = true → blk.exposed = true ∧ blk.addr = L.globalAddr g.name)
+  /-- Nothing else: `genv` names declared globals only, distinct names name
+  distinct blocks, and every block is a global's. -/
+  onlyDeclared : ∀ name b, genv name = some b → ∃ g ∈ P.globals, g.name = name
+  injective : ∀ n₁ n₂ b, genv n₁ = some b → genv n₂ = some b → n₁ = n₂
+  onlyGlobals : ∀ b, (m₀.blocks b).isSome → ∃ name, genv name = some b
   /-- The stack `[stackLo, sp₀)` is mapped, aligned, above address 0, and
   holds no object; nor do the 16 bytes below it (they are part of the
   guard: a pending external call's pad and return address may reach into

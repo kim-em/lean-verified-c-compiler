@@ -117,7 +117,8 @@ theorem tiny_initRel (fm : FloatModel) :
     Bridge.InitRel (ConstProp.transfProg fm tinyProg) (fun _ => none) tinyFlat Mem.empty
       (byte tinyState.data.dmem) tinyImage.top (fun _ => none) := by
   have hb := byte_stackMem (lo := 0x11000) (n := 0xF000) (by decide)
-  constructor <;> simp [Mem.empty, VerifiedCC.Spike.blockAlign, tinyFlat, tinyImage]
+  rw [transf_tiny]
+  constructor <;> simp [Mem.empty, VerifiedCC.Spike.blockAlign, tinyFlat, tinyImage, tinyProg]
   · intro a h1 h2
     have := hb a; rw [decide_eq_true (by omega)] at this; exact this
   · intro g; have := frame_aligned tiny_ok g; simpa [VerifiedCC.Spike.blockAlign] using this

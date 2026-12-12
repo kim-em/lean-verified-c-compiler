@@ -138,6 +138,15 @@ anything afterwards (the mapping is unchanged). Reading or writing reserved
 stack bytes, or calling a non-exported function or with the wrong arity,
 is a contract violation (`Flat.wrong`), as in the source.
 
+### The initial memory
+The initial source memory is exactly the program's globals (`InitRel`):
+each declared global has a block of its size holding its initializer,
+padded with zero bytes up to the size (static storage is zero-initialised,
+C11 6.7.9p10), at its layout address in flat memory; an exported global is
+exposed, at its layout address, from the start (memory is exposed to the
+environment through exported symbols); `genv` names declared globals only,
+injectively, and there are no other blocks.
+
 ### Finite stack
 The flat machine's stack grows down from `sp₀` to `stackLo`; an object
 that would reach below `stackLo` probes the guard and faults. A fault is a
@@ -223,3 +232,8 @@ Review of the spike (PR #6):
   pointer had no `Decode` rule, so the load itself was undefined, against
   the uninitialised-read rule (copies defined, uses not). It now yields an
   indeterminate value.
+* `InitRel` did not tie the initial memory to `P.globals`: an empty memory
+  satisfied it for every program, so a declared global could be missing,
+  wrongly initialised, or unexposed although exported (making a legitimate
+  environment read source UB). It now pins the memory to the globals
+  (*The initial memory*); `initRel_example` has one exported global.
