@@ -184,4 +184,176 @@ theorem load_reach (hG : Good I prog) {c : Ctx} {env : Flat.FLocals} {R : Nat �
     | i64 => exact reach_load8 (R := .rax) (B := .rax) hG hld rfl hrd (cont _ rfl)
     | ptr => exact reach_load8 (R := .rax) (B := .rax) hG hld rfl hrd (cont _ rfl)
 
+/-- A store outside the reserved bytes, on both sides. -/
+theorem Act.store {c : Ctx} {env : Flat.FLocals} {R : Nat → Prop} {fm fm' : Flat.FMem} {d d' : MachineData}
+    {A : Nat} {bs : List (BitVec 8)} (ha : Act c env R fm d) (hnt : ¬ Flat.Touches R A bs.length)
+    (hw : Flat.writeBytes fm A bs = some fm') (hrsp : d'.regs.get64 .rsp = d.regs.get64 .rsp)
+    (hm' : ∀ a, byte d'.dmem a = if A ≤ a ∧ a < A + bs.length then bs[a - A]? else byte d.dmem a) :
+    Act c env R fm' d' := by
+  have hmap := (writeBytes_some hw).1
+  refine ⟨ha.slots.keep_frame hrsp (fun b h1 h2 => ?_) (fun b => ?_), ha.mem.write hw hm', hrsp ▸ ha.frame, ?_⟩
+  · rw [hm' b, ite_f]
+    intro ⟨h3, h4⟩
+    exact hnt ⟨b - A, by omega, by rw [show A + (b - A) = b by omega]; exact ha.frame b h1 h2⟩
+  · rw [hm' b]
+    by_cases hb : A ≤ b ∧ b < A + bs.length
+    · rw [ite_t hb, List.getElem?_eq_getElem (by omega), (ha.mem b).1]
+      have := hmap (b - A) (by omega)
+      rw [show A + (b - A) = b by omega] at this
+      rw [this]; rfl
+    · rw [ite_f hb]
+  · rw [hm']
+    by_cases hb : A ≤ 2 ^ 64 - 1 ∧ 2 ^ 64 - 1 < A + bs.length
+    · exfalso
+      have h1 := hmap (2 ^ 64 - 1 - A) (by omega)
+      rw [show A + (2 ^ 64 - 1 - A) = 2 ^ 64 - 1 by omega] at h1
+      have h2 := (ha.mem (2 ^ 64 - 1)).1
+      rw [ha.top, h1] at h2; cases h2
+    · rw [ite_f hb]; exact ha.top
+
+theorem byte_lt_of_rel {R : Nat → Prop} {fm : Flat.FMem} {m : DataMem} (h : MemRel R fm m) {a : Nat}
+    (ha : (fm a).isSome) : a < 2 ^ 64 := by
+  rw [← (h a).1] at ha
+  obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp ha
+  exact byte_lt hb
+
+/-- `*p := v`. -/
+theorem store_reach (hG : Good I prog) {c : Ctx} {env : Flat.FLocals} {R : Nat → Prop} {fm : Flat.FMem}
+    {ch : Mem.Chunk} {p v : Expr} {ce cv : Code} {k : Nat} {s : MachineState} {Q : MachineState → Prop}
+    (hce : expr c 0 p = .ok ce) (hcv : expr c 1 v = .ok cv)
+    (hk : At prog k (ce ++ [storeRax (c.tempOff 0)] ++ cv ++
+      [i64 (.mov (.reg Reg.rcx) (.mem (atRsp (c.tempOff 0)))), storeInstr ch]))
+    (ht : exprTemps p ≤ c.fi.temps) (htv : 1 + exprTemps v ≤ c.fi.temps)
+    (ha : Act c env R fm s.data) (hpc : s.pc = prog.toExecutable.addrOf k)
+    (hnt : ¬ Flat.Touches R (Flat.evalExpr env p).toNat ch.size)
+    (hQ : ∀ fm', Flat.writeBytes fm (Flat.evalExpr env p).toNat (Flat.encode ch (Flat.evalExpr env v)) = some fm' →
+      ∀ d : MachineData, Act c env R fm' d → Scratch s.data.regs d.regs → d.df = s.data.df →
+      Q ⟨d, prog.toExecutable.addrOf (k + (ce ++ [storeRax (c.tempOff 0)] ++ cv ++
+        [i64 (.mov (.reg Reg.rcx) (.mem (atRsp (c.tempOff 0)))), storeInstr ch]).length)⟩)
+    (hstk : Flat.writeBytes fm (Flat.evalExpr env p).toNat (Flat.encode ch (Flat.evalExpr env v)) = none → stk) :
+    Reach I ctl stk Q (ce ++ [storeRax (c.tempOff 0)] ++ cv ++
+      [i64 (.mov (.reg Reg.rcx) (.mem (atRsp (c.tempOff 0)))), storeInstr ch]).length s := by
+  have hpos := ha.slots.pos
+  have hk' := hk
+  simp only [List.append_assoc, List.cons_append, List.nil_append] at hk'
+  obtain ⟨hke, hk'⟩ := At.append.mp hk'
+  obtain ⟨hst, hk'⟩ := At.cons.mp hk'
+  obtain ⟨hkv, hk'⟩ := At.append.mp hk'
+  obtain ⟨hmv, hk'⟩ := At.cons.mp hk'
+  obtain ⟨hsti, -⟩ := At.cons.mp hk'
+  have hlen : (ce ++ [storeRax (c.tempOff 0)] ++ cv ++
+      [i64 (.mov (.reg Reg.rcx) (.mem (atRsp (c.tempOff 0)))), storeInstr ch]).length =
+      ce.length + ((cv.length + (0 + 1 + 1)) + 1) := by
+    simp only [List.length_append, List.length_cons, List.length_nil]; omega
+  rw [hlen]; rw [hlen] at hQ
+  refine Reach.trans (Q := fun t => ∃ d₁ : MachineData, t = ⟨d₁, prog.toExecutable.addrOf (k + ce.length)⟩ ∧
+        d₁.regs.get64 .rax = Flat.evalExpr env p ∧ Scratch s.data.regs d₁.regs ∧ d₁.df = s.data.df ∧
+        TempKeeps c 0 (s.data.regs.get64 .rsp).toNat s.data.dmem d₁.dmem)
+    (expr_reach hG c env p 0 k ce s _ hce hke (by omega) ha.slots hpc fun d h1 h2 h3 h4 => ⟨d, rfl, h1, h2, h3, h4⟩) ?_
+  rintro _ ⟨d₁, rfl, h1, h2, h3, h4⟩
+  have ha1 := ha.after_expr h2 h4
+  obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp (ha1.slots.temp 0 hpos)
+  refine reach_store8 (R := .rax) (B := .rsp) hG hst rfl hold ?_
+  have hkt := ha1.slots.store_temp hpos (d₁.regs.get64 .rax) hold
+  have ha2 : Act c env R fm { d₁ with dmem := Mem.storeInt d₁.dmem (BitVec.ofNat 64 ((d₁.regs.get64 .rsp).toNat + c.tempOff 0)) 8 (d₁.regs.get64 .rax).toInt } :=
+    ha1.keep (ha1.slots.keep rfl hkt) rfl hkt.frame
+  refine Reach.trans (Q := fun t => ∃ d₃ : MachineData,
+        t = ⟨d₃, prog.toExecutable.addrOf (k + ce.length + 1 + cv.length)⟩ ∧
+        d₃.regs.get64 .rax = Flat.evalExpr env v ∧ Scratch d₁.regs d₃.regs ∧ d₃.df = d₁.df ∧
+        TempKeeps c 1 (d₁.regs.get64 .rsp).toNat
+          (Mem.storeInt d₁.dmem (BitVec.ofNat 64 ((d₁.regs.get64 .rsp).toNat + c.tempOff 0)) 8
+            (d₁.regs.get64 .rax).toInt) d₃.dmem)
+      (expr_reach hG c env v 1 (k + ce.length + 1) cv _ _ hcv hkv (by omega) ha2.slots rfl
+        fun d h1 h2 h3 h4 => ⟨d, rfl, h1, h2, h3, h4⟩) ?_
+  rintro _ ⟨d₃, rfl, hb1, hb2, hb3, hb4⟩
+  have ha3 := ha2.after_expr (d₁ := d₃) hb2 hb4
+  have hr3 := scratch_rsp hb2
+  have hfit := ha1.slots.fit
+  rw [overhead_eq] at hfit
+  have hto := tempOff_eq c hpos
+  have hrd : Flat.readBytes (byte d₃.dmem) ((d₃.regs.get64 .rsp).toNat + c.tempOff 0) 8 =
+      some (Mem.bytesOf (d₁.regs.get64 .rax)) := by
+    rw [hr3, hb4.readBytes_temp hpos, readBytes_storeInt8 _ _ _ (by omega)]
+  refine reach_load8 (R := .rcx) (B := .rsp) hG hmv rfl hrd ?_
+  -- the store itself
+  have hrcx : ((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rcx).toNat + 0 =
+      (Flat.evalExpr env p).toNat := by
+    rw [get64_set64, ite_t rfl, ofBytes_bytesOf, h1, Nat.add_zero]
+  have hrax : (d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rax =
+      Flat.evalExpr env v := by
+    rw [get64_set64, ite_f (by decide), hb1]
+  have hsc : Scratch s.data.regs (d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))) :=
+    h2.trans (hb2.trans (Scratch.set_rcx _ _))
+  have hrs : (d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rsp =
+      d₃.regs.get64 .rsp := by rw [get64_set64, ite_f (by decide)]
+  have hrd' : ∀ n, ¬ Flat.Touches R (Flat.evalExpr env p).toNat n → Flat.readBytes (byte d₃.dmem)
+      (((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rcx).toNat + 0) n =
+      Flat.readBytes fm (Flat.evalExpr env p).toNat n := by
+    intro n hn; rw [hrcx]; exact ha3.mem.readBytes hn
+  cases hw : Flat.writeBytes fm (Flat.evalExpr env p).toNat (Flat.encode ch (Flat.evalExpr env v)) with
+  | none =>
+    obtain ⟨i, hi, hfi⟩ := writeBytes_none hw
+    have hnone : ∀ n, Flat.encode ch (Flat.evalExpr env v) = [] ∨ True → n = ch.size →
+        Flat.readBytes fm (Flat.evalExpr env p).toNat n = none := by
+      intro n _ hn
+      subst hn
+      have : i < ch.size := by cases ch <;> simp_all [Flat.encode, Mem.Chunk.size, length_bytesOf]
+      exact mapM_none_of this hfi
+    cases ch with
+    | u8 =>
+      exact reach_store1_none (R := .rax) (B := .rcx) hG hsti rfl
+        ((hrd' _ hnt).trans (hnone _ (Or.inr trivial) rfl)) ha3.top (BitVec.isLt _) (hstk hw)
+    | i64 =>
+      exact reach_store8_none (R := .rax) (B := .rcx) hG hsti rfl
+        ((hrd' _ hnt).trans (hnone _ (Or.inr trivial) rfl)) ha3.top (BitVec.isLt _) (hstk hw)
+    | ptr =>
+      exact reach_store8_none (R := .rax) (B := .rcx) hG hsti rfl
+        ((hrd' _ hnt).trans (hnone _ (Or.inr trivial) rfl)) ha3.top (BitVec.isLt _) (hstk hw)
+  | some fm' =>
+    have hmap := (writeBytes_some hw).1
+    have hsome : (Flat.readBytes fm (Flat.evalExpr env p).toNat (Flat.encode ch (Flat.evalExpr env v)).length).isSome :=
+      readBytes_isSome hmap
+    have hlen8 : ∀ ch', ch' ≠ Mem.Chunk.u8 → ch' = ch → (Flat.encode ch (Flat.evalExpr env v)).length = 8 := by
+      intro ch' h1 h2; subst h2; cases ch' <;> simp_all [Flat.encode, length_bytesOf]
+    have hA : ∀ n, n = (Flat.encode ch (Flat.evalExpr env v)).length →
+        (Flat.evalExpr env p).toNat + n ≤ 2 ^ 64 := by
+      intro n hn
+      have hne : 0 < n := by subst hn; cases ch <;> simp [Flat.encode, length_bytesOf]
+      have := byte_lt_of_rel ha3.mem (hmap (n - 1) (by omega))
+      omega
+    cases ch with
+    | u8 =>
+      obtain ⟨old', hold'⟩ := Option.isSome_iff_exists.mp hsome
+      refine reach_store1 (R := .rax) (B := .rcx) hG hsti rfl ((hrd' 1 hnt).trans hold') (.done ?_)
+      refine cast_pc (by omega) (hQ fm' hw { d₃ with regs := (d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))), dmem := Mem.storeInt d₃.dmem (BitVec.ofNat 64 (((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rcx).toNat + 0)) 1 (((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rax).truncate 8).toInt } ?_ hsc (hb3.trans h3))
+      refine ha3.store (A := (Flat.evalExpr env p).toNat) (by simpa [Flat.encode, Mem.Chunk.size, length_bytesOf] using hnt) hw hrs fun a => ?_
+      simp only [hrcx, hrax]
+      have hA1 := hA 1 rfl
+      rw [byte_storeInt1 _ _ _ (by omega)]
+      simp only [Flat.encode, List.length_singleton]
+      by_cases ha : a = (Flat.evalExpr env p).toNat
+      · subst ha; simp
+      · have hn : ¬((Flat.evalExpr env p).toNat ≤ a ∧ a < (Flat.evalExpr env p).toNat + 1) := by omega
+        simp only [hn, ha, ite_false]
+    | i64 =>
+      obtain ⟨old', hold'⟩ := Option.isSome_iff_exists.mp hsome
+      have h8 := hlen8 .i64 (by decide) rfl
+      rw [h8] at hold'
+      refine reach_store8 (R := .rax) (B := .rcx) hG hsti rfl ((hrd' 8 hnt).trans hold') (.done ?_)
+      refine cast_pc (by omega) (hQ fm' hw { d₃ with regs := (d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))), dmem := Mem.storeInt d₃.dmem (BitVec.ofNat 64 (((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rcx).toNat + 0)) 8 ((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rax).toInt } ?_ hsc (hb3.trans h3))
+      refine ha3.store (A := (Flat.evalExpr env p).toNat) (by simpa [Flat.encode, Mem.Chunk.size, length_bytesOf] using hnt) hw hrs fun a => ?_
+      simp only [hrcx, hrax]
+      rw [byte_storeInt8 _ _ _ (by have := hA 8 h8.symm; omega)]
+      simp only [Flat.encode, length_bytesOf]
+    | ptr =>
+      obtain ⟨old', hold'⟩ := Option.isSome_iff_exists.mp hsome
+      have h8 := hlen8 .ptr (by decide) rfl
+      rw [h8] at hold'
+      refine reach_store8 (R := .rax) (B := .rcx) hG hsti rfl ((hrd' 8 hnt).trans hold') (.done ?_)
+      refine cast_pc (by omega) (hQ fm' hw { d₃ with regs := (d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))), dmem := Mem.storeInt d₃.dmem (BitVec.ofNat 64 (((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rcx).toNat + 0)) 8 ((d₃.regs.set64 .rcx (Mem.ofBytes (Mem.bytesOf (d₁.regs.get64 .rax)))).get64 .rax).toInt } ?_ hsc (hb3.trans h3))
+      refine ha3.store (A := (Flat.evalExpr env p).toNat) (by simpa [Flat.encode, Mem.Chunk.size, length_bytesOf] using hnt) hw hrs fun a => ?_
+      simp only [hrcx, hrax]
+      rw [byte_storeInt8 _ _ _ (by have := hA 8 h8.symm; omega)]
+      simp only [Flat.encode, length_bytesOf]
+
 end VerifiedCC.Spike.CodegenProof

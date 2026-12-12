@@ -19,3 +19,4 @@ import VerifiedCC.Spike.Bridge.Reserved
 import VerifiedCC.Spike.Bridge.Proof
 import VerifiedCC.Target.X64
 import VerifiedCC.Spike.Codegen
+import VerifiedCC.Spike.CodegenProof.Simple
