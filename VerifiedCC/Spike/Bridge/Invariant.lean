@@ -106,18 +106,23 @@ structure LayoutOK (L : Layout) (top : Nat) : Prop where
   lo_align : L.stackLo % 8 = 0
   top_lt : top < 2 ^ 64
 
-/-- Flat states related to source states. -/
-inductive StateRel (L : Layout) (top : Nat) : FState → State → Prop
+/-- Globals stay where the layout put them. -/
+def GlobOK (genv : String → Option BlockId) (L : Layout) (ta : TA) (m : Mem) : Prop :=
+  ∀ g b, genv g = some b → ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ L.globalAddr g = some a
+
+/-- Flat states related to source states. The flat machine may fault
+whatever the source does; anything is related to a source in UB. -/
+inductive StateRel (genv : String → Option BlockId) (L : Layout) (top : Nat) : FState → State → Prop
   | run {ta s k k' env env' stk stk' m f sp base} : Inv ta L.stackLo top sp m f → sp % 8 = 0 →
-      ContRel ta m sp base k k' → LocRel ta m env env' → StackRel ta m top base stk stk' →
-      StateRel L top (.run s k' env' stk' f sp) (.run s k env stk m)
-  | ret {ta v w stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 → ValRel ta m v w →
-      StackRel ta m top sp stk stk' → StateRel L top (.ret w stk' f sp) (.ret v stk m)
-  | wait {ta stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 →
+      GlobOK genv L ta m → ContRel ta m sp base k k' → LocRel ta m env env' →
+      StackRel ta m top base stk stk' → StateRel genv L top (.run s k' env' stk' f sp) (.run s k env stk m)
+  | ret {ta v w stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 → GlobOK genv L ta m →
+      ValRel ta m v w → StackRel ta m top sp stk stk' → StateRel genv L top (.ret w stk' f sp) (.ret v stk m)
+  | wait {ta stk stk' m f sp} : Inv ta L.stackLo top sp m f → sp % 8 = 0 → GlobOK genv L ta m →
       StackRel ta m top sp stk stk' → (∀ x k env s, stk ≠ .internal x k env :: s) →
-      StateRel L top (.wait stk' f sp) (.wait stk m)
-  | fault {s} : StateRel L top .fault s
-  | wrong {t} : StateRel L top t .wrong
+      StateRel genv L top (.wait stk' f sp) (.wait stk m)
+  | fault {s} : StateRel genv L top .fault s
+  | wrong {t} : StateRel genv L top t .wrong
 
 /-! ### Alignment arithmetic -/
 
@@ -244,6 +249,13 @@ theorem stackRel (h : MemLe ta ta' lo m m') {top sp : Nat} {stk : List Frame} {s
     exact .internal (h.contRel hk hlo) (h.locRel hl) (ih (Nat.le_trans hlo (ContRel.le hk)))
   | pending hk hl _ ih =>
     exact .pending (h.contRel hk hlo) (h.locRel hl) (ih (Nat.le_trans hlo (ContRel.le hk)))
+
+theorem globOK (h : MemLe ta ta' lo m m') {genv : String → Option BlockId} {L : Layout}
+    (hg : GlobOK genv L ta m) : GlobOK genv L ta' m' := by
+  intro g b hb
+  obtain ⟨blk, a, h₁, h₂, h₃⟩ := hg g b hb
+  obtain ⟨blk', h₁', -⟩ := h.blk b blk h₁
+  exact ⟨blk', a, h₁', by rw [h.ta_eq b (by simp [h₁]), h₂], h₃⟩
 
 end MemLe
 
