@@ -10,9 +10,10 @@
   is set up (`docs/BENCHMARKS.md`, *Nightly runs*). The human waived the
   parity recheck of the performance thresholds (ledger decision 5).
 
-Milestone 2 (the memory-bridge spike) is in progress on branch
-`m2-spike`: constprop and the memory bridge are proved; the code
-generator to Kraken x86-64 is being proved.
+Milestone 2 (the memory-bridge spike) is proved end to end down to Kraken
+x86-64 (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`) and is in
+review in PR #6, which waits for the human (it adds the draft
+`docs/TARGET-SEMANTICS.md` and the definitions it describes).
 
 ## Available
 
