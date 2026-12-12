@@ -59,9 +59,16 @@ dead stack slots may be reused.
 
 ### Pointer equality never reveals
 Equality of pointers into different blocks compares addresses when both are
-revealed. Otherwise it is `false` unless the pointers could share an address
-(one past the end of one block and the start of another, or a bare nonzero
-address), in which case it is unspecified. So `&x == &y` can be folded
+revealed. Otherwise it is `false` unless the pointers could share an address,
+in which case it is unspecified. "Could share" (`Mem.MayAlias`) means that
+some placement allowed by `ValidAddr` makes the two addresses equal: each
+unrevealed block at an aligned, nonzero, non-wrapping address disjoint from
+the revealed blocks whose lifetimes overlap, the two blocks disjoint from
+each other, revealed blocks where they are. For two unrevealed blocks this
+amounts to one pointer one past the end of its block, the other at the
+start of its block, and the first block's size a multiple of 8; so one past
+the end of a 1-byte block never equals the start of another (1 and 0
+modulo 8). So `&x == &y` can be folded
 to `false` and `x` still promoted. Relational comparison of pointers into
 different blocks is undefined (C11 6.5.8p5).
 
@@ -178,3 +185,11 @@ code generator: a program load or store touching them is undefined
   in the constprop and bridge steps only (decided by the human, ledger
   decision 4). It reaches the target with the floats slice, once Kraken
   has SSE (`lean-x86-64-asm` milestone 3).
+
+Review of the spike (PR #6):
+
+* `MayAlias` admitted equality of one past the end of a block and the start
+  of another whatever the sizes; with 8-byte alignment that is impossible
+  when the first size is not a multiple of 8, so refinement accepted a
+  comparison result no placement produces. It now asks for a valid
+  placement; the bridge shows the target's own placement is one.

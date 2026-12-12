@@ -203,21 +203,38 @@ def ptrBlock : Ptr → Option (BlockId × Nat)
   | .blk b off => some (b, off)
   | _ => none
 
-/-- Two pointers into different blocks may share an address: one past
-the end of one block and the start of the other, or a bare nonzero address. -/
+/-- `a` is a possible address of block `b`: its revealed address, or, if
+it is not revealed yet, any address `Reveal` could still choose for it. -/
+def CanPlace (m : Mem) (b : BlockId) (a : Nat) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ (blk.addr = some a ∨ (blk.addr = none ∧ ValidAddr m b blk a))
+
+/-- Blocks `b` at `a` and `b'` at `a'` do not overlap. -/
+def Apart (m : Mem) (b : BlockId) (a : Nat) (b' : BlockId) (a' : Nat) : Prop :=
+  ∀ blk blk', m.blocks b = some blk → m.blocks b' = some blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a
+
+/-- Two pointers into different live blocks, at least one of whose address
+is not revealed, may share an address: some placement allowed by
+`ValidAddr` (aligned, nonzero, not wrapping, disjoint from the revealed
+blocks whose lifetimes overlap, and the two blocks disjoint from each
+other) makes their addresses equal. For two `blk` pointers into
+unrevealed blocks this is, in effect, "one points one past the end of its
+block, the other to the start of its block, and the first block's size is
+a multiple of `blockAlign`" (plus room in the address space); against a
+known address `x` it is "some valid base plus the offset is `x`". The
+condition is necessary for equality under every later placement, and
+sufficient as far as these blocks are concerned (the other unrevealed
+blocks can be put elsewhere). -/
 def MayAlias (m : Mem) (p q : Ptr) : Prop :=
-  let atEnd (p : Ptr) := ∃ b off blk, p = .blk b off ∧ m.blocks b = some blk ∧ off = blk.size
-  let atStart (p : Ptr) := (∃ b, p = .blk b 0) ∨ (∃ b₁ b₂, p = .amb b₁ b₂)
-  let bare (p : Ptr) := ∃ a, p = .addr a ∧ a ≠ 0
-  (atEnd p ∧ atStart q) ∨ (atStart p ∧ atEnd q) ∨ bare p ∨ bare q ∨
-  (∃ b₁ b₂, p = .amb b₁ b₂ ∧ ∃ b off, q = .blk b off) ∨
-  (∃ b₁ b₂, q = .amb b₁ b₂ ∧ ∃ b off, p = .blk b off)
+  (∃ b o b' o' a a', p = .blk b o ∧ q = .blk b' o' ∧ CanPlace m b a ∧ CanPlace m b' a' ∧
+    Apart m b a b' a' ∧ a + o = a' + o') ∨
+  (∃ b o a x, p = .blk b o ∧ m.ptrAddr q = some x ∧ CanPlace m b a ∧ a + o = x) ∨
+  (∃ b o a x, q = .blk b o ∧ m.ptrAddr p = some x ∧ CanPlace m b a ∧ a + o = x)
 
 /-- Pointer equality (C11 6.5.9p6). Pointers into the same block compare
 by offset; otherwise by address when both are known. When an address is
-not revealed, equality is possible only if one points one past the end of
-its block and the other to the start of a different one (or is a bare
-address); then the result is unspecified. Comparison never reveals an
+not revealed, equality is possible only if some valid placement makes the
+addresses equal (`MayAlias`); then the result is unspecified, otherwise
+it is `false`. Comparison never reveals an
 address, so that an object whose address is only compared can still be
 moved or removed. -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
