@@ -12,31 +12,36 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
 
-# --- The two-translation-unit fixture, end to end, in all four
+# --- The two-translation-unit fixtures, end to end, in all four
 #     combinations of lean-cc and gcc for the two units.
-fx="$root/tests/fixtures/two-unit"
-exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   local rc
   "$2" > "$out/stdout.txt"; rc=$?
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
-gcc -O0 -c "$fx/a.c" -o "$out/gcc-a.o" && gcc -O0 -c "$fx/b.c" -o "$out/gcc-b.o"
-gcc "$out/gcc-a.o" "$out/gcc-b.o" -o "$out/gcc-gcc"
-check_run "fixture: gcc -O0 reference matches expected" "$out/gcc-gcc"
-"$cc" -c --fixture=two-unit/a -o "$out/lean-a.o" && "$cc" -c --fixture=two-unit/b -o "$out/lean-b.o" \
-  || fail "fixture: lean-cc -c"
-for combo in "lean lean" "lean gcc" "gcc lean"; do
-  set -- $combo
-  gcc "$out/$1-a.o" "$out/$2-b.o" -o "$out/$1-$2" || { fail "fixture: link $1-$2"; continue; }
-  check_run "fixture: a by $1, b by $2" "$out/$1-$2"
+for dir in "$root"/tests/fixtures/*/; do
+  name=$(basename "$dir"); fx="$dir"
+  exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+  o="$out/$name"; mkdir -p "$o"
+  gcc -O0 -c "$fx/a.c" -o "$o/gcc-a.o" && gcc -O0 -c "$fx/b.c" -o "$o/gcc-b.o"
+  gcc "$o/gcc-a.o" "$o/gcc-b.o" -o "$o/gcc-gcc"
+  check_run "$name: gcc -O0 reference matches expected" "$o/gcc-gcc"
+  "$cc" -c --fixture="$name/a" -o "$o/lean-a.o" && "$cc" -c --fixture="$name/b" -o "$o/lean-b.o" \
+    || fail "$name: lean-cc -c"
+  for combo in "lean lean" "lean gcc" "gcc lean"; do
+    set -- $combo
+    gcc "$o/$1-a.o" "$o/$2-b.o" -o "$o/$1-$2" || { fail "$name: link $1-$2"; continue; }
+    check_run "$name: a by $1, b by $2" "$o/$1-$2"
+  done
+  "$cc" --fixture="$name/a" --fixture="$name/b" -o "$o/driver-link" || fail "$name: driver link"
+  check_run "$name: lean-cc compiles and links both units" "$o/driver-link"
+  "$cc" --fixture="$name/a" "$o/gcc-b.o" -o "$o/driver-mixed" || fail "$name: driver mixed link"
+  check_run "$name: lean-cc links its unit with a gcc object" "$o/driver-mixed"
 done
-"$cc" --fixture=two-unit/a --fixture=two-unit/b -o "$out/driver-link" || fail "fixture: driver link"
-check_run "fixture: lean-cc compiles and links both units" "$out/driver-link"
-# The link step accepts objects mixed with compiled units, in order.
-"$cc" --fixture=two-unit/a "$out/gcc-b.o" -o "$out/driver-mixed" || fail "fixture: driver mixed link"
-check_run "fixture: lean-cc links its unit with a gcc object" "$out/driver-mixed"
+# The remaining tests use the two-unit fixture.
+fx="$root/tests/fixtures/two-unit"
+exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 
 # --- Reproducibility: identical inputs give identical bytes.
 "$cc" -S --fixture=two-unit/a -o "$out/r1.s"; (cd "$out" && "$cc" -S --fixture=two-unit/a -o r2.s)

@@ -69,8 +69,50 @@ def unitB : TransUnit where
       ] }
   ]
 
-/-- The registry of hand-built units, selected with `lean-cc --fixture=NAME`. -/
+/-- `tests/fixtures/frontend-gate/a.c` (the fixture in `lean-c-frontend`'s
+`docs/INTERFACE.md`). The conditional expression becomes an `if`. -/
+def frontendGateA : TransUnit where
+  name := "a.c"
+  globals := []
+  funcs := [
+    { name := "main", params := [],
+      body := [
+        ite (bin .eq (call "add" [global "counter", c 2]) (c 42))
+          [ret (some (c 0))] [ret (some (c 1))]
+      ] }
+  ]
+
+/-- `tests/fixtures/frontend-gate/b.c`. -/
+def frontendGateB : TransUnit where
+  name := "b.c"
+  globals := [{ name := "counter", init := [40] }]
+  funcs := [
+    { name := "add", params := ["a", "b"], body := [ret (some (bin .add (var "a") (var "b")))] }
+  ]
+
+/-- `tests/fixtures/asm-gate/a.c` (the program proposed in
+`lean-x86-64-asm`'s request, issue #2). -/
+def asmGateA : TransUnit where
+  name := "a.c"
+  globals := [{ name := "g", init := [42] }]
+  funcs := [
+    { name := "main", params := [],
+      body := [ret (some (bin .sub (call "f" [global "g"]) (c 43)))] }
+  ]
+
+/-- `tests/fixtures/asm-gate/b.c`. -/
+def asmGateB : TransUnit where
+  name := "b.c"
+  globals := []
+  funcs := [
+    { name := "f", params := ["x"], body := [ret (some (bin .add (var "x") (c 1)))] }
+  ]
+
+/-- The registry of hand-built units, selected with `lean-cc --fixture=NAME`.
+Each name is `<directory under tests/fixtures>/<unit>`. -/
 def registry : List (String × TransUnit) :=
-  [("two-unit/a", unitA), ("two-unit/b", unitB)]
+  [("two-unit/a", unitA), ("two-unit/b", unitB),
+   ("frontend-gate/a", frontendGateA), ("frontend-gate/b", frontendGateB),
+   ("asm-gate/a", asmGateA), ("asm-gate/b", asmGateB)]
 
 end VerifiedCC.Skeleton.Fixture
