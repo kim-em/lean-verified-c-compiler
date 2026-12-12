@@ -147,6 +147,44 @@ def evalPtr (env : Locals) (e : Expr) : Option Ptr :=
   | some (.ptr p) => some p
   | _ => none
 
+/-- The truth value of a pointer used as a condition, read as by the
+memory (`norm`): whether it compares unequal to a null pointer (C11
+6.8.4.1p2, 6.8.5p4: the statement runs if the controlling expression
+compares unequal to 0, with 0 a null pointer constant for a pointer,
+6.3.2.3p3, 6.5.9p5). As for `==` against the null pointer `.addr 0`
+(`Mem.PtrEq`), the pointer must be usable (`Mem.LivePtr`): a pointer to an
+object whose lifetime has ended is indeterminate, and using it is undefined
+(C11 6.2.4p2), so its truth value is `none`. A pointer with provenance
+points into (or one past) a live object, and so is never null (6.3.2.3p3:
+a null pointer compares unequal to a pointer to any object); a pointer with
+empty provenance is null exactly when its address is `0`. Under a
+consistent placement this is what `PtrEq` against `.addr 0` gives
+(`Mem.ptrTruth_ptrEq`). -/
+def Mem.ptrTruth (m : Mem) : Ptr → Option Bool
+  | .addr a => some (a != 0)
+  | .blk b _ => if m.aliveB b then some true else none
+  | .amb _ b₂ _ => if m.aliveB b₂ then some true else none
+
+/-- Evaluate a controlling expression (of `if` or a loop) to its truth
+value: an integer is true when nonzero; a pointer as by `Mem.ptrTruth`.
+Branching on an indeterminate value (`undef`, `mixed`) is undefined. -/
+def evalCond (env : Locals) (m : Mem) (e : Expr) : Option Bool :=
+  match evalExpr env e with
+  | some (.int v) => some (v != 0)
+  | some (.ptr p) => m.ptrTruth (m.norm p)
+  | _ => none
+
+/-- Only the null pointer is false. -/
+theorem Mem.ptrTruth_norm_false {m : Mem} {p : Ptr} (h : m.ptrTruth (m.norm p) = some false) :
+    p = .addr 0 := by
+  cases p with
+  | addr a => simpa [Mem.norm, Mem.ptrTruth] using h
+  | blk b off => simp [Mem.norm, Mem.ptrTruth] at h
+  | amb b₁ b₂ i =>
+    unfold Mem.norm at h
+    repeat' split at h
+    all_goals simp [Mem.ptrTruth] at h
+
 /-- Continuations within one function activation. -/
 inductive Cont where
   | stop
@@ -376,8 +414,11 @@ def MemOpUndefined : Stmt → Locals → Mem → Prop
   standard (PLAN.md, *Undefined behaviour must be justified*): "object too
   large to place", either too large for the address space at all (`n +
   blockAlign ≥ 2 ^ 64`) or with the address space exhausted by the objects
-  alive with it. -/
-  | .scope _ n _, _, m => 0 < n ∧ ¬ ∃ pl, Mem.Consistent (m.alloc n).1 pl
+  alive with it. An object of size zero is undefined (C11 6.7.6.2p5: the
+  size of a variable length array shall be greater than zero; for a
+  constant size it is a constraint violation, 6.7.6.2p1).
+  (Code generation rejects it too.) -/
+  | .scope _ n _, _, m => n = 0 ∨ ¬ ∃ pl, Mem.Consistent (m.alloc n).1 pl
   | _, _, _ => False
 /-- The environment broke its contract: its accesses do (`Mem.EnvBadAccess`),
 or it calls a function that is not exported, or with the wrong arity (this
@@ -400,16 +441,17 @@ inductive Step : State → Option Event → State → Prop
       (.run .skip k env stk (freeAll m [b]))
   | skipStop {env stk m} : Step (.run .skip .stop env stk m) none (.ret (.int 0) stk m)
   | seq {s₁ s₂ k env stk m} : Step (.run (.seq s₁ s₂) k env stk m) none (.run s₁ (.seq s₂ k) env stk m)
-  | iteT {c s₁ s₂ k env stk m v} : evalInt env c = some v → v ≠ 0 →
+  | iteT {c s₁ s₂ k env stk m} : evalCond env m c = some true →
       Step (.run (.ite c s₁ s₂) k env stk m) none (.run s₁ k env stk m)
-  | iteF {c s₁ s₂ k env stk m} : evalInt env c = some 0 →
+  | iteF {c s₁ s₂ k env stk m} : evalCond env m c = some false →
       Step (.run (.ite c s₁ s₂) k env stk m) none (.run s₂ k env stk m)
-  | loopT {c body k env stk m v} : evalInt env c = some v → v ≠ 0 →
+  | loopT {c body k env stk m} : evalCond env m c = some true →
       Step (.run (.loop c body) k env stk m) none (.run body (.loop c body k) env stk m)
-  | loopF {c body k env stk m} : evalInt env c = some 0 →
+  | loopF {c body k env stk m} : evalCond env m c = some false →
       Step (.run (.loop c body) k env stk m) none (.run .skip k env stk m)
-  /-- Branching on an indeterminate value or a pointer is undefined. -/
-  | condUB {s k env stk m c s₁ s₂ body} : (s = .ite c s₁ s₂ ∨ s = .loop c body) → evalInt env c = none →
+  /-- Branching on an indeterminate value, or on a pointer to an object
+  whose lifetime has ended (C11 6.2.4p2), is undefined (`evalCond`). -/
+  | condUB {s k env stk m c s₁ s₂ body} : (s = .ite c s₁ s₂ ∨ s = .loop c body) → evalCond env m c = none →
       Step (.run s k env stk m) none .wrong
   -- Assignments and memory.
   | assign {x e k env stk m v} : evalExpr env e = some v →

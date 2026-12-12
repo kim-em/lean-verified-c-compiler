@@ -59,6 +59,57 @@ theorem evalInt_rel {env : Locals} {env' : FLocals} (h : LocRel ta m env env') {
   · rename_i x hx; cases hv; exact evalExpr_rel h e _ hx
   · cases hv
 
+/-- A condition's truth value is the flat machine's test for zero: an
+integer is its own bits, and a pointer the source can test is null only if
+its provenance is empty and its address is `0`; any other pointer the source
+can test targets a placed block, whose address (one past the end included)
+is nonzero and does not wrap. -/
+theorem evalCond_rel {lo top sp : Nat} {f : FMem} (hI : Inv ta lo top sp m f) {env : Locals} {env' : FLocals}
+    (h : LocRel ta m env env') {e : Expr} {r : Bool} (hc : evalCond env m e = some r) :
+    (r = true ↔ Flat.evalExpr env' e ≠ 0) := by
+  simp only [evalCond] at hc
+  split at hc
+  · rename_i v hv
+    have := evalExpr_rel h e _ hv
+    simp only [ValRel] at this
+    rw [this]; cases hc; simp
+  · rename_i p hv
+    obtain ⟨t, ht, hw⟩ := evalExpr_rel h e _ hv
+    rw [hw]
+    -- A pointer with provenance targets a placed block, at a nonzero address.
+    have hpos : ∀ b blk a, m.blocks b = some blk → ta b = some a → ∀ off, off ≤ blk.size →
+        BitVec.ofNat 64 (a + off) ≠ 0 := by
+      intro b blk a hb hta off hoff
+      obtain ⟨a', hta', -, hpos, hlt⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      intro h0
+      have := congrArg BitVec.toNat h0
+      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at this
+      simp at this
+      omega
+    cases p with
+    | addr a =>
+      simp only [Mem.norm, Mem.ptrTruth, Option.some.injEq] at hc
+      simp only [PtrTgt] at ht
+      subst ht hc
+      simp
+    | blk b off =>
+      simp only [Mem.norm, Mem.ptrTruth] at hc
+      split at hc
+      · cases hc
+        obtain ⟨blk, a, hb, hta, hoff, rfl⟩ := ht
+        simpa using hpos b blk a hb hta off hoff
+      · cases hc
+    | amb b₁ b₂ i =>
+      obtain ⟨blk₁, blk₂, a₁, -, hb₂, -, hta₂, -, -, -⟩ := ht
+      have hr : r = true := by
+        cases r
+        · cases Mem.ptrTruth_norm_false hc
+        · rfl
+      subst hr
+      simpa using hpos b₂ blk₂ t hb₂ hta₂ 0 (Nat.zero_le _)
+  · cases hc
+
 theorem evalPtr_rel {env : Locals} {env' : FLocals} (h : LocRel ta m env env') {e : Expr} {p : Ptr}
     (hv : evalPtr env e = some p) : ∃ t, PtrTgt ta m p t ∧ Flat.evalExpr env' e = BitVec.ofNat 64 t := by
   simp only [evalPtr] at hv
@@ -247,21 +298,27 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
     cases hst with
     | seq => exact Or.inr ⟨_, .run hI hsp hG (.seq hK) hE hP hS, .seq⟩
   | ite c s₁ s₂ =>
-    cases hc : evalInt env c with
+    cases hc : evalCond env m c with
     | none => exact Or.inl (silent_ub (.condUB (body := .skip) (Or.inl rfl) hc))
-    | some v =>
-      have hev := evalInt_rel hE hc
+    | some r =>
+      have hev := evalCond_rel hI hE hc
       cases hst with
-      | iteT hne => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .iteT hc (by rw [← hev]; exact hne)⟩
-      | iteF heq => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .iteF (by rw [hc, ← hev, heq])⟩
+      | iteT hne =>
+        exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .iteT (by rw [hc, hev.2 hne])⟩
+      | iteF heq =>
+        have : r = false := by cases r <;> simp_all
+        exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .iteF (by rw [hc, this])⟩
   | loop c body =>
-    cases hc : evalInt env c with
+    cases hc : evalCond env m c with
     | none => exact Or.inl (silent_ub (.condUB (s₁ := .skip) (s₂ := .skip) (Or.inr rfl) hc))
-    | some v =>
-      have hev := evalInt_rel hE hc
+    | some r =>
+      have hev := evalCond_rel hI hE hc
       cases hst with
-      | loopT hne => exact Or.inr ⟨_, .run hI hsp hG (.loop hK) hE hP hS, .loopT hc (by rw [← hev]; exact hne)⟩
-      | loopF heq => exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .loopF (by rw [hc, ← hev, heq])⟩
+      | loopT hne =>
+        exact Or.inr ⟨_, .run hI hsp hG (.loop hK) hE hP hS, .loopT (by rw [hc, hev.2 hne])⟩
+      | loopF heq =>
+        have : r = false := by cases r <;> simp_all
+        exact Or.inr ⟨_, .run hI hsp hG hK hE hP hS, .loopF (by rw [hc, this])⟩
   | assign x e =>
     cases hst with
     | assign =>
@@ -416,7 +473,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
     | scopeFault hn _ =>
       by_cases hpl : ∃ pl, Mem.Consistent (m.alloc n).1 pl
       · exact Or.inr ⟨_, .fault, .scope hn hpl⟩
-      · exact Or.inl (silent_ub (.memUB ⟨hn, hpl⟩))
+      · exact Or.inl (silent_ub (.memUB (Or.inr hpl)))
   | call x g args =>
     cases hst with
     | call hf hlen hfit =>
@@ -552,11 +609,7 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
     · by_cases hfit : L.stackLo + alignUp n ≤ sp
       · exact Or.inr (Or.inr ⟨_, _, .scope hn hfit⟩)
       · exact Or.inr (Or.inr ⟨_, _, .scopeFault hn (by omega)⟩)
-    · refine Or.inr (Or.inl ⟨_, .refl _, nofun, nofun, nofun, nofun, fun l s' h => ?_⟩)
-      cases h with
-      | scope h => exact hn h
-      | memUB h => exact hn h.1
-      | condUB h => rcases h with h | h <;> cases h
+    · exact Or.inl (silent_ub (.memUB (Or.inl (by omega))))
   | call x g args =>
     by_cases hc : ∃ fn, findFunc P g = some fn ∧ args.length = fn.params.length
     · obtain ⟨fn, hf, hl⟩ := hc

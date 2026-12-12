@@ -7,12 +7,24 @@ Changes to this file go through a `needs-human-review` PR (PLAN.md,
 This file lists what a reader must trust to believe the compiler's
 theorems (PLAN.md, *The correctness theorems*, *Finite stack*). So far
 the only end-to-end theorem is the spike's, `spike_correct`
-(`VerifiedCC/Spike/EndToEnd.lean:90`). It is not yet a main theorem:
+(`VerifiedCC/Spike/EndToEnd.lean:104`). It is not yet a main theorem:
 `scripts/main-theorems.txt` stays empty until milestone 3. Each entry
 says what is trusted, where it is stated, and whether the proof checks
 it or something outside the proof (the loader, the OS, the environment)
 must establish it. Line numbers are those of the commit that last
 changed this file.
+
+**No unexpected stuck states.** `Refines` alone would let a stuck machine
+state be matched by a stuck source state. `spike_no_stuck`
+(`VerifiedCC/Spike/EndToEnd.lean:136`), under exactly the hypotheses of
+`spike_correct`, says that every machine behaviour is permitted by a
+source behaviour that is not `.stuck`, so a machine behaviour `.stuck tr`
+is possible only after a prefix of `tr` after which the source reaches UB
+or the environment breaks its contract. It rests on source progress
+(`Spike.no_stuck`, `VerifiedCC/Spike/Progress.lean:792`): from a
+well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
+semantics never gets stuck. Nothing new is trusted: the statement is about
+the same semantics.
 
 ## 1. Lean
 
@@ -126,7 +138,7 @@ The fields marked "no" are not needed by the current proof. They are
 still hypotheses, because they make the target semantics describe a real
 process. The theorem then cannot rest on an image no loader produces.
 
-## 4. The other hypotheses of `spike_correct` (`EndToEnd.lean:90–101`)
+## 4. The other hypotheses of `spike_correct` (`EndToEnd.lean:104`)
 
 **Facts about the compiler's own output.** The theorem is about that
 output, so these are not trust assumptions:
@@ -192,9 +204,9 @@ the machine's `f₀`. Its fields fall into two groups.
   global is shared and exposed at its address), `positive`,
   `onlyDeclared`, `injective`, `onlyGlobals`, `closed`, `sharedExposed`,
   `least`, `unobserved` and `ambFresh`. `overheadAligned` (`:121`)
-  follows from `hc` and `hov` (`frame_aligned`, `EndToEnd.lean:74`).
+  follows from `hc` and `hov` (`frame_aligned`, `EndToEnd.lean:82`).
 
-**Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:124`) discharges
+**Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:184`) discharges
 every hypothesis for a small program and image (`tiny_loaded`,
 `CodegenProof.lean:660`). So the hypotheses are not contradictory.
 

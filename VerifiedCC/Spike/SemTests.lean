@@ -42,7 +42,11 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
   the same call with an integer argument is defined); `ret_mixed_only_ub`
   (`Step.ret`): returning a partly indeterminate value into the unit has
   only the UB step; `copy_undef_defined`: copying an uninitialised variable
-  stays defined.
+  stays defined;
+* `ite_live_ptr_only_true`, `ite_null_only_false`, `loop_dangling_ptr_only_ub`
+  (`Mem.ptrTruth`, `evalCond`): a condition on a live pointer is true, on
+  the null pointer false, on a dangling pointer undefined;
+  `scope_zero_only_ub` (`MemOpUndefined`): a zero-size object is undefined.
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -414,5 +418,69 @@ theorem copy_undef_defined (fm : FloatModel) (P : Prog) (genv : String → Optio
     Step fm P genv (.run (.assign "x" (.var "u")) .stop (fun _ => .undef) [] m) none
       (.run .skip .stop (Locals.set (fun _ => .undef) "x" .undef) [] m) :=
   .assign rfl
+
+/-! ### Pointer conditions and zero-size objects (tenth review) -/
+
+/-- One live unrevealed 8-byte object, block 0. -/
+def oneObj : Mem := (Mem.empty.alloc 8).1
+
+/-- The same object, dead. -/
+def oneObjDead : Mem := oneObj.free 0 liveBlk
+
+/-- `if (p)` with `p` a pointer to a live object takes the true branch, and
+only it (C11 6.8.4.1p2: a pointer to an object is not null). -/
+theorem ite_live_ptr_only_true (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (s₁ s₂ : Stmt) (k : Cont) (stk : List Frame) :
+    Step fm P genv (.run (.ite (.var "p") s₁ s₂) k (fun _ => .ptr (.blk 0 0)) stk oneObj) none
+        (.run s₁ k (fun _ => .ptr (.blk 0 0)) stk oneObj) ∧
+      ∀ e s, Step fm P genv (.run (.ite (.var "p") s₁ s₂) k (fun _ => .ptr (.blk 0 0)) stk oneObj) e s →
+        s = .run s₁ k (fun _ => .ptr (.blk 0 0)) stk oneObj := by
+  refine ⟨.iteT rfl, fun e s h => ?_⟩
+  cases h with
+  | iteT => rfl
+  | iteF h => cases h
+  | condUB hs h => rcases hs with hs | hs <;> cases hs; cases h
+  | memUB h => cases h
+
+/-- `if (p)` with `p` null takes the false branch, and only it. -/
+theorem ite_null_only_false (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (s₁ s₂ : Stmt) (k : Cont) (stk : List Frame) (m : Mem) :
+    Step fm P genv (.run (.ite (.var "p") s₁ s₂) k (fun _ => .ptr (.addr 0)) stk m) none
+        (.run s₂ k (fun _ => .ptr (.addr 0)) stk m) ∧
+      ∀ e s, Step fm P genv (.run (.ite (.var "p") s₁ s₂) k (fun _ => .ptr (.addr 0)) stk m) e s →
+        s = .run s₂ k (fun _ => .ptr (.addr 0)) stk m := by
+  refine ⟨.iteF rfl, fun e s h => ?_⟩
+  cases h with
+  | iteT h => cases h
+  | iteF => rfl
+  | condUB hs h => rcases hs with hs | hs <;> cases hs; cases h
+  | memUB h => cases h
+
+/-- `while (p)` with `p` a pointer to an object whose lifetime has ended is
+undefined (C11 6.2.4p2), as comparing it with null is: the only step is to
+UB. -/
+theorem loop_dangling_ptr_only_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (body : Stmt) (k : Cont) (stk : List Frame) :
+    Step fm P genv (.run (.loop (.var "p") body) k (fun _ => .ptr (.blk 0 0)) stk oneObjDead) none .wrong ∧
+      ∀ e s, Step fm P genv (.run (.loop (.var "p") body) k (fun _ => .ptr (.blk 0 0)) stk oneObjDead) e s →
+        s = .wrong := by
+  refine ⟨.condUB (s₁ := .skip) (s₂ := .skip) (.inr rfl) rfl, fun e s h => ?_⟩
+  cases h with
+  | loopT h => cases h
+  | loopF h => cases h
+  | condUB => rfl
+  | memUB => rfl
+
+/-- An object of size zero is undefined (C11 6.7.6.2p5): the UB step
+exists, and it is the only step. -/
+theorem scope_zero_only_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (x : Var)
+    (body : Stmt) (k : Cont) (env : Locals) (stk : List Frame) (m : Mem) :
+    Step fm P genv (.run (.scope x 0 body) k env stk m) none .wrong ∧
+      ∀ e s, Step fm P genv (.run (.scope x 0 body) k env stk m) e s → s = .wrong := by
+  refine ⟨.memUB (.inl rfl), fun e s h => ?_⟩
+  cases h with
+  | memUB => rfl
+  | condUB hs => rcases hs with hs | hs <;> cases hs
+  | scope hn => exact absurd hn (Nat.lt_irrefl 0)
 
 end VerifiedCC.Spike.SemTests
