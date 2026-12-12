@@ -134,15 +134,28 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   terminal reaches only the helper. Whatever ends the helper's wait (the
   bound, the run's exit, Ctrl-C, SIGTERM or SIGHUP to the helper, or any
   exception), the helper kills the run's whole process group with SIGKILL
-  and reaps the run before going on (with those signals blocked meanwhile,
-  so a second Ctrl-C cannot cut the cleanup short); an interrupted helper
-  then exits 2 (runner error), without classifying the remaining probes.
-  The same signals are blocked from just before the run is started until
-  the `try` whose `finally` does that cleanup has begun, so an
-  interruption that arrives after the run has started but before the
-  cleanup is in place stays pending and is taken inside the `try` (then
-  cleaned up like any other); the run itself starts with the helper's
-  original signal mask, restored in the child before the exec.
+  and reaps the run before going on; an interrupted helper then exits 2
+  (runner error), without classifying the remaining probes. There is no
+  window in which an interruption can skip that cleanup, because the
+  interrupting signals never interrupt anything while a run exists:
+  SIGINT, SIGTERM, SIGHUP and SIGCHLD are blocked (`pthread_sigmask`) from
+  just before the run is started until after its cleanup has finished,
+  and are not unblocked in between. The wait itself takes them
+  synchronously (`sigtimedwait` on those four signals, with the time left
+  to the bound; SIGCHLD only wakes it to check, with `waitid(WNOWAIT)`,
+  whether the run has exited). So no signal handler runs, and no
+  exception is raised by a signal, between the start of the run and the
+  end of its cleanup: an interruption that arrives during the wait ends
+  the wait and is acted on after the cleanup; one that arrives at any
+  other moment of that span (right after the start, right after the
+  timeout, during the cleanup) stays pending and is taken by the handler
+  only when the mask is restored, after the cleanup. An earlier design,
+  which blocked the signals only around the start and around the cleanup
+  and let a handler raise during the wait, had such a window: a signal
+  arriving after the wait timed out but before the cleanup had blocked
+  them raised past the cleanup and left the run going. The run itself
+  starts with the helper's original signal mask, restored in the child
+  before the exec.
 
   *Known limit.* What the status cannot establish is which SIGKILL ended
   the run. An external SIGKILL that lands after the bound, between the
@@ -210,9 +223,16 @@ it is investigated below and recorded. The script is not part of
 the `pNN` prefix of the probe's file name, `<verdict>` its recorded
 `// spike-verdict:`), whose statement is the verdict's predicate, defined
 in that file: `VerdictNone fm pNN v vs` (the results `v` and `vs` are
-reachable, and the program is `Safe`), `VerdictSome fm pNN v` (some
-execution reaches UB, another returns `v`) or `VerdictEvery fm pNN` (some
-execution reaches UB, every behaviour is UB), for every float model `fm`.
+reachable, the program is `Safe`, and every terminating behaviour has the
+trace `[.retOut w]` for some `w` in `v :: vs`, so the list is exhaustive),
+`VerdictSome fm pNN v` (some execution reaches UB, another returns `v`)
+or `VerdictEvery fm pNN` (some execution reaches UB, every behaviour is
+UB), for every float model `fm`. The result list is exhaustive for every
+`none` probe, since it is part of the predicate: p01 (2), p03 (11, 0),
+p05 (5), p06 (7, 0), p08 (0), p12 (0), p15 (42), p16 (1, 0) and p17 (0).
+For p15 and p17 that is the claim that the spike permits only the one
+value (Cerberus permits others, (4) and (5) below). The `some` verdict's
+`v` is a witness only: p04 lists no complete set of results.
 `VerifiedCC/Spike/WitnessCheck.lean`, imported by `VerifiedCC.lean` and so
 elaborated by `lake build`, has one line per such probe:
 
@@ -283,7 +303,9 @@ under a launcher that is a child subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`)
 and never reaps the orphaned `sleep`, and the same signals delivered by
 the helper's hook to itself right after the run is started, before its
 cleanup is in place (`CERB_WITNESS_SELFTEST_RACE=after-spawn:SIG`, which
-first waits for the run to have started its child). A process counts as
+first waits for the run to have started its child), and right after the
+wait has timed out under a 2 s bound, before the cleanup
+(`CERB_WITNESS_SELFTEST_RACE=after-timeout:SIG`). A process counts as
 left running only if `/proc/PID/stat` exists and its state is not `Z`
 (zombie) or `X`: a killed process answers `kill -0` until it is reaped, so
 under a subreaper that delays reaping `kill -0` reports a dead process

@@ -100,14 +100,16 @@ live() { # pid: exists and is not a zombie (or dead)
 }
 waitfor() { for _ in $(seq 100); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1; }
 fake pidsleeper 'echo $$ > "$CERB_PIDS.tmp"; sleep 1000 & echo $! >> "$CERB_PIDS.tmp"; mv "$CERB_PIDS.tmp" "$CERB_PIDS"; wait'
-interrupt() { # label mode sig point: point "" (the test signals the helper
-              # while it waits) or after-spawn (the helper's hook signals it
-              # in the startup window, once the run has written its pids)
+interrupt() { # label mode sig point [bound]: point "" (the test signals the
+              # helper while it waits), after-spawn (the helper's hook signals
+              # it in the startup window, once the run has written its pids)
+              # or after-timeout (the hook signals it once the wait has timed
+              # out, before the cleanup); bound 600 s unless given
   local lp rc left pid
   rm -f "$t/pids" "$t/hpid" "$t/rc"
   CERB_PIDS="$t/pids" CERB_WITNESS_SELFTEST_RACE=${4:+$4:$3} CERB_WITNESS_SELFTEST_WAIT=${4:+$t/pids} \
     python3 -I "$t/launch.py" "$2" "$t/hpid" "$t/rc" -- python3 -I "$root/scripts/cerberus_witness.py" \
-    --cerberus "$t/pidsleeper" --version fake --bound 600 --expected "$st/EXPECTED" \
+    --cerberus "$t/pidsleeper" --version fake --bound "${5:-600}" --expected "$st/EXPECTED" \
     --lean-file /nonexistent --lean-root /nonexistent --lean-check off -- "$probe" > "$t/out" 2>&1 &
   lp=$!
   if [ -z "$4" ]; then
@@ -131,6 +133,7 @@ for sig in INT TERM; do
   interrupt "SIG$sig to the helper while it waits: run's group killed, runner error" plain "$sig" ""
   interrupt "SIG$sig to the helper while it waits, under a subreaper that delays reaping" subreaper "$sig" ""
   interrupt "SIG$sig to the helper right after the run starts, before its cleanup is set up" plain "$sig" after-spawn
+  interrupt "SIG$sig to the helper right after the timeout, before its cleanup" plain "$sig" after-timeout 2
 done
 
 # Malformed output: an Error record with an empty or blank diagnostic is a

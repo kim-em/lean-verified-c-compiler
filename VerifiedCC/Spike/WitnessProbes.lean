@@ -16,8 +16,11 @@ theorem `probe_pNN_<verdict>` about it under the spike semantics `lts`, for
 every float model, whose statement is the verdict's predicate:
 
 * `none` (`VerdictNone fm pNN v vs`): the expected results are reachable
-  (`Behaves ... (.term [.retOut v])`, one for each permitted result), and
-  no execution reaches UB (`Safe`, from `NoUB`);
+  (`Behaves ... (.term [.retOut v])`, one for each permitted result), no
+  execution reaches UB (`Safe`), and every terminating execution returns
+  one of them (the list is exhaustive); both from `NoUB` with the trace
+  condition `RetsIn`, which the proof of each `none` probe establishes at
+  each of its `return`s;
 * `some` (`VerdictSome fm pNN v`): some execution reaches UB, and another
   returns `v`;
 * `every` (`VerdictEvery fm pNN`): some execution reaches UB, and every
@@ -88,20 +91,29 @@ section Exec
 
 variable {σ ε : Type}
 
-/-- No execution from `s` reaches undefined behaviour. -/
-def NoUB (L : LTS σ ε) (s : σ) : Prop := ∀ tr s', Star L s tr s' → ¬ L.ub s'
+/-- No execution from `s` reaches undefined behaviour, and every execution
+from `s` that ends in a final state has a trace satisfying `R`. (With `R`
+true of every trace this is only the absence of UB.) -/
+def NoUB (L : LTS σ ε) (R : List ε → Prop) (s : σ) : Prop :=
+  ∀ tr s', Star L s tr s' → ¬ L.ub s' ∧ (L.final s' → R tr)
 
-theorem NoUB.intro {L : LTS σ ε} {s : σ} (hub : ¬ L.ub s) (h : ∀ l s', L.step s l s' → NoUB L s') :
-    NoUB L s := by
+theorem NoUB.intro {L : LTS σ ε} {R : List ε → Prop} {s : σ} (hub : ¬ L.ub s) (hf : L.final s → R [])
+    (h : ∀ l s', L.step s l s' → NoUB L (fun tr => R (l.toList ++ tr)) s') : NoUB L R s := by
   intro tr s' hs
   cases hs with
-  | refl => exact hub
+  | refl => exact ⟨hub, hf⟩
   | step h₁ h₂ => exact h _ _ h₁ _ _ h₂
 
-theorem NoUB.safe {L : LTS σ ε} {s : σ} (h : NoUB L s) : Safe L s := by
+theorem NoUB.safe {L : LTS σ ε} {R : List ε → Prop} {s : σ} (h : NoUB L R s) : Safe L s := by
   intro tr hb
   cases hb with
-  | ub hs hu => exact h _ _ hs hu
+  | ub hs hu => exact (h _ _ hs).1 hu
+
+/-- Every terminating behaviour from `s` has a trace satisfying `R`. -/
+theorem NoUB.term {L : LTS σ ε} {R : List ε → Prop} {s : σ} (h : NoUB L R s) {tr : List ε}
+    (hb : Behaves L s (.term tr)) : R tr := by
+  cases hb with
+  | term hs hf => exact (h _ _ hs).2 hf
 
 /-- Every execution from `s` reaches undefined behaviour: `s` is UB, or it
 is not final, not an environment violation, not a fault, has a step, and
@@ -192,9 +204,11 @@ def Returns (fm : FloatModel) (body : Stmt) : List (BitVec 64) → Prop
   | v :: vs => Behaves (PL fm body) (start body) (.term [.retOut v]) ∧ Returns fm body vs
 
 /-- Verdict `none`: the result `v`, and each of the results `vs`, is
-reachable, and no execution reaches UB. -/
+reachable, no execution reaches UB, and every terminating execution
+returns one of them (the list is exhaustive). -/
 def VerdictNone (fm : FloatModel) (body : Stmt) (v : BitVec 64) (vs : List (BitVec 64)) : Prop :=
-  Returns fm body (v :: vs)
+  Returns fm body (v :: vs) ∧
+    ∀ tr, Behaves (PL fm body) (start body) (.term tr) → ∃ w ∈ v :: vs, tr = [.retOut w]
 
 /-- Verdict `some`: some execution reaches UB, and another returns `v`. -/
 def VerdictSome (fm : FloatModel) (body : Stmt) (v : BitVec 64) : Prop :=
@@ -213,29 +227,34 @@ theorem ubDead (fm : FloatModel) (body : Stmt) : UBDead (PL fm body) := by
   cases h
 
 /-- Once `main` has returned, the environment can only break its contract:
-it cannot call `main` again. -/
-theorem noUB_wait (fm : FloatModel) (body : Stmt) (m : Mem) : NoUB (PL fm body) (.wait [] m) := by
-  refine NoUB.intro (by simp [PL, lts]) fun l s' h => ?_
+it cannot call `main` again. This state is final, with the trace so far. -/
+theorem noUB_wait (fm : FloatModel) (body : Stmt) {R : List Event → Prop} (m : Mem) (hR : R []) :
+    NoUB (PL fm body) R (.wait [] m) := by
+  refine NoUB.intro (by simp [PL, lts]) (fun _ => hR) fun l s' h => ?_
   cases h with
   | callIn _ hf hex =>
     simp [findFunc, mainProg, List.lookup] at hf
     split at hf <;> cases hf
     cases hex
   | envBad =>
-    refine NoUB.intro (by simp [PL, lts]) fun l s' h => ?_
+    refine NoUB.intro (by simp [PL, lts]) (fun h => by simp [PL, lts] at h) fun l s' h => ?_
     cases h
 
-theorem noUB_retv (fm : FloatModel) (body : Stmt) (v : BitVec 64) (m : Mem) :
-    NoUB (PL fm body) (.ret (.int v) [] m) := by
-  refine NoUB.intro (by simp [PL, lts]) fun l s' h => ?_
+theorem noUB_retv (fm : FloatModel) (body : Stmt) {R : List Event → Prop} (v : BitVec 64) (m : Mem)
+    (hR : R [.retOut v]) : NoUB (PL fm body) R (.ret (.int v) [] m) := by
+  refine NoUB.intro (by simp [PL, lts]) (fun h => by simp [PL, lts] at h) fun l s' h => ?_
   cases h with
-  | retOut => exact noUB_wait fm body _
+  | retOut _ ha _ =>
+    cases ha with
+    | int ha' => cases ha'; exact noUB_wait fm body _ hR
   | retOutUB _ hn => exact absurd ⟨m, v, .int .nil⟩ hn
 
-/-- A `return` of an integer from `main` is defined. -/
-theorem noUB_ret (fm : FloatModel) (body : Stmt) (e : Expr) (k : Cont) (env : Locals) (m : Mem) (v : BitVec 64)
-    (he : evalExpr env e = some (.int v)) : NoUB (PL fm body) (.run (.ret e) k env [] m) := by
-  refine NoUB.intro (by simp [PL, lts]) fun l s' h => ?_
+/-- A `return` of an integer from `main` is defined, and the run then
+terminates with that integer. -/
+theorem noUB_ret (fm : FloatModel) (body : Stmt) {R : List Event → Prop} (e : Expr) (k : Cont) (env : Locals)
+    (m : Mem) (v : BitVec 64) (he : evalExpr env e = some (.int v)) (hR : R [.retOut v]) :
+    NoUB (PL fm body) R (.run (.ret e) k env [] m) := by
+  refine NoUB.intro (by simp [PL, lts]) (fun h => by simp [PL, lts] at h) fun l s' h => ?_
   cases h with
   | memUB hm => simp [MemOpUndefined, he] at hm
   | condUB hs => rcases hs with hs | hs <;> cases hs
@@ -244,10 +263,20 @@ theorem noUB_ret (fm : FloatModel) (body : Stmt) (e : Expr) (k : Cont) (env : Lo
   | retTop he' _ ha =>
     rw [he] at he'; cases he'
     cases ha with
-    | int ha' => cases ha'; exact noUB_retv fm body _ _
+    | int ha' => cases ha'; exact noUB_retv fm body _ _ hR
   | retTopUB he' _ hn =>
     rw [he] at he'; cases he'
     exact absurd ⟨m, v, .int .nil⟩ hn
+
+/-- A comparison yields `1` or `0`. -/
+theorem eq_eval_mem (x y : BitVec 64) : BinOp.eq.eval x y ∈ [1, 0] := by
+  simp only [BinOp.eval]; split <;> simp
+
+/-- The trace of a run that returns one of `vs` from `main`. -/
+def RetsIn (vs : List (BitVec 64)) (tr : List Event) : Prop := ∃ w ∈ vs, tr = [.retOut w]
+
+theorem retsIn_of_mem {vs : List (BitVec 64)} {v : BitVec 64} (h : v ∈ vs) : RetsIn vs [.retOut v] :=
+  ⟨v, h, rfl⟩
 
 
 /-! ### One statement at a time -/
@@ -255,13 +284,15 @@ theorem noUB_ret (fm : FloatModel) (body : Stmt) (e : Expr) (k : Cont) (env : Lo
 section Steps
 
 variable {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {stk : List Frame} {m : Mem}
+  {R : List Event → Prop}
 
 local notation "St" => Step fm (mainProg body) (fun _ => none)
-local notation "NU" => NoUB (PL fm body)
+local notation "NU" => NoUB (PL fm body) R
 local notation "MU" => MustUB (PL fm body)
 
-theorem nu_run {s : Stmt} (h : ∀ l s', St (.run s k env stk m) l s' → NU s') : NU (.run s k env stk m) :=
-  NoUB.intro (by simp [PL, lts]) h
+theorem nu_run {s : Stmt} (h : ∀ l s', St (.run s k env stk m) l s' → NoUB (PL fm body) (fun tr => R (l.toList ++ tr)) s') :
+    NU (.run s k env stk m) :=
+  NoUB.intro (by simp [PL, lts]) (fun h => by simp [PL, lts] at h) h
 
 theorem nu_seq {s₁ s₂ : Stmt} (h : NU (.run s₁ (.seq s₂ k) env stk m)) : NU (.run (.seq s₁ s₂) k env stk m) :=
   nu_run fun l s' hs => by
@@ -620,6 +651,17 @@ theorem not_mayAlias_mod {m : Mem} {b₁ b₂ o₁ o₂ : Nat} {blk₁ blk₂ : 
   simp only [VerifiedCC.Spike.blockAlign] at a₁ a₂
   omega
 
+/-- Pointers into two blocks, one with an unrevealed address, at offsets
+that differ modulo the block alignment compare unequal. -/
+theorem ptrEq_mod_false {m : Mem} {b₁ b₂ o₁ o₂ : Nat} {blk₁ blk₂ : Block} {r : Bool} (hne : b₁ ≠ b₂)
+    (h₁ : m.blocks b₁ = some blk₁) (h₂ : m.blocks b₂ = some blk₂) (ha : blk₁.addr = none)
+    (ho : o₁ % 8 ≠ o₂ % 8) (h : Mem.PtrEq m (.blk b₁ o₁) (.blk b₂ o₂) r) : r = false := by
+  cases h with
+  | sameBlock => exact absurd rfl hne
+  | known _ _ _ ha' => simp [Mem.ptrAddr, h₁, ha] at ha'
+  | unknownNe => rfl
+  | unknownMay _ _ _ _ hm _ => exact absurd hm (not_mayAlias_mod h₁ h₂ ho)
+
 /-- Converting a pointer into a live block of a memory with a consistent
 placement always succeeds. -/
 theorem ptrToInt_exists {m : Mem} {pl : BlockId → Nat} (hc : Mem.Consistent m pl) {b : BlockId} {blk : Block}
@@ -635,12 +677,12 @@ theorem ptrToInt_exists {m : Mem} {pl : BlockId → Nat} (hc : Mem.Consistent m 
 
 /-- A pointer-to-integer conversion of a pointer into a live block of a
 memory with a consistent placement. -/
-theorem nu_ptrToInt_blk {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {stk : List Frame} {m : Mem}
+theorem nu_ptrToInt_blk {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {k : Cont} {env : Locals} {stk : List Frame} {m : Mem}
     {x : Var} {e : Expr} {pl : BlockId → Nat} {b off : Nat} {blk : Block} (hc : Mem.Consistent m pl)
     (hp : evalPtr env e = some (.blk b off)) (hb : m.blocks b = some blk) (hal : blk.alive) (hd : blk.died = none)
     (ho : off ≤ blk.size)
-    (h : ∀ m' v, Mem.PtrToInt m (.blk b off) m' v → NoUB (PL fm body) (.run .skip k (env.set x (.int v)) stk m')) :
-    NoUB (PL fm body) (.run (.ptrToInt x e) k env stk m) := by
+    (h : ∀ m' v, Mem.PtrToInt m (.blk b off) m' v → NoUB (PL fm body) R (.run .skip k (env.set x (.int v)) stk m')) :
+    NoUB (PL fm body) R (.run (.ptrToInt x e) k env stk m) := by
   obtain ⟨m', v, ht⟩ := ptrToInt_exists hc hb hal hd ho
   refine nu_ptrToInt ⟨_, m', v, hp, ⟨blk, hb, hal⟩, ht⟩ fun p m' v hp' _ ht' => ?_
   rw [hp] at hp'; cases hp'
@@ -691,8 +733,9 @@ theorem wf_empty : Mem.empty.WF :=
 section BlkSteps
 
 variable {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {stk : List Frame} {m : Mem}
+  {R : List Event → Prop}
 
-local notation "NU" => NoUB (PL fm body)
+local notation "NU" => NoUB (PL fm body) R
 
 theorem nu_ptrAdd_blk {x : Var} {e₁ e₂ : Expr} {b off : Nat} {n : BitVec 64} {B : Block}
     (hp : evalPtr env e₁ = some (.blk b off)) (hn : evalInt env e₂ = some n) (hb : m.blocks b = some B)
@@ -908,7 +951,7 @@ def p08 : Stmt :=
   (.seq (.assign "_" (.var "q"))                      -- (void)q;
     (.ret (.const 0))))                               -- return 0;
 
-theorem p08_noUB : NoUB (PL fm p08) (start p08) := by
+theorem p08_noUB : NoUB (PL fm p08) (RetsIn [0]) (start p08) := by
   unfold start p08
   apply nu_seq
   apply nu_scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
@@ -919,11 +962,12 @@ theorem p08_noUB : NoUB (PL fm p08) (start p08) := by
   obtain ⟨blk, bs, hb, -, -, he, rfl⟩ := store_blk_inv hs
   cases hb; cases he
   nu_auto
-  exact noUB_ret _ _ _ _ _ _ 0 rfl
+  exact noUB_ret _ _ _ _ _ _ 0 rfl (retsIn_of_mem (by decide))
 
 theorem probe_p08_none : VerdictNone fm p08 0 [] := by
-  show Behaves (PL fm p08) (start p08) (.term [.retOut 0]) ∧ Safe (PL fm p08) (start p08)
-  refine ⟨?_, (p08_noUB fm).safe⟩
+  show (Behaves (PL fm p08) (start p08) (.term [.retOut 0]) ∧ Safe (PL fm p08) (start p08)) ∧
+      ∀ tr, Behaves (PL fm p08) (start p08) (.term tr) → ∃ w ∈ [0], tr = [.retOut w]
+  refine ⟨⟨?_, (p08_noUB fm).safe⟩, fun _ hb => (p08_noUB fm).term hb⟩
   apply term_of_ret
   · unfold start p08
     refine Examples.Star.silent .seq ?_
@@ -1230,7 +1274,7 @@ def p12 : Stmt :=
   (.seq (.store .u8 (.var "d") (.var "c"))            -- p[1] = p[0];
     (.ret (.const 0)))))))                            -- return 0;
 
-theorem p12_noUB : NoUB (PL fm p12) (start p12) := by
+theorem p12_noUB : NoUB (PL fm p12) (RetsIn [0]) (start p12) := by
   unfold start p12
   apply nu_scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
   nu_auto
@@ -1262,11 +1306,12 @@ theorem p12_noUB : NoUB (PL fm p12) (start p12) := by
     apply nu_store ⟨_, _, _, rfl, rfl, .mk (.blk rfl rfl (by decide) (by decide)) rfl rfl⟩
     intro p v m' hp hv hs
     nu_auto
-    exact noUB_ret _ _ _ _ _ _ 0 rfl
+    exact noUB_ret _ _ _ _ _ _ 0 rfl (retsIn_of_mem (by decide))
 
 theorem probe_p12_none : VerdictNone fm p12 0 [] := by
-  show Behaves (PL fm p12) (start p12) (.term [.retOut 0]) ∧ Safe (PL fm p12) (start p12)
-  refine ⟨?_, (p12_noUB fm).safe⟩
+  show (Behaves (PL fm p12) (start p12) (.term [.retOut 0]) ∧ Safe (PL fm p12) (start p12)) ∧
+      ∀ tr, Behaves (PL fm p12) (start p12) (.term tr) → ∃ w ∈ [0], tr = [.retOut w]
+  refine ⟨⟨?_, (p12_noUB fm).safe⟩, fun _ hb => (p12_noUB fm).term hb⟩
   apply term_of_ret
   · unfold start p12
     refine Examples.Star.silent (.scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩) ?_
@@ -1319,7 +1364,7 @@ def p15 : Stmt :=
   (.seq (.load "r" .u8 (.var "f"))                    -- ((unsigned char *)&a[1])[0]
     (.ret (.var "r"))))))))))))                       -- return ...;
 
-theorem p15_noUB : NoUB (PL fm p15) (start p15) := by
+theorem p15_noUB : NoUB (PL fm p15) (RetsIn [42]) (start p15) := by
   unfold start p15
   apply nu_scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
   nu_auto
@@ -1386,15 +1431,16 @@ theorem p15_noUB : NoUB (PL fm p15) (start p15) := by
     cases hd with
     | int hc hx hi =>
       nu_auto
-      exact noUB_ret _ _ _ _ _ _ _ rfl
+      exact noUB_ret _ _ _ _ _ _ _ rfl (retsIn_of_mem (by simp [Mem.intBytes, Mem.intByte, Mem.intAByte, List.range, List.range.loop] at hi; subst hi; decide))
     | indet _ hx hi =>
       have := exposeFrags_noFrag_inv hx (by decide)
       subst this
       simp [Mem.intBytes, Mem.intByte, Mem.intAByte, List.range, List.range.loop] at hi
 
 theorem probe_p15_none : VerdictNone fm p15 42 [] := by
-  show Behaves (PL fm p15) (start p15) (.term [.retOut 42]) ∧ Safe (PL fm p15) (start p15)
-  refine ⟨?_, (p15_noUB fm).safe⟩
+  show (Behaves (PL fm p15) (start p15) (.term [.retOut 42]) ∧ Safe (PL fm p15) (start p15)) ∧
+      ∀ tr, Behaves (PL fm p15) (start p15) (.term tr) → ∃ w ∈ [42], tr = [.retOut w]
+  refine ⟨⟨?_, (p15_noUB fm).safe⟩, fun _ hb => (p15_noUB fm).term hb⟩
   apply term_of_ret
   · unfold start p15
     refine Examples.Star.silent (.scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩) ?_
@@ -1458,7 +1504,7 @@ def p17 : Stmt :=
         (.ptrEq "o" (.var "b") (.var "x"))))          --   &y + 1 == &x
     (.ret (.var "o"))))))))                           -- return ...;
 
-theorem p17_noUB : NoUB (PL fm p17) (start p17) := by
+theorem p17_noUB : NoUB (PL fm p17) (RetsIn [0]) (start p17) := by
   unfold start p17
   apply nu_scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
   apply nu_seq
@@ -1491,9 +1537,9 @@ theorem p17_noUB : NoUB (PL fm p17) (start p17) := by
     · msimp
   intro p q r hp hq hr
   cases hp; cases hq
+  obtain rfl := ptrEq_mod_false (by decide) rfl rfl rfl (by decide) hr
   nu_auto
-  apply nu_ite (b := r) (by cases r <;> rfl)
-  cases r
+  apply nu_ite (b := false) rfl
   · simp only [Bool.false_eq_true, ↓reduceIte]
     nu_auto
     apply nu_ptrAdd ⟨_, _, _, rfl, rfl, .blk rfl rfl (by decide) (by decide)⟩
@@ -1510,15 +1556,15 @@ theorem p17_noUB : NoUB (PL fm p17) (start p17) := by
       · intro _ _ _ h; obtain ⟨h1, h2⟩ := h; cases h1; cases h2
       · msimp
     intro p q r hp hq hr
+    cases hp; cases hq
+    obtain rfl := ptrEq_mod_false (by decide) rfl rfl rfl (by decide) hr
     nu_auto
-    exact noUB_ret _ _ _ _ _ _ _ rfl
-  · simp only [↓reduceIte]
-    nu_auto
-    exact noUB_ret _ _ _ _ _ _ _ rfl
+    exact noUB_ret _ _ _ _ _ _ _ rfl (retsIn_of_mem (by decide))
 
 theorem probe_p17_none : VerdictNone fm p17 0 [] := by
-  show Behaves (PL fm p17) (start p17) (.term [.retOut 0]) ∧ Safe (PL fm p17) (start p17)
-  refine ⟨?_, (p17_noUB fm).safe⟩
+  show (Behaves (PL fm p17) (start p17) (.term [.retOut 0]) ∧ Safe (PL fm p17) (start p17)) ∧
+      ∀ tr, Behaves (PL fm p17) (start p17) (.term tr) → ∃ w ∈ [0], tr = [.retOut w]
+  refine ⟨⟨?_, (p17_noUB fm).safe⟩, fun _ hb => (p17_noUB fm).term hb⟩
   apply term_of_ret
   · unfold start p17
     refine Examples.Star.silent (.scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩) ?_
@@ -1571,7 +1617,7 @@ def p01 : Stmt :=
   (.seq (.load "t" .i64 (.var "x"))                   -- x
     (.ret (.var "t")))))))                            -- return (int)x;
 
-theorem p01_noUB : NoUB (PL fm p01) (start p01) := by
+theorem p01_noUB : NoUB (PL fm p01) (RetsIn [2]) (start p01) := by
   unfold start p01
   apply nu_scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
   apply nu_seq
@@ -1632,15 +1678,16 @@ theorem p01_noUB : NoUB (PL fm p01) (start p01) := by
     cases hd with
     | int hc hx hi =>
       nu_auto
-      exact noUB_ret _ _ _ _ _ _ _ rfl
+      exact noUB_ret _ _ _ _ _ _ _ rfl (retsIn_of_mem (by simp [Mem.intBytes, Mem.intByte, Mem.intAByte, List.range, List.range.loop, Mem.bytesOf] at hi; subst hi; decide))
     | indet _ hx hi =>
       have := exposeFrags_noFrag_inv hx (by simp [Examples.isFrag, List.range, List.range.loop, Mem.bytesOf])
       subst this
       simp [Mem.intBytes, Mem.intByte, Mem.intAByte, List.range, List.range.loop, Mem.bytesOf] at hi
 
 theorem probe_p01_none : VerdictNone fm p01 2 [] := by
-  show Behaves (PL fm p01) (start p01) (.term [.retOut 2]) ∧ Safe (PL fm p01) (start p01)
-  refine ⟨?_, (p01_noUB fm).safe⟩
+  show (Behaves (PL fm p01) (start p01) (.term [.retOut 2]) ∧ Safe (PL fm p01) (start p01)) ∧
+      ∀ tr, Behaves (PL fm p01) (start p01) (.term tr) → ∃ w ∈ [2], tr = [.retOut w]
+  refine ⟨⟨?_, (p01_noUB fm).safe⟩, fun _ hb => (p01_noUB fm).term hb⟩
   apply term_of_ret
   · unfold start p01
     refine Examples.Star.silent (.scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩) ?_
@@ -1960,9 +2007,9 @@ theorem Adj.cand {m : Mem} {lo hi : BlockId} {al : Nat} (h : Adj m lo hi al) {b 
   · subst h2; rw [hH] at hb; cases hb; rw [hHa] at ha; cases ha; exact .inr ⟨rfl, rfl, hHs⟩
   rw [h.others b h1 h2] at hb; cases hb
 
-theorem p03_rest {body : Stmt} {m : Mem} {lo hi : BlockId} {al : Nat} {env : Locals} {k : Cont} (hw : m.WF) (h : Adj m lo hi al)
-    (hlo : env "lo" = .ptr (.blk lo 0)) (hhi : env "hi" = .ptr (.blk hi 0)) :
-    NoUB (PL fm body) (.run rest03 k env [] m) := by
+theorem p03_rest {body : Stmt} {R : List Event → Prop} {m : Mem} {lo hi : BlockId} {al : Nat} {env : Locals} {k : Cont} (hw : m.WF) (h : Adj m lo hi al)
+    (hlo : env "lo" = .ptr (.blk lo 0)) (hhi : env "hi" = .ptr (.blk hi 0)) (hR : R [.retOut 11]) :
+    NoUB (PL fm body) R (.run rest03 k env [] m) := by
   obtain ⟨L, hL, hLs, hLa, hLe, hLad⟩ := h.lo_blk
   unfold rest03
   apply nu_seq
@@ -2018,10 +2065,10 @@ theorem p03_rest {body : Stmt} {m : Mem} {lo hi : BlockId} {al : Nat} {env : Loc
         · have := getBytes_setBytes H 0 ((Mem.bytesOf 11).map AByte.int)
           simpa [Mem.Chunk.size, Mem.bytesOf] using this
         · nu_auto
-          exact noUB_ret _ _ _ _ _ _ _ rfl
+          exact noUB_ret _ _ _ _ _ _ _ rfl hR
 
 set_option maxHeartbeats 1000000 in
-theorem p03_noUB : NoUB (PL fm p03) (start p03) := by
+theorem p03_noUB : NoUB (PL fm p03) (RetsIn [11, 0]) (start p03) := by
   unfold start p03 twoLongs addrTest
   refine nu_scope_wf wf_empty (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
     fun hw => ?_
@@ -2050,7 +2097,7 @@ theorem p03_noUB : NoUB (PL fm p03) (start p03) := by
     subst hc
     simp only [↓reduceIte]
     apply nu_seq; apply nu_assign rfl; apply nu_skipSeq; apply nu_assign rfl; apply nu_skipSeq
-    refine p03_rest fm (lo := 0) (hi := 1) (al := a) hw ?_ ?_ ?_
+    refine p03_rest fm (lo := 0) (hi := 1) (al := a) hw ?_ ?_ ?_ (retsIn_of_mem (by decide))
     · refine ⟨by decide, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ?_, rfl, by omega⟩
       intro b h1 h2
       simp [Mem.update, Mem.alloc, Mem.empty, h1, h2]
@@ -2071,7 +2118,7 @@ theorem p03_noUB : NoUB (PL fm p03) (start p03) := by
       subst ha
       simp only [↓reduceIte]
       apply nu_seq; apply nu_assign rfl; apply nu_skipSeq; apply nu_assign rfl; apply nu_skipSeq
-      refine p03_rest fm (lo := 1) (hi := 0) (al := c) hw ?_ ?_ ?_
+      refine p03_rest fm (lo := 1) (hi := 0) (al := c) hw ?_ ?_ ?_ (retsIn_of_mem (by decide))
       · refine ⟨by decide, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ?_, rfl, by omega⟩
         intro b h1 h2
         simp [Mem.update, Mem.alloc, Mem.empty, h1, h2]
@@ -2079,13 +2126,14 @@ theorem p03_noUB : NoUB (PL fm p03) (start p03) := by
       · rfl
     · refine nu_ite (b := false) (by simp [evalCond, evalExpr, Locals.set, BinOp.eval, heq']) ?_
       simp only [Bool.false_eq_true, ↓reduceIte]
-      exact noUB_ret _ _ _ _ _ _ 0 rfl
+      exact noUB_ret _ _ _ _ _ _ 0 rfl (retsIn_of_mem (by decide))
 
 set_option maxHeartbeats 1000000 in
 theorem probe_p03_none : VerdictNone fm p03 11 [0] := by
-  show Behaves (PL fm p03) (start p03) (.term [.retOut 11]) ∧
-      Behaves (PL fm p03) (start p03) (.term [.retOut 0]) ∧ Safe (PL fm p03) (start p03)
-  refine ⟨?_, addrTest_apart fm rest03, (p03_noUB fm).safe⟩
+  show (Behaves (PL fm p03) (start p03) (.term [.retOut 11]) ∧
+        Behaves (PL fm p03) (start p03) (.term [.retOut 0]) ∧ Safe (PL fm p03) (start p03)) ∧
+      ∀ tr, Behaves (PL fm p03) (start p03) (.term tr) → ∃ w ∈ [11, 0], tr = [.retOut w]
+  refine ⟨⟨?_, addrTest_apart fm rest03, (p03_noUB fm).safe⟩, fun _ hb => (p03_noUB fm).term hb⟩
   apply term_of_ret
   · unfold start p03 twoLongs addrTest rest03
     adj_prefix
@@ -2168,7 +2216,7 @@ theorem exposed_self {X : Block} (h : X.exposed = true) : { X with exposed := tr
 /-- The loop copies the eight fragments of a pointer into a live revealed
 exposed block `xb` (at `ax`, offset `xo`) from block `sb` to block `db` as
 the integer bytes of its address, and changes nothing else. -/
-theorem nu_copy {fm : FloatModel} {body : Stmt} {k : Cont} {sb db xb xo ax : Nat} {S X : Block} {env₀ : Locals}
+theorem nu_copy {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {k : Cont} {sb db xb xo ax : Nat} {S X : Block} {env₀ : Locals}
     {m₀ : Mem} {E : Bool} (hsd : sb ≠ db) (hxd : xb ≠ db)
     (hS : m₀.blocks sb = some S) (hSa : S.alive) (hSs : S.size = 8)
     (hSc : ∀ i < 8, S.contents i = .frag (.blk xb xo) i)
@@ -2177,12 +2225,12 @@ theorem nu_copy {fm : FloatModel} {body : Stmt} {k : Cont} {sb db xb xo ax : Nat
     (hrest : ∀ env m D, (∀ v, v ≠ "i" → v ≠ "si" → v ≠ "c" → v ≠ "di" → env v = env₀ v) → m.WF →
       m.blocks db = some D → D.alive → D.size = 8 → D.exposed = E → (∀ i < 8, D.contents i = .int (addrByte (ax + xo) i)) →
       (∀ b, b ≠ db → m.blocks b = m₀.blocks b) → m.ambChoice = m₀.ambChoice → m.ambNext = m₀.ambNext →
-      NoUB (PL fm body) (.run .skip k env [] m)) :
+      NoUB (PL fm body) R (.run .skip k env [] m)) :
     ∀ n j, j + n = 8 → ∀ env m D, (∀ v, v ≠ "i" → v ≠ "si" → v ≠ "c" → v ≠ "di" → env v = env₀ v) →
       env "i" = .int (BitVec.ofNat 64 j) → m.WF →
       m.blocks db = some D → D.alive → D.size = 8 → D.exposed = E → (∀ i < j, D.contents i = .int (addrByte (ax + xo) i)) →
       (∀ b, b ≠ db → m.blocks b = m₀.blocks b) → m.ambChoice = m₀.ambChoice → m.ambNext = m₀.ambNext →
-      NoUB (PL fm body) (.run copyLoop k env [] m) := by
+      NoUB (PL fm body) R (.run copyLoop k env [] m) := by
   intro n
   induction n with
   | zero =>
@@ -2326,7 +2374,7 @@ def p05_tail : Stmt :=
 
 /-- p05 from the copy loop on: `x` (block 0) holds 5 and is unrevealed, `p`
 (block 1) holds `&x`, and `q` (block 2) is the copy's destination. -/
-theorem p05_loop {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {m : Mem} {X S D : Block}
+theorem p05_loop {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {k : Cont} {env : Locals} {m : Mem} {X S D : Block}
     (hw : m.WF) (hX : m.blocks 0 = some X) (hXa : X.alive) (hXs : X.size = 8) (hXad : X.addr = none)
     (hXc : Mem.getBytes X 0 8 = (Mem.bytesOf (5 : BitVec 64)).map .int)
     (hS : m.blocks 1 = some S) (hSa : S.alive) (hSs : S.size = 8) (hSe : S.exposed = false)
@@ -2334,8 +2382,8 @@ theorem p05_loop {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {m : 
     (hD : m.blocks 2 = some D) (hDa : D.alive) (hDs : D.size = 8) (hDe : D.exposed = false)
     (hoth : ∀ b, 2 < b → m.blocks b = none)
     (hs : env "s" = .ptr (.blk 1 0)) (hd : env "d" = .ptr (.blk 2 0)) (hq : env "q" = .ptr (.blk 2 0))
-    (hi : env "i" = .int 0) :
-    NoUB (PL fm body) (.run copyLoop (.seq p05_tail k) env [] m) := by
+    (hi : env "i" = .int 0) (hR : R [.retOut 5]) :
+    NoUB (PL fm body) R (.run copyLoop (.seq p05_tail k) env [] m) := by
   unfold copyLoop
   refine nu_loop (b := true) (by simp [evalCond, evalExpr, hi, BinOp.eval]) ?_
   simp only [↓reduceIte]
@@ -2438,7 +2486,7 @@ theorem p05_loop {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {m : 
   refine nu_load_ints (ws := Mem.bytesOf 5) hw'' (by decide) (by simp [evalPtr, evalExpr, Locals.set]) hX' hXa
     (by simp [Mem.Chunk.size, hXs]) (by simp [Mem.Chunk.size]) hXc ?_
   apply nu_skipSeq
-  exact noUB_ret _ _ _ _ _ _ (Mem.ofBytes (Mem.bytesOf 5)) (by simp [evalExpr, Locals.set])
+  exact noUB_ret _ _ _ _ _ _ (Mem.ofBytes (Mem.bytesOf 5)) (by simp [evalExpr, Locals.set]) hR
 
 /-- An execution of the copy loop, as in `nu_copy`. -/
 theorem star_copy {fm : FloatModel} {body : Stmt} {k : Cont} {sb db xb xo ax : Nat} {S X : Block} {env₀ : Locals}
@@ -2725,7 +2773,7 @@ def p05 : Stmt :=
   (.seq (.assign "i" (.const 0))                      -- unsigned long i = 0
   (.seq copyLoop p05_tail))))))))
 
-theorem p05_noUB : NoUB (PL fm p05) (start p05) := by
+theorem p05_noUB : NoUB (PL fm p05) (RetsIn [5]) (start p05) := by
   unfold start p05
   refine nu_scope_wf wf_empty (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
     fun hw => ?_
@@ -2741,7 +2789,7 @@ theorem p05_noUB : NoUB (PL fm p05) (start p05) := by
     ⟨fun b => if b = 0 then 8 else if b = 1 then 16 else 24, Examples.consistent_of rfl (by place) (by place)⟩
     fun hw => ?_
   nu_auto
-  refine p05_loop hw rfl rfl rfl rfl ?_ rfl rfl rfl rfl ?_ rfl rfl rfl rfl ?_ rfl rfl rfl rfl
+  refine p05_loop hw rfl rfl rfl rfl ?_ rfl rfl rfl rfl ?_ rfl rfl rfl rfl ?_ rfl rfl rfl rfl (retsIn_of_mem (by decide))
   · rfl
   · intro i hi
     simp [Mem.alloc, Mem.update, Mem.empty, Mem.setBytes, hi]
@@ -2753,8 +2801,9 @@ theorem p05_noUB : NoUB (PL fm p05) (start p05) := by
 
 set_option maxHeartbeats 1000000 in
 theorem probe_p05_none : VerdictNone fm p05 5 [] := by
-  show Behaves (PL fm p05) (start p05) (.term [.retOut 5]) ∧ Safe (PL fm p05) (start p05)
-  refine ⟨?_, (p05_noUB fm).safe⟩
+  show (Behaves (PL fm p05) (start p05) (.term [.retOut 5]) ∧ Safe (PL fm p05) (start p05)) ∧
+      ∀ tr, Behaves (PL fm p05) (start p05) (.term tr) → ∃ w ∈ [5], tr = [.retOut w]
+  refine ⟨⟨?_, (p05_noUB fm).safe⟩, fun _ hb => (p05_noUB fm).term hb⟩
   apply term_via
   · unfold start p05
     refine Examples.Star.silent (.scope (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩) ?_
@@ -2852,10 +2901,10 @@ def rest06 : Stmt :=
   (.seq (.assign "i" (.const 0))                      -- unsigned long i = 0
   (.seq copyLoop p06_tail)))))))                      -- the copy loop, then the rest
 
-theorem p06_rest {fm : FloatModel} {body : Stmt} {m : Mem} {lo hi : BlockId} {al : Nat} {env : Locals} {k : Cont}
+theorem p06_rest {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {m : Mem} {lo hi : BlockId} {al : Nat} {env : Locals} {k : Cont}
     (hw : m.WF) (h : Adj m lo hi al) (hcs : m.constraints = [])
-    (hlo : env "lo" = .ptr (.blk lo 0)) (hhi : env "hi" = .ptr (.blk hi 0)) :
-    NoUB (PL fm body) (.run rest06 k env [] m) := by
+    (hlo : env "lo" = .ptr (.blk lo 0)) (hhi : env "hi" = .ptr (.blk hi 0)) (hR : R [.retOut 7]) :
+    NoUB (PL fm body) R (.run rest06 k env [] m) := by
   obtain ⟨L, hL, hLs, hLa, hLe, hLad⟩ := h.lo_blk
   obtain ⟨H, hH, hHs, hHa, hHe, hHad⟩ := h.hi_blk
   have hbd := h.bound
@@ -3031,7 +3080,7 @@ theorem p06_rest {fm : FloatModel} {body : Stmt} {m : Mem} {lo hi : BlockId} {al
       · have := getBytes_setBytes H 0 ((Mem.bytesOf 7).map AByte.int)
         simpa [Mem.Chunk.size, Mem.bytesOf] using this
       · nu_auto
-        exact noUB_ret _ _ _ _ _ _ _ rfl
+        exact noUB_ret _ _ _ _ _ _ _ rfl hR
 
 
 /-- An execution of p06 from the copy loop on, `x` (block 0) at 8 and `y`
@@ -3130,7 +3179,7 @@ attribute [local simp] plXY
 def p06 : Stmt := twoLongs rest06
 
 set_option maxHeartbeats 1000000 in
-theorem p06_noUB : NoUB (PL fm p06) (start p06) := by
+theorem p06_noUB : NoUB (PL fm p06) (RetsIn [7, 0]) (start p06) := by
   unfold start p06 twoLongs addrTest
   refine nu_scope_wf wf_empty (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
     fun hw => ?_
@@ -3159,7 +3208,7 @@ theorem p06_noUB : NoUB (PL fm p06) (start p06) := by
     subst hc
     simp only [↓reduceIte]
     apply nu_seq; apply nu_assign rfl; apply nu_skipSeq; apply nu_assign rfl; apply nu_skipSeq
-    refine p06_rest (lo := 0) (hi := 1) (al := a) hw ?_ rfl rfl rfl
+    refine p06_rest (lo := 0) (hi := 1) (al := a) hw ?_ rfl rfl rfl (retsIn_of_mem (by decide))
     refine ⟨by decide, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ?_, rfl, by omega⟩
     intro b h1 h2
     simp [Mem.update, Mem.alloc, Mem.empty, h1, h2]
@@ -3178,19 +3227,20 @@ theorem p06_noUB : NoUB (PL fm p06) (start p06) := by
       subst ha
       simp only [↓reduceIte]
       apply nu_seq; apply nu_assign rfl; apply nu_skipSeq; apply nu_assign rfl; apply nu_skipSeq
-      refine p06_rest (lo := 1) (hi := 0) (al := c) hw ?_ rfl rfl rfl
+      refine p06_rest (lo := 1) (hi := 0) (al := c) hw ?_ rfl rfl rfl (retsIn_of_mem (by decide))
       refine ⟨by decide, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ⟨_, rfl, rfl, rfl, rfl, rfl⟩, ?_, rfl, by omega⟩
       intro b h1 h2
       simp [Mem.update, Mem.alloc, Mem.empty, h1, h2]
     · refine nu_ite (b := false) (by simp [evalCond, evalExpr, Locals.set, BinOp.eval, heq']) ?_
       simp only [Bool.false_eq_true, ↓reduceIte]
-      exact noUB_ret _ _ _ _ _ _ 0 rfl
+      exact noUB_ret _ _ _ _ _ _ 0 rfl (retsIn_of_mem (by decide))
 
 set_option maxHeartbeats 1000000 in
 theorem probe_p06_none : VerdictNone fm p06 7 [0] := by
-  show Behaves (PL fm p06) (start p06) (.term [.retOut 7]) ∧
-      Behaves (PL fm p06) (start p06) (.term [.retOut 0]) ∧ Safe (PL fm p06) (start p06)
-  refine ⟨?_, addrTest_apart fm rest06, (p06_noUB fm).safe⟩
+  show (Behaves (PL fm p06) (start p06) (.term [.retOut 7]) ∧
+        Behaves (PL fm p06) (start p06) (.term [.retOut 0]) ∧ Safe (PL fm p06) (start p06)) ∧
+      ∀ tr, Behaves (PL fm p06) (start p06) (.term tr) → ∃ w ∈ [7, 0], tr = [.retOut w]
+  refine ⟨⟨?_, addrTest_apart fm rest06, (p06_noUB fm).safe⟩, fun _ hb => (p06_noUB fm).term hb⟩
   apply term_via
   · unfold start p06 twoLongs addrTest rest06
     adj_prefix
@@ -3238,10 +3288,10 @@ theorem getBytes_setBytes_le (B : Block) {off n off' : Nat} (bs : List AByte) (h
   simp [Mem.getBytes, Mem.setBytes]
   intro h'; omega
 
-theorem nu_skipEnd_wf {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} {stk : List Frame} {m : Mem}
+theorem nu_skipEnd_wf {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {k : Cont} {env : Locals} {stk : List Frame} {m : Mem}
     {b : BlockId} {blk : Block} (hw : m.WF) (hb : m.blocks b = some blk) (hal : blk.alive)
-    (h : (m.free b blk).WF → NoUB (PL fm body) (.run .skip k env stk (m.free b blk))) :
-    NoUB (PL fm body) (.run .skip (.endScope b k) env stk m) :=
+    (h : (m.free b blk).WF → NoUB (PL fm body) R (.run .skip k env stk (m.free b blk))) :
+    NoUB (PL fm body) R (.run .skip (.endScope b k) env stk m) :=
   nu_skipEnd (by rw [show freeAll m [b] = m.free b blk by simp [freeAll, hb]]; exact h (Mem.free_pres hw hb hal).1)
 
 section Probes
@@ -3283,7 +3333,7 @@ def p16 : Stmt :=
     (.ret (.binop .eq (.var "v0") (.var "v1")))))))))  -- return a[0] == a[1];
 
 set_option maxHeartbeats 1000000 in
-theorem p16_noUB : NoUB (PL fm p16) (start p16) := by
+theorem p16_noUB : NoUB (PL fm p16) (RetsIn [1, 0]) (start p16) := by
   unfold start p16
   refine nu_scope_wf wf_empty (by decide) ⟨fun _ => 8, Examples.consistent_of rfl (by place) (by place)⟩
     fun hw => ?_
@@ -3350,7 +3400,7 @@ theorem p16_noUB : NoUB (PL fm p16) (start p16) := by
       show Mem.Chunk.i64.size = 8 from rfl]
     simpa [Mem.bytesOf] using getBytes_setBytes _ 8 ((Mem.bytesOf (BitVec.ofNat 64 (e + 0))).map AByte.int)
   nu_auto
-  exact noUB_ret _ _ _ _ _ _ _ rfl
+  exact noUB_ret _ _ _ _ _ _ _ rfl (retsIn_of_mem (eq_eval_mem _ _))
 
 /-- An execution of p16 with `a` at 8, the first `x` at 32 and the second
 at `$a`. -/
@@ -3432,9 +3482,10 @@ local macro "p16_run " a:term : tactic => `(tactic| (
 
 set_option maxHeartbeats 1000000 in
 theorem probe_p16_none : VerdictNone fm p16 1 [0] := by
-  show Behaves (PL fm p16) (start p16) (.term [.retOut 1]) ∧
-      Behaves (PL fm p16) (start p16) (.term [.retOut 0]) ∧ Safe (PL fm p16) (start p16)
-  refine ⟨?_, ?_, (p16_noUB fm).safe⟩
+  show (Behaves (PL fm p16) (start p16) (.term [.retOut 1]) ∧
+        Behaves (PL fm p16) (start p16) (.term [.retOut 0]) ∧ Safe (PL fm p16) (start p16)) ∧
+      ∀ tr, Behaves (PL fm p16) (start p16) (.term tr) → ∃ w ∈ [1, 0], tr = [.retOut w]
+  refine ⟨⟨?_, ?_, (p16_noUB fm).safe⟩, fun _ hb => (p16_noUB fm).term hb⟩
   · p16_run 32
   · p16_run 40
 

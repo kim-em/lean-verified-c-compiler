@@ -103,19 +103,22 @@ class Run:
 # at which the helper makes the run die of signal SIG (TERM by default;
 # KILL to reproduce the known limit), left unreaped, reproducing
 # deterministically a run that a signal from outside ends between the
-# timeout and our kill; or `after-spawn`, right after the run is started
-# and before its cleanup is in place, at which the helper sends SIG to
-# itself (an interruption in the startup window), after waiting (up to
-# 10 s) for the file named by CERB_WITNESS_SELFTEST_WAIT, if set, so that
-# the run has started what it starts.
+# timeout and our kill; or a point at which the helper sends SIG to
+# itself: `after-spawn`, right after the run is started (an interruption
+# in the startup window), or `after-timeout`, right after the wait has
+# timed out and before the cleanup (an interruption in the window between
+# the timeout and the cleanup). At those two points the helper first
+# waits (up to 10 s) for the file named by CERB_WITNESS_SELFTEST_WAIT, if
+# set, so that the run has started what it starts.
 RACE_POINT, _, RACE_SIG = os.environ.get('CERB_WITNESS_SELFTEST_RACE', '').partition(':')
+SELF_POINTS = {'after-spawn', 'after-timeout'}
 
 
 def race_hook(p, point):
     if RACE_POINT != point:
         return
     sig = getattr(signal, 'SIG' + (RACE_SIG or 'TERM'))
-    if point == 'after-spawn':
+    if point in SELF_POINTS:
         wait = os.environ.get('CERB_WITNESS_SELFTEST_WAIT')
         for _ in range(100):
             if not wait or os.path.exists(wait):
@@ -128,28 +131,47 @@ def race_hook(p, point):
 
 
 class Interrupted(Exception):
-    """This script was sent SIGTERM or SIGHUP (raised by the handler that
-    main installs, so that run_cerberus's cleanup runs)."""
+    """This script was sent SIGINT, SIGTERM or SIGHUP: raised by
+    run_cerberus after its cleanup, for a signal it received while it
+    waited, or by the handler that top installs (SIGINT:
+    KeyboardInterrupt), for one that arrives when no run is going on."""
 
 
-# The signals that interrupt this script: SIGINT (KeyboardInterrupt), and
-# SIGTERM and SIGHUP (Interrupted, from the handler top installs).
+# The signals that interrupt this script.
 INTERRUPTS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+# The signals run_cerberus keeps blocked, and waits for synchronously.
+WAITED = INTERRUPTS | {signal.SIGCHLD}
+
+
+def wait_run(p, bound):
+    """Wait, with WAITED blocked, until P exits, BOUND seconds pass, or one
+    of INTERRUPTS arrives: ('exited', None), ('timeout', None) or
+    ('interrupted', signum). The signals are taken synchronously with
+    sigtimedwait, so none of them runs a handler or raises anywhere; P's
+    exit is detected with waitid(WNOWAIT), which does not reap P, so P's
+    pid still names its process group for the cleanup. SIGCHLD only wakes
+    the wait (it is blocked, so it stays pending until taken, rather than
+    being discarded as its default disposition would)."""
+    deadline = time.monotonic() + bound
+    while True:
+        if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+            return 'exited', None
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return 'timeout', None
+        info = signal.sigtimedwait(WAITED, left)
+        if info is not None and info.si_signo in INTERRUPTS:
+            return 'interrupted', info.si_signo
 
 
 def kill_group(p):
-    """SIGKILL P's process group and reap P. Signals that would interrupt
-    this (INTERRUPTS) are blocked meanwhile, so a second Ctrl-C cannot
-    leave the group running or P unreaped."""
-    old = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTS)
+    """SIGKILL P's process group and reap P (called with WAITED blocked,
+    so no interruption can cut it short)."""
     try:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        p.wait()
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
 
 
 def run_cerberus(cmd, bound):
@@ -170,45 +192,50 @@ def run_cerberus(cmd, bound):
     Output goes to files, not pipes, so the wait is for CMD's own exit (not
     for EOF, which a leftover child holding the pipe would delay).
     CMD runs in its own session, so a Ctrl-C at the terminal does not reach
-    it: whatever ends the wait (the bound, CMD's exit, or an exception such
-    as KeyboardInterrupt or Interrupted from a signal to this script), the
-    `finally` kills the whole group and reaps CMD before going on.
-    INTERRUPTS are blocked from before CMD is started until the `try` that
-    cleans it up has begun, so an interruption in between (after Popen has
-    started CMD, before the `try`) is held pending and taken inside the
-    `try`, never with CMD started and no cleanup to run. CMD itself starts
-    with this script's original signal mask (restored in the child before
-    the exec), not with those signals blocked."""
+    it. Interruptions: WAITED (SIGINT, SIGTERM, SIGHUP, SIGCHLD) are
+    blocked from before CMD is started until after the cleanup (killing
+    CMD's whole group and reaping CMD) has run, and are never unblocked in
+    between: the wait takes them synchronously (wait_run). So no signal
+    handler runs, and no exception is raised by a signal, anywhere between
+    the start of CMD and the end of its cleanup; an interruption, whenever
+    it arrives in that span, either ends the wait (then cleanup, then
+    Interrupted) or stays pending until the mask is restored after the
+    cleanup (then the handler raises). CMD itself starts with this
+    script's original signal mask (restored in the child before the
+    exec), not with those signals blocked."""
     t0 = time.monotonic()
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
-        mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTS)
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, WAITED)
         try:
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe,
                                  start_new_session=True,
                                  preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, mask))
-            race_hook(p, 'after-spawn')
             kill_sent = False
             try:
-                # From here an interruption is cleaned up by the `finally`;
-                # one that arrived since the block is taken now.
-                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-                p.wait(timeout=bound)
-            except subprocess.TimeoutExpired:
-                race_hook(p, 'before-poll')
-                # Only kill CMD if it is still running: poll() reaps it if it
-                # has exited meanwhile, and then its real status stands.
-                if p.poll() is None:
-                    race_hook(p, 'before-kill')
-                    kill_sent = True
+                race_hook(p, 'after-spawn')
+                how, sig = wait_run(p, bound)
+                if how == 'timeout':
+                    race_hook(p, 'after-timeout')
+                    race_hook(p, 'before-poll')
+                    # Only kill CMD if it is still running: poll() reaps it
+                    # if it has exited meanwhile, and then its real status
+                    # stands.
+                    if p.poll() is None:
+                        race_hook(p, 'before-kill')
+                        kill_sent = True
             finally:
                 # Kill the group: CMD itself if it is still running (at the
                 # bound, or because the wait was interrupted), and in any case
                 # anything it left behind. CMD is not reaped yet if it is
-                # still running, so its pid still names the group.
+                # still running or exited during the wait (waitid WNOWAIT),
+                # so its pid still names the group.
                 kill_group(p)
         finally:
-            # Popen failed, or the cleanup has run: the original mask.
+            # Popen failed, or the cleanup has run: the original mask. A
+            # pending interruption is taken here, by top's handler.
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        if how == 'interrupted':
+            raise Interrupted('interrupted by signal %d' % sig)
         sec = time.monotonic() - t0
         fo.seek(0)
         fe.seek(0)
