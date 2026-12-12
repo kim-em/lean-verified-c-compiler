@@ -27,9 +27,18 @@ full `lake build` of each mutant and lists the other files with errors;
 parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset.
 
-It is not part of `tests/run.sh`. On a built tree it takes about 50
-seconds with `-j 4` (each X64 mutant rebuilds the codegen proofs for
-`Guard.lean`, about 30 seconds), and about 3.5 minutes with `--full`.
+It is not part of `tests/run.sh`. On a built tree it takes about 75
+seconds with `-j 4` on a developer machine (each X64 mutant named against
+`Guard.lean` rebuilds the codegen proofs, about 30 seconds), and about 3.5
+minutes with `--full`.
+
+CI runs it nightly: the `mutation` job of `.github/workflows/nightly.yml`
+(hosted `ubuntu-latest`, on `schedule` and `workflow_dispatch` only, with
+read-only permissions) sets up elan and the Lake cache as `ci.yml` does,
+runs `lake build`, then `scripts/mutation-check.sh -j 4`. Expect a few
+minutes for the mutations on a hosted runner's four slower cores, after a
+`lake build` that takes a few minutes with a warm cache and much longer
+with a cold one; the job's timeout is 60 minutes.
 
 ## Where the tests live
 
@@ -94,7 +103,15 @@ killed, 80 s):
 |---|---|---|---|---|
 | `x64-callmem-stack` | X64 | `StackOp`: no memory forms of `call` and `jmp` | Guard `callRsp_load_guard` | TargetTests |
 | `x64-jmpmem-stack` | X64 | `StackOp`: no memory form of `jmp` | TargetTests `jmpRsp_stackInstr` | none |
-| `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed | TargetTests `extCall_needs_return_slot` | CodegenProof |
+| `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed (since review 8, the premise saving the return address is dropped, so it is also unconstrained) | TargetTests `extCall_needs_return_slot` | CodegenProof |
 | `lift-one-choice` | Lift | `Out.undefined`: only the choice `from_hash 0` (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `undefined_all_choices` | CodegenProof/Wp, Target/Loaded |
+
+Eighth review, target side (`scripts/mutation-check.sh -j 4 --full
+x64-extret-reload x64-extcall-slot`: 2/2 killed, 33 s; the whole list
+without `--full`: 27/27 killed, 75 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extret-reload` | X64 | `Step.extRet`: resume at the address the slot holds after the environment's accesses, not the one saved at the call (the semantics before review 8) | TargetTests `extRet_slot_rewritten` (and `extRet_resumes_saved`) | CodegenProof |
 
 Not mutated: `null + 0` in `PtrAdd` (being changed on another branch).

@@ -20,15 +20,19 @@ with the environment is the SysV calling convention:
   arguments in the spike). The stack must be aligned as the ABI requires
   (`rsp + 8` a multiple of 16), the return address's slot (the eight bytes
   at `rsp`) mapped, and the direction flag clear, or the machine is stuck.
+  The pending call saves the return address the slot holds.
   An unmapped return slot is stuck, not a fault: no instruction of the
   unit accesses it at the boundary, so no stack access witnesses it.
 * **Returns from the environment.** The environment answers with
   `extRet v accesses`. `rax` becomes `v`; the callee-saved registers
   (`rbx, rbp, r12–r15`) keep their values; every other register, flag and
-  vector register may hold anything; the return address is popped. The
-  environment may have used the free stack below the call's stack pointer,
-  so those bytes may hold anything; then its listed accesses (reads and
-  writes of bytes) are applied in order.
+  vector register may hold anything; the return address is popped and
+  control resumes at the address saved at the call. The environment may
+  have used the free stack below the call's stack pointer, so those bytes
+  may hold anything; then its listed accesses (reads and writes of bytes)
+  are applied in order. The return slot must still hold the saved address
+  afterwards: a response that changes it is not a return the calling
+  convention permits, and has no step.
 * **Calls in.** The environment may call an exported function with
   `callIn f args accesses`, with its own choice of stack pointer below
   the bound (the pending call's stack pointer, or the top of the stack), the
@@ -170,8 +174,10 @@ def Saved.of (r : Reg64s) : Saved := ⟨r.rbx, r.rbp, r.r12, r.r13, r.r14, r.r15
 
 /-- Who is waiting for a return. -/
 inductive Ctl where
-  /-- The unit called the environment; `sv` is as at the call. -/
-  | ext (sv : Saved)
+  /-- The unit called the environment; `sv` is as at the call, and `ra` is
+  the return address the unit pushed (the eight bytes at `sv.rsp` at the
+  call). -/
+  | ext (sv : Saved) (ra : BitVec 64)
   /-- The environment called the unit; on return `sv` must hold. -/
   | env (sv : Saved)
 
@@ -188,7 +194,7 @@ def argRegs (r : Reg64s) : List (BitVec 64) :=
 
 /-- The stack the environment may use when it has control. -/
 def bound (I : Image) : List Ctl → Nat
-  | .ext sv :: _ => sv.rsp.toNat
+  | .ext sv _ :: _ => sv.rsp.toNat
   | _ => I.top
 
 /-- The first unmapped byte of the `n`-byte access at `a` in `m` lies in
@@ -300,18 +306,21 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       StackFaultAt I s.pc s.data.regs.rsp f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/
-  | extCall {s ctl g n} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
+  | extCall {s ctl g n ra} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
       (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
-      (load64 s.data.dmem s.data.regs.rsp.toNat).isSome →
+      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →
       Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
-        (.wait s (.ext (Saved.of s.data.regs) :: ctl))
-  /-- The environment returns `v`. -/
+        (.wait s (.ext (Saved.of s.data.regs) ra :: ctl))
+  /-- The environment returns `v`, to the return address saved at the call.
+  The return slot must still hold it after the environment's accesses: a
+  response that changes the slot breaks the calling convention (the callee
+  returns through the address the caller pushed) and has no step. -/
   | extRet {s sv ctl v acc m' d' ra} :
       EnvMem I sv.rsp.toNat s.data.dmem acc m' →
       load64 m' sv.rsp.toNat = some ra →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } →
       d'.regs.rsp = sv.rsp + 8 → d'.regs.rax = UInt64.ofBitVec v → d'.df = false →
-      Step I (.wait s (.ext sv :: ctl)) (some (.extRet v acc))
+      Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v acc))
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl)
   /-- The environment calls an exported function. -/
   | callIn {s ctl f args acc m' d' pc ret} :

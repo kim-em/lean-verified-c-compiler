@@ -76,8 +76,9 @@ that instruction fetch reads from `exe`.
 
 States: `run s ctl` (the unit executes), `wait s ctl` (the environment has
 control), `fault` (a guard fault). `ctl` is the stack of pending boundary
-crossings: `ext sv` (the unit called out; `sv` holds the callee-saved
-registers and `rsp` at the call) or `env sv` (the environment called in;
+crossings: `ext sv ra` (the unit called out; `sv` holds the callee-saved
+registers and `rsp` at the call, `ra` the return address in the slot at
+`rsp` at the call) or `env sv` (the environment called in;
 `sv` must hold on return).
 
 Steps:
@@ -139,7 +140,8 @@ Steps:
   `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight
   bytes at `rsp`, `load64 dmem rsp` defined; every mapped byte is readable)
   and the direction flag clear: emit
-  `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait. An unmapped
+  `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait, saving the
+  return address `ra = load64 dmem rsp` in the pending `ext` frame. An unmapped
   return slot leaves the machine stuck rather than faulting: the
   environment's code is not modelled, so no access of the unit's witnesses
   exhaustion there, and a fault must be witnessed by one (PLAN.md,
@@ -155,9 +157,20 @@ Steps:
   reads, checked before, and a list of writes, applied after, which could
   not record an environment that writes a byte and reads it back; the free
   stack use still comes before the accesses.) `rax = v`;
-  `rbx, rbp, r12–r15` as at the call; `rsp` the call's plus 8; the return
-  address is popped into `pc`; every other register, flag and vector
-  register is any value; the direction flag is clear.
+  `rbx, rbp, r12–r15` as at the call; `rsp` the call's plus 8; `pc` is
+  the return address `ra` saved at the call; every other register, flag
+  and vector register is any value; the direction flag is clear. The
+  return slot (the eight bytes at the call's `rsp`) must still hold `ra`
+  after the accesses: a response that writes a different value there has
+  no `extRet` step. The SysV callee returns through the address its caller
+  pushed (psABI §3.2), so such a response is not a return the convention
+  permits; it is an assumption about the environment (`docs/TRUST.md`),
+  and the target's traces do not include it. The alternative, resuming at
+  the address left in the slot, would let the environment send control
+  anywhere in the unit and would contradict that assumption. (Eighth spike
+  review: `extRet` used to load the return address after the
+  environment's writes, so a response that rewrote the slot resumed at the
+  rewritten address.)
 - **callIn f args accesses.** For exported `f`, when no `env` frame is
   on top: free stack and accesses as above, with the free stack below the bound
   (the pending call's `rsp`, or `top`); the environment's `rsp` is any

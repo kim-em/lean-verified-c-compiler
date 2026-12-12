@@ -545,12 +545,12 @@ inductive Chain : Nat → Nat → List Flat.FFrame → List Ctl → DataMem → 
   | pending {hi base x k env stk ctl m cs sv sv' c jr} :
       RetAddr m (hi - 8) eret → sv.rsp.toNat = hi → CSave.ofSaved sv = cs → hi + 16 ≤ base →
       Pend P L I prog exts c x k env base sv' jr m → Chain k.frame.2 k.base stk ctl m (CSave.ofSaved sv') →
-      Chain hi base (.pending x k env :: stk) (.env sv :: .ext sv' :: ctl) m cs
+      Chain hi base (.pending x k env :: stk) (.env sv :: .ext sv' (prog.toExecutable.addrOf jr).toBitVec :: ctl) m cs
 
 /-- A waiting state's call stack. -/
 def Wait : List Flat.FFrame → Nat → List Ctl → DataMem → Prop
   | [], sp, ctl, _ => sp = I.top ∧ ctl = []
-  | .pending x k env :: stk, sp, ctl, m => ∃ c jr sv ctl', ctl = .ext sv :: ctl' ∧
+  | .pending x k env :: stk, sp, ctl, m => ∃ c jr sv ctl', ctl = .ext sv (prog.toExecutable.addrOf jr).toBitVec :: ctl' ∧
       Pend P L I prog exts c x k env sp sv jr m ∧ Chain P L I prog exts eret k.frame.2 k.base stk ctl' m (CSave.ofSaved sv)
   | .internal .. :: _, _, _, _ => False
 
@@ -676,7 +676,7 @@ theorem Chain.congr {hi base : Nat} {stk : List Flat.FFrame} {ctl : List Ctl} {m
 
 /-- A wait state's call stack only depends on the reserved bytes from `X` on. -/
 theorem Wait.congr {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m m' : DataMem}
-    (h : Wait P L I prog exts eret stk sp ctl m) {X : Nat} (hX : ∀ sv ctl', ctl = .ext sv :: ctl' → X ≤ sv.rsp.toNat)
+    (h : Wait P L I prog exts eret stk sp ctl m) {X : Nat} (hX : ∀ sv ra ctl', ctl = .ext sv ra :: ctl' → X ≤ sv.rsp.toNat)
     (hm : ∀ a, (byte m' a).isSome = (byte m a).isSome)
     (heq : ∀ a, X ≤ a → Flat.StackReserved stk sp a → byte m' a = byte m a) :
     Wait P L I prog exts eret stk sp ctl m' := by
@@ -688,7 +688,7 @@ theorem Wait.congr {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m m' : 
     | pending x k env =>
     obtain ⟨c, jr, sv, ctl', hctl, ⟨hsr, hra, hres, hsl⟩, hch⟩ := h
     subst hctl
-    have hXs := hX sv ctl' rfl
+    have hXs := hX sv _ ctl' rfl
     obtain ⟨h1, h2, h8, h16, h16'⟩ := hres.frame
     have hfb := frameBase_le sp
     have hfb' := frameBase_ge sp h8

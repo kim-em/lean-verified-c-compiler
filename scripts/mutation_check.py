@@ -193,7 +193,7 @@ MUTATIONS += [
     dict(id="x64-extcall-slot",
          what="Step.extCall: no mapped return slot needed (review 7)",
          file=X64,
-         hunks=[("      (load64 s.data.dmem s.data.regs.rsp.toNat).isSome →\n", "")],
+         hunks=[("      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →\n", "")],
          test=(TGTTESTS, "extCall_needs_return_slot")),
     dict(id="lift-one-choice",
          what="Out.undefined: only the choice from_hash 0, not every choice (review 7)",
@@ -203,6 +203,18 @@ MUTATIONS += [
                 ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
                 ("exact he a)", "exact he _)")],
          test=(TGTTESTS, "undefined_all_choices")),
+]
+
+# --- Eighth review, target side ---
+MUTATIONS += [
+    dict(id="x64-extret-reload",
+         what="Step.extRet: resume at the address in the slot after the environment's writes, "
+              "not the one saved at the call (review 8)",
+         file=X64,
+         hunks=[("  | extRet {s sv ctl v acc m' d' ra} :", "  | extRet {s sv ctl v acc m' d' ra ra'} :"),
+                ("      load64 m' sv.rsp.toNat = some ra →", "      load64 m' sv.rsp.toNat = some ra' →"),
+                ("        (.run ⟨d', Int64.ofBitVec ra⟩ ctl)", "        (.run ⟨d', Int64.ofBitVec ra'⟩ ctl)")],
+         test=(TGTTESTS, "extRet_slot_rewritten")),
 ]
 
 def module_of(path):

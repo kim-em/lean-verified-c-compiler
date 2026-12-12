@@ -32,7 +32,11 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   not all mapped, the machine is stuck: no `extCall` (seventh review);
 * `undefined_all_choices`: an undefined Boolean choice (as Kraken makes
   for the flags it leaves undefined) whose two values lead to distinct
-  states has both as outcomes (seventh review).
+  states has both as outcomes (seventh review);
+* `extRet_resumes_saved`, `extRet_slot_rewritten`: a return from the
+  environment resumes at the return address saved at the call, and a
+  response that writes a different byte to the return slot has no
+  `extRet` step (eighth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -139,5 +143,56 @@ theorem undefined_all_choices (P : Perms) (s : MachineState) :
   ⟨.undefined _ true (.done _), .undefined _ false (.done _), fun h => by
     have := congrArg (fun t : MachineState => t.data.status.af) h
     simp [withAf] at this⟩
+
+/-- **A return resumes at the saved address.** Whatever the environment's
+response, `extRet` resumes at the return address `ra` saved by the pending
+call, and the return slot still holds it (eighth review). -/
+theorem extRet_resumes_saved (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl)
+    (v : BitVec 64) (acc : List Access) (t : XState)
+    (h : X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v acc)) t) :
+    ∃ d', t = .run ⟨d', Int64.ofBitVec ra⟩ ctl ∧ load64 d'.dmem sv.rsp.toNat = some ra := by
+  cases h with
+  | extRet _ hload hdm => exact ⟨_, rfl, hdm ▸ hload⟩
+
+theorem byte_insert_self (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) :
+    byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) a = some v := by
+  unfold byte
+  rw [if_pos ha, Std.ExtHashMap.get?_eq_getElem?, Std.ExtHashMap.getElem?_insert]
+  simp
+
+/-- The low byte of an eight-byte load is the byte at its address. -/
+theorem load64_low {m : DataMem} {a : Nat} {r : BitVec 64} (h : load64 m a = some r) :
+    byte m a = some (r.extractLsb' 0 8) := by
+  unfold load64 at h
+  split at h
+  · rename_i b0 b1 b2 b3 b4 b5 b6 b7 h0 _ _ _ _ _ _ _
+    cases h
+    rw [h0]
+    congr 1
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.extractLsb'_toNat, BitVec.toNat_append_eq_mul_add]
+    have := b0.isLt
+    simp only [Nat.shiftRight_zero]
+    omega
+  · cases h
+
+/-- **A response that rewrites the return slot has no return.** If the
+environment's response writes a byte to the slot of the pending call's
+return address that differs from the saved address's byte there, no
+`extRet` step takes it: the machine does not resume at the rewritten
+address (eighth review). -/
+theorem extRet_slot_rewritten (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl)
+    (v : BitVec 64) (b : BitVec 8) (hb : b ≠ ra.extractLsb' 0 8) (t : XState) :
+    ¬ X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v [.write sv.rsp.toNat b])) t := by
+  intro h
+  cases h with
+  | extRet hEnv hload =>
+    obtain ⟨_, -, hacc⟩ := hEnv
+    cases hacc with
+    | write _ hnil =>
+      cases hnil
+      have h1 := load64_low hload
+      rw [byte_insert_self _ sv.rsp.toNat_lt] at h1
+      exact hb (Option.some.inj h1)
 
 end VerifiedCC.Spike.TargetTests
