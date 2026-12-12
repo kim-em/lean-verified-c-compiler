@@ -14,6 +14,18 @@ it or something outside the proof (the loader, the OS, the environment)
 must establish it. Line numbers are those of the commit that last
 changed this file.
 
+**No unexpected stuck states.** `Refines` alone would let a stuck machine
+state be matched by a stuck source state. `spike_no_stuck`
+(`VerifiedCC/Spike/EndToEnd.lean:136`), under exactly the hypotheses of
+`spike_correct`, says that every machine behaviour is permitted by a
+source behaviour that is not `.stuck`, so a machine behaviour `.stuck tr`
+is possible only after a prefix of `tr` after which the source reaches UB
+or the environment breaks its contract. It rests on source progress
+(`Spike.no_stuck`, `VerifiedCC/Spike/Progress.lean:792`): from a
+well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
+semantics never gets stuck. Nothing new is trusted: the statement is about
+the same semantics.
+
 ## 1. Lean
 
 - **The Lean kernel**, at the toolchain in `lean-toolchain`

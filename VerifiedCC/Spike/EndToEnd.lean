@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Spike.CodegenProof
 import VerifiedCC.Spike.Bridge.Proof
 import VerifiedCC.Spike.ConstPropProof
+import VerifiedCC.Spike.Progress
 
 /-!
 # The spike, end to end
@@ -32,6 +33,13 @@ The bridge's hypotheses already give two of code generation's (the stack is
 mapped, and its top does not wrap), so those are not assumed again. The
 others line up directly: the same `FloatModel`, the same `Flat.Layout`, and
 the bridge's initial stack pointer is the image's `top`.
+
+Refinement alone allows a target behaviour `.stuck tr` matched by an equal
+source behaviour. `spike_no_stuck` closes that gap: the source never gets
+stuck (`Spike.no_stuck`), so every target behaviour is permitted by a source
+behaviour that is not `.stuck`, and a target that gets stuck does so only
+after a prefix of its trace after which the source reaches undefined
+behaviour or the environment breaks its contract.
 
 `tiny_spike_correct` instantiates every hypothesis for a one-function
 program with no globals, so the theorem is not vacuous.
@@ -109,6 +117,52 @@ theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Opti
   have hcg := compile_correct fm hc I hexe hext (fun f => (hexp f).trans (exported_transf fm P f).symm) henv hcode
     hguard L hov hsl hga s₀ hload f₀ hmem
   exact hcg.trans ((Bridge.bridge fm _ genv L m₀ f₀ I.top ta hinit).trans (ConstProp.transfProg_correct fm P genv m₀))
+
+/-- The bridge's initial memory is well formed. -/
+theorem initRel_wf {P : Prog} {genv : String → Option BlockId} {L : Flat.Layout} {m₀ : Mem} {f₀ : Flat.FMem}
+    {sp₀ : Nat} {ta : Bridge.TA} (h : Bridge.InitRel P genv L m₀ f₀ sp₀ ta) : m₀.WF := by
+  have hI := h.inv
+  refine ⟨fun b hb => ?_, fun b blk hb ha => (hI.aliveIff b blk hb).1 ha, _, hI.consistent⟩
+  cases h' : m₀.blocks b with
+  | none => rfl
+  | some _ => exact absurd ((hI.alloc b).1 (by simp [h'])) (Nat.not_lt.2 hb)
+
+/-- **No unexpected stuck states.** Under the hypotheses of `spike_correct`,
+every behaviour of the machine is permitted by a behaviour of the original
+program that is not `.stuck` (the source never gets stuck,
+`Spike.no_stuck`). Hence a machine behaviour `.stuck tr` is only possible
+when the source, after a prefix `tr'` of `tr`, reaches undefined behaviour
+or an environment contract violation (`BadAfter`). -/
+theorem spike_no_stuck (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
+    (hc : compile (ConstProp.transfProg fm P) globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
+    (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
+    (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
+    (henv : I.envRet = Codegen.envRet)
+    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi)
+    (hguard : I.guardLo + guardSize ≤ I.stackLo)
+    (L : Flat.Layout) (hov : L.overhead = out.frame) (hsl : L.stackLo = I.stackLo)
+    (hga : L.globalAddr = globalAddr)
+    (s₀ : MachineState) (hload : Loaded I s₀) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a)
+    (genv : String → Option BlockId) (m₀ : Mem) (ta : Bridge.TA)
+    (hinit : Bridge.InitRel (ConstProp.transfProg fm P) genv L m₀ f₀ I.top ta) :
+    (∀ bt, Behaves (X64.lts I) (.wait s₀ []) bt →
+      ∃ bs, Behaves (Spike.lts fm P genv) (.wait [] m₀) bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr) ∧
+    (∀ tr, Behaves (X64.lts I) (.wait s₀ []) (.stuck tr) →
+      ∃ tr', tr' <+: tr ∧ BadAfter (Spike.lts fm P genv) (.wait [] m₀) tr') := by
+  have href := spike_correct fm hc I hexe hext hexp henv hcode hguard L hov hsl hga s₀ hload f₀ hmem genv m₀ ta hinit
+  have hns := Spike.no_stuck fm P genv (initRel_wf hinit)
+  have h₁ : ∀ bt, Behaves (X64.lts I) (.wait s₀ []) bt →
+      ∃ bs, Behaves (Spike.lts fm P genv) (.wait [] m₀) bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr := by
+    intro bt hbt
+    obtain ⟨bs, hbs, himp⟩ := href bt hbt
+    exact ⟨bs, hbs, himp, fun tr e => hns tr (e ▸ hbs)⟩
+  refine ⟨h₁, fun tr hbt => ?_⟩
+  obtain ⟨bs, hbs, himp, hnst⟩ := h₁ _ hbt
+  rcases himp with e | ⟨tr', hb | hb, hp⟩ | ⟨_, e, _⟩
+  · exact absurd e.symm (hnst tr)
+  · subst hb; exact ⟨tr', hp, .inl hbs⟩
+  · subst hb; exact ⟨tr', hp, .inr hbs⟩
+  · cases e
 
 /-! ### The hypotheses are satisfiable -/
 

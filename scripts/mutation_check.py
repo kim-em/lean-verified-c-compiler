@@ -256,6 +256,40 @@ MUTATIONS += [
          test=(TGTTESTS, "extCall_needs_stack_slot")),
 ]
 
+# --- Tenth review, source side ---
+PROGRESS = "VerifiedCC/Spike/Progress.lean"
+MUTATIONS += [
+    dict(id="lang-ptrcond-ub",
+         what="Mem.ptrTruth: branching on a pointer to a live object is undefined (review 10)",
+         file=LANG,
+         hunks=[("  | .blk b _ => if m.aliveB b then some true else none\n", "  | .blk b _ => none\n")],
+         test=(SEMTESTS, "ite_live_ptr_only_true")),
+    dict(id="lang-ptrcond-dangling",
+         what="Mem.ptrTruth: a pointer to a dead object is true, not undefined (review 10)",
+         file=LANG,
+         hunks=[("  | .blk b _ => if m.aliveB b then some true else none\n", "  | .blk b _ => some true\n")],
+         test=(SEMTESTS, "loop_dangling_ptr_only_ub")),
+    dict(id="lang-ptrcond-null",
+         what="Mem.ptrTruth: the null pointer is true (review 10)",
+         file=LANG,
+         hunks=[("  | .addr a => some (a != 0)", "  | .addr a => some true")],
+         test=(SEMTESTS, "ite_null_only_false")),
+    dict(id="lang-scope-zero",
+         what="MemOpUndefined: a zero-size scope is not UB, so it is stuck (review 10)",
+         file=LANG,
+         hunks=[("  | .scope _ n _, _, m => n = 0 ∨ ¬ ∃ pl", "  | .scope _ n _, _, m => 0 < n ∧ ¬ ∃ pl")],
+         test=(SEMTESTS, "scope_zero_only_ub")),
+    dict(id="lang-no-retout-ub",
+         what="Step.retOutUB removed: a value that cannot be handed to the environment is stuck, "
+              "not UB (review 10: caught by source progress)",
+         file=LANG,
+         hunks=[("  /-- Returning an indeterminate value to the environment is undefined\n"
+                 "  (not reached: `retTopUB` comes first). -/\n"
+                 "  | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →\n"
+                 "      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong\n", "")],
+         test=(PROGRESS, "progress")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

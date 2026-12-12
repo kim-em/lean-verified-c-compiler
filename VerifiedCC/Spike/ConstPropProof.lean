@@ -88,6 +88,10 @@ theorem evalInt_simp {env : Locals} {ae : AEnv} (h : Agree env ae) (e : Expr) :
     evalInt env (ConstProp.simp ae e) = evalInt env e := by
   simp only [evalInt, evalExpr_simp h]
 
+theorem evalCond_simp {env : Locals} {ae : AEnv} (h : Agree env ae) (m : Mem) (e : Expr) :
+    evalCond env m (ConstProp.simp ae e) = evalCond env m e := by
+  simp only [evalCond, evalExpr_simp h]
+
 theorem evalPtr_simp {env : Locals} {ae : AEnv} (h : Agree env ae) (e : Expr) :
     evalPtr env (ConstProp.simp ae e) = evalPtr env e := by
   simp only [evalPtr, evalExpr_simp h]
@@ -493,29 +497,29 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
       rw [transf_ite] at hst hK
       dsimp only at hst hK
       cases hst with
-      | iteT hv hne =>
+      | iteT hv =>
         exact ⟨_, .run hA (hK.mono (AEnv.le_join_left _ _)) hS,
-          .iteT (by rwa [evalInt_simp hA] at hv) hne⟩
+          .iteT (by rwa [evalCond_simp hA] at hv)⟩
       | iteF hv =>
         exact ⟨_, .run hA (hK.mono (AEnv.le_join_right _ _)) hS,
-          .iteF (by rwa [evalInt_simp hA] at hv)⟩
+          .iteF (by rwa [evalCond_simp hA] at hv)⟩
       | condUB hc hv =>
         rcases hc with hc | hc <;> cases hc
-        exact ⟨_, .wrong, .condUB (body := .skip) (Or.inl rfl) (by rwa [evalInt_simp hA] at hv)⟩
+        exact ⟨_, .wrong, .condUB (body := .skip) (Or.inl rfl) (by rwa [evalCond_simp hA] at hv)⟩
       | _ => junk
     | loop c body =>
       have hA' := hA.mono (AEnv.le_kill ae (assigned body))
       rw [transf_loop] at hst hK
       dsimp only at hst hK
       cases hst with
-      | loopT hv hne =>
+      | loopT hv =>
         exact ⟨_, .run hA' (.loop (AEnv.kill_kill _ _)
             (transf_loop_le fm _ body (AEnv.kill_kill _ _)) hK) hS,
-          .loopT (by rwa [evalInt_simp hA'] at hv) hne⟩
-      | loopF hv => exact ⟨_, rel_skip hA' hK hS, .loopF (by rwa [evalInt_simp hA'] at hv)⟩
+          .loopT (by rwa [evalCond_simp hA'] at hv)⟩
+      | loopF hv => exact ⟨_, rel_skip hA' hK hS, .loopF (by rwa [evalCond_simp hA'] at hv)⟩
       | condUB hc hv =>
         rcases hc with hc | hc <;> cases hc
-        exact ⟨_, .wrong, .condUB (s₁ := .skip) (s₂ := .skip) (Or.inr rfl) (by rwa [evalInt_simp hA'] at hv)⟩
+        exact ⟨_, .wrong, .condUB (s₁ := .skip) (s₂ := .skip) (Or.inr rfl) (by rwa [evalCond_simp hA'] at hv)⟩
       | _ => junk
     | ret e =>
       simp only [transf] at hst hK
@@ -656,21 +660,21 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     | ite c s₁ s₂ =>
       rw [transf_ite]
       cases hst with
-      | iteT hv hne => exact ⟨_, _, .iteT (by rwa [evalInt_simp hA]) hne⟩
-      | iteF hv => exact ⟨_, _, .iteF (by rwa [evalInt_simp hA])⟩
+      | iteT hv => exact ⟨_, _, .iteT (by rwa [evalCond_simp hA])⟩
+      | iteF hv => exact ⟨_, _, .iteF (by rwa [evalCond_simp hA])⟩
       | condUB hc hv =>
         rcases hc with hc | hc <;> cases hc
-        exact ⟨_, _, .condUB (body := .skip) (Or.inl rfl) (by rwa [evalInt_simp hA])⟩
+        exact ⟨_, _, .condUB (body := .skip) (Or.inl rfl) (by rwa [evalCond_simp hA])⟩
       | _ => junk
     | loop c body =>
       have hA' := hA.mono (AEnv.le_kill ae (assigned body))
       rw [transf_loop]
       cases hst with
-      | loopT hv hne => exact ⟨_, _, .loopT (by rwa [evalInt_simp hA']) hne⟩
-      | loopF hv => exact ⟨_, _, .loopF (by rwa [evalInt_simp hA'])⟩
+      | loopT hv => exact ⟨_, _, .loopT (by rwa [evalCond_simp hA'])⟩
+      | loopF hv => exact ⟨_, _, .loopF (by rwa [evalCond_simp hA'])⟩
       | condUB hc hv =>
         rcases hc with hc | hc <;> cases hc
-        exact ⟨_, _, .condUB (s₁ := .skip) (s₂ := .skip) (Or.inr rfl) (by rwa [evalInt_simp hA'])⟩
+        exact ⟨_, _, .condUB (s₁ := .skip) (s₂ := .skip) (Or.inr rfl) (by rwa [evalCond_simp hA'])⟩
       | _ => junk
     | ret e =>
       simp only [transf]

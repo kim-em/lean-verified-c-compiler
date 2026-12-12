@@ -136,4 +136,20 @@ x64-extcall-above-top`: killed, 33 s; the whole list without `--full`:
 |---|---|---|---|---|
 | `x64-extcall-above-top` | X64 | `Step.extCall`: drop `rsp + 8 ≤ top`, so a return slot above the stack over mapped data (a global) is accepted, and the free stack of the environment's return reaches above `top` (the semantics before review 9) | TargetTests `extCall_needs_stack_slot` | CodegenProof |
 
+Tenth review, source side (`scripts/mutation-check.sh -j 4 --full
+lang-ptrcond-ub lang-ptrcond-dangling lang-ptrcond-null lang-scope-zero
+lang-no-retout-ub`: 5/5 killed, about 40 s each). `lang-no-retout-ub` is
+named against the source progress theorem (`Spike/Progress.lean`
+`progress`, which imports only `Spike.Lang` and the memory part of the
+bridge, not `Bridge.Proof`): a missing UB rule leaves a stuck source state,
+which progress rejects.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lang-ptrcond-ub` | Lang | `Mem.ptrTruth`: a pointer with provenance has no truth value, so `if (p)` on a live pointer is UB (the semantics before review 10) | SemTests `ite_live_ptr_only_true` | Bridge/Proof, Progress |
+| `lang-ptrcond-dangling` | Lang | `Mem.ptrTruth`: a pointer to a dead object is true instead of UB | SemTests `loop_dangling_ptr_only_ub` | Bridge/Proof, Progress |
+| `lang-ptrcond-null` | Lang | `Mem.ptrTruth`: the null pointer is true | SemTests `ite_null_only_false` | Bridge/Proof, Progress |
+| `lang-scope-zero` | Lang | `MemOpUndefined` for `scope`: `0 < n ∧ ...` again, so a zero-size scope has no step (stuck, the semantics before review 10) | SemTests `scope_zero_only_ub` | Bridge/Proof, Progress |
+| `lang-no-retout-ub` | Lang | `Step.retOutUB` removed: a value that cannot be converted for the environment is stuck, not UB | Progress `progress` | Bridge/Proof, ConstPropProof |
+
 Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).

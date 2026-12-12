@@ -435,9 +435,80 @@ the block where the witnessing placement does, comparisons are recorded
 with an outcome some consistent placement gives (determined outcomes hold
 in every consistent placement), deallocation only ends lifetimes (no
 existing block is born after it), and the other steps change neither
-sizes, addresses, lifetimes nor constraints. This preservation is argued
-here, not proved; `reveal_of_consistent` is. So the remaining
+sizes, addresses, lifetimes nor constraints. Since review 10 this
+preservation is proved, as part of source progress (*Source progress*
+below: `Mem.WF`, `SInv.step` in `Spike/Progress.lean`). So the remaining
 `ptrToInt` UB is for dangling pointers only.
+
+*Objects of size zero.* A `scope` of size `0` is UB too (C11 6.7.6.2p5: a
+variable length array's size must be greater than zero; a constant size
+of zero is a constraint violation, 6.7.6.2p1). Before review 10 it had no
+step at all (neither `Step.scope`, which needs `0 < n`, nor `memUB`), so
+the source was stuck there; code generation rejects it in any case.
+`scope_zero_only_ub` checks the rule (mutation `lang-scope-zero`).
+
+### Conditions
+
+`if` and `while` test their controlling expression with `evalCond`
+(`Spike/Lang.lean`): an integer is true when nonzero; a pointer is true
+when it compares unequal to the null pointer (C11 6.8.4.1p2, 6.8.5p4,
+6.3.2.3p3), as `Mem.ptrTruth` gives it, on the pointer as memory reads it
+(`norm`). A pointer with provenance into a live object (one past the end
+included, and an unresolved ambiguous pointer whose candidates are alive)
+is true; a pointer with empty provenance is null exactly when its address
+is `0`; a pointer to an object whose lifetime has ended is indeterminate,
+and branching on it is UB (C11 6.2.4p2), as are `undef` and `mixed`
+values (`Step.condUB`). This is the comparison against null of
+`Mem.PtrEq`: `Mem.ptrTruth_ptrEq` (`Spike/Progress.lean`) proves that, in
+a memory with a consistent placement, `PtrEq m p (.addr 0) r` holds
+exactly when `ptrTruth m p = some (!r)` (both need a live pointer, and no
+consistent placement puts a block at address `0`). Testing a condition
+records nothing and resolves no ambiguity: the result does not depend on
+the placement. The flat machine and the generated code already test the
+64-bit value for zero (`test rax, rax`), and a pointer's value there is its
+target address, which is nonzero for a placed block (`evalCond_rel` in
+`Bridge/Proof.lean`), so only the source changed. Before review 10,
+`evalInt` rejected every pointer condition, and the UB excused any target
+branch.
+
+### Source progress
+
+`Refines` permits a target behaviour `.stuck tr` when the source has the
+same behaviour, so it only rules out unexpected stuck target states if the
+source has none (PLAN.md, *Requirements on the lifting*). `Spike.no_stuck`
+(`Spike/Progress.lean`) proves that no execution of the source from a
+well-formed initial memory gets stuck, and `spike_no_stuck`
+(`Spike/EndToEnd.lean`) turns this into the end-to-end statement: every
+machine behaviour is permitted by a source behaviour that is not `.stuck`,
+so a stuck machine is only possible after a prefix after which the source
+reaches UB or the environment breaks its contract.
+
+The invariant `SInv` has two parts.
+
+* `Mem.WF`: every block is below `next`, live blocks have not died, and
+  some placement is consistent. The bridge's `Inv` implies it at the
+  initial state (`initRel_wf`). Every memory operation keeps it
+  (`Mem.Pres`): steps that change only contents, flags or ambiguity
+  choices keep the same placement (`Mem.Shape`); revelation moves to the
+  placement that witnessed the address; a comparison's outcome is that of
+  some consistent placement (`Mem.ptrEq_place`); allocation requires one;
+  deallocation of a live block only ends a lifetime.
+* `ScopesOK`: the blocks that the current activation and the suspended
+  ones free when leaving their scopes (`Cont.scopes`, `stkScopes`) are
+  distinct and alive. `freeAll` frees whatever block it is given, and
+  freeing a dead block again would move its death later and could make a
+  consistent placement inconsistent; the invariant rules that out.
+
+From `Mem.WF` the source's choices always exist: an integer-to-pointer
+cast has a result (`Mem.intToPtr_exists`: two live blocks are disjoint in
+a consistent placement), revelation succeeds (`reveal_of_consistent`), and
+the sharing closure exists (`Mem.exposeClosure_exists`, by well-founded
+recursion on the number of unshared blocks). Every other rule has a UB
+counterpart that holds when it does not apply (`progress`). States where
+the environment has control always have a step: the environment may break
+its contract (a call of an unexported function, or with the wrong arity,
+is `Step.envBad`), and a pending external call may return. The only stuck
+source construct found was a `scope` of size zero, now UB.
 
 ### Finite stack
 The flat machine's stack grows down from `sp₀` to `stackLo`; an object
@@ -823,3 +894,36 @@ Ninth review of the spike (PR #6):
   `call_int_arg_steps`, `ret_mixed_only_ub` and `copy_undef_defined`
   (`Spike/SemTests.lean`) check the rules; mutations `lang-call-indet` and
   `lang-ret-indet`.
+
+Tenth review of the spike (PR #6):
+
+* `spike_correct` concludes only `Refines`, and `Beh.Improves` accepts a
+  target `.stuck tr` matched by an equal source behaviour, although the
+  source has neither UB nor an environment violation there; PLAN.md
+  (*Requirements on the lifting*) requires a no-unexpected-stuck
+  guarantee. Decision: prove source progress and derive the end-to-end
+  corollary (*Source progress*). `Spike.no_stuck` (`Spike/Progress.lean`):
+  from a well-formed initial memory, no source execution is `.stuck`.
+  `spike_no_stuck` (`Spike/EndToEnd.lean`), under the hypotheses of
+  `spike_correct`: every machine behaviour is improved by a source
+  behaviour that is not `.stuck`, and a machine `.stuck tr` implies
+  `BadAfter` the source for a prefix of `tr`. The one genuinely stuck
+  source construct, `scope` of size `0`, is now UB (`MemOpUndefined`,
+  C11 6.7.6.2p5; *Objects that cannot be placed*); the bridge, which used
+  to match it with a stuck source, now matches it with UB. The
+  preservation of a consistent placement, argued before, is now proved.
+  Mutations `lang-scope-zero` (SemTests `scope_zero_only_ub`) and
+  `lang-no-retout-ub` (Progress `progress`).
+* Branching on a live pointer (`if (p)` with `p = &local`) was UB:
+  `Step.iteT` and friends used `evalInt`, which rejects pointers, while
+  C11 6.8.4.1 allows pointer conditions and code generation compiles them,
+  so the UB excused a wrong target branch. Decision: implement pointer
+  truth (*Conditions*). `evalCond` and `Mem.ptrTruth` (`Spike/Lang.lean`)
+  replace `evalInt` in `iteT`, `iteF`, `loopT`, `loopF` and `condUB` (the
+  rules now take `evalCond env m c = some true` / `some false` / `none`);
+  `Mem.ptrTruth_ptrEq` proves it agrees with `== NULL`. The flat machine
+  and code generation were already right; the bridge proves the
+  correspondence (`evalCond_rel`), constant propagation passes it through
+  (`evalCond_simp`). `ite_live_ptr_only_true`, `ite_null_only_false` and
+  `loop_dangling_ptr_only_ub` (`Spike/SemTests.lean`) check it; mutations
+  `lang-ptrcond-ub`, `lang-ptrcond-null`, `lang-ptrcond-dangling`.

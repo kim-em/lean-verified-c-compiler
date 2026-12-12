@@ -348,7 +348,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   refine Star.silent .skipSeq ?_
   refine Star.silent .seq ?_
   -- First iteration: block 0.
-  refine Star.silent (.loopT rfl (by decide)) ?_
+  refine Star.silent (.loopT rfl) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
   refine Star.silent .seq ?_
@@ -363,7 +363,7 @@ theorem reuse_spike (fm : FloatModel) : ∃ m, Star (lts fm reuseProg fun _ => n
   refine Star.silent (.assign rfl) ?_
   refine Star.silent .skipLoop ?_
   -- Second iteration: block 1, revealed at the same address.
-  refine Star.silent (.loopT rfl (by decide)) ?_
+  refine Star.silent (.loopT rfl) ?_
   refine Star.silent .seq ?_
   refine Star.silent (.scope (by decide) (by exact ⟨fun _ => 0x1FE8, consistent_of rfl (by place) (by place)⟩)) ?_
   refine Star.silent .seq ?_
@@ -1373,7 +1373,7 @@ nonzero, one past the end representable): allocating it is the explicit
 "object too large to place" UB, and there is no `scope` step. -/
 theorem scope_too_large (genv : String → Option BlockId) (x : Var) (body : Stmt) (env : Locals) :
     MemOpUndefined genv (.scope x (2 ^ 64 - 8) body) env Mem.empty := by
-  refine ⟨by decide, ?_⟩
+  refine Or.inr ?_
   rintro ⟨pl, hblk, -, -⟩
   obtain ⟨h8, hpos, hlt, -⟩ := hblk 0 _ rfl
   simp only [VerifiedCC.Spike.blockAlign] at h8 hlt
@@ -1417,7 +1417,7 @@ theorem scope_largest_step :
 
 /-- But not as UB: the "too large to place" condition fails for it. -/
 theorem scope_largest_not_ub : ¬ MemOpUndefined genv (.scope x (2 ^ 64 - 16) body) env Mem.empty :=
-  fun h => h.2 scope_largest_fits
+  fun h => h.elim (by decide) (· scope_largest_fits)
 
 end ScopeSteps
 
