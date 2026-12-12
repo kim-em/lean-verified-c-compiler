@@ -70,14 +70,19 @@ def Plain (I : Image) (pc : Int64) : Prop :=
   ¬ Intercepted I pc ∧ Fetch I pc
 
 /-- Every step of an instruction whose effects satisfy `WpF` is silent and
-lands in `Q` or faults. -/
+lands in `Q`, faults in the guard, or records a fault `f` satisfying `F`
+that is not a permitted stack exhaustion (`failHw`). -/
 theorem steps_all {I : Image} {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineState} {ctl : List Ctl}
     (hp : ¬ Intercepted I s.pc) (hw : WpF I s.data.dmem F Q (Executable.step I.exe s .done)) :
-    ∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧ (t' = .fault ∨ ∃ s', t' = XState.run s' ctl ∧ Q s') := by
+    ∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧ (t' = .fault ∨
+      (∃ f, F f ∧ ¬ (GuardFault I s.data.dmem f ∧ StackFaultAt I s.pc s.data.regs f) ∧ t' = .failHw s f) ∨
+      ∃ s', t' = XState.run s' ctl ∧ Q s') := by
   intro l t' h
   cases h with
-  | exec _ _ ho => exact ⟨rfl, Or.inr ⟨_, rfl, (WpF.out hw ho).1 _ rfl⟩⟩
+  | exec _ _ ho => exact ⟨rfl, Or.inr (Or.inr ⟨_, rfl, (WpF.out hw ho).1 _ rfl⟩)⟩
   | guard => exact ⟨rfl, Or.inl rfl⟩
+  | hwFault _ _ ho hn => exact ⟨rfl, Or.inr (Or.inl ⟨_, (WpF.out hw ho).2.1 _ rfl, hn, rfl⟩)⟩
+  | unimpl _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
   | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hp
   | retOut h1 => exact absurd (Or.inl h1) hp
 
@@ -91,6 +96,8 @@ theorem steps_of_wp {I : Image} {Q : MachineState → Prop} {s : MachineState} {
   · cases h with
     | exec _ _ ho => exact ⟨rfl, Or.inr ⟨_, rfl, (WpF.out hw ho).1 _ rfl⟩⟩
     | guard => exact ⟨rfl, Or.inl rfl⟩
+    | hwFault _ _ ho hn => exact absurd ⟨(WpF.out hw ho).2.1 _ rfl, hst.fault _ _⟩ hn
+    | unimpl _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
     | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hp.1
     | retOut h1 => exact absurd (Or.inl h1) hp.1
   · obtain ⟨o, ho⟩ := Out.exists (I.perms s.data.dmem) (Executable.step I.exe s .done)

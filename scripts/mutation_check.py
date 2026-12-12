@@ -123,7 +123,7 @@ MUTATIONS = [
     dict(id="x64-onstack",
          what="OnStack: any base register is the stack (mov rax, [rbx] faults allowed)",
          file=X64,
-         hunks=[(":= a.base = some (.reg .rsp) ∧ a.idx = none", ":= a.idx = none")],
+         hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base ≠ none\n")],
          test=(GUARD, "load_guard_stuck")),
     dict(id="x64-call-explicit",
          what="ImplicitStackFault: any fault of call counts (the load of [rax] too)",
@@ -404,7 +404,7 @@ MUTATIONS += [
          what="OnStack: any base register is the stack, so movzx rax, byte [rbx] with rbx in the "
               "guard faults instead of being stuck (review 15)",
          file=X64,
-         hunks=[(":= a.base = some (.reg .rsp) ∧ a.idx = none", ":= a.idx = none")],
+         hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base ≠ none\n")],
          test=(TGTTESTS, "movzxRbx_stuck")),
     dict(id="tgt-btc-stack",
          what="Operation.memOperands: btc [m], r counts its operand m only, though it accesses the "
@@ -424,17 +424,17 @@ MUTATIONS += [
 # --- Sixteenth review, target side ---
 MUTATIONS += [
     dict(id="tgt-narrow-stack",
-         what="FullAddr: only the 64-bit address size keeps the stack address, so "
+         what="StackAddr: only the 64-bit address size keeps the stack address, so "
               "movzx rax, byte [esp - 8] with rsp at stackLo is stuck instead of faulting (review 16)",
          file=X64,
-         hunks=[("  opAddr I aw a r p = opAddr I .W64 a r p\n",
-                 "  opAddr I aw a r p = opAddr I .W64 a r p ∧ aw = .W64\n")],
+         hunks=[("  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p ∧ aw = .W64\n")],
          test=(TGTTESTS, "movzxEspGuard_faults")),
     dict(id="tgt-narrow-trunc",
-         what="FullAddr: the truncation is ignored, so movzx rax, byte [esp - 8] whose truncated "
+         what="StackAddr: the address is ignored, so movzx rax, byte [esp - 8] whose truncated "
               "address is in the guard but whose full rsp - 8 is elsewhere faults (review 16)",
          file=X64,
-         hunks=[("  opAddr I aw a r p = opAddr I .W64 a r p\n", "  aw = aw\n")],
+         hunks=[("  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p\n", "  aw = aw\n")],
          test=(TGTTESTS, "movzxEspMoved_stuck")),
     dict(id="tgt-pop-regs",
          what="Operation.accessRegs: pop addresses its destination with rsp before the increment "
@@ -452,6 +452,51 @@ MUTATIONS += [
                 ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
                 ("exact he a)", "exact he _)")],
          test=(TGTTESTS, "shl_af_both")),
+]
+
+# --- Seventeenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-idx-syntactic",
+         what="OnStack: an indexed operand is never on the stack (the syntactic rule before review "
+              "17), so movzx rax, byte [rsp + rcx*8 - 8] with rcx = 0 into the guard is stuck",
+         file=X64,
+         hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base = some (.reg .rsp) ∧ a.idx = none\n")],
+         test=(TGTTESTS, "movzxIdxGuard_faults")),
+    dict(id="tgt-idx-ignored",
+         what="StackAddr: compares with the 64-bit address of the operand with its index, so "
+              "movzx rax, byte [rsp + rcx*8 - 8] with rcx = -1, whose address is in the guard but "
+              "is not rsp - 8, faults (review 17)",
+         file=X64,
+         hunks=[("  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddr I aw a r p = opAddr I .W64 { a with idx := a.idx } r p\n")],
+         test=(TGTTESTS, "movzxIdxMoved_fails")),
+    dict(id="tgt-hw-as-fault",
+         what="Step.hwFault: a hardware fault that is no permitted exhaustion steps to fault, so a "
+              "divide error counts as stack exhaustion (review 17)",
+         file=X64,
+         hunks=[("      Step I (.run s ctl) none (.failHw s f)\n", "      Step I (.run s ctl) none .fault\n")],
+         test=(TGTTESTS, "divZero_failHw")),
+    dict(id="tgt-hw-any",
+         what="Step.hwFault: no side condition (`True`), so a permitted guard fault may also be "
+              "recorded as a failure, and an exhausting stack access may be stuck (review 17)",
+         file=X64,
+         hunks=[("      ¬ (GuardFault I s.data.dmem f ∧ StackFaultAt I s.pc s.data.regs f) →\n",
+                 "      True →\n")],
+         test=(TGTTESTS, "movzxIdxGuard_faults")),
+    dict(id="tgt-unimpl-as-hw",
+         what="Step.unimpl: an unimplemented outcome is recorded as the hardware fault failHw s "
+              ".divide, not apart (review 17)",
+         file=X64,
+         hunks=[("      Step I (.run s ctl) none (.unsupported s msg)\n",
+                 "      Step I (.run s ctl) none (.failHw s .divide)\n")],
+         test=(TGTTESTS, "unimpl_unsupported")),
+    dict(id="tgt-failed-final",
+         what="lts.final: the failed states are final, so a divide error terminates normally "
+              "(review 17)",
+         file=X64,
+         hunks=[("  final := fun | .wait _ [] => True | _ => False\n",
+                 "  final := fun | .wait _ [] => True | .failHw _ _ => True | _ => False\n")],
+         test=(TGTTESTS, "failed_stuck")),
 ]
 
 def module_of(path):

@@ -17,21 +17,23 @@ checks pin the rule down:
   from a loaded state, after `callIn`, and relates it to the source);
 * `load_guard_stuck`: a load through another register, `mov rax, [rbx]`
   with `rbx` in the guard and ample stack, is a fault in the guard
-  (`GuardFault` holds of it) but not a stack access, so the machine has no
-  step;
+  (`GuardFault` holds of it) but not a stack access, so the machine's only
+  step records the fault in the failed state `failHw` (stuck, not the
+  permitted `fault`);
 * `straddle_below_guard`: an eight-byte `mov rax, [rsp]` at `guardLo - 4`,
   whose first four bytes are mapped and whose fifth is the first byte of
   the guard, is a guard fault;
 * `straddle_stackLo`: an eight-byte `mov rax, [rsp]` at `stackLo - 4`,
   starting in the guard and ending in the stack, is a guard fault;
 * `load_below_guard_stuck`: the same load at `guardLo - 4` with nothing
-  mapped below the guard faults outside the guard: no step;
+  mapped below the guard faults outside the guard: its only step is to
+  `failHw`;
 * `callMem_push_guard`: `call [rax]` with `[rax]` mapped and `rsp - 8` in
   the guard: the return-address push faults in the guard, an implicit stack
   access, so the only step is to `fault`;
 * `callMem_load_stuck`: `call [rax]` with `rax` in the guard and ample
   stack: the load of the target faults in the guard, but through a
-  non-stack operand, so the machine has no step;
+  non-stack operand, so the machine's only step is to `failHw`;
 * `callMem32_push_guard`: `call [eax]`, at the 32-bit address size, with
   the truncated `[eax]` mapped and the full `rsp - 8` in the guard: the
   return-address push (which uses all of `rsp`) faults in the guard, an
@@ -76,6 +78,12 @@ theorem only_fault_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (
   · cases h with
     | exec _ _ ho => exact ((WpF.out hw ho).1 _ rfl).elim
     | guard => exact ⟨rfl, rfl⟩
+    | hwFault _ _ ho hn =>
+      have hf := (WpF.out hw ho).2.1 _ rfl
+      refine absurd ⟨(hF _ hf).1, fun c hc i' hi => ?_⟩ hn
+      rw [hexe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]
+      exact (hF _ hf).2.imp_left (·.at _ _)
+    | unimpl _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
     | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hni
     | retOut h1 => exact absurd (Or.inl h1) hni
   · obtain ⟨o, ho⟩ := Out.exists (I.perms s.data.dmem) (Executable.step I.exe s .done)
@@ -102,7 +110,9 @@ theorem only_fault {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk 
   only_fault_of hexe hk hpc hni hr (fun _ h => ⟨h, .inl hsi⟩) ctl hw
 
 /-- An instruction every outcome of which is a fault, at an address where
-the step is not a stack access or the fault is not in the guard: no step. -/
+the step is not a stack access or the fault is not in the guard: its only
+steps are silent and record the fault in `failHw`, a dead state that is not
+the permitted `fault`, so the execution is stuck. -/
 theorem guard_stuck_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) (hk : prog[k]? = some (.instr i))
     {s : MachineState} (hpc : s.pc = prog.toExecutable.addrOf k) (hni : ¬ Intercepted I s.pc)
     {F : Fault → Prop}
@@ -112,7 +122,7 @@ theorem guard_stuck_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) 
       WpF I s.data.dmem F (fun _ => False)
         (Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
           (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
-    ∀ e t, ¬ X64.Step I (.run s ctl) e t := by
+    ∀ e t, X64.Step I (.run s ctl) e t → e = none ∧ ∃ f, F f ∧ t = .failHw s f := by
   have hstep : Executable.step I.exe s .done = (letI := prog.toExecutable.labels
       Directive.interp (.instr i) s.data ⟨s.pc, prog.toExecutable.addrOf (k + 1)⟩
         (fun d => .done ⟨d, prog.toExecutable.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
@@ -123,7 +133,9 @@ theorem guard_stuck_of {k : Nat} {i : Instr} (hexe : I.exe = prog.toExecutable) 
   | exec _ _ ho => exact ((WpF.out hw ho).1 _ rfl).elim
   | guard _ _ ho hg hst =>
     obtain ⟨pre, hpre, -⟩ := Kraken.Program.directivesAtAddress_addrOf prog hk (size_pos hk)
-    exact hF _ ((WpF.out hw ho).2.1 _ rfl) hg _ <| hst _ (by rw [hexe, hpc, hpre]; exact List.mem_append_right _ (List.mem_singleton_self _)) i rfl
+    exact (hF _ ((WpF.out hw ho).2.1 _ rfl) hg _ <| hst _ (by rw [hexe, hpc, hpre]; exact List.mem_append_right _ (List.mem_singleton_self _)) i rfl).elim
+  | hwFault _ _ ho _ => exact ⟨rfl, _, (WpF.out hw ho).2.1 _ rfl, rfl⟩
+  | unimpl _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
   | extCall h1 _ h3 => exact absurd (Or.inr ⟨_, _, h1, h3⟩) hni
   | retOut h1 => exact absurd (Or.inl h1) hni
 
@@ -222,21 +234,23 @@ theorem guard_k2 : guardCode[2]? = some (i64 (.mov (.reg (.low .rax .W64)) (.mem
 /-- **A non-stack load from the guard is stuck.** `mov rax, [rbx]` with
 `rbx` in the guard and `rsp` high in the stack: the load faults at a byte
 of the guard (`GuardFault` holds of every fault it has), yet it is not a
-stack access, so the machine has no step. -/
+stack access, so its only step records the fault in `failHw` (not the
+permitted `fault`): the execution is stuck. -/
 theorem load_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     (hbx : d.regs.rbx = UInt64.ofNat 0x10800) (hsp : d.regs.rsp = UInt64.ofNat 0x1FFF0) (ctl : List Ctl) :
-    (∀ e t, ¬ X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 1⟩ ctl) e t) ∧
+    (∀ e t, X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 1⟩ ctl) e t →
+      e = none ∧ t = .failHw ⟨d, guardCode.toExecutable.addrOf 1⟩ (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8))) ∧
       GuardFault guardImage d.dmem (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) := by
   have hr : (d.regs.get64 .rbx).toNat = 0x10800 := by
     show d.regs.rbx.toBitVec.toNat = _; rw [hbx]; rfl
   have hb : byte d.dmem 0x10800 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
   have hgf : GuardFault guardImage d.dmem (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) :=
     firstUnmapped_base (I := guardImage) (by decide) (by simpa using hb) (by simp [guardImage])
-  refine ⟨guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) rfl guard_k1 rfl
-    (guard_plain (by decide)) (fun _ hf _ _ h => by
+  refine ⟨fun e t ht => (guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8))
+    rfl guard_k1 rfl (guard_plain (by decide)) (fun _ hf _ _ h => by
       subst hf; simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack,
           RegOrMem.addrs, Operand.addrs, OnStack, Ad, ImplicitStackFault] at h)
-    ctl ?_, hgf⟩
+    ctl ?_ e t ht).imp id (fun ⟨_, hf, h⟩ => hf ▸ h), hgf⟩
   letI := guardCode.toExecutable.labels
   refine wp_load8_none (B := .rbx) (off := 0) guard_perm1
     (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
@@ -302,11 +316,12 @@ theorem straddle_stackLo (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
 
 /-- **An unmapped access below the guard is stuck.** The same load at
 `guardLo - 4` with nothing mapped below the guard: its first unmapped byte
-is `guardLo - 4`, outside the guard, so it has no step although the access
-reaches into the guard. -/
+is `guardLo - 4`, outside the guard, so its only step records the fault in
+`failHw` although the access reaches into the guard. -/
 theorem load_below_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     (hsp : d.regs.rsp = UInt64.ofNat 0xFFFC) (ctl : List Ctl) :
-    ∀ e t, ¬ X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) e t := by
+    ∀ e t, X64.Step guardImage (.run ⟨d, guardCode.toExecutable.addrOf 2⟩ ctl) e t →
+      e = none ∧ t = .failHw ⟨d, guardCode.toExecutable.addrOf 2⟩ (.noRead (accSpan (BitVec.ofNat 64 0xFFFC) 8)) := by
   have hr : (d.regs.get64 .rsp).toNat = 0xFFFC := by
     show d.regs.rsp.toBitVec.toNat = _; rw [hsp]; rfl
   have hb : byte d.dmem 0xFFFC = none := by
@@ -317,8 +332,8 @@ theorem load_below_guard_stuck (d : MachineData) (hm : d.dmem = tinyState.data.d
     cases h : byte (stackMem 0x11000 0xF000) 0xFFFC with
     | none => rfl
     | some _ => rw [h] at this; cases this
-  refine guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0xFFFC) 8)) rfl guard_k2 rfl
-    (guard_plain (by decide)) (fun f hf hg _ _ => ?_) ctl ?_
+  refine fun e t ht => (guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0xFFFC) 8))
+    rfl guard_k2 rfl (guard_plain (by decide)) (fun f hf hg _ _ => ?_) ctl ?_ e t ht).imp id fun ⟨_, hf, h⟩ => hf ▸ h
   · subst hf
     obtain ⟨a, h1, h2, hnone, hlt, hlo, hhi⟩ := hg
     have hl : (accSpan (BitVec.ofNat 64 0xFFFC) 8).lower.val = 0xFFFC := rfl
@@ -437,10 +452,11 @@ theorem callMem_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
 /-- **A `call [rax]` whose target load hits the guard is stuck.** `rax` is
 in the guard, `rsp` high in the stack: the load faults at a byte of the
 guard (`GuardFault` holds of it), but it is the explicit operand's load,
-not a stack access, so the machine has no step. -/
+not a stack access, so its only step records the fault in `failHw`. -/
 theorem callMem_load_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     (hax : d.regs.rax = UInt64.ofNat 0x10800) (hsp : d.regs.rsp = UInt64.ofNat 0x1FFF0) (ctl : List Ctl) :
-    (∀ e t, ¬ X64.Step callMemImage (.run ⟨d, callMemCode.toExecutable.addrOf 1⟩ ctl) e t) ∧
+    (∀ e t, X64.Step callMemImage (.run ⟨d, callMemCode.toExecutable.addrOf 1⟩ ctl) e t →
+      e = none ∧ t = .failHw ⟨d, callMemCode.toExecutable.addrOf 1⟩ (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8))) ∧
       GuardFault callMemImage d.dmem (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) := by
   have hr : (d.regs.get64 .rax).toNat = 0x10800 := by
     show d.regs.rax.toBitVec.toNat = _; rw [hax]; rfl
@@ -448,10 +464,10 @@ theorem callMem_load_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
   have hgf : GuardFault callMemImage d.dmem (.noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) :=
     firstUnmapped_base (I := callMemImage) (by decide) (by simpa using hb) (by simp [callMemImage,
         guardImage])
-  refine ⟨guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8)) rfl callMem_k1 rfl
-    callMem_plain (fun _ hf _ _ h => by
+  refine ⟨fun e t ht => (guard_stuck_of (F := fun f => f = .noRead (accSpan (BitVec.ofNat 64 0x10800) 8))
+    rfl callMem_k1 rfl callMem_plain (fun _ hf _ _ h => by
       subst hf; simp [StackInstrAt, StackOp, Operation.memOperands, Operation.ImplicitStack,
-          RelRegOrMem.addrs, ImplicitStackFault, OnStack, Ad] at h) ctl ?_, hgf⟩
+          RelRegOrMem.addrs, ImplicitStackFault, OnStack, Ad] at h) ctl ?_ e t ht).imp id (fun ⟨_, hf, h⟩ => hf ▸ h), hgf⟩
   letI := callMemCode.toExecutable.labels
   refine wp_callMem_load_none (B := .rax) (off := 0) callMem_perm
     (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)

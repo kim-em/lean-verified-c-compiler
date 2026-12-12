@@ -11,7 +11,9 @@ import VerifiedCC.Spike.CodegenProof.Instr
 `Reach I ctl stk Q n s`: every execution of the open process from `run s
 ctl` takes silent steps through states `run · ctl`, faults in the guard
 or reaches a state in `Q`, within `n` steps; while it has not reached `Q`
-it can step, unless `stk` (the source is stuck) holds. The instruction
+it can step, unless `stk` (the source is stuck) holds. Only when `stk`
+holds may it fail (`XState.Failed`: a hardware fault that is not a
+permitted stack exhaustion, or an unsupported instruction). The instruction
 lemmas below build it backwards, one instruction at a time.
 -/
 
@@ -88,7 +90,8 @@ theorem At.lt {prog : Program} {j : Nat} {code : List Directive} (h : At prog j 
 
 inductive Reach (I : Image) (ctl : List Ctl) (stk : Prop) (Q : MachineState → Prop) : Nat → MachineState → Prop
   | done {n s} : Q s → Reach I ctl stk Q n s
-  | step {n s} : (∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧ (t' = .fault ∨ ∃ s', t' = XState.run s' ctl)) →
+  | step {n s} : (∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧
+      (t' = .fault ∨ (t'.Failed ∧ stk) ∨ ∃ s', t' = XState.run s' ctl)) →
       (∀ s', X64.Step I (.run s ctl) none (.run s' ctl) → Reach I ctl stk Q n s') →
       ((∃ t', X64.Step I (.run s ctl) none t') ∨ stk) → Reach I ctl stk Q (n + 1) s
 
@@ -112,7 +115,8 @@ theorem Reach.trans {Q R : MachineState → Prop} {n m : Nat} {s : MachineState}
 
 /-- A run that takes at least one step: the `step` case of `Reach`. -/
 def Reach1 (I : Image) (ctl : List Ctl) (stk : Prop) (Q : MachineState → Prop) (n : Nat) (s : MachineState) : Prop :=
-  (∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧ (t' = .fault ∨ ∃ s', t' = XState.run s' ctl)) ∧
+  (∀ l t', X64.Step I (.run s ctl) l t' → l = none ∧
+      (t' = .fault ∨ (t'.Failed ∧ stk) ∨ ∃ s', t' = XState.run s' ctl)) ∧
   (∀ s', X64.Step I (.run s ctl) none (.run s' ctl) → Reach I ctl stk Q n s') ∧
   ((∃ t', X64.Step I (.run s ctl) none t') ∨ stk)
 
@@ -174,9 +178,19 @@ theorem Reach.instr1 {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
   have hni : ¬ Intercepted I s.pc := hpc ▸ hG.plain k i hk
   refine ⟨fun l t' ht => ?_, fun s' ht => ?_, ?_⟩
   · obtain ⟨hl, h⟩ := steps_all hni hw l t' ht
-    exact ⟨hl, h.imp id fun ⟨s', h1, _⟩ => ⟨s', h1⟩⟩
+    refine ⟨hl, ?_⟩
+    rcases h with h | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
+    · exact Or.inl h
+    · refine Or.inr (Or.inl ⟨trivial, ?_⟩)
+      rcases hF with hF | hF
+      · refine absurd ⟨(hF f hf).1, ?_⟩ hn
+        refine StackAccessAt.fault (fun c hc i' hi => ?_) _ _
+        rw [hG.exe, hpc] at hc; rw [instrs_at hk (size_pos hk) hc hi]; exact (hF f hf).2
+      · exact hF
+    · exact Or.inr (Or.inr ⟨s', h1⟩)
   · obtain ⟨-, h⟩ := steps_all hni hw none _ ht
-    rcases h with h | ⟨s'', h1, h2⟩
+    rcases h with h | ⟨_, _, _, h⟩ | ⟨s'', h1, h2⟩
+    · cases h
     · cases h
     · cases h1; exact h2
   rcases hF with hF | hF

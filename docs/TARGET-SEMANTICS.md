@@ -99,7 +99,13 @@ state (`Step.code`, `Loaded.code_star`): a store can never change a byte
 that instruction fetch reads from `exe`.
 
 States: `run s ctl` (the unit executes), `wait s ctl` (the environment has
-control), `fault` (a guard fault). `ctl` is the stack of pending boundary
+control), `fault` (a guard fault: the permitted stack exhaustion), and the
+two failed states (`XState.Failed`, seventeenth review): `failHw s f` (the
+instruction at `s.pc` raised the hardware fault `f`, which is no
+permitted exhaustion) and `unsupported s msg` (Kraken does not model the
+instruction at `s.pc`). The failed states record why the unit failed; they
+have no step and are neither final nor `fault`, so an execution that
+reaches one is `stuck`, which the theorem rules out. `ctl` is the stack of pending boundary
 crossings: `ext sv ra` (the unit called out; `sv` holds the callee-saved
 registers and `rsp` at the call, `ra` the return address in the slot at
 `rsp` at the call) or `env sv` (the environment called in;
@@ -168,20 +174,31 @@ Steps:
   instruction's span `[pc, pc + size)` as Kraken runs it): an operation
   that accesses memory, implicitly on the stack (`push`, `pop`, `call`,
   `ret`) or through at least one memory operand, and every one of whose
-  memory operands is on the stack (`StackOp`), each memory operand
-  addressing, at the instruction's address size, the byte it addresses at
-  the 64-bit address size (`FullAddr`). The address is Kraken's
+  memory operands is based on `rsp` (`StackOp`, `OnStack`), each memory
+  operand addressing the stack slot it names (`StackAddr`): the address
+  Kraken computes for it, at the instruction's address size, is
+  `rsp + disp` at the 64-bit address size (the address of the operand
+  without its index, untruncated). The address is Kraken's
   (`opAddr`: `AddrExpr.interp` at the address size, which takes the low
-  bits of the base register, adds the displacement and truncates the sum,
-  zero-extended to 64 bits as Kraken's loads and stores do), computed with
+  bits of the base and index registers, adds the scaled index and the
+  displacement and truncates the sum, zero-extended to 64 bits as Kraken's
+  loads and stores do), computed with
   the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
   destination after incrementing `rsp`, every other operation before it
-  changes a register). At the 64-bit address size the condition always
-  holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
+  changes a register). The condition is on the address, not the syntax:
+  neither the index nor the truncation may move it. At the 64-bit address
+  size, for an operand without an index, it always holds, and
+  `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
   `movzx rax, byte [esp - 8]` with `rsp = 0x11000` reads the stack slot
   `[rsp - 8]` and is a stack access; with `rsp = 0x1_0001_1000` the
   truncated address `0x10FF8` is another byte than `rsp - 8` and it is
-  not. This holds whatever the operation:
+  not. Likewise `movzx rax, byte [rsp + rcx*8 - 8]` is a stack access
+  when `rcx * 8` is `0` modulo `2^64` (for `rcx = 0` it reads the byte of
+  `[rsp - 8]`), and not when the index moves the address (`rcx = -1`
+  reads `rsp - 16`). The base must be `rsp`: an access through another
+  register (`[rbx]` with `rbx` pointing into the guard) is never a stack
+  access, whatever its address, since no stack access of the unit
+  witnesses it. This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
   `inc`, the shifts, `push [m]`, `pop [m]`, `call [m]` and `jmp [m]`
   (the target is loaded from the stack), the AVX moves, and so on.
@@ -190,8 +207,8 @@ Steps:
   accesses memory away from its operands is never a stack access this way:
   `movs` and `stos` (through `rsi` and `rdi`) and `btc [m], r` (at a bit
   offset `r` from `m`). `lea` and `prefetch` access no memory. A memory
-  operand is on the stack when its base is `rsp` and it has no index (any
-  displacement); or the fault is that of the instruction's
+  operand is on the stack when its base is `rsp` (any index and
+  displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
@@ -229,12 +246,38 @@ Steps:
   same byte as the `rsp` form, was stuck, because `StackInstr` refused
   every explicit operand at an address size below 64 bits; it is now a
   stack access exactly when the truncation does not move the address
-  (`movzxEspGuard_faults`, `movzxEspMoved_stuck`, `popEsp_accessRegs`).) An access refused in the
-  guard by any other instruction or operand (for example a load through
-  another register) leaves the machine stuck, as does any refused access
-  outside the guard, including a read or write of the code
+  (`movzxEspGuard_faults`, `movzxEspMoved_stuck`, `popEsp_accessRegs`).
+  Seventeenth spike review: `movzx rax, byte [rsp + rcx*8 - 8]` with
+  `rsp` at `stackLo` and `rcx = 0`, which reads the same byte as
+  `[rsp - 8]`, was stuck, because `OnStack` refused every indexed operand;
+  the condition is now on Kraken's address (`StackAddr`;
+  `movzxIdxGuard_faults`, `movzxIdxMoved_fails`).) An access refused in
+  the guard by any other instruction or operand (for example a load
+  through another register) is a failure (**hwFault**, below), as is any
+  refused access outside the guard, including a read or write of the code
   (`guardRead_denied`, `codeRead_denied` in `Spike/TargetTests.lean`). The generator's probe
   `cmp byte [rsp], 0` and its `call`s qualify.
+- **hwFault.** At a `pc` as for **exec**, a fault outcome `f` that is not
+  a permitted guard fault (not `GuardFault I m f ∧ StackFaultAt I pc r f`)
+  steps silently to `failHw s f`: a divide error, a general-protection or
+  alignment fault, a refused fetch, a refused access outside the guard or
+  not by a stack access. The step is silent, so the trace is the one at
+  `run s ctl`, and `failHw` has no step and is not final: the execution is
+  `stuck`, as it was when the machine had no step here, but the reason is
+  recorded in the state, and it is never `fault` (`divZero_failHw`).
+- **unimpl.** At a `pc` as for **exec**, an `unimplemented msg` outcome
+  steps silently to `unsupported s msg`, a failed state apart from
+  `failHw` (`unimpl_unsupported`). By inspection of Kraken, no
+  instruction reaches this outcome under `Fetch` and the mapping's
+  permissions: Kraken reports it for data directives that execution
+  reaches (which `Fetch` excludes: every directive at `pc` but the last
+  has size zero, the sized one is an instruction, and empty data is inert)
+  and for AVX loads and stores of unmapped bytes (which the permission
+  check refuses first). The rule keeps the reason should another Kraken
+  version add such outcomes. (Seventeenth spike review: both kinds of
+  failure used to leave the machine without a step, so a divide error and
+  an unimplemented instruction were the same `stuck`, with no reason
+  recorded.)
 - **extCall.** At the label of external `g` with `n` arguments, with
   `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight
   bytes at `rsp`, `load64 dmem rsp` defined; every mapped byte is readable)
@@ -290,9 +333,10 @@ Steps:
   the environment left them and the direction flag is clear: emit
   `retOut rax` and wait.
 
-Anything else leaves the machine stuck: another fault (including a guard
-access by an instruction that is not a stack access, and a fetch execute
-permission refuses), an unimplemented instruction or data executed, `pc`
+A fault that is not a permitted exhaustion (including a guard access by
+an instruction that is not a stack access, and a fetch execute permission
+refuses) reaches `failHw`, and an unimplemented outcome `unsupported`;
+both are stuck. Anything else leaves the machine stuck where it is: `pc`
 at an address with no sized instruction (only labels or data, whatever
 their sizes, or no directive), an instruction at `pc` without a size, a
 directive at `pc` that does not lie inside the code (`Fetch`), a broken

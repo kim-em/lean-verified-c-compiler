@@ -363,7 +363,7 @@ theorem envMem_sameDom {I : Image} {b : Nat} {m : DataMem} {acc : List Access} {
 /-- The data memory of a state in which the unit or the environment runs. -/
 def XState.dmem? : XState → Option DataMem
   | .run s _ | .wait s _ => some s.data.dmem
-  | .fault => none
+  | .fault | .failHw _ _ | .unsupported _ _ => none
 
 /-- **No step maps a byte**, or unmaps one: the unit's instructions store
 only to mapped bytes, and the environment writes only mapped bytes. -/
@@ -373,7 +373,7 @@ theorem Step.sameDom {I : Image} {t : XState} {l : Option Event} {t' : XState} (
   | exec _ _ ho =>
     cases hm; cases hm'
     exact (keeps_step I.exe _).out ho _ rfl
-  | guard => cases hm'
+  | guard | hwFault | unimpl => cases hm'
   | extCall => cases hm; cases hm'; exact SameDom.rfl'
   | extRet he _ hd =>
     cases hm; cases hm'; rw [hd]; exact envMem_sameDom he
@@ -399,12 +399,13 @@ theorem Step.code {I : Image} {t : XState} {l : Option Event} {t' : XState} (h :
     CodeUnmapped I m' :=
   fun a h1 h2 => h.unmapped hm hm' (hc a h1 h2)
 
-theorem star_fault {I : Image} {tr : List Event} {t : XState}
-    (h : VerifiedCC.Sem.Star (lts I) .fault tr t) : t = .fault := by
-  generalize hf : XState.fault = f at h
-  induction h with
+/-- A state with no data memory (`fault`, `failHw`, `unsupported`) has no
+step, so every execution from it stays there. -/
+theorem star_dead {I : Image} {tr : List Event} {t₀ t : XState} (h₀ : t₀.dmem? = none)
+    (h : VerifiedCC.Sem.Star (lts I) t₀ tr t) : t = t₀ := by
+  cases h with
   | refl => rfl
-  | step hs _ _ => subst hf; cases hs
+  | step hs _ => cases t₀ <;> first | (simp [XState.dmem?] at h₀; done) | cases (show Step I _ _ _ from hs)
 
 /-- In every state reachable from a loaded one, the code is not data. -/
 theorem Loaded.code_star {I : Image} {s₀ : MachineState} (hl : Loaded I s₀) {tr : List Event} {t : XState}
@@ -418,10 +419,7 @@ theorem Loaded.code_star {I : Image} {s₀ : MachineState} (hl : Loaded I s₀) 
   | @step a b c l tr hs hrest ih =>
     intro m₀ h₀ hc m hm
     cases hb : b.dmem? with
-    | none =>
-      have hbf : b = .fault := by cases b <;> simp_all [XState.dmem?]
-      subst hbf
-      rw [star_fault hrest] at hm; cases hm
+    | none => rw [star_dead hb hrest, hb] at hm; cases hm
     | some mb => exact ih mb hb (Step.code hs h₀ hb hc) m hm
 
 end VerifiedCC.Target.X64

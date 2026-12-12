@@ -12,7 +12,8 @@ import VerifiedCC.Spike.CodegenProof.Example
 
 The simulation relation `Rel i t s` between a machine state `t` and a flat
 state `s`: the source silently reaches undefined behaviour; the machine
-faulted in the guard; the machine is in the middle of some code (`Mid`,
+faulted in the guard, or failed (`XState.Failed`) while the source is
+silently stuck; the machine is in the middle of some code (`Mid`,
 with a smaller index); both wait for the environment (`WaitRel`); or the
 machine is at an external stub or at `envRet`, related to a silent
 successor of the source (`Edge`), about to take the boundary step.
@@ -49,7 +50,7 @@ def Edge (t : XState) (s : Flat.FState) : Prop :=
 
 /-- The simulation relation. -/
 def Rel (i : Nat) (t : XState) (s : Flat.FState) : Prop :=
-  SilentBad (Flat.lts fm P L) s ∨ t = .fault ∨ (∃ i₀ < i, Mid fm P L I prog exts eret i₀ t s) ∨
+  SilentBad (Flat.lts fm P L) s ∨ (t = .fault ∨ (t.Failed ∧ SilentStuck fm P L s)) ∨ (∃ i₀ < i, Mid fm P L I prog exts eret i₀ t s) ∨
     WaitRel P L I prog exts eret t s ∨ Edge fm P L I prog exts eret t s
 
 end
@@ -171,8 +172,9 @@ theorem step_mid (hS : Setup P L I prog exts eret) {i i₀ : Nat} (hi : i₀ < i
       (Plus (Flat.lts fm P L) s l.toList s' ∨ (Star (Flat.lts fm P L) s l.toList s' ∧ i' < i)) := by
   obtain ⟨m, ctl, rfl, Q, stk, hr, hstk, hQ⟩ := h
   obtain ⟨rfl, ht'⟩ := hr.1 l t' hst
-  rcases ht' with rfl | ⟨m', rfl⟩
-  · exact ⟨0, s, Or.inr (Or.inl rfl), Or.inr ⟨.refl _, by omega⟩⟩
+  rcases ht' with rfl | ⟨hf, hs⟩ | ⟨m', rfl⟩
+  · exact ⟨0, s, Or.inr (Or.inl (Or.inl rfl)), Or.inr ⟨.refl _, by omega⟩⟩
+  · exact ⟨0, s, Or.inr (Or.inl (Or.inr ⟨hf, hstk hs⟩)), Or.inr ⟨.refl _, by omega⟩⟩
   · have hr' := hr.2.1 m' hst
     cases hr' with
     | done hq =>
@@ -199,7 +201,7 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
           have hint : Intercepted I m.pc := Or.inr ⟨f, _, har, haddr⟩
           cases hst with
           | exec hni _ _ => exact absurd hint hni
-          | guard hni _ _ _ => exact absurd hint hni
+          | guard hni _ _ _ | hwFault hni _ _ _ | unimpl hni _ _ => exact absurd hint hni
           | @extCall _ _ g n _ hg hn hga h16 hdf' hld =>
             rw [(load_of_retAddr hpend.2.1 : load64 m.data.dmem m.data.regs.rsp.toNat = _)] at hld
             cases hld
@@ -226,7 +228,7 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
         have hint : Intercepted I m.pc := Or.inl (by rw [hpc]; exact hS.envRet)
         cases hst with
         | exec hni _ _ => exact absurd hint hni
-        | guard hni _ _ _ => exact absurd hint hni
+        | guard hni _ _ _ | hwFault hni _ _ _ | unimpl hni _ _ => exact absurd hint hni
         | extCall hg _ hga _ _ => rw [hpc] at hga; exact absurd hga (hS.eret_ne _ _ hg)
         | retOut _ _ _ =>
           refine ⟨.wait stk fmem sp, Or.inr (Or.inr (Or.inr (Or.inl ⟨hwait, hmem, hglob⟩))), ?_⟩
@@ -533,9 +535,10 @@ def sim (hS : Setup P L I prog exts eret) : BSim (X64.lts I) (Flat.lts fm P L) w
   R := Rel fm P L I prog exts eret
   final := by
     intro i t s h hf
-    rcases h with hu | rfl | ⟨i₀, -, m, ctl, rfl, -⟩ | hw | ⟨s', -, he | he⟩
+    rcases h with hu | (rfl | ⟨hft, -⟩) | ⟨i₀, -, m, ctl, rfl, -⟩ | hw | ⟨s', -, he | he⟩
     · exact Or.inl hu
     · exact False.elim hf
+    · cases t <;> first | exact False.elim hft | exact False.elim hf
     · exact False.elim hf
     · cases t with
       | wait m ctl =>
@@ -563,9 +566,10 @@ def sim (hS : Setup P L I prog exts eret) : BSim (X64.lts I) (Flat.lts fm P L) w
   envBad := fun _ h => h.elim
   progress := by
     intro i t s h hnf
-    rcases h with hu | rfl | ⟨i₀, -, m, ctl, rfl, Q, stk, hr, hstk, -⟩ | hw | he
+    rcases h with hu | (rfl | ⟨-, hs⟩) | ⟨i₀, -, m, ctl, rfl, Q, stk, hr, hstk, -⟩ | hw | he
     · exact Or.inl hu
     · exact Or.inr (Or.inr (Or.inl trivial))
+    · exact Or.inr (Or.inl hs)
     · rcases hr.2.2 with ⟨t', ht⟩ | hs
       · exact Or.inr (Or.inr (Or.inr ⟨none, t', ht⟩))
       · exact Or.inr (Or.inl (hstk hs))
@@ -577,9 +581,10 @@ def sim (hS : Setup P L I prog exts eret) : BSim (X64.lts I) (Flat.lts fm P L) w
     · exact Or.inr (Or.inr (Or.inr (progress_edge hS he)))
   step := by
     intro i t s l t' h hst
-    rcases h with hu | rfl | ⟨i₀, hi, hm⟩ | hw | he
+    rcases h with hu | (rfl | ⟨hft, -⟩) | ⟨i₀, hi, hm⟩ | hw | he
     · exact Or.inl hu
     · cases hst
+    · cases t <;> first | exact False.elim hft | cases (show X64.Step I _ _ _ from hst)
     · exact Or.inr (step_mid hS hi hm hst)
     · obtain ⟨i', s', h1, h2⟩ := step_wait hS hw hst
       exact Or.inr ⟨i', s', h1, Or.inl h2⟩

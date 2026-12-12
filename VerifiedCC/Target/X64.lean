@@ -59,11 +59,12 @@ that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
 *Finite stack*). The faulting access is a stack access when every
 instruction at `pc` is a stack operation (`StackOp`: it accesses memory
 only at its implicit stack access and its memory operands, at least one
-access, every memory operand `rsp`-based with no index) each of whose
-memory operands addresses, at the instruction's address size, the byte it
-addresses at the 64-bit address size (`StackInstrAt`, `FullAddr`: Kraken
-truncates the address at a narrower address size, so `[esp - 8]` is the
-stack slot `[rsp - 8]` exactly when the truncation does not move it); or
+access, every memory operand based on `rsp`) each of whose memory
+operands addresses the stack slot it names (`StackInstrAt`, `StackAddr`:
+the address Kraken computes, at the instruction's address size, is
+`rsp + disp` at the 64-bit address size; so `[esp - 8]` is the stack slot
+`[rsp - 8]` exactly when the truncation does not move it, and
+`[rsp + rcx*8 - 8]` exactly when the index contributes nothing); or
 when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 write at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
@@ -73,9 +74,14 @@ whose return-address push faults in the guard is a permitted fault, and
 the same instruction whose load of `[rax]` faults in the guard is stuck,
 while `call [rsp - 8]` whose target load faults in the guard is a permitted
 fault. Every
-other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
-sized instruction, a directive at `pc` that does not lie inside the code
-(`Fetch`), and a broken calling convention leave the machine stuck.
+other fault (an access in the guard by any other instruction, a divide
+error, ...) is recorded, by a silent step, in the failed state `failHw`,
+and an unimplemented instruction in the failed state `unsupported`; the
+failed states have no step and are not final, so the execution is stuck,
+and is never the permitted `fault` (seventeenth review). A jump to an
+address with no sized instruction, a directive at `pc` that does not lie
+inside the code (`Fetch`), and a broken calling convention leave the
+machine stuck where it is.
 Requiring a sized instruction at `pc` rules out silent stuttering and
 silent skips: Kraken's step at an address holding only zero-size labels
 returns the same state, and at a label that claims bytes it moves on past
@@ -251,8 +257,25 @@ inductive XState where
   | run (s : MachineState) (ctl : List Ctl)
   /-- The environment has control. -/
   | wait (s : MachineState) (ctl : List Ctl)
-  /-- A guard-page fault. -/
+  /-- A guard-page fault: stack exhaustion, a permitted outcome. -/
   | fault
+  /-- The unit's instruction at `s.pc` raised the hardware fault `f`, which
+  is not a permitted stack exhaustion (seventeenth review): a divide error,
+  a general-protection fault, a refused access outside the guard or not by
+  a stack access, and so on. A failure the compiler must rule out: the
+  state has no step and is not final, so the execution is `stuck`. -/
+  | failHw (s : MachineState) (f : Fault)
+  /-- The unit's instruction at `s.pc` is one Kraken does not model
+  (`Outcome.unimplemented msg`). A failure the compiler must rule out, as
+  `failHw`, recorded apart from it. -/
+  | unsupported (s : MachineState) (msg : String)
+
+/-- The failed states, `failHw` and `unsupported`: failures the compiler
+must rule out, recorded apart from the permitted stack exhaustion
+`fault`. -/
+def XState.Failed : XState → Prop
+  | .failHw _ _ | .unsupported _ _ => True
+  | _ => False
 
 /-- The integer argument registers, in order. -/
 def argRegs (r : Reg64s) : List (BitVec 64) :=
@@ -285,9 +308,12 @@ def GuardFault (I : Image) (m : DataMem) : Fault → Prop
   | .noRead span | .noWrite span => FirstUnmappedInGuard I m span
   | _ => False
 
-/-- A memory operand that addresses the stack: base `rsp`, any
-displacement, no index. -/
-def OnStack (a : AddrExpr) : Prop := a.base = some (.reg .rsp) ∧ a.idx = none
+/-- A memory operand based on the stack pointer: base `rsp`, any index
+and displacement. Whether it addresses the stack slot `rsp + disp` is
+decided by the address Kraken computes (`StackAddr`, seventeenth review),
+not by its syntax: `[rsp + rcx*8 - 8]` with `rcx = 0` addresses the same
+byte as `[rsp - 8]`. -/
+def OnStack (a : AddrExpr) : Prop := a.base = some (.reg .rsp)
 
 /-- The memory operands of an operand. -/
 def RegOrMem.addrs {w : Width} : RegOrMem w → List AddrExpr
@@ -352,9 +378,10 @@ def Operation.ImplicitStack {w : Width} : Operation w → Prop
 /-- An operation that accesses the stack and nothing else in memory: it
 accesses memory (implicitly on the stack, `Operation.ImplicitStack`, or
 through at least one memory operand), and every memory operand it
-accesses is on the stack. So, whatever the operation (`mov`, `movzx`,
-`add`, `cmp`, `xchg`, `call [m]`, `jmp [m]`, ...), a refused access is a
-stack access exactly when every explicit memory operand is on the stack;
+accesses is based on `rsp` (`OnStack`; `StackInstrAt` checks the
+addresses). So, whatever the operation (`mov`, `movzx`, `add`, `cmp`,
+`xchg`, `call [m]`, `jmp [m]`, ...), a refused access is a stack access
+exactly when every explicit memory operand addresses its stack slot;
 `movs`, `stos` and `btc [m], r`, which access memory away from their
 operands, never are. -/
 def StackOp {w : Width} (op : Operation w) : Prop :=
@@ -379,12 +406,14 @@ def AvxOperation.addrs {w : AvxWidth} : AvxOperation w → List AddrExpr
   | .vmovOut _ d _ => RegOrMem.addrs d
   | .vmovq _ _ | .vzeroupper => []
 
-/-- A stack access: a stack operation at the 64-bit address size (so that
-the base is all of `rsp`); for AVX, an operation with at least one memory
-operand, every one on the stack. -/
+/-- A stack access whatever the registers: a stack operation at the 64-bit
+address size (so that the base is all of `rsp`) none of whose memory
+operands has an index; for AVX, an operation with at least one memory
+operand, every one on the stack with no index. (An indexed operand is a
+stack access only for some register values, `StackInstrAt`.) -/
 def StackInstr : Instr → Prop
-  | .regular .W64 _ op => StackOp op
-  | .avx .W64 _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a
+  | .regular .W64 _ op => StackOp op ∧ ∀ a ∈ (Operation.memOperands op).getD [], a.idx = none
+  | .avx .W64 _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ a.idx = none
   | _ => False
 
 /-- The address Kraken computes for the memory operand `a` of an
@@ -398,11 +427,18 @@ def opAddr (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int
   letI := I.exe.labels
   (AddrExpr.interp (address_size := ⟨aw⟩) a r p).zeroExtend 64
 
-/-- At address size `aw`, the memory operand `a` addresses the byte it
-addresses at the 64-bit address size (registers `r`, span `p`): the
-truncation does not change the address. -/
-def FullAddr (I : Image) (aw : Width) (r : Reg64s) (p : Std.Rco Int64) (a : AddrExpr) : Prop :=
-  opAddr I aw a r p = opAddr I .W64 a r p
+/-- The memory operand `a` addresses, at address size `aw` (registers `r`,
+span `p`), the stack slot it names: the address Kraken computes equals
+`rsp + disp` at the 64-bit address size, that is, the address of `a`
+without its index (`{a with idx := none}`) and without truncation. So
+neither the index (`index * scale` contributes `0` modulo `2 ^ 64`, as
+Kraken computes it) nor the truncation to a narrower address size moves
+the address. With base `rsp` (`OnStack`) this is the semantic, address-based
+condition for an access to the stack slot `rsp + disp` (seventeenth review;
+the sixteenth review's `FullAddr` compared with the 64-bit address of `a`
+itself and required no index syntactically). -/
+def StackAddr (I : Image) (aw : Width) (r : Reg64s) (p : Std.Rco Int64) (a : AddrExpr) : Prop :=
+  opAddr I aw a r p = opAddr I .W64 { a with idx := none } r p
 
 /-- The registers with which Kraken computes the addresses of the explicit
 memory operands of `op`, from the registers `r` at the start of the step:
@@ -414,27 +450,37 @@ def Operation.accessRegs {w : Width} (r : Reg64s) : Operation w → Reg64s
   | _ => r
 
 /-- A stack access at any address size, with registers `r` at the start of
-the step and the instruction's span `p` (sixteenth review): a stack
-operation (`StackOp`; for AVX, at least one memory operand, every one on
-the stack) each of whose memory operands addresses, at the instruction's
-address size, the byte it addresses at the 64-bit address size
-(`FullAddr`, computed with the registers Kraken uses,
+the step and the instruction's span `p` (sixteenth and seventeenth
+reviews): a stack operation (`StackOp`: every memory operand based on
+`rsp`; for AVX, at least one memory operand, every one based on `rsp`)
+each of whose memory operands addresses the stack slot `rsp + disp`
+(`StackAddr`, computed with the registers Kraken uses,
 `Operation.accessRegs`). So `movzx rax, byte [esp - 8]` accesses the
 same stack byte as `movzx rax, byte [rsp - 8]`, and is a stack access,
 exactly when `rsp - 8` (computed modulo `2 ^ 64`) lies below `2 ^ 32`:
 with `rsp = 0x11000` it does; with `rsp = 0x1_0001_1000` the truncated
-address `0x10FF8` is another byte, and it is not. At the 64-bit address size this is
+address `0x10FF8` is another byte, and it is not. Likewise
+`movzx rax, byte [rsp + rcx*8 - 8]` is a stack access exactly when
+`rcx * 8` is `0` modulo `2 ^ 64`. An access through another base register
+(`[rbx]` with `rbx` pointing into the guard) never is, whatever its
+address. Without an index, at the 64-bit address size this is
 `StackInstr` (`StackInstr.at`). -/
 def StackInstrAt (I : Image) (r : Reg64s) (p : Std.Rco Int64) : Instr → Prop
   | .regular aw _ op => StackOp op ∧
-      ∀ a ∈ (Operation.memOperands op).getD [], FullAddr I aw (Operation.accessRegs r op) p a
-  | .avx aw _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ FullAddr I aw r p a
+      ∀ a ∈ (Operation.memOperands op).getD [], StackAddr I aw (Operation.accessRegs r op) p a
+  | .avx aw _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ StackAddr I aw r p a
+
+theorem StackAddr.of_idx {I : Image} {r : Reg64s} {p : Std.Rco Int64} {a : AddrExpr} (h : a.idx = none) :
+    StackAddr I .W64 r p a := by
+  cases a; cases h; simp [StackAddr]
 
 theorem StackInstr.at {I : Image} {i : Instr} (h : StackInstr i) (r : Reg64s) (p : Std.Rco Int64) :
     StackInstrAt I r p i := by
   cases i with
-  | regular aw _ op => cases aw <;> first | exact h.elim | exact ⟨h, fun _ _ => by simp [FullAddr]⟩
-  | avx aw _ op => cases aw <;> first | exact h.elim | exact ⟨h.1, fun a ha => ⟨h.2 a ha, by simp [FullAddr]⟩⟩
+  | regular aw _ op =>
+    cases aw <;> first | exact h.elim | exact ⟨h.1, fun a ha => StackAddr.of_idx (h.2 a ha)⟩
+  | avx aw _ op =>
+    cases aw <;> first | exact h.elim | exact ⟨h.1, fun a ha => ⟨(h.2 a ha).1, StackAddr.of_idx (h.2 a ha).2⟩⟩
 
 /-- Every instruction at `pc` is a stack access. -/
 def StackAccessAt (I : Image) (pc : Int64) : Prop :=
@@ -496,6 +542,19 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       Out (I.perms s.data.dmem) (Executable.step I.exe s .done) (.fault f) → GuardFault I s.data.dmem f →
       StackFaultAt I s.pc s.data.regs f →
       Step I (.run s ctl) none .fault
+  /-- A hardware fault that is not a permitted stack exhaustion is recorded,
+  by a silent step, in a dead state (`failHw`, no step, not final, not a
+  fault of `lts`). The silent step leaves the trace as it was, so the
+  execution is `stuck` exactly as when the machine had no step here. -/
+  | hwFault {s ctl f} : ¬ Intercepted I s.pc → Fetch I s.pc →
+      Out (I.perms s.data.dmem) (Executable.step I.exe s .done) (.fault f) →
+      ¬ (GuardFault I s.data.dmem f ∧ StackFaultAt I s.pc s.data.regs f) →
+      Step I (.run s ctl) none (.failHw s f)
+  /-- An instruction Kraken does not model is recorded, by a silent step, in
+  the dead state `unsupported`, apart from hardware faults. -/
+  | unimpl {s ctl msg} : ¬ Intercepted I s.pc → Fetch I s.pc →
+      Out (I.perms s.data.dmem) (Executable.step I.exe s .done) (.unimplemented msg) →
+      Step I (.run s ctl) none (.unsupported s msg)
   /-- A call to the environment. -/
   | extCall {s ctl g n ra} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
       (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →

@@ -857,7 +857,8 @@ theorem Reach.mono_stk {ctl : List Ctl} {stk stk' : Prop} {Q : MachineState → 
     (hs : stk → stk') (h : Reach I ctl stk Q n s) : Reach I ctl stk' Q n s := by
   induction h with
   | done hq => exact .done hq
-  | step h₁ _ h₃ ih => exact .step h₁ ih (h₃.imp id hs)
+  | step h₁ _ h₃ ih =>
+    exact .step (fun l t' ht => (h₁ l t' ht).imp id (Or.imp id (Or.imp (And.imp id hs) id))) ih (h₃.imp id hs)
 
 /-- Moving the source state of a `BndOut` back along silent steps. -/
 theorem BndOut.of_star {s s' : Flat.FState} {j : Nat} {D : MachineData → List Ctl → Prop}
@@ -867,7 +868,8 @@ theorem BndOut.of_star {s s' : Flat.FState} {j : Nat} {D : MachineData → List 
   · exact Or.inl (SilentBad.of_star h hb)
   · refine Or.inr ⟨n, fun d ctl hd => ?_⟩
     have h1 := (hb d ctl hd).mono (fun _ hq => hq.of_star h) (Nat.le_refl _)
-    exact ⟨h1.1, fun s' ht => (h1.2.1 s' ht).mono_stk (SilentStuck.of_star h), h1.2.2.imp id (SilentStuck.of_star h)⟩
+    exact ⟨fun l t' ht => (h1.1 l t' ht).imp id (Or.imp id (Or.imp (And.imp id (SilentStuck.of_star h)) id)),
+      fun s' ht => (h1.2.1 s' ht).mono_stk (SilentStuck.of_star h), h1.2.2.imp id (SilentStuck.of_star h)⟩
 
 theorem star_one {s s' : Flat.FState} (h : Flat.Step fm P L s none s') : Star (Flat.lts fm P L) s [] s' :=
   Star.single (L := Flat.lts fm P L) h
