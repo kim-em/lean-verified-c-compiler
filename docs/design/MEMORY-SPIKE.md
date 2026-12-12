@@ -170,3 +170,8 @@ code generator: a program load or store touching them is undefined
   pad (`PadOK`). New live blocks only appear below the current stack
   pointer (`MemLe.back`).
 
+* Floating point stops at flat memory: Kraken has no scalar SSE, so the
+  code generator rejects `fop`, and the NaN-bits requirement is exercised
+  in the constprop and bridge steps only (decided by the human, ledger
+  decision 4). It reaches the target with the floats slice, once Kraken
+  has SSE (`lean-x86-64-asm` milestone 3).
