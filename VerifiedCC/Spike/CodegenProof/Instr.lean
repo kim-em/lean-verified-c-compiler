@@ -39,10 +39,12 @@ theorem int64_toInt_ofNat (off : Nat) (h : off < 2 ^ 63) : (Int64.ofNat off).toI
   rw [Nat.mod_eq_of_lt (by omega), Int.emod_eq_of_lt (by omega) (by omega)]
   simp; omega
 
-theorem addr_eq (x : BitVec 64) (off : Nat) (h : off < 2 ^ 63) :
+theorem addr_eq (x : BitVec 64) (off : Nat) :
     BitVec.zeroExtend 64 (BitVec.ofInt Width.W64.bits
       ((@BitVec.toAddressSize ⟨.W64⟩ x).signed + 0 + (Int64.ofNat off).toInt)) = x + BitVec.ofNat 64 off := by
-  simp [BitVec.toAddressSize, BitVec.take, BitVec.signed, int64_toInt_ofNat off h, BitVec.ofInt_add]
+  simp only [BitVec.toAddressSize, BitVec.take, BitVec.signed, Width.bits, Int.add_zero, BitVec.ofInt_add,
+    BitVec.ofInt_toInt, Int64.toInt]
+  simp [Int64.toBitVec_ofNat]
 
 theorem addr_ofNat (x : BitVec 64) (off : Nat) : x + BitVec.ofNat 64 off = BitVec.ofNat 64 (x.toNat + off) := by
   rw [BitVec.ofNat_add, BitVec.ofNat_toNat, BitVec.setWidth_eq]
@@ -76,21 +78,21 @@ variable [Kraken.Labels] {I : Image} {F : Fault → Prop} {Q : MachineState → 
   {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
 
 /-- A 64-bit load from mapped bytes. -/
-theorem wp_load8 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_load8 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 8 = some bs)
     (hn : WpF I F Q (next (s.setReg (.low R .W64) (Mem.ofBytes bs)))) :
     WpF I F Q (Directive.interp (i64 (.mov (.reg (.low R .W64)) (.mem (Ad B off)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_read]
+  rw [addr_eq _ _, addr_ofNat, wp_read]
   have hl := (mapM_range_some 8 bs hr).1
   simp only [Width.bytes, loadInt_some hr]
   rw [ofInt_ofBytes_list bs hl]; exact hn
 
 
 /-- A load from an unmapped byte faults, at the access's start address. -/
-theorem wp_load8_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_load8_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none) (hA : (s.regs.get64 B).toNat + off < 2 ^ 64)
     (hf : F (.unmappedLoad (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)))) :
@@ -98,23 +100,23 @@ theorem wp_load8_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : of
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_read]
+  rw [addr_eq _ _, addr_ofNat, wp_read]
   simp only [Width.bytes, loadInt_none hr htop hA, WpF]
   exact hf
 
 /-- A 64-bit store to mapped bytes. -/
-theorem wp_store8 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_store8 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 8 = some old)
     (hn : WpF I F Q (next { s with dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 8 (s.regs.get64 R).toInt })) :
     WpF I F Q (Directive.interp (i64 (.mov (.mem (Ad B off)) (.reg (.low R .W64)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_write]
+  rw [addr_eq _ _, addr_ofNat, wp_write]
   simp only [Width.bytes, loadInt_some hr]
   simpa [Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take] using hn
 
-theorem wp_store8_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_store8_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none) (hA : (s.regs.get64 B).toNat + off < 2 ^ 64)
     (hf : F (.unmappedStore (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)))) :
@@ -122,25 +124,25 @@ theorem wp_store8_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : o
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_write]
+  rw [addr_eq _ _, addr_ofNat, wp_write]
   simp only [Width.bytes, loadInt_none hr htop hA, WpF]
   exact hf
 
 /-- A byte load, zero-extended. -/
-theorem wp_load1 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_load1 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 1 = some bs)
     (hn : WpF I F Q (next (s.setReg (.low R .W64) ((bs.headD 0).zeroExtend 64)))) :
     WpF I F Q (Directive.interp (i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.mem (Ad B off)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_read]
+  rw [addr_eq _ _, addr_ofNat, wp_read]
   have hl := (mapM_range_some 1 bs hr).1
   simp only [Width.bytes, loadInt_some hr]
   match bs, hl with
   | [b], _ => simp only [List.map]; rw [ofInt_ofBytes1]; exact hn
 
-theorem wp_load1_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_load1_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 1 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none) (hA : (s.regs.get64 B).toNat + off < 2 ^ 64)
     (hf : F (.unmappedLoad (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)))) :
@@ -148,23 +150,23 @@ theorem wp_load1_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : of
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_read]
+  rw [addr_eq _ _, addr_ofNat, wp_read]
   simp only [Width.bytes, loadInt_none hr htop hA, WpF]
   exact hf
 
 /-- A byte store of the low byte of `R`. -/
-theorem wp_store1 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_store1 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 1 = some old)
     (hn : WpF I F Q (next { s with dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 1 ((s.regs.get64 R).truncate 8).toInt })) :
     WpF I F Q (Directive.interp (i64 (w := .W8) (.mov (.mem (Ad B off)) (.reg (.low R .W8)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_write]
+  rw [addr_eq _ _, addr_ofNat, wp_write]
   simp only [Width.bytes, loadInt_some hr]
   simpa [Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take] using hn
 
-theorem wp_store1_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : off < 2 ^ 63)
+theorem wp_store1_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 1 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none) (hA : (s.regs.get64 B).toNat + off < 2 ^ 64)
     (hf : F (.unmappedStore (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)))) :
@@ -172,7 +174,7 @@ theorem wp_store1_none {R B : Reg64} {off : Nat} (hp : I.perms.exec p) (hoff : o
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ hoff, addr_ofNat, wp_write]
+  rw [addr_eq _ _, addr_ofNat, wp_write]
   simp only [Width.bytes, loadInt_none hr htop hA, WpF]
   exact hf
 
@@ -184,7 +186,7 @@ theorem wp_probe (hp : I.perms.exec p) {bs : List (BitVec 8)}
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, AddrExpr.interp, atRsp_eq, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ (by decide), addr_ofNat, wp_read]
+  rw [addr_eq _ _, addr_ofNat, wp_read]
   simp only [Width.bytes, Nat.add_zero, loadInt_some hr]
   exact hn _
 
@@ -196,7 +198,7 @@ theorem wp_probe_none (hp : I.perms.exec p)
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, AddrExpr.interp, atRsp_eq, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
-  rw [addr_eq _ _ (by decide), addr_ofNat, wp_read]
+  rw [addr_eq _ _, addr_ofNat, wp_read]
   simp only [Width.bytes, Nat.add_zero, loadInt_none (A := (s.regs.get64 .rsp).toNat) hr htop (BitVec.isLt _), WpF]
   exact hf
 
