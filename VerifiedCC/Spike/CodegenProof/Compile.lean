@@ -13,8 +13,10 @@ are those of the unit: every function's code sits at its label, every
 external and `envRet` has a stub of its own (a label followed by one
 byte), so the stubs have distinct addresses that hold no instruction
 (`Setup`). The same facts, with every exported function's label before an
-instruction of its code and so at an address no stub has, are the
-loader's `Boundary` of the image (`boundary_of_compile`).
+instruction of its code and so at an address no stub has, and, given the
+code range, at the address of the first instruction of its prologue, which
+may be fetched, are the loader's `Boundary` of the image
+(`boundary_of_compile`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -275,14 +277,36 @@ theorem entry_before_stubs (hc : compile P ga = .ok out) {f : String} {fn : Func
       (b := [.label envRet, .byteArray ⟨#[0xCC]⟩]) (Y := []) (by rw [hcode, List.append_nil])
     exact ⟨_, by simp only [List.length_append] at hblen ⊢ <;> omega, this 0 (by simp)⟩
 
+/-- With the code laid out inside the image's code range, every directive
+lies inside the code (`InCode`). -/
+theorem inCode_of {I : Image}
+    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
+      I.codeHi < 2 ^ 64) {k : Nat} (hk : k < out.code.length) : InCode I out.code k := by
+  obtain ⟨h1, h2, h3⟩ := hcode
+  have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
+  have hle := out.code.toExecutable.sizeBefore_le (k + 1)
+  rw [Kraken.Program.map_size_toExecutable_eq] at hle
+  have hsucc := out.code.toExecutable.sizeBefore_succ (n := k)
+    (c := {directive := out.code[k], size := l.size k}) (by simp [Kraken.Layout.apply_getElem?, hk])
+  dsimp only at hsucc
+  show I.codeLo ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
+    (out.code.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
+  rw [toNat_addrOf hlt]
+  omega
+
 /-- **The boundary's addresses, for an image of a compiled unit**
 (`Loaded.boundary`): every external and `envRet` has a stub of its own,
 which holds no instruction, and every exported function's label precedes
-an instruction of its code, which precedes every stub. -/
+an instruction of its code, which precedes every stub. The label of a
+function is followed at once by the first instruction of its prologue
+(`grow`), at the same address, which lies inside the code (`hcode`), so
+the directives there may be fetched (twenty-first review). -/
 theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
-    (henv : I.envRet = envRet) : Boundary I := by
+    (henv : I.envRet = envRet)
+    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
+      I.codeHi < 2 ^ 64) : Boundary I := by
   obtain ⟨codes, n', -, -, hext', -, -, hnames⟩ := compile_ok hc
   have hnd := exts_nodup hc
   have hmemx : ∀ g n, I.extArity g = some n → g ∈ out.externs.map (·.1) ++ [envRet] := fun g n h => by
@@ -297,7 +321,7 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     · rw [henv] at h; exact ⟨_, hmeme, h⟩
     · exact ⟨g, hmemx g n hg, h⟩
   refine ⟨fun pc hpc d hd i hi => ?_, fun g g' n n' pc hg hg' h h' => ?_, fun g n pc hg h he => ?_,
-    fun f pc hf h hi => ?_⟩
+    fun f pc hf h hi => ?_, fun g n hg => ?_, fun f _ => ⟨_, by rw [henv]; exact haddr hje⟩, fun f hf => ?_⟩
   · obtain ⟨g, hg, hgpc⟩ := hint pc hpc
     obtain ⟨j, hj, hj1⟩ := stub_of_mem hc hg
     rw [hexe] at hd
@@ -333,6 +357,16 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
         (Kraken.Program.toExecutable out.code).sizeBefore j :=
       sizeBefore_lt_of_lt hkj (size_pos hk) (lt_length hk)
     omega
+  · obtain ⟨j, hj, -⟩ := stub_of_mem hc (hmemx g n hg)
+    exact ⟨_, haddr hj⟩
+  · obtain ⟨fn, hfn, -⟩ := (hexp f).mp hf
+    obtain ⟨j, hlab, -, -, cp, -, -, hpro, -⟩ := funcAt_of hc { stackLo := 0, globalAddr := ga, overhead := out.frame }
+      rfl hfn
+    have hi := hpro 0 (by simp [grow])
+    simp only [Nat.add_zero, List.append_assoc, grow, List.cons_append, List.getElem_cons_zero] at hi
+    refine ⟨_, haddr hlab, ?_⟩
+    rw [← label_pc hlab]
+    exact fetch_at hexe hi (size_pos hi) (inCode_of hcode (lt_length hi))
 
 /-- The static facts, for an image of a compiled unit. -/
 theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Layout}
@@ -363,17 +397,7 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     fun f fn hf => by rw [hov, hframe, hf], fun f fn hf => funcAt_of hc L hga hf,
     fun g n h => by rw [hext]; exact lookup_of_mem hnd h, fun g n h => (hstub g n h).elim fun j hj => ⟨j, hj.1⟩,
     fun g g' n n' hg hg' h => ?_, by rw [henv]; exact haddr hje, fun g n hg h => ?_, hexp⟩
-  · obtain ⟨h1, h2, h3⟩ := hcode
-    have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
-    have hle := out.code.toExecutable.sizeBefore_le (k + 1)
-    rw [Kraken.Program.map_size_toExecutable_eq] at hle
-    have hsucc := out.code.toExecutable.sizeBefore_succ (n := k)
-      (c := {directive := out.code[k], size := l.size k}) (by simp [Kraken.Layout.apply_getElem?, hk])
-    dsimp only at hsucc
-    show I.codeLo ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
-      (out.code.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
-    rw [toNat_addrOf hlt]
-    omega
+  · exact inCode_of hcode hk
   · obtain ⟨h1, h2, h3⟩ := hcode
     have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
     have hle := out.code.toExecutable.sizeBefore_le (k + 1)

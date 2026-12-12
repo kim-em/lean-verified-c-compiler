@@ -577,6 +577,50 @@ MUTATIONS += [
          test=(SEMTESTS, "overwrite_reload_no_access")),
 ]
 
+# --- Twenty-first review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-fetch-inert",
+         what="Fetch: a non-instruction directive at pc need not be inert as Kraken runs it "
+              "(`Inert I d.directive` becomes True, same arity), so a nonempty byteArray declared "
+              "with size 0 before a NOP is fetched and Step.unimpl steps to unsupported (review 21)",
+         file=X64,
+         hunks=[("(∀ i, d.directive ≠ .instr i) → Inert I d.directive) ∧",
+                 "(∀ i, d.directive ≠ .instr i) → True) ∧")],
+         test=(TGTTESTS, "zData_no_step")),
+    dict(id="tgt-bnd-extaddr",
+         what="Boundary.extAddr: an external need not have an address (the conclusion becomes "
+              "True, same arity), so an image declaring an external with no label is loaded "
+              "(review 21)",
+         file=X64,
+         hunks=[("  extAddr : ∀ g n, I.extArity g = some n → ∃ pc, I.addr g = some pc\n",
+                 "  extAddr : ∀ g n, I.extArity g = some n → True\n")],
+         test=(TGTTESTS, "extNoAddr_not_boundary")),
+    dict(id="tgt-bnd-envaddr",
+         what="Boundary.envAddr: envRet need not have an address when a function is exported (the "
+              "conclusion becomes True, same arity), so an image whose callIn has no step is "
+              "loaded (review 21)",
+         file=X64,
+         hunks=[("  envAddr : ∀ f, I.exported f → ∃ ret, I.addr I.envRet = some ret\n",
+                 "  envAddr : ∀ f, I.exported f → True\n")],
+         test=(TGTTESTS, "envNoAddr_not_boundary")),
+    dict(id="tgt-bnd-entryfetch",
+         what="Boundary.entryFetch: an exported function's address need not be fetchable "
+              "(`Fetch I pc` becomes True, same arity), so an image whose exported label is at "
+              "no instruction, stuck right after callIn, is loaded (review 21)",
+         file=X64,
+         hunks=[("∃ pc, I.addr f = some pc ∧ Fetch I pc\n",
+                 "∃ pc, I.addr f = some pc ∧ True\n")],
+         test=(TGTTESTS, "entryNoInstr_not_boundary")),
+    dict(id="mem-inttoptr-distinct",
+         what="IntToPtr.two: the two candidates need not be distinct (`b₁ ≠ b₂` becomes True, "
+              "same arity), so casting the address of the one exposed zero-size object is also "
+              "an ambiguity of the object with itself (review 21)",
+         file=MEM,
+         hunks=[("  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : b₁ ≠ b₂ → Cand",
+                 "  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : True → Cand")],
+         test=(SEMTESTS, "zero_block_cast_one")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

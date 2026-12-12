@@ -741,7 +741,7 @@ theorem getBytes_setBytes (B : Block) (off : Nat) (bs : List AByte) :
   simp [h₁]
 
 theorem wf_empty : Mem.empty.WF :=
-  ⟨fun _ _ => rfl, fun _ _ h _ => (by cases h), fun _ => 8, ⟨fun _ _ h => (by cases h),
+  ⟨fun _ _ => rfl, fun _ _ h _ => (by cases h), fun _ _ h _ => (by cases h), fun _ => 8, ⟨fun _ _ h => (by cases h),
     fun _ _ _ _ _ h => (by cases h), by simp [Mem.empty]⟩⟩
 
 section BlkSteps
@@ -833,7 +833,7 @@ theorem nu_scope_wf {x : Var} {n : Nat} {s : Stmt} (hw : m.WF) (hn : 0 < n)
     (h : (m.alloc n).1.WF →
       NU (.run s (.endScope (m.alloc n).2 k) (env.set x (.ptr (.blk (m.alloc n).2 0))) stk (m.alloc n).1)) :
     NU (.run (.scope x n s) k env stk m) :=
-  nu_scope hn hpl (h (Mem.alloc_pres hw hpl).1)
+  nu_scope hn hpl (h (Mem.alloc_pres hw hn hpl).1)
 
 end BlkSteps
 
@@ -1125,7 +1125,7 @@ theorem probe_p02_every : VerdictEvery fm p02 := by
   cases hv
   cases hi with
   | one h => cases h.1
-  | two h => cases h.1
+  | two _hne h => cases h.1
   | none =>
     mu_auto
     apply mu_load; intro p m' v hp hl
@@ -1170,7 +1170,7 @@ theorem probe_p11_every : VerdictEvery fm p11 := by
   cases hv
   cases hi with
   | one h => cases h.1
-  | two h => cases h.1
+  | two _hne h => cases h.1
   | none =>
     mu_auto
     apply mu_ptrAdd; intro p n p' hp hn ha
@@ -1741,7 +1741,7 @@ theorem p01_noUB : NoUB (PL fm p01) (RetsIn [2]) (start p01) := by
   intro p hi
   cases hi with
   | none h => exfalso; apply h 0 _ a; refine ⟨rfl, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [hv]
-  | two hc₁ hc₂ he₁ he₂ =>
+  | two _hne hc₁ hc₂ he₁ he₂ =>
     obtain ⟨hb₁, -, -, ha₁, -, -⟩ := hc₁
     obtain ⟨hb₂, -, -, ha₂, -, -⟩ := hc₂
     msimp
@@ -1904,7 +1904,7 @@ theorem probe_p19_every : VerdictEvery fm p19 := by
       cases hs with
       | mk hr => simp [Mem.norm] at hr; cases hr
     | one hc => p19_cand hc
-    | two hc => p19_cand hc
+    | two _hne hc => p19_cand hc
 
 /-! ### The adjacency test of p03, p04 and p06 -/
 
@@ -2048,7 +2048,7 @@ theorem probe_p04_some : VerdictSome fm p04 0 := by
       (.blk (a := 8) rfl (by decide) (.mk (.known rfl rfl rfl) rfl))) ?_
     refine Examples.Star.silent .skipSeq ?_
     refine Examples.Star.silent .seq ?_
-    refine Examples.Star.silent (.intToPtr rfl (.two (b₁ := 0) (b₂ := 1) (a₁ := 8) (a₂ := 16)
+    refine Examples.Star.silent (.intToPtr rfl (.two (b₁ := 0) (b₂ := 1) (a₁ := 8) (a₂ := 16) (by decide)
       ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl rfl)) ?_
     refine Examples.Star.silent .skipSeq ?_
     refine Examples.Star.silent .seq ?_
@@ -2157,7 +2157,7 @@ theorem p03_rest {body : Stmt} {R : List Event → Prop} {m : Mem} {lo hi : Bloc
   cases hit with
   | none hn => exact absurd hlc (hn _ _ _)
   | one _ hu => exact absurd ((hu _ _ _ hlc).trans (hu _ _ _ hhc).symm) h₁.ne
-  | two hc₁ hc₂ he₁ he₂ =>
+  | two _hne hc₁ hc₂ he₁ he₂ =>
     rw [hv] at hc₁ hc₂ he₁ he₂
     rcases h₁.cand hc₁ with ⟨rfl, rfl, hs₁⟩ | ⟨rfl, rfl, hs₁⟩ <;>
     rcases h₁.cand hc₂ with ⟨rfl, rfl, hs₂⟩ | ⟨rfl, rfl, hs₂⟩ <;> try omega
@@ -2264,7 +2264,7 @@ theorem probe_p03_none : VerdictNone fm p03 11 [0] := by
       (.blk (a := 8) rfl (by decide) (.mk (.known rfl rfl rfl) rfl))) ?_
     refine Examples.Star.silent .skipSeq ?_
     refine Examples.Star.silent .seq ?_
-    refine Examples.Star.silent (.intToPtr rfl (.two (b₁ := 0) (b₂ := 1) (a₁ := 8) (a₂ := 16)
+    refine Examples.Star.silent (.intToPtr rfl (.two (b₁ := 0) (b₂ := 1) (a₁ := 8) (a₂ := 16) (by decide)
       ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl rfl)) ?_
     refine Examples.Star.silent .skipSeq ?_
     refine Examples.Star.silent .seq ?_
@@ -2597,7 +2597,7 @@ theorem p05_loop {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {k : 
     cases hp with
     | none hn => exact absurd hc0 (hn _ _ _)
     | one hc _ => obtain ⟨rfl, rfl, -⟩ := hcand _ _ _ hc; simp [hat]
-    | two h1 h2 he1 he2 =>
+    | two _hne h1 h2 he1 he2 =>
       obtain ⟨-, rfl, hs1⟩ := hcand _ _ _ h1
       obtain ⟨-, rfl, -⟩ := hcand _ _ _ h2
       omega
@@ -3174,7 +3174,9 @@ theorem p06_rest {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {m : 
   have hhc : Mem.Cand m' (BitVec.ofNat 64 (al + 8)).toNat hi H (al + 8) :=
     ⟨hH', hHa, hHe, hHad, by rw [hat]; exact Nat.le_refl _, by rw [hat]; omega⟩
   have hit : Mem.IntToPtr m' (Mem.ofBytes (Mem.bytesOf (BitVec.ofNat 64 (al + 8)))) (.amb lo hi m'.ambNext) := by
-    rw [Bridge.ofBytes_bytesOf]; exact .two hlc hhc (by rw [hat, hLs]) hat
+    refine Bridge.ofBytes_bytesOf _ ▸ .two (fun e => ?_) hlc hhc (by rw [hat, hLs]) hat
+    subst e; rw [hL'] at hH'; cases hH'
+    exact absurd (Option.some.inj (hLad.symm.trans hHad)) (by omega)
   refine nu_load_blk (off := 0) hw' (by simp [evalPtr, evalExpr, hq']) hD' hDa' (by simp [Mem.Chunk.size, hDs'])
     (by simp [Mem.Chunk.size]) ⟨_, _, hgb' ▸ decode_ptr_ints_ex hit⟩ ?_
   intro m'' v hdec hw''
@@ -3185,7 +3187,7 @@ theorem p06_rest {fm : FloatModel} {body : Stmt} {R : List Event → Prop} {m : 
     cases hp with
     | none hn => exact absurd hlc (hn _ _ _)
     | one hc hu => exact absurd ((hu _ _ _ hlc).trans (hu _ _ _ hhc).symm) h.ne
-    | two hc₁ hc₂ he₁ he₂ =>
+    | two _hne hc₁ hc₂ he₁ he₂ =>
       rw [hat] at he₁ he₂
       rcases hcand _ _ _ hc₁ with ⟨rfl, rfl, hs₁⟩ | ⟨rfl, rfl, hs₁⟩ <;>
       rcases hcand _ _ _ hc₂ with ⟨rfl, rfl, hs₂⟩ | ⟨rfl, rfl, hs₂⟩ <;> first | rfl | omega
@@ -3244,7 +3246,7 @@ theorem p06_loop_term {fm : FloatModel} {body : Stmt} {k : Cont} {env : Locals} 
   have hamb' : m'.ambChoice m'.ambNext = none := by rw [hac', han']; exact hamb
   have hit : Mem.IntToPtr m' (Mem.ofBytes (Mem.bytesOf (BitVec.ofNat 64 16))) (.amb 0 1 m'.ambNext) := by
     rw [Bridge.ofBytes_bytesOf]
-    exact .two (a₁ := 8) (a₂ := 16) ⟨hX', hXa, hXe, hXad, by decide, by simp [hXs]⟩
+    exact .two (a₁ := 8) (a₂ := 16) (by decide) ⟨hX', hXa, hXe, hXad, by decide, by simp [hXs]⟩
       ⟨hY', hYa, hYe, hYad, by decide, by simp⟩ (by simp [hXs]) rfl
   have hn : m'.bumpAmb.norm (.amb 0 1 m'.ambNext) = .amb 0 1 m'.ambNext := by
     simp [Mem.norm, Mem.bumpAmb, hamb', Mem.aliveB, hX', hY', hXa, hYa]

@@ -90,7 +90,11 @@ every directive at `pc` to lie inside the code, its extent computed on
 natural numbers, rules out the other stutter: Kraken computes the end of a
 directive's span modulo `2 ^ 64`, so a directive whose size is a nonzero
 multiple of `2 ^ 64` has the empty span `[pc, pc)`, which execute
-permission alone would grant, and its step returns to `pc`.
+permission alone would grant, and its step returns to `pc`. Requiring
+every other directive at `pc` to be inert as Kraken runs it (`Inert`)
+rules out data reached before the instruction: Kraken runs a nonempty
+`byteArray` declared with size zero, at the instruction's address, before
+the instruction, and reports `unimplemented`.
 
 The loader assumption `Loaded` lists what the semantics assumes of the
 initial state: the code range is not mapped as data, the guard is
@@ -98,8 +102,10 @@ unmapped, the stack is mapped, the code range is disjoint from the guard
 and the stack, the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the
 last byte of the address space is unmapped, and the boundary's addresses
 are the loader's (`Boundary`): an intercepted address holds no
-instruction, externals have distinct addresses other than `envRet`'s, and
-no exported function is at an intercepted address. No step maps a byte (`Target/Loaded.lean`), so code and data stay
+instruction, externals have distinct addresses other than `envRet`'s,
+no exported function is at an intercepted address, every external has an
+address, `envRet` has one if a function is exported, and every exported
+function's label is at a fetchable instruction. No step maps a byte (`Target/Loaded.lean`), so code and data stay
 disjoint.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
@@ -167,8 +173,22 @@ def Image.perms (I : Image) (m : DataMem) : Perms where
   write := SpanMapped m
   exec := I.canExec
 
+/-- **A directive Kraken runs as a no-op** (twenty-first review): Kraken's
+step of it (`Directive.interp`), on any span, from any machine data and
+with any continuations, is its fall-through continuation `next` on the same
+data. Kraken's `Directive.interp` makes a label, an empty `byteArray` and a
+`word` of `0` bytes inert, whatever size the directive declares; it runs a
+nonempty `byteArray`, or a `word` of a positive number of bytes, as
+`unimplemented`, whatever size the directive declares (zero included); it
+runs an instruction. The condition is stated as Kraken executes the
+directive, not by the size the image declares for it. -/
+def Inert (I : Image) (d : Directive) : Prop :=
+  ∀ (s : MachineData) (p : Std.Rco Int64) (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects),
+    (letI := I.exe.labels; Directive.interp d s p next jmp) = next s
+
 /-- **The directives at `pc` may be fetched.** One of them is an
-instruction with a size, every instruction among them has a size, and each
+instruction with a size, every instruction among them has a size, every
+other directive among them is inert as Kraken runs it (`Inert`), and each
 lies inside the code, its extent computed on natural numbers: `codeLo ≤ pc`
 and `pc + size ≤ codeHi`.
 
@@ -185,6 +205,16 @@ by `0` returns to `pc`, a silent self-loop, even when a sized instruction
 follows it at the same address (the twelfth review). Zero-size labels, and
 empty data, are inert and allowed.
 
+Kraken runs the directives at `pc` in order whatever sizes they declare, so
+a nonempty `byteArray` (or a `word` of positive width) declared with size
+zero, before the sized instruction at the same address, is run first and
+the step is `unimplemented`: the instruction is never reached. So every
+directive at `pc` that is not an instruction must be inert as Kraken runs
+it (`Inert`, the twenty-first review), not merely of size zero. Every
+directive of the group but the last has size zero (a sized one moves the
+next directive's address, by less than `2 ^ 64` under the extent check),
+so the last is the sized instruction and each other one runs before it.
+
 Kraken checks execute permission with the span's end computed modulo
 `2 ^ 64`, so a directive whose size is a nonzero multiple of `2 ^ 64` also
 has the empty span `[pc, pc)` and its step returns to `pc`. With the
@@ -194,6 +224,7 @@ extent check (`codeHi < 2 ^ 64` by `Loaded.codeHi`) every directive at
 def Fetch (I : Image) (pc : Int64) : Prop :=
   (∃ d ∈ I.exe.directivesAtAddress pc, (∃ i, d.directive = .instr i) ∧ 0 < d.size) ∧
     (∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → 0 < d.size) ∧
+    (∀ d ∈ I.exe.directivesAtAddress pc, (∀ i, d.directive ≠ .instr i) → Inert I d.directive) ∧
     ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
 
 /-- The label at `pc`, if it is one the boundary intercepts. -/
@@ -208,13 +239,25 @@ at `envRet`'s address; and the address of an exported function is not
 intercepted. Without it an image may route the boundary through the unit's
 code: marking an exported function as external gives `callIn f` and then,
 at once, `extCall f`, and an exported function at `envRet`'s address
-returns to the environment before it runs. -/
+returns to the environment before it runs.
+
+The constraints above bind only the labels that resolve; the boundary
+also needs its labels to resolve (twenty-first review). Every external
+has an address (`extAddr`), so the unit's calls to it reach the boundary;
+if some function is exported, `envRet` has an address (`envAddr`), the
+return address `callIn` pushes, without which `callIn` has no step; and
+every exported function's label is at an address whose directives may be
+fetched (`entryFetch`), so the unit's first step after `callIn` is one of
+`exec`, `guard`, `hwFault` or `unimpl`, not a stuck state. -/
 structure Boundary (I : Image) : Prop where
   stub : ∀ pc, Intercepted I pc → ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive ≠ .instr i
   extInj : ∀ g g' n n' pc, I.extArity g = some n → I.extArity g' = some n' →
     I.addr g = some pc → I.addr g' = some pc → g = g'
   extRet : ∀ g n pc, I.extArity g = some n → I.addr g = some pc → I.addr I.envRet ≠ some pc
   entry : ∀ f pc, I.exported f → I.addr f = some pc → ¬ Intercepted I pc
+  extAddr : ∀ g n, I.extArity g = some n → ∃ pc, I.addr g = some pc
+  envAddr : ∀ f, I.exported f → ∃ ret, I.addr I.envRet = some ret
+  entryFetch : ∀ f, I.exported f → ∃ pc, I.addr f = some pc ∧ Fetch I pc
 
 /-- An image with no external functions, no exported functions and no
 address for `envRet` has nothing at the boundary. -/
@@ -227,6 +270,9 @@ theorem Boundary.of_none {I : Image} (hext : ∀ g, I.extArity g = none) (hexp :
   extInj := fun g _ _ _ _ hg => by rw [hext] at hg; cases hg
   extRet := fun g _ _ hg => by rw [hext] at hg; cases hg
   entry := fun f _ hf => absurd hf (hexp f)
+  extAddr := fun g _ hg => by rw [hext] at hg; cases hg
+  envAddr := fun f hf => absurd hf (hexp f)
+  entryFetch := fun f hf => absurd hf (hexp f)
 
 /-- **The loader assumption.** The facts the target semantics assumes of
 the initial machine state `s₀`, which the loader establishes: the code is
@@ -238,7 +284,10 @@ guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
 of the address space is unmapped, and the code and the stack lie below
 `2 ^ 64`; and the boundary's addresses are the loader's (`Boundary`: no
 instruction at an intercepted address, externals at distinct addresses
-other than `envRet`'s, no exported function at an intercepted address).
+other than `envRet`'s, no exported function at an intercepted address;
+every external has an address, so does `envRet` if a function is
+exported, and every exported function's label is at a fetchable
+instruction).
 Nothing maps a byte later (`Step.unmapped` in `Target/Loaded.lean`), so
 the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where

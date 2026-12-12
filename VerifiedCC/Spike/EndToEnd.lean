@@ -131,14 +131,22 @@ theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Opti
     hguard L hov hsl hga s₀ hload f₀ hmem
   exact hcg.trans ((Bridge.bridge fm _ genv L m₀ f₀ I.top ta hinit).trans (ConstProp.transfProg_correct fm P genv m₀))
 
-/-- The bridge's initial memory is well formed. -/
+/-- The bridge's initial memory is well formed. Every block is a global's
+(`onlyGlobals`, `onlyDeclared`), of the global's size (`declared`), which
+is positive (`positive`). -/
 theorem initRel_wf {P : Prog} {genv : String → Option BlockId} {L : Flat.Layout} {m₀ : Mem} {f₀ : Flat.FMem}
     {sp₀ : Nat} {ta : Bridge.TA} (h : Bridge.InitRel P genv L m₀ f₀ sp₀ ta) : m₀.WF := by
   have hI := h.inv
-  refine ⟨fun b hb => ?_, fun b blk hb ha => (hI.aliveIff b blk hb).1 ha, _, hI.consistent⟩
-  cases h' : m₀.blocks b with
-  | none => rfl
-  | some _ => exact absurd ((hI.alloc b).1 (by simp [h'])) (Nat.not_lt.2 hb)
+  refine ⟨fun b hb => ?_, fun b blk hb ha => (hI.aliveIff b blk hb).1 ha, fun b blk hb _ => ?_, _, hI.consistent⟩
+  · cases h' : m₀.blocks b with
+    | none => rfl
+    | some _ => exact absurd ((hI.alloc b).1 (by simp [h'])) (Nat.not_lt.2 hb)
+  · obtain ⟨name, hn⟩ := h.onlyGlobals b (by simp [hb])
+    obtain ⟨g, hg, rfl⟩ := h.onlyDeclared name b hn
+    obtain ⟨b', blk', hb', hblk', hsz, -⟩ := h.declared g hg
+    rw [hn] at hb'; cases hb'
+    rw [hb] at hblk'; cases hblk'
+    rw [hsz]; exact h.positive g hg
 
 /-- **No unexpected stuck states.** Under the hypotheses of `spike_correct`,
 every behaviour of the machine is permitted by a behaviour of the original

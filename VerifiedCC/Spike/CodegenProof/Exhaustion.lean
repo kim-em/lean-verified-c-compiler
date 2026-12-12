@@ -102,16 +102,17 @@ theorem spill_exp : ∀ f, spillImage.exported f ↔ ∃ fn, spillProg.funcs.loo
     have : (f == "main") = false := by simpa using hf
     rw [this] at h; cases h
 
-theorem spill_loaded : Loaded spillImage tinyState :=
-  have h := tiny_loaded
-  ⟨h.code, h.codeHi, h.guard, h.stack, h.top, h.last, h.codeSep, h.order,
-    boundary_of_compile (l := spillLayout) spill_ok rfl spill_ext spill_exp rfl⟩
-
 theorem spill_code : spillImage.codeLo ≤ spillLayout.start.toBitVec.toNat ∧
     spillLayout.start.toBitVec.toNat + Kraken.Program.size spillOut.code ≤ spillImage.codeHi := by
   have hsize : Kraken.Program.size spillOut.code ≤ 0x1000 := by decide +kernel
   have hs : spillLayout.start.toBitVec.toNat = 0x1000 := by decide
   rw [hs]; simp only [spillImage]; omega
+
+theorem spill_loaded : Loaded spillImage tinyState :=
+  have h := tiny_loaded
+  ⟨h.code, h.codeHi, h.guard, h.stack, h.top, h.last, h.codeSep, h.order,
+    boundary_of_compile (l := spillLayout) spill_ok rfl spill_ext spill_exp rfl
+      ⟨spill_code.1, spill_code.2, by decide⟩⟩
 
 theorem spill_guard : spillImage.guardLo + guardSize ≤ spillImage.stackLo := by
   simp only [spillImage, guardSize]; omega

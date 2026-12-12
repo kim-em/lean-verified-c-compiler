@@ -56,7 +56,10 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
   pointer to an unexposed object and reloading it gives no access to the
   object; `bytecopy_reload_access`: a byte-wise copy through character
   reads exposes it first, and its reload does give access (twentieth
-  review).
+  review);
+* `zero_block_cast_one` (`IntToPtr.two`): casting the address of the one
+  exposed zero-size object gives that object only, not an ambiguity of the
+  object with itself (twenty-first review).
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -182,9 +185,38 @@ theorem ambMem_cand (b : BlockId) (blk : Block) (a : Nat) (m : Mem) (hm : m.bloc
 /-- Casting 16, the end of `A` and the start of `B`, is ambiguous, with
 the fresh identifier `ambNext`. -/
 theorem amb_cast (m : Mem) (hm : m.blocks = ambMem.blocks) : Mem.IntToPtr m 16 (.amb 0 1 m.ambNext) :=
-  .two (blk₁ := ambBlk 8) (blk₂ := ambBlk 16) (a₁ := 8) (a₂ := 16)
+  .two (blk₁ := ambBlk 8) (blk₂ := ambBlk 16) (a₁ := 8) (a₂ := 16) (by decide)
     (by refine ⟨?_, rfl, rfl, rfl, by decide, by decide⟩; rw [hm]; rfl)
     (by refine ⟨?_, rfl, rfl, rfl, by decide, by decide⟩; rw [hm]; rfl) rfl rfl
+
+/-- One live exposed object of size zero, block 0, revealed at 8. (Not a
+well-formed memory, which has no live zero-size block, `Mem.WF.pos`: the
+test checks the cast itself.) -/
+def zeroBlk : Block :=
+  { size := 0, contents := fun _ => .undef, alive := true, addr := some 8, exposed := true, born := 0,
+    died := none }
+
+def zeroMem : Mem := { blocks := fun b => if b = 0 then some zeroBlk else none, next := 1, clock := 1 }
+
+/-- **The candidates of an ambiguous cast are distinct.** Casting 8, the
+address of the one exposed zero-size object, which ends where it starts:
+its only result is that object (`IntToPtr.one`), never an ambiguity of the
+object with itself (twenty-first review: `IntToPtr.two` did not require
+`b₁ ≠ b₂`, so `.amb 0 0` was a result too). -/
+theorem zero_block_cast_one : Mem.IntToPtr zeroMem 8 (.blk 0 0) ∧
+    ∀ p, Mem.IntToPtr zeroMem 8 p → p = .blk 0 0 := by
+  have hcand : ∀ b blk a, Mem.Cand zeroMem (8 : BitVec 64).toNat b blk a → b = 0 ∧ blk = zeroBlk ∧ a = 8 := by
+    rintro b blk a ⟨hb, -, -, ha, -, -⟩
+    by_cases h0 : b = 0
+    · subst h0; simp only [zeroMem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp only [zeroBlk, Option.some.injEq] at ha; exact ⟨rfl, rfl, ha.symm⟩
+    · simp [zeroMem, h0] at hb
+  have hc0 : Mem.Cand zeroMem (8 : BitVec 64).toNat 0 zeroBlk 8 := ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩
+  refine ⟨.one hc0 fun b blk a h => (hcand b blk a h).1, fun p hp => ?_⟩
+  cases hp with
+  | none hn => exact absurd hc0 (hn _ _ _)
+  | one hc _ => obtain ⟨rfl, rfl, rfl⟩ := hcand _ _ _ hc; rfl
+  | two hne hc₁ hc₂ => exact absurd ((hcand _ _ _ hc₁).1.trans (hcand _ _ _ hc₂).1.symm) hne
 
 /-- Locals holding two copies `p` and `q` of the ambiguous pointer of the
 first cast (identifier 0): `q := p` copies the value, identifier included. -/
@@ -627,7 +659,7 @@ theorem overwrite_reload_no_access (m₁ m₂ : Mem) (v : Val)
       cases hL with
       | mk hR _ _ => simp only [Mem.norm] at hR; cases hR
     | one hc => exact absurd (hn _ _ hc.1) (by simp [hc.2.2.1])
-    | two hc => exact absurd (hn _ _ hc.1) (by simp [hc.2.2.1])
+    | two _ hc => exact absurd (hn _ _ hc.1) (by simp [hc.2.2.1])
   | int hc => exact absurd rfl hc
   | indet hc => exact absurd rfl hc
   | ptrIndet => cases hp

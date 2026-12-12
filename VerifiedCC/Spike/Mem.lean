@@ -317,14 +317,19 @@ def Cand (m : Mem) (v : Nat) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
 
 /-- Integer-to-pointer conversion (TS 6010, PNVI-ae-udi): the result has
 the provenance of the unique exposed live block containing the address,
-or is ambiguous between two adjacent ones (with the fresh ambiguity
-identifier `m.ambNext`; the conversion then advances it, `bumpAmb`), or
-has empty provenance. -/
+or is ambiguous between two distinct adjacent ones (with the fresh
+ambiguity identifier `m.ambNext`; the conversion then advances it,
+`bumpAmb`), or has empty provenance. The two candidates of an ambiguous
+result are distinct blocks (twenty-first review): a zero-size block ends
+where it starts, so without `b₁ ≠ b₂` the one exposed zero-size block at
+an address was both the unique candidate (`one`) and an ambiguity with
+itself (`two`). Well-formed memories have no live zero-size block
+(`Mem.WF.pos` in `Spike/Progress.lean`). -/
 inductive IntToPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
   | none : (∀ b blk a, ¬ Cand m v.toNat b blk a) → IntToPtr m v (.addr v)
   | one {b blk a} : Cand m v.toNat b blk a → (∀ b' blk' a', Cand m v.toNat b' blk' a' → b' = b) →
       IntToPtr m v (.blk b (v.toNat - a))
-  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : Cand m v.toNat b₁ blk₁ a₁ → Cand m v.toNat b₂ blk₂ a₂ →
+  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : b₁ ≠ b₂ → Cand m v.toNat b₁ blk₁ a₁ → Cand m v.toNat b₂ blk₂ a₂ →
       v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)
 
 /-- Pointer arithmetic `p + k` (C11 6.5.6p8: the result must stay within
