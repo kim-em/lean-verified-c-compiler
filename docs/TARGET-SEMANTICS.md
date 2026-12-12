@@ -83,11 +83,20 @@ registers and `rsp` at the call, `ra` the return address in the slot at
 `rsp` at the call) or `env sv` (the environment called in;
 `sv` must hold on return).
 
+A `wait` state steps only by an event of the environment (`extRet`,
+`callIn`); it has no silent step. So an external function that diverges
+without calling back after `extCall` (or never returns in another way,
+such as `exit`) has no execution here, and the theorems say nothing about
+such environments (the source semantics' `wait` has no silent step
+either). They are outside the spike until the external-contract format,
+whose contracts can state non-return, lands (PLAN.md, *External
+functions* and milestone 3; `docs/TRUST.md`).
+
 Steps:
 
 - **exec.** At a `pc` that is not a boundary label and whose directives
   may be fetched (`Fetch I pc`), take any `next` outcome of
-  `Executable.step`. `Fetch I pc` holds when some directive at `pc` has a
+  `Executable.step`. `Fetch I pc` holds when some instruction at `pc` has a
   nonzero size, every instruction at `pc` has a nonzero size, and every
   directive at `pc` lies inside the code, its extent computed on natural
   numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken's step runs
@@ -95,7 +104,10 @@ Steps:
   a zero-size instruction executes on the empty span `[pc, pc)`, which
   execute permission grants: a zero-size relative jump by `0` returns to
   `pc`, even when a sized instruction follows it at the same address.
-  Zero-size labels and empty data are inert and allowed.
+  Zero-size labels and empty data are inert and allowed. A label (or
+  empty data) that claims bytes is not an instruction: Kraken runs it by
+  moving on to `pc + size`, so an address holding only such directives
+  has no step.
   Kraken checks execute permission on the span `[pc, pc + size)` with the
   end computed modulo `2^64`, so without the check a directive whose size
   is a nonzero multiple of `2^64` (a raw image can declare a NOP of size
@@ -112,7 +124,12 @@ Steps:
   zero-size jump before a one-byte NOP satisfied `Loaded` and stepped to
   itself; `jmp0_no_step` checks that it now has no step. Compiled images
   satisfy the new conjunct because every laid-out instruction is sized,
-  `instrSize_pos` of Kraken's layouts.)
+  `instrSize_pos` of Kraken's layouts. Thirteenth review: the sized
+  directive at `pc` could be any directive, and a one-byte label at
+  `0x1000` before a NOP at `0x1001` satisfied `Loaded` and stepped
+  silently from the label to the NOP; `sizedLabel_no_step` checks that it
+  now has no step. Compiled images satisfy it because the code proof
+  fetches only at the address of a laid-out instruction, which is sized.)
 - **guard.** At a `pc` as for **exec**, an unmapped load or store whose first unmapped byte is in the
   guard, by a stack access, steps to `fault`. The first unmapped byte of an
   `n`-byte access at `a` is the least `a + i` (`i < n`, modulo `2^64`, as
@@ -222,8 +239,10 @@ Steps:
 Anything else leaves the machine stuck: another fault (including a guard
 access by an instruction that is not a stack access, and a fetch execute
 permission refuses), an unimplemented instruction or data executed, `pc`
-at an address with only labels or no directive, a directive at `pc` that
-does not lie inside the code (`Fetch`), a broken calling convention. A
+at an address with no sized instruction (only labels or data, whatever
+their sizes, or no directive), an instruction at `pc` without a size, a
+directive at `pc` that does not lie inside the code (`Fetch`), a broken
+calling convention. A
 directive whose extent leaves the code is stuck rather than a fault: the
 only fault outcome is a witnessed stack exhaustion, which the theorem
 permits, whereas such a directive is a malformed image that the compiler

@@ -298,3 +298,20 @@ failure of the named test in each mutant, from
 | `tgt-fetch-wrapped` | `wrapNop_no_step`: unsolved goals (the wrapped extent now fits) |
 | `lift-exec-unchecked` | `exec_refused`: unsolved goal `o = .fault (.noExec span)` in the `execOk` case |
 | `tgt-fetch-instr-unsized` | `jmp0_no_step`: `simp` makes no progress (the instruction-size premise is `True`) |
+
+Thirteenth review, target side (`scripts/mutation-check.sh -j 3 --full
+tgt-fetch-any-sized`: 1/1 killed; the whole list without `--full`: 42/42
+killed, 79 s). `tgt-fetch-any-sized` puts back the bug the review found:
+`Fetch` asked for *some* sized directive at `pc`, not a sized
+instruction, so a one-byte label at `0x1000` before a NOP at `0x1001`
+was fetched, and Kraken, which runs a label by moving on to `pc + size`,
+stepped silently from the label to the NOP. `Exec.lean` rejects it only
+because `fetch_at` proves the instruction conjunct from the layout (the
+proof no longer matches the mutated statement). In the `--keep` log the
+named test fails on its meaning: `simp` makes no progress on the
+hypothesis `True` that replaced "the sized directive is an instruction",
+so the goal `False` is left; there is no arity error.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-any-sized` | X64 | `Fetch`: the sized directive at `pc` need not be an instruction (`(∃ i, d.directive = .instr i) ∧ 0 < d.size` becomes `True ∧ 0 < d.size`), so the one-byte label at `0x1000` is fetched and `Step.exec` steps to the NOP at `0x1001` (the semantics before review 13) | TargetTests `sizedLabel_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |

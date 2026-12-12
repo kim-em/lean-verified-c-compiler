@@ -66,10 +66,12 @@ the same instruction whose load of `[rax]` faults in the guard is stuck,
 while `call [rsp - 8]` whose target load faults in the guard is a permitted
 fault. Every
 other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
-sized directive, a directive at `pc` that does not lie inside the code
+sized instruction, a directive at `pc` that does not lie inside the code
 (`Fetch`), and a broken calling convention leave the machine stuck.
-Requiring a sized directive at `pc` rules out silent stuttering: Kraken's
-step at an address holding only labels returns the same state. Requiring
+Requiring a sized instruction at `pc` rules out silent stuttering and
+silent skips: Kraken's step at an address holding only zero-size labels
+returns the same state, and at a label that claims bytes it moves on past
+them. Requiring
 every directive at `pc` to lie inside the code, its extent computed on
 natural numbers, rules out the other stutter: Kraken computes the end of a
 directive's span modulo `2 ^ 64`, so a directive whose size is a nonzero
@@ -128,11 +130,16 @@ def Image.perms (I : Image) : Perms where
   exec span := I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
     span.upper.toBitVec.toNat ≤ I.codeHi
 
-/-- **The directives at `pc` may be fetched.** One of them has a size (at
-an address holding only zero-size directives Kraken's step returns the same
-state), every instruction among them has a size, and each lies inside the
-code, its extent computed on natural numbers: `codeLo ≤ pc` and
-`pc + size ≤ codeHi`.
+/-- **The directives at `pc` may be fetched.** One of them is an
+instruction with a size, every instruction among them has a size, and each
+lies inside the code, its extent computed on natural numbers: `codeLo ≤ pc`
+and `pc + size ≤ codeHi`.
+
+The sized directive must be an instruction (the thirteenth review). Kraken
+runs a label, or empty data, by moving on to `pc + size`, so at an address
+holding only zero-size directives its step returns the same state, and at
+one holding a label (or empty data) that claims bytes its step silently
+moves past them to whatever follows, which no compiled program does.
 
 Kraken's step runs every directive at `pc` in order, each on the span
 `[pc, pc + size)`, so an instruction of size zero executes on the empty
@@ -148,7 +155,7 @@ extent check (`codeHi < 2 ^ 64` by `Loaded.codeHi`) every directive at
 `pc` is shorter than `2 ^ 64`, so its span does not wrap and is the one
 `Image.perms` checks. -/
 def Fetch (I : Image) (pc : Int64) : Prop :=
-  (∃ d ∈ I.exe.directivesAtAddress pc, 0 < d.size) ∧
+  (∃ d ∈ I.exe.directivesAtAddress pc, (∃ i, d.directive = .instr i) ∧ 0 < d.size) ∧
     (∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → 0 < d.size) ∧
     ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
 

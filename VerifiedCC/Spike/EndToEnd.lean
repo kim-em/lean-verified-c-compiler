@@ -107,7 +107,13 @@ unit's uses only: the environment's accesses carry addresses, not
 provenance, and resolve no ambiguity (*The environment's uses*). So after
 an environment access to the upper candidate the unit's copy may still
 select the lower one, which is defined here. This defines more than C
-does, so it only strengthens the guarantee. -/
+does, so it only strengthens the guarantee.
+
+An external function that diverges without calling back is outside the
+theorem: a pending `wait` state steps only by an environment event
+(`extRet`, `callIn`), with no silent step, so such an environment has no
+execution in either semantics. Covering it waits for the external-contract
+format (PLAN.md, *External functions*; docs/TRUST.md). -/
 theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
     (hc : compile (ConstProp.transfProg fm P) globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
