@@ -205,6 +205,18 @@ MUTATIONS += [
          test=(TGTTESTS, "undefined_all_choices")),
 ]
 
+# --- Eighth review, source side ---
+MUTATIONS += [
+    dict(id="mem-ptrwhole",
+         what="Decode: a whole pointer is reloaded as a fresh integer-to-pointer cast (review 8)",
+         file=MEM,
+         hunks=[("  /-- A pointer copied whole keeps its provenance. -/\n"
+                 "  | ptrWhole {bs p} : wholePtr bs = some p → Decode m .ptr bs m (.ptr p)\n", ""),
+                ("| ptrInts {bs m' ints p} : wholePtr bs = none → ExposeFrags",
+                 "| ptrInts {bs m' ints p} : ExposeFrags")],
+         test=(SEMTESTS, "held_reload_sub_only_ub")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

@@ -97,4 +97,11 @@ killed, 80 s):
 | `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed | TargetTests `extCall_needs_return_slot` | CodegenProof |
 | `lift-one-choice` | Lift | `Out.undefined`: only the choice `from_hash 0` (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `undefined_all_choices` | CodegenProof/Wp, Target/Loaded |
 
+Eighth review, source side (`scripts/mutation-check.sh -j 4 --full
+mem-ptrwhole`: 1/1 killed, 53 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mem-ptrwhole` | Mem | `Decode`: no `ptrWhole`; a whole pointer is reloaded through `ptrInts`, as a fresh integer-to-pointer cast | SemTests `held_reload_sub_only_ub` | Bridge/Access |
+
 Not mutated: `null + 0` in `PtrAdd` (being changed on another branch).

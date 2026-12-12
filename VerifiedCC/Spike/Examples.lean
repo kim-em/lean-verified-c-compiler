@@ -24,9 +24,10 @@ one of them would break here:
 * reusing a dead stack slot: two objects of a `scope` in a loop get the same
   address (`reuse_spike`, `reuse_flat`);
 * a callback during an external call (`callback_spike`, `callback_flat`);
-* NaN bits: an operation with two permitted NaN results, both reachable,
-  and constant propagation's folded result among them (`nan_spike_a`,
-  `nan_spike_b`, `nan_folded`, `nan_flat_b`);
+* NaN bits: an operation with two permitted NaN results with distinct
+  nonzero payloads (`nan_payloads`), both reachable, and constant
+  propagation's folded result among them (`nan_spike_a`, `nan_spike_b`,
+  `nan_folded`, `nan_flat_b`);
 * pointer equality: one past the end of an unrevealed 1-byte object never
   compares equal to the start of another (`not_mayAlias_one_byte`); an
   unspecified comparison is recorded, and repeating it gives the same
@@ -206,9 +207,20 @@ theorem dangling_return_spike (fm : FloatModel) : ∃ m, Star (lts fm danglingPr
 
 /-! ### NaN bits -/
 
-/-- A quiet NaN, and the same with the sign bit set. -/
-def nanA : BitVec 64 := 0x7FF8000000000000
-def nanB : BitVec 64 := 0xFFF8000000000000
+/-- Two quiet NaNs that differ in sign and in their (nonzero) payloads, so
+a regression that cleared or canonicalised payload bits while keeping the
+sign and quiet bit would change the result. -/
+def nanA : BitVec 64 := 0x7FF800000000ABCD
+def nanB : BitVec 64 := 0xFFF8000000001234
+
+/-- The payload: the 51 fraction bits below the quiet bit. -/
+def nanPayload (x : BitVec 64) : BitVec 51 := x.extractLsb' 0 51
+
+/-- Both are quiet NaNs (exponent all ones, quiet bit set) of opposite
+signs, with nonzero and distinct payloads. -/
+theorem nan_payloads : nanA.extractLsb' 51 12 = 0xFFF ∧ nanB.extractLsb' 51 12 = 0xFFF ∧
+    nanA.msb = false ∧ nanB.msb = true ∧
+    nanPayload nanA = 0xABCD ∧ nanPayload nanB = 0x1234 := by decide
 
 /-- A toy floating-point model in which `0 / 0` may yield either NaN
 (constant folding picks `nanA`). The other results do not matter here. -/

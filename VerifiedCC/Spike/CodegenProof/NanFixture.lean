@@ -14,8 +14,9 @@ toy model `nanFM`, which permits two NaNs) after constant propagation:
 floating-point operation remains (`nan_folded_noFop`) and the
 code generator compiles it without scalar SSE. Its compiled run on the x86
 machine, checked by `arun` and turned into a `Star` run by `arun_sound`
-(through `fix_runs`), returns exactly `nanA`: the pipeline preserves the
-bits constant folding chose (`nan_folded_runs`). Runtime floating-point
+(through `fix_runs`), returns exactly `nanA`, nonzero payload `0xABCD` included
+(`Examples.nan_payloads`): the pipeline preserves the bits constant folding
+chose, payload and all (`nan_folded_runs`). Runtime floating-point
 instructions remain outside the spike.
 -/
 
@@ -44,7 +45,8 @@ instance nanLayout : WellFormedLayout (fixOut nanFolded).code where
 theorem nan_good : Good (fixImage nanFolded (fixOut nanFolded)) (fixOut nanFolded).code :=
   fix_good (fixOut_ok nan_compiles) (by decide) (by decide +kernel)
 
-/-- **The compiled folded NaN fixture returns exactly `nanA`.** -/
+/-- **The compiled folded NaN fixture returns exactly `nanA`**, whose
+payload is nonzero, so a payload-clearing regression would fail here. -/
 theorem nan_folded_runs : ∃ t, Star (X64.lts (fixImage nanFolded (fixOut nanFolded)))
     (.wait tinyState []) [.callIn "main" [] [], .retOut Examples.nanA] t ∧
       (X64.lts (fixImage nanFolded (fixOut nanFolded))).final t :=

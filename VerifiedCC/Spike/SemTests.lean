@@ -31,6 +31,9 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
   through another copy has no normal successor; `amb_recast_sub` (`bumpAmb`):
   a second cast of the same integer is a fresh ambiguity, and subtracting
   from it still picks the first block;
+* `held_reload_sub_only_ub` (`Decode.ptrWhole`): an ambiguous pointer
+  stored in memory and reloaded whole after another copy picked the second
+  block shares that pick, so subtracting from it has no normal successor;
 * `ret_local_top` (`Step.retTop`): returning the address of a local object
   to the environment converts it while the object is alive.
 -/
@@ -228,6 +231,97 @@ theorem amb_recast_sub (fm : FloatModel) (P : Prog) (genv : String → Option Bl
     (n := -1) (p' := .blk 0 7) (by simp [evalPtr, evalExpr, Locals.set]) rfl
     (by rw [hnorm]; exact .ambDown (blk := ambBlk 8) rfl rfl (by decide) (by decide))
   exact this
+
+/-! ### A stored ambiguous pointer keeps its identifier -/
+
+/-- An 8-byte object `C` (block 2), holding nothing yet; its address does
+not matter. -/
+def holdBlk : Block :=
+  { size := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 2,
+    died := none }
+
+/-- `A` and `B` as in `ambMem`, and `C`, after the cast of 16 that gave
+the ambiguous pointer with identifier 0 (so `ambNext = 1`). -/
+def holdMem : Mem :=
+  { blocks := fun b => if b = 0 then some (ambBlk 8) else if b = 1 then some (ambBlk 16)
+      else if b = 2 then some holdBlk else none,
+    next := 3, clock := 3, ambNext := 1 }
+
+/-- Locals: `p` and `q` copies of the ambiguous pointer, `s` the address
+of `C`. -/
+def holdEnv : Locals := fun x =>
+  if x = "p" ∨ x = "q" then .ptr (.amb 0 1 0) else if x = "s" then .ptr (.blk 2 0) else .undef
+
+/-- The eight fragments of the ambiguous pointer. -/
+def ambFrags : List AByte := (List.range 8).map (AByte.frag (.amb 0 1 0))
+
+/-- `holdMem` after `*s = p`: `C` holds the pointer whole. -/
+def heldMem : Mem := holdMem.update 2 (Mem.setBytes holdBlk 0 ambFrags)
+
+/-- `heldMem` after a dereference through `q`, which picked `B`. -/
+def heldPicked : Mem := heldMem.commit (.amb 0 1 0) true
+
+/-- `*s = p` stores the eight fragments of `p` into `C`; storing a pointer
+does not use it, so it picks nothing. -/
+theorem held_store (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) :
+    Step fm P genv (.run (.store .ptr (.var "s") (.var "p")) k holdEnv stk holdMem) none
+      (.run .skip k holdEnv stk heldMem) :=
+  .store (p := .blk 2 0) (v := .ptr (.amb 0 1 0)) rfl rfl
+    (.mk (b := 2) (off := 0) (blk := holdBlk) (.blk rfl rfl (by decide) (by decide)) rfl rfl)
+
+/-- Then dereferencing the copy `q` reads `B`'s first byte and picks `B`. -/
+theorem held_deref (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) :
+    Step fm P genv (.run (.load "c" .u8 (.var "q")) k holdEnv stk heldMem) none
+      (.run .skip k (holdEnv.set "c" (.int 0)) stk heldPicked) :=
+  .load rfl (.mk (b := 1) (off := 0) (blk := ambBlk 16) (.amb rfl rfl (by decide)) rfl
+    (.int (bs := [.int 0]) (by decide) (.other (fun _ _ h => by cases h) .nil) rfl))
+
+/-- Reloading the stored pointer whole (`Decode.ptrWhole`) gives it back,
+identifier and all. -/
+theorem held_reload (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) :
+    Step fm P genv (.run (.load "r" .ptr (.var "s")) k holdEnv stk heldPicked) none
+      (.run .skip k (holdEnv.set "r" (.ptr (.amb 0 1 0))) stk heldPicked) :=
+  .load rfl (.mk (b := 2) (off := 0) (blk := Mem.setBytes holdBlk 0 ambFrags)
+    (.blk rfl rfl (by decide) (by decide)) rfl (.ptrWhole (by decide)))
+
+/-- **Every reload of the stored pointer shares the pick**: whatever a
+load of `*s` returns, subtracting one from it has no normal successor. The
+reloaded pointer is the start of `B` and cannot be moved into `A`; a load
+that read a whole pointer as a fresh integer-to-pointer cast would allow
+`A` (`one past A - 1`). -/
+theorem held_reload_sub_only_ub (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (k : Cont)
+    (stk : List Frame) (m' : Mem) (v : Val) (hl : Mem.Load heldPicked .ptr (.blk 2 0) m' v)
+    (e : Option Event) (s : State) :
+    Step fm P genv (.run (.ptrAdd "t" (.var "r") (.const (-1))) k (holdEnv.set "r" v) stk m') e s →
+      s = .wrong := by
+  obtain ⟨hres, hb, hdec⟩ := hl
+  cases hres with
+  | blk hb' _ _ _ =>
+    have hblk : _ = Mem.setBytes holdBlk 0 ambFrags := Option.some.inj (hb.symm.trans (by rfl))
+    subst hblk
+    have hw : Mem.wholePtr (Mem.getBytes (Mem.setBytes holdBlk 0 ambFrags) 0 Mem.Chunk.ptr.size) =
+        some (.amb 0 1 0) := by decide
+    cases hdec with
+    | ptrWhole h =>
+      rw [hw] at h; cases h
+      intro hs
+      cases hs with
+      | memUB => rfl
+      | condUB hs => rcases hs with hs | hs <;> cases hs
+      | ptrAdd hp hn hadd =>
+        simp only [evalPtr, evalExpr, Locals.set] at hp; cases hp
+        simp only [evalInt, evalExpr] at hn; cases hn
+        have hnorm : (heldPicked.commit (.blk 2 0) true).norm (.amb 0 1 0) = .blk 1 0 := by
+          simp [Mem.norm, heldPicked, heldMem, Mem.commit, Mem.update, holdMem]
+        rw [hnorm] at hadd
+        cases hadd with
+        | blk _ _ h0 _ => exact absurd h0 (by decide)
+    | ptrInts h => rw [hw] at h; cases h
+    | int hc => exact absurd rfl hc
+    | indet hc => rw [hw] at hc; cases hc rfl
 
 /-! ### Returning the address of a local object -/
 
