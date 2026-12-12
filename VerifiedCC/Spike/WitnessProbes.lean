@@ -30,6 +30,10 @@ Each proof starts with `show` and the predicate unfolded, so the statement
 is visibly the conjunction it abbreviates. `VerifiedCC/Spike/WitnessCheck.lean`
 uses every theorem at its probe's recorded verdict, so that `lake build`
 checks the verdicts the witness script reports.
+Beside each translation, `pNN_source_sha256` is the SHA-256 of the C source
+it was reviewed against; WitnessCheck.lean restates it (checked by `rfl`)
+and the witness script refuses a probe whose file has another hash, so a
+probe's source cannot change without its translation being re-reviewed.
 
 | probe | theorem |
 |---|---|
@@ -934,6 +938,13 @@ variable (fm : FloatModel)
 
 /-! ### p08_dead_ptr_copy (verdict `none`) -/
 
+/-- The SHA-256 of `tests/cerberus/p08_dead_ptr_copy.c`, the C source that the
+translation `p08` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p08_source_sha256 : String :=
+  "1cb0d943aaaffd17660709901886a4373ceac6e0719ce0ea2f288dfa981fbf44"
+
 /-- ```
 int main(void) {
   long *p, *q;              // locals p, q (no address taken)
@@ -990,6 +1001,13 @@ theorem probe_p08_none : VerdictNone fm p08 0 [] := by
 
 /-! ### p10_dead_ptr_deref (verdict `every`) -/
 
+/-- The SHA-256 of `tests/cerberus/p10_dead_ptr_deref.c`, the C source that the
+translation `p10` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p10_source_sha256 : String :=
+  "fa7d18a78275f99fcc493bee58ad4d6d2db7f0d1870c24205e8869d0b446b0ad"
+
 /-- ```
 int main(void) {
   long *p;
@@ -1026,6 +1044,13 @@ theorem probe_p10_every : VerdictEvery fm p10 := by
 
 /-! ### p09_dead_ptr_toint (verdict `every`) -/
 
+/-- The SHA-256 of `tests/cerberus/p09_dead_ptr_toint.c`, the C source that the
+translation `p09` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p09_source_sha256 : String :=
+  "a1e55e5b04825ff14507e76385cda05143170a9a43919a8e06814bfbcc1f03e5"
+
 /-- ```
 int main(void) {
   long *p;
@@ -1060,6 +1085,13 @@ theorem probe_p09_every : VerdictEvery fm p09 := by
 
 /-! ### p02_fabricated_int (verdict `every`) -/
 
+/-- The SHA-256 of `tests/cerberus/p02_fabricated_int.c`, the C source that the
+translation `p02` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p02_source_sha256 : String :=
+  "4d2ad6289f49a49dc1d3a309bed4b6bd3a6174b3465c50f526ddccd4495b33a9"
+
 /-- ```
 int main(void) {
   long *p = (long *)(uintptr_t)0x10;
@@ -1092,6 +1124,13 @@ theorem probe_p02_every : VerdictEvery fm p02 := by
     | mk hr => cases hr
 
 /-! ### p11_null_plus_zero (verdict `every`) -/
+
+/-- The SHA-256 of `tests/cerberus/p11_null_plus_zero.c`, the C source that the
+translation `p11` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p11_source_sha256 : String :=
+  "aacd85fe9ae16cdcaf1621ff051318903eee0cf62ea18dd450d09607838b41f1"
 
 /-- ```
 int main(void) {
@@ -1129,6 +1168,13 @@ theorem probe_p11_every : VerdictEvery fm p11 := by
     cases ha
 
 /-! ### p13_uninit_char_use (verdict `every`) -/
+
+/-- The SHA-256 of `tests/cerberus/p13_uninit_char_use.c`, the C source that the
+translation `p13` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p13_source_sha256 : String :=
+  "e26a627d4708213e955898841441720e6ae3d570a914acc92fb1f2c665b713ce"
 
 /-- ```
 int main(void) {
@@ -1173,6 +1219,13 @@ theorem probe_p13_every : VerdictEvery fm p13 := by
 
 /-! ### p14_uninit_long_use (verdict `every`) -/
 
+/-- The SHA-256 of `tests/cerberus/p14_uninit_long_use.c`, the C source that the
+translation `p14` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p14_source_sha256 : String :=
+  "df7a1d0dce1815bdd8d78e2708e50ffed289972f820d99e0e0b34d0984fe495e"
+
 /-- ```
 int main(void) {
   long buf[1];
@@ -1210,6 +1263,13 @@ theorem probe_p14_every : VerdictEvery fm p14 := by
     exact mu_ret_ub (by simp [evalExpr, Locals.set])
 
 /-! ### p07_dead_ptr_eq (verdict `every`) -/
+
+/-- The SHA-256 of `tests/cerberus/p07_dead_ptr_eq.c`, the C source that the
+translation `p07` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p07_source_sha256 : String :=
+  "d0aff089aca3da1b751af9098dec20a722ecb04503af4443aaf5be3952bef1c4"
 
 /-- ```
 int main(void) {
@@ -1256,6 +1316,13 @@ theorem probe_p07_every : VerdictEvery fm p07 := by
   | unknownMay hl => msimp
 
 /-! ### p12_uninit_char_copy (verdict `none`) -/
+
+/-- The SHA-256 of `tests/cerberus/p12_uninit_char_copy.c`, the C source that the
+translation `p12` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p12_source_sha256 : String :=
+  "697f7e420e9891d8188919849e2ecf739d948adeab33a907534b6abd9bbdf3ce"
 
 /-- ```
 int main(void) {
@@ -1336,6 +1403,13 @@ theorem probe_p12_none : VerdictNone fm p12 0 [] := by
   · all_dead
 
 /-! ### p15_word_copy_partial (verdict `none`) -/
+
+/-- The SHA-256 of `tests/cerberus/p15_word_copy_partial.c`, the C source that the
+translation `p15` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p15_source_sha256 : String :=
+  "26aa69afd278c78f3246f41dae2f90590a1d287138ad7eefcce46472965f86ea"
 
 /-- ```
 int main(void) {
@@ -1482,6 +1556,13 @@ theorem probe_p15_none : VerdictNone fm p15 42 [] := by
 
 /-! ### p17_onepast_eq_char (verdict `none`) -/
 
+/-- The SHA-256 of `tests/cerberus/p17_onepast_eq_char.c`, the C source that the
+translation `p17` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p17_source_sha256 : String :=
+  "c92f1f6a094ef1491d69bb6eebe7ac7391965f680b501228f3d0914d058800b0"
+
 /-- ```
 int main(void) {
   char x = 0, y = 0;
@@ -1598,6 +1679,13 @@ theorem probe_p17_none : VerdictNone fm p17 0 [] := by
   · all_dead
 
 /-! ### p01_roundtrip_exposed (verdict `none`) -/
+
+/-- The SHA-256 of `tests/cerberus/p01_roundtrip_exposed.c`, the C source that the
+translation `p01` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p01_source_sha256 : String :=
+  "cc5540e901485a545830a0dafe6bbd9567ee3abacc0c22a71c4242e7638430be"
 
 /-- ```
 int main(void) {
@@ -1716,6 +1804,13 @@ theorem probe_p01_none : VerdictNone fm p01 2 [] := by
   · all_dead
 
 /-! ### p19_unexposed_guess (verdict `every`) -/
+
+/-- The SHA-256 of `tests/cerberus/p19_unexposed_guess.c`, the C source that the
+translation `p19` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p19_source_sha256 : String :=
+  "36e75b12c26b2f87bde93d13c0f1c38c4efe06729a14a5729c3016b9252eec95"
 
 /-- No exposed live block of p19's memory, after `x` (block 0) is revealed
 at `a` and exposed, contains `a - 8`: `x` starts at `a`, and `y` (block 1)
@@ -1838,6 +1933,13 @@ def twoLongs (rest : Stmt) : Stmt :=
   (.seq addrTest rest))))
 
 /-! ### p04_onepast_amb_conflict (verdict `some`) -/
+
+/-- The SHA-256 of `tests/cerberus/p04_onepast_amb_conflict.c`, the C source that the
+translation `p04` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p04_source_sha256 : String :=
+  "94ef631cad6c8e8eaec8eafabacec5e8fc6f207592e049a1ccc5f53cd2cfbcb0"
 
 /-- ```
 int main(void) {
@@ -1964,6 +2066,13 @@ variable (fm : FloatModel)
 attribute [local simp] plXY
 
 /-! ### p03_onepast_amb_deref (verdict `none`) -/
+
+/-- The SHA-256 of `tests/cerberus/p03_onepast_amb_deref.c`, the C source that the
+translation `p03` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p03_source_sha256 : String :=
+  "994cbe051114cf9b9c2b478d6c26aac0ecdedec3d1fc7042e838a5f5761c4172"
 
 /-- The rest of p03, after the adjacency test:
 ```
@@ -2748,6 +2857,13 @@ variable (fm : FloatModel)
 
 /-! ### p05_bytewise_copy (verdict `none`) -/
 
+/-- The SHA-256 of `tests/cerberus/p05_bytewise_copy.c`, the C source that the
+translation `p05` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p05_source_sha256 : String :=
+  "1936ae2eede63530ff56e678737c49da7556cdcf052952fd1e50a69b1772e60b"
+
 /-- ```
 int main(void) {
   long x = 5;
@@ -2871,6 +2987,13 @@ theorem alloc_place {m : Mem} {pl : BlockId → Nat} {n A : Nat} (hc : Mem.Consi
 
 
 /-! ### p06_bytewise_onepast (verdict `none`) -/
+
+/-- The SHA-256 of `tests/cerberus/p06_bytewise_onepast.c`, the C source that the
+translation `p06` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p06_source_sha256 : String :=
+  "e194ac92dbdb37f3f25f9424f04ed6bdacdb04a3f12b8d85ff999899b358483e"
 
 /-- The end of p06, after the copy loop. -/
 def p06_tail : Stmt :=
@@ -3301,6 +3424,13 @@ variable (fm : FloatModel)
 attribute [local simp] plXY
 
 /-! ### p16_dead_slot_reuse (verdict `none`) -/
+
+/-- The SHA-256 of `tests/cerberus/p16_dead_slot_reuse.c`, the C source that the
+translation `p16` below was reviewed against. scripts/cerberus_witness.py
+refuses the probe if its file has another hash: change this only after
+re-reviewing the translation against the new source. -/
+def p16_source_sha256 : String :=
+  "8d300780227e1ee2c97e9b931f11ec9510a649c658771c387cd6d7519338705a"
 
 /-- ```
 int main(void) {

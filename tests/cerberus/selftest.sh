@@ -136,6 +136,32 @@ for sig in INT TERM; do
   interrupt "SIG$sig to the helper right after the timeout, before its cleanup" plain "$sig" after-timeout 2
 done
 
+# The run's leader is reaped only after its group is killed. A leader that
+# exits between the timeout and the watchdog's check (the hook's SIGTERM,
+# before-poll) leaving a child behind: the check must not reap it (it
+# uses waitid(WNOWAIT)), so the group is still killed by its own id (the
+# child is not left running) and the run is classified by its status. Then
+# the hook `reap-early`, which reaps the leader before the cleanup, the
+# ordering that must not happen: the cleanup refuses to signal the group
+# (whose id may be reused) and reports a runner error.
+rm -f "$t/pids"
+CERB_PIDS="$t/pids" CERB_WITNESS_SELFTEST_RACE=before-poll helper "$t/pidsleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+left=""
+for pid in $(cat "$t/pids" 2>/dev/null); do
+  for _ in $(seq 20); do live "$pid" || break; sleep 0.1; done
+  live "$pid" && { left="$left $pid"; kill -KILL "$pid" 2>/dev/null; }
+done
+if [ -s "$t/pids" ] && [ -z "$left" ]; then
+  expect "leader exits after the timeout, before the check: not reaped early, group killed" 2 $rc \
+    'killed by signal 15 .* not by the 1s watchdog'
+  grep -q 'reaped before' "$t/out" && fail "leader exits after the timeout: reaped before the group was killed"
+else
+  fail "leader exits after the timeout, before the check: left running:${left:- (no run started)}"
+fi
+CERB_WITNESS_SELFTEST_RACE=reap-early helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "leader reaped before the cleanup: group not signalled, runner error" 2 $rc \
+  'reaped before its process group was killed'
+
 # Malformed output: an Error record with an empty or blank diagnostic is a
 # runner error (exit 2), and the other probes are still run.
 fake emptymsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\"}}"; exit 1'
@@ -181,14 +207,27 @@ lh() { # cerberus-mode root -> as helper, with $t/W.lean
     --expected "$t/EXPECTED" --lean-file "$t/W.lean" --lean-root "$2" --lean-check "$1" \
     -- "$t/p91_def.c" > "$t/out" 2>&1
 }
+sha91=$(sha256sum "$t/p91_def.c" | cut -d' ' -f1)
+h91="example : p91_source_sha256 = \"$sha91\" := rfl"
 ok91='example (fm : FloatModel) : VerdictNone fm p91 0 [] := probe_p91_none fm'
-lean "$ok91"
+lean "$h91" "$ok91"
 lh auto "$t/Root.lean"; rc=$?
-expect "lean check: the line with the recorded verdict" 0 $rc '^p91_def .* ok +1 exec'
-lean 'example (fm : FloatModel) : VerdictEvery fm p91 := probe_p91_every fm'
+expect "lean check: the line with the recorded verdict, the probe unchanged" 0 $rc '^p91_def .* ok +1 exec'
+# The translation is bound to the probe's C source by its sha256: a
+# same-named probe with other contents (here `return 2;`) is refused until
+# the translation is re-reviewed, whatever Cerberus says of it.
+mkdir "$t/other"; printf '// spike-verdict: none\nint main(void) { return 2; }\n' > "$t/other/p91_def.c"
+python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version fake --bound 5 \
+  --expected "$t/EXPECTED" --lean-file "$t/W.lean" --lean-root "$t/Root.lean" --lean-check auto \
+  -- "$t/other/p91_def.c" > "$t/out" 2>&1; rc=$?
+expect "lean check: a same-named probe with another source is refused (re-review)" 1 $rc \
+  '^p91_def .* STALE '
+grep -q "lean: p91_def: the C source has sha256 .* re-review the translation" "$t/out" ||
+  fail "lean check: the stale probe's message asks for a re-review"
+lean "$h91" 'example (fm : FloatModel) : VerdictEvery fm p91 := probe_p91_every fm'
 lh auto "$t/Root.lean"; rc=$?
 expect "lean check: the line has another verdict" 1 $rc 'found probe_p91_every'
-lean "$ok91" 'example (fm : FloatModel) : VerdictEvery fm p92 := probe_p92_every fm'
+lean "$h91" "$ok91" "${h91//p91/p92}" 'example (fm : FloatModel) : VerdictEvery fm p92 := probe_p92_every fm'
 lh auto "$t/Root.lean"; rc=$?
 expect "lean check: a line for a probe EXPECTED does not have" 1 $rc 'p92: EXPECTED has verdict \(no in-overlap entry\)'
 lean
@@ -202,18 +241,20 @@ for bad in 'theorem probe_p91_none : True := trivial' "-- $ok91" "/- $ok91 -/" \
            "$ok91 -- x" '#exit' "set_option maxHeartbeats 0 in" \
            'example (fm : FloatModel) : VerdictNone fm p92 0 [] := probe_p91_none fm' \
            "$ok91
-$ok91"; do
-  lean "$bad" "$ok91"
+$ok91" "$ok91" "$h91" "$h91
+$h91" "$h91
+$ok91" "${h91/rfl/by decide}" "${h91/$sha91/${sha91^^}}" "${h91//p91/p92}"; do
+  lean "$bad" "$h91" "$ok91"
   lh auto "$t/Root.lean"; rc=$?
   expect "lean check refuses: $(head -1 <<<"$bad")" 2 $rc 'fixed format'
 done
-lean "$ok91"; sed -i 's|^# Check$|# Check /- nested|' "$t/W.lean"
+lean "$h91" "$ok91"; sed -i 's|^# Check$|# Check /- nested|' "$t/W.lean"
 lh auto "$t/Root.lean"; rc=$?
 expect "lean check refuses: a comment opened inside the docstring" 2 $rc 'comment delimiter'
-lean "$ok91"; echo 'theorem x : True := trivial' >> "$t/W.lean"
+lean "$h91" "$ok91"; echo 'theorem x : True := trivial' >> "$t/W.lean"
 lh auto "$t/Root.lean"; rc=$?
 expect "lean check refuses: text after the namespace" 2 $rc 'after the end'
-lean "$ok91"
+lean "$h91" "$ok91"
 echo '-- import VerifiedCC.Spike.WitnessCheck' > "$t/NoRoot.lean"
 lh auto "$t/NoRoot.lean"; rc=$?
 expect "lean check: check file not imported by the root module" 2 $rc 'does not import'
@@ -233,6 +274,15 @@ python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version
   > "$t/out" 2>&1; rc=$?
 if grep -q '^lean:' "$t/out"; then fail "repository WitnessCheck.lean matches EXPECTED"; sed 's/^/    /' "$t/out"
 else expect "repository WitnessCheck.lean matches EXPECTED" 1 $rc '^p01_roundtrip_exposed .* ok +1 exec'; fi
+# The same, with p01_roundtrip_exposed.c replaced by a same-named probe of
+# other contents: refused, since its translation was not reviewed against it.
+mkdir "$t/p01"; printf '// spike-verdict: none\nint main(void) { return 2; }\n' > "$t/p01/p01_roundtrip_exposed.c"
+python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version fake --bound 5 \
+  --expected "$root/tests/cerberus/EXPECTED" --lean-file "$root/VerifiedCC/Spike/WitnessCheck.lean" \
+  --lean-root "$root/VerifiedCC.lean" --lean-check on -- "$t/p01/p01_roundtrip_exposed.c" \
+  > "$t/out" 2>&1; rc=$?
+expect "repository WitnessCheck.lean: a same-named replacement of p01 is refused" 1 $rc \
+  'lean: p01_roundtrip_exposed: the C source has sha256 .* re-review'
 
 # The real binary on a probe that loops forever, on one with an
 # unspecified order of calls of which one divides by zero, and on a valid
