@@ -133,15 +133,15 @@ theorem StackRel.noInt' {top sp : Nat} {stk : List Frame} {stk' : List FFrame}
 section Sim
 variable {fm : FloatModel} {P : Prog} {genv : String → Option BlockId} {L : Layout} {top : Nat}
 
-theorem silent_ub {s : State} (h : Step fm P genv s none .wrong) : SilentUB (lts fm P genv) s := by
-  refine ⟨.wrong, ?_, trivial⟩
+theorem silent_ub {s : State} (h : Step fm P genv s none .wrong) : SilentBad (lts fm P genv) s := by
+  refine ⟨.wrong, ?_, Or.inl trivial⟩
   exact Star.single (L := lts fm P genv) (a := s) (b := .wrong) (l := none) h
 
 theorem step_ret {v : Val} {w : BitVec 64} {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp : Nat}
     (hI : Inv ta L.stackLo top sp m f) (hsp : sp % 8 = 0) (hG : GlobOK genv L ta m)
     (hv : ValRel ta m v w) (hS : StackRel ta m top sp stk stk') {l : Option Event} {t' : FState}
     (hst : Flat.Step fm P L (.ret w stk' f sp) l t') :
-    SilentUB (lts fm P genv) (.ret v stk m) ∨
+    SilentBad (lts fm P genv) (.ret v stk m) ∨
       ∃ s', StateRel genv L top t' s' ∧ Step fm P genv (.ret v stk m) l s' := by
   cases hst with
   | retInternal =>
@@ -166,14 +166,14 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
     (hI : Inv ta L.stackLo top sp m f) (hsp : sp % 8 = 0) (hG : GlobOK genv L ta m)
     (hS : StackRel ta m top sp stk stk') (hni : ∀ x k env s, stk ≠ .internal x k env :: s)
     {l : Option Event} {t' : FState} (hst : Flat.Step fm P L (.wait stk' f sp) l t') :
-    SilentUB (lts fm P genv) (.wait stk m) ∨
+    SilentBad (lts fm P genv) (.wait stk m) ∨
       ∃ s', StateRel genv L top t' s' ∧ Step fm P genv (.wait stk m) l s' := by
   cases hst with
   | @extRet x k' env' stk'' _ _ v r w fw f' _ hr hw hem =>
     cases hS with
     | @pending _ base _ k _ env _ stk₀ _ hK hE hP hS =>
       by_cases hbad : EnvViolation P (.pending x k env :: stk₀) m (.extRet v r w)
-      · exact Or.inr ⟨_, .wrong, .envBad hbad⟩
+      · exact Or.inr ⟨_, .envWrong, .envBad hbad⟩
       · simp only [EnvViolation, not_or] at hbad
         obtain ⟨hrb, hwb⟩ := hbad
         have hro := hI.readsOK hr hrb
@@ -184,7 +184,7 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
           ((hle 0).stackRel hS (Nat.zero_le _)), .extRet hro haw⟩
   | @callIn _ _ _ sp' g args r w fn fw f' hni' hf hexp hlen _ hr hw hem hsp' hfit =>
     by_cases hbad : EnvViolation P stk m (.callIn g args r w)
-    · exact Or.inr ⟨_, .wrong, .envBad hbad⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad hbad⟩
     · simp only [EnvViolation, not_or] at hbad
       obtain ⟨hrb, hwb, -⟩ := hbad
       have hro := hI.readsOK hr hrb
@@ -206,14 +206,14 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
         ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen hro haw⟩
   | @callInFault _ _ _ sp' g args r w fn fw hni' hf hexp hlen _ hr hw _ _ =>
     by_cases hbad : EnvViolation P stk m (.callIn g args r w)
-    · exact Or.inr ⟨_, .wrong, .envBad hbad⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad hbad⟩
     · simp only [EnvViolation, not_or] at hbad
       obtain ⟨hrb, hwb, -⟩ := hbad
       have hro := hI.readsOK hr hrb
       obtain ⟨m', haw⟩ : ∃ m', Mem.ApplyWrites m w m' := Classical.byContradiction hwb
       exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen hro haw⟩
   | @envWrong _ _ _ e he =>
-    refine Or.inr ⟨_, .wrong, .envBad ?_⟩
+    refine Or.inr ⟨_, .envWrong, .envBad ?_⟩
     have hR : ∀ a, StackReserved stk' sp a → NoLive ta m a := fun a hr => wait_reserved hI hS hr
     cases e with
     | extRet v r w => exact hI.envTouches hR he
@@ -231,7 +231,7 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
     (hK : ContRel ta m sp base k k') (hE : LocRel ta m env env') (hP : PadOK k' stk')
     (hS : StackRel ta m top base stk stk')
     {l : Option Event} {t' : FState} (hst : Flat.Step fm P L (.run s k' env' stk' f sp) l t') :
-    SilentUB (lts fm P genv) (.run s k env stk m) ∨
+    SilentBad (lts fm P genv) (.run s k env stk m) ∨
       ∃ s', StateRel genv L top t' s' ∧ Step fm P genv (.run s k env stk m) l s' := by
   have hz : (0 : Nat) ≤ sp := Nat.zero_le _
   cases s with
@@ -472,7 +472,7 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
     {env' : FLocals} {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp base : Nat}
     (hI : Inv ta L.stackLo top sp m f) (hG : GlobOK genv L ta m)
     (hK : ContRel ta m sp base k k') (hE : LocRel ta m env env') :
-    SilentUB (lts fm P genv) (.run s k env stk m) ∨
+    SilentBad (lts fm P genv) (.run s k env stk m) ∨
       (∃ s', Star (lts fm P genv) (.run s k env stk m) [] s' ∧ (lts fm P genv).Stuck s') ∨
       ∃ l t', Flat.Step fm P L (.run s k' env' stk' f sp) l t' := by
   cases s with
@@ -533,7 +533,7 @@ theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
     · by_cases hfit : L.stackLo + alignUp n ≤ sp
       · exact Or.inr (Or.inr ⟨_, _, .scope hn hfit⟩)
       · exact Or.inr (Or.inr ⟨_, _, .scopeFault hn (by omega)⟩)
-    · refine Or.inr (Or.inl ⟨_, .refl _, nofun, nofun, nofun, fun l s' h => ?_⟩)
+    · refine Or.inr (Or.inl ⟨_, .refl _, nofun, nofun, nofun, nofun, fun l s' h => ?_⟩)
       cases h with
       | scope h => exact hn h
       | memUB h => exact h
@@ -559,17 +559,26 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
       | nil => exact Or.inr ⟨_, Star.refl _, trivial⟩
       | internal => exact hf.elim
       | pending => exact hf.elim
-    | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
+    | wrong => exact Or.inl ⟨_, Star.refl _, Or.inl trivial⟩
+    | envWrong => exact Or.inl ⟨_, Star.refl _, Or.inr trivial⟩
     | _ => exact hf.elim
   ub := by
     intro _ t s h hu
     cases h with
-    | wrong => exact ⟨_, Star.refl _, trivial⟩
+    | wrong => exact ⟨_, Star.refl _, Or.inl trivial⟩
+    | envWrong => exact ⟨_, Star.refl _, Or.inr trivial⟩
+    | _ => exact hu.elim
+  envBad := by
+    intro _ t s h hu
+    cases h with
+    | wrong => exact ⟨_, Star.refl _, Or.inl trivial⟩
+    | envWrong => exact ⟨_, Star.refl _, Or.inr trivial⟩
     | _ => exact hu.elim
   progress := by
     intro _ t s h hnf
     cases h with
-    | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
+    | wrong => exact Or.inl ⟨_, Star.refl _, Or.inl trivial⟩
+    | envWrong => exact Or.inl ⟨_, Star.refl _, Or.inr trivial⟩
     | fault => exact Or.inr (Or.inr (Or.inl trivial))
     | run hI _ hG hK hE _ _ =>
       rcases progress_run (fm := fm) (P := P) (L := L) hI hG hK hE with h | h | h
@@ -591,9 +600,10 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
           (by simp [EnvTouches]) (fun _ h => by cases h) .nil (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)⟩))
   step := by
     intro _ t s l t' h hst
-    have key : SilentUB (lts fm P genv) s ∨ ∃ s', StateRel genv L top t' s' ∧ Step fm P genv s l s' := by
+    have key : SilentBad (lts fm P genv) s ∨ ∃ s', StateRel genv L top t' s' ∧ Step fm P genv s l s' := by
       cases h with
-      | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
+      | wrong => exact Or.inl ⟨_, Star.refl _, Or.inl trivial⟩
+      | envWrong => exact Or.inl ⟨_, Star.refl _, Or.inr trivial⟩
       | fault => cases hst
       | run hI hsp hG hK hE hP hS => exact step_run hLo hI hsp hG hK hE hP hS hst
       | ret hI hsp hG hv hS => exact step_ret hI hsp hG hv hS hst

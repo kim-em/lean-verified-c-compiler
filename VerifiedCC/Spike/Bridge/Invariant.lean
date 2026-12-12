@@ -130,7 +130,8 @@ def GlobOK (genv : String → Option BlockId) (L : Layout) (ta : TA) (m : Mem) :
   ∀ g b, genv g = some b → ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ L.globalAddr g = some a
 
 /-- Flat states related to source states. The flat machine may fault
-whatever the source does; anything is related to a source in UB. -/
+whatever the source does; anything is related to a source in UB or after
+an environment contract violation. -/
 inductive StateRel (genv : String → Option BlockId) (L : Layout) (top : Nat) : FState → State → Prop
   | run {ta s k k' env env' stk stk' m f sp base} : Inv ta L.stackLo top sp m f → sp % 8 = 0 →
       GlobOK genv L ta m → ContRel ta m sp base k k' → LocRel ta m env env' → PadOK k' stk' →
@@ -142,6 +143,7 @@ inductive StateRel (genv : String → Option BlockId) (L : Layout) (top : Nat) :
       StateRel genv L top (.wait stk' f sp) (.wait stk m)
   | fault {s} : StateRel genv L top .fault s
   | wrong {t} : StateRel genv L top t .wrong
+  | envWrong {t} : StateRel genv L top t .envWrong
 
 /-! ### Alignment arithmetic -/
 

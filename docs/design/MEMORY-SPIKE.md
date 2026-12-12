@@ -13,8 +13,8 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 ```
 
 * `Sem/Behaviour.lean`: behaviours (termination, divergence, reactive,
-  UB after a prefix, stuck, permitted fault after a source-producible
-  prefix), `Refines`, and the backward-simulation theorem `BSim.refines`.
+  UB after a prefix, environment contract violation after a prefix,
+  stuck, permitted fault after a source-producible prefix), `Refines`, and the backward-simulation theorem `BSim.refines`.
 * `Spike/ConstProp*.lean`: the pass and its proof (lockstep backward
   simulation).
 * `Spike/Bridge.lean`: the memory bridge, isolated: the program text is
@@ -124,7 +124,8 @@ addresses). The environment's reads and writes are part of its response
 events (`extRet v reads writes`, `callIn f args reads writes`), so what it
 observes is in the trace. Reading or writing outside exposed memory, or
 calling a non-exported function, breaks the contract and the source goes
-`wrong` (no guarantee). At every transfer of control to the environment,
+to `envWrong`: an environment contract violation, not UB of the program
+(see *Environment contract violations*). At every transfer of control to the environment,
 everything reachable from the passed values and from exposed memory is
 exposed (`ExposeClosure`).
 
@@ -136,7 +137,8 @@ pointer. Whenever it has control it may use the free stack below that
 bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
 anything afterwards (the mapping is unchanged). Reading or writing reserved
 stack bytes, or calling a non-exported function or with the wrong arity,
-is a contract violation (`Flat.wrong`), as in the source.
+is a contract violation (`Flat.envWrong`), as in the source; a program
+access to reserved bytes stays UB (`Flat.wrong`).
 
 ### The initial memory
 The initial source memory is exactly the program's globals (`InitRel`):
@@ -146,6 +148,20 @@ C11 6.7.9p10), at its layout address in flat memory; an exported global is
 exposed, at its layout address, from the start (memory is exposed to the
 environment through exported symbols); `genv` names declared globals only,
 injectively, and there are no other blocks.
+
+### Environment contract violations
+PLAN.md's theorems quantify over environments that keep their contracts.
+An LTS may mark states `envBad` (the environment broke its contract), and
+an execution reaching one has behaviour `Beh.envBad tr`. For refinement it
+is treated like UB (`Beh.Improves`: any target behaviour with prefix `tr`
+is permitted, because the theorem says nothing about such environments),
+and `BSim` has an `envBad` clause like its `ub` clause (a source that
+silently reaches either leaves the target unconstrained, `SilentBad`). But
+it is not UB: `Safe S s` says no execution reaches `Beh.ub`, and
+`Beh.envBad` executions do not count, so a unit can be safe even though
+every unit has executions in which the environment misbehaves. The source
+(`State.envWrong`) and the flat machine (`FState.envWrong`) have such
+states; x86 has none (the machine cannot tell).
 
 ### Finite stack
 The flat machine's stack grows down from `sp₀` to `stackLo`; an object
@@ -237,3 +253,8 @@ Review of the spike (PR #6):
   wrongly initialised, or unexposed although exported (making a legitimate
   environment read source UB). It now pins the memory to the globals
   (*The initial memory*); `initRel_example` has one exported global.
+* Environment contract violations were source UB (`wrong`), so every unit
+  had UB behaviours (an environment calling an unknown function from the
+  initial state), and a safety statement over the semantics would hold for
+  no unit. They are now a separate behaviour, `Beh.envBad`, permitted like
+  UB in refinement but not counted by `Safe`.

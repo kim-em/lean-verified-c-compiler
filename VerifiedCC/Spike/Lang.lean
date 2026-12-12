@@ -171,8 +171,11 @@ inductive State where
   | ret (v : Val) (stk : List Frame) (m : Mem)
   /-- The environment has control. -/
   | wait (stk : List Frame) (m : Mem)
-  /-- Undefined behaviour, or an environment that broke its contract. -/
+  /-- Undefined behaviour. -/
   | wrong
+  /-- The environment broke its contract (not UB of the program; see
+  `Sem.Beh.envBad`). -/
+  | envWrong
 
 namespace Mem
 
@@ -360,8 +363,10 @@ inductive Step : State → Option Event → State → Prop
   | retOutUB {v stk m} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong
   /-- An environment that reads or writes outside exposed memory, or calls a function
-  that is not exported or with the wrong arity, broke its contract. -/
-  | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .wrong
+  that is not exported or with the wrong arity, broke its contract. This is
+  not undefined behaviour: the correctness theorems are about environments
+  that keep their contracts. -/
+  | envBad {stk m e} : EnvViolation P stk m e → Step (.wait stk m) (some e) .envWrong
 
 end Semantics
 
@@ -378,5 +383,6 @@ def lts (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) : LTS St
   step := Step fm P genv
   final := fun | .wait [] _ => True | _ => False
   ub := fun | .wrong => True | _ => False
+  envBad := fun | .envWrong => True | _ => False
 
 end VerifiedCC.Spike

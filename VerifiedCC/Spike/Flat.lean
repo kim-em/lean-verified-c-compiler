@@ -25,7 +25,9 @@ stack below the current stack pointer. A returning activation leaves its
 frame overhead holding anything (the compiled code keeps its return
 address and slots there, and those bytes become free stack again).
 The frame overheads, and a pending external call's pad and return address,
-are reserved for the code generator: touching them is undefined (`wrong`).
+are reserved for the code generator: a program access to them is undefined
+(`wrong`); an environment access to them breaks the environment's contract
+(`envWrong`).
 
 Relating this semantics to `Spike.Lang` is the memory bridge: the step from
 blocks with provenance to flat memory, with the program text unchanged.
@@ -90,9 +92,11 @@ inductive FState where
   | wait (stk : List FFrame) (m : FMem) (sp : Nat)
   /-- Stack exhaustion, witnessed at the guard. -/
   | fault
-  /-- Undefined behaviour: an access to reserved stack bytes, or an
-  environment that broke its contract. -/
+  /-- Undefined behaviour: a program access to reserved stack bytes. -/
   | wrong
+  /-- The environment broke its contract: it touched reserved stack bytes,
+  or called a function that is not exported, or with the wrong arity. -/
+  | envWrong
 
 /-- The reserved bytes of a call stack whose top frame resumes with stack
 pointer `sp`: each activation's frame overhead, and, for each pending
@@ -284,7 +288,7 @@ inductive Step : FState → Option Event → FState → Prop
   /-- An environment that reads or writes reserved stack bytes, or calls a
   function that is not exported or with the wrong arity, broke its
   contract. -/
-  | envWrong {stk m sp e} : EnvWrong P stk sp e → Step (.wait stk m sp) (some e) .wrong
+  | envWrong {stk m sp e} : EnvWrong P stk sp e → Step (.wait stk m sp) (some e) .envWrong
   | retOut {v stk m sp} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       Step (.ret v stk m sp) (some (.retOut v)) (.wait stk m sp)
 
@@ -294,6 +298,7 @@ def lts (fm : FloatModel) (P : Prog) (L : Layout) : LTS FState Event where
   step := Step fm P L
   final := fun | .wait [] _ _ => True | _ => False
   ub := fun | .wrong => True | _ => False
+  envBad := fun | .envWrong => True | _ => False
   fault := fun | .fault => True | _ => False
 
 end VerifiedCC.Spike.Flat

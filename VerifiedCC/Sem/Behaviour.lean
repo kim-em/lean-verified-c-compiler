@@ -9,7 +9,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 The common vocabulary of every semantics in this repository (PLAN.md,
 *The source semantics*, *Behaviours*): a program either terminates with a
 finite trace, diverges with a finite or infinite trace, or reaches
-undefined behaviour after some trace prefix. A target may also get stuck
+undefined behaviour after some trace prefix. An open unit's execution may
+also end because its environment broke its contract (`Beh.envBad`, see
+*Environment contracts*). A target may also get stuck
 (an unexpected stuck state, or a fault); the refinement theorems say when
 that is allowed.
 
@@ -28,6 +30,9 @@ structure LTS (σ : Type) (ε : Type) where
   /-- A permitted target fault, such as stack exhaustion witnessed at the
   guard page (PLAN.md, *Finite stack*). Source semantics have none. -/
   fault : σ → Prop := fun _ => False
+  /-- The environment has broken its contract (see *Environment contracts*
+  below). Only semantics of open units have such states. -/
+  envBad : σ → Prop := fun _ => False
 
 variable {σ τ ε : Type}
 
@@ -64,6 +69,8 @@ inductive Beh (ε : Type) where
   | fault (tr : List ε)
   /-- Undefined behaviour after a finite trace. -/
   | ub (tr : List ε)
+  /-- The environment broke its contract after a finite trace. -/
+  | envBad (tr : List ε)
   /-- Stuck in a state that is neither final nor undefined behaviour. -/
   | stuck (tr : List ε)
   /-- Silent divergence after a finite trace. -/
@@ -71,14 +78,16 @@ inductive Beh (ε : Type) where
   /-- Infinitely many events. -/
   | react (tr : Nat → ε)
 
-/-- A state is stuck if it has no step and is neither final nor UB. -/
+/-- A state is stuck if it has no step and is neither final, UB, a fault
+nor an environment contract violation. -/
 def LTS.Stuck (L : LTS σ ε) (s : σ) : Prop :=
-  ¬ L.final s ∧ ¬ L.ub s ∧ ¬ L.fault s ∧ ∀ l s', ¬ L.step s l s'
+  ¬ L.final s ∧ ¬ L.ub s ∧ ¬ L.fault s ∧ ¬ L.envBad s ∧ ∀ l s', ¬ L.step s l s'
 
 /-- `Behaves L s b`: some execution of `L` from `s` has behaviour `b`. -/
 inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
   | term {tr s'} : Star L s tr s' → L.final s' → Behaves L s (.term tr)
   | ub {tr s'} : Star L s tr s' → L.ub s' → Behaves L s (.ub tr)
+  | envBad {tr s'} : Star L s tr s' → L.envBad s' → Behaves L s (.envBad tr)
   | fault {tr s'} : Star L s tr s' → L.fault s' → Behaves L s (.fault tr)
   | stuck {tr s'} : Star L s tr s' → L.Stuck s' → Behaves L s (.stuck tr)
   | diverge {tr s'} : Star L s tr s' → (x : InfExec L s') → (∀ n, x.lbl n = none) →
@@ -88,15 +97,29 @@ inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
 
 /-- `tr` is a prefix of the trace of behaviour `b`. -/
 def Beh.HasPrefix : Beh ε → List ε → Prop
-  | .term t, p | .fault t, p | .ub t, p | .stuck t, p | .diverge t, p => p <+: t
+  | .term t, p | .fault t, p | .ub t, p | .envBad t, p | .stuck t, p | .diverge t, p => p <+: t
   | .react t, p => p = streamTake t p.length
 
+/-! ### Environment contracts
+
+An open unit's semantics quantifies over environments that keep their
+contracts (PLAN.md, *The correctness theorems*: the statements are about
+environments that satisfy the contracts). An environment step that breaks
+its contract (reading or writing memory it may not, calling a function that
+is not exported, with the wrong arity, ...) leads to an `envBad` state, and
+the execution then has behaviour `Beh.envBad tr`. This is not undefined
+behaviour of the program: for refinement it is treated like UB (the theorem
+says nothing about what happens once the environment has broken its
+contract, so any target behaviour extending `tr` is permitted), but it does
+not count against safety (`Safe`), which says that no execution, with an
+environment that keeps its contract, reaches UB. -/
+
 /-- A target behaviour `bt` is permitted by a source behaviour `bs` if
-they are equal, or `bs` reaches undefined behaviour after a prefix of
-`bt`'s trace (PLAN.md, *The correctness theorems*, the version with
-undefined behaviour). -/
+they are equal, or `bs` reaches undefined behaviour, or an environment
+contract violation, after a prefix of `bt`'s trace (PLAN.md, *The
+correctness theorems*, the version with undefined behaviour). -/
 def Beh.Improves (bt bs : Beh ε) : Prop :=
-  bt = bs ∨ (∃ tr, bs = .ub tr ∧ bt.HasPrefix tr) ∨
+  bt = bs ∨ (∃ tr, (bs = .ub tr ∨ bs = .envBad tr) ∧ bt.HasPrefix tr) ∨
   -- A target fault is permitted after a trace the source can also produce.
   (∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
 
@@ -105,28 +128,41 @@ some behaviour of `S` from `s`. -/
 def Refines (T : LTS τ ε) (t : τ) (S : LTS σ ε) (s : σ) : Prop :=
   ∀ bt, Behaves T t bt → ∃ bs, Behaves S s bs ∧ bt.Improves bs
 
-/-- The source silently reaches undefined behaviour from `s`. -/
-def SilentUB (S : LTS σ ε) (s : σ) : Prop :=
-  ∃ s', Star S s [] s' ∧ S.ub s'
+/-- Safety: no execution from `s` reaches undefined behaviour. Executions
+in which the environment breaks its contract (`Beh.envBad`) do not count. -/
+def Safe (S : LTS σ ε) (s : σ) : Prop := ∀ tr, ¬ Behaves S s (.ub tr)
+
+/-- The source silently reaches undefined behaviour, or an environment
+contract violation, from `s`. -/
+def SilentBad (S : LTS σ ε) (s : σ) : Prop :=
+  ∃ s', Star S s [] s' ∧ (S.ub s' ∨ S.envBad s')
+
+/-- The source reaches undefined behaviour, or an environment contract
+violation, after trace `tr`. -/
+def BadAfter (S : LTS σ ε) (s : σ) (tr : List ε) : Prop :=
+  Behaves S s (.ub tr) ∨ Behaves S s (.envBad tr)
 
 /-- A backward simulation from a target `T` to a source `S`, with a
 `Nat` index that decreases when the target steps and the source stutters
 (ruling out infinite target stuttering against a finite source
 execution). At every related pair, the source may instead silently reach
-undefined behaviour, after which the target is unconstrained. -/
+undefined behaviour or an environment contract violation, after which the
+target is unconstrained. -/
 structure BSim (T : LTS τ ε) (S : LTS σ ε) where
   R : Nat → τ → σ → Prop
   /-- Target termination is matched by source termination. -/
-  final : ∀ {i t s}, R i t s → T.final t → SilentUB S s ∨ ∃ s', Star S s [] s' ∧ S.final s'
+  final : ∀ {i t s}, R i t s → T.final t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.final s'
   /-- The target reaches UB only if the source silently does. -/
-  ub : ∀ {i t s}, R i t s → T.ub t → SilentUB S s
+  ub : ∀ {i t s}, R i t s → T.ub t → SilentBad S s
+  /-- Likewise for environment contract violations. -/
+  envBad : ∀ {i t s}, R i t s → T.envBad t → SilentBad S s
   /-- The target gets stuck only if the source silently reaches UB, or
   silently gets stuck too. -/
   progress : ∀ {i t s}, R i t s → ¬ T.final t →
-    SilentUB S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ ∃ l t', T.step t l t'
+    SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ ∃ l t', T.step t l t'
   /-- Each target step is matched. -/
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
-    SilentUB S s ∨ ∃ i' s', R i' t' s' ∧
+    SilentBad S s ∨ ∃ i' s', R i' t' s' ∧
       (Plus S s l.toList s' ∨ (Star S s l.toList s' ∧ i' < i))
 
 end VerifiedCC.Sem
@@ -384,36 +420,47 @@ theorem InfExec.traceUpTo_silent {L : LTS σ ε} {s : σ} (x : InfExec L s) (hx 
   | 0 => x.traceUpTo_zero
   | k + 1 => by rw [x.traceUpTo_succ, traceUpTo_silent x hx k, hx k]; rfl
 
-theorem Behaves.ub_of_silentUB {S : LTS σ ε} {s v : σ} {tr : List ε} (h : Star S s tr v)
-    (hu : SilentUB S v) : Behaves S s (.ub tr) := by
-  obtain ⟨v', h', hv⟩ := hu
-  simpa using Behaves.ub (h.trans h') hv
+theorem BadAfter.of_silentBad {S : LTS σ ε} {s v : σ} {tr : List ε} (h : Star S s tr v)
+    (hu : SilentBad S v) : BadAfter S s tr := by
+  obtain ⟨v', h', hv | hv⟩ := hu
+  · exact Or.inl (by simpa using Behaves.ub (h.trans h') hv)
+  · exact Or.inr (by simpa using Behaves.envBad (h.trans h') hv)
+
+theorem BadAfter.prepend {S : LTS σ ε} {s s₁ : σ} {t p : List ε} (h : Star S s t s₁)
+    (hb : BadAfter S s₁ p) : BadAfter S s (t ++ p) := by
+  rcases hb with hb | hb
+  · cases hb with | ub hstar hub => exact Or.inl (Behaves.ub (h.trans hstar) hub)
+  · cases hb with | envBad hstar hub => exact Or.inr (Behaves.envBad (h.trans hstar) hub)
+
+/-- A source that goes wrong after a prefix of `bt`'s trace permits `bt`. -/
+theorem BadAfter.improves {S : LTS σ ε} {s : σ} {p : List ε} {bt : Beh ε} (h : BadAfter S s p)
+    (hp : bt.HasPrefix p) : ∃ bs, Behaves S s bs ∧ bt.Improves bs := by
+  rcases h with h | h
+  · exact ⟨_, h, Or.inr (Or.inl ⟨p, Or.inl rfl, hp⟩)⟩
+  · exact ⟨_, h, Or.inr (Or.inl ⟨p, Or.inr rfl, hp⟩)⟩
 
 variable {T : LTS τ ε} {S : LTS σ ε}
 
 /-- Finite target executions are matched, unless the source reaches UB
-after a prefix of the target trace. -/
+(or an environment contract violation) after a prefix of the target trace. -/
 theorem BSim.star (sim : BSim T S) {i : Nat} {t t' : τ} {s : σ} {tr : List ε}
     (h : sim.R i t s) (ht : Star T t tr t') :
-    (∃ p, p <+: tr ∧ Behaves S s (.ub p)) ∨ ∃ i' s', sim.R i' t' s' ∧ Star S s tr s' := by
+    (∃ p, p <+: tr ∧ BadAfter S s p) ∨ ∃ i' s', sim.R i' t' s' ∧ Star S s tr s' := by
   induction ht generalizing i s with
   | refl => exact Or.inr ⟨i, s, h, .refl s⟩
   | @step t₁ t₂ t₃ l tr hs _ ih =>
     rcases sim.step h hs with hu | ⟨i₁, s₁, h₁, hst⟩
-    · exact Or.inl ⟨[], List.nil_prefix, Behaves.ub_of_silentUB (.refl s) hu⟩
+    · exact Or.inl ⟨[], List.nil_prefix, BadAfter.of_silentBad (.refl s) hu⟩
     have hst : Star S s l.toList s₁ := hst.elim Plus.star And.left
     rcases ih h₁ with ⟨p, hp, hb⟩ | ⟨i', s', h', hs'⟩
-    · cases hb with
-      | ub hstar hub =>
-        exact Or.inl ⟨l.toList ++ p, List.prefix_append_right_inj _ |>.mpr hp,
-          Behaves.ub (hst.trans hstar) hub⟩
+    · exact Or.inl ⟨l.toList ++ p, List.prefix_append_right_inj _ |>.mpr hp, hb.prepend hst⟩
     · exact Or.inr ⟨i', s', h', hst.trans hs'⟩
 
 /-- From any related pair along an infinite target execution, the source
 eventually makes a `Plus` step (or silently reaches UB). -/
 theorem BSim.eventually_plus (sim : BSim T S) {t : τ} (x : InfExec T t) :
     ∀ j n v, sim.R j (x.st n) v →
-      (∃ m seg v'', x.traceUpTo m = x.traceUpTo n ++ seg ∧ Star S v seg v'' ∧ SilentUB S v'') ∨
+      (∃ m seg v'', x.traceUpTo m = x.traceUpTo n ++ seg ∧ Star S v seg v'' ∧ SilentBad S v'') ∨
       ∃ m seg j' v', n < m ∧ x.traceUpTo m = x.traceUpTo n ++ seg ∧ sim.R j' (x.st m) v' ∧
         Plus S v seg v' := by
   intro j
@@ -431,12 +478,12 @@ theorem BSim.eventually_plus (sim : BSim T S) {t : τ} (x : InfExec T t) :
 /-- Infinite target executions are matched by infinite source executions
 with the same trace, unless the source reaches UB after a prefix of it. -/
 theorem BSim.inf (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) (x : InfExec T t) :
-    (∃ m, Behaves S s (.ub (x.traceUpTo m))) ∨
+    (∃ m, BadAfter S s (x.traceUpTo m)) ∨
     ∃ y : InfExec S s, (∀ k, ∃ n, y.traceUpTo k <+: x.traceUpTo n) ∧
       (∀ N, ∃ k n, N ≤ n ∧ y.traceUpTo k = x.traceUpTo n) := by
-  by_cases hA : ∃ m v'', Star S s (x.traceUpTo m) v'' ∧ SilentUB S v''
+  by_cases hA : ∃ m v'', Star S s (x.traceUpTo m) v'' ∧ SilentBad S v''
   · obtain ⟨m, v'', hs, hu⟩ := hA
-    exact Or.inl ⟨m, Behaves.ub_of_silentUB hs hu⟩
+    exact Or.inl ⟨m, BadAfter.of_silentBad hs hu⟩
   refine Or.inr ?_
   -- Checkpoints `(n, j, v)`: target position, index, source state.
   let Good : Nat × Nat × σ → Prop := fun c =>
@@ -586,7 +633,9 @@ theorem Behaves.exists_of_star {L : LTS σ ε} {s s' : σ} {tr : List ε} (h : S
     · exact ⟨.ub _, .ub hst hu, hp⟩
     by_cases hfa : L.fault s''
     · exact ⟨.fault _, .fault hst hfa, hp⟩
-    · exact ⟨.stuck _, .stuck hst ⟨hf, hu, hfa, hns⟩, hp⟩
+    by_cases he : L.envBad s''
+    · exact ⟨.envBad _, .envBad hst he, hp⟩
+    · exact ⟨.stuck _, .stuck hst ⟨hf, hu, hfa, he, hns⟩, hp⟩
   -- Every state reachable from `s'` can step: build an infinite execution.
   have hstep : ∀ c : σ, ∃ q : Option ε × σ, (∃ tr', Star L s' tr' c) → L.step c q.1 q.2 := by
     intro c
@@ -622,37 +671,40 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
   cases hb with
   | @term tr t' hst hf =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
+    · exact hub.improves hp
     rcases sim.final h' hf with hu | ⟨s'', hs'', hfin⟩
-    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr (Or.inl ⟨tr, rfl, List.prefix_refl _⟩)⟩
+    · exact (BadAfter.of_silentBad hs' hu).improves (List.prefix_refl _)
     · exact ⟨.term tr, by simpa using Behaves.term (hs'.trans hs'') hfin, Or.inl rfl⟩
   | @ub tr t' hst hu =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
-    · exact ⟨_, Behaves.ub_of_silentUB hs' (sim.ub h' hu), Or.inl rfl⟩
+    · exact hub.improves hp
+    · exact (BadAfter.of_silentBad hs' (sim.ub h' hu)).improves (List.prefix_refl _)
+  | @envBad tr t' hst hu =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact hub.improves hp
+    · exact (BadAfter.of_silentBad hs' (sim.envBad h' hu)).improves (List.prefix_refl _)
   | @stuck tr t' hst hstk =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
-    obtain ⟨hnf, -, hnfa, hns⟩ := hstk
+    · exact hub.improves hp
+    obtain ⟨hnf, -, hnfa, -, hns⟩ := hstk
     rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | ⟨l, t'', hstep⟩
-    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr (Or.inl ⟨tr, rfl, List.prefix_refl _⟩)⟩
+    · exact (BadAfter.of_silentBad hs' hu).improves (List.prefix_refl _)
     · exact ⟨.stuck tr, by simpa using Behaves.stuck (hs'.trans hs'') hstk', Or.inl rfl⟩
     · exact absurd hfa hnfa
     · exact absurd hstep (hns l t'')
   | @fault tr t' hst hfa =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
+    · exact hub.improves hp
     · obtain ⟨b, hb, hbp⟩ := Behaves.exists_of_star hs'
       exact ⟨b, hb, Or.inr (Or.inr ⟨tr, rfl, hbp⟩)⟩
   | @diverge tr t' hst x hx =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
+    · exact hub.improves hp
     rcases sim.inf h' x with ⟨m, hub⟩ | ⟨y, hy1, -⟩
     · rw [x.traceUpTo_silent hx] at hub
-      cases hub with
-      | ub hstar hu =>
-        exact ⟨_, by simpa using Behaves.ub (hs'.trans hstar) hu,
-          Or.inr (Or.inl ⟨tr, rfl, List.prefix_refl _⟩)⟩
+      have := hub.prepend hs'
+      rw [List.append_nil] at this
+      exact this.improves (List.prefix_refl _)
     · have hy : ∀ n, y.lbl n = none := by
         intro n
         obtain ⟨n', hn'⟩ := hy1 (n + 1)
@@ -663,7 +715,7 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
       exact ⟨.diverge tr, Behaves.diverge hs' y hy, Or.inl rfl⟩
   | @react tr x hx =>
     rcases sim.inf h x with ⟨m, hub⟩ | ⟨y, -, hy2⟩
-    · refine ⟨_, hub, Or.inr (Or.inl ⟨_, rfl, ?_⟩)⟩
+    · refine hub.improves ?_
       show x.traceUpTo m = streamTake tr (x.traceUpTo m).length
       obtain ⟨K, hK⟩ := hx m
       have hc := List.prefix_of_prefix_length_le (x.traceUpTo_mono (Nat.le_max_left m K))
@@ -711,17 +763,18 @@ theorem Beh.Improves.refl (b : Beh ε) : b.Improves b := Or.inl rfl
 
 theorem Beh.Improves.trans {bt bm bs : Beh ε} (h₁ : bt.Improves bm) (h₂ : bm.Improves bs) :
     bt.Improves bs := by
-  rcases h₁ with rfl | ⟨tr₁, rfl, hp₁⟩ | ⟨tr₁, rfl, hp₁⟩
+  rcases h₁ with rfl | ⟨tr₁, hbm, hp₁⟩ | ⟨tr₁, rfl, hp₁⟩
   · exact h₂
-  · rcases h₂ with rfl | ⟨tr₂, rfl, hp₂⟩ | ⟨tr₂, h, -⟩
-    · exact Or.inr (Or.inl ⟨tr₁, rfl, hp₁⟩)
-    · exact Or.inr (Or.inl ⟨tr₂, rfl, hp₁.of_prefix hp₂⟩)
-    · cases h
-  · rcases h₂ with rfl | ⟨tr₂, rfl, hp₂⟩ | ⟨tr₂, h, hp₂⟩
+  · rcases h₂ with rfl | ⟨tr₂, hbs, hp₂⟩ | ⟨tr₂, h, -⟩
+    · exact Or.inr (Or.inl ⟨tr₁, hbm, hp₁⟩)
+    · have hp : tr₂ <+: tr₁ := by rcases hbm with rfl | rfl <;> exact hp₂
+      exact Or.inr (Or.inl ⟨tr₂, hbs, hp₁.of_prefix hp⟩)
+    · rcases hbm with rfl | rfl <;> cases h
+  · rcases h₂ with rfl | ⟨tr₂, hbs, hp₂⟩ | ⟨tr₂, h, hp₂⟩
     · exact Or.inr (Or.inr ⟨tr₁, rfl, hp₁⟩)
     · rcases hp₁.comparable hp₂ with h | h
-      · exact Or.inr (Or.inr ⟨tr₁, rfl, h⟩)
-      · exact Or.inr (Or.inl ⟨tr₂, rfl, h⟩)
+      · exact Or.inr (Or.inr ⟨tr₁, rfl, by rcases hbs with rfl | rfl <;> exact h⟩)
+      · exact Or.inr (Or.inl ⟨tr₂, hbs, h⟩)
     · cases h
       exact Or.inr (Or.inr ⟨tr₁, rfl, hp₂.of_prefix hp₁⟩)
 
