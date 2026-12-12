@@ -282,10 +282,9 @@ theorem envViolation_transf {fm : FloatModel} {P : Prog} {stk' stk : List Frame}
   | extCall | retOut => exact h.elim
   | extRet => exact h
   | callIn f args r w =>
-    rcases h with h | h | h
+    rcases h with h | h
     · exact Or.inl h
-    · exact Or.inr (Or.inl h)
-    · refine Or.inr (Or.inr fun fn hfn => h (transfFunc fm fn) ?_)
+    · refine Or.inr fun fn hfn => h (transfFunc fm fn) ?_
       rw [findFunc_transf, hfn]; rfl
 
 theorem envViolation_transf' {fm : FloatModel} {P : Prog} {stk' stk : List Frame} {m : Mem} {e : Event}
@@ -294,10 +293,9 @@ theorem envViolation_transf' {fm : FloatModel} {P : Prog} {stk' stk : List Frame
   | extCall | retOut => exact h.elim
   | extRet => exact h
   | callIn f args r w =>
-    rcases h with h | h | h
+    rcases h with h | h
     · exact Or.inl h
-    · exact Or.inr (Or.inl h)
-    · refine Or.inr (Or.inr fun fn hfn => ?_)
+    · refine Or.inr fun fn hfn => ?_
       rw [findFunc_transf] at hfn
       obtain ⟨fn₀, h₀, rfl⟩ := Option.map_eq_some_iff.1 hfn
       exact h fn₀ h₀

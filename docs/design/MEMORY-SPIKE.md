@@ -146,7 +146,27 @@ events (`extRet v reads writes`, `callIn f args reads writes`), so what it
 observes is in the trace. Reading or writing outside exposed memory, or
 calling a non-exported function, breaks the contract and the source goes
 to `envWrong`: an environment contract violation, not UB of the program
-(see *Environment contract violations*). At every transfer of control to the environment,
+(see *Environment contract violations*).
+
+*Accesses are taken in order* (`Mem.EnvBadAccess`): first the response's
+reads, in list order (they see the memory before its writes), then its
+writes, applied in list order. This is the order of `ReadsOK` and
+`ApplyWrites` on all three machines (source, flat, x86). A response is a
+violation only if its first access outside exposed memory comes after
+reads that each saw the source's byte (or an indeterminate byte) and
+writes that each hit exposed memory. A read of exposed memory that
+disagrees with the source's byte before any violation makes the response
+impossible for the source: there is no step for it, neither `extRet` nor
+`envBad`, so a source execution that chose, say, a different address for
+an object whose pointer the environment has just read cannot use the
+violation to excuse the rest of the target's trace. Calling a non-exported
+function, or with the wrong arity, depends on the event alone and is a
+violation whatever the response read. The flat machine's reserved-byte
+violations (`Flat.EnvBadAccess`) are ordered the same way: the first
+access to a reserved byte, after reads that saw the mapped bytes and
+writes to mapped bytes.
+
+At every transfer of control to the environment,
 everything reachable from the passed values and from exposed memory is
 exposed (`ExposeClosure`).
 
@@ -157,8 +177,9 @@ return address); returning hands control back at the wait-state stack
 pointer. Whenever it has control it may use the free stack below that
 bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
 anything afterwards (the mapping is unchanged). Reading or writing reserved
-stack bytes, or calling a non-exported function or with the wrong arity,
-is a contract violation (`Flat.envWrong`), as in the source; a program
+stack bytes (the first such access, in the order above), or calling a
+non-exported function or with the wrong arity, is a contract violation
+(`Flat.envWrong`), as in the source; a program
 access to reserved bytes stays UB (`Flat.wrong`).
 
 ### The initial memory
@@ -283,3 +304,15 @@ Review of the spike (PR #6):
   initial state), and a safety statement over the semantics would hold for
   no unit. They are now a separate behaviour, `Beh.envBad`, permitted like
   UB in refinement but not counted by `Safe`.
+
+Second review of the spike (PR #6):
+
+* `EnvViolation` classed a whole response as a contract violation as soon
+  as one access lay outside exposed memory, ignoring earlier reads that
+  disagreed with the source's memory. A source execution that put an
+  object at another address than the one the environment read through an
+  exported pointer could then use the violation to excuse the rest of the
+  target's trace. Accesses are now taken in order (*Accesses are taken in
+  order*, `Mem.EnvBadAccess`; the flat machine's reserved-byte violations
+  likewise, `Flat.EnvBadAccess`). `envBad_after_match` and
+  `no_step_after_mismatch` check both sides of the rule.

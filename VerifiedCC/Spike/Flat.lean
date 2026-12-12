@@ -140,6 +140,18 @@ def encode : Mem.Chunk → BitVec 64 → List (BitVec 8)
 /-- Environment reads see mapped bytes. -/
 def ReadsOK (m : FMem) (r : Reads) : Prop := ∀ av ∈ r, m av.1 = some av.2
 
+/-- The environment's accesses in a response touch a reserved byte, as in
+the source (`Mem.EnvBadAccess`): the accesses are taken in order, reads
+first (seeing memory before the writes), then writes applied in turn, and
+the first access to a reserved byte comes after reads that each saw the
+mapped byte and writes that each hit mapped memory. -/
+inductive EnvBadAccess (R : Nat → Prop) : FMem → Reads → Writes → Prop
+  | readBad {m a v r w} : R a → EnvBadAccess R m ((a, v) :: r) w
+  | read {m a v r w} : ¬ R a → m a = some v → EnvBadAccess R m r w → EnvBadAccess R m ((a, v) :: r) w
+  | writeBad {m a v w} : R a → EnvBadAccess R m [] ((a, v) :: w)
+  | write {m m₁ a v w} : ¬ R a → writeBytes m a [v] = some m₁ → EnvBadAccess R m₁ [] w →
+      EnvBadAccess R m [] ((a, v) :: w)
+
 inductive ApplyWrites : FMem → Writes → FMem → Prop
   | nil {m} : ApplyWrites m [] m
   | cons {m m₁ m' a v w} : writeBytes m a [v] = some m₁ → ApplyWrites m₁ w m' →
@@ -186,10 +198,10 @@ section Semantics
 variable (fm : FloatModel) (P : Prog) (L : Layout)
 
 /-- The environment breaks its contract at a wait state with call stack
-`stk` and stack pointer `sp`. -/
-def EnvWrong (stk : List FFrame) (sp : Nat) : Event → Prop
-  | .extRet _ r w => EnvTouches (StackReserved stk sp) r w
-  | .callIn f args r w => EnvTouches (StackReserved stk sp) r w ∨
+`stk`, memory `m` and stack pointer `sp`. -/
+def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : Event → Prop
+  | .extRet _ r w => EnvBadAccess (StackReserved stk sp) m r w
+  | .callIn f args r w => EnvBadAccess (StackReserved stk sp) m r w ∨
       ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
   | _ => False
 
@@ -285,10 +297,11 @@ inductive Step : FState → Option Event → FState → Prop
       ¬ EnvTouches (StackReserved stk sp) r w → ReadsOK m r → ApplyWrites m w mw →
       EnvSP L stk sp sp' → sp' < L.stackLo + L.overhead f →
       Step (.wait stk m sp) (some (.callIn f args r w)) .fault
-  /-- An environment that reads or writes reserved stack bytes, or calls a
-  function that is not exported or with the wrong arity, broke its
+  /-- An environment that reads or writes reserved stack bytes (its first
+  such access, after accesses consistent with memory, `EnvBadAccess`), or
+  calls a function that is not exported or with the wrong arity, broke its
   contract. -/
-  | envWrong {stk m sp e} : EnvWrong P stk sp e → Step (.wait stk m sp) (some e) .envWrong
+  | envWrong {stk m sp e} : EnvWrong P stk m sp e → Step (.wait stk m sp) (some e) .envWrong
   | retOut {v stk m sp} : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
       Step (.ret v stk m sp) (some (.retOut v)) (.wait stk m sp)
 

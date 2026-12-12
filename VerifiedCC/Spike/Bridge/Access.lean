@@ -275,34 +275,66 @@ theorem Inv.exposedAt (hI : Inv ta lo top sp m f) {a : Nat} {b : BlockId} {blk :
     (h : Mem.ExposedAt m a b blk base) : ta b = some base :=
   hI.revealed b blk base h.1 h.2.2.2.1
 
-theorem Inv.readsOK (hI : Inv ta lo top sp m f) {r : Reads} (hr : Flat.ReadsOK f r) (hnb : ¬ Mem.ReadsBad m r) :
-    Mem.ReadsOK m r := by
-  intro av hav
-  have : ∃ b blk base, Mem.ExposedAt m av.1 b blk base := by
-    apply Classical.byContradiction; intro hne
-    exact hnb ⟨av, hav, fun b blk base h => hne ⟨b, blk, base, h⟩⟩
-  obtain ⟨b, blk, base, he⟩ := this
+/-- A read of exposed memory sees the source's byte. -/
+theorem Inv.readOK (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} (hr : f a = some v)
+    {b : BlockId} {blk : Block} {base : Nat} (he : Mem.ExposedAt m a b blk base) : Mem.ReadOK m a v := by
   refine ⟨b, blk, base, he, ?_⟩
   obtain ⟨hb, hal, -, -, h1, h2⟩ := id he
-  obtain ⟨w, hw, hrel⟩ := hI.contents b blk base (av.1 - base) hb hal (hI.exposedAt he) (by omega)
-  rw [show base + (av.1 - base) = av.1 by omega, hr av hav] at hw
+  obtain ⟨w, hw, hrel⟩ := hI.contents b blk base (a - base) hb hal (hI.exposedAt he) (by omega)
+  rw [show base + (a - base) = a by omega, hr] at hw
   cases hw
-  cases hib : Mem.intByte m (blk.contents (av.1 - base)) with
+  cases hib : Mem.intByte m (blk.contents (a - base)) with
   | none => exact Or.inr rfl
   | some v => exact Or.inl (by rw [hI.intByte_eq hrel hib])
 
-theorem Inv.applyWrites (hI : Inv ta lo top sp m f) {w : Writes} {m' : Mem} (hs : Mem.ApplyWrites m w m')
-    {f' : FMem} (hf : Flat.ApplyWrites f w f') : Inv ta lo top sp m' f' ∧ ∀ lo', MemLe ta ta lo' m m' := by
-  induction hs generalizing f with
-  | nil => cases hf; exact ⟨hI, fun lo' => MemLe.refl _ _ _⟩
-  | @cons m₀ m'' a v w b blk base he _ ih =>
-    cases hf with
-    | cons hw hf =>
-      obtain ⟨hb, hal, -, -, h1, h2⟩ := id he
-      have hI₁ := hI.setBytes (off := a - base) (bs := [.int v]) (ws := [v]) hb hal (hI.exposedAt he) rfl
-        (by simp; omega) (fun i hi => by simp at hi; subst hi; simp [ByteRel])
-        (by rw [show base + (a - base) = a by omega]; exact writeBytes_eq hw)
-      obtain ⟨hI₂, hle⟩ := ih hI₁ hf
-      exact ⟨hI₂, fun lo' => (Inv.memLe_setBytes hb _ _ lo').trans (hle lo')⟩
+/-- A write to exposed memory, on both sides. -/
+theorem Inv.envWrite (hI : Inv ta lo top sp m f) {a : Nat} {v : BitVec 8} {f₁ : FMem}
+    (hw : writeBytes f a [v] = some f₁) {b : BlockId} {blk : Block} {base : Nat}
+    (he : Mem.ExposedAt m a b blk base) :
+    Inv ta lo top sp (m.update b (Mem.setBytes blk (a - base) [.int v])) f₁ := by
+  obtain ⟨hb, hal, -, -, h1, h2⟩ := id he
+  exact hI.setBytes (off := a - base) (bs := [.int v]) (ws := [v]) hb hal (hI.exposedAt he) rfl
+    (by simp; omega) (fun i hi => by simp at hi; subst hi; simp [ByteRel])
+    (by rw [show base + (a - base) = a by omega]; exact writeBytes_eq hw)
+
+/-- The flat environment's writes, in order: the source either sees a
+violation first, or makes the same writes. -/
+theorem Inv.envWrites (hI : Inv ta lo top sp m f) {w : Writes} {f' : FMem} (hw : Flat.ApplyWrites f w f') :
+    Mem.EnvBadAccess m [] w ∨
+      ∃ m', Mem.ApplyWrites m w m' ∧ Inv ta lo top sp m' f' ∧ ∀ lo', MemLe ta ta lo' m m' := by
+  induction hw generalizing m with
+  | nil => exact Or.inr ⟨m, .nil, hI, fun _ => MemLe.refl _ _ _⟩
+  | @cons f₀ f₁ f₂ a v w hwb _ ih =>
+    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    · obtain ⟨b, blk, base, he⟩ := hex
+      rcases ih (hI.envWrite hwb he) with h | ⟨m', haw, hI', hle⟩
+      · exact Or.inl (.write he h)
+      · exact Or.inr ⟨m', .cons he haw, hI', fun lo' => (Inv.memLe_setBytes he.1 _ _ lo').trans (hle lo')⟩
+    · exact Or.inl (.writeBad fun b blk base h => hex ⟨b, blk, base, h⟩)
+
+/-- The flat environment's reads and writes, in order: the source either
+sees a violation first, or makes the same reads and writes. -/
+theorem Inv.envAccess (hI : Inv ta lo top sp m f) {r : Reads} {w : Writes} {f' : FMem}
+    (hr : Flat.ReadsOK f r) (hw : Flat.ApplyWrites f w f') :
+    Mem.EnvBadAccess m r w ∨ (Mem.ReadsOK m r ∧
+      ∃ m', Mem.ApplyWrites m w m' ∧ Inv ta lo top sp m' f' ∧ ∀ lo', MemLe ta ta lo' m m') := by
+  induction r with
+  | nil =>
+    rcases hI.envWrites hw with h | h
+    · exact Or.inl h
+    · exact Or.inr ⟨fun _ h => (by cases h), h⟩
+  | cons av r ih =>
+    obtain ⟨a, v⟩ := av
+    have hrest : Flat.ReadsOK f r := fun x hx => hr x (List.mem_cons_of_mem _ hx)
+    by_cases hex : ∃ b blk base, Mem.ExposedAt m a b blk base
+    · obtain ⟨b, blk, base, he⟩ := hex
+      have hok := hI.readOK (hr (a, v) (List.mem_cons_self ..)) he
+      rcases ih hrest with h | ⟨hro, h⟩
+      · exact Or.inl (.read hok h)
+      · refine Or.inr ⟨fun x hx => ?_, h⟩
+        rcases List.mem_cons.1 hx with rfl | hx
+        · exact hok
+        · exact hro x hx
+    · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
 
 end VerifiedCC.Spike.Bridge
