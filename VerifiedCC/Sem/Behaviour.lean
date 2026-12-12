@@ -486,6 +486,134 @@ theorem BSim.inf (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) 
   · obtain ⟨k, hk⟩ := hy1 N
     exact ⟨k, (seq N).1, (hcat N).2, (hcat N).1 ▸ hk⟩
 
+/-! ### Every state has a behaviour -/
+
+/-- The first `n` steps of an infinite execution form a finite one. -/
+theorem InfExec.star_traceUpTo {L : LTS σ ε} {s : σ} (x : InfExec L s) :
+    ∀ n, Star L s (x.traceUpTo n) (x.st n)
+  | 0 => by rw [x.traceUpTo_zero, x.start]; exact .refl s
+  | n + 1 => by
+    rw [x.traceUpTo_succ]; exact (star_traceUpTo x n).trans (Star.single (x.steps n))
+
+/-- The suffix of an infinite execution from step `n`. -/
+def InfExec.shift {L : LTS σ ε} {s : σ} (x : InfExec L s) (n : Nat) : InfExec L (x.st n) where
+  st j := x.st (n + j)
+  lbl j := x.lbl (n + j)
+  start := rfl
+  steps j := x.steps (n + j)
+
+/-- Any two finite trace prefixes of an infinite execution agree where both are defined. -/
+theorem InfExec.traceUpTo_getElem {L : LTS σ ε} {s : σ} (x : InfExec L s) {a b i : Nat}
+    (ha : i < (x.traceUpTo a).length) (hb : i < (x.traceUpTo b).length) :
+    (x.traceUpTo a)[i] = (x.traceUpTo b)[i] := by
+  rcases Nat.le_total a b with h | h
+  · exact (x.traceUpTo_mono h).getElem ha
+  · exact ((x.traceUpTo_mono h).getElem hb).symm
+
+/-- A finite execution followed by an infinite one is an infinite execution. -/
+theorem InfExec.prepend {L : LTS σ ε} {s s' : σ} {tr : List ε} (h : Star L s tr s')
+    (x : InfExec L s') : ∃ y : InfExec L s, ∃ k, y.traceUpTo k = tr := by
+  have hcases : (s = s' ∧ tr = []) ∨ Plus L s tr s' := by
+    cases h with
+    | refl => exact Or.inl ⟨rfl, rfl⟩
+    | step hs hst => exact Or.inr (Plus.step hs hst)
+  rcases hcases with ⟨rfl, rfl⟩ | hp
+  · exact ⟨x, 0, x.traceUpTo_zero⟩
+  obtain ⟨y, hy, -⟩ := InfExec.flatten (L := L)
+    (fun n => Nat.casesOn n s fun n => x.st n)
+    (fun n => Nat.casesOn n tr fun n => (x.lbl n).toList) rfl (by
+      intro n
+      cases n with
+      | zero => show Plus L s tr (x.st 0); rw [x.start]; exact hp
+      | succ n =>
+        show Plus L (x.st n) (x.lbl n).toList (x.st (n + 1))
+        simpa using Plus.step (x.steps n) (.refl _))
+  obtain ⟨k, hk⟩ := hy 1
+  exact ⟨y, k, by rw [hk]; simp [concatUpTo]⟩
+
+/-- An infinite execution has a behaviour, extending any of its finite prefixes. -/
+theorem InfExec.behaves {L : LTS σ ε} {s : σ} (y : InfExec L s) {tr : List ε} {k : Nat}
+    (hk : y.traceUpTo k = tr) : ∃ b, Behaves L s b ∧ b.HasPrefix tr := by
+  by_cases hev : ∃ n, ∀ m, n ≤ m → y.lbl m = none
+  · obtain ⟨n, hn⟩ := hev
+    refine ⟨.diverge (y.traceUpTo (max n k)),
+      Behaves.diverge (y.star_traceUpTo _) (y.shift (max n k))
+        (fun j => hn _ (by omega)), ?_⟩
+    show tr <+: _
+    exact hk ▸ y.traceUpTo_mono (Nat.le_max_right n k)
+  -- Infinitely many events: the traces grow without bound.
+  have hinf : ∀ n, ∃ m, n ≤ m ∧ y.lbl m ≠ none :=
+    fun n => Classical.byContradiction fun hc =>
+      hev ⟨n, fun m hm => Classical.byContradiction fun hl => hc ⟨m, hm, hl⟩⟩
+  have hlen : ∀ N, ∃ k, N ≤ (y.traceUpTo k).length := by
+    intro N
+    induction N with
+    | zero => exact ⟨0, Nat.zero_le _⟩
+    | succ N ih =>
+      obtain ⟨k, hk⟩ := ih
+      obtain ⟨m, hm, hl⟩ := hinf k
+      refine ⟨m + 1, ?_⟩
+      have h1 := (y.traceUpTo_mono hm).length_le
+      rw [y.traceUpTo_succ]
+      cases h : y.lbl m with
+      | none => exact absurd h hl
+      | some e => simp; omega
+  let T : Nat → ε := fun n =>
+    (y.traceUpTo (Classical.choose (hlen (n + 1))))[n]'(Classical.choose_spec (hlen (n + 1)))
+  have key : ∀ k, y.traceUpTo k = streamTake T (y.traceUpTo k).length := by
+    intro k
+    refine List.ext_getElem (by rw [streamTake_length]) fun i h₁ h₂ => ?_
+    simp only [streamTake, List.getElem_map, List.getElem_range, T]
+    exact y.traceUpTo_getElem _ _
+  refine ⟨.react T, Behaves.react y fun N => ?_, ?_⟩
+  · obtain ⟨k, hk⟩ := hlen N
+    obtain ⟨k', hk'len, -⟩ := y.exists_traceUpTo_length hk
+    exact ⟨k', by rw [key k', hk'len]⟩
+  · show tr = streamTake T tr.length
+    rw [← hk]; exact key k
+
+/-- From the end of a finite execution, every state has some behaviour;
+so the start state has a behaviour extending that execution's trace. -/
+theorem Behaves.exists_of_star {L : LTS σ ε} {s s' : σ} {tr : List ε} (h : Star L s tr s') :
+    ∃ b, Behaves L s b ∧ b.HasPrefix tr := by
+  by_cases hmax : ∃ tr' s'', Star L s' tr' s'' ∧ ∀ l u, ¬ L.step s'' l u
+  · obtain ⟨tr', s'', hs, hns⟩ := hmax
+    have hst := h.trans hs
+    have hp : tr <+: tr ++ tr' := List.prefix_append _ _
+    by_cases hf : L.final s''
+    · exact ⟨.term _, .term hst hf, hp⟩
+    by_cases hu : L.ub s''
+    · exact ⟨.ub _, .ub hst hu, hp⟩
+    by_cases hfa : L.fault s''
+    · exact ⟨.fault _, .fault hst hfa, hp⟩
+    · exact ⟨.stuck _, .stuck hst ⟨hf, hu, hfa, hns⟩, hp⟩
+  -- Every state reachable from `s'` can step: build an infinite execution.
+  have hstep : ∀ c : σ, ∃ q : Option ε × σ, (∃ tr', Star L s' tr' c) → L.step c q.1 q.2 := by
+    intro c
+    by_cases hc : ∃ tr', Star L s' tr' c
+    · obtain ⟨tr', hc⟩ := hc
+      have : ∃ l u, L.step c l u :=
+        Classical.byContradiction fun hn =>
+          hmax ⟨tr', c, hc, fun l u hlu => hn ⟨l, u, hlu⟩⟩
+      obtain ⟨l, u, hlu⟩ := this
+      exact ⟨(l, u), fun _ => hlu⟩
+    · exact ⟨(none, c), fun h => absurd h hc⟩
+  obtain ⟨f, hf⟩ := Classical.axiomOfChoice hstep
+  obtain ⟨st, h0, hsucc⟩ : ∃ st : Nat → σ, st 0 = s' ∧ ∀ n, st (n + 1) = (f (st n)).2 :=
+    ⟨fun n => Nat.rec s' (fun _ c => (f c).2) n, rfl, fun _ => rfl⟩
+  have hreach : ∀ n, ∃ tr', Star L s' tr' (st n) := by
+    intro n
+    induction n with
+    | zero => exact ⟨[], by rw [h0]; exact .refl s'⟩
+    | succ n ih =>
+      obtain ⟨tr', h'⟩ := ih
+      exact ⟨_, by rw [hsucc n]; exact h'.trans (Star.single (hf _ ⟨tr', h'⟩))⟩
+  let x : InfExec L s' :=
+    { st, lbl := fun n => (f (st n)).1, start := h0
+      steps := fun n => by rw [hsucc n]; exact hf _ (hreach n) }
+  obtain ⟨y, k, hk⟩ := InfExec.prepend h x
+  exact y.behaves hk
+
 /-- **The simulation theorem.** A backward simulation implies behaviour
 refinement from every related pair of states. -/
 theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) :
@@ -494,31 +622,37 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
   cases hb with
   | @term tr t' hst hf =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
     rcases sim.final h' hf with hu | ⟨s'', hs'', hfin⟩
-    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr (Or.inl ⟨tr, rfl, List.prefix_refl _⟩)⟩
     · exact ⟨.term tr, by simpa using Behaves.term (hs'.trans hs'') hfin, Or.inl rfl⟩
   | @ub tr t' hst hu =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
     · exact ⟨_, Behaves.ub_of_silentUB hs' (sim.ub h' hu), Or.inl rfl⟩
   | @stuck tr t' hst hstk =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
-    obtain ⟨hnf, -, hns⟩ := hstk
-    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | ⟨l, t'', hstep⟩
-    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
+    obtain ⟨hnf, -, hnfa, hns⟩ := hstk
+    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | ⟨l, t'', hstep⟩
+    · exact ⟨_, Behaves.ub_of_silentUB hs' hu, Or.inr (Or.inl ⟨tr, rfl, List.prefix_refl _⟩)⟩
     · exact ⟨.stuck tr, by simpa using Behaves.stuck (hs'.trans hs'') hstk', Or.inl rfl⟩
+    · exact absurd hfa hnfa
     · exact absurd hstep (hns l t'')
+  | @fault tr t' hst hfa =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
+    · obtain ⟨b, hb, hbp⟩ := Behaves.exists_of_star hs'
+      exact ⟨b, hb, Or.inr (Or.inr ⟨tr, rfl, hbp⟩)⟩
   | @diverge tr t' hst x hx =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
-    · exact ⟨_, hub, Or.inr ⟨p, rfl, hp⟩⟩
+    · exact ⟨_, hub, Or.inr (Or.inl ⟨p, rfl, hp⟩)⟩
     rcases sim.inf h' x with ⟨m, hub⟩ | ⟨y, hy1, -⟩
     · rw [x.traceUpTo_silent hx] at hub
       cases hub with
       | ub hstar hu =>
         exact ⟨_, by simpa using Behaves.ub (hs'.trans hstar) hu,
-          Or.inr ⟨tr, rfl, List.prefix_refl _⟩⟩
+          Or.inr (Or.inl ⟨tr, rfl, List.prefix_refl _⟩)⟩
     · have hy : ∀ n, y.lbl n = none := by
         intro n
         obtain ⟨n', hn'⟩ := hy1 (n + 1)
@@ -529,7 +663,7 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
       exact ⟨.diverge tr, Behaves.diverge hs' y hy, Or.inl rfl⟩
   | @react tr x hx =>
     rcases sim.inf h x with ⟨m, hub⟩ | ⟨y, -, hy2⟩
-    · refine ⟨_, hub, Or.inr ⟨_, rfl, ?_⟩⟩
+    · refine ⟨_, hub, Or.inr (Or.inl ⟨_, rfl, ?_⟩)⟩
       show x.traceUpTo m = streamTake tr (x.traceUpTo m).length
       obtain ⟨K, hK⟩ := hx m
       have hc := List.prefix_of_prefix_length_le (x.traceUpTo_mono (Nat.le_max_left m K))
