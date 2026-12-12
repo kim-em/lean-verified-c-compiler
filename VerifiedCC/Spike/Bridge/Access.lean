@@ -54,7 +54,7 @@ theorem resolve_det {p : Ptr} {n : Nat} {b b' : BlockId} {off off' : Nat}
     (h : Mem.Resolve m p n b off) (h' : Mem.Resolve m p n b' off') : b = b' ∧ off = off' := by
   cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
 
-theorem Inv.resolve (hI : Inv ta lo top sp m f) {p : Ptr} {t n : Nat} {b : BlockId} {off : Nat}
+theorem Inv.resolve (_hI : Inv ta lo top sp m f) {p : Ptr} {t n : Nat} {b : BlockId} {off : Nat}
     (hp : PtrTgt ta m p t) (h : Mem.Resolve m p n b off) :
     ∃ blk a, m.blocks b = some blk ∧ blk.alive = true ∧ ta b = some a ∧ off + n ≤ blk.size ∧ t = a + off := by
   cases h with

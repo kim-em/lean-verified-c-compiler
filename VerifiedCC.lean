@@ -14,3 +14,4 @@ import VerifiedCC.Spike.Bridge.Lemmas
 import VerifiedCC.Spike.Bridge.Ops
 import VerifiedCC.Spike.Bridge.Ptr
 import VerifiedCC.Spike.Bridge.Access
+import VerifiedCC.Spike.Bridge.Proof

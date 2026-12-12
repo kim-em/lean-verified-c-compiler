@@ -392,6 +392,205 @@ theorem step_run (hLo : LayoutOK L top) {s : Stmt} {k : Cont} {k' : FCont} {env 
           .ext hv hab hc⟩
       · exact Or.inl (silent_ub (.extUB fun vs hvs ⟨m₁, is, h⟩ => hex ⟨vs, m₁, is, hvs, h⟩))
 
+/-! ### Progress -/
+
+theorem progress_run {s : Stmt} {k : Cont} {k' : FCont} {env : Locals}
+    {env' : FLocals} {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp base : Nat}
+    (hI : Inv ta L.stackLo top sp m f) (hG : GlobOK genv L ta m)
+    (hK : ContRel ta m sp base k k') (hE : LocRel ta m env env') :
+    SilentUB (lts fm P genv) (.run s k env stk m) ∨
+      (∃ s', Star (lts fm P genv) (.run s k env stk m) [] s' ∧ (lts fm P genv).Stuck s') ∨
+      ∃ l t', Flat.Step fm P L (.run s k' env' stk' f sp) l t' := by
+  cases s with
+  | skip =>
+    cases hK with
+    | stop => exact Or.inr (Or.inr ⟨_, _, .skipStop⟩)
+    | seq => exact Or.inr (Or.inr ⟨_, _, .skipSeq⟩)
+    | loop => exact Or.inr (Or.inr ⟨_, _, .skipLoop⟩)
+    | endScope => exact Or.inr (Or.inr ⟨_, _, .skipEnd⟩)
+  | seq => exact Or.inr (Or.inr ⟨_, _, .seq⟩)
+  | ite c =>
+    by_cases h : Flat.evalExpr env' c = 0
+    · exact Or.inr (Or.inr ⟨_, _, .iteF h⟩)
+    · exact Or.inr (Or.inr ⟨_, _, .iteT h⟩)
+  | loop c =>
+    by_cases h : Flat.evalExpr env' c = 0
+    · exact Or.inr (Or.inr ⟨_, _, .loopF h⟩)
+    · exact Or.inr (Or.inr ⟨_, _, .loopT h⟩)
+  | assign => exact Or.inr (Or.inr ⟨_, _, .assign⟩)
+  | ptrAdd => exact Or.inr (Or.inr ⟨_, _, .ptrAdd⟩)
+  | ptrToInt => exact Or.inr (Or.inr ⟨_, _, .ptrToInt⟩)
+  | intToPtr => exact Or.inr (Or.inr ⟨_, _, .intToPtr⟩)
+  | ptrEq => exact Or.inr (Or.inr ⟨_, _, .ptrEq⟩)
+  | ext => exact Or.inr (Or.inr ⟨_, _, .ext⟩)
+  | ret => exact Or.inr (Or.inr ⟨_, _, .ret⟩)
+  | fop x op a b => exact Or.inr (Or.inr ⟨_, _, .fop (fm.eval_permitted _ _ _)⟩)
+  | load x c e =>
+    by_cases hrd : ∃ bs, readBytes f (Flat.evalExpr env' e).toNat c.size = some bs
+    · obtain ⟨bs, h⟩ := hrd; exact Or.inr (Or.inr ⟨_, _, .load h⟩)
+    · refine Or.inl (silent_ub (.memUB fun p hp ⟨m', v, hL⟩ => hrd ?_))
+      obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
+      obtain ⟨ws, hws⟩ := hI.load_read ht hL
+      exact ⟨ws, by rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)]; exact hws⟩
+  | store c e₁ e₂ =>
+    by_cases hw : ∃ f', writeBytes f (Flat.evalExpr env' e₁).toNat (Flat.encode c (Flat.evalExpr env' e₂)) = some f'
+    · obtain ⟨f', h⟩ := hw; exact Or.inr (Or.inr ⟨_, _, .store h⟩)
+    · refine Or.inl (silent_ub (.memUB fun p v hp hv ⟨m', hs⟩ => hw ?_))
+      obtain ⟨t, ht, hev⟩ := evalPtr_rel hE hp
+      obtain ⟨f', h⟩ := hI.store_write ht (evalExpr_rel hE e₂ v hv) hs
+      exact ⟨f', by rw [hev, ofNat_toNat (hI.lt_of_ptrTgt ht)]; exact h⟩
+  | addrOf x g =>
+    cases ha : L.globalAddr g with
+    | some a => exact Or.inr (Or.inr ⟨_, _, .addrOf ha⟩)
+    | none =>
+      refine Or.inl (silent_ub (.memUB ?_))
+      show genv g = none
+      cases hg : genv g with
+      | none => rfl
+      | some b =>
+        obtain ⟨_, _, _, _, hga⟩ := hG g b hg
+        simp [ha] at hga
+  | scope x n body =>
+    by_cases hn : 0 < n
+    · by_cases hfit : L.stackLo + alignUp n ≤ sp
+      · exact Or.inr (Or.inr ⟨_, _, .scope hn hfit⟩)
+      · exact Or.inr (Or.inr ⟨_, _, .scopeFault hn (by omega)⟩)
+    · refine Or.inr (Or.inl ⟨_, .refl _, nofun, nofun, nofun, fun l s' h => ?_⟩)
+      cases h with
+      | scope h => exact hn h
+      | memUB h => exact h
+      | condUB h => rcases h with h | h <;> cases h
+  | call x g args =>
+    by_cases hc : ∃ fn, findFunc P g = some fn ∧ args.length = fn.params.length
+    · obtain ⟨fn, hf, hl⟩ := hc; exact Or.inr (Or.inr ⟨_, _, .call hf hl⟩)
+    · refine Or.inl (silent_ub (.callUB fun fn hf vs hvs hl => hc ⟨fn, hf, ?_⟩))
+      rw [← mapM_length hvs, hl]
+
+/-- The lockstep backward simulation of the memory bridge. -/
+def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Layout) (top : Nat)
+    (hLo : LayoutOK L top) : BSim (Flat.lts fm P L) (lts fm P genv) where
+  R := fun _ t s => StateRel genv L top t s
+  final := by
+    intro _ t s h hf
+    cases h with
+    | wait _ _ _ hS _ =>
+      cases hS with
+      | nil => exact Or.inr ⟨_, Star.refl _, trivial⟩
+      | internal => exact hf.elim
+      | pending => exact hf.elim
+    | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
+    | _ => exact hf.elim
+  ub := by
+    intro _ t s _ hu
+    exact hu.elim
+  progress := by
+    intro _ t s h hnf
+    cases h with
+    | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
+    | fault => exact Or.inr (Or.inr (Or.inl trivial))
+    | run hI _ hG hK hE _ =>
+      rcases progress_run (fm := fm) (P := P) (L := L) hI hG hK hE with h | h | h
+      · exact Or.inl h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (Or.inr h))
+    | ret _ _ _ _ hS =>
+      refine Or.inr (Or.inr (Or.inr ?_))
+      cases hS with
+      | nil => exact ⟨_, _, .retOut (by simp)⟩
+      | internal => exact ⟨_, _, .retInternal⟩
+      | pending => exact ⟨_, _, .retOut (by simp)⟩
+    | wait _ _ _ hS hni =>
+      cases hS with
+      | nil => exact (hnf trivial).elim
+      | internal => exact (hni _ _ _ _ rfl).elim
+      | pending =>
+        exact Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (r := []) (w := []) (fun _ h => by cases h) .nil⟩))
+  step := by
+    intro _ t s l t' h hst
+    have key : SilentUB (lts fm P genv) s ∨ ∃ s', StateRel genv L top t' s' ∧ Step fm P genv s l s' := by
+      cases h with
+      | wrong => exact Or.inl ⟨_, Star.refl _, trivial⟩
+      | fault => cases hst
+      | run hI hsp hG hK hE hS => exact step_run hLo hI hsp hG hK hE hS hst
+      | ret hI hsp hG hv hS => exact step_ret hI hsp hG hv hS hst
+      | wait hI hsp hG hS hni => exact step_wait hI hsp hG hS hni hst
+    rcases key with hu | ⟨s', h', hs⟩
+    · exact Or.inl hu
+    · refine Or.inr ⟨0, s', h', Or.inl ?_⟩
+      have := Plus.step (L := lts fm P genv) hs (Star.refl s')
+      rwa [List.append_nil] at this
+
 end Sim
+
+/-! ### Initial states -/
+
+section Init
+variable {P : Prog} {genv : String → Option BlockId} {L : Layout} {m₀ : Mem} {f₀ : FMem} {sp₀ : Nat}
+
+theorem InitRel.inv (h : InitRel P genv L m₀ f₀ sp₀ ta) : Inv ta L.stackLo sp₀ sp₀ m₀ f₀ where
+  alloc b := by
+    constructor
+    · intro hs
+      apply Classical.byContradiction; intro hlt
+      rw [h.fresh b (Nat.le_of_not_lt hlt)] at hs; cases hs
+    · exact h.allocated b
+  placed b blk hb := h.placed b blk hb
+  revealed := h.revealed
+  exposed := h.exposed
+  disjoint b b' blk blk' a a' hne hb hb' hta hta' _ := h.disjoint b b' blk blk' a a' hne hb hb' hta hta'
+  contents b blk a i hb _ hta hi := by
+    obtain ⟨w, hw, hm⟩ := h.contents b blk a i hb hta hi
+    refine ⟨w, hw, ?_⟩
+    split at hm
+    · rename_i hc; rw [hc]; trivial
+    · rename_i v hc; rw [hc]; exact hm.symm
+    · rename_i b' off j hc
+      rw [hc]
+      obtain ⟨hj, blk', a', hb', hoff, hta', hbytes⟩ := hm
+      exact ⟨hj, a' + off, ⟨blk', a', hb', hta', hoff, rfl⟩, hbytes⟩
+    · exact hm.elim
+  born b blk hb := (h.alive b blk hb).2.2
+  died b blk d hb hd := by rw [(h.alive b blk hb).2.1] at hd; cases hd
+  aliveIff b blk hb := by
+    obtain ⟨h1, h2, -⟩ := h.alive b blk hb
+    simp [h1, h2]
+  mapped := h.stackMapped
+  stackFree b blk a hb _ hta := h.stackFree b blk a hb hta
+  zeroSize b blk a hb hta hz := by
+    have := h.stackFree b blk a hb hta
+    rw [hz] at this; omega
+
+theorem InitRel.globOK (h : InitRel P genv L m₀ f₀ sp₀ ta) : GlobOK genv L ta m₀ := by
+  intro g b hg
+  obtain ⟨blk, hb⟩ := Option.isSome_iff_exists.1 (h.globalsAllocated g b hg)
+  obtain ⟨a, hta, hga⟩ := (h.globals g).1 b hg
+  exact ⟨blk, a, hb, hta, hga⟩
+
+theorem InitRel.layoutOK (h : InitRel P genv L m₀ f₀ sp₀ ta) : LayoutOK L sp₀ :=
+  ⟨h.stackPos.1, h.stackAligned.2, h.stackPos.2⟩
+
+theorem InitRel.stateRel (h : InitRel P genv L m₀ f₀ sp₀ ta) :
+    StateRel genv L sp₀ (.wait [] f₀ sp₀) (.wait [] m₀) :=
+  .wait h.inv h.stackAligned.1 h.globOK (.nil (Nat.le_refl _)) (by simp)
+
+end Init
+
+/-- **The spike's memory bridge.** Running a program over flat memory
+refines running it over the provenance model, from related initial states
+in which the environment has control. Stack exhaustion is a permitted
+target fault after a trace the source can also produce. -/
+theorem bridge (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Layout)
+    (m₀ : Mem) (f₀ : FMem) (sp₀ : Nat) (ta : TA) (h : InitRel P genv L m₀ f₀ sp₀ ta) :
+    Refines (Flat.lts fm P L) (.wait [] f₀ sp₀) (lts fm P genv) (.wait [] m₀) :=
+  (sim fm P genv L sp₀ h.layoutOK).refines (i := 0) h.stateRel
+
+/-- The initial conditions are satisfiable (so `bridge` is not vacuous):
+no globals, a 4 KiB stack. -/
+theorem initRel_example (P : Prog) :
+    InitRel P (fun _ => none) { stackLo := 4096, globalAddr := fun _ => none } Mem.empty
+      (fun a => if 4096 ≤ a ∧ a < 8192 then some 0 else none) 8192 (fun _ => none) := by
+  constructor <;> simp [Mem.empty, VerifiedCC.Spike.blockAlign]
+  intro a h1 h2
+  simp [h1, h2]
 
 end VerifiedCC.Spike.Bridge
