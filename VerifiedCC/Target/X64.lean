@@ -61,7 +61,7 @@ structure Image where
   exe : Executable
   /-- External functions, with their number of integer arguments. Each has
   a label in `exe` at an address of its own that holds no instruction. -/
-  extern : Label → Option Nat
+  extArity : Label → Option Nat
   /-- The functions the environment may call. -/
   exported : Label → Prop
   /-- The label of the return address the environment pushes. -/
@@ -150,7 +150,7 @@ def GuardFault (I : Image) : Fault → Prop
 
 /-- The label at `pc`, if it is one the boundary intercepts. -/
 def Intercepted (I : Image) (pc : Int64) : Prop :=
-  I.addr I.envRet = some pc ∨ ∃ g n, I.extern g = some n ∧ I.addr g = some pc
+  I.addr I.envRet = some pc ∨ ∃ g n, I.extArity g = some n ∧ I.addr g = some pc
 
 /-- Eight bytes, little-endian. -/
 def load64 (m : DataMem) (a : Nat) : Option (BitVec 64) :=
@@ -169,7 +169,7 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       Out I.perms (Executable.step I.exe s .done) (.fault f) → GuardFault I f →
       Step I (.run s ctl) none .fault
   /-- A call to the environment. -/
-  | extCall {s ctl g n} : I.extern g = some n → n ≤ 6 → I.addr g = some s.pc →
+  | extCall {s ctl g n} : I.extArity g = some n → n ≤ 6 → I.addr g = some s.pc →
       (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
       Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
         (.wait s (.ext (Saved.of s.data.regs) :: ctl))
