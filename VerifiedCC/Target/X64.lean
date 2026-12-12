@@ -49,7 +49,8 @@ or a `mov`, `cmp` or `test` whose memory operands are all `rsp`-based with
 no index, at the 64-bit address size (`StackInstr`); or when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 store at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
-load at `rsp` by `pop`, whatever their explicit operand. So `call [rax]`
+load at `rsp` by `pop`, whatever their explicit operand and at any address
+size (the implicit access uses all of `rsp`). So `call [rax]`
 whose return-address push faults in the guard is a permitted fault, and
 the same instruction whose load of `[rax]` faults in the guard is stuck. Every
 other fault, an access in the guard by any other instruction, an unimplemented instruction, a jump to an address with no
@@ -242,11 +243,13 @@ pointer `rsp`: for `push` and `call` (any operand), the store at
 for `pop` (any operand), the load at `rsp`. The fault is identified by its
 kind (load or store) and base address, so a fault of the instruction's
 explicit memory operand (the load of `push [m]` or `call [m]`, the store of
-`pop [m]`) is not one, whatever its address. -/
+`pop [m]`) is not one, whatever its address. The implicit access uses all
+of `rsp` whatever the instruction's address size (which governs only the
+explicit operand), so the rule holds at every address size. -/
 def ImplicitStackFault (rsp : UInt64) : Instr → Fault → Prop
-  | .regular .W64 w (.push _), .unmappedStore _ a _ => a = rsp.toBitVec - w.bytesv
-  | .regular .W64 _ (.call _), .unmappedStore _ a _ => a = rsp.toBitVec - 8
-  | .regular .W64 _ (.pop _), .unmappedLoad _ a _ => a = rsp.toBitVec
+  | .regular _ w (.push _), .unmappedStore _ a _ => a = rsp.toBitVec - w.bytesv
+  | .regular _ _ (.call _), .unmappedStore _ a _ => a = rsp.toBitVec - 8
+  | .regular _ _ (.pop _), .unmappedLoad _ a _ => a = rsp.toBitVec
   | _, _ => False
 
 /-- The fault `f` of the instruction at `pc`, at stack pointer `rsp`, is

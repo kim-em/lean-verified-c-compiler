@@ -8,9 +8,10 @@ import VerifiedCC.Spike.Examples
 /-!
 # Codegen proof: complete x86 runs of the integer spike fixtures
 
-The integer fixtures of `Spike/Examples.lean`, compiled by `Codegen.compile`
-and run on the x86 machine (`X64.lts`) from the loaded state `tinyState`,
-each to a final state, with the expected trace. The runs are checked by the
+The integer fixtures of `Spike/Examples.lean`, transformed by constant
+propagation (`fixProg`, i.e. `ConstProp.transfProg`), compiled by
+`Codegen.compile` and run on the x86 machine (`X64.lts`) from the loaded
+state `tinyState`, each to a final state, with the expected trace. The runs are checked by the
 abstract interpreter of `CodegenProof/Trace.lean` (`arun`, evaluated by the
 kernel) and turned into `Star` runs by `arun_sound`.
 
@@ -34,6 +35,14 @@ kernel) and turned into `Star` runs by `arun_sound`.
   the byte and returns it: `callIn main, extCall f [0x1FFC8],
   extRet 0 [write 0x1FFC8 5, read 0x1FFC8 5], retOut 5`. A lifting that
   applied the reads before the writes, or dropped the writes, fails here.
+* `fold_runs`: constant propagation across pointer operations, an object's
+  lifetime and a callback. Folding changes this program
+  (`fold_folded`): the pointer offset, the stored value, a variable live
+  across the external call and the callback's result become constants. The
+  five fixtures above have nothing to fold (constant propagation leaves
+  them unchanged); this one checks that the concrete run goes through folded
+  code: `callIn main, extCall f, callIn cb, retOut 42, extRet 7,
+  retOut 25`.
 -/
 
 set_option linter.unusedVariables false
@@ -146,90 +155,105 @@ theorem fix_runs {P : Prog} [WellFormedLayout (fixOut P).code] (hG : Good (fixIm
 /-- The environment calls `main` with no arguments at `0x1FFF8`. -/
 def callMain : EnvAct := .call "main" [] 0x1FFF8
 
+/-- The fixtures are compiled after constant propagation, as the driver
+compiles a program (`ConstProp.transfProg`, under any float model: the
+integer fixtures have no floating-point operation; `nanFM` is the one at
+hand). -/
+def fixProg (P : Prog) : Prog := ConstProp.transfProg Examples.nanFM P
+
+deriving instance DecidableEq for VerifiedCC.Spike.Expr, VerifiedCC.Spike.Stmt
+
+/-- The integer fixtures of `Spike/Examples.lean`, after constant
+propagation. -/
+def exposedF : Prog := fixProg Examples.exposedProg
+def bytecopyF : Prog := fixProg Examples.bytecopyProg
+def reuseF : Prog := fixProg Examples.reuseProg
+def cbF : Prog := fixProg Examples.cbProg
+
 /-! ### Returning an exposed stack address -/
 
-theorem exposed_compiles : (compile Examples.exposedProg (fun _ => none)).toBool = true := by decide +kernel
+theorem exposed_compiles : (compile exposedF (fun _ => none)).toBool = true := by decide +kernel
 
-instance exposedLayout : WellFormedLayout (fixOut Examples.exposedProg).code where
+instance exposedLayout : WellFormedLayout (fixOut exposedF).code where
   start := 0x1000
   instrSize := fun _ => 16
   instrSize_pos := fun _ => by decide
   no_overflow := by decide +kernel
   unique_labels := by decide +kernel
 
-theorem exposed_good : Good (fixImage Examples.exposedProg (fixOut Examples.exposedProg))
-    (fixOut Examples.exposedProg).code :=
+theorem exposed_good : Good (fixImage exposedF (fixOut exposedF))
+    (fixOut exposedF).code :=
   fix_good (fixOut_ok exposed_compiles) (by decide) (by decide +kernel)
 
 /-- **The compiled `exposedProg` returns its object's address.** -/
-theorem exposed_runs : ∃ t, Star (X64.lts (fixImage Examples.exposedProg (fixOut Examples.exposedProg)))
+theorem exposed_runs : ∃ t, Star (X64.lts (fixImage exposedF (fixOut exposedF)))
     (.wait tinyState []) [.callIn "main" [] [], .retOut 0x1FFD8] t ∧
-      (X64.lts (fixImage Examples.exposedProg (fixOut Examples.exposedProg))).final t :=
+      (X64.lts (fixImage exposedF (fixOut exposedF))).final t :=
   fix_runs exposed_good (n := 17) (sc := [callMain]) (by decide +kernel)
 
 /-! ### Copying a pointer through bytes -/
 
-theorem bytecopy_compiles : (compile Examples.bytecopyProg (fun _ => none)).toBool = true := by decide +kernel
+theorem bytecopy_compiles : (compile bytecopyF (fun _ => none)).toBool = true := by decide +kernel
 
-instance bytecopyLayout : WellFormedLayout (fixOut Examples.bytecopyProg).code where
+instance bytecopyLayout : WellFormedLayout (fixOut bytecopyF).code where
   start := 0x1000
   instrSize := fun _ => 16
   instrSize_pos := fun _ => by decide
   no_overflow := by decide +kernel
   unique_labels := by decide +kernel
 
-theorem bytecopy_good : Good (fixImage Examples.bytecopyProg (fixOut Examples.bytecopyProg))
-    (fixOut Examples.bytecopyProg).code :=
+theorem bytecopy_good : Good (fixImage bytecopyF (fixOut bytecopyF))
+    (fixOut bytecopyF).code :=
   fix_good (fixOut_ok bytecopy_compiles) (by decide) (by decide +kernel)
 
 /-- **The compiled `bytecopyProg` stores through the copied pointer** and
 returns 42. -/
-theorem bytecopy_runs : ∃ t, Star (X64.lts (fixImage Examples.bytecopyProg (fixOut Examples.bytecopyProg)))
+theorem bytecopy_runs : ∃ t, Star (X64.lts (fixImage bytecopyF (fixOut bytecopyF)))
     (.wait tinyState []) [.callIn "main" [] [], .retOut 42] t ∧
-      (X64.lts (fixImage Examples.bytecopyProg (fixOut Examples.bytecopyProg))).final t :=
+      (X64.lts (fixImage bytecopyF (fixOut bytecopyF))).final t :=
   fix_runs bytecopy_good (n := 216) (sc := [callMain]) (by decide +kernel)
 
 /-! ### Reusing a dead stack slot -/
 
-theorem reuse_compiles : (compile Examples.reuseProg (fun _ => none)).toBool = true := by decide +kernel
+theorem reuse_compiles : (compile reuseF (fun _ => none)).toBool = true := by decide +kernel
 
-instance reuseLayout : WellFormedLayout (fixOut Examples.reuseProg).code where
+instance reuseLayout : WellFormedLayout (fixOut reuseF).code where
   start := 0x1000
   instrSize := fun _ => 16
   instrSize_pos := fun _ => by decide
   no_overflow := by decide +kernel
   unique_labels := by decide +kernel
 
-theorem reuse_good : Good (fixImage Examples.reuseProg (fixOut Examples.reuseProg)) (fixOut Examples.reuseProg).code :=
+theorem reuse_good : Good (fixImage reuseF (fixOut reuseF)) (fixOut reuseF).code :=
   fix_good (fixOut_ok reuse_compiles) (by decide) (by decide +kernel)
 
 /-- **Both iterations' objects of the compiled `reuseProg` share an
 address**: the xor of the two addresses, returned, is 0. -/
-theorem reuse_runs : ∃ t, Star (X64.lts (fixImage Examples.reuseProg (fixOut Examples.reuseProg)))
+theorem reuse_runs : ∃ t, Star (X64.lts (fixImage reuseF (fixOut reuseF)))
     (.wait tinyState []) [.callIn "main" [] [], .retOut 0] t ∧
-      (X64.lts (fixImage Examples.reuseProg (fixOut Examples.reuseProg))).final t :=
+      (X64.lts (fixImage reuseF (fixOut reuseF))).final t :=
   fix_runs reuse_good (n := 95) (sc := [callMain]) (by decide +kernel)
 
 /-! ### Re-entry while an external call is pending -/
 
-theorem callback_compiles : (compile Examples.cbProg (fun _ => none)).toBool = true := by decide +kernel
+theorem callback_compiles : (compile cbF (fun _ => none)).toBool = true := by decide +kernel
 
-instance callbackLayout : WellFormedLayout (fixOut Examples.cbProg).code where
+instance callbackLayout : WellFormedLayout (fixOut cbF).code where
   start := 0x1000
   instrSize := fun _ => 16
   instrSize_pos := fun _ => by decide
   no_overflow := by decide +kernel
   unique_labels := by decide +kernel
 
-theorem callback_good : Good (fixImage Examples.cbProg (fixOut Examples.cbProg)) (fixOut Examples.cbProg).code :=
+theorem callback_good : Good (fixImage cbF (fixOut cbF)) (fixOut cbF).code :=
   fix_good (fixOut_ok callback_compiles) (by decide) (by decide +kernel)
 
 /-- **A callback during a pending external call.** The environment calls
 `cb` at `0x1FF08`, below the pending call's stack pointer. -/
-theorem callback_runs : ∃ t, Star (X64.lts (fixImage Examples.cbProg (fixOut Examples.cbProg)))
+theorem callback_runs : ∃ t, Star (X64.lts (fixImage cbF (fixOut cbF)))
     (.wait tinyState [])
     [.callIn "main" [] [], .extCall "f" [], .callIn "cb" [] [], .retOut 5, .extRet 7 [], .retOut 7] t ∧
-      (X64.lts (fixImage Examples.cbProg (fixOut Examples.cbProg))).final t :=
+      (X64.lts (fixImage cbF (fixOut cbF))).final t :=
   fix_runs callback_good (n := 25) (sc := [callMain, .call "cb" [] 0x1FF08, .ret 7]) (by decide +kernel)
 
 /-! ### Ordered environment accesses -/
@@ -242,25 +266,84 @@ def envAccMain : Func :=
 
 def envAccProg : Prog := { funcs := [("main", envAccMain)], globals := [] }
 
-theorem envAcc_compiles : (compile envAccProg (fun _ => none)).toBool = true := by decide +kernel
+def envAccF : Prog := fixProg envAccProg
 
-instance envAccLayout : WellFormedLayout (fixOut envAccProg).code where
+theorem envAcc_compiles : (compile envAccF (fun _ => none)).toBool = true := by decide +kernel
+
+instance envAccLayout : WellFormedLayout (fixOut envAccF).code where
   start := 0x1000
   instrSize := fun _ => 16
   instrSize_pos := fun _ => by decide
   no_overflow := by decide +kernel
   unique_labels := by decide +kernel
 
-theorem envAcc_good : Good (fixImage envAccProg (fixOut envAccProg)) (fixOut envAccProg).code :=
+theorem envAcc_good : Good (fixImage envAccF (fixOut envAccF)) (fixOut envAccF).code :=
   fix_good (fixOut_ok envAcc_compiles) (by decide) (by decide +kernel)
 
 /-- **The environment's write is seen by its own later read and by the
 unit.** `main`'s object is at `0x1FFC8`; the response of `f` writes 5 there
 and reads 5 back; `main` then returns the byte. -/
-theorem envAccess_runs : ∃ t, Star (X64.lts (fixImage envAccProg (fixOut envAccProg)))
+theorem envAccess_runs : ∃ t, Star (X64.lts (fixImage envAccF (fixOut envAccF)))
     (.wait tinyState [])
     [.callIn "main" [] [], .extCall "f" [0x1FFC8], .extRet 0 [.write 0x1FFC8 5, .read 0x1FFC8 5], .retOut 5] t ∧
-      (X64.lts (fixImage envAccProg (fixOut envAccProg))).final t :=
+      (X64.lts (fixImage envAccF (fixOut envAccF))).final t :=
   fix_runs envAcc_good (n := 28) (sc := [callMain, .ret 0 [.write 0x1FFC8 5, .read 0x1FFC8 5]]) (by decide +kernel)
+
+/-! ### Constant propagation across pointers, lifetimes and callbacks -/
+
+/-- `long main(void) { long k = 3; { char x[8]; char *p = x + (k + 4);
+*p = k * 5; long r = f(); long t = *p; return t + r + k; } }`, with `f`
+external. -/
+def foldMain : Func :=
+  { params := [], exported := true,
+    body := .seq (.assign "k" (.const 3)) (.scope "x" 8
+      (.seq (.ptrAdd "p" (.var "x") (.binop .add (.var "k") (.const 4)))
+      (.seq (.store .u8 (.var "p") (.binop .mul (.var "k") (.const 5)))
+      (.seq (.ext "r" "f" [])
+      (.seq (.load "t" .u8 (.var "p"))
+        (.ret (.binop .add (.binop .add (.var "t") (.var "r")) (.var "k")))))))) }
+
+/-- `long cb(void) { long a = 2; return a * 21; }`, exported. -/
+def foldCb : Func :=
+  { params := [], exported := true, body := .seq (.assign "a" (.const 2)) (.ret (.binop .mul (.var "a") (.const 21))) }
+
+def foldProg : Prog := { funcs := [("main", foldMain), ("cb", foldCb)], globals := [] }
+
+def foldF : Prog := fixProg foldProg
+
+/-- **Constant propagation folded the integer expressions**: the pointer
+offset `k + 4` to 7, the stored `k * 5` to 15, `k` after the external call
+and inside the object's lifetime to 3, and the callback's `a * 21` to 42. So
+the run below goes through folded code. -/
+theorem fold_folded : foldF.funcs.map (fun p => p.2.body) =
+    [.seq (.assign "k" (.const 3)) (.scope "x" 8
+      (.seq (.ptrAdd "p" (.var "x") (.const 7))
+      (.seq (.store .u8 (.var "p") (.const 15))
+      (.seq (.ext "r" "f" [])
+      (.seq (.load "t" .u8 (.var "p"))
+        (.ret (.binop .add (.binop .add (.var "t") (.var "r")) (.const 3)))))))),
+     .seq (.assign "a" (.const 2)) (.ret (.const 42))] := by decide +kernel
+
+theorem fold_compiles : (compile foldF (fun _ => none)).toBool = true := by decide +kernel
+
+instance foldLayout : WellFormedLayout (fixOut foldF).code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+theorem fold_good : Good (fixImage foldF (fixOut foldF)) (fixOut foldF).code :=
+  fix_good (fixOut_ok fold_compiles) (by decide) (by decide +kernel)
+
+/-- **The folded program runs as the source does.** `main` stores 15 at
+`x + 7`, calls `f`; the environment calls `cb` back at `0x1FE08`, which
+returns the folded 42; `f` returns 7; `main` loads the byte back and returns
+`15 + 7 + 3`. -/
+theorem fold_runs : ∃ t, Star (X64.lts (fixImage foldF (fixOut foldF)))
+    (.wait tinyState [])
+    [.callIn "main" [] [], .extCall "f" [], .callIn "cb" [] [], .retOut 42, .extRet 7 [], .retOut 25] t ∧
+      (X64.lts (fixImage foldF (fixOut foldF))).final t :=
+  fix_runs fold_good (n := 63) (sc := [callMain, .call "cb" [] 0x1FE08, .ret 7]) (by decide +kernel)
 
 end VerifiedCC.Spike.CodegenProof

@@ -30,7 +30,12 @@ checks pin the rule down:
   access, so the only step is to `fault`;
 * `callMem_load_stuck`: `call [rax]` with `rax` in the guard and ample
   stack: the load of the target faults in the guard, but through a
-  non-stack operand, so the machine has no step.
+  non-stack operand, so the machine has no step;
+* `callMem32_push_guard`: `call [eax]`, at the 32-bit address size, with
+  the truncated `[eax]` mapped and the full `rsp - 8` in the guard: the
+  return-address push (which uses all of `rsp`) faults in the guard, an
+  implicit stack access at any address size, so the only step is to
+  `fault`.
 -/
 
 set_option linter.unusedVariables false
@@ -433,5 +438,98 @@ theorem callMem_load_stuck (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
     (mapM_none_of (k := 0) (by decide) (by simpa [hr] using hb)) (by rw [hm]; exact tiny_loaded.last)
     (by rw [hr]; decide) ?_
   simp only [hr]
+
+/-! ### `call [eax]`: the implicit push at the 32-bit address size -/
+
+section
+variable [Kraken.Labels] {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineData}
+  {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+/-- `call [B32 + off]` at the 32-bit address size, whose target load (at
+the truncated address `A`) succeeds and whose return-address push (at the
+full `rsp - 8`) reaches an unmapped byte. -/
+theorem wp_callMem32_push_none {B : Reg64} {off A : Nat} {bs : List (BitVec 8)} (hp : I.perms.exec p)
+    (hA : BitVec.zeroExtend 64 (BitVec.ofInt Width.W32.bits
+      ((@BitVec.toAddressSize ⟨.W32⟩ (s.regs.get64 B)).signed + 0 + (Int64.ofNat off).toInt)) = BitVec.ofNat 64 A)
+    (hr : Flat.readBytes (byte s.dmem) A 8 = some bs)
+    (hs : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp - 8).toNat 8 = none)
+    (htop : byte s.dmem (2 ^ 64 - 1) = none)
+    (hf : F (.unmappedStore s.dmem (s.regs.get64 .rsp - 8) 64)) :
+    WpF I F Q (Directive.interp (.instr (.regular .W32 .W64 (.call (.mem (Ad B off))))) s p next jmp) := by
+  simp only [Directive.interp, Instr.interp, WpF, Operation.interp, RelRegOrMem.interp,
+    MachineData.load, MachineData.store, AddrExpr.interp, Ad, ConstExpr.interp!]
+  refine ⟨hp, ?_⟩
+  rw [hA, wp_read]
+  simp only [Width.bytes, loadInt_some hr]
+  have h8 : (Width.W64.bytesv : BitVec 64) = 8 := by decide
+  rw [h8, wp_write]
+  simp only [loadInt_none' hs htop, WpF]
+  exact hf
+end
+
+/-- `call [eax]` (the 32-bit address size) and the `envRet` stub. -/
+def callMem32Code : Code :=
+  [.label "f", .instr (.regular .W32 .W64 (.call (.mem (Ad .rax 0)))), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+
+instance callMem32Layout : WellFormedLayout callMem32Code where
+  start := 0x1000
+  instrSize := fun _ => 16
+  instrSize_pos := fun _ => by decide
+  no_overflow := by decide +kernel
+  unique_labels := by decide +kernel
+
+/-- The address space of `guardImage`, with `callMem32Code`. -/
+def callMem32Image : Image := { guardImage with exe := callMem32Code.toExecutable }
+
+theorem callMem32_k1 : callMem32Code[1]? = some (.instr (.regular .W32 .W64 (.call (.mem (Ad .rax 0))))) := by
+  decide +kernel
+
+theorem callMem32_plain : ¬ Intercepted callMem32Image (callMem32Code.toExecutable.addrOf 1) := by
+  rintro (h | ⟨g, n, hg, -⟩)
+  · have h' : callMem32Code.toExecutable.labels.label? Codegen.envRet = some (callMem32Code.toExecutable.addrOf 1) := h
+    rw [label_at (prog := callMem32Code) (j := 2) (by decide +kernel)] at h'
+    exact addrOf_lt_ne (prog := callMem32Code) (by decide : 1 < 2) (size_pos callMem32_k1) (by decide +kernel)
+      (Option.some.inj h').symm
+  · cases hg
+
+theorem callMem32_perm :
+    callMem32Image.perms.exec ⟨callMem32Code.toExecutable.addrOf 1, callMem32Code.toExecutable.addrOf 2⟩ := by
+  simp only [Image.perms, callMem32Image, guardImage]; decide +kernel
+
+/-- **The same at the 32-bit address size.** `call [eax]`, with `rax`
+holding `0x1_0001FF00`: the target load is at the truncated `0x1FF00`
+(mapped, high in the stack; the full `rax` is unmapped), while the
+return-address push is at the full `rsp - 8`, the last eight bytes of the
+guard. The push faults, the fault is that of the implicit stack access
+(whatever the address size), so the only step is to `fault`. -/
+theorem callMem32_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
+    (hax : d.regs.rax = UInt64.ofNat 0x10001FF00) (hsp : d.regs.rsp = UInt64.ofNat 0x11000) (ctl : List Ctl) :
+    (∀ e t, X64.Step callMem32Image (.run ⟨d, callMem32Code.toExecutable.addrOf 1⟩ ctl) e t → e = none ∧ t = .fault) ∧
+      X64.Step callMem32Image (.run ⟨d, callMem32Code.toExecutable.addrOf 1⟩ ctl) none .fault := by
+  have hA : BitVec.zeroExtend 64 (BitVec.ofInt Width.W32.bits
+      ((@BitVec.toAddressSize ⟨.W32⟩ (d.regs.get64 .rax)).signed + 0 + (Int64.ofNat 0).toInt)) =
+      BitVec.ofNat 64 0x1FF00 := by
+    show BitVec.zeroExtend 64 (BitVec.ofInt Width.W32.bits
+      ((@BitVec.toAddressSize ⟨.W32⟩ d.regs.rax.toBitVec).signed + 0 + (Int64.ofNat 0).toInt)) = _
+    rw [hax]; decide
+  have hs : d.regs.get64 .rsp - 8 = BitVec.ofNat 64 0x10FF8 := by
+    show d.regs.rsp.toBitVec - 8 = _; rw [hsp]; rfl
+  have hs' : (d.regs.get64 .rsp - 8).toNat = 0x10FF8 := by rw [hs]; rfl
+  have hb : byte d.dmem 0x10FF8 = none := by rw [hm]; exact tiny_loaded.guard _ (by decide) (by decide)
+  have hsome : ∀ a, 0x11000 ≤ a → a < 0x20000 → (byte d.dmem a).isSome := fun a h1 h2 => by
+    rw [hm]; exact tiny_loaded.stack a h1 h2
+  obtain ⟨bs, hbs⟩ : ∃ bs, Flat.readBytes (byte d.dmem) 0x1FF00 8 = some bs :=
+    Option.isSome_iff_exists.mp (readBytes_isSome fun j hj => hsome _ (by omega) (by omega))
+  refine only_fault_of (F := fun f => f = .unmappedStore d.dmem (d.regs.get64 .rsp - 8) 64) rfl callMem32_k1 rfl
+    callMem32_plain (fun f hf => ?_) ctl ?_
+  · subst hf
+    refine ⟨?_, .inr ?_⟩
+    · simp only [GuardFault]
+      exact firstUnmapped_base (I := callMem32Image) (by decide) (by rw [hs']; exact hb)
+        (by rw [hs']; simp [callMem32Image, guardImage])
+    · simp only [ImplicitStackFault]; rfl
+  · letI := callMem32Code.toExecutable.labels
+    exact wp_callMem32_push_none callMem32_perm hA hbs
+      (mapM_none_of (k := 0) (by decide) (by rw [hs']; simpa using hb)) (by rw [hm]; exact tiny_loaded.last) rfl
 
 end VerifiedCC.Spike.CodegenProof

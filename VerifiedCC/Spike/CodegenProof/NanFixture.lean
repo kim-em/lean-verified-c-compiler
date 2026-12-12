@@ -27,8 +27,6 @@ open Kraken (WellFormedLayout)
 /-- The NaN fixture after constant propagation. -/
 def nanFolded : Prog := ConstProp.transfProg Examples.nanFM Examples.nanProg
 
-deriving instance DecidableEq for VerifiedCC.Spike.Expr, VerifiedCC.Spike.Stmt
-
 /-- Folding left no floating-point operation: `main` is
 `x = nanA; return nanA`. -/
 theorem nan_folded_noFop : nanFolded.funcs.map (fun p => p.2.body) =

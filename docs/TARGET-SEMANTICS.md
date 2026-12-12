@@ -103,8 +103,9 @@ Steps:
 
   where a memory operand is on the stack when its base is `rsp` and it has
   no index (any displacement); or the fault is that of the instruction's
-  implicit stack access (`ImplicitStackFault`), at the 64-bit address size
-  and whatever the explicit operand:
+  implicit stack access (`ImplicitStackFault`), at any address size and
+  whatever the explicit operand (the implicit access uses all of `rsp`; the
+  address size governs only the explicit operand):
   - `push` of `n` bytes: an unmapped store at `rsp - n`;
   - `call`: an unmapped store at `rsp - 8` (the return address);
   - `pop`: an unmapped load at `rsp`;
