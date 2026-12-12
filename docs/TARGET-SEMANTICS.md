@@ -56,6 +56,10 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   `s₀.data.dmem`, and `codeHi < 2^64`.
 - **Guard:** no byte of `[guardLo, stackLo)` is mapped.
 - **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
+- **Code outside the guard and stack:** `[codeLo, codeHi)` and
+  `[guardLo, top)` are disjoint (`codeHi ≤ guardLo` or `top ≤ codeLo`), so
+  execute permission never covers a guard byte and no stack access is
+  excused as exhaustion at an address the image maps as code.
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
   around the address space).
 

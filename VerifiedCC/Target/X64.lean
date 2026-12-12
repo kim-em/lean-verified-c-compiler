@@ -52,8 +52,8 @@ step at an address holding only labels returns the same state.
 
 The loader assumption `Loaded` lists what the semantics assumes of the
 initial state: the code range is not mapped as data, the guard is
-unmapped, the stack is mapped, the last byte of the address space is
-unmapped. No step maps a byte (`Target/Loaded.lean`), so code and data stay
+unmapped, the stack is mapped, the code range is disjoint from the guard
+and the stack, the last byte of the address space is unmapped. No step maps a byte (`Target/Loaded.lean`), so code and data stay
 disjoint.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
@@ -106,8 +106,10 @@ def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
 the initial machine state `s₀`, which the loader establishes: the code is
 not data (no byte of `[codeLo, codeHi)` is mapped), the guard
 `[guardLo, stackLo)` is unmapped, the stack `[stackLo, top)` is mapped, the
-last byte of the address space is unmapped, and the code and the stack lie
-below `2 ^ 64`. Nothing maps a byte later (`Step.unmapped` in
+code lies outside the guard and the stack (`[codeLo, codeHi)` and
+`[guardLo, top)` are disjoint, so no instruction is fetched from the
+guard), the last byte of the address space is unmapped, and the code and
+the stack lie below `2 ^ 64`. Nothing maps a byte later (`Step.unmapped` in
 `Target/Loaded.lean`), so the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   code : ∀ a, I.codeLo ≤ a → a < I.codeHi → byte s₀.data.dmem a = none
@@ -116,6 +118,7 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   stack : ∀ a, I.stackLo ≤ a → a < I.top → (byte s₀.data.dmem a).isSome
   top : I.top < 2 ^ 64
   last : byte s₀.data.dmem (2 ^ 64 - 1) = none
+  codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
 
 def ReadsOK (m : DataMem) (r : Reads) : Prop := ∀ av ∈ r, byte m av.1 = some av.2
 
