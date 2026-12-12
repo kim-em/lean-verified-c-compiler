@@ -11,11 +11,18 @@
 # take part; any other workload is listed as excluded, and with --targets an
 # excluded workload is a failure (a workload cannot drop out silently).
 #
-# --targets evaluates the PLAN's thresholds, with BASE taken to be gcc -O1:
+# --targets evaluates the PLAN's thresholds against BASE, which must be the
+# pinned gcc -O1 baseline:
 #   runtime: geomean <= 1.15 and every workload <= 2.0       (hard)
 #   code size: geomean of total loadable size <= 1.25        (soft: reported)
 #   compile time of sqlite3.c <= 3.0                         (hard)
-# and exits 1 if a hard target fails. See docs/BENCHMARKS.md.
+# It exits 1 if a hard target fails. A verdict is given only for
+# protocol-grade inputs (see protocol_problems below): target mode, the
+# pinned repetitions, the full workload set, a quiet pinned host, no noisy
+# workload, BASE built by the pinned GCC with exactly -O1 and NEW with the
+# same flags on the same host. Otherwise the targets are reported for
+# information only and the exit status is 2. Without --targets the ratios
+# of any two results files are reported. See docs/BENCHMARKS.md.
 
 import argparse
 import json
@@ -28,6 +35,13 @@ SIZE_GEOMEAN_SOFT = 1.25
 COMPILE_TIME_MAX = 3.0
 NOISY_SPREAD = 0.05
 
+# The pinned protocol (docs/BENCHMARKS.md).
+PROTOCOL_VERSION = 2
+PINNED_GCC = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
+PINNED_CPU = "AMD EPYC 9R14"
+PINNED_REPS, PINNED_WARMUP, PINNED_COMPILE_REPS = 5, 1, 3
+HOST_KEYS = ("machine", "cpu_model", "kernel", "os", "libc")
+
 SIZE_METRICS = [("exe", "load_memsz", "total loadable (PT_LOAD memsz)"),
                 ("exe", "text", "exe .text+exec"),
                 ("exe", "rodata", "exe .rodata"),
@@ -36,7 +50,60 @@ SIZE_METRICS = [("exe", "load_memsz", "total loadable (PT_LOAD memsz)"),
 
 
 def geomean(xs):
-    return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else float("nan")
+    """The geometric mean, or None for no values (JSON null, never NaN)."""
+    return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else None
+
+
+def rnd(x, n=4):
+    return None if x is None else round(x, n)
+
+
+def fmt(x, w=7, p=3):
+    return f"{'-':>{w}}" if x is None else f"{x:{w}.{p}f}"
+
+
+def protocol_problems(base, new):
+    """Why BASE and NEW are not a protocol-grade pair (empty if they are)."""
+    probs = []
+    for h, d in (("BASE", base), ("NEW", new)):
+        p, host = d.get("protocol", {}), d.get("host", {})
+        if p.get("version") != PROTOCOL_VERSION:
+            probs.append(f"{h}: protocol version {p.get('version')!r}, not {PROTOCOL_VERSION}")
+        if p.get("mode") != "target":
+            probs.append(f"{h}: mode {p.get('mode')!r}, not 'target' (CoreMark under its run rules)")
+        if (p.get("reps"), p.get("warmup")) != (PINNED_REPS, PINNED_WARMUP):
+            probs.append(f"{h}: {p.get('reps')} reps / {p.get('warmup')} warm-up, "
+                         f"not {PINNED_REPS} / {PINNED_WARMUP}")
+        if p.get("size_only") is not False:
+            probs.append(f"{h}: sizes only, not timed")
+        if p.get("workloads") != "all":
+            probs.append(f"{h}: not the full workload set")
+        if p.get("compile_reps") != PINNED_COMPILE_REPS or p.get("compile_input") is not None:
+            probs.append(f"{h}: compile-time experiment is not the pinned sqlite3.c x{PINNED_COMPILE_REPS}")
+        if p.get("manifest") != "tests/MANIFEST":
+            probs.append(f"{h}: inputs verified against {p.get('manifest')!r}, not tests/MANIFEST")
+        if host.get("pinned_cpu") is None:
+            probs.append(f"{h}: not pinned to a CPU")
+        if not str(host.get("cpu_model", "")).startswith(PINNED_CPU):
+            probs.append(f"{h}: host CPU {host.get('cpu_model')!r} is not the pinned {PINNED_CPU}")
+        la = host.get("loadavg_start", [99]) + host.get("loadavg_end", [99])
+        if max(la) > 1.0:
+            probs.append(f"{h}: host not idle (load average up to {max(la):.1f})")
+        noisy = [n for n, w in d.get("workloads", {}).items()
+                 if w.get("runtime", {}).get("rel_spread", 0) > NOISY_SPREAD]
+        if noisy:
+            probs.append(f"{h}: noisy workloads: {', '.join(noisy)}")
+    if base.get("cc_version") != PINNED_GCC:
+        probs.append(f"BASE: compiler {base.get('cc_version')!r}, not the pinned {PINNED_GCC!r}")
+    if base.get("cflags") != ["-O1"] or base.get("ldflags"):
+        probs.append(f"BASE: flags {base.get('cflags')} {base.get('ldflags')}, not exactly -O1")
+    if new.get("cflags") != base.get("cflags") or new.get("ldflags") != base.get("ldflags"):
+        probs.append("NEW: flags differ from BASE's")
+    bh, nh = base.get("host", {}), new.get("host", {})
+    diff = [k for k in HOST_KEYS if bh.get(k) != nh.get(k)]
+    if diff:
+        probs.append(f"BASE and NEW measured on different hosts ({', '.join(diff)} differ)")
+    return probs
 
 
 def load(path):
@@ -80,6 +147,8 @@ def main():
             why = "not timed in " + ("BASE" if "runtime" not in b else "NEW")
         elif b.get("check") not in ("ok", "recorded") or w.get("check") not in ("ok", "recorded"):
             why = "output not checked"
+        elif b.get("args") != w.get("args") or b.get("build_id") != w.get("build_id"):
+            why = "different run arguments or build (e.g. smoke against target mode)"
         if why:
             out["excluded"][n] = why
             print(f"{n:22} {'-':>9} {'-':>9} {'-':>7}  excluded: {why}")
@@ -95,10 +164,11 @@ def main():
         out["runtime"][n] = dict(base=rb, new=rn, ratio=round(r, 4))
         print(f"{n:22} {rb:9.4f} {rn:9.4f} {r:7.3f}  {'; '.join(notes)}")
     gm = geomean(timed)
-    worst = max(timed) if timed else float("nan")
-    out["runtime_geomean"] = round(gm, 4)
-    out["runtime_worst"] = round(worst, 4)
-    print(f"{'runtime geomean':22} {'':9} {'':9} {gm:7.3f}  over {len(timed)} workloads; worst {worst:.3f}")
+    worst = max(timed) if timed else None
+    out["runtime_geomean"] = rnd(gm)
+    out["runtime_worst"] = rnd(worst)
+    print(f"{'runtime geomean':22} {'':9} {'':9} {fmt(gm)}  over {len(timed)} workloads; "
+          f"worst {fmt(worst, 0)}")
 
     print("\ncode size (one entry per distinct build):")
     seen = {}
@@ -127,8 +197,8 @@ def main():
                 row.append(f" {'-':>16}")
         print(f"{n:22}{''.join(row)}")
     gms = {m: geomean(v) for m, v in per_metric.items()}
-    print(f"{'geomean':22}" + "".join(f" {gms[m]:16.3f}" for m in SIZE_METRICS))
-    out["size_geomean"] = {f"{m[0]}.{m[1]}": round(g, 4) for m, g in gms.items()}
+    print(f"{'geomean':22}" + "".join(f" {fmt(gms[m], 16)}" for m in SIZE_METRICS))
+    out["size_geomean"] = {f"{m[0]}.{m[1]}": rnd(g) for m, g in gms.items()}
 
     ct = None
     cb, cn = base.get("compile_time", {}), new.get("compile_time", {})
@@ -147,25 +217,43 @@ def main():
 
     status = 0
     if a.targets:
-        print("\ntargets (BASE is taken to be gcc -O1):")
+        probs = protocol_problems(base, new)
+        out["protocol_problems"] = probs
+        sg = gms[SIZE_METRICS[0]]
         checks = [
-            ("runtime geomean <= 1.15", timed and gm <= RUNTIME_GEOMEAN_MAX, True),
-            ("every workload <= 2.0x", timed and worst <= RUNTIME_WORST_MAX, True),
+            ("runtime geomean <= 1.15", gm is not None and gm <= RUNTIME_GEOMEAN_MAX, True),
+            ("every workload <= 2.0x", worst is not None and worst <= RUNTIME_WORST_MAX, True),
             ("no excluded workloads", not out["excluded"], True),
             ("compile time sqlite3.c <= 3.0x", ct is not None and ct <= COMPILE_TIME_MAX, True),
-            ("total loadable size geomean <= 1.25 (soft)",
-             gms[SIZE_METRICS[0]] <= SIZE_GEOMEAN_SOFT, False),
+            ("total loadable size geomean <= 1.25 (soft)", sg is not None and sg <= SIZE_GEOMEAN_SOFT, False),
         ]
+        if probs:
+            print("\ntargets: NO VERDICT: the inputs are not protocol-grade (docs/BENCHMARKS.md):")
+            for p in probs:
+                print(f"  - {p}")
+            print("informal evaluation only:")
+        else:
+            print("\ntargets (BASE is the pinned gcc -O1 baseline):")
         out["targets"] = {}
+        hard_ok = True
         for desc, ok, hard in checks:
             ok = bool(ok)
             out["targets"][desc] = ok
-            print(f"  {'PASS' if ok else 'FAIL'}  {desc}")
+            if probs:
+                print(f"  {'met' if ok else 'NOT MET':7}  {desc}")
+            else:
+                print(f"  {'PASS' if ok else 'FAIL'}  {desc}")
             if hard and not ok:
-                status = 1
+                hard_ok = False
+        if probs:
+            out["targets_verdict"] = "no verdict (inputs not protocol-grade)"
+            status = 2
+        else:
+            out["targets_verdict"] = "pass" if hard_ok else "fail"
+            status = 0 if hard_ok else 1
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
-            json.dump(out, f, indent=1)
+            json.dump(out, f, indent=1, allow_nan=False)
             f.write("\n")
     return status
 

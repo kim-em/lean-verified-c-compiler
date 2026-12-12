@@ -4,7 +4,7 @@
  * bench/embench/support.h: this repository's own harness interface for the
  * selected Embench-IoT workloads (see tests/MANIFEST, record embench-iot).
  * It declares the entry points each workload defines and the small
- * array-backed heap and random-number functions the workloads call. It is
+ * heap and random-number functions the workloads call. It is
  * written against the call interface only; Embench's own (GPL) support
  * files are not used.
  */

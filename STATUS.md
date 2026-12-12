@@ -6,7 +6,12 @@
 
 ## Milestones complete
 
-None yet. Milestone 1 (skeleton and boundaries) completes with this PR; milestone 2 (the memory-bridge spike) is in progress, except for its Kraken step.
+None yet. Milestone 1 (skeleton and boundaries) is complete except for
+the pinned-machine nightly benchmark runner, which waits on a decision by
+the human (registering a self-hosted runner on the pinned machine is a
+runner-security decision; see `docs/BENCHMARKS.md`, *Nightly runs*).
+Milestone 2 (the memory-bridge spike) is in progress, except for its
+Kraken step.
 
 ## Available
 
@@ -23,6 +28,10 @@ None yet. Milestone 1 (skeleton and boundaries) completes with this PR; mileston
   program type and printer (asm) is on your `main`, open a `cross-repo`
   issue here naming the module and commit, and the adapter will be written
   on this side.
+- *(milestone 1)* The benchmark protocol (`docs/BENCHMARKS.md`, `bench/`):
+  `bench/fetch.sh`, `bench/run.sh` and `bench/compare.py`; gcc baselines
+  measurable now, by hand. `compare.py --targets` gives a verdict only for
+  protocol-grade results (target mode, quiet pinned host).
 
 ## Waiting on
 
@@ -33,7 +42,10 @@ None yet. Milestone 1 (skeleton and boundaries) completes with this PR; mileston
 - `lean-x86-64-asm`: instructions, program structure, frames and calls
   (its milestones 3–5), for milestone 3.
 
-- The benchmark protocol (`docs/BENCHMARKS.md`, `bench/`): gcc baselines measurable now.
+- The human: whether and how to register a self-hosted GitHub Actions
+  runner on the pinned benchmark machine (runner security). Needed for the
+  nightly benchmark runs of milestone 1, and then for a quiet-host
+  `gcc -O1` baseline under the protocol.
 
 ## Notes for consumers
 

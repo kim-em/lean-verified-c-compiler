@@ -25,9 +25,13 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench"))
+# Absolute, because every compile and run happens in a build directory.
+CACHE = os.path.abspath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
 EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
 SCHEMA = "lvcc-bench-results/1"
+# The measurement protocol's version (docs/BENCHMARKS.md). compare.py
+# --targets accepts only results recorded under this version in target mode.
+PROTOCOL_VERSION = 2
 
 # ---------------------------------------------------------------------------
 # The workload table (pinned; see docs/BENCHMARKS.md).
@@ -51,12 +55,26 @@ CM_SRCS = [("cache", f"{CM}/{f}") for f in
            ["core_list_join.c", "core_main.c", "core_matrix.c",
             "core_state.c", "core_util.c", "posix/core_portme.c"]]
 CM_INCS = [("cache", CM), ("cache", f"{CM}/posix")]
+# Smoke mode: a short run. CoreMark reports it as too short for a valid
+# result ("Must execute for at least 10 secs"), which is accepted here.
 CM_ITERATIONS = 20000
 CM_CHECK = {
     "require": [r"(?m)^CoreMark Size    : 666$",
                 r"(?m)^\[0\]crclist       : 0x[0-9a-f]{4}$"],
     "forbid": [r"\]ERROR!", r"Cannot validate operation"],
 }
+# Target mode: CoreMark under its run rules (README.md "Run Rules"): the
+# performance run and the validation run both last at least 10 s (CoreMark
+# checks this itself), and both must end with CoreMark's own verdict
+# "Correct operation validated." with no error of any kind.
+CM_RULES_ITERATIONS = 400000
+CM_RULES_CHECK = {
+    "require": [r"(?m)^CoreMark Size    : 666$",
+                r"(?m)^\[0\]crclist       : 0x[0-9a-f]{4}$",
+                r"(?m)^Correct operation validated\."],
+    "forbid": [r"ERROR!", r"Errors detected", r"Cannot validate operation"],
+}
+CM_CRCFINAL = r"(?m)^\[0\]crcfinal      : (0x[0-9a-f]{4})$"
 
 EMB = "embench-iot/src"
 EMB_HARNESS = [("repo", "bench/embench/harness.c")]
@@ -88,7 +106,7 @@ WORKLOADS = [
          srcs=CM_SRCS, incs=CM_INCS, defs=["-DPERFORMANCE_RUN=1"],
          flags_str=True, libs=["-lrt"],
          args=["0x0", "0x0", "0x66", str(CM_ITERATIONS), "7", "1", "2000"],
-         check=dict(CM_CHECK, value=r"(?m)^\[0\]crcfinal      : (0x[0-9a-f]{4})$"),
+         check=dict(CM_CHECK, value=CM_CRCFINAL),
          validate=dict(defs=["-DVALIDATION_RUN=1"],
                        args=["0x3415", "0x3415", "0x66", "2000", "7", "1", "2000"],
                        check=CM_CHECK)),
@@ -140,6 +158,20 @@ WORKLOADS = [
     dict(name="lua-objects", suite="Lua", record="lua", **LUA,
          args=[("repo", "bench/lua/objects.lua"), "2"], check=dict(value="sha256")),
 ]
+
+
+def target_mode(w):
+    """The workload as measured in target mode (only CoreMark differs)."""
+    if w["name"] != "coremark":
+        return w
+    it = str(CM_RULES_ITERATIONS)
+    return dict(w, expected_key="coremark@target",
+                args=["0x0", "0x0", "0x66", it, "7", "1", "2000"],
+                check=dict(CM_RULES_CHECK, value=CM_CRCFINAL),
+                validate=dict(defs=["-DVALIDATION_RUN=1"],
+                              args=["0x3415", "0x3415", "0x66", it, "7", "1", "2000"],
+                              check=CM_RULES_CHECK))
+
 
 # The compile-time measurement (PLAN Testing 9): sqlite3.c to an object.
 COMPILE_TIME = dict(name="sqlite3.c", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
@@ -230,8 +262,9 @@ def load_expected():
 def save_expected(exp):
     lines = ["# bench/expected.tsv: expected check values for bench/run.py, one per",
              "# workload: <workload> TAB <value>. The value is the sha256 of stdout or the",
-             "# string extracted by the workload's check regex. Recorded with gcc -O0 and",
-             "# confirmed identical under gcc -O1 (see docs/BENCHMARKS.md).",
+             "# string extracted by the workload's check regex (the key is the workload, or",
+             "# workload@mode where a mode changes the run). Each was recorded with gcc -O0",
+             "# or -O1 and confirmed identical under the other (see docs/BENCHMARKS.md).",
              "# SPDX-License-Identifier: Apache-2.0"]
     lines += [f"{k}\t{v}" for k, v in sorted(exp.items())]
     with open(EXPECTED, "w", encoding="utf-8") as f:
@@ -265,6 +298,10 @@ class Bench:
     def __init__(self, a):
         self.a = a
         self.cc = shlex.split(a.cc)
+        # Builds run in their own directories, so a compiler given by a
+        # relative path is resolved against the caller's directory now.
+        if "/" in self.cc[0]:
+            self.cc[0] = os.path.abspath(self.cc[0])
         self.cflags = a.cflags
         self.ldflags = shlex.split(a.ldflags)
         self.build_root = os.path.join(CACHE, "build", a.tag)
@@ -339,14 +376,15 @@ class Bench:
             if not m:
                 raise Failure(f"{w['name']}: output lacks /{v}/\n{tail(stdout_path)}")
             got = m.group(1)
-        want = self.expected.get(w["name"])
+        key = w.get("expected_key", w["name"])
+        want = self.expected.get(key)
         if want is None:
             if self.a.update_expected:
-                self.expected[w["name"]] = got
+                self.expected[key] = got
                 self.expected_dirty = True
                 self.log(f"  recorded expected value {got}")
                 return "recorded"
-            raise Failure(f"{w['name']}: no expected value in bench/expected.tsv (observed {got}); "
+            raise Failure(f"{w['name']}: no expected value {key} in bench/expected.tsv (observed {got}); "
                           "rerun with --update-expected to record it")
         if got != want:
             raise Failure(f"{w['name']}: WRONG OUTPUT: check value {got}, expected {want}")
@@ -412,32 +450,79 @@ class Bench:
                  f"exe load {size['exe']['load_memsz']}  obj text {size['obj']['text']}")
         return res
 
+    def time_report_supported(self):
+        """Whether the compiler writes lean-cc's --time-report JSON lines."""
+        rep = os.path.join(self.outdir, "probe.jsonl")
+        try:
+            subprocess.run(self.cc + [f"--time-report={rep}", "--version"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=60)
+            with open(rep, encoding="utf-8") as f:
+                return isinstance(json.loads(f.readline()).get("passes"), list)
+        except (OSError, ValueError, subprocess.TimeoutExpired, AttributeError):
+            return False
+        finally:
+            if os.path.exists(rep):
+                os.unlink(rep)
+
     def compile_time(self):
         c = COMPILE_TIME
-        self.log(f"== compile time: {c['name']} x{self.a.compile_reps}")
+        name = self.a.compile_input or c["name"]
+        self.log(f"== compile time: {name} x{self.a.compile_reps}")
         bdir = os.path.join(self.build_root, "compile-time")
         shutil.rmtree(bdir, ignore_errors=True)
         os.makedirs(bdir)
-        obj = os.path.join(bdir, "sqlite3.o")
-        cmd = self.compile_cmd(c["src"], obj, c)
+        obj = os.path.join(bdir, "sqlite3.o" if not self.a.compile_input else "input.o")
+        if self.a.compile_input:
+            # Testing only (--compile-input): one compiler argument instead
+            # of sqlite3.c and its includes and defines.
+            cmd = self.cc + self.cflags + ["-c", self.a.compile_input, "-o", obj]
+        else:
+            cmd = self.compile_cmd(c["src"], obj, c)
         log = os.path.join(bdir, "compile.log")
-        walls, rsss = [], []
+        report = os.path.join(bdir, "time-report.jsonl")
+        per_pass = self.time_report_supported()
+        walls, rsss, records = [], [], []
         for _ in range(self.a.compile_reps):
-            if os.path.exists(obj):
-                os.unlink(obj)
-            wall, _, rss, rc = run_timed(cmd, log, log, bdir)
+            for f in (obj, report):
+                if os.path.exists(f):
+                    os.unlink(f)
+            wall, _, rss, rc = run_timed(cmd + ([f"--time-report={report}"] if per_pass else []),
+                                         log, log, bdir)
             if rc != 0:
                 raise Failure(f"compile failed ({rc}): {shlex.join(cmd)}\n{tail(log)}")
             walls.append(wall)
             rsss.append(rss)
+            if per_pass:
+                try:
+                    with open(report, encoding="utf-8") as f:
+                        lines = f.read().splitlines()
+                    r = json.loads(lines[-1])
+                    records.append(dict(passes=[dict(name=p["pass"], ns=int(p["ns"]))
+                                                for p in r["passes"]],
+                                        peak_rss_kb=int(r["peak_rss_kb"])))
+                except (OSError, ValueError, IndexError, KeyError, TypeError) as e:
+                    raise Failure(f"compile time: unreadable --time-report output {report}: {e}")
         med = statistics.median(walls)
         self.log(f"  median {med:.3f}s  peak rss {max(rsss)} KiB")
-        return {c["name"]: dict(command=[os.path.basename(x) if x.startswith(CACHE)
-                                         else x.replace(CACHE, "$BENCH_CACHE").replace(REPO, "<repo>")
-                                         for x in cmd],
-                                median=round(med, 4), min=round(min(walls), 4),
-                                max=round(max(walls), 4), samples=[round(x, 4) for x in walls],
-                                max_rss_kib=max(rsss), per_pass="TODO: lean-cc per-pass timings")}
+        if per_pass:
+            order = list(dict.fromkeys(p["name"] for r in records for p in r["passes"]))
+            pp = dict(source="--time-report", reps=records,
+                      median_ns={n: int(statistics.median(
+                          [sum(p["ns"] for p in r["passes"] if p["name"] == n) for r in records]))
+                          for n in order},
+                      peak_rss_kb=max(r["peak_rss_kb"] for r in records))
+        else:
+            pp = None
+        res = dict(command=[os.path.basename(x) if x.startswith(CACHE)
+                            else x.replace(CACHE, "$BENCH_CACHE").replace(REPO, "<repo>")
+                            for x in cmd],
+                   median=round(med, 4), min=round(min(walls), 4),
+                   max=round(max(walls), 4), samples=[round(x, 4) for x in walls],
+                   max_rss_kib=max(rsss), per_pass=pp)
+        if pp is None:
+            res["per_pass_note"] = "the compiler does not support --time-report"
+        return {name: res}
 
 
 def host_info(cpu):
@@ -477,9 +562,20 @@ def main():
     ap.add_argument("--warmup", type=int, default=1, help="untimed runs first (default 1)")
     ap.add_argument("--cpu", type=int, default=8, help="CPU to pin to (default 8; -1: no pinning)")
     ap.add_argument("--workloads", help="comma-separated subset (default: all)")
-    ap.add_argument("--size-only", action="store_true", help="build and measure size; do not time")
+    ap.add_argument("--mode", choices=["target", "smoke"], default="target",
+                    help="target (default): the protocol, with CoreMark under its run rules "
+                         "(at least 10 s per run); smoke: a short CoreMark run, for checking "
+                         "the harness only. compare.py --targets accepts only target mode")
+    ap.add_argument("--size-only", action="store_true",
+                    help="build and measure size; do not time (skips the compile-time experiment)")
     ap.add_argument("--compile-reps", type=int, default=3,
                     help="repetitions of the sqlite3.c compile-time measurement (0: skip)")
+    ap.add_argument("--compile-time-only", action="store_true",
+                    help="run only the compile-time experiment, no workloads")
+    ap.add_argument("--compile-input",
+                    help="testing: in the compile-time experiment, compile this one compiler "
+                         "argument (e.g. --compile-input=--fixture=two-unit/a for lean-cc) "
+                         "instead of sqlite3.c; the result is not protocol-grade")
     ap.add_argument("--update-expected", action="store_true",
                     help="record missing entries of bench/expected.tsv from this run")
     ap.add_argument("--list", action="store_true", help="list workloads and exit")
@@ -494,15 +590,22 @@ def main():
     if not a.tag:
         a.tag = re.sub(r"[^A-Za-z0-9.+-]+", "_",
                        os.path.basename(shlex.split(a.cc)[0]) + "".join(extra)) or "cc"
+    if a.compile_time_only and a.workloads:
+        ap.error("--compile-time-only and --workloads are exclusive")
+    if a.compile_time_only and (a.size_only or a.compile_reps < 1):
+        ap.error("--compile-time-only needs the compile-time experiment "
+                 "(not --size-only or --compile-reps 0)")
     if a.cpu >= 0:
         os.sched_setaffinity(0, {a.cpu})
-    sel = WORKLOADS
-    if a.workloads:
+    sel = [target_mode(w) for w in WORKLOADS] if a.mode == "target" else WORKLOADS
+    if a.compile_time_only:
+        sel = []
+    elif a.workloads:
         names = a.workloads.split(",")
         unknown = set(names) - {w["name"] for w in WORKLOADS}
         if unknown:
             ap.error(f"unknown workloads: {', '.join(sorted(unknown))}")
-        sel = [w for w in WORKLOADS if w["name"] in names]
+        sel = [w for w in sel if w["name"] in names]
 
     b = Bench(a)
     try:
@@ -513,10 +616,18 @@ def main():
     results = dict(
         schema=SCHEMA, tag=a.tag,
         date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        cc=a.cc, cc_version=ver[0] if ver else "unknown", cflags=a.cflags, ldflags=b.ldflags,
+        cc=a.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else "unknown",
+        cflags=a.cflags, ldflags=b.ldflags,
         host=host_info(a.cpu if a.cpu >= 0 else None),
-        protocol=dict(metric="wall-clock seconds of the whole process", statistic="median",
+        protocol=dict(version=PROTOCOL_VERSION, mode=a.mode,
+                      metric="wall-clock seconds of the whole process", statistic="median",
                       reps=a.reps, warmup=a.warmup, size_only=a.size_only,
+                      workloads="all" if not (a.workloads or a.compile_time_only)
+                      else [w["name"] for w in sel],
+                      compile_reps=a.compile_reps, compile_input=a.compile_input,
+                      # run.sh verified the inputs against this manifest
+                      # (BENCH_MANIFEST overrides it only in the tests).
+                      manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
     failed = False
@@ -527,7 +638,9 @@ def main():
             failed = True
             results["failures"][w["name"]] = str(e).splitlines()[0]
             print(f"  FAILED: {e}", file=sys.stderr, flush=True)
-    if a.compile_reps > 0 and not a.workloads:
+    # The compile-time experiment belongs to a full run; --size-only and a
+    # --workloads subset skip it.
+    if a.compile_reps > 0 and not a.size_only and (a.compile_time_only or not a.workloads):
         try:
             results["compile_time"] = b.compile_time()
         except Failure as e:

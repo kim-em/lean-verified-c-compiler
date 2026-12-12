@@ -16,7 +16,7 @@ bg-binarytrees                 -         -       -  excluded: not timed in NEW
 sqlite-speedtest1              -         -       -  excluded: not timed in NEW
 lua-tables                     -         -       -  excluded: not timed in NEW
 lua-objects                    -         -       -  excluded: not timed in NEW
-runtime geomean                                nan  over 0 workloads; worst nan
+runtime geomean                                  -  over 0 workloads; worst -
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata

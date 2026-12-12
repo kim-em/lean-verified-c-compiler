@@ -27,10 +27,15 @@
 #                          sha256 is <sha256>
 #       unpack:            (*) "<dest>": extract the fetched archive <dest>
 #                          (.tar.gz or .zip) into a fresh directory
-#                          .cache/bench/<name>/unpacked/
-#       select:            (*) "<sha256> <path>": a file used from the
-#                          unpacked archive, relative to unpacked/; fetch.sh
-#                          verifies its sha256 after unpacking
+#                          .cache/bench/<name>/unpacked/. fetch.sh
+#                          re-extracts the (checksummed) archives on every
+#                          run, including --verify-only, and refuses unless
+#                          the cached tree is identical to the extraction,
+#                          so every extracted file used is verified
+#       select:            (*) "<sha256> <path>": a file from the unpacked
+#                          archive, relative to unpacked/, whose sha256 is
+#                          also recorded (licence files, main sources);
+#                          fetch.sh verifies it after unpacking
 #       note:              (*) free text
 #   - <dest> and <path> are relative paths without "..".
 #
@@ -65,7 +70,7 @@ licence: MIT AND Apache-2.0 (per workload, see below)
 licence-evidence: per-file SPDX-License-Identifier headers at the revision: src/md5sum/md5.c "MIT" (also "Licensed under MIT" in its header comment, origin gist.github.com/creationix/4710780); src/tarfind/tarfind.c "MIT"; src/depthconv/depthconv.c "Apache-2.0". The repository's COPYING is GPL-3.0 and every other workload and every support file (support/*, examples/*/boardsupport.*) at this revision is SPDX "GPL-3.0-or-later"; none of those is fetched.
 redistributed: nothing; fetched at test time by bench/fetch.sh
 used-by: bench/run.py workloads "embench-md5sum", "embench-tarfind", "embench-depthconv"
-note: Only the three permissively licensed workloads are selected. They are linked with this repository's own harness (bench/embench/support.h, bench/embench/harness.c, MIT, original work written against the call interface the workloads use), not with Embench's GPL support files.
+note: Only the three permissively licensed workloads are selected. They are linked with this repository's own harness (bench/embench/support.h, bench/embench/harness.c, Apache-2.0, original work written against the call interface the workloads use), not with Embench's GPL support files.
 note: The embench-1.0 tag (0466a18e) was considered and rejected: every workload in it is GPL-3.0-or-later.
 fetch: 3c3099e7c092d71a81f14eae5322365afdb2aae1f3d84ff23a41e4ec0b74176a COPYING https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/COPYING
 fetch: 59c2d7bb48faae3cf16dbd3330800dc544e86c1562ec3bebbcb177a6e761c3cf src/md5sum/md5.c https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/src/md5sum/md5.c
@@ -129,6 +134,7 @@ licence: MIT
 licence-evidence: lua-5.4.9/doc/readme.html section "License" (MIT licence text, "Copyright 1994-2026 Lua.org, PUC-Rio"); copyright notice at the end of lua-5.4.9/src/lua.h.
 redistributed: nothing; fetched at test time by bench/fetch.sh
 used-by: bench/run.py workloads "lua-*" (the interpreter is built from src/*.c except luac.c; the Lua scripts run are this repository's own bench/lua/*.lua)
+note: The build uses 33 src/*.c files and the headers beside them; all are verified by re-extraction from the checksummed tarball (see "unpack" above), not only the two selected files.
 note: lua.org publishes the sha256 of the tarball on https://www.lua.org/ftp/; it matches.
 fetch: 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6 lua-5.4.9.tar.gz https://www.lua.org/ftp/lua-5.4.9.tar.gz
 unpack: lua-5.4.9.tar.gz

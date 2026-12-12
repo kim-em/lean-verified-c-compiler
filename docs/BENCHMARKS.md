@@ -12,9 +12,9 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every third-party input listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git), verifies every sha256, refuses on mismatch |
+| `bench/fetch.sh` | fetches every third-party input listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git), verifies every sha256, refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum |
 | `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file |
-| `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below |
+| `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
 Python is always run as `python3 -I` (isolated mode), so no file in the
 current directory or in a fetched tree can be imported.
@@ -64,7 +64,7 @@ for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 
 | Workload | Source (pinned in `tests/MANIFEST`) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
-| `coremark` | CoreMark, eembc/coremark `1f483d5b` | Apache-2.0 | the 5 core files + `posix/core_portme.c`, `-DPERFORMANCE_RUN=1`, `-DFLAGS_STR="<flags>"`, `-lrt` | `0x0 0x0 0x66 20000 7 1 2000` (performance seeds, 20000 iterations, 2000-byte data) | per-algorithm CRCs validated by CoreMark itself (no `ERROR!` CRC line, no "Cannot validate"), `CoreMark Size : 666`, `crcfinal` equals the recorded value; plus an untimed validation build (`-DVALIDATION_RUN=1`, seeds `0x3415 0x3415 0x66`) |
+| `coremark` | CoreMark, eembc/coremark `1f483d5b` | Apache-2.0 | the 5 core files + `posix/core_portme.c`, `-DPERFORMANCE_RUN=1`, `-DFLAGS_STR="<flags>"`, `-lrt` | target mode: `0x0 0x0 0x66 400000 7 1 2000` (performance seeds, 400000 iterations, 2000-byte data); smoke mode: 20000 iterations (see *CoreMark and its run rules*) | target mode: CoreMark's own verdict "Correct operation validated." and no error of any kind (which includes its at-least-10-s rule), `CoreMark Size : 666`, `crcfinal` equals the recorded value; plus an untimed validation build (`-DVALIDATION_RUN=1`, seeds `0x3415 0x3415 0x66`, same iterations) held to the same checks. Smoke mode: per-algorithm CRCs validated (no `[0]ERROR!` CRC line, no "Cannot validate"); the too-short-run error is accepted |
 | `embench-md5sum` | Embench-IoT `09c2ed8c`, `src/md5sum/md5.c` | MIT | + `bench/embench/harness.c` (ours), `-DGLOBAL_SCALE_FACTOR=3000` | (none) | the workload's own `verify_benchmark` |
 | `embench-tarfind` | Embench-IoT `09c2ed8c`, `src/tarfind/tarfind.c` | MIT | as above, scale 3000 | (none) | `verify_benchmark` |
 | `embench-depthconv` | Embench-IoT `09c2ed8c`, `src/depthconv/depthconv.c` | Apache-2.0 | as above, scale 500 | (none) | `verify_benchmark` |
@@ -92,8 +92,14 @@ Notes on the selection:
   GPL-3.0-or-later. The PLAN does not forbid GPL test inputs (they are
   fetched, not redistributed), but none is needed, so none is used. The
   three workloads are linked with this repository's own harness
-  (`bench/embench/support.h`, `bench/embench/harness.c`), written from the
-  workloads' call interface. Embench's own scoring (relative to its
+  (`bench/embench/support.h`, `bench/embench/harness.c`, Apache-2.0),
+  written from the workloads' call interface. The workloads pass a
+  declared `char` array to `init_heap_beebs` and then use the storage
+  they allocate through other types (`uint32_t` in md5sum, a struct in
+  tarfind), which C's effective-type rules do not allow inside a declared
+  array. The harness therefore ignores the array and allocates from its
+  own `malloc`ed arena of the requested size, which has no declared type,
+  so every access is defined. The recorded check values are unchanged. Embench's own scoring (relative to its
   reference platform) is not used; the workloads are timed like the others.
   `embench-1.0` was rejected because every workload in it is GPL.
 - **SQLite:** the configuration is named by its arguments,
@@ -107,7 +113,9 @@ Notes on the selection:
 `bench/expected.tsv` holds the value each timed run's output must
 reproduce: a sha256 of stdout, or the string a check regex extracts. The
 values were recorded with `gcc -O0` (`run.sh --update-expected`), and the
-`gcc -O1` run reproduces each of them. Independently of GCC, the Benchmarks
+`gcc -O1` run reproduces each of them; `coremark@target` (the target-mode
+CoreMark run, whose `crcfinal` depends on the iteration count) was recorded
+with `gcc -O1` and reproduced by `gcc -O0`. Independently of GCC, the Benchmarks
 Game programs are also checked at small sizes against upstream's reference
 outputs, CoreMark validates its own CRCs for known seeds, Embench workloads
 check their own results, and speedtest1 and the Lua scripts are checked for
@@ -121,11 +129,21 @@ workload, and a failed workload cannot drop out of a comparison silently
    `bench/fetch.sh --verify-only` checks the cache without the network).
 2. `bench/run.sh --cc gcc -O1 --out <file>` for the baseline, and
    `bench/run.sh --cc <compiler> -O1 --out <file>` for the compiler under
-   test. Options: `--reps N` (default 5), `--warmup N` (default 1),
-   `--cpu N` (default 8; `-1` disables pinning), `--workloads a,b`,
-   `--size-only`, `--compile-reps N` (default 3; 0 skips),
-   `--update-expected`, `--list`.
+   test. Options: `--mode target|smoke` (default `target`, the protocol;
+   `smoke` only shortens CoreMark, for checking the harness), `--reps N`
+   (default 5), `--warmup N` (default 1), `--cpu N` (default 8; `-1`
+   disables pinning), `--workloads a,b` (skips the compile-time
+   experiment), `--size-only` (no timed runs, and no compile-time
+   experiment), `--compile-reps N` (default 3; 0 skips),
+   `--compile-time-only`, `--update-expected`, `--list`, and, for the
+   tests only, `--compile-input=ARG` (see *Compile time*). A compiler given
+   by a relative path, and a relative `BENCH_CACHE`, are resolved against
+   the caller's directory.
 3. `python3 -I bench/compare.py <gcc-O1.json> <new.json> --targets`.
+
+`tests/bench-smoke.sh` (run by `tests/run.sh`) tests these entry points
+offline, invoked as above, against a small local manifest
+(`BENCH_MANIFEST`) and a fake cache.
 
 ### Repetitions and statistics
 
@@ -172,8 +190,23 @@ From PLAN.md, *Testing* item 9. The base is `gcc -O1`.
   `gcc -Os`.
 - **Compile time:** at most **3.0x** `gcc -O1` on `sqlite3.c`.
 
-`compare.py --targets` exits non-zero when a hard target (runtime, compile
+`compare.py --targets` exits 1 when a hard target (runtime, compile
 time, no exclusions) fails; the code-size target is reported only.
+
+**A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
+only when both results files were measured under this protocol: protocol
+version 2, `--mode target`, 5 timed runs after 1 warm-up, the full
+workload set and the pinned compile-time experiment (`sqlite3.c`, 3
+times), inputs verified against `tests/MANIFEST`, pinned to a CPU on the
+pinned machine's CPU model with a load average of at most 1 throughout, no
+noisy workload, and the same host (machine, CPU model, kernel, OS, libc)
+for both; BASE must be the pinned GCC with exactly `-O1` and no link flags,
+and NEW must use the same flags. Otherwise it lists every problem, reports
+the targets as "met"/"NOT MET" for information only, and exits 2. A
+workload whose run arguments or build differ between the files (for
+example CoreMark in smoke against target mode) is excluded from the
+ratios. Without `--targets`, informal ratios between any two files are
+always available.
 
 ### The parity reference
 
@@ -220,26 +253,45 @@ peak RSS of the compiler process tree (from `wait4`, which includes
 reaped subprocesses such as `cc1` and `as`). The stage timed is
 "C source to object file", which is equivalent for `gcc -c` and
 `lean-cc -c`. Per-pass time inside `lean-cc` is reported by `lean-cc`
-itself once it exists (TODO; see below); the results file has a
-placeholder field.
+itself: when the compiler accepts `--time-report=FILE` (probed with
+`--time-report=FILE --version`; `lean-cc` does, GCC does not), every
+repetition adds that flag, and the results record each repetition's
+per-pass records (pass name, nanoseconds) and peak RSS under
+`compile_time.<input>.per_pass`, with the median per pass. For other
+compilers `per_pass` is `null`. Until `lean-cc` compiles C, this is
+exercised on the fixture: `--compile-time-only
+--compile-input=--fixture=two-unit/a` compiles that one argument instead of
+`sqlite3.c` (a testing option; such a result is not protocol-grade).
 
 ## CoreMark and its run rules
 
 CoreMark is built unmodified, from the pinned sources, exactly as its
 `posix` port's Makefile would build it (same files, same defines, same
-arguments), but by passing paths to the compiler. The benchmark run uses a
-fixed 20000 iterations (about 1.4 s at `gcc -O1`), which is shorter than
-the 10 s minimum in CoreMark's run rules, so CoreMark itself prints
-"Must execute for at least 10 secs". That is expected, and the timing is
-still a valid comparison between compilers. Correctness is checked from
-CoreMark's own CRC validation.
+arguments), but by passing paths to the compiler. Its run rules (README.md
+"Run Rules" at the pinned revision) require at least 10 s of run time and
+successful validation for both the performance seeds (`0,0,0x66`) and the
+validation seeds (`0x3415,0x3415,0x66`), with a 2000-byte buffer. There are
+two modes:
 
-**A CoreMark score must not be published from these runs.** Published
-CoreMark scores must come from an unmodified copy run under its run and
-reporting rules (README.md "Run Rules" at the pinned revision): at least
-10 s, both the performance and the validation run succeeding, reported in
-the prescribed format. That mode is not implemented (TODO below); this
-protocol reports only runtime ratios.
+- **Target mode** (`--mode target`, the default, and the only mode
+  `compare.py --targets` accepts): 400000 iterations, about 16 s at
+  `gcc -O1` on the pinned machine (about 24000 iterations/s), so a
+  compiler up to about 1.6x faster than `gcc -O1` on CoreMark still meets
+  the 10 s minimum. Both the timed performance runs and the untimed
+  validation run (same iteration count) must print CoreMark's
+  "Correct operation validated." with no `ERROR!` and no "Errors
+  detected"; CoreMark itself counts a run shorter than 10 s as an error, so
+  a too-short run fails the workload rather than being accepted. If a
+  compiler ever makes CoreMark run under 10 s, raise the iteration count
+  (a protocol change).
+- **Smoke mode** (`--mode smoke`): 20000 iterations (about 1 s). CoreMark
+  prints "Must execute for at least 10 secs" and this is accepted; only
+  its CRC validation is checked. For checking the harness (the hosted
+  nightly job), never for targets.
+
+**A CoreMark score must not be published from these runs.** The protocol
+reports runtime ratios only; a published score must also follow
+CoreMark's reporting rules.
 
 ## Nightly runs: pending
 
@@ -250,7 +302,14 @@ with exclusive use while it runs. **This is not set up.** Registering a
 self-hosted runner gives the repository's workflows code execution on the
 machine, so it is a decision for the human (which machine, which account,
 which workflows may use it, and isolation). Until then the nightly
-workflow cannot run benchmarks; they are run by hand.
+workflow cannot run benchmarks against the targets; they are run by hand.
+
+The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
+check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
+--cpu -1` (no pinning: hosted runners have fewer than 9 CPUs). It caches
+the downloads with `actions/cache`, keyed on `tests/MANIFEST` and
+`bench/fetch.sh`; `fetch.sh` verifies every checksum and every unpacked
+tree on a cache hit just as after a download.
 
 ## Sample results
 
@@ -263,8 +322,10 @@ measurements, not third-party material):
 - `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`: `compare.py` output.
 
 They were taken on a shared host under heavy load from other jobs (load
-average 80-170 on 192 CPUs), so they show that the harness works but are
-**not protocol-grade**; several workloads are marked noisy, and the
+average 80-170 on 192 CPUs), before the target mode existed (CoreMark ran
+20000 iterations, as in today's smoke mode, and the files carry no
+protocol version), so they show that the harness works but are
+**not protocol-grade**, and `compare.py --targets` gives them no verdict; several workloads are marked noisy, and the
 `sqlite3.c` compile took about 17-21 s at `-O1` against about 10.5 s on a
 lighter load.
 
@@ -284,11 +345,8 @@ not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
   baseline and `lean-cc`, and `compare.py --targets`.
 - **Quiet-host baseline.** Re-run the `gcc -O1` baseline on an otherwise
   idle machine, and replace the sample results.
-- **CoreMark under its run rules** (`ITERATIONS` giving at least 10 s,
-  performance and validation runs, reporting format), as a separate mode,
-  if a publishable score is ever wanted.
-- **Per-pass compile time and peak memory inside `lean-cc`**, once the
-  driver exists (milestone 1, *per-pass compile-time tracking*).
+- **Per-pass compile time on `sqlite3.c`**, once `lean-cc` compiles C
+  (collection from `--time-report` is in place and tested on the fixture).
 - **CPU isolation.** Pinning uses affinity only; no `isolcpus`, IRQ
   steering or hypervisor-level isolation is configured.
 - **More workloads**, if profiling needs them: further permissively

@@ -3,7 +3,7 @@ name: Nightly
 # Long jobs: large random test ranges, sweeps and benchmarks (PLAN.md,
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
 # (docs/BENCHMARKS.md), not on shared runners; until that runner exists,
-# the nightly job runs the full suite only.
+# the nightly job runs the full suite and a benchmark smoke check.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -24,8 +24,22 @@ jobs:
       - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared
-      # runners are not used against the targets (docs/BENCHMARKS.md).
+      # runners are not used against the targets (docs/BENCHMARKS.md):
+      # --mode smoke keeps CoreMark short, and --cpu -1 disables pinning
+      # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
+      # The downloads are cached, keyed on the manifest and fetch script;
+      # fetch.sh re-verifies every checksum and every unpacked tree on a
+      # cache hit, and re-downloads anything that does not match.
+      - name: Restore benchmark downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bench
+            !.cache/bench/build
+            !.cache/bench/results
+            !.cache/bench/.tmp.*
+          key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
       - name: Benchmark inputs and output checks
         run: |
           bench/fetch.sh
-          bench/run.sh --cc gcc -O1 --out /tmp/bench-gcc-O1.json
+          bench/run.sh --cc gcc -O1 --mode smoke --cpu -1 --out /tmp/bench-gcc-O1.json

@@ -124,5 +124,13 @@ cp "$out/k.S" "$out/alias.S"
 # -S -o - writes to standard output.
 "$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
 
+# --- The benchmark scripts (offline; tests/bench-smoke.sh).
+"$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
+grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/bench-smoke.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
+if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
+  fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
+
 echo "---"; echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

@@ -12,17 +12,20 @@
 #   --verify-only: no network; only check what is already in the cache.
 #
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
+#   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
+#   offline manifest)
 #
 # Safety: downloads go to a fresh temporary directory and are moved into
 # place only after their checksum matches. Archives are listed first and
 # refused if any member is absolute, contains "..", or is not a regular
-# file or directory; they are then extracted into a fresh directory. No
+# file or directory; they are then extracted into a fresh directory, on
+# every run, and the cached tree must match that extraction exactly. No
 # fetched file is ever executed or interpreted by this script.
 
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-manifest="$repo/tests/MANIFEST"
+manifest=${BENCH_MANIFEST:-"$repo/tests/MANIFEST"}
 cache=${BENCH_CACHE:-"$repo/.cache/bench"}
 verify_only=0
 want=()
@@ -30,7 +33,7 @@ want=()
 for a in "$@"; do
   case "$a" in
     --verify-only) verify_only=1 ;;
-    -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}"; exit 0 ;;
     -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
     *) want+=("$a") ;;
   esac
@@ -116,26 +119,34 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     download "$url" "$dir/$dest" "$sha"
   done
   if ((${#unpacks[@]})); then
-    local stamp_want stamp_file="$dir/unpacked/.fetch-stamp"
-    stamp_want=$(for f in "${unpacks[@]}"; do echo "$f $(sha_of "$dir/$f")"; done)
-    if [[ ! -f "$stamp_file" ]] || [[ "$(cat "$stamp_file")" != "$stamp_want" ]]; then
-      ((verify_only)) && die "$name: archives not unpacked (run without --verify-only)"
-      local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
-      mkdir "$tmp/unpacked"
-      for f in "${unpacks[@]}"; do
-        safe_rel "$f" || die "$name: unsafe unpack '$f'"
-        echo "  unpack $f"
-        case "$f" in
-          *.tar.gz|*.tgz)
-            list_safe_tar "$dir/$f"
-            tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
-          *.zip)
-            list_safe_zip "$dir/$f"
-            unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
-          *) die "$name: don't know how to unpack $f" ;;
-        esac
-      done
-      printf '%s\n' "$stamp_want" > "$tmp/unpacked/.fetch-stamp"
+    # Extract every archive afresh into a temporary directory, on every
+    # run. The archives' checksums were verified above, so the fresh tree
+    # is the reference: --verify-only refuses unless the cached tree is
+    # identical to it (no file changed, added or removed); otherwise the
+    # cached tree is replaced by the fresh one. Every extracted file a
+    # harness uses is therefore checked, not only the selected ones.
+    local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
+    mkdir "$tmp/unpacked"
+    for f in "${unpacks[@]}"; do
+      safe_rel "$f" || { rm -rf -- "$tmp"; die "$name: unsafe unpack '$f'"; }
+      case "$f" in
+        *.tar.gz|*.tgz)
+          list_safe_tar "$dir/$f"
+          tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
+        *.zip)
+          list_safe_zip "$dir/$f"
+          unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
+        *) rm -rf -- "$tmp"; die "$name: don't know how to unpack $f" ;;
+      esac
+    done
+    if [[ -d "$dir/unpacked" ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
+      rm -rf -- "$tmp"
+    elif ((verify_only)); then
+      head -n 5 "$tmp/diff" >&2
+      rm -rf -- "$tmp"
+      die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
+    else
+      echo "  unpack ${unpacks[*]}"
       rm -rf -- "$dir/unpacked"
       mv -- "$tmp/unpacked" "$dir/unpacked"
       rm -rf -- "$tmp"
@@ -147,7 +158,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     [[ -f "$dir/unpacked/$dest" ]] || die "$name: selected file missing: $dest"
     check_sha "$dir/unpacked/$dest" "$sha"
   done
-  echo "  ok: ${#fetches[@]} fetched, ${#selects[@]} selected files verified"
+  echo "  ok: ${#fetches[@]} fetched, ${#unpacks[@]} unpacked trees and ${#selects[@]} selected files verified"
 }
 
 [[ -f "$manifest" ]] || die "no manifest at $manifest"
