@@ -32,9 +32,15 @@ running out of stack faults in the guard, as the flat semantics does.
 Expressions are evaluated into `rax` with `rcx` and temporaries. Only
 caller-saved registers are written, so the callee-saved ones are preserved.
 
+Every variable slot is zeroed at entry (the flat semantics starts locals
+at 0). Branch targets are relative (`relTo`), as Kraken's `rel` expects.
+
 Programs the generator does not handle are rejected: floating-point
 operations (Kraken has no scalar SSE), more than six arguments, frames or
-objects larger than the guard (`guardSize`), and label clashes.
+objects larger than the guard (`guardSize`), objects of size zero (the
+flat semantics has no rule for them), internal calls to unknown functions
+or with the wrong number of arguments (the flat machine is stuck there),
+and label clashes.
 -/
 
 namespace VerifiedCC.Spike.Codegen
@@ -119,6 +125,8 @@ structure Ctx where
   fi : FrameInfo
   depth : Nat
   globalAddr : String → Option Nat
+  /-- The number of parameters of each function of the unit. -/
+  arity : String → Option Nat
 
 /-- Offset from `rsp` of the slot at index `i` (variables, then temporaries). -/
 def Ctx.slotOff (c : Ctx) (i : Nat) : Nat := c.fi.overhead + c.depth - 16 - 8 * i
@@ -170,18 +178,28 @@ def grow (n : Nat) : Code :=
 
 def shrink (n : Nat) : Code := [i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))]
 
+/-- A branch target: Kraken's `rel c` jumps to the end of the instruction
+plus `c`, so the target label is given relative to that. -/
+def relTo (l : Label) : RelRegOrMem := .rel (.sub (.label l) .after_current_instruction)
+
+/-- Evaluate the arguments from the `i`-th on into temporaries `i, i+1, …`. -/
+def argsCode (c : Ctx) : Nat → List Expr → Except String Code
+  | _, [] => pure []
+  | i, a :: as => do pure ((← expr c i a) ++ [storeRax (c.tempOff i)] ++ (← argsCode c (i + 1) as))
+
+/-- Load the first `n` argument registers from the temporaries. -/
+def argLoads (c : Ctx) (n : Nat) : Code :=
+  (argRegs.zip (List.range n)).map fun (r, i) => i64 (.mov (.reg (.low r .W64)) (.mem (atRsp (c.tempOff i))))
+
 /-- Evaluate arguments into temporaries, then load the argument registers,
 pad `rsp` to 16 and call `target`; the result goes to `x`. -/
 def callSeq (c : Ctx) (x : Var) (target : Label) (args : List Expr) : Except String Code := do
   if args.length > 6 then throw "codegen: more than six arguments"
-  let mut code : Code := []
-  for (a, i) in args.zipIdx do
-    code := code ++ (← expr c i a) ++ [storeRax (c.tempOff i)]
+  let code ← argsCode c 0 args
   let pad := (c.fi.overhead + c.depth) % 16
-  for (r, i) in (argRegs.zip (List.range args.length)) do
-    code := code ++ [i64 (.mov (.reg (.low r .W64)) (.mem (atRsp (c.tempOff i))))]
-  pure (code ++ (if pad = 0 then [] else [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat pad))))]) ++
-    [i64 (w := .W64) (.call (.rel (.label target)))] ++ (if pad = 0 then [] else shrink pad) ++
+  pure (code ++ argLoads c args.length ++
+    (if pad = 0 then [] else [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat pad))))]) ++
+    [i64 (w := .W64) (.call (relTo target))] ++ (if pad = 0 then [] else shrink pad) ++
     (← assignRax c x))
 
 
@@ -213,12 +231,16 @@ def stmt (c : Ctx) : Stmt → CG Code
   | .fop .. => lift (throw "codegen: floating point is not supported (Kraken has no scalar SSE)")
   | .scope x n body => do
       let sz := alignUp n
+      if n = 0 then lift (throw "codegen: object of size zero")
       if sz > guardSize then lift (throw "codegen: object larger than the guard")
       let c' := { c with depth := c.depth + sz }
       let cx ← lift ((do pure ([i64 (.mov (.reg Reg.rax) (.reg Reg.rsp))] ++ (← assignRax c' x))) : Except String Code)
       let cb ← stmt c' body
       pure (grow sz ++ cx ++ cb ++ shrink sz)
-  | .call x f args => lift (callSeq c x f args)
+  | .call x f args => lift do
+      if c.arity f ≠ some args.length then
+        throw s!"codegen: call to {f}: unknown function or wrong number of arguments"
+      callSeq c x f args
   | .ext x f args => lift (callSeq c x f args)
   | .seq s₁ s₂ => do pure ((← stmt c s₁) ++ (← stmt c s₂))
   | .ite e s₁ s₂ => do
@@ -226,29 +248,37 @@ def stmt (c : Ctx) : Stmt → CG Code
       let ce ← lift (expr c 0 e)
       let c₁ ← stmt c s₁; let c₂ ← stmt c s₂
       pure (ce ++ [i64 (.test (.reg Reg.rax) (.reg Reg.rax)), i64 (w := .W64) (.jcc .z lElse)] ++ c₁ ++
-        [i64 (w := .W64) (.jmp (.rel (.label lEnd))), .label lElse] ++ c₂ ++ [.label lEnd])
+        [i64 (w := .W64) (.jmp (relTo lEnd)), .label lElse] ++ c₂ ++ [.label lEnd])
   | .loop e body => do
       let lTop ← fresh; let lEnd ← fresh
       let ce ← lift (expr c 0 e)
       let cb ← stmt c body
       pure ([.label lTop] ++ ce ++ [i64 (.test (.reg Reg.rax) (.reg Reg.rax)), i64 (w := .W64) (.jcc .z lEnd)] ++
-        cb ++ [i64 (w := .W64) (.jmp (.rel (.label lTop))), .label lEnd])
+        cb ++ [i64 (w := .W64) (.jmp (relTo lTop)), .label lEnd])
   | .ret e => lift do pure ((← expr c 0 e) ++ retSeq c)
 
+/-- Store parameters from their argument registers into their slots. -/
+def paramStores (c : Ctx) : List (Var × Reg64) → Except String Code
+  | [] => pure []
+  | (p, r) :: ps => do
+      pure (i64 (.mov (.mem (atRsp (← c.varOff p))) (.reg (.low r .W64))) :: (← paramStores c ps))
+
+/-- Zero every variable slot (locals that are not parameters start at 0). -/
+def zeroSlots (c : Ctx) : Code :=
+  movRaxImm 0 :: (List.range c.fi.slots.length).map fun i => storeRax (c.slotOff i)
+
 /-- A function: grow the frame (the return address is already pushed),
-store the parameters, run the body, return 0 if it falls off the end. -/
-def func (globalAddr : String → Option Nat) (name : String) (fn : Func) : CG Code := do
+zero the variable slots, store the parameters, run the body, return 0 if
+it falls off the end. -/
+def func (globalAddr : String → Option Nat) (arity : String → Option Nat) (name : String) (fn : Func) :
+    CG Code := do
   let fi := FrameInfo.of fn
   if fi.overhead > guardSize then lift (throw s!"codegen: frame of {name} larger than the guard")
   if fn.params.length > 6 then lift (throw s!"codegen: {name} has more than six parameters")
-  let c : Ctx := { fi, depth := 0, globalAddr }
-  let params ← lift (do
-    let mut code : Code := []
-    for (p, r) in fn.params.zip argRegs do
-      code := code ++ [i64 (.mov (.mem (atRsp (← c.varOff p))) (.reg (.low r .W64)))]
-    pure code)
+  let c : Ctx := { fi, depth := 0, globalAddr, arity }
+  let params ← lift (paramStores c (fn.params.zip argRegs))
   let body ← stmt c fn.body
-  pure ([.label name] ++ grow (fi.overhead - 8) ++ params ++ body ++ [movRaxImm 0] ++ retSeq c)
+  pure ([.label name] ++ grow (fi.overhead - 8) ++ zeroSlots c ++ params ++ body ++ [movRaxImm 0] ++ retSeq c)
 
 /-- The label of the return address the environment pushes. -/
 def envRet : Label := "__vcc_env_ret"
@@ -275,7 +305,8 @@ def compile (P : Prog) (globalAddr : String → Option Nat) : Except String Outp
   if !(names ++ extNames ++ [envRet]).Nodup then throw "codegen: function names clash"
   if (names ++ extNames).any (fun n => n.startsWith ".L" || n.startsWith "__vcc") then
     throw "codegen: reserved label prefix"
-  let (code, _) ← (P.funcs.mapM fun (n, fn) => func globalAddr n fn).run 0
+  let arity : String → Option Nat := fun f => (P.funcs.lookup f).map (·.params.length)
+  let (code, _) ← (P.funcs.mapM fun (n, fn) => func globalAddr arity n fn).run 0
   let stub (l : Label) : Code := [.label l, .byteArray ⟨#[0xCC]⟩]
   pure { code := code.flatten ++ (extNames.map stub).flatten ++ stub envRet
          externs := exts
