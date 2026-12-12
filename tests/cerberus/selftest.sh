@@ -60,6 +60,53 @@ expect "outside SIGKILL after the bound, before the watchdog polls: runner error
 CERB_WITNESS_SELFTEST_RACE=before-kill:KILL helper "$t/sleeper" 1 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
 expect "outside SIGKILL just before the watchdog's kill: indistinguishable, exhausted (known limit)" 0 $rc '^p90_loop +none +exhausted '
 
+# Interrupting the helper while it waits (Ctrl-C, i.e. SIGINT, or SIGTERM)
+# must not leave the run, which is in its own session, running: the helper
+# kills the run's whole group (here a shell and its child sleep) and exits
+# 2 (a runner error). The launcher resets SIGINT to its default, because a
+# background job of a non-interactive shell starts with SIGINT ignored.
+fake pidsleeper 'echo $$ > "$CERB_PIDS.tmp"; sleep 1000 & echo $! >> "$CERB_PIDS.tmp"; mv "$CERB_PIDS.tmp" "$CERB_PIDS"; wait'
+for sig in INT TERM; do
+  rm -f "$t/pids"
+  CERB_PIDS="$t/pids" python3 -I -c 'import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' python3 -I "$root/scripts/cerberus_witness.py" \
+    --cerberus "$t/pidsleeper" --version fake --bound 600 --expected "$st/EXPECTED" \
+    --lean-file /nonexistent --lean-root /nonexistent --lean-check off -- "$probe" > "$t/out" 2>&1 &
+  hp=$!
+  for _ in $(seq 100); do [ -s "$t/pids" ] && break; sleep 0.1; done
+  kill -"$sig" "$hp"; wait "$hp"; rc=$?
+  left=""
+  for pid in $(cat "$t/pids" 2>/dev/null); do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+  if [ -s "$t/pids" ] && [ -z "$left" ]; then
+    expect "SIG$sig to the helper while it waits: run's group killed, runner error" 2 $rc 'interrupted'
+  else
+    fail "SIG$sig to the helper while it waits: left running:${left:- (no run started)}"
+    for pid in $left; do kill -KILL "$pid" 2>/dev/null; done
+  fi
+done
+
+# Malformed output: an Error record with an empty or blank diagnostic is a
+# runner error (exit 2), and the other probes are still run.
+fake emptymsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\"}}"; exit 1'
+fake blankmsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\\n \"}}"; exit 1'
+for f in emptymsg blankmsg; do
+  python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/$f" --version fake --bound 5 \
+    --expected "$st/EXPECTED" --lean-file /nonexistent --lean-root /nonexistent --lean-check off \
+    -- "$probe" "$probe" > "$t/out" 2>&1; rc=$?
+  if [ "$(grep -c '^error: .*malformed Error record' "$t/out")" -eq 2 ]; then
+    expect "Error record with a $f: runner error, every probe still run" 2 $rc 'summary: 2 probes.* 2 runner errors'
+  else fail "Error record with a $f: not diagnosed for both probes"; sed 's/^/    /' "$t/out"; fi
+done
+# A deeply nested JSON record (json raises RecursionError, not ValueError).
+fake deepjson 'python3 -c "print(\"[\" * 100000 + \"]\" * 100000)"'
+helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+expect "deeply nested JSON record: runner error" 2 $rc 'non-JSON output line'
+# An EXPECTED file that is not UTF-8: a setup error (2), not a traceback.
+printf '\xff\xfe\n' > "$t/BADEXP"
+helper "$t/defined" 5 "$t/BADEXP" /nonexistent off "$probe"; rc=$?
+expect "EXPECTED not UTF-8: setup error" 2 $rc '^error: '
+
 # The Lean check, on a probe Cerberus (faked) finds defined. The check
 # file must have the fixed format, list exactly EXPECTED's in-overlap
 # verdicts, and be imported by the root module.

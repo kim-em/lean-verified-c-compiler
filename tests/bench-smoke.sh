@@ -32,28 +32,95 @@ for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh \
   else fail "$f is not executable (mode ${mode:-?})"; fi
 done
 
-# --- A local manifest and cache: one record with a plain file and an
-#     archive, already in the cache with the right checksums, so fetch.sh
-#     never downloads (the URLs are unreachable on purpose).
+# --- A local manifest and cache, already populated with the right
+#     checksums, so fetch.sh never downloads (the URLs are unreachable on
+#     purpose). [demo] has a plain file and an archive. The records the
+#     run.sh tests use ([coremark], [benchmarksgame], [sqlite]) hold fake
+#     inputs at the real workloads' paths: a one-line "sqlite3.c" for the
+#     compile-time experiment, an "nbody" program with its "reference
+#     output", and a fake CoreMark printing CoreMark-style output;
+#     $FAKE_COREMARK selects a fault in the performance run (seeds 0,0,0x66)
+#     or the validation run (seeds 0x3415,0x3415,0x66). [embench-iot] and
+#     [lua] are empty, so those workloads fail on missing sources.
 mkdir -p "$t/src/pkg" "$t/cache/demo"
 printf 'int demo(void) { return 1; }\n' > "$t/src/pkg/a.c"
 printf '#define DEMO 1\n' > "$t/src/pkg/b.h"
 tar -czf "$t/cache/demo/demo.tar.gz" -C "$t/src" pkg
 printf 'plain\n' > "$t/cache/demo/plain.txt"
 sha() { sha256sum "$1" | cut -c1-64; }
-cat > "$t/MANIFEST" <<EOF
+mkdir -p "$t/src/sq/sqlite-amalgamation-3550000" "$t/src/bg/nbody" \
+         "$t/cache/sqlite" "$t/cache/benchmarksgame" "$t/cache/coremark/posix" "$t/bin"
+printf 'int sqlite3_fake(void) { return 3; }\n' > "$t/src/sq/sqlite-amalgamation-3550000/sqlite3.c"
+tar -czf "$t/cache/sqlite/sq.tar.gz" -C "$t/src/sq" sqlite-amalgamation-3550000
+printf '#include <stdio.h>\nint main(void) { puts("nbody"); return 0; }\n' \
+  > "$t/src/bg/nbody/nbody.gcc"
+tar -czf "$t/cache/benchmarksgame/bg.tar.gz" -C "$t/src/bg" nbody
+printf 'nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
+cm_files="core_list_join.c core_matrix.c core_state.c core_util.c posix/core_portme.c"
+for f in $cm_files; do
+  printf 'int fake_%s;\n' "$(basename "$f" .c)" > "$t/cache/coremark/$f"
+done
+cat > "$t/cache/coremark/core_main.c" <<'EOF2'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+  const char *m = getenv("FAKE_COREMARK");
+  if (m == NULL) m = "ok";
+  int val = argc > 1 && strcmp(argv[1], "0x3415") == 0;
+  long its = argc > 4 ? atol(argv[4]) : 0;
+  int is = strcmp(m, "all-short") == 0;
+  int shrt = is || (!strcmp(m, "perf-short") && !val) || (!strcmp(m, "val-short") && val);
+  int crc = (!strcmp(m, "perf-crc") && !val) || (!strcmp(m, "val-crc") && val);
+  printf("2K %s run parameters for coremark.\nCoreMark Size    : 666\n",
+         val ? "validation" : "performance");
+  if (shrt) printf("ERROR! Must execute for at least 10 secs for a valid result!\n");
+  printf("Iterations       : %ld\n", its);
+  if (crc) printf("[0]ERROR! list crc 0x0000 - should be 0xe714\n");
+  printf("[0]crclist       : 0xe714\n");
+  printf("[0]crcfinal      : %s\n", its == 20000 ? "0x382f" : "0x65c5");
+  if (shrt || crc) printf("Errors detected\n");
+  else printf("Correct operation validated. See README.md for run and reporting rules.\n");
+  return 0;
+}
+EOF2
+gen_manifest() { # output-file: a manifest pinning the cache's current contents
+  local c="$t/cache" f
+  {
+    cat <<EOF
 [demo]
 kind: bench
 upstream: https://example.invalid/
-fetch: $(sha "$t/cache/demo/plain.txt") plain.txt https://example.invalid/plain.txt
-fetch: $(sha "$t/cache/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
+fetch: $(sha "$c/demo/plain.txt") plain.txt https://example.invalid/plain.txt
+fetch: $(sha "$c/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
 unpack: demo.tar.gz
 select: $(sha "$t/src/pkg/a.c") pkg/a.c
 
 [demotool]
 kind: tool
 fetch: $(printf x | sha256sum | cut -c1-64) LICENSE https://example.invalid/LICENSE
+
+[sqlite]
+kind: bench
+fetch: $(sha "$c/sqlite/sq.tar.gz") sq.tar.gz https://example.invalid/sq.tar.gz
+unpack: sq.tar.gz
+
+[benchmarksgame]
+kind: bench
+fetch: $(sha "$c/benchmarksgame/bg.tar.gz") bg.tar.gz https://example.invalid/bg.tar.gz
+fetch: $(sha "$c/benchmarksgame/nbody-output.txt") nbody-output.txt https://example.invalid/nbody-output.txt
+unpack: bg.tar.gz
+
+[coremark]
+kind: bench
 EOF
+    for f in core_main.c $cm_files; do
+      echo "fetch: $(sha "$c/coremark/$f") $f https://example.invalid/$f"
+    done
+    printf '\n[embench-iot]\nkind: bench\n\n[lua]\nkind: bench\n'
+  } > "$1"
+}
+gen_manifest "$t/MANIFEST"
 export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
 
 bench/fetch.sh --help | grep -q "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
@@ -97,13 +164,19 @@ expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/std
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
   || fail "fetch.sh after removing the stray file"
 
-# --- run.sh as documented. It verifies the inputs with fetch.sh first.
+# --- run.sh as documented. Before building, it verifies exactly the
+#     records the selected workloads and the compile-time experiment use.
 bench/run.sh --cc gcc --help > "$t/help.txt" 2>&1 && grep -q -- "--size-only" "$t/help.txt" \
   && pass "run.sh --cc gcc --help" || fail "run.sh --help: $(tail -3 "$t/help.txt")"
-bench/run.sh --cc gcc --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
-  && pass "run.sh --cc gcc --list" || fail "run.sh --list: $(tail -3 "$t/list.txt")"
-if BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --list > "$t/e.log" 2>&1; then fail "run.sh with an empty cache must refuse"
-else grep -q "inputs missing or corrupt" "$t/e.log" && pass "run.sh refuses unverified inputs" || fail "run.sh empty cache: wrong diagnostic"; fi
+BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
+  && pass "run.sh --cc gcc --list (needs no inputs)" || fail "run.sh --list: $(tail -3 "$t/list.txt")"
+bench/run.sh --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
+  && pass "run.sh --list (needs no --cc)" || fail "run.sh --list without --cc: $(tail -3 "$t/list.txt")"
+bench/run.sh -O1 > "$t/nocc.log" 2>&1 && fail "run.sh without --cc must be refused" \
+  || { grep -q "required: --cc" "$t/nocc.log" && pass "run.sh without --cc refused" || fail "run.sh without --cc: wrong diagnostic"; }
+if BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --workloads bg-nbody --cpu -1 --out "$rel/e.json" > "$t/e.log" 2>&1; then fail "run.sh with an empty cache must refuse"
+else grep -q "inputs missing or corrupt" "$t/e.log" && [ ! -e "$t/e.json" ] && pass "run.sh refuses unverified inputs" || fail "run.sh empty cache: wrong diagnostic"; fi
+rm -rf "$t/empty"
 bench/run.sh --cc gcc --workloads coremark --compile-time-only > /dev/null 2>&1 \
   && fail "run.sh: --workloads with --compile-time-only must be rejected" || pass "run.sh rejects contradictory options"
 for tag in ../escape /tmp/escape a/b .hidden; do
@@ -112,47 +185,32 @@ for tag in ../escape /tmp/escape a/b .hidden; do
   elif grep -q "must be one path component" "$t/tag.log"; then pass "run.sh rejects --tag $tag"
   else fail "run.sh --tag $tag: wrong diagnostic"; fi
 done
+# A used record whose kind is not bench: fetch.sh would skip it in a
+# kind-filtered run, so run.sh must refuse it by name (kind mismatch).
+awk '{ print } /^\[coremark\]$/ { getline; print "kind: tool" }' "$t/MANIFEST" > "$t/MANIFEST-kind"
+if BENCH_MANIFEST="$t/MANIFEST-kind" bench/run.sh --cc gcc --workloads coremark --mode smoke --cpu -1 \
+     --reps 1 --warmup 0 --out "$rel/kind.json" > "$t/kind.log" 2>&1; then
+  fail "run.sh must refuse a used record of kind tool"
+elif grep -q "kind mismatch: record \[coremark\] is 'kind: tool'" "$t/kind.log" && [ ! -e "$t/kind.json" ]; then
+  pass "run.sh refuses a used record of kind tool"
+else fail "run.sh kind tool: wrong diagnostic: $(tail -2 "$t/kind.log")"; fi
+BENCH_MANIFEST="$t/MANIFEST-kind" bench/fetch.sh --verify-only --kind=bench coremark > "$t/kind.log" 2>&1 \
+  && fail "fetch.sh --kind=bench must refuse a tool record" \
+  || { grep -q "kind mismatch" "$t/kind.log" && pass "fetch.sh --kind=bench refuses a tool record" \
+       || fail "fetch.sh --kind=bench: wrong diagnostic"; }
+# A checksum mismatch in a used record fails the run before any build; the
+# same mismatch in a record the run does not use does not.
+cp "$t/cache/coremark/core_util.c" "$t/core_util.c.good"
+printf 'int planted;\n' >> "$t/cache/coremark/core_util.c"
+if bench/run.sh --cc gcc --workloads coremark --mode smoke --cpu -1 --reps 1 --warmup 0 \
+     --out "$rel/sum.json" > "$t/sum.log" 2>&1; then fail "run.sh must refuse a checksum mismatch in a used record"
+elif grep -q "checksum mismatch\|missing or corrupt in cache" "$t/sum.log" && [ ! -e "$t/sum.json" ]; then
+  pass "run.sh refuses a checksum mismatch in a used record"
+else fail "run.sh checksum mismatch: wrong diagnostic: $(tail -2 "$t/sum.log")"; fi
+bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --out "$rel/unused.json" > "$t/unused.log" 2>&1 \
+  && pass "run.sh verifies only the records it uses" || fail "run.sh unused record: $(tail -2 "$t/unused.log")"
+cp "$t/core_util.c.good" "$t/cache/coremark/core_util.c"
 
-# Fake inputs at the real paths: a one-line "sqlite3.c" for the
-# compile-time experiment, and an "nbody" program with its "reference
-# output". The real workloads' other inputs are missing and fail.
-sq="$t/cache/sqlite/unpacked/sqlite-amalgamation-3550000"
-mkdir -p "$sq" "$t/cache/benchmarksgame/unpacked/nbody" "$t/bin"
-printf 'int sqlite3_fake(void) { return 3; }\n' > "$sq/sqlite3.c"
-printf '#include <stdio.h>\nint main(void) { puts("nbody"); return 0; }\n' \
-  > "$t/cache/benchmarksgame/unpacked/nbody/nbody.gcc"
-printf 'nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
-# A fake CoreMark (at the real source paths) printing CoreMark-style
-# output; $FAKE_COREMARK selects a fault in the performance run (seeds
-# 0,0,0x66) or the validation run (seeds 0x3415,0x3415,0x66).
-mkdir -p "$t/cache/coremark/posix"
-for f in core_list_join.c core_matrix.c core_state.c core_util.c posix/core_portme.c; do
-  printf 'int fake_%s;\n' "$(basename "$f" .c)" > "$t/cache/coremark/$f"
-done
-cat > "$t/cache/coremark/core_main.c" <<'EOF2'
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-int main(int argc, char **argv) {
-  const char *m = getenv("FAKE_COREMARK");
-  if (m == NULL) m = "ok";
-  int val = argc > 1 && strcmp(argv[1], "0x3415") == 0;
-  long its = argc > 4 ? atol(argv[4]) : 0;
-  int is = strcmp(m, "all-short") == 0;
-  int shrt = is || (!strcmp(m, "perf-short") && !val) || (!strcmp(m, "val-short") && val);
-  int crc = (!strcmp(m, "perf-crc") && !val) || (!strcmp(m, "val-crc") && val);
-  printf("2K %s run parameters for coremark.\nCoreMark Size    : 666\n",
-         val ? "validation" : "performance");
-  if (shrt) printf("ERROR! Must execute for at least 10 secs for a valid result!\n");
-  printf("Iterations       : %ld\n", its);
-  if (crc) printf("[0]ERROR! list crc 0x0000 - should be 0xe714\n");
-  printf("[0]crclist       : 0xe714\n");
-  printf("[0]crcfinal      : %s\n", its == 20000 ? "0x382f" : "0x65c5");
-  if (shrt || crc) printf("Errors detected\n");
-  else printf("Correct operation validated. See README.md for run and reporting rules.\n");
-  return 0;
-}
-EOF2
 # A compiler named by a relative path (a wrapper around gcc).
 printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 
@@ -190,7 +248,8 @@ json_has "$t/cm-all-short-smoke.json" 'd["workloads"]["coremark"]["check"] == "o
 #     both would fail: the reference output is wrong and the fake CoreMark
 #     validation run too short).
 printf 'not nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
-FAKE_COREMARK=val-short bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out "$rel/size.json" > /dev/null 2>&1
+gen_manifest "$t/MANIFEST-size"
+FAKE_COREMARK=val-short BENCH_MANIFEST="$t/MANIFEST-size" bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out "$rel/size.json" > /dev/null 2>&1
 if json_has "$t/size.json" 'all("exe" in d["workloads"][n]["size"] and n not in d["failures"] and "reference_check" not in d["workloads"][n] and "validation_run" not in d["workloads"][n] for n in ("bg-nbody", "coremark")) and "compile_time" not in d and "compile-time" not in d["failures"] and d["protocol"]["size_only"]'; then
   pass "--size-only: sizes only, no runs, no compile-time experiment"
 else fail "--size-only"; fi

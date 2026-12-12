@@ -18,8 +18,10 @@
 #       kind:              "bench" (an input of the benchmarks) or "tool"
 #                          (a tool run by another job, whose licence files
 #                          only are fetched); exactly one per record.
-#                          bench/fetch.sh with no record names, and so
-#                          bench/run.sh, processes only the "bench" records
+#                          bench/fetch.sh with no record names processes
+#                          only the "bench" records; bench/run.sh verifies
+#                          the records its workloads use and refuses any
+#                          of them that is not "bench"
 #       upstream:          canonical project URL
 #       revision:          pinned revision (git commit, or release version)
 #       licence:           SPDX licence expression of the files selected

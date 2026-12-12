@@ -130,6 +130,14 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
   run found exited at the poll is classified by its real status, and a
   signal death the watchdog did not send is a runner error.
 
+  *Interruption.* The run is in its own session, so a Ctrl-C at the
+  terminal reaches only the helper. Whatever ends the helper's wait (the
+  bound, the run's exit, Ctrl-C, SIGTERM or SIGHUP to the helper, or any
+  exception), the helper kills the run's whole process group with SIGKILL
+  and reaps the run before going on (with those signals blocked meanwhile,
+  so a second Ctrl-C cannot cut the cleanup short); an interrupted helper
+  then exits 2 (runner error), without classifying the remaining probes.
+
   *Known limit.* What the status cannot establish is which SIGKILL ended
   the run. An external SIGKILL that lands after the bound, between the
   poll that finds the process running and the watchdog's own kill, leaves
@@ -158,8 +166,15 @@ watchdog (see *Classification*), with standard input from `/dev/null`.
     124 and 137), non-empty stderr (Cerberus warns there, for example on an
     unknown switch name), no records, a non-JSON line, a record with an
     unknown `status` or missing fields, a `blocked` execution, an `Error`
-    record next to others, non-contiguous `execution` indices, or all
+    record whose `msg` is missing, not a string, or empty or blank (the
+    diagnostic is part of the recorded outcome, its first non-blank
+    line), an `Error` record next to others, non-contiguous `execution` indices, or all
     `Defined` with a non-zero exit. `-t` must be a positive integer.
+    Each of these is reported for its probe and the remaining probes are
+    still run. Any exception the helper does not diagnose (a bug, or
+    malformed input it fails to recognise: for example an EXPECTED file
+    that is not UTF-8, or a JSON line nested too deeply to parse) is also
+    exit 2, never 1, which means only that a result differs from EXPECTED.
 
   Each run is classified as soon as it ends, from its own output files,
   so two probes with the same basename do not collide. The spike's verdict uses the same words, taken
@@ -254,7 +269,13 @@ its kill (runner error both times; the ordering is made deterministic by
 the helper's test-only hook `CERB_WITNESS_SELFTEST_RACE=POINT[:SIG]`); the
 same two orderings with an external SIGKILL (before the poll: runner
 error; just before the watchdog's kill: `exhausted`, recording the known
-limit above); and the Lean check (a line with the recorded verdict; with
+limit above); the helper sent SIGINT (as Ctrl-C does) and, separately,
+SIGTERM while it waits on a fake whose shell has started a child `sleep`
+(the shell and the child are both gone afterwards, exit 2); an `Error`
+record with an empty `msg` and one with a blank `msg`, each on two probes
+(a runner error for both probes, so the second is still run); a JSON line
+nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
+(setup error, exit 2); and the Lean check (a line with the recorded verdict; with
 another verdict; a line for a probe EXPECTED lacks; no line; refused as
 not of the fixed format: a theorem by name only, a line commented out
 with `--` or `/- -/`, trailing text, `#exit`, `set_option`, one probe's

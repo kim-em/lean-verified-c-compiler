@@ -12,7 +12,10 @@
 #   bench/run.sh --cc gcc -O0
 #   bench/run.sh --cc gcc -Os --size-only
 set -euo pipefail
+#
+# run.py verifies, before building anything, exactly the tests/MANIFEST
+# records whose cached files the selected workloads and the compile-time
+# experiment use (bench/fetch.sh --verify-only --kind=bench <records>),
+# and refuses unless each is of kind "bench" and verifies.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-"$here/fetch.sh" --verify-only >/dev/null || {
-  echo "run.sh: benchmark inputs missing or corrupt; run bench/fetch.sh" >&2; exit 1; }
 exec python3 -I "$here/run.py" "$@"

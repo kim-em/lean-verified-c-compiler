@@ -113,6 +113,27 @@ def race_hook(p, point):
         os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
 
 
+class Interrupted(Exception):
+    """This script was sent SIGTERM or SIGHUP (raised by the handler that
+    main installs, so that run_cerberus's cleanup runs)."""
+
+
+def kill_group(p):
+    """SIGKILL P's process group and reap P. Signals that would interrupt
+    this (SIGINT, SIGTERM, SIGHUP) are blocked meanwhile, so a second
+    Ctrl-C cannot leave the group running or P unreaped."""
+    sigs = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, sigs)
+    try:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
 def run_cerberus(cmd, bound):
     """Run CMD with stdin from /dev/null, in its own process group, under
     a watchdog of BOUND seconds that kills the whole group with SIGKILL.
@@ -129,7 +150,11 @@ def run_cerberus(cmd, bound):
     limit, docs/design/CERBERUS-WITNESS.md, *Classification*). The window
     is the few instructions between the two calls, at the bound.
     Output goes to files, not pipes, so the wait is for CMD's own exit (not
-    for EOF, which a leftover child holding the pipe would delay)."""
+    for EOF, which a leftover child holding the pipe would delay).
+    CMD runs in its own session, so a Ctrl-C at the terminal does not reach
+    it: whatever ends the wait (the bound, CMD's exit, or an exception such
+    as KeyboardInterrupt or Interrupted from a signal to this script), the
+    `finally` kills the whole group and reaps CMD before going on."""
     t0 = time.monotonic()
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe,
@@ -144,14 +169,12 @@ def run_cerberus(cmd, bound):
             if p.poll() is None:
                 race_hook(p, 'before-kill')
                 kill_sent = True
-        # Kill the group: CMD itself if it is still running at the bound,
-        # and in any case anything it left behind. CMD is not reaped yet if
-        # kill_sent, so its pid still names the group.
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        p.wait()
+        finally:
+            # Kill the group: CMD itself if it is still running (at the
+            # bound, or because the wait was interrupted), and in any case
+            # anything it left behind. CMD is not reaped yet if it is
+            # still running, so its pid still names the group.
+            kill_group(p)
         sec = time.monotonic() - t0
         fo.seek(0)
         fe.seek(0)
@@ -185,7 +208,7 @@ def classify(run, probe, bound):
             continue
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise RunnerError('non-JSON output line: %s' % line[:120])
         if not isinstance(r, dict) or not isinstance(r.get('details'), dict):
             raise RunnerError('malformed record: %s' % line[:120])
@@ -206,11 +229,15 @@ def classify(run, probe, bound):
                 raise RunnerError('malformed Undefined record: %s' % json.dumps(r)[:160])
             outs.add(d['ub'])
         elif st == 'Error':
-            if len(recs) != 1 or rc != 1 or not isinstance(d.get('msg'), str):
+            # The diagnostic is part of the result: an Error record whose
+            # msg is missing, not a string, or blank is malformed.
+            if len(recs) != 1 or rc != 1 or not isinstance(d.get('msg'), str) \
+                    or not d['msg'].strip() or not isinstance(d.get('kind', ''), str):
                 raise RunnerError('malformed Error record: %s' % json.dumps(r)[:160])
             if not host_accepts(probe):
                 raise RunnerError('probe is not valid C11 for the host cc; Cerberus: %s' % d['msg'][:120])
-            return 'unsupported', 1, ['%s: %s' % (d.get('kind', '?'), d['msg'].splitlines()[0])]
+            first = next(x for x in d['msg'].splitlines() if x.strip()).strip()
+            return 'unsupported', 1, ['%s: %s' % (d.get('kind', '?'), first)]
         else:
             raise RunnerError('unknown status %r' % st)
     n_ub = sum(r['status'] == 'Undefined' for r in recs)
@@ -385,7 +412,7 @@ def main():
         if lean_on and not lean_imported(a.lean_root):
             raise RunnerError('%s does not import %s, so lake build would not check it'
                               % (a.lean_root, CHECK_MODULE))
-    except (RunnerError, OSError) as e:
+    except (RunnerError, OSError, ValueError) as e:
         print('error: %s' % e, file=sys.stderr)
         return 2
     print('cerberus %s (%s); flags: %s; watchdog %ss per run; Lean check: %s' % (
@@ -403,7 +430,7 @@ def main():
             ours, outside = probe_verdict(read(f))
             run = run_cerberus([a.cerberus] + FLAGS + [f], bound)
             cat, execs, outs = classify(run, f, bound)
-        except (RunnerError, OSError, ValueError) as e:
+        except (RunnerError, OSError, ValueError, RecursionError) as e:
             errors.append('%s (argument %d): %s' % (f, i + 1, e))
             rows.append((n, '?', 'ERROR', 'ERROR', '', '', str(e)[:80]))
             continue
@@ -458,5 +485,31 @@ def fmt_entry(n, ours, cat, rel, execs, outs):
     return '"%s %s %s %s %d | %s"' % (n, ours, cat, rel, execs, '; '.join(outs))
 
 
+def on_signal(signum, _frame):
+    raise Interrupted('interrupted by signal %d' % signum)
+
+
+def top():
+    """main, with every way out other than its own status mapped to exit 2
+    (a runner error), never 1 (which means a result differs): an
+    interruption (SIGINT, SIGTERM, SIGHUP), after run_cerberus has killed
+    the run's process group, and any unexpected exception (a bug, or
+    malformed input this script fails to diagnose)."""
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
+    try:
+        return main()
+    except SystemExit:
+        raise
+    except (KeyboardInterrupt, Interrupted) as e:
+        print('error: %s; runner error' % (str(e) or 'interrupted'), file=sys.stderr)
+        return 2
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        print('error: unexpected exception (a bug in the helper); runner error', file=sys.stderr)
+        return 2
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(top())

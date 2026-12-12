@@ -208,6 +208,30 @@ def input_fingerprints(manifest=None):
                 repo={p: sha256_file(os.path.join(REPO, p)) for p in REPO_INPUTS})
 
 
+def check_record_paths():
+    """Every cached file a workload or the compile-time experiment uses
+    lies in its own manifest record's directory, so verifying the records
+    named by "record" covers every cached input."""
+    for w in WORKLOADS + [target_mode(w) for w in WORKLOADS] + [COMPILE_TIME]:
+        paths = list(w.get("srcs", [])) + list(w.get("incs", [])) + ([w["src"]] if "src" in w else [])
+        paths += [x for x in w.get("args", []) if not isinstance(x, str)]
+        for k in ("reference", "validate"):
+            if k in w and "file" in w[k]:
+                paths.append(("cache", w[k]["file"]))
+        for root, rel in paths:
+            if root == "cache" and rel.split("/")[0] != w["record"]:
+                raise Failure(f"{w['name']}: cached input {rel} is outside its record "
+                              f"[{w['record']}]")
+
+
+def verify_inputs(records):
+    """Run bench/fetch.sh --verify-only --kind=bench on exactly these
+    manifest records; its diagnostics go to stderr. True if all verify."""
+    cmd = [os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--kind=bench", "--", *records]
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL)
+    return r.returncode == 0
+
+
 def check_repo_include_dirs():
     for w in WORKLOADS:
         for root, d in w.get("incs", []):
@@ -224,7 +248,7 @@ TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]*")
 
 
 # The compile-time measurement (PLAN Testing 9): sqlite3.c to an object.
-COMPILE_TIME = dict(name="sqlite3.c", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
+COMPILE_TIME = dict(name="sqlite3.c", record="sqlite", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
                     incs=[("cache", SQ_AMALG)], defs=SQ_DEFS)
 
 
@@ -613,7 +637,7 @@ def main():
         prog="bench/run.sh", allow_abbrev=False,
         description="Build, run and check the benchmark suite with one compiler. "
                     "Unrecognised arguments (e.g. -O1, -Os) are compiler flags.")
-    ap.add_argument("--cc", required=True, help="compiler driver (also used to link)")
+    ap.add_argument("--cc", help="compiler driver (also used to link); required except with --list")
     ap.add_argument("--ldflags", default="", help="extra link flags")
     ap.add_argument("--tag", help="name for this configuration (default: from cc and flags)")
     ap.add_argument("--out", help="results file (default: .cache/bench/results/<tag>.json)")
@@ -644,6 +668,8 @@ def main():
         for w in WORKLOADS:
             print(f"{w['name']:20} {w['suite']}")
         return 0
+    if not a.cc:
+        ap.error("the following arguments are required: --cc")
     if a.reps < 1:
         ap.error("--reps must be at least 1")
     if not a.tag:
@@ -670,6 +696,26 @@ def main():
         if unknown:
             ap.error(f"unknown workloads: {', '.join(sorted(unknown))}")
         sel = [w for w in sel if w["name"] in names]
+
+    # The compile-time experiment belongs to a full run; --size-only and a
+    # --workloads subset skip it.
+    do_compile_time = (a.compile_reps > 0 and not a.size_only
+                       and (a.compile_time_only or not a.workloads))
+    # Verify exactly the manifest records whose cached files this run
+    # compiles or reads, and require each to be of kind "bench", before
+    # anything is built. (--compile-input compiles no cached file.)
+    records = list(dict.fromkeys(
+        [w["record"] for w in sel]
+        + ([COMPILE_TIME["record"]] if do_compile_time and not a.compile_input else [])))
+    try:
+        check_record_paths()
+    except Failure as e:
+        print(f"run.sh: {e}", file=sys.stderr)
+        return 2
+    if records and not verify_inputs(records):
+        print("run.sh: benchmark inputs missing or corrupt, or a used record is not "
+              f"kind: bench (records {', '.join(records)}); run bench/fetch.sh", file=sys.stderr)
+        return 1
 
     b = Bench(a)
     try:
@@ -708,9 +754,7 @@ def main():
             failed = True
             results["failures"][w["name"]] = str(e).splitlines()[0]
             print(f"  FAILED: {e}", file=sys.stderr, flush=True)
-    # The compile-time experiment belongs to a full run; --size-only and a
-    # --workloads subset skip it.
-    if a.compile_reps > 0 and not a.size_only and (a.compile_time_only or not a.workloads):
+    if do_compile_time:
         try:
             results["compile_time"] = b.compile_time()
         except Failure as e:

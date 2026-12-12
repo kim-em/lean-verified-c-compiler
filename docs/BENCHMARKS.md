@@ -12,8 +12,8 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`, so `bench/run.sh`'s `--verify-only` check covers exactly the benchmark inputs; it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one) |
-| `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file |
+| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"); it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one) |
+| `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file. Before building anything it verifies exactly the `tests/MANIFEST` records whose cached files the run uses (each workload's `record`, and `[sqlite]` for the compile-time experiment), with `bench/fetch.sh --verify-only --kind=bench <records>`, and refuses (exit 1, no results file) unless each is of `kind: bench` and verifies, so a cached input cannot bypass its checksums by being in a record of another kind. `run.py` also checks that every cached path a workload uses lies in its own record's directory, so these records cover every cached input. `--help` and `--list` need no inputs |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
 Python is always run as `python3 -I` (isolated mode), so no file in the
@@ -136,7 +136,7 @@ workload, and a failed workload cannot drop out of a comparison silently
    experiment), `--size-only` (sizes from the build only: no workload
    binary is run, not even the reference or validation runs, and no
    compile-time experiment), `--compile-reps N` (default 3; 0 skips),
-   `--compile-time-only`, `--update-expected`, `--list`, and, for the
+   `--compile-time-only`, `--update-expected`, `--list` (needs no `--cc` and no inputs), and, for the
    tests only, `--compile-input=ARG` (see *Compile time*), and `--tag NAME`
    (the name of the build directory under `$BENCH_CACHE/build`, which is
    deleted and recreated: one path component of letters, digits and
@@ -149,7 +149,12 @@ workload, and a failed workload cannot drop out of a comparison silently
 
 `tests/bench-smoke.sh` (run by `tests/run.sh`) tests these entry points
 offline, invoked as above, against a small local manifest
-(`BENCH_MANIFEST`) and a fake cache.
+(`BENCH_MANIFEST`) and a fake cache whose records (`[coremark]`,
+`[benchmarksgame]`, `[sqlite]`, and empty `[embench-iot]` and `[lua]`)
+pin fake inputs at the real workloads' paths. Among its cases: a used
+record changed to `kind: tool` is refused (kind mismatch), a checksum
+mismatch in a used record is refused before any build, and the same
+mismatch in a record the run does not use is not.
 
 ### Repetitions and statistics
 
