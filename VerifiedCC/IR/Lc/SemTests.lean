@@ -19,7 +19,8 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
 * instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
-  (`Cont.scopes`), `lc_fall_off_undef` (`Step.skipStop`);
+  (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
+  (`Step.envIdle`);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
 * well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
   `lc_ok_accepts` (`Stmt.check`, `Func.check`).
@@ -160,12 +161,15 @@ def fnInt : Func :=
 
 def fnVoid : Func := { fnInt with sig := ⟨[], none⟩ }
 
-/-- Falling off the end of a non-`void` function returns an
-indeterminate value (C11 6.9.1p12), of a `void` one nothing. -/
-theorem lc_fall_off_undef (E : EnvSpec) (m : Mem) :
-    Step [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .undef .stop (Act.start 0 fnInt) [] m) ∧
-    Step [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) :=
-  ⟨.skipStop, .skipStop⟩
+/-- Falling off the end of a function returns no value (`.void`), also
+from a non-`void` one (C11 6.9.1p12, the C semantics' `nullStop`); the
+call is defined, and so is discarding its result in a caller (only a use
+of the value is undefined). -/
+theorem lc_fall_off_void (E : EnvSpec) (m : Mem) (k : Cont) (a : Act) :
+    Step [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
+    Step [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
+    Step [] E (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
+  ⟨.skipStop, .skipStop, .retInternal (by simp [Val.Indet])⟩
 
 /-! ### Symbols: two units, each with an external `x` and its own static `s` -/
 
@@ -210,5 +214,20 @@ theorem lc_ok_accepts :
     Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) ⟨[.cint], none⟩ [⟨.cint, ci 1⟩])) = true ∧
     Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) ⟨[.ptr], none⟩ [⟨.cint, ci 1⟩])) = false ∧
     Stmt.check (some .cint) 0 (.ret none) = false := by decide
+
+/-! ### The environment's silent step -/
+
+/-- An environment whose contracts allow no silent divergence. -/
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ => False } }
+
+/-- During an external call, the environment computes silently only if
+the call's contract allows it (`C.Contract.diverge`, as the C
+semantics' `envIdle`). -/
+theorem lc_idle_needs_contract (m : Mem) (a : Act) :
+    ¬ Step [] noIdle (.wait [.pending "f" [] [] none none .stop a] m) none
+      (.wait [.pending "f" [] [] none none .stop a] m) ∧
+    Step [] EnvSpec.any (.wait [.pending "f" [] [] none none .stop a] m) none
+      (.wait [.pending "f" [] [] none none .stop a] m) :=
+  ⟨fun h => by cases h; assumption, .envIdle trivial⟩
 
 end VerifiedCC.IR.Lc.SemTests

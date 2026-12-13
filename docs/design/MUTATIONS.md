@@ -908,7 +908,7 @@ tests (`IR/Lc/SemTests.lean`).
 | `lc-exit-nofree` | IR/Lc/Sem | Cont.exitOut: an exit does not free the scopes it leaves | IR/Lc/SemTests `lc_exit_frees` | none |
 | `lc-exit-depth` | IR/Lc/Sem | Cont.exitOut: an exit passes through blocks | IR/Lc/SemTests `lc_exit_frees` | none |
 | `lc-scopes-order` | IR/Lc/Sem | Cont.scopes: a return frees the outer scopes first | IR/Lc/SemTests `lc_scopes_order` | none |
-| `lc-falloff-void` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns nothing | IR/Lc/SemTests `lc_fall_off_undef` | none |
+| `lc-falloff-undef` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns an indeterminate value (undefined in its caller) | IR/Lc/SemTests `lc_fall_off_void` | none |
 | `lc-symref-global` | IR/Lc/Sem | symOfRef: every reference is global | IR/Lc/SemTests `lc_resolve` | none |
 | `lc-ok-exit` | IR/Lc | Stmt.check: an exit may leave one construct too many | IR/Lc/SemTests `lc_ok_exit_depth` | none |
 | `lc-ok-bound-once` | IR/Lc | Func.check: a slot may be bound twice | IR/Lc/SemTests `lc_ok_slot_once` | none |
@@ -957,3 +957,24 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
 | `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
 | `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |
+
+### Milestone 3, lane A3: Lc and Cfg after the C semantics' second review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the second review of the C semantics: `exit` and `abort` carry
+the environment's operations, `envIdle` needs the call's contract
+(`Contract.diverge`), `callInUB` has its event, `EnvViolation` has C's
+shape, and a function that returns no value (falling off its end, or
+`return;`) returns `.void`, as C's `nullStop` does, which the
+environment receives as any bits of the result's width
+(`Cfg.ToAbiRet.missing`). Two earlier blocks were inverted:
+`lc-falloff-void` is now `lc-falloff-undef` and `cfg-retval-void` is
+now `cfg-retval-undef` (each mutates the semantics back to the old,
+indeterminate value). `scripts/mutation_check.py -j 4` on the four
+blocks kills 4/4.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cfg-retval-undef` | IR/Cfg/Sem | retVal: `ret none` returns an indeterminate value from a function with a result | IR/Cfg/SemTests `ret_none_nonvoid_defined` | none |
+| `lc-idle-free` | IR/Lc/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Lc/SemTests `lc_idle_needs_contract` | none |
+| `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Cfg/SemTests `idle_needs_contract` | none |

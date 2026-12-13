@@ -1333,12 +1333,13 @@ MUTATIONS += [
          file=CFG_SEM,
          hunks=[("(.run body term (a'.setDst dst v) stk (m.freeAll a.live))", "(.run body term (a'.setDst dst v) stk m)")],
          test=(CFG_TESTS, "ret_frees_live")),
-    dict(id="cfg-retval-void",
-         what="retVal: ret none returns no value even from a function with a result (falling off the end "
-              "of a non-void function is not indeterminate)",
+    dict(id="cfg-retval-undef",
+         what="retVal: ret none returns an indeterminate value from a function with a result, so falling "
+              "off the end of a non-void function is undefined in its caller (C11 6.9.1p12 makes only a use "
+              "of the value undefined)",
          file=CFG_SEM,
-         hunks=[("  | none => some (if a.fn.sig.ret = none then .void else .undef)", "  | none => some .void")],
-         test=(CFG_TESTS, "ret_none_nonvoid_ub")),
+         hunks=[("  | none => some .void", "  | none => some (if a.fn.sig.ret = none then .void else .undef)")],
+         test=(CFG_TESTS, "ret_none_nonvoid_defined")),
     dict(id="cfg-retout-free-first",
          what="Step.retOut: the activation's objects die before the value is converted, so returning the "
               "address of a local to the environment is undefined",
@@ -1465,12 +1466,12 @@ MUTATIONS += [
          file=LC_SEM,
          hunks=[("  | .scope bs k => bs ++ k.scopes", "  | .scope bs k => k.scopes ++ bs")],
          test=(LC_TESTS, "lc_scopes_order")),
-    dict(id="lc-falloff-void",
-         what="Step.skipStop: falling off the end of a non-void function returns nothing (not an indeterminate value)",
+    dict(id="lc-falloff-undef",
+         what="Step.skipStop: falling off the end of a non-void function returns an indeterminate value, "
+              "so the call is undefined in its caller (C11 6.9.1p12 makes only a use of the value undefined)",
          file=LC_SEM,
-         hunks=[("(.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)",
-                 "(.ret .void .stop a stk m)")],
-         test=(LC_TESTS, "lc_fall_off_undef")),
+         hunks=[("(.ret .void .stop a stk m)", "(.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)")],
+         test=(LC_TESTS, "lc_fall_off_void")),
     dict(id="lc-symref-global",
          what="symOfRef: every reference is global, so two units' static objects are one",
          file=LC_SEM,
@@ -1492,6 +1493,22 @@ MUTATIONS += [
          file=LC_SYN,
          hunks=[("  | .call dst _ sig args => args.map (·.1) == sig.params &&", "  | .call dst _ sig args => args.length == sig.params.length &&")],
          test=(LC_TESTS, "lc_ok_accepts")),
+]
+
+# --- Milestone 3, lane A3: Lc and Cfg follow the C semantics' second review ---
+MUTATIONS += [
+    dict(id="lc-idle-free",
+         what="Step.envIdle: the environment may compute silently whatever the call's contract says",
+         file=LC_SEM,
+         hunks=[("  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge args hist →",
+                 "  | envIdle {f args hist rt dst k a stk m} : True →")],
+         test=(LC_TESTS, "lc_idle_needs_contract")),
+    dict(id="cfg-idle-free",
+         what="Step.envIdle: the environment may compute silently whatever the call's contract says",
+         file=CFG_SEM,
+         hunks=[("  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge args hist →",
+                 "  | envIdle {f args hist rt dst body term a stk m} : True →")],
+         test=(CFG_TESTS, "idle_needs_contract")),
 ]
 
 def module_of(path):
