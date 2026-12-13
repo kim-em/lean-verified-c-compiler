@@ -235,6 +235,12 @@ inductive Problem where
   interface), so our bytes there would not be the file's once loaded
   (PR 21's fourth review). -/
   | dynSection (lo hi : Nat)
+  /-- A page of the range the loader makes read-only after relocation
+  (`PT_GNU_RELRO`, `[lo, hi)` rounded down to pages) is in no loadable
+  segment's pages: glibc's `_dl_protect_relro` `mprotect`s the whole
+  range, which fails on an unmapped page, and the loader then aborts
+  before `e_entry` (PR 21's sixth review). -/
+  | relroUnmapped (lo hi : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -266,6 +272,7 @@ instance : ToString Problem where
     | .image e => s!"image: {reprStr e}"
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
+    | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
     | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
@@ -627,6 +634,14 @@ theorem zeroPieceProblems_nil {L : Linked} (h : zeroPieceProblems L = []) : ∀ 
   · simp at this
   · omega
 
+/-- The loadable segments' pages (`Elf.Segment.pages`) cover `[lo, hi)`:
+sweeping them in order of their starts, the covered prefix `[lo, c)`
+reaches `hi`. -/
+def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
+  let c := (Link.sortBy (·.1) (f.loads.map (·.pages))).foldl
+    (fun c (a, b) => if a ≤ c then max c b else c) lo
+  hi ≤ c
+
 /-- **The dynamic loader's writes and permissions** (lane D;
 docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
 write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
@@ -641,7 +656,10 @@ the range the loader makes read-only after relocation
 model maps writable) meets none of our pieces, no code (a `.text` piece
 or an executable segment, which `PROT_READ` would make unexecutable)
 and no object symbol's extent, so a store there is to no object of the
-source and every fetch the check allows is executable. Empty for a static file. -/
+source and every fetch the check allows is executable; and every page of
+that range is mapped by a loadable segment (`relroCovered`: glibc's
+`mprotect` of an unmapped page fails and the loader aborts; PR 21's
+sixth review). Empty for a static file. -/
 def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
@@ -663,7 +681,11 @@ def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) ||
       f.loads.any (fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi)
-    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)
+    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)
+    -- Every page of it is mapped (PR 21's sixth review): the loadable
+    -- segments' pages (`Segment.pages`, as the kernel maps them), in
+    -- order of their starts, cover `[lo, hi)` without a gap.
+    else if relroCovered f lo hi then none else some (.relroUnmapped lo hi))
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point, our

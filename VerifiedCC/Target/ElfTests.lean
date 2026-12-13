@@ -62,6 +62,9 @@ section-name table, a symbol table with a local and two global symbols.
   relocation fields), `dyn_preinit` (preinitializers refused),
   `dyn_relro_partial` (`PT_GNU_RELRO`'s end rounded down to a page) and
   `dyn_relro_code` (no code under `PT_GNU_RELRO`).
+* PR 21's sixth review: `dyn_reloc_meta` (no dynamic relocation into the
+  loader's metadata) and `dyn_relro_unmapped` (every page of
+  `PT_GNU_RELRO` mapped by a loadable segment).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -599,6 +602,25 @@ theorem dyn_reloc_overlap : True := by
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6 }))) none
   trivial
 
+/-- A dynamic relocation into the loader's metadata (`File.loaderMeta`)
+is refused, even where the section is writable (PR 21's sixth review):
+a `R_X86_64_GLOB_DAT` into `.dynamic`; into `.dynsym`, `.rela.plt` or
+`.dynstr` made writable; into a range only `DT_STRTAB`/`DT_STRSZ` names; into a writable GNU hash
+or version table. A field in `.dynbss` or a writable `.data` outside
+them is not. -/
+theorem dyn_reloc_meta : True := by
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400190 }))) (some (.dynReloc 8 0 "its field at 0x400190 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400118 }) (sections := dynSecsWith 4 fun s => { s with flags := 3 }))) (some (.dynReloc 8 0 "its field at 0x400118 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400140 }) (sections := dynSecsWith 7 fun s => { s with flags := 0x43 }))) (some (.dynReloc 8 0 "its field at 0x400140 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400130 }) (sections := dynSecsWith 5 fun s => { s with flags := 3 }))) (some (.dynReloc 8 0 "its field at 0x400130 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400130 }) (sections := dynSections.map fun s =>
+    if s.index == 4 then { s with size := 24 } else if s.index == 5 then { s with flags := 3, type := 1 } else s))) (some (.dynReloc 8 0 "its field at 0x400130 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400178 }) (sections := dynSections ++ [dsec 10 ".gnu.hash" 0x6ffffff6 3 0x400178 8]))) (some (.dynReloc 8 0 "its field at 0x400178 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400178 }) (sections := dynSections ++ [dsec 10 ".gnu.version" 0x6fffffff 3 0x400178 8]))) (some (.dynReloc 8 0 "its field at 0x400178 meets the dynamic loader's metadata"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400178 }) (sections := dynSections ++ [dsec 10 ".data" 1 3 0x400178 8]))) none
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6 }))) none
+  trivial
+
 /-- The executable's preinitializers (`DT_PREINIT_ARRAY`,
 `DT_PREINIT_ARRAYSZ`), which the loader runs before `e_entry`, are
 refused; its initializers and finalizers, which run after it, are not
@@ -639,13 +661,18 @@ theorem dyn_meta : True := by
   run_tac expectEq ((dynF).versionedDynName { index := 9, name := "environ", value := 0x400180, size := 8, bind := 2, type := 1, shndx := 6 }) false
   trivial
 
+/-- A writable loadable segment mapping `[0x400000, 0x410000)`, so that a
+`PT_GNU_RELRO` range there is mapped (`ImageCheck.relroCovered`). -/
+def rwAll : Elf.Segment :=
+  { index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }
+
 /-- The dynamic loader's writes in the image (`ImageCheck.dynamicProblems`)
 against the linking fixture (our pieces at `0x401000`, `0x402000`,
 `0x403000`, `0x404000`): a relocation field in our `.data`, a dynamic
 symbol defined at our `main`, a `PT_GNU_RELRO` over our `.data` (and its
 objects) or over our `.rodata` (no object there). -/
 def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
-    (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [])
+    (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
     (L : Link.Linked := LinkTests.fixtureL) : List ImageCheck.Problem :=
   let f := ImageTests.relocFile 1
   ImageCheck.dynamicProblems
@@ -715,6 +742,26 @@ foreign: placed over our `.data` (a custom layout) it is refused; at
 theorem dyn_section_foreign : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (dynAt := some 0x405100)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (dynAt := some 0x403000)) [.dynSection 0x403000 0x403020]
+  trivial
+
+/-- A writable loadable segment of `n` bytes at `a`. -/
+def seg (i a n : Nat) : Elf.Segment :=
+  { index := i, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := a, filesz := n, memsz := n, align := 0x1000 }
+
+/-- Every page of `PT_GNU_RELRO` must be mapped (PR 21's sixth review):
+glibc `mprotect`s the whole range, which fails on an unmapped page. The
+range `[0x405000, 0x407000)` with only the page `0x405000` loaded (the
+gap at `0x406000`), or with the pages on both sides of that gap loaded,
+or with nothing loaded, is refused; loaded by two
+segments, listed in either order (the page-rounded `p_memsz` of a short
+one counts), or by one, it is not. -/
+theorem dyn_relro_unmapped : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000])) [.relroUnmapped 0x405000 0x407000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x3000) (loads := [seg 2 0x405000 0x1000, seg 3 0x407000 0x1000])) [.relroUnmapped 0x405000 0x408000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [])) [.relroUnmapped 0x405000 0x407000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x406000 0x10, seg 3 0x405000 0x1000])) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000, seg 3 0x406000 0x10])) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405800 (relroSz := 0x1810) (loads := [seg 2 0x405800 0x1001])) []
   trivial
 
 end VerifiedCC.Target.ElfTests

@@ -632,7 +632,10 @@ asks the loader for no more than that (`dynamicErrors`):
   the `DT_JMPREL` table), against a symbol, with addend 0 but for
   `R_X86_64_64`, and its field (8 bytes; a `COPY`'s, its defined
   symbol's size, not 0) inside one allocated writable section that is not
-  executable, and no two fields overlap;
+  executable, meeting none of the loader's metadata (`loaderMeta`: the
+  dynamic section, `.interp`, the hash, symbol, string, version and
+  relocation tables, which the loader reads while it relocates), and no
+  two fields overlap;
 * no dynamic symbol is thread-local or an indirect function.
 
 The loader's view then gains the functions the shared libraries define,
@@ -709,6 +712,26 @@ write: the loader changes the image's bytes there and nowhere else. -/
 def dynTargets : List (Nat × Nat) :=
   (f.dynRelocs.flatMap (·.relocs)).map fun r => (r.offset, r.offset + f.dynFieldSize r)
 
+/-- **The loader's metadata** (PR 21's sixth review): the ranges the
+dynamic loader reads while it applies the relocations, the dynamic
+section (and `PT_DYNAMIC`), `.interp` (`PT_INTERP`), the hash tables, the
+dynamic symbol table and its strings, the version tables and the dynamic
+relocation tables (the sections, and the ranges `DT_RELA`/`DT_RELASZ`,
+`DT_JMPREL`/`DT_PLTRELSZ` and `DT_STRTAB`/`DT_STRSZ` name). A relocation
+writing there could change an entry the loader has yet to consume, so
+that its actual writes would not be `dynTargets`. -/
+def loaderMeta : List (Nat × Nat) :=
+  let dynsymLink (s : Section) := (f.dynsymSection.map (·.link == s.index)).getD false
+  ((f.sections.filter fun s => s.alloc &&
+      ([SHT_DYNAMIC, SHT_HASH, SHT_GNU_HASH, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM].contains s.type ||
+        s.type == SHT_RELA && f.dynRelocs.any (·.index == s.index) ||
+        s.type == SHT_STRTAB && dynsymLink s)).map fun s => (s.addr, s.addr + s.size)) ++
+  ((f.segments.filter fun g => g.type == PT_DYNAMIC || g.type == PT_INTERP).map fun g => (g.vaddr, g.vaddr + g.memsz)) ++
+  ([(7, 8), (23, 2), (5, 10)].filterMap fun (t, sz) => do
+    let a ← f.tag t
+    let n ← f.tag sz
+    pure (a, a + n))
+
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
@@ -726,6 +749,9 @@ def dynRelocErrors : R Unit := do
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
       unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
+      -- Not into the loader's metadata (PR 21's sixth review).
+      if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
+        throw (.dynReloc rs.index i s!"its field at {hex r.offset} meets the dynamic loader's metadata")
   -- No two fields overlap (PR 21's fifth review): the loader's writes to
   -- a byte are then at most one, so a `R_X86_64_JUMP_SLOT` field ends up
   -- holding its symbol's address (`pltSymbols`), whatever order the loader

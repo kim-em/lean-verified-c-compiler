@@ -611,7 +611,14 @@ executables*) passes the linked-image check when the reader
     the relocation tables at the addresses the dynamic section gives,
     which the reader requires to be loaded from the file bytes it decodes
     (`Elf.File.loadBacked`), and applies no relative relocations
-    (`DT_RELACOUNT` is absent or 0);
+    (`DT_RELACOUNT` is absent or 0). No relocation field meets any of
+    the metadata the loader reads while it relocates (`Elf.File.loaderMeta`:
+    the dynamic section and `PT_DYNAMIC`, `.interp`, the hash, dynamic
+    symbol, string and version tables, the relocation tables and the
+    ranges `DT_RELA`, `DT_JMPREL` and `DT_STRTAB` name; PR 21's sixth
+    review), so no relocation changes an entry the loader has yet to
+    consume, and its writes are the fields the reader decodes
+    (`dynTargets`);
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
@@ -619,7 +626,11 @@ executables*) passes the linked-image check when the reader
     and executable as its segments say; the check keeps our pieces,
     every object and all code (any `.text` piece, ours or foreign, and
     any executable segment: `PROT_READ` removes execute permission) out
-    of those pages.
+    of those pages, and requires every one of those pages to be mapped by a
+    loadable segment (its pages, `p_vaddr` to `p_vaddr + p_memsz` rounded
+    out to pages; `ImageCheck.relroCovered`): glibc's `mprotect` of the
+    range fails on an unmapped page, and the loader aborts before
+    `e_entry` (PR 21's sixth review).
     Without a program interpreter nothing applies it: the startup code
     of a static image is trusted not to (a static glibc's, which does, is
     outside the check, refused for its `R_X86_64_IRELATIVE` relocations),

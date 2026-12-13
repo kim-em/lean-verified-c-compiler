@@ -3972,8 +3972,8 @@ MUTATIONS += [
     dict(id="img-dyn-relro",
          what="dynamicProblems: PT_GNU_RELRO may cover our pieces",
          file=IMGCHECK,
-         hunks=[("    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)",
-                 "    if code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)")],
+         hunks=[("    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)\n",
+                 "    if code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)\n")],
          test=(ELFTESTS, "dyn_problems")),
 ]
 
@@ -4285,6 +4285,33 @@ MUTATIONS += [
          hunks=[("      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g",
                  "      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 16 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_call_out")),
+]
+
+# PR 21's sixth review (lane R6): no dynamic relocation writes the loader's
+# metadata, and every page of PT_GNU_RELRO is mapped by a loadable segment.
+MUTATIONS += [
+    dict(id="r6-dyn-meta-reloc",
+         what="dynRelocErrors: a dynamic relocation may write the loader's metadata (a writable .dynamic or .dynsym)",
+         file=ELF,
+         hunks=[("      if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then",
+                 "      if false && f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then")],
+         test=(ELFTESTS, "dyn_reloc_meta")),
+    dict(id="r6-dyn-meta-tags",
+         what="loaderMeta: the ranges the dynamic tags name (DT_STRTAB/DT_STRSZ) are left out",
+         file=ELF,
+         hunks=[("  ([(7, 8), (23, 2), (5, 10)].filterMap fun (t, sz) => do", "  ([(7, 8), (23, 2)].filterMap fun (t, sz) => do")],
+         test=(ELFTESTS, "dyn_reloc_meta")),
+    dict(id="r6-relro-unmapped",
+         what="dynamicProblems: PT_GNU_RELRO may contain a page no loadable segment maps",
+         file=IMGCHECK,
+         hunks=[("    else if relroCovered f lo hi then none else some (.relroUnmapped lo hi))",
+                 "    else if true then none else some (.relroUnmapped lo hi))")],
+         test=(ELFTESTS, "dyn_relro_unmapped")),
+    dict(id="r6-relro-gap",
+         what="relroCovered: a gap between the loadable segments' pages is skipped",
+         file=IMGCHECK,
+         hunks=[("    (fun c (a, b) => if a ≤ c then max c b else c) lo", "    (fun c (_, b) => max c b) lo")],
+         test=(ELFTESTS, "dyn_relro_unmapped")),
 ]
 
 
