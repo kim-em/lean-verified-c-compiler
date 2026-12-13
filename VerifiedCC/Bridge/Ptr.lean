@@ -115,7 +115,7 @@ theorem ptrAdd_tgt (_hI : MemInv ta m f) {p p' : Ptr} {t : Nat} {k : Int}
     (hp : PtrTgt ta m p t) (h : Mem.PtrAdd m p k p') :
     ∃ t', PtrTgt ta m p' t' ∧ BitVec.ofNat 64 t + BitVec.ofInt 64 k = BitVec.ofNat 64 t' := by
   cases h with
-  | @blk b off _ blk hb _ _ h0 h1 =>
+  | @blk b off _ blk hb _ _ _ h0 h1 =>
     obtain ⟨blk', a, hb', hta, -, rfl⟩ := hp
     rw [hb] at hb'; cases hb'
     exact ⟨a + ((off : Int) + k).toNat, ⟨blk, a, hb, hta, by omega, rfl⟩, ofNat_add_ofInt a off k h0⟩
