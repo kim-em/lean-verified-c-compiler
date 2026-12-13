@@ -124,7 +124,6 @@ import VerifiedCC.Proof.Lower.SimRet
 import VerifiedCC.Proof.Lower.ProgressCode
 import VerifiedCC.Proof.Lower.ExprFacts
 import VerifiedCC.Proof.Lower.TInv
-import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.ProgressCodeOK
 import VerifiedCC.Proof.Lower.Progress
@@ -135,6 +134,7 @@ import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
+import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts

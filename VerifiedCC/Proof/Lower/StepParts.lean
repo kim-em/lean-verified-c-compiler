@@ -167,6 +167,7 @@ structure ExprAt (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K :
     Prop where
   act : ActR ps us P a a'
   ctx : X.E = (funcCtx Target.x86_64_linux P a.body).E
+  vars : X.vars = funcVars a.body
   meas : meas S K ≤ i
   stk : StkR (exprMatch us) ps us stk stk'
   dst : DstChain a'.fn.sig.ret stk'
@@ -176,7 +177,7 @@ structure ExprAt (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K :
 theorem ExprAt.ms {ps us i S K a' stk' m' a stk m P X} (h : ExprAt ps us i S K a' stk' m' a stk m P X)
     {e c k} (hf : FullM us X e c k m (cfg S K).1 (cfg S K).2 a') :
     MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) :=
-  .expr h.act h.ctx (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
+  .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
 
 /-- What a full-expression step concludes. -/
 abbrev StepOut (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)

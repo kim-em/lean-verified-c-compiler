@@ -136,7 +136,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     | ite he ht =>
       rw [hz] at he; cases he
       rw [← truth_memEq hx.mem, htz] at ht; cases ht
-      exact .inr ⟨_, _, .inl (cstep_plus (.iteV hw)), .inl (.stmt hx.act hx.ctx
+      exact .inr ⟨_, _, .inl (cstep_plus (.iteV hw)), .inl (.stmt hx.act hx.ctx hx.vars
         (by cases b' <;> first | exact .run hse hk (cfg_eq hK hB) hx.mem | exact .run hst' hk (cfg_eq hK hB) hx.mem)
         (Nat.le_refl _) hx.stk hx.dst)⟩
     | iteUB hall =>
@@ -156,7 +156,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       rw [← truth_memEq hx.mem, htz] at ht; cases ht
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
-      refine .expr hx.act hx.ctx (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
       have hd := DecR.whileCond (t := b') hl hc' hb hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ [.block bb] := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
@@ -192,14 +192,14 @@ theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
         simp only [Lc.Cont.exitOut, Option.some.injEq, Prod.mk.injEq] at hout
         obtain ⟨rfl, rfl⟩ := hout
         exact .inr ⟨_, _, .inl (cstep_plus (.whileV ht)),
-          .inl (.stmt (X := X₀) hx.act hx.ctx (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+          .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
     · -- true: into the body's `block`
       have h₁ : (cfg S K).1 = [.block bb] := by simpa using hT
       obtain ⟨rfl, hK⟩ := cfg_cons h₁ hns
       cases hst with
       | block =>
         have hK₀ : kflat K = ([], _) := Prod.ext hK hB
-        exact .inr ⟨_, _, .inl (cstep_plus (.whileV ht)), .inl (.stmt hx.act hx.ctx
+        exact .inr ⟨_, _, .inl (cstep_plus (.whileV ht)), .inl (.stmt hx.act hx.ctx hx.vars
           (.run hb (.loopWhile hk (.mk (.mk hl hcr)) hb hK₀) (by simp [cfg, kflat]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
 
 end VerifiedCC.Proof.Lower

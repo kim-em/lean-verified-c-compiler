@@ -228,7 +228,7 @@ theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) :
 
 /-! ### The expression match -/
 
-theorem fullR_allOK {fn G X c k r n tail B} (h : FullR G X c k r n tail B) (hs : SlotsDecl fn X.E) :
+theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B) (hs : SlotsDecl fn X.E) :
     AllOK fn tail B := by
   cases h with
   | discard hk => exact lowK_allOK hk hs
@@ -240,7 +240,7 @@ theorem fullR_allOK {fn G X c k r n tail B} (h : FullR G X c k r n tail B) (hs :
     exact ((condR_plain hc).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))).append
       (lowStep_plain hst).allOK
   | forStep => exact AllOK.nil
-  | ret hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
+  | ret _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
   | init _ _ _ ho hi hk =>
     exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_plain hi).allOK.append (lowK_allOK hk hs))
 

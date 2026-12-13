@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprFacts
 import VerifiedCC.Proof.Lower.MatchFull
+import VerifiedCC.Proof.Lower.RetTy
 
 /-!
 # The expression match, as the overall relation takes it
@@ -28,7 +29,9 @@ import VerifiedCC.Proof.Lower.MatchFull
   definition (`resumesExt`, `resumesInt`); the call's step lemma proves
   `susp`.
 * `start` (`exprMatch_start`): every way a statement starts a full
-  expression matches, its source not yet evaluated (`MR.src`).
+  expression matches, its source not yet evaluated (`MR.src`); a
+  `return`'s result has the function's result type (`RetR`, from the
+  typing invariant).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -106,8 +109,12 @@ theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'}
     FullM us X (.src e) c k m code B a' :=
   .inl ⟨n, code₀, r, n', tail, .src hl, hc, hf⟩
 
-/-- **Every way a statement starts a full expression matches.** -/
-theorem exprMatch_start {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'}
+/-- **Every way a statement starts a full expression matches.** For
+`return e`, the typing invariant ties the lowered result to the
+function's lowered result type (`retR_start`). -/
+theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
+    {c k a stk m code B a'} (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hinv : TInv ps (.expr (.src e) c k a stk m))
     (h : Start (a'.ctx us) X e c k code B) : FullM us X (.src e) c k m code B a' := by
   cases h with
   | discard hl hk => exact start_mr hl (.discard hk) rfl
@@ -130,7 +137,7 @@ theorem exprMatch_start {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m cod
       obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
-  | ret hl hk => exact start_mr hl (.ret hk) rfl
+  | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl) hk) rfl
   | init hb _ ht hal hl ho his hk =>
     exact start_mr hl (.init hb ht hal ho his hk) (by simp)
 
