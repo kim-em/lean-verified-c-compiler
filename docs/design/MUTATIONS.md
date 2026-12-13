@@ -1910,3 +1910,19 @@ storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `imagemem-envstatic` | Main/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+
+## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
+
+`lean-cc --check-image --c-unit` carries the C units' source interface
+(`CUnit.ifaceOfC`, `Open.ifaceOf`) to `ImageCheck.checkFile`, which reports
+`ifaceProblems` (`Open.objsFit`, `Open.declsFit`; `checkFile_nil` gives
+both). Disabling the decision in `ifaceProblems` breaks `ifaceProblems_nil`
+(a proof), so the blocks below mutate what it decides and what it is
+given. `tests/link-image.sh` refuses the compiled `rw-main.c` against a
+1-byte (`ysmall.s`) and a misaligned (`ymis.s`) foreign `y`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `objsfit-size-image` | Target/Open | objsFit: any size fits | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as `objsfit-size`), tests/link-image.sh (not measured) |
+| `declsfit-align-image` | Target/Open | declsFit: no alignment | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as the declsFit block), tests/link-image.sh (not measured) |
+| `cunit-iface-empty` | Driver/CUnit | ifaceOfC: no units | tests/lean/DriverTests `ifaceOfC_objs` | tests/link-image.sh (not measured) |

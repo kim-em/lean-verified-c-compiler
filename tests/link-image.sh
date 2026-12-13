@@ -233,6 +233,17 @@ reject "compiled rw-main.c against a foreign .rodata y" 'LinkError.readOnlyObjec
 if "$cc" --check-image="$out/rw-c-rw" --c-unit="$src/rw-main.c" 2>"$out/err" && { "$out/rw-c-rw"; [ $? -eq 5 ]; }; then
   pass "compiled rw-main.c against a foreign .data y: passes (and returns y)"
 else fail "compiled rw-main.c against a foreign .data y must pass and exit 5: $(head -3 "$out/err")"; fi
+# PR 21's second review: with C units the check carries their source
+# interface, so the foreign definition of the declared y must fit it
+# (Open.objsFit: at least as large; Open.declsFit: aligned).
+as "$src/ysmall.s" -o "$out/ysmall.o" && as "$src/ymis.s" -o "$out/ymis.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/ysmall.o" -o "$out/rw-c-small" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/ymis.o" -o "$out/rw-c-mis" \
+  || fail "assemble and link the undersized and misaligned foreign y"
+reject "compiled rw-main.c against a 1-byte foreign y" 'Open.objsFit: the foreign definition of [y]' \
+  "$cc" --check-image="$out/rw-c-small" --c-unit="$src/rw-main.c"
+reject "compiled rw-main.c against a misaligned foreign y" 'Open.declsFit' \
+  "$cc" --check-image="$out/rw-c-mis" --c-unit="$src/rw-main.c"
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,

@@ -3678,6 +3678,27 @@ MUTATIONS += [
          test=("tests/lean/ImageStartTests.lean", "env_static_not_image")),
 ]
 
+# --- PR 21, round 2: the linked-image check carries the C units' interface ---
+MUTATIONS += [
+    dict(id="objsfit-size-image",
+         what="objsFit: a foreign object smaller than our units' declaration fits (seen by the linked-image check)",
+         file=OPEN,
+         hunks=[("d.name != l || d.func || decide (n ≤ d.size)", "d.name != l || d.func || true")],
+         test=(IMGTESTS, "iface_fit_checked")),
+    dict(id="declsfit-align-image",
+         what="declsFit: a declared object's address need not be a multiple of its alignment (seen by the "
+              "linked-image check)",
+         file=OPEN,
+         hunks=[("    | some a => decide (a % al = 0) &&\n", "    | some a => true &&\n")],
+         test=(IMGTESTS, "iface_fit_checked")),
+    dict(id="cunit-iface-empty",
+         what="CUnit.ifaceOfC: the C units' sources are dropped, so the linked-image check asks nothing of the "
+              "foreign definitions of their declarations",
+         file="Driver/CUnit.lean",
+         hunks=[("units := srcs.map (·.2) }", "units := [] }")],
+         test=("tests/lean/DriverTests.lean", "ifaceOfC_objs")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

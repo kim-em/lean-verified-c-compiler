@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
+import VerifiedCC.Target.Open
 import LeanX86Asm.Program.Print
 import LeanX86Asm.Program.Check
 
@@ -63,7 +64,12 @@ units and the declared foreign components:
    pieces, and the startup symbol's (`entryProblems`); our direct
    branches, resolved at their addresses, reach a declared foreign
    function's address or the start of an instruction of ours
-   (`callTargetProblems`).
+   (`callTargetProblems`);
+8. with the source interface of our units (`iface`: `Open.ifaceOf` of the
+   C units, which `lean-cc --check-image --c-unit` passes), the foreign
+   definitions of their declarations fit (`ifaceProblems`: the loader
+   assumption's `Open.objsFit` and `Open.declsFit`; PR 21's second
+   review).
 
 Our symbols' ELF types are those of the units' winning definitions
 (`symTypeProblems`, part of `model`), and each of our pieces is placed
@@ -193,6 +199,17 @@ inductive Problem where
   | link (e : LinkError)
   /-- The image disagrees with the model. -/
   | image (e : ImageError)
+  /-- The foreign definitions of the objects our units declare are not at
+  least as large as the declarations (`Open.objsFit`, the loader
+  assumption `Open.LinkLoaded.objsFit`); `names` are the objects that
+  fail it. -/
+  | objsFit (names : List Label)
+  /-- The foreign definitions of what our units declare are not where the
+  declarations say (`Open.declsFit`: aligned, inside one foreign data
+  piece, disjoint, functions in foreign code; `Open.LinkLoaded.declsFit`);
+  `names` are the objects that fail its first part (none: another part
+  fails). -/
+  | declsFit (names : List Label)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -222,6 +239,10 @@ instance : ToString Problem where
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
     | .link e => s!"link: {reprStr e}"
     | .image e => s!"image: {reprStr e}"
+    | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
+    | .declsFit ns =>
+      s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
+        "misaligned, outside one foreign data piece, not an object, overlapping, or a function outside foreign code)"
 
 /-- The label that places a piece: its first directive, a label of size 0. -/
 def UnitPiece.anchor? (p : UnitPiece) : Option Label :=
@@ -564,19 +585,46 @@ def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Lab
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L
 
+/-- **The loader assumption's fit of the foreign definitions** (PR 21's
+second review), with the source interface `F` of our units: the problems
+unless `Open.objsFit L F` and `Open.declsFit L F` hold (the decisions are
+those functions; the names only say which objects fail). -/
+def ifaceProblems (L : Linked) (F : Open.Iface) : List Problem :=
+  (if Open.objsFit L F then [] else
+    [.objsFit ((F.objs.filter fun (l, n, _) =>
+      !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
+  (if Open.declsFit L F then [] else
+    let one (x : Label × Nat × Nat) : Open.Iface := { F with objs := [x], ext := [], objAligns := [] }
+    [.declsFit ((F.objs.filter fun x => !(Open.declsFit L (one x))).map (·.1))])
+
+theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} (h : ifaceProblems L F = []) :
+    Open.objsFit L F = true ∧ Open.declsFit L F = true := by
+  unfold ifaceProblems at h
+  simp only [List.append_eq_nil_iff] at h
+  obtain ⟨h1, h2⟩ := h
+  constructor
+  · cases h' : Open.objsFit L F
+    · rw [h'] at h1; simp at h1
+    · rfl
+  · cases h' : Open.declsFit L F
+    · rw [h'] at h2; simp at h2
+    · rfl
+
 /-- **The linked-image check of a file** `b`, with `objdump`'s listing of
 it and the startup symbol `start` the entry point must be (none: no
 startup contract): every problem found; `[]` when the image is the linked program of our
-units and the declared foreign components. -/
+units and the declared foreign components. With the source interface
+`iface` of our units (`Open.ifaceOf`, given for C units, `--c-unit`), the
+foreign definitions of their declarations fit (`ifaceProblems`). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) : List Problem :=
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
     match model f R units foreign envRet with
     | .error ps => ps
     | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
-        imageProblems f R L start
+        imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F | none => [])
 
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
 the file is a static executable the reader accepts and turns into the
@@ -828,8 +876,8 @@ entry point is in an executable section, outside our pieces, and (with a
 startup contract) at the startup symbol. `L.wfErrors = []` is the `wf`
 part of `Link.LinkLoaded`. -/
 theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
-    {foreign : List ForeignFn} {envRet : Label} {start : Option Label}
-    (h : checkFile b listing units foreign envRet start = []) :
+    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    (h : checkFile b listing units foreign envRet start iface = []) :
     ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (fc :: ours) envRet = .ok L) ∧
@@ -845,7 +893,8 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∀ st f, (L.toImage st).exported f → ∃ pc, (L.toImage st).addr f = some pc ∧ Fetch (L.toImage st) pc) ∧
       (R.codeByte f.header.entry).isSome ∧
       (∀ p ∈ L.pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) ∧
-      (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) := by
+      (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
+      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true) := by
   unfold checkFile at h
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
@@ -859,7 +908,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩ := h
+        obtain ⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩ := h
         subst hps
         obtain ⟨ours, fc, hu, hf, hl⟩ := model_link hm
         have him' := him
@@ -869,7 +918,8 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
-          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3⟩
+          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3,
+          fun F hF => ifaceProblems_nil (by subst hF; exact hif)⟩
 
 /-! ## The unit as assembly source -/
 

@@ -34,6 +34,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   none, or a weak symbol of the unit, is refused;
 * `symtype_object`, `symtype_func`: our winning symbols have the ELF type
   the unit declares (`STT_OBJECT`, `STT_FUNC`);
+* `iface_fit_checked` (PR 21's second review): with our units' source
+  interface, a foreign definition of a declared object that is smaller
+  than the declaration, or misaligned, is refused (`ifaceProblems`:
+  `Open.objsFit`, `Open.declsFit`);
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
   environment's return label, or one at a non-executable address, are
@@ -338,6 +342,31 @@ theorem model_piece_align : True := by
   run_tac expectEq ((modelProblems 0x403010).contains (.image (.misaligned 0x403010))) false
   run_tac expectEq ((modelProblems 0x403018).contains (.image (.misaligned 0x403018))) true
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
+  trivial
+
+/-! ### The foreign definitions of our declarations (PR 21's second review) -/
+
+/-- The fixture's library with a foreign object `y` of `size` bytes at
+offset `off` of a foreign `.data` piece of 8 bytes at `0x403100`. -/
+def libcY (size off : Nat) : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .data 0x403100 8 [("y", off)]]
+    defs := libc.defs ++ [{ name := "y", func := false, size }] }
+
+def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- Our units declare `extern int y;`: four bytes, aligned to 4. -/
+def yIface : Open.Iface := { ext := [], entries := [], objs := [("y", 4, 4)] }
+
+/-- A four-byte `y` at `0x403100` fits; a one-byte one is smaller than
+the declaration (`Open.objsFit`), and one at `0x405001` is misaligned
+(`Open.declsFit`). -/
+theorem iface_fit_checked : True := by
+  run_tac expectEq (ifaceProblems (yL 4 0) yIface) []
+  run_tac expectEq (ifaceProblems (yL 1 0) yIface) [.objsFit ["y"]]
+  run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"]]
   trivial
 
 /-! ### The boundary's addresses -/

@@ -292,8 +292,11 @@ its boundary assumes of the other code in the process:
   declared foreign function (`F.ext`) and every external lies inside a
   foreign `.text` piece (`declsFit`). Both are
   decidable checks of the linked program; an image failing them is
-  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. No link
-  check establishes them yet: assumed.
+  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  linked-image check establishes both for C units (`lean-cc --check-image
+  --c-unit`, which carries their source interface, `CUnit.ifaceOfC`, to
+  `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review);
+  with a registry unit (`--unit`, no source) they are assumed.
 - **Intercepted functions** (`Open.extOf`, integration round 3): the
   interface intercepts a declared foreign function only if a unit that
   declares it uses it (`C.usedSyms`) and it has at most six parameters,
