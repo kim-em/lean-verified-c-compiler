@@ -28,6 +28,12 @@ Restricted by construction to what emission handles:
   addresses, so pointer arithmetic and comparison are integer
   instructions, and `alloc`/`free` of slots have no code.
 
+Not structural, and so stated and decided: `Mx.Unit.Ok` (labels unique,
+the entry block defined and without parameters, edges to defined blocks
+with matching arity, distinct parameter registers at the signature's
+widths, slots declared once and every slot named declared), decided by
+`Mx.Unit.check`.
+
 The semantics (`Backend/X64/Mx/Sem.lean`, lane D) is over flat memory and
 the same `Bridge.FlatLayout` as the flat `Cfg` semantics, with
 virtual registers holding 64-bit values, and the C semantics' events and
@@ -55,12 +61,16 @@ inductive Base where
   | slot (s : SlotId)
   /-- A symbol (RIP-relative in the non-PIC small code model). -/
   | sym (g : SymRef)
-  deriving Repr
+  deriving DecidableEq, Repr
 
 /-- Scale of an index register. -/
 inductive Scale where
   | s1 | s2 | s4 | s8
   deriving DecidableEq, Repr
+
+/-- The factor of a scale. -/
+def Scale.n : Scale → Nat
+  | .s1 => 1 | .s2 => 2 | .s4 => 4 | .s8 => 8
 
 /-- `base + index * scale + disp`. Any `Int` displacement is
 representable; emission lowers one that does not fit 32 bits through a
@@ -70,7 +80,7 @@ structure Addr where
   base : Base
   index : Option (VReg × Scale) := none
   disp : Int := 0
-  deriving Repr
+  deriving DecidableEq, Repr
 
 inductive Opnd where
   | reg (r : VReg)
@@ -78,7 +88,7 @@ inductive Opnd where
   register when it does not fit the instruction's field. -/
   | imm (v : BitVec 64)
   | mem (a : Addr)
-  deriving Repr
+  deriving DecidableEq, Repr
 
 inductive Alu where
   | add | sub | and | or | xor | imul
@@ -123,25 +133,30 @@ inductive Instr where
   /-- A call by the System V convention: arguments of the given widths
   (at most six integer arguments in the first slice), result if any. -/
   | call (f : SymRef) (args : List (Bits × VReg)) (ret : Option (Bits × VReg))
-  deriving Repr
+  /-- A call through the address in `f`, otherwise as `call`. Function
+  pointers are outside the first slice; this is here so that selection is
+  total on every `Cfg` program (`IR.Callee.indirect`), and so that the
+  later slice does not change the type. -/
+  | callInd (f : VReg) (args : List (Bits × VReg)) (ret : Option (Bits × VReg))
+  deriving DecidableEq, Repr
 
 structure Edge where
   target : Label
   args : List VReg
-  deriving Repr
+  deriving DecidableEq, Repr
 
 inductive Term where
   | jmp (e : Edge)
   /-- If `a c b` at width `w` then `t` else `f`. -/
   | br (w : Bits) (c : Cond) (a : VReg) (b : Opnd) (t f : Edge)
   | ret (v : Option (Bits × VReg))
-  deriving Repr
+  deriving DecidableEq, Repr
 
 structure Block where
   params : List VReg
   body : List Instr
   term : Term
-  deriving Repr
+  deriving DecidableEq, Repr
 
 structure Func where
   name : SymRef
@@ -152,7 +167,7 @@ structure Func where
   params : List (Bits × VReg)
   entry : Label
   blocks : List (Label × Block)
-  deriving Repr
+  deriving DecidableEq, Repr
 
 structure Unit where
   target : String
@@ -160,5 +175,107 @@ structure Unit where
   decls : List Lc.FuncDecl
   funcs : List Func
   deriving Repr
+
+/-! ### Well-formedness
+
+`Mx.Ok`: the invariants of an `Mx` unit that are not structural, the
+analogue of `Cfg.Ok` (docs/design/COMPILER-ARCH.md, *Intermediate
+languages*). Emission relies on them; selection establishes them
+(`Select.ok`). `Unit.check` decides them (`Unit.check_ok`). -/
+
+/-- The width of a scalar type's values. -/
+def Sty.bits : Sty → Bits
+  | .int w _ => w
+  | .ptr => .b64
+
+/-- The block with label `l` of a function (the first, under `Ok` the
+only one). -/
+def Func.block (f : Func) (l : Label) : Option Block := (f.blocks.find? (·.1 == l)).map (·.2)
+
+def Term.edges : Term → List Edge
+  | .jmp e => [e]
+  | .br _ _ _ _ t f => [t, f]
+  | .ret _ => []
+
+def Addr.slots (a : Addr) : List SlotId :=
+  match a.base with
+  | .slot s => [s]
+  | _ => []
+
+def Opnd.slots : Opnd → List SlotId
+  | .mem a => a.slots
+  | _ => []
+
+/-- The slots an instruction names. -/
+def Instr.slots : Instr → List SlotId
+  | .mov _ _ src | .movx _ _ _ src => src.slots
+  | .store _ a src => a.slots ++ src.slots
+  | .lea _ a => a.slots
+  | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.slots
+  | _ => []
+
+def Term.slots : Term → List SlotId
+  | .br _ _ _ b _ _ => b.slots
+  | _ => []
+
+def Block.slots (b : Block) : List SlotId := b.body.flatMap Instr.slots ++ b.term.slots
+
+/-- An edge goes to a block of `f` with as many parameters as it has
+arguments. -/
+def Func.edgeOk (f : Func) (e : Edge) : Bool :=
+  match f.block e.target with
+  | some b => b.params.length == e.args.length
+  | none => false
+
+/-- The invariants of a function. -/
+structure Func.Ok (f : Func) : Prop where
+  /-- Each label labels one block. -/
+  labels : (f.blocks.map (·.1)).Nodup
+  /-- The entry block exists and has no parameters. -/
+  entry : ∃ b, f.block f.entry = some b ∧ b.params = []
+  /-- Every edge goes to a block, with the block's arity. -/
+  edges : ∀ lb ∈ f.blocks, ∀ e ∈ lb.2.term.edges, f.edgeOk e = true
+  /-- A block's parameters are distinct registers. -/
+  blockParams : ∀ lb ∈ f.blocks, lb.2.params.Nodup
+  /-- The function's parameters are distinct registers, at the widths
+  of its signature. -/
+  params : (f.params.map (·.2)).Nodup
+  sig : f.params.map (·.1) = f.sig.params.map Sty.bits
+  /-- Slots are declared once, and every slot named is declared. -/
+  slots : (f.slots.map (·.id)).Nodup
+  slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ lb.2.slots, s ∈ f.slots.map (·.id)
+
+/-- The invariants of a unit: its functions are well formed and have
+distinct names. -/
+structure Unit.Ok (u : Unit) : Prop where
+  funcs : ∀ f ∈ u.funcs, f.Ok
+  names : (u.funcs.map (·.name)).Nodup
+
+/-- Decide `Func.Ok`. -/
+def Func.check (f : Func) : Bool :=
+  decide (f.blocks.map (·.1)).Nodup &&
+  (match f.block f.entry with | some b => b.params.isEmpty | none => false) &&
+  f.blocks.all (fun lb => lb.2.term.edges.all f.edgeOk) &&
+  f.blocks.all (fun lb => decide lb.2.params.Nodup) &&
+  decide (f.params.map (·.2)).Nodup &&
+  decide (f.params.map (·.1) = f.sig.params.map Sty.bits) &&
+  decide (f.slots.map (·.id)).Nodup &&
+  f.blocks.all (fun lb => lb.2.slots.all fun s => decide (s ∈ f.slots.map (·.id)))
+
+/-- Decide `Unit.Ok`. -/
+def Unit.check (u : Unit) : Bool := u.funcs.all Func.check && decide (u.funcs.map (·.name)).Nodup
+
+theorem Func.check_ok {f : Func} (h : f.check = true) : f.Ok := by
+  simp only [Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+  refine ⟨h1, ?_, h3, h4, h5, h6, h7, h8⟩
+  revert h2
+  cases f.block f.entry with
+  | none => simp
+  | some b => intro h; exact ⟨b, rfl, List.isEmpty_iff.mp h⟩
+
+theorem Unit.check_ok {u : Unit} (h : u.check = true) : u.Ok := by
+  simp only [Unit.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  exact ⟨fun f hf => Func.check_ok (h.1 f hf), h.2⟩
 
 end VerifiedCC.Backend.X64.Mx
