@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Emit.SimEntry
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Proof.Emit.EmitChecks
+import VerifiedCC.Proof.Emit.ShapeStep
 
 /-!
 # Assembling `Emit.correct`
@@ -49,7 +50,12 @@ Derived too (lane E5):
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
   link (`Link.LinkError.readOnlyObject`), the allocations because
-  `Open.Ops.alloc` allocates no read-only byte.
+  `Open.Ops.alloc` allocates no read-only byte;
+* `ShapeStep` (`shapeStep_of`, `Proof/Emit/ShapeStep.lean`, lane E6):
+  Kraken's step keeps the mapped bytes (`X64.keeps_step`), the
+  environment's unlisted changes keep the guard, the stack and the last
+  byte (none is private), its operations write only mapped bytes and
+  allocate no read-only byte.
 
 What `EmitGaps` still assumes, none of it derivable from the premises
 of `EmitCorrectStatement`:
@@ -64,10 +70,6 @@ of `EmitCorrectStatement`:
   declarations (`Mx.declFits`; undefined otherwise, C17 6.5.2.2p9 with
   6.2.7p2, which the C semantics has through `ExtDefOK`, see
   `ExtIntercepted`);
-* `ShapeStep` (`OInv` is an invariant of `Open`): for Kraken's
-  instructions this is that every store is preceded by its span's write
-  check (a property of Kraken's semantics); the environment's steps keep
-  it (`Open.Scribble` and `Open.Ops` keep the guard and the stack).
 -/
 
 set_option linter.unusedVariables false
@@ -309,7 +311,6 @@ structure EmitGaps (E : ECtx) : Prop where
   declared widths (`ExtDecl`); `ExtIntercepted.indirect` follows
   (`extIndirect_of`). -/
   extDecl : ExtDecl E
-  shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
   functions, by name. -/
   entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
@@ -377,7 +378,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n)
     (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
       f.params.length ≤ Backend.X64.argRegs.length)
-    (hSW : StoreWritable E) (G : EmitGaps E) :
+    (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
   tramp := hT
@@ -400,7 +401,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       retW := hRet }
   guardBig := hGB
-  shape := G.shape
+  shape := hSh
 
 /-- The layout puts an external symbol at its label's address. -/
 theorem extAddr_ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked)
@@ -439,6 +440,7 @@ theorem emitCorrect_of_gaps
       (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms objs L st F pl)
       (callIndArgs_of he hl)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (retW_of he hl) (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded) (hG pl hP)⟩
+      (retW_of he hl) (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

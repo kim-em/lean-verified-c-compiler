@@ -958,8 +958,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     read-only byte, `OInv` carries `HeapRO`, and the link rejects a
     modifiable object of ours in read-only data,
     `Link.LinkError.readOnlyObject`; a `const` declaration is read-only
-    once lowering marks it, Integration A); `ShapeStep` needs Kraken's stores to be preceded by their
-    spans' write checks. An indirect external call at widths other than
+    once lowering marks it, Integration A); `ShapeStep` is
+    derived (lane E6, `shapeStep_of`: Kraken's step keeps the mapped
+    bytes, `X64.keeps_step`, and the environment keeps the guard, the
+    stack and its allocations' writability). An indirect external call at widths other than
     the declaration's is undefined in C already (lane E6 corrects E5's
     note): `C.ExtDefOK` checks every declaration against the definition
     type `t` whether or not a contract gives `t` (6.2.7p2), and
