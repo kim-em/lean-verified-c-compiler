@@ -311,10 +311,21 @@ the target of its simulation).
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
   instructions left in the current tile.
-* **Statement.** `Select.correct` *(to prove)*: for every `FL`,
-  `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs
-  FL) (Cfg.flatInit FL f₀)`; and `Select.slots`: selection keeps every
-  function's slots and signature.
+* **Statement.** `Select.correct` *(proved, `Proof/Select/Correct.lean`)*:
+  for units with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, `FL.WF gs`, and an
+  `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
+  `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
+  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; and `Select.slots`:
+  selection keeps every function's slots and signature. `ShapeExtra`
+  (decided by `ShapeExtra.check`, which the pipeline runs) adds to
+  `Cfg.Ok`: distinct block parameters, declared slot references, distinct
+  function names, `ptrDiff` scales in `(0, 2 ^ 63)`, calls of their
+  signature's types (`Instr.sigOk`), branch edge arguments that are
+  temporaries (`Mx.br` computes both edges' arguments first), parameter
+  slots as large as their types. The selected entry block zeroes the
+  registers of the function's temporaries (the flat semantics starts
+  every temporary at zero, `Mx` registers hold anything) before storing
+  the arguments; the relation covers only the function's temporaries.
 * **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
