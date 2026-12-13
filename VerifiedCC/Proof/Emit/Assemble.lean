@@ -19,17 +19,28 @@ and so `EmitCorrectStatement` (`emitCorrect_of_hyps`).
 `GuardBig`) are proved: `Match` carries `StackMapped`, in `MemAgree` and
 `WaitAgree`.
 
-What `EmitHyps` still assumes:
+`EmitHyps` collects the obligations' premises; `emitHyps_of` derives
+it from the link's placement (`placed_ctxOf`, under `LinkGaps`), `Mx.Ok`
+(`UnitsOk`: `SlotsNodup`, `TermInv.edges`, the entry blocks and distinct
+parameters) and `EmitGaps`, so that `emitCorrect_of_gaps` gives
+`EmitCorrectStatement` from `LinkGaps` and `EmitGaps` alone.
+`EntryCont` follows from the body positions (`entryCont_of_body`), the
+calls from `simAt_call_body` and `simAt_callInd_body`, the call in from
+`emitSim_callIn`, its fault from `emitSim_pfault`.
 
-* invariants of the link and of `Mx.Ok` (`TermInv`, `TrampPlaced`,
-  `SlotsNodup`);
-* `StoreWritable` (foreign read-only data, lane D2's change (1)) and
+What `EmitGaps` still assumes:
+
+* `TermInv.frame` (a running state's frame is placed);
+* `StoreWritable` (no read-only byte of the image is `Mx.writable`) and
   `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
-* the code at the positions after a call in or a call (`EntryCont`: the
-  prologue, the result's store), before an instruction or a terminator;
-* `EnvAgree` (the layout's private bytes contain the open process's,
-  `Proof/Emit/EnvMirror.lean`);
-* the `call`, `callInd` and `callIn` fields.
+* the calls' link facts (`CallPlaced`'s `direct`, `indirect`,
+  `noUndefInternal`, `guardRW`) and `ExtIntercepted` (the units' foreign
+  calls are the boundary's, at the callee's widths);
+* `GuardBig` (a guard of at least a page) and `ShapeStep` (`OInv` is an
+  invariant of `Open`);
+* the interface's entries (found by `Mx.findByAddr` at their labels'
+  addresses, with the functions' widths), the returns' widths, and at
+  most six parameters.
 -/
 
 set_option linter.unusedVariables false
@@ -194,8 +205,6 @@ structure EmitGaps (E : ECtx) : Prop where
     ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn))
   /-- `CallPlaced.noUndefInternal`. -/
   noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
-  /-- `CallPlaced.stackLo`. -/
-  stackLo : E.FL.stackLo = E.I.base.stackLo
   /-- `CallPlaced.guardRW`. -/
   guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
   ext : ExtIntercepted E
@@ -216,7 +225,8 @@ structure EmitGaps (E : ECtx) : Prop where
 
 /-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
 theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
-    (hF : FramesPlaced E) (hEA : EnvAgree E) (G : EmitGaps E) : EmitHyps E where
+    (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (G : EmitGaps E) :
+    EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
   tramp := hT
   slots := slotsNodup_of_ok hOk
@@ -227,7 +237,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := G.stackLo, guardRW := G.guardRW }
+      stackLo := hlo, guardRW := G.guardRW }
     G.ext G.retNotExt (slotsNodup_of_ok hOk) G.guardBig
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
   envAgree := hEA
@@ -255,6 +265,6 @@ theorem emitCorrect_of_gaps
   emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
-    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA (hG pl hP)⟩
+    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit
