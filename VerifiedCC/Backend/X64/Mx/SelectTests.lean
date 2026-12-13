@@ -25,7 +25,11 @@ definitions.
 * `call_args_signedness`: call arguments carry their widths and
   signedness (for emission's extension of 8- and 16-bit arguments);
 * `regs_disjoint`: temporaries of different types get different
-  registers.
+  registers;
+* `ptrDiff_tile_pos`, `ptrDiff_tile_floor`, `ptrDiff_tile_wide`,
+  `ptrDiff_tile_wide_neg`: the `ptrDiff` tile computes the flat
+  semantics' exact distance (first operand minus second) divided by the
+  scale rounding down, for every pair of 64-bit addresses.
 -/
 
 namespace VerifiedCC.Backend.X64.SelectTests
@@ -194,5 +198,43 @@ theorem call_args_signedness :
 
 theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
     tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide
+
+/-! ### The `ptrDiff` tile computes the exact distance, rounded down -/
+
+def dummyF : Mx.Func :=
+  { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
+
+def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0 }
+
+def dummyAct (ρ : Regs) : Act :=
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ }
+
+/-- Run straight-line code from registers `ρ` (no memory access). -/
+def runCode (ρ : Regs) : List Mx.Instr → Option Regs
+  | [] => some ρ
+  | i :: is =>
+      match exec [] dummyFL (fun _ => false) (dummyAct ρ) (fun _ => none) i with
+      | .ok (ρ', _) => runCode ρ' is
+      | _ => none
+
+def ptA : Temp .ptr := ⟨0⟩
+def ptB : Temp .ptr := ⟨1⟩
+def od : Temp .offset := ⟨2⟩
+
+/-- `(a - b) / scale` by the tile, with `a`, `b` in their registers. -/
+def ptrDiffRun (a b : BitVec 64) (scale : Nat) : Option (BitVec 64) :=
+  (runCode (fun r => if r = tempReg ptA then a else if r = tempReg ptB then b else 0)
+    (selInstr (.ptrDiff od (.temp ptA) (.temp ptB) scale))).map (· (tempReg od))
+
+/-- The distance is from the second operand to the first. -/
+theorem ptrDiff_tile_pos : ptrDiffRun 0x1008 0x1000 4 = some 2 := by decide +kernel
+/-- A negative distance that is not a multiple rounds down (as the flat
+semantics' integer division does). -/
+theorem ptrDiff_tile_floor : ptrDiffRun 3 8 4 = some (BitVec.ofInt 64 (-2)) := by decide +kernel
+/-- A distance of 64 bits is exact: no wrap through a signed division. -/
+theorem ptrDiff_tile_wide : ptrDiffRun 0xFFFFFFFFFFFFFFFF 0 2 = some 0x7FFFFFFFFFFFFFFF := by decide +kernel
+/-- A negative distance of 64 bits. -/
+theorem ptrDiff_tile_wide_neg : ptrDiffRun 0 0xFFFFFFFFFFFFFFF0 16 = some (BitVec.ofInt 64 (-0xFFFFFFFFFFFFFFF)) := by
+  decide +kernel
 
 end VerifiedCC.Backend.X64.SelectTests

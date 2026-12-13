@@ -36,9 +36,10 @@ bits), widening ones `movx` by the source's signedness. Symbol and slot
 addresses are `lea` of `Base.sym` and `Base.slot`; a load or store
 through a symbol or slot address uses it as the memory operand's base.
 Pointer operations are integer ones: `ptrAdd` a 64-bit multiply and add,
-`ptrCmp` an unsigned `setcc`, `ptrDiff` a subtraction and an exact signed
-division, `ptrToInt` a `mov` at the integer's width, `intToPtr` a
-`movx` by the integer's signedness, `ptrTruth` a `setcc ne` against 0.
+`ptrCmp` an unsigned `setcc`, `ptrDiff` the exact distance divided by the
+scale rounding down, by unsigned 64-bit operations that never fault,
+`ptrToInt` a `mov` at the integer's width, `intToPtr` a `movx` by the
+integer's signedness, `ptrTruth` a `setcc ne` against 0.
 Calls are `Mx.call` (direct) and `Mx.callInd`; slot `alloc` and `free`
 have no code.
 
@@ -207,10 +208,19 @@ def selInstr : Instr → List Mx.Instr
   | .ptrDiff x p q scale =>
       let (ip, rp, k₁) := toReg (selExpr p 0)
       let (iq, rq, k₂) := toReg (selExpr q k₁)
-      let t := tmpReg k₂
+      -- The exact distance `p - q` over the integers, divided by `scale`
+      -- rounding down: with `M` all ones when `p < q` (unsigned) and zero
+      -- otherwise, it is `((p - q) ^ M) / scale ^ M` in unsigned 64-bit
+      -- arithmetic (`ptrDiff_math`), which never faults.
+      let d := tmpReg k₂
       let c := tmpReg (k₂ + 1)
-      ip ++ iq ++ [.alu .sub .b64 t rq (.reg rp), .mov .b64 c (.imm (BitVec.ofNat 64 scale)),
-        .div true .b64 (some (tempReg x)) none t c]
+      let mk := tmpReg (k₂ + 2)
+      let y := tmpReg (k₂ + 3)
+      let sc := tmpReg (k₂ + 4)
+      let u := tmpReg (k₂ + 5)
+      ip ++ iq ++ [.alu .sub .b64 d rp (.reg rq), .setcc .b64 .b c rp (.reg rq), .neg .b64 mk c,
+        .alu .xor .b64 y d (.reg mk), .mov .b64 sc (.imm (BitVec.ofNat 64 scale)),
+        .div false .b64 (some u) none y sc, .alu .xor .b64 (tempReg x) u (.reg mk)]
   | .ptrToInt (w := w) x p =>
       let (ip, op, _) := selExpr p 0
       ip ++ [.mov w (tempReg x) op]

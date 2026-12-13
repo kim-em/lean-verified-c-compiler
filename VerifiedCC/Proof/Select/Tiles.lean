@@ -19,10 +19,13 @@ the flat temporaries. The reserved bytes `R` are a parameter, the same on
 both sides; the read-only bytes are `Mx.readOnly`, equal to lane C's
 `readOnlyB` for selected units (`readOnly_select`).
 
-`ptrDiff` divides by its scale with the hardware's signed division, which
-faults for a zero divisor and for `INT_MIN / -1`; the flat semantics
-divides by `BitVec.ofNat 64 scale` without faulting. The tile is correct
-for every scale `0 < scale < 2 ^ 63` (`Instr.ScaleOk`; element sizes).
+`ptrDiff` is the exact distance of the addresses over the integers,
+divided by the scale rounding down (lane C's flat semantics). The tile
+computes it with unsigned 64-bit operations that never fault
+(`ptrDiff_math`): with `M` all ones when `p < q` and zero otherwise, it is
+`((p - q) ^ M) / scale ^ M`. It is correct for every scale
+`0 < scale < 2 ^ 63` (`Instr.ScaleOk`; element sizes), whatever the
+addresses.
 
 Owner: lane D.
 -/
@@ -334,10 +337,65 @@ theorem selStore {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} (p : Expr
   simp only [execs, exec, readOp_noMem _ _ _ _ _ hr, Res.ok_bind, hA', Res.ofOption_some,
     bytesOf_low t _ xv hval, storeBytes_ok hs, Res.pure_eq]
 
+/-- The arithmetic of the `ptrDiff` tile: the exact distance `p - q` over
+the integers, divided by `s` rounding down, is `((p - q) ^ M) / s ^ M` in
+unsigned 64-bit arithmetic, with `M` all ones when `p < q` and zero
+otherwise. -/
+theorem ptrDiff_math (p q : BitVec 64) (s : Nat) (h0 : 0 < s) (h1 : s < 2 ^ 64) :
+    BitVec.ofInt 64 (((p.toNat : Int) - q.toNat) / s) =
+      ((p - q) ^^^ -(if p.ult q then (1 : BitVec 64) else 0)).udiv (BitVec.ofNat 64 s) ^^^
+        -(if p.ult q then (1 : BitVec 64) else 0) := by
+  have hs : (BitVec.ofNat 64 s).toNat = s := by simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h1]
+  have hp := p.isLt; have hq := q.isLt
+  by_cases hlt : p.ult q
+  · simp only [hlt, ↓reduceIte]
+    have hlt' : p.toNat < q.toNat := by simpa [BitVec.ult] using hlt
+    have hm : -(1 : BitVec 64) = BitVec.allOnes 64 := by decide
+    rw [hm, BitVec.xor_allOnes, BitVec.xor_allOnes]
+    obtain ⟨m, hmq⟩ : ∃ m, q.toNat - p.toNat = m + 1 := ⟨q.toNat - p.toNat - 1, by omega⟩
+    have hD : ((p.toNat : Int) - q.toNat) = Int.negSucc m := by
+      rw [Int.negSucc_eq]; omega
+    have hnot : (~~~(p - q)).toNat = m := by
+      rw [BitVec.toNat_not, BitVec.toNat_sub]
+      have h2 : (2 ^ 64 - q.toNat + p.toNat) % 2 ^ 64 = 2 ^ 64 - q.toNat + p.toNat := Nat.mod_eq_of_lt (by omega)
+      rw [h2]; omega
+    have hu : (~~~(p - q)).udiv (BitVec.ofNat 64 s) = BitVec.ofNat 64 (m / s) := by
+      apply BitVec.eq_of_toNat_eq
+      rw [BitVec.udiv_eq, BitVec.toNat_udiv, hnot, hs, BitVec.toNat_ofNat, Nat.mod_eq_of_lt]
+      exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (hnot ▸ (~~~(p - q)).isLt)
+    obtain ⟨s', rfl⟩ : ∃ s', s = s' + 1 := ⟨s - 1, by omega⟩
+    rw [hD, hu, show ((s' + 1 : Nat) : Int) = Int.ofNat (s' + 1) from rfl,
+      show Int.negSucc m / Int.ofNat (s' + 1) = Int.negSucc (m / (s' + 1)) from rfl,
+      BitVec.ofInt_negSucc_eq_not_ofNat]
+  · simp only [hlt, Bool.false_eq_true, ↓reduceIte]
+    have hle : q.toNat ≤ p.toNat := by simp [BitVec.ult] at hlt; omega
+    have hz : -(0 : BitVec 64) = 0 := by decide
+    have hx0 : ∀ x : BitVec 64, x ^^^ 0 = x := fun x => by ext i; simp
+    rw [hz, hx0, hx0]
+    have hd : (p - q).toNat = p.toNat - q.toNat := by
+      rw [BitVec.toNat_sub]
+      rw [show 2 ^ 64 - q.toNat + p.toNat = (p.toNat - q.toNat) + 2 ^ 64 by omega, Nat.add_mod_right,
+        Nat.mod_eq_of_lt (by omega)]
+    rw [show ((p.toNat : Int) - q.toNat) = ((p.toNat - q.toNat : Nat) : Int) by omega, ← Int.natCast_ediv,
+      BitVec.ofInt_natCast]
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.udiv_eq, BitVec.toNat_udiv, hd, hs, BitVec.toNat_ofNat, Nat.mod_eq_of_lt]
+    exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (by omega)
+
+theorem ResOK.ne_tmp {k j : Nat} {r : VReg} (h : ResOK k (.reg r)) (hj : k ≤ j) : r ≠ tmpReg j := by
+  rintro rfl
+  rcases h with ⟨t, x, hx⟩ | ⟨i, hi, hx⟩
+  · exact tempReg_ne_tmpReg x j hx.symm
+  · have := tmpReg_inj hx; omega
+
+theorem setcc_mask (b : Bool) :
+    -(low .b64 ((if b then (1 : BitVec 32) else 0).setWidth 64)) = -(if b then (1 : BitVec 64) else 0) := by
+  cases b <;> rfl
+
 theorem selPtrDiff {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .offset) (p q : Expr .ptr) (scale : Nat)
     (hs : 0 < scale ∧ scale < 2 ^ 63) {v w : BitVec 64} (hv : fa.eval FL p = some v) (hw : fa.eval FL q = some w) :
     ∃ ρ', execs P FL R a m (selInstr (.ptrDiff x p q scale)) = .ok (ρ', m) ∧
-      RegsHold (ofFTemps (fa.temps.set x ((w - v).sdiv (BitVec.ofNat 64 scale)))) ρ' := by
+      RegsHold (ofFTemps (fa.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / scale)))) ρ' := by
   have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr p 0) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ha
@@ -350,45 +408,79 @@ theorem selPtrDiff {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .offset
   simp only [selInstr, ht, hb]
   have hra' : ρ₂ ra = v := (low_b64 _).symm.trans hva
   have hrb' : ρ₂ rb = w := (low_b64 _).symm.trans hvb
-  let d := BitVec.ofNat 64 scale
-  let ρ₃ := (ρ₂.set (tmpReg k₂) (w - v)).set (tmpReg (k₂ + 1)) d
-  have h1 : exec P FL R { a with regs := ρ₂ } m (.alu .sub .b64 (tmpReg k₂) rb (.reg ra)) =
-      .ok (ρ₂.set (tmpReg k₂) (w - v), m) := by
+  have hne : ∀ i j, i ≠ j → tmpReg i ≠ tmpReg j := fun i j hij e => hij (tmpReg_inj e)
+  let M : BitVec 64 := -(if v.ult w then (1 : BitVec 64) else 0)
+  let cv : BitVec 64 := (if v.ult w then (1 : BitVec 32) else 0).setWidth 64
+  let sc : BitVec 64 := BitVec.ofNat 64 scale
+  let ρ₃ := ρ₂.set (tmpReg k₂) (v - w)
+  let ρ₄ := ρ₃.set (tmpReg (k₂ + 1)) cv
+  let ρ₅ := ρ₄.set (tmpReg (k₂ + 2)) M
+  let ρ₆ := ρ₅.set (tmpReg (k₂ + 3)) ((v - w) ^^^ M)
+  let ρ₇ := ρ₆.set (tmpReg (k₂ + 4)) sc
+  let ρ₈ := ρ₇.set (tmpReg (k₂ + 5)) (((v - w) ^^^ M).udiv sc)
+  have ra3 : ρ₃ ra = v := by simp only [ρ₃]; rw [Regs.set_other _ _ (hra.ne_tmp (Nat.le_refl _)), hra']
+  have rb3 : ρ₃ rb = w := by simp only [ρ₃]; rw [Regs.set_other _ _ (hrb.ne_tmp (Nat.le_refl _)), hrb']
+  have e1 : exec P FL R { a with regs := ρ₂ } m (.alu .sub .b64 (tmpReg k₂) ra (.reg rb)) = .ok (ρ₃, m) := by
     simp only [exec, readOp, Res.ok_bind, Res.pure_eq, low_b64, hra', hrb', Alu.eval]
     exact congrArg (fun r => Res.ok (r, m)) (setW_b64 ρ₂ _ _)
-  have h2 : exec P FL R { a with regs := ρ₂.set (tmpReg k₂) (w - v) } m (.mov .b64 (tmpReg (k₂ + 1)) (.imm d)) =
-      .ok (ρ₃, m) := by
+  have e2 : exec P FL R { a with regs := ρ₃ } m (.setcc .b64 .b (tmpReg (k₂ + 1)) ra (.reg rb)) = .ok (ρ₄, m) := by
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, low_b64, ra3, rb3, Cond.eval]
+    rfl
+  have c4 : ρ₄ (tmpReg (k₂ + 1)) = cv := Regs.set_same _ _ _
+  have e3 : exec P FL R { a with regs := ρ₄ } m (.neg .b64 (tmpReg (k₂ + 2)) (tmpReg (k₂ + 1))) = .ok (ρ₅, m) := by
+    simp only [exec, Res.pure_eq, c4, cv, setcc_mask, ρ₅, M, Regs.setW]
+    rfl
+  have d5 : ρ₅ (tmpReg k₂) = v - w := by
+    simp only [ρ₅, ρ₄, ρ₃, Regs.set_other _ _ (hne _ _ (by omega : k₂ ≠ k₂ + 2)),
+      Regs.set_other _ _ (hne _ _ (by omega : k₂ ≠ k₂ + 1)), Regs.set_same]
+  have m5 : ρ₅ (tmpReg (k₂ + 2)) = M := Regs.set_same _ _ _
+  have e4 : exec P FL R { a with regs := ρ₅ } m (.alu .xor .b64 (tmpReg (k₂ + 3)) (tmpReg k₂) (.reg (tmpReg (k₂ + 2)))) =
+      .ok (ρ₆, m) := by
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, low_b64, d5, m5, Alu.eval]
+    exact congrArg (fun r => Res.ok (r, m)) (setW_b64 _ _ _)
+  have e5 : exec P FL R { a with regs := ρ₆ } m (.mov .b64 (tmpReg (k₂ + 4)) (.imm sc)) = .ok (ρ₇, m) := by
     simp only [exec, readOp, Res.ok_bind, Res.pure_eq, low_b64]
     exact congrArg (fun r => Res.ok (r, m)) (setW_b64 _ _ _)
-  have he' : execs P FL R a m (ia ++ ib ++ [.alu .sub .b64 (tmpReg k₂) rb (.reg ra), .mov .b64 (tmpReg (k₂ + 1)) (.imm d)]) =
-      .ok (ρ₃, m) := by
-    rw [execs_append he]; simp only [execs, h1, h2]
-  have hf' : Frame 0 (k₂ + 2) a.regs ρ₃ := (hf.set (by omega) _).set (by omega) _
-  have hne : tmpReg k₂ ≠ tmpReg (k₂ + 1) := fun e => by have := tmpReg_inj e; omega
-  have hT : ρ₃ (tmpReg k₂) = w - v := by
-    simp only [ρ₃, Regs.set_other _ _ hne, Regs.set_same]
-  have hD : ρ₃ (tmpReg (k₂ + 1)) = d := Regs.set_same _ _ _
-  have hd0 : d ≠ 0 := by
+  have y7 : ρ₇ (tmpReg (k₂ + 3)) = (v - w) ^^^ M := by
+    simp only [ρ₇, Regs.set_other _ _ (hne _ _ (by omega : k₂ + 3 ≠ k₂ + 4)), ρ₆, Regs.set_same]
+  have s7 : ρ₇ (tmpReg (k₂ + 4)) = sc := Regs.set_same _ _ _
+  have hsc0 : sc ≠ 0 := by
     intro e; have := congrArg BitVec.toNat e
-    simp only [d, BitVec.toNat_ofNat] at this
+    simp only [sc, BitVec.toNat_ofNat] at this
     rw [Nat.mod_eq_of_lt (by omega)] at this; simp at this; omega
-  have hd1 : d ≠ BitVec.allOnes 64 := by
-    intro e; have := congrArg BitVec.toNat e
-    simp only [d, BitVec.toNat_ofNat, BitVec.toNat_allOnes] at this
-    rw [Nat.mod_eq_of_lt (by omega)] at this; omega
-  rw [show ia ++ ib ++ [Mx.Instr.alu .sub .b64 (tmpReg k₂) rb (.reg ra), .mov .b64 (tmpReg (k₂ + 1)) (.imm d),
-      .div true .b64 (some (tempReg x)) none (tmpReg k₂) (tmpReg (k₂ + 1))] =
-    (ia ++ ib ++ [.alu .sub .b64 (tmpReg k₂) rb (.reg ra), .mov .b64 (tmpReg (k₂ + 1)) (.imm d)]) ++
-      [.div true .b64 (some (tempReg x)) none (tmpReg k₂) (tmpReg (k₂ + 1))] by simp]
+  have e6 : exec P FL R { a with regs := ρ₇ } m
+      (.div false .b64 (some (tmpReg (k₂ + 5))) none (tmpReg (k₂ + 3)) (tmpReg (k₂ + 4))) = .ok (ρ₈, m) := by
+    simp only [exec, low_b64, y7, Bool.false_eq_true, false_and, ↓reduceIte, Res.pure_eq]
+    rw [low_b64, s7]
+    split
+    · rename_i hh; exact absurd hh hsc0
+    exact congrArg (fun r => Res.ok (r, m)) (setW_b64 _ _ _)
+  have u8 : ρ₈ (tmpReg (k₂ + 5)) = ((v - w) ^^^ M).udiv sc := Regs.set_same _ _ _
+  have m8 : ρ₈ (tmpReg (k₂ + 2)) = M := by
+    simp only [ρ₈, ρ₇, ρ₆, Regs.set_other _ _ (hne _ _ (by omega : k₂ + 2 ≠ k₂ + 5)),
+      Regs.set_other _ _ (hne _ _ (by omega : k₂ + 2 ≠ k₂ + 4)),
+      Regs.set_other _ _ (hne _ _ (by omega : k₂ + 2 ≠ k₂ + 3)), m5]
+  have he' : execs P FL R a m (ia ++ ib ++ [.alu .sub .b64 (tmpReg k₂) ra (.reg rb),
+      .setcc .b64 .b (tmpReg (k₂ + 1)) ra (.reg rb), .neg .b64 (tmpReg (k₂ + 2)) (tmpReg (k₂ + 1)),
+      .alu .xor .b64 (tmpReg (k₂ + 3)) (tmpReg k₂) (.reg (tmpReg (k₂ + 2))), .mov .b64 (tmpReg (k₂ + 4)) (.imm sc),
+      .div false .b64 (some (tmpReg (k₂ + 5))) none (tmpReg (k₂ + 3)) (tmpReg (k₂ + 4))]) = .ok (ρ₈, m) := by
+    rw [execs_append he]; simp only [execs, e1, e2, e3, e4, e5, e6]
+  have hf' : Frame 0 (k₂ + 6) a.regs ρ₈ :=
+    ((((((hf.set (by omega) _).set (by omega) _).set (by omega) _).set (by omega) _).set (by omega) _).set
+      (by omega) _)
+  rw [show ia ++ ib ++ [Mx.Instr.alu .sub .b64 (tmpReg k₂) ra (.reg rb),
+      .setcc .b64 .b (tmpReg (k₂ + 1)) ra (.reg rb), .neg .b64 (tmpReg (k₂ + 2)) (tmpReg (k₂ + 1)),
+      .alu .xor .b64 (tmpReg (k₂ + 3)) (tmpReg k₂) (.reg (tmpReg (k₂ + 2))), .mov .b64 (tmpReg (k₂ + 4)) (.imm sc),
+      .div false .b64 (some (tmpReg (k₂ + 5))) none (tmpReg (k₂ + 3)) (tmpReg (k₂ + 4)),
+      .alu .xor .b64 (tempReg x) (tmpReg (k₂ + 5)) (.reg (tmpReg (k₂ + 2)))] =
+    (ia ++ ib ++ [.alu .sub .b64 (tmpReg k₂) ra (.reg rb),
+      .setcc .b64 .b (tmpReg (k₂ + 1)) ra (.reg rb), .neg .b64 (tmpReg (k₂ + 2)) (tmpReg (k₂ + 1)),
+      .alu .xor .b64 (tmpReg (k₂ + 3)) (tmpReg k₂) (.reg (tmpReg (k₂ + 2))), .mov .b64 (tmpReg (k₂ + 4)) (.imm sc),
+      .div false .b64 (some (tmpReg (k₂ + 5))) none (tmpReg (k₂ + 3)) (tmpReg (k₂ + 4))]) ++
+      [.alu .xor .b64 (tempReg x) (tmpReg (k₂ + 5)) (.reg (tmpReg (k₂ + 2)))] by simp]
   refine tile_finish h he' hf' x _ ?_
-  have hT' : low .b64 (ρ₃ (tmpReg k₂)) = w - v := by rw [low_b64, hT]
-  have hD' : low .b64 (ρ₃ (tmpReg (k₂ + 1))) = d := by rw [low_b64, hD]
-  simp only [exec]
-  rw [hT', hD']
-  split
-  · rename_i hh; exact absurd hh hd0
-  split
-  · rename_i hh; exact absurd hh.2.2 hd1
+  simp only [exec, readOp, Res.ok_bind, Res.pure_eq, low_b64, u8, m8, Alu.eval]
+  rw [ptrDiff_math v w scale hs.1 (by omega)]
   rfl
 
 /-- The scales selection's `ptrDiff` tile handles. -/

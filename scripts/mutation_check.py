@@ -1635,6 +1635,11 @@ MUTATIONS += [
          hunks=[("    EnvOps (fun x => stkReserved stk x = true) (fun _ => False)",
                  "    EnvOps (fun x => stkReserved stk x = true) (fun _ => True)")],
          test=(MX_TESTS, "env_alloc_mapped_ok")),
+    dict(id="sel-ptrdiff-no-mask",
+         what="selInstr .ptrDiff: the distance is divided without the sign mask (wrong for p < q)",
+         file=SEL,
+         hunks=[(".alu .xor .b64 y d (.reg mk)", ".alu .xor .b64 y d (.imm 0)")],
+         test=(SEL_TESTS, "ptrDiff_tile_floor")),
 ]
 
 def module_of(path):
