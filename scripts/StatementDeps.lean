@@ -286,11 +286,13 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
   -- A theorem's statement is its type. A statement not yet proved is a
   -- definition of it (`Main/Correctness.lean`, `…Statement : Prop`, or a
   -- function to `Prop` of its parameters): its type and value. The
-  -- definition itself is not listed.
-  let start ← match env.find? thm with
-    | some (.thmInfo t) => pure t.type.getUsedConstants
-    | some (.defnInfo d) =>
-      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants)
+  -- definition itself is not listed. The statement's own fingerprint is
+  -- of its type (a theorem's, not its proof) or of the whole definition
+  -- (its type and value).
+  let (start, tfp) ← match env.find? thm with
+    | some ci@(.thmInfo t) => pure (t.type.getUsedConstants, typeFingerprint "statement" ci)
+    | some ci@(.defnInfo d) =>
+      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants, fingerprint ci)
       else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
     | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
   let mut seen : NameSet := {}
@@ -321,8 +323,6 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
   let tmod := match env.getModuleIdxFor? thm with
     | some i => toString (env.header.moduleNames[i.toNat]!)
     | none => "(current)"
-  -- The statement itself: its type, not its proof.
-  let tfp := typeFingerprint "statement" (.thmInfo t)
   return #[s!"{thm} statement {tfp} {tmod}"] ++ sorted.map (·.2)
 
 unsafe def main (args : List String) : IO UInt32 := do
