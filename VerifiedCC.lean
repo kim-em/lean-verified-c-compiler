@@ -139,6 +139,7 @@ import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.ExprDone
+import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr
