@@ -1002,6 +1002,100 @@ MUTATIONS += [
          test=(C_TESTS, "table_layout")),
 ]
 
+# --- Milestone 3, lane A ---
+LC_EXPR = "VerifiedCC/IR/Expr/Sem.lean"
+LC_INSTR = "VerifiedCC/IR/Instr/Sem.lean"
+LC_SYN = "VerifiedCC/IR/Lc.lean"
+LC_SEM = "VerifiedCC/IR/Lc/Sem.lean"
+LC_TESTS = "VerifiedCC/IR/Lc/SemTests.lean"
+MUTATIONS += [
+    dict(id="lc-bin-unsigned",
+         what="Expr.eval: binary operators ignore the type's signedness (signed overflow is defined)",
+         file=LC_EXPR,
+         hunks=[("      | some x, some y => (intArith op.op s w.n x y).map .int\n      | _, _ => none\n  | _, .shift",
+                 "      | some x, some y => (intArith op.op false w.n x y).map .int\n      | _, _ => none\n  | _, .shift")],
+         test=(LC_TESTS, "lc_add_overflow_ub")),
+    dict(id="lc-const-unsigned",
+         what="constVal: a constant is read unsigned whatever its type",
+         file=LC_EXPR,
+         hunks=[("if s then v.toInt else v.toNat", "if s then v.toNat else v.toNat")],
+         test=(LC_TESTS, "lc_const_signedness")),
+    dict(id="lc-conv-nowrap",
+         what="convTo: a conversion to a signed type keeps an out-of-range value",
+         file=LC_EXPR,
+         hunks=[("if s then wrapS w.n v else wrapU w.n v", "if s then v else wrapU w.n v")],
+         test=(LC_TESTS, "lc_conv_wraps")),
+    dict(id="lc-indet-zero",
+         what="asInt: an indeterminate operand reads as 0, so arithmetic on it is defined",
+         file=LC_EXPR,
+         hunks=[("  | some (.int v) => some v\n  | _ => none", "  | some (.int v) => some v\n  | _ => some 0")],
+         test=(LC_TESTS, "lc_indet_operand_ub")),
+    dict(id="lc-shift-countsign",
+         what="Expr.eval: a shift is performed with the count's signedness, not the left operand's",
+         file=LC_EXPR,
+         hunks=[("  | _, .shift (w := w) (s := s) op a n =>", "  | _, .shift (w := w) (s' := s) op a n =>")],
+         test=(LC_TESTS, "lc_shift_count_type")),
+    dict(id="lc-ctype-signed",
+         what="Sty.ctype: a signed integer type is the target's unsigned kind of that width",
+         file=LC_EXPR,
+         hunks=[("  | .int w true => .int (T.intN w.n)", "  | .int w true => .int (T.uintN w.n)")],
+         test=(LC_TESTS, "lc_ctype")),
+    dict(id="lc-ptradd-unscaled",
+         what="InstrStep.ptrAdd: the offset is not scaled by the element size",
+         file=LC_INSTR,
+         hunks=[("      m.PtrAdd (m.norm q) (n * scale) q' →", "      m.PtrAdd (m.norm q) n q' →")],
+         test=(LC_TESTS, "lc_ptrAdd_scaled")),
+    dict(id="lc-store-chunk",
+         what="InstrStep.store: every store writes a pointer-sized chunk",
+         file=LC_INSTR,
+         hunks=[("      e.eval X = some v → m.Store t.chunk al q v b off m' →", "      e.eval X = some v → m.Store .ptr al q v b off m' →")],
+         test=(LC_TESTS, "lc_store_load")),
+    dict(id="lc-exit-nofree",
+         what="Cont.exitOut: an exit does not free the slot instances of the scopes it leaves",
+         file=LC_SEM,
+         hunks=[("  | n, .scope bs k => (k.exitOut n).map fun (bs', k') => (bs ++ bs', k')",
+                 "  | n, .scope bs k => (k.exitOut n).map fun (bs', k') => (bs', k')")],
+         test=(LC_TESTS, "lc_exit_frees")),
+    dict(id="lc-exit-depth",
+         what="Cont.exitOut: an exit leaves only loops, passing through blocks",
+         file=LC_SEM,
+         hunks=[("  | 0, .block k | 0, .loop _ k => some ([], k)\n",
+                 "  | 0, .loop _ k => some ([], k)\n  | 0, .block k => k.exitOut 0\n")],
+         test=(LC_TESTS, "lc_exit_frees")),
+    dict(id="lc-scopes-order",
+         what="Cont.scopes: a return frees the outer scopes first",
+         file=LC_SEM,
+         hunks=[("  | .scope bs k => bs ++ k.scopes", "  | .scope bs k => k.scopes ++ bs")],
+         test=(LC_TESTS, "lc_scopes_order")),
+    dict(id="lc-falloff-void",
+         what="Step.skipStop: falling off the end of a non-void function returns nothing (not an indeterminate value)",
+         file=LC_SEM,
+         hunks=[("(.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)",
+                 "(.ret .void .stop a stk m)")],
+         test=(LC_TESTS, "lc_fall_off_undef")),
+    dict(id="lc-symref-global",
+         what="symOfRef: every reference is global, so two units' static objects are one",
+         file=LC_SEM,
+         hunks=[("def symOfRef (u : Nat) (g : SymRef) : Sym := if g.internal then ⟨some u, g.name⟩ else ⟨none, g.name⟩",
+                 "def symOfRef (u : Nat) (g : SymRef) : Sym := if g.internal then ⟨none, g.name⟩ else ⟨none, g.name⟩")],
+         test=(LC_TESTS, "lc_resolve")),
+    dict(id="lc-ok-exit",
+         what="Stmt.check: an exit may leave one construct more than encloses it",
+         file=LC_SYN,
+         hunks=[("  | .exit n => decide (n < depth)", "  | .exit n => decide (n ≤ depth)")],
+         test=(LC_TESTS, "lc_ok_exit_depth")),
+    dict(id="lc-ok-bound-once",
+         what="Func.check: a slot may be bound by both the parameters and a scope",
+         file=LC_SYN,
+         hunks=[("  bound.Nodup && bound.all (· ∈ ids)", "  bound.all (· ∈ ids)")],
+         test=(LC_TESTS, "lc_ok_slot_once")),
+    dict(id="lc-ok-callsig",
+         what="Instr.sigOk: a call's arguments need not have the parameter types",
+         file=LC_SYN,
+         hunks=[("  | .call dst _ sig args => args.map (·.1) == sig.params &&", "  | .call dst _ sig args => args.length == sig.params.length &&")],
+         test=(LC_TESTS, "lc_ok_accepts")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
@@ -1136,7 +1230,7 @@ CONT_WORDS = frozenset("""
     by_contra contradiction trivial assumption congr ext funext specialize generalize
     change conv injection left right exists use skip done and_intros bv_decide grind
     norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
-    truth subobject check c m
+    truth subobject check c m resolve
     """.split())
 
 

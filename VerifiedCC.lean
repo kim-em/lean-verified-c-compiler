@@ -72,3 +72,7 @@ import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.IR.Expr.Sem
+import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.IR.Lc.Sem
+import VerifiedCC.IR.Lc.SemTests

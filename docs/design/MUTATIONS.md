@@ -825,3 +825,31 @@ With the milestone-3 branches together on `main`'s semantics (Kraken
 230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
 in `CONT_WORDS` (identifiers that begin continuation lines of the new
 tests; none is a command).
+
+### Milestone 3, lane A
+
+The `Lc` semantics (`IR/Expr/Sem.lean`, `IR/Instr/Sem.lean`,
+`IR/Lc.lean`'s `Lc.Ok`, `IR/Lc/Sem.lean`) and their definitions-only
+tests (`IR/Lc/SemTests.lean`).
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `lc-bin-unsigned` | IR/Expr/Sem | Expr.eval: binary operators ignore the type's signedness (signed overflow is defined) | IR/Lc/SemTests `lc_add_overflow_ub` | none |
+| `lc-const-unsigned` | IR/Expr/Sem | constVal: a constant is read unsigned whatever its type | IR/Lc/SemTests `lc_const_signedness` | none |
+| `lc-conv-nowrap` | IR/Expr/Sem | convTo: a conversion to a signed type keeps an out-of-range value | IR/Lc/SemTests `lc_conv_wraps` | none |
+| `lc-indet-zero` | IR/Expr/Sem | asInt: an indeterminate operand reads as 0 | IR/Lc/SemTests `lc_indet_operand_ub` | none |
+| `lc-shift-countsign` | IR/Expr/Sem | Expr.eval: a shift uses the count's signedness | IR/Lc/SemTests `lc_shift_count_type` | none |
+| `lc-ctype-signed` | IR/Expr/Sem | Sty.ctype: a signed type is the unsigned kind of its width | IR/Lc/SemTests `lc_ctype` | none |
+| `lc-ptradd-unscaled` | IR/Instr/Sem | InstrStep.ptrAdd: the offset is not scaled | IR/Lc/SemTests `lc_ptrAdd_scaled` | none |
+| `lc-store-chunk` | IR/Instr/Sem | InstrStep.store: every store writes a pointer chunk | IR/Lc/SemTests `lc_store_load` | none |
+| `lc-exit-nofree` | IR/Lc/Sem | Cont.exitOut: an exit does not free the scopes it leaves | IR/Lc/SemTests `lc_exit_frees` | none |
+| `lc-exit-depth` | IR/Lc/Sem | Cont.exitOut: an exit passes through blocks | IR/Lc/SemTests `lc_exit_frees` | none |
+| `lc-scopes-order` | IR/Lc/Sem | Cont.scopes: a return frees the outer scopes first | IR/Lc/SemTests `lc_scopes_order` | none |
+| `lc-falloff-void` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns nothing | IR/Lc/SemTests `lc_fall_off_undef` | none |
+| `lc-symref-global` | IR/Lc/Sem | symOfRef: every reference is global | IR/Lc/SemTests `lc_resolve` | none |
+| `lc-ok-exit` | IR/Lc | Stmt.check: an exit may leave one construct too many | IR/Lc/SemTests `lc_ok_exit_depth` | none |
+| `lc-ok-bound-once` | IR/Lc | Func.check: a slot may be bound twice | IR/Lc/SemTests `lc_ok_slot_once` | none |
+| `lc-ok-callsig` | IR/Lc | Instr.sigOk: argument types need not match | IR/Lc/SemTests `lc_ok_accepts` | none |
+
+All 16 are killed by their named tests. The span rules needed `resolve`
+in `CONT_WORDS`.
