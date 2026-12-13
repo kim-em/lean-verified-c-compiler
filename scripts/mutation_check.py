@@ -3579,6 +3579,23 @@ MUTATIONS += [
          test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
 ]
 
+# --- PR 21, round 1: the linked-image check asks each of our pieces'
+#     alignment of its placement (Target/ImageCheck.lean, Driver/CUnit.lean) ---
+MUTATIONS += [
+    dict(id="imagecheck-no-align",
+         what="ImageCheck.model: our pieces' alignment is not checked (no alignErrors of placements)",
+         file=IMGCHECK,
+         hunks=[("    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours) ++\n"
+                 "    (alignErrors (placements units ours)).map .image\n",
+                 "    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours)\n")],
+         test=(IMGTESTS, "model_piece_align")),
+    dict(id="cunit-drop-align",
+         what="CUnit.unitOfObj: the compiled sections' alignment is not carried to the check",
+         file="Driver/CUnit.lean",
+         hunks=[("dirs := s.dirs, align := s.align }", "dirs := s.dirs }")],
+         test=("tests/lean/DriverTests.lean", "unitOfObj_align")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

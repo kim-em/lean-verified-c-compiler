@@ -36,6 +36,8 @@ linked file against the model of the units (`ImageCheck.checkFile`).
   (no `writable` entry), not in `rwMain` (`writable` `y`): against a
   foreign `.rodata` definition of `y` the first links, the second does
   not (`LinkError.readOnlyObject`).
+* `alignedData`: a `.data` piece needing a 64-byte alignment, printed
+  without one (the misaligned placement the check refuses).
 
 Every instruction has one encoding `as` can choose (no branches within a
 section, which `as` may relax to a short form), so the layout's sizes are
@@ -119,9 +121,24 @@ store to it, so a foreign `.rodata` definition does not link
 def rwMain : CompiledUnit :=
   { roMain with name := "rwMain", writable := [("y", 4)] }
 
+/-- `alignedData`'s directives: the object `aval`, anchored by the local
+label `aligned_data`. -/
+def alignedDirs : List SDir := [⟨.label "aligned_data", 0⟩, ⟨.label "aval", 0⟩, ⟨.byteArray ⟨#[1, 0, 0, 0]⟩, 4⟩]
+
+/-- A `.data` piece that needs a 64-byte alignment (`UnitPiece.align`,
+as a compiled section's `ObjSection.align`) but is printed without one
+(`CompiledUnit.toProgram` emits no alignment directive): linked after a
+foreign byte of `.data` (`tests/link-image/odd.s`), it lies at an odd
+address, which the check refuses (`LinkCheck.alignErrors` in
+`ImageCheck.model`, PR 21's first review). -/
+def alignedData : CompiledUnit where
+  name := "alignedData"
+  pieces := [{ kind := .data, align := 64, dirs := alignedDirs }]
+  defs := [{ name := "aval", func := false, size := 4 }]
+
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=
   [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff),
-    ("roMain", roMain), ("rwMain", rwMain)]
+    ("roMain", roMain), ("rwMain", rwMain), ("alignedData", alignedData)]
 
 end VerifiedCC.Target.ImageUnits

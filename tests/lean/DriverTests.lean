@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.Frontend
+import Driver.CUnit
+import VerifiedCC.IR.Lc.LowerTests
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -150,3 +152,24 @@ private def feOk (args : List String) : Bool :=
 #guard !feOk ["-D__has_builtin", "x.c"]
 #guard feOk ["-D__has_builtinX=1", "-DFOO(x)=x", "-UBAR", "x.c"]
 #guard macroName "F(x)=1" == "F" && macroName "G=2" == "G" && macroName "H" == "H"
+
+/-! PR 21's first review: the compiled unit given to the linked-image check
+(`CUnit.unitOfObj`) carries each section's alignment, which the check
+asks of its placement (`ImageCheck.placements`). -/
+
+/-- The pieces' kinds and alignments of a compiled unit with a 4-aligned
+`.data` object. -/
+def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
+  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al" } p with
+    | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
+    | .error _ => none
+  | .error _ => none
+
+open Lean Elab Tactic in
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+theorem unitOfObj_align : True := by
+  run_tac expectEq alignedPieces (some [(.text, 1), (.data, 4)])
+  trivial

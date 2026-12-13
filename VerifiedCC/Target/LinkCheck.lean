@@ -310,7 +310,9 @@ sections, given as its alignment and the base the image places it at
 from the produced image), is placed at a multiple of its alignment. The
 statements' `LinkedFrom` premise asks it (`Main.basesAligned_of_alignErrors`):
 our objects are aligned relative to their section's start, and the linker
-honours the section's `sh_addralign`, which this checks on real images. -/
+honours the section's `sh_addralign`, which this checks on real images
+(`ImageCheck.model`, of `ImageCheck.placements`: the compiled sections'
+`ObjSection.align`, carried as `UnitPiece.align`). -/
 def alignErrors (placed : List (Nat × Nat)) : List ImageError :=
   placed.filterMap fun (al, base) => if base % al == 0 then none else some (.misaligned base)
 

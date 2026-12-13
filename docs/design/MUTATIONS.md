@@ -1822,3 +1822,17 @@ source end to end (`lean-cc --emit-c-unit`, `--check-image --c-unit`).
 |---|---|---|---|---|
 | `emit-drop-writable` | Backend/X64/Emit | emit: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
 | `obj-component-writable` | Backend/X64/Obj | Obj.component: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
+
+## PR 21, round 1: our pieces' alignment on the delivery path
+
+`ImageCheck.model` runs `LinkCheck.alignErrors` on `placements`: each of
+our units' pieces (`UnitPiece.align`, carried from the compiled
+section's `ObjSection.align` by `CUnit.unitOfObj`) with the base the
+image places it at. `tests/link-image.sh` refuses `alignedData` (a piece
+needing 64, printed without an alignment, after `odd.s`'s byte) with
+`ImageError.misaligned`, and passes the compiled `aligned-data.c` there.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagecheck-no-align` | Target/ImageCheck | model: no `alignErrors` of `placements` | Target/ImageTests `model_piece_align` | tests/link-image.sh (not measured) |
+| `cunit-drop-align` | Driver/CUnit | unitOfObj: the sections' alignment is dropped | tests/lean/DriverTests `unitOfObj_align` | not measured |

@@ -40,11 +40,12 @@ def compileC (path : String) : IO (Except String Backend.X64.Obj) := do
     | .error e => return .error s!"lean-cc: {path}: compileUnit fails: {reprStr e}"
 
 /-- The compiled unit as the linked-image check's input: its sections as
-pieces (each anchored by its start label), its symbols and its writable
-objects (`Obj.component`'s data). -/
+pieces (each anchored by its start label, with its alignment, which the
+check asks of its placement), its symbols and its writable objects
+(`Obj.component`'s data). -/
 def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.CompiledUnit where
   name
-  pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs }
+  pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
   defs := o.defs
   writable := o.writable
 

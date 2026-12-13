@@ -66,7 +66,10 @@ units and the declared foreign components:
    (`callTargetProblems`).
 
 Our symbols' ELF types are those of the units' winning definitions
-(`symTypeProblems`, part of `model`).
+(`symTypeProblems`, part of `model`), and each of our pieces is placed
+at a multiple of its alignment (`UnitPiece.align`, the compiled
+section's `ObjSection.align`: `LinkCheck.alignErrors` of `placements`,
+part of `model`; PR 21's first review).
 
 A weak definition of ours that loses to a weak foreign one is refused
 (`weakTie`): the image's linker chose by link order, and the
@@ -99,6 +102,11 @@ directives, the first a label (the anchor). -/
 structure UnitPiece where
   kind : SecKind
   dirs : List SDir
+  /-- The alignment the piece needs (an input section's `sh_addralign`,
+  `ObjSection.align`: its objects are aligned relative to its start), so
+  the image must place it at a multiple of it (`placements`, checked by
+  `LinkCheck.alignErrors` in `model`). -/
+  align : Nat := 1
 
 /-- A compiled unit, as the code generator produces it. -/
 structure CompiledUnit where
@@ -337,6 +345,12 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
+/-- Our units' pieces with the bases `place` gave them: each piece's
+alignment with its base (`LinkCheck.alignErrors` checks them; the
+statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
+def placements (units : List CompiledUnit) (ours : List Component) : List (Nat × Nat) :=
+  (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
+
 /-- **The model of the linked file, from our units and the declared
 foreign functions** (see the module documentation), or the problems
 found building it. -/
@@ -374,7 +388,8 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours)
+    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours) ++
+    (alignErrors (placements units ours)).map .image
   match link (fc :: ours) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
