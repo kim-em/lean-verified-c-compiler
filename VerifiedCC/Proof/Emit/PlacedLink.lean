@@ -147,4 +147,96 @@ theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
     | nil => exact absurd h hne
     | cons _ _ => rfl
 
+/-! ## In the linked program -/
+
+/-- An emitted unit's pieces are not erased by resolution: its
+definitions are strong, so none is preempted. -/
+theorem erase_emitted {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hstrong : ∀ d ∈ c.defs, d.weak = false) (p : Link.Piece) :
+    Link.erase cs i p c = { p with foreign := c.foreign } := by
+  unfold Link.erase
+  congr 1
+  conv => rhs; rw [← List.map_id p.dirs]
+  apply List.map_congr_left
+  intro d _
+  split
+  · next l _ =>
+    have : (c.defs.any (·.name == l) && Link.preempted cs i l) = false := by
+      cases hany : c.defs.any (·.name == l)
+      · rfl
+      · obtain ⟨d', hd', hn⟩ := List.any_eq_true.mp hany
+        have hn' : d'.name = l := by simpa using hn
+        have := not_preempted hl hc hd' (hstrong d' hd')
+        rw [hn'] at this; simp [this]
+    rw [this]; rfl
+  · rfl
+
+/-- **A function's code in the linked program**: the `.text` piece of its
+unit holds it, after the unit's start label. -/
+theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
+    (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
+    {fi : Nat} {f : Mx.Func} (hf : u.funcs[fi]? = some f) :
+    ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = .text ∧ ∃ pre post,
+      p.dirs = ⟨.label (startLabel o .text), 0⟩ :: pre ++ sized (emitFunc o fi f (alloc f)) ++ post := by
+  obtain ⟨s, hs, hk, -, pre, post, hd⟩ := section_of_func o u alloc hf
+  have hsec : obj.sections = (emitUnit o u alloc).sections := (emit_ok_eq hobj).2.1
+  rw [← hsec] at hs
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
+  have hjb : j < bases.length := by omega
+  let p : Link.Piece := { foreign := false, kind := obj.sections[j].kind, base := bases[j], dirs := obj.sections[j].dirs }
+  have hpc : p ∈ c.pieces := by
+    rw [hcomp]; simp only [Obj.component, List.mem_map]
+    exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
+  have hci : (c, i) ∈ cs.zipIdx := by
+    rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
+  have hstrong : ∀ d ∈ c.defs, d.weak = false := by
+    rw [hcomp]; exact emit_defs_strong hobj
+  have hfor : c.foreign = false := by rw [hcomp]; rfl
+  refine ⟨p, ?_, rfl, hk, pre, post, hd⟩
+  have hmem : Link.erase cs i p c ∈ L.pieces := by
+    rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
+    exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
+  rw [erase_emitted hl hc hstrong, hfor] at hmem
+  exact hmem
+
+/-- The labels of a well-formed linked program are distinct. -/
+theorem wf_labels_nodup {L : Link.Linked} (h : L.wfErrors = []) : (L.pieces.flatMap Link.Piece.labels).Nodup := by
+  unfold Link.Linked.wfErrors at h
+  simp only [List.append_eq_nil_iff] at h
+  apply nodup_of_dups
+  intro x hx hc
+  have := h.1.1.1.2
+  simp only [List.map_eq_nil_iff, List.filter_eq_nil_iff] at this
+  exact this x hx hc
+
+/-- **A piece in the executable**: the executable is the directives before
+it, its directives, and those after; the `k`-th of its directives is at
+its base plus the size of those before it. -/
+theorem exe_split {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp : p ∈ L.pieces)
+    {l : Kraken.Label} (hlab : l ∈ p.labels) :
+    ∃ X Y, L.exe.program = X ++ p.dirs ++ Y ∧
+      ∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k)) := by
+  have hs := wf_sorted h
+  have hnd := wf_labels_nodup h
+  revert hp hs hnd
+  unfold Link.Linked.exe Kraken.Executable.addrOf Kraken.Executable.sizeBefore
+  cases hps : L.pieces with
+  | nil => intro hp; cases hp
+  | cons p0 ps =>
+    intro hp hs hnd
+    obtain ⟨X, Y, hXY, hsz, -⟩ := layout_split (p0 :: ps) p0.base hs (fun q hq => by
+      simp at hq; subst hq; exact Nat.le_refl _) hnd p hp l hlab
+    refine ⟨X, Y, hXY, fun k hk => ?_⟩
+    simp only []
+    rw [hXY, List.append_assoc, List.take_append, List.take_of_length_le (by omega), Nat.add_sub_cancel_left,
+      List.take_append_of_le_length hk]
+    rw [List.map_append, List.sum_append]
+    rw [← int64_ofNat_add]
+    congr 1
+    show p0.base + (sizeOf X + sizeOf (p.dirs.take k)) = _
+    omega
+
 end VerifiedCC.Proof.Emit
