@@ -94,3 +94,5 @@ import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.Statement
+import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.CStep.SimPlug
