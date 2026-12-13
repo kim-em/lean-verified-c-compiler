@@ -356,6 +356,58 @@ def nullOf (e : Ast.Expr) : Option String :=
 #guard nullOf readP == some "temp 0"
 #guard nullOf (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0) == some "null"
 
+/-! ### `void` expressions have no value (`Typed1`)
+
+A `void` `?:` and a `void` comma lower to no result, and a null pointer
+constant of no result to null; the C semantics gives `?:` and `,` the
+value of the chosen operand (`C.Red.valR`), and keeps a pointer through
+`nullToPointer` (`C.Conv.nullPtr`). So `Typed1` admits a `void` `?:` only
+with `void` operands (C17 6.5.15p3), a `void` comma only with a `void`
+right operand (6.5.17p2), and a null pointer constant only of a value
+(6.3.2.3p3, 6.3.2.2p1). -/
+
+/-- `void`. -/
+def voidTy : Ast.QualType := .mk .void {} none
+
+/-- A function whose only object is the pointer `p`. -/
+def ctxPv : Frontend.Typed1.Ctx :=
+  { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
+
+/-- `(void)p`. -/
+def voidP : Ast.Expr := .mk (.conv .toVoid readP) voidTy .rvalue pos0
+
+def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue pos0
+def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
+def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e) intPtrTy .rvalue pos0
+
+def typed (e : Ast.Expr) : Bool := Frontend.Typed1.expr ctxPv e
+
+-- `p ? p : p` at type `void`, alone or as a null pointer constant
+-- (whose lowering, null, would differ from the C semantics' `p`), is
+-- rejected, and so is `p ? (void)p : p`; `p ? (void)p : (void)p` is
+-- accepted.
+theorem typed1_voidCond_operands :
+    (typed (condV readP readP) = false ∧ typed (nullP (condV readP readP)) = false) ∧
+    (typed (condV voidP readP) = false ∧ typed (condV readP voidP) = false) ∧
+    (typed (condV voidP voidP) = true) := by decide
+
+-- `(p, p)` at type `void` is rejected, and so is `p ? (p, p) : (void)p`
+-- with that comma; `(p, (void)p)` is accepted.
+theorem typed1_voidComma_right :
+    (typed (commaV readP) = false ∧ typed (condV (commaV readP) voidP) = false) ∧
+    (typed (nullP (commaV readP)) = false ∧ typed (commaV voidP) = true) := by decide
+
+-- A null pointer constant of a `void` expression is rejected; of a
+-- pointer or of `0` it is accepted.
+theorem typed1_null_of_value :
+    (typed (nullP voidP) = false ∧ typed (nullP (condV voidP voidP)) = false) ∧
+    (typed (nullP readP) = true ∧ typed (nullP (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0)) = true) := by
+  decide
+
+-- The frontend's `void` conditionals and commas are `Typed1`.
+#guard typedAfter "void g(void); void f(int c, int *p) { c ? g() : (void)p; c ? (void)0 : g(); (c, g()); }" id =
+  some true
+
 #eval checkSlice1
 
 end VerifiedCC.IR.Lc.LowerTests

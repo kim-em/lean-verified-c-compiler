@@ -2502,6 +2502,31 @@ MUTATIONS += [
          test=(FLAT_TESTS, "store_stack_ok")),
 ]
 
+# --- Milestone 3: Typed1, void expressions have no value (C17 6.5.15p3, 6.5.17p2, 6.3.2.3p3) ---
+TYPED1 = "VerifiedCC/Frontend/Typed1.lean"
+LOWER_TESTS = "VerifiedCC/IR/Lc/LowerTests.lean"
+MUTATIONS += [
+    dict(id="typed1-void-cond",
+         what="Typed1: a void ?: may have pointer operands, whose value the C semantics keeps (Red.valR) "
+              "and the lowering drops",
+         file=TYPED1,
+         hunks=[("      (isVoidTy ty && isVoidTy a.ty && isVoidTy b.ty ||\n",
+                 "      (isVoidTy ty ||\n")],
+         test=(LOWER_TESTS, "typed1_voidCond_operands")),
+    dict(id="typed1-void-comma",
+         what="Typed1: a void comma may have a pointer right operand, whose value the C semantics keeps",
+         file=TYPED1,
+         hunks=[("      (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)",
+                 "      (isVoidTy ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)")],
+         test=(LOWER_TESTS, "typed1_voidComma_right")),
+    dict(id="typed1-null-void",
+         what="Typed1: a null pointer constant may be a void expression",
+         file=TYPED1,
+         hunks=[("  | .conv .nullToPointer e => expr X e && isScalar e && qIsPtr ty",
+                 "  | .conv .nullToPointer e => expr X e && qIsPtr ty")],
+         test=(LOWER_TESTS, "typed1_null_of_value")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

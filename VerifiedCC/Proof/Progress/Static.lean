@@ -169,7 +169,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ptr_ty h₁.2)) rfl
-      (ge_expr hc e h₁.1 h₂.2 (by simpa [nodeRefs] using h₃))
+      (ge_expr hc e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | ty, _, _, .conv .pointerToPointer e, h₁, h₂, h₃ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂

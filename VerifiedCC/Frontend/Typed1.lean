@@ -31,7 +31,9 @@ pointers; `QualType.slice?`):
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
 * an expression used for its value has a value (a slice type, not
-  `void`);
+  `void`), including the operand of a null pointer constant; a `void`
+  expression has no value: a `void` `?:` has `void` operands, a `void`
+  comma a `void` right operand;
 * an initialisation names an object of the function and initialises a
   subobject that exists with a value of the subobject's type; every block
   names objects of the function;
@@ -114,7 +116,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .conv .lvalue e => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
   | .conv .arrayDecay e => lvalue X e && qIsPtr ty
   | .conv .toVoid e => expr X e && isVoidTy ty
-  | .conv .nullToPointer e => expr X e && qIsPtr ty
+  -- A null pointer constant is an integer constant expression or such an
+  -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
+  -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
+  | .conv .nullToPointer e => expr X e && isScalar e && qIsPtr ty
   | .conv .pointerToPointer e => expr X e && isPtr e && qIsPtr ty
   | .conv k e => intConv k && expr X e && isInt e && qIsInt ty
   | .unary _ k e => intArith k && expr X e && isInt e && qIsInt ty
@@ -125,10 +130,16 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
       isInt a && isInt b && qIsInt ty
   | .ptrAdd p i _ _ => expr X p && expr X i && isPtr p && isInt i && qIsPtr ty
   | .logAnd a b | .logOr a b => expr X a && expr X b && isScalar a && isScalar b && qIsInt ty
+  -- A `void` conditional has `void` operands (C17 6.5.15p3: a `void`
+  -- operand pairs only with another; p5: the result is `void` then, and
+  -- only then), so that it has no value.
   | .cond c a b => expr X c && isScalar c && expr X a && expr X b &&
-      (isVoidTy ty || (QualType.slice? ty).isSome && tyOf a == QualType.slice? ty && tyOf b == QualType.slice? ty)
+      (isVoidTy ty && isVoidTy a.ty && isVoidTy b.ty ||
+        (QualType.slice? ty).isSome && tyOf a == QualType.slice? ty && tyOf b == QualType.slice? ty)
+  -- A comma has the type of its right operand (C17 6.5.17p2), so a `void`
+  -- comma has a `void` right operand and no value.
   | .comma a b => expr X a && expr X b &&
-      (isVoidTy ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
+      (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   | .addrOf e => lvalue X e && qIsPtr ty
   | .assign l r => lvalue X l && isScalar l && expr X r && tyOf r == tyOf l && QualType.slice? ty == tyOf l
   | .compoundAssign _ k l r ct _ _ => intArith k && lvalue X l && isInt l && expr X r && isInt r &&
