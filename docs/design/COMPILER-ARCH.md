@@ -946,7 +946,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (lane C's `Bridge.init` for a loaded linked image; see 3.3), which
   `Main/Start.lean` proves from three pieces: `StartMemPiece` (a startup
   memory of the source of the shape `StartShape`), `StartBlocksPiece`
-  (it is a `Bridge.StartMem`) and `DataImagePiece` (under `StartupOK`,
+  (it is a `Bridge.StartMem`; proved, `Main/StartBlocks.lean`
+  `startBlocksPiece`, with the blocks' sizes in `Main/StartSize.lean`
+  `startSize`) and `DataImagePiece` (under `StartupOK`,
   the loaded flat memory is its `Bridge.DataImage`). Its premises are
   `LinkedFrom`'s placement facts too (one base per section, each
   aligned), which `layout_wf` and `Emit.data` need. `StartMemPiece` is

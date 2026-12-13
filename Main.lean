@@ -4,3 +4,4 @@ import Main.Start
 import Main.StartSize
 import Main.StartMem
 import Main.DataImage
+import Main.StartBlocks
