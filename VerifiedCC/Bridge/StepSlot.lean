@@ -70,4 +70,72 @@ theorem opSim : OpSim gs E FL m₀ := by
     | call => simp [isCall] at hi
     | callWrong => simp [isCall] at hi
 
+/-! ### `free` -/
+
+theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List Inst} {term : Term}
+    {fstk : List FFrame} {f : FMem} {s : Cfg.State} {l : Option Event} {t' : FState}
+    (hwf : FL.WF gs) (hI : Inv gs E FL m₀ ta (.run fa (.free ss :: body) term fstk f) s)
+    (hst : FStep gs FL (.run fa (.free ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s l t' := by
+  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap⟩ := hI
+  cases hst
+  match s, hrel, hown, hfn, hcode, hreach with
+  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach =>
+    subst hb; subst ht
+    obtain ⟨hf, hn⟩ := hgeo
+    have hstep : (Cfg.lts gs E).step (.run (.free ss :: body) term a stk m) none
+        (.run body term { a with live := eraseEach a.live (a.instances ss) } stk (m.freeAll (a.instances ss))) :=
+      Step.free
+    refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), SlotStep.plus_one hstep⟩
+    have hinst : ∀ b ∈ a.instances ss, b ∈ a.live := by
+      intro b hb; unfold Act.instances at hb
+      simpa using (List.mem_filter.1 hb).2
+    obtain ⟨hMI', hext⟩ := MemInv.freeAll' (a.instances ss) hMI (by
+      intro b hb blk hblk b' c _
+      obtain ⟨s, d, blk', -, -, hblk', hal, -, -⟩ := ha.live b (hinst b hb)
+      rw [hblk] at hblk'; cases hblk'
+      have hd := (hMI.aliveIff b blk hblk).1 hal
+      unfold Mem.lifetimesOverlap; rw [hd]; trivial)
+    have hsame : ∀ b, b ∉ a.instances ss → (m.freeAll (a.instances ss)).blocks b = m.blocks b :=
+      fun b hb => freeAll_blocks_of_not_mem _ m hb
+    have halive : AliveSame m (m.freeAll (a.instances ss)) := by
+      intro b blk' hb hal
+      obtain ⟨_, _, _, _, _, _, _, h6⟩ := freeAll_back _ m hb
+      rw [← hsame b (h6 hal).2]; exact hb
+    have hmemL := eraseEach_mem (a.instances ss) ha.liveNodup
+    have ha' : ActRel FL ta (m.freeAll (a.instances ss)) { a with live := eraseEach a.live (a.instances ss) } fa :=
+      { unit := ha.unit, fn := ha.fn, frame := ha.frame, temps := ha.temps.ext hext, slots := ha.slots.ext hext,
+        live := fun b hb => by
+          obtain ⟨h1, h2⟩ := (hmemL b).1 hb
+          rw [hsame b h2]; exact ha.live b h1
+        liveNodup := eraseEach_nodup _ ha.liveNodup }
+    have hs' : StackRel FL ta (m.freeAll (a.instances ss)) stk fstk :=
+      hs.preserve hext fun b hb => hsame b fun hi => live_disjoint ha hs hf hn (hinst b hi) hb
+    have hown' : StackOwn FL ta (m.freeAll (a.instances ss))
+        ((eraseEach a.live (a.instances ss)) ++ stkLive stk) := by
+      intro b blk' y hb hal hy
+      change (m.freeAll (a.instances ss)).blocks b = some blk' at hb
+      obtain ⟨_, _, _, _, _, _, _, h6⟩ := freeAll_back _ m hb
+      have hni := (h6 hal).2
+      rw [hsame b hni] at hb
+      rcases hown b blk' y hb hal hy with h | h
+      · exact .inl h
+      · rcases List.mem_append.1 h with h | h
+        · exact .inr (List.mem_append_left _ ((hmemL b).2 ⟨h, hni⟩))
+        · exact .inr (List.mem_append_right _ h)
+    refine ⟨SlotStep.reach_step hreach hstep,
+      ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs',
+        ⟨reserved_run hwf.stackLo.2 hf hn hown' ha' hs', hfi.readOnly.alive halive, hfi.covered.alive halive⟩⟩,
+      ⟨hf, hn⟩, hown', ?_, ?_, hmap⟩
+    · intro b blk' uo x hb hkd
+      change (m.freeAll (a.instances ss)).blocks b = some blk' at hb
+      by_cases hi : b ∈ a.instances ss
+      · exfalso
+        obtain ⟨blk, hb0, -, hkd', -⟩ := freeAll_back _ m hb
+        obtain ⟨-, -, blk₁, -, -, hb₁, -, ho, -⟩ := ha.live b (hinst b hi)
+        rw [hb0] at hb₁; cases hb₁
+        unfold Block.isObject at ho; rw [← hkd', hkd] at ho; cases ho
+      · rw [hsame b hi] at hb; exact hfn b blk' uo x hb hkd
+    · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
+      exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
+
 end VerifiedCC.Bridge

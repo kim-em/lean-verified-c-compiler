@@ -319,3 +319,256 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
     grind
 
 end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+/-! ### `free`: ending lifetimes, possibly twice -/
+
+/-- Ending the lifetime of a block whose lifetime every block's meets (a
+live block, or one that died after every block was born). -/
+theorem MemInv.free' {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {b : BlockId} {blk : C.Block}
+    (hb : m.blocks b = some blk) (hov : ∀ b' c, m.blocks b' = some c → Mem.lifetimesOverlap c blk) :
+    MemInv ta (m.free b blk) f := by
+  have hle := memExt_free (ta := ta) hb
+  have hblk : ∀ b' blk', (m.free b blk).blocks b' = some blk' →
+      (b' = b ∧ blk' = { blk with alive := false, died := some m.clock }) ∨
+        (b' ≠ b ∧ m.blocks b' = some blk') := by
+    intro b' blk' h
+    rw [free_blocks] at h
+    by_cases hbb : b' = b
+    · subst hbb; simp at h; exact Or.inl ⟨rfl, h.symm⟩
+    · simp [hbb] at h; exact Or.inr ⟨hbb, h⟩
+  have hov' : ∀ b' c, m.blocks b' = some c → Overlap { blk with alive := false, died := some m.clock } c →
+      Overlap blk c := by
+    intro b' c hc h
+    refine ⟨?_, hov b' c hc⟩
+    have := h.1; unfold Mem.lifetimesOverlap at this ⊢; exact this
+  have hov'' : ∀ b' c, m.blocks b' = some c → Overlap c { blk with alive := false, died := some m.clock } →
+      Overlap c blk := by
+    intro b' c hc h
+    refine ⟨hov b' c hc, ?_⟩
+    have := h.2; unfold Mem.lifetimesOverlap at this ⊢; exact this
+  constructor
+  · intro b'; rw [free_blocks]; by_cases hbb : b' = b
+    · subst hbb; simp [← hI.alloc b', hb]
+    · simp [hbb, hI.alloc b']
+  · intro b' blk' h
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · exact hI.placed b' blk hb
+    · exact hI.placed b' blk' h
+  · intro b' blk' h
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · exact hI.pos b' blk hb
+    · exact hI.pos b' blk' h
+  · intro b' blk' a' h hadd
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · exact hI.revealed b' blk a' hb hadd
+    · exact hI.revealed b' blk' a' h hadd
+  · intro b' blk' h he
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · exact hI.exposed b' blk hb he
+    · exact hI.exposed b' blk' h he
+  · intro b₁ b₂ blk₁ blk₂ a₁ a₂ hne h₁ h₂ hta₁ hta₂ hov
+    rcases hblk b₁ blk₁ h₁ with ⟨rfl, rfl⟩ | ⟨-, h₁'⟩ <;> rcases hblk b₂ blk₂ h₂ with ⟨rfl, rfl⟩ | ⟨-, h₂'⟩
+    · exact absurd rfl hne
+    · exact hI.disjoint _ _ blk blk₂ a₁ a₂ hne hb h₂' hta₁ hta₂ (hov' _ _ h₂' hov)
+    · exact hI.disjoint _ _ blk₁ blk a₁ a₂ hne h₁' hb hta₁ hta₂ (hov'' _ _ h₁' hov)
+    · exact hI.disjoint _ _ blk₁ blk₂ a₁ a₂ hne h₁' h₂' hta₁ hta₂ hov
+  · intro b' blk' a' i h hal' ho' hta' hi
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · simp at hal'
+    · obtain ⟨w, hw, hr⟩ := hI.contents b' blk' a' i h hal' ho' hta' hi
+      exact ⟨w, hw, hle.byteRel hr⟩
+  · intro b' blk' h
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · have := hI.born b' blk hb; simp; omega
+    · have := hI.born b' blk' h; simp; omega
+  · intro b' blk' d h hd'
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · simp at hd'; simp; omega
+    · have := hI.died b' blk' d h hd'; simp; omega
+  · intro b' blk' h
+    rcases hblk b' blk' h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · simp
+    · exact hI.aliveIff b' blk' h
+  · exact hle.cons rfl hI.cons
+
+theorem freeAll_none {m : Mem} {b : BlockId} (bs : List BlockId) (h : m.blocks b = none) :
+    m.freeAll (b :: bs) = m.freeAll bs := by
+  simp [Mem.freeAll, h]
+
+/-- The blocks outside `bs` are untouched. -/
+theorem freeAll_blocks_of_not_mem : ∀ (bs : List BlockId) (m : Mem) {b : BlockId}, b ∉ bs →
+    (m.freeAll bs).blocks b = m.blocks b
+  | [], _, _, _ => rfl
+  | b' :: bs, m, b, hb => by
+    have hne : b ≠ b' := fun e => hb (e ▸ List.mem_cons_self ..)
+    have hb' : b ∉ bs := fun h => hb (List.mem_cons_of_mem _ h)
+    cases h : m.blocks b' with
+    | none => rw [freeAll_none bs h]; exact freeAll_blocks_of_not_mem bs m hb'
+    | some blk =>
+      rw [freeAll_cons_some bs h, freeAll_blocks_of_not_mem bs _ hb', free_blocks]
+      simp [hne]
+
+/-- What `freeAll` keeps of every block. -/
+theorem freeAll_back : ∀ (bs : List BlockId) (m : Mem) {b : BlockId} {blk' : C.Block},
+    (m.freeAll bs).blocks b = some blk' → ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
+      blk'.kind = blk.kind ∧ blk'.owner = blk.owner ∧ blk'.addr = blk.addr ∧ blk'.born = blk.born ∧
+      (blk'.alive = true → blk.alive = true ∧ b ∉ bs)
+  | [], m, b, blk', h => ⟨blk', h, rfl, rfl, rfl, rfl, rfl, fun h => ⟨h, by simp⟩⟩
+  | b' :: bs, m, b, blk', h => by
+    cases hm : m.blocks b' with
+    | none =>
+      rw [freeAll_none bs hm] at h
+      obtain ⟨blk, h1, e1, e2, e3, e4, e5, e6⟩ := freeAll_back bs m h
+      refine ⟨blk, h1, e1, e2, e3, e4, e5, fun ha => ⟨(e6 ha).1, ?_⟩⟩
+      intro hmem
+      rcases List.mem_cons.1 hmem with rfl | hmem
+      · rw [hm] at h1; cases h1
+      · exact (e6 ha).2 hmem
+    | some c =>
+      rw [freeAll_cons_some bs hm] at h
+      obtain ⟨blk, h1, e1, e2, e3, e4, e5, e6⟩ := freeAll_back bs _ h
+      rw [free_blocks] at h1
+      by_cases hbb : b = b'
+      · subst hbb
+        simp only [↓reduceIte, Option.some.injEq] at h1
+        subst h1
+        refine ⟨c, hm, e1, e2, e3, e4, e5, fun ha => ?_⟩
+        have := (e6 ha).1; simp at this
+      · simp only [hbb, ↓reduceIte] at h1
+        refine ⟨blk, h1, e1, e2, e3, e4, e5, fun ha => ⟨(e6 ha).1, ?_⟩⟩
+        intro hmem
+        rcases List.mem_cons.1 hmem with rfl | hmem
+        · exact hbb rfl
+        · exact (e6 ha).2 hmem
+
+/-- Freeing blocks whose lifetimes every block's meets (`Mem.freeAll`;
+`bs` may repeat a block). -/
+theorem MemInv.freeAll' {ta : TA} {f : FMem} : ∀ (bs : List BlockId) {m : Mem}, MemInv ta m f →
+    (∀ b ∈ bs, ∀ blk, m.blocks b = some blk → ∀ b' c, m.blocks b' = some c → Mem.lifetimesOverlap c blk) →
+    MemInv ta (m.freeAll bs) f ∧ MemExt ta ta m (m.freeAll bs)
+  | [], m, hI, _ => ⟨hI, MemExt.refl ta m⟩
+  | b :: bs, m, hI, hov => by
+    cases hb : m.blocks b with
+    | none =>
+      rw [freeAll_none bs hb]
+      exact MemInv.freeAll' bs hI fun b' hb' => hov b' (List.mem_cons_of_mem _ hb')
+    | some blk =>
+      rw [freeAll_cons_some bs hb]
+      have hI' := hI.free' hb (hov b (List.mem_cons_self ..) blk hb)
+      have h := MemInv.freeAll' bs hI' (by
+        intro b₁ hb₁ blk₁ h₁ b₂ c h₂
+        rw [free_blocks] at h₁ h₂
+        have hc : ∃ c₀, m.blocks b₂ = some c₀ ∧ c.born = c₀.born := by
+          by_cases e : b₂ = b
+          · subst e; simp only [↓reduceIte, Option.some.injEq] at h₂; subst h₂; exact ⟨blk, hb, rfl⟩
+          · simp only [e, ↓reduceIte] at h₂; exact ⟨c, h₂, rfl⟩
+        obtain ⟨c₀, hc₀, hbc⟩ := hc
+        by_cases e : b₁ = b
+        · subst e; simp only [↓reduceIte, Option.some.injEq] at h₁; subst h₁
+          have := hI.born b₂ c₀ hc₀
+          unfold Mem.lifetimesOverlap; simp only; omega
+        · simp only [e, ↓reduceIte] at h₁
+          have := hov b₁ (List.mem_cons_of_mem _ hb₁) blk₁ h₁ b₂ c₀ hc₀
+          unfold Mem.lifetimesOverlap at this ⊢; rw [hbc]; exact this)
+      exact ⟨h.1, (memExt_free hb).trans h.2⟩
+
+/-! ### Erasing instances from the live list -/
+
+theorem eraseEach_mem : ∀ (bs : List BlockId) {l : List BlockId}, l.Nodup → ∀ b,
+    b ∈ eraseEach l bs ↔ b ∈ l ∧ b ∉ bs
+  | [], l, _, b => by simp [eraseEach]
+  | b' :: bs, l, hl, b => by
+    simp only [eraseEach]
+    rw [eraseEach_mem bs (hl.erase b') b, hl.mem_erase_iff]
+    simp only [List.mem_cons, not_or]
+    constructor
+    · rintro ⟨⟨h1, h2⟩, h3⟩; exact ⟨h2, h1, h3⟩
+    · rintro ⟨h2, h1, h3⟩; exact ⟨⟨h1, h2⟩, h3⟩
+
+theorem eraseEach_nodup : ∀ (bs : List BlockId) {l : List BlockId}, l.Nodup → (eraseEach l bs).Nodup
+  | [], _, hl => hl
+  | b' :: bs, _, hl => eraseEach_nodup bs (hl.erase b')
+
+end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+/-! ### Relations kept when the live slot instances' blocks are -/
+
+theorem ActRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
+    (h : ActRel FL ta m a fa) (he : MemExt ta ta' m m') (hs : ∀ b ∈ a.live, m'.blocks b = m.blocks b) :
+    ActRel FL ta' m' a fa where
+  unit := h.unit
+  fn := h.fn
+  frame := h.frame
+  temps := h.temps.ext he
+  slots := h.slots.ext he
+  live b hb := by rw [hs b hb]; exact h.live b hb
+  liveNodup := h.liveNodup
+
+theorem StackRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') :
+    ∀ {stk fstk}, StackRel FL ta m stk fstk → (∀ b ∈ stkLive stk, m'.blocks b = m.blocks b) →
+      StackRel FL ta' m' stk fstk
+  | _, _, .nil, _ => .nil
+  | _, _, .internal ha hs, h => .internal
+      (ha.preserve he fun b hb => h b (by simp [stkLive, frameAct, hb]))
+      (StackRel.preserve he hs fun b hb => h b (by simp only [stkLive, List.flatMap_cons, List.mem_append]; exact .inr hb))
+  | _, _, .pending ha hs, h => .pending
+      (ha.preserve he fun b hb => h b (by simp [stkLive, frameAct, hb]))
+      (StackRel.preserve he hs fun b hb => h b (by simp only [stkLive, List.flatMap_cons, List.mem_append]; exact .inr hb))
+
+/-- The running activation's live instances are not a suspended one's. -/
+theorem live_disjoint {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame}
+    {fstk : List FFrame} (ha : ActRel FL ta m a fa) (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk))
+    (hn : Nested FL fstk) {b : BlockId} (h1 : b ∈ a.live) (h2 : b ∈ stkLive stk) : False := by
+  obtain ⟨y, blk, hy, hb, -, g2⟩ := ha.live_bounds hf h1
+  obtain ⟨y', blk', hy', hb', g3, -⟩ := stkLive_above hs hn b h2
+  rw [hy] at hy'; cases hy'
+  have := hf.caller; have := hf.hi
+  omega
+
+/-- The units' read-only bytes are outside the stack. -/
+theorem readOnlyB_stack {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) {x : Nat}
+    (h1 : FL.stackLo ≤ x) (h2 : x < FL.top) : readOnlyB gs FL x = false := by
+  cases h : readOnlyB gs FL x with
+  | false => rfl
+  | true =>
+    exfalso
+    unfold readOnlyB at h
+    simp only [List.any_eq_true, Bool.and_eq_true] at h
+    obtain ⟨⟨g, u⟩, hgu, y, hy, -, hsa⟩ := h
+    split at hsa
+    · rename_i b hb
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hsa
+      have hmem : (Cfg.symOfRef u y.name, y.size) ∈ symsOf gs := by
+        unfold symsOf; rw [List.mem_flatMap]
+        exact ⟨(g, u), hgu, by unfold unitSymSizes; simp only [List.mem_append, List.mem_map]; exact .inl (.inl ⟨y, hy, rfl⟩)⟩
+      obtain ⟨a', ha', -, -, hout⟩ := hwf.sym _ _ hmem
+      rw [hb] at ha'; cases ha'
+      omega
+    · cases hsa
+
+end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+/-- Every live block of `m'` is a block of `m`, unchanged. -/
+def AliveSame (m m' : Mem) : Prop := ∀ b blk', m'.blocks b = some blk' → blk'.alive = true → m.blocks b = some blk'
+
+theorem Avoids.alive {ta : TA} {m m' : Mem} {R : Nat → Bool} {sel : BlockKind → Bool} (h : Avoids ta m R sel)
+    (hs : AliveSame m m') : Avoids ta m' R sel :=
+  fun b blk y i hb hal ho hsel hy hi => h b blk y i (hs b blk hb hal) hal ho hsel hy hi
+
+theorem Covered.alive {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : Covered ta m O) (hs : AliveSame m m') :
+    Covered ta m' O :=
+  fun b blk y hb hal hadd hy i hi => h b blk y (hs b blk hb hal) hal hadd hy i hi
+
+end VerifiedCC.Bridge
