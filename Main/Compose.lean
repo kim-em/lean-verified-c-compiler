@@ -6,6 +6,7 @@ import Main.Correctness
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
+import VerifiedCC.Proof.Emit.LayoutWF
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -149,14 +150,14 @@ theorem retTyped_of {fn : Cfg.Func} {t : Cfg.Term} (h : retTypedB fn t = true) :
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
-      (∀ d ∈ fn.slots, 0 < d.size) ∧ ∀ lb ∈ fn.blocks, (∀ i ∈ lb.2.body, callTypedB i = true) ∧
+      (∀ d ∈ fn.slots, 0 < d.size ∧ 0 < d.align ∧ 16 % d.align = 0) ∧ ∀ lb ∈ fn.blocks, (∀ i ∈ lb.2.body, callTypedB i = true) ∧
         retTypedB fn lb.2.term = true := by
     intro u fn hf
     obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf => (key u fn hf).1, ?_, ?_⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_⟩
   · intro u fn hf l blk hb i hi
     exact callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
@@ -199,6 +200,17 @@ theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs obj
   have h : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   exact Proof.Lower.funcSymsUnique h hwf
 
+/-- **`layout_wf`**: the layout emission gives the linked image is well
+formed for the linearised units, under `Proof.Emit.LayoutGaps`
+(`Proof.Emit.layout_wf_of_gaps`). -/
+theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hld : Open.LinkLoaded L st F s₀)
+    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st) :
+    (X64.Emit.layout L objs st).WF (lcs.map linearise) :=
+  Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hld
+    (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq))
+    (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact (hp.2.2.2.2.2 q hq).2) G
+
 /-! ## Initial states -/
 
 /-- A refinement into a state that is undefined behaviour holds: every
@@ -239,8 +251,8 @@ structure Chain where
   flatLts : List Cfg.Unit → Bridge.FlatLayout → LTS σFlat C.Event
   flatInit : Bridge.FlatLayout → Flat → σFlat
   flatOf : MachineState → Flat
-  /-- `FlatLayout.WF` and the bridge's initial relation (lane C). -/
-  WF : Bridge.FlatLayout → List Cfg.Unit → Prop
+  /-- The bridge's initial relation (lane C). The layout is emission's
+  (`Emit.layout`) and its well-formedness `Bridge.FlatLayout.WF`. -/
   InitRel : List Cfg.Unit → Bridge.FlatLayout → C.Mem → Flat → Prop
   /-- The premises of `Bridge.Correct` on the linearised units (lane C)
   besides `Bridge.ProgOk` (the bridge's checks beyond `Cfg.Ok`, which the
@@ -261,8 +273,6 @@ structure Chain where
   mxInit : Bridge.FlatLayout → Flat → σMx
   /-- `Mx.Ok` (lane D's `Select.ok_of_cfgOk` gives it). -/
   MxOk : X64.Mx.Unit → Prop
-  /-- The layout emission gives a linked image (lane E, `Emit.layout`). -/
-  layout : Link.Linked → List X64.Obj → Link.Linked.Stack → Bridge.FlatLayout
   /-- `Lower.correct` (lane A), from a startup memory whose static
   initialisers are defined, with the empty trace. -/
   lower_correct : ∀ (units : List (Opts × Ast.Program)) lcs E m₀,
@@ -279,7 +289,7 @@ structure Chain where
   premise): its premises are those of `Bridge.Correct`, among them
   `Bridge.ImageAreaOK` (the environment's image area, `C.EnvSpec.imageArea`,
   covers the memory the bridge owns under the layout: `image_area`). -/
-  bridge_correct : ∀ gs E FL m₀ f₀, WF FL gs → InitRel gs FL m₀ f₀ → Bridge.ImageAreaOK gs E FL →
+  bridge_correct : ∀ gs E FL m₀ f₀, FL.WF gs → InitRel gs FL m₀ f₀ → Bridge.ImageAreaOK gs E FL →
     Bridge.ProgOk gs → Bridge.FuncSymsUnique gs →
     FreshAllocs gs E m₀ → Refines (flatLts gs FL) (flatInit FL f₀) (cfgLts gs E) (cfgInit m₀)
   /-- The discharge of `FreshAllocs'`: lane B3's `Linearise.freshAllocs`
@@ -289,7 +299,7 @@ structure Chain where
   stack_mapped : ∀ gs FL m₀ f₀, InitRel gs FL m₀ f₀ → StackMapped FL f₀
   /-- `Select.correct` (lane D2, `Proof/Select/Correct.lean` on
   m3-laneD2). -/
-  select_correct : ∀ gs FL f₀, (∀ g ∈ gs, CfgOk g ∧ X64.Select.ShapeExtra g) → WF FL gs → StackMapped FL f₀ →
+  select_correct : ∀ gs FL f₀, (∀ g ∈ gs, CfgOk g ∧ X64.Select.ShapeExtra g) → FL.WF gs → StackMapped FL f₀ →
     Refines (mxLts (gs.map X64.select) FL) (mxInit FL f₀) (flatLts gs FL) (flatInit FL f₀)
   /-- `Select.ok_of_cfgOk` (lane D): selection of a `Cfg.Ok` unit with
   `ShapeExtra` is `Mx.Ok`. -/
@@ -316,15 +326,16 @@ structure Chain where
     os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     Open.LinkLoaded L st F s₀ →
-    Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (layout L objs st)) (mxInit (layout L objs st) (flatOf s₀))
-  /-- The layout emission gives the linked image is well formed for the
-  linearised units (`FlatLayout.WF`; owed by lane C with lane E's
-  layout facts). -/
-  layout_wf : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+    Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (X64.Emit.layout L objs st)) (mxInit (X64.Emit.layout L objs st) (flatOf s₀))
+  /-- What `layout_wf` does not derive yet of `FlatLayout.WF` of the
+  layout emission gives the linked image (`Proof.Emit.LayoutGaps`: the
+  loader's stack alignment, distinct function labels, and the symbols'
+  fields; `Proof/Emit/LayoutWF.lean`). -/
+  layout_gaps : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    WF (layout L objs st) (lcs.map linearise)
+    Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st
   /-- **The image's area** (lane C4, named, not discharged): the area
   `E.imageArea` of the environment's specification covers the memory the
   bridge owns under the layout emission gives the linked image (its
@@ -338,14 +349,14 @@ structure Chain where
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    Bridge.ImageAreaOK (lcs.map linearise) E (layout L objs st)
+    Bridge.ImageAreaOK (lcs.map linearise) E (X64.Emit.layout L objs st)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (layout L objs st) m₀ (flatOf s₀)
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (flatOf s₀)
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
@@ -353,7 +364,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · have hWF := c.layout_wf units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
+  · have hWF := layout_wf hp hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)
     have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩

@@ -38,7 +38,8 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   `Select.correct` beyond `Cfg.Ok`; and the facts the memory bridge
   takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` is lane C's
   `Bridge.ProgOk`, `Main.progOk_of_pipeline`): every slot of positive
-  size, every call agreeing with its signature, every returned value of
+  size and of an alignment dividing 16 (the frame base is 16-byte
+  aligned, so emission can align no slot more: `FrameLayout.WF`), every call agreeing with its signature, every returned value of
   the function's result type. Linearisation keeps the instructions and
   returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
   totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes,
@@ -80,11 +81,12 @@ def callTypedB : IR.Cfg.Inst → Bool
   | _ => true
 
 /-- The facts the memory bridge takes of a linearised unit beyond
-`Cfg.Ok` (lane C's `Bridge.ProgOk`): every slot of positive size, every
-call agreeing with its signature, every returned value of the result
+`Cfg.Ok` (lane C's `Bridge.ProgOk`, and `FrameLayout.WF`'s alignments):
+every slot of positive size and of an alignment dividing 16, every call
+agreeing with its signature, every returned value of the result
 type. -/
 def progExtra (g : IR.Cfg.Unit) : Bool :=
-  g.funcs.all fun fn => fn.slots.all (fun d => decide (0 < d.size)) &&
+  g.funcs.all fun fn => fn.slots.all (fun d => decide (0 < d.size) && decide (0 < d.align ∧ 16 % d.align = 0)) &&
     fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
 /-- The checks after linearisation (see the module documentation):

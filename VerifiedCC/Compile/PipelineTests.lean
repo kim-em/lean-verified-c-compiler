@@ -11,7 +11,8 @@ import VerifiedCC.IR.Lc.LowerTests
 Every accepted first-slice program (`tests/slice1/accept`) passes the
 checks after linearisation (`ShapeExtra`, `progExtra`) and compiles
 through `compileUnit`, with the lanes' passes; a linearised unit with a
-slot of size 0 fails `checkLinearised`. An exception fails the build.
+slot of size 0, or with a slot aligned to more than 16, fails
+`checkLinearised`. An exception fails the build.
 -/
 
 namespace VerifiedCC.Compile.PipelineTests
@@ -21,6 +22,10 @@ open VerifiedCC.IR
 /-- The unit with every slot of size 0. -/
 def zeroSlots (g : Cfg.Unit) : Cfg.Unit :=
   { g with funcs := g.funcs.map fun f => { f with slots := f.slots.map fun d => { d with size := 0 } } }
+
+/-- The unit with every slot aligned to 32 (more than the frame base's 16). -/
+def overAligned (g : Cfg.Unit) : Cfg.Unit :=
+  { g with funcs := g.funcs.map fun f => { f with slots := f.slots.map fun d => { d with align := 32 } } }
 
 def checkPipeline : IO PUnit := do
   let dir : System.FilePath := "tests/slice1/accept"
@@ -46,6 +51,8 @@ def checkPipeline : IO PUnit := do
           negatives := negatives + 1
           if (checkLinearised (zeroSlots g)).isOk then
             throw (IO.userError s!"{f.path}: a slot of size 0 passes checkLinearised")
+          if (checkLinearised (overAligned g)).isOk then
+            throw (IO.userError s!"{f.path}: a slot aligned to 32 passes checkLinearised")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
 
 #eval checkPipeline

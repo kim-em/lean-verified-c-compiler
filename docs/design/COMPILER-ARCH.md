@@ -955,7 +955,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     merged and ported to main: `prog_ok` from `Lc.Ok` through
     `Linearise.ok` and the lowering's types; `syms_unique` from
     `C.Linked.WF.oneDef` and `Typed1`, with `localLabel` keeping static
-    symbols apart; `layout_wf` from lane E's layout facts; `RetW` from
+    symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
+    `Main.layout_wf` proves the stack's bounds and the frames, and the
+    chain's `layout_gaps` field, `Proof.Emit.LayoutGaps`, names the
+    rest: the loader's stack alignment, which `X64.Loaded` does not
+    state, `FuncLabelsDistinct`, and the symbols' fields `globalAlign`,
+    `sym`, `oneSize`, `disjoint`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets`.
   - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
     asm library's checker accepts emission's fragment; owed upstream,

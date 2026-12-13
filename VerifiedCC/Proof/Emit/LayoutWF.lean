@@ -1,0 +1,164 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.PlacedLink
+import VerifiedCC.Compile.Pipeline
+
+/-!
+# The layout emission gives the linked image is well formed
+
+`Bridge.FlatLayout.WF` of `Emit.layout L objs st` for the selected units
+`gs`, from the link, the loader and emission (`layout_wf_of_gaps`):
+
+* **the stack's bounds** (`stackLo`, `top`): at least 16 bytes of guard
+  below the stack (`Open.Boundary.guard`), the stack in order
+  (`Loaded.order`) and canonical (`Canonical`);
+* **the frames** (`frame`): each function's frame is emission's
+  (`framesPlaced`, under `FuncLabelsDistinct`), which is well formed for
+  the function (`frameOf_wf`) when its slot identifiers are distinct
+  (`Cfg.Ok`) and its slots' alignments divide 16 (the pipeline's
+  `progExtra`).
+
+What is not derived yet is gathered in `LayoutGaps`:
+
+* `stackAlign`: the loader's stack is 16-byte aligned at both ends.
+  `X64.Loaded` (trusted, docs/TARGET-SEMANTICS.md) does not say so; the
+  System V process entry aligns the stack pointer, so this is to become a
+  field of the loader assumption (a change of the trusted statements).
+* `funcLabels`: `FuncLabelsDistinct`, lane E's `LinkGaps.funcLabels`
+  (from the link's `duplicateLabel` check).
+* `globalAlign`, `sym`, `oneSize`, `disjoint`: the symbols' fields of
+  `FlatLayout.WF` as they are. They need the link's placement of every
+  symbol (ours in our pieces; the environment's from `L.symbols` with
+  `objsFit`), the alignment of foreign objects (not in the link model),
+  positive addresses, and the sizes of one external object across units
+  (`C.Linked.WF.sameObjType`).
+
+Owner: lane E (with lane C's `FlatLayout.WF`).
+-/
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+  VerifiedCC.Compile VerifiedCC.Bridge
+
+/-! ## The frame of one function -/
+
+theorem lookup_isSome_of_mem {x : SlotId} :
+    ∀ {Z : List (SlotDecl × Nat)}, x ∈ (Z.map Prod.fst).map (·.id) →
+      ((Z.map (fun p => (p.1.id, p.2))).lookup x).isSome
+  | [], h => by simp at h
+  | q :: Z, h => by
+    simp only [List.map_cons, List.lookup_cons]
+    by_cases hx : x = q.1.id
+    · subst hx; simp
+    · have hne : (x == q.1.id) = false := by simpa using hx
+      rw [hne]
+      simp only [List.map_cons, List.mem_cons, hx, false_or] at h
+      exact lookup_isSome_of_mem h
+
+theorem find_id_eq_of_nodup {d : SlotDecl} :
+    ∀ {ss : List SlotDecl}, (ss.map (·.id)).Nodup → d ∈ ss → ss.find? (·.id == d.id) = some d
+  | [], _, h => by simp at h
+  | s :: ss, hnd, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · simp
+    · have hne : s.id ≠ d.id := by
+        intro he
+        exact (List.nodup_cons.mp hnd).1 (by simpa [he] using List.mem_map_of_mem (f := (·.id)) h)
+      rw [List.find?_cons_of_neg (by simpa using hne)]
+      exact find_id_eq_of_nodup (List.nodup_cons.mp hnd).2 h
+
+/-- **Emission's frame is well formed for the function** whose slot
+identifiers are distinct and whose slots' alignments divide 16. -/
+theorem frameOf_wf (f : Cfg.Func) (a : Assignment) (hnd : (f.slots.map (·.id)).Nodup)
+    (hal : ∀ d ∈ f.slots, 0 < d.align ∧ 16 % d.align = 0) : (frameOf (Select.selFunc f) a).WF f := by
+  have hL := ofFunc_layout (Select.selFunc f) a
+  have hslots : (Select.selFunc f).slots = f.slots := rfl
+  have hsize : (frameOf (Select.selFunc f) a).size = (Frame.ofFunc (Select.selFunc f) a).size := rfl
+  have hsave : Frame.saveBase (Select.selFunc f) ≤ (Frame.ofFunc (Select.selFunc f) a).size := by
+    have := hL.edgeEnd; rw [hL.edgeBase, hL.spillBase] at this; omega
+  have hat : ∀ d ∈ f.slots, ∀ o, (frameOf (Select.selFunc f) a).slotOff d.id = some o →
+      d.size + 8 ≤ o ∧ o ≤ (frameOf (Select.selFunc f) a).size ∧ o % d.align = 0 := by
+    intro d hd o ho
+    obtain ⟨s, hs, h1, h2, h3⟩ := slotOff_at ho
+    rw [hslots, find_id_eq_of_nodup hnd hd] at hs
+    cases hs
+    have hsa : slotAlign d.align = d.align := by unfold slotAlign; simp [hal d hd]
+    rw [hsa] at h3
+    exact ⟨by omega, by rw [hsize]; omega, h3⟩
+  refine ⟨hL.size16, hL.size8, ?_, ?_⟩
+  · intro d hd
+    obtain ⟨Z, h1, h2, -, -, -⟩ := layoutSlots_spec 8 (Select.selFunc f).slots
+    have hsome : ((frameOf (Select.selFunc f) a).slotOff d.id).isSome := by
+      show ((layoutSlots 8 (Select.selFunc f).slots).1.lookup d.id).isSome
+      rw [h1]
+      apply lookup_isSome_of_mem
+      rw [h2, hslots]; exact List.mem_map_of_mem hd
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hsome
+    obtain ⟨h1, h2, h3⟩ := hat d hd o ho
+    exact ⟨o, ho, h1, h2, (hal d hd).1, (hal d hd).2, h3⟩
+  · intro d hd d' hd' hne o o' ho ho'
+    have hx := find_id_eq_of_nodup hnd hd
+    have hy := find_id_eq_of_nodup hnd hd'
+    rw [← hslots] at hx hy
+    have hdis := slot_disjoint hne ho ho' hx hy
+    obtain ⟨a1, a2, -⟩ := hat d hd o ho
+    obtain ⟨b1, b2, -⟩ := hat d' hd' o' ho'
+    unfold Meets
+    omega
+
+/-! ## The layout -/
+
+/-- What `layout_wf_of_gaps` does not derive (see the module
+documentation). -/
+structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) : Prop where
+  stackAlign : st.stackLo % 16 = 0 ∧ st.top % 16 = 0
+  funcLabels : FuncLabelsDistinct os (gs.map select)
+  globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
+    (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
+  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ 0 < a ∧
+    a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a)
+  oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
+  disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
+    (Emit.layout L objs st).symAddr s = some a → (Emit.layout L objs st).symAddr s' = some a' → ¬ Meets a n a' n'
+
+theorem funcsOf_get {gs : List Cfg.Unit} {u : Nat} {f : Cfg.Func} (h : (u, f) ∈ funcsOf gs) :
+    ∃ (g : Cfg.Unit) (fi : Nat), gs[u]? = some g ∧ g.funcs[fi]? = some f := by
+  simp only [funcsOf, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at h
+  obtain ⟨⟨g, u'⟩, hg, f', hf, rfl, rfl⟩ := h
+  obtain ⟨fi, hfi⟩ := List.getElem?_of_mem hf
+  exact ⟨g, fi, (List.mem_zipIdx_iff_getElem?.mp hg), hfi⟩
+
+/-- **`FlatLayout.WF` of the layout emission gives the linked image**,
+under `LayoutGaps`. -/
+theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hld : Open.LinkLoaded L st F s₀)
+    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
+    (Emit.layout L objs st).WF gs := by
+  have hguard := hld.boundary.guard
+  have horder := hld.link.loaded.order
+  have hcan := hld.link.loaded.canonical
+  simp only [Open.image, Open.guardMin, Link.Linked.toImage] at hguard horder hcan
+  refine ⟨⟨by show 16 ≤ st.stackLo; omega, G.stackAlign.1⟩,
+    ⟨horder.2, G.stackAlign.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.sym, G.oneSize,
+    G.disjoint⟩
+  intro u f hf
+  obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
+  have hgm : g ∈ gs := List.mem_of_getElem? hg
+  have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl G.funcLabels u
+    (select g) fi (Select.selFunc f) (by show (gs.map select)[u]? = _; rw [List.getElem?_map, hg]; rfl)
+    (by show (g.funcs.map Select.selFunc)[fi]? = _; rw [List.getElem?_map, hfi]; rfl)
+  refine ⟨_, hpl, frameOf_wf f _ ?_ ?_⟩
+  · have := hok g hgm f (List.mem_of_getElem? hfi)
+    exact this.slotIds
+  · intro d hd
+    have h := List.all_eq_true.mp (hx g hgm) f (List.mem_of_getElem? hfi)
+    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+    exact (h.1 d hd).2
+
+end VerifiedCC.Proof.Emit

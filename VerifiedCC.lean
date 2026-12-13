@@ -153,6 +153,7 @@ import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.EnvMirror
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.Assemble
+import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Select.Temps
 import VerifiedCC.Proof.Select.Args
