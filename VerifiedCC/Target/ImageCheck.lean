@@ -45,8 +45,10 @@ units and the declared foreign components:
    our units refer to, `LinkError.noArity`), and the result is checked
    against the image (`LinkCheck.check`);
 5. every retained relocation (`ld --emit-relocs`) applying to one of our
-   pieces is one the static model supports (`R_X86_64_64`, `_PC32`,
-   `_PLT32`, `_32`, `_32S`: no GOT, TLS or dynamic relocation);
+   pieces (by its address, unless its relocation section is that of a
+   section that is not loaded, `unloadedRelocs`) is one the static model
+   supports (`R_X86_64_64`, `_PC32`, `_PLT32`, `_32`, `_32S`: no GOT, TLS
+   or dynamic relocation);
 6. our instructions are read back by the asm library's decoder and by the
    independent disassembler (`objdump`'s listing of the file), each
    compared with the model's instruction (`Disasm.decodeErrors`,
@@ -58,10 +60,13 @@ units and the declared foreign components:
    `extRet`); no loadable data segment meets the model's code range
    (`segmentProblems`), and no writable or executable one its read-only
    data range (`roSegmentProblems`); the entry point is executable, outside our
-   pieces, and the startup symbol's (`entryProblems`); our symbols'
-   ELF types are the unit's (`symTypeProblems`); our direct branches
-   reach a declared foreign function or an instruction of ours
+   pieces, and the startup symbol's (`entryProblems`); our direct
+   branches, resolved at their addresses, reach a declared foreign
+   function's address or the start of an instruction of ours
    (`callTargetProblems`).
+
+Our symbols' ELF types are those of the units' winning definitions
+(`symTypeProblems`, part of `model`).
 
 A weak definition of ours that loses to a weak foreign one is refused
 (`weakTie`): the image's linker chose by link order, and the
@@ -127,11 +132,12 @@ inductive Problem where
   /-- One of our units refers to a foreign label in code with no declared
   contract (`ForeignFn`): the boundary could not intercept a call to it. -/
   | noContract (name : Label)
-  /-- A direct branch target of our code (a `call`'s, `jmp`'s or `jcc`'s
-  label) is neither a declared foreign function nor an address where the
-  model fetches an instruction of ours: say a foreign data object that
-  won resolution of a called name. -/
-  | callTarget (name : Label)
+  /-- A direct branch of our code at `addr` (a `call`, `jmp` or `jcc`,
+  naming `names`), resolved there, reaches `dest` (none: no address),
+  which is neither a declared foreign function's address nor the start
+  of an instruction of ours: say a foreign data object that won
+  resolution of a called name, or `helper+1` (PR 18's fifth review). -/
+  | callTarget (addr : Nat) (names : List Label) (dest : Option Nat)
   /-- A weak definition of one of our units lost to a weak definition in
   the foreign part: which weak definition wins depends on the link order,
   and the separate-compilation statement links our units first, where
@@ -187,7 +193,9 @@ instance : ToString Problem where
     | .anchorWeak u l => s!"unit {u}: the label {l} that places a piece is a weak symbol of the unit"
     | .anchorSection u l => s!"unit {u}: the piece placed by {l} is not inside the section its symbol names"
     | .noContract n => s!"our code refers to the foreign code label {n}, which has no declared contract (--foreign)"
-    | .callTarget n => s!"our code branches to {n}, which is neither a declared foreign function nor an instruction of ours"
+    | .callTarget a ns d =>
+      s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
+        "which is neither a declared foreign function's address nor the start of an instruction of ours"
     | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
     | .foreignConflict n => s!"foreign function {n} is declared with different arities"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
@@ -306,6 +314,25 @@ def weakTies (fsyms : List RawSym) (weakOurs : List Label) : List Problem :=
 /-- The relocation types the static model supports in our code and data. -/
 def staticRelocTypes : List Nat := [1, 2, 4, 10, 11]
 
+/-- **The ELF type of our winning definitions**: for every name one of
+our units defines whose winner (`Link.winner` over the components `cs`,
+the foreign one included, as `model` links them) is ours, the image's
+global symbol of that name has the winner's type: `STT_FUNC` for a
+function, `STT_OBJECT` for an object, as the unit declares and its
+assembly source says. The winner is the link model's, not found by
+address: a weak object label at the end of one unit's piece may share its
+address with a strong function of the next (PR 18's fourth and fifth
+reviews). -/
+def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Problem :=
+  let names := ((cs.filter (!·.foreign)).flatMap fun c => c.defs.map (·.name)).eraseDups
+  names.filterMap fun l =>
+    match winner cs l, syms.find? (fun s => s.name == l && s.isGlobal) with
+    | some (i, d), some s =>
+      if (cs[i]?.map (·.foreign)).getD true then none
+      else if s.type != (if d.func then Elf.STT_FUNC else Elf.STT_OBJECT) then some (.symType l s.type)
+      else none
+    | _, _ => none
+
 /-- **The model of the linked file, from our units and the declared
 foreign functions** (see the module documentation), or the problems
 found building it. -/
@@ -342,18 +369,38 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   -- winning a called name (PR 18's fourth review; `callTargetProblems`
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
-  let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++ weakTies fsyms weakOurs
+  let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
+    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours)
   match link (fc :: ours) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
 
+/-- **A relocation section of a section that is not loaded**, as `ld`
+writes one for a debug section: its `sh_info` names a section that is not
+allocated (nor `SHT_NULL`), its name is `.rela` and that section's, and
+every relocation's address is in that section's addresses (`ld` writes
+`r_offset` from its `sh_addr`), unless the section is compressed
+(`SHF_COMPRESSED`: its `sh_size` is not the size its relocations
+address). Its relocations patch no loaded byte, so they are not ours,
+even at the address of one of our pieces (PR 18's fifth review). A
+relocation section failing any of this is read by address. -/
+def unloadedRelocs (f : Elf.File) (rs : Elf.RelocSection) : Bool :=
+  match f.sections[rs.target]? with
+  | some t =>
+    !t.alloc && t.type != 0 && rs.name == ".rela" ++ t.name &&
+      (t.flags &&& Elf.SHF_COMPRESSED != 0 || rs.relocs.all fun r => t.addr ≤ r.offset && r.offset < t.addr + t.size)
+  | none => false
+
 /-- The retained relocations in our pieces of a type the model does not
 support. Every retained relocation is read by its address, whatever
 section its relocation section names (`sh_info`, which the reader checks
-only for allocated sections: PR 18's first and third reviews). -/
+only for allocated sections: PR 18's first and third reviews), except
+those of a relocation section of a section that is not loaded
+(`unloadedRelocs`: a debug section, which `ld` may place at the address
+of our code; PR 18's fifth review). -/
 def relocProblems (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
-  (f.relocs.flatMap (·.relocs)).filterMap fun r =>
+  ((f.relocs.filter (!unloadedRelocs f ·)).flatMap (·.relocs)).filterMap fun r =>
     if ours.any (fun p => p.base ≤ r.offset && r.offset < p.hi) && !staticRelocTypes.contains r.type then
       some (.reloc r.offset r.type)
     else none
@@ -425,22 +472,6 @@ def entryProblems (syms : List Elf.Symbol) (R : RawImage) (L : Linked) (entry : 
     [.entry s!"{Elf.hex entry} is in our units' pieces"] else []) ++
   startProblems syms entry start
 
-/-- The ELF type of our symbols that won resolution (those at their
-label's address in our pieces): `STT_FUNC` for a function, `STT_OBJECT`
-for an object, as the unit declares and its assembly source says. Each
-definition is compared at its own unit's label, so the winner of two of
-ours (a weak object losing to a strong one of a later unit) is checked
-against its own declaration (PR 18's fourth review). -/
-def symTypeProblems (syms : List Elf.Symbol) (ours : List Component) : List Problem :=
-  let labelAt (c : Component) (l : Label) : Option Nat := c.pieces.findSome? fun p =>
-    p.withAddrs.findSome? fun (a, d) => if d.directive == .label l then some a else none
-  ours.flatMap fun c => c.defs.filterMap fun d =>
-    match syms.find? (fun s => s.name == d.name && s.isGlobal), labelAt c d.name with
-    | some s, some a =>
-      if s.value == a && s.type != (if d.func then Elf.STT_FUNC else Elf.STT_OBJECT) then some (.symType d.name s.type)
-      else none
-    | _, _ => none
-
 /-- **The directives at `pc` may be fetched**, checked: one is an
 instruction of positive size, every instruction there has a positive
 size, every other directive there is a label or empty data (the erased
@@ -463,29 +494,56 @@ def exportProblems (L : Linked) : List Problem :=
     | some pc => if fetchOk L pc then none else some (.notFetchable f)
     | none => some (.notFetchable f)
 
-/-- **Our direct branches reach modelled code** (PR 18's fourth review):
-every direct branch target of our pieces (`call`, `jmp`, `jcc`) is a
-declared foreign function (an external, whose address `boundaryProblems`
-checks is executable) or an address where `fetchOk` holds (an
+/-- The value of a constant of an instruction occupying `[lo, hi)`, as
+Kraken's `ConstExpr.interp!` computes it, with labels at their addresses
+in the model (`Linked.addr`, the image's `Labels`): none for a label the
+model does not place, or a relocation modifier `sym@MOD` (which
+`Linked.wfErrors` refuses). -/
+def constValue (L : Linked) (lo hi : Int64) : ConstExpr → Option Int64
+  | .label l => L.addr l
+  | .sym _ _ => none
+  | .int64 i => some i
+  | .before_current_instruction => some lo
+  | .after_current_instruction => some hi
+  | .add a b => do pure ((← constValue L lo hi a) + (← constValue L lo hi b))
+  | .sub a b => do pure ((← constValue L lo hi a) - (← constValue L lo hi b))
+
+/-- **The destinations of an instruction's direct branches**, at
+`[lo, hi)`, as Kraken's semantics computes them: a `jcc`'s or `jrcxz`'s
+label's address, a `call`'s or `jmp`'s `.rel c` operand's `hi + c`
+(`RelRegOrMem.interp`); none where it has no value. -/
+def branchDests (L : Linked) (lo hi : Int64) : Instr → List (Option Int64)
+  | .regular _ _ (.jcc _ l) _ | .regular _ _ (.jrcxz l) _ => [L.addr l]
+  | .regular _ _ (.call (.rel c) _) _ | .regular _ _ (.jmp (.rel c) _) _ => [(hi + ·) <$> constValue L lo hi c]
+  | _ => []
+
+/-- **Our direct branches reach modelled code** (PR 18's fourth and fifth
+reviews): every direct branch of our pieces (`call`, `jmp`, `jcc`),
+resolved at its own address (`branchDests`), reaches exactly the address
+of a declared foreign function (an external, whose address
+`boundaryProblems` checks is executable, and where the boundary
+intercepts the call) or an address where `fetchOk` holds (the start of an
 instruction of ours). A foreign data object that won resolution of a
-called name is neither. -/
+called name is neither, and nor is `helper+1`, inside a foreign
+function, though it names one. -/
 def callTargetProblems (L : Linked) : List Problem :=
-  (piecesCallees (L.pieces.filter (!·.foreign))).filterMap fun l =>
-    if L.externs.any (·.1 == l) then none
-    else match L.addr l with
-      | some pc => if fetchOk L pc then none else some (.callTarget l)
-      | none => some (.callTarget l)
+  let extAddrs := L.externs.filterMap fun (g, _) => L.addr g
+  (L.pieces.filter (!·.foreign)).flatMap fun p => p.withAddrs.flatMap fun (a, d) => match d.directive with
+    | .instr i =>
+      (branchDests L (Int64.ofNat a) (Int64.ofNat (a + d.size)) i).filterMap fun
+        | some pc =>
+          if extAddrs.contains pc || fetchOk L pc then none
+          else some (.callTarget a (branchTargets i) (some pc.toBitVec.toNat))
+        | none => some (.callTarget a (branchTargets i) none)
+    | _ => []
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
-addresses, the segments in our code range, the entry point, our
-branches' targets and our symbols' ELF types. -/
-def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (start : Option Label) :
-    List Problem :=
+addresses, the segments in our code range, the entry point and our
+branches' destinations (our symbols' ELF types are checked in `model`,
+which knows the winners). -/
+def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L ++
-    match units.mapM (place f.sections f.definedSymbols) with
-    | .ok ours => symTypeProblems f.definedSymbols ours
-    | .error e => [e]
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L
 
 /-- **The linked-image check of a file** `b`, with `objdump`'s listing of
 it and the startup symbol `start` the entry point must be (none: no
@@ -499,7 +557,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     match model f R units foreign envRet with
     | .error ps => ps
     | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
-        imageProblems f R L units start
+        imageProblems f R L start
 
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
 the file is a static executable the reader accepts and turns into the
@@ -757,7 +815,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (fc :: ours) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
-      imageProblems f R L units start = [] ∧
+      imageProblems f R L start = [] ∧
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
       (∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none) ∧
       (∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
@@ -788,7 +846,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,

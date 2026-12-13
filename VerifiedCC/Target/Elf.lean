@@ -471,6 +471,16 @@ def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Sectio
     pure { offset, type := info % 2 ^ 32, sym, addend := ← sfield64 b "r_addend" (o + 16) }
   pure { index := rs.index, name := rs.name, target := rs.info, relocs }
 
+/-- The relocation tables' file ranges are disjoint (empty ones aside),
+checked before any table is decoded: section headers describing one
+table again and again would make the reader decode it again and again
+(PR 18's fifth review). Each range is in the file (`parseSectionRaw`). -/
+def relocOverlapErrors (relas : List Section) : R Unit := do
+  let rt := Link.sortBy (·.offset) (relas.filter (·.size > 0))
+  for (r, t) in rt.zip rt.tail do
+    if t.offset < r.offset + r.size then
+      throw (.badSection t.index s!"its relocation table overlaps that of section {r.index} in the file")
+
 /-- **Read an ELF file** (see the module documentation). -/
 def parse (b : ByteArray) : R File := do
   let h ← parseHeader b
@@ -486,7 +496,9 @@ def parse (b : ByteArray) : R File := do
   -- Dynamic relocations (against `.dynsym`) are not read: a file with a
   -- dynamic symbol table is not static, and `File.staticErrors` says so.
   let dynsym (i : Nat) := (sections[i]?.map (·.type == SHT_DYNSYM)).getD false
-  let relocs ← (sections.filter fun s => s.type == SHT_RELA && !dynsym s.link).mapM fun rs => do
+  let relas := sections.filter fun s => s.type == SHT_RELA && !dynsym s.link
+  relocOverlapErrors relas
+  let relocs ← relas.mapM fun rs => do
     unless symtabs.any (·.index == rs.link) do
       throw (.badSection rs.index s!"sh_link {rs.link} is not the symbol table")
     parseRelocs b sections symbols.length rs
@@ -589,11 +601,16 @@ def definedSymbols : List Symbol :=
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
   let gs := f.definedSymbols.filter (·.isGlobal)
+  -- The names seen so far, in a hash set: a linear scan of `out` would
+  -- make the check quadratic in the number of symbols (PR 18's fifth
+  -- review).
+  let mut seen : Std.HashSet String := {}
   let mut out : Array RawSym := #[]
   for s in gs do
     if s.type == STT_TLS then throw (.unsupported s!"thread-local symbol {s.name}")
     if s.type == STT_GNU_IFUNC then throw (.unsupported s!"indirect function {s.name} (STT_GNU_IFUNC)")
-    if out.any (·.name == s.name) then throw (.duplicateSymbol s.name)
+    if seen.contains s.name then throw (.duplicateSymbol s.name)
+    seen := seen.insert s.name
     out := out.push
       { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC,
         weak := s.bind == STB_WEAK }

@@ -62,6 +62,13 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   weak foreign one, `objdump`'s `xchg` for a two-byte `nop` exchanging a
   register with itself, the ELF type of the winner of two of our
   definitions, and `./` before an image name starting with `@`.
+* `call_dest`, `nop_xchg_self`, `reloc_unloaded`, `symtype_shared_addr`
+  (PR 18's fifth review): our direct branches resolved at their
+  addresses (`call helper+1` refused), only `xchg %ax,%ax` for the
+  two-byte `nop`, the relocations of a section that is not loaded left
+  out only when the relocation section is that section's, and the ELF
+  type of the link model's winner where a losing weak label shares its
+  address.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -276,12 +283,18 @@ def auxSyms (tallyType tallyAt : Nat) : List Elf.Symbol :=
   [symAt "aux" 0x401020, symLocal "aux_data" 0x403010,
     { symAt "tally" tallyAt with bind := 2, type := tallyType }]
 
+/-- A foreign component with a strong `tally`, which wins over `aux`'s
+weak one. -/
+def foreignTally : Component :=
+  { foreign := true, pieces := [], defs := [{ name := "tally", func := false, size := 8 }] }
+
 /-- `tally` (an object) as `STT_OBJECT` passes; as `STT_NOTYPE` it does
-not; a `tally` elsewhere (a foreign winner) is not ours. -/
+not; a `tally` a foreign definition wins is not ours (the link model's
+winner, PR 18's fifth review). -/
 theorem symtype_object : True := by
   run_tac expectEq (symTypeProblems (auxSyms 1 0x403010) (auxPlaced (auxSyms 1 0x403010))) []
   run_tac expectEq (symTypeProblems (auxSyms 0 0x403010) (auxPlaced (auxSyms 0 0x403010))) [.symType "tally" 0]
-  run_tac expectEq (symTypeProblems (auxSyms 0 0x403100) (auxPlaced (auxSyms 0 0x403100))) []
+  run_tac expectEq (symTypeProblems (auxSyms 0 0x403100) (foreignTally :: auxPlaced (auxSyms 0 0x403100))) []
   trivial
 
 /-- `aux` (a function) as `STT_OBJECT` does not pass. -/
@@ -499,10 +512,10 @@ data object `helper` winning, the call is refused. -/
 theorem call_target : True := by
   run_tac expectEq (piecesCallees fixtureL.pieces) ["helper"]
   run_tac expectEq (callTargetProblems fixtureL) []
-  run_tac expectEq (callTargetProblems { fixtureL with externs := [] }) [.callTarget "helper"]
+  run_tac expectEq (callTargetProblems { fixtureL with externs := [] }) [.callTarget 0x401000 ["helper"] (some 0x401010)]
   run_tac expectEq ((link [weakHelperA, libcNoHelper] envRetL).toOption.map callTargetProblems) (some [])
   run_tac expectEq dataHelperL.pieces.isEmpty false
-  run_tac expectEq (callTargetProblems dataHelperL) [.callTarget "helper"]
+  run_tac expectEq (callTargetProblems dataHelperL) [.callTarget 0x401000 ["helper"] (some 0x403100)]
   trivial
 
 /-- A foreign label our code branches to needs a contract wherever it is:
@@ -568,6 +581,108 @@ theorem listing_at : True := by
   run_tac expectEq (listingArgs "@image") #["-d", "-z", "-w", "--insn-width=16", "--", "./@image"]
   run_tac expectEq (listingArgs "/tmp/@image") #["-d", "-z", "-w", "--insn-width=16", "--", "/tmp/@image"]
   run_tac expectEq (listingArgs "image@") #["-d", "-z", "-w", "--insn-width=16", "--", "image@"]
+  trivial
+
+/-! ### PR 18's fifth review -/
+
+/-- `unitA` with its `call helper` replaced by `ins`. -/
+def unitWith (ins : Instr) : Component :=
+  { unitA with
+    pieces := unitA.pieces.map fun p =>
+      { p with dirs := p.dirs.map fun d => if d.directive == .instr callI then ⟨.instr ins, 5⟩ else d } }
+
+def linkedWith (ins : Instr) : Linked := match link [unitWith ins, libc] envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- The fixture with `call helper@PLT` for its `call helper` (not linked:
+`Linked.wfErrors` would refuse the modifier). -/
+def pltDir (d : SDir) : SDir := if d.directive == .instr callI then ⟨.instr (ImageUnits.callPlt "helper"), 5⟩ else d
+
+def pltL : Linked := { fixtureL with pieces := fixtureL.pieces.map fun p => { p with dirs := p.dirs.map pltDir } }
+
+def offTargets (l : Label) (k : Int64) : List Problem := callTargetProblems (linkedWith (ImageUnits.callOff l k))
+
+def jccZ : Instr := .regular .W64 .W64 (.jcc .z "helper") false
+
+/-- Our direct branches are checked at the address they reach, resolved
+at their own: `call helper+1` names the declared `helper` but reaches
+`0x401011`, inside it, and is refused; `call main` (the start of our
+`call`) passes, `call main+1` (inside it) does not; a destination with no
+value (a relocation modifier, which `Linked.wfErrors` refuses anyway) is
+refused. A `jcc` reaches its label's address. -/
+theorem call_dest : True := by
+  run_tac expectEq (linkedWith (ImageUnits.callOff "helper" 1)).pieces.isEmpty false
+  run_tac expectEq (offTargets "helper" 1) [.callTarget 0x401000 ["helper"] (some 0x401011)]
+  run_tac expectEq (offTargets "helper" 0) []
+  run_tac expectEq (callTargetProblems (linkedWith (ImageUnits.callTo "main"))) []
+  run_tac expectEq (offTargets "main" 1) [.callTarget 0x401000 ["main"] (some 0x401001)]
+  run_tac expectEq (callTargetProblems pltL) [.callTarget 0x401000 [] none]
+  run_tac expectEq (branchDests fixtureL 0x401000 0x401002 jccZ) [some 0x401010]
+  run_tac expectEq (constValue fixtureL 0 0 (.label "nosuch")) none
+  trivial
+
+/-- Only the two-byte `nop`'s `xchg %ax,%ax` passes for a `nop`: not
+`xchg %ecx,%ecx` (`87 c9`, which clears the upper half of `rcx`), nor
+`xchg %ax,%ax` for another `nop`'s length. -/
+theorem nop_xchg_self : True := by
+  run_tac expectEq (nopXchgOk nop2 "xchg" [.reg "ax", .reg "ax"]) true
+  run_tac expectEq (nopXchgOk nop2 "xchg" [.reg "ecx", .reg "ecx"]) false
+  run_tac expectEq (nopXchgOk nop2 "xchg" [.reg "rcx", .reg "rcx"]) false
+  run_tac expectEq (nopXchgOk { mnem := .nop 1 } "xchg" [.reg "ax", .reg "ax"]) false
+  run_tac expectEq (nopXchgOk { mnem := .nop 1 } "nop" []) true
+  trivial
+
+/-- A debug section `.debug_vcc` (not allocated) placed at `0x401000`,
+`0x10` bytes, our `main`'s address, with its relocation section's name
+`name`, and `R_X86_64_16` (12) at `0x401001`. -/
+def dbgSec : Elf.Section := { sec0 with index := 2, name := ".debug_vcc", type := 1, addr := 0x401000, size := 0x10 }
+
+def dbgFile (name : String) (target : Nat) (t : Elf.Section) : Elf.File :=
+  { relocFile 12 with
+    sections := [sec0, textSec, t]
+    relocs := [{ index := 3, name, target, relocs := [relocOf 12] }] }
+
+def dbgRelocs (name : String) (target : Nat) (t : Elf.Section := dbgSec) : Nat :=
+  (relocProblems (dbgFile name target t) fixtureL).length
+
+/-- The relocations of `.rela.debug_vcc`, applying to `.debug_vcc`, are
+not ours, though at our address; a relocation section naming that
+section under another name, or naming `SHT_NULL`, or the allocated
+`.text`, is read by address; so is one whose relocation is outside the
+section's addresses, unless the section is compressed. -/
+theorem reloc_unloaded : True := by
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2) 0
+  run_tac expectEq (dbgRelocs ".rela.text" 2) 1
+  run_tac expectEq (dbgRelocs ".rela" 0) 1
+  run_tac expectEq (dbgRelocs ".rela" 2 { dbgSec with type := 0, name := "" }) 1
+  run_tac expectEq (dbgRelocs ".rela.text" 1) 1
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with addr := 0 }) 1
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with addr := 0, flags := 0x800 }) 0
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with flags := 2 }) 1
+  trivial
+
+/-- A weak object `tally` at the end of one unit's `.text` piece
+(`0x401021`) and a strong function `tally` at the start of the next unit's
+piece, at the same address: the image's `tally` is the strong
+function's (`STT_FUNC`), which the link model's winner declares. -/
+def auxTallyDirs : List SDir := [⟨.label "aux", 0⟩, ⟨.instr retI, 1⟩, ⟨.label "tally", 0⟩]
+
+def endTally : Component :=
+  { foreign := false
+    pieces := [{ foreign := false, kind := .text, base := 0x401020, dirs := auxTallyDirs }]
+    defs := [{ name := "aux", size := 1 }, { name := "tally", func := false, weak := true }] }
+
+def startTally : Component :=
+  { foreign := false
+    pieces := [{ foreign := false, kind := .text, base := 0x401021, dirs := [⟨.label "tally", 0⟩, ⟨.instr retI, 1⟩] }]
+    defs := [{ name := "tally", size := 1 }] }
+
+def tallyAsObject : List Elf.Symbol := [symAt "aux" 0x401020, { symAt "tally" 0x401021 with type := 1 }]
+
+theorem symtype_shared_addr : True := by
+  run_tac expectEq (symTypeProblems [symAt "aux" 0x401020, symAt "tally" 0x401021] [endTally, startTally]) []
+  run_tac expectEq (symTypeProblems tallyAsObject [endTally, startTally]) [.symType "tally" 1]
   trivial
 
 end VerifiedCC.Target.ImageTests

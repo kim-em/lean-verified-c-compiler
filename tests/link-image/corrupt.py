@@ -26,6 +26,7 @@ usage: corrupt.py IN OUT KIND ARG...
   reltype RELA I T  set the type of relocation I of the relocation section RELA
   allocdup A B      make section A allocated, with B's address, offset and size
   xnum              set e_phnum to PN_XNUM (0xffff), the real count in section 0's sh_info
+  reldup A B        give the relocation section A the file range (sh_offset, sh_size) of B
 """
 import struct
 import sys
@@ -171,6 +172,9 @@ def main():
         shoff, = struct.unpack_from("<Q", b, 40)
         struct.pack_into("<H", b, 56, 0xFFFF)
         struct.pack_into("<I", b, shoff + 44, phnum)
+    elif kind == "reldup":
+        a, t = section(b, args[0]), section(b, args[1])
+        struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
     else:
         raise SystemExit(f"unknown corruption {kind}")
     open(dst, "wb").write(b)

@@ -51,6 +51,8 @@ section-name table, a symbol table with a local and two global symbols.
 * PR 18's fourth review: `elf_xnum` (`e_phnum = PN_XNUM` is refused,
   whatever section 0 says), `sym_shared_name` (symbols sharing a
   string-table offset).
+* PR 18's fifth review: `reloc_overlap` (relocation tables overlapping in
+  the file are refused before they are decoded).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -417,6 +419,27 @@ theorem sym_shared_name : True := by
   run_tac expectEq ((view { mainName := 8 }).toOption.map fun v => v.2.map (·.name)) (some ["loc", "x"])
   run_tac expectEq ((view { mainName := 9 }).toOption.map fun v => v.2.map (·.name)) (some ["oc", "x"])
   run_tac expectEq ((Elf.parse (elf { mainName := 8 })).toOption.map (·.symbols.map (·.name))) (some ["", "loc", "loc", "x"])
+  trivial
+
+/-! ### PR 18's fifth review -/
+
+/-- A relocation table of `n` entries at file offset `off`. -/
+def relaAt (index off n : Nat) : Elf.Section := { relaSec 1 with index, offset := off, size := 24 * n }
+
+def overlapMsg : String := "its relocation table overlaps that of section 3 in the file"
+
+def overlapErr (ss : List Elf.Section) : Option Elf.Error :=
+  match Elf.relocOverlapErrors ss with
+  | .error e => some e
+  | .ok () => none
+
+/-- Two relocation tables at one range, or overlapping, are refused;
+adjacent ones, or an empty one inside another, are not. -/
+theorem reloc_overlap : True := by
+  run_tac expectEq (overlapErr [relaAt 3 0x100 2, relaAt 4 0x130 1]) none
+  run_tac expectEq (overlapErr [relaAt 3 0x100 2, relaAt 4 0x118 0]) none
+  run_tac expectEq (overlapErr [relaAt 4 0x118 2, relaAt 3 0x100 2]) (some (.badSection 4 overlapMsg))
+  run_tac expectEq (overlapErr [relaAt 3 0x100 2, relaAt 4 0x200 1, relaAt 5 0x100 1]).isSome true
   trivial
 
 end VerifiedCC.Target.ElfTests

@@ -31,7 +31,7 @@ other's output:
   (`Encoding.checkText`, in its test suite, which reads `objdump`'s AT&T
   text without our decoder) compares them, and it prints no prefix the
   model's instruction lacks (`prefixesOk`); an `xchg` it reads as the
-  model's two-byte `nop` exchanges a register with itself (`nopXchgOk`).
+  model's `nop` is the two-byte `nop`'s `xchg %ax,%ax` (`nopXchgOk`).
 
 `expected` picks the branch form (near or short) whose encoding has the
 layout's size, as `LinkCheck.instrOk` does, so the three readings see the
@@ -154,18 +154,19 @@ def prefixesOk (n : NormInstr Int) (pfx : List String) : Bool :=
     pfx.all (allowed.contains ·) && pfx.eraseDups.length == pfx.length &&
       !(pfx.contains "rep" && pfx.contains "repz")
 
-/-- **`objdump`'s `xchg` reading of a `nop` exchanges a register with
-itself.** `objdump` prints the two-byte `nop` (`66 90`) as `xchg
-%ax,%ax`, and `Encoding.checkText` accepts any `xchg` there without
-reading its operands, so `xchg %ax,%bx` (`66 93`, not a `nop`) would pass
-it (PR 18's fourth review). Other texts are not concerned. -/
+/-- **`objdump`'s `xchg` reading of a `nop` is `xchg %ax,%ax`, of the
+two-byte `nop`.** The encoder emits the two-byte `nop` as `66 90`
+(`Encode.nopBytes 2`), which `objdump` prints as `xchg %ax,%ax`, and
+`Encoding.checkText` accepts any `xchg` there without reading its
+operands: so `xchg %ax,%bx` (`66 93`) would pass it (PR 18's fourth
+review), and so would a self-exchange that is no `nop`, `xchg %ecx,%ecx`
+(`87 c9`, which clears the upper half of `rcx`; PR 18's fifth review).
+Only that one rendering is accepted. Other texts are not concerned. -/
 def nopXchgOk (n : NormInstr Int) (mnem : String) (ops : List Encoding.DOp) : Bool :=
   match n.mnem with
-  | .nop _ =>
+  | .nop k =>
     if mnem.startsWith "xchg" then
-      match ops with
-      | [.reg a, .reg b] => a == b
-      | _ => false
+      k == 2 && mnem == "xchg" && ops == [.reg "ax", .reg "ax"]
     else true
   | _ => true
 

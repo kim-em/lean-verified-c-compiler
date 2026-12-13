@@ -20,6 +20,7 @@ check() { "$cc" --check-image="$1" --unit=demo --unit=aux --foreign=helper:1 "${
 
 "$cc" --emit-unit=demo -o "$out/demo.s" && "$cc" --emit-unit=aux -o "$out/aux.s" \
   && "$cc" --emit-unit=demoPlt -o "$out/demoPlt.s" && "$cc" --emit-unit=weakCall -o "$out/weakCall.s" \
+  && "$cc" --emit-unit=demoOff -o "$out/demoOff.s" \
   && pass "units print as assembly the asm library's checker accepts" || fail "--emit-unit"
 as "$src/start.s" -o "$out/start.o" && as "$out/demo.s" -o "$out/demo.o" && as "$out/aux.s" -o "$out/aux.o" \
   && as "$out/demoPlt.s" -o "$out/demoPlt.o" \
@@ -32,6 +33,7 @@ as "$src/start.s" -o "$out/start.o" && as "$out/demo.s" -o "$out/demo.o" && as "
   && as "$out/weakCall.s" -o "$out/weakCall.o" && as "$src/wfn.s" -o "$out/wfn.o" \
   && as "$src/rofar.s" -o "$out/rofar.o" && as "$src/min.s" -o "$out/min.o" \
   && as "$src/wfn-data.s" -o "$out/wfn-data.o" && as "$src/wfn-weak.s" -o "$out/wfn-weak.o" \
+  && as "$out/demoOff.s" -o "$out/demoOff.o" && as "$src/dbgvcc.s" -o "$out/dbgvcc.o" \
   || fail "assemble and compile"
 ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/a.out" \
   || fail "ld --emit-relocs"
@@ -62,6 +64,13 @@ ld -static --emit-relocs "${base[@]}" "$out/wfn-weak.o" "$out/weakCall.o" -o "$o
   || fail "ld (wfn-weak.s before weakCall)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-weak.o" -o "$out/wcall-weaklast" \
   || fail "ld (weakCall before wfn-weak.s)"
+ld -static --emit-relocs "$out/start.o" "$out/demoOff.o" "$out/aux.o" "$out/helper.o" -o "$out/off" || fail "ld (demoOff)"
+# dbgvcc.s's .debug_vcc placed at main's address (read from a first link;
+# a section that is not allocated moves nothing else).
+ld -static --emit-relocs "${base[@]}" "$out/dbgvcc.o" -o "$out/dbgvcc0" || fail "ld (dbgvcc.s)"
+mainaddr=$(nm "$out/dbgvcc0" | awk '$3 == "main" { print $1 }')
+ld -static --emit-relocs --section-start=.debug_vcc="0x$mainaddr" "${base[@]}" "$out/dbgvcc.o" -o "$out/dbgvcc" \
+  || fail "ld (dbgvcc.s at main's address)"
 
 if check "$out/a.out" 2>"$out/err"; then pass "the linked image (relocations kept) passes"
 else fail "the linked image must pass: $(head -5 "$out/err")"; fi
@@ -128,6 +137,12 @@ cp "$out/a.out" "$out/@image"; printf '%s\n' "$out/helper.o" > "$out/image"
 if (cd "$out" && "$cc" --check-image=@image --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"); then
   pass "an image file named @image passes (objdump reads no response file)"
 else fail "the image named @image must pass: $(head -5 "$out/err")"; fi
+
+# PR 18's fifth review: a debug section's relocation at our main's
+# address is not ours.
+if [ -n "$mainaddr" ] && check "$out/dbgvcc" 2>"$out/err"; then
+  pass "a debug section's unsupported relocation at our code's address passes (it patches no loaded byte)"
+else fail "the image with .debug_vcc at main's address must pass: $(head -5 "$out/err")"; fi
 
 # Must be rejected: name, the problem's text, then the lean-cc arguments.
 reject() {
@@ -212,6 +227,15 @@ reject "our weak wfn losing to a weak foreign one linked first" "lost to a weak 
   checkw "$out/wcall-weakfirst" --foreign=wfn:0
 corrupt xnum xnum && reject "e_phnum PN_XNUM, the count in section 0" "e_phnum is PN_XNUM" check "$out/xnum"
 reject "e_phnum PN_XNUM (--loader-only)" "e_phnum is PN_XNUM" "$cc" --check-image="$out/xnum" --loader-only
+# PR 18's fifth review.
+reject "call helper+1: a declared name, but inside its function" "our code branches to helper" \
+  "$cc" --check-image="$out/off" --unit=demoOff --unit=aux --foreign=helper:1
+corrupt_from dbgvcc dbgvcc-info relinfo .rela.debug_vcc .comment \
+  && reject "a debug relocation section naming another section: read by address" "relocation of type 12" check "$out/dbgvcc-info"
+corrupt reldup reldup .rela.data .rela.text \
+  && reject "two relocation sections with one table" "its relocation table overlaps that of section" check "$out/reldup"
+reject "two relocation sections with one table (--loader-only)" "its relocation table overlaps that of section" \
+  "$cc" --check-image="$out/reldup" --loader-only
 reject "no --unit, no --loader-only" "needs a --unit" "$cc" --check-image="$out/code1"
 if "$cc" --check-image="$out/code1" --loader-only 2>"$out/err"; then pass "--loader-only checks the loader's view alone"
 else fail "--loader-only on a well-formed image must pass: $(head -3 "$out/err")"; fi

@@ -28,6 +28,10 @@ linked file against the model of the units (`ImageCheck.checkFile`).
 * `demoPlt`: `demo` with `call helper@PLT` for `call helper`, a
   relocation modifier the linked model rejects (`LinkError.modifier`:
   no PLT in milestone 3), though `ld -static` links it to the same bytes.
+* `demoOff`: `demo` with `call helper+1` for `call helper`: it names the
+  declared `helper`, but reaches the byte after its address, where the
+  boundary intercepts nothing and the model fetches no instruction
+  (`ImageCheck.callTargetProblems`, PR 18's fifth review).
 
 Every instruction has one encoding `as` can choose (no branches within a
 section, which `as` may relax to a short form), so the layout's sizes are
@@ -75,6 +79,16 @@ def demoPlt : CompiledUnit :=
     pieces := demo.pieces.map fun p =>
       { p with dirs := p.dirs.map fun d => if d.directive == .instr (callTo "helper") then ⟨.instr (callPlt "helper"), 5⟩ else d } }
 
+/-- A call of `l + k`. -/
+def callOff (l : Label) (k : Int64) : Instr :=
+  .regular .W64 .W64 (.call (.rel (.sub (.add (.label l) (.int64 k)) .after_current_instruction)) false) false
+
+def demoOff : CompiledUnit :=
+  { demo with
+    name := "demoOff"
+    pieces := demo.pieces.map fun p =>
+      { p with dirs := p.dirs.map fun d => if d.directive == .instr (callTo "helper") then ⟨.instr (callOff "helper" 1), 5⟩ else d } }
+
 /-- `wcall` calls `wfn`, a weak function of the same unit, whose piece is
 placed by the local label `wcall_wfn`; `walias` is a weak alias of
 `wcall` (PR 18's third review). -/
@@ -88,6 +102,6 @@ def weakCall : CompiledUnit where
 
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=
-  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall)]
+  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff)]
 
 end VerifiedCC.Target.ImageUnits

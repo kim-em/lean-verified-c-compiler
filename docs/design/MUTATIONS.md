@@ -1141,7 +1141,7 @@ Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `img-call-target` | ImageCheck | callTargetProblems: a branch to any address with a label passes, a foreign data object's included | ImageTests `call_target` | none |
+| `img-call-target` | ImageCheck | callTargetProblems: a branch to any address with a value passes, a foreign data object's included | ImageTests `call_target` | none |
 | `img-call-target-ext` | ImageCheck | callTargetProblems: a branch to a declared foreign function is refused | ImageTests `call_target` | none |
 | `img-branch-targets` | ImageCheck | branchTargets: a call's or jmp's .rel operand is not a branch target | ImageTests `call_target` | none |
 | `img-callee-contract` | ImageCheck | foreignCodeLabels: a foreign callee outside code needs no contract | ImageTests `contract_callee_data` | none |
@@ -1150,5 +1150,36 @@ Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
 | `elf-xnum` | Elf | File.staticErrors: e_phnum = PN_XNUM, with the count in section 0, is accepted | ElfTests `elf_xnum` | none |
 | `elf-xnum-flag` | Elf | parseHeader: PN_XNUM is not recorded once the count is read from section 0 | ElfTests `elf_xnum` | none |
 | `dis-nop-xchg` | Disasm | nopXchgOk: objdump's xchg of two different registers passes as the model's two-byte nop | ImageTests `nop_xchg` | none |
-| `img-symtype-winner` | ImageCheck | symTypeProblems: each definition is compared at the first unit's label of its name, not its own | ImageTests `symtype_winner` | none |
+| `img-symtype-winner` | ImageCheck | symTypeProblems: the first definition of a name is compared, not the link model's winner | ImageTests `symtype_shared_addr` | none |
 | `dis-at-path` | Disasm | listingArgs: an image name starting with @ is passed as is (objdump reads a response file) | ImageTests `listing_at` | none |
+
+PR 18's fifth review adds the blocks below. `img-call-target`,
+`img-call-target-ext`, `dis-nop-xchg` and `img-reloc-by-address` follow the changed definitions
+(the resolved destinations; the one `xchg %ax,%ax` rendering), and
+`img-symtype-winner` now replaces the link model's winner by the first
+definition of the name, killed by `symtype_shared_addr`. The call of
+`relocOverlapErrors` in `Elf.parse` has no block: it is covered by
+`tests/link-image.sh` only (`reldup`, also with `--loader-only`), since
+no Lean test builds a file with relocation tables.
+
+Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
+285/285 killed, about 580 s; `img-reloc-by-address`, which first did not apply, was updated and rerun alone, killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-call-dest-label` | ImageCheck | branchDests: a call's or jmp's destination is its operand's label's address, not the operand's value | ImageTests `call_dest` | none |
+| `img-const-add` | ImageCheck | constValue: the right operand of an addition (helper+1's addend) is dropped | ImageTests `call_dest` | none |
+| `img-call-dest-none` | ImageCheck | callTargetProblems: a branch whose destination has no value passes | ImageTests `call_dest` | none |
+| `img-jcc-dest` | ImageCheck | branchDests: a jcc's or jrcxz's destination is not checked | ImageTests `call_dest` | none |
+| `dis-nop-xchg-self` | Disasm | nopXchgOk: any self-exchange (xchg %ecx,%ecx, no nop) passes as the model's two-byte nop | ImageTests `nop_xchg_self` | none |
+| `dis-nop-xchg-len` | Disasm | nopXchgOk: xchg %ax,%ax passes for a nop of any length | ImageTests `nop_xchg_self` | none |
+| `elf-reloc-overlap` | Elf | relocOverlapErrors: overlapping relocation tables are accepted | ElfTests `reloc_overlap` | none |
+| `elf-reloc-overlap-empty` | Elf | relocOverlapErrors: an empty relocation table inside another is refused | ElfTests `reloc_overlap` | none |
+| `img-unloaded-relocs` | ImageCheck | relocProblems: a debug section's relocations at our addresses are read as ours | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-name` | ImageCheck | unloadedRelocs: a relocation section of another name naming a debug section is left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-alloc` | ImageCheck | unloadedRelocs: the relocations of an allocated section of the right name are left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-null` | ImageCheck | unloadedRelocs: a relocation section naming an SHT_NULL section is left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-range` | ImageCheck | unloadedRelocs: a relocation outside its debug section's addresses is left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-compressed` | ImageCheck | unloadedRelocs: a compressed debug section's relocations are checked against its compressed size | ImageTests `reloc_unloaded` | none |
+| `img-symtype-foreign-winner` | ImageCheck | symTypeProblems: a name a foreign definition wins is checked against our losing declaration | ImageTests `symtype_object` | none |
+| `elf-dup-seen` | Elf | File.rawSymbols: the names seen are not recorded, so a duplicate global symbol passes | ElfTests `elf_dup_global` | none |
