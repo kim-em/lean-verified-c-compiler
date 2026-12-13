@@ -287,20 +287,51 @@ BENCH_CACHE="$t/nocache" ci_run "$rel/src/pkg/a.c" ci-outside \
 rm -rf "$t/nocache"
 # A record directory that is a symlink out of the cache (twenty-second
 # review): a cached file named through it, or by its resolved name, still
-# belongs to [sqlite] and must verify; modified, it is refused.
+# belongs to [sqlite]. fetch.sh refuses every symlinked record directory
+# (twenty-third review: its unlisted-file scan does not follow the link),
+# so intact or modified, the input is refused.
 mv "$t/cache/sqlite" "$t/sqext"; ln -s "$t/sqext" "$t/cache/sqlite"
-ci_run "$sq" ci-reclink-good && json_has "$t/ci-reclink-good.json" "\"$sq\" in d[\"compile_time\"]" \
-  && pass "--compile-input through a symlinked record directory, intact" \
-  || fail "--compile-input through a symlinked record directory, intact: $(tail -3 "$t/ci-reclink-good.log")"
-printf 'int planted;\n' >> "$root/$sq"
-for v in "$sq" "$t/sqext/unpacked/sqlite-amalgamation-3550000/sqlite3.c"; do
+if bench/fetch.sh --verify-only sqlite > "$t/reclink-fetch.log" 2>&1; then
+  fail "fetch.sh --verify-only of a symlinked record directory must be refused"
+elif grep -q "record directory .* is a symlink" "$t/reclink-fetch.log"; then
+  pass "fetch.sh --verify-only refuses a symlinked record directory"
+else fail "fetch.sh symlinked record: wrong diagnostic: $(tail -2 "$t/reclink-fetch.log")"; fi
+# An unlisted C file beside a verified one in the link's target is never
+# accepted (the case the twenty-third review found).
+printf 'int stray;\n' > "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"
+bench/fetch.sh --verify-only sqlite > /dev/null 2>&1 \
+  && fail "fetch.sh: unlisted file in a symlinked record directory accepted" \
+  || pass "fetch.sh: unlisted file in a symlinked record directory refused"
+for v in "$sq" "$t/sqext/unpacked/sqlite-amalgamation-3550000/sqlite3.c" \
+         "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"; do
   n=ci-bad-$((++ci_n))
-  if ci_run "$v" "$n"; then fail "--compile-input=$v: a modified file of a symlinked record directory must be refused"
-  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
-    pass "--compile-input=${v#"$root/"}: modified file of a symlinked record directory refused"
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a file of a symlinked record directory must be refused"
+  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "is a symlink" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: file of a symlinked record directory refused"
   else fail "--compile-input=$v, symlinked record: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
 done
-cp "$t/sqlite3.c.good" "$root/$sq"; rm "$t/cache/sqlite"; mv "$t/sqext" "$t/cache/sqlite"
+rm -f "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"
+rm "$t/cache/sqlite"; mv "$t/sqext" "$t/cache/sqlite"
+# BENCH_CACHE through a directory symlink followed by `..` (twenty-third
+# review): the kernel follows the link first, so "$t/cl/../cache" is
+# "$t/deep/cache", not the lexical "$t/cache". run.py must check
+# ownership against, and have fetch.sh verify, the same directory: a
+# modified file in "$t/deep/cache" is refused, the intact copy accepted.
+mkdir -p "$t/deep/x"; cp -a "$t/cache" "$t/deep/cache"; rm -rf "$t/deep/cache/build" "$t/deep/cache/results"
+ln -sfn "$t/deep/x" "$t/cl"
+dsq="$t/deep/cache/sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c"
+BENCH_CACHE="$rel/cl/../cache" ci_run "$dsq" ci-cachedd-good \
+  && json_has "$t/ci-cachedd-good.json" "\"$dsq\" in d[\"compile_time\"]" \
+  && pass "BENCH_CACHE through a directory symlink and .., intact" \
+  || fail "BENCH_CACHE symlink/.., intact: $(tail -3 "$t/ci-cachedd-good.log")"
+printf 'int planted;\n' >> "$dsq"
+n=ci-bad-$((++ci_n))
+if BENCH_CACHE="$rel/cl/../cache" ci_run "$dsq" "$n"; then
+  fail "BENCH_CACHE symlink/..: a modified cached file must be refused"
+elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+  pass "BENCH_CACHE through a directory symlink and ..: modified cached file refused"
+else fail "BENCH_CACHE symlink/..: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+rm -rf "$t/deep" "$t/cl"
 # A GCC response file (@FILE) names arguments that are not checked:
 # refused, also as an option's value, before anything is built.
 printf '%s\n' "$root/$sq" > "$t/args.rsp"

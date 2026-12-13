@@ -19,6 +19,9 @@
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
 #   offline manifest)
 #
+# Every record directory $BENCH_CACHE/<record> must be a real directory,
+# not a symlink (refused); $BENCH_CACHE itself may be a symlink.
+#
 # Safety: downloads go to a fresh temporary directory and are moved into
 # place only after their checksum matches. Archives are listed first and
 # refused if any member is absolute, contains "..", or is not a regular
@@ -42,7 +45,7 @@ for a in "$@"; do
       --) opts=0; continue ;;
       --verify-only) verify_only=1; continue ;;
       --kind=bench|--kind=tool) need_kind=${a#--kind=}; continue ;;
-      -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
+      -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
       -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
     esac
   fi
@@ -119,6 +122,13 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   done
   echo "[$name]"
   local dir="$cache/$name"
+  # A record's directory must be a real directory in the cache, never a
+  # symlink (twenty-third review): the scan below for unlisted files does
+  # not follow a symlinked record root, so a stray file in its target
+  # would go unseen. bench/run.py attributes a file reached through, or
+  # lying inside the target of, such a link to the record, so using it is
+  # refused here.
+  [[ -L "$dir" ]] && die "$name: record directory $dir is a symlink (refusing; replace it with a real directory)"
   mkdir -p -- "$dir"
   local f sha dest url
   for f in "${fetches[@]}"; do

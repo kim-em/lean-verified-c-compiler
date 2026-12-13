@@ -25,8 +25,14 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Absolute, because every compile and run happens in a build directory.
-CACHE = os.path.abspath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
+# Absolute, because every compile and run happens in a build directory;
+# and resolved once as the kernel resolves it (realpath: a symlinked
+# directory is followed before a later `..` is applied), not collapsed
+# lexically as os.path.abspath would (twenty-third review). This one path
+# is used for every cached input, for the ownership checks, and is passed
+# to bench/fetch.sh as its BENCH_CACHE, so all three name the same
+# directory.
+CACHE = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
 EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
 SCHEMA = "lvcc-bench-results/1"
 # The measurement protocol's version (docs/BENCHMARKS.md). compare.py
@@ -228,7 +234,7 @@ def verify_inputs(records):
     """Run bench/fetch.sh --verify-only --kind=bench on exactly these
     manifest records; its diagnostics go to stderr. True if all verify."""
     cmd = [os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--kind=bench", "--", *records]
-    r = subprocess.run(cmd, stdout=subprocess.DEVNULL)
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, env=dict(os.environ, BENCH_CACHE=CACHE))
     return r.returncode == 0
 
 
@@ -308,9 +314,12 @@ def compile_input_records(arg, bdir):
     through (kernel_names) counts, not only the resolved file, so a file
     reached through a record directory that is a symlink out of the cache
     belongs to that record; so does a file inside the resolved target of
-    such a record directory, however named. Paths outside the cache (fixture
-    overrides, repository files) need no cache at all."""
-    cache_real = os.path.realpath(CACHE)
+    such a record directory, however named. fetch.sh refuses every record
+    directory that is a symlink, so such a file is always refused (one
+    rule for both scripts: record directories are real directories).
+    Paths outside the cache (fixture overrides, repository files) need no
+    cache at all."""
+    cache_real = CACHE  # already resolved
     if not arg:
         return []
     if arg.startswith("-"):
