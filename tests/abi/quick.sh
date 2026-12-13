@@ -13,7 +13,9 @@
 #   - gcc against gcc passes in all four combinations and the delivery path;
 #   - each injected ABI fault (tests/difftest/fault_cc.py) is detected,
 #     including by the caller's own liveness checks alone, a fault confined
-#     to the caller unit's abi_run, and a fault only in the delivered program;
+#     to the caller unit's abi_run, an abi_run that makes none of its calls
+#     (the trusted runtime's call-sequence check), and a fault only in the
+#     delivered program;
 #   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the
 #     quick seed range, or is skipped only while lean-cc gives one of its
 #     two documented refusals of C input.
@@ -90,6 +92,17 @@ if abi one --seed 5 --caller "$fcc --fault=clobber-rbx" --callee "gcc -O2" --ski
   fail "a caller unit clobbering %rbx in abi_run passes"
 elif grep -q "abi_run: callee-saved registers" "$out/run.log"; then pass "a caller unit clobbering %rbx in abi_run is caught by the probe around abi_run"
 else fail "caller clobbering %rbx: $(head -3 "$out/run.log")"; fi
+# A caller whose abi_run makes none of its calls (it returns 0 at once):
+# the probes alone would still pass, the trusted runtime's check of the
+# call sequence must not.
+if abi one --seed 5 --caller "$fcc --fault=stub-abi_run" --callee "gcc -O2" > "$out/stub.log" 2>&1; then
+  fail "an abi_run that makes no calls passes"
+elif grep -q "abi_run call sequence, event 0: callee_0 entered" "$out/stub.log"; then pass "an abi_run that makes no calls fails the trusted runtime's call-sequence check"
+else fail "an abi_run that makes no calls: $(head -3 "$out/stub.log")"; fi
+abi run --seeds "$SEEDS" --cc "$fcc --fault=stub-abi_run" --out "$out/stub" > "$out/stub-run.log" 2>&1; rc=$?
+n=$(nfailing "$out/stub")
+if [ "$rc" -eq 1 ] && [ "$n" -eq "$nseeds" ]; then pass "fault stub-abi_run detected ($n of $nseeds seeds fail)"
+else fail "fault stub-abi_run not detected on every seed (exit $rc, $n failing seeds)"; fi
 # The delivery path: objects right, the compiler's own link wrong.
 abi run --seeds 0:20 --cc "$fcc --fault=clobber-rbx --fault-in=link" --out "$out/deliver" > "$out/deliver.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/deliver")" -eq 20 ] \

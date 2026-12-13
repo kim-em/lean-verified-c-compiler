@@ -6,6 +6,7 @@ commands with a timeout, seed ranges, and detecting the sanitizer builds
 used to validate generated programs. See docs/TESTING.md."""
 
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -44,18 +45,20 @@ def cut_argv(arg=None):
     return shlex.split(spec)
 
 
-def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None):
+def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False):
     """Run argv; return (status, stdout, stderr). status is the exit code,
     -N for death by signal N, "timeout", or LAUNCH_ERROR if the command
-    could not be started (stderr then holds the reason). Output is bytes."""
+    could not be started (stderr then holds the reason). Output is bytes.
+    With merge, stderr goes into the same stream as stdout (as a shell's
+    `> out 2>&1`), and the returned stderr is empty."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=timeout, env=env)
+                           stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=timeout, env=env)
     except subprocess.TimeoutExpired as e:
         return "timeout", e.stdout or b"", e.stderr or b""
     except OSError as e:
         return LAUNCH_ERROR, b"", str(e).encode()
-    return p.returncode, p.stdout, p.stderr
+    return p.returncode, p.stdout, p.stderr or b""
 
 
 def parse_seeds(spec):
@@ -68,6 +71,30 @@ def parse_seeds(spec):
     if b <= a:
         raise ValueError(f"empty seed range {spec!r}")
     return range(a, b)
+
+
+MANIFEST = os.environ.get("BENCH_MANIFEST") or os.path.join(REPO, "tests", "MANIFEST")
+
+
+def manifest_record(name, path=None):
+    """The fields of record [name] of tests/MANIFEST: key -> list of
+    values, or None if there is no such record."""
+    rec, cur = None, None
+    with open(path or MANIFEST) as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            m = re.match(r"^\[([a-z0-9-]+)\]\s*$", line)
+            if m:
+                cur = m.group(1)
+                if cur == name:
+                    rec = {}
+                continue
+            if cur == name and ": " in line:
+                k, v = line.split(": ", 1)
+                rec.setdefault(k, []).append(v)
+    return rec
 
 
 PROBE_SRC = "int probe(int x) { return x + 1; }\n"
@@ -134,9 +161,20 @@ def probe_slice(argv, scratch):
 
 
 def slice_check(argv, path, timeout=120):
-    """(in_slice, diagnostics) of one file under the real slice check."""
+    """(verdict, diagnostics) of one file under the real slice check.
+    verdict is "in" (exit 0), "out" (exit 1 with at least one
+    `file:line:col: error:` diagnostic: the frontend or the slice check
+    rejects the source), or "error" for anything else: a launch failure,
+    a timeout, a death by signal, another status, or a failure without a
+    diagnostic. A checker error is never a rejection, so it cannot
+    silently remove a program from a run."""
     st, _, err = run(argv + ["-fsyntax-only", path], timeout=timeout)
-    return st == 0, decode(err, 2000)
+    msg = decode(err, 2000)
+    if st == 0:
+        return "in", msg
+    if st == 1 and re.search(r"^\S+:\d+:\d+: error: ", err.decode(errors="replace"), re.M):
+        return "out", msg
+    return "error", f"slice checker failed (status {st}): {msg}"
 
 
 # Sanitizer builds of the reference program, tried in order; every one

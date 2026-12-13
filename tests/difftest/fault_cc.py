@@ -21,6 +21,8 @@ It runs `gcc -O0 -S`, rewrites the assembly, then assembles it. Modes:
   clobber-rbx     every function overwrites the callee-saved %rbx on entry
   misalign-stack  every function with a frame moves %rsp down 8 bytes, so
                   the calls it makes see a misaligned stack
+  stub-abi_run    abi_run (the ABI tests' caller) returns 0 at once, so it
+                  makes none of its calls and none of its checks
   refuse          compilation fails (exit 1)
 --fault-in=compile|link|both (default both) applies the fault only to
 `-c`, only to the link mode, or to both: `--fault-in=link` is a compiler
@@ -68,6 +70,9 @@ def rewrite(mode, text):
         if mode == "clobber-rbx" and line.strip() == ".cfi_startproc":
             out.append("\tmovabsq\t$0x5a5a5a5a5a5a5a5a, %rbx")
             n += 1
+        if mode == "stub-abi_run" and line == "abi_run:":
+            out += ["\txorl\t%eax, %eax", "\tret"]
+            n += 1
         if mode == "misalign-stack" and line.strip() == "movq\t%rsp, %rbp":
             out.append("\tsubq\t$8, %rsp")
             n += 1
@@ -88,7 +93,7 @@ def main(argv):
     if where not in ("compile", "link", "both"):
         print("fault_cc: --fault-in must be compile, link or both", file=sys.stderr)
         return 2
-    modes = ["none", "clobber-rbx", "misalign-stack", "refuse"] + list(SUBST)
+    modes = ["none", "clobber-rbx", "misalign-stack", "stub-abi_run", "refuse"] + list(SUBST)
     if mode not in modes:
         print(f"fault_cc: --fault=MODE required, one of {', '.join(modes)}", file=sys.stderr)
         return 2

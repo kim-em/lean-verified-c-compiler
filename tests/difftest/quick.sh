@@ -36,7 +36,11 @@ pass() { echo "PASS difftest: $1"; }
 fail() { fails=$((fails+1)); echo "FAIL difftest: $1"; }
 skip() { echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }
-dt() { py "$here/difftest.py" "$@"; }
+# The self-tests assume a two-way comparison (or bring their own stand-in
+# interpreter), so a configured $INTERP_UNDER_TEST is kept out of them; it
+# applies only to the runs of the compiler under test (dtc).
+dt() { env -u INTERP_UNDER_TEST python3 -I "$here/difftest.py" "$@"; }
+dtc() { py "$here/difftest.py" "$@"; }
 summary() { # dir python-expression-over-d
   py -c 'import json,sys
 d = json.load(open(sys.argv[1] + "/summary.json"))
@@ -109,6 +113,11 @@ sans=$(dt sanitizers 2>/dev/null | tr '\n' ' ')
 if summary "$out/self-gcc" "d['interp_coverage'] == 'pending' and d['three_way'] == 0"; then
   pass "without an interpreter, coverage is reported as pending and nothing counts as three-way"
 else fail "interpreter coverage not reported as pending"; fi
+d="$out/self-inherit"
+if INTERP_UNDER_TEST="$icc --mode=wrong-unique" dt run --seeds 0:3 --size small --cc gcc --out "$d" --sanitize off > "$d.log" 2>&1 \
+   && summary "$d" "d['interp_coverage'] == 'pending'"; then
+  pass "a configured \$INTERP_UNDER_TEST stays out of the two-way self-tests"
+else fail "a configured \$INTERP_UNDER_TEST leaks into the self-tests"; fi
 
 # --- Injected faults are detected.
 d="$out/fault-none"
@@ -244,6 +253,11 @@ long w(long x) { return x * 2; }
 int main(void) { return (int)w(0); }
 C
 cp "$lc/ok/print.c" "$lc/bad/print.c"; printf 'Ho\n' > "$lc/bad/print.c.expected"
+# A selected file whose main calls a function nothing defines: a link
+# failure of the reference, never a compile-only pass.
+mkdir -p "$lc/nolink"; printf 'int missing(int x);\nint main(void) { return missing(1); }\n' > "$lc/nolink/m.c"
+# A program that reads an uninitialised local.
+mkdir -p "$lc/uninit"; printf 'int main(void) { int x; int y = 0; if (y) { x = 1; } return x == 0; }\n' > "$lc/uninit/u.c"
 d="$out/corpus-gcc"
 if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
    && summary "$d" "d['corpora']['dir'] == {'candidates': 4, 'in_slice': 3} and d['counts'] == {'agree': 2, 'compile-only': 1}"; then
@@ -258,7 +272,45 @@ dt corpus --dir "$lc/bad" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('invalid') == 1"; then pass "corpus mode checks the suite's expected output"
 else fail "corpus mode ignores the suite's expected output (exit $rc)"; fi
 corpora=(--dir "$lc/ok")
+d="$out/corpus-nolink"
+dt corpus --dir "$lc/nolink" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('invalid') == 1"; then pass "corpus mode: a program that does not link is a failure, not compile-only"
+else fail "corpus mode: an unlinkable program (exit $rc)"; fi
+d="$out/corpus-uninit"
+dt corpus --dir "$lc/uninit" --cc gcc --out "$d" --sanitize off $SL > "$d.log" 2>&1; rc=$?
+if grep -q "uninitialised-read guard is off" "$d.log"; then skip "corpus uninitialised-read guard (no -ftrivial-auto-var-init here)"
+elif [ "$rc" -eq 0 ] && summary "$d" "d['counts'] == {'uninit-dependent': 1}"; then
+  pass "corpus mode: a program reading uninitialised storage is excluded (pattern vs zero init differ), not a pass"
+else fail "corpus mode: uninitialised read (exit $rc): $(tail -2 "$d.log")"; fi
+# A slice checker that passes its probes and then crashes must fail the
+# run, not silently drop every case.
+crash="$out/crash-checker"
+cat > "$crash" <<'SH'
+#!/bin/sh
+# Copyright (c) 2026 Lean FRO, LLC.
+case "$2" in
+  */slice-good.c) exit 0 ;;
+  */slice-bad.c) echo "$2:1:1: error: outside [slice1.type]" >&2; exit 1 ;;
+  *) kill -SEGV $$ ;;
+esac
+SH
+chmod +x "$crash"
+d="$out/corpus-crash"
+dt corpus --dir "$lc/ok" --cc gcc --out "$d" --slice on --slice-check "$crash" $san > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('slice-check-error') == 4"; then pass "corpus mode: a crashing slice checker fails the run (4 slice-check errors)"
+else fail "corpus mode: a crashing slice checker (exit $rc): $(tail -1 "$d.log")"; fi
+d="$out/run-crash"
+dt run --seeds 0:3 --size small --cc gcc --out "$d" --slice on --slice-check "$crash" $san > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('slice-check-error') == 3"; then pass "run: a crashing slice checker fails the run"
+else fail "run: a crashing slice checker (exit $rc)"; fi
 if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
+  # The pin is verified when the corpus is opened: a manifest whose
+  # checksum differs from the cached tree is refused.
+  sed 's/^\(fetch: \)010008bf/\1110008bf/' "$root/tests/MANIFEST" > "$out/MANIFEST-bad"
+  if BENCH_MANIFEST="$out/MANIFEST-bad" dt corpus --c-testsuite --cc gcc --out "$out/cts-bad" > "$out/cts-bad.log" 2>&1; then
+    fail "corpus --c-testsuite accepts a tree that does not match tests/MANIFEST"
+  elif grep -q "does not verify against tests/MANIFEST" "$out/cts-bad.log"; then pass "corpus --c-testsuite verifies the pinned tree before use"
+  else fail "corpus --c-testsuite with a wrong checksum: $(tail -1 "$out/cts-bad.log")"; fi
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
   if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
@@ -266,6 +318,11 @@ if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
 if [ -d "$root/.lake/packages/lean-c-frontend/tests" ]; then
   corpora+=(--frontend)
+  sed 's/^\(file: \)d40d691b/\1e40d691b/' "$root/tests/MANIFEST" > "$out/MANIFEST-fe-bad"
+  if BENCH_MANIFEST="$out/MANIFEST-fe-bad" dt corpus --frontend --cc gcc --out "$out/fe-bad" > "$out/fe-bad.log" 2>&1; then
+    fail "corpus --frontend accepts a file whose checksum differs from tests/MANIFEST"
+  elif grep -q "tests/MANIFEST records" "$out/fe-bad.log"; then pass "corpus --frontend verifies the pin and the recorded checksums"
+  else fail "corpus --frontend with a wrong checksum: $(tail -1 "$out/fe-bad.log")"; fi
   d="$out/frontend-gcc"
   if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
   else fail "frontend corpus with gcc: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
@@ -278,10 +335,10 @@ elif [ "$prc" -eq 4 ]; then
 elif [ "$prc" -ne 0 ]; then fail "compiler under test cannot compile a trivial program: $probe"
 else
   d="$out/cut"
-  if dt run --seeds "$SEEDS" --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1; then pass "$cut vs gcc -O0: $nseeds seeds, zero disagreements"
+  if dtc run --seeds "$SEEDS" --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1; then pass "$cut vs gcc -O0: $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
-  if dt corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
+  if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
 fi
 [ "$fails" -eq 0 ]

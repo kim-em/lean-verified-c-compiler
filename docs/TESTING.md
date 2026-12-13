@@ -84,6 +84,13 @@ from then on:
   bug), and never a compile failure of the compiler under test;
 - corpus files are selected with it.
 
+A file is out of the slice only if the checker exits 1 with at least one
+`file:line:col: error:` diagnostic. Any other failure of the checker (a
+death by signal, a timeout, a launch failure, another exit status, a
+failure without a diagnostic) is `slice-check-error`, a failure of the
+run: a broken checker can never silently remove programs or corpus files
+from a run.
+
 ## Differential testing (PLAN.md, *Testing* item 1)
 
 ### The generator
@@ -234,9 +241,9 @@ difftest: 60 seeds, 0 disagreements, 0 compile failures, 0 link failures, 0 deli
 
 The failure classes are `disagree`, `cut-compile-fail`, `cut-link-fail`,
 `cut-deliver-fail`, `invalid`, `out-of-slice`, `interp-disagree`,
-`interp-error` and `launch-fail`. `interp-inconclusive` (and, for
-corpora, `reference-rejects`) is reported, and is neither a pass nor a
-failure.
+`interp-error`, `launch-fail` and `slice-check-error`.
+`interp-inconclusive` (and, for corpora, `reference-rejects` and
+`uninit-dependent`) is reported, and is neither a pass nor a failure.
 
 **Interpreter coverage.** PLAN.md asks for a three-way comparison with
 the frontend's interpreter. Until the interpreter is connected
@@ -259,21 +266,52 @@ Each failing seed is kept in `OUT/cases/seed-N/`:
 `difftest.py corpus` tests the in-slice files of corpora, each a
 program complete on its own (no `rt.c`):
 - `--dir D`: every `.c` file under `D`;
-- `--frontend`: the frontend corpus, lean-c-frontend's `tests/` (from
+- `--frontend`: the frontend corpus, the files of lean-c-frontend's
+  `tests/` listed in its `tests/MANIFEST` record (from
   `.lake/packages/lean-c-frontend`, present once lean-c-frontend is a
-  dependency), without its `fail/` directories of rejection tests;
+  dependency; none from its `fail/` directories of rejection tests);
 - `--c-testsuite`: c-testsuite's `tests/single-exec`, fetched by
   `bench/fetch.sh c-testsuite` at the revision, checksum and licence
-  evidence recorded in `tests/MANIFEST` (`kind: tool`).
+  evidence recorded in `tests/MANIFEST` (`kind: tool`). The corpus mode
+  itself verifies the record (`bench/fetch.sh --verify-only --kind=tool
+  c-testsuite`, which also checks that the cached tree, `.expected` files
+  included, is exactly the checksummed archive's) and refuses otherwise;
+  it opens only the directory of the recorded revision, and leaves out
+  the record's `exclude:` files (`00141.c`, which reads uninitialised
+  locals and discards the result, so no check can see it).
+
+The frontend corpus has its own record, `[lean-c-frontend-corpus]`
+(`kind: tool`): the revision, the licence evidence (Apache-2.0, from its
+`LICENSE` and `NOTICE`), the redistribution policy, and the selected
+files with their checksums. `--frontend` refuses unless
+`lake-manifest.json` pins lean-c-frontend at that revision, the checkout
+is at it, and every listed file has its checksum; only the listed files
+are candidates.
 
 Each candidate is selected with the slice check (the real one whenever
 available); the others are counted, not tested. A selected file goes
 through the same steps as a generated program, with these differences:
-- if the suite records an expected output (c-testsuite's
-  `CASE.c.expected`), the reference must print it, else the case is
+- c-testsuite cases use the suite's own oracle (`runners/single-exec/posix`
+  at the revision): the program must exit 0, and its standard output and
+  error, in one stream, must equal `CASE.c.expected`. A `--dir` corpus
+  file with a `FILE.c.expected` gets the same oracle. The reference must
+  meet it, else the case is `invalid`, and every observation (compiled,
+  delivered, sanitizer builds) is taken the same way;
+- before anything is compared, an uninitialised-read guard builds the
+  file with `-ftrivial-auto-var-init=pattern` and with `=zero` (gcc 12+,
+  or clang) and runs both: if they differ, the program reads
+  uninitialised storage, has no valid reference observation, and is
+  `uninit-dependent` (reported, not a pass). Without such a compiler the
+  guard is off, with a notice;
+- a file whose object does not define `main` (checked with `nm`, not from
+  the linker's messages) is `compile-only`: it passes if the compiler
+  under test compiles it. A file that defines `main` but does not link is
   `invalid`;
-- a file without `main` (a translation unit, not a program) is
-  `compile-only`: it passes if the compiler under test compiles it;
+- with an interpreter connected, an inconclusive verdict leaves the
+  permitted observations unknown, so a compiled program that runs
+  normally but differs from gcc is `interp-inconclusive`, not
+  `disagree` (a crash or a timeout is still a failure). Generated
+  programs are unique by construction, so for them gcc stays the oracle;
 - a file the reference compiler rejects (for instance a GNU extension
   newer than the host gcc) is `reference-rejects`: there is no reference
   observation, so it is reported, neither a pass nor a failure. Files are
@@ -286,9 +324,10 @@ sha256 and origin (c-testsuite's `.otags`: the upstream project,
 revision and file each case came from, as `tests/MANIFEST` requires).
 A failing case's `meta.json` records the file by path and checksum and
 never copies it, so nothing third-party is redistributed. At the
-milestone-3 slice the real check selects 5 of c-testsuite's 220 cases
-(most use old-style `main()` definitions or library headers, which are
-outside the slice), and 8 of the frontend corpus's 34 files: 7
+milestone-3 slice the real check selects 4 of c-testsuite's 219 cases
+(220 less the excluded `00141.c`; most use old-style `main()`
+definitions or library headers, which are outside the slice), and the 8
+files of the frontend corpus's record (of its 34 files outside `fail/`): 7
 compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
 (`reference-rejects`).
 
@@ -304,12 +343,17 @@ FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
 | `status` | other fields | the harness requires |
 |---|---|---|
-| `unique` | `exit` (integer), `stdout` (string) | every observation (reference, compiled, delivered, sanitizer builds) equals it |
+| `unique` | `exit` (0..255), `stdout` (string) | every observation (reference, compiled, delivered, sanitizer builds) equals it |
 | `set` | `outcomes`: non-empty list of {`exit`, `stdout`} | every observation is a member; members may differ from each other, so a compiled program need not equal gcc |
 | `ub` | | nothing: the program is `invalid` (a generator bug, since programs are UB-free by construction) |
 | `unsupported`, `out-of-fuel` | | nothing: counted `interp-inconclusive`, never as a pass |
 
-A compiled program outside the verdict is `disagree` (or
+`exit` is a normal process exit status: a death by signal is never a
+permitted observation. `stdout` is the output as text: UTF-8, with each
+byte that is not part of valid UTF-8 written as the lone surrogate
+U+DC80 + byte (Python's `surrogateescape`; in JSON, `"\udcff"` for byte
+0xff). The map is injective, so the harness compares exact bytes. A
+compiled program outside the verdict is `disagree` (or
 `interp-disagree` if it equals gcc's observation); a reference outside it
 is `interp-disagree`. A reply from a command that exits non-zero, that is
 not JSON, or whose fields are missing or of the wrong type
@@ -408,6 +452,17 @@ only if it was derived from a third-party program.
   the upper half of `%rax`, and garbage in every other caller-saved
   register. The caller must still see the right value, and its live
   values must survive.
+- **The call sequence.** Both units report every event of `abi_run` to
+  the trusted runtime (`abi_ev`, `abi_evp` in `abi_rt.c`): each callee and
+  callback entered, with the arguments it received, and the caller's
+  view after each call (the result, the writes through pointers, the
+  live values), then `abi_clobber`'s. The runtime records them only while
+  `abi_run` runs, and after it returns compares the recording with the
+  generator's plan (tables in `probe.c`): every expected event, in order,
+  with its expected value, and nothing more. So a caller that makes none
+  of its calls, skips one, or never looks at the results fails, however
+  the standalone probes then fare; the decision is made by gcc-built
+  code only.
 - **`probe.c`** (gcc only): calls `abi_run` itself, and then every callee
   and every callback again, through `abi_probe_call` (assembly). Before
   each call it:
@@ -467,7 +522,12 @@ by `tests/run.sh`) check:
   failures, the two lean-cc refusals and the slice-check probe, sanitizer
   reports and the sanitizer probe (a timeout, a launch failure, a crash,
   a trap or a failing status without the expected diagnostic is not
-  detection), interpreter replies, the reducer script's quoting, the
+  detection), interpreter replies (exit statuses 0..255, exact bytes),
+  the slice checker's verdicts (a crash, a timeout, an exit without a
+  diagnostic are checker errors, never rejections), the c-testsuite
+  oracle (exit 0; stderr is part of the expected output), compile-only
+  detection by `nm`, inconclusive verdicts on corpus programs, the
+  manifest records of the corpora, the reducer script's quoting, the
   generators' slice features (arrays, pointer arithmetic, compound
   assignment, `++`/`--`, calls back from the environment, no function
   pointers), the fresh budget of every top-level call, and the ABI
@@ -495,7 +555,9 @@ by `tests/run.sh`) check:
 
   The ABI harness must find at least one failing seed for each of
   `clobber-rbx`, `stack-arg-shift` and `misalign-stack`. In practice it
-  finds one on every seed. It must also catch a callee clobbering `%rbx`
+  finds one on every seed. It must catch `stub-abi_run` (an `abi_run`
+  that returns at once) on every seed, by the call-sequence check. It
+  must also catch a callee clobbering `%rbx`
   with the caller's liveness checks alone (gcc -O2 caller, probes
   skipped), and a caller unit clobbering `%rbx` in `abi_run` with the
   probe around `abi_run`;
@@ -520,9 +582,17 @@ by `tests/run.sh`) check:
   configuration is recognised and skips it);
 - the corpus mode, on a local corpus (in-slice programs, one checked
   against an expected output, a compile-only file, an out-of-slice file
-  skipped; a fault detected; a wrong expected output `invalid`), on
-  c-testsuite when it has been fetched (CI fetches it), and on the
-  frontend corpus when lean-c-frontend is a dependency;
+  skipped; a fault detected; a wrong expected output `invalid`; a program
+  that does not link `invalid`; a program reading an uninitialised local
+  `uninit-dependent`), with a slice checker that passes its probes and
+  then crashes (every case `slice-check-error`, the run fails; likewise
+  for `run`), on c-testsuite when it has been fetched (CI fetches it;
+  also with a manifest whose checksum is wrong, which must be refused),
+  and on the frontend corpus when lean-c-frontend is a dependency (also
+  with a wrong recorded checksum, refused);
+- a configured `$INTERP_UNDER_TEST` stays out of the self-tests, which
+  assume a two-way comparison or bring their own stand-in; it applies to
+  the runs of the compiler under test;
 - the compiler under test passes the quick range (differential seeds
   0–59, ABI seeds 0–99) and the corpora. Before `lean-cc` compiles C,
   this is skipped as described under *The compiler under test*.

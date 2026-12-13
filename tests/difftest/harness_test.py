@@ -130,7 +130,7 @@ def run(d):
         f.write(gen_slice1.generate(1, size="small"))
     cfg = difftest.Config(["gcc"], gen_slice1.parse_features(""), "small", 10, [], None, d, deliver=False)
     saved = difftest.observe
-    difftest.observe = lambda exe, timeout, env=None: {"status": harness.LAUNCH_ERROR, "stdout": b"",
+    difftest.observe = lambda exe, timeout, env=None, merge=False: {"status": harness.LAUNCH_ERROR, "stdout": b"",
                                                        "stderr": b"Permission denied"}
     try:
         c = difftest.classify(src, cfg, os.path.join(d, "w-launch"))["class"]
@@ -139,6 +139,74 @@ def run(d):
     t("classify: executables that cannot be started are launch-fail, not agree", c == "launch-fail")
     t("classify: the same program, run normally, agrees",
       difftest.classify(src, cfg, os.path.join(d, "w-ok"))["class"] == "agree")
+
+    # --- The slice checker's own failures are never rejections.
+    good = os.path.join(d, "slice-in.c")
+    with open(good, "w") as f:
+        f.write("int f(int x) { return x; }\n")
+    for body, want, what in (
+            ("exit 0\n", "in", "exit 0 is in the slice"),
+            ('echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nexit 1\n', "out",
+             "exit 1 with a diagnostic is a rejection"),
+            ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
+            ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
+            ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
+            ("sleep 30\n", "error", "a timeout is a checker error")):
+        chk = script(d, "chk-" + want + str(len(body)), body)
+        t(f"slice check: {what}", harness.slice_check([chk], good, timeout=3)[0] == want)
+    t("slice check: a checker that cannot be started is a checker error",
+      harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
+
+    # --- Interpreter outcomes: normal exit statuses and exact bytes.
+    t("verdict: a negative exit (a death by signal) is malformed",
+      V({"status": "set", "outcomes": [{"exit": 0, "stdout": ""}, {"exit": -11, "stdout": ""}]}) is not None)
+    t("verdict: an exit above 255 is malformed", V({"status": "unique", "exit": 256, "stdout": ""}) is not None)
+    perm = difftest.permitted_fn({"status": "unique", "exit": 0, "stdout": "\udcff"}, None)
+    t("interpreter stdout is compared as exact bytes (0xff permitted, 0xfe not)",
+      perm({"status": 0, "stdout": b"\xff"}) and not perm({"status": 0, "stdout": b"\xfe"}))
+    perm = difftest.permitted_fn({"status": "set", "outcomes": [{"exit": 0, "stdout": ""}]}, None)
+    t("a crash is never a permitted observation", not perm({"status": -11, "stdout": b""}))
+
+    # --- The c-testsuite oracle: exit 0, stdout and stderr in one stream.
+    cfgc = difftest.Config(["gcc"], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    for name, src_text, oracle, want, what in (
+            ("ret7", "int main(void) { return 7; }\n", {"expected": b"", "merge": True, "exit0": True}, "invalid",
+             "a reference exiting 7 fails the suite's exit-0 oracle"),
+            ("err", "int write(int fd, int *b, int n);\nint s[1] = {10};\n"
+             "int main(void) { write(2, s, 1); return 0; }\n", {"expected": b"\n", "merge": True, "exit0": True},
+             "agree", "output on stderr is part of the suite's expected output"),
+            ("nomain", "int missing(int x);\nint main(void) { return missing(1); }\n", None, "invalid",
+             "a program whose main calls an undefined function is a link failure, not compile-only"),
+            ("lib", "int twice(int x) { return x + x; }\n", None, "compile-only",
+             "a file that defines no main is compile-only")):
+        p = os.path.join(d, name + ".c")
+        with open(p, "w") as f:
+            f.write(src_text)
+        t("corpus: " + what, difftest.classify(p, cfgc, os.path.join(d, "w-" + name), oracle=oracle)["class"] == want)
+
+    # --- An inconclusive verdict on a corpus program leaves gcc no oracle.
+    unsup = script(d, "interp-unsup", 'echo \'{"status": "unsupported"}\'\n')
+    p = os.path.join(d, "sub.c")
+    with open(p, "w") as f:
+        f.write("int g = 50;\nint sub(int a, int b) { return a - b; }\nint main(void) { return sub(g, 8) - 42; }\n")
+    fault = [sys.executable, "-I", os.path.join(HERE, "fault_cc.py"), "--fault=sub-as-add"]
+    cfgi = difftest.Config(fault, frozenset(), "small", 10, [], unsup, d, runtime="none", deliver=False)
+    t("corpus: a difference from gcc under an inconclusive verdict is interp-inconclusive, not disagree",
+      difftest.classify(p, cfgi, os.path.join(d, "w-inc"))["class"] == "interp-inconclusive")
+    cfgg = difftest.Config(fault, gen_slice1.parse_features(""), "small", 10, [], unsup, d, deliver=False)
+    with open(src, "w") as f:
+        f.write(gen_slice1.generate(0, size="small"))
+    t("generated: a difference from gcc is a disagreement even under an inconclusive verdict",
+      difftest.classify(src, cfgg, os.path.join(d, "w-gen"))["class"] == "disagree")
+
+    # --- The manifest records the corpora.
+    ct = harness.manifest_record("c-testsuite")
+    t("manifest: c-testsuite excludes 00141.c (uninitialised reads) with a reason",
+      ct and any(e.split(" ", 1)[0].endswith("/00141.c") and len(e.split(" ", 1)) == 2 for e in ct.get("exclude", [])))
+    fe = harness.manifest_record("lean-c-frontend-corpus")
+    t("manifest: the frontend corpus has a record with its pin, licence evidence, redistribution and files",
+      fe and difftest.git_rev(fe["revision"][0]) and fe.get("licence") == ["Apache-2.0"] and fe.get("licence-evidence")
+      and fe.get("redistributed") and all(re.match(r"^[0-9a-f]{64} tests/", x) for x in fe.get("file", [""])))
 
     # --- The reducer's interestingness script quotes its paths.
     meta = os.path.join(d, "a dir; with $pace", "meta.json")

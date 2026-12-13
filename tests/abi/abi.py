@@ -66,9 +66,9 @@ def membership(work, slice_argv):
     for unit in ("caller.c", "callee.c"):
         p = os.path.join(work, unit)
         if slice_argv:
-            ok, diag = harness.slice_check(slice_argv, p)
-            if not ok:
-                whys.append(f"{unit}: {diag[:600]}")
+            v, diag = harness.slice_check(slice_argv, p)
+            if v != "in":
+                whys.append(f"{unit}: {'slice checker error' if v == 'error' else 'rejected'}: {diag[:600]}")
         else:
             with open(p) as f:
                 errs = check_slice1.check(f.read())

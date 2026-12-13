@@ -45,6 +45,15 @@
 #                          archive, relative to unpacked/, whose sha256 is
 #                          also recorded (licence files, main sources);
 #                          fetch.sh verifies it after unpacking
+#       exclude:           (*) "<path> <reason>": a file of the record that
+#                          a harness must not use, with the reason
+#                          (read by tests/difftest/difftest.py; fetch.sh
+#                          ignores it)
+#       file:              (*) "<sha256> <path>": a file of a record that
+#                          is not fetched by fetch.sh (a Lake dependency's
+#                          checkout), which the harness using it verifies
+#                          before use (read by tests/difftest/difftest.py;
+#                          fetch.sh ignores it)
 #       note:              (*) free text
 #   - <dest> and <path> are relative paths without "..".
 #
@@ -177,12 +186,32 @@ licence-evidence: LICENSE at the revision (MIT, "Copyright (c) 2018 Andrew Chamb
 redistributed: nothing; fetched at test time by "bench/fetch.sh c-testsuite" (the nightly job, and tests/run.sh when the cache is present); the difftest corpus mode records, for each case it selects, the path, sha256 and .otags origin in its summary, and never copies a case into its output
 used-by: tests/difftest/difftest.py corpus --c-testsuite (differential testing of the in-slice cases, docs/TESTING.md, *Corpora*)
 note: kind tool, not bench: bench/fetch.sh with no record names and bench/run.sh skip it. It is test input, not a benchmark.
-note: Cases are selected at run time by the first-slice check (lean-cc -fsyntax-only), so the selection grows with the slices; each run's summary.json lists the cases selected with their origin. At the milestone-3 slice 5 cases are selected (00107, 00114, 00139, 00141, 00142, all from scc).
+note: Cases are selected at run time by the first-slice check (lean-cc -fsyntax-only), so the selection grows with the slices; each run's summary.json lists the cases selected with their origin. At the milestone-3 slice 5 cases pass the slice check (00107, 00114, 00139, 00141, 00142, all from scc); 00141 is excluded below, so 4 are tested.
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 010008bf4b5671f947ae7e8d693a1c959a4a4d795fa7227c0abb1f95de45f7e7 c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07.tar.gz https://github.com/c-testsuite/c-testsuite/archive/5c7275656d751de0e68b2d340a95b5681858ed07.tar.gz
 unpack: c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07.tar.gz
 select: 6d54349911a6735bfb4e8063659c99fb3bf8f14602218b423c77259d1473b99b c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07/LICENSE
 select: 724cbc4ed35a170680c54283fff9f91a3d4bae8fa72ecfe0c65e1c675208e8f8 c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07/tests/LICENSE
+exclude: c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07/tests/single-exec/00141.c reads the uninitialised automatic variables foo and bar (foo + bar, result discarded): undefined under this repository's uninitialised-read rule (docs/design/MEMORY-SPIKE.md), so gcc's exit status is no oracle; the sanitizers and the -ftrivial-auto-var-init guard cannot see it because the value is discarded
+note: The corpus mode verifies this record (bench/fetch.sh --verify-only --kind=tool c-testsuite) before it selects a case, so it only ever runs the pinned, unmodified tree, including the .expected files. It applies the suite's own oracle (runners/single-exec/posix at the revision): exit status 0, and stdout and stderr in one stream equal to CASE.c.expected.
+
+[lean-c-frontend-corpus]
+kind: tool
+upstream: https://github.com/kim-em/lean-c-frontend
+revision: git d66eb89e08112ea4818d175e4995a206a7cadceb (the lean-c-frontend pin of lake-manifest.json on m3-slice)
+licence: Apache-2.0
+licence-evidence: LICENSE (the Apache License 2.0 text) and NOTICE ("lean-c-frontend / Copyright 2026 Lean FRO, LLC / This product is licensed under the Apache License, Version 2.0") at the revision, read by hand (checksums: LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, NOTICE b417dd54ece7549aaea6da270751b39597a25f0716cdb2cf77d4e629d0c6bb49). The selected files are that repository's own test fixtures; its tests/THIRD_PARTY.md states that no third-party material is committed there.
+redistributed: nothing; the files come from the Lake dependency checkout (.lake/packages/lean-c-frontend), and the difftest corpus mode records each selected file's path, sha256 and class in its summary and never copies a file into its output
+used-by: tests/difftest/difftest.py corpus --frontend (docs/TESTING.md, *Corpora*)
+note: lean-c-frontend is a companion repository of this project (PLAN.md, *Sources*). Not fetched by bench/fetch.sh (kind tool, and no fetch lines): the corpus mode refuses unless lake-manifest.json pins lean-c-frontend at the revision above, the checkout is at that revision, and every file below has its checksum. Only the files below are candidates; they are the frontend corpus files (outside its fail/ directories) that the milestone-3 slice check accepts. A file the slice later admits is added here first.
+file: d40d691b10ec62f6346168a4ea704fa1c1c1543402088759881942febaf143dc tests/layout/aggregates.c
+file: 66df61f68603b3395d128d237221dafa2abd4e46485d2304c2eccfeac973bf96 tests/layout/aligned_typedef.c
+file: fee5fe7284aea34c75d868a3d585b01c04648e95c0756a6d0223dd1dda297944 tests/layout/attributes.c
+file: f328f76222588d47fa6df2925da3ca01b520b31b5da5ab5d0bcf87ad04daa01f tests/layout/bitfields.c
+file: 930c16414a36ae7c637901e66185b2e01e6a048c4df13bfeb1f942d9172288a7 tests/layout/enums.c
+file: d3d851d26da2e5ac6ec45f00d024a1e2bb2c68897fae22a00a23ac9dc4c4ee87 tests/layout/enums_wide.c
+file: 6f39bbe914a4cb059dba4e2c0b71ba64584a3d3f6f5d774231e6b38b57943ebb tests/layout/gnu_extensions.c
+file: 4db893f39ac3178be441a1bf41298027ca8115fb33d20bde60f3cc2a06c86ed4 tests/parse/ok/pragma.c
 
 # RETAINED TEST CASES
 #

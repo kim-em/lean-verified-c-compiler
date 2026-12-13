@@ -38,7 +38,7 @@ import os
 import random
 import sys
 
-GENERATOR_VERSION = 2
+GENERATOR_VERSION = 3
 
 INT_MAX = 2147483647
 
@@ -104,11 +104,64 @@ class Gen:
             funcs.append({"name": f"callee_{k}", "params": params, "ret": ret, "callbacks": cbs,
                           "rv": self.value(), "keep": r.randrange(1, 4)})
         self.funcs = funcs
+        self.clobber_v = self.value()
+        self.plan_events()
         return {
             "caller.c": self.caller(),
             "callee.c": self.callee(),
             "probe.c": self.probe(),
         }
+
+    # -- the expected call sequence --
+    def plan_events(self):
+        """Number the events abi_run must produce, in the order it must
+        produce them: every callee entered with its arguments, every
+        callback entered (from the callee) with its arguments, and the
+        caller's view after each call (result, writes through pointers,
+        live values), then abi_clobber's. The callee and caller units
+        report each event to the trusted runtime (abi_ev / abi_evp in
+        abi_rt.c), which compares the recorded sequence with this plan
+        (probe.c's tables) after abi_run returns: a caller that makes no
+        calls, or skips any, cannot pass."""
+        self.events = []        # (kind, C expression, description)
+
+        def ev(kind, expr, desc):
+            self.events.append((kind, expr, desc))
+            return len(self.events) - 1
+        nval = 0
+        for k, f in enumerate(self.funcs):
+            n = f["name"]
+            f["ev_enter"] = ev("int", str(k), f"{n} entered (from abi_run)")
+            evp = []
+            for j, p in enumerate(f["params"]):
+                if p["type"] == "int":
+                    evp.append(ev("int", lit(p["v"]), f"{n}: parameter {j} int value, as received"))
+                elif p["type"] == "ptr":
+                    evp.append(ev("int", lit(p["v"]), f"{n}: parameter {j} value behind pointer, as received"))
+                else:
+                    evp.append(ev("ptr", f"&abi_g_{k}_{j}", f"{n}: parameter {j} pointer identity, as received"))
+            f["ev_params"] = evp
+            for i, cb in enumerate(f["callbacks"]):
+                nm = self.cb_name(k, i)
+                cb["ev_enter"] = ev("int", str(1000 * (k + 1) + i), f"{nm} entered (from {n})")
+                cb["ev_args"] = [ev("int", lit(a), f"{nm}: parameter {a_i}, as received")
+                                 for a_i, a in enumerate(cb["args"])]
+            if f["ret"] == "int":
+                f["ev_result"] = ev("int", lit(f["rv"]), f"{n}: int result, as seen by abi_run")
+            elif f["ret"] == "gptr":
+                f["ev_result"] = ev("ptr", f"&abi_r_{k}", f"{n}: pointer result, as seen by abi_run")
+            f["ev_writes"] = {j: ev("int", lit(p["w"]), f"{n}: write through parameter {j}, as seen by abi_run")
+                              for j, p in enumerate(f["params"]) if p["type"] == "ptr"}
+            f["keep_idx"] = []
+            f["ev_keeps"] = []
+            for i in range(f["keep"]):
+                f["keep_idx"].append(nval)
+                f["ev_keeps"].append(ev("val", str(nval), f"{n}: caller value {i} after the call, as seen by abi_run"))
+                nval += 1
+        self.clobber_idx = list(range(nval, nval + 4))
+        self.ev_clobber = ev("int", lit(self.clobber_v), "abi_clobber: int result, as seen by abi_run")
+        self.ev_clobber_keeps = [ev("val", str(v), "caller value after abi_clobber, as seen by abi_run")
+                                 for v in self.clobber_idx]
 
     # -- shared pieces --
     def proto(self, f):
@@ -132,7 +185,8 @@ class Gen:
     # -- files --
     def callee(self):
         out = self.header("callee unit")
-        out += ["void abi_fail(int site);", "void abi_align(int site);"]
+        out += ["void abi_fail(int site);", "void abi_align(int site);",
+                "void abi_ev(int tag, int v);", "void abi_evp(int tag, int *p);"]
         for k, f in enumerate(self.funcs):
             for j, p in enumerate(f["params"]):
                 if p["type"] == "gptr":
@@ -146,6 +200,11 @@ class Gen:
             n = f["name"]
             out.append(self.proto(f) + " {")
             out.append(f"  abi_align({self.site(f'{n}: stack alignment on entry (callee side)')});")
+            out.append(f"  abi_ev({f['ev_enter']}, {k});")
+            for j, p in enumerate(f["params"]):
+                t = f["ev_params"][j]
+                out.append(f"  abi_ev({t}, x{j});" if p["type"] == "int" else
+                           f"  abi_ev({t}, *x{j});" if p["type"] == "ptr" else f"  abi_evp({t}, x{j});")
             writes, calls = [], []
             for j, p in enumerate(f["params"]):
                 t = p["type"]
@@ -172,6 +231,7 @@ class Gen:
     def caller(self):
         out = self.header("caller unit")
         out += ["void abi_fail(int site);", "void abi_align(int site);", "int abi_clobber(int v);",
+                "void abi_ev(int tag, int v);", "void abi_evp(int tag, int *p);",
                 # Values known only at run time (abi_rt.c), so that the
                 # checks of live values cannot be folded away.
                 "int abi_val(int i);"]
@@ -188,21 +248,21 @@ class Gen:
                 nm = self.cb_name(k, i)
                 out.append(self.cb_proto(k, i, cb) + " {")
                 out.append(f"  abi_align({self.site(f'{nm}: stack alignment on entry')});")
+                out.append(f"  abi_ev({cb['ev_enter']}, {1000 * (k + 1) + i});")
+                for a in range(len(cb["args"])):
+                    out.append(f"  abi_ev({cb['ev_args'][a]}, y{a});")
                 for a, v in enumerate(cb["args"]):
                     where = f"{nm}: parameter {a} ({'register' if a < 6 else 'stack'})"
                     out.append(f"  if (y{a} != {lit(v)}) {{ abi_fail({self.site(where)}); }}")
                 out.append(f"  return {lit(cb['ret'])};")
                 out.append("}")
         out.append("int abi_run(void) {")
-        nval = 0
         for k, f in enumerate(self.funcs):
             n = f["name"]
             out.append(f"  /* {n} */")
-            keeps = []
-            for i in range(f["keep"]):
-                out.append(f"  int keep_{k}_{i} = abi_val({nval});")
-                keeps.append(nval)
-                nval += 1
+            keeps = f["keep_idx"]
+            for i, v in enumerate(keeps):
+                out.append(f"  int keep_{k}_{i} = abi_val({v});")
             args = []
             for j, p in enumerate(f["params"]):
                 t = p["type"]
@@ -220,12 +280,18 @@ class Gen:
             call = f"{n}({', '.join(args)})"
             if f["ret"] == "int":
                 out.append(f"  int r_{k} = {call};")
+                out.append(f"  abi_ev({f['ev_result']}, r_{k});")
                 out.append(f"  if (r_{k} != {lit(f['rv'])}) {{ abi_fail({self.site(f'{n}: int result (caller side)')}); }}")
             elif f["ret"] == "gptr":
                 out.append(f"  int *q_{k} = {call};")
+                out.append(f"  abi_evp({f['ev_result']}, q_{k});")
                 out.append(f"  if (q_{k} != &abi_r_{k}) {{ abi_fail({self.site(f'{n}: pointer result (caller side)')}); }}")
             else:
                 out.append(f"  {call};")
+            for j, t in f["ev_writes"].items():
+                out.append(f"  abi_ev({t}, s_{k}_{j});")
+            for i, t in enumerate(f["ev_keeps"]):
+                out.append(f"  abi_ev({t}, keep_{k}_{i});")
             for j, p in enumerate(f["params"]):
                 if p["type"] == "ptr":
                     out.append(f"  if (s_{k}_{j} != {lit(p['w'])}) "
@@ -235,13 +301,14 @@ class Gen:
                            f"{{ abi_fail({self.site(f'{n}: caller value live across the call')}); }}")
         # Caller-saved registers and the upper half of an int result are
         # garbage after abi_clobber.
-        cs = []
-        for i in range(4):
-            out.append(f"  int c_{i} = abi_val({nval});")
-            cs.append(nval)
-            nval += 1
-        cv = self.value()
+        cs = self.clobber_idx
+        for i, v in enumerate(cs):
+            out.append(f"  int c_{i} = abi_val({v});")
+        cv = self.clobber_v
         out.append(f"  int t = abi_clobber({lit(cv)});")
+        out.append(f"  abi_ev({self.ev_clobber}, t);")
+        for i, t in enumerate(self.ev_clobber_keeps):
+            out.append(f"  abi_ev({t}, c_{i});")
         out.append(f"  if (t != {lit(cv)}) {{ abi_fail({self.site('abi_clobber: int result with dirty upper half')}); }}")
         for i, v in enumerate(cs):
             out.append(f"  if (c_{i} != abi_val({v})) {{ abi_fail({self.site('caller value live across abi_clobber')}); }}")
@@ -279,11 +346,24 @@ class Gen:
         # abi_run itself, as abi_rt.c's main calls it: a violation of the
         # callee-saved registers confined to the caller unit's abi_run is
         # caught here.
+        # The expected call sequence of abi_run (plan_events), for abi_rt.c.
+        kinds = {"int": 0, "val": 1, "ptr": 2}
+        ne = len(self.events)
+        out.append(f"const int abi_exp_n = {ne};")
+        out.append(f"const int abi_exp_kind[{ne}] = {{{', '.join(str(kinds[e[0]]) for e in self.events)}}};")
+        out.append(f"const int abi_exp_int[{ne}] = {{{', '.join(e[1] if e[0] != 'ptr' else '0' for e in self.events)}}};")
+        out.append(f"int *const abi_exp_ptr[{ne}] = {{{', '.join(e[1] if e[0] == 'ptr' else '0' for e in self.events)}}};")
+        sites = [self.site(f"abi_run call sequence, event {i}: {e[2]}") for i, e in enumerate(self.events)]
+        out.append(f"const int abi_exp_site[{ne}] = {{{', '.join(map(str, sites))}}};")
+        out.append(f"const int abi_exp_extra_site = {self.site('abi_run call sequence: more events than expected')};")
+        out.append("extern int abi_recording;")
         out.append("void abi_run_probed(void) {")
         out.append("  long ret;")
         out.append("  long a[1] = {0};")
         s = self.site("abi_run: callee-saved registers and %rsp preserved (via abi_probe_call)")
+        out.append("  abi_recording = 1;")
         out.append(f"  probe((void *)abi_run, a, 0, {s}, &ret);")
+        out.append("  abi_recording = 0;")
         out.append(f"  if ((int)ret != 0) abi_fail({self.site('abi_run: int result (probe)')});")
         out.append("}")
         out.append("void abi_probes(void) {")

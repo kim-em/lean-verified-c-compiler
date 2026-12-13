@@ -47,6 +47,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -65,8 +66,8 @@ RT_C = os.path.join(HERE, "rt.c")
 # Outcome classes. FAILURES make the run fail; INCONCLUSIVE are reported;
 # PASSES count as passes.
 FAILURES = ("disagree", "cut-compile-fail", "cut-link-fail", "cut-deliver-fail", "invalid",
-            "out-of-slice", "interp-disagree", "interp-error", "launch-fail")
-INCONCLUSIVE = ("interp-inconclusive", "reference-rejects")
+            "out-of-slice", "slice-check-error", "interp-disagree", "interp-error", "launch-fail")
+INCONCLUSIVE = ("interp-inconclusive", "reference-rejects", "uninit-dependent")
 PASSES = ("agree", "compile-only")
 
 # Interpreter verdicts (docs/TESTING.md, *Interpreter hook*).
@@ -76,7 +77,7 @@ VERDICTS = CONCLUSIVE + ("ub", "unsupported", "out-of-fuel")
 
 class Config:
     def __init__(self, cut, features, size, timeout, sanitizers, interp, scratch,
-                 slice_argv=None, runtime="gen", deliver=True):
+                 slice_argv=None, runtime="gen", deliver=True, init_guard=None):
         self.cut = cut
         self.features = features
         self.size = size
@@ -90,6 +91,8 @@ class Config:
         # program, which is complete on its own.
         self.runtime = runtime
         self.deliver = deliver
+        # A compiler with -ftrivial-auto-var-init (corpora only), or None.
+        self.init_guard = init_guard
         self.rt_objs = {}
 
     def to_json(self):
@@ -97,13 +100,13 @@ class Config:
                 "size": self.size, "timeout": self.timeout,
                 "sanitizers": self.sanitizers, "interp": self.interp,
                 "slice_check": self.slice_argv, "runtime": self.runtime,
-                "deliver": self.deliver, "reference": harness.REFERENCE}
+                "deliver": self.deliver, "init_guard": self.init_guard, "reference": harness.REFERENCE}
 
     @staticmethod
     def from_json(d, scratch):
         return Config(d["cut"], gen_slice1.parse_features(d["features"]), d["size"],
                       d["timeout"], [tuple(s) for s in d["sanitizers"]], d["interp"], scratch,
-                      d.get("slice_check"), d.get("runtime", "gen"), d.get("deliver", True))
+                      d.get("slice_check"), d.get("runtime", "gen"), d.get("deliver", True), d.get("init_guard"))
 
     def runtime_srcs(self):
         return [RT_C] if self.runtime == "gen" else []
@@ -126,9 +129,29 @@ class Config:
         return ("fnptr",) if "fnptr" in self.features else ()
 
 
-def observe(exe, timeout, env=None):
-    st, out, err = harness.run([exe], timeout=timeout, env=env)
+def observe(exe, timeout, env=None, merge=False):
+    """An observation: exit status and standard output (with merge, the
+    standard output and error in one stream, as c-testsuite's runner
+    takes them)."""
+    st, out, err = harness.run([exe], timeout=timeout, env=env, merge=merge)
     return {"status": st, "stdout": out, "stderr": err}
+
+
+def text(b):
+    """Bytes as the interpreter protocol's text: UTF-8, with every byte
+    that is not part of valid UTF-8 as a lone surrogate U+DC80..U+DCFF
+    (Python's surrogateescape). The map is injective, so comparing texts
+    compares exact bytes."""
+    return b.decode("utf-8", "surrogateescape")
+
+
+def defines_main(obj):
+    """Does the object file define `main`? (nm, not the linker's
+    messages: a link can mention main for an unresolved call inside it.)"""
+    st, out, _ = harness.run(["nm", "-P", "--defined-only", obj], timeout=60)
+    if st != 0:
+        raise RuntimeError(f"nm {obj} failed with status {st}")
+    return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines())
 
 
 def same(a, b):
@@ -142,14 +165,14 @@ def runs_normally(o):
 
 
 def membership(src, cfg):
-    """(in_slice, why) under the real slice check if configured, else the
-    lexical one."""
+    """(verdict, why) under the real slice check if configured, else the
+    lexical one: verdict "in", "out", or "error" (the checker failed)."""
     if cfg.slice_argv:
-        ok, diag = harness.slice_check(cfg.slice_argv, src)
-        return ok, "" if ok else "slice check (lean-cc -fsyntax-only): " + diag
+        v, diag = harness.slice_check(cfg.slice_argv, src)
+        return v, "" if v == "in" else "slice check (lean-cc -fsyntax-only): " + diag
     with open(src, errors="replace") as f:
         errs = check_slice1.check(f.read(), cfg.lexical_allow())
-    return not errs, "; ".join(f"line {ln}: {m}" for ln, m in errs[:5])
+    return ("out" if errs else "in"), "; ".join(f"line {ln}: {m}" for ln, m in errs[:5])
 
 
 def validate_verdict(v):
@@ -161,15 +184,18 @@ def validate_verdict(v):
     if s not in VERDICTS:
         return f"unknown status {s!r}"
 
+    # An exit is a normal process exit status, 0..255: a negative number
+    # is how subprocess reports a death by signal, which is never a
+    # permitted observation.
     def outcome_ok(o):
-        return isinstance(o, dict) and isinstance(o.get("exit"), int) and not isinstance(o.get("exit"), bool) \
-            and isinstance(o.get("stdout"), str)
+        e = o.get("exit") if isinstance(o, dict) else None
+        return isinstance(e, int) and not isinstance(e, bool) and 0 <= e <= 255 and isinstance(o.get("stdout"), str)
     if s == "unique" and not outcome_ok(v):
-        return "a unique verdict needs an integer exit and a string stdout"
+        return "a unique verdict needs an exit status in 0..255 and a string stdout"
     if s == "set":
         outs = v.get("outcomes")
         if not isinstance(outs, list) or not outs or not all(outcome_ok(o) for o in outs):
-            return "a set verdict needs a non-empty list of outcomes, each with an integer exit and a string stdout"
+            return "a set verdict needs a non-empty list of outcomes, each with an exit status in 0..255 and a string stdout"
     return None
 
 
@@ -196,20 +222,23 @@ def permitted_fn(iv, ref):
     by construction, and the corpora are deterministic) exactly the
     reference's."""
     if iv and iv["status"] == "unique":
-        return lambda o: (o["status"], o["stdout"].decode(errors="replace")) == (iv["exit"], iv["stdout"])
+        return lambda o: runs_normally(o) and (o["status"], text(o["stdout"])) == (iv["exit"], iv["stdout"])
     if iv and iv["status"] == "set":
         allowed = {(x["exit"], x["stdout"]) for x in iv["outcomes"]}
-        return lambda o: (o["status"], o["stdout"].decode(errors="replace")) in allowed
+        return lambda o: runs_normally(o) and (o["status"], text(o["stdout"])) in allowed
     return lambda o: same(o, ref)
 
 
-def classify(src, cfg, work, want=None, expected=None):
+def classify(src, cfg, work, want=None, oracle=None):
     """Build and run src (a path) with the reference, the sanitizers, the
     compiler under test and the interpreter; return a dict with "class"
     and details. If `want` is a class, stop as soon as the result cannot
-    be that class (for reducers). `expected` is the expected standard
-    output of a corpus program, if its suite records one."""
+    be that class (for reducers). `oracle` is a corpus suite's own oracle
+    for the file, if it has one: {"expected": bytes, "merge": bool,
+    "exit0": bool} (c-testsuite: exit status 0, and stdout and stderr in
+    one stream equal to CASE.c.expected)."""
     os.makedirs(work, exist_ok=True)
+    merge = bool(oracle and oracle.get("merge"))
     rt_objs = cfg.runtime_objs()
     res = {}
     # The compiler under test first: when reducing a disagreement, most
@@ -226,8 +255,10 @@ def classify(src, cfg, work, want=None, expected=None):
     # Slice membership, independently of code generation: a compiler that
     # rejects an out-of-slice program is right, and a reduction must not
     # drift out of the slice.
-    ok, why = membership(src, cfg)
-    if not ok:
+    v, why = membership(src, cfg)
+    if v == "error":
+        return {"class": "slice-check-error", "why": why, **res}
+    if v != "in":
         return {"class": "out-of-slice", "why": why, **res}
     # The reference, with the warnings that reject a broken program.
     ref_o, ref_exe = os.path.join(work, "ref.o"), os.path.join(work, "ref")
@@ -239,22 +270,39 @@ def classify(src, cfg, work, want=None, expected=None):
             # no reference observation, which is reported, not a pass.
             return {"class": "reference-rejects", "why": "reference does not compile: " + harness.decode(err, 600)}
         return {"class": "invalid", "why": "reference does not compile: " + harness.decode(err)}
+    if cfg.runtime == "none" and not defines_main(ref_o):
+        # A corpus file that is not a whole program: only compiled.
+        if "cut_compile" in res:
+            return {"class": "cut-compile-fail", **res}
+        return {"class": "compile-only", **res}
     st, _, err = harness.run(["gcc", ref_o] + rt_objs + ["-o", ref_exe], timeout=120)
     if st != 0:
-        if cfg.runtime == "none" and b"main" in err:
-            # A corpus file that is not a whole program: only compiled.
-            if "cut_compile" in res:
-                return {"class": "cut-compile-fail", **res}
-            return {"class": "compile-only", **res}
         return {"class": "invalid", "why": "reference does not link: " + harness.decode(err)}
-    ref = observe(ref_exe, cfg.timeout)
+    ref = observe(ref_exe, cfg.timeout, merge=merge)
     res["ref"] = ref
     if ref["status"] == harness.LAUNCH_ERROR:
         return {"class": "launch-fail", "why": "reference could not be started: " + harness.decode(ref["stderr"]), **res}
     if not runs_normally(ref):
         return {"class": "invalid", "why": f"reference run: status {ref['status']}", **res}
-    if expected is not None and ref["stdout"] != expected:
+    if oracle and oracle.get("exit0") and ref["status"] != 0:
+        return {"class": "invalid", "why": f"the suite requires exit status 0; the reference exits {ref['status']}", **res}
+    if oracle and oracle.get("expected") is not None and ref["stdout"] != oracle["expected"]:
         return {"class": "invalid", "why": "the reference's output differs from the suite's expected output", **res}
+    # The uninitialised-read guard (corpora): a program whose behaviour
+    # depends on the contents of uninitialised automatic storage has no
+    # valid reference observation.
+    if cfg.init_guard and cfg.runtime == "none":
+        obs = []
+        for init in ("pattern", "zero"):
+            exe = os.path.join(work, "init-" + init)
+            st, _, err = harness.run(cfg.init_guard + [f"-ftrivial-auto-var-init={init}", "-w", src, "-o", exe],
+                                     timeout=120)
+            if st != 0:
+                return {"class": "invalid", "why": f"init guard ({init}) build fails: " + harness.decode(err)}
+            obs.append(observe(exe, cfg.timeout, merge=merge))
+        if not same(obs[0], obs[1]):
+            return {"class": "uninit-dependent", "why": "behaviour differs between -ftrivial-auto-var-init=pattern "
+                    "and =zero, so it reads uninitialised storage", **res}
     cut = cut_del = None
     if cut_compiled:
         cut_exe = os.path.join(work, "cut")
@@ -266,7 +314,7 @@ def classify(src, cfg, work, want=None, expected=None):
         else:
             if want == "cut-link-fail":
                 return {"class": "uninteresting"}
-            cut = observe(cut_exe, cfg.timeout)
+            cut = observe(cut_exe, cfg.timeout, merge=merge)
             res["cut"] = cut
         # The delivery path: the compiler links the program itself (with
         # the gcc-built runtime object), so its linked-image check runs.
@@ -276,7 +324,7 @@ def classify(src, cfg, work, want=None, expected=None):
             if st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
-                cut_del = observe(del_exe, cfg.timeout)
+                cut_del = observe(del_exe, cfg.timeout, merge=merge)
                 res["cut_delivered"] = cut_del
         if want == "cut-deliver-fail" and "cut_deliver" not in res:
             return {"class": "uninteresting"}
@@ -295,6 +343,13 @@ def classify(src, cfg, work, want=None, expected=None):
             return {"class": "invalid", "why": "interpreter reports undefined behaviour", **res}
     conclusive = iv is not None and iv["status"] in CONCLUSIVE
     permitted = permitted_fn(iv if conclusive else None, ref)
+    # Exact equality with gcc is the oracle only where the observation is
+    # known to be unique: by a conclusive verdict, by construction (the
+    # generated programs), or, with no interpreter connected, by the
+    # two-way convention (reported as pending). An inconclusive verdict on
+    # a corpus program leaves its permitted set unknown: a difference from
+    # gcc is then inconclusive, not a disagreement.
+    strict = conclusive or cfg.runtime == "gen" or not cfg.interp
     if want == "disagree" and all(o is None or permitted(o) for o in (cut, cut_del)):
         return {"class": "uninteresting"}
     # Sanitizer builds of the program and its runtime: each must run
@@ -305,13 +360,13 @@ def classify(src, cfg, work, want=None, expected=None):
         st, _, err = harness.run(argv + ["-w", src] + cfg.runtime_srcs() + ["-o", exe], timeout=180)
         if st != 0:
             return {"class": "invalid", "why": f"{name} build fails: " + harness.decode(err)}
-        o = observe(exe, cfg.timeout * 4, env=harness.sanitizer_env())
+        o = observe(exe, cfg.timeout * 4, env=harness.sanitizer_env(), merge=merge)
         if o["status"] == harness.LAUNCH_ERROR:
             return {"class": "launch-fail", "why": f"{name} build could not be started: " + harness.decode(o["stderr"])}
-        if harness.sanitizer_report(o["status"], o["stderr"]):
+        if harness.sanitizer_report(o["status"], o["stderr"] + (o["stdout"] if merge else b"")):
             return {"class": "invalid", "why": f"{name} reports an error (status {o['status']}): "
-                    + harness.decode(o["stderr"], 2000)}
-        if not permitted(o):
+                    + harness.decode(o["stderr"] + (o["stdout"] if merge else b""), 2000)}
+        if strict and not permitted(o) or not runs_normally(o):
             return {"class": "invalid", "why": f"{name} run has an observation that is not permitted (status "
                     f"{o['status']}): " + harness.decode(o["stderr"], 2000)}
     if "cut_compile" in res:
@@ -321,6 +376,9 @@ def classify(src, cfg, work, want=None, expected=None):
     if "cut_deliver" in res:
         return {"class": "cut-deliver-fail", **res}
     for what, o in (("compiled", cut), ("delivered", cut_del)):
+        if o is not None and not permitted(o) and not strict and runs_normally(o):
+            return {"class": "interp-inconclusive", "why": f"{what} program differs from gcc, and the "
+                    "interpreter's verdict is inconclusive", **res}
         if o is not None and not permitted(o):
             if conclusive and same(o, ref):
                 return {"class": "interp-disagree", "why": f"{what} program and reference agree, outside the "
@@ -482,34 +540,103 @@ def cmd_run(a):
 
 # ---- corpora ----
 
-FRONTEND_TESTS = os.path.join(harness.REPO, ".lake", "packages", "lean-c-frontend", "tests")
+FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "lean-c-frontend")
 C_TESTSUITE = os.path.join(harness.REPO, ".cache", "bench", "c-testsuite", "unpacked")
 
 
+def corpus_die(msg):
+    print("difftest: " + msg, file=sys.stderr)
+    raise SystemExit(2)
+
+
+def git_rev(revision_field):
+    m = re.match(r"^git ([0-9a-f]{40})\b", revision_field)
+    return m.group(1) if m else None
+
+
+def c_testsuite_files():
+    """The c-testsuite cases, from the pinned tree only: the record is
+    verified first (bench/fetch.sh --verify-only --kind=tool, which also
+    checks the cached tree is exactly the checksummed archive's), and the
+    record's exclusions are applied. Returns ([paths], {path: reason})."""
+    rec = harness.manifest_record("c-testsuite")
+    if not rec or not git_rev(rec.get("revision", [""])[0]):
+        corpus_die("--c-testsuite: tests/MANIFEST has no [c-testsuite] record with a git revision")
+    st, out, err = harness.run([os.path.join(harness.REPO, "bench", "fetch.sh"), "--verify-only", "--kind=tool",
+                                "c-testsuite"], timeout=600)
+    if st != 0:
+        corpus_die("--c-testsuite: the cached tree does not verify against tests/MANIFEST (run bench/fetch.sh "
+                   "c-testsuite): " + harness.decode(out + err, 600))
+    d = os.path.join(C_TESTSUITE, f"c-testsuite-{git_rev(rec['revision'][0])}", "tests", "single-exec")
+    excluded = {}
+    for e in rec.get("exclude", []):
+        rel, _, why = e.partition(" ")
+        excluded[os.path.join(C_TESTSUITE, rel)] = why
+    return sorted(glob.glob(os.path.join(d, "*.c"))), excluded
+
+
+def frontend_files():
+    """The frontend corpus files listed in tests/MANIFEST
+    [lean-c-frontend-corpus], after checking that lake-manifest.json pins
+    lean-c-frontend at the record's revision, that the checkout is at it,
+    and that every file has its recorded checksum."""
+    if not os.path.isdir(FRONTEND):
+        corpus_die(f"--frontend: {FRONTEND} not found (lean-c-frontend is not a dependency of this checkout)")
+    rec = harness.manifest_record("lean-c-frontend-corpus")
+    rev = git_rev(rec.get("revision", [""])[0]) if rec else None
+    if not rev:
+        corpus_die("--frontend: tests/MANIFEST has no [lean-c-frontend-corpus] record with a git revision")
+    with open(os.path.join(harness.REPO, "lake-manifest.json")) as f:
+        pins = {p.get("name", "").strip("\u00ab\u00bb"): p.get("rev") for p in json.load(f).get("packages", [])}
+    if pins.get("lean-c-frontend") != rev:
+        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend at {pins.get('lean-c-frontend')}, "
+                   f"tests/MANIFEST records {rev}; update the record first")
+    st, out, _ = harness.run(["git", "-C", FRONTEND, "rev-parse", "HEAD"], timeout=60)
+    if st != 0 or out.decode().strip() != rev:
+        corpus_die(f"--frontend: the checkout {FRONTEND} is not at {rev}")
+    files = []
+    for e in rec.get("file", []):
+        sha, _, rel = e.partition(" ")
+        p = os.path.join(FRONTEND, rel)
+        with open(p, "rb") as f:
+            got = hashlib.sha256(f.read()).hexdigest()
+        if got != sha:
+            corpus_die(f"--frontend: {rel} has sha256 {got}, tests/MANIFEST records {sha} (refusing)")
+        files.append(p)
+    return files
+
+
 def corpus_files(a):
-    """(corpus name, path) of every candidate file. Directories named
-    `fail` hold the frontend's rejection tests, never programs."""
-    out = []
+    """(corpus name, path) of every candidate file, and the excluded ones
+    with their reasons."""
+    out, excluded = [], {}
     for d in a.dir or []:
         for p in sorted(glob.glob(os.path.join(d, "**", "*.c"), recursive=True)):
             out.append(("dir", p))
     if a.frontend:
-        if not os.path.isdir(FRONTEND_TESTS):
-            print(f"difftest: --frontend: {FRONTEND_TESTS} not found (lean-c-frontend is not a dependency "
-                  "of this checkout)", file=sys.stderr)
-            raise SystemExit(2)
-        for p in sorted(glob.glob(os.path.join(FRONTEND_TESTS, "**", "*.c"), recursive=True)):
-            if "fail" not in os.path.relpath(p, FRONTEND_TESTS).split(os.sep):
-                out.append(("frontend", p))
+        out += [("frontend", p) for p in frontend_files()]
     if a.c_testsuite:
-        ds = glob.glob(os.path.join(C_TESTSUITE, "c-testsuite-*", "tests", "single-exec"))
-        if len(ds) != 1:
-            print(f"difftest: --c-testsuite: no unique {C_TESTSUITE}/c-testsuite-*/tests/single-exec; "
-                  "run bench/fetch.sh c-testsuite (tests/MANIFEST)", file=sys.stderr)
-            raise SystemExit(2)
-        for p in sorted(glob.glob(os.path.join(ds[0], "*.c"))):
-            out.append(("c-testsuite", p))
-    return out
+        ps, excluded = c_testsuite_files()
+        out += [("c-testsuite", p) for p in ps if p not in excluded]
+    return out, excluded
+
+
+INIT_GUARD_CANDIDATES = (["gcc", "-O0"], ["clang", "-O0"],
+                         # clang before 16 accepts =zero only with this flag.
+                         ["clang", "-O0", "-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang"])
+
+
+def detect_init_guard(scratch):
+    """A compiler with -ftrivial-auto-var-init=pattern and =zero (gcc 12+,
+    clang), for the corpora's uninitialised-read guard; None if none."""
+    src = os.path.join(scratch, "init.c")
+    with open(src, "w") as f:
+        f.write("int main(void) { return 0; }\n")
+    for argv in INIT_GUARD_CANDIDATES:
+        if all(harness.run(argv + [f"-ftrivial-auto-var-init={i}", src, "-o", os.path.join(scratch, "init")],
+                           timeout=120)[0] == 0 for i in ("pattern", "zero")):
+            return argv
+    return None
 
 
 def origin(path):
@@ -531,16 +658,23 @@ def run_corpus_file(item, cfg, out_dir):
     if o:
         rec["origin"] = o
     try:
-        ok, why = membership(path, cfg)
-        if not ok:
+        v, why = membership(path, cfg)
+        if v == "error":
+            # Not a rejection: the case cannot be silently dropped.
+            rec.update({"class": "slice-check-error", "why": why})
+            return path, rec, None
+        if v != "in":
             rec["class"] = "not-in-slice"
             return path, rec, None
-        expected = None
-        if os.path.exists(path + ".expected"):
+        oracle = None
+        if corpus == "c-testsuite" or os.path.exists(path + ".expected"):
+            # c-testsuite's runners/single-exec/posix: exit 0, `> out 2>&1`,
+            # diff with CASE.c.expected (also the convention for --dir
+            # corpora that have .expected files).
             with open(path + ".expected", "rb") as f:
-                expected = f.read()
+                oracle = {"expected": f.read(), "merge": True, "exit0": True}
         try:
-            res = classify(path, cfg, work, expected=expected)
+            res = classify(path, cfg, work, oracle=oracle)
         except Exception as e:
             res = {"class": "invalid", "why": f"harness error: {e!r}"}
         rec.update(jsonable(res))
@@ -562,14 +696,19 @@ def cmd_corpus(a):
     os.makedirs(out_dir, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="difftest-corpus-", dir=os.environ.get("TMPDIR"))
     try:
-        items = corpus_files(a)
+        items, excluded = corpus_files(a)
+        for p, why in sorted(excluded.items()):
+            print(f"difftest: corpus: excluded by tests/MANIFEST: {os.path.relpath(p, harness.REPO)}: {why[:200]}")
         if not items:
             print("difftest: corpus: no candidate files", file=sys.stderr)
             return 2
         sans = resolve_sanitizers(a)
         sl = resolve_slice(a, scratch)
+        guard = None if a.no_init_guard else detect_init_guard(scratch)
+        if guard is None and not a.no_init_guard:
+            print("difftest: corpus: no compiler with -ftrivial-auto-var-init here; the uninitialised-read guard is off")
         cfg = Config(harness.cut_argv(a.cc), frozenset(), "medium", a.timeout, sans, a.interp, scratch,
-                     slice_argv=sl, runtime="none", deliver=not a.no_deliver)
+                     slice_argv=sl, runtime="none", deliver=not a.no_deliver, init_guard=guard)
         print(f"difftest: corpus: {len(items)} candidate files; compiler under test: {' '.join(cfg.cut)}; "
               f"sanitizers: {', '.join(n for n, _ in sans) or 'none'}; interpreter: {a.interp or 'none (coverage pending)'}")
         t0 = time.time()
@@ -582,11 +721,12 @@ def cmd_corpus(a):
         for _, r, _ in results:
             b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
             b["candidates"] += 1
-            b["in_slice"] += r["class"] != "not-in-slice"
+            b["in_slice"] += r["class"] not in ("not-in-slice", "slice-check-error")
         summary = {"harness": "difftest-corpus", "corpora": by_corpus, "counts": counts, "failures": nfail,
                    "three_way": three, "interp_coverage": interp_coverage(cfg, counts, three),
                    "slice_check": "frontend" if sl else "lexical", "config": cfg.to_json(),
-                   "seconds": round(time.time() - t0, 1),
+                   "seconds": round(time.time() - t0, 1), "init_guard": guard,
+                   "excluded": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},
                    # Every selected file with its origin, as tests/MANIFEST requires.
                    "selected": [{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")}
                                 for _, r, _ in selected]}
@@ -595,7 +735,8 @@ def cmd_corpus(a):
         per = ", ".join(f"{k}: {v['in_slice']} of {v['candidates']} in the slice" for k, v in sorted(by_corpus.items()))
         print(f"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing "
               f"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, "
-              f"{counts.get('reference-rejects', 0)} rejected by the reference compiler; "
+              f"{counts.get('reference-rejects', 0)} rejected by the reference compiler, "
+              f"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded; "
               f"interpreter: {summary['interp_coverage']}) in {summary['seconds']}s")
         return 1 if nfail else 0
     finally:
@@ -621,7 +762,7 @@ def cmd_slice(a):
             return seed, harness.slice_check(argv, p)
         with ThreadPoolExecutor(max_workers=a.jobs) as ex:
             res = list(ex.map(one, seeds))
-        bad = [(s, d) for s, (ok, d) in res if not ok]
+        bad = [(s, d) for s, (v, d) in res if v != "in"]
         for s, d in bad[:10]:
             print(f"FAIL seed {s}: out of the slice: {d[:400]}")
         print(f"difftest: slice: {len(seeds)} programs (size {a.size}), {len(bad)} outside the first slice")
@@ -727,6 +868,8 @@ def main(argv):
     k.add_argument("--dir", action="append", help="a directory of C files (recursively)")
     k.add_argument("--frontend", action="store_true", help="the lean-c-frontend corpus (its tests/, without fail/)")
     k.add_argument("--c-testsuite", action="store_true", help="c-testsuite single-exec (bench/fetch.sh c-testsuite)")
+    k.add_argument("--no-init-guard", action="store_true",
+                   help="skip the -ftrivial-auto-var-init=pattern/zero comparison")
     add_common(k)
     k.add_argument("--out", default=os.path.join(harness.REPO, "tests", "out", "difftest-corpus"))
     s = sub.add_parser("slice")
