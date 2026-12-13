@@ -113,4 +113,188 @@ theorem callIndirect_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
   apply BitVec.eq_of_toNat_eq
   exact ha.symm
 
+/-! ## The functions' labels are distinct (`FuncLabelsDistinct`) -/
+
+theorem perm_insertBy {α : Type} (key : α → Nat) (x : α) : ∀ l : List α, (Link.insertBy key x l).Perm (x :: l)
+  | [] => .refl _
+  | y :: ys => by
+    unfold Link.insertBy
+    split
+    · exact .refl _
+    · exact ((perm_insertBy key x ys).cons y).trans (.swap x y ys)
+
+theorem perm_sortBy {α : Type} (key : α → Nat) : ∀ l : List α, (Link.sortBy key l).Perm l
+  | [] => .refl _
+  | x :: xs => by
+    show (Link.insertBy key x (Link.sortBy key xs)).Perm (x :: xs)
+    exact (perm_insertBy key x _).trans ((perm_sortBy key xs).cons x)
+
+/-- A function's code starts with its symbol's label. -/
+theorem emitFunc_head (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    ∃ rest, emitFunc o fi f a = .label (symLabel o f.name) :: rest := ⟨_, rfl⟩
+
+theorem sublist_map_flatMap {α β : Type} (h : α → β) (t : α → List β) :
+    ∀ l : List α, (l.map h).Sublist (l.flatMap fun x => h x :: t x)
+  | [] => .slnil
+  | x :: xs => by
+    simp only [List.map_cons, List.flatMap_cons, List.cons_append]
+    exact (sublist_map_flatMap h t xs |>.trans (List.sublist_append_right _ _)).cons_cons _
+
+/-- **The labels of a unit's functions, in order, among its `.text`
+section's labels.** -/
+theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (hne : u.funcs ≠ []) :
+    ∃ s ∈ (emitUnit o u alloc).sections, (u.funcs.map fun f => symLabel o f.name).Sublist (dirLabels s.dirs) := by
+  obtain ⟨f0, hf0⟩ : ∃ f0, u.funcs[0]? = some f0 := by
+    cases h : u.funcs with
+    | nil => exact absurd h hne
+    | cons f fs => exact ⟨f, rfl⟩
+  obtain ⟨s, hs, hk, -, -⟩ := section_of_func o u alloc hf0
+  refine ⟨s, hs, ?_⟩
+  -- the `.text` section is the lowering of the functions' code
+  have hsec : s.dirs = (EItem.lower 0 (.dir (.label (startLabel o .text)) ::
+        (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o x.2 x.1 (alloc x.1))).flatMap
+          fun (x : Mx.Func × Code) => EItem.ofCode x.2)).2 := by
+    simp only [emitUnit, List.mem_map, List.mem_filter] at hs
+    obtain ⟨⟨k, lw⟩, ⟨⟨k', es⟩, ⟨hk', -⟩, hkl⟩, rfl⟩ := hs
+    simp only [Prod.mk.injEq] at hkl
+    obtain ⟨rfl, rfl⟩ := hkl
+    simp only at hk; subst hk
+    simp only [List.mem_cons, Prod.mk.injEq, reduceCtorEq, false_and, List.mem_nil_iff, or_false] at hk'
+    rcases hk' with ⟨-, rfl⟩
+    rfl
+  rw [hsec]
+  generalize hC : (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o x.2 x.1 (alloc x.1))) = C
+  rw [show (EItem.dir (.label (startLabel o .text)) :: C.flatMap fun (x : Mx.Func × Code) => EItem.ofCode x.2) =
+    EItem.ofCode ([.label (startLabel o .text)] ++ C.flatMap (·.2)) by simp [EItem.ofCode, List.map_flatMap],
+    lower_ofCode, sized_append]
+  simp only [sized, List.map_cons, List.map_nil, List.singleton_append]
+  rw [show ∀ (l : Kraken.Label) (n : Nat) (post : List Link.SDir), dirLabels (⟨.label l, n⟩ :: post) = l :: dirLabels post
+    from fun _ _ _ => by simp [dirLabels]]
+  refine List.Sublist.cons _ ?_
+  have hlab : ∀ (x : Mx.Func × Nat), dirLabels ((emitFunc o x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩) =
+      symLabel o x.1.name :: (dirLabels ((emitFunc o x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩)).tail := by
+    intro x
+    obtain ⟨rest, hr⟩ := emitFunc_head o x.2 x.1 (alloc x.1)
+    rw [hr]; simp [dirLabels]
+  have hflat : dirLabels ((C.flatMap (·.2)).map fun d => ⟨d, dirSize d⟩) =
+      u.funcs.zipIdx.flatMap fun (x : Mx.Func × Nat) => symLabel o x.1.name ::
+        (dirLabels ((emitFunc o x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩)).tail := by
+    rw [← hC]
+    simp only [List.flatMap_map, List.map_flatMap]
+    unfold dirLabels
+    rw [List.filterMap_flatMap]
+    exact congrArg (fun F => List.flatMap F u.funcs.zipIdx) (funext hlab)
+  rw [hflat]
+  have hm : (u.funcs.map fun f => symLabel o f.name) = u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => symLabel o x.1.name := by
+    conv => lhs; rw [← List.zipIdx_map_fst 0 u.funcs]
+    rw [List.map_map]; rfl
+  rw [hm]
+  exact sublist_map_flatMap _ _ _
+
+theorem sublist_flatMap_of_mem {α β : Type} {f : α → List β} {x : α} :
+    ∀ {l : List α}, x ∈ l → (f x).Sublist (l.flatMap f)
+  | [], h => by cases h
+  | y :: ys, h => by
+    rw [List.flatMap_cons]
+    rcases List.mem_cons.mp h with rfl | h
+    · exact List.sublist_append_left _ _
+    · exact (sublist_flatMap_of_mem h).trans (List.sublist_append_right _ _)
+
+/-- The labels of the `u`-th component, as the link places its pieces. -/
+abbrev compLabels (cs : List Link.Component) (ci : Link.Component × Nat) : List Kraken.Label :=
+  (ci.1.pieces.map fun p => Link.erase cs ci.2 p ci.1).flatMap Link.Piece.labels
+
+/-- The labels of the linked pieces, by component, are distinct. -/
+theorem compLabels_nodup {cs : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (hL : Link.link cs envRet = .ok L) (hwf : L.wfErrors = []) : (cs.zipIdx.flatMap (compLabels cs)).Nodup := by
+  have h1 := wf_labels_nodup hwf
+  rw [link_pieces hL] at h1
+  rw [((perm_sortBy (·.base) _).flatMap_right Link.Piece.labels).nodup_iff, List.flatMap_assoc] at h1
+  exact h1
+
+/-- The labels of unit `u`'s functions, in order, among its component's. -/
+theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (hne : un.funcs ≠ []) :
+    ∃ c, (compsOf objs bases foreign)[u]? = some c ∧
+      (un.funcs.map fun f => symLabel (optsOf os u) f.name).Sublist (compLabels (compsOf objs bases foreign) (c, u)) := by
+  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
+  obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
+  refine ⟨_, hc, ?_⟩
+  obtain ⟨s, hs, hsub⟩ := text_labels (optsOf os u) un spillAll hne
+  rw [← (emit_ok_eq heo).2.1] at hs
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
+  have hjb : j < b.length := by have := hcover u o b ho hbu; omega
+  let p : Link.Piece := { foreign := false, kind := o.sections[j].kind, base := b[j], dirs := o.sections[j].dirs }
+  have hpc : p ∈ (o.component b).pieces := by
+    simp only [Obj.component, List.mem_map]
+    exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
+  have hstrong : ∀ d ∈ (o.component b).defs, d.weak = false := emit_defs_strong heo
+  have herase : ((o.component b).pieces.map fun p => Link.erase (compsOf objs bases foreign) u p (o.component b)) =
+      (o.component b).pieces.map fun p => { p with foreign := false } := by
+    apply List.map_congr_left
+    intro q _
+    rw [erase_emitted hL hc hstrong]; rfl
+  show List.Sublist _ (((o.component b).pieces.map _).flatMap _)
+  rw [herase, List.flatMap_map]
+  exact hsub.trans (sublist_flatMap_of_mem (f := fun q : Link.Piece => Link.Piece.labels { q with foreign := false }) hpc)
+
+/-- **The functions of the units have distinct labels**
+(`FuncLabelsDistinct`), from the link's `duplicateLabel` check: every
+function's label is in its unit's linked `.text` piece. -/
+theorem funcLabelsDistinct_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hwf : L.wfErrors = [])
+    (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
+    FuncLabelsDistinct os ms := by
+  intro u u' un un' fi fi' f f' hu hu' hf hf' heq
+  have hne : ∀ {un : Mx.Unit} {fi : Nat} {f : Mx.Func}, un.funcs[fi]? = some f → un.funcs ≠ [] := by
+    intro un fi f h h'; rw [h'] at h; simp at h
+  obtain ⟨c, hc, hs⟩ := funcs_sub_compLabels he hl hb hL hcover hu (hne hf)
+  obtain ⟨c', hc', hs'⟩ := funcs_sub_compLabels he hl hb hL hcover hu' (hne hf')
+  have hx : symLabel (optsOf os u) f.name ∈ compLabels (compsOf objs bases foreign) (c, u) :=
+    hs.subset (List.mem_map.mpr ⟨f, List.mem_of_getElem? hf, rfl⟩)
+  have hy : symLabel (optsOf os u) f.name ∈ compLabels (compsOf objs bases foreign) (c', u') :=
+    heq ▸ hs'.subset (List.mem_map.mpr ⟨f', List.mem_of_getElem? hf', rfl⟩)
+  have hnd := compLabels_nodup hL hwf
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_flatMap] at hnd
+  obtain ⟨hin, hpw⟩ := hnd
+  have hlt : ∀ {u : Nat} {c : Link.Component}, (compsOf objs bases foreign)[u]? = some c →
+      u < (compsOf objs bases foreign).zipIdx.length ∧ (compsOf objs bases foreign).zipIdx[u]? = some (c, u) := by
+    intro u c h
+    have hu : u < (compsOf objs bases foreign).length := by
+      rcases Nat.lt_or_ge u (compsOf objs bases foreign).length with h' | h'
+      · exact h'
+      · rw [List.getElem?_eq_none h'] at h; cases h
+    refine ⟨by simpa using hu, ?_⟩
+    rw [List.getElem?_zipIdx, h]; simp
+  rcases Nat.lt_trichotomy u u' with h | rfl | h
+  · exfalso
+    obtain ⟨h1, h1'⟩ := hlt hc; obtain ⟨h2, h2'⟩ := hlt hc'
+    have := (List.pairwise_iff_getElem.mp hpw) u u' h1 h2 h
+    rw [(List.getElem?_eq_some_iff.mp h1').2, (List.getElem?_eq_some_iff.mp h2').2] at this
+    exact this _ hx _ hy rfl
+  · refine ⟨rfl, ?_⟩
+    rw [hu] at hu'; cases hu'
+    have hnd1 := (List.nodup_iff_pairwise_ne.mpr (hin (c, u) (List.mem_of_getElem? (hlt hc).2))).sublist hs
+    have hfl : fi < un.funcs.length := (List.getElem?_eq_some_iff.mp hf).1
+    have hfl' : fi' < un.funcs.length := (List.getElem?_eq_some_iff.mp hf').1
+    have hgf : un.funcs[fi] = f := (List.getElem?_eq_some_iff.mp hf).2
+    have hgf' : un.funcs[fi'] = f' := (List.getElem?_eq_some_iff.mp hf').2
+    rw [List.nodup_iff_pairwise_ne, List.pairwise_iff_getElem] at hnd1
+    rcases Nat.lt_trichotomy fi fi' with h | h | h
+    · exact (hnd1 fi fi' (by simpa using hfl) (by simpa using hfl') h (by simp only [List.getElem_map, hgf, hgf', heq])).elim
+    · exact h
+    · exact (hnd1 fi' fi (by simpa using hfl') (by simpa using hfl) h (by simp only [List.getElem_map, hgf, hgf', heq])).elim
+  · exfalso
+    obtain ⟨h1, h1'⟩ := hlt hc; obtain ⟨h2, h2'⟩ := hlt hc'
+    have := (List.pairwise_iff_getElem.mp hpw) u' u h2 h1 h
+    rw [(List.getElem?_eq_some_iff.mp h1').2, (List.getElem?_eq_some_iff.mp h2').2] at this
+    exact this _ hy _ hx rfl
+
 end VerifiedCC.Proof.Emit

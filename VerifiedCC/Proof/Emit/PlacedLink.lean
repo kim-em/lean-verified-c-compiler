@@ -489,10 +489,10 @@ theorem findSome?_unique {α β : Type _} (g : α → Option β) :
       exact findSome?_unique g l u x0 v (by simpa using h) hg fun j x hx hs => by
         have := huniq (j + 1) x (by simpa using hx) hs; omega
 
-/-- **The functions of the units have distinct labels** (a gap: the
-link's `duplicateLabel` check gives it, as every function's label is in
-its unit's linked `.text` piece; lane F/G3 to derive it from
-`L.wfErrors = []`). -/
+/-- **The functions of the units have distinct labels** (the link's
+`duplicateLabel` check gives it, as every function's label is in its
+unit's linked `.text` piece: `funcLabelsDistinct_of`,
+`Proof/Emit/LinkFacts.lean`). -/
 def FuncLabelsDistinct (os : List Opts) (ms : List Mx.Unit) : Prop :=
   ∀ (u u' : Nat) (un un' : Mx.Unit) (fi fi' : Nat) (f f' : Mx.Func), ms[u]? = some un → ms[u']? = some un' →
     un.funcs[fi]? = some f → un'.funcs[fi']? = some f' →
@@ -883,9 +883,6 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
   /-- Every section of each object is placed (`Obj.component` drops
   sections without a base): the driver gives one base per section. -/
   cover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length
-  /-- The functions of the units have distinct labels (`FuncLabelsDistinct`:
-  from the link's `duplicateLabel` check). -/
-  funcLabels : FuncLabelsDistinct os ms
   /-- Every byte of every symbol of the units (`Mx.symsOf`, with its
   size; a declaration counts one byte) lies in the code, the guard and
   the stack, or the bytes the open process gives the units' objects
@@ -1178,12 +1175,13 @@ theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
     (hl : os.length = ms.length) (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hS : PiecesPlaceable L) :
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hS : PiecesPlaceable L)
+    (hD : FuncLabelsDistinct os ms) :
     ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ LabelsPlaced (ctxOf os ms objs L st F pl) ∧
       TrampPlaced (ctxOf os ms objs L st F pl) ∧ FramesPlaced (ctxOf os ms objs L st F pl) ∧
       FuncLabels (ctxOf os ms objs L st F pl) ∧ EnvAgree (ctxOf os ms objs L st F pl) :=
   ⟨placementOf L os ms, placed_link he hl hb hL hld hg hS, labelsPlaced he hl hb hL hld.link.wf hg.cover,
-    trampPlaced he hl hb hL hld hg hS, framesPlaced he hl hg.funcLabels,
+    trampPlaced he hl hb hL hld hg hS, framesPlaced he hl hD,
     funcLabels he hl hb hL hld.link.wf hg.cover, envAgree_link hg (guard16_of hld)⟩
 
 end VerifiedCC.Proof.Emit

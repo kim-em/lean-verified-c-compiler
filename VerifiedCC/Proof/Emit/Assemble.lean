@@ -276,6 +276,7 @@ theorem emitCorrect_of_gaps
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (piecesPlaceable_of he hl hf hL hld.link.wf)
+        (funcLabelsDistinct_of he hl hb hL hld.link.wf hLG.cover)
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
       (guardRW_of hld.link.loaded) hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (hG pl hP)⟩
