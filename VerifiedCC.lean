@@ -151,6 +151,7 @@ import VerifiedCC.Proof.Lower.SimStmtExpr
 import VerifiedCC.Proof.Lower.SimStmtInit
 import VerifiedCC.Proof.Lower.SimStmtBlock
 import VerifiedCC.Proof.Lower.SimStmtMain
+import VerifiedCC.Proof.Lower.InitZero
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
