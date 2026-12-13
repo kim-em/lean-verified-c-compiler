@@ -197,6 +197,11 @@ def selInstr : Instr → List Mx.Instr
       let (ip, a, k) := selAddr p 0
       let (iv, o, _) := selExpr v k
       ip ++ iv ++ [.store (Mx.width t) a o]
+  -- An initialisation is a store in the compiled image (see `FAct.instr`).
+  | .init (t := t) p v _ =>
+      let (ip, a, k) := selAddr p 0
+      let (iv, o, _) := selExpr v k
+      ip ++ iv ++ [.store (Mx.width t) a o]
   | .ptrAdd x p n scale =>
       let (ip, rp, k₁) := toReg (selExpr p 0)
       let (iN, rn, k₂) := toReg (selExpr n k₁)

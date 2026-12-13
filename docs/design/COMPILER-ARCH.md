@@ -330,7 +330,16 @@ the target of its simulation).
   fault there. The block side agrees (a store needs a live writable
   block); the bridge has to show a defined block store's bytes
   `writableB` (slots in the stack, symbols' objects, the environment's
-  allocations in the flat heap, `HeapInv`). A `ret
+  allocations in the flat heap, `HeapInv`). An initialisation
+  (`Instr.init`, lane A8) has exactly a store's flat semantics
+  (`FAct.instr`) and a store's tile (`selInstr`). This is sound because
+  the lowering emits `init` only for automatic objects (locals and
+  parameters, `const` ones included), and an automatic object is a
+  stack slot in the compiled image, writable in `Cfg.flatLTS` and `Mx`;
+  the block semantics tells `init` from `store` only on read-only
+  objects, where `init` is defined (`Mem.Initialise`) and `store` is
+  undefined, so the flat store semantics refines the block `init` on
+  every target the lowering produces. A `ret
   none` of a non-`void` function returns any bits of the type (the
   source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract

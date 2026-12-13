@@ -289,6 +289,19 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let x ← a.eval FL v
       let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
       pure (a.temps, m')
+  /- An initialisation behaves exactly as a store here. Soundness: the
+  lowering emits `init` only for automatic objects (locals and
+  parameters, including `const` ones), and every automatic object is a
+  stack slot in the compiled image, writable in Flat and Mx. Lc and Cfg
+  tell `init` from `store` only on read-only objects, where `init` is
+  defined (`Mem.Initialise`) and `store` is undefined; so giving `init`
+  Flat's store semantics refines the source's `init` on every target the
+  lowering can produce. -/
+  | @Instr.init t p v _ => do
+      let addr ← a.eval FL p
+      let x ← a.eval FL v
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
+      pure (a.temps, m')
   | .ptrAdd x p k scale => do
       let v ← a.eval FL p
       let n ← a.eval FL k
