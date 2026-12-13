@@ -41,7 +41,8 @@ and totality owes it.
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise: `WellTyped` is to imply both (`total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed1`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
-| 8 | `Compile/Pipeline.lean`, `compileWith` | **hook**: `ShapeExtra` (lane D) of the linearised unit, not checked yet | to be proved unreachable | linearisation's and selection's totality (lane B, lane D) once the check is added |
+| 8 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit is not `ShapeExtra` (lane D) | to be proved unreachable | `total_of_passes`, hypothesis `lin_checks`: owed from the lowering (lanes A, B, D) |
+| 9 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type) | to be proved unreachable | `lin_checks`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering (lanes A, B) |
 
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting

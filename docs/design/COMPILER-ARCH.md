@@ -521,9 +521,10 @@ intake predicate `Main.Intake` of each unit (`Slice1.InSlice1 ∧
 Frontend.Typed1 ∧ Proof.Progress.Scoped1`), under which lane A proves
 progress (`C.progress1_units`); the safe-program corollary assumes `Safe`
 from every initial state of `C.openInit`. The pipeline checks between
-passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`; a hook for
-lane D's `ShapeExtra`), internal errors that correctness assumes and
-totality owes (`total_of_passes`, docs/COMPLETENESS.md rows 6 to 8). The
+passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`;
+`Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
+`progExtra`), internal errors that correctness assumes and totality owes
+(`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9). The
 whole-program corollary is not stated yet: see *Open points*.
 
 In `Main/Correctness.lean` (lane G), stated over the trusted definitions
@@ -884,7 +885,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     image; `C.InitMem.envBytes` now lets the environment's static data
     hold whole pointers, so foreign data with relocated addresses has a
     startup memory); `ProgOk` is owed from `Lc.Ok` and the lowering's
-    types through `Linearise.ok` (`prog_ok`); `FuncSymsUnique` is owed
+    types through `Linearise.ok`; on m3-integrate the pipeline checks
+    what `ProgOk` asks beyond `Cfg.Ok` (`progExtra`, so `ProgOk` is
+    `Main.progOk_of_pipeline` and the chain has no `prog_ok` field) and
+    totality owes the check (`lin_checks`); `FuncSymsUnique` is owed
     from `C.Linked.WF` and `Typed1`'s distinct symbols (`syms_unique`);
     `FreshAllocs'` is lane B3's `Linearise.freshAllocs` for `Lc.Ok` units
     (`fresh_allocs`, m3-laneB3 5a2bada, `Proof/Linearise/Fresh.lean`).
@@ -903,11 +907,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `select_correct`). `Cfg.Ok` is `Linearise.ok` (`cfg_ok`, lane B3),
     `FL.WF` is `layout_wf`, the stack is `InitRel.stackMapped`
     (`stack_mapped`, lane C2's `Bridge/Start.lean`), and `ShapeExtra` is
-    the **hook** `sel_ok` in `Compile.compileWith`: m3-laneD2 is not
-    merged into lane G3, because it predates PR 10's third and fourth
-    reviews and its `Mx` semantics finds call-ins by name
-    (`findByName`), which `C.Event.callIn` by address breaks; lane D3
-    ports it, and lane G then adds `ShapeExtra.check` to the pipeline.
+    the pipeline's check after linearisation (`Compile.checkLinearised`,
+    `Main.shapeExtra_of_pipeline`; on m3-integrate).
   - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
     the chain's field `emit_correct` has its shape plus the premise
     `Mx.Ok` of the selected units, which the chain derives from
