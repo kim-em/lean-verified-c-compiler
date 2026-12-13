@@ -22,6 +22,13 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Target VerifiedCC.Target.X64
 
+/-- An object of `F.objs` is one the interface declares, so its
+symbol's extent is in `Image.visible`. -/
+theorem declares_of_mem {F : Open.Iface} {l : _root_.Label} {n al : Nat} (hm : (l, n, al) ∈ F.objs) :
+    F.declares l = true := by
+  simp only [Open.Iface.declares, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
+  exact .inl ⟨_, hm, rfl⟩
+
 /-- A declared foreign object's placement. -/
 theorem declObj_placed {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
     {l : _root_.Label} {n al : Nat} (hm : (l, n, al) ∈ F.objs) :

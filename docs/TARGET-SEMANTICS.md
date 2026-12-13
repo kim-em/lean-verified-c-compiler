@@ -822,9 +822,13 @@ identifier has no `.`) for internal linkage, with the widths of
 result. Widths are `C.abiWidth` (8 times the type's size). The open
 process `image L st F` adds the foreign code (the foreign `.text`
 pieces) and the bytes the units' objects may occupy (`visible`: our
-units' pieces, and the extent `[addr, addr + size)` of every object
-symbol of the symbol table, which includes foreign objects our units
-declare).
+units' pieces, `ourRanges`, and the extent `[addr, addr + size)` of every
+object symbol of the symbol table that the interface declares,
+`objRanges L F.declares`: the foreign objects our units declare,
+`F.objs` and `F.objAligns`). A foreign object no unit declares is not
+visible, so its bytes are the environment's private memory, which it
+changes unlisted (PR 21's sixth review; test
+`Target/ForeignPrivateTests.lean`).
 
 **ABI values.** An argument or result of width `w` is the low `w` bits
 of its register (`abiOf`, `argVals`, `retVal`); the upper bits are not
@@ -970,7 +974,10 @@ between units). `declsFit` is decidable too. OpenTests `decls_fit`,
 addresses the loaded program occupies, from the link and the loader
 alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
 `.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
-extent of every object of the symbol table (`Image.visible`). The main
+extent of every object of the symbol table (`ourRanges L ++ objRanges L
+fun _ => true`: wider than `Image.visible`, so it reserves the foreign
+objects no unit declares too, which the environment may change but not
+allocate over). The main
 statements take an environment whose image area (`C.EnvSpec.imageArea`)
 covers it: the environment keeps its allocations out of our image.
 

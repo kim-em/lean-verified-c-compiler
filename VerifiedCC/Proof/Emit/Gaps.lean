@@ -61,7 +61,8 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) =
     have hle := objsFit_le hld.objsFit hm hd hdn hdf
     obtain ⟨pc, hpc, hpa⟩ := addrNat_some hsa
     refine .inr (.inl ⟨(pc.toBitVec.toNat, pc.toBitVec.toNat + d.size), List.mem_append_right _ ?_, by omega, by omega⟩)
-    exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hpc]⟩
+    have hdc := declares_of_mem hm
+    exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hdc, hpc]⟩
   · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hld.declsFit hm hsa
     obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
     exact .inl ⟨show (L.hull .text).1 ≤ x by omega, show x < (L.hull .text).2 by omega⟩

@@ -82,10 +82,14 @@ environment may (`Scribble`):
   `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
   bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
   the units' objects may occupy (`Image.visible`: our units' pieces, and
-  the extent of every object symbol), and outside every live recorded
-  allocation. This is the C library's own state (its static data, its
-  heap's bookkeeping, its other mappings), which no C object of the
-  source semantics occupies, so the C semantics never sees it.
+  the extent of every object symbol the units declare), and outside every
+  live recorded allocation. This is the C library's own state (its static
+  data, its heap's bookkeeping, its other mappings) and every foreign
+  object no unit declares (a GCC unit's `count`, which its `next()`
+  increments: an unlisted change, PR 21's sixth review), which no C
+  object of the source semantics occupies, so the C semantics never sees
+  it. The ranges reserved against the environment's allocations
+  (`footprint`) are wider: every object symbol's extent.
 
 The loader assumption is `X64.Loaded` of the linked image (in
 `Link.LinkLoaded`) and this file's `Boundary`.
@@ -153,20 +157,38 @@ structure Image where
 /-- `a` lies in one of the ranges `[lo, hi)`. -/
 def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
 
+/-- The objects of the environment the interface declares (`F.objs`,
+`F.objAligns`), by label. -/
+def Iface.declares (F : Iface) (l : Label) : Bool :=
+  F.objs.any (·.1 == l) || F.objAligns.any (·.1 == l)
+
+/-- The ranges of our units' pieces in the linked program. -/
+def ourRanges (L : Link.Linked) : List (Nat × Nat) :=
+  (L.pieces.filter fun p => !p.foreign).map fun p => (p.base, p.hi)
+
+/-- The extents (address and `.size`) of the object symbols of the
+symbol table whose label satisfies `keep`. -/
+def objRanges (L : Link.Linked) (keep : Label → Bool) : List (Nat × Nat) :=
+  L.symbols.filterMap fun d => if d.func || !keep d.name then none else
+    (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+
 /-- **The open process of a linked program** with interface `F`: the
 image `L.toImage st`; the foreign code is the foreign `.text` pieces;
 the units' objects may lie in our units' pieces and in the extent of
-every object symbol of the symbol table (its address and `.size`: a
-foreign object our units declare without defining it is
-one of these). -/
+every object symbol of the symbol table that the interface declares (its
+address and `.size`: a foreign object our units declare without defining
+it, `F.objs`, `F.objAligns`). A foreign object no unit declares (a GCC
+unit's own `static int count;`, or a global only foreign code names) is
+not among them: its bytes are private to the environment (`Private`), so
+the environment may change them unlisted (PR 21's sixth review). It is
+still part of the loaded image's footprint (`footprint`), which the
+environment never allocates over. -/
 def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
   base := L.toImage st
   ext g := F.ext.lookup g
   entries := F.entries
   foreignCode := (L.pieces.filter fun p => p.foreign && p.kind == .text).map fun p => (p.base, p.hi)
-  visible := (L.pieces.filter fun p => !p.foreign).map (fun p => (p.base, p.hi)) ++
-    L.symbols.filterMap fun d => if d.func then none else
-      (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+  visible := ourRanges L ++ objRanges L F.declares
 
 /-! ## ABI values -/
 
@@ -519,13 +541,15 @@ environment's frame below the units' stack is not the environment's to
 allocate over while the units run on it), the `.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
-of every object of the symbol table (`Image.visible`: a foreign object our
-units declare lies there, `objsFit`). The statements take an environment
+of every object of the symbol table (`objRanges`: a foreign object our
+units declare lies there, `objsFit`, and so does every foreign object no
+unit declares, which is not in `Image.visible`, so the environment may
+change it unlisted, but not allocate over it). The statements take an environment
 that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
 docs/C-SEMANTICS.md, *The environment*). -/
-def footprint (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (x : Nat) : Prop :=
+def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
-    InRanges (image L st F).visible x
+    InRanges (ourRanges L ++ objRanges L fun _ => true) x
 
 /-! ## The interface of linked C units -/
 

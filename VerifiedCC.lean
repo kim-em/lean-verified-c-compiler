@@ -144,6 +144,7 @@ import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Target.Open
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
+import VerifiedCC.Target.ForeignPrivateTests
 import VerifiedCC.Target.OpenIface
 import VerifiedCC.Proof.Progress.Scope
 import VerifiedCC.Proof.Emit.Scratch

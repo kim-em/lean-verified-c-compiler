@@ -1,0 +1,153 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsR4
+import VerifiedCC.Target.OpenTests
+
+/-!
+# A foreign function's own global is private to the environment (PR 21's sixth review)
+
+A GCC unit's `int count; int next(void) { return ++count; }`, linked with
+a unit of ours that calls `next` and declares no `count`: the real call
+changes `count`'s bytes. The source semantics has no block for `count`
+(no unit declares it, `Main.ImageMem`), so the change cannot be a listed
+operation: a listed write there is the environment's contract violation
+(`listed_envBad`). Since the sixth review it is an unlisted change of a
+byte private to the environment (`Open.Private`: `Open.image` makes only
+the objects the interface declares visible, `Iface.declares`), so the
+real execution is a target behaviour with no operation in its trace
+(`next_writes_count`), and the source's return with no operation is not
+a violation (`unlisted_not_envBad`). Before, every object symbol was
+visible, so the target environment could not change `count` unlisted.
+
+* `c_links`: the fixture links; `count_private`: `count`'s bytes are
+  private; `count_declared_visible`: had the units declared `count` (in
+  `F.objs`), they would not be; `count_footprint`: they are still in the
+  loaded image's footprint, which the environment never allocates over;
+* `next_writes_count`: the return of `next` with no listed operation,
+  with `count` incremented, is a step of the open target semantics;
+* `listed_envBad`, `unlisted_not_envBad`: the source side.
+-/
+
+namespace VerifiedCC.Target.ForeignPrivateTests
+
+open VerifiedCC.Target.X64 (byte Saved)
+open VerifiedCC.Target.Link
+
+/-! ### The fixture -/
+
+def callNextI : Instr := .regular .W64 .W64 (.call (.rel (.sub (.label "next") .after_current_instruction)) false) false
+
+/-- Our unit: `main: call next; ret`. -/
+def unitM : Component where
+  foreign := false
+  pieces := [
+    { foreign := false, kind := .text, base := 0x401000,
+      dirs := [⟨.label "main", 0⟩, ⟨.instr callNextI, 5⟩, ⟨.instr LinkTests.retI, 1⟩] }]
+  defs := [{ name := "main", size := 6 }]
+
+/-- The GCC object: `next` in its `.text`, its own `count` in its `.data`. -/
+def libN : Component where
+  foreign := true
+  pieces := [opaquePiece .text 0x401010 16 [("next", 0), (LinkTests.envRetL, 8)],
+    opaquePiece .data 0x403000 4 [("count", 0)]]
+  defs := [{ name := "next", size := 8, arity := some 0 }, { name := LinkTests.envRetL },
+    { name := "count", func := false, size := 4 }]
+
+def cL : Linked := match link [unitM, libN] LinkTests.envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => true | .error _ => false) = true := by
+  decide +kernel
+
+/-- The interface of our unit: it calls `next`, the environment may call
+`main`; it declares no object. -/
+def cF : Open.Iface := { ext := [("next", ⟨[], some 32⟩)], entries := [⟨"main", "main", ⟨[], some 32⟩⟩] }
+
+/-- The same, had our unit declared `int count;`. -/
+def cFdecl : Open.Iface := { cF with objs := [("count", 4, 4)] }
+
+abbrev cI : Open.Image := Open.image cL LinkTests.st cF
+
+/-! ### The target side -/
+
+/-- **`count`'s bytes are private to the environment.** -/
+theorem count_private : ∀ k, k < 4 → Open.Private cI [] (0x403000 + k) := by
+  unfold Open.Private Open.InRanges; decide +kernel
+
+/-- Had our unit declared `count`, its bytes would be visible, not
+private. -/
+theorem count_declared_visible : ¬ Open.Private (Open.image cL LinkTests.st cFdecl) [] 0x403000 := by
+  unfold Open.Private Open.InRanges; decide +kernel
+
+/-- `count` is still in the loaded image's footprint: the environment may
+change it, but never allocates over it. -/
+theorem count_footprint : ∀ k, k < 4 → Open.footprint cL LinkTests.st cF (0x403000 + k) := by
+  unfold Open.footprint Open.InRanges; decide +kernel
+
+/-- The machine data at the return of `next`: `count`'s first byte
+`v + 1`, `rsp` above the return slot. -/
+def nextRet (s : MachineState) (v : BitVec 8) : MachineData :=
+  { s.data with
+    dmem := s.data.dmem.insert (BitVec.ofNat 64 0x403000) (UInt8.ofBitVec (v + 1))
+    regs := { s.data.regs with rsp := s.data.regs.rsp + 8 }
+    df := false }
+
+/-- **The return of `next`, after incrementing its own `count` (its first
+byte `v` here), with no listed operation, is a step of the open target
+semantics.** -/
+theorem next_writes_count (s : MachineState) (ra : BitVec 64) (w : Option Nat) (ctl : List Open.Ctl) (v : BitVec 8)
+    (hv : byte s.data.dmem 0x403000 = some v) :
+    Open.Step cI (.wait s (.ext "next" (Saved.of s.data.regs) ra w :: ctl) [])
+      (some (.extRet (Open.retVal w s.data.regs.rax) []))
+      (.run ⟨nextRet s v, Int64.ofBitVec ra⟩ ctl []) := by
+  have hp := count_private 0 (by decide)
+  refine Open.Step.extRet (d' := nextRet s v)
+    ⟨_, _, fun a => ⟨fun _ => ?_, fun _ hnp => ?_⟩, .nil, OpenTests.scribble_refl _ _ _ _⟩ rfl
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl
+  · show (byte (s.data.dmem.insert (BitVec.ofNat 64 0x403000) (UInt8.ofBitVec (v + 1))) a).isSome = _
+    by_cases ha : a = 0x403000
+    · subst ha; rw [OpenTests.byte_insert_self _ (a := 0x403000) (by decide), hv]; rfl
+    · rw [OpenTests.byte_insert_ne _ (a := 0x403000) (by decide) ha]
+  · show byte (s.data.dmem.insert (BitVec.ofNat 64 0x403000) (UInt8.ofBitVec (v + 1))) a = _
+    by_cases ha : a = 0x403000
+    · subst ha; exact absurd hp hnp
+    · exact OpenTests.byte_insert_ne _ (a := 0x403000) (by decide) ha _
+
+/-! ### The source side -/
+
+open VerifiedCC.C VerifiedCC.C.SemTests
+
+/-- The pending call of `int next(void)`. -/
+def nextFrame : Frame := .pending "next" [] [] intTy (.hole []) .discard .stop SemTests.actA
+
+/-- Listing the write of `count` is the environment's contract violation:
+the source has no object there. -/
+theorem listed_envBad : C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
+    (some (.extRet (some (.mk 32 1)) [.write 0x403000 1])) .envWrong :=
+  .envBad (.inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h))
+
+/-- **The return with no listed operation is no violation**: it steps on,
+and no step on it is `envWrong`. -/
+theorem unlisted_not_envBad :
+    (∃ s', C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
+      (some (.extRet (some (.mk 32 1)) [])) s') ∧
+    ∀ s', C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
+      (some (.extRet (some (.mk 32 1)) [])) s' → s' ≠ .envWrong := by
+  have hof : OfAbiRet L2 Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
+    .val (OfAbi.int (n := 4) (v := 1) (by decide) rfl)
+  refine ⟨⟨_, .extRet (by trivial) .nil hof .here⟩, fun s' h => ?_⟩
+  cases h with
+  | extRet => nofun
+  | envBad hv =>
+    rcases hv with hb | ⟨m₁, hm, hv⟩
+    · cases hb
+    · cases hm
+      rcases hv with hn | hn | ⟨f, args, hist, rt, e, c, k, a, stk', hs, hn⟩
+      · exact absurd rfl (hn _ _ _ _ _ _ _ _ _)
+      · exact absurd trivial hn
+      · cases hs; exact absurd ⟨_, _, hof⟩ hn
+
+end VerifiedCC.Target.ForeignPrivateTests

@@ -304,8 +304,13 @@ its boundary assumes of the other code in the process:
   is not used.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
-  our units' pieces, the extent of every object symbol, and its live
-  allocations); it may map and unmap private bytes. Every other change is
+  our units' pieces, the extent of every object symbol our units declare,
+  and its live allocations); it may map and unmap private bytes. A
+  foreign object no unit declares (a GCC unit's own `count`, which its
+  `next()` increments) is private, so the environment changes it
+  unlisted (PR 21's sixth review); it stays in the loaded image's
+  footprint (`Open.footprint`, every object symbol's extent), which the
+  environment never allocates over. Every other change is
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped

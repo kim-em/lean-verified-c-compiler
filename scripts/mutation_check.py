@@ -4245,6 +4245,31 @@ MUTATIONS += [
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "id_loaded")),
 ]
 
+# PR 21's sixth review (lane R6): a foreign object no unit declares is
+# private to the environment (Open.image's visible ranges are our pieces
+# and the declared objects), so a foreign function may change it unlisted.
+MUTATIONS += [
+    dict(id="r6-visible-all-objects",
+         what="Open.image: every object symbol is visible (a foreign function's own global cannot change unlisted)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[("  visible := ourRanges L ++ objRanges L F.declares\n",
+                 "  visible := ourRanges L ++ objRanges L fun _ => true\n")],
+         test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_private")),
+    dict(id="r6-visible-no-decls",
+         what="Open.image: the declared foreign objects are not visible (the environment may change them unlisted)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[("  visible := ourRanges L ++ objRanges L F.declares\n",
+                 "  visible := ourRanges L ++ objRanges L fun _ => false\n")],
+         test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_declared_visible")),
+    dict(id="r6-footprint-decls-only",
+         what="Open.footprint: only the declared objects are reserved (the environment may allocate over a foreign-only global)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[("    InRanges (ourRanges L ++ objRanges L fun _ => true) x\n",
+                 "    InRanges (image L st _F).visible x\n")],
+         test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]
