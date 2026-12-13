@@ -166,6 +166,18 @@ the target of its simulation).
   its environment steps and contract checks reused, not restated. The
   symbols of `us` are those of the C units in the same order, so the
   startup memory is the same `C.InitMem`.
+* **Symbol numbering (one order for the whole chain).** Block `i` of
+  every startup memory is symbol `i` of `C.Linked.syms`: for each unit in
+  order, its globals in the frontend's order, then its functions
+  (declarations and definitions mixed) in the frontend's order, each
+  symbol at its first occurrence (`dedup` of `unitSyms`). `Lc` carries
+  this order from the C units (lane A), and `Cfg` keeps `Lc`'s (lane B:
+  `Cfg.syms` must not renumber, e.g. globals, then declared, then
+  defined functions), so "equal memories" in `Lower.Match` and in the
+  linearisation's relation is literal equality of `C.Mem`, with the same
+  `C.InitMem (srcOf units)` at both ends. The bridge (lane C) and
+  emission (lane E) map symbols to addresses by name, so they do not
+  depend on the order.
 * **Relation.** `Lower.Match i (t : Lc.State) (s : C.State)`: equal
   memories; the Lc continuation is the lowering of the C continuation's
   remaining statements and of the part of the current full expression
@@ -200,9 +212,15 @@ the target of its simulation).
 * **What it does.** One `Cfg` block per straight-line run; `ite` →
   `branch`; `loop` → back edge; `exit n` → `jump` to the continuation of
   the `n+1`-th enclosing construct, preceded by `free` of every scope it
-  leaves; `scope ss s` → `alloc` of each slot, `s`, `free ss` on every
-  exit; `ret` preceded by `free` of every open scope. No block
-  parameters. Structurally recursive.
+  leaves; `scope ss s` → one `alloc ss` (the instruction takes the list of
+  the scope's slots), `s`, `free ss` on every exit except a return; `ret`
+  is not preceded by `free`: the return itself frees every live slot of
+  the activation, *after* converting the return value (as the C
+  semantics' `retOut` converts the value with the activation's objects
+  alive, then frees them). Freeing before `ret` would make returning
+  `&local` to the environment undefined in `Cfg` (the pointer's block
+  dead at the conversion) while it is defined in C (lane B, branch
+  `m3-laneB`). No block parameters. Structurally recursive.
 * **Semantics** (`IR/Cfg/Sem.lean`, lane B): `Cfg.lts (gs : List
   Cfg.Unit) (E : C.EnvSpec)`, the instruction rules shared with `Lc`
   (lane A's `IR/Instr/Sem.lean`); edges transfer their arguments to the
