@@ -43,7 +43,10 @@ distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
 the boundary's addresses and a guard of at least a page, and every object
 our units declare and the foreign components define at least as large as
-their declarations, `Open.objsFit`). Then some initial state `c₀` of the open
+their declarations, `Open.objsFit`); and the environment `E` keeps its
+allocations out of the loaded image (`E.imageArea` covers
+`Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
+our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
 semantics of the source units exists (`C.openInit`: a startup memory
 `m₀`, `C.InitMem`, with the environment in control and the empty trace,
 or undefined behaviour from startup if a static initialiser is undefined,
@@ -140,6 +143,7 @@ def RefinesStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, C.openInit (srcOf units) c₀ ∧
       Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) c₀
 
@@ -153,6 +157,7 @@ def NoStuckStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, C.openInit (srcOf units) c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
@@ -168,6 +173,7 @@ def SafeStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, C.openInit (srcOf units) c₀ → Safe (C.openLTS (srcOf units) E) c₀) →
     ∃ c₀, C.openInit (srcOf units) c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →

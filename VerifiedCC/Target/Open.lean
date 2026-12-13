@@ -428,6 +428,21 @@ structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s�
   boundary : Boundary (image L st F)
   objsFit : Open.objsFit L F = true
 
+/-- **The loaded image's footprint**: the addresses the loaded linked
+program occupies, from the link and the loader alone. The stack with the
+16 bytes below it (`[stackLo - 16, top)`: the System V red zone of the
+environment's frame below the units' stack is not the environment's to
+allocate over while the units run on it), the `.text` hull (`Image.codeLo`,
+`codeHi`: our functions and the foreign functions our units call), our
+pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
+of every object of the symbol table (`Image.visible`: a foreign object our
+units declare lies there, `objsFit`). The statements take an environment
+that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
+docs/C-SEMANTICS.md, *The environment*). -/
+def footprint (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (x : Nat) : Prop :=
+  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+    InRanges (image L st F).visible x
+
 /-! ## The interface of linked C units -/
 
 /-- The label of a symbol of internal linkage `name` of the unit tagged

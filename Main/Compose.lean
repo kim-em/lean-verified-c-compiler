@@ -211,6 +211,26 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {L : Link.Link
     (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq))
     (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact (hp.2.2.2.2.2 q hq).2) G
 
+/-- The bytes the bridge owns under the layout outside the stack (the
+units' defined objects and functions, and every symbol's extent) lie in
+the loaded image's footprint. -/
+def SymsInFootprint (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (L : Link.Linked) (st : Link.Linked.Stack)
+    (F : Open.Iface) : Prop :=
+  ∀ x, Cfg.Owned gs FL x ∨ Bridge.InSym gs FL x → ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top) → Open.footprint L st F x
+
+/-- **`Bridge.ImageAreaOK` from the statements' premise** that the
+environment's image area covers the loaded image's footprint: the stack
+part directly (the layout's stack is the loader's), the rest by
+`SymsInFootprint`. -/
+theorem imageAreaOK_of_footprint {gs : List Cfg.Unit} {E : C.EnvSpec} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {objs : List X64.Obj} (hA : ∀ x, Open.footprint L st F x → E.imageArea x)
+    (hs : SymsInFootprint gs (X64.Emit.layout L objs st) L st F) : Bridge.ImageAreaOK gs E (X64.Emit.layout L objs st) := by
+  intro x hx
+  apply hA
+  by_cases hst : (X64.Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (X64.Emit.layout L objs st).top
+  · exact .inl hst
+  · exact hs x hx hst
+
 /-! ## Initial states -/
 
 /-- A refinement into a state that is undefined behaviour holds: every
@@ -288,7 +308,8 @@ structure Chain where
   /-- `Bridge.correct` (lane C, `Bridge.Correct`, m3-laneC4 with no gap
   premise): its premises are those of `Bridge.Correct`, among them
   `Bridge.ImageAreaOK` (the environment's image area, `C.EnvSpec.imageArea`,
-  covers the memory the bridge owns under the layout: `image_area`). -/
+  covers the memory the bridge owns under the layout:
+  `imageAreaOK_of_footprint`, from the statements' footprint premise). -/
   bridge_correct : ∀ gs E FL m₀ f₀, FL.WF gs → InitRel gs FL m₀ f₀ → Bridge.ImageAreaOK gs E FL →
     Bridge.ProgOk gs → Bridge.FuncSymsUnique gs →
     FreshAllocs gs E m₀ → Refines (flatLts gs FL) (flatInit FL f₀) (cfgLts gs E) (cfgInit m₀)
@@ -335,20 +356,18 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st
-  /-- **The image's area** (lane C4, named, not discharged): the area
-  `E.imageArea` of the environment's specification covers the memory the
-  bridge owns under the layout emission gives the linked image (its
-  stack and the 16 bytes below it, the units' symbols). `E` is any
-  environment in the statements, whose `imageArea` defaults to empty, so
-  this does not follow from the link: the statements are to restrict
-  `E` to environments that set the loaded image aside (a change of the
-  trusted statements, for the human), or the image's area is to be
-  named by the link model. -/
-  image_area : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ (E : C.EnvSpec),
+  /-- **The units' symbols lie in the loaded image's footprint** (lane E,
+  owed: `Open.footprint`; the stack part of `Owned` is proved,
+  `imageAreaOK_of_footprint`). The units' functions lie in the `.text`
+  hull and their defined objects in our pieces (the link's placement,
+  as lane E's `LinkGaps.symsCovered`), a declared foreign object in the
+  symbol table's extent (`objsFit`), a declared foreign function at a
+  label of the `.text` hull. -/
+  syms_in_footprint : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    Bridge.ImageAreaOK (lcs.map linearise) E (X64.Emit.layout L objs st)
+    SymsInFootprint (lcs.map linearise) (X64.Emit.layout L objs st) L st (ifaceOf units)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -359,7 +378,7 @@ structure Chain where
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
-  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hf, hl⟩ hwf hld
+  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hf, hl⟩ hwf hld hA
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
@@ -375,7 +394,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel
-        (c.image_area units lcs objs bases foreign envRet L st s₀ E hp hb hf hl hwf hld) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
+        (imageAreaOK_of_footprint hA (c.syms_in_footprint units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         (c.fresh_allocs lcs E m₀ hp.2.2.2.2.1)).trans <|
       (c.linearise_correct lcs E m₀ hp.2.2.2.2.1).trans
         (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
@@ -424,8 +443,8 @@ theorem ProgressStatement.of_units (h : Progress1Units) : ProgressStatement := b
 
 /-- **Theorem 2' from the chain and source progress.** -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement := by
-  intro E units bases foreign envRet L st s₀ hL hwf hld hin
-  obtain ⟨c₀, hc₀, hr⟩ := c.refines E units bases foreign envRet L st s₀ hL hwf hld
+  intro E units bases foreign envRet L st s₀ hL hwf hld hA hin
+  obtain ⟨c₀, hc₀, hr⟩ := c.refines E units bases foreign envRet L st s₀ hL hwf hld hA
   refine ⟨c₀, hc₀, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
   exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hc₀ tr (h ▸ hbs)⟩
@@ -446,8 +465,8 @@ theorem refines_safe {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {t : τ} 
 
 /-- **The safe-program corollary from Theorem 2.** -/
 theorem safe_of_refines (h : RefinesStatement) : SafeStatement := by
-  intro E units bases foreign envRet L st s₀ hL hwf hld hsafe
-  obtain ⟨c₀, hc₀, hr⟩ := h E units bases foreign envRet L st s₀ hL hwf hld
+  intro E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
+  obtain ⟨c₀, hc₀, hr⟩ := h E units bases foreign envRet L st s₀ hL hwf hld hA
   exact ⟨c₀, hc₀, refines_safe hr (hsafe c₀ hc₀)⟩
 
 /-! ## Totality -/

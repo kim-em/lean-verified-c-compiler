@@ -1357,3 +1357,13 @@ The driver's refusal of `-D`/`-U` of the frontend's feature macros
 (`Driver.reservedMacroArg?`) is not a trusted definition and its string
 functions do not reduce in the kernel; it is tested by `#guard`s in
 `tests/lean/DriverTests.lean` and by `tests/run.sh`.
+
+### Integration round 2, the loaded image's footprint
+
+The footprint the main statements ask the environment's image area to
+cover (decision 12, `Target/Open.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `open-footprint-red` | Target/Open | Open.footprint: the 16 bytes below the stack are not in the footprint | OpenTests `footprint_below_stack` | not measured |
+| `open-footprint-code` | Target/Open | Open.footprint: the `.text` hull is not in the footprint | OpenTests `footprint_code` | not measured |

@@ -845,6 +845,14 @@ environment object a block of the declared size, `C.InitBlock.objEnv`;
 a smaller foreign definition makes the declarations incompatible, C11
 6.2.7p2). `objsFit` is decidable, for a link check to establish.
 
+**The loaded image's footprint** (`Open.footprint L st F`): the
+addresses the loaded program occupies, from the link and the loader
+alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
+`.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
+extent of every object of the symbol table (`Image.visible`). The main
+statements take an environment whose image area (`C.EnvSpec.imageArea`)
+covers it: the environment keeps its allocations out of our image.
+
 **The closed program** (`closedLTS`, the target side of `C.closedLTS`):
 `start s₀` steps silently to the state after the open semantics'
 `callIn` at `main`'s address from `wait s₀ [] []` (the startup code calls

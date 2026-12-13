@@ -1,7 +1,7 @@
 # Constants the statement of VerifiedCC.Main.NoStuckStatement depends on (scripts/StatementDeps.lean).
 # NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).
 # Changes need human review (PLAN.md, *Ground rules*).
-VerifiedCC.Main.NoStuckStatement statement 3cb397cb73490421c7cfabbe1db539fa5e5e92a4cab3a25551f8ad37c98bfde1 Main.Correctness
+VerifiedCC.Main.NoStuckStatement statement 956d9e0cbf1ed9b1e358152640cfd25575b84b5b22ce8947df17f94f1861ae52 Main.Correctness
 Acc inductive 3d0492e67c7046a3e8a6cc8d128724537e7037d5f7f18b13c8577a5b098c70fc Init.WF
 Acc.intro ctor bb9426f3adc105d6ef5bb3108782a258a9fbc3aa4fbad38833f27c6760cd64e3 Init.WF
 Add inductive 4898a6830435628171528f5fc4d72f1b8beb6267a7ff896f69d5a35a76bcb4d3 Init.Prelude
@@ -4493,6 +4493,7 @@ VerifiedCC.Target.Open.bound.match_1 def 78c9be5d77d27e467f8b502d559f92427c27879
 VerifiedCC.Target.Open.entriesOf def 2a6eab0386fa2bc82c43b69aefb1011fc68e4697d69750b8fa93eef49e07a5f8 VerifiedCC.Target.Open
 VerifiedCC.Target.Open.entriesOf.match_1 def 078be6c13f1e852e0ed2ed4eafebce48c7ef15c4af4b405af706054838a5d998 VerifiedCC.Target.Open
 VerifiedCC.Target.Open.extOf def 992875bb50504d2e4967e7e2815225de44f6ab7dee029214630cd48df9a2947b VerifiedCC.Target.Open
+VerifiedCC.Target.Open.footprint def c612d0c28e63575f8ac144a7199aab5a220062216770ff606b3164a5f50098ae VerifiedCC.Target.Open
 VerifiedCC.Target.Open.guardMin def d44f6989d0b8c30010e2fc2e896245f9924d8ac54d366aaf2a0db788cff93f8d VerifiedCC.Target.Open
 VerifiedCC.Target.Open.ifaceOf def b957a001322dc0b4e65e0acc52ef2ffda1b29e0de76124fa409c1fd2d3a5ea58 VerifiedCC.Target.Open
 VerifiedCC.Target.Open.image def 1cc546d9472a1bf989363a5e46e2ab4db73d25abd9b26b0317882f2fa453219e VerifiedCC.Target.Open

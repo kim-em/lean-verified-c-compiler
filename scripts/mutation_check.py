@@ -2635,6 +2635,22 @@ MUTATIONS += [
          hunks=[("(E.contract sym).pre log vs m.envView →", "(E.contract sym).pre log vs m →")],
          test=(CFG_TESTS, "ext_pre_blind")),
 ]
+# --- Integration round 2: the loaded image's footprint (decision 12) ---
+MUTATIONS += [
+    dict(id="open-footprint-red",
+         what="Open.footprint: the 16 bytes below the stack are not in the loaded image's footprint",
+         file=OPEN,
+         hunks=[("  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x",
+                 "  (st.stackLo ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x")],
+         test=(OPEN_TESTS, "footprint_below_stack")),
+    dict(id="open-footprint-code",
+         what="Open.footprint: the .text hull (foreign functions our units call) is not in the footprint",
+         file=OPEN,
+         hunks=[("  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨\n",
+                 "  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨\n")],
+         test=(OPEN_TESTS, "footprint_code")),
+]
+
 # The source directory of the `Tests` library (lakefile.toml): its modules
 # are named from there.
 TESTS_SRC = "tests/lean/"

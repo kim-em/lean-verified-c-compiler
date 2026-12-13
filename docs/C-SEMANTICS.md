@@ -674,7 +674,10 @@ image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
 and those of the environment they declare), fixed at link time and given
-with the environment's contracts. The environment chooses its
+with the environment's contracts. The main theorems assume an
+environment that keeps its allocations out of our image: `E.imageArea`
+covers the loaded image's footprint (`Open.footprint`, a premise of
+`RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
 disjoint from every other object; System V: `mmap` and `brk` never
 return a range already mapped, so never the stack or a loaded segment),
@@ -1091,10 +1094,13 @@ checked for compatibility (*Type compatibility*).
   target. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
   they are the environment's listed operations, unconstrained there.
   The image's area (`EnvSpec.imageArea`, lane C4) is a field of the
-  environment's specification: the target does not produce it, and the
-  composition takes, as a named premise (`Main.Chain.image_area`), that
-  the environment's area covers the memory the bridge owns under the
-  layout (`Bridge.ImageAreaOK`).
+  environment's specification: the target does not produce it. The main
+  theorems assume an environment that keeps its allocations out of our
+  image: their premise `∀ x, Open.footprint L st (ifaceOf units) x →
+  E.imageArea x` (the loaded image's footprint: the stack with the 16
+  bytes below it, the `.text` hull, our pieces and the symbol table's
+  objects), from which the composition gives `Bridge.ImageAreaOK`
+  (`Main.imageAreaOK_of_footprint`).
 * The startup bytes of an explicitly initialised object come from the
   frontend's flattened items alone, which give padding as zero. That is
   exact for the first slice (no padding: *The startup state*), but the

@@ -374,9 +374,10 @@ the target of its simulation).
   which the C semantics allowed since it knows no layout and no stack) is
   closed by the block semantics: such an allocation meets the image's
   area, a contract violation (`Mem.EnvBadOps.allocBad`). Theorem 2
-  takes `E` with `E.imageArea` the loaded image's memory and its stack
-  (or any superset), so `ImageAreaOK` is discharged from the link
-  layout. The former
+  takes `E` with `E.imageArea` covering the loaded image's footprint
+  (`Open.footprint`), so `ImageAreaOK` is discharged from the link
+  layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` owed
+  by lane E). The former
   gaps `IdleAllowed` and `CallInNamesUnambiguous` are closed by the
   block semantics (`Step.envIdleBad`; the call in at an address,
   `CallInTarget`, which the layout gives one function, `findByAddr`).
@@ -607,11 +608,17 @@ internal calls in `srcOf units`: neither trace has them. The link
 premise `hl` contains the unit-tag distinctness (`duplicateLabel`) and
 symbol resolution; `hwf` is the source's linking condition (one
 definition, identical types), a premise on the link configuration.
-`E.imageArea` must contain the loaded image's memory and its stack
-(`st`), a premise on `E` (TODO: state it as `harea` once the image's
-occupied addresses have a name in the link model): the environment
-allocates outside the loaded program (`EnvSpec.imageArea`), and an
-allocation inside it is the environment's violation.
+`E.imageArea` must contain the loaded image's footprint, a premise on
+`E` of all three statements (decision 12, option a: `∀ x,
+Open.footprint L st (ifaceOf units) x → E.imageArea x`; the footprint is
+the stack with the 16 bytes below it, the `.text` hull, our pieces of
+every kind and the symbol table's objects, `Target/Open.lean`): the
+theorems assume an environment that keeps its allocations out of our
+image (`EnvSpec.imageArea`), and an allocation inside it is the
+environment's violation. The composition discharges `ImageAreaOK` from
+it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
+symbols through the chain's `syms_in_footprint` field, lane E's
+placement, owed).
 
 **Theorem 2' (no unexpected stuck states).** Under the premises of
 Theorem 2 and `∀ p ∈ units, Slice1.InSlice1 p`: the same `m₀`, and every
