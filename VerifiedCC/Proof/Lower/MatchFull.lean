@@ -89,10 +89,13 @@ inductive FullR (G : Cfg.Ctx) : SCtx → C.ExprCont → C.Cont → Option AExpr 
   | ret {X k r n L B} : LowK X k L B → FullR G X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
   (whose block is `b`): its address, then the initialising store
-  (`Instr.init`). -/
-  | init {X b off ty k s t al v n co addr n₁ L B} : G.slot s = some b → styOf? X.E.T ty.ty = some t →
-      C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ → LowK X k L B →
-      FullR G X (.init b off ty) k (some ⟨t, v⟩) n (co ++ [.instr (.init addr v al)] ++ L) B
+  (`Instr.init`), then the object's remaining initialisation steps, in
+  the same slot (`LowIs`), and the continuation. -/
+  | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
+      styOf? X.E.T ty.ty = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
+      LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B →
+      FullR G X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
+        (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
 
 /-! ### Truth values -/
 

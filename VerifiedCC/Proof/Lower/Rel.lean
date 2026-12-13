@@ -28,7 +28,11 @@ target's stuttering steps decrease):
   the `Lc` state runs (`cfg`), then the lowered C continuation (`LowK`);
   or the `Lc` code has already left the `block` around a loop's body
   that C has just ended (`StR.ahead`, after `loopWhile_skipBlock` and
-  `continue_step`);
+  `continue_step`); or C runs the remaining initialisation steps of an
+  object, in the slot whose instance is its block (`StR.init`), possibly
+  with the lowered stores of a zero initialisation C has already made
+  still to run (`StR.zero`, `ZeroRun`: the memories differ until they
+  have run);
 * full expressions: the expression match (`EMatch.cur`, a parameter: see
   `Frame.lean`) of the code still to run for the expression, its use and
   the C continuation;
@@ -40,7 +44,7 @@ In each, the activations are related (`ActR`), the stacks (`StkR`), the
 destinations of the `Lc` stack's calls fit their results (`DstChain`:
 an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
-top), and the memories are equal but for `extDefs` (`MemEq`). The trace logs are
+top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
@@ -63,13 +67,42 @@ open VerifiedCC.Sem VerifiedCC.C.Mem
 
 /-! ### Statements -/
 
-/-- C at statement `s` with continuation `k`, `Lc` at `S` with
-continuation `K`, both of a function lowered in context `X`. -/
-inductive StR (X : SCtx) : Ast.Stmt → C.Cont → St → Lc.Cont → Prop
+/-- **A run of zero stores that cannot go wrong.** The lowered code
+`rem`, a list of instructions other than calls, run in the evaluation
+context `G` from the temporaries `ρ` and the memory `mL`: each has a
+step, and every step leads to a run of the rest; at the end, the memory
+is `mC` but for `extDefs`. The zero initialisation of a subobject is one
+C step (`C.Step.initZero`) and several stores of the lowered code
+(`ZeroR`); C takes its step first, and the lowered stores catch up
+(`StR.zero`). -/
+inductive ZeroRun (G : Cfg.Ctx) : Cfg.Temps → C.Mem → List St → C.Mem → Prop
+  | done {ρ mL mC} : MemEq mC mL → ZeroRun G ρ mL [] mC
+  | step {ρ mL i rest mC} : Cfg.isCall i = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
+      (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → ZeroRun G ρ' mL' rest mC) → ZeroRun G ρ mL (.instr i :: rest) mC
+
+/-- C at statement `s` with continuation `k` and memory `m`, `Lc` at `S`
+with continuation `K` and memory `m'`, both of a function lowered in
+context `X`; `G` and `ρ` are the `Lc` activation's evaluation context
+and temporaries. -/
+inductive StR (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Ast.Stmt → C.Cont → C.Mem → St → Lc.Cont → C.Mem → Prop
   /-- `S` in `K` runs the lowering of `s`, then the lowered `k`. -/
-  | run {s k n S₀ n' L B S K} : LowS X s n S₀ n' → LowK X k L B → cfg S K = (flatS S₀ ++ L, B) → StR X s k S K
-  /-- C has ended a loop's body; `Lc` has left the `block` around it. -/
-  | ahead {k K₀ S K} : LowK X k [] (.block K₀) → cfg S K = ([], K₀) → StR X .null k S K
+  | run {s k m n S₀ n' L B S K m'} : LowS X s n S₀ n' → LowK X k L B → cfg S K = (flatS S₀ ++ L, B) →
+      MemEq m m' → StR G ρ X s k m S K m'
+  /-- C has ended a loop's body; `Lc` has left the `block` around it
+  (`K₀`, `loopWhile_skipBlock`, `continue_step`). -/
+  | ahead {k m K₀ S K m'} : LowK X k [] (.block K₀) → cfg S K = kflat K₀ → MemEq m m' →
+      StR G ρ X .null k m S K m'
+  /-- The remaining initialisation steps of the object of slot `s`, whose
+  current instance is `b`, then the continuation. -/
+  | init {b ty steps k m s n sts n₁ L B S K m'} : G.slot s = some b → LowIs X s ty steps n sts n₁ →
+      LowK X k L B → cfg S K = (sts.flatMap flatS ++ L, B) → MemEq m m' →
+      StR G ρ X .null (.initRest b ty steps k) m S K m'
+  /-- C has zero-initialised a subobject (`C.Step.initZero`); the lowered
+  code still runs the rest `rem` of its stores, which reach C's memory
+  (`ZeroRun`), then the remaining steps. -/
+  | zero {b ty steps k m s n sts n₁ L B rem S K m'} : G.slot s = some b → LowIs X s ty steps n sts n₁ →
+      LowK X k L B → cfg S K = (rem ++ sts.flatMap flatS ++ L, B) → ZeroRun G ρ m' rem m →
+      StR G ρ X .null (.initRest b ty steps k) m S K m'
 
 /-! ### States -/
 
@@ -91,8 +124,8 @@ variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
 /-- **The match of states.** -/
 inductive MS : Nat → Lc.State → C.State → Prop
   | stmt {i s k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → StR X s k S K → meas S K ≤ i →
-      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → StR (a'.ctx us) a'.temps X s k m S K m' → meas S K ≤ i →
+      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
   | expr {i e c k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m m' (cfg S K).1 (cfg S K).2 a' →
       meas S K ≤ i →
