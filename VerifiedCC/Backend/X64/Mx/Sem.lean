@@ -422,12 +422,12 @@ with call stack `stk`, memory `m` and stack pointer `sp`: a return to a
 pending external call or a call in whose first impermissible operation
 touches reserved, read-only or unmapped bytes, or whose values do not
 have the expected widths; or a call in of a function the units do not
-define; or an `exit` or `abort` whose operations are impermissible. -/
+define, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧
       (EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ resultFits r v = false))
   | .callIn f args ops =>
-      EnvRespBad P FL stk sp m h ops ∨ findByName P f = none ∨
+      EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ findByName P f = none) ∨
         ∃ u fn m', findByName P f = some (u, fn) ∧ EnvResp P FL stk sp m h ops m' ∧
           argsFit fn.params args = false
   | .exit _ ops | .abort ops => EnvRespBad P FL stk sp m h ops

@@ -297,10 +297,12 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
             · exact .inl hr'
     | .callIn f args ops, hw =>
       refine ⟨hn, ?_⟩
-      rcases hw with hbad | hnone | ⟨u, fn', m', hfd, hr, hfit⟩
+      rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
       · exact .inl (respBad_widen hs hbad)
       · rw [findByName_select, Option.map_eq_none_iff] at hnone
-        exact .inr (.inl hnone)
+        rcases resp_widen hs hr with hr' | hr'
+        · exact .inr (.inl ⟨m', hr', hnone⟩)
+        · exact .inl hr'
       · obtain ⟨fn, hfd', rfl⟩ := findByName_sel hfd
         rcases resp_widen hs hr with hr' | hr'
         · refine .inr (.inr ⟨u, fn, m', hfd', hr', ?_⟩)

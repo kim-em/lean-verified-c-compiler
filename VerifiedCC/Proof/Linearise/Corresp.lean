@@ -22,6 +22,12 @@ open VerifiedCC.IR VerifiedCC.C
 
 variable {us : List Lc.Unit}
 
+/-- **Linearisation preserves well-formedness**: `Lc.Ok q → Cfg.Ok
+(linearise q)` (lane A's `Lc.Ok q → Linearise.Pre q` with
+`Linearise.ok_of_pre`). -/
+theorem ok {q : Lc.Unit} (h : Lc.Ok q) : Cfg.Ok (linearise q) :=
+  ok_of_pre q (Proof.Lower.pre_of_ok h)
+
 /-! ### Symbols and functions -/
 
 /-- **The linearised units have the `Lc` units' symbols, in the same
@@ -72,7 +78,8 @@ theorem lineariseFunc_spec {f : Lc.Func} (h : f.check = true) :
 theorem stmtOK_body {f : Lc.Func} (h : f.check = true) : StmtOK (lineariseFunc f) [] f.body := by
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, hc⟩ := h
-  exact ⟨hc, (List.nodup_append.mp hnd).2.1, by simp [scopeSlots]⟩
+  refine ⟨hc, (List.nodup_append.mp hnd).2.1, by simp [scopeSlots], fun x hx hp => ?_⟩
+  exact (List.nodup_append.mp hnd).2.2 x hp x hx rfl
 
 /-! ### Slots -/
 
@@ -118,6 +125,34 @@ theorem allocSlots_slots {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls σ m
     · rw [h2 x (fun h => hx (List.mem_cons_of_mem _ h))]
       have : x ≠ s := fun e => hx (e ▸ List.mem_cons_self ..)
       simp [Slots.bind, this]
+
+theorem bindParams_other {decls σ m ps vs σ' m' bs} (h : IR.BindParams decls σ m ps vs σ' m' bs) :
+    ∀ x, x ∉ ps.map (·.1) → σ' x = σ x := by
+  induction h with
+  | nil => exact fun _ _ => rfl
+  | @cons σ₀ m₀ s t ps₀ v vs₀ d m₂ σ₁ m₁ bs₀ _ _ _ _ ih =>
+    intro x hx
+    simp only [List.map_cons, List.mem_cons, not_or] at hx
+    rw [ih x hx.2]
+    simp [Slots.bind, hx.1]
+
+/-- Binding distinct parameters makes each parameter's instance its new
+block. -/
+theorem bindParams_slots {decls σ m ps vs σ' m' bs} (h : IR.BindParams decls σ m ps vs σ' m' bs) :
+    (ps.map (·.1)).Nodup → (ps.map (·.1)).map σ' = bs.map some := by
+  induction h with
+  | nil => exact fun _ => rfl
+  | @cons σ₀ m₀ s t ps₀ v vs₀ d m₂ σ₁ m₁ bs₀ _ _ _ hb ih =>
+    intro hn
+    simp only [List.map_cons, List.nodup_cons] at hn
+    simp only [List.map_cons, ih hn.2, List.cons.injEq, and_true]
+    rw [bindParams_other hb s hn.1]; simp [Slots.bind]
+
+/-- The parameters of a well-formed function are distinct. -/
+theorem params_nodup {f : Lc.Func} (h : f.check = true) : (f.params.map (·.1)).Nodup := by
+  simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, -⟩ := h
+  exact (List.nodup_append.mp hnd).1
 
 theorem filterMap_of_map {σ : Slots} : ∀ {ss : List SlotId} {bs : List BlockId}, ss.map σ = bs.map some →
     ss.filterMap σ = bs

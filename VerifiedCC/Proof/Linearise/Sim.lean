@@ -72,25 +72,25 @@ variable {us : List Lc.Unit} {E : EnvSpec}
 
 /-- What a `Cfg` step from a related state needs (`BSim.step`). -/
 def Goal (us : List Lc.Unit) (E : EnvSpec) (i : Nat) (s : Lc.State) (l : Option Event) (c : Cfg.State) : Prop :=
-  SilentBad (Lc.lts us E) s ∨
+  (SilentBad (Lc.lts us E) s ∧ (c = .wrong ∨ c = .envWrong)) ∨
     ∃ i' s', Rel i' c s' ∧ (Plus (Lc.lts us E) s l.toList s' ∨ (Star (Lc.lts us E) s l.toList s' ∧ i' < i))
 
 theorem Goal.pre {i i' : Nat} {s s₁ : Lc.State} {l c} (h : Lc.Step us E s none s₁) (g : Goal us E i' s₁ l c) :
     Goal us E i s l c := by
-  rcases g with ⟨s', h1, h2⟩ | ⟨j, s', hr, h' | ⟨h', -⟩⟩
-  · exact .inl ⟨s', Star.step (l := none) h h1, h2⟩
+  rcases g with ⟨⟨s', h1, h2⟩, hc⟩ | ⟨j, s', hr, h' | ⟨h', -⟩⟩
+  · exact .inl ⟨⟨s', Star.step (l := none) h h1, h2⟩, hc⟩
   · exact .inr ⟨j, s', hr, .inl (plus_cons h h'.star)⟩
   · exact .inr ⟨j, s', hr, .inl (plus_cons h h')⟩
 
 theorem Goal.pre_star {i : Nat} {s s₁ : Lc.State} {l c} (h : Star (Lc.lts us E) s [] s₁) (g : Goal us E i s₁ l c) :
     Goal us E i s l c := by
-  rcases g with ⟨s', h1, h2⟩ | ⟨j, s', hr, h' | ⟨h', hj⟩⟩
-  · exact .inl ⟨s', by simpa using h.trans h1, h2⟩
+  rcases g with ⟨⟨s', h1, h2⟩, hc⟩ | ⟨j, s', hr, h' | ⟨h', hj⟩⟩
+  · exact .inl ⟨⟨s', by simpa using h.trans h1, h2⟩, hc⟩
   · exact .inr ⟨j, s', hr, .inl (by simpa using h.trans_plus h')⟩
   · exact .inr ⟨j, s', hr, .inr ⟨by simpa using h.trans h', hj⟩⟩
 
-theorem Goal.bad {i : Nat} {s : Lc.State} {l c} (h : Lc.Step us E s none .wrong) : Goal us E i s l c :=
-  .inl ⟨_, Star.single (l := none) h, .inl trivial⟩
+theorem Goal.bad {i : Nat} {s : Lc.State} {l} (h : Lc.Step us E s none .wrong) : Goal us E i s l .wrong :=
+  .inl ⟨⟨_, Star.single (l := none) h, .inl trivial⟩, .inl rfl⟩
 
 theorem Goal.step {i i' : Nat} {s s' : Lc.State} {l c} (hr : Rel i' c s') (h : Lc.Step us E s l s') :
     Goal us E i s l c := .inr ⟨i', s', hr, .inl (plus_one h)⟩
@@ -234,7 +234,8 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
     have hr := Rel.run (t := (go lf.body [] ([], .ret none) ⟨0, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (stk := .internal dst body term (cact a k.scopes) :: stk)
       (stk' := .internal dst k a :: stk') (m := m') (env := []) hlf
-      ⟨_, _, .top, stmtOK_body hlf, hbuilt, rfl⟩ (Suffix.blk hentry) (.cons (.internal hck hk hsuf) hs)
+      ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h10) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
+      (Suffix.blk hentry) (.cons (.internal hck hk hsuf) hs)
     have hc : cact { Lc.Act.start u lf with slots := σ } (Lc.Cont.scope bs .stop).scopes =
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
     rw [hc] at hr
@@ -314,7 +315,7 @@ theorem step_ret {X : Lc.State} {a : Lc.Act} {stk : List Cfg.Frame} {stk' : List
     rintro ⟨m₁', x, hT'⟩
     obtain ⟨m₁, hT, -⟩ := hB _ _ hT'
     exact hno ⟨m₁, x, hT⟩
-  | retUB hv => exact .inl (hXn hv)
+  | retUB hv => exact .inl ⟨hXn hv, .inl rfl⟩
 
 end VerifiedCC.Compile.Linearise
 
@@ -538,7 +539,8 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
       | @alloc _ _ _ _ _ _ σ' m' bs hA =>
         have hA' := allocSlots_iff.1 hA
         obtain ⟨hm, hout⟩ := allocSlots_slots hA' hnd
-        have hk' := KI.scope (hk.slots fun x hx => hout x fun h => hdisj x h hx) hm
+        have hk' := KI.scope (hk.slots (fun x hx => hout x fun h => hdisj x h hx)
+          (fun x hx => hout x fun h => hs.par x (by simp [Lc.Stmt.binders, h]) hx)) hm
         exact Goal.step (Rel.run (a := { a with slots := σ' }) (k := .scope bs k) hck ⟨_, st, hk', hsb, hb, rfl⟩
           hsuf.tail hstk) (.scope hA')
       | allocUB hd hno =>

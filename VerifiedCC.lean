@@ -134,6 +134,7 @@ import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
+import VerifiedCC.Proof.Linearise.Fresh
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.MatchCont
@@ -163,3 +164,16 @@ import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Progress.ScopeTests
 import VerifiedCC.Proof.CStep.Placed
+import VerifiedCC.Bridge.Inv
+import VerifiedCC.Bridge.Correct
+import VerifiedCC.Bridge.StepCases
+import VerifiedCC.Bridge.Start
+import VerifiedCC.Bridge.TermLemmas
+import VerifiedCC.Bridge.StepTerm
+import VerifiedCC.Bridge.StepSlot
+import VerifiedCC.Bridge.CallLemmas
+import VerifiedCC.Bridge.StepCall
+import VerifiedCC.Bridge.RetTyped
+import VerifiedCC.Bridge.StepWait
+import VerifiedCC.Bridge.Main
+import VerifiedCC.Bridge.LiveOwner

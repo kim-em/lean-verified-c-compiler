@@ -266,6 +266,22 @@ the target of its simulation).
   (`catchup`, `retnorm`); the index is 1 at a bare jump and 0 otherwise,
   bounding the one `Cfg` step with no `Lc` step (a jump in front of an
   `if` arm or after an `exit`'s `free`). No fuel.
+  Every `Cfg` step from a related state reaches a related state (where
+  `Lc` goes wrong first, the step goes wrong or the environment breaks
+  its contract, related to themselves), so every reachable state is
+  related (`Linearise.reach`).
+* **Facts for the later passes** (proved). `Linearise.ok : Lc.Ok q →
+  Cfg.Ok (linearise q)` (`Proof/Linearise/Corresp.lean`).
+  `Linearise.freshAllocs : (∀ U ∈ us, Lc.Ok U) → ∀ E m₀,
+  Bridge.FreshAllocs' (us.map linearise) E m₀`
+  (`Proof/Linearise/Fresh.lean`): an `alloc ss` of the linearised code
+  allocates distinct slots, none with a live instance. From `reach`, an
+  `alloc ss` is a scope of the body under the related enclosing scopes,
+  its slots none of theirs nor a parameter (`StmtOK`), and the live
+  instances are those of the enclosing scopes and the parameters (`KI`);
+  and in every reachable state distinct slots have distinct instances,
+  all below the memory's next block (`SV`, a property of the block
+  semantics alone).
 * **Totality.** `Linearise.ok_of_pre` (proved): `Linearise.Pre q → Cfg.Ok
   (linearise q)`, and with lane A's `pre_of_ok`, `Lc.Ok q → Cfg.Ok
   (linearise q)`; `Cfg.check` decides `Cfg.Ok` (`check_iff`).
@@ -312,10 +328,24 @@ the target of its simulation).
   offsets instead of objects carved by `scope`; several units and linked
   globals; `exit`, `abort` and the environment's silent step; ABI-width
   event values.
-* **Statement.** `Bridge.correct` *(to prove)*: for every `FL` with
-  `FL.WF gs` and initial memories with `Bridge.InitRel gs FL m₀ f₀`,
+* **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
+  every `FL` with `FL.WF gs` and initial memories with
+  `Bridge.InitRel gs FL m₀ f₀`, for units with `ProgOk gs`,
+  `FuncSymsUnique gs` and `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
-  (.wait [] m₀)`. And `Bridge.init` *(to prove)*: a loaded linked image
+  (.wait [] m₀)`. `Bridge.correct` (`Bridge/Main.lean`) proves it given
+  the open semantic gaps (`EnvAllocOwnedBad`, `IdleAllowed`,
+  `CallInNamesUnambiguous`); `FreshAllocs'` holds of linearised units
+  (`Linearise.freshAllocs`) and is discharged at composition. Its
+  invariant records the environment's live allocations in the flat
+  heap and keeps every other live object in the stack or a symbol's
+  extent (`HeapInv`), so no live object is private to the environment
+  and its unlisted changes (`Flat.Scribble`) keep the memory relation.
+  `Bridge.init` (`Bridge/Start.lean`) proves
+  `InitRel` from a start memory (`StartMem`: its blocks are of their
+  symbols' sizes and none is the environment's allocation) and a data image
+  (`DataImage`: the loaded bytes are C's initial bytes), parametric in
+  the image. Still to do: a loaded linked image
   (`LinkLoaded L st s₀`) of the emitted units, with linking well formed
   on the source (`C.Linked.WF`), has some `m₀` with `C.InitMem
   (srcOf units) m₀` and `InitRel gs FL m₀ (flatOf s₀)` (it uses lane E's

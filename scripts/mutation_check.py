@@ -1638,6 +1638,15 @@ MUTATIONS += [
          test=("VerifiedCC/Bridge/FlatTests.lean", "exit_read_reserved_bad")),
 ]
 
+# --- Milestone 3, lane C2: a call into an unknown name checks the operations first ---
+MUTATIONS += [
+    dict(id="flat-callin-unknown-ops-unchecked",
+         what="Flat.EnvWrong: a call into an unknown name is a violation whatever the operations",
+         file="VerifiedCC/IR/Cfg/Flat.lean",
+         hunks=[("(∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByName gs f = none) ∨", "findByName gs f = none ∨")],
+         test=("VerifiedCC/Bridge/FlatTests.lean", "callIn_unknown_impossible")),
+]
+
 
 # --- Milestone 3, lane D ---
 MX_SEM = "VerifiedCC/Backend/X64/Mx/Sem.lean"
@@ -1884,6 +1893,15 @@ MUTATIONS += [
          file=MX_SEM,
          hunks=[("(some (.retOut (some (.mk (width t).n y))))", "(some (.retOut (some (.mk (width t).n (y &&& 0)))))")],
          test=(MX_TESTS, "retOut_heap")),
+]
+
+# --- Milestone 3, lane C3: Mx's call into an unknown name checks the operations first (as Flat) ---
+MUTATIONS += [
+    dict(id="mx-callin-unknown-ops-unchecked",
+         what="Mx.EnvWrong: a call into an unknown name is a violation whatever the operations",
+         file=MX_SEM,
+         hunks=[("(∃ m', EnvResp P FL stk sp m h ops m' ∧ findByName P f = none) ∨", "findByName P f = none ∨")],
+         test=(MX_TESTS, "callIn_unknown_impossible")),
 ]
 
 

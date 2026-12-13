@@ -19,16 +19,36 @@ revealed is the units'. `genv` is the block of each symbol in the block
 semantics of `Cfg` (the startup memory has one block per symbol,
 `C.InitMem.blocks`).
 
-`Bridge.correct` (owed) is to state, for `FL.WF gs`,
-`InitRel genv gs FL m₀ f₀ → Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)
-(Cfg.lts gs E) (.wait [] m₀)`, and `Bridge.init` (owed) that a loaded
-image of the emitted units has such an `m₀`; both wait for `Cfg.lts`
-(lane B) and `Emit.data` (lane E).
+`Bridge.Correct` (`Bridge/Correct.lean`) is stated from `InitRel`, and
+`Bridge.init` (`Bridge/Start.lean`) establishes it from a startup memory
+of the units' shape and the loaded data image.
 -/
 
 namespace VerifiedCC.Bridge
 
 open C Flat IR.Cfg
+
+/-- The block of each symbol: its index among the units' symbols (the
+blocks `Cfg.resolve` names). -/
+def genvOf (gs : List IR.Cfg.Unit) (s : C.Sym) : Option BlockId :=
+  if s ∈ IR.Cfg.syms gs then some ((IR.Cfg.syms gs).idxOf s) else none
+
+theorem resolve_eq_genvOf (gs : List IR.Cfg.Unit) (u : Nat) (r : IR.SymRef) :
+    IR.Cfg.resolve gs u r = genvOf gs (IR.Cfg.symOfRef u r) := rfl
+
+/-- What a function block says about its symbol: defined by unit `u` as
+`fn` (`some u`), or the environment's (`none`). -/
+def FunKindOK (gs : List IR.Cfg.Unit) (s : C.Sym) : Option Nat → String → Prop
+  | some u, x => ∃ fn, findDef gs s = some (u, fn) ∧ funcIn gs u x = some fn
+  | none, x => findDef gs s = none ∧ s.unit = none ∧ s.name = x
+
+/-- Function blocks are the blocks (`genv`) of the units' function
+symbols, alive, not the environment's allocations, at their symbols'
+addresses, and say whether a unit defines the function. -/
+def FunInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
+  ∀ b blk uo x, m.blocks b = some blk → blk.kind = .function uo x →
+    blk.alive = true ∧ blk.owner ≠ .envHeap ∧ ∃ s, genv s = some b ∧ ta b = FL.symAddr s ∧
+      isFuncSym gs s = true ∧ FunKindOK gs s uo x
 
 /-- The relation between startup memories, for a given target placement. -/
 structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA)
@@ -50,6 +70,13 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   blocks are not writable). -/
   readOnly : ∀ b blk a i, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
     blk.isWritable = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
+  /-- Function blocks are the units' function symbols' blocks. -/
+  funcs : FunInv genv gs FL ta m₀
+  /-- Every block is of its symbol's size in the layout's list (so it lies
+  in the symbol's extent, which is not private to the environment). -/
+  symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ symsOf gs
+  /-- No block is an allocation of the environment yet. -/
+  notHeap : ∀ b blk, m₀.blocks b = some blk → blk.owner ≠ .envHeap
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)
