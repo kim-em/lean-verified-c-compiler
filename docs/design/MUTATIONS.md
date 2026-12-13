@@ -58,6 +58,16 @@ commands, so two kinds of line end a span:
   named theorem used to stay in its span, so an error there was
   `KILLED` instead of `ELSEWHERE`).
 
+A line is judged by its first token after any leading plain block
+comments (nested, possibly several, possibly closing on a later line),
+as if that token began the line: in column 0 if the line where the
+comments began does, indented otherwise. So `/- note -/ opaque other`
+ends the span (twenty-third review: before it, such a line was read as a
+comment, a continuation, and an error in `other` was `KILLED`); a line
+that is only comments continues it. A span that runs into a block
+comment (or string) never closed by the end of the file has no
+determinable end and is refused like an ambiguous line.
+
 An indented line that may start either a command or a part of the
 declaration (`open ... in` and `set_option ... in`, which are also
 tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
@@ -72,8 +82,9 @@ declaration, whatever it is, is thus never attributed to the named test.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
 classifier (an `opaque` after the named theorem, in column 0 and
 indented; every kind of command, in column 0 and indented; the
-continuations, comments and strings; the refused ambiguous lines and
-duplicate names) and the private copies (a symlinked `.lake/build`, a
+continuations, comments and strings; commands, continuations and
+ambiguous tokens after leading block comments; the refused ambiguous
+lines, duplicate names and unterminated comments) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module

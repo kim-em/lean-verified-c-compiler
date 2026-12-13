@@ -155,6 +155,44 @@ try:
           span("/-\ntheorem t : True := trivial\n-/\n") is None)
     check("a test at the end of the file spans to the end", span(body) == (1, 4))
 
+    # --- Leading block comments (review 23): a line is judged by its
+    #     first token after them, so `/- note -/ opaque other` ends the
+    #     span; nested and several comments, and ones closing on a later
+    #     line, are skipped first.
+    lead = ["/- note -/ opaque other : Nat := 0", "/- a -/ /- b -/ opaque o : Nat",
+            "/- a /- nested -/ still -/ opaque o : Nat", "/- n -/ someFutureCommand x",
+            "/- n -/ /-- doc -/", "/- n -/ @[simp] theorem s : True := trivial",
+            "/- n -/\topaque o : Nat", "/- multi\nline -/ opaque o : Nat",
+            "/- multi /- nested\n-/ still\n -/ opaque o : Nat",
+            "  /- n -/ opaque o : Nat", "  /- multi\n  -/ opaque o : Nat"]
+    # (A multi-line comment's earlier lines stay in the span; the span
+    # ends at the line holding the token, where its errors are reported.)
+    bad = [c for c in lead if span(body + c + "\n") != (1, 3 + c.count("\n"))]
+    check("a command after leading block comments ends the span", bad == [])
+    lcont = ["/- n -/ -- a line comment", "/- n -/", "/- n -/ | 0 => 0", "/- a -/ /- b -/",
+             "  /- n -/ trivial", "/- multi\nline -/", "  /- multi\n -/ simp"]
+    bad = [c for c in lcont if span(body + c + "\nopaque o : Nat\n")
+           != (1, 3 + c.count("\n") + 1)]
+    check("a continuation after leading block comments continues the span", bad == [])
+    bad = [c for c in ["/- n -/ open Nat in", "/- a -/ /- b -/ #guard 1 = 1", "/- n -/ @[simp]"]
+           if not refused(body + "  " + c + "\n  trivial\n")]
+    check("an ambiguous token after leading block comments is refused", bad == [])
+    check("a test after a leading block comment is found",
+          span("/- c -/ theorem t : True := trivial\nopaque o : Nat\n") == (1, 2))
+    check("a second declaration after a leading block comment is refused",
+          refused(body + "/- c -/ theorem t : True := trivial\n"))
+    check("a span running into an unterminated block comment is refused",
+          refused(body + "/- never closed\nopaque o : Nat\n"))
+    with open(os.path.join(work, "T", "L.lean"), "w", encoding="utf-8") as f:
+        f.write(body + "/- note -/ opaque other : Nat := 0\n")
+    ml = dict(test=("T/L.lean", "t"))
+    st, _ = mc.classify(work, ml, 1, "error: T/L.lean:3:18: failed\n")
+    check("an error in an opaque after a leading comment is ELSEWHERE", st == "ELSEWHERE")
+    with open(os.path.join(work, "T", "U.lean"), "w", encoding="utf-8") as f:
+        f.write(body + "/- never closed\nopaque o : Nat\n")
+    st, _ = mc.classify(work, dict(test=("T/U.lean", "t")), 1, "error: T/U.lean:2:2: failed\n")
+    check("classify reports a span into an unterminated comment as NOSPAN", st == "NOSPAN")
+
     # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
     #     is copied through, so writing into the copy leaves it intact.
     shared = os.path.join(work, "shared-build")
