@@ -789,11 +789,14 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (symLabel (E.opts a.unit) f)) false) false))
     (hc : E.I.base.exe.program[jc]? = some ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩)
     (hpc : t.pc = E.I.base.exe.addrOf jc)
-    (hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (symLabel (E.opts a.unit) f)))).toBitVec = contAddr E a l k)
+    (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.call f args ret))
     (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data)
     (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) :
     Ev (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
+  have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (symLabel (E.opts a.unit) f)))).toBitVec =
+      contAddr E a l k := by
+    unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
   have hok := hst.rest.frameOK
   have hin := hok.frameIn
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
@@ -891,5 +894,77 @@ theorem seq_argMoves_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Lab
   · show HomeOut (fctx a) q.1.reg _
     simp only [HomeOut, fctx, spillAll]
     intro hr; exact argRegs_ne_rsp' (hmap _ hr) rfl
+
+/-- The state after the argument moves (registers `rs` changed). -/
+theorem callState_of {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
+    {l : IR.Label} {k : Nat} {stk : List Mx.Frame} {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData}
+    {rs : List Reg64} (hrs : ∀ r ∈ rs, r ≠ .rsp ∧ r ∉ allocatable)
+    (hi : OInv E.I (.run s ctl h)) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hbody : BodyAt E s a l k stk ctl) (he : RegEffect s.data d rs)
+    (hlow : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) :
+    CallState E h a stk ctl m args d := by
+  obtain ⟨-, hsp, hhomes, hrest⟩ := hbody
+  rw [callerView_eq] at hrest
+  refine ⟨by rw [he.regs .rsp fun h' => (hrs _ h').1 rfl]; exact hsp, by rw [he.dmem]; exact hi,
+    by rw [he.df]; exact hdf, by rw [he.dmem]; exact hMA,
+    actHomes_congr (fun y _ => by rw [he.dmem]) hhomes,
+    hrest.congr (fun y _ => by rw [he.dmem]) fun r hr => he.regs r fun h' => (hrs _ h').2 hr, hlow⟩
+
+theorem drop_succ_of {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : List α} (h : xs.drop k = x :: rest) :
+    xs.drop (k + 1) = rest := by
+  rw [← List.drop_drop, h]; rfl
+
+/-- **A direct call at its body position.** -/
+theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
+    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {f : SymRef} {args : List Mx.Arg}
+    {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hi : OInv E.I (.run s ctl h)) (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hcode : b.body.drop k = .call f args ret :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) :
+    SimAt E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) := by
+  have hrest := hbody.2.2.2
+  have hok := hrest.frameOK
+  obtain ⟨⟨un, hu, hfm⟩, -, -⟩ := hok
+  have hf := fidx_at hu hfm
+  have henv := hrest.envForeign
+  have hk : b.body[k]? = some (.call f args ret) := getElem?_of_drop hcode
+  have hcs : CallSite a l k ret is term := ⟨b, hb, (drop_succ_of hcode).symm, hterm, .inl ⟨f, args, hk⟩⟩
+  have hcall : CallIn E a.unit (.call f args ret) := ⟨un, a.fn, l, b, k, hu, hfm, hb, hk⟩
+  by_cases hbad : ∃ u fn, Mx.findDirect E.P a.unit f = some (u, fn) ∧
+      Mx.argsFit fn.params (Mx.abiArgs a.regs args) = false
+  · obtain ⟨u, fn, hfd, hfit⟩ := hbad
+    exact simAt_wrong_step (Mx.Step.callBad hfd hfit)
+  have hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) →
+      Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true :=
+    fun u fn hfd => by cases h' : Mx.argsFit fn.params (Mx.abiArgs a.regs args) <;> simp_all
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
+  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
+  have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
+      sized (argMoves (fctx a) args) ++ ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩ ::
+        sized (callRet c.toFCtx ret ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
+    rw [hcode, List.flatMap_cons, instr_call]
+    simp only [callPre, hcfr, hco, sized_append, List.append_assoc]
+    rfl
+  rw [hsplit] at hpl hrun
+  have hvr : ∀ x ∈ args, x.reg ∈ a.fn.vregs := fun x hx =>
+    vregs_of_block hb (List.mem_of_getElem? hk) (by simp [Mx.Instr.vregs]; exact .inl ⟨x, hx, rfl⟩)
+  refine simAt_seqCall hP rfl hpl hrun hbody.1 (seq_argMoves_body hbody hvr
+    (Q := fun d => RegEffect s.data d Backend.X64.argRegs ∧ ∀ q ∈ args.zip Backend.X64.argRegs,
+      Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg))
+    (spans_of_allI hP.good (allI_argMoves _ _) hpl.append.1 hrun.append.1) fun d he hl => ⟨he, hl⟩) ?_
+  rintro t hk' hc' htpc ⟨he, hl⟩
+  refine ev_call_direct hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
+    (callState_of (fun r hr => ⟨argRegs_ne_rsp' hr, fun h' => argRegs_not_allocatable h' hr⟩) hi hdf hMA hbody he hl) hfit
+  -- the return address
+  have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.call f args ret)).length =
+      (sized (argMoves (fctx a) args)).length + 1 := by
+    rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton]
+  rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hpre, Nat.add_assoc]
 
 end VerifiedCC.Proof.Emit
