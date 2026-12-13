@@ -395,4 +395,239 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .o
 
 end classify
 
+/-! ## The fields -/
+
+theorem run_bounds {L : Link.Linked} (hwf : L.wfErrors = []) {l : Kraken.Label} {n : Nat} {p : Link.Piece}
+    (h : LabelRunIn L l n p) {a : Nat} (ha : symNat L l = some a) : p ∈ L.pieces ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
+  obtain ⟨a', ha', h1, h2⟩ := labelRun_addr hwf h
+  rw [ha] at ha'; cases ha'
+  exact ⟨h.1, h1, h2⟩
+
+theorem lookup_of_mem {α β : Type} [BEq α] [LawfulBEq α] {x : α} :
+    ∀ {l : List (α × β)}, x ∈ l.map (·.1) → ∃ y, l.lookup x = some y
+  | [], h => by simp at h
+  | (a, b) :: t, h => by
+    simp only [List.lookup_cons]
+    by_cases hx : x = a
+    · subst hx; simp
+    · have : (x == a) = false := by simpa using hx
+      rw [this]
+      simp only [List.map_cons, List.mem_cons, hx, false_or] at h
+      exact lookup_of_mem h
+
+theorem fun_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {g : _root_.Label}
+    (hg : g ∈ F.ext.map (·.1)) {a : Nat} (ha : Open.addrNat L g = some a) :
+    ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind = .text ∧ p.base ≤ a ∧ a + 1 ≤ p.hi := by
+  obtain ⟨p, hp, h1, h2, h3, h4⟩ := declFun_placed h (List.mem_append_left _ hg) ha
+  exact ⟨p, hp, h1, h2, h3, h4⟩
+
+theorem obj_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {l : _root_.Label} {n al : Nat}
+    (hm : (l, n, al) ∈ F.objs) {a : Nat} (ha : Open.addrNat L l = some a) :
+    ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind ≠ .text ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
+  obtain ⟨-, a', ha', -, ⟨p, hp, h1, h2, h3, h4⟩, -⟩ := declObj_placed h hm
+  rw [ha] at ha'; cases ha'
+  exact ⟨p, hp, h1, h2, h3, h4⟩
+
+/-- Every symbol of the units with an address lies inside a linked piece. -/
+theorem symClass_piece {os : List Opts} {ms : List Mx.Unit} {L : Link.Linked} {F : Open.Iface}
+    (hwf : L.wfErrors = []) (hfit : Open.declsFit L F = true) {s : C.Sym} {n a : Nat}
+    (h : SymClass os ms L F s n a) : ∃ p ∈ L.pieces, p.base ≤ a ∧ a + n ≤ p.hi := by
+  rcases h with ⟨u, un, y, items, p, -, -, -, -, -, hrun, -, -, ha⟩ | ⟨u, un, fn, p, -, -, -, rfl, hrun, -, -, ha⟩ |
+    ⟨al, -, hm, ha⟩ | ⟨-, rfl, hm, ha⟩
+  · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun ha; exact ⟨p, hp, h1, h2⟩
+  · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun ha; exact ⟨p, hp, h1, h2⟩
+  · obtain ⟨p, hp, -, -, h1, h2⟩ := obj_bounds hfit hm ha; exact ⟨p, hp, h1, h2⟩
+  · obtain ⟨p, hp, -, -, h1, h2⟩ := fun_bounds hfit hm ha; exact ⟨p, hp, h1, h2⟩
+
+theorem pieces_meets {L : Link.Linked} (hwf : L.wfErrors = []) {p q : Link.Piece} (hp : p ∈ L.pieces)
+    (hq : q ∈ L.pieces) (hne : p.foreign ≠ q.foreign ∨ p.kind ≠ q.kind) {a n a' n' : Nat} (h1 : p.base ≤ a)
+    (h2 : a + n ≤ p.hi) (h3 : q.base ≤ a') (h4 : a' + n' ≤ q.hi) : ¬ Bridge.Meets a n a' n' :=
+  pieces_disjoint hwf hp hq (fun he => by subst he; rcases hne with h | h <;> exact h rfl) h1 h2 h3 h4
+
+section fields
+
+variable {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+  {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+  {F : Open.Iface} {s₀ : MachineState}
+
+theorem symClass_at (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F) {s : C.Sym} {n a : Nat} (h : (s, n) ∈ Bridge.symsOf gs)
+    (ha : (Emit.layout L objs st).symAddr s = some a) : SymClass os (gs.map select) L F s n a := by
+  rw [← Select.symsOf_select] at h
+  obtain ⟨a', ha', hc⟩ := symClass_of he hl hb hbs hf hL hld hI h
+  rw [ha] at ha'; cases ha'
+  exact hc
+
+/-- **`LayoutGaps.symAddr`**: every symbol of the units has an address. -/
+theorem symAddr_of (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F) :
+    ∀ s n, (s, n) ∈ Bridge.symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome := by
+  intro s n h _
+  rw [← Select.symsOf_select] at h
+  obtain ⟨a, ha, -⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
+  rw [ha]; rfl
+
+/-- **`LayoutGaps.sym`**: a symbol's extent is above address 0, below
+`addrBound`, and off the stack and the 16 bytes below it. -/
+theorem symBounds_of (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F) :
+    ∀ s n a, (s, n) ∈ Bridge.symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
+      a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a) := by
+  intro s n a h ha
+  obtain ⟨p, hp, h1, h2⟩ := symClass_piece hld.link.wf hld.declsFit (symClass_at he hl hb hbs hf hL hld hI h ha)
+  exact inPiece_bounds hld hp h1 h2
+
+/-- **`LayoutGaps.oneSize`**: the entries of one symbol have one size
+(`IfaceMx.sameSize` for objects; declarations and functions have size
+`1`, and no symbol is both, `IfaceMx.oneKind`). -/
+theorem oneSize_of (hI : IfaceMx os (gs.map select) F) :
+    ∀ s n n', (s, n) ∈ Bridge.symsOf gs → (s, n') ∈ Bridge.symsOf gs → n = n' := by
+  intro s n n' h h'
+  rw [← Select.symsOf_select] at h h'
+  obtain ⟨u, un, hu, hc⟩ := mx_symsOf_mem h
+  obtain ⟨u', un', hu', hc'⟩ := mx_symsOf_mem h'
+  rcases hc with ⟨y, hy, hs, rfl⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩ <;>
+    rcases hc' with ⟨y', hy', hs', rfl⟩ | ⟨d', hd', hs', rfl⟩ | ⟨fn', hfn', hs', rfl⟩
+  · exact hI.sameSize u u' un un' y y' hu hu' hy hy' (hs.symm.trans hs')
+  · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y d'.name hu hu' hy (.inl (List.mem_map_of_mem hd')))
+  · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y fn'.name hu hu' hy (.inr (List.mem_map_of_mem hfn')))
+  · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' d.name hu' hu hy' (.inl (List.mem_map_of_mem hd)))
+  · rfl
+  · rfl
+  · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' fn.name hu' hu hy' (.inr (List.mem_map_of_mem hfn)))
+  · rfl
+  · rfl
+
+end fields
+
+theorem ours_meets {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    {u u' : Nat} {un un' : Mx.Unit} (hu : ms[u]? = some un) (hu' : ms[u']? = some un') {r r' : SymRef}
+    (hr : DefIn un r) (hr' : DefIn un' r') (hne : Cfg.symOfRef u r ≠ Cfg.symOfRef u' r') {n n' a a' : Nat}
+    {p p' : Link.Piece} (hrun : LabelRunIn L (symLabel (optsOf os u) r) n p)
+    (hrun' : LabelRunIn L (symLabel (optsOf os u') r') n' p')
+    (ha : symNat L (symLabel (optsOf os u) r) = some a) (ha' : symNat L (symLabel (optsOf os u') r') = some a') :
+    ¬ Bridge.Meets a n a' n' := by
+  by_cases heq : symLabel (optsOf os u) r = symLabel (optsOf os u') r'
+  · obtain ⟨rfl, rfl⟩ := defLabel_inj he hl hb hbs hf hL hwf hu hu' hr hr' heq
+    exact absurd rfl hne
+  · exact labelRun_disjoint hwf hrun hrun' heq ha ha'
+
+theorem sym_eq_of_ext {s s' : C.Sym} (hs : s.unit = none) (hs' : s'.unit = none) (hn : s.name = s'.name) : s = s' := by
+  cases s; cases s'; simp_all
+
+theorem addrNat_some {L : Link.Linked} {l : _root_.Label} {a : Nat} (h : Open.addrNat L l = some a) :
+    ∃ pc, L.addr l = some pc ∧ pc.toBitVec.toNat = a := by
+  unfold Open.addrNat at h
+  cases hp : L.addr l with
+  | none => rw [hp] at h; cases h
+  | some pc => rw [hp] at h; cases h; exact ⟨pc, rfl, rfl⟩
+
+section disjoint
+
+variable {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+  {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+  {F : Open.Iface} {s₀ : MachineState}
+
+/-- **`LayoutGaps.disjoint`**: distinct symbols of the units have disjoint
+extents. Ours are runs of distinct labels (`defLabel_inj`,
+`labelRun_disjoint`); ours and the environment's are in distinct pieces,
+as are foreign objects and foreign functions (`pieces_disjoint`); foreign
+objects are disjoint (`declsFit`); foreign functions have distinct
+addresses (`Open.Boundary.extInj`) and size `1`. -/
+theorem disjoint_of (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F) :
+    ∀ s n s' n' a a', (s, n) ∈ Bridge.symsOf gs → (s', n') ∈ Bridge.symsOf gs → s ≠ s' →
+      (Emit.layout L objs st).symAddr s = some a → (Emit.layout L objs st).symAddr s' = some a' →
+      ¬ Bridge.Meets a n a' n' := by
+  intro s n s' n' a a' h h' hne ha ha'
+  have hwf := hld.link.wf
+  have hfit := hld.declsFit
+  have hc := symClass_at he hl hb hbs hf hL hld hI h ha
+  have hc' := symClass_at he hl hb hbs hf hL hld hI h' ha'
+  rcases hc with ⟨u, un, y, items, p, hu, hy, hi, rfl, -, hrun, hpf, hpk, hsa⟩ |
+      ⟨u, un, fn, p, hu, hfn, rfl, rfl, hrun, hpf, hpk, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩ <;>
+    rcases hc' with ⟨u', un', y', items', p', hu', hy', hi', rfl, -, hrun', hpf', hpk', hsa'⟩ |
+      ⟨u', un', fn', p', hu', hfn', rfl, rfl, hrun', hpf', hpk', hsa'⟩ | ⟨al', hsu', hm', hsa'⟩ | ⟨hsu', rfl, hm', hsa'⟩
+  -- ours and ours
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl⟩) (.inr ⟨y', hy', items', hi', rfl⟩)
+      hne hrun hrun' hsa hsa'
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl⟩) (.inl ⟨fn', hfn', rfl⟩)
+      hne hrun hrun' hsa hsa'
+  -- ours and foreign
+  · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun hsa
+    obtain ⟨q, hq, hqf, -, h3, h4⟩ := obj_bounds hfit hm' hsa'
+    exact pieces_meets hwf hp hq (.inl (by rw [hpf, hqf]; decide)) h1 h2 h3 h4
+  · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun hsa
+    obtain ⟨q, hq, hqf, -, h3, h4⟩ := fun_bounds hfit hm' hsa'
+    exact pieces_meets hwf hp hq (.inl (by rw [hpf, hqf]; decide)) h1 h2 h3 h4
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inl ⟨fn, hfn, rfl⟩) (.inr ⟨y', hy', items', hi', rfl⟩)
+      hne hrun hrun' hsa hsa'
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inl ⟨fn, hfn, rfl⟩) (.inl ⟨fn', hfn', rfl⟩)
+      hne hrun hrun' hsa hsa'
+  · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun hsa
+    obtain ⟨q, hq, hqf, -, h3, h4⟩ := obj_bounds hfit hm' hsa'
+    exact pieces_meets hwf hp hq (.inl (by rw [hpf, hqf]; decide)) h1 h2 h3 h4
+  · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun hsa
+    obtain ⟨q, hq, hqf, -, h3, h4⟩ := fun_bounds hfit hm' hsa'
+    exact pieces_meets hwf hp hq (.inl (by rw [hpf, hqf]; decide)) h1 h2 h3 h4
+  -- foreign and ours
+  · obtain ⟨q, hq, hqf, -, h3, h4⟩ := obj_bounds hfit hm hsa
+    obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun' hsa'
+    exact pieces_meets hwf hq hp (.inl (by rw [hpf', hqf]; decide)) h3 h4 h1 h2
+  · obtain ⟨q, hq, hqf, -, h3, h4⟩ := obj_bounds hfit hm hsa
+    obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun' hsa'
+    exact pieces_meets hwf hq hp (.inl (by rw [hpf', hqf]; decide)) h3 h4 h1 h2
+  -- foreign objects
+  · have hn : s.name ≠ s'.name := fun hn => hne (sym_eq_of_ext hsu hsu' hn)
+    have := declObjs_disjoint hfit hm hm' hn hsa hsa'
+    unfold Bridge.Meets; omega
+  · obtain ⟨q, hq, -, hqk, h3, h4⟩ := obj_bounds hfit hm hsa
+    obtain ⟨q', hq', -, hqk', h5, h6⟩ := fun_bounds hfit hm' hsa'
+    exact pieces_meets hwf hq hq' (.inr (by rw [hqk']; exact hqk)) h3 h4 h5 h6
+  · obtain ⟨q, hq, hqf, -, h3, h4⟩ := fun_bounds hfit hm hsa
+    obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun' hsa'
+    exact pieces_meets hwf hq hp (.inl (by rw [hpf', hqf]; decide)) h3 h4 h1 h2
+  · obtain ⟨q, hq, hqf, -, h3, h4⟩ := fun_bounds hfit hm hsa
+    obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun' hsa'
+    exact pieces_meets hwf hq hp (.inl (by rw [hpf', hqf]; decide)) h3 h4 h1 h2
+  · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hfit hm hsa
+    obtain ⟨q', hq', -, hqk', h5, h6⟩ := obj_bounds hfit hm' hsa'
+    exact pieces_meets hwf hq hq' (.inr (by rw [hqk]; exact fun h => hqk' h.symm)) h3 h4 h5 h6
+  -- foreign functions
+  · intro hmt
+    have hae : a = a' := by unfold Bridge.Meets at hmt; omega
+    subst hae
+    obtain ⟨sig, hsig⟩ := lookup_of_mem hm
+    obtain ⟨sig', hsig'⟩ := lookup_of_mem hm'
+    obtain ⟨pc, hpc, hpa⟩ := addrNat_some hsa
+    obtain ⟨pc', hpc', hpa'⟩ := addrNat_some hsa'
+    have hpe : pc' = pc := Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (hpa'.trans hpa.symm))
+    subst hpe
+    exact hne (sym_eq_of_ext hsu hsu' (hld.boundary.extInj _ _ sig sig' pc' hsig hsig'
+      ((L.addr_eq _).trans hpc) ((L.addr_eq _).trans hpc')))
+
+end disjoint
+
 end VerifiedCC.Proof.Emit
