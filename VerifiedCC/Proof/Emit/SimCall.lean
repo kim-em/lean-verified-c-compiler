@@ -642,7 +642,8 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
     (hi : c.directive = .instr (.regular .W64 .W64 (.call tg nt) false)) (hpc : t.pc = E.I.base.exe.addrOf jc)
     (hshape : MemShape E.I t.data.dmem) (hsp : (t.data.regs.get64 .rsp).toNat = sp)
     (hlo : E.I.base.stackLo ≤ sp) (hhi : sp < E.I.base.stackLo + 8) (htopsp : sp ≤ E.I.base.top)
-    (hw : ∀ (F : Fault → Prop), F (.noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) →
+    (hw : ∀ (F : Fault → Prop), readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = none →
+      byte t.data.dmem (2 ^ 64 - 1) = none → F (.noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) →
       JumpWp E.I.base F (E.I.base.exe.addrOf jc) c (fun _ => False) t.data) :
     Ev (Open.lts E.I) S M s₀ 1 (.run t ctl h) := by
   have hg : E.I.base.guardLo + 4096 ≤ E.I.base.stackLo := hGB
@@ -653,7 +654,8 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
     rw [rsp_sub8 hsp8, BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
   have hnone : byte t.data.dmem (sp - 8) = none := hshape.1 _ (by omega) (by omega)
   refine ev_jumpAt (k := 0) (F := fun f => f = .noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) hP.good hk hc hi hpc
-    ?_ (hw _ rfl) (fun _ h => h.elim)
+    ?_ (hw _ (by rw [hA]; exact mapM_none_of (k := 0) (by omega) (by simpa using hnone)) hshape.2.2 rfl)
+    (fun _ h => h.elim)
   rintro f rfl
   have hl : (accSpan (t.data.regs.get64 .rsp - 8) 8).lower.val = sp - 8 := by rw [accSpan_lower, hA]
   have hu : (accSpan (t.data.regs.get64 .rsp - 8) 8).upper.val = sp := by
@@ -747,5 +749,31 @@ theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List 
     · have := hP.good.instrSized _ (List.mem_of_getElem? hc) i1 hi1; omega
   exact .inr ⟨_, ev_of_oreach' (k := 2) (fun t ht => hfin t hk hc ht.1 ht.2)
     (oreach_of_seqWp hP.good _ j s hpl.append.1 hrun.append.1 hpc hw)⟩
+
+theorem rsp_sub8_toNat {r : BitVec 64} {sp : Nat} (h : r.toNat = sp) (h8 : 8 ≤ sp) : (r - 8).toNat = sp - 8 := by
+  have : r.toNat < 2 ^ 64 := BitVec.isLt _
+  rw [rsp_sub8 (A := sp - 8) (by omega), BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+
+/-- What holds at the call instruction: `rsp` the caller's, memory and the
+direction flag as at the body position, the caller's homes and the frames
+below, the arguments in their registers. -/
+structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame) (ctl : List Open.Ctl)
+    (m : Mx.FMem) (args : List Mx.Arg) (d : MachineData) : Prop where
+  rsp : (d.regs.get64 .rsp).toNat = a.sp
+  shape : MemShape E.I d.dmem
+  df : d.df = false
+  agree : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m
+  homes : ActHomes a d.regs.get64 d.dmem
+  rest : Rest E d.dmem a d.regs.get64 stk ctl
+  low : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)
+
+/-- The push succeeds: the bytes below `rsp` are the stack's. -/
+theorem push_ok {E : ECtx} (hP : Placed E) {d : MachineData} {sp : Nat} (hsp : (d.regs.get64 .rsp).toNat = sp)
+    (hshape : MemShape E.I d.dmem) (hlo : E.I.base.stackLo + 8 ≤ sp) (htop : sp ≤ E.I.base.top) :
+    (∃ old, readBytes (byte d.dmem) (d.regs.get64 .rsp - 8).toNat 8 = some old) ∧
+      ∀ x, (d.regs.get64 .rsp - 8).toNat ≤ x → x < (d.regs.get64 .rsp - 8).toNat + 8 → ¬ E.I.base.ReadOnlyAt x := by
+  rw [rsp_sub8_toNat hsp (by omega)]
+  refine ⟨Option.isSome_iff_exists.mp (readBytes_isSome fun i hi => hshape.2.1 _ (by omega) (by omega)),
+    fun x h1 h2 => hP.stackRW x (by omega) (by omega)⟩
 
 end VerifiedCC.Proof.Emit
