@@ -2626,8 +2626,8 @@ MUTATIONS += [
     dict(id="lc-init-store",
          what="InstrStep.init: an initialisation is a store, undefined on a read-only (const) object",
          file=LC_INSTR,
-         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al)",
-                 "m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al)")],
+         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →",
+                 "m.Store (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →")],
          test=(LC_TESTS, "lc_init_const")),
     dict(id="lower-slot-writable",
          what="Lower.func: a const object's slot is declared writable",
@@ -2733,6 +2733,17 @@ MUTATIONS += [
          hunks=[("  let readOnly := g.readOnly || (g.status == .declaration && C.constObj g.type)\n",
                  "  let readOnly := g.readOnly\n")],
          test=(LOWER_TESTS, "lower_const_decl")),
+]
+
+# --- Milestone 3, integration A: an init targets a current slot (the compiled init is a store) ---
+MUTATIONS += [
+    dict(id="lc-init-slot",
+         what="InstrStep.init: an initialisation of any object, not only a current slot instance, is defined "
+              "(an init of a read-only global would be defined in Lc/Cfg and refused by the flat store)",
+         file=LC_INSTR,
+         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →",
+                 "m.Initialise (Cfg.chunkOf t) al q v b off m' →")],
+         test=(LC_TESTS, "lc_init_not_slot")),
 ]
 
 def module_of(path):

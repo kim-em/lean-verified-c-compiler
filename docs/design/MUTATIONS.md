@@ -1421,3 +1421,13 @@ prototype from a header does not reach the unit's interface.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `lower-const-decl` | Compile/Lower | Lower.global: a `const` declaration keeps the frontend's flag (writable) | IR/Lc/LowerTests `lower_const_decl` | |
+
+## Milestone 3, integration A: initialisations target slots
+
+`InstrStep.init` requires the initialised object to be the current
+instance of one of the activation's slots, since the compiled `init` is a
+plain store (`FAct.instr`), sound only in the stack.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-init-slot` | IR/Instr/Sem | InstrStep.init: any object, not only a current slot instance, may be initialised | IR/Lc/SemTests `lc_init_not_slot` | |
