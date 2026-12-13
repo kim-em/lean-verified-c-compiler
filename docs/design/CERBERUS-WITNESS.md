@@ -72,6 +72,14 @@ cerberus --exec --json-batch --mode=exhaustive --std=c11 \
 
 Each run is bounded by 60 seconds of wall-clock time by the helper's own
 watchdog (see *Classification*), with standard input from `/dev/null`.
+`PROBE.c` is never the probe's own pathname: the helper reads each probe
+once, takes its verdict line and its SHA-256 (the Lean check below) from
+those bytes, writes them to a private snapshot (a read-only file with the
+probe's basename, in a fresh `mkdtemp` directory of mode 0700, removed
+afterwards) and gives only that snapshot to Cerberus and to the host `cc`
+check. A probe replaced after it is read therefore cannot be the program
+run (twenty-third review: the helper read the verdict, hashed the file,
+then gave Cerberus the original pathname, three separate reads).
 
 * **Dialect:** `--std=c11` (the default, stated explicitly).
 * **Implementation choices:** `--impl=gcc_4.9.0_x86_64-apple-darwin10.8.0`.
@@ -284,8 +292,9 @@ theorem proves that predicate about that program. The first binds the
 translation to the C program it was reviewed against: `p01_source_sha256`
 is defined in WitnessProbes.lean, next to the translation, as the SHA-256
 of the probe's C source, so the line type-checks only if the hash in it is
-that one. For every in-overlap probe it runs, the script hashes the probe
-file and requires that hash (column `lean`: `STALE` otherwise, exit 1,
+that one. For every in-overlap probe it runs, the script hashes the probe's
+bytes as read once (the same bytes Cerberus is given, see *Invocation*)
+and requires that hash (column `lean`: `STALE` otherwise, exit 1,
 with a message asking for the translation to be re-reviewed): the
 verdicts are matched by file name, so without it a same-named probe with
 other contents (say `int main(void) { return 2; }` in place of p01) would
@@ -412,6 +421,12 @@ record with an empty `msg` and one with a blank `msg`, each on two probes
 (a runner error for both probes, so the second is still run); a valid
 `Error` record followed by a host `cc` (first on `PATH`) that stalls,
 under a 2 s bound (the `cc` is killed, and it is a runner error, exit 2);
+a probe replaced after the helper has read it, by a fake `cerberus` that
+overwrites the original and then reports a result only if the path it was
+given is not the original and still holds the original bytes (the row is
+that result, and the snapshot is gone afterwards), and the same with a
+fake `Error` record and a fake host `cc` first on `PATH` that does the
+same (the row is `unsupported`; the `cc` was not given the original);
 the wrapper `scripts/cerberus-witness.sh --lean-check`, run from a copy of
 the scripts in a scratch root with no WitnessCheck.lean, a fake `opam`
 whose switch holds a fake `cerberus` of the pinned version, and a fake
