@@ -108,7 +108,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     intro x h1 h2
     simp only [writable, Bool.or_eq_true, decide_eq_true_eq]
     exact .inl (.inl ⟨by omega, by omega⟩)
-  have hB : B < 2 ^ 64 := Nat.lt_of_le_of_lt htop hwf.top.2.2
+  have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := gs.map select) (FL := FL) (a := enter u (selFunc fn) fr B outSP ρ hp)
     (stkR := stkReserved stk) rfl rfl hfl hB (show fr.size ≤ B by omega) hstk hro hx.params hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
