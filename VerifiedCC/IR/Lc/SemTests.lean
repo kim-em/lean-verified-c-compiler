@@ -22,7 +22,7 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
-  (`Step.envIdle`), `lc_idle_forbidden_envBad` (`Step.envIdleBad`);
+  (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
 * the environment's calls: `lc_callIn_by_address` (`CallInTarget`),
   `lc_ext_pre_blind` (`CallStep.external`, `Mem.envView`);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
@@ -287,15 +287,16 @@ theorem lc_ok_accepts :
 /-- An environment whose contracts allow no silent divergence. -/
 def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
 
-/-- During an external call, the environment computes silently only if
-the call's contract allows it (`C.Contract.diverge`, as the C
-semantics' `envIdle`). -/
+/-- During an external call, the environment computes silently whatever
+the call's contract says (`C.Contract.diverge` is the environment's
+obligation, as the C semantics' `envIdle`: a forbidden divergence is a
+silent divergence, which permits only a silently diverging target). -/
 theorem lc_idle_needs_contract (m : Mem) (a : Act) :
-    ¬ Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none
+    Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) ∧
     Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) :=
-  ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+  ⟨.envIdle, .envIdle⟩
 
 /-! ### The environment's operations during a call, and the trace -/
 
@@ -386,12 +387,12 @@ theorem lc_ptrToInt_placed :
 
 /-! ### After the C semantics' fourth review -/
 
-/-- Silent divergence the call's contract forbids is the environment's
-contract violation (`C.Step.envIdleBad`), not a step `Lc` lacks. -/
+/-- Silent divergence the call's contract forbids is no finite contract
+violation: no silent step reaches `envWrong` (PR 21's second review: it
+would excuse a return the environment then makes). -/
 theorem lc_idle_forbidden_envBad (m : Mem) (a : Act) :
-    Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong ∧
-    ¬ Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong :=
-  ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
+    ¬ Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong :=
+  fun h => by cases h
 
 /-- A function `f` with no parameters that returns. -/
 def fnF : Func := { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], body := .ret none }

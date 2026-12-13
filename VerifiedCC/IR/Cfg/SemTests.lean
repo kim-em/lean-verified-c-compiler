@@ -30,7 +30,7 @@ the rules this file tests, all of them `Cfg`'s own:
   (`CallStep.external`, `Mem.envView`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
-  (`Step.envIdleBad`).
+  (`Step.envIdle`: no finite violation).
 -/
 
 namespace VerifiedCC.IR.Cfg.SemTests
@@ -294,22 +294,20 @@ theorem syms_shared_and_static :
 /-- An environment whose contracts allow no silent divergence. -/
 def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
 
-/-- During an external call, the environment computes silently only if
-the call's contract allows it (`C.Contract.diverge`, as the C
-semantics' `envIdle`). -/
+/-- During an external call, the environment computes silently whatever
+the call's contract says (as the C semantics' `envIdle`). -/
 theorem idle_needs_contract (m : Mem) :
-    ¬ Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
+    Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
       (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) ∧
     Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
       (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) :=
-  ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+  ⟨.envIdle, .envIdle⟩
 
-/-- Silent divergence the call's contract forbids is the environment's
-contract violation (`C.Step.envIdleBad`), not a step `Cfg` lacks. -/
+/-- Silent divergence the call's contract forbids is no finite contract
+violation: no silent step reaches `envWrong` (PR 21's second review). -/
 theorem idle_forbidden_envBad (m : Mem) :
-    Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong ∧
-    ¬ Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong :=
-  ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
+    ¬ Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong :=
+  fun h => by cases h
 
 
 /-- A precondition that would read the bookkeeping of the C semantics'

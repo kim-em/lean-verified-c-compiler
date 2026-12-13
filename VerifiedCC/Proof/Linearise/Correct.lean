@@ -62,16 +62,11 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
       fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.2 h⟩)
   | exit h hm => exact Goal.step .halted (.exit_ ((contractOK_iff hs).1 h) hm)
   | abort h hm => exact Goal.step .halted (.abort ((contractOK_iff hs).1 h) hm)
-  | envIdle hd =>
+  | envIdle =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) (.envIdle hd)
-  | envIdleBad hd =>
-    cases hs with
-    | cons hf hs' =>
-      cases hf with
-      | pending => exact Goal.step .envWrong (.envIdleBad hd)
+      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) .envIdle
   | envStep h1 h2 =>
     cases hs with
     | cons hf hs' =>
@@ -98,14 +93,10 @@ theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
       fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.1 h⟩⟩
   | exit_ h hm => exact ⟨_, .exit ((contractOK_iff hs).2 h) hm⟩
   | abort h hm => exact ⟨_, .abort ((contractOK_iff hs).2 h) hm⟩
-  | envIdle hd =>
+  | envIdle =>
     cases hs with
     | cons hf hs' => cases hf with
-      | pending => exact ⟨_, .envIdle hd⟩
-  | envIdleBad hd =>
-    cases hs with
-    | cons hf hs' => cases hf with
-      | pending => exact ⟨_, .envIdleBad hd⟩
+      | pending => exact ⟨_, .envIdle⟩
   | envStep h1 h2 =>
     cases hs with
     | cons hf hs' => cases hf with

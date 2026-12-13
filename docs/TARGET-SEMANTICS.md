@@ -890,9 +890,11 @@ theorems compare the traces (`Sem.Refines`).
 - **envIdle.** While an external call is pending, the environment may
   step silently, leaving the state as it is; so a call that never
   returns diverges. The target checks no contract, so the step has no
-  premise; in the C semantics it is `C.Step.envIdle` when the call's
-  contract allows divergence and the contract violation
-  `C.Step.envIdleBad` when it does not (PR 10's fourth review).
+  premise, and nor does `C.Step.envIdle` in the C semantics, whatever
+  the call's contract says: a forbidden divergence is then the source's
+  silent divergence, which permits only this one (PR 21's second review;
+  the former `C.Step.envIdleBad`, a finite contract violation, excused
+  any target continuation after the call).
 
 **The environment's memory** (`EnvMem`). Unlisted changes, then the
 listed operations in order, then unlisted changes again:

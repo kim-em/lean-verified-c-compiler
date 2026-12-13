@@ -165,8 +165,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
   | callInUB => trivial
   | exit => trivial
   | abort => trivial
-  | envIdle _ => exact h
-  | envIdleBad _ => trivial
+  | envIdle => exact h
   | envStep _ _ => exact ⟨h.1, fun _ _ _ _ _ e => by cases e⟩
   | envBad _ => trivial
 

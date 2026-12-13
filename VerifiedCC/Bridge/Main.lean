@@ -29,8 +29,8 @@ meeting the image's area (`EnvSpec.imageArea`) is a contract violation
 layout's memory of the units and their symbols (`ImageAreaOK`). The
 facts of the block semantics the step cases use are proved: `RetTyped.retDstTyped`,
 `LiveOwner.liveNotEnv`. Two former gaps are closed by the block
-semantics: a divergence the contract forbids is the environment's
-violation (`Step.envIdleBad`, once `IdleAllowed`), and the environment
+semantics: the environment computes silently whatever the contract
+says (`Step.envIdle`; once `IdleAllowed`), and the environment
 calls in at an address, which the layout gives one function
 (`CallInTarget`, `findByAddr`; once `CallInNamesUnambiguous`). (A
 `ret none` of a function with a result type, once `RetNoneVoid`, is

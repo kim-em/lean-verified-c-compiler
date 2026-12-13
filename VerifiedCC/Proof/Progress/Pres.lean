@@ -249,7 +249,6 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | exit => trivial
   | abort => trivial
   | envIdle => exact hs
-  | envIdleBad => trivial
   | envStep _ hops =>
     obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
     exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)

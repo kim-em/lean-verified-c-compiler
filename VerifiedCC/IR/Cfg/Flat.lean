@@ -52,8 +52,9 @@ promoted:
   innermost pending external call, call any function the units define
   at its address (with a stack pointer of its choice, below the current
   one), exit, abort, or, during an external call, make operations and
-  keep control (`envStep`) or compute silently (for ever: the contracts'
-  `diverge` is checked on the block side only, `Cfg.Step.envIdleBad`); and whenever it
+  keep control (`envStep`) or compute silently (for ever, as
+  on the block side, `Cfg.Step.envIdle`, whatever the contracts'
+  `diverge`); and whenever it
   has control it may use the free stack below the stack pointer, as a
   System V process does, and change its private bytes
   (`FlatLayout.Private`: outside the stack, the units' symbols and its
@@ -516,8 +517,8 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | abort {stk m sp h ops m'} : EnvResp gs FL stk sp m h ops m' →
       FStep (.wait stk m sp h) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute silently
-  (for ever: no contract is checked here, `Cfg.Step.envIdleBad` makes a
-  forbidden divergence the block side's contract violation). -/
+  (for ever, as `Cfg.Step.envIdle`: no contract is checked on either
+  side, a forbidden divergence is a silent divergence). -/
   | envIdle {a dst ret f rest term stk m sp h} :
       FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) none
         (.wait (.pending a dst ret f rest term :: stk) m sp h)

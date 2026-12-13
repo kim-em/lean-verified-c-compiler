@@ -296,8 +296,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | callInUB => trivial
   | exit => trivial
   | abort => trivial
-  | envIdle _ => exact h
-  | envIdleBad _ => trivial
+  | envIdle => exact h
   | envStep _ hops =>
     have hn := (OwnK.envOps hops).next
     intro fr hf

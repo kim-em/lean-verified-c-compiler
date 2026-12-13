@@ -287,7 +287,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
-  -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envIdleBad`,
+  -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
@@ -306,12 +306,10 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait stk m) (some (.exit s ops)) .halted
   | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
-  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →
+  /-- During an external call, the environment computes without
+  interacting, whatever the call's contract says (`C.Step.envIdle`). -/
+  | envIdle {f args hist rt dst k a stk m} :
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
-  /-- Computing silently for ever when the call's contract forbids it is
-  the environment's contract violation (`C.Step.envIdleBad`). -/
-  | envIdleBad {f args hist rt dst k a stk m} : ¬ (E.contract f).diverge log args hist →
-      Step (.wait (.pending f args hist rt dst k a :: stk) m) none .envWrong
   /-- During an external call, the environment makes operations and keeps
   control, as the call's contract allows; the call stays pending
   (`C.Step.envStep`). -/
