@@ -844,7 +844,7 @@ theorem funcAt_dir {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi 
 /-- **The facts about the link `placed_ctxOf` assumes**, each true of the
 real link (lanes F and G3 to discharge them). -/
 structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
-    (L : Link.Linked) : Prop where
+    (L : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
   /-- Every section of each object is placed (`Obj.component` drops
   sections without a base): the driver gives one base per section. -/
   cover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length
@@ -859,6 +859,20 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
   zeroInert : ∀ p ∈ L.pieces, ∀ d ∈ p.dirs, d.size = 0 →
     (∃ l, d.directive = .label l) ∨ (∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true) ∨
       ∃ e, d.directive = .word 0 e
+  /-- The guard covers the 16 bytes below the stack (`EnvAgree`: the
+  flat semantics' private bytes exclude them). -/
+  guard16 : st.guardLo + 16 ≤ st.stackLo
+  /-- Every byte of every symbol of the units (`Mx.symsOf`, with its
+  size; a declaration counts one byte) lies in the code, the guard and
+  the stack, or the bytes the open process gives the units' objects
+  (`Image.visible`). For the units' functions and objects this follows
+  from the placement (their labels are in our pieces); for a declared
+  foreign object it needs its `.size` in the symbol table to be at least
+  one byte. -/
+  symsCovered : ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st).symAddr sym = some b →
+    ∀ x, b ≤ x → x < b + n →
+      ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
+        ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top)
 
 theorem mem_layoutFrom : ∀ (ps : List Link.Piece) (pos : Nat) (c : Link.SDir), c ∈ Link.Linked.layoutFrom pos ps →
     (∃ p ∈ ps, c ∈ p.dirs) ∨ 0 < c.size ∧ ∃ n, c = Link.blank n
@@ -884,7 +898,7 @@ theorem mem_exe {L : Link.Linked} {c : Link.SDir} (h : c ∈ L.exe.program) :
 
 /-- **`ExeGood` of the linked image.** -/
 theorem exeGood {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)} {L : Link.Linked}
-    {st : Link.Linked.Stack} {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) (hg : LinkGaps os ms objs bases L) :
+    {st : Link.Linked.Stack} {s₀ : MachineState} {F : Open.Iface} (hld : Link.LinkLoaded L st s₀) (hg : LinkGaps os ms objs bases L st F) :
     ExeGood (L.toImage st) where
   ov := by
     have := hld.loaded.extent
@@ -917,7 +931,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L) :
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) :
     let E := ctxOf os ms objs L st F (placementOf L os ms)
     ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
       ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
@@ -977,7 +991,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L) :
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) :
     Placed (ctxOf os ms objs L st F (placementOf L os ms)) where
   good := exeGood hld.link hg
   func u un fi f hu hf :=
@@ -994,5 +1008,24 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   stackRW := stackRW_of hld.link
   topLe := Nat.le_of_lt hld.link.loaded.top
   sym := sym_of (s₀ := s₀) he hl
+
+/-! ## `EnvAgree` -/
+
+/-- **`EnvAgree`** of the link. -/
+theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
+    (hg : LinkGaps os ms objs bases L st F) : EnvAgree (ctxOf os ms objs L st F pl) where
+  stackLo := rfl
+  priv h x := by
+    rintro ⟨h1, h2, h3, h4, h5⟩
+    refine ⟨h1, ?_, ?_, h5⟩
+    · rintro ⟨hx1, hx2⟩
+      have := hg.guard16
+      exact h3 ⟨by show st.guardLo ≤ x; simp [ctxOf, Emit.layout] at hx1; omega, hx2⟩
+    · rintro ⟨sym, n, b, hm, hb, hx1, hx2⟩
+      rcases hg.symsCovered sym n b hm hb x hx1 hx2 with h' | h' | h'
+      · exact h2 h'
+      · exact h4 h'
+      · exact h3 h'
 
 end VerifiedCC.Proof.Emit
