@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Proof.Emit.SimEntry
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
+import VerifiedCC.Proof.Emit.EmitChecks
 
 /-!
 # Assembling `Emit.correct`
@@ -195,8 +196,6 @@ structure EmitGaps (E : ECtx) : Prop where
     Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
     FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
   store : StoreWritable E
-  /-- `CallPlaced.noUndefInternal`. -/
-  noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
   ext : ExtIntercepted E
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
@@ -204,13 +203,6 @@ structure EmitGaps (E : ECtx) : Prop where
   entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
     E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
     e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
-  /-- `EntryIface.retW`: a return's width is the result's. -/
-  retW : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
-    ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
-    b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n
-  /-- At most six parameters (the argument registers; not in `Mx.Ok`). -/
-  paramsLe : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
-    f.params.length ≤ Backend.X64.argRegs.length
 
 /-- **`RetNotExt`** is the second half of `Open.ForeignRet`: the
 environment's return addresses are no foreign function's (lane G3). -/
@@ -237,6 +229,12 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
+    (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
+    (hRet : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+      ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
+      b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n)
+    (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+      f.params.length ≤ Backend.X64.argRegs.length)
     (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
@@ -245,20 +243,20 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
   store := G.store
   retNotExt := retNotExt E
   callBody := callBodySim_of hP
-    { direct := callDirect_of hFL, indirect := hCI, noUndefInternal := G.noUndefInternal
+    { direct := callDirect_of hFL, indirect := hCI, noUndefInternal := hNU
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := hRW }
     G.ext (retNotExt E) (slotsNodup_of_ok hOk) hGB
-  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
+  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
   entryIface :=
     { entry := G.entry
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      retW := G.retW }
+      retW := hRet }
   guardBig := hGB
   shape := G.shape
 
@@ -276,8 +274,10 @@ theorem emitCorrect_of_gaps
     EmitCorrectStatement :=
   emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
-    let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
+    let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
+      placed_ctxOf he hok hl hb hf hL hld hLG (piecesPlaceable_of he hl hf hL hld.link.wf)
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) hFL (callIndirect_of he hl hFL) (hG pl hP)⟩
+      (guardRW_of hld.link.loaded) hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
+      (retW_of he hl) (paramsLe_of he hl) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

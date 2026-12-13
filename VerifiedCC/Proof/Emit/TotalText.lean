@@ -1739,9 +1739,11 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} (hok : Mx.Unit.Ok m) (hn : NamesOk
 
 /-- **`Emit.total`**: from the checker's specification on emission's
 fragment (`CheckSpec`, requested from the asm library), emission succeeds
-on every `Mx.Ok` unit satisfying `NamesOk'`. -/
+on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
+(`unitChecks`, owed). -/
 theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} :
-    Mx.Unit.Ok m → NamesOk' o m → ∃ obj, emit o m spillAll = .ok obj :=
-  fun hok hn => Emit.total hspec hok hn.toNamesOk (emitResidual hok hn)
+    Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m spillAll).sections = true →
+      ∃ obj, emit o m spillAll = .ok obj :=
+  fun hok hn hc => Emit.total hspec hok hn.toNamesOk (emitResidual hok hn) hc
 
 end VerifiedCC.Proof.Emit

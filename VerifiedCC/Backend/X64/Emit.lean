@@ -197,12 +197,51 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f)) }
 
-/-- Emit one unit. The only error branch: the asm library's checker
-rejects the program (`emit_check`: never, on an `Mx.Ok` unit). -/
+/-! ### The checks emission's correctness relies on -/
+
+/-- A directive of the model the link places as the code runs it: an
+instruction has a positive size (the encoder encoded it; `instrSize` is
+`0` on failure), and a directive of size zero is inert (a label, empty
+data, a zero-width word). -/
+def dirPlaceable (d : Link.SDir) : Bool :=
+  match d.directive with
+  | .instr _ => decide (0 < d.size)
+  | .label _ => true
+  | .byteArray b => d.size != 0 || b.isEmpty
+  | .word n _ => d.size != 0 || n == 0
+
+/-- A return with a value returns one of the function's result width. -/
+def retWidthOk (f : Mx.Func) : Mx.Term → Bool
+  | .ret (some (w, _)) => f.sig.ret.map (fun t => (Mx.width t).n) == some w.n
+  | _ => true
+
+/-- A direct call of a function with internal linkage calls one the unit
+defines (no other unit can: its label is unit-qualified). -/
+def callResolved (u : Mx.Unit) : Mx.Instr → Bool
+  | .call f _ _ => !f.internal || u.funcs.any (·.name == f)
+  | _ => true
+
+/-- **The checks emission's correctness relies on** beyond `Mx.Ok`
+(`Proof/Emit/EmitChecks.lean`): every function has at most six
+parameters (the argument registers; the source's `Bounds1`), returns
+values of its result width and calls only internal functions it defines,
+and every directive of the model is placeable (`dirPlaceable`). Each
+failure is an internal error, owed by `Emit.total`. -/
+def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
+  u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
+    f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
+  sections.all fun s => s.dirs.all dirPlaceable
+
+/-- Emit one unit. The error branches: the asm library's checker
+rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
+unit fails `unitChecks`. -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
-    .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
+    if unitChecks u e.sections then
+      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
+    else
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
