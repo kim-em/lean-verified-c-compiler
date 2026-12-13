@@ -110,4 +110,23 @@ theorem Spans.append : ∀ {pc : Int64} {a b : List (Kraken.Sized Directive)},
       simp only [codeSize, List.map_cons, List.sum_cons, int64_ofNat_add, Int64.add_assoc]
     simp only [List.cons_append, Spans, ih, this, and_assoc]
 
+/-- `d` has the registers of `s` except possibly `rs`. -/
+def RegsKeep (s d : MachineData) (rs : List Reg64) : Prop := ∀ r, r ∉ rs → d.regs.get64 r = s.regs.get64 r
+
+/-- The effect of a sequence that computes in registers: memory and the
+direction flag unchanged, registers outside `rs` unchanged (flags and the
+vector registers arbitrary). -/
+structure RegEffect (s d : MachineData) (rs : List Reg64) : Prop where
+  regs : RegsKeep s d rs
+  dmem : d.dmem = s.dmem
+  df : d.df = s.df
+
+theorem RegsKeep.refl (s : MachineData) (rs : List Reg64) : RegsKeep s s rs := fun _ _ => rfl
+
+theorem RegsKeep.trans {s d e : MachineData} {rs : List Reg64} (h₁ : RegsKeep s d rs) (h₂ : RegsKeep d e rs) :
+    RegsKeep s e rs := fun r hr => (h₂ r hr).trans (h₁ r hr)
+
+theorem RegsKeep.mono {s d : MachineData} {rs rs' : List Reg64} (h : RegsKeep s d rs) (hs : ∀ r ∈ rs, r ∈ rs') :
+    RegsKeep s d rs' := fun r hr => h r fun h' => hr (hs r h')
+
 end VerifiedCC.Proof.Emit
