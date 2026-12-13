@@ -18,7 +18,8 @@ pinned in `lean-toolchain`) and a host `gcc` with binutils.
 lake build              # the libraries, the build-time unit tests and lean-cc
 ```
 
-The driver is `.lake/build/bin/lean-cc`.
+The driver is `.lake/build/bin/lean-cc`; its options are documented in
+`docs/DRIVER.md`.
 
 ## Using
 

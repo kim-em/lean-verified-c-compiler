@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# The compiler-detection phase of Autoconf, CMake and Meson, run with
+# CC=lean-cc, each if the tool is installed (SKIP otherwise). The test
+# projects are written here; nothing is fetched.
+#
+# What is expected depends on what lean-cc can do at this commit, which
+# the script finds out first by compiling and linking a one-line C
+# program:
+#  * if that works, each tool's detection must succeed;
+#  * if it does not, the failure must be the explicit diagnostic that the
+#    program is in the first slice but code generation for C is not
+#    implemented yet (any other failure of the one-line program is a FAIL,
+#    and the tools are not run); then each tool's detection must fail, and
+#    the check that decided the failure (Autoconf's last check before its
+#    error, CMake's "simple test program", Meson's sanity check) must show
+#    that diagnostic, or the first slice's explicit rejection of the
+#    tool's test program, about a C input file, and not a driver
+#    deficiency.
+# In both cases, every option lean-cc refused during detection must be one
+# that gcc refuses too: the tools probe compilers with options of other
+# vendors (`-V`, `-qversion`, `-Aa`, `--target=…`), and a GCC-compatible
+# driver may reject only those. The version probe (`--version`) must
+# have been answered, where the tool asks it: its log must contain
+# lean-cc's version banner itself, not just the command.
+#
+# Usage: tests/driver/probes.sh LEAN-CC OUTDIR
+set -uo pipefail
+cc=$1; out=$2
+rm -rf "$out"; mkdir -p "$out"
+passes=0; fails=0
+pass() { passes=$((passes+1)); echo "PASS $1"; }
+fail() { fails=$((fails+1)); echo "FAIL $1"; }
+skip() { echo "SKIP $1"; }
+
+# The diagnostic for which the one-line program is expected to fail, and
+# those for which detection is (a tool's test program may be outside the
+# first slice).
+nocodegen='in the first slice, but code generation for C is not implemented yet'
+nocompile="($nocodegen|outside the first slice)"
+
+banner=$("$cc" --version | head -1)
+printf 'int main(void) { return 0; }\n' > "$out/hello.c"
+if (cd "$out" && "$cc" hello.c -o hello 2>"$out/hello.err") && "$out/hello"; then
+  c_ok=1; echo "# lean-cc compiles and links C: detection must succeed"
+elif grep -qF -- "lean-cc: hello.c: $nocodegen" "$out/hello.err"; then
+  c_ok=0; echo "# lean-cc does not compile C yet: detection must fail for that reason"
+else
+  fail "a one-line C program fails to build, but not for want of C code generation: $(head -1 "$out/hello.err")"
+  echo "---"; echo "$passes passed, $fails failed"; exit 1
+fi
+
+# decisive TOOL LOG: the part of LOG that records the check whose failure
+# stopped the tool.
+decisive() {
+  case $1 in
+    autoconf) awk '/^configure:[0-9]+: checking /{buf=""} {buf=buf $0 "\n"} /^configure:[0-9]+: error:/{printf "%s", buf; exit}' "$2" ;;
+    cmake) sed -n '/is not able to compile a simple test program/,/CMake will not be able to correctly generate/p' "$2" ;;
+    meson) awk '/Sanity testing|^Running compile:/{buf=""} {buf=buf $0 "\n"} /ERROR:/{printf "%s", buf; exit}' "$2" ;;
+  esac
+}
+
+# check TOOL RC VERSION-PROBED DECISIVE-LOG LOG...: the expected outcome,
+# read from the tool's logs. VERSION-PROBED is 1 for the tools that always
+# run `CC --version` (Autoconf logs it; Meson identifies compilers by it).
+check() {
+  local tool=$1 rc=$2 vp=$3 dlog=$4; shift 4
+  local logs=("$@") all="$out/$tool-all.log"
+  cat "${logs[@]}" > "$all" 2>/dev/null
+  if [ "$c_ok" -eq 1 ]; then
+    [ "$rc" -eq 0 ] && pass "$tool: compiler detection succeeds" || fail "$tool: compiler detection failed (exit $rc)"
+  else
+    [ "$rc" -ne 0 ] && pass "$tool: compiler detection fails while C is not compiled" \
+      || fail "$tool: detection succeeded although lean-cc cannot compile C"
+    decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
+    if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: the check that stopped it is not found in $dlog"
+    elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log"; then
+      pass "$tool: the check that stopped it failed on lean-cc's diagnostic that C is not compiled yet"
+    else fail "$tool: the check that stopped it did not fail on lean-cc's diagnostic that C is not compiled yet"; fi
+  fi
+  if [ "$vp" -eq 1 ]; then
+    grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \
+      || fail "$tool: no lean-cc version banner ($banner) in its log"
+  fi
+  local bad=0 n=0 f
+  while IFS= read -r f; do
+    n=$((n+1))
+    if gcc "$f" -c -x c /dev/null -o /dev/null 2>/dev/null; then
+      bad=1; fail "$tool: lean-cc refused '$f', which gcc accepts"
+    fi
+  done < <(grep -o "lean-cc: unsupported option '[^']*'\|lean-cc: '[^']*' is not supported" "$all" \
+             | sed -e "s/^lean-cc: unsupported option '//" -e "s/^lean-cc: '//" -e "s/'.*//" | sort -u)
+  [ "$bad" -eq 0 ] && pass "$tool: every option lean-cc refused ($n) is one gcc refuses too"
+}
+
+# --- Autoconf: AC_PROG_CC (with its -g and C-standard probes), AC_PROG_CPP,
+#     AC_PROG_CC_C_O and a header check.
+if command -v autoconf >/dev/null; then
+  d="$out/autoconf"; mkdir -p "$d"
+  cat > "$d/configure.ac" <<'EOF'
+AC_INIT([lean-cc-probe], [1])
+AC_PROG_CC
+AC_PROG_CPP
+AC_PROG_CC_C_O
+AC_CHECK_HEADERS([stdio.h], [], [AC_MSG_ERROR([the header check failed for stdio.h])])
+AC_OUTPUT
+EOF
+  if (cd "$d" && autoconf >autoconf.out 2>&1); then
+    mkdir -p "$d/gcc-build"
+    (cd "$d/gcc-build" && timeout 600 ../configure CC=gcc >configure.out 2>&1) \
+      && pass "autoconf: the probe project configures with gcc" || fail "autoconf: the probe project fails with gcc"
+    (cd "$d" && timeout 600 ./configure CC="$cc" >configure.out 2>&1); rc=$?
+    check autoconf "$rc" 1 "$d/config.log" "$d/configure.out" "$d/config.log"
+  else fail "autoconf: cannot generate configure: $(head -1 "$d/autoconf.out")"; fi
+else skip "autoconf: not installed"; fi
+
+# --- CMake: project() with C, which identifies the compiler, detects its
+#     ABI and checks that it works; then a check_c_source_compiles probe.
+if command -v cmake >/dev/null; then
+  d="$out/cmake"; mkdir -p "$d/src"
+  cat > "$d/src/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.10)
+project(lean_cc_probe C)
+include(CheckCSourceCompiles)
+check_c_source_compiles("int main(void) { return 0; }" HAVE_TRIVIAL_PROGRAM)
+# A feature probe that fails must fail the configuration, so that the
+# success path checks it.
+if(NOT HAVE_TRIVIAL_PROGRAM)
+  message(FATAL_ERROR "check_c_source_compiles failed on a trivial program")
+endif()
+EOF
+  # Control: with gcc, the project (and its assertion) configures.
+  (cd "$d" && CC=gcc timeout 600 cmake -S src -B gcc-build >cmake-gcc.out 2>&1) \
+    && pass "cmake: the probe project configures with gcc" || fail "cmake: the probe project fails with gcc: $(tail -3 "$d/cmake-gcc.out")"
+  (cd "$d" && CC="$cc" timeout 600 cmake -S src -B build >cmake.out 2>&1); rc=$?
+  mapfile -t logs < <(find "$d/build" -maxdepth 2 \( -name '*.log' -o -name '*.yaml' \) 2>/dev/null)
+  check cmake "$rc" 0 "$d/cmake.out" "$d/cmake.out" "${logs[@]}"
+else skip "cmake: not installed"; fi
+
+# --- Meson: project() with C (compiler detection, its -E -dM probe and
+#     the sanity check), then a has_argument probe.
+if command -v meson >/dev/null; then
+  d="$out/meson"; mkdir -p "$d/src"
+  cat > "$d/src/meson.build" <<'EOF'
+project('lean_cc_probe', 'c')
+if not meson.get_compiler('c').has_argument('-Wall')
+  error('has_argument(-Wall) is false')
+endif
+EOF
+  (cd "$d" && CC=gcc timeout 600 meson setup src gcc-build >meson-gcc.out 2>&1) \
+    && pass "meson: the probe project configures with gcc" || fail "meson: the probe project fails with gcc: $(tail -3 "$d/meson-gcc.out")"
+  (cd "$d" && CC="$cc" timeout 600 meson setup src build >meson.out 2>&1); rc=$?
+  check meson "$rc" 1 "$d/build/meson-logs/meson-log.txt" "$d/meson.out" "$d/build/meson-logs/meson-log.txt"
+else skip "meson: not installed"; fi
+
+echo "---"; echo "$passes passed, $fails failed"
+[ "$fails" -eq 0 ]
