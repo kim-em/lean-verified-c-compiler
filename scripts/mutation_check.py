@@ -1731,8 +1731,8 @@ MUTATIONS += [
     dict(id="c-r4-extern-const",
          what="InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable",
          file=C_PROG,
-         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → InitBlock L s blk",
-                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → InitBlock L s blk")],
+         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk",
+                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → 0 < blk.size → InitBlock L s blk")],
          test=(C_TESTS_R4, "extern_const_readonly")),
     dict(id="c-r4-void-round-trip",
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
@@ -1895,6 +1895,34 @@ MUTATIONS += [
          test=(CFG_TESTS, "ext_pre_blind")),
 ]
 
+# --- Milestone 3, lane A15: the facts of the first slice (RetsOK) ---
+MUTATIONS += [
+    dict(id="lower-ret-fnptr",
+         what="Lower.func: a function returning a function pointer is lowered (its C result type does not "
+              "lower to the lowered result type, RetsOK)",
+         file=LOWER,
+         hunks=[("    (if retFnPtr f.type.ret then none else sigOf? T f.type)", "    (sigOf? T f.type)")],
+         test=(LOWER_TESTS, "lower_fnptr_ret")),
+]
+
+# --- Milestone 3, lane A15: objects of the startup memory have positive sizes (C17 6.2.6.1p2) ---
+MUTATIONS += [
+    dict(id="c-env-static-size",
+         what="EnvStatic: the environment's own static storage may have size 0 (an object is one or more bytes)",
+         file=C_PROG,
+         hunks=[("blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size", "blk.born = 0 ∧ blk.died = none")],
+         test=(C_TESTS_R1, "env_static_zero_size")),
+]
+
+# --- Milestone 3, lane A15: globals of positive size (C17 6.7.6.2p1) ---
+MUTATIONS += [
+    dict(id="typed1-global-size",
+         what="Typed1.check: a global needs only a size, so int a[0] (size 0, a constraint violation) is accepted",
+         file=TYPED1,
+         hunks=[("(C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)", "(C.sizeOf Target.x86_64_linux g.type.ty).isSome")],
+         test=(LOWER_TESTS, "typed1_global_size")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
@@ -1945,6 +1973,7 @@ def make_copy(dest):
     lake = os.path.join(ROOT, ".lake")
     if os.path.isdir(lake):
         copy_private(lake, os.path.join(dest, ".lake"))
+
 
 
 # Declaration spans. Lean ignores indentation between commands, so a

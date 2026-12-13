@@ -17,7 +17,7 @@ to agree with the parameters (`C.CallStep.internal`: `Linked.CompatTy`,
 so the agreement goes through the arguments (`call_sig`): with the typing
 facts of `Typed1`, the call's parameter types are those of its
 arguments (`Typed1.argList`), which agree with the definition's received
-parameter types (`ArgsOK`), which are its declared ones (`ParamOK`),
+parameter types (`ArgsOK`), which slice as its declared ones (`Slice1.check`, `DefSlice`),
 whose slice types are those of its function type (`Typed1.func`); the
 result types are compatible, hence of the same lowered type.
 
@@ -172,15 +172,14 @@ theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
 
 /-- **The lowered signatures agree.** A call through the function type
 `fty` with the typing facts of `Typed1` (`argList`, `funTypeOk`) to a
-definition with those of `Typed1.func`, whose parameters are bound as its
-lowering binds them (`ParamOK`), with C's conditions for the call
+definition with those of `Typed1.func`, whose received parameter types
+slice as the declared ones (`DefSlice.params`), with C's conditions for the call
 (compatible types, `ArgsOK`): the lowered definition's signature is the
 call's. -/
 theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {cargs : List Ast.Expr} {fty : FunType} {sig : Sig} {exc : Bool} {vs : List C.Val}
     (htf : Typed1.func Target.x86_64_linux P d body = true) (hf : Lower.func Target.x86_64_linux P d body = .ok fn)
-    (hpar : Pw (ParamOK Target.x86_64_linux (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
-      body.params.toList fn.params)
+    (hpi : ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type)
     (hal : Typed1.argList Y cargs fty.params = true) (hft : Typed1.funTypeOk fty = true)
     (hsig : sigOf? Target.x86_64_linux fty = some sig) (hc : C.tyCompat (.function d.type) (.function fty) = true)
     (hargs : C.ArgsOK Target.x86_64_linux exc false (cargs.map (·.ty.ty)) (body.params.toList.map (·.incoming.ty)) vs) :
@@ -189,15 +188,11 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
   obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, hps⟩, hpty⟩, hdft⟩, -⟩, -⟩, -⟩ := htf
   obtain ⟨hsl, hfsl⟩ := argList_slices hal
-  -- The incoming types are the declared ones.
-  have hinc : ∀ {params : List Param} {lps : List (SlotId × Sty)},
-      Pw (ParamOK Target.x86_64_linux (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots) params lps →
-      params.map (·.incoming.ty) = params.map (·.var.type.ty) := by
-    intro params lps h
-    induction h with
-    | nil => rfl
-    | cons hp _ ih => simp only [List.map_cons, hp.2.1, ih]
-  have hinc' := hinc hpar
+  -- The incoming types slice as the declared ones (`Slice1.check`).
+  have hinc : ∀ p ∈ body.params.toList, Slice1.CType.slice? p.incoming.ty = Slice1.CType.slice? p.var.type.ty := by
+    intro p hp
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p hp)
+    rw [slice_ctype hτ, slice_ctype ((hpi p hp).trans hτ)]
   have hcs : ∀ e ∈ cargs, (Slice1.CType.slice? e.ty.ty).isSome := by
     intro e he
     have : Slice1.QualType.slice? e.ty ∈ fty.params.map Slice1.QualType.slice? := by
@@ -208,11 +203,8 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
     rw [slice_ctype hqe.symm]; rfl
   have hps' : ∀ p ∈ body.params.toList, (Slice1.CType.slice? p.incoming.ty).isSome := by
     intro p hp
-    have : p.incoming.ty ∈ body.params.toList.map (·.var.type.ty) := by
-      rw [← hinc']; exact List.mem_map_of_mem hp
-    obtain ⟨p', hp', he⟩ := List.mem_map.1 this
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p' hp')
-    rw [← he, slice_ctype hτ]; rfl
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p hp)
+    rw [hinc p hp, slice_ctype hτ]; rfl
   have hA := argsOK_slices hargs (by simpa using hcs) (by simpa using hps')
   simp only [List.map_map] at hA
   -- The parameter slice types.
@@ -233,8 +225,7 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
       simpa [List.map_map] using this.symm
     have h₃ : body.params.toList.map (fun p => Slice1.CType.slice? p.incoming.ty) =
         body.params.toList.map (fun p => Slice1.CType.slice? p.var.type.ty) := by
-      have := congrArg (List.map Slice1.CType.slice?) hinc'
-      simpa [List.map_map] using this
+      exact List.map_congr_left hinc
     rw [h₁, h₂, ← h₃]
     exact hA
   have hdps : ∀ q ∈ d.type.params, (Slice1.QualType.slice? q).isSome := by

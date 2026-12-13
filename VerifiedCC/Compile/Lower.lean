@@ -645,6 +645,14 @@ def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
 /-- The linkage of a symbol as a reference: internal unless external. -/
 def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
 
+/-- A result type that is a pointer to a function: outside the slice,
+and outside the results the lowering's calls return (`Cfg.OfAbiRet`
+reads a pointer result as a data pointer), so `func` rejects it. -/
+def retFnPtr (q : QualType) : Bool :=
+  match q.ty with
+  | .pointer (.mk (.function _) _ _) => true
+  | _ => false
+
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's read-only (`C.localKind`). -/
@@ -656,7 +664,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : E
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
     pure (i, t)
-  let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's" (sigOf? T f.type)
+  let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
+    (if retFnPtr f.type.ret then none else sigOf? T f.type)
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x) }, vars }
   let b ← run (stmt X body.body)
   pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }

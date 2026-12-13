@@ -390,7 +390,7 @@ theorem entryIds {T : Target} {slotOf decls} :
     | cons h1 h2 =>
       refine .cons ?_ (entryIds hps h2)
       have := entryVal_ofAbi h1
-      unfold EntryId; rw [← hp.2.1]; exact this
+      unfold EntryId; rw [hp.2.1]; exact this
 
 /-- The function the environment calls, by its address: the C
 definition of its block, whose lowering `Lc` runs. -/

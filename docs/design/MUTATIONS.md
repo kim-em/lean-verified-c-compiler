@@ -1134,3 +1134,19 @@ contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
 | `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
 | `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |
+
+
+## Milestone 3, lane A15: the facts of the first slice
+
+`Lower.func` rejects a function returning a function pointer
+(`retFnPtr`), so that a lowered function's C result type lowers to its
+own (`RetsOK`). Every object of the startup memory has a positive size
+(C17 6.2.6.1p2): the environment's own static storage (`EnvStatic`) and
+its external objects (`InitBlock.objEnv`), and, by `Typed1`, the units'
+objects (C17 6.7.6.2p1: `int a[0]` is a constraint violation).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-ret-fnptr` | Compile/Lower | Lower.func: a function returning a function pointer is lowered | IR/Lc/LowerTests `lower_fnptr_ret` | Proof/Lower/Total, Proof/Lower/CodeFunc |
+| `c-env-static-size` | C/Program | EnvStatic: the environment's own static storage may have size 0 | C/SemTestsR1 `env_static_zero_size` | Proof/Lower/SliceFacts |
+| `typed1-global-size` | Frontend/Typed1 | Typed1.check: a global needs only a size, so `int a[0]` is accepted | IR/Lc/LowerTests `typed1_global_size` | Proof/Lower/SliceFacts |

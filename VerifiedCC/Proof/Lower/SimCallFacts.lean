@@ -91,12 +91,14 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
       Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux exc false cs (params.map (·.incoming.ty)) vs →
-      (∀ p ∈ params, (Slice1.QualType.slice? p.var.type).isSome) → Pw (EntryId Target.x86_64_linux) params vs
-  | [], _, _, _, _, _, _, _, hargs, _ => by
+      (∀ p ∈ params, (Slice1.QualType.slice? p.var.type).isSome) →
+      (∀ p ∈ params, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type) →
+      Pw (EntryId Target.x86_64_linux) params vs
+  | [], _, _, _, _, _, _, _, hargs, _, _ => by
     cases hargs with
     | nil => exact .nil
     | extra h => cases h
-  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps => by
+  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps, hsl => by
     simp only [List.map_cons] at hargs
     cases hargs with
     | @cons c cs _ _ v vs hc hargs' =>
@@ -106,17 +108,18 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
         | cons hf hf' =>
           cases hpar with
           | cons hp hp' =>
-            refine .cons ?_ (entryIds_call hab' hf' hp' hargs' fun q hq => hps q (List.mem_cons_of_mem _ hq))
+            refine .cons ?_ (entryIds_call hab' hf' hp' hargs' (fun q hq => hps q (List.mem_cons_of_mem _ hq))
+              (fun q hq => hsl q (List.mem_cons_of_mem _ hq)))
             unfold EntryId
             rw [hp.2.1]
             obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p (List.mem_cons_self ..))
-            have hct := slice_ctype hτ
+            have hct := slice_ctype ((hsl p (List.mem_cons_self ..)).trans hτ)
             rcases ctype_slice hct with ⟨hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
             · rw [hpi]
               cases v with
               | int z =>
                 apply entryVal_int
-                rw [hp.2.1, hpi] at hc
+                rw [hpi] at hc
                 rcases hc with hc | ⟨-, hx | ⟨-, hx⟩⟩
                 · -- `c` is `int`, of lowered type `int 32`.
                   have hcint : c = .int .int := by

@@ -1,0 +1,168 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.Total
+
+/-!
+# The first slice's facts: what `Slice1.check` says of definitions
+
+`lower` succeeds only on units that `Slice1.check` accepts. This file
+extracts from an empty list of rejections what the facts of the first
+slice (`SliceFacts.lean`) take of each function definition:
+
+* `checkFunction_facts`: it is not variadic; each parameter is an object
+  of the slice with its natural alignment, passed with a type of the
+  same slice type as its declared one; each local is an object of the
+  slice with its alignment;
+* `object_size`: an object type of the slice has a positive size.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Frontend VerifiedCC.Frontend.Slice1
+
+namespace SliceCheck
+
+theorem rej_append (a b : Result) : (a ++ b).rejections = a.rejections ++ b.rejections := rfl
+
+theorem isEmpty_append {α : Type} {a b : Array α} :
+    (a ++ b).isEmpty = true ↔ a.isEmpty = true ∧ b.isEmpty = true := by
+  simp only [Array.isEmpty_iff_size_eq_zero, Array.size_append]; omega
+
+/-- A fold that appends each element's rejections has none only if no
+element has any. -/
+theorem foldl_empty {α : Type} (st : Result → α → Result) (r : α → Array Rejection)
+    (hst : ∀ acc x, (st acc x).rejections = acc.rejections ++ r x) :
+    ∀ (l : List α) (init : Result), (l.foldl st init).rejections.isEmpty = true →
+      init.rejections.isEmpty = true ∧ ∀ x ∈ l, (r x).isEmpty = true
+  | [], _, h => ⟨h, by simp⟩
+  | x :: l, init, h => by
+    obtain ⟨h1, h2⟩ := foldl_empty st r hst l (st init x) h
+    rw [hst, isEmpty_append] at h1
+    refine ⟨h1.1, fun y hy => ?_⟩
+    rcases List.mem_cons.1 hy with rfl | hy
+    · exact h1.2
+    · exact h2 y hy
+
+/-- `foldl_empty` with each element's rejections those of one step from
+no rejections. -/
+theorem foldl_empty' {α : Type} (st : Result → α → Result)
+    (hst : ∀ acc x, (st acc x).rejections = acc.rejections ++ (st ok x).rejections) (l : List α) (init : Result)
+    (h : (l.foldl st init).rejections.isEmpty = true) : ∀ x ∈ l, (st ok x).rejections.isEmpty = true :=
+  (foldl_empty st (fun x => (st ok x).rejections) hst l init h).2
+
+theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc msg).rejections.isEmpty = false :=
+  rfl
+
+/-- The definitions of an accepted unit pass `checkFunction`. -/
+theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true := by
+  simp only [check, rej_append, isEmpty_append] at h
+  obtain ⟨⟨-, -, hfs⟩, -⟩ := h
+  rw [← Array.foldl_toList] at hfs
+  refine (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then (checkFunction f).rejections
+    else #[]) (fun acc f => ?_) _ _ hfs).2 f hf |> fun h => by simpa [hb] using h
+  split <;> simp [rej_append]
+
+/-- The facts of an object of the slice (`checkLocal`). -/
+theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejections.isEmpty = true) :
+    ∃ t n, QualType.object? v.type = some (t, n) ∧ (v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16) := by
+  simp only [checkLocal, rej_append, isEmpty_append, checkObjTy, checkAlign] at h
+  obtain ⟨h1, h2⟩ := h
+  cases ho : QualType.object? v.type with
+  | none => rw [ho] at h1; simp [reject_ne] at h1
+  | some tn =>
+    obtain ⟨t, n⟩ := tn
+    rw [ho] at h2
+    refine ⟨t, n, rfl, ?_⟩
+    simp only at h2
+    split at h2
+    · rename_i hc
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact hc
+    · simp [reject_ne] at h2
+
+/-- **The facts of a definition** that `checkFunction` checks. -/
+theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction f).rejections.isEmpty = true) :
+    f.type.variadic = false ∧
+      (∀ p ∈ b.params.toList, (checkLocal f.name p.var).rejections.isEmpty = true ∧
+        QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
+      ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
+  simp only [checkFunction, hb, rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, ⟨⟨-, hps⟩, hls⟩, -⟩ := h
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [checkFunType, rej_append, isEmpty_append] at hft
+    obtain ⟨⟨⟨-, hv⟩, -⟩, -⟩ := hft
+    cases hvar : f.type.variadic with
+    | false => rfl
+    | true => rw [hvar] at hv; simp [reject_ne] at hv
+  · rw [← Array.foldl_toList] at hps
+    intro p hp
+    have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
+    simp only [rej_append, isEmpty_append] at this
+    replace this : _ ∧ _ := ⟨this.1.2, this.2⟩
+    refine ⟨this.1, ?_⟩
+    have h2 := this.2
+    split at h2
+    · rename_i hc; exact beq_iff_eq.1 hc
+    · simp [reject_ne] at h2
+  · rw [← Array.foldl_toList] at hls
+    exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
+
+/-- An object type of the slice has a positive size: its elements' size
+times their number. -/
+theorem object_size {q : QualType} {t : Ty} {n : Nat} (h : QualType.object? q = some (t, n)) :
+    0 < n ∧ C.sizeOf Target.x86_64_linux q.ty = some (n * t.size) := by
+  have key : ∀ {e : QualType} {t : Ty}, QualType.slice? e = some t → C.scalarSize Target.x86_64_linux e.ty = some t.size :=
+    fun he => by
+      obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty he
+      rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+  obtain ⟨ty, qs, w⟩ := q
+  unfold QualType.object? at h
+  split at h
+  · rename_i e n' qs' w' heq
+    cases heq
+    split at h
+    · rename_i hc
+      cases he : QualType.slice? e with
+      | none => rw [he] at h; cases h
+      | some t' =>
+        rw [he] at h; cases h
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        refine ⟨hc.2, ?_⟩
+        obtain ⟨et, eq, ew⟩ := e
+        simp only [QualType.ty, C.sizeOf]
+        rw [show C.scalarSize Target.x86_64_linux et = some t.size from key he]; rfl
+    · cases h
+  · cases hs : QualType.slice? (QualType.mk ty qs w) with
+    | none => rw [hs] at h; cases h
+    | some t' =>
+      rw [hs] at h; cases h
+      refine ⟨by omega, ?_⟩
+      obtain ⟨t'', qs'', w'', heq, -, ht⟩ := slice_ty hs
+      cases heq
+      rw [Nat.one_mul]
+      rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+
+/-- A slice type's size. -/
+theorem slice_size {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
+    C.sizeOf Target.x86_64_linux q.ty = some t.size := by
+  obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+
+theorem ty_size_pos (t : Ty) : 0 < t.size := by cases t <;> simp [Ty.size]
+
+/-- A slice type is its object type, of one element. -/
+theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
+    QualType.object? q = some (t, 1) := by
+  obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> simp [QualType.object?, h]
+
+end SliceCheck
+
+end VerifiedCC.Proof.Lower

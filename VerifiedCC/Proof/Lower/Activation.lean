@@ -26,8 +26,8 @@ what they hold.
 * **Entry** (`bindParams_lc`, `bindParams_c`): binding the parameters
   of a lowered function allocates and stores what the C semantics'
   `BindParams` allocates and initialises, when each parameter is bound as
-  the lowering binds it (`ParamOK`: its slot, its declared type the one
-  the caller passes, its access chunk and alignment those of the slot)
+  the lowering binds it (`ParamOK`: its slot, the type the caller passes
+  converting at entry as its declared type, its access chunk and alignment those of the slot)
   and each argument is its own value at entry (`entryVal`, `EntryId`).
   `actR_entry` relates the activations entering a definition and its
   lowering.
@@ -93,12 +93,14 @@ theorem ActR.alloc {ps us P a a'} (hr : ActR ps us P a a') {a₁ : C.Act} {σ : 
 
 /-- A parameter bound as the lowering binds it, to slot `st.1` of IR
 type `st.2`: the slot of its name, declared with its size and
-alignment; the type the caller passes its declared type (not K&R); its
+alignment; the type the caller passes converts at entry as its declared
+type does (`C.entryVal`: the same integer type, or both pointers; not
+K&R, whose promoted types convert); its
 access the slot's chunk at the slot's alignment; an object whose kind
 (writable or not, `C.localKind`) is the slot's. -/
 def ParamOK (T : Target) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
     (st : SlotId × Sty) : Prop :=
-  slotOf p.var.name = some st.1 ∧ p.incoming.ty = p.var.type.ty ∧
+  slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
       C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
       C.localKind p.var.type = .object d.writable)

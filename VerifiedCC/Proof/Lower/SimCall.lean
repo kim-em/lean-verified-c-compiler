@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.SimCallFacts
 import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.Assemble
+import VerifiedCC.Proof.Lower.SliceFacts
 
 /-!
 # Step lemmas: calls
@@ -93,6 +94,29 @@ theorem def_facts (hS : Setting ps us) {u sym d body} (hdef : (srcL ps).funDefIn
   rw [hP] at hP'; cases hP'
   exact ⟨P, fn, hP, hfi, hf, hS.defs u sym P d body fn hP hdef hf, ht⟩
 
+/-- The definition C calls passes the facts of `Slice1.check`
+(`DefSlice`). -/
+theorem defSlice_funDefIn (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    SF.DefSlice d body := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
+
+/-- The received parameter types of the definition C calls slice as the
+declared ones. -/
+theorem incoming_slice (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type := fun p hp => by
+  obtain ⟨τ, hτ, hinc, -⟩ := (defSlice_funDefIn hS hd).params p hp
+  rw [hτ, hinc]
+
 theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (ht : Typed1.func Target.x86_64_linux P d body = true) :
     ∀ p ∈ body.params.toList, (Slice1.QualType.slice? p.var.type).isSome := by
@@ -113,8 +137,9 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     hbind⟩ | ⟨p, b, blk, sym, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, -, hpre, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic] at hargs
-    have hsg := call_sig htf hf hok.entry.params hal hft hsig hcomp hargs
-    have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf)
+    have hpi := incoming_slice hS hdef
+    have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs
+    have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
     have hbl' := hbl.ext m'.extDefs
     rw [hm₁] at hbl'
@@ -177,7 +202,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
       rw [hok.variadic] at hargs
-      have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf)
+      have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) (incoming_slice hS hdef)
       obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
       rw [← hm₁.eq_withExt] at hbC
       rw [← hok.variadic] at hargs
