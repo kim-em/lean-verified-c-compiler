@@ -51,10 +51,14 @@ def TypedK (Y : Typed1.Ctx) (ret : QualType) : C.Cont → Prop
   | .loopDo .. | .loopFor .. => False
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed1.initStep Y ty st = true) ∧ TypedK Y ret k
 
-/-- What is done with a full expression's value, with the typing facts
-of `Typed1`. -/
-def TypedC (Y : Typed1.Ctx) (ret : QualType) : C.ExprCont → Prop
-  | .discard | .ret | .init .. => True
+/-- What is done with the value of the full expression `e`, with the
+typing facts of `Typed1`. For `return e`, `Typed1`'s check of the
+`return` statement (a value of the function's result type) while `e` is
+still unevaluated (`.src`): what ties the lowered result to the
+function's lowered result type when the expression starts (`RetR`). -/
+def TypedC (Y : Typed1.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
+  | .discard | .init .. => True
+  | .ret => ∀ e₀, e = .src e₀ → Typed1.stmt Y ret (.ret (some e₀)) = true
   | .ite t e => Typed1.stmt Y ret t = true ∧ Typed1.stmt Y ret e = true
   | .whileCond c body => Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true
   | .doCond .. | .forCond .. | .forStep .. => False
@@ -66,7 +70,7 @@ def ActT (ps : List Program) (a : C.Act) (f : Typed1.Ctx → QualType → Prop) 
 /-- A full expression in mid-evaluation, its use and its continuation,
 typed. -/
 def ExprT (ps : List Program) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
-  ActT ps a fun Y ret => TR Y e ∧ TypedC Y ret c ∧ TypedK Y ret k
+  ActT ps a fun Y ret => TR Y e ∧ TypedC Y ret e c ∧ TypedK Y ret k
 
 /-- A suspended caller, typed. -/
 def TypedF (ps : List Program) : C.Frame → Prop
@@ -131,14 +135,39 @@ theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {
 
 /-! ### C's redex steps -/
 
+/-- An expression no longer unevaluated at its root. -/
+def NotSrc (e : C.RExpr) : Prop := ∀ e₀, e ≠ .src e₀
+
+/-- A redex step never leaves an unevaluated expression. -/
+theorem red_notSrc {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m') : NotSrc r' := by
+  cases h <;> intro e₀ he <;> (try split at he) <;> cases he
+
+theorem plug_notSrc {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (hr : NotSrc r') : NotSrc e' := by
+  cases h with
+  | here => exact hr
+  | kid => intro _ h; cases h
+  | seqd => intro _ h; cases h
+
+theorem RStep.notSrc {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem} (h : RStep L a e m e' m') :
+    NotSrc e' := by
+  obtain ⟨_, _, hp, hr⟩ := h
+  exact plug_notSrc hp (red_notSrc hr)
+
+/-- What is done with an expression's value stays typed once the
+expression is no longer unevaluated. -/
+theorem TypedC.notSrc {Y : Typed1.Ctx} {ret : QualType} {e e' : C.RExpr} {c : C.ExprCont} (h : TypedC Y ret e c)
+    (he : NotSrc e') : TypedC Y ret e' c := by
+  cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀)
+
 theorem TInv.rstep {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStep L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
   obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := h
-  exact ⟨⟨P, hP, RStep.tr hs hr, hc, hk⟩, hf⟩
+  exact ⟨⟨P, hP, RStep.tr hs hr, hc.notSrc hs.notSrc, hk⟩, hf⟩
 
 theorem TInv.rstar {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
-  obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := h
-  exact ⟨⟨P, hP, RStar.tr hs hr, hc, hk⟩, hf⟩
+  induction hs with
+  | refl => exact h
+  | step h₁ _ ih => exact ih (h.rstep h₁)
 
 end VerifiedCC.Proof.Lower
