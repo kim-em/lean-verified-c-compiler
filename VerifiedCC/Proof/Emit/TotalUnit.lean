@@ -410,6 +410,33 @@ theorem align_of (hs : Slice1.InSlice1 p) (hb : Bounds1 p) (ht : Typed1 p)
       rw [List.map_congr_left (fun d _ => itemLen_size d)]
       omega
 
+/-- **`NamesOk'.dataNames`.** -/
+theorem dataNames_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
+      DataItem.addr s off ∈ items.toList → NameOk s := by
+  intro y hy items hi s off hs
+  obtain ⟨g, hg, hk, -, hd, hit⟩ := mglobal_src hu hy hi
+  rw [hit] at hs
+  cases hgi : g.init with
+  | none => rw [hgi] at hs; simp at hs
+  | some i =>
+    rw [hgi] at hs
+    simp only [Option.map_some, Option.getD_some] at hs
+    have hd' : (g.status == .declaration) = false := by revert hd; cases g.status <;> decide
+    have hm : (s, g.loc) ∈ Names1.names p := by
+      refine List.mem_append_left _ (List.mem_flatMap.2 ⟨g, mem_keptGlobals hg hk, List.mem_cons_of_mem _ ?_⟩)
+      refine List.mem_map.2 ⟨s, ?_, rfl⟩
+      unfold Names1.initSyms
+      rw [hd', hgi]
+      exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
+    exact (names1_sound hn).1 _ hm
+
+/-- **`NamesOk.dataRefs`.** -/
+theorem dataRefs_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
+      DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames :=
+  fun g hg items hi s off hs => (dataNames_of hn hu g hg items hi s off hs).2.1
+
 end unit
 
 end VerifiedCC.Proof.Emit
