@@ -73,13 +73,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
     CInt L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
   cases h with
   | internal hp hv' hnc hn hb hal hk hdef hcomp hargs hpass hbind =>
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done hv')
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
   | external hp hv' hnc hn hb hal hk hext hpre hta hlen hx =>
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done hv')
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
@@ -182,7 +182,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
-    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (valsOf_done hvals) hC,
+    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
   have hinfo := cstep_at huniq hvals hcs

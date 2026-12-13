@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.InvStep
 /-!
 # Calls: what the step lemmas take of both sides
 
-* `valsOf_done`: evaluated operands are done (for `C.Step.callUB`);
+* `valsOf_done_kids`: evaluated operands are done (for `C.Step.callUB`);
 * `call_typed`: a call node of a C state with the invariants has the
   typing facts of `Typed1` (`argList`, `funTypeOk`);
 * `typed1_funDefIn`: a definition of the units has those of
@@ -28,7 +28,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.C.Mem
 
-theorem valsOf_done : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = some (vs, fps) → ∀ k ∈ kids, k.done.isSome
+theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = some (vs, fps) → ∀ k ∈ kids, k.done.isSome
   | [], _, _, _ => by simp
   | .val v fp :: ks, vs, fps, h => by
     simp only [C.valsOf, Option.map_eq_some_iff] at h
@@ -36,7 +36,7 @@ theorem valsOf_done : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = some (
     intro k hk
     rcases List.mem_cons.1 hk with rfl | hk
     · rfl
-    · exact valsOf_done h' k hk
+    · exact valsOf_done_kids h' k hk
   | .src _ :: _, _, _, h | .loc _ _ :: _, _, _, h | .op .. :: _, _, _, h | .seqd .. :: _, _, _, h
   | .hole _ :: _, _, _, h => by simp [C.valsOf] at h
 
