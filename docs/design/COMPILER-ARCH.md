@@ -187,6 +187,20 @@ the target of its simulation).
   typing predicate on the AST that states exactly the typing facts the
   lowering uses (`Frontend.Typed1`), and later `WellTyped p → Typed1 p`;
   `Typed1` is about the AST, never about the lowering's result.
+* **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
+  slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed1`'s
+  slice types are `int` and pointers), so no `_Bool` load is emitted and
+  the bridge's exclusion costs nothing now. When `_Bool` enters, a
+  `_Bool` load is lowered as a `u8` load followed by an explicit check
+  that the value is 0 or 1, undefined otherwise. *C steps that load and
+  then compute in one step* (a compound assignment through a pointer
+  with a signed overflow, and the like): the Lc instruction rules stay
+  the shared `IR.instrSem` (lanes B to D use them unchanged), and
+  `Lower.correct` uses C-side lemmas about `C.Step`, in `Proof/Lower/`,
+  that commit the reveal choice of the combined step's load before its
+  arithmetic, so the Lc load followed by the Lc arithmetic matches one C
+  step or its undefined behaviour. Mirroring C's combined steps in Lc
+  was rejected because it would change the shared rules.
 * **`Bounds1`** (new, `Frontend/Bounds1.lean`): every function type the
   unit defines or calls has at most six parameters. Justification: the
   first slice passes arguments in the six integer argument registers, and
