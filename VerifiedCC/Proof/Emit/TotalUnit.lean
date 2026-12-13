@@ -262,6 +262,63 @@ theorem plain_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q)
   obtain ⟨x, hx, he⟩ := ref_names hu hg
   rw [← he]; exact (names1_sound hn).1 x hx
 
+theorem funcs_names {T : Target} : ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T p l fs →
+    fs.map (·.name.name) = (l.filter (·.body.isSome)).map (·.symbol)
+  | _, _, .nil => rfl
+  | _, _, .body hb hf hr => by
+    simp only [List.map_cons, List.filter_cons, hb, Option.isSome_some, if_true, func_name hf, funcs_names hr]
+    rfl
+  | _, _, .decl hb hr => by
+    simp only [List.filter_cons, hb, Option.isSome_none, Bool.false_eq_true, if_false, funcs_names hr]
+
+theorem globals_names {T : Target} : ∀ {l : List GlobalVar} {ys : List Lc.Global},
+    Pw (fun g y => Lower.global T g = .ok y) l ys → ys.map (·.name.name) = l.map (·.symbol)
+  | _, _, .nil => rfl
+  | _, _, .cons h hr => by
+    simp only [List.map_cons, (global_ok h).1, globals_names hr]
+    rfl
+
+/-- Distinct names (without `.`) have distinct labels. -/
+theorem symLabel_inj {a b : SymRef} (ha : '.' ∉ a.name.toList) (hb : '.' ∉ b.name.toList)
+    (h : symLabel o a = symLabel o b) : a.name = b.name := by
+  have h' := congrArg String.toList h
+  rw [symLabel_toList, symLabel_toList] at h'
+  apply String.toList_inj.mp
+  split at h' <;> split at h'
+  · have := List.append_cancel_left h'
+    exact (List.cons.inj this).2
+  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) hb
+  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) ha
+  · exact h'
+
+/-- **`NamesOk.distinct`.** -/
+theorem distinct_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    (((select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name)).map
+      (symLabel o)).Nodup := by
+  have hfn : ((select (linearise q)).funcs.map (·.name)).map (·.name) =
+      (p.functions.toList.filter (·.body.isSome)).map (·.symbol) := by
+    rw [(select_linearise q).2.2, List.map_map, List.map_map]
+    exact funcs_names (unit_funcs hu)
+  have hgn : ((select (linearise q)).globals.map (·.name)).map (·.name) =
+      (p.globals.toList.filter (kept p)).map (·.symbol) := by
+    rw [(select_linearise q).1, List.map_map]
+    exact globals_names (unit_globals hu)
+  have hA : (((select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name)).map
+      (·.name)).Nodup := by
+    rw [List.map_append, hfn, hgn]
+    have hs : ((p.globals.toList.filter (kept p)).map (·.symbol) ++
+        (p.functions.toList.filter (·.body.isSome)).map (·.symbol)).Sublist (Names1.allSyms p) :=
+      List.Sublist.append (List.filter_sublist.map _) (List.filter_sublist.map _)
+    exact List.perm_append_comm.nodup_iff.1 ((names1_sound hn).2.sublist hs)
+  have hdot : ∀ g ∈ (select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name),
+      '.' ∉ g.name.toList := by
+    intro g hg
+    have : g ∈ unitRefs o (select (linearise q)) := by
+      unfold unitRefs; exact List.mem_append_left _ hg
+    exact (plain_of hn hu g this).2.2.2.2
+  rw [List.Nodup, List.pairwise_map] at hA ⊢
+  exact hA.imp_of_mem fun ha hb hne heq => hne (symLabel_inj (hdot _ ha) (hdot _ hb) heq)
+
 end unit
 
 end VerifiedCC.Proof.Emit
