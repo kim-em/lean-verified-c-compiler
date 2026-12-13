@@ -206,8 +206,6 @@ structure EmitGaps (E : ECtx) : Prop where
     ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn))
   /-- `CallPlaced.noUndefInternal`. -/
   noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
-  /-- `CallPlaced.guardRW`. -/
-  guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
   ext : ExtIntercepted E
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
@@ -231,9 +229,19 @@ theorem retNotExt (E : ECtx) : RetNotExt E := fun _ hra g sig hg => hra.2 g sig 
 at least a page (`Open.Boundary.guard`). -/
 theorem guardBig_of {E : ECtx} (hb : Open.Boundary E.I) : GuardBig E := hb.guard
 
+/-- **`CallPlaced.guardRW`** of a loaded image: its read-only data lies
+outside the guard and the stack (`X64.Loaded.readOnly`). -/
+theorem guardRW_of {I : X64.Image} {s₀ : MachineState} (hld : X64.Loaded I s₀) :
+    ∀ x, I.guardLo ≤ x → x < I.stackLo → ¬ I.ReadOnlyAt x := by
+  rintro x h1 h2 ⟨r, hr, hr1, hr2⟩
+  have := hld.readOnly r hr
+  have := hld.order
+  omega
+
 /-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
 theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
     (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
+    (hRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x)
     (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
@@ -246,7 +254,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := hlo, guardRW := G.guardRW }
+      stackLo := hlo, guardRW := hRW }
     G.ext (retNotExt E) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
   envAgree := hEA
@@ -274,6 +282,7 @@ theorem emitCorrect_of_gaps
   emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
-    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary) (hG pl hP)⟩
+    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
+      (guardRW_of hld.link.loaded) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

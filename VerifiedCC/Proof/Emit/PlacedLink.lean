@@ -859,9 +859,6 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
   zeroInert : ∀ p ∈ L.pieces, ∀ d ∈ p.dirs, d.size = 0 →
     (∃ l, d.directive = .label l) ∨ (∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true) ∨
       ∃ e, d.directive = .word 0 e
-  /-- The guard covers the 16 bytes below the stack (`EnvAgree`: the
-  flat semantics' private bytes exclude them). -/
-  guard16 : st.guardLo + 16 ≤ st.stackLo
   /-- Every byte of every symbol of the units (`Mx.symsOf`, with its
   size; a declaration counts one byte) lies in the code, the guard and
   the stack, or the bytes the open process gives the units' objects
@@ -1011,17 +1008,27 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 
 /-! ## `EnvAgree` -/
 
+/-- **The guard covers the 16 bytes below the stack**: it is at least
+`Open.guardMin` bytes (`Open.Boundary.guard`). -/
+theorem guard16_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
+    (hld : Open.LinkLoaded L st F s₀) : st.guardLo + 16 ≤ st.stackLo := by
+  have := hld.boundary.guard
+  simp only [Open.guardMin] at this
+  show (Open.image L st F).base.guardLo + 16 ≤ (Open.image L st F).base.stackLo
+  omega
+
 /-- **`EnvAgree`** of the link. -/
 theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (hg : LinkGaps os ms objs bases L st F) : EnvAgree (ctxOf os ms objs L st F pl) where
+    (hg : LinkGaps os ms objs bases L st F) (hguard : st.guardLo + 16 ≤ st.stackLo) :
+    EnvAgree (ctxOf os ms objs L st F pl) where
   stackLo := rfl
   top := rfl
   priv h x := by
     rintro ⟨h1, h2, h3, h4, h5⟩
     refine ⟨h1, ?_, ?_, h5⟩
     · rintro ⟨hx1, hx2⟩
-      have := hg.guard16
+      have := hguard
       exact h3 ⟨by show st.guardLo ≤ x; simp [ctxOf, Emit.layout] at hx1; omega, hx2⟩
     · rintro ⟨sym, n, b, hm, hb, hx1, hx2⟩
       rcases hg.symsCovered sym n b hm hb x hx1 hx2 with h' | h' | h'
@@ -1150,6 +1157,6 @@ theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
       FuncLabels (ctxOf os ms objs L st F pl) ∧ EnvAgree (ctxOf os ms objs L st F pl) :=
   ⟨placementOf L os ms, placed_link he hl hb hL hld hg, labelsPlaced he hl hb hL hld.link.wf hg.cover,
     trampPlaced he hl hb hL hld hg, framesPlaced he hl hg.funcLabels,
-    funcLabels he hl hb hL hld.link.wf hg.cover, envAgree_link hg⟩
+    funcLabels he hl hb hL hld.link.wf hg.cover, envAgree_link hg (guard16_of hld)⟩
 
 end VerifiedCC.Proof.Emit
