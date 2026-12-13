@@ -41,11 +41,11 @@ and temporaries, `m` the C memory.
 What happens to a full expression's value (discard, the tests of `if`,
 `while`, `do`, `for`, `return`, initialisation) is `MatchFull.lean`.
 
-Not yet here: the states of the combined load-and-compute redexes
-(`compoundAssign`, `incDec` and their pointer forms) between the lowered
+The states of the combined load-and-compute redexes between the lowered
 load and the lowered store, in which the C memory is the one before the
-combined step and the lowered memory the one after the load
-(`CStep.CombinedLoadUB`).
+combined step and the lowered memory the one after the load, are
+`Combined.lean` (`compoundAssign` and `incDec`; the pointer forms are not
+yet there).
 
 Owner: lane A (`Lower.correct`).
 -/
