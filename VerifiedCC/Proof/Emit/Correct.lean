@@ -675,7 +675,7 @@ def EmitCorrectStatement : Prop :=
   ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
-    (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs →
+    (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
     os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     Open.LinkLoaded L st F s₀ →
@@ -690,13 +690,13 @@ theorem correct_of_sims (hw : WriteWZext)
     (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
       (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
       (F : Open.Iface) (s₀ : MachineState),
-      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs →
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
       os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
       Open.LinkLoaded L st F s₀ → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement := by
-  intro os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
-  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
+  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
+  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
   exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

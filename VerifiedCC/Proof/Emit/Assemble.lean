@@ -48,6 +48,35 @@ theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim
   fun s ctl hp a stk m l b k hb ht hd hk hhp hdf hMA hi hpos =>
     h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hhp hdf hMA hi hpos
 
+/-! ## What `Mx.Ok` gives -/
+
+/-- Every unit of the context is well formed (`Mx.Unit.Ok`). -/
+def UnitsOk (E : ECtx) : Prop := ∀ un ∈ E.P, un.Ok
+
+theorem UnitsOk.func {E : ECtx} (hOk : UnitsOk E) {u : Nat} {un : Mx.Unit} {f : Mx.Func}
+    (hu : E.P[u]? = some un) (hf : f ∈ un.funcs) : f.Ok :=
+  (hOk un (List.mem_of_getElem? hu)).funcs f hf
+
+/-- **`SlotsNodup` from `Mx.Ok`.** -/
+theorem slotsNodup_of_ok {E : ECtx} (hOk : UnitsOk E) : SlotsNodup E :=
+  fun _ _ _ hu hf => (hOk.func hu hf).slots
+
+/-- **The edges of `TermInv` from `Mx.Ok`.** -/
+theorem termEdges_of_ok {E : ECtx} (hOk : UnitsOk E) :
+    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (e : Mx.Edge),
+      E.P[u]? = some un → f ∈ un.funcs → f.block l = some b → e ∈ b.term.edges →
+      ∃ b', f.block e.target = some b' ∧ b'.params.length = e.args.length ∧ b'.params.Nodup := by
+  intro u un f l b e hu hf hb he
+  have hok := hOk.func hu hf
+  have hm := block_mem hb
+  have hedge := hok.edges _ hm e he
+  unfold Mx.Func.edgeOk at hedge
+  cases hb' : f.block e.target with
+  | none => rw [hb'] at hedge; cases hedge
+  | some b' =>
+    rw [hb'] at hedge
+    exact ⟨b', rfl, by simpa using hedge, hok.blockParams _ (block_mem hb')⟩
+
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
   term : TermInv E
@@ -104,14 +133,14 @@ theorem emitCorrect_of_hyps
     (h : ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
       (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
       (F : Open.Iface) (s₀ : MachineState),
-      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs →
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
       os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
       Open.LinkLoaded L st F s₀ →
       ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ EmitHyps (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld =>
-    let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
+  correct_of_sims writeWZext fun _ os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
+    let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     ⟨pl, emitSim_of_hyps hP H⟩
 
 end VerifiedCC.Proof.Emit
