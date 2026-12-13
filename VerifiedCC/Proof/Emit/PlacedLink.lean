@@ -644,4 +644,115 @@ theorem labelsPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     haddr _ (by rw [hd']; simp), hd', take_succ_mid, sizeOf_append]
   simp [sizeOf]
 
+/-! ## The kinds of the emitted directives -/
+
+/-- Instructions and labels only. -/
+def ILCode (c : Code) : Prop := ∀ d ∈ c, (∃ i, d = .instr i) ∨ ∃ l, d = .label l
+
+theorem ILCode.ofAllI {c : Code} (h : AllI c) : ILCode c := fun d hd => .inl (h d hd)
+theorem ILCode.append {a b : Code} (ha : ILCode a) (hb : ILCode b) : ILCode (a ++ b) := fun d hd =>
+  (List.mem_append.mp hd).elim (ha d) (hb d)
+theorem ILCode.label (l : Kraken.Label) : ILCode [.label l] := fun d hd => by
+  simp only [List.mem_singleton] at hd; exact .inr ⟨l, hd⟩
+theorem ILCode.cons {d : Directive} {c : Code} (hd : (∃ i, d = .instr i) ∨ ∃ l, d = .label l) (hc : ILCode c) :
+    ILCode (d :: c) := fun x hx => by
+  rcases List.mem_cons.mp hx with rfl | hx
+  · exact hd
+  · exact hc x hx
+
+theorem allI_growStep (k : Nat) : AllI (growStep k) := AllI.two _ _
+
+theorem allI_grow : ∀ n, AllI (grow n)
+  | n => by
+    rw [grow]
+    split
+    · split
+      · exact AllI.nil
+      · exact allI_growStep _
+    · exact (allI_growStep _).append (allI_grow _)
+termination_by n => n
+decreasing_by unfold guardSize at *; omega
+
+theorem allI_movReg (R S : Reg64) : AllI [movReg R S] := AllI.one _
+
+theorem allI_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) : AllI (prologue c ps) := by
+  unfold prologue
+  refine ((allI_grow _).append (allI_flatMap fun _ _ => allI_stRsp _ _)).append (allI_flatMap fun x _ => ?_)
+  exact fun d hd => by
+    rcases List.mem_cons.mp hd with rfl | hd
+    · exact ⟨_, rfl⟩
+    · exact ((allI_zext _ _).append (allI_stV _ _ _)) d hd
+
+theorem allI_argExt (a : Mx.Arg) (R : Reg64) : AllI (argExt a R) := by
+  unfold argExt; split <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
+
+theorem allI_argMoves (c : FCtx) (args : List Mx.Arg) : AllI (argMoves c args) :=
+  allI_flatMap fun _ _ => (allI_ldV _ _ _).append (allI_argExt _ _)
+
+theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c r) := by
+  unfold callRet; split
+  · exact (allI_zext _ _).append (allI_stV _ _ _)
+  · exact AllI.nil
+
+theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
+  cases i with
+  | call f args ret =>
+    exact ((allI_argMoves _ _).append (AllI.one _)).append (allI_callRet _ _)
+  | callInd g args ret =>
+    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append (AllI.one _)).append (allI_callRet _ _)
+  | div sg w q r x y =>
+    rw [div_code]
+    exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append
+      (allI_optStV _ _ _)).append (allI_optStV _ _ _)
+  | _ => exact allI_instr c _ (by simp) (by simp) (by simp)
+
+theorem allI_jumpTo (l : Kraken.Label) : AllI (jumpTo l) := by
+  rw [jumpTo_eq]; exact fun d hd => by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
+
+theorem allI_edge (c : SCtx) (e : Mx.Edge) : AllI (c.edge e) := (allI_edgeMoves c e).append (allI_jumpTo _)
+
+theorem allI_epilogue (c : FCtx) : AllI (epilogue c) := by
+  unfold epilogue
+  exact ((allI_flatMap fun _ _ => allI_ldRsp _ _).append (allI_shrink _)).append (AllI.one _)
+
+theorem ilCode_term (c : SCtx) (n : Nat) (t : Mx.Term) : ILCode (c.term n t).1 ∧ ILCode (c.term n t).2 := by
+  cases t with
+  | jmp e => exact ⟨.ofAllI (allI_edge c e), fun _ h => absurd h List.not_mem_nil⟩
+  | br w cc a b t f =>
+    refine ⟨.ofAllI ?_, ?_⟩
+    · simp only [SCtx.term]
+      refine ((((AllI.two _ _).append (allI_ldOp _ _ _ _)).append (allI_ldV _ _ _)).append ?_).append
+        (AllI.two _ _)
+      exact fun d hd => by simp only [cmpCore, List.mem_singleton] at hd; exact ⟨_, hd⟩
+    · simp only [SCtx.term]
+      refine ILCode.append ?_ ?_ <;>
+      · split
+        · exact fun _ h => absurd h List.not_mem_nil
+        · exact ILCode.cons (.inr ⟨_, rfl⟩) (.ofAllI (allI_edge _ _))
+  | ret v =>
+    refine ⟨.ofAllI ?_, fun _ h => absurd h List.not_mem_nil⟩
+    simp only [SCtx.term]
+    refine AllI.append ?_ (allI_epilogue _)
+    split
+    · exact allI_ldV _ _ _
+    · exact AllI.nil
+
+theorem ilCode_blocksCode (c : SCtx) : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
+    ILCode (blocksCode c n bs) ∧ ILCode (trampsCode c n bs)
+  | _, [] => ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
+  | n, lb :: bs => by
+    have ih := ilCode_blocksCode c (n + 2) bs
+    have ht := ilCode_term c n lb.2.term
+    simp only [blocksCode, trampsCode, blockCode]
+    exact ⟨((((ILCode.label _).append (.ofAllI (allI_flatMap fun i _ => allI_instrAll c i))).append ht.1).append ih.1),
+      ht.2.append ih.2⟩
+
+/-- **Every directive of a function's code is an instruction or a label.** -/
+theorem ilCode_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : ILCode (emitFunc o fi f a) := by
+  rw [emitFunc_eq]
+  have hb := ilCode_blocksCode (sctxOf o fi f a) 0 f.blocks
+  exact (((((ILCode.label _).append (.ofAllI (allI_prologue _ _))).append (.ofAllI (allI_jumpTo _))).append
+    hb.1).append hb.2).append (ILCode.label _)
+
 end VerifiedCC.Proof.Emit
