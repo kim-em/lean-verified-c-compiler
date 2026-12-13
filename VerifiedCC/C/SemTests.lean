@@ -37,6 +37,9 @@ open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
+-- The trace before a step: the tests hold after any.
+variable (log : List Event)
+
 def intTy : QualType := .mk (.int .int) {} none
 def addTy : FunType := .mk intTy [intTy, intTy] false true
 
@@ -147,7 +150,7 @@ theorem add_block_internal (m : Mem) (hm : InitMem L2 m) :
 `add(40, 2)`, its operands evaluated, is silent (no `extCall`). -/
 theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c : ExprCont) (k : Cont)
     (stk : List Frame) (l : Option Event) (s' : State) :
-    Step L2 E (.expr (.op callNode intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+    Step L2 E log (.expr (.op callNode intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
       c k a stk m) l s' → l = none := by
   intro h
   obtain ⟨blk, hb, hk⟩ := add_block_internal m hm
@@ -181,7 +184,7 @@ def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Na
 def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1 }
 
 /-- A placement of a one-block memory at `a`. -/
-theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size < 2 ^ 64)
+theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
     (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Consistent (mem1 blk) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩
   · by_cases h : b = 0
@@ -354,13 +357,13 @@ theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps sharedUnitObj [.free 16]
 
 /-- The contract of `f`: it returns 0, touching nothing. -/
 def retZeroSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { allowed := fun _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
+  { contract := fun f => if f = "f" then { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
       else Contract.any }
 
 /-- A response the contract does not allow is a contract violation, and
 nothing else. -/
 theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (s' : State) :
-    Step L2 retZeroSpec (.wait [.pending "f" [] [] intTy e c k a] m) (some (.extRet (some (.mk 32 1)) [])) s' →
+    Step L2 retZeroSpec log (.wait [.pending "f" [] [] intTy e c k a] m) (some (.extRet (some (.mk 32 1)) [])) s' →
       s' = .envWrong := by
   intro h
   cases h with

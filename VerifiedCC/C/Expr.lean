@@ -117,6 +117,35 @@ def RExpr.done : RExpr → Option Footprint
   | .val _ fp | .loc _ fp => some fp
   | _ => none
 
+mutual
+/-- The accesses that the evaluation of `e` has made so far: those of its
+evaluated operands, of the first operand of a sequenced operator and of
+the operand it continues with, and of a call's operands while the call
+is in progress. The accesses of a callee are not included (they are
+indeterminately sequenced with the caller's, C11 6.5.2.2p10). -/
+def RExpr.touched : RExpr → Footprint
+  | .src _ => []
+  | .val _ fp | .loc _ fp | .hole fp => fp
+  | .op _ _ kids => touchedList kids
+  | .seqd _ _ fp rest => fp ++ rest.touched
+
+/-- The accesses made so far by a list of runtime expressions. -/
+def touchedList : List RExpr → Footprint
+  | [] => []
+  | k :: ks => k.touched ++ touchedList ks
+end
+
+/-- Two operands of the node `.op n ty kids`, which are unsequenced (the
+operands of a node whose evaluation is sequenced are not both in its
+`kids`: a sequenced operator has only its first), have already made
+conflicting accesses (C11 6.5p2: a side effect on a scalar object and
+another access to it, unsequenced). This is undefined as soon as both
+have been made (`Step.exprConflictUB`), not only when the node combines
+the operands' values: in `(i++, f()) + (i++, g())`, both increments may
+happen before either call. -/
+def KidsConflict (kids : List RExpr) : Prop :=
+  ∃ (i j : Nat) (ki kj : RExpr), i ≠ j ∧ kids[i]? = some ki ∧ kids[j]? = some kj ∧ Conflict ki.touched kj.touched
+
 /-- The operands of a node, in order, that are evaluated before the node
 itself (for a sequenced operator, only the first). `none` for the leaves,
 which have their own rules, and for the nodes outside the slice. -/
@@ -176,11 +205,15 @@ def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
 
 /-- The size and alignment that an array designator must have for its
 decay (`Red.arrayDecay`): those of the array type, or for an array of
-unknown length, size 0 (no bound is known) and the element's alignment;
-nothing is asked (size 0, alignment 1) for a type outside the slice. -/
+unknown length, the size of one element and the element's alignment
+(its length is unknown, but an array object has at least one element,
+C11 6.2.5p20, 6.7.6.2p1: a designator one past the end of an object, as
+`*p` for `int (*p)[] = &a + 1`, designates no array, 6.5.6p8; an element
+type outside the slice asks one byte); nothing is asked (size 0,
+alignment 1) for a type outside the slice. -/
 def arrayExtent (T : Target) : CType → Nat × Nat
   | .array (.mk t _ _) (.fixed n) => (n * (scalarSize T t).getD 0, (scalarAlign T t).getD 1)
-  | .array (.mk t _ _) _ => (0, (scalarAlign T t).getD 1)
+  | .array (.mk t _ _) _ => ((scalarSize T t).getD 1, (scalarAlign T t).getD 1)
   | _ => (0, 1)
 
 /-! ### Redexes -/

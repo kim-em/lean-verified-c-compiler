@@ -45,6 +45,9 @@ namespace VerifiedCC.C.SemTestsR1
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
+-- The trace before a step: the tests hold after any.
+variable (log : List Event)
+
 /-! ### Helpers -/
 
 /-- Operands that touched nothing never conflict. -/
@@ -111,7 +114,7 @@ theorem seq_sibling_conflict_ub (m : Mem) :
 operands (the sequence point before the call, C11 6.5.2.2p10), so the
 store of the assignment no longer clashes with the increment. -/
 theorem call_return_settles (E : EnvSpec) :
-    Step L2 E (.ret (.int 3) .stop actA
+    Step L2 E log (.ret (.int 3) .stop actA
         [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]])
           .discard .stop actA] intObj) none
       (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true⟩, ⟨true, 0, 0, 4, true⟩]])
@@ -230,7 +233,7 @@ def LX : Linked := { target := T, units := [unitX1, unitX2] }
 
 /-- The declarations' types are incompatible (C11 6.2.7p2), so the units
 do not link and the open semantics has no initial state. -/
-theorem openInit_requires_WF (s : State) : ¬ openInit LX s := by
+theorem openInit_requires_WF (s : State × List Event) : ¬ openInit LX s := by
   rintro ⟨hwf, -⟩
   have hd : LX.objDecls ⟨none, "x"⟩ = [(0, gv "x" .external .declaration), (1, gx2)] := rfl
   have := hwf.sameObjType ⟨none, "x"⟩ (by decide) (0, gv "x" .external .declaration) (by rw [hd]; simp)
@@ -287,7 +290,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       subst hb
       cases hk
       have hd : LF.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := fTy })] := rfl
-      obtain ⟨⟨r, ps, v, pr⟩, hpr, -, hdecl, hcall⟩ := hdecl
+      obtain ⟨⟨r, ps, v, pr⟩, _, hpr, -, hdecl, hcall⟩ := hdecl
       have h₁ := hdecl _ (by rw [hd]; exact List.mem_singleton_self _)
       have h₂ : LF.CompatTy 0 0 (.function (.mk r ps v pr)) (.function voidFty) := by
         first | exact hcall.1 | exact hcall.1.1
@@ -388,11 +391,11 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`
 returns no value, and the caller discards it, so the call is defined. -/
 theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
-    Step L2 E (.stmt .null .stop actA [.internal (.hole []) .discard k actA] m) none
+    Step L2 E log (.stmt .null .stop actA [.internal (.hole []) .discard k actA] m) none
       (.ret .void .stop actA [.internal (.hole []) .discard k actA] m) ∧
-    Step L2 E (.ret .void .stop actA [.internal (.hole []) .discard k actA] m) none
+    Step L2 E log (.ret .void .stop actA [.internal (.hole []) .discard k actA] m) none
       (.expr (.val .void []) .discard k actA [] m) ∧
-    Step L2 E (.expr (.val .void []) .discard k actA [] m) none (.stmt .null k actA [] m) :=
+    Step L2 E log (.expr (.val .void []) .discard k actA [] m) none (.stmt .null k actA [] m) :=
   ⟨.nullStop, .retInternal (by simp [Passable, Val.Indet]) .here, .discardV⟩
 
 /-! ### Dangling pointers as arguments -/
@@ -454,7 +457,7 @@ def st1 : InitStep := .store #[.element 1] e1
 /-- The initialisers are indeterminately sequenced (C11 6.7.9p23): the
 second may be evaluated first, and its value goes to `a[1]`. -/
 theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    Step L2 E (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
+    Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src e1) (.init b 4 intTy) (.initRest b tableTy [st0] k) a stk m) :=
   .initStore (i := 1) rfl rfl
 
@@ -464,16 +467,16 @@ theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : L
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
 theorem main_return_calls_exit (E : EnvSpec) :
-    CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty)) (some (.extCall "exit" [.mk 32 0]))
-      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty)) ∧
-    ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty)) :=
+    CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
+      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) ∧
+    ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
   ⟨.mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)), fun h => h⟩
 
 /-- `exit` never returns to its caller (C11 7.22.4.4p6), whatever its
 contract says. -/
 theorem exit_never_returns (E : EnvSpec) (r : AbiVal) (a : Act) (m : Mem) (v : Option AbiVal) (ops : List EnvOp)
-    (s' : CState) : ¬ CStep L2 E (.run (.wait [exitFrame r a] m)) (some (.extRet v ops)) s' := by
+    (s' : CState) : ¬ CStep L2 E (.run (.wait [exitFrame r a] m) log) (some (.extRet v ops)) s' := by
   intro h
   cases h with
   | step _ _ _ hx => exact hx _ _ _ _ _ _ _ _ _ _ _ rfl rfl
@@ -489,11 +492,10 @@ def Small (m : Mem) : Prop :=
 theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16 * (b + 1)) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
-    have : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
     have hb8 : (b : Nat) < 8 := h₁
     refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, by simp [h₄]⟩
     · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s < 2 ^ 64 by omega) b _ hb8 h₂
+    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
     have key : ∀ x y s s' : Nat, x ≠ y → s ≤ 16 → s' ≤ 16 →
@@ -517,9 +519,9 @@ theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) :
   · exact ⟨rfl, rfl⟩
 
 theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off : Nat) (m' : Mem) (h : Small m)
-    (hs : m.Store c al p v b off m') : Small m' := by
+    (hs : m.Initialise c al p v b off m') : Small m' := by
   cases hs with
-  | mk _ hb _ _ =>
+  | mk _ hb _ =>
     refine ⟨fun b' blk' hb' => ?_, (commit_blocks m p true).2.trans h.2⟩
     simp only [Mem.update] at hb'
     split at hb'
@@ -558,16 +560,16 @@ which unit 1 defines, steps silently into unit 1's body, with the
 parameters `a` and `b` allocated (blocks 5 and 6) and bound, and the
 caller suspended in an internal frame. -/
 theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ a' m' bs, Step L2 E (.expr (.op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+    ∃ a' m' bs, Step L2 E log (.expr (.op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
         c k actA stk mC) none (.stmt addBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actA :: stk) m') ∧
       a'.unit = 1 ∧ a'.fn = fd "add" .external .external (some addBody) ∧ a'.locals "a" = some 5 ∧
       a'.locals "b" = some 6 ∧ bs = [5, 6] := by
   have h₁ := small_alloc mC 4 4 mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Store (mC.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
-    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl
+  have hs₁ : Mem.Initialise (mC.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Store (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
-    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl
+  have hs₂ : Mem.Initialise (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
     (show tyCompat (.function addTy) (.function addTyI) = true by decide)
     (.cons (.inl rfl) (.cons (.inl rfl) .nil)) (by simp [Passable, Val.Indet])
