@@ -941,9 +941,16 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     the pipeline's check after linearisation (`Compile.checkLinearised`,
     `Main.shapeExtra_of_pipeline`; on m3-integrate).
   - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
-    the chain's field `emit_correct` has its shape plus the premise
-    `Mx.Ok` of the selected units, which the chain derives from
-    `Select.ok_of_cfgOk` (`mx_ok`: `Cfg.Ok ∧ ShapeExtra`). Lane E's
+    a theorem (lane E7, `Proof.Emit.emitCorrect`, `Proof/Emit/Gaps.lean`),
+    no longer a chain field; the chain fixes the selected units'
+    semantics to `Mx.lts`/`Mx.init`, the flat memories to `Mx.FMem` and
+    the loaded image's flat memory to `Proof.Emit.flatOf`. Its premise
+    `Mx.Ok` of the selected units the chain derives from
+    `Select.ok_of_cfgOk` (`mx_ok`: `Cfg.Ok ∧ ShapeExtra`), and
+    `IfaceMx` from `iface_lower`. `LinkGaps.symsCovered` is
+    `symsCovered_of` (the symbols' classification `symClass_of`), and
+    `EmitGaps` is `emitGaps_of` (`entry_of_iface`, `extDirect_of_iface`,
+    `extDecl_of_iface`). Lane E's
     `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` is now
     `Open.ForeignRet`'s second half and the guard size is
     `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
@@ -971,8 +978,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Proof.Emit.IfaceMx`, which the chain's `iface_lower` owes from the
     lowering, lane A; `EntryIface.entry` is `entry_of_iface` under
     `FindByAddr`); one base per section (`cover`)
-    is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
-    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is
+    is now a premise of `LinkedFrom` and `EmitCorrectStatement`
+    (lane E6, `BasesCover`); `StoreWritable` is
     derived (lane E6, `storeWritable_of`: `Open.Ops.alloc` allocates no
     read-only byte, `OInv` carries `HeapRO`, and the link rejects a
     modifiable object of ours in read-only data,

@@ -11,8 +11,8 @@ import VerifiedCC.Proof.Emit.WfSim
 /-!
 # The shape of `Emit.correct`
 
-`Emit.correct` (COMPILER-ARCH.md, section 3.5; `Chain.emit_correct` in
-`Main/Compose.lean`): the open process of the linked image of the emitted
+`Emit.correct` (COMPILER-ARCH.md, section 3.5; `emitCorrect` in
+`Proof/Emit/Gaps.lean`, used by `Chain.refines` in `Main/Compose.lean`): the open process of the linked image of the emitted
 units (`Open.lts`) refines `Mx.lts` of the selected units, under the flat
 layout emission gives the image (`Emit.layout`).
 
@@ -55,7 +55,7 @@ This file reduces it to per-step obligations, and proves the reduction.
   matched pair; the cases with nothing to run (fault, halted, wrong) are
   proved here (`sim_of`).
 * **The statement** (`EmitCorrectStatement`), in the shape of
-  `Chain.emit_correct` without its `FlatLayout.WF` conjunct (stated of the
+  the former chain field `emit_correct` without its `FlatLayout.WF` conjunct (stated of the
   `Cfg` units, which this statement does not mention), and its reduction to `EmitSim` (`correct_of_sims`).
   The initial states match (`init_match`).
 -/
@@ -777,7 +777,7 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
 
-/-- **`Emit.correct`, its statement** (`Chain.emit_correct` without the
+/-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units
 emit to `objs` (with `spillAll`), which, placed at `bases`, link with
 foreign components into `L`, loaded with interface `F`; then the open

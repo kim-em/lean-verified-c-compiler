@@ -613,8 +613,7 @@ linked-image check never compares with the image, can be fetched
 `i`-th section of a compiled unit at `bases[i]` and drops the sections
 past the end of `bases` (`List.zip`), so a short list links a unit
 without some of its code. The statements' link premise
-(`Main.LinkedFrom`, and `EmitCorrectStatement` and `Chain.emit_correct`
-with it) asks for exactly one base per section (`b.length =
+(`Main.LinkedFrom`, and `EmitCorrectStatement` with it) asks for exactly one base per section (`b.length =
 o.sections.length`), as the driver supplies (each section's placement is
 read from its start label, *The linked-image check* below). Tests:
 `Proof/Emit/Tests.lean` (a short list drops a section); mutation

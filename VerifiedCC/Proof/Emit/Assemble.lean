@@ -63,8 +63,8 @@ of `EmitCorrectStatement`:
 * `ExtIntercepted.direct`, `ExtDecl` and `EntryIface.entry` (the
   interface `F` against the units' functions and calls): `F` is any
   interface in `EmitCorrectStatement`, so these need a premise relating
-  `F` to `ms` (the chain's `emit_correct` field, with `F := ifaceOf
-  units`). `ExtIntercepted.indirect` follows from `ExtDecl`
+  `F` to `ms` (`IfaceMx`, with `F := ifaceOf units`; derived in
+  `Proof/Emit/IfaceFacts.lean`). `ExtIntercepted.indirect` follows from `ExtDecl`
   (`extIndirect_of`, lane E6): an indirect call's widths are its
   pointer type's, and `Mx.callIndExt` now asks them to fit the
   declarations (`Mx.declFits`; undefined otherwise, C17 6.5.2.2p9 with

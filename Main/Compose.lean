@@ -9,6 +9,7 @@ import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Proof.Emit.Gaps
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -285,8 +286,10 @@ theorem basesAligned_of_alignErrors {objs : List X64.Obj} {bases : List (List Na
 
 /-- **The milestone-3 chain**: the intermediate semantics, and each
 lane's top-level lemma as a hypothesis (COMPILER-ARCH.md, section 3).
-`Flat` is the type of the flat machine's initial memories, `flatOf` the
-flat memory of a loaded machine state. -/
+The flat machine's initial memories are `Mx.FMem`s, the flat memory of a
+loaded machine state is `Proof.Emit.flatOf` of it, and the semantics of
+the selected units is `Mx.lts` (lane D), so that emission's lemma is a
+theorem (`Proof.Emit.emitCorrect`, used in `Chain.refines`). -/
 structure Chain where
   /-- `Lc` (lane A): states, `Lc.lts`, its initial state from a startup memory. -/
   σLc : Type
@@ -297,14 +300,12 @@ structure Chain where
   cfgLts : List Cfg.Unit → C.EnvSpec → LTS σCfg C.Event
   cfgInit : C.Mem → σCfg
   /-- `Cfg` over flat memory (lane C), under a flat layout. -/
-  Flat : Type
   σFlat : Type
   flatLts : List Cfg.Unit → Bridge.FlatLayout → LTS σFlat C.Event
-  flatInit : Bridge.FlatLayout → Flat → σFlat
-  flatOf : MachineState → Flat
+  flatInit : Bridge.FlatLayout → X64.Mx.FMem → σFlat
   /-- The bridge's initial relation (lane C). The layout is emission's
   (`Emit.layout`) and its well-formedness `Bridge.FlatLayout.WF`. -/
-  InitRel : List Cfg.Unit → Bridge.FlatLayout → C.Mem → Flat → Prop
+  InitRel : List Cfg.Unit → Bridge.FlatLayout → C.Mem → X64.Mx.FMem → Prop
   /-- The premises of `Bridge.Correct` on the linearised units (lane C)
   besides `Bridge.ProgOk` (the bridge's checks beyond `Cfg.Ok`, which the
   pipeline's checks give: `progOk_of_pipeline`) and `Bridge.FuncSymsUnique`
@@ -317,13 +318,7 @@ structure Chain where
   /-- The flat memory maps the stack (`Bridge.InitRel`'s `stackMapped`,
   in the form `Select.correct` takes: `∀ x, FL.stackLo ≤ x → x < FL.top →
   (f₀ x).isSome`). -/
-  StackMapped : Bridge.FlatLayout → Flat → Prop
-  /-- `Mx` (lane D). -/
-  σMx : Type
-  mxLts : List X64.Mx.Unit → Bridge.FlatLayout → LTS σMx C.Event
-  mxInit : Bridge.FlatLayout → Flat → σMx
-  /-- `Mx.Ok` (lane D's `Select.ok_of_cfgOk` gives it). -/
-  MxOk : X64.Mx.Unit → Prop
+  StackMapped : Bridge.FlatLayout → X64.Mx.FMem → Prop
   /-- `Lower.correct` (lane A), from a startup memory whose static
   initialisers are defined, with the empty trace. -/
   lower_correct : ∀ (units : List (Opts × Ast.Program)) lcs E m₀,
@@ -350,37 +345,12 @@ structure Chain where
   /-- `InitRel.stackMapped` (lane C2, `Bridge/Start.lean`). -/
   stack_mapped : ∀ gs FL m₀ f₀, InitRel gs FL m₀ f₀ → StackMapped FL f₀
   /-- `Select.correct` (lane D2, `Proof/Select/Correct.lean` on
-  m3-laneD2). -/
+  m3-laneD2), into `Mx.lts`. -/
   select_correct : ∀ gs FL f₀, (∀ g ∈ gs, CfgOk g ∧ X64.Select.ShapeExtra g) → FL.WF gs → StackMapped FL f₀ →
-    Refines (mxLts (gs.map X64.select) FL) (mxInit FL f₀) (flatLts gs FL) (flatInit FL f₀)
+    Refines (X64.Mx.lts (gs.map X64.select) FL) (X64.Mx.init FL f₀) (flatLts gs FL) (flatInit FL f₀)
   /-- `Select.ok_of_cfgOk` (lane D): selection of a `Cfg.Ok` unit with
   `ShapeExtra` is `Mx.Ok`. -/
-  mx_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g)
-  /-- `Emit.correct` (lane E, `EmitCorrectStatement` of
-  `Proof/Emit/Correct.lean` on m3-laneE3, with `F := ifaceOf units` and
-  the premises `Mx.Ok` of the selected units and `IfaceMx` of the
-  interface, which `iface_lower` gives; integration round 3): the
-  loaded linked image of the emitted units refines `Mx` under the layout
-  emission gives it. Instantiated by `emitCorrect_of_hyps`
-  (`Proof/Emit/Assemble.lean`), with
-  `mxLts := Mx.lts`, `mxInit := Mx.init`, `flatOf := Emit.flatOf`,
-  `layout := Emit.layout` (the premise `FL.top = I.base.top` holds by
-  `rfl`, `ctx_top`). Of lane E's `EmitHyps`, `RetNotExt` is
-  `Open.ForeignRet`'s second half (OpenTests `callIn_ra_not_ext`), and
-  the guard of at least a page is `Open.Boundary.guard`; `EmitGaps.retW`
-  (a selected function's returns have its result's width) is
-  `Proof.Emit.retW_of_progOk` of `progOk_of_pipeline`. -/
-  emit_correct : ∀ (os : List Opts) (ms : List X64.Mx.Unit) (objs : List X64.Obj) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
-    (F : Open.Iface) (s₀ : MachineState),
-    (∀ m ∈ ms, MxOk m) →
-    (os.zip ms).mapM (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs →
-    os.length = ms.length → bases.length = objs.length →
-    (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
-    (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    Open.LinkLoaded L st F s₀ → Proof.Emit.IfaceMx os ms F →
-    Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (X64.Emit.layout L objs st)) (mxInit (X64.Emit.layout L objs st) (flatOf s₀))
+  mx_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → (X64.select g).Ok
   /-- **The interface against the selected units** (owed by lane A, from
   the lowering): `Proof.Emit.IfaceMx` of `ifaceOf units`. Its entries
   (`Open.entriesOf`: every function a unit defines, at its label, with
@@ -402,7 +372,7 @@ structure Chain where
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (flatOf s₀)
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
@@ -420,10 +390,10 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
     have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩
-    have hmx : ∀ m ∈ (lcs.map linearise).map X64.select, c.MxOk m := fun m hm => by
+    have hmx : ∀ m ∈ (lcs.map linearise).map X64.select, m.Ok := fun m hm => by
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
       exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
-    have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ hmx (emit_of_pipeline hp).1
+    have hE := Proof.Emit.emitCorrect _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1 hmx
       (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
