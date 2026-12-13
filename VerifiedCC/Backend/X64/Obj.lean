@@ -1,0 +1,56 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Target.Link
+import LeanX86Asm.Program.Check
+import LeanX86Asm.Program.X86
+
+/-!
+# The compiled unit: the artifact of the totality theorem
+
+Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The artifact*).
+PLAN.md (*Totality*) names the artifact: the asm library's checked
+program for each translation unit. `Obj` is that program, with the proof
+that the asm library's checker accepts it (so the assembler does not
+reject it), together with the model of the same code that the linked
+target semantics uses: its sections as Kraken directives with the sizes
+of the asm library's encoding, and its symbol definitions. The model,
+placed at the addresses the linker chose, is our link component
+(`Obj.component`); the linked-image check (lane F) compares it with the
+linked bytes.
+
+Owner: lane E (fields), lane F (uses).
+-/
+
+namespace VerifiedCC.Backend.X64
+
+open VerifiedCC.Target
+
+/-- One section of a compiled unit, unplaced. -/
+structure ObjSection where
+  kind : Link.SecKind
+  /-- A label at the start of the section, unique to the unit (the
+  driver finds the section's placement through it). -/
+  start : String
+  dirs : List Link.SDir
+
+structure Obj where
+  /-- The assembly program the asm library prints. -/
+  asm : LeanX86Asm.Program LeanX86Asm.x86_64
+  /-- The asm library's checker accepts it. -/
+  checked : asm.check.isEmpty = true
+  /-- The same code and data, as the target semantics sees it. -/
+  sections : List ObjSection
+  /-- The unit's symbol definitions with their binding, kind and size. -/
+  defs : List Link.SymDef
+
+/-- The compiled unit as a link component, its sections placed at
+`bases` (one per section, in order). -/
+def Obj.component (o : Obj) (bases : List Nat) : Link.Component where
+  foreign := false
+  pieces := (o.sections.zip bases).map fun (s, b) =>
+    { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
+  defs := o.defs
+
+end VerifiedCC.Backend.X64
