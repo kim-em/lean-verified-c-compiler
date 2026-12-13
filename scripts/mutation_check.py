@@ -1416,6 +1416,7 @@ FLAT_EXPR = "VerifiedCC/IR/Expr/Flat.lean"
 FLAT_CFG = "VerifiedCC/IR/Cfg/Flat.lean"
 FLAT_TESTS = "VerifiedCC/Bridge/FlatTests.lean"
 FLAT_MEM = "VerifiedCC/Bridge/FlatMem.lean"
+LAYOUT = "VerifiedCC/Bridge/Layout.lean"
 MUTATIONS += [
     dict(id="flat-signed-overflow",
          what="Expr.feval: signed integer + is computed unsigned, so INT_MAX + 1 wraps",
@@ -1452,8 +1453,8 @@ MUTATIONS += [
     dict(id="flat-callee-base",
          what="CallStep.internal: the callee's frame starts at the caller's frame base, over the caller's frame",
          file=FLAT_CFG,
-         hunks=[("(.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero⟩",
-                 "(.run ⟨u, fn, fl, a.base, a.sp, FTemps.zero⟩")],
+         hunks=[("(.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap⟩",
+                 "(.run ⟨u, fn, fl, a.base, a.sp, FTemps.zero, a.heap⟩")],
          test=(FLAT_TESTS, "internal_call_base")),
     dict(id="flat-ptrdiff-order",
          what="FAct.instr ptrDiff: the distance from the first operand to the second",
@@ -1645,6 +1646,23 @@ MUTATIONS += [
          file=MX_SEM,
          hunks=[("  | some x => .ok x\n  | none => .wrong", "  | some x => .ok x\n  | none => .stuck")],
          test=(SEL_TESTS, "undeclared_slot_wrong")),
+    dict(id="flat-private-heap",
+         what="FlatLayout.Private: the environment's live allocations are private to it (it may change them unlisted)",
+         file=LAYOUT,
+         hunks=[("¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n) ∧ ¬ Flat.InRanges h a",
+                 "¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n)")],
+         test=(FLAT_TESTS, "env_scribble_alloc_kept")),
+    dict(id="flat-heap-norecord",
+         what="heapAfter: an allocation is not recorded",
+         file=FLAT_MEM,
+         hunks=[("  | h, .alloc a n :: ops => heapAfter ((a, a + n) :: h) ops",
+                 "  | h, .alloc _ _ :: ops => heapAfter h ops")],
+         test=(FLAT_TESTS, "heap_records")),
+    dict(id="flat-scribble-none",
+         what="Scribble: the environment may not change its private bytes",
+         file=FLAT_MEM,
+         hunks=[("(¬ (lo ≤ a ∧ a < sp) → ¬ Pv a → m' a = m a)", "(¬ (lo ≤ a ∧ a < sp) → m' a = m a)")],
+         test=(FLAT_TESTS, "env_scribble_private_ok")),
 ]
 
 def module_of(path):

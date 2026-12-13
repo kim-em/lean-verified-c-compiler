@@ -72,6 +72,34 @@ every other byte is as before (the spike's `Flat.EnvMem`). -/
 def EnvMem (lo sp : Nat) (m m' : FMem) : Prop :=
   ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → m' a = m a)
 
+/-- The environment's live allocations, as ranges `[a, a + n)` (as
+`Target.Open.Heap`). -/
+abbrev Heap := List (Nat × Nat)
+
+/-- `a` lies in one of the ranges `[lo, hi)`. -/
+def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
+
+/-- Remove the first recorded allocation at `a`. -/
+def unrecord (a : Nat) : Heap → Heap
+  | [] => []
+  | r :: rs => if r.1 = a then rs else r :: unrecord a rs
+
+/-- The live allocations after the environment's operations: an
+allocation of `n` bytes at `a` is recorded, a free of `a` ends the
+recorded allocation at `a` (as `Target.Open.Ops`). -/
+def heapAfter : Heap → List C.EnvOp → Heap
+  | h, [] => h
+  | h, .alloc a n :: ops => heapAfter ((a, a + n) :: h) ops
+  | h, .free a :: ops => heapAfter (unrecord a h) ops
+  | h, _ :: ops => heapAfter h ops
+
+/-- What the environment may do to memory unlisted while it has control
+(`Target.Open.Scribble`): the free stack `[lo, sp)` may hold anything,
+with the mapping unchanged; the bytes private to it (`Pv`) may hold
+anything and be mapped or unmapped; every other byte is as before. -/
+def Scribble (Pv : Nat → Prop) (lo sp : Nat) (m m' : FMem) : Prop :=
+  ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → ¬ Pv a → m' a = m a)
+
 /-- What a returning activation leaves in memory: its frame `[lo, hi)`
 may hold anything (the back end kept its return address, saved
 registers and spills there), with the mapping unchanged. -/
