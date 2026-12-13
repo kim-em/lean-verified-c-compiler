@@ -333,6 +333,28 @@ def libcInstr : Component := { libc with pieces := [helperRet] }
 theorem foreign_instr : errors (link [unitA, libcInstr] envRetL) = [.notOpaque 0x401010] := by
   decide +kernel
 
+/-! ### Relocation modifiers (PR 10's third review) -/
+
+/-- `call helper@PLT`, as Kraken's parser elaborates it. -/
+def callPltI : Instr :=
+  .regular .W64 .W64 (.call (.rel (.sub (.sym .plt "helper") .after_current_instruction)) false) false
+
+/-- The fixture's unit with its `call helper` replaced by `call helper@PLT`. -/
+def unitPlt : Component := { unitA with pieces := unitA.pieces.map fun p =>
+  { p with dirs := p.dirs.map fun d => if d.directive == .instr callI then ⟨.instr callPltI, 5⟩ else d } }
+
+/-- **A relocation modifier does not link**: `helper` is defined, but
+`call helper@PLT` needs a PLT, which milestone 3 does not have, so
+`Linked.exe` would leave it unresolved. -/
+theorem plt_call_rejected : errors (link [unitPlt, libc] envRetL) = [.modifier 0x401000 .plt "helper"] := by
+  decide +kernel
+
+/-- A `.data` word holding `counter@tpoff` is rejected too. -/
+theorem tpoff_word_rejected : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .data, base := 0x403100, dirs := [⟨.word 8 (.sym .tpoff "counter"), 8⟩] }] },
+    libc] envRetL) = [.modifier 0x403100 .tpoff "counter"] := by
+  decide +kernel
+
 /-- A `.bss` piece ending above `2 ^ 47`, outside the canonical lower half. -/
 theorem piece_too_high : errors (link [{ unitA with pieces := unitA.pieces ++
     [{ foreign := false, kind := .bss, base := 2 ^ 47 - 8, dirs := [blank 16] }] }, libc] envRetL) =

@@ -1291,6 +1291,22 @@ MUTATIONS += [
          test=(C_TESTS_R2, "putchar_output_checked")),
 ]
 
+# --- PR 10 review 3, linking ---
+MUTATIONS += [
+    dict(id="link-r3-plt",
+         what="wfErrors: a relocation modifier (call helper@PLT) links, though Linked.exe resolves none "
+              "and Kraken then uses its unresolved-symbol fallback",
+         file=LINK,
+         hunks=[("  | .sym m l => [(m, l)]\n", "  | .sym _ _ => []\n")],
+         test=(LINKTESTS, "plt_call_rejected")),
+    dict(id="link-r3-mods-unchecked",
+         what="wfErrors: the relocation-modifier errors are computed but not reported",
+         file=LINK,
+         hunks=[("  order ++ high ++ dups ++ content ++ opq ++ arity ++ mods\n",
+                 "  order ++ high ++ dups ++ content ++ opq ++ arity\n")],
+         test=(LINKTESTS, "tpoff_word_rejected")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
