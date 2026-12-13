@@ -459,13 +459,13 @@ def ShapeStep (I : Open.Image) : Prop := ∀ t l t', OInv I t → Open.Step I t 
 
 /-- A running state that is to fault: at the label of a function whose
 frame does not fit above the stack's bottom, with `rsp` (its return
-address's slot) in the stack. The prologue's probes then fault in the
+address's slot) in the stack (below its top). The prologue's probes then fault in the
 guard. The source took its step to `fault` already (`callFault`,
 `callInFault`). -/
 def PFault (E : ECtx) (s : MachineState) (ctl : List Open.Ctl) : Prop :=
   ∃ u un fi f, E.P[u]? = some un ∧ un.funcs[fi]? = some f ∧ s.pc = E.addr (E.pl.entry u fi) ∧
     (∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet E.I ra) ∧
-    E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧
+    E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧ (s.data.regs.get64 .rsp).toNat + 8 ≤ E.I.base.top ∧
     (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (spillAll f)).size
 
 /-- **The simulation relation** of emission. -/

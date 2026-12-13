@@ -227,4 +227,51 @@ theorem grow_fault (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base
 termination_by n => n
 decreasing_by unfold guardSize at *; omega
 
+/-! ## `pfault` -/
+
+/-- A function's placed code is runnable under any boundary whose innermost
+call in returns to foreign code. -/
+theorem placed_func_runnable {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
+    {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) (henv : EnvForeign E.I ctl) :
+    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (spillAll f))) := by
+  intro m c hm hc
+  rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz
+  · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
+    refine .inl ⟨i, hdc, hat, ?_⟩
+    rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
+    · exact hext g sig hg ha
+    · exact hfor (hra ▸ henv sv ra w ctl' rfl)
+  · exact .inr hz
+
+/-- **The `pfault` field**: from a `PFault` state the prologue's probes
+fault in the guard. -/
+theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
+    ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault := by
+  intro s ctl h hi hpf
+  obtain ⟨u, un, fi, f, hu, hf, hpc, henv, hlo, htop, hlt⟩ := hpf
+  refine .inr (evI_fault_of_oreach (n := (grow ((Frame.ofFunc f (spillAll f)).size - 8)).length) ?_)
+  have hpl := hP.func u un fi f hu hf
+  have hrun := placed_func_runnable hP hu hf henv
+  have hcode : sized (emitFunc (E.opts u) fi f (spillAll f)) =
+      ⟨.label (symLabel (E.opts u) f.name), 0⟩ ::
+        (sized (grow ((Frame.ofFunc f (spillAll f)).size - 8)) ++
+          sized ((sctxOf (E.opts u) fi f (spillAll f)).fr.saves.flatMap
+              (fun (r, o) => stRsp ((sctxOf (E.opts u) fi f (spillAll f)).fr.rspOff o) r) ++
+            (f.params.zip argRegs).flatMap (fun ((w, v), r) =>
+              movReg .rax r :: zext w .rax ++ (sctxOf (E.opts u) fi f (spillAll f)).toFCtx.stV v .rax) ++
+            jumpTo (blockLabel (E.opts u) fi f.entry) ++
+            blocksCode (sctxOf (E.opts u) fi f (spillAll f)) 0 f.blocks ++
+            trampsCode (sctxOf (E.opts u) fi f (spillAll f)) 0 f.blocks ++ [.label (endLabel (E.opts u) fi)])) := by
+    rw [emitFunc_eq]
+    simp only [prologue, sized, List.map_append, List.map_cons, List.map_nil, List.append_assoc, List.cons_append,
+      List.nil_append]
+    rfl
+  rw [hcode] at hpl hrun
+  obtain ⟨hc0, hpl1⟩ := hpl.cons
+  have hrun1 := hrun.cons.2
+  have hpc1 : s.pc = E.I.base.exe.addrOf (E.pl.entry u fi + 1) := by
+    rw [← addrOf_succ_eq hc0, hpc]; simp; rfl
+  have h16 := size_ge16 f
+  exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi (by omega) (by omega) (by omega)
+
 end VerifiedCC.Proof.Emit
