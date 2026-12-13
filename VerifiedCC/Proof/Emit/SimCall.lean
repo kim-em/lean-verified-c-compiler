@@ -161,7 +161,7 @@ theorem seq_argExt {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {a 
 def argMovesOf (c : FCtx) (ps : List (Mx.Arg × Reg64)) : Code :=
   ps.flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
 
-theorem argMoves_eq (c : FCtx) (args : List Mx.Arg) : argMoves c args = argMovesOf c (args.zip argRegs) := rfl
+theorem argMoves_eq (c : FCtx) (args : List Mx.Arg) : argMoves c args = argMovesOf c (args.zip Backend.X64.argRegs) := rfl
 
 /-- **The argument moves**: each argument register holds, in its low
 bits, its argument's value. -/
@@ -421,5 +421,144 @@ theorem pushed_isSome (d : MachineData) (v : BitVec 64) {A : Nat} (h : (d.regs.g
   rw [pushed_dmem d v h]; exact byte_storeInt8_isSome _ _ (by omega) hx
 
 theorem pushed_df (d : MachineData) (v : BitVec 64) : (pushed d v).df = d.df := rfl
+
+/-! ## The callee's entry -/
+
+/-- The value of argument number `j` of width `w` for the callee: its
+argument register's, zero-extended (as the prologue stores it); beyond
+the sixth, the source's own. -/
+def argVal (d : MachineData) (a : Mx.Act) (args : List Mx.Arg) (j : Nat) (w : Bits) : BitVec 64 :=
+  match Backend.X64.argRegs[j]? with
+  | some R => Val.zext w (d.regs.get64 R)
+  | none => ((args[j]?).map fun x => a.regs x.reg).getD 0
+
+/-- The callee's other registers: what its spill slots hold. -/
+def slotRegs (fn : Mx.Func) (M : DataMem) (sp : Nat) : Mx.Regs := fun v =>
+  (load64 M (sp + (Frame.ofFunc fn (spillAll fn)).spillOff v.id)).getD 0
+
+theorem mem_zip_of_getElem? {α β : Type _} {xs : List α} {ys : List β} {j : Nat} {x : α} {y : β}
+    (hx : xs[j]? = some x) (hy : ys[j]? = some y) : (x, y) ∈ xs.zip ys := by
+  exact List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hx, hy⟩)
+
+theorem argRegs_ne_rsp {j : Nat} {R : Reg64} (h : Backend.X64.argRegs[j]? = some R) : R ≠ .rsp := by
+  have := List.mem_of_getElem? h
+  simp [Backend.X64.argRegs] at this; rcases this with rfl | rfl | rfl | rfl | rfl | rfl <;> simp
+
+theorem argRegs_not_allocatable {R : Reg64} (h : R ∈ allocatable) : R ∉ Backend.X64.argRegs := by
+  simp [allocatable] at h; simp [Backend.X64.argRegs]; rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> simp
+
+/-- **The callee's entry matches**: after the push of `RA` (the
+continuation's address) at a call of an internal function, at its entry
+`T`. -/
+theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : MachineData}
+    {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {k : Nat} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
+    {u : Nat} {un : Mx.Unit} {fn : Mx.Func} {fr : Bridge.FrameLayout} {b' : Mx.Block} {args : List Mx.Arg}
+    {RA : BitVec 64} {T : Int64}
+    (hshape : MemShape E.I d.dmem) (hdf : d.df = false) (hhp : a.heap = h)
+    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
+    (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes a d.regs.get64 d.dmem)
+    (hrest : Rest E d.dmem a d.regs.get64 stk ctl)
+    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k)
+    (hu : E.P[u]? = some un) (hfn : fn ∈ un.funcs) (hfr : E.FL.frame (Cfg.symOfRef u fn.name) = some fr)
+    (hfit : E.FL.stackLo + fr.size ≤ Bridge.Flat.frameBase a.sp) (hb' : fn.block fn.entry = some b')
+    (hargs : Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true)
+    (hlow : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg))
+    (hT : T = E.addr (E.pl.entry u (un.funcs.idxOf fn))) :
+    ∃ ρ, Mx.ArgsIn fn.params (Mx.abiArgs a.regs args) ρ ∧
+      Match E (.run ⟨pushed d RA, T⟩ ctl h)
+        (.run (Mx.enter u fn fr (Bridge.Flat.frameBase a.sp) 0 ρ a.heap) b'.body b'.term
+          (.internal a ret is t :: stk) m) := by
+  have hok := hrest.frameOK
+  have hin := hok.frameIn
+  have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
+  have hfr' : fr = frameOf fn (spillAll fn) := Option.some.inj ((hfr.symm.trans (hC.frame u un fn hu hfn)))
+  have hsz : fr.size = (Frame.ofFunc fn (spillAll fn)).size := by rw [hfr']; rfl
+  have h16 := size_ge16 fn
+  have hlo := hC.stackLo
+  have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by rw [hB] at hfit; omega
+  have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have hnd := hC.paramsNodup u un fn hu hfn
+  generalize hM' : (pushed d RA).dmem = M'
+  let sp' := a.sp - fr.size
+  let ρ := paramRegs fn.params (argVal d a args) (slotRegs fn M' sp')
+  -- the callee
+  generalize ha' : Mx.enter u fn fr (Bridge.Flat.frameBase a.sp) 0 ρ a.heap = a'
+  have ha'b : a'.base = a.sp := by rw [← ha']; exact hB
+  have ha'sp : a'.sp = sp' := by rw [← ha']; show Bridge.Flat.frameBase a.sp - fr.size = a.sp - fr.size; rw [hB]
+  have ha'fn : a'.fn = fn := by rw [← ha']; rfl
+  have hok' : FrameOK E a' := by
+    refine ⟨⟨un, by rw [← ha']; exact hu, by rw [ha'fn]; exact hfn⟩, by rw [← ha', ha'fn.symm.trans (by rw [← ha'])]; exact hfr', ?_, ?_⟩
+    · rw [ha'b]; rw [← hB]; exact Nat.mul_mod_left _ _
+    · refine ⟨?_, ?_, ?_, hin.2.2.2⟩
+      · rw [ha'sp]; rw [hB] at hfit; omega
+      · rw [ha'b]; rw [← ha']; simp only [Mx.enter]; rw [hB] at hfit; omega
+      · rw [ha'b]; exact htop
+  -- the callee's spill slots are mapped
+  have hslot : ∀ v ∈ fn.vregs,
+      load64 M' (sp' + (Frame.ofFunc fn (spillAll fn)).spillOff v.id) = some (slotRegs fn M' sp' v) := by
+    intro v hv
+    have hlt : v.id < (Frame.ofFunc fn (spillAll fn)).spills := spill_lt (a := spillAll fn) hv rfl
+    have hin8 := spill_in (a := spillAll fn) hlt
+    have hmap : ∀ i < 8, (byte M' (sp' + (Frame.ofFunc fn (spillAll fn)).spillOff v.id + i)).isSome := by
+      intro i hi
+      rw [← hM']
+      refine pushed_isSome d RA hsp8 (hshape.2.1 _ ?_ ?_)
+      · simp only [sp']; rw [hB] at hfit; omega
+      · simp only [sp', Frame.spillOff, Frame.rspOff]; rw [hB] at hfit; omega
+    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (readBytes_isSome (m := byte M') hmap)
+    unfold slotRegs
+    rw [load64_cat8, hbs]; rfl
+  refine ⟨ρ, argsIn_of fn.params _ ρ hargs fun j w r n x h1 h2 => ?_, ?_⟩
+  · obtain ⟨y, hy, he⟩ : ∃ y, args[j]? = some y ∧
+        C.AbiVal.mk y.w.n (Mx.low y.w (a.regs y.reg)) = C.AbiVal.mk n x := by
+      simpa [Mx.abiArgs, List.getElem?_map] using h2
+    cases he
+    have hw := (argsFit_width _ _ _ hargs).2 j (w, r) y h1 hy
+    subst hw
+    refine ⟨rfl, ?_⟩
+    show Mx.low y.w (ρ r) = _
+    simp only [ρ]
+    rw [paramRegs_param _ _ _ j y.w r hnd h1]
+    unfold argVal
+    split
+    · rename_i R hR; rw [low_zext]; exact hlow (y, R) (mem_zip_of_getElem? hy hR)
+    · rw [hy]; rfl
+  subst ha'
+  refine ⟨hhp, by rw [pushed_df]; exact hdf, ?_, fn.entry, b', 0, hb', (List.drop_zero).symm, rfl,
+    Nat.zero_le _, .inr (.inl ?_)⟩
+  · intro x hx
+    simp only [Mx.stkReserved, Bool.or_eq_false_iff] at hx
+    show byte (pushed d RA).dmem x = m x
+    by_cases hxr : a.sp - 8 ≤ x ∧ x < a.sp
+    · have := ra_reserved hN hok' (x := x) (by rw [ha'b]; omega) (by rw [ha'b]; omega)
+      rw [this] at hx; simp at hx
+    · rw [pushed_out d RA hsp8 (by omega)]
+      exact hMA x (by simp [hx.2.1, hx.2.2])
+  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
+  · show T = E.addr (E.pl.entry u (fidx E _))
+    rw [hT]; simp [fidx, Mx.enter, hu]
+  · show ((pushed d RA).regs.get64 .rsp).toNat + 8 = _
+    rw [pushed_rsp d RA hsp8, ha'b]; omega
+  · rintro j ⟨w, v⟩ r hp hr
+    show ρ v = Val.zext w ((pushed d RA).regs.get64 r)
+    simp only [ρ]
+    rw [paramRegs_param _ _ _ j w v hnd hp, pushed_reg _ _ (argRegs_ne_rsp hr)]
+    simp [argVal, hr]
+  · intro v hv hne
+    rw [homeIn_spill, ha'sp, hM']
+    show load64 M' (sp' + (Frame.ofFunc fn (spillAll fn)).spillOff v.id) = some (ρ v)
+    simp only [ρ]
+    rw [paramRegs_other fn.params _ _ v hne]
+    exact hslot v hv
+  · rw [hM']
+    refine .internal hok' ?_ hcs hRA rfl ?_ ?_
+    · rw [ha'b, ← hM']; exact pushed_load d RA hsp8
+    · rw [← hM']
+      exact actHomes_congr (fun y hy => pushed_out d RA hsp8 (by omega)) hhomes
+    · rw [callerView_eq, ← hM']
+      have := sp_le_ra hok
+      exact hrest.congr (fun y hy => pushed_out d RA hsp8 (by omega))
+        (fun r hr => pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr))
 
 end VerifiedCC.Proof.Emit
