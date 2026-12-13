@@ -200,7 +200,7 @@ def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
       (¬ ∃ u fn, CallInTarget us m f u fn) ∨
       ∃ u fn m₁, CallInTarget us m f u fn ∧ m.EnvOps ops m₁ ∧
         ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs
-  | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E stk ev
   | _ => False
 
 /-- The step relation. -/
@@ -283,8 +283,10 @@ inductive Step : State → Option Event → State → Prop
       CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
       Step (.wait stk m) none .wrong
-  | exit_ {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
-  | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
+  | exit_ {stk m s ops m₁} : ContractOK E stk (.exit s ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.exit s ops)) .halted
+  | abort {stk m ops m₁} : ContractOK E stk (.abort ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.abort ops)) .halted
   | envIdle {f args hist rt dst k a stk m} :
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
   | envBad {stk m ev} : EnvViolation us E stk m ev → Step (.wait stk m) (some ev) .envWrong

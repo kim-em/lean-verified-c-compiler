@@ -330,7 +330,7 @@ def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
       (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
       ∃ u fn m₁, CallInTarget gs m f u fn ∧ m.EnvOps ops m₁ ∧
         ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs
-  | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E stk ev
   | _ => False
 
 /-- The value a `ret` returns: `none` returns nothing from a `void`
@@ -436,10 +436,12 @@ inductive Step : State → Option Event → State → Prop
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
       CallInTarget gs m f u fn → m.EnvOps ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) → Step (.wait stk m) none .wrong
-  /-- The environment terminates the process, as the contract of the
-  pending call (if any) allows. -/
-  | exit {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
-  | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
+  /-- The environment terminates the process, after its operations, as
+  the contract of the pending call (if any) allows. -/
+  | exit {stk m s ops m₁} : ContractOK E stk (.exit s ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.exit s ops)) .halted
+  | abort {stk m ops m₁} : ContractOK E stk (.abort ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute without
   interacting, for ever. -/
   | envIdle {f args hist rt dst body term a stk m} :
