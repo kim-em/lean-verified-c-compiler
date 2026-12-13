@@ -568,4 +568,19 @@ theorem MArgs.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     · exact h₆ v hv
 end
 
+
+/-! ### Running the lowered code of a value -/
+
+/-- A value whose lowered code still sets its result temporary: once the
+`set` has run, the value matches with no code left. -/
+theorem MR.valSet_run {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m m' : C.Mem} {v : C.Val} {fp n t x n' v'}
+    {e : Expr t} (h : MR X G ρ m (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n')
+    (he : e.eval G ρ = some v') :
+    MR X G (ρ.set ⟨t, ⟨x⟩⟩ v') m' (.val v fp) n [] (some ⟨t, .temp ⟨x⟩⟩) n' := by
+  cases h with
+  | valSet he' hv h₁ h₂ =>
+    rw [he] at he'
+    cases he'
+    exact .val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp h₂)) (by omega)
+
 end VerifiedCC.Proof.Lower
