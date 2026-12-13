@@ -89,3 +89,5 @@ import VerifiedCC.Compile.LineariseTests
 import VerifiedCC.Proof.Linearise.Ok
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.Stmt
+import VerifiedCC.Proof.Lower.Total
