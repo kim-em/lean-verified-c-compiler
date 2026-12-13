@@ -96,3 +96,5 @@ import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Target.Open
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Proof.Emit.Scratch
+import VerifiedCC.Proof.Emit.Names

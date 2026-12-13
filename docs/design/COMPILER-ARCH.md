@@ -311,8 +311,9 @@ the target of its simulation).
 * **What it does.** For each function and its assignment (`spillAll`
   in milestone 3: every virtual register its own spill slot): the frame
   (`frameOf`: slots at their offsets, spill slots, the return address at
-  `B - 8`, size a multiple of 16 minus 8 so that `rsp` is aligned at
-  calls); the prologue (grow the stack, probing each new page as the
+  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  counts the return address, a multiple of 16, so that `rsp = B - size`
+  is aligned at calls); the prologue (grow the stack, probing each new page as the
   spike does, so exhaustion faults in the guard by a stack access); each
   `Mx` instruction as a fixed Kraken sequence through scratch registers;
   each block's parallel moves for its edge arguments; System V calls
@@ -323,8 +324,8 @@ the target of its simulation).
   the `DataItem`s. Then the asm library's `Program` (sections, symbols,
   `.size`, alignment) and the model (`ObjSection`s of sized Kraken
   directives with the encoder's sizes), and the asm library's
-  `Program.check` (and `checkCodeModel .nonPic`), whose failure is the
-  one internal error. The frame and call sequences move to the asm
+  `Program.check`, whose failure is the one internal error
+  (`checkCodeModel .nonPic` is not run: see *Open points*). The frame and call sequences move to the asm
   library's proved frames and calls when they are on its `main`
   (kim-em/lean-x86-64-asm#5); until then they are this lane's, behind
   `Backend/X64/Frame.lean`, so the switch is local.
@@ -679,5 +680,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   meets its contracts) as a restriction of the target's responses, or a
   closed source that keeps `envBad`; lane G states it once that is
   decided.
+* `checkCodeModel .nonPic` (lean-x86-64-asm) treats an undefined
+  symbol of default visibility as preemptible, reachable only through the
+  GOT; our link model (LINKING.md) has no GOT and resolves every
+  reference directly, so emission's calls and `rip`-relative references to
+  symbols other units define fail that check, and emission does not run
+  it. Open for lane F: either undefined references get hidden visibility
+  (which changes what LinkCheck's checks of global symbols see), or the
+  link model's no-preemption assumption is what replaces the check.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`.
