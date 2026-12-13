@@ -271,6 +271,17 @@ its boundary assumes of the other code in the process:
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`, as the closed C semantics boots only that form,
   `C.MainDef`).
+- **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
+  `LinkLoaded.declsFit`, integration round 3): every object our units
+  declare and no unit defines is defined by a foreign object symbol at
+  least as large (`objsFit`), at an address that is a multiple of the
+  declarations' alignment, with its declared extent inside one foreign
+  non-`.text` piece, disjoint from the other declared objects; every
+  declared foreign function (`F.ext`) and every external lies inside a
+  foreign `.text` piece (`declsFit`). Both are
+  decidable checks of the linked program; an image failing them is
+  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. No link
+  check establishes them yet: assumed.
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
@@ -409,7 +420,11 @@ adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)
 and that the initial data memory is the linked program's (`InitMem`:
 every byte of a piece outside `.text` mapped, our units' `.rodata` and
 `.data` holding their resolved directives' bytes, our `.bss` zero;
-foreign data left open). `InitMem` and `Loaded.code` are discharged for
+foreign data left open), and that every piece lies above address 0 and
+outside the guard and the stack (`pieces`, integration round 3: the
+loader maps the segments apart from the stack and nothing at 0, psABI
+§3.3.2 and §3.3.4; assumed, the linked-image check could verify the
+static half). `InitMem` and `Loaded.code` are discharged for
 a produced image by the linked-image check (`LinkCheck.check_initMem`,
 `check_code_unmapped`), *given* that the loader maps the image's
 non-executable sections as they are in the file (`RawImage.dataByte`):

@@ -1387,3 +1387,30 @@ assumes each (`Proof/Emit/EmitChecks.lean`); `Emit.total` owes them.
 | `emit-bytes-size0` | Backend/X64/Emit | dirPlaceable: nonempty data of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
 | `emit-word-size0` | Backend/X64/Emit | dirPlaceable: a nonzero-width word of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
 | `emit-sections-unchecked` | Backend/X64/Emit | unitChecks: the model's directives are not checked | Proof/Emit/Tests `placeable_cases` | not measured |
+
+### Integration round 3, the foreign definitions of the declarations
+
+The link-time check of the open loader assumption (`Open.declsFit`,
+`Target/Open.lean`), killed by `decide` tests on a hand-built linked
+program (`declsL`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `decls-align` | Target/Open | declsFit: a declared object's address need not be a multiple of its alignment | OpenTests `decls_misaligned` | not measured |
+| `decls-size` | Target/Open | declsFit: a declared object need only start inside a foreign piece | OpenTests `decls_too_large` | not measured |
+| `decls-kind` | Target/Open | declsFit: a declared object may lie in foreign code | OpenTests `decls_in_text` | not measured |
+| `decls-func` | Target/Open | declsFit: a declared object's symbol may be a function | OpenTests `decls_func_symbol` | not measured |
+| `decls-disjoint` | Target/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
+| `decls-extern` | Target/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/Open | declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code | OpenTests `decls_ext_not_text` | not measured |
+| `decls-loaded` | Target/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
+
+### Integration round 3, the pieces apart from the stack
+
+The loader assumption of a linked program (`Link.LinkLoaded.pieces`,
+`Target/Link.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-pieces-zero` | Target/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
+| `link-pieces-stack` | Target/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |

@@ -2714,6 +2714,71 @@ MUTATIONS += [
          test=(TGTTESTS, "unaligned_stackLo_not_loaded")),
 ]
 
+# Integration round 3: the foreign definitions of the declarations
+# (`Open.declsFit`, C17 6.2.7p2, 6.7.5p7).
+MUTATIONS += [
+    dict(id="decls-align",
+         what="declsFit: a declared object's address need not be a multiple of its alignment",
+         file=OPEN,
+         hunks=[("    | some a => decide (a % al = 0) &&\n", "    | some a => true &&\n")],
+         test=(OPEN_TESTS, "decls_misaligned")),
+    dict(id="decls-size",
+         what="declsFit: a declared object need only start inside a foreign piece",
+         file=OPEN,
+         hunks=[("decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&", "decide (p.base ≤ a) && decide (a ≤ p.hi)) &&")],
+         test=(OPEN_TESTS, "decls_too_large")),
+    dict(id="decls-kind",
+         what="declsFit: a declared object may lie in foreign code",
+         file=OPEN,
+         hunks=[("L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a)",
+                 "L.pieces.any (fun p => p.foreign && decide (p.base ≤ a)")],
+         test=(OPEN_TESTS, "decls_in_text")),
+    dict(id="decls-func",
+         what="declsFit: a declared object's symbol may be a function",
+         file=OPEN,
+         hunks=[("        L.symbols.any (fun d => d.name == l && !d.func)\n", "        true\n")],
+         test=(OPEN_TESTS, "decls_func_symbol")),
+    dict(id="decls-disjoint",
+         what="declsFit: two declared objects may overlap",
+         file=OPEN,
+         hunks=[("    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)\n",
+                 "    | some _, some _ => true\n")],
+         test=(OPEN_TESTS, "decls_overlap")),
+    dict(id="decls-extern",
+         what="declsFit: an external may lie outside foreign code",
+         file=OPEN,
+         hunks=[("    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)\n",
+                 "    | some _ => true\n")],
+         test=(OPEN_TESTS, "decls_extern_not_text")),
+    dict(id="decls-ext",
+         what="declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code",
+         file=OPEN,
+         hunks=[("  ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>", "  ((L.externs.map (·.1)).all fun g =>")],
+         test=(OPEN_TESTS, "decls_ext_not_text")),
+    dict(id="decls-loaded",
+         what="LinkLoaded: the placement of the declarations' foreign definitions is not assumed",
+         file=OPEN,
+         hunks=[("  declsFit : Open.declsFit L F = true\n", "")],
+         test=(OPEN_TESTS, "linkLoaded_declsFit")),
+]
+
+# Integration round 3: the pieces lie above address 0 and apart from the
+# stack (`Link.LinkLoaded.pieces`, psABI 3.3.2, 3.3.4).
+MUTATIONS += [
+    dict(id="link-pieces-zero",
+         what="LinkLoaded.pieces: a piece may lie at address 0",
+         file=LINK,
+         hunks=[("  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)",
+                 "  pieces : ∀ p ∈ L.pieces, (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)")],
+         test=(LINKTESTS, "atZero_not_loaded")),
+    dict(id="link-pieces-stack",
+         what="LinkLoaded.pieces: a piece may overlap the stack",
+         file=LINK,
+         hunks=[("  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)",
+                 "  pieces : ∀ p ∈ L.pieces, 0 < p.base")],
+         test=(LINKTESTS, "onStack_not_loaded")),
+]
+
 
 # --- Milestone 3, lane E6: one base per section in the link premise ---
 MAIN_CORR = "Main/Correctness.lean"

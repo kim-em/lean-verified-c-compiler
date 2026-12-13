@@ -677,7 +677,18 @@ and `.data` hold their directives' bytes; our `.bss` is zero; foreign data
 is mapped with any contents.
 
 **The loader assumption** (`LinkLoaded L st s₀`): `L.wfErrors = []`,
-`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`. It is
+`Loaded (L.toImage st) s₀`, `InitMem L (byte s₀.data.dmem)`, and
+(`pieces`, integration round 3) every piece lies above address 0 and
+outside the guard and the stack (`0 < p.base`, and `p.hi ≤ guardLo` or
+`top ≤ p.base`): the loader maps the program's segments apart from the
+stack (psABI §3.3.2, *Virtual Address Space*: "Processes begin with three
+logical segments, commonly called text, data, and stack") and nothing at
+0 (§3.3.4, *Virtual Address Assignments*: "a process should not expect
+0x0 to be a valid address"; its conventional arrangement leaves 0
+unmapped). `Loaded` said so of the code (`codeSep`) and the read-only
+data (`readOnly`) only; the layout's symbol fields need it of every
+piece. The static half, no piece at 0, is for the linked-image check to
+verify. `atZero_not_loaded`, `onStack_not_loaded`. It is
 satisfiable for a program with data: `fixture_loaded`
 (`Target/LinkTests.lean`) proves it for the test fixture, with the stack
 and the image's data sections mapped.
@@ -866,6 +877,26 @@ defined at least as large as its declarations (the C semantics gives an
 environment object a block of the declared size, `C.InitBlock.objEnv`;
 a smaller foreign definition makes the declarations incompatible, C11
 6.2.7p2). `objsFit` is decidable, for a link check to establish.
+Each entry of `objs` carries the declarations' size and alignment (the
+frontend's `GlobalVar.align`, `_Alignas` included, as the lowering
+aligns the object). It also asks `declsFit` (integration round 3),
+since the link model does not determine where a foreign symbol lies,
+how it is aligned or of what kind it is: (a) every object in `objs` has
+an address, a multiple of its alignment (which is positive), with its
+declared extent inside one foreign piece that is not `.text`, and its
+symbol is an object; (b) the extents of two different objects in `objs`
+are disjoint; (c) every foreign function the interface lists (`F.ext`,
+used or not) and every external (`L.externs`) lies, if it has an
+address, inside a foreign `.text` piece. Every foreign function our units refer to is an
+external: `link` fails with `LinkError.noArity` on a foreign function
+our units refer to that has no arity, and `externs` holds every winning
+foreign function with one. Rejecting an image that fails it is sound:
+such a foreign definition is incompatible with the declarations, which
+is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
+between units). `declsFit` is decidable too. OpenTests `decls_fit`,
+`decls_misaligned`, `decls_too_large`, `decls_in_text`,
+`decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
+`decls_ext_not_text`.
 
 **The loaded image's footprint** (`Open.footprint L st F`): the
 addresses the loaded program occupies, from the link and the loader
