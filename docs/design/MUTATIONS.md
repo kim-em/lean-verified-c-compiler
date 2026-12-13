@@ -1236,3 +1236,20 @@ environment's writes only, so `mx-readonly-none` is killed by
 | `flat-writable-no-globals` | IR/Cfg/Flat | writableB: the units' writable objects are not writable | Bridge/FlatTests `store_global_ok` | not measured |
 | `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_declared_ok` | not measured |
 | `flat-writable-no-stack` | IR/Cfg/Flat | writableB: the stack is not writable | Bridge/FlatTests `store_stack_ok` | not measured |
+
+### Milestone 3, lane C4: the image's area
+
+The environment never allocates over the loaded program
+(`EnvSpec.imageArea`: its stack and static storage, fixed at link time):
+an allocation meeting the area is a contract violation, also over a block
+of the units whose address the semantics has not revealed, and over the
+stack, which the semantics does not know (docs/C-SEMANTICS.md, *The
+environment*). The hunks of `c-env-alloc-unshared`, `c-contract-extret`,
+`c-r2-impossible-read`, `c-r2-io-output` and `lc-extret-no-log` follow
+the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-c4-area-allocbad` | C/Env | EnvBadOps.allocBad: an allocation meeting the image's area is no contract violation | C/SemTestsR4 `env_alloc_over_unrevealed_bad` | not measured |
+| `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
+| `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |

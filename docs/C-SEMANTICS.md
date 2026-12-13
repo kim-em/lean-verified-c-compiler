@@ -667,10 +667,35 @@ violation makes the response impossible (the spike's rule). An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
-(`env_alloc_over_unit_bad`); a block of the units not revealed yet has no
-address for the allocation to overlap, and the allocation only
-constrains its placement (`Mem.Consistent`: some placement must keep the
-two disjoint). An
+(`env_alloc_over_unit_bad`). Neither is an allocation that meets the
+image's area (`EnvSpec.imageArea`, `env_alloc_over_area_bad`): the
+addresses the program occupies once linked and loaded, its stack and the
+static storage and code of the image (the units' objects and functions,
+and those of the environment they declare), fixed at link time and given
+with the environment's contracts. The environment chooses its
+allocations knowing where the program is (C11 7.22.3p1: an allocation is
+disjoint from every other object; System V: `mmap` and `brk` never
+return a range already mapped, so never the stack or a loaded segment),
+but the semantics reveals addresses lazily and knows no stack: without
+the area, an allocation over a block of the units not revealed yet
+would only constrain that block's placement (`Mem.Consistent`: some
+placement must keep the two disjoint), and one over the stack would be
+accepted, although the compiled program has that block, or its frames,
+there. The area makes both a violation, whether or not the block is
+revealed (`env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`),
+and restricts nothing else: an allocation outside it is as before
+(`env_alloc_outside_area_ok`), the units' blocks are placed as before,
+and `EnvSpec.any` sets nothing aside. Choosing the area is not
+observable by the program: a correct environment never allocates in it,
+so for the real area it removes no behaviour of a correct environment
+(an area larger than the image only ends the guarantee earlier, at more
+of the environment's allocations). The alternatives were weaker or not
+faithful: excluding every placement some consistent placement could
+give an unrevealed block would make almost every allocation a violation
+(the placement is the implementation's, so the environment's choice
+would have to avoid all of them), and revealing every block at each
+allocation would fix addresses the program never observes (the
+compiler's freedom to keep objects out of memory). An
 impossible response is no contract violation either, whatever else is
 wrong with it (`EnvViolation`: every other violation, of the contract,
 of the stack or of the ABI, needs the operations to be permitted), so a

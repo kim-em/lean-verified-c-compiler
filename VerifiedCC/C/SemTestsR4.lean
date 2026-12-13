@@ -35,7 +35,14 @@ semantics*):
   (`Step.envIdleBad`);
 * call-ins by address: `callIn_by_address` (`CallInTarget`);
 * the environment's allocations over the units' objects:
-  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`).
+  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`);
+* the environment's allocations over the image's area (lane C4):
+  `env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`
+  (`EnvSpec.imageArea`, `Mem.EnvOps.alloc`, `Mem.EnvBadOps.allocBad`),
+  `env_alloc_area_violation` (`EnvViolation`),
+  `env_alloc_outside_area_ok`, and `env_alloc_over_unrevealed_any` (the
+  allocation the area rules out, which the semantics accepts without
+  it).
 -/
 
 namespace VerifiedCC.C.SemTestsR4
@@ -401,5 +408,111 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
   have hb' : (m.alloc n 1 (.object true) .envHeap).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
   rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
+
+/-! ### The environment's allocations over the image's area -/
+
+/-- An unrevealed object of the units, of 4 bytes: the compiled program
+has it at 16, but the semantics has not revealed its address. -/
+def unrevUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit none false)
+
+/-- An environment whose image's area is the units' object at 16 and a
+stack `[4096, 8192)`. -/
+def areaSpec : EnvSpec := { imageArea := fun x => (16 ≤ x ∧ x < 20) ∨ (4096 ≤ x ∧ x < 8192) }
+
+/-- A placement of `unrevUnitObj` and an allocation of `n` bytes after
+it, the object at `a₀` and the allocation at `a₁`. -/
+theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
+    Mem.Consistent (unrevUnitObj.alloc n 1 (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+    simp [unrevUnitObj, mem1, Mem.alloc, Mem.update] at hc⟩
+  · by_cases e1 : b = 1
+    · subst e1
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp only [Nat.one_ne_zero, ↓reduceIte, Nat.mod_one, true_and]
+      exact ⟨h₁, h₁', fun _ h => by cases h⟩
+    · by_cases e0 : b = 0
+      · subst e0
+        simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+          Option.some.injEq] at hb; subst hb
+        exact ⟨h₀, h₀', h₀'', fun _ h => by cases h⟩
+      · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
+  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
+      fun c blk h => by
+        by_cases e1 : c = 1
+        · exact .inr e1
+        · by_cases e0 : c = 0
+          · exact .inl e0
+          · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at h
+    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 (.object true) .envHeap).1.blocks c = some blk →
+        blk.size = if c = 0 then 4 else n := fun c blk h => by
+      rcases hb₀ c blk h with rfl | rfl
+      · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+          Option.some.injEq] at h; subst h; rfl
+      · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at h; subst h; rfl
+    have e := hsz b blk hb; have e' := hsz b' blk' hb'
+    rcases hb₀ b blk hb with rfl | rfl <;> rcases hb₀ b' blk' hb' with rfl | rfl
+    · exact absurd rfl hne
+    · simp only [↓reduceIte, Nat.one_ne_zero] at e e' ⊢; omega
+    · simp only [↓reduceIte, Nat.one_ne_zero] at e e' ⊢; omega
+    · exact absurd rfl hne
+
+/-- Without the image's area, the environment may allocate over a block
+of the units whose address the semantics has not revealed: the
+allocation only constrains its placement (the object then goes to 32),
+although the compiled program has the object there. -/
+theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea unrevUnitObj [.alloc 16 8] m' := by
+  refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  · intro b' blk' a' hne hb' ha'
+    by_cases e0 : b' = 0
+    · subst e0
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+        Option.some.injEq] at hb'; subst hb'; cases ha'
+    · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
+  · exact ⟨_, consistent_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide)
+      (.inr (by decide)), by simp [unrevUnitObj, mem1]⟩
+
+/-- **An allocation over an unrevealed object of the units is a contract
+violation** when the image's area covers it (`EnvSpec.imageArea`,
+`Mem.EnvBadOps.allocBad`): it is not permitted, and it is `envBad`. -/
+theorem env_alloc_over_unrevealed_bad :
+    (¬ ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] m') ∧
+      Mem.EnvBadOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (by decide)⟩))⟩
+  cases h with
+  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
+
+/-- **An allocation over the stack is a contract violation** when the
+image's area covers the stack, although the semantics knows no stack
+(no block is there). -/
+theorem env_alloc_over_stack_bad :
+    (¬ ∃ m', Mem.EnvOps areaSpec.imageArea Mem.empty [.alloc 8000 512] m') ∧
+      Mem.EnvBadOps areaSpec.imageArea Mem.empty [.alloc 8000 512] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inr (by decide)⟩))⟩
+  cases h with
+  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inr (by decide))
+
+/-- **An ordinary allocation is permitted**: outside the image's area,
+the environment allocates as before, with the units' object still
+unrevealed. -/
+theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 64 8] m' := by
+  refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  · simp only [areaSpec] at h; omega
+  · intro b' blk' a' hne hb' ha'
+    by_cases e0 : b' = 0
+    · subst e0
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+        Option.some.injEq] at hb'; subst hb'; cases ha'
+    · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
+  · exact ⟨_, consistent_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide)
+      (.inl (by decide)), by simp [unrevUnitObj, mem1]⟩
+
+/-- The step relation checks the area: the environment's response with
+an allocation over the units' unrevealed object is a contract violation
+(`EnvViolation`, so `Step.envBad` goes to `envWrong`). -/
+theorem env_alloc_area_violation :
+    EnvViolation L2 areaSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] unrevUnitObj
+      (.extRet none [.alloc 16 8]) :=
+  .inl env_alloc_over_unrevealed_bad.2
 
 end VerifiedCC.C.SemTestsR4

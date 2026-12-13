@@ -20,10 +20,14 @@ instructions (`Bridge/StepSlot.lean`), calls (`Bridge/StepCall.lean`),
 terminators (`Bridge/StepTerm.lean`, with `Bridge/RetTyped.lean`) and the
 environment's steps (`Bridge/StepWait.lean`).
 
-The premise besides `Correct`'s own is the one open semantic gap, a
-place where the flat semantics, as specified, has behaviours the block
-semantics lacks: `EnvAllocOwnedBad` (`Bridge/Inv.lean`). The facts of the
-block semantics the step cases use are proved: `RetTyped.retDstTyped`,
+There is no premise besides `Correct`'s own. The former gap
+`EnvAllocOwnedBad` (an environment allocation over the units' memory,
+which the flat machine rejects and the C semantics, knowing no layout
+and no stack, allowed) is closed by the block semantics: an allocation
+meeting the image's area (`EnvSpec.imageArea`) is a contract violation
+(`Mem.EnvBadOps.allocBad`), and `Correct` asks the area to cover the
+layout's memory of the units and their symbols (`ImageAreaOK`). The
+facts of the block semantics the step cases use are proved: `RetTyped.retDstTyped`,
 `LiveOwner.liveNotEnv`. Two former gaps are closed by the block
 semantics: a divergence the contract forbids is the environment's
 violation (`Step.envIdleBad`, once `IdleAllowed`), and the environment
