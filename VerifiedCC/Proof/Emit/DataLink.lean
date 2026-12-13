@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Data
 import VerifiedCC.Proof.Emit.Total
+import VerifiedCC.Proof.Emit.Run
 
 /-!
 # Emission: the data of a linked image (`Emit.data`)
@@ -697,10 +698,10 @@ theorem globalBytes_isSome (sym : String → Option Nat) (o : VerifiedCC.Compile
 
 /-! ## `Emit.data` -/
 
-/-- **Label placement** (owed by the link model, lane F: it follows from
-`L.wfErrors = []`, whose checks make the pieces sorted and disjoint,
-below `2 ^ 47`, with every label defined once): a label of a piece is at
-the piece's base plus the size of the directives before it. -/
+/-- **Label placement**: a label of a piece is at the piece's base plus
+the size of the directives before it. It holds in every well-formed
+linked program (`labelPlacement`: `L.wfErrors = []` makes the pieces
+sorted and disjoint, below `2 ^ 47`, with every label defined once). -/
 def LabelPlacement (L : Link.Linked) : Prop :=
   ∀ p ∈ L.pieces, ∀ (pre : List Link.SDir) (l : Kraken.Label) (post : List Link.SDir),
     p.dirs = pre ++ ⟨.label l, 0⟩ :: post → symNat L l = some (p.base + sizeOf pre)
@@ -738,8 +739,8 @@ at some address `A` of the flat layout (`symNat L`, which is
   modulo `2 ^ 64`), then zeros up to `g.size`;
 * in `.bss`, the `max (initLen items) g.size` bytes from `A` are zero.
 
-The hypotheses owed by other lanes: `LabelPlacement L` (lane F) and that
-`g`'s definition is not preempted by another component's (`Link.preempted`;
+`LabelPlacement L` holds when `L` is well formed (`labelPlacement`);
+the remaining hypothesis is that `g`'s definition is not preempted by another component's (`Link.preempted`;
 it follows from the link's resolution, as `g`'s definition is strong, and
 is trivially true for an internal symbol whose label no other
 component defines). -/
@@ -777,5 +778,146 @@ theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.L
       simp only [Link.Piece.hi, hsz, hd, sizeOf_append, sizeOf_cons, sizeOf_globalSds]
       show p.base + sizeOf pre + j < p.base + (sizeOf pre + (0 + (max (initLen items) g.size + sizeOf post)))
       omega
+
+/-! ## Label placement in a well-formed linked program -/
+
+/-- The labels of directives. -/
+def dirLabels (ds : List Link.SDir) : List Kraken.Label :=
+  ds.filterMap fun d => match d.directive with
+    | .label l => some l
+    | _ => none
+
+theorem dirLabels_append (a b : List Link.SDir) : dirLabels (a ++ b) = dirLabels a ++ dirLabels b := by
+  simp [dirLabels, List.filterMap_append]
+
+theorem dirLabels_label (l : Kraken.Label) (post : List Link.SDir) :
+    dirLabels (⟨.label l, 0⟩ :: post) = l :: dirLabels post := by
+  simp [dirLabels]
+
+theorem labelFrom_none (l : Kraken.Label) : ∀ (ds : List Link.SDir) (a : Int64), l ∉ dirLabels ds →
+    Link.Linked.labelFrom l a ds = none
+  | [], _, _ => rfl
+  | d :: ds, a, h => by
+    simp only [Link.Linked.labelFrom]
+    have hd : d.directive.isLabel l = false := by
+      cases hdd : d.directive <;> simp [Kraken.Directive.isLabel]
+      next l' =>
+        intro he; subst he; apply h; simp [dirLabels, hdd]
+    rw [hd]; simp only [Bool.false_eq_true, ite_false]
+    exact labelFrom_none l ds _ (fun hm => h (by
+      simp only [dirLabels, List.filterMap_cons]; split <;> simp_all [dirLabels]))
+
+theorem labelFrom_append_none (l : Kraken.Label) : ∀ (xs ys : List Link.SDir) (a : Int64), l ∉ dirLabels xs →
+    Link.Linked.labelFrom l a (xs ++ ys) = Link.Linked.labelFrom l (a + Int64.ofNat (sizeOf xs)) ys
+  | [], ys, a, _ => by simp [sizeOf]
+  | d :: ds, ys, a, h => by
+    simp only [List.cons_append, Link.Linked.labelFrom]
+    have hd : d.directive.isLabel l = false := by
+      cases hdd : d.directive <;> simp [Kraken.Directive.isLabel]
+      next l' =>
+        intro he; subst he; apply h; simp [dirLabels, hdd]
+    rw [hd]; simp only [Bool.false_eq_true, ite_false]
+    rw [labelFrom_append_none l ds ys _ (fun hm => h (by
+      simp only [dirLabels, List.filterMap_cons]; split <;> simp_all [dirLabels]))]
+    rw [sizeOf_cons, int64_ofNat_add, Int64.add_assoc]
+
+theorem labelFrom_at (l : Kraken.Label) (pre post : List Link.SDir) (a : Int64) (h : l ∉ dirLabels pre) :
+    Link.Linked.labelFrom l a (pre ++ ⟨.label l, 0⟩ :: post) = some (a + Int64.ofNat (sizeOf pre)) := by
+  rw [labelFrom_append_none l pre _ a h]
+  simp [Link.Linked.labelFrom, Kraken.Directive.isLabel]
+
+
+theorem piece_labels (p : Link.Piece) : p.labels = dirLabels p.dirs := rfl
+
+theorem sizeOf_gap (pos b : Nat) (h : pos ≤ b) :
+    sizeOf (if pos < b then [Link.blank (b - pos)] else []) = b - pos := by
+  split
+  · simp [sizeOf, Link.blank]
+  · simp [sizeOf]; omega
+
+theorem dirLabels_gap (pos b : Nat) : dirLabels (if pos < b then [Link.blank (b - pos)] else []) = [] := by
+  split <;> simp [dirLabels, Link.blank]
+
+theorem layout_split : ∀ (ps : List Link.Piece) (pos : Nat), ps.Pairwise PieceLe →
+    (∀ q ∈ ps.head?, pos ≤ q.base) → (ps.flatMap Link.Piece.labels).Nodup →
+    ∀ p ∈ ps, ∀ l ∈ p.labels, ∃ X Y, Link.Linked.layoutFrom pos ps = X ++ p.dirs ++ Y ∧
+      sizeOf X + pos = p.base ∧ l ∉ dirLabels X
+  | [], _, _, _, _, p, hp, _, _ => by cases hp
+  | q :: qs, pos, hs, hh, hn, p, hp, l, hl => by
+    have hq : pos ≤ q.base := hh q rfl
+    simp only [Link.Linked.layoutFrom]
+    simp only [List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · exact ⟨_, _, rfl, by rw [sizeOf_gap _ _ hq]; omega, by rw [dirLabels_gap]; simp⟩
+    · have hqp : PieceLe q p := List.rel_of_pairwise_cons hs hp
+      simp only [List.flatMap_cons] at hn
+      have hn' := (List.nodup_append.mp hn)
+      obtain ⟨X, Y, hXY, hsz, hX⟩ := layout_split qs q.hi (List.Pairwise.of_cons hs)
+        (fun r hr => (List.rel_of_pairwise_cons hs (List.mem_of_mem_head? hr)).1) hn'.2.1 p hp l hl
+      refine ⟨(if pos < q.base then [Link.blank (q.base - pos)] else []) ++ q.dirs ++ X, Y, ?_, ?_, ?_⟩
+      · rw [hXY]; simp
+      · rw [sizeOf_append, sizeOf_append, sizeOf_gap _ _ hq]
+        have : q.hi = q.base + sizeOf q.dirs := rfl
+        omega
+      · rw [dirLabels_append, dirLabels_append, dirLabels_gap]
+        have hlq : l ∉ q.labels := by
+          intro hm
+          exact hn'.2.2 l hm l (List.mem_flatMap.mpr ⟨p, hp, hl⟩) rfl
+        simp only [List.nil_append, List.mem_append, not_or]
+        exact ⟨hlq, hX⟩
+
+theorem nodup_of_dups {ls : List Kraken.Label}
+    (h : ∀ x ∈ ls.zipIdx, ¬ (ls.take x.2).contains x.1 = true) : ls.Nodup := by
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_iff_getElem]
+  intro i j hi hj hij heq
+  have hm : (ls[j], j) ∈ ls.zipIdx := by
+    rw [List.mem_zipIdx_iff_getElem?]; simp [hj]
+  apply h _ hm
+  simp only [List.contains_iff_mem]
+  rw [← heq]
+  exact List.mem_iff_getElem.mpr ⟨i, by simp; omega, by simp⟩
+
+/-- **Label placement** holds in a well-formed linked program. -/
+theorem labelPlacement {L : Link.Linked} (h : L.wfErrors = []) : LabelPlacement L := by
+  intro p hp pre l post hd
+  have hs := wf_sorted h
+  unfold Link.Linked.wfErrors at h
+  simp only [List.append_eq_nil_iff] at h
+  have hhigh : L.pieces.all (·.hi ≤ 2 ^ 47) = true := by
+    have := h.1.1.1.1.2; revert this; split <;> simp_all
+  have hnd : (L.pieces.flatMap Link.Piece.labels).Nodup := by
+    apply nodup_of_dups
+    intro x hx hc
+    have := h.1.1.1.2
+    simp only [List.map_eq_nil_iff, List.filter_eq_nil_iff] at this
+    exact this x hx hc
+  have hl : l ∈ p.labels := by rw [piece_labels, hd, dirLabels_append, dirLabels_label]; simp
+  have hpre : l ∉ dirLabels pre := by
+    have hpn : p.labels.Nodup := by
+      obtain ⟨A, B, hAB⟩ := List.append_of_mem hp
+      rw [hAB, List.flatMap_append, List.flatMap_cons] at hnd
+      exact (List.nodup_append.mp (List.nodup_append.mp hnd).2.1).1
+    rw [piece_labels, hd, dirLabels_append, dirLabels_label] at hpn
+    exact fun hm => (List.nodup_append.mp hpn).2.2 l hm l (by simp) rfl
+  have hpi : p.hi ≤ 2 ^ 47 := by simpa using List.all_eq_true.mp hhigh p hp
+  have hle : p.base + sizeOf pre ≤ p.hi := by
+    have : p.hi = p.base + sizeOf p.dirs := rfl
+    rw [this, hd, sizeOf_append]; omega
+  unfold symNat Link.Linked.addr Link.Linked.exe
+  revert hp hs hnd
+  cases hps : L.pieces with
+  | nil => intro hp; cases hp
+  | cons p0 ps =>
+    intro hp hs hnd
+    obtain ⟨X, Y, hXY, hsz, hX⟩ := layout_split (p0 :: ps) p0.base hs (fun q hq => by
+      simp at hq; subst hq; exact Nat.le_refl _) hnd p hp l hl
+    show Option.map _ (Link.Linked.labelFrom l (Int64.ofNat p0.base) (Link.Linked.layoutFrom p0.base (p0 :: ps))) = _
+    rw [hXY, hd, List.append_assoc, labelFrom_append_none l X _ _ hX, List.append_assoc, List.cons_append,
+      labelFrom_at l pre _ _ hpre]
+    simp only [Option.map_some, Option.some.injEq]
+    rw [← int64_ofNat_add, ← int64_ofNat_add, show p0.base + sizeOf X = p.base by omega]
+    show (BitVec.ofNat 64 (p.base + sizeOf pre)).toNat = _
+    simp only [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (by omega)
 
 end VerifiedCC.Proof.Emit
