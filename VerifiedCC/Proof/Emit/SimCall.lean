@@ -967,4 +967,77 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton]
   rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hpre, Nat.add_assoc]
 
+/-- **An indirect call at its `call` instruction** (the arguments moved,
+the target in `r10`). -/
+theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
+    (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {k jc : Nat}
+    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (.reg (r64 .r10)) false) false))
+    (hc : E.I.base.exe.program[jc]? = some ⟨callReg .r10, dirSize (callReg .r10)⟩)
+    (hpc : t.pc = E.I.base.exe.addrOf jc)
+    (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
+    (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.callInd g args ret))
+    (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data) (hr10 : t.data.regs.get64 .r10 = a.regs g)
+    (hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
+        Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) ∨
+      (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none)) :
+    Ev (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) 2 (.run t ctl h) := by
+  have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callReg .r10))).toBitVec = contAddr E a l k := by
+    unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
+  have hok := hst.rest.frameOK
+  have hin := hok.frameIn
+  have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
+  have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have henv := hst.rest.envForeign
+  have hex := hk.at_.exec
+  rw [← addrOf_succ_eq hc] at hex
+  simp only [] at hex
+  by_cases hpf : a.sp < E.I.base.stackLo + 8
+  · refine (ev_call_pushFault hP hC hGB hk hc rfl hpc hst.shape hst.rsp hin.1 hpf htopsp ?_).mono (by omega)
+    intro F hr ht hF
+    exact jumpWp_callReg_none hex hr ht hF
+  have hlo : E.I.base.stackLo + 8 ≤ a.sp := by omega
+  obtain ⟨⟨old, hold⟩, hW⟩ := push_ok hP hst.rsp hst.shape hlo htopsp
+  have hsp8 : (t.data.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by rw [hst.rsp]; omega
+  generalize hRAd : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callReg .r10))).toBitVec = RA at hRA
+  have hw : ∀ (J : MachineState → Prop), J ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩ →
+      JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc) ⟨callReg .r10, dirSize (callReg .r10)⟩ J t.data := by
+    intro J hJ; rw [← hRAd, ← hr10] at hJ; exact jumpWp_callReg hex hold hW hJ
+  refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
+    (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) ?_
+  rintro t' rfl
+  rcases hsrc with ⟨sym, u, fn, hsym, hfd, hargs⟩ | ⟨sym, hsym, hfd, hun⟩
+  · -- internal
+    obtain ⟨un, hu, hfn, hT⟩ := hC.indirect _ _ _ _ hsym hfd
+    rw [hT]
+    have hfr := hC.frame u un fn hu hfn
+    by_cases hfits : E.FL.stackLo + (frameOf fn (spillAll fn)).size ≤ Bridge.Flat.frameBase a.sp
+    · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
+      obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
+        hRA hu hfn hfr hfits hb' hargs hst.low rfl
+      exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callIndInt hsym hfd hfr hargs hfits hb' hρ), hm⟩
+    · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callIndFault hsym hfd hfr hargs (by omega)), ?_⟩
+      show PFault E _ ctl
+      refine pfault_match hst.rsp hlo hst.rest hu hfn ?_ rfl
+      rw [hB, hC.stackLo, frameOf_size] at hfits; omega
+  · -- external
+    obtain ⟨hext, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun
+    have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
+    refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩)
+      (sig := ⟨args.map (·.w.n), ret.map (·.1.n)⟩) (ra := RA)
+      (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
+      hX hRX hext (by simpa using hlen) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      ?_ ?_ ?_ henv ?_ ?_)
+    · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
+      rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
+    · show load64 (pushed t.data RA).dmem ((pushed t.data RA).regs.get64 .rsp).toNat = some RA
+      rw [hrsp']; exact pushed_load _ _ hsp8
+    · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
+    · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
+    · rw [argVals_eq a.regs _ args hlen fun q hq => by
+        rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
+      exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun)
+    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+
 end VerifiedCC.Proof.Emit
