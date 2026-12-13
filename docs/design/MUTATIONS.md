@@ -2126,3 +2126,40 @@ the linker outputs named after the staging name refused
 | `r6-drv-timereport` | Driver/Build | unplannedWrites: the time report not compared with the output | tests/lean/DriverTests `staged_writes_named` | not measured |
 | `r6-drv-map-dir` | Driver/Build | stagedLinkProblem: `-Map=DIR` accepted | tests/lean/DriverTests `staged_link_derived` | tests/run.sh (not measured) |
 | `r6-drv-depfile` | Driver/Build | stagedLinkProblem: `--dependency-file` accepted | tests/lean/DriverTests `staged_link_derived` | tests/run.sh (not measured) |
+
+## PR 21, round 7
+
+The hash and version tags must name the allocated tables of their types
+inside loaded memory, whose walks stay in their tables and in the dynamic
+symbol table, and their ranges are loader metadata
+(`Elf.lookupTableErrors`, `Elf.File.loaderMeta`); the program-header
+table is mapped by the first loadable segment, and a `PT_PHDR` gives its
+address (`Elf.dynamicErrors`); an empty loadable segment covers no RELRO
+page (`ImageCheck.relroCovered`); the driver's alias check resolves
+dangling symlinks and refuses symlink loops (`Build.canonicalPath`); the
+freestanding startup calls the compiled `main` (`CheckImage.startCallProblemOf`);
+and one compiled unit with a resolved import meets `Main.LinkedFrom` and
+`Open.LinkLoaded` and takes a call/return trace with a call out
+(`tests/lean/CompiledLoadedTests.lean`). A mutation of `Open.Step.extRet`'s
+stack pointer (16 above the saved one) is rejected first by
+`Proof/Emit/SimEnv`, so it is not listed; the trace's other steps are
+fixed by the same proofs.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r7-dyn-tag-section` | Target/Elf | dynamicErrors: a lookup tag may name another address than its table | Target/ElfTests `dyn_lookup_tags` | tests/link-image.sh (not measured) |
+| `r7-dyn-meta-lookup` | Target/Elf | loaderMeta: the hash and version tables left out | Target/ElfTests `dyn_lookup_meta` | not measured |
+| `r7-dyn-hash-entry` | Target/Elf | lookupTableErrors: a DT_HASH entry may name no dynamic symbol | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-gnu-chain-end` | Target/Elf | lookupTableErrors: the GNU hash chain need not end in the table | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-versym-ndx` | Target/Elf | lookupTableErrors: a DT_VERSYM index may name no version | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-verneed-len` | Target/Elf | lookupTableErrors: the verneed chain may run past DT_VERNEEDNUM | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-phdr-mapped` | Target/Elf | dynamicErrors: the program headers need not be mapped | Target/ElfTests `dyn_phdr_mapped` | not measured |
+| `r7-dyn-pt-phdr` | Target/Elf | dynamicErrors: a PT_PHDR may give another address than AT_PHDR | Target/ElfTests `dyn_phdr_mapped` | tests/link-image.sh (not measured) |
+| `r7-relro-empty` | Target/ImageCheck | relroCovered: an empty segment covers its page | Target/ElfTests `dyn_relro_empty` | not measured |
+| `r7-drv-dangling` | Driver/Build | canonicalPath: a dangling symlink stands for its own name | tests/lean/DriverTests `aliases_dangling` | tests/run.sh (not measured) |
+| `r7-drv-symlink-loop` | Driver/Build | canonicalPath: a symlink loop resolves to a link of it | tests/lean/DriverTests `aliases_dangling` | not measured |
+| `r7-drv-start-dest` | Driver/CheckImage | startCallProblemOf: the startup may call another address than `main` | tests/lean/DriverTests `start_calls_main` | tests/run.sh (not measured) |
+| `r7-drv-start-ret` | Driver/CheckImage | startCallProblemOf: the return label need not follow the startup call | tests/lean/DriverTests `start_calls_main` | not measured |
+| `r7-cc-foreign-in-code` | Target/Open | Boundary.foreignInCode: the foreign code ends before the code's end | tests/lean/CompiledLoadedTests `cc_loaded'` | Compile/OpenLoadedTests (not measured) |
+| `r7-cc-iface-ext` | Target/Open | ifaceOf: no import listed | tests/lean/CompiledLoadedTests `cc_compiled` | not measured |
+| `r7-cc-linked-foreign` | Main/Correctness | LinkedFrom: the foreign components must be marked ours | tests/lean/CompiledLoadedTests `cc_linkedFrom` | not measured |
