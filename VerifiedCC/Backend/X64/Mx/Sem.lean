@@ -408,6 +408,17 @@ def findDef (s : C.Sym) : Option (Nat × Func) := (funcsOf P).find? fun (u, f) =
 /-- The function a direct call from unit `u` runs. -/
 def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (Cfg.symOfRef u f)
 
+/-- An external call of `name` with arguments `args` and result `ret`
+fits every declaration of `name` with external linkage in the units: the
+arguments have the widths of its parameters, and a result taken has the
+width of its result (`Lc.ExtSigOK` of the call's signature, after
+selection; a call whose result is discarded may call a non-`void`
+function). -/
+def declFits (name : String) (args : List Arg) (ret : Option (Bits × VReg)) : Bool :=
+  P.all fun u => u.decls.all fun d => d.name != { name, internal := false } ||
+    (d.sig.params.map (fun t => (width t).n) == args.map (·.w.n) &&
+      ret.all fun r => d.sig.ret.map (fun t => (width t).n) == some r.1.n)
+
 /-- The function symbol at address `x`, for an indirect call. -/
 def symAt (x : Nat) : Option C.Sym :=
   ((symsOf P).find? fun (s, _) => isFuncSym P s && FL.symAddr s == some x).map (·.1)
@@ -505,15 +516,18 @@ inductive Step : State → Option C.Event → State → Prop
   /-- An indirect call to an external function: a function symbol with
   external linkage that no unit defines. -/
   | callIndExt {a g args ret is t stk m sym} : symAt P FL (a.regs g).toNat = some sym →
-      findDef P sym = none → sym.unit = none →
+      findDef P sym = none → sym.unit = none → declFits P sym.name args ret = true →
       Step (.run a (.callInd g args ret :: is) t stk m) (some (.extCall sym.name (abiArgs a.regs args)))
         (.wait (.pending a ret is t :: stk) m a.sp a.heap)
   /-- An indirect call to an address that is no function (C11
-  6.5.2.2p9, 6.3.2.3p8), or to an undefined function with internal
-  linkage. -/
+  6.5.2.2p9, 6.3.2.3p8), to an undefined function with internal
+  linkage, or to an external function through a pointer of another type
+  than its declarations' (6.5.2.2p9 with 6.2.7p2: `declFits`). -/
   | callIndWrong {a g args ret is t stk m} :
       (symAt P FL (a.regs g).toNat = none ∨
-        ∃ sym, symAt P FL (a.regs g).toNat = some sym ∧ findDef P sym = none ∧ sym.unit ≠ none) →
+        (∃ sym, symAt P FL (a.regs g).toNat = some sym ∧ findDef P sym = none ∧ sym.unit ≠ none) ∨
+        ∃ sym, symAt P FL (a.regs g).toNat = some sym ∧ findDef P sym = none ∧ sym.unit = none ∧
+          declFits P sym.name args ret = false) →
       Step (.run a (.callInd g args ret :: is) t stk m) none .wrong
   -- Terminators.
   | jmp {a e stk m ρ b} : takeEdge a e = some (ρ, b) →

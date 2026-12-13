@@ -41,6 +41,10 @@ theorem resolve_linearise (us : List Lc.Unit) : Cfg.resolve (us.map linearise) =
   simp only [Cfg.resolve, Lc.resolve, syms_linearise]
   rfl
 
+/-- Linearisation keeps the units' declarations. -/
+theorem decls_linearise (us : List Lc.Unit) : (us.map linearise).map (·.decls) = us.map (·.decls) := by
+  simp [linearise, Function.comp_def]
+
 theorem funcIn_linearise (us : List Lc.Unit) (u : Nat) (sym : String) :
     Cfg.funcIn (us.map linearise) u sym = (Lc.funcIn us u sym).map lineariseFunc := by
   simp only [Cfg.funcIn, Lc.funcIn, List.getElem?_map]

@@ -343,14 +343,30 @@ unit defines, with outside linkage, is a call of a foreign function of
 the interface (`Open.Image.ext`) with the call's widths, at an address;
 an indirect call to the address of a function symbol with outside
 linkage that no unit defines is a call of that foreign function, at that
-address. -/
+address, when the call fits the function's declarations (`Mx.declFits`;
+otherwise `Mx.Step.callIndWrong`): its arguments' widths are the
+declared ones, and so is the result's if the call takes it (a call that
+discards it may call a non-`void` function, so the boundary's result
+width `r` is only constrained then).
+
+The indirect call's widths are its pointer type's, which may differ from
+the declaration's; such a call is undefined in C. `C.ExtDefOK` checks
+every declaration against the environment's definition type `t`, with or
+without a contract (C17 6.2.7p2), and `ExtTypeOK` the call's type
+against `t` (6.5.2.2p9); slice 1's function types are prototyped, and
+compatible prototyped types lower to one signature
+(`Proof.Common.sigOf?_compat`), so the call has no `C.CallStep` and
+`Step.callUB` applies. The intermediate languages check it as
+`Lc.ExtSigOK` and `Mx.declFits` (lane E6). `indirect` follows from the
+interface's declared foreign functions (`ExtDecl`, `extIndirect_of`). -/
 structure ExtIntercepted (E : ECtx) : Prop where
   direct : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
     E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
       ∃ pc, E.I.base.addr f.name = some pc
   indirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
     Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
-    E.I.ext sym.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+    Mx.declFits E.P sym.name args ret = true →
+    ∃ r, E.I.ext sym.name = some ⟨args.map (·.w.n), r⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧ args.length ≤ 6 ∧
       E.I.base.addr sym.name = some (Int64.ofBitVec x)
   /-- No two foreign functions share an address (`Open.Boundary.extInj`). -/
   extInj : ∀ g g' sig sig' pc, E.I.ext g = some sig → E.I.ext g' = some sig' →
@@ -579,8 +595,9 @@ theorem pend_match {E : ECtx} {d : MachineData}
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
     (hhomes : ActHomes a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a d.regs.get64 stk ctl)
-    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) :
-    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA (ret.map (·.1.n)) :: ctl) h)
+    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) {w : Option Nat}
+    (hw : ∀ p ∈ ret, w = some p.1.n) :
+    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA w :: ctl) h)
       (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
   have hok := hrest.frameOK
   have hin := hok.frameIn
@@ -588,7 +605,7 @@ theorem pend_match {E : ECtx} {d : MachineData}
   have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) rfl ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
+  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hw ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
   · exact actHomes_congr (fun y hy => pushed_out d RA hsp8 (by omega)) hhomes
   · rw [callerView_eq]
     have := sp_le_ra hok
@@ -839,7 +856,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     · rw [argVals_eq a.regs _ args hlen fun q hq => by
         rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
       exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
-    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA fun p hp => by rw [Option.mem_def.mp hp]; rfl
   · -- internal
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
@@ -978,7 +995,8 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data) (hr10 : t.data.regs.get64 .r10 = a.regs g)
     (hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
         Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) ∨
-      (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none)) :
+      (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
+        Mx.declFits E.P sym.name args ret = true)) :
     Ev (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) 2 (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callReg .r10))).toBitVec = contAddr E a l k := by
     unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
@@ -1004,7 +1022,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
   refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
     (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) ?_
   rintro t' rfl
-  rcases hsrc with ⟨sym, u, fn, hsym, hfd, hargs⟩ | ⟨sym, hsym, hfd, hun⟩
+  rcases hsrc with ⟨sym, u, fn, hsym, hfd, hargs⟩ | ⟨sym, hsym, hfd, hun, hdf⟩
   · -- internal
     obtain ⟨un, hu, hfn, hT⟩ := hC.indirect _ _ _ _ hsym hfd
     rw [hT]
@@ -1019,10 +1037,10 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
   · -- foreign
-    obtain ⟨hext, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun
+    obtain ⟨r, hext, hr, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun hdf
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩)
-      (sig := ⟨args.map (·.w.n), ret.map (·.1.n)⟩) (ra := RA)
+      (sig := ⟨args.map (·.w.n), r⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
       hX hRX hext (by simpa using hlen) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
@@ -1034,8 +1052,8 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
     · rw [argVals_eq a.regs _ args hlen fun q hq => by
         rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
-      exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun)
-    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+      exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun hdf)
+    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA hr
 
 /-- **An indirect call at its body position.** -/
 theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
@@ -1059,14 +1077,17 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
   -- the source's cases
   by_cases hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
         Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) ∨
-      (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none)
+      (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
+        Mx.declFits E.P sym.name args ret = true)
   case neg =>
     rcases hsym : Mx.symAt E.P E.FL (a.regs g).toNat with _ | sym
     · exact simAt_wrong_step (Mx.Step.callIndWrong (.inl hsym))
     rcases hfd : Mx.findDef E.P sym with _ | ⟨u, fn⟩
     · by_cases hun : sym.unit = none
-      · exact absurd (.inr ⟨sym, hsym, hfd, hun⟩) hsrc
-      · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr ⟨sym, hsym, hfd, hun⟩))
+      · cases hfits : Mx.declFits E.P sym.name args ret
+        · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inr ⟨sym, hsym, hfd, hun, hfits⟩)))
+        · exact absurd (.inr ⟨sym, hsym, hfd, hun, hfits⟩) hsrc
+      · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inl ⟨sym, hsym, hfd, hun⟩)))
     · cases hfit : Mx.argsFit fn.params (Mx.abiArgs a.regs args)
       · exact simAt_wrong_step (Mx.Step.callIndBad hsym hfd hfit)
       · exact absurd (.inl ⟨sym, u, fn, hsym, hfd, hfit⟩) hsrc

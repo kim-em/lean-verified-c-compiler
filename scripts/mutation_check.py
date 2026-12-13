@@ -2852,6 +2852,59 @@ MUTATIONS += [
          test=(SLICE1_TESTS, "static_undefined_rejected")),
 ]
 
+# --- Milestone 3, lane E6: the environment allocates no read-only byte ---
+MUTATIONS += [
+    dict(id="open-e6-alloc-readonly",
+         what="Open.Ops.alloc: the environment may allocate the image's read-only bytes",
+         file=OPEN,
+         hunks=[("(byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →", "(byte m x).isSome ∧ True) →")],
+         test=(OPEN_TESTS, "alloc_not_readOnly")),
+]
+
+# --- Milestone 3, lane E6: an external call agrees with the declarations
+#     (Lc.ExtSigOK, untrusted IR semantics; C has it through ExtDefOK) ---
+MUTATIONS += [
+    dict(id="lc-e6-ext-sig",
+         what="Lc CallStep.external: the call's signature need not be the declarations'",
+         file=LC_SEM,
+         hunks=[("CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →",
+                 "CalleeBlock m v b (.function none sym) → True →")],
+         test=(LC_TESTS, "lc_ext_sig_mismatch")),
+    dict(id="cfg-e6-ext-sig",
+         what="Cfg CallStep.external: the call's signature need not be the declarations'",
+         file=CFG_SEM,
+         hunks=[("      Lc.ExtSigOK (gs.map (·.decls)) sym sig → (E.contract sym).pre log vs m.envView →",
+                 "      True → (E.contract sym).pre log vs m.envView →")],
+         test=(CFG_TESTS, "ext_sig_mismatch")),
+]
+
+# --- Milestone 3, lane E6: Mx's indirect external call fits its declarations ---
+MUTATIONS += [
+    dict(id="mx-e6-declfits-args",
+         what="Mx.declFits: the arguments' widths are not compared with the declaration's",
+         file=MX_SEM,
+         hunks=[("    (d.sig.params.map (fun t => (width t).n) == args.map (·.w.n) &&", "    (true &&")],
+         test=(MX_TESTS, "declFits_cases")),
+]
+
+# --- Milestone 3, lane E6: at most six arguments per call and six
+#     parameters per declaration (`unitChecks`, untrusted) ---
+MUTATIONS += [
+    dict(id="emit-e6-call-args",
+         what="callArgsOk: a call may pass seven arguments",
+         file=EMIT,
+         hunks=[("  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)",
+                 "  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length + 1)")],
+         test=(EMIT_TESTS, "seven_args_unchecked")),
+    dict(id="emit-e6-decl-params",
+         what="unitChecks: a declaration may have seven parameters",
+         file=EMIT,
+         hunks=[("  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length))",
+                 "  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length + 1))")],
+         test=(EMIT_TESTS, "seven_args_unchecked")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

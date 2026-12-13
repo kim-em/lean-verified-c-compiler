@@ -364,6 +364,21 @@ theorem lc_ext_pre_blind (us : List Lc.Unit) (log : List Event) (a : Act) (k : C
     ¬ CallStep us lcBoundSpec log a k stk m i (some (.extCall "f" abis)) s' := by
   intro h
   cases h with
-  | external _ _ _ hpre => exact hpre rfl
+  | external _ _ _ _ hpre => exact hpre rfl
+
+/-- A unit declaring `void h(void)`. -/
+def unitDeclH : Lc.Unit :=
+  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [] }
+
+/-- **An external call agrees with the declarations** (`ExtSigOK`, lane
+E6): a call of `h` with another signature than its declaration's is no
+step (it is undefined, `callUB`), as in C (C17 6.2.7p2, 6.5.2.2p9). -/
+theorem lc_ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
+    (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
+    (hs : sig ≠ ⟨[], none⟩) :
+    ¬ CallStep [unitDeclH] E log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
+  intro h
+  cases h with
+  | external _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitDeclH)) _ (List.mem_singleton_self _) rfl).symm
 
 end VerifiedCC.IR.Lc.SemTests

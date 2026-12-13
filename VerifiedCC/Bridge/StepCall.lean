@@ -185,7 +185,8 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive)
-    (hk : blk.kind = .function none sym) (hpre : (E.contract sym).pre log vs m.envView)
+    (hk : blk.kind = .function none sym) (hx : Lc.ExtSigOK (gs.map (·.decls)) sym sig)
+    (hpre : (E.contract sym).pre log vs m.envView)
     (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
     ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
       Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m, log)
@@ -207,7 +208,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
   have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
       (some (.extCall sym (fvs.map FVal.abi)))
       (.wait (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk) m₂') :=
-    Step.call (CallStep.external hc hev hn hb hal hk hpre hT' hlen' hX)
+    Step.call (CallStep.external hc hev hn hb hal hk hx hpre hT' hlen' hX)
   have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk)
       (.pending fa dst sig.ret sym body term :: fstk) :=
     .pending (ha.keeps he hk') (hs.keeps he hk')
@@ -279,7 +280,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (by omega)⟩
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
-      | @external p vs b blk x m₁ abis m₂ hc hev hn hb hal hk hpre hT hlen hX =>
+      | @external p vs b blk x m₁ abis m₂ hc hev hn hb hal hk hx hpre hT hlen hX =>
         obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev
@@ -292,12 +293,12 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           | fault h1 h2 =>
             rw [hres] at h1; cases h1
             rw [hfd] at h2; cases h2
-          | external h1 h2 h3 h4 =>
+          | external h1 h2 h3 h4 h5 =>
             rw [hres] at h1; cases h1
-            rw [hfev'] at h4; cases h4
+            rw [hfev'] at h5; cases h5
             rw [hname]
-            exact .inr (ext_sim hwf hI hc hev hn hb hal hk hpre hT hfev')
-        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu hfev'⟩ hno
+            exact .inr (ext_sim hwf hI hc hev hn hb hal hk hx hpre hT hfev')
+        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
     · exact .inl ⟨_, Star.single (l := none) (cstep (Step.callUB (R := instrSem) hex)), Or.inl trivial⟩

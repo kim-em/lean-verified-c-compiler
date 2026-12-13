@@ -69,8 +69,8 @@ theorems compare traces (`Sem.Refines`).
 
 The environment's memory operations (`Ops`) are the C semantics' `EnvOp`s,
 checked against the mapping: a read sees a mapped byte, a write hits a
-mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a` (and
-the state records the allocation), a free `free a` ends the recorded
+mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a`, none
+of them read-only (and the state records the allocation), a free `free a` ends the recorded
 allocation at `a`, and the I/O operations (`output fd v`, `input fd v`)
 touch no memory: they put what the process observably does into the
 trace. Besides its listed operations, while it has control the
@@ -235,19 +235,21 @@ def unrecord (a : Nat) : Heap → Heap
 
 /-- The environment's listed operations, applied in order: a read sees
 the mapped byte (as left by the earlier operations); a write hits a mapped
-byte; an allocation of `n` bytes at `a` names mapped bytes, and is
-recorded; a free of `a` ends the recorded allocation at `a`, if any; an
-output or input of a byte touches no memory. -/
-inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
-  | nil {m h} : Ops m h [] m h
-  | read {m h a v ops m' h'} : byte m a = some v → Ops m h ops m' h' → Ops m h (.read a v :: ops) m' h'
+byte; an allocation of `n` bytes at `a` names mapped bytes none of which
+is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
+C library hands out, such as `malloc`'s, is writable storage, C17
+7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
+`a`, if any; an output or input of a byte touches no memory. -/
+inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
+  | nil {m h} : Ops I m h [] m h
+  | read {m h a v ops m' h'} : byte m a = some v → Ops I m h ops m' h' → Ops I m h (.read a v :: ops) m' h'
   | write {m h a v ops m' h'} : (byte m a).isSome →
-      Ops (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) h ops m' h' → Ops m h (.write a v :: ops) m' h'
-  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome) →
-      Ops m ((a, a + n) :: h) ops m' h' → Ops m h (.alloc a n :: ops) m' h'
-  | free {m h a ops m' h'} : Ops m (unrecord a h) ops m' h' → Ops m h (.free a :: ops) m' h'
-  | output {m h fd v ops m' h'} : Ops m h ops m' h' → Ops m h (.output fd v :: ops) m' h'
-  | input {m h fd v ops m' h'} : Ops m h ops m' h' → Ops m h (.input fd v :: ops) m' h'
+      Ops I (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) h ops m' h' → Ops I m h (.write a v :: ops) m' h'
+  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →
+      Ops I m ((a, a + n) :: h) ops m' h' → Ops I m h (.alloc a n :: ops) m' h'
+  | free {m h a ops m' h'} : Ops I m (unrecord a h) ops m' h' → Ops I m h (.free a :: ops) m' h'
+  | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
+  | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
 
 /-- Memory after the environment had control, with free stack below
 `bound`: its unlisted changes (`Scribble`), its listed operations in order
@@ -255,7 +257,7 @@ inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
 left its allocations. -/
 def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
     Prop :=
-  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
+  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
 
 /-- The bound of the free stack while the environment has control: the
 end of the pending call's return slot, or the top of the stack (as

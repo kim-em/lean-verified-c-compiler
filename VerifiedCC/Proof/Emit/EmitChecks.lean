@@ -35,11 +35,21 @@ theorem unitChecks_funcs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks u
     ∀ f ∈ un.funcs, f.params.length ≤ argRegs.length ∧
       ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved un i = true) ∧ retWidthOk f lb.2.term = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  exact fun f hf => ⟨(h.1.1 f hf).1, fun lb hlb => ⟨((h.1.1 f hf).2 lb hlb).1, ((h.1.1 f hf).2 lb hlb).2⟩⟩
+  exact fun f hf => ⟨(h.1.1.1.1 f hf).1, fun lb hlb => ⟨((h.1.1.1.1 f hf).2 lb hlb).1, ((h.1.1.1.1 f hf).2 lb hlb).2⟩⟩
 
 theorem unitChecks_dirs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ s ∈ ss, ∀ d ∈ s.dirs, dirPlaceable d = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+  exact h.1.1.1.2
+
+theorem unitChecks_callArgs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
+    ∀ f ∈ un.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true := by
+  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+  exact h.1.1.2
+
+theorem unitChecks_decls {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
+    ∀ d ∈ un.decls, d.sig.params.length ≤ argRegs.length := by
+  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   exact h.1.2
 
 /-- Every defined object's alignment is a positive power of two. -/
@@ -105,6 +115,25 @@ theorem noUndefInternal_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     unfold Mx.findDirect Mx.findDef at hnone
     have := List.find?_eq_none.mp hnone (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
+
+/-- **An indirect call passes at most six arguments** (`callArgsOk`). -/
+theorem callIndArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length) :
+    let E := ctxOf os ms objs L st F pl
+    ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length := by
+  intro E u g args ret hc
+  obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
+  have hu' : ms[u]? = some un := hu
+  have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
+  simpa [callArgsOk] using h
+
+/-- **A declared function has at most six parameters**. -/
+theorem declsLe_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length) :
+    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
+      d.sig.params.length ≤ Backend.X64.argRegs.length :=
+  fun _ _ d hu hd => unitChecks_decls (unitChecks_of he hl hu) d hd
 
 /-! ## The linked program's directives -/
 

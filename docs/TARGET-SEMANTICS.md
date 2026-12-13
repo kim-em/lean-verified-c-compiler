@@ -877,7 +877,10 @@ listed operations in order, then unlisted changes again:
 - *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
   byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
   mapped bytes at `a` (the environment mapped them, while they were
-  private) and records `[a, a + n)`; `free a` ends the first recorded
+  private), none of them the image's read-only data (lane E6: what the C
+  library allocates is storage the program may write, C17 7.22.3p1, so
+  `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
+  and records `[a, a + n)`; `free a` ends the first recorded
   allocation at `a`, whose bytes become private again (so a later
   unlisted change may unmap them); `output fd v` and `input fd v` (the
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
