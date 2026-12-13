@@ -422,6 +422,26 @@ theorem Loaded.code_star {I : Image} {s₀ : MachineState} (hl : Loaded I s₀) 
     | none => rw [star_dead hb hrest, hb] at hm; cases hm
     | some mb => exact ih mb hb (Step.code hs h₀ hb hc) m hm
 
+/-- **No non-canonical byte is ever mapped** (twenty-fifth review): in
+every state reachable from a loaded one, no byte at or above `2 ^ 47` is
+mapped (`Loaded.canonical`, and no step maps a byte), so every read or
+write touching one is refused (`Image.perms`). -/
+theorem Loaded.canonical_star {I : Image} {s₀ : MachineState} (hl : Loaded I s₀) {tr : List Event} {t : XState}
+    (h : VerifiedCC.Sem.Star (lts I) (.wait s₀ []) tr t) {m : DataMem} (hm : t.dmem? = some m) :
+    ∀ a, 2 ^ 47 ≤ a → byte m a = none := by
+  suffices ∀ t₀ tr t, VerifiedCC.Sem.Star (lts I) t₀ tr t → ∀ m₀, t₀.dmem? = some m₀ →
+      (∀ a, 2 ^ 47 ≤ a → byte m₀ a = none) →
+      ∀ m, t.dmem? = some m → ∀ a, 2 ^ 47 ≤ a → byte m a = none from
+    this _ _ _ h _ rfl hl.canonical.2.2 m hm
+  intro t₀ tr t h
+  induction h with
+  | refl => intro m₀ h₀ hc m hm; rw [h₀] at hm; cases hm; exact hc
+  | @step a b c l tr hs hrest ih =>
+    intro m₀ h₀ hc m hm
+    cases hb : b.dmem? with
+    | none => rw [star_dead hb hrest, hb] at hm; cases hm
+    | some mb => exact ih mb hb (fun x hx => hs.unmapped h₀ hb (hc x hx)) m hm
+
 /-- An intercepted address lies outside the guard and the stack: it is in
 the code (`Boundary.inCode`; in `Target/X64.lean`), which is outside them (`Loaded.codeSep`). -/
 theorem Loaded.offStack {I : Image} {s₀ : MachineState} (h : Loaded I s₀) {pc : Int64}

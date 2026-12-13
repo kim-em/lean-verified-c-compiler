@@ -110,7 +110,12 @@ stack), externals have at
 most six arguments and distinct addresses other than `envRet`'s,
 no exported function is at an intercepted address, every external has an
 address, `envRet` has one if a function is exported, and every exported
-function's label is at a fetchable instruction. No step maps a byte (`Target/Loaded.lean`), so code and data stay
+function's label is at a fetchable instruction; every label the
+executable references resolves (`LabelsResolve`); and the code, the stack
+and every mapped byte lie in the canonical lower half `[0, 2 ^ 47)`
+(`Canonical`; the model is otherwise a flat address space, and an access
+or fetch outside it is refused or stuck, where the hardware raises `#GP`).
+No step maps a byte (`Target/Loaded.lean`), so code and data stay
 disjoint.
 
 This file is the spike's version of what `docs/TARGET-SEMANTICS.md` will
@@ -301,6 +306,32 @@ theorem Boundary.of_none {I : Image} (hext : ∀ g, I.extArity g = none) (hexp :
   envAddr := fun f hf => absurd hf (hexp f)
   entryFetch := fun f hf => absurd hf (hexp f)
 
+/-- **Every label the executable references resolves** (twenty-fifth
+review): each label a directive of the executable names (Kraken's
+`Directive.usedLabels`: a `jcc` or `jrcxz` target, a label in a relative
+`jmp` or `call` target, in an immediate, in a memory operand's
+displacement, or in a data `word`) has an address in the image
+(`Image.addr`, Kraken's resolver `Executable.labels`). Kraken evaluates an
+unresolved label to its opaque `unresolvedLabel` value, so without this a
+taken `jcc` to a missing label would pass `Fetch` and `Step.exec` would
+continue at an address the model does not determine. -/
+def LabelsResolve (I : Image) : Prop :=
+  ∀ d ∈ I.exe.program, ∀ l ∈ Directive.usedLabels d.directive, (I.addr l).isSome
+
+/-- **The address space is the canonical lower half** (twenty-fifth
+review): x86-64 in 48-bit mode faults (`#GP`) on an access or fetch at a
+non-canonical address, which Kraken's flat 64-bit memory does not model.
+User space is the lower canonical half `[0, 2 ^ 47)`, so the loader puts
+the code and the stack there (`codeHi ≤ 2 ^ 47`, `top ≤ 2 ^ 47`, and so
+the guard, below `stackLo ≤ top`) and maps no byte at or above `2 ^ 47`.
+No step maps a byte (`Target/Loaded.lean`), so in every reachable state an
+access touching a non-canonical byte is refused (`Loaded.canonical_star`),
+so it faults (`failHw`, or `fault` only if its first unmapped byte is in
+the guard) and never completes, and a `pc` at or above `2 ^ 47` fails
+`Fetch` and is stuck: where the hardware faults, the model never continues. -/
+def Canonical (I : Image) (m : DataMem) : Prop :=
+  I.codeHi ≤ 2 ^ 47 ∧ I.top ≤ 2 ^ 47 ∧ ∀ a, 2 ^ 47 ≤ a → byte m a = none
+
 /-- **The loader assumption.** The facts the target semantics assumes of
 the initial machine state `s₀`, which the loader establishes: the code is
 not data (no byte of `[codeLo, codeHi)` is mapped), the guard
@@ -320,7 +351,11 @@ the sum of its directives' sizes, lies inside the code without wrapping
 (`extent`; twenty-fourth review: an oversized directive could otherwise
 wrap a later instruction round onto an intercepted address, where Kraken's
 `directivesAtAddress`, which returns only the first group of directives
-at an address, hides it from `Boundary.stub`).
+at an address, hides it from `Boundary.stub`); every label the
+executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
+review); and the code, the stack and every mapped byte lie in the
+canonical lower half `[0, 2 ^ 47)` (`canonical`, `Canonical`;
+twenty-fifth review).
 Nothing maps a byte later (`Step.unmapped` in `Target/Loaded.lean`), so
 the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
@@ -335,6 +370,8 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   boundary : Boundary I
   extent : I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
     I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi
+  labels : LabelsResolve I
+  canonical : Canonical I s₀.data.dmem
 
 /-- The environment's accesses, in order: a read sees the mapped byte
 (after the earlier writes), a write hits a mapped byte. -/

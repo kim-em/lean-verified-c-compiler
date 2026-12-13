@@ -694,3 +694,23 @@ violation now holds), and `callIn_internal_no_step` with the violation
 | `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address need lie in the code, so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (the semantics before review 24) | TargetTests `wrapStub_not_loaded` | CodegenProof |
 | `src-envbad-extret` | Lang | `EnvViolation`: a return with a bad access is a violation with no external call pending, so an unsolicited return from the quiescent state steps to `envWrong` (the semantics before review 24) | SemTests `unsolicited_extRet_no_step` | Bridge/Proof, ConstPropProof |
 | `src-envbad-callin` | Lang | `EnvViolation`: a call in with a bad access is a violation inside an internal call, where `Step.callIn` has no step (the semantics before review 24) | SemTests `callIn_internal_no_step` | Bridge/Proof, ConstPropProof, Progress |
+
+Twenty-fifth review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 82/82 killed, about 160 s; `--full` on the new ones: 2/2, 71 s). The review found that `Loaded` required only the
+boundary's labels to resolve, so a taken `jcc` to a missing internal label
+passed `Fetch` and continued at Kraken's opaque `unresolvedLabel`, and
+that nothing kept the image's addresses canonical. Each mutation keeps
+the arity: `tgt-loaded-labels` restricts `LabelsResolve` to references
+to external functions (the boundary's labels, as `Boundary.extAddr`
+required before), and `tgt-loaded-canonical` replaces `2 ^ 47` by `2 ^
+64` throughout `Canonical` (the bounds `Loaded` had before). In the
+`--keep` logs each named test fails on its meaning:
+`missJcc_not_loaded` is left with the goal `False` given
+`missImage.extArity "missing" = none` (the weakened premise holds of the
+image), and `highCode_not_loaded` with the goal `False` (the code bound
+`2 ^ 47 + 0x1000 ≤ 2 ^ 64` holds).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-loaded-labels` | X64 | `LabelsResolve`: only labels of external functions need resolve, so an image whose `jcc` targets a missing internal label is loaded and a taken jump continues at Kraken's opaque `unresolvedLabel` (the semantics before review 25) | TargetTests `missJcc_not_loaded` | CodegenProof/Compile (`labels_of_compile`) |
+| `tgt-loaded-canonical` | X64 | `Canonical`: the code, the stack and the mapped bytes need only lie below `2 ^ 64`, so an image whose code is at the non-canonical `2 ^ 47` is loaded (the semantics before review 25) | TargetTests `highCode_not_loaded` | Target/Loaded (`Loaded.canonical_star`) |

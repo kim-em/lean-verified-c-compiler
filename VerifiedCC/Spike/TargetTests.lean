@@ -177,7 +177,13 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `wrapStub_not_loaded`: an image whose oversized directive wraps a later
   instruction round onto an external's stub, where `Boundary.stub`, which
   sees only the first group of directives at an address, cannot see it,
-  is not loaded (`Loaded.extent`; twenty-fourth review).
+  is not loaded (`Loaded.extent`; twenty-fourth review);
+* `missJcc_not_loaded`: an image whose `jz` targets a label it does not
+  have, fetchable and with its boundary holding, is not loaded
+  (`Loaded.labels`; twenty-fifth review);
+* `highCode_not_loaded`: an image whose code lies at the non-canonical
+  address `2 ^ 47`, fetchable and below `2 ^ 64`, is not loaded
+  (`Loaded.canonical`; twenty-fifth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -580,6 +586,11 @@ theorem wrapNop_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ct
   | extCall h => simp [wrapImage] at h
   | retOut h => rw [wrap_labels] at h; cases h
 
+/-- An executable none of whose directives references a label satisfies
+`LabelsResolve` (twenty-fifth review). -/
+theorem noLabels_resolve {I : Image} (h : ∀ d ∈ I.exe.program, Directive.usedLabels d.directive = []) :
+    LabelsResolve I := fun d hd l hl => by rw [h d hd] at hl; cases hl
+
 /-! ### Zero-size instructions (twelfth review) -/
 
 /-- A relative jump by `0` whose directive claims no bytes. -/
@@ -614,7 +625,10 @@ theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Ima
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [jmp0Image] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (jmp0_labels _),
-    by simp [jmp0Image, jmp0, nop1]⟩
+    by simp [jmp0Image, jmp0, nop1],
+    noLabels_resolve (by simp [jmp0Image, jmp0, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
+      Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels, ConstExpr.usedLabels]),
+    ⟨by decide, by decide, fun a _ => hb a⟩⟩
 
 /-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
 directives at `0x1000` in order, so it executes `jmp0` first, on the empty
@@ -682,7 +696,9 @@ theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded s
       fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (sizedLabel_env),
-    by simp [sizedLabelImage, label1, nop1]⟩
+    by simp [sizedLabelImage, label1, nop1],
+    noLabels_resolve (by simp [sizedLabelImage, label1, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels]),
+    ⟨by decide, by decide, fun a _ => hb a⟩⟩
 
 /-- **Kraken's step at the sized label moves past it.** Kraken runs a label
 by moving on to `pc + size`, so its step at `0x1000` gives the same data at
@@ -769,7 +785,10 @@ theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permIma
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [permImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (perm_labels _),
-    by simp [permImage, pushRax, loadGuard, loadCode]⟩
+    by simp [permImage, pushRax, loadGuard, loadCode],
+    noLabels_resolve (by simp [permImage, pushRax, loadGuard, loadCode, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
+      Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels, ConstExpr.usedLabels, absAt]),
+    ⟨by decide, by decide, fun a _ => hb a⟩⟩
 
 /-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
 single span `[a, a + n)`. -/
@@ -1848,7 +1867,10 @@ theorem zData_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded zDataI
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [zDataImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (zData_labels _),
-    by simp [zDataImage, zData, nop1]⟩
+    by simp [zDataImage, zData, nop1],
+    noLabels_resolve (by simp [zDataImage, zData, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
+      Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels]),
+    ⟨by decide, by decide, fun a _ => hb a⟩⟩
 
 /-- **Kraken runs the data before the instruction.** At `0x1000` Kraken's
 step runs `zData` first, whatever size it declares, and reports
@@ -2224,5 +2246,98 @@ theorem wrapStub_not_loaded (s : MachineState) :
   · simp [wrapStubImage, Kraken.Executable.withAddresses, bigNop, nop1]
 
 end Rev24
+
+section Rev25
+
+/-! ### Labels the executable references (twenty-fifth review) -/
+
+/-- `jz missing`: a two-byte conditional jump to a label the executable
+does not have. -/
+def jzMissing : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.jcc .z "missing")), size := 2 }
+
+/-- A raw image whose code `[0x1000, 0x2000)` holds `jzMissing` at
+`0x1000` then a one-byte NOP. -/
+def missImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [jzMissing, nop1]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem miss_labels (l : Label) : missImage.addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [missImage, Kraken.Executable.withAddresses, jzMissing, nop1, Kraken.Directive.isLabel]
+
+theorem miss_at : missImage.exe.directivesAtAddress (Int64.ofNat 0x1000) = [jzMissing] := by
+  simp [missImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, jzMissing, nop1]
+
+/-- **A jump to a missing label is not loaded** (twenty-fifth review). In
+`missImage` the jump at `0x1000` may be fetched (`Fetch`), the boundary
+holds and the executable's extent lies in the code, but its target
+`missing` has no address: Kraken would evaluate it to its opaque
+`unresolvedLabel` value, so a taken jump would continue at an address the
+model does not determine. The image is not loaded (`Loaded.labels`; before
+the twenty-fifth review it was, as `Loaded` required only the boundary's
+labels to resolve). -/
+theorem missJcc_not_loaded (s : MachineState) :
+    ¬ Loaded missImage s ∧ Fetch missImage (Int64.ofNat 0x1000) ∧ Boundary missImage ∧
+      missImage.addr "missing" = none := by
+  refine ⟨fun hL => ?_, ?_, Boundary.of_none (fun _ => rfl) (fun _ h => h) (miss_labels _), miss_labels _⟩
+  · -- what `Loaded` asserts of the label the jump references
+    have h := hL.labels jzMissing (by simp [missImage]) "missing" (by simp [jzMissing, Directive.usedLabels,
+      Instr.usedLabels, Operation.usedLabels])
+    simp [miss_labels] at h
+  · unfold Fetch
+    rw [miss_at]
+    refine ⟨⟨jzMissing, by simp, ⟨_, rfl⟩, by decide⟩, fun d hd i _ => ?_, fun d hd hi => ?_, fun d hd => ?_⟩
+    all_goals simp only [List.mem_singleton] at hd; subst hd
+    · decide
+    · exact absurd rfl (hi _)
+    · simp [missImage, jzMissing]
+
+/-! ### The canonical address space (twenty-fifth review) -/
+
+/-- A raw image whose code `[2 ^ 47, 2 ^ 47 + 0x1000)`, at the first
+non-canonical address of 48-bit mode, holds a one-byte NOP. -/
+def highImage : Image where
+  exe := ⟨Int64.ofNat (2 ^ 47), [nop1]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 2 ^ 47
+  codeHi := 2 ^ 47 + 0x1000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem high_at : highImage.exe.directivesAtAddress (Int64.ofNat (2 ^ 47)) = [nop1] := by
+  simp [highImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, nop1]
+
+/-- **Code at a non-canonical address is not loaded** (twenty-fifth
+review). The NOP of `highImage` at `2 ^ 47` may be fetched (`Fetch`), and
+the code range lies below `2 ^ 64`, but the hardware faults on a fetch
+there, which the model does not: the image is not loaded
+(`Loaded.canonical`; before the twenty-fifth review it was, as `Loaded`
+bounded the code only by `2 ^ 64`). -/
+theorem highCode_not_loaded (s : MachineState) :
+    ¬ Loaded highImage s ∧ Fetch highImage (Int64.ofNat (2 ^ 47)) ∧ highImage.codeHi < 2 ^ 64 := by
+  refine ⟨fun hL => ?_, ?_, by decide⟩
+  · -- what `Loaded` asserts of the code range
+    have h := hL.canonical.1
+    revert h
+    simp [highImage]
+  · unfold Fetch
+    rw [high_at]
+    refine ⟨⟨nop1, by simp, ⟨_, rfl⟩, by decide⟩, fun d hd i _ => ?_, fun d hd hi => ?_, fun d hd => ?_⟩
+    all_goals simp only [List.mem_singleton] at hd; subst hd
+    · decide
+    · exact absurd rfl (hi _)
+    · simp [highImage, nop1]
+
+end Rev25
 
 end VerifiedCC.Spike.TargetTests

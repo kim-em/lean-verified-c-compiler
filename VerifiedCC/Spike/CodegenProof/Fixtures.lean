@@ -536,12 +536,14 @@ theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
   have hb := byte_globState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary globOut_ok (by decide) (by decide +kernel),
-    fix_extent (by decide) (by decide +kernel)⟩
+    fix_extent (by decide) (by decide +kernel), labels_of_compile globOut_ok rfl,
+    ⟨by decide, by decide, fun a h => ?_⟩⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_t (by omega)]; rfl
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
 
 theorem glob_good : Good (fixImage globF globOut) globOut.code :=
@@ -649,12 +651,14 @@ theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
   have hb := byte_shareState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel),
-    fix_extent (by decide) (by decide +kernel)⟩
+    fix_extent (by decide) (by decide +kernel), labels_of_compile shareOut_ok rfl,
+    ⟨by decide, by decide, fun a h => ?_⟩⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_t (by omega)]; rfl
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
 
 theorem share_good : Good (fixImage shareF shareOut) shareOut.code :=
@@ -981,12 +985,14 @@ theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
   have hb := byte_shortState
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel),
-    fix_extent (by decide) (by decide +kernel)⟩
+    fix_extent (by decide) (by decide +kernel), labels_of_compile shortOut_ok rfl,
+    ⟨by decide, by decide, fun a h => ?_⟩⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_t (by omega)]; rfl
+  · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
 
 theorem short_good : Good (fixImage shortF shortOut) shortOut.code :=

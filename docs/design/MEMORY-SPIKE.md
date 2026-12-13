@@ -1236,3 +1236,37 @@ Twenty-fourth review of the spike, semantics:
   .internal x k env :: stk') ∧ (…)`, was `…`); `Flat.EnvWrong` the same
   prerequisites on `FFrame`; `SInv` of `.wait stk m` gains `∀ x k env
   stk', stk ≠ .internal x k env :: stk'`.
+
+Twenty-fifth review of the spike, semantics:
+
+* `Fetch` checked sizes and bounds but not the labels an instruction
+  references, and `Loaded.boundary` required only the boundary's labels
+  to resolve: a taken `jcc` to a missing internal label passed `Fetch`,
+  and `Step.exec` continued at Kraken's opaque `unresolvedLabel` value.
+  Decision: a loader premise, `Loaded.labels : LabelsResolve I`, every
+  label any directive of the executable references (Kraken's
+  `Directive.usedLabels`) has an address (`Image.addr`). For a compiled
+  image it is a theorem (`labels_of_compile`, by `compiles_labels` and
+  `labels_mem_of_compile` in `Spike/CodegenProof/Compile.lean`). Test
+  `missJcc_not_loaded`; mutation `tgt-loaded-labels`.
+* The model had no canonical-address restriction: an image could put its
+  code, stack or data at a non-canonical address, where the hardware
+  raises `#GP` and the model would run on. Decision (the preferred
+  option, a loader premise rather than documentation alone):
+  `Loaded.canonical : Canonical I s₀.data.dmem`, `codeHi ≤ 2 ^ 47`, `top ≤
+  2 ^ 47` and no byte at or above `2 ^ 47` mapped (user space, the lower
+  canonical half). With `Step.unmapped` it holds in every reachable state
+  (`Loaded.canonical_star`, `Target/Loaded.lean`), so a non-canonical
+  access is refused and a non-canonical `pc` fails `Fetch`. Every compiled
+  fixture satisfies it directly (addresses below `0x20000`). Test
+  `highCode_not_loaded`; mutation `tgt-loaded-canonical`.
+* `docs/TARGET-SEMANTICS.md`'s summary of the stuck and failed states
+  still said that a fetch execute permission refuses reaches `failHw`;
+  fixed to match **hwFault** (a refused fetch is stuck with no fault
+  recorded, `noExec` only in the standalone `Out`). No other doc stated
+  it (grep of `docs/` for `noExec`, `refused fetch`, `execute permission`).
+* Definition changes (human review): new `X64.LabelsResolve I := ∀ d ∈
+  I.exe.program, ∀ l ∈ Directive.usedLabels d.directive, (I.addr l).isSome`;
+  new `X64.Canonical I m := I.codeHi ≤ 2 ^ 47 ∧ I.top ≤ 2 ^ 47 ∧ ∀ a, 2 ^
+  47 ≤ a → byte m a = none`; `Loaded` gains `labels : LabelsResolve I`
+  and `canonical : Canonical I s₀.data.dmem`.
