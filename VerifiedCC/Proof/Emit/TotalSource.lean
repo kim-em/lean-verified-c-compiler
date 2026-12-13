@@ -189,4 +189,25 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
 
 end
 
+/-! ### What a selected instruction satisfies -/
+
+open Proof.Lower (SymGood) in
+/-- A selected call: a direct call of a function `d` the unit declares
+(the first of that symbol), used by the unit's definitions (`S`),
+through a prototyped type `fty` compatible with `d`'s, with the widths
+of `fty`'s signature. No other instruction is a call. -/
+def MCall (P : CFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
+  | .call f rs ret => ∃ s ln d fty sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+      P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
+      fty.prototyped = true ∧ Lower.sigOf? CFrontend.Target.x86_64_linux fty = some sig ∧
+      rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width
+  | .callInd .. => False
+  | _ => True
+
+open Proof.Lower (SymGood) in
+/-- A selected instruction: its symbols are the unit's, by their linkage,
+used by its definitions, and a call is an `MCall`. -/
+def MGood (P : CFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
+  (∀ g ∈ instrSyms i, SymGood P S g) ∧ MCall P S i
+
 end VerifiedCC.Proof.Emit
