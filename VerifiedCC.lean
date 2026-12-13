@@ -78,3 +78,6 @@ import VerifiedCC.Proof.Emit.Tests
 import VerifiedCC.Proof.Emit.Instr
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Data
+import VerifiedCC.Proof.Emit.Exec
+import VerifiedCC.Proof.Emit.Place
+import VerifiedCC.Proof.Emit.FrameFacts
