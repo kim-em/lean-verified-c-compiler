@@ -99,7 +99,7 @@ theorem discard_handoff {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (
     exact MR.catchUp hAt hm rfl hg ht
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .discard) (kk := k) (stk := stk) (log := log) hcu with
     ⟨v, fp, -, hs⟩ | hb
-  · refine .inr ⟨(.stmt .null k a stk m, log), hs.trans (cstep_plus .discardV).star, ?_, ⟨_, _, _, _, _, rfl⟩, ?_⟩
+  · refine .inr ⟨(.stmt .null k a stk m, log), hs.trans (cstep_plusD .discardV).star, ?_, ⟨_, _, _, _, _, rfl⟩, ?_⟩
     · exact .stmt hA hX hV (.run (n := 0) .null hk (by simp [cfg, flatS]) hmem) hi hstk hd
     · simp [CMeas, cMeas]
   · exact .inl hb
@@ -144,7 +144,7 @@ theorem exprMatch_call_of (hC : CallSearch) {ps us} (hS : Setting ps us)
         cases hf with
         | discard | forStep | ret | init => simp [IsCond] at hcond
         | ite hc' | whileCond _ hc' | doCond _ _ hc' | forCond _ hc' =>
-          obtain ⟨rfl, -⟩ := condR_det hcr hc'
+          obtain ⟨rfl, -⟩ := condR_detD hcr hc'
           try simp only [List.append_assoc] at hT
           have := List.append_cancel_left hT
           simp [testIte] at this
