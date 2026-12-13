@@ -184,7 +184,7 @@ languages*). Emission relies on them; selection establishes them
 (`Select.ok`). `Unit.check` decides them (`Unit.check_ok`). -/
 
 /-- The width of a scalar type's values. -/
-def Sty.bits : Sty → Bits
+def width : Sty → Bits
   | .int w _ => w
   | .ptr => .b64
 
@@ -240,7 +240,7 @@ structure Func.Ok (f : Func) : Prop where
   /-- The function's parameters are distinct registers, at the widths
   of its signature. -/
   params : (f.params.map (·.2)).Nodup
-  sig : f.params.map (·.1) = f.sig.params.map Sty.bits
+  sig : f.params.map (·.1) = f.sig.params.map width
   /-- Slots are declared once, and every slot named is declared. -/
   slots : (f.slots.map (·.id)).Nodup
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ lb.2.slots, s ∈ f.slots.map (·.id)
@@ -258,7 +258,7 @@ def Func.check (f : Func) : Bool :=
   f.blocks.all (fun lb => lb.2.term.edges.all f.edgeOk) &&
   f.blocks.all (fun lb => decide lb.2.params.Nodup) &&
   decide (f.params.map (·.2)).Nodup &&
-  decide (f.params.map (·.1) = f.sig.params.map Sty.bits) &&
+  decide (f.params.map (·.1) = f.sig.params.map width) &&
   decide (f.slots.map (·.id)).Nodup &&
   f.blocks.all (fun lb => lb.2.slots.all fun s => decide (s ∈ f.slots.map (·.id)))
 

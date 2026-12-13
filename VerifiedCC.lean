@@ -74,3 +74,4 @@ import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
+import VerifiedCC.Backend.X64.Mx.SelectTests
