@@ -76,6 +76,10 @@ program and its model. -/
 def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 
+theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
+
+theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o m X64.spillAll := rfl
+
 theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
     checkLowered p lc = .ok () ↔ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc := by
   unfold checkLowered Frontend.Typed1 Proof.Progress.Scoped1 IR.Lc.Ok
@@ -100,9 +104,11 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
+        rw [x64_select, x64_emit] at hc
         exact ⟨lc, rfl, h₁, h₂, h₃, hc⟩
   · rintro ⟨lc, hl, h₁, h₂, h₃, he⟩
     simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩]
+    rw [x64_select, x64_emit]
     exact he
 
 end VerifiedCC.Compile

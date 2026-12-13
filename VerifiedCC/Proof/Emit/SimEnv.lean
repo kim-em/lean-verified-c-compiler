@@ -183,6 +183,31 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
       rcases hy with hy | hy <;> simp [hy])) hregs
 
+/-- **The `envStep` field**: the environment's operations during a
+pending external call, from `envMirror`; the call stays pending on both
+sides, so the pending frames read only reserved bytes, which the
+environment keeps (`Pend.congrR`). -/
+theorem emitSim_envStep {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+    ∀ s g sv ra w ctl h stk m sp hp ops t',
+      Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
+      E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops)) t' →
+      ∃ s', Plus E.src (.wait stk m sp hp) [.envStep ops] s' ∧ Match E t' s' := by
+  intro s g sv ra w ctl h stk m sp hp ops t' hm hst
+  have hwf := hWF _ _ _ _ _ _ _ hm
+  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
+  obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hpend
+  cases hst with
+  | @envStep _ _ _ _ _ _ _ _ M' h' henv =>
+  rw [bound_ext] at hsp
+  subst hsp
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  case inr =>
+    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, hbad⟩),
+      trivial⟩
+  obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
+  refine ⟨_, plus_one (L := E.src) (l := some _) (Mx.Step.envStep hresp), ?_⟩
+  exact ⟨Pend.congrR hN hpend hkeep, hMA'.wait _, (bound_ext _ _ _ _ _ _).symm, hheap.symm⟩
+
 /-- **The `envEnd` field**: `exit` and `abort`, after the environment's
 operations, from `envMirror`. -/
 theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E) :

@@ -28,16 +28,17 @@ parameters) and `EmitGaps`, so that `emitCorrect_of_gaps` gives
 calls from `simAt_call_body` and `simAt_callInd_body`, the call in from
 `emitSim_callIn`, its fault from `emitSim_pfault`.
 
+`RetNotExt` is the second half of `Open.ForeignRet` (`retNotExt`), and
+`GuardBig` is `Open.Boundary.guard` of the loaded image (`guardBig_of`).
+
 What `EmitGaps` still assumes:
 
 * `TermInv.frame` (a running state's frame is placed);
-* `StoreWritable` (no read-only byte of the image is `Mx.writable`) and
-  `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
+* `StoreWritable` (no read-only byte of the image is `Mx.writable`);
 * the calls' link facts (`CallPlaced`'s `direct`, `indirect`,
   `noUndefInternal`, `guardRW`) and `ExtIntercepted` (the units' foreign
   calls are the boundary's, at the callee's widths);
-* `GuardBig` (a guard of at least a page) and `ShapeStep` (`OInv` is an
-  invariant of `Open`);
+* `ShapeStep` (`OInv` is an invariant of `Open`);
 * the interface's entries (found by `Mx.findByAddr` at their labels'
   addresses, with the functions' widths), the returns' widths, and at
   most six parameters.
@@ -160,6 +161,7 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
   ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
   extRet := emitSim_extRet H.slots H.envAgree H.waitFrames
+  envStep := emitSim_envStep H.slots H.envAgree H.waitFrames
   envEnd := emitSim_envEnd H.envAgree H.waitFrames
   callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
   pfault := emitSim_pfault hP H.guardBig
@@ -192,7 +194,6 @@ structure EmitGaps (E : ECtx) : Prop where
     Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
     FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
   store : StoreWritable E
-  retNotExt : RetNotExt E
   /-- `CallPlaced.direct`: a direct call's callee of the units at its
   label. -/
   callDirect : ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
@@ -208,7 +209,6 @@ structure EmitGaps (E : ECtx) : Prop where
   /-- `CallPlaced.guardRW`. -/
   guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
   ext : ExtIntercepted E
-  guardBig : GuardBig E
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
   functions, by name. -/
@@ -223,22 +223,31 @@ structure EmitGaps (E : ECtx) : Prop where
   paramsLe : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
     f.params.length ≤ Backend.X64.argRegs.length
 
+/-- **`RetNotExt`** is the second half of `Open.ForeignRet`: the
+environment's return addresses are no foreign function's (lane G3). -/
+theorem retNotExt (E : ECtx) : RetNotExt E := fun _ hra g sig hg => hra.2 g sig hg
+
+/-- **`GuardBig`** of a context whose image has the boundary's guard of
+at least a page (`Open.Boundary.guard`). -/
+theorem guardBig_of {E : ECtx} (hb : Open.Boundary E.I) : GuardBig E := hb.guard
+
 /-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
 theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
-    (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (G : EmitGaps E) :
+    (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
+    (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
   tramp := hT
   slots := slotsNodup_of_ok hOk
   store := G.store
-  retNotExt := G.retNotExt
+  retNotExt := retNotExt E
   callBody := callBodySim_of hP
     { direct := G.callDirect, indirect := G.callIndirect, noUndefInternal := G.noUndefInternal
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := G.guardRW }
-    G.ext G.retNotExt (slotsNodup_of_ok hOk) G.guardBig
+    G.ext (retNotExt E) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
   envAgree := hEA
   entryIface :=
@@ -247,7 +256,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       retW := G.retW }
-  guardBig := G.guardBig
+  guardBig := hGB
   shape := G.shape
 
 /-- **`Emit.correct` from the link's gaps** (`LinkGaps`) and `EmitGaps`,
@@ -265,6 +274,6 @@ theorem emitCorrect_of_gaps
   emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
-    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (hG pl hP)⟩
+    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

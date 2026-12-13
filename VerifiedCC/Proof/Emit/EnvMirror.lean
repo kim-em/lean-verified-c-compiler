@@ -132,6 +132,8 @@ theorem ops_heap : ∀ {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M₂ 
   | _, _, _, _, _, .write _ hops => by rw [ops_heap hops]; rfl
   | _, _, _, _, _, .alloc _ hops => by rw [ops_heap hops]; rfl
   | _, _, _, _, _, .free hops => by rw [ops_heap hops, unrecord_eq]; rfl
+  | _, _, _, _, _, .output hops => by rw [ops_heap hops]; rfl
+  | _, _, _, _, _, .input hops => by rw [ops_heap hops]; rfl
 
 /-- **The listed operations**: the target's, from memory agreeing with the
 source's outside the reserved bytes `R`, are the source's, or the source's
@@ -192,6 +194,14 @@ theorem ops_mirror (R W : Nat → Bool) :
     rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
     · exact .inl ⟨m₂, .free h1, h2, h3, h4⟩
     · exact .inr (.free hb)
+  | M, h, _, _, _, .output hops, m, hA, hR => by
+    rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+    · exact .inl ⟨m₂, .output h1, h2, h3, h4⟩
+    · exact .inr (.output hb)
+  | M, h, _, _, _, .input hops, m, hA, hR => by
+    rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+    · exact .inl ⟨m₂, .input h1, h2, h3, h4⟩
+    · exact .inr (.input hb)
 
 /-- **The unlisted changes**: the target's, mirrored on the source's
 memory outside the reserved bytes `R` (which lie above the free stack and

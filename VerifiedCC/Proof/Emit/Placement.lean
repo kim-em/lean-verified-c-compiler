@@ -269,7 +269,7 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
       refine ⟨i, hdc, hat, ?_⟩
       rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
       · exact hext g sig hg ha
-      · exact hfor (hra ▸ henv sv ra w ctl' rfl)
+      · exact hfor (hra ▸ (henv sv ra w ctl' rfl).1)
     · exact absurd hz' hz
 
 end VerifiedCC.Proof.Emit

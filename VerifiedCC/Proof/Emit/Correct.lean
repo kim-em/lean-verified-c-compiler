@@ -563,6 +563,13 @@ will zero-extend them), to the continuation (`ContAt`). -/
     OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
     E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
     ∃ s', Plus E.src (.wait stk m sp hp) [.callIn f args ops] s' ∧ Match E t' s'
+  /-- The environment makes operations during a pending external call
+  (`envStep`): the source's `envStep` (or `envBad`), the call still
+  pending. -/
+  envStep : ∀ s g sv ra w ctl h stk m sp hp ops t',
+    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
+    E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops)) t' →
+    ∃ s', Plus E.src (.wait stk m sp hp) [.envStep ops] s' ∧ Match E t' s'
   /-- The environment ends the process (`exit`, `abort`, after its
   operations): the source's `exit`, `abort` (or `envBad`). -/
   envEnd : ∀ s ctl h stk m sp hp l,
@@ -614,6 +621,7 @@ theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp hp} (hi : OInv 
     | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
     | exit => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
     | abort => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
+    | envStep => exact .inl (hs.envStep _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
     | envIdle =>
       obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hm.1
       exact .inl ⟨_, plus_one (L := E.src) Mx.Step.envIdle, hm⟩
