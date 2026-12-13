@@ -20,7 +20,10 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   its laid-out directives. Our units' pieces are their Kraken directives,
   modelled instruction by instruction. A foreign piece is *opaque*: the
   labels of its symbols and runs of bytes the model never executes
-  (`blank`), since foreign code is the environment.
+  (`blank`), since foreign code is the environment. `Linked.wfErrors`
+  enforces it (`LinkError.notOpaque`): a foreign piece holding an instruction
+  does not link, so the only foreign addresses control can reach are the
+  intercepted labels (PR 10's first review).
 * A **component** is a list of pieces with its symbol definitions
   (`SymDef`, global or weak); every other label of it is local to it.
 * `link` is the static linker's symbol resolution (ELF gABI): at most one
@@ -35,7 +38,14 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   indirect, every reference binds to the label's address), and
   `Linked.toImage` is the process image `X64.Image` the target semantics
   runs, with the text range as the code, the `.rodata` range read-only
-  and the stack of the loader (`Stack`).
+  and the stack of the loader (`Stack`). The executable runs past the
+  code: after `.text` come the labels and data directives of `.rodata`,
+  `.data` and `.bss`, which give the data labels their addresses and are
+  never fetched (`X64.Fetch` asks for the code range); their bytes are
+  data memory (`InitMem`). `X64.Loaded.extent` bounds the executable by
+  the canonical lower half, not by the code's end (PR 10's first review:
+  with `codeHi` no linked program with data was loaded, and
+  `fixture_loaded` in `Target/LinkTests.lean` now shows one is).
 * `LinkLoaded` is the loader assumption for a linked program: the linked
   program is well formed (`Linked.wfErrors`), `X64.Loaded` holds of its
   image, and the initial data memory holds our units' data as the linker
@@ -175,7 +185,8 @@ inductive LinkError where
   /-- The piece at `base` overlaps the previous one, or is out of section
   order (`.text`, `.rodata`, `.data`, `.bss`). -/
   | layout (base : Nat)
-  /-- The image does not end below `2 ^ 64`. -/
+  /-- The image does not end in the canonical lower half (at most
+  `2 ^ 47`, as `X64.Canonical` and `X64.Loaded.extent` ask). -/
   | tooHigh
   /-- The environment's return label is not a label of a foreign `.text`
   piece. -/
@@ -186,6 +197,12 @@ inductive LinkError where
   /-- A piece's kind and contents disagree: an instruction outside `.text`,
   or `.bss` holding anything but labels and zero fill. -/
   | content (base : Nat)
+  /-- The foreign piece at `base` is not opaque: it holds a directive other
+  than a label or opaque bytes (`blank`), for instance an instruction.
+  Foreign code is the environment's: the model never runs it, and the
+  linked-image check does not compare it with the image (PR 10's first
+  review). -/
+  | notOpaque (base : Nat)
   deriving DecidableEq, Repr
 
 /-- The linked program the target semantics runs: the placed pieces, in
@@ -374,13 +391,17 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
 formed): the pieces are in address order and do not overlap, the output
 sections come in the order `.text`, `.rodata`, `.data`, `.bss`, the image
-ends below `2 ^ 64`, no label is defined twice, instructions are only in
-`.text`, `.bss` holds only labels and zero fill, and every foreign function
-our units may call takes at most six integer arguments. -/
+ends in the canonical lower half (at most `2 ^ 47`), no label is defined
+twice, instructions are only in `.text`, `.bss` holds only labels and zero
+fill, every foreign piece is opaque (labels and `blank` only: no
+instruction, so control enters foreign code only at an intercepted label,
+and every other foreign address fails `X64.Fetch`; PR 10's first review),
+and every foreign function our units may call takes at most six integer
+arguments. -/
 def wfErrors : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>
     if p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none else some (LinkError.layout q.base)
-  let high := if L.pieces.all (·.hi < 2 ^ 64) then [] else [LinkError.tooHigh]
+  let high := if L.pieces.all (·.hi ≤ 2 ^ 47) then [] else [LinkError.tooHigh]
   let labels := L.pieces.flatMap Piece.labels
   let dups := (labels.zipIdx.filter fun (l, i) => (labels.take i).contains l).map (LinkError.duplicateLabel ·.1)
   let content := L.pieces.filterMap fun p =>
@@ -392,8 +413,14 @@ def wfErrors : List LinkError :=
       | _, .instr _ => false
       | _, _ => true
     if ok then none else some (LinkError.content p.base)
+  let opq := L.pieces.filterMap fun p =>
+    let ok := p.dirs.all fun d => match d.directive with
+      | .label _ => true
+      | .byteArray arr => arr.size == 0
+      | _ => false
+    if !p.foreign || ok then none else some (LinkError.notOpaque p.base)
   let arity := L.externs.filterMap fun (g, n) => if n ≤ 6 then none else some (LinkError.arity g)
-  order ++ high ++ dups ++ content ++ arity
+  order ++ high ++ dups ++ content ++ opq ++ arity
 
 /-- The loader's stack: the guard `[guardLo, stackLo)` and the stack
 `[stackLo, top)`. -/

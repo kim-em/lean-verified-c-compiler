@@ -44,4 +44,15 @@ program and its model. -/
 def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 
+/-- `compileUnit` succeeds exactly when lowering does and emission
+succeeds on the selected linearisation (the shape the composition of the
+per-pass lemmas uses, `Main/Compose.lean`). -/
+theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
+    compileUnit o p = .ok obj ↔
+      ∃ lc, lower p = .ok lc ∧ X64.emit o (X64.select (linearise lc)) X64.spillAll = .ok obj := by
+  unfold compileUnit compileWith
+  cases h : lower p with
+  | error e => simp [bind, Except.bind]
+  | ok lc => simp [bind, Except.bind, x64]
+
 end VerifiedCC.Compile

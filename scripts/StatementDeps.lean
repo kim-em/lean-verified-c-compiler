@@ -87,10 +87,18 @@ def hex16 (h : UInt64) : String :=
 
 /-- The listing for theorem `thm`, or an error. -/
 def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (Array String) := do
-  let some (.thmInfo t) := env.find? thm
-    | throw s!"{thm} is not a theorem in the imported modules"
+  -- A theorem's statement is its type. A statement not yet proved is a
+  -- definition of it (`Main/Correctness.lean`, `…Statement : Prop`, or a
+  -- function to `Prop` of its parameters): its type and value. The
+  -- definition itself is not listed.
+  let start ← match env.find? thm with
+    | some (.thmInfo t) => pure t.type.getUsedConstants
+    | some (.defnInfo d) =>
+      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants)
+      else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
+    | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
   let mut seen : NameSet := {}
-  let mut work : Array Name := t.type.getUsedConstants
+  let mut work : Array Name := start
   let mut out : Array (String × String) := #[]
   while h : work.size > 0 do
     let n := work[work.size - 1]

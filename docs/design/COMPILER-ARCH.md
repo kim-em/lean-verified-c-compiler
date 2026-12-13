@@ -166,6 +166,18 @@ the target of its simulation).
   its environment steps and contract checks reused, not restated. The
   symbols of `us` are those of the C units in the same order, so the
   startup memory is the same `C.InitMem`.
+* **Symbol numbering (one order for the whole chain).** Block `i` of
+  every startup memory is symbol `i` of `C.Linked.syms`: for each unit in
+  order, its globals in the frontend's order, then its functions
+  (declarations and definitions mixed) in the frontend's order, each
+  symbol at its first occurrence (`dedup` of `unitSyms`). `Lc` carries
+  this order from the C units (lane A), and `Cfg` keeps `Lc`'s (lane B:
+  `Cfg.syms` must not renumber, e.g. globals, then declared, then
+  defined functions), so "equal memories" in `Lower.Match` and in the
+  linearisation's relation is literal equality of `C.Mem`, with the same
+  `C.InitMem (srcOf units)` at both ends. The bridge (lane C) and
+  emission (lane E) map symbols to addresses by name, so they do not
+  depend on the order.
 * **Relation.** `Lower.Match i (t : Lc.State) (s : C.State)`: equal
   memories; the Lc continuation is the lowering of the C continuation's
   remaining statements and of the part of the current full expression
@@ -200,9 +212,15 @@ the target of its simulation).
 * **What it does.** One `Cfg` block per straight-line run; `ite` →
   `branch`; `loop` → back edge; `exit n` → `jump` to the continuation of
   the `n+1`-th enclosing construct, preceded by `free` of every scope it
-  leaves; `scope ss s` → `alloc` of each slot, `s`, `free ss` on every
-  exit; `ret` preceded by `free` of every open scope. No block
-  parameters. Structurally recursive.
+  leaves; `scope ss s` → one `alloc ss` (the instruction takes the list of
+  the scope's slots), `s`, `free ss` on every exit except a return; `ret`
+  is not preceded by `free`: the return itself frees every live slot of
+  the activation, *after* converting the return value (as the C
+  semantics' `retOut` converts the value with the activation's objects
+  alive, then frees them). Freeing before `ret` would make returning
+  `&local` to the environment undefined in `Cfg` (the pointer's block
+  dead at the conversion) while it is defined in C (lane B, branch
+  `m3-laneB`). No block parameters. Structurally recursive.
 * **Semantics** (`IR/Cfg/Sem.lean`, lane B): `Cfg.lts (gs : List
   Cfg.Unit) (E : C.EnvSpec)`, the instruction rules shared with `Lc`
   (lane A's `IR/Instr/Sem.lean`); edges transfer their arguments to the
@@ -350,6 +368,23 @@ the stack and guard) is in `docs/TRUST.md`. The placeholder backend
 `.c` sources.
 
 ## 4. The main theorems (milestone 3)
+
+**As stated (lane G).** The statements are in `Main/Correctness.lean`
+as definitions (`TotalStatement`, `RefinesStatement`,
+`NoStuckStatement`, `SafeStatement`) until they are proved, and
+`Main/Compose.lean` proves them from the lanes' lemmas (`Chain`,
+`total_of_passes`). They differ from the sketch below in these points:
+the units are a `List (Opts × Ast.Program)` (each unit with its options,
+so no unit can be left out of the compilation by a short `opts`); the
+link premise is `LinkedFrom compileUnit units bases foreign envRet L`
+(`bases` one per object, foreign components marked foreign); the target
+is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
+under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
+addresses); `ArityAgrees` is gone, since the open semantics takes the
+widths of every boundary function from the source declarations
+(`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
+parameter of `TotalStatement` until `WellTyped` and `Bounds1` exist. The
+whole-program corollary is not stated yet: see *Open points*.
 
 In `Main/Correctness.lean` (lane G), stated over the trusted definitions
 only (`C.openLTS`, `C.closedLTS`, `C.InitMem`, `C.Linked.WF`,
@@ -623,13 +658,26 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 
 ## 8. Open points
 
-* `Open.lts` and callbacks: the spike's lifting has one `envRet` label
-  for every call in; a real environment calls back from many call sites.
-  Lane G generalises the return address of `callIn` to any address of
-  foreign code, or records the restriction in `docs/TRUST.md`.
+* ~~`Open.lts` and callbacks: the spike's lifting has one `envRet` label
+  for every call in~~. Resolved (lane G, `Target/Open.lean`): each
+  `callIn` pushes a return address of the environment's choice in foreign
+  code, recorded in its `env` frame, and `retOut` happens when control
+  reaches it. Calls in are by address, at the entries of `Open.ifaceOf`;
+  a static function's entry is at `Open.localLabel unitTag name`, which
+  lane E must use for its label.
 * The C semantics identifies callbacks by symbol name (C-SEMANTICS.md,
   *Known imprecisions*); the bridge needs at least that escaped static
   functions of different units have different names, which the unit tag
   gives on the target side.
+* The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
+  does not follow from Theorem 2 as sketched in section 4: the closed C
+  semantics has no `envBad` (its environment keeps every contract), while
+  the closed target's environment is the real C library, whose responses
+  `Open.closedLTS` does not restrict. A target behaviour permitted only by
+  a source contract violation then has no closed source counterpart. The
+  corollary needs the foreign components' `Meets` (PLAN.md: the C library
+  meets its contracts) as a restriction of the target's responses, or a
+  closed source that keeps `envBad`; lane G states it once that is
+  decided.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`.

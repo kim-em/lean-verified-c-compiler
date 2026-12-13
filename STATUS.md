@@ -43,11 +43,24 @@ not.
 - *(milestone 3, draft for review)* The C source semantics of the first
   slice over `LeanCFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
   definitions and tests only; no theorem uses it yet.
+- *(milestone 3, draft for review)* The open target semantics with the C
+  semantics' events (`VerifiedCC/Target/Open.lean`, `Open.lts`,
+  `Open.closedLTS`; docs/TARGET-SEMANTICS.md, *The open semantics with
+  the C events*): ABI-width values, `void` results, the environment's
+  allocations and frees, `exit`/`abort`, calls in by address with a
+  return address per call; definitions and tests only.
+- *(milestone 3, in progress)* The statements of the main theorems
+  (`Main/Correctness.lean`: `TotalStatement`, `RefinesStatement`,
+  `NoStuckStatement`, `SafeStatement`) and their composition from the
+  lanes' lemmas (`Main/Compose.lean`: `Chain.refines`, `Chain.noStuck`,
+  `total_of_passes`, `safe_of_refines`); the failure census
+  `docs/COMPLETENESS.md`. Not proved: the per-pass lemmas are the lanes'.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
   on the main theorems (`scripts/check-axioms.sh`, list in
   `scripts/main-theorems.txt`), independent kernel checks
   (`scripts/kernel-check.sh`) and golden statement dependencies
-  (`scripts/statement-deps.sh`, `tests/statement-deps/`).
+  (`scripts/statement-deps.sh`, `tests/statement-deps/`), also of the
+  milestone-3 statements not yet proved (`scripts/main-statements.txt`).
 - *(pending)* The integration gates of `lean-c-frontend` and
   `lean-x86-64-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or

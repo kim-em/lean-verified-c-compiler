@@ -1,0 +1,430 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Target.Link
+import VerifiedCC.C.Env
+import VerifiedCC.C.Program
+
+/-!
+# The open target semantics with the C semantics' events (milestone 3)
+
+`Target/X64.lean` runs a unit, or a linked program (`Target/Link.lean`),
+as an open process whose boundary events are the spike's (`Spike.Event`:
+64-bit arguments and results, byte reads and writes, one return address
+`envRet` for every call in). The C semantics (`C.openLTS`) has other
+events (`C.Event`): ABI values of the width of their C type, `void`
+results, the environment's allocations and frees, `exit` and `abort`, and
+a silent step of the environment during an external call. This file is
+the target semantics the milestone-3 theorems are about
+(docs/design/COMPILER-ARCH.md, decision D7; docs/TARGET-SEMANTICS.md,
+*The open semantics with the C events*): the same machine (`X64.Fetch`,
+`X64.Image.perms`, Kraken's step lifted by `Target.Out`, the guard and
+failure rules), with the boundary steps labelled by `C.Event`.
+
+* **Calls out** (`extCall`). At the label of a foreign function `g` our
+  units call (`Image.ext g = some sig`), as in `X64.Step.extCall`: the
+  event carries, for each argument of `sig`, the low `w` bits of its
+  argument register (`w` the argument's width; the upper bits are not
+  part of the value, psABI §3.2.3). The pending frame records the result
+  width.
+* **Returns from the environment** (`extRet`): `rax`'s low bits at the
+  result width, or `none` for a `void` function.
+* **Calls in** (`callIn`), *by address*: the environment calls an entry
+  of our units (`Image.entries`: the label, the C name the event carries,
+  the signature), pushing a return address `ra` of its choice in foreign
+  code (`Image.foreignCode`), and the pending `env` frame records `ra`.
+  So a callback from inside an external call (`qsort` calling our
+  comparator) returns into the caller's code, not to one fixed label: the
+  milestone-2 lifting's single `envRet` (COMPILER-ARCH.md, *Open points*)
+  is gone.
+* **Returns to the environment** (`retOut`): control reaching the `ra` of
+  the innermost call in, with the callee-saved registers and `rsp` as the
+  environment left them.
+* **Termination** (`exit`, `abort`): while it has control, the
+  environment may end the process (`halted`, final).
+* **The environment computing** (`envIdle`): during an external call the
+  environment may step silently, for ever (an external call that never
+  returns diverges, as in the C semantics).
+
+The environment's memory operations (`Ops`) are the C semantics' `EnvOp`s,
+checked against the mapping: a read sees a mapped byte, a write hits a
+mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a` (and
+the state records the allocation), a free `free a` ends the recorded
+allocation at `a`. Besides its listed operations, while it has control the
+environment may (`Scribble`):
+
+* change any byte of the free stack below the bound (as in `X64.EnvMem`);
+* change, map or unmap any byte that is *private* to it (`Private`): below
+  `2 ^ 47`, outside the code, the guard and the stack, outside the bytes
+  the units' objects may occupy (`Image.visible`: our units' pieces, and
+  the extent of every object symbol), and outside every live recorded
+  allocation. This is the C library's own state (its static data, its
+  heap's bookkeeping, its other mappings), which no C object of the
+  source semantics occupies, so the C semantics never sees it.
+
+The loader assumption is `X64.Loaded` of the linked image (in
+`Link.LinkLoaded`) and this file's `Boundary`.
+-/
+
+namespace VerifiedCC.Target.Open
+
+open VerifiedCC.Sem
+open VerifiedCC.Target.X64 (Saved Fetch GuardFault StackFaultAt byte load64 argRegs)
+open VerifiedCC.C (Event EnvOp AbiVal)
+
+/-! ## The interface with the environment -/
+
+/-- The boundary shape of a function under the System V convention, for
+the slice's integer-class arguments: the width in bits of each argument
+(at most six, each in an integer argument register), and of the result
+(`none` for `void`). -/
+structure AbiSig where
+  args : List Nat
+  ret : Option Nat
+  deriving DecidableEq, Repr
+
+/-- A function of our units the environment may call: the label of its
+entry in the linked program, the C name of the function (the name in the
+`callIn` event, as the C semantics identifies callbacks:
+docs/C-SEMANTICS.md, *Known imprecisions*), and its signature. -/
+structure Entry where
+  label : Label
+  name : String
+  sig : AbiSig
+  deriving DecidableEq, Repr
+
+/-- The functions on each side of the boundary. -/
+structure Iface where
+  /-- The foreign functions our units call, by label (their symbol name),
+  with their signatures. -/
+  ext : List (Label × AbiSig)
+  /-- The functions of our units the environment may call. -/
+  entries : List Entry
+
+/-- The open process: the linked program's `X64.Image` (its executable,
+code range, read-only data and stack; its `extArity`, `exported` and
+`envRet` are not used here), the boundary (`ext`, `entries`), the foreign
+code where the environment's return addresses lie, and the address ranges
+the units' objects may occupy. Ranges are `[lo, hi)`. -/
+structure Image where
+  base : X64.Image
+  ext : Label → Option AbiSig
+  entries : List Entry
+  foreignCode : List (Nat × Nat)
+  visible : List (Nat × Nat)
+
+/-- `a` lies in one of the ranges `[lo, hi)`. -/
+def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
+
+/-- **The open process of a linked program** with interface `F`: the
+image `L.toImage st`; the foreign code is the foreign `.text` pieces;
+the units' objects may lie in our units' pieces and in the extent of
+every object symbol of the symbol table (its address and `.size`: a
+foreign object our units declare without defining it is
+one of these). -/
+def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
+  base := L.toImage st
+  ext g := F.ext.lookup g
+  entries := F.entries
+  foreignCode := (L.pieces.filter fun p => p.foreign && p.kind == .text).map fun p => (p.base, p.hi)
+  visible := (L.pieces.filter fun p => !p.foreign).map (fun p => (p.base, p.hi)) ++
+    L.symbols.filterMap fun d => if d.func then none else
+      (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+
+/-! ## ABI values -/
+
+/-- The ABI value of width `w` held in a 64-bit register: its low `w`
+bits. -/
+def abiOf (w : Nat) (r : BitVec 64) : AbiVal := .mk w (r.setWidth w)
+
+/-- The arguments of widths `ws` in the integer argument registers. -/
+def argVals (ws : List Nat) (r : Reg64s) : List AbiVal :=
+  (ws.zip (argRegs r)).map fun (w, x) => abiOf w x
+
+/-- The result of width `w` in `rax` (`none` for `void`). -/
+def retVal (w : Option Nat) (rax : UInt64) : Option AbiVal := w.map (abiOf · rax.toBitVec)
+
+/-! ## States -/
+
+/-- Who is waiting for a return. -/
+inductive Ctl where
+  /-- The unit called the environment's function `g`: the registers it
+  must preserve and `rsp` at the call, the return address the call pushed
+  (saved: the return resumes there whatever the slot holds later), and
+  the result width. -/
+  | ext (g : Label) (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+  /-- The environment called the unit: the registers and `rsp` that must
+  hold on return, the return address the environment pushed (the unit
+  returns by reaching it), and the result width. -/
+  | env (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+
+/-- The environment's live allocations, as ranges `[a, a + n)`. -/
+abbrev Heap := List (Nat × Nat)
+
+inductive OState where
+  /-- The unit executes. -/
+  | run (s : MachineState) (ctl : List Ctl) (heap : Heap)
+  /-- The environment has control. -/
+  | wait (s : MachineState) (ctl : List Ctl) (heap : Heap)
+  /-- A guard-page fault: stack exhaustion, the permitted fault. -/
+  | fault
+  /-- A hardware fault that is not a permitted exhaustion (as
+  `X64.XState.failHw`): no step, not final, so `stuck`. -/
+  | failHw (s : MachineState) (f : Fault)
+  /-- An instruction Kraken does not model (as `X64.XState.unsupported`). -/
+  | unsupported (s : MachineState) (msg : String)
+  /-- The environment ended the process (`exit`, `abort`). -/
+  | halted
+
+/-- The initial state: the loaded machine, the environment in control,
+nothing pending, no allocation of the environment. -/
+def init (s₀ : MachineState) : OState := .wait s₀ [] []
+
+/-! ## The environment's memory -/
+
+/-- The byte at `a` is private to the environment (see the module
+documentation): canonical, outside the code, the guard and the stack,
+outside the bytes the units' objects may occupy, and outside every live
+allocation of the environment. -/
+def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
+  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+    ¬ InRanges I.visible a ∧ ¬ InRanges heap a
+
+/-- What the environment may do to memory unlisted while it has control:
+bytes of the free stack `[stackLo, bound)` may hold anything (staying
+mapped or unmapped as they were); private bytes may hold anything, and be
+mapped or unmapped; every other byte is unchanged. -/
+def Scribble (I : Image) (heap : Heap) (bound : Nat) (m m' : DataMem) : Prop :=
+  ∀ a, (I.base.stackLo ≤ a ∧ a < bound → (byte m' a).isSome = (byte m a).isSome) ∧
+    (¬ (I.base.stackLo ≤ a ∧ a < bound) → ¬ Private I heap a → byte m' a = byte m a)
+
+/-- Remove the first recorded allocation at `a`. -/
+def unrecord (a : Nat) : Heap → Heap
+  | [] => []
+  | r :: rs => if r.1 = a then rs else r :: unrecord a rs
+
+/-- The environment's listed operations, applied in order: a read sees
+the mapped byte (as left by the earlier operations); a write hits a mapped
+byte; an allocation of `n` bytes at `a` names mapped bytes, and is
+recorded; a free of `a` ends the recorded allocation at `a`, if any. -/
+inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
+  | nil {m h} : Ops m h [] m h
+  | read {m h a v ops m' h'} : byte m a = some v → Ops m h ops m' h' → Ops m h (.read a v :: ops) m' h'
+  | write {m h a v ops m' h'} : (byte m a).isSome →
+      Ops (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) h ops m' h' → Ops m h (.write a v :: ops) m' h'
+  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome) →
+      Ops m ((a, a + n) :: h) ops m' h' → Ops m h (.alloc a n :: ops) m' h'
+  | free {m h a ops m' h'} : Ops m (unrecord a h) ops m' h' → Ops m h (.free a :: ops) m' h'
+
+/-- Memory after the environment had control, with free stack below
+`bound`: its unlisted changes (`Scribble`), its listed operations in order
+(`Ops`), and its unlisted changes again, private to it as the operations
+left its allocations. -/
+def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
+    Prop :=
+  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
+
+/-- The bound of the free stack while the environment has control: the
+end of the pending call's return slot, or the top of the stack (as
+`X64.bound`). -/
+def bound (I : Image) : List Ctl → Nat
+  | .ext _ sv _ _ :: _ => sv.rsp.toNat + 8
+  | _ => I.base.top
+
+/-- The return address `ra` lies in foreign code. -/
+def ForeignRet (I : Image) (ra : BitVec 64) : Prop := InRanges I.foreignCode ra.toNat
+
+/-- The boundary intercepts `pc`: it is the address of a foreign function
+our units call, or the return address of the innermost call in. -/
+def Intercepted (I : Image) (ctl : List Ctl) (pc : Int64) : Prop :=
+  (∃ g sig, I.ext g = some sig ∧ I.base.addr g = some pc) ∨
+    ∃ sv ra w ctl', ctl = .env sv ra w :: ctl' ∧ pc.toBitVec = ra
+
+/-! ## Steps -/
+
+inductive Step (I : Image) : OState → Option Event → OState → Prop
+  /-- One instruction of our units (as `X64.Step.exec`). -/
+  | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') →
+      Step I (.run s ctl h) none (.run s' ctl h)
+  /-- Stack exhaustion witnessed by a stack access (as `X64.Step.guard`). -/
+  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
+      GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
+      Step I (.run s ctl h) none .fault
+  /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
+  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
+      ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) →
+      Step I (.run s ctl h) none (.failHw s f)
+  /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
+  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
+      Step I (.run s ctl h) none (.unsupported s msg)
+  /-- A call to the foreign function `g`, at its label, under the
+  conditions of `X64.Step.extCall`; the arguments at `sig`'s widths. -/
+  | extCall {s ctl h g sig ra} : I.ext g = some sig → sig.args.length ≤ 6 → I.base.addr g = some s.pc →
+      (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
+      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →
+      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →
+      Step I (.run s ctl h) (some (.extCall g (argVals sig.args s.data.regs)))
+        (.wait s (.ext g (Saved.of s.data.regs) ra sig.ret :: ctl) h)
+  /-- The innermost external call returns `v` (the low bits of `rax` at
+  the result width, `none` for `void`), after the environment's memory
+  operations, to the return address saved at the call, with the
+  callee-saved registers preserved and `rsp` just above the return slot
+  (as `X64.Step.extRet`). -/
+  | extRet {s g sv ra w ctl h ops m' h' d'} :
+      EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+      d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
+      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet (retVal w d'.regs.rax) ops))
+        (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
+  /-- The environment calls the entry `e` of our units, at its address,
+  after its memory operations: with a stack pointer of its choice whose
+  return slot lies in the free stack below `bound I ctl` and holds a
+  return address `ra` in foreign code, the arguments in the argument
+  registers (at `e`'s widths), any values in the other registers. -/
+  | callIn {s ctl h e pc ops m' h' d' ra} :
+      e ∈ I.entries → I.base.addr e.label = some pc → e.sig.args.length ≤ 6 →
+      EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      (d'.regs.rsp.toNat + 8) % 16 = 0 → I.base.stackLo ≤ d'.regs.rsp.toNat →
+      d'.regs.rsp.toNat + 8 ≤ bound I ctl →
+      ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
+      d'.dmem = m' → d'.df = false →
+      Step I (.wait s ctl h) (some (.callIn e.name (argVals e.sig.args d'.regs) ops))
+        (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra e.sig.ret :: ctl) h')
+  /-- The unit returns to the environment: control reaches the return
+  address of the innermost call in, with the callee-saved registers and
+  `rsp` as the environment left them and the direction flag clear. -/
+  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →
+      Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data.regs.rax))) (.wait s ctl h)
+  /-- The environment ends the process with `exit(status)`. -/
+  | exit {s ctl h st} : Step I (.wait s ctl h) (some (.exit st)) .halted
+  /-- The environment ends the process abnormally (`abort`). -/
+  | abort {s ctl h} : Step I (.wait s ctl h) (some .abort) .halted
+  /-- During an external call, the environment computes without
+  interacting. -/
+  | envIdle {s g sv ra w ctl h} :
+      Step I (.wait s (.ext g sv ra w :: ctl) h) none (.wait s (.ext g sv ra w :: ctl) h)
+
+/-- **The open target semantics.** Final: the environment has control
+with nothing pending, or the process has ended. The permitted fault is
+stack exhaustion. -/
+def lts (I : Image) : LTS OState Event where
+  step := Step I
+  final := fun | .wait _ [] _ => True | .halted => True | _ => False
+  ub := fun _ => False
+  fault := fun | .fault => True | _ => False
+
+/-! ## The loader assumption for the boundary -/
+
+/-- **The boundary's addresses** (with `X64.Loaded` of `I.base`, the
+loader assumption of the open process). Every foreign function our units
+call has an address (`extAddr`), which holds no instruction (`extStub`),
+lies in foreign code (`extForeign`) and is no other such function's
+(`extInj`); every signature takes at most six arguments, of at most 64
+bits each, as is its result (`arity`, `entryArity`); every entry's label
+is at an address whose directives may be fetched (`entryFetch`); and the
+foreign code lies inside the code range (`foreignInCode`), so a return
+address of the environment is outside the guard, the stack and the data. -/
+structure Boundary (I : Image) : Prop where
+  extAddr : ∀ g sig, I.ext g = some sig → ∃ pc, I.base.addr g = some pc
+  extStub : ∀ g sig pc, I.ext g = some sig → I.base.addr g = some pc →
+    ∀ d ∈ I.base.exe.directivesAtAddress pc, ∀ i, d.directive ≠ .instr i
+  extForeign : ∀ g sig pc, I.ext g = some sig → I.base.addr g = some pc → InRanges I.foreignCode pc.toBitVec.toNat
+  extInj : ∀ g g' sig sig' pc, I.ext g = some sig → I.ext g' = some sig' →
+    I.base.addr g = some pc → I.base.addr g' = some pc → g = g'
+  arity : ∀ g sig, I.ext g = some sig → sig.args.length ≤ 6 ∧ ∀ w ∈ sig.args ++ sig.ret.toList, w ≤ 64
+  entryArity : ∀ e ∈ I.entries, e.sig.args.length ≤ 6 ∧ ∀ w ∈ e.sig.args ++ e.sig.ret.toList, w ≤ 64
+  entryFetch : ∀ e ∈ I.entries, ∃ pc, I.base.addr e.label = some pc ∧ Fetch I.base pc
+  foreignInCode : ∀ r ∈ I.foreignCode, I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi
+
+/-- **The loader assumption of a linked program run as an open process**
+with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
+`X64.Loaded` of its image, its initial data) and the boundary's. -/
+structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
+  link : Link.LinkLoaded L st s₀
+  boundary : Boundary (image L st F)
+
+/-! ## The interface of linked C units -/
+
+/-- The label of a symbol of internal linkage `name` of the unit tagged
+`tag` (docs/design/LINKING.md: local names are qualified per unit, so that
+the labels of a link are distinct). A C identifier has no `.`, so the
+label is no external symbol's. -/
+def localLabel (tag name : String) : Label := tag ++ "." ++ name
+
+/-- The signature of a function with parameter types `params` and result
+type `ret`, when every one is of the slice (`C.abiWidth`). -/
+def abiSig (T : LeanCFrontend.Target) (params : List LeanCFrontend.Ast.CType) (ret : LeanCFrontend.Ast.CType) :
+    Option AbiSig := do
+  let args ← params.mapM (C.abiWidth T)
+  let r ← match ret with
+    | .void => pure none
+    | t => (C.abiWidth T t).map some
+  pure { args, ret := r }
+
+/-- The foreign functions linked C units call: every function declared
+with external linkage that no unit defines (the C semantics' environment
+functions, `C.InitBlock.fnEnv`), with the signature of its declaration. -/
+def extOf (S : C.Linked) : List (Label × AbiSig) :=
+  (S.units.flatMap fun P => P.functions.toList).filterMap fun f =>
+    if f.linkage == .external && (S.funDefs ⟨none, f.symbol⟩).isEmpty then
+      (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).map (f.symbol, ·)
+    else none
+
+/-- The functions of linked C units the environment may call: every
+function a unit defines, at its label (its name for external linkage,
+`localLabel` of its unit's tag otherwise), with its C name and the
+signature of its parameters as passed (`Param.incoming`, as the C
+semantics' `callIn` reads them). `tags` are the units' tags, in order. -/
+def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
+  (S.units.zip tags).flatMap fun (P, tag) => P.functions.toList.filterMap fun f =>
+    f.body.bind fun b =>
+      (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).map fun sig =>
+        { label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }
+
+/-- The interface of linked C units with unit tags `tags`. -/
+def ifaceOf (S : C.Linked) (tags : List String) : Iface := ⟨extOf S, entriesOf S tags⟩
+
+/-! ## The closed program -/
+
+/-- States of the whole program: before startup, or running (until it
+ends, `.run .halted`). -/
+inductive CState where
+  | start (s₀ : MachineState)
+  | run (t : OState)
+
+/-- The pending call of `exit` that returning from `main` is (C11
+5.1.2.2.3; `C.exitFrame`): the environment does its exit processing
+(`atexit` handlers, which may call back, flushing) and ends the process;
+the call never returns. `sv` is as at the return of `main`, so the free
+stack during `exit` lies below the startup code's `rsp`. -/
+def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none
+
+/-- **The steps of the closed program** (the target side of
+`C.closedLTS`): the startup code calls `main` once, with no arguments and
+no listed memory operation, silently (C11 5.1.2.2.1); then every open step
+but a call in with nothing pending, a return from a call of `exit`
+(7.22.4.4p6) and a return to the top level; the return of `main` with
+value `r` is the event of a call of `exit` with `r` (5.1.2.2.3), after
+which the environment has control with that call pending (`exitCtl`). -/
+inductive CStep (I : Image) : CState → Option Event → CState → Prop
+  | boot {s₀ t} : Step I (init s₀) (some (.callIn "main" [] [])) t → CStep I (.start s₀) none (.run t)
+  | step {t l t'} : Step I t l t' →
+      (∀ f args ops s h, l = some (.callIn f args ops) → t ≠ .wait s [] h) →
+      (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →
+      (∀ r s h, l = some (.retOut r) → t' ≠ .wait s [] h) →
+      CStep I (.run t) l (.run t')
+  | mainRet {t s h r} : Step I t (some (.retOut (some r))) (.wait s [] h) →
+      CStep I (.run t) (some (.extCall "exit" [r])) (.run (.wait s [exitCtl s] h))
+
+/-- **The whole-program target semantics.** -/
+def closedLTS (I : Image) : LTS CState Event where
+  step := CStep I
+  final := fun | .run .halted => True | _ => False
+  ub := fun _ => False
+  fault := fun | .run .fault => True | _ => False
+
+end VerifiedCC.Target.Open

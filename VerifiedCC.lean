@@ -11,6 +11,7 @@ import VerifiedCC.C.Expr
 import VerifiedCC.C.Step
 import VerifiedCC.C.Closed
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -93,3 +94,5 @@ import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Proof.Emit.Home
 import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
+import VerifiedCC.Target.Open
+import VerifiedCC.Target.OpenTests
