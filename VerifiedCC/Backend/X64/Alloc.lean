@@ -11,15 +11,23 @@ import VerifiedCC.Target.Kraken
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *Register
 assignment*). An assignment gives every virtual register of a function a
 location. Emission is proved for every assignment satisfying
-`Assignment.Valid` (lane E: two virtual registers live at the same point
-have different locations; the scratch registers of emission's sequences
-are never assigned), so the allocator can be replaced without touching
+`Assignment.Valid`, so the allocator can be replaced without touching
 emission's proof.
+
+`Assignment.Valid a f` (milestone 3):
+* distinct virtual registers of `f` have distinct locations (the
+  milestone-7 allocator weakens this to "registers live at the same
+  point", with emission's proof generalised then);
+* a register location is one of the callee-saved registers `rbx`, `rbp`,
+  `r12`–`r15` (`allocatable`): emission's sequences use the caller-saved
+  registers as scratch and for the System V arguments and result, so none
+  of those is ever assigned; the prologue saves, and every return
+  restores, each callee-saved register the assignment uses.
 
 Milestone 3 uses `spillAll`: every virtual register has its own spill
 slot in the frame, and emission computes in scratch registers. It is
-valid for every function. Milestone 7 adds the proved SSA-based
-allocator with the same result type.
+valid for every function (`spillAll_valid`). Milestone 7 adds the proved
+SSA-based allocator with the same result type.
 
 Owner: lane E.
 -/
@@ -31,11 +39,67 @@ spill slot of the frame (numbered; emission lays them out). -/
 inductive Loc where
   | reg (r : Reg64)
   | spill (k : Nat)
+  deriving DecidableEq, Repr
 
 structure Assignment where
   loc : Mx.VReg → Loc
 
+/-- The registers an assignment may use: the callee-saved ones. Every
+other general-purpose register is emission's (scratch, arguments,
+result, `rsp`). -/
+def allocatable : List Reg64 := [.rbx, .rbp, .r12, .r13, .r14, .r15]
+
+namespace Mx
+
+/-- The virtual registers of an address. -/
+def Addr.vregs (a : Addr) : List VReg :=
+  (match a.base with | .reg r => [r] | _ => []) ++ (match a.index with | some (r, _) => [r] | none => [])
+
+def Opnd.vregs : Opnd → List VReg
+  | .reg r => [r]
+  | .imm _ => []
+  | .mem a => a.vregs
+
+def Instr.vregs : Instr → List VReg
+  | .mov _ d s | .movx _ _ d s => d :: s.vregs
+  | .store _ a s => a.vregs ++ s.vregs
+  | .lea d a => d :: a.vregs
+  | .alu _ _ d a b | .shift _ _ d a b | .setcc _ _ d a b => d :: a :: b.vregs
+  | .neg _ d a | .not _ d a => [d, a]
+  | .div _ _ q r a b => q.toList ++ r.toList ++ [a, b]
+  | .call _ args ret => args.map (·.reg) ++ (ret.map (·.2)).toList
+  | .callInd f args ret => f :: args.map (·.reg) ++ (ret.map (·.2)).toList
+
+def Edge.vregs (e : Edge) : List VReg := e.args
+
+def Term.vregs : Term → List VReg
+  | .jmp e => e.vregs
+  | .br _ _ a b t f => a :: b.vregs ++ t.vregs ++ f.vregs
+  | .ret v => (v.map (·.2)).toList
+
+def Block.vregs (b : Block) : List VReg :=
+  b.params ++ b.body.flatMap Instr.vregs ++ b.term.vregs
+
+/-- Every virtual register a function mentions. -/
+def Func.vregs (f : Func) : List VReg :=
+  f.params.map (·.2) ++ f.blocks.flatMap (·.2.vregs)
+
+end Mx
+
+/-- An assignment emission's proof accepts for `f` (see the module
+docstring). -/
+structure Assignment.Valid (a : Assignment) (f : Mx.Func) : Prop where
+  inj : ∀ v ∈ f.vregs, ∀ w ∈ f.vregs, a.loc v = a.loc w → v = w
+  regs : ∀ v ∈ f.vregs, ∀ r, a.loc v = .reg r → r ∈ allocatable
+
 /-- The milestone-3 allocator: one spill slot per virtual register. -/
 def spillAll (_f : Mx.Func) : Assignment := ⟨fun v => .spill v.id⟩
+
+theorem spillAll_valid (f : Mx.Func) : (spillAll f).Valid f where
+  inj v _ w _ h := by
+    cases v; cases w
+    simp only [spillAll, Loc.spill.injEq] at h
+    rw [h]
+  regs _ _ _ h := by simp [spillAll] at h
 
 end VerifiedCC.Backend.X64

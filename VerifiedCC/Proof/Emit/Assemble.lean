@@ -1,0 +1,270 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SimEnv
+import VerifiedCC.Proof.Emit.SimCall
+import VerifiedCC.Proof.Emit.SimEntry
+import VerifiedCC.Proof.Emit.PlacedLink
+
+/-!
+# Assembling `Emit.correct`
+
+The obligations proved so far (`simAt_instr_bodyM`, `simAt_jmp_body`,
+`simAt_br_body`, `simAt_ret_body`, `emitSim_extRet`), together with what is not yet proved,
+stated as the fields of `EmitHyps`, give `EmitSim` (`emitSim_of_hyps`),
+and so `EmitCorrectStatement` (`emitCorrect_of_hyps`).
+
+`RetMapped` (`retMapped`) and `WaitFrames` (`waitFrames`, from
+`GuardBig`) are proved: `Match` carries `StackMapped`, in `MemAgree` and
+`WaitAgree`.
+
+`EmitHyps` collects the obligations' premises; `emitHyps_of` derives
+it from the link's placement (`placed_ctxOf`, under `LinkGaps`), `Mx.Ok`
+(`UnitsOk`: `SlotsNodup`, `TermInv.edges`, the entry blocks and distinct
+parameters) and `EmitGaps`, so that `emitCorrect_of_gaps` gives
+`EmitCorrectStatement` from `LinkGaps` and `EmitGaps` alone.
+`EntryCont` follows from the body positions (`entryCont_of_body`), the
+calls from `simAt_call_body` and `simAt_callInd_body`, the call in from
+`emitSim_callIn`, its fault from `emitSim_pfault`.
+
+What `EmitGaps` still assumes:
+
+* `TermInv.frame` (a running state's frame is placed);
+* `StoreWritable` (no read-only byte of the image is `Mx.writable`) and
+  `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
+* the calls' link facts (`CallPlaced`'s `direct`, `indirect`,
+  `noUndefInternal`, `guardRW`) and `ExtIntercepted` (the units' foreign
+  calls are the boundary's, at the callee's widths);
+* `GuardBig` (a guard of at least a page) and `ShapeStep` (`OInv` is an
+  invariant of `Open`);
+* the interface's entries (found by `Mx.findByAddr` at their labels'
+  addresses, with the functions' widths), the returns' widths, and at
+  most six parameters.
+-/
+
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+  VerifiedCC.Compile
+
+/-! ## What `Mx.Ok` gives -/
+
+/-- Every unit of the context is well formed (`Mx.Unit.Ok`). -/
+def UnitsOk (E : ECtx) : Prop := ∀ un ∈ E.P, un.Ok
+
+theorem UnitsOk.func {E : ECtx} (hOk : UnitsOk E) {u : Nat} {un : Mx.Unit} {f : Mx.Func}
+    (hu : E.P[u]? = some un) (hf : f ∈ un.funcs) : f.Ok :=
+  (hOk un (List.mem_of_getElem? hu)).funcs f hf
+
+/-- **`SlotsNodup` from `Mx.Ok`.** -/
+theorem slotsNodup_of_ok {E : ECtx} (hOk : UnitsOk E) : SlotsNodup E :=
+  fun _ _ _ hu hf => (hOk.func hu hf).slots
+
+/-- **The edges of `TermInv` from `Mx.Ok`.** -/
+theorem termEdges_of_ok {E : ECtx} (hOk : UnitsOk E) :
+    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (e : Mx.Edge),
+      E.P[u]? = some un → f ∈ un.funcs → f.block l = some b → e ∈ b.term.edges →
+      ∃ b', f.block e.target = some b' ∧ b'.params.length = e.args.length ∧ b'.params.Nodup := by
+  intro u un f l b e hu hf hb he
+  have hok := hOk.func hu hf
+  have hm := block_mem hb
+  have hedge := hok.edges _ hm e he
+  unfold Mx.Func.edgeOk at hedge
+  cases hb' : f.block e.target with
+  | none => rw [hb'] at hedge; cases hedge
+  | some b' =>
+    rw [hb'] at hedge
+    exact ⟨b', rfl, by simpa using hedge, hok.blockParams _ (block_mem hb')⟩
+
+/-- **The calls at body positions** (`call`, `callInd`: the argument
+moves, the push, the callee's entry or the boundary's call out). -/
+def CallBodySim (E : ECtx) : Prop :=
+  ∀ s ctl h a i is term stk m l b k, ((∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret) →
+    a.fn.block l = some b → b.body.drop k = i :: is → term = b.term → a.heap = h → s.data.df = false →
+    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    OInv E.I (.run s ctl h) → BodyAt E s a l k stk ctl → SimAtI E (.run s ctl h) (.run a (i :: is) term stk m)
+
+/-- **Every body position simulates** (`BodySim`): the instructions
+(`simAt_instr_bodyM`), the calls, and the terminators. -/
+theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) (hN : SlotsNodup E)
+    (hSW : StoreWritable E) (hRX : RetNotExt E) (hC : CallBodySim E) : BodySim E := by
+  intro s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
+  subst hcode hterm
+  cases hd : b.body.drop k with
+  | nil =>
+    have hkl := drop_eq_nil_len hd hk
+    subst hkl
+    cases ht : b.term with
+    | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody).toI
+    | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody).toI
+    | ret v => exact (simAt_ret_body hP hRX hhp hdf hMA hi hb ht hbody).toI
+  | cons i is =>
+    by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
+    · exact hC s ctl h a i is _ stk m l b k hcall hb hd rfl hhp hdf hMA hi hbody
+    · refine (simAt_instr_bodyM hP hN hSW (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
+        (fun g args ret he => hcall (.inr ⟨g, args, ret, he⟩)) hhp hdf hMA hb hd rfl hbody).toI
+
+/-- **`CallBodySim` from the calls' lemmas** (`simAt_call_body`,
+`simAt_callInd_body`). -/
+theorem callBodySim_of {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
+    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E) : CallBodySim E := by
+  intro s ctl h a i is term stk m l b k hcall hb hd hterm hhp hdf hMA hi hbody
+  rcases hcall with ⟨f, args, ret, rfl⟩ | ⟨g, args, ret, rfl⟩
+  · exact (simAt_call_body hP hC hX hRX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+  · exact (simAt_callInd_body hP hC hX hRX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+
+/-- **What `Emit.correct` still assumes** (see the module documentation). -/
+structure EmitHyps (E : ECtx) : Prop where
+  term : TermInv E
+  tramp : TrampPlaced E
+  slots : SlotsNodup E
+  store : StoreWritable E
+  retNotExt : RetNotExt E
+  callBody : CallBodySim E
+  paramsFit : ParamsFit E
+  envAgree : EnvAgree E
+  entryIface : EntryIface E
+  guardBig : GuardBig E
+  shape : ShapeStep E.I
+
+theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCont E :=
+  entryCont_of_body hP H.term H.paramsFit H.shape
+    (bodySim_of hP H.term H.tramp H.slots H.store H.retNotExt H.callBody)
+
+/-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
+or after a call. -/
+theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
+    ∀ s ctl h a code term stk m, OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a code term stk m) →
+      SimAtI E (.run s ctl h) (.run a code term stk m) := by
+  intro s ctl h a code term stk m hi hm
+  obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  rcases hpos with hbody | hec
+  · exact bodySim_of hP H.term H.tramp H.slots H.store H.retNotExt H.callBody
+      s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
+  · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
+
+/-- `WaitFrames` from `GuardBig` (the guard lies below the stack). -/
+theorem EmitHyps.waitFrames {E : ECtx} (H : EmitHyps E) : WaitFrames E :=
+  Emit.waitFrames (by have := H.guardBig; unfold GuardBig at this; omega)
+
+/-- **The obligations from the hypotheses.** -/
+
+theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E where
+  instr := fun s ctl h a i is term stk m _ _ => simAt_match hP H s ctl h a _ term stk m
+  call := fun s ctl h a f args ret is term stk m => simAt_match hP H s ctl h a _ term stk m
+  callInd := fun s ctl h a g args ret is term stk m => simAt_match hP H s ctl h a _ term stk m
+  jmp := fun s ctl h a e stk m => simAt_match hP H s ctl h a _ _ stk m
+  br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
+  ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
+  extRet := emitSim_extRet H.slots H.envAgree H.waitFrames
+  envEnd := emitSim_envEnd H.envAgree H.waitFrames
+  callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
+  pfault := emitSim_pfault hP H.guardBig
+  shape := H.shape
+
+/-- **`Emit.correct` from the hypotheses**: a placement of every link of
+emitted units meeting `Placed` and `EmitHyps`. -/
+theorem emitCorrect_of_hyps
+    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+      (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+      (F : Open.Iface) (s₀ : MachineState),
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+      os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+      Open.LinkLoaded L st F s₀ →
+      ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ EmitHyps (ctxOf os ms objs L st F pl)) :
+    EmitCorrectStatement :=
+  correct_of_sims writeWZext fun _ os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
+    let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
+    ⟨pl, emitSim_of_hyps hP H⟩
+
+/-! ## From the link -/
+
+/-- **What `Emit.correct` assumes beyond the link's placement**
+(`placed_ctxOf`) and `Mx.Ok`. -/
+structure EmitGaps (E : ECtx) : Prop where
+  /-- `TermInv.frame`: a running state's frame is placed. -/
+  frame : ∀ (s : MachineState) (ctl : List Open.Ctl) (h : Open.Heap) (a : Mx.Act) (code : List Mx.Instr)
+    (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem),
+    Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
+    FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
+  store : StoreWritable E
+  retNotExt : RetNotExt E
+  /-- `CallPlaced.direct`: a direct call's callee of the units at its
+  label. -/
+  callDirect : ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
+    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧
+      E.I.base.exe.labels.label? (symLabel (E.opts u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
+  /-- `CallPlaced.indirect`: an indirect call's callee of the units at
+  its address. -/
+  callIndirect : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
+    Mx.findDef E.P sym = some (u', fn) →
+    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn))
+  /-- `CallPlaced.noUndefInternal`. -/
+  noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
+  /-- `CallPlaced.guardRW`. -/
+  guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
+  ext : ExtIntercepted E
+  guardBig : GuardBig E
+  shape : ShapeStep E.I
+  /-- `EntryIface.entry`: the open image's entries are the units'
+  functions, by name. -/
+  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
+    E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
+    e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+  /-- `EntryIface.retW`: a return's width is the result's. -/
+  retW : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
+    b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n
+  /-- At most six parameters (the argument registers; not in `Mx.Ok`). -/
+  paramsLe : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+    f.params.length ≤ Backend.X64.argRegs.length
+
+/-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
+theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
+    (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (G : EmitGaps E) :
+    EmitHyps E where
+  term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
+  tramp := hT
+  slots := slotsNodup_of_ok hOk
+  store := G.store
+  retNotExt := G.retNotExt
+  callBody := callBodySim_of hP
+    { direct := G.callDirect, indirect := G.callIndirect, noUndefInternal := G.noUndefInternal
+      frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
+      entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
+      paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
+      stackLo := hlo, guardRW := G.guardRW }
+    G.ext G.retNotExt (slotsNodup_of_ok hOk) G.guardBig
+  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
+  envAgree := hEA
+  entryIface :=
+    { entry := G.entry
+      frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
+      entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
+      paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
+      retW := G.retW }
+  guardBig := G.guardBig
+  shape := G.shape
+
+/-- **`Emit.correct` from the link's gaps** (`LinkGaps`) and `EmitGaps`,
+for every placement meeting `Placed`. -/
+theorem emitCorrect_of_gaps
+    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+      (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+      (F : Open.Iface) (s₀ : MachineState),
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+      os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+      Open.LinkLoaded L st F s₀ →
+      LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms objs L st F pl) → EmitGaps (ctxOf os ms objs L st F pl)) :
+    EmitCorrectStatement :=
+  emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
+    let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
+    let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
+    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (hG pl hP)⟩
+
+end VerifiedCC.Proof.Emit

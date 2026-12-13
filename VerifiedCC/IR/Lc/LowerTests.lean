@@ -1,0 +1,336 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Lower
+import VerifiedCC.Frontend.Typed1
+import LeanCFrontend.Frontend
+
+/-!
+# Tests of the lowering (`Compile/Lower.lean`)
+
+Build-time tests, on C sources parsed and elaborated by the frontend
+(without the external preprocessor, so the sources have no directives):
+
+* the shape of the lowered code for each construct: the instructions in
+  the chosen evaluation order (left to right, a call's arguments before
+  the call), structured control flow (`loop`, `block`, `exit`), scopes,
+  initialisations;
+* the source predicates: a unit outside the first slice or with a
+  function of seven parameters is rejected with its reasons (`Slice1`,
+  `Bounds1`);
+* every program of `tests/slice1/accept` satisfies `Typed1` and lowers
+  to a well-formed unit
+  (`Lc.Ok`) whose symbols are the C semantics' (`C.unitSyms`), and every
+  program of `tests/slice1/reject` is rejected.
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.IR.Lc.LowerTests
+
+open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile
+
+/-- Parse and elaborate a C source without preprocessing. -/
+def parse (src : String) : Except String Ast.Program :=
+  let opts : Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
+
+/-- Lower a C source. -/
+def lowerSrc (src : String) : Except String Lc.Unit :=
+  match parse src with
+  | .error e => .error e
+  | .ok p => match lower p with
+    | .ok u => .ok u
+    | .error (.rejected rs) => .error s!"rejected {(rs.map (·.id)).toList}"
+    | .error (.internal _ m) => .error s!"internal: {m}"
+
+/-- The rejection identifiers of a C source, or `[]` if it lowers. -/
+def rejections (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.id)).toList
+    | _ => []
+
+/-- A tag for each instruction and control construct, in order. -/
+def Instr.tag : Instr → String
+  | .set _ (.bin op _ _) => s!"set {reprStr op}"
+  | .set _ (.shift op _ _) => s!"set {reprStr op}"
+  | .set _ (.cmp op _ _) => s!"set {reprStr op}"
+  | .set _ (.conv _) => "set conv"
+  | .set _ (.un op _) => s!"set {reprStr op}"
+  | .set _ (.lnot _) => "set lnot"
+  | .set _ _ => "set"
+  | .load (t := t) _ _ _ => s!"load {reprStr t}"
+  | .store (t := t) _ _ _ => s!"store {reprStr t}"
+  | .ptrAdd _ _ _ sc => s!"ptrAdd {sc}"
+  | .ptrCmp _ op _ _ => s!"ptrCmp {reprStr op}"
+  | .ptrDiff .. => "ptrDiff"
+  | .ptrToInt .. => "ptrToInt"
+  | .intToPtr .. => "intToPtr"
+  | .ptrTruth .. => "ptrTruth"
+  | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
+  | .call .. => "call indirect"
+
+def tags : Lc.Stmt → List String
+  | .skip => []
+  | .instr i => [Instr.tag i]
+  | .seq a b => tags a ++ tags b
+  | .ite _ a b => ["ite"] ++ tags a ++ ["else"] ++ tags b ++ ["fi"]
+  | .block b => ["block"] ++ tags b ++ ["end"]
+  | .loop b => ["loop"] ++ tags b ++ ["end"]
+  | .exit n => [s!"exit {n}"]
+  | .scope ss b => [s!"scope {ss}"] ++ tags b ++ ["end"]
+  | .ret none => ["ret"]
+  | .ret (some _) => ["ret value"]
+
+/-- The tags of function `f` of a lowered source. -/
+def bodyTags (src : String) (f : String) : List String :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => tags fn.body
+    | none => ["no function"]
+  | .error e => [e]
+
+/-- The same, for a source outside the first slice that the lowering
+handles: without the source predicates (`Lower.unit`). -/
+def bodyTagsAny (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => tags fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
+/-! ### Expressions: one instruction per operator, left to right -/
+
+/- `x + 1`: read `x`, add, return. -/
+#guard bodyTags "int f(int x) { return x + 1; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.add",
+   "ret value", "end"]
+
+/- A call's arguments are evaluated left to right, before the call; the
+call's result is returned. -/
+#guard bodyTags "int g(int, int); int f(int a, int b) { return g(b - a, a); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "call g/2", "ret value", "end"]
+
+/- `a && b`: the second operand only if the first is true, normalised to
+0 or 1; `a || b` symmetrically. -/
+#guard bodyTags "int f(int a, int b) { return a && b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.Cmp.ne", "else", "set", "fi",
+   "ret value", "end"]
+#guard bodyTags "int f(int a, int b) { return a || b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "set", "else",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.Cmp.ne", "fi",
+   "ret value", "end"]
+
+/- `c ? a : b` evaluates exactly one of `a` and `b` into one temporary. -/
+#guard bodyTags "int f(int c, int a, int b) { return c ? a : b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set", "else",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set", "fi", "ret value", "end"]
+
+/- Pointers: `*p` loads the pointer, then the `int`; `p + 2` converts the
+index to `ptrdiff_t` and scales by 4; `p - 1` negates it; comparison of
+pointers is `ptrCmp`; branching on a pointer takes its truth value. -/
+#guard bodyTags "int f(int *p) { return *p; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "ret value", "end"]
+#guard bodyTags "int *f(int *p) { return p + 2; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "ptrAdd 4", "ret value", "end"]
+#guard bodyTags "int *f(int *p) { return p - 1; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "set VerifiedCC.IR.IntUn.neg", "ptrAdd 4", "ret value",
+   "end"]
+#guard bodyTags "int f(int *p, int *q) { return p == q; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrCmp VerifiedCC.IR.Cmp.eq",
+   "ret value", "end"]
+#guard bodyTags "int f(int *p) { if (p) return 1; return 0; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrTruth", "ite", "ret value", "else", "fi", "ret value", "end"]
+
+/- Assignments: the address first, then the value, then the store;
+`x += y` reads `x` once; postfix `++` returns the old value and stores
+the new one. -/
+#guard bodyTags "void f(int *p, int y) { *p = y; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
+#guard bodyTags "void f(int x, int y) { x += y; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "set VerifiedCC.IR.IntBin.add",
+   "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
+#guard bodyTags "int f(int x) { return x++; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv",
+   "set VerifiedCC.IR.IntBin.add", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "ret value", "end"]
+#guard bodyTags "void f(int *p) { p++; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+
+/-! ### Statements -/
+
+/- `while`: a loop whose test leaves it with `exit 0`, the body a block
+with its own scope. -/
+#guard bodyTags "void f(int n) { while (n) { int t = n; n = t - 1; } }" "f" =
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+   "block", "scope [1]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end", "end", "end"]
+
+/- `break` leaves the body's block and the loop (`exit 1`), `continue`
+the body's block (`exit 0`), also from inside an `if` (outside the first
+slice, but lowered). -/
+#guard bodyTagsAny "void f(int n) { while (n) { if (n) break; continue; } }" "f" =
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+   "block", "scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "exit 1", "else", "fi",
+   "exit 0", "end", "end", "end", "end"]
+
+/- `do` tests after the body, `for` before it and steps after it. -/
+#guard bodyTagsAny "void f(int n) { do n--; while (n); }" "f" =
+  ["scope []", "loop", "block", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv",
+   "set VerifiedCC.IR.IntBin.sub", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi", "end", "end"]
+#guard bodyTagsAny "void g(void); void f(int n) { for (; n; n = 0) g(); }" "f" =
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+   "block", "call g/0", "end", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end"]
+
+/- Initialisation of an array: the element stores in layout order (at
+their offsets), zero initialisation of the rest by integer zeros. -/
+#guard bodyTags "void f(void) { int a[3] = {5}; }" "f" =
+  ["scope [0]", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "ptrAdd 1",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "end"]
+
+/- The slots: parameters first, then the locals, with their sizes and
+alignments. -/
+#guard (match lowerSrc "int f(int x, int *p) { int a[5]; int *q; return x; }" with
+  | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
+  | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 4), (3, 8, 8)])]
+
+/- Symbols: in the C semantics' order (globals, then functions), with
+their linkage; a tentative definition is zero-initialised; a declared
+function is a declaration, a defined one a function. -/
+#guard (match lowerSrc "int h(void); static int s; int t = 3; int main(void) { return h() + s + t; }" with
+  | .ok u => (u.syms.map fun r => (r.name, r.internal), u.globals.map fun g => (g.name.name, g.init.isSome),
+      u.decls.map (·.name.name), u.funcs.map (·.name.name))
+  | .error _ => ([], [], [], [])) =
+  ([("s", true), ("t", false), ("h", false), ("main", false)], [("s", true), ("t", true)], ["h"], ["main"])
+
+/- An unused declaration is no symbol of the linked program (`C.unitSyms`
+leaves it out), so the lowering leaves it out of the unit's symbols too:
+block `i` of the startup memory is the same symbol for both. -/
+#guard (match lowerSrc "int unused(void); int used(void); int main(void) { return used(); }" with
+  | .ok u => u.syms.map fun r => (r.name, r.internal)
+  | .error _ => []) = [("used", false), ("main", false)]
+
+/-! ### The source predicates -/
+
+/- Outside the first slice: rejected with the slice's reasons. -/
+#guard rejections "int f(int n) { for (;;) {} return n; }" = ["slice1.stmt"]
+
+/- Seven parameters: rejected by `Bounds1`, at the definition and at the
+call; six are accepted. -/
+#guard rejections "int g(int a, int b, int c, int d, int e, int f, int h) { return a; }
+  int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = ["bounds1.params", "bounds1.params"]
+#guard rejections "int g(int a, int b, int c, int d, int e, int f) { return a; }" = []
+
+/-! ### The typing facts `lower` checks (`Typed1.check`)
+
+Each case changes an elaborated program the frontend accepts into one it
+would not produce, which `Typed1.check` (and so `lower`) must refuse. -/
+
+/-- Change the function bodies' outermost statements. -/
+def onBody (f : Ast.Stmt → Ast.Stmt) (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun d => { d with body := d.body.map fun b => { b with body := f b.body } } }
+
+/-- Change the expressions of the top-level `return`s. -/
+def onRet (g : Ast.Expr → Ast.Expr) : Ast.Stmt → Ast.Stmt
+  | .block ls b => .block ls (b.map fun | .ret (some e) => .ret (some (g e)) | s => s)
+  | s => s
+
+def typedAfter (src : String) (f : Ast.Program → Ast.Program) : Option Bool :=
+  (parse src).toOption.map fun p => Frontend.Typed1.check (f p)
+
+def setConst (v : Int) : Ast.Expr → Ast.Expr
+  | .mk (.intConst _) ty c l => .mk (.intConst v) ty c l
+  | e => e
+
+-- An `int` constant must be a value of `int` (C11 6.4.4.1p5).
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst 2147483647))) = some true
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst 2147483648))) = some false
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst (-2147483649)))) = some false
+
+/-- An "integer" conversion (here an assignment conversion) applied to
+the returned value, of the same type. -/
+def wrapAssign : Ast.Expr → Ast.Expr
+  | e@(.mk _ ty c l) => .mk (.conv .assign e) ty c l
+
+-- Integer conversions convert integers only, not pointers.
+#guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
+#guard typedAfter "int *f(int *p) { return p; }" (onBody (onRet wrapAssign)) = some false
+
+/-- The first local of the first nested block of a body. -/
+def innerLocal : Ast.Stmt → Option String
+  | .block _ b => b.findSome? fun | .block ls _ => ls[0]? | _ => none
+  | _ => none
+
+/-- The returned object renamed to the inner block's local. -/
+def retInner (p : Ast.Program) : Ast.Program :=
+  onBody (fun s => match innerLocal s with
+    | some x => onRet (fun
+        | .mk (.conv k (.mk (.var (.local _)) t c l)) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l)) ty c' l'
+        | e => e) s
+    | none => s) p
+
+-- A named automatic object is referred to only in its scope (C11 6.2.1p4).
+#guard typedAfter "int f(void) { int y = 0; { int x = 1; } return y; }" id = some true
+#guard typedAfter "int f(void) { int y = 0; { int x = 1; } return y; }" retInner = some false
+
+-- The unit's function symbols are distinct: no declaration of `f` besides
+-- its definition (the C semantics finds the first, the lowering the
+-- definition).
+#guard typedAfter "int f(void) { return 7; }" id = some true
+#guard typedAfter "int f(void) { return 7; }"
+  (fun p => { p with functions := p.functions.map ({ · with body := none }) ++ p.functions }) = some false
+
+/-! ### The programs of `tests/slice1` -/
+
+/-- The C semantics' symbols of a unit (`C.unitSyms`), as references. -/
+def cSyms (p : Ast.Program) : List (String × Bool) :=
+  (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
+
+/-- Lower every accepted program (well formed, with the C symbols) and
+reject every rejected one; an exception fails the build. -/
+def checkSlice1 : IO PUnit := do
+  let dir : System.FilePath := "tests/slice1"
+  for (sub, accept) in [("accept", true), ("reject", false)] do
+    let files ← (dir / sub).readDir
+    let cs := files.filter (·.path.extension == some "c")
+    if cs.isEmpty then throw (IO.userError s!"no C files in {dir / sub}")
+    for f in cs do
+      let src ← IO.FS.readFile f.path
+      match parse src with
+      | .error e =>
+        -- A program the frontend rejects is not a test of the lowering.
+        if accept then throw (IO.userError s!"{f.path}: {e}")
+      | .ok p =>
+        match lower p, accept with
+        | .ok u, true =>
+          unless Frontend.Typed1 p do throw (IO.userError s!"{f.path}: not Typed1")
+          unless Lc.Ok u do throw (IO.userError s!"{f.path}: lowered to a unit that is not Lc.Ok")
+          unless u.syms.map (fun r => (r.name, r.internal)) == cSyms p do
+            throw (IO.userError s!"{f.path}: the lowered symbols are not the C semantics' symbols")
+        | .error e, true => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
+        | .ok _, false => throw (IO.userError s!"{f.path}: lowered, but outside the first slice")
+        | .error (.rejected _), false => pure ()
+        | .error e, false => throw (IO.userError s!"{f.path}: not rejected: {reprStr e}")
+
+#eval checkSlice1
+
+end VerifiedCC.IR.Lc.LowerTests

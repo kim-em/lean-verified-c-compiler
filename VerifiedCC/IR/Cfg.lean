@@ -45,10 +45,11 @@ open VerifiedCC.IR
 /-- An instruction of a basic block. -/
 inductive Inst where
   | op (i : Instr)
-  /-- Start the lifetime of a new instance of slot `s` (indeterminate
-  contents). -/
-  | alloc (s : SlotId)
-  /-- End the lifetime of the current instances of `slots`. -/
+  /-- Start the lifetimes of new instances of `slots`, in order
+  (indeterminate contents): the automatic objects of one scope, as `Lc`'s
+  `scope` and the C semantics' block entry allocate them together. -/
+  | alloc (slots : List SlotId)
+  /-- End the lifetimes of the current instances of `slots`, in order. -/
   | free (slots : List SlotId)
   deriving Repr
 
@@ -62,8 +63,13 @@ inductive Term where
   | jump (e : Edge)
   /-- To `t` if the integer is nonzero, else to `f`. -/
   | branch {w : Bits} {s : Bool} (c : Expr (.int w s)) (t f : Edge)
-  /-- Return, after the slots still allocated have been freed by `free`
-  instructions (the lowering frees them on every route). -/
+  /-- Return `v` (`none`: no value; in a function with a result, an
+  indeterminate one, as falling off the end of a C function). The value
+  is passed on while the activation's slot instances are alive, and then
+  every instance still allocated dies (its open scopes, innermost first,
+  then its parameters), as a C return does: so a pointer to a local
+  can be returned to the environment, exposing it, exactly as in C.
+  Linearisation therefore emits no `free` before a `ret`. -/
   | ret (v : Option AExpr)
   deriving Repr
 
@@ -86,6 +92,12 @@ structure Func where
 
 structure Unit where
   target : String
+  /-- Every symbol the unit declares or defines, in the C semantics'
+  per-unit order (`Lc.Unit.syms`, copied by linearisation): its globals
+  in source order, then all its functions in source order. Block `i` of
+  the startup memory is symbol `i` of `Cfg.syms`, deduplicated across
+  units as `C.Linked.syms` is. -/
+  syms : List SymRef := []
   globals : List Lc.Global
   decls : List Lc.FuncDecl
   funcs : List Func

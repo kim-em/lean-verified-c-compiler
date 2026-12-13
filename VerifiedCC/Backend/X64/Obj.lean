@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.Link
+import VerifiedCC.Bridge.Layout
 import LeanX86Asm.Program.Check
 import LeanX86Asm.Program.X86
 
@@ -44,6 +45,12 @@ structure Obj where
   sections : List ObjSection
   /-- The unit's symbol definitions with their binding, kind and size. -/
   defs : List Link.SymDef
+  /-- The frame of each function the unit defines, by its label
+  (`Emit.layout` reads them). -/
+  frames : List (String × Bridge.FrameLayout)
+  /-- The unit's tag (`Opts.unitTag`): its internal symbols are labelled
+  `tag.name`. -/
+  tag : String
 
 /-- The compiled unit as a link component, its sections placed at
 `bases` (one per section, in order). -/

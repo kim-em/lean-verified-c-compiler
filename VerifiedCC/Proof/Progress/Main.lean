@@ -1,0 +1,57 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Step
+
+/-!
+# Progress of the source semantics for the first slice
+
+`C.progress1`: linked units of the first slice, typed (`Typed1`) and
+scoped (`Scoped1`), for the target of the slice, never get stuck in the
+open semantics from a startup memory. Every reachable state satisfies
+the invariant (`SInv.star`, `sInv_init`), and every state satisfying it
+is final, undefined behaviour or an environment violation, or has a step
+(`SInv.progress`).
+
+`progress1_units` has the shape of lane G's `ProgressStatement`, for the
+linked program `srcOf units`, with the hypotheses `Typed1` and `Scoped1`
+of each unit in place of `InSlice1`: neither `InSlice1` nor `Typed1`
+requires a variable to be used inside its scope, and `Typed1` admits an
+integer conversion between pointer types, both of which are stuck (see
+`Proof/Progress/Scope.lean`).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.C
+
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
+
+/-- **Progress** of linked units of the first slice. -/
+theorem progress1 (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ : InitMem L m₀) (tr : List Event) :
+    ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
+  intro hb
+  cases hb with
+  | @stuck _ s₁ hst hstk =>
+    obtain ⟨hf, hu, -, he, hn⟩ := hstk
+    rcases (SInv.star hU hst (sInv_init h₀)).progress (E := E) (log := s₁.2) hU with h | h | h | ⟨l, s', h⟩
+    · exact hf h
+    · exact hu h
+    · exact he h
+    · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
+
+/-- **Progress** for the linked program of a list of units (with their
+options of any type), as lane G's `ProgressStatement` states it, with
+`Typed1` and `Scoped1` of each unit as hypotheses. -/
+theorem progress1_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (m₀ : Mem)
+    (ht : ∀ u ∈ units, Typed1 u.2) (hs : ∀ u ∈ units, Scoped1 u.2)
+    (h₀ : InitMem { target := Target.x86_64_linux, units := units.map (·.2) } m₀) (tr : List Event) :
+    ¬ Behaves (openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
+  refine progress1 E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact ht u hu
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact hs u hu
+
+end VerifiedCC.C

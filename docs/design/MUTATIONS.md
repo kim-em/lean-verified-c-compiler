@@ -892,6 +892,53 @@ new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
 | `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
 | `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |
 
+### Milestone 3, lane B
+
+The `Cfg` semantics (`IR/Cfg/Sem.lean`, `IR/Cfg/Lts.lean`) and
+linearisation (`Compile/Linearise.lean`), against their definitions-only
+tests (`IR/Cfg/SemTests.lean`, `IR/Cfg/LtsTests.lean`,
+`Compile/LineariseTests.lean`). The `cfg-*` blocks before
+`cfg-free-noerase` and the `lin-*` blocks before `lin-syms-dropped` are
+the first round's; `lin-exit-depth` and `lin-exit-order` were adapted
+when an `exit` came to free its scopes with one `free`.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `lin-syms-dropped` | Compile/Linearise | linearise: the unit's symbol list is not copied | Compile/LineariseTests `lin_syms_order` | Proof/Linearise (`syms_linearise`) |
+| `cfg-syms-old-order` | IR/Cfg/Sem | Cfg.syms: globals, declared, then defined functions, not the source order | Compile/LineariseTests `lin_syms_order` | Proof/Linearise (`syms_linearise`) |
+| `cfg-free-noerase` | IR/Cfg/Sem | eraseEach: a freed instance stays live, so the return frees it again | IR/Cfg/SemTests `free_kills` | Proof/Linearise (`eraseEach_append`) |
+| `lin-exit-nofree` | Compile/Linearise | freeOf: an exit frees none of the scopes it leaves | Compile/LineariseTests `lin_exit_frees` | Proof/Linearise (`step_run`) |
+| `cfg-lts-rules` | IR/Cfg/Lts | Cfg.lts: no instruction steps (not lane A's rules) | IR/Cfg/LtsTests `lts_set_step` | Proof/Linearise |
+
+All 24 lane B blocks are killed by their named tests.
+
+### Milestone 3, lane A
+
+The `Lc` semantics (`IR/Expr/Sem.lean`, `IR/Instr/Sem.lean`,
+`IR/Lc.lean`'s `Lc.Ok`, `IR/Lc/Sem.lean`) and their definitions-only
+tests (`IR/Lc/SemTests.lean`).
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `lc-bin-unsigned` | IR/Expr/Sem | Expr.eval: binary operators ignore the type's signedness (signed overflow is defined) | IR/Lc/SemTests `lc_add_overflow_ub` | none |
+| `lc-const-unsigned` | IR/Expr/Sem | constVal: a constant is read unsigned whatever its type | IR/Lc/SemTests `lc_const_signedness` | none |
+| `lc-conv-nowrap` | IR/Expr/Sem | convTo: a conversion to a signed type keeps an out-of-range value | IR/Lc/SemTests `lc_conv_wraps` | none |
+| `lc-indet-zero` | IR/Expr/Sem | asInt: an indeterminate operand reads as 0 | IR/Lc/SemTests `lc_indet_operand_ub` | none |
+| `lc-shift-countsign` | IR/Expr/Sem | Expr.eval: a shift uses the count's signedness | IR/Lc/SemTests `lc_shift_count_type` | none |
+| `lc-ptradd-unscaled` | IR/Instr/Sem | InstrStep.ptrAdd: the offset is not scaled | IR/Lc/SemTests `lc_ptrAdd_scaled` | none |
+| `lc-store-chunk` | IR/Instr/Sem | InstrStep.store: every store writes a pointer chunk | IR/Lc/SemTests `lc_store_load` | none |
+| `lc-exit-nofree` | IR/Lc/Sem | Cont.exitOut: an exit does not free the scopes it leaves | IR/Lc/SemTests `lc_exit_frees` | none |
+| `lc-exit-depth` | IR/Lc/Sem | Cont.exitOut: an exit passes through blocks | IR/Lc/SemTests `lc_exit_frees` | none |
+| `lc-scopes-order` | IR/Lc/Sem | Cont.scopes: a return frees the outer scopes first | IR/Lc/SemTests `lc_scopes_order` | none |
+| `lc-falloff-undef` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns an indeterminate value (undefined in its caller) | IR/Lc/SemTests `lc_fall_off_void` | none |
+| `lc-symref-global` | IR/Lc/Sem | symOfRef: every reference is global | IR/Lc/SemTests `lc_resolve` | none |
+| `lc-ok-exit` | IR/Lc | Stmt.check: an exit may leave one construct too many | IR/Lc/SemTests `lc_ok_exit_depth` | none |
+| `lc-ok-bound-once` | IR/Lc | Func.check: a slot may be bound twice | IR/Lc/SemTests `lc_ok_slot_once` | none |
+| `lc-ok-callsig` | IR/Lc | Instr.sigOk: argument types need not match | IR/Lc/SemTests `lc_ok_accepts` | none |
+
+All 15 are killed by their named tests. The span rules needed `resolve`
+in `CONT_WORDS`.
+
 PR 10, second review, target side. `GuardFault` now admits a refused
 write only if no byte of its span is read-only, so the hunk of
 `x64-fault-kind` follows its new text. `scripts/mutation-check.sh -j 4` on
@@ -932,6 +979,114 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
 | `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
 | `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |
+
+### Milestone 3, lane A3: Lc and Cfg after the C semantics' second review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the second review of the C semantics: `exit` and `abort` carry
+the environment's operations, `envIdle` needs the call's contract
+(`Contract.diverge`), `callInUB` has its event, `EnvViolation` has C's
+shape, and a function that returns no value (falling off its end, or
+`return;`) returns `.void`, as C's `nullStop` does, which the
+environment receives as any bits of the result's width
+(`Cfg.ToAbiRet.missing`). Two earlier blocks were inverted:
+`lc-falloff-void` is now `lc-falloff-undef` and `cfg-retval-void` is
+now `cfg-retval-undef` (each mutates the semantics back to the old,
+indeterminate value). `scripts/mutation_check.py -j 4` on the four
+blocks kills 4/4.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cfg-retval-undef` | IR/Cfg/Sem | retVal: `ret none` returns an indeterminate value from a function with a result | IR/Cfg/SemTests `ret_none_nonvoid_defined` | none |
+| `lc-idle-free` | IR/Lc/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Lc/SemTests `lc_idle_needs_contract` | none |
+| `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Cfg/SemTests `idle_needs_contract` | none |
+
+### Milestone 3, lane A3: pointer-to-integer conversion in every placement
+
+`InstrStep.ptrToInt` (`IR/Instr/Sem.lean`, shared by `Lc` and by `Cfg`
+through `instrSem`) is undefined when *some* consistent placement of a
+block the conversion reveals gives an address the integer type cannot
+represent, even when another placement fits, as the C semantics'
+`RedUB.ptrToIntRange`. Before, it was defined when the placement it chose
+fitted. `Cfg`'s own tests use their own instruction rules, so the shared
+rule is tested in `IR/Lc/SemTests`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-ptrtoint-some-placement` | IR/Instr/Sem | InstrStep.ptrToInt: only the chosen placement must fit (the old rule) | IR/Lc/SemTests `lc_ptrToInt_high_placement_ub` | none |
+| `lc-ptrtoint-never` | IR/Instr/Sem | InstrStep.ptrToInt: never defined | IR/Lc/SemTests `lc_ptrToInt_placed` | none |
+### Milestone 3, lane D
+
+The `Mx` semantics (`Backend/X64/Mx/Sem.lean`) and instruction selection
+(`Backend/X64/Select.lean`), against their definitions-only tests
+(`Backend/X64/Mx/SemTests.lean`, `Backend/X64/Mx/SelectTests.lean`).
+`sel-ptrdiff-no-mask` came with the exact `ptrDiff` tile (lane C's flat
+`ptrDiff` divides the integer distance `p - q`); `mx-noaddr-stuck` with
+the change that makes an undeclared slot or a symbol without an address
+undefined in `Mx` rather than stuck (lane E's request). Whether
+`Proof/Select` (`Select.correct`) also rejects each mutant was not
+measured.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `mx-write32-keeps` | Backend/X64/Mx/Sem | Regs.setW: a 32-bit write keeps the upper half instead of zero-extending | Backend/X64/Mx/SemTests `add32_zero_extends` | not measured |
+| `mx-write8-keeps` | Backend/X64/Mx/Sem | Regs.setW: an 8- or 16-bit write keeps the other bits (x86's own partial writes) | Backend/X64/Mx/SemTests `mov8_zero_extends` | not measured |
+| `mx-write8-sext` | Backend/X64/Mx/Sem | Regs.setW: a write sign-extends | Backend/X64/Mx/SemTests `mov8_zero_extends` | not measured |
+| `mx-div-zero` | Backend/X64/Mx/Sem | exec .div: division by zero is defined | Backend/X64/Mx/SemTests `div_zero_wrong` | not measured |
+| `mx-sdiv-overflow` | Backend/X64/Mx/Sem | exec .div: the overflowing signed quotient is defined | Backend/X64/Mx/SemTests `sdiv_overflow_wrong` | not measured |
+| `mx-shift-mask` | Backend/X64/Mx/Sem | shiftMask: counts are masked modulo the width (not modulo 32 below 64 bits) | Backend/X64/Mx/SemTests `shl8_wide` | not measured |
+| `mx-cond-l-unsigned` | Backend/X64/Mx/Sem | Cond.eval: `l` compares unsigned | Backend/X64/Mx/SemTests `setcc_signed` | not measured |
+| `mx-reserved-slots` | Backend/X64/Mx/Sem | Act.reserved: the slots are reserved too | Backend/X64/Mx/SemTests `store_slot_ok` | not measured |
+| `mx-reserved-none` | Backend/X64/Mx/Sem | Act.reserved: nothing is reserved (the return address is the program's) | Backend/X64/Mx/SemTests `store_retaddr_wrong` | not measured |
+| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `env_write_readonly_envBad` (since lane D3: `readOnly` guards the environment's writes; a program store needs `writable`) | not measured |
+| `mx-ofbytes-be` | Backend/X64/Mx/Sem | ofBytes: big-endian | Backend/X64/Mx/SemTests `load_le` | not measured |
+| `mx-slot-above` | Backend/X64/Mx/Sem | baseVal: a slot is at B + off instead of B - off | Backend/X64/Mx/SemTests `lea_slot` | not measured |
+| `mx-argsfit-width` | Backend/X64/Mx/Sem | argsFit: argument widths are not checked | Backend/X64/Mx/SemTests `callIn_wrong_width_envBad` | not measured |
+| `mx-env-write-reserved-bad` | Backend/X64/Mx/Sem | EnvRespBad: the reserved bytes are not protected from the environment (no violation) | Backend/X64/Mx/SemTests `env_write_retaddr_envBad` | not measured |
+| `mx-env-write-reserved-ok` | Backend/X64/Mx/Sem | EnvResp: the environment may write a reserved byte | Backend/X64/Mx/SemTests `env_write_retaddr_not_ok` | not measured |
+| `mx-callfault-guard` | Backend/X64/Mx/Sem | Step.callFault: the guard below stackLo is not counted | Backend/X64/Mx/SemTests `callInt_fault` | not measured |
+| `mx-retout-value` | Backend/X64/Mx/Sem | Step.retOut: the returned value is not the register's | Backend/X64/Mx/SemTests `inc_trace` | not measured |
+| `sel-cmp-lt-unsigned` | Backend/X64/Select | cmpCond: a signed < is selected as an unsigned comparison | Backend/X64/Mx/SelectTests `cmp_signed_l` | not measured |
+| `sel-shr-logical` | Backend/X64/Select | selExpr: a signed >> is selected as a logical shift | Backend/X64/Mx/SelectTests `shr_signed_sar` | not measured |
+| `sel-conv-zero` | Backend/X64/Select | selExpr: a widening conversion of a signed value zero-extends | Backend/X64/Mx/SelectTests `conv_widen_sign` | not measured |
+| `sel-div-rem-swapped` | Backend/X64/Select | selExpr: division keeps the remainder | Backend/X64/Mx/SelectTests `div_tile` | not measured |
+| `sel-ptradd-unscaled` | Backend/X64/Select | selInstr .ptrAdd: the offset is not scaled | Backend/X64/Mx/SelectTests `ptrAdd_scales` | not measured |
+| `sel-ptrcmp-signed` | Backend/X64/Select | selInstr .ptrCmp: pointers compare signed | Backend/X64/Mx/SelectTests `ptrCmp_unsigned` | not measured |
+| `sel-entry-store-width` | Backend/X64/Select | entryBlock: an argument is stored as one byte | Backend/X64/Mx/SelectTests `inc_select` | not measured |
+| `sel-tempreg-untyped` | Backend/X64/Select | tempReg: temporaries of different types share a register | Backend/X64/Mx/SelectTests `regs_disjoint` | not measured |
+| `sel-entry-label-clash` | Backend/X64/Select | entryLabel: the new entry block reuses the highest label | Backend/X64/Mx/SelectTests `all_select_ok` | not measured |
+| `sel-arg-unsigned` | Backend/X64/Select | selArgs: every call argument is marked unsigned, so emission zero-extends a signed char | Backend/X64/Mx/SelectTests `call_args_signedness` | not measured |
+| `mx-env-alloc-owned` | Backend/X64/Mx/Sem | EnvResp: an environment allocation over the units' memory is refused (Mx is permissive there) | Backend/X64/Mx/SemTests `env_alloc_mapped_ok` | not measured |
+| `sel-ptrdiff-no-mask` | Backend/X64/Select | selInstr .ptrDiff: the distance is divided without the sign mask (wrong for p < q) | Backend/X64/Mx/SelectTests `ptrDiff_tile_floor` | not measured |
+| `mx-noaddr-stuck` | Backend/X64/Mx/Sem | Res.ofOption: an undeclared slot or a symbol without an address is stuck, not undefined | Backend/X64/Mx/SelectTests `undeclared_slot_wrong` | not measured |
+
+### Milestone 3, lane D2: the environment's memory and missing return values
+
+The flat (`IR/Cfg/Flat.lean`, `Bridge/FlatMem.lean`, `Bridge/Layout.lean`)
+and `Mx` semantics, changed together: the environment's private bytes
+and its live allocations (`FlatLayout.Private`, `Flat.Scribble`,
+`heapAfter`, the heap of a run and of a wait state, as `Target.Open`),
+`exit` and `abort` with operations in `Mx` (as lane C2 made them in
+flat), the environment's output and input, and a `ret none` of a
+non-`void` function returning any bits. Against `Bridge/FlatTests.lean`
+and `Backend/X64/Mx/SemTests.lean`; `Proof/Select` was not measured.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `flat-private-heap` | Bridge/Layout | FlatLayout.Private: the environment's live allocations are private to it | Bridge/FlatTests `env_scribble_alloc_kept` | not measured |
+| `flat-heap-norecord` | Bridge/FlatMem | heapAfter: an allocation is not recorded | Bridge/FlatTests `heap_records` | not measured |
+| `flat-scribble-none` | Bridge/FlatMem | Scribble: the environment may not change its private bytes | Bridge/FlatTests `env_scribble_private_ok` | not measured |
+| `mx-retout-noheap` | Backend/X64/Mx/Sem | Step.retOut: the environment resumes with no live allocation | Backend/X64/Mx/SemTests `retOut_value_heap` | not measured |
+| `mx-envresp-noheap` | Backend/X64/Mx/Sem | EnvResp: the live allocations are private to the environment | Backend/X64/Mx/SemTests `env_scribble_alloc_kept` | not measured |
+| `mx-exit-ops-unchecked` | Backend/X64/Mx/Sem | EnvWrong: an exit or abort with impermissible operations is not a violation | Backend/X64/Mx/SemTests `exit_write_retaddr_envBad` | not measured |
+| `flat-envops-no-output` | Bridge/FlatMem | EnvOps: the environment's output is never permitted | Bridge/FlatTests `exit_output_halts` | not measured |
+| `flat-envbadops-no-output` | Bridge/FlatMem | EnvBadOps: a violation after output is not a violation | Bridge/FlatTests `output_read_reserved_bad` | not measured |
+| `flat-ret-missing-wrong` | IR/Cfg/Flat | FStep.retWrong: a `ret none` of a non-void function is undefined | Bridge/FlatTests `ret_missing_not_wrong` | not measured |
+| `flat-ret-missing-zero` | IR/Cfg/Flat | FStep.retOutMissing: a `ret none` of a non-void function returns 0 | Bridge/FlatTests `ret_missing_any` | not measured |
+| `mx-ret-missing-none` | Backend/X64/Mx/Sem | Step.retOut: a `ret none` of a non-void function returns no value | Backend/X64/Mx/SemTests `retOut_missing_some` | not measured |
+| `mx-ret-missing-zero` | Backend/X64/Mx/Sem | Step.retOutMissing: a `ret none` of a non-void function returns 0 | Backend/X64/Mx/SemTests `retOut_heap` | not measured |
+
+All 30 lane D blocks are killed by their named tests.
 
 ### PR 10 review 3, C semantics
 
@@ -1008,6 +1163,22 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 | `open-boot-addr` | Target/Open | CStep.boot: any entry named `main` may be booted, not the label `main` | OpenTests `boot_calls_main` |
 | `open-boot-int` | Target/Open | mainEntry: the booted `main` returns 64 bits, not an `int` | OpenTests `boot_calls_main` |
 
+### Milestone 3, lane A4: Lc after the C semantics' third review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the third review of the C semantics: their open semantics carry
+the trace so far, which the contracts see (`allowed log`, `diverge log`,
+`ContractOK E log`, `EnvViolation log`), with states `State × List
+Event` as `C.openLTS`'s; the environment may make operations during an
+external call and keep control (`Step.envStep`, `Event.envStep`, a
+violation when no call is pending or the contract forbids it). The two
+`*-idle-free` blocks follow the new rule text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-envstep-free` | IR/Lc/Sem | Step.envStep: the environment may make operations during a call whatever its contract says | IR/Lc/SemTests `lc_envStep_needs_contract` | none |
+| `lc-extret-no-log` | IR/Lc/Sem | Step.extRet: the contract sees an empty trace, not the execution's | IR/Lc/SemTests `lc_contract_sees_log` | none |
+
 ### PR 10 review 4, C semantics and linking
 
 The fixes of the fourth review (PR 10, round 4), and the requests of the
@@ -1066,3 +1237,65 @@ the new boot event (the address of `main`).
 | `open-loaded-objs` | Target/Open | LinkLoaded: the fit of the declared objects is not assumed | OpenTests `linkLoaded_objsFit` |
 | `open-ext-proto` | Target/Open | extOf: an old-style declaration gives a signature with no arguments | OpenTests `iface_old_decl` |
 | `open-objs-none` | Target/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_old_decl` |
+
+### Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the fourth review of the C semantics: the precondition of a
+contract sees the trace (`pre log`, so `CallStep` takes it); the
+environment calls an address (`Event.callIn fa`, `CallInTarget` matches
+the block revealed at `fa`); silent divergence the contract forbids is a
+contract violation (`Step.envIdleBad`). Neither records the environment's
+definition of an external function (`Mem.extDefs`): they have no C types
+to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
+| `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
+| `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
+
+### Milestone 3, lane D3: flat and Mx after the C semantics' fourth review
+
+The flat `Cfg` semantics (`IR/Cfg/Flat.lean`) and `Mx`
+(`Backend/X64/Mx/Sem.lean`) follow lane A5's port: the environment calls
+an address (`Event.callIn fa`; `findByAddr`, the function whose symbol
+the layout puts at `fa`), and during a pending external call it may make
+operations and keep control (`Event.envStep`). Neither has an `EnvSpec`,
+so neither checks `pre` or `diverge`: their environment is the more
+permissive side, and a divergence the contract forbids is the block
+side's `envIdleBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `flat-callin-any-addr` | IR/Cfg/Flat | findByAddr: the call in ignores the address | Bridge/FlatTests `callIn_decl_addr_bad` | not measured |
+| `mx-callin-any-addr` | Backend/X64/Mx/Sem | findByAddr: the call in ignores the address | Backend/X64/Mx/SemTests `callIn_object_addr_envBad` | not measured |
+| `flat-envstep-heap` | IR/Cfg/Flat | FStep.envStep: the operations' allocations are not recorded | Bridge/FlatTests `envStep_alloc_heap` | not measured |
+| `mx-envstep-heap` | Backend/X64/Mx/Sem | Step.envStep: the operations' allocations are not recorded | Backend/X64/Mx/SemTests `envStep_alloc_heap` | not measured |
+| `flat-envstep-bad-unchecked` | IR/Cfg/Flat | EnvWrong: impermissible operations of an envStep are no violation | Bridge/FlatTests `envStep_read_reserved_bad` | not measured |
+| `mx-envstep-bad-unchecked` | Backend/X64/Mx/Sem | EnvWrong: impermissible operations of an envStep are no violation | Backend/X64/Mx/SemTests `envStep_retaddr_envBad` | not measured |
+
+A program store writes only bytes known to be writable (`Mx.writable`,
+`Cfg.writableB`: the stack, the units' objects that are not read-only,
+including the objects they declare, and the environment's live
+allocations outside the units' symbols), so that `Mx` is no more defined
+than the machine, which faults on foreign read-only data and on padding
+inside the units' `.rodata`. `readOnly` (`readOnlyB`) now guards the
+environment's writes only, so `mx-readonly-none` is killed by
+`env_write_readonly_envBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mx-store-mapped` | Backend/X64/Mx/Sem | exec .store: every mapped byte that is not read-only is writable | Backend/X64/Mx/SemTests `store_padding_wrong` | not measured |
+| `mx-writable-heap-syms` | Backend/X64/Mx/Sem | writable: an allocation of the environment makes the units' symbols writable | Backend/X64/Mx/SemTests `store_heap_over_rodata_wrong` | not measured |
+| `mx-writable-no-heap` | Backend/X64/Mx/Sem | writable: the environment's live allocations are not writable | Backend/X64/Mx/SemTests `store_heap_ok` | not measured |
+| `mx-writable-no-globals` | Backend/X64/Mx/Sem | writable: the units' writable objects are not writable | Backend/X64/Mx/SemTests `store_global_ok` | not measured |
+| `mx-writable-defs-only` | Backend/X64/Mx/Sem | writable: an object the units only declare is not writable | Backend/X64/Mx/SemTests `store_declared_ok` | not measured |
+| `mx-writable-readonly` | Backend/X64/Mx/Sem | writable: read-only objects are writable | Backend/X64/Mx/SemTests `store_rodata_wrong` | not measured |
+| `mx-writable-no-stack` | Backend/X64/Mx/Sem | writable: the stack is not writable | Backend/X64/Mx/SemTests `store_stack_ok` | not measured |
+| `flat-store-mapped` | IR/Cfg/Flat | FStep.instrWrong: every mapped byte that is not read-only is writable | Bridge/FlatTests `store_padding_wrong` | not measured |
+| `flat-store-heap-ignored` | IR/Cfg/Flat | FStep.instr: the activation's live allocations are not passed | Bridge/FlatTests `store_heap_ok` | not measured |
+| `flat-writable-heap-syms` | IR/Cfg/Flat | writableB: an allocation of the environment makes the units' symbols writable | Bridge/FlatTests `store_heap_over_rodata_wrong` | not measured |
+| `flat-writable-no-globals` | IR/Cfg/Flat | writableB: the units' writable objects are not writable | Bridge/FlatTests `store_global_ok` | not measured |
+| `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_declared_ok` | not measured |
+| `flat-writable-no-stack` | IR/Cfg/Flat | writableB: the stack is not writable | Bridge/FlatTests `store_stack_ok` | not measured |

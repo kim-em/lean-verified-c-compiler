@@ -1,0 +1,275 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.OpenRun
+
+/-!
+# Where emitted code is
+
+Two parts.
+
+* **Inside a function** (proved): the code `emitFunc` gives a function
+  is its label, prologue, the jump to the entry block, then each block
+  (its label, its instructions' code, its terminator's code) in the
+  order of `f.blocks`, then the trampolines and the end label
+  (`emitFunc_eq`, `blocks_fold`). The block found by `Mx.Func.block l`
+  (the first with label `l`) starts at `blockOff`, and instruction `k`
+  of it at `instrOff` (`emitFunc_instr`, `emitFunc_term`): the code of
+  instruction `k` sits at `instrOff … k` and the next one starts right
+  after it (`instrOff_succ`).
+* **In the linked image** (`Placed`): the placement `E.pl` puts each
+  function's code contiguously at `E.pl.entry u fi` (`func`), with body
+  positions at the offsets above (`body`); the executable is well formed
+  (`ExeGood`); every instruction of our code meets `InstrAt` and lies
+  outside the foreign code and the foreign functions' addresses (`plain`).
+  From `Placed`, the code of instruction `k` of block `l` is placed and
+  runnable at `E.pl.body … l k` under any boundary whose innermost call
+  in returns to foreign code (`placed_instr`). That the link gives a
+  `Placed` placement (from `Link.link`, `Emit.layout`, fork H's
+  `labelPlacement`) is owed.
+-/
+
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64 VerifiedCC.Compile
+
+/-! ## Inside a function -/
+
+/-- Emission's context of function `f` number `fi` with assignment `a`. -/
+def sctxOf (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  { fr := Frame.ofFunc f a, a, o, fi, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+
+/-- The code of one block: its label, its instructions, its terminator
+(`n` numbers its trampolines). -/
+def blockCode (c : SCtx) (n : Nat) (lb : IR.Label × Mx.Block) : Code :=
+  [.label (blockLabel c.o c.fi lb.1)] ++ lb.2.body.flatMap c.instr ++ (c.term n lb.2.term).1
+
+/-- The code of the blocks `bl`, the first one's trampolines numbered from `n`. -/
+def blocksCode (c : SCtx) : Nat → List (IR.Label × Mx.Block) → Code
+  | _, [] => []
+  | n, lb :: bl => blockCode c n lb ++ blocksCode c (n + 2) bl
+
+/-- The trampolines of the blocks `bl`. -/
+def trampsCode (c : SCtx) : Nat → List (IR.Label × Mx.Block) → Code
+  | _, [] => []
+  | n, lb :: bl => (c.term n lb.2.term).2 ++ trampsCode c (n + 2) bl
+
+theorem blocks_fold (c : SCtx) : ∀ (bl : List (IR.Label × Mx.Block)) (bs ts : Code) (n : Nat),
+    bl.foldl (fun (acc : Code × Code × Nat) (lb : IR.Label × Mx.Block) =>
+      (acc.1 ++ [.label (blockLabel c.o c.fi lb.1)] ++ lb.2.body.flatMap c.instr ++ (c.term acc.2.2 lb.2.term).1,
+       acc.2.1 ++ (c.term acc.2.2 lb.2.term).2, acc.2.2 + 2)) (bs, ts, n) =
+      (bs ++ blocksCode c n bl, ts ++ trampsCode c n bl, n + 2 * bl.length)
+  | [], bs, ts, n => by simp [blocksCode, trampsCode]
+  | lb :: bl, bs, ts, n => by
+    rw [List.foldl_cons]
+    rw [blocks_fold c bl]
+    simp only [blocksCode, trampsCode, blockCode, List.append_assoc, List.length_cons]
+    refine Prod.ext rfl (Prod.ext rfl ?_)
+    simp only; omega
+
+/-- **The code of a function.** -/
+theorem emitFunc_eq (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    emitFunc o fi f a = [.label (symLabel o f.name)] ++ prologue (sctxOf o fi f a).toFCtx f.params ++
+      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fi f a) 0 f.blocks ++
+      trampsCode (sctxOf o fi f a) 0 f.blocks ++ [.label (endLabel o fi)] := by
+  unfold emitFunc
+  have := blocks_fold (sctxOf o fi f a) f.blocks [] [] 0
+  simp only [List.nil_append] at this
+  simp only [sctxOf] at this ⊢
+  rw [this]
+
+theorem blocksCode_append (c : SCtx) : ∀ (n : Nat) (xs ys : List (IR.Label × Mx.Block)),
+    blocksCode c n (xs ++ ys) = blocksCode c n xs ++ blocksCode c (n + 2 * xs.length) ys
+  | n, [], ys => by simp [blocksCode]
+  | n, x :: xs, ys => by
+    simp only [List.cons_append, blocksCode, List.append_assoc, List.length_cons]
+    rw [blocksCode_append c (n + 2) xs ys]
+    congr 3; omega
+
+/-- The prefix of the function's code before the blocks. -/
+def headCode (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
+  [.label (symLabel o f.name)] ++ prologue (sctxOf o fi f a).toFCtx f.params ++ jumpTo (blockLabel o fi f.entry)
+
+/-- The blocks before the first one labelled `l`. -/
+def blocksBefore (l : IR.Label) : List (IR.Label × Mx.Block) → List (IR.Label × Mx.Block)
+  | [] => []
+  | lb :: bl => if lb.1 == l then [] else lb :: blocksBefore l bl
+
+theorem blocks_split (l : IR.Label) : ∀ (bl : List (IR.Label × Mx.Block)) (b : Mx.Block),
+    (bl.find? (·.1 == l)).map (·.2) = some b →
+    ∃ post, bl = blocksBefore l bl ++ (l, b) :: post
+  | [], b, h => by simp at h
+  | lb :: bl, b, h => by
+    obtain ⟨l', b'⟩ := lb
+    by_cases hl : l' = l
+    · subst hl
+      simp only [List.find?_cons, beq_self_eq_true, Option.map_some, Option.some.injEq] at h
+      subst h
+      exact ⟨bl, by simp [blocksBefore]⟩
+    · have hl' : (l' == l) = false := by simp [hl]
+      simp only [List.find?_cons, hl'] at h
+      obtain ⟨post, hp⟩ := blocks_split l bl b h
+      exact ⟨post, by simp only [blocksBefore, hl', Bool.false_eq_true, ite_false, List.cons_append]; rw [← hp]⟩
+
+/-- The offset (in directives) of the code of instruction `k` of block
+`l`, from the function's label. -/
+def instrOff (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) (l : IR.Label) (b : Mx.Block) (k : Nat) : Nat :=
+  (headCode o fi f a).length + (blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks)).length + 1 +
+    ((b.body.take k).flatMap (sctxOf o fi f a).instr).length
+
+theorem instrOff_succ (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) (l : IR.Label) (b : Mx.Block)
+    {k : Nat} {i : Mx.Instr} (hi : b.body[k]? = some i) :
+    instrOff o fi f a l b (k + 1) = instrOff o fi f a l b k + ((sctxOf o fi f a).instr i).length := by
+  unfold instrOff
+  rw [List.take_add_one, hi]
+  simp [List.flatMap_append]
+  omega
+
+/-- **The code from instruction `k` of block `l` on**: the instructions
+`k, k+1, …`, then the terminator. -/
+theorem emitFunc_from (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
+    (hb : f.block l = some b) (k : Nat) :
+    ∃ post, emitFunc o fi f a = (emitFunc o fi f a).take (instrOff o fi f a l b k) ++
+      ((b.body.drop k).flatMap (sctxOf o fi f a).instr ++
+        ((sctxOf o fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post) ∧
+      ((emitFunc o fi f a).take (instrOff o fi f a l b k)).length = instrOff o fi f a l b k := by
+  obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
+  have hcode : emitFunc o fi f a =
+      (headCode o fi f a ++ blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks) ++ [Kraken.Directive.label (blockLabel o fi l)] ++
+        (b.body.take k).flatMap (sctxOf o fi f a).instr) ++
+      ((b.body.drop k).flatMap (sctxOf o fi f a).instr ++ ((sctxOf o fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
+        (blocksCode (sctxOf o fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++ trampsCode (sctxOf o fi f a) 0 f.blocks ++
+          [.label (endLabel o fi)])) := by
+    rw [emitFunc_eq]
+    conv => lhs; rw [hp]
+    rw [blocksCode_append]
+    simp only [blocksCode, blockCode, headCode, List.append_assoc, Nat.zero_add]
+    rw [← hp]
+    have : b.body = b.body.take k ++ b.body.drop k := (List.take_append_drop k b.body).symm
+    conv => lhs; rw [this]
+    simp only [List.flatMap_append, List.append_assoc]
+    rfl
+  have hlen : (headCode o fi f a ++ blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks) ++ [Kraken.Directive.label (blockLabel o fi l)] ++
+      (b.body.take k).flatMap (sctxOf o fi f a).instr).length = instrOff o fi f a l b k := by
+    simp [instrOff]; omega
+  refine ⟨blocksCode (sctxOf o fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++ trampsCode (sctxOf o fi f a) 0 f.blocks ++
+    [.label (endLabel o fi)], ?_, ?_⟩
+  · conv => lhs; rw [hcode]
+    rw [hcode, ← hlen, List.take_left]
+  · rw [List.length_take]
+    have : instrOff o fi f a l b k ≤ (emitFunc o fi f a).length := by
+      rw [hcode, ← hlen]; simp
+    omega
+
+/-! ## In the linked image -/
+
+/-- The emission context of the function `f`, number `fi` of unit `u`
+(milestone 3: `spillAll`). -/
+def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) fi f (spillAll f)
+
+/-- The code of a call before its result's store (`callRet`): the
+argument moves and the `call` (for an indirect call, the target into
+`r10` first). Empty for other instructions. -/
+def callPre (c : SCtx) : Mx.Instr → Code
+  | .call f args _ => argMoves c.toFCtx args ++ [i64 (w := .W64) (.call (relTo (symLabel c.o f)) false)]
+  | .callInd g args _ =>
+      argMoves c.toFCtx args ++ c.ldV .r10 g ++ [i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
+  | _ => []
+
+theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) :
+    c.instr (.call f args ret) = callPre c (.call f args ret) ++ callRet c.toFCtx ret := rfl
+
+theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) :
+    c.instr (.callInd g args ret) = callPre c (.callInd g args ret) ++ callRet c.toFCtx ret := rfl
+
+/-- **A placement of the emitted code** in the open image. -/
+structure Placed (E : ECtx) : Prop where
+  good : ExeGood E.I.base
+  /-- Each function's code at its entry index. -/
+  func : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
+    PlacedAt E.I.base (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (spillAll f)))
+  /-- Each instruction of it is runnable and not intercepted: inside
+  the code, executable, not at a foreign function's address and not in
+  foreign code. -/
+  plain : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
+    ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
+      ∀ i, c.directive = .instr i →
+      InstrAt E.I.base (E.pl.entry u fi + m) i ∧
+      (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
+      ¬ Open.InRanges E.I.foreignCode (E.I.base.exe.addrOf (E.pl.entry u fi + m)).toBitVec.toNat
+  /-- Every directive of a function's code is an instruction or of size
+  zero (labels). -/
+  kinds : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
+    ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
+      (∃ i, c.directive = .instr i) ∨ c.size = 0
+  /-- The body positions are the offsets of `instrOff`. -/
+  body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
+    E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
+    E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) fi f (spillAll f) l b k
+  /-- The position just after a call's `call` instruction: after its
+`callPre`. -/
+  cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
+    E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some i →
+    E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) i).length
+  /-- No byte of the stack is read-only. -/
+  stackRW : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x
+  /-- The stack ends below `2 ^ 64`. -/
+  topLe : E.I.base.top ≤ 2 ^ 64
+  /-- The flat layout's symbol addresses are the image's addresses of
+  their labels. -/
+  sym : ∀ (u : Nat) (g : IR.SymRef) (A : Nat), E.FL.symAddr (IR.Cfg.symOfRef u g) = some A →
+    ∃ ad, E.I.base.addr (symLabel (E.opts u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A
+
+/-- The innermost call in of `ctl` returns to foreign code. -/
+def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=
+  ∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet I ra
+
+theorem sized_length (c : Code) : (sized c).length = c.length := List.length_map ..
+
+theorem sized_getElem? (c : Code) (m : Nat) : (sized c)[m]? = (c[m]?).map fun d => ⟨d, dirSize d⟩ := by
+  simp [sized]
+
+/-- **The code of instruction `k` of block `l` is placed and runnable**
+at its body position, followed by the code of the rest of the block. -/
+theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} {l : IR.Label}
+    {b : Mx.Block} {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f)
+    (hb : f.block l = some b) (henv : EnvForeign E.I ctl) (k : Nat) :
+    ∃ post, PlacedAt E.I.base (E.pl.body u fi l k)
+      (sized ((b.body.drop k).flatMap (ectxOf E u fi f).instr ++
+        ((ectxOf E u fi f).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post)) ∧
+      ORunnable E.I ctl (E.pl.body u fi l k)
+      (sized ((b.body.drop k).flatMap (ectxOf E u fi f).instr ++
+        ((ectxOf E u fi f).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post)) := by
+  simp only [ectxOf]
+  obtain ⟨post, hcode, hlen⟩ := emitFunc_from (E.opts u) fi f (spillAll f) hb k
+  have hpl := hP.func u un fi f hu hf
+  rw [hcode, sized_append] at hpl
+  have hpl2 := hpl.append.2
+  rw [sized_length, hlen, ← hP.body u un fi f l b k hu hf hb] at hpl2
+  refine ⟨post, hpl2, fun m c hm hc => ?_⟩
+  by_cases hz : c.size = 0
+  · exact .inr hz
+  · refine .inl ?_
+    have hd := hpl2 m hm
+    rw [hc] at hd
+    -- `c` is directive `instrOff + m` of the function's code
+    have hm' : (sized (emitFunc (E.opts u) fi f (spillAll f)))[instrOff (E.opts u) fi f (spillAll f) l b k + m]? = some c := by
+      rw [hcode, sized_append, List.getElem?_append_right (by rw [sized_length, hlen]; omega), sized_length, hlen,
+        Nat.add_sub_cancel_left]
+      exact hc
+    rcases hP.kinds u un fi f hu hf _ c hm' with ⟨i, hdc⟩ | hz'
+    · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf _ c hm' i hdc
+      have hidx : E.pl.entry u fi + (instrOff (E.opts u) fi f (spillAll f) l b k + m) = E.pl.body u fi l k + m := by
+        rw [hP.body u un fi f l b k hu hf hb]; omega
+      rw [hidx] at hat hext hfor
+      refine ⟨i, hdc, hat, ?_⟩
+      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
+      · exact hext g sig hg ha
+      · exact hfor (hra ▸ henv sv ra w ctl' rfl)
+    · exact absurd hz' hz
+
+end VerifiedCC.Proof.Emit

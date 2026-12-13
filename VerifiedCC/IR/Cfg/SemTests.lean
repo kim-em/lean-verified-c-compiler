@@ -1,0 +1,301 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg.Sem
+
+/-!
+# Regression tests of the `Cfg` semantics, independent of any proof
+
+These tests import only the definitions (`IR/Cfg/Sem.lean` and what it
+builds on), like `C/SemTests.lean` for the C semantics.
+`scripts/mutation-check.sh` checks that each rejects its mutation
+(docs/design/MUTATIONS.md, *Milestone 3, lane B*).
+
+The instruction rules are a parameter of the semantics (lane A's, not
+yet written); the tests use small rules of their own (`R`: temporaries,
+constants, `+`, symbol and slot addresses; `set`), which is enough for
+the rules this file tests, all of them `Cfg`'s own:
+
+* edges: `branch_takes_true`, `branch_undef_ub` (`Step.branch`,
+  `Step.branchUB`), `edge_simultaneous` (`Act.enter`, `Temps.setAll`);
+* slots: `alloc_scope_first` (`Step.alloc`: the new scope first in
+  `Act.live`), `alloc_unplaceable_ub` (`AllocSlots`, `Step.allocUB`),
+  `free_kills` (`Step.free`);
+* returns: `ret_frees_live` (`Step.retInternal`), `ret_none_nonvoid_defined`
+  (`retVal`), `retOut_local_exposed` (`Step.retOut`: the value is
+  converted while the activation's objects are alive);
+* calls: `call_internal_silent`, `call_external_event` (`CallStep`),
+  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
+* symbols: `syms_shared_and_static` (`syms`, `resolve`);
+* the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
+  (`Step.envIdleBad`).
+-/
+
+namespace VerifiedCC.IR.Cfg.SemTests
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg
+open VerifiedCC.C (Val Mem Event EnvSpec BlockId)
+open VerifiedCC.Sem
+
+/-! ### Test instruction rules -/
+
+/-- Evaluation of the expressions the tests use. -/
+def ev (c : Ctx) (ρ : Temps) : {t : Sty} → Expr t → Option Val
+  | _, .temp x => some (ρ ⟨_, x⟩)
+  | _, @Expr.const _ s v => some (.int (if s then v.toInt else v.toNat))
+  | _, @Expr.bin w s .add a b => match ev c ρ a, ev c ρ b with
+    | some (.int x), some (.int y) => (C.intArith .add s w.n x y).map .int
+    | _, _ => none
+  | _, .sym g => (c.sym g).map fun b => .ptr (.blk b 0)
+  | _, .slot s => (c.slot s).map fun b => .ptr (.blk b 0)
+  | _, _ => none
+
+/-- The one instruction the tests run: `x := e`. -/
+inductive ex : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
+  | set {c ρ m t} {x : Temp t} {e : Expr t} {v} : ev c ρ e = some v → ex c ρ m (.set x e) (ρ.set ⟨t, x⟩ v) m
+
+def R : InstrSem := ⟨ev, ex⟩
+
+def x0 : Temp .cint := ⟨0⟩
+def x1 : Temp .cint := ⟨1⟩
+
+/-- Temporaries `x0 = a`, `x1 = b`. -/
+def temps2 (a b : Val) : Temps := (Temps.init.set ⟨_, x0⟩ a).set ⟨_, x1⟩ b
+
+def intSig : Sig := { params := [], ret := some .cint }
+def voidSig : Sig := { params := [], ret := none }
+
+/-- A function with slots 0 and 1 (4 bytes each) and the given blocks. -/
+def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
+  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4⟩, ⟨1, 4, 4⟩, ⟨2, 2 ^ 64, 1⟩], params := [], entry := 0, blocks }
+
+def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
+
+def act (f : Func) (ρ : Temps) (slots : SlotId → Option BlockId := fun _ => none) (live : List BlockId := []) : Act :=
+  { unit := 0, fn := f, slots, live, temps := ρ }
+
+/-! ### Edges -/
+
+def twoWay : Func := fn intSig [(1, blkRet (some ⟨_, .const (s := true) (w := .b32) 1⟩)),
+  (2, blkRet (some ⟨_, .const (s := true) (w := .b32) 2⟩))]
+
+/-- A branch on a nonzero integer takes the first edge (C11 6.8.4.1p2). -/
+theorem branch_takes_true (E : EnvSpec) (m : Mem) :
+    Step R [] E [] (.run [] (.branch (.temp x0) ⟨1, []⟩ ⟨2, []⟩) (act twoWay (temps2 (.int 2) (.int 0))) [] m) none
+      (.run [] (.ret (some ⟨_, .const (s := true) (w := .b32) 1⟩)) (act twoWay (temps2 (.int 2) (.int 0))) [] m) :=
+  .branch (v := .int 2) (b := true) (blk := blkRet (some ⟨_, .const (s := true) (w := .b32) 1⟩)) rfl rfl
+    ⟨rfl, [], rfl, rfl, rfl⟩
+
+/-- A branch on an indeterminate integer is undefined, and takes no edge. -/
+theorem branch_undef_ub (E : EnvSpec) (m : Mem) :
+    Step R [] E [] (.run [] (.branch (.temp x0) ⟨1, []⟩ ⟨2, []⟩) (act twoWay Temps.init) [] m) none .wrong ∧
+    ∀ l s', Step R [] E [] (.run [] (.branch (.temp x0) ⟨1, []⟩ ⟨2, []⟩) (act twoWay Temps.init) [] m) l s' →
+      s' = .wrong := by
+  refine ⟨.branchUB fun v h => ?_, fun l s' h => ?_⟩
+  · cases h; rfl
+  · cases h with
+    | branch hv ht => cases hv; cases ht
+    | branchUB => rfl
+    | branchEdgeUB => rfl
+
+/-- The target of a swap: parameters `x0`, `x1`. -/
+def swapBlk : Block := { params := [⟨_, x0⟩, ⟨_, x1⟩], body := [], term := .ret (some ⟨_, .temp x0⟩) }
+
+def swapFn : Func := fn intSig [(1, swapBlk)]
+
+/-- An edge transfers its arguments simultaneously: jumping with
+`(x1, x0)` to a block with parameters `(x0, x1)` swaps them. -/
+theorem edge_simultaneous (E : EnvSpec) (m : Mem) :
+    ∃ a', Step R [] E [] (.run [] (.jump ⟨1, [⟨_, .temp x1⟩, ⟨_, .temp x0⟩]⟩) (act swapFn (temps2 (.int 1) (.int 2))) [] m)
+      none (.run swapBlk.body swapBlk.term a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 2 ∧ a'.temps ⟨_, x1⟩ = .int 1 :=
+  ⟨_, .jump ⟨rfl, [.int 2, .int 1], rfl, rfl, rfl⟩, rfl, rfl⟩
+
+/-! ### Slots -/
+
+/-- The memory with one 4-byte object, block 0. -/
+def mem1 : Mem := (Mem.empty.alloc 4 4).1
+
+theorem mem1_consistent : Mem.Consistent mem1 (fun _ => 16) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mem1, Mem.alloc, Mem.update, Mem.empty] at hc⟩
+  · by_cases h : b = 0
+    · subst h; simp only [mem1, Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb
+      subst hb; refine ⟨rfl, by decide, by decide, fun a ha => by cases ha⟩
+    · simp [mem1, Mem.alloc, Mem.update, Mem.empty, h] at hb
+  · by_cases h : b = 0
+    · by_cases h' : b' = 0
+      · exact absurd (h.trans h'.symm) hne
+      · simp [mem1, Mem.alloc, Mem.update, Mem.empty, h'] at hb'
+    · simp [mem1, Mem.alloc, Mem.update, Mem.empty, h] at hb
+
+def bodyFn : Func := fn voidSig [(0, blkRet none)]
+
+/-- `alloc [0]` creates a new instance of slot 0 (block 0 of the empty
+memory), and the new scope comes first among the live instances, before
+those allocated earlier (here a stand-in block 7), so that a return frees
+it first, as the C semantics does (`Cont.scopes`). -/
+theorem alloc_scope_first (E : EnvSpec) :
+    ∃ a', Step R [] E [] (.run [.alloc [0]] (.ret none) (act bodyFn Temps.init (live := [7])) [] Mem.empty) none
+      (.run [] (.ret none) a' [] mem1) ∧ a'.live = [0, 7] ∧ a'.slots 0 = some 0 :=
+  ⟨_, .alloc (.cons rfl ⟨_, mem1_consistent⟩ .nil), rfl, rfl⟩
+
+/-- An object that no placement can hold (slot 2, of `2 ^ 64` bytes) is
+undefined (the explicit restriction), and gets no instance. -/
+theorem alloc_unplaceable_ub (E : EnvSpec) (m : Mem) :
+    Step R [] E [] (.run [.alloc [2]] (.ret none) (act bodyFn Temps.init) [] m) none .wrong := by
+  refine .allocUB (fun s hs => by simp only [List.mem_singleton] at hs; subst hs; rfl) ?_
+  rintro ⟨σ, m', bs, h⟩
+  cases h with
+  | cons hd hc _ =>
+    simp only [act, bodyFn, fn, Func.slotDecl] at hd
+    cases hd
+    obtain ⟨pl, hpl, -⟩ := hc
+    have := (hpl m.next _ (by simp [Mem.alloc, Mem.update]; rfl)).2.2.1
+    dsimp only at this; simp only [Mem.addrBound] at this; omega
+
+/-- `free [0]` ends the lifetime of slot 0's live instance and removes it
+from the live instances. -/
+theorem free_kills (E : EnvSpec) :
+    ∃ a' m', Step R [] E [] (.run [.free [0]] (.ret none) (act bodyFn Temps.init (fun s => if s = 0 then some 0 else none) [0])
+      [] mem1) none (.run [] (.ret none) a' [] m') ∧ a'.live = [] ∧ (m'.aliveB 0 = false) :=
+  ⟨_, _, .free, rfl, rfl⟩
+
+/-! ### Returns -/
+
+def caller : Act := act bodyFn Temps.init
+
+/-- Returning into a caller frees the activation's live instances. -/
+theorem ret_frees_live (E : EnvSpec) :
+    ∃ m', Step R [] E [] (.run [] (.ret none) (act bodyFn Temps.init (live := [0])) [.internal none [] (.ret none) caller] mem1)
+      none (.run [] (.ret none) caller [] m') ∧ m'.aliveB 0 = false :=
+  ⟨_, .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig]), rfl⟩
+
+/-- Falling off the end of a function with a result (`ret none`) returns
+no value (`.void`, C11 6.9.1p12, as the C semantics' `nullStop`): the
+return into a caller of the units is defined (only a use of the value
+is undefined), and the environment receives any bits of the result's
+width. -/
+theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
+    Step R [] E [] (.run [] (.ret none) (act (fn intSig []) Temps.init) [.internal none [] (.ret none) caller] m) none
+      (.run [] (.ret none) caller [] m) ∧
+    ToAbiRet m (some .cint) .void m (some (.mk 32 x)) :=
+  ⟨.retInternal rfl (by simp [Val.Indet]), .missing (t := .cint)⟩
+
+/-- Block 0 of `mem1`, revealed at 16 and exposed. -/
+def blkE : C.Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 16, exposed := true, born := 0,
+    died := none }
+
+def exposedObj : Mem := mem1.update 0 blkE
+
+def ptrFn : Func := fn { params := [], ret := some .ptr } []
+
+/-- Returning the address of a local to the environment is defined: the
+value is converted to its ABI value (16) while the object is alive, and
+only then does the object die (C11 6.2.4p2 makes the pointer
+indeterminate afterwards, not before). -/
+theorem retOut_local_exposed (E : EnvSpec) :
+    ∃ m', Step R [] E [] (.run [] (.ret (some ⟨_, .slot 0⟩)) (act ptrFn Temps.init (fun _ => some 0) [0]) [] exposedObj)
+      (some (.retOut (some (.mk 64 16)))) (.wait [] m') := by
+  have hb : exposedObj.blocks 0 = some blkE := by simp [exposedObj, Mem.update]
+  refine ⟨_, .retOut (fun _ _ _ _ _ h => by cases h) rfl
+    (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb))))
+    (.done fun b blk hr _ => ?_)⟩
+  obtain ⟨⟨blk', hb', ha⟩, -⟩ := hr
+  by_cases h : b = 0
+  · subst h
+    simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, blkE] at hb'
+    subst hb'; simp at ha
+  · simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, mem1, Mem.alloc, Mem.empty, h] at hb'
+
+/-! ### Calls -/
+
+/-- A unit defining `g` and declaring the external `h`. -/
+def gFn : Func := { name := ⟨"g", false⟩, sig := voidSig, slots := [], params := [], entry := 0, blocks := [(0, blkRet none)] }
+
+def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [⟨⟨"h", false⟩, voidSig⟩], funcs := [gFn] }
+
+/-- The memory with `h` (block 0, the environment's) and `g` (block 1,
+unit 0's), as in the startup state. -/
+def memGH : Mem := ((Mem.empty.alloc 1 1 (.function none "h") .env).1.alloc 1 1 (.function (some 0) "g")).1
+
+theorem syms_GH : syms [unitG] = [⟨none, "h"⟩, ⟨none, "g"⟩] := by decide
+
+def callerG : Act := { unit := 0, fn := gFn, slots := fun _ => none, live := [], temps := Temps.init }
+
+theorem memGH_blocks (b : BlockId) (blk : C.Block) (h : memGH.blocks b = some blk) :
+    blk.exposed = false ∧ blk.size = 1 := by
+  by_cases h1 : b = 1
+  · subst h1; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at h; subst h; exact ⟨rfl, rfl⟩
+  · by_cases h0 : b = 0
+    · subst h0; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at h; subst h; exact ⟨rfl, rfl⟩
+    · simp [memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1] at h
+
+/-- Nothing in `memGH` is reachable from no roots: there is nothing to share. -/
+theorem memGH_closed : Mem.ExposeClosure [] memGH memGH := by
+  refine .done fun b blk hr _ => ?_
+  obtain ⟨-, ⟨blk', hb, he⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩ := hr
+  · rw [(memGH_blocks b blk' hb).1] at he; cases he
+  · cases hv
+  · rw [(memGH_blocks b' blk' hb').2] at hi; omega
+
+/-- A call to a function the units define is internal: no event, and the
+callee starts at its entry block. -/
+theorem call_internal_silent (E : EnvSpec) :
+    Step R [unitG] E [] (.run [.op (.call none (.direct ⟨"g", false⟩) voidSig [])] (.ret none) callerG [] memGH) none
+      (.run [] (.ret none) (Act.start 0 gFn (fun _ => none) []) [.internal none [] (.ret none) callerG] memGH) := by
+  refine .call (.internal (p := .blk 1 0) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gFn)
+    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl rfl
+    (by simp) .nil rfl)
+  decide
+
+/-- A call to a function of the environment is an `extCall` event. -/
+theorem call_external_event :
+    Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
+      (some (.extCall "h" [])) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
+  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl trivial .nil rfl memGH_closed)
+  decide
+
+/-- When the environment returns 5 from an external call whose result
+goes to `x0`, the caller continues with `x0 = 5`. -/
+theorem extRet_sets_dst (m : Mem) :
+    ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some .cint) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
+      (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
+  ⟨_, .extRet trivial .nil (.val (.int (s := true) (w := .b32) (v := 5))), by simp [Act.setDst, Temps.set]; rfl⟩
+
+/-! ### Symbols -/
+
+def unitS (n : String) (internal : Bool) : Unit :=
+  { target := "x86_64-linux", syms := [⟨n, internal⟩], globals := [{ name := ⟨n, internal⟩, size := 4, align := 4, readOnly := false, init := none }],
+    decls := [], funcs := [] }
+
+/-- An external-linkage symbol is one block across the units; an
+internal-linkage one is each unit's own (C11 6.2.2). -/
+theorem syms_shared_and_static :
+    resolve [unitS "n" false, unitS "n" false] 0 ⟨"n", false⟩ = resolve [unitS "n" false, unitS "n" false] 1 ⟨"n", false⟩ ∧
+    resolve [unitS "s" true, unitS "s" true] 0 ⟨"s", true⟩ = some 0 ∧
+    resolve [unitS "s" true, unitS "s" true] 1 ⟨"s", true⟩ = some 1 := by decide
+
+/-! ### The environment's silent step -/
+
+/-- An environment whose contracts allow no silent divergence. -/
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
+
+/-- During an external call, the environment computes silently only if
+the call's contract allows it (`C.Contract.diverge`, as the C
+semantics' `envIdle`). -/
+theorem idle_needs_contract (m : Mem) :
+    ¬ Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
+      (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) ∧
+    Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
+      (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) :=
+  ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+
+/-- Silent divergence the call's contract forbids is the environment's
+contract violation (`C.Step.envIdleBad`), not a step `Cfg` lacks. -/
+theorem idle_forbidden_envBad (m : Mem) :
+    Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong ∧
+    ¬ Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong :=
+  ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
+
+end VerifiedCC.IR.Cfg.SemTests
