@@ -492,12 +492,13 @@ def plt7 : Elf.Reloc := { offset := 0x400100, type := 7, sym := 1, addend := 0 }
 def copy5 : Elf.Reloc := { offset := 0x400180, type := 5, sym := 2, addend := 0 }
 
 def dynF (bytes : ByteArray := dynBytes) (tags : List (Nat × Nat) := dynTagsOk) (pltRel : Elf.Reloc := plt7)
-    (dynRel : Elf.Reloc := copy5) (interpSz : Nat := 28) : Elf.File :=
+    (dynRel : Elf.Reloc := copy5) (interpSz : Nat := 28) (sections : List Elf.Section := dynSections) : Elf.File :=
   { bytes
-    header := { type := 2, entry := 0x400050, phoff := 0, shoff := 0, phnum := 2, shnum := 10, shstrndx := 0 }
+    header := { type := 2, entry := 0x400050, phoff := 0, shoff := 0, phnum := 3, shnum := 10, shstrndx := 0 }
     segments := [{ index := 0, type := 3, flags := 4, offset := 0, vaddr := 0x400000, filesz := interpSz, memsz := interpSz, align := 1 },
-      { index := 1, type := 2, flags := 6, offset := 0x190, vaddr := 0x400190, filesz := 0x80, memsz := 0x80, align := 8 }]
-    sections := dynSections
+      { index := 1, type := 2, flags := 6, offset := 0x190, vaddr := 0x400190, filesz := 0x80, memsz := 0x80, align := 8 },
+      { index := 2, type := 1, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x210, memsz := 0x210, align := 0x1000 }]
+    sections
     symbols := []
     hasSymtab := true
     relocs := []
@@ -546,6 +547,35 @@ theorem dyn_tables : True := by
   run_tac expectEq (dynErr (dynF (tags := dynTagsOk.map fun (t, v) => if t == 30 then (t, 12) else (t, v)))) (some (.dynamic "DT_FLAGS 0xc: only DF_ORIGIN and DF_BIND_NOW are supported"))
   trivial
 
+/-- `DT_RELACOUNT`: a nonzero count makes the loader apply the leading
+`DT_RELA` entries as relative relocations, which are not supported; a
+count of 0 asks for nothing (PR 21's fourth review). -/
+theorem dyn_relacount : True := by
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 0)]))) none
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT is not 0: relative relocations are not supported"))
+  trivial
+
+/-- `dynSections` with section `i` changed by `g`. -/
+def dynSecsWith (i : Nat) (g : Elf.Section → Elf.Section) : List Elf.Section :=
+  dynSections.map fun s => if s.index == i then g s else s
+
+/-- The tables the loader reads by address are the bytes the reader
+decodes: `DT_SYMTAB`, `DT_STRTAB`, `DT_JMPREL` and `DT_RELA` still match
+their sections' addresses, but a section's file offset is not the one its
+segment maps (so the reader would decode other bytes than the loader
+reads), or it is not allocated, or it has no file contents, or it lies
+outside every loadable segment (PR 21's fourth review). -/
+theorem dyn_backed : True := by
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 4 fun s => { s with offset := s.offset + 24 }))) (some (.dynamic "the dynamic symbol table is not loaded from its file contents"))
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 4 fun s => { s with flags := 0 }))) (some (.dynamic "the dynamic symbol table is not loaded from its file contents"))
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 5 fun s => { s with offset := s.offset + 1 }))) (some (.dynamic "the dynamic string table is not loaded from its file contents"))
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 5 fun s => { s with type := 8 }))) (some (.dynamic "the dynamic string table is not loaded from its file contents"))
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 7 fun s => { s with offset := s.offset + 24 }))) (some (.dynamic "the relocation table at 0x400140 is not loaded from its file contents"))
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 8 fun s => { s with flags := 0 }))) (some (.dynamic "the relocation table at 0x400160 is not loaded from its file contents"))
+  run_tac expectEq (dynErr (dynF (sections := dynSecsWith 9 fun s => { s with offset := s.offset + 16 }))) (some (.dynamic "the dynamic section is not loaded from its file contents"))
+  run_tac expectEq (dynErr { dynF with segments := dynF.segments.take 2 }) (some (.dynamic "the dynamic section is not loaded from its file contents"))
+  trivial
+
 /-- The dynamic relocations: a `R_X86_64_RELATIVE`, a `R_X86_64_JUMP_SLOT`
 outside the `DT_JMPREL` table, a `R_X86_64_COPY` whose field is in
 `.plt` (not writable), and a `R_X86_64_GLOB_DAT` field in `.interp`. -/
@@ -592,12 +622,16 @@ against the linking fixture (our pieces at `0x401000`, `0x402000`,
 `0x403000`, `0x404000`): a relocation field in our `.data`, a dynamic
 symbol defined at our `main`, a `PT_GNU_RELRO` over our `.data` (and its
 objects) or over our `.rodata` (no object there). -/
-def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) : List ImageCheck.Problem :=
+def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
+    (dynAt : Option Nat := none) : List ImageCheck.Problem :=
+  let f := ImageTests.relocFile 1
   ImageCheck.dynamicProblems
-    { ImageTests.relocFile 1 with
+    { f with
       dynsyms := dynSyms.take 1 ++ [dsym]
       dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
-      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := 0x10, memsz := 0x10, align := 1 }] }
+      sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
+      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := 0x10, memsz := 0x10, align := 1 }] ++
+        (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) }
     LinkTests.fixtureL
 
 def far : Elf.Symbol := { index := 1, name := "far", value := 0x405000, size := 8, bind := 1, type := 1, shndx := 1 }
@@ -608,6 +642,25 @@ theorem dyn_problems : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } { far with name := "main", value := 0x401000 } 0x405100) [.dynExport "main"]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8) [.relro 0x402000 0x403008]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8) [.relro 0x401000 0x402008]
+  trivial
+
+/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a file without a
+program interpreter (a static `-nostdlib` link with `-z relro` and an
+unrelated `.data.rel.ro` object) nothing applies it, and the range may
+meet our pieces' objects; in a file with one it may not (PR 21's fourth
+review). -/
+theorem dyn_relro_static : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8 (interp := false)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8 (interp := false)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8 (interp := true)) [.relro 0x402000 0x403008]
+  trivial
+
+/-- The dynamic section, whose `DT_DEBUG` value the loader writes, is
+foreign: placed over our `.data` (a custom layout) it is refused; at
+`0x405100`, outside our pieces, it is not (PR 21's fourth review). -/
+theorem dyn_section_foreign : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (dynAt := some 0x405100)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (dynAt := some 0x403000)) [.dynSection 0x403000 0x403020]
   trivial
 
 end VerifiedCC.Target.ElfTests

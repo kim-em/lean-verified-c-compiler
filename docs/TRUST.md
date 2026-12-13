@@ -576,9 +576,19 @@ executables*) passes the linked-image check when the reader
     executable, and every reference to the object, the libraries'
     included, binds to the copy; an `R_X86_64_64` writes `S + A`;
   - writes no other byte of the image, except the `DT_DEBUG` entry of
-    `.dynamic` (foreign data);
+    `.dynamic` (foreign data: the check refuses a `.dynamic` that meets
+    our pieces, `ImageCheck.dynamicProblems`, PR 21's fourth review);
+  - reads the dynamic section, the dynamic symbol and string tables and
+    the relocation tables at the addresses the dynamic section gives,
+    which the reader requires to be loaded from the file bytes it decodes
+    (`Elf.File.loadBacked`), and applies no relative relocations
+    (`DT_RELACOUNT` is absent or 0);
   - makes `PT_GNU_RELRO` read-only after relocation (the model maps it
-    writable; the check keeps our pieces and every object out of it);
+    writable; the check keeps our pieces and every object out of it).
+    Without a program interpreter nothing applies it: the startup code
+    of a static image is trusted not to (a static glibc's, which does, is
+    outside the check, refused for its `R_X86_64_IRELATIVE` relocations),
+    so the check ignores `PT_GNU_RELRO` there;
   - finds the executable's definitions through its hash tables, which
     are trusted to be what `ld` wrote.
 - Hence a jump to a PLT entry (`jmp *G(%rip)` through `f`'s

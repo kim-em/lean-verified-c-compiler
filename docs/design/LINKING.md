@@ -714,7 +714,13 @@ The model:
   dynamic section at `PT_DYNAMIC`; known tags only, the ones it reads
   once each; eager binding (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`;
   lazy binding is refused); `DT_SYMTAB`, `DT_STRTAB`, `DT_RELA` and
-  `DT_JMPREL` exactly the sections it reads; no text relocations; the
+  `DT_JMPREL` exactly the sections it reads, and those sections and
+  `.dynamic` allocated, nonempty, with file contents, in the file part of
+  a `PT_LOAD` at the offset it maps them from, so the bytes the loader
+  reads at their addresses are the bytes the reader decodes at their
+  offsets (`loadBacked`; PR 21's fourth review); `DT_RELACOUNT` absent
+  or 0 (the loader would apply that many leading `DT_RELA` entries as
+  relative relocations, which are not supported); no text relocations; the
   dynamic relocations of the kinds above, their fields inside writable
   sections that are not executable;
 * **what the loader may not touch** (`ImageCheck.dynamicProblems`): no
@@ -726,7 +732,12 @@ The model:
   `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
   which the loader makes read-only after relocation and the model maps
   writable, meets none of our pieces nor any object symbol's extent (a
-  store there is to no object of the source).
+  store there is to no object of the source), checked only when a
+  program interpreter applies it: a static file's startup applies no
+  `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup
+  does, is refused by the reader for its `R_X86_64_IRELATIVE`
+  relocations); and `.dynamic`, whose `DT_DEBUG` value the loader
+  writes, meets none of our pieces (it is foreign).
 
 **The environment's return address.** In a dynamic link `main` is called
 by `__libc_start_call_main` in `libc.so.6` (measured: its return address

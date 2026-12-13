@@ -230,6 +230,11 @@ inductive Problem where
   (`PT_GNU_RELRO`, which the model maps writable) meets our pieces or an
   object symbol's extent (lane D). -/
   | relro (lo hi : Nat)
+  /-- The dynamic section `[lo, hi)` meets our pieces: the loader writes
+  in it (the `DT_DEBUG` entry's value, which glibc sets to its debugger
+  interface), so our bytes there would not be the file's once loaded
+  (PR 21's fourth review). -/
+  | dynSection (lo hi : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -263,6 +268,7 @@ instance : ToString Problem where
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
     | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object"
+    | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit ns =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
         "misaligned, outside one foreign data piece, not an object, overlapping, or a function outside foreign code)"
@@ -626,7 +632,11 @@ docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
 write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
 the file's once loaded; no dynamic symbol the executable defines lies in
 our pieces (a shared library binding to a definition of ours is not
-modelled); and the range the loader makes read-only after relocation
+modelled); the dynamic section, whose `DT_DEBUG` value the loader
+writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth
+review); and, when a dynamic loader runs (a `PT_INTERP`; PR 21's fourth
+review: a static file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
+the range the loader makes read-only after relocation
 (`PT_GNU_RELRO` from the page holding its start, which the model maps
 writable) meets none of our pieces
 nor any object symbol's extent, so a store there is to no object of the
@@ -638,7 +648,9 @@ def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
     (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
   (f.dynTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
   (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
-  ((f.segments.filter (·.type == Elf.PT_GNU_RELRO)).filterMap fun g =>
+  ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
+    if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
+  ((f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)).filterMap fun g =>
     -- The loader protects from the page holding `p_vaddr` (and up to
     -- the end's page boundary, below `hi`).
     let lo := g.vaddr / 4096 * 4096

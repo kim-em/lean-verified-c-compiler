@@ -4064,6 +4064,51 @@ MUTATIONS += [
          test=(DTESTS, "link_refusals")),
 ]
 
+# PR 21's fourth review (R4): the dynamic loader's tables, DT_RELACOUNT,
+# the dynamic section's DT_DEBUG write and RELRO in static files.
+MUTATIONS += [
+    dict(id="elf-relacount",
+         what="File.dynamicErrors: a nonzero DT_RELACOUNT (relative relocations the reader does not model) is accepted",
+         file=ELF,
+         hunks=[("  if f.dynamic.any (fun (t, v) => t == 0x6ffffff9 && v != 0) then", "  if false then")],
+         test=(ELFTESTS, "dyn_relacount")),
+    dict(id="elf-dyn-offset",
+         what="File.loadBacked: a dynamic table's file offset is not checked against its segment's mapping",
+         file=ELF,
+         hunks=[("      s.offset == g.offset + (s.addr - g.vaddr)", "      true")],
+         test=(ELFTESTS, "dyn_backed")),
+    dict(id="elf-dyn-alloc",
+         what="File.loadBacked: a dynamic table need not be allocated (the loader reads it by address, the reader by offset)",
+         file=ELF,
+         hunks=[("  s.alloc && !s.nobits && s.size > 0 &&\n    f.loads.any", "  !s.nobits && s.size > 0 &&\n    f.loads.any")],
+         test=(ELFTESTS, "dyn_backed")),
+    dict(id="elf-dynsym-backed",
+         what="File.dynamicErrors: DT_SYMTAB's section is matched by address only, not tied to its loaded bytes",
+         file=ELF,
+         hunks=[('  unless f.loadBacked st do throw', '  unless true do throw')],
+         test=(ELFTESTS, "dyn_backed")),
+    dict(id="elf-dynrela-backed",
+         what="File.dynamicErrors: DT_RELA's and DT_JMPREL's sections are matched by address only, not tied to their loaded bytes",
+         file=ELF,
+         hunks=[("      unless n == 0 || f.loadBacked s do", "      unless true do")],
+         test=(ELFTESTS, "dyn_backed")),
+    dict(id="img-dyn-section",
+         what="dynamicProblems: the dynamic section (whose DT_DEBUG value the loader writes) may hold our pieces",
+         file=IMGCHECK,
+         hunks=[("    if meetsOurs s.addr (s.addr + s.size) then some (.dynSection", "    if false then some (.dynSection")],
+         test=(ELFTESTS, "dyn_section_foreign")),
+    dict(id="img-relro-static",
+         what="dynamicProblems: PT_GNU_RELRO is checked in a static file, where no dynamic loader applies it",
+         file=IMGCHECK,
+         hunks=[("g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)", "g.type == Elf.PT_GNU_RELRO")],
+         test=(ELFTESTS, "dyn_relro_static")),
+    dict(id="img-relro-dynamic",
+         what="dynamicProblems: PT_GNU_RELRO is never checked",
+         file=IMGCHECK,
+         hunks=[("g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)", "g.type == Elf.PT_GNU_RELRO && false")],
+         test=(ELFTESTS, "dyn_relro_static")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

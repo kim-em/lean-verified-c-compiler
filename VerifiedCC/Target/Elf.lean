@@ -720,6 +720,16 @@ def dynRelocErrors : R Unit := do
       unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
 
+/-- A table the loader reads by address is the bytes the reader decodes
+from the section's file offset: the section is allocated, nonempty, has
+file contents, and lies in the file part of a loadable segment at the
+offset the segment maps it from (as `rawSection` checks of the sections
+it reads; PR 21's fourth review). -/
+def loadBacked (s : Section) : Bool :=
+  s.alloc && !s.nobits && s.size > 0 &&
+    f.loads.any fun g => g.vaddr ≤ s.addr && s.addr + s.size ≤ g.vaddr + g.filesz &&
+      s.offset == g.offset + (s.addr - g.vaddr)
+
 /-- **The dynamic linking information** (see the section documentation). -/
 def dynamicErrors : R Unit := do
   let interps := f.segments.filter (·.type == PT_INTERP)
@@ -735,10 +745,16 @@ def dynamicErrors : R Unit := do
   -- The loader reads the dynamic section where `PT_DYNAMIC` says.
   unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
     throw (.dynamic "PT_DYNAMIC is not the dynamic section")
+  unless f.loadBacked ds do throw (.dynamic "the dynamic section is not loaded from its file contents")
   for (t, _) in f.dynamic do
     unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
   for t in readTags do
     if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")
+  -- `DT_RELACOUNT`: the loader applies the first that many `DT_RELA`
+  -- entries as relative relocations, whatever their types; relative
+  -- relocations are not supported (PR 21's fourth review).
+  if f.dynamic.any (fun (t, v) => t == 0x6ffffff9 && v != 0) then
+    throw (.dynamic "DT_RELACOUNT is not 0: relative relocations are not supported")
   let flags := (f.tag 30).getD 0
   let flags1 := (f.tag 0x6ffffffb).getD 0
   unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
@@ -749,6 +765,10 @@ def dynamicErrors : R Unit := do
   let some strs := f.sections[st.link]? | throw (.dynamic "the dynamic symbol table has no string table")
   unless f.tag 6 == some st.addr && f.tag 11 == some 24 do throw (.dynamic "DT_SYMTAB is not the dynamic symbol table")
   unless f.tag 5 == some strs.addr && f.tag 10 == some strs.size do throw (.dynamic "DT_STRTAB is not its string table")
+  -- The loader reads the tables at their addresses, the reader at their
+  -- file offsets: the same bytes (PR 21's fourth review).
+  unless f.loadBacked st do throw (.dynamic "the dynamic symbol table is not loaded from its file contents")
+  unless f.loadBacked strs do throw (.dynamic "the dynamic string table is not loaded from its file contents")
   let named := (match f.tag 7, f.tag 8 with
     | some a, some n => [(a, n)] | _, _ => []) ++ (match f.tag 23, f.tag 2 with
     | some a, some n => [(a, n)] | _, _ => [])
@@ -758,6 +778,10 @@ def dynamicErrors : R Unit := do
     throw (.dynamic "DT_JMPREL needs DT_PLTRELSZ and DT_PLTREL = DT_RELA")
   for (a, n) in named do
     unless n == 0 || (f.dynRelaAt a n).length == 1 do throw (.dynamic s!"the relocation table at {hex a} is no dynamic relocation section")
+    for rs in f.dynRelaAt a n do
+      let some s := f.sections[rs.index]? | throw (.dynamic "a relocation section")
+      unless n == 0 || f.loadBacked s do
+        throw (.dynamic s!"the relocation table at {hex a} is not loaded from its file contents")
   if named.length == 2 && named.head? == named.tail.head? then throw (.dynamic "DT_RELA and DT_JMPREL name one table")
   for rs in f.dynRelocs do
     let some s := f.sections[rs.index]? | throw (.dynamic "a relocation section")

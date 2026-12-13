@@ -285,6 +285,18 @@ reject "compiled get-main.c with get:1, against the prototype get(void)" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# PR 21's fourth review: a static -nostdlib link with -z relro and an
+# unrelated gcc PIC object holding a const pointer in .data.rel.ro has a
+# PT_GNU_RELRO header that nothing applies (no program interpreter): the
+# image passes.
+gcc -c -O2 -fPIC -fno-asynchronous-unwind-tables "$src/relro.c" -o "$out/relro.o" \
+  && ld -static --emit-relocs -z relro "$out/start.o" "$out/get-main.o" "$out/get.o" "$out/relro.o" -o "$out/get-relro" \
+  && readelf -lW "$out/get-relro" | grep -q GNU_RELRO \
+  || fail "link get-main.c statically with -z relro and a .data.rel.ro object (with a PT_GNU_RELRO header)"
+if "$cc" --check-image="$out/get-relro" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err" \
+    && { "$out/get-relro"; [ $? -eq 7 ]; }; then
+  pass "a static image with PT_GNU_RELRO over an unrelated .data.rel.ro object passes (and returns 7)"
+else fail "the static -z relro image must pass and exit 7: $(head -3 "$out/err")"; fi
 # PR 21's third review: a/io.c and b/io.c share a basename; their unit
 # tags (CUnit.tagOf, from the resolved path: b/io.c is emitted as
 # ./b/io.c and checked as b/io.c) differ, so their static k and their
@@ -343,6 +355,19 @@ corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 d
 corrupt_from dynm dynm-code code main 1 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
 corrupt_from dynm dynm-interp secbyte .interp 1 \
   && reject "another program interpreter" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" checkd "$out/dynm-interp"
+# PR 21's fourth review: DT_RELACOUNT, and the loader's tables tied to
+# the bytes the reader decodes.
+corrupt_from dynm dynm-relacount dynadd 0x6ffffff9 1 \
+  && reject "a nonzero DT_RELACOUNT" "DT_RELACOUNT is not 0" checkd "$out/dynm-relacount"
+corrupt_from dynm dynm-relacount0 dynadd 0x6ffffff9 0 \
+  && { if checkd "$out/dynm-relacount0" 2>"$out/err"; then pass "DT_RELACOUNT 0 passes"
+       else fail "DT_RELACOUNT 0 must pass: $(head -3 "$out/err")"; fi; }
+corrupt_from dynm dynm-dynsym secunalloc .dynsym \
+  && reject ".dynsym at DT_SYMTAB's address but not allocated" "the dynamic symbol table is not loaded from its file contents" \
+    checkd "$out/dynm-dynsym"
+corrupt_from dynm dynm-dynstr secunalloc .dynstr \
+  && reject ".dynstr at DT_STRTAB's address but not allocated" "the dynamic string table is not loaded from its file contents" \
+    checkd "$out/dynm-dynstr"
 reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table defines main in our pieces" checkd "$out/dynm-export"
 corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
   && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
