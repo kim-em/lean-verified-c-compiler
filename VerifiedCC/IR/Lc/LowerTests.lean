@@ -222,6 +222,13 @@ function is a declaration, a defined one a function. -/
   | .error _ => ([], [], [], [])) =
   ([("s", true), ("t", false), ("h", false), ("main", false)], [("s", true), ("t", true)], ["h"], ["main"])
 
+/- An unused declaration is no symbol of the linked program (`C.unitSyms`
+leaves it out), so the lowering leaves it out of the unit's symbols too:
+block `i` of the startup memory is the same symbol for both. -/
+#guard (match lowerSrc "int unused(void); extern int gone; int used(void); int main(void) { return used(); }" with
+  | .ok u => u.syms.map fun r => (r.name, r.internal)
+  | .error _ => []) = [("used", false), ("main", false)]
+
 /-! ### The source predicates -/
 
 /- Outside the first slice: rejected with the slice's reasons. -/
@@ -235,10 +242,9 @@ call; six are accepted. -/
 
 /-! ### The programs of `tests/slice1` -/
 
-/-- The C semantics' symbols of a unit, as references. -/
+/-- The C semantics' symbols of a unit (`C.unitSyms`), as references. -/
 def cSyms (p : Ast.Program) : List (String × Bool) :=
-  p.globals.toList.map (fun g => (g.symbol, g.linkage != .external)) ++
-    p.functions.toList.map (fun f => (f.symbol, f.linkage != .external))
+  (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
 
 /-- Lower every accepted program (well formed, with the C symbols) and
 reject every rejected one; an exception fails the build. -/

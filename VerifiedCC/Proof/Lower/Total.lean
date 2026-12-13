@@ -131,7 +131,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     (h : Typed1.func Target.x86_64_linux P f b = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩ := h
   unfold Lower.func
   dsimp only
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
@@ -270,7 +270,7 @@ theorem total {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (
     simp only [Slice1.InSlice1, Frontend.Bounds1, Array.isEmpty_iff_size_eq_zero] at h1 h2
     simp only [sourceRejections, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2]
   unfold lower
-  simp only [he, ite_true]
+  simp only [he, ite_true, show Typed1.check p = true from h3]
   exact unit_ok h3
 
 /-- The success half of `Lower.total`. -/
