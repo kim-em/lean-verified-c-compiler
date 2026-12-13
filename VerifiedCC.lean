@@ -135,6 +135,7 @@ import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.ExprDone
 import VerifiedCC.Proof.Lower.ExprStuck
+import VerifiedCC.Proof.Lower.ExprDoneCond
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
