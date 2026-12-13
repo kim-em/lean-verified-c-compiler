@@ -21,6 +21,16 @@ import VerifiedCC.Proof.Emit.SeqDiv
   instruction, placed (`Placed`), runs to the next body position; if
   every end state of its `SeqWp` matches the source's next state, the
   pair is `SimAt`.
+* **Instruction code is instructions only** (`allI_instr`, `allI_divCore`),
+  so it spans executable code (`spans_of_instrs`).
+* **One-register instructions** (`simAt_write`, `match_after_dst`), and
+  the invariant between stores (`Inv`, `Inv.stored`, `Inv.regEffect`).
+* **The instructions**: `simAt_straight` (`mov`, `movx`, `alu`, `shift`,
+  `setcc` with register or immediate operands; `neg`, `not`),
+  `simAt_lea` (defined address), `simAt_div`; together `simAt_instr_body`
+  at body positions. Not covered: memory operands and `store` (the
+  environment's private bytes, and stores into callers' slots, which
+  `Rest.congr` does not allow), and the `EntryAt` and `ContAt` positions.
 -/
 
 set_option linter.unusedSimpArgs false
@@ -972,5 +982,36 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
     (seq_div hP (Inv.of_body hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
   exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch hb hdrop hterm⟩
+
+/-! ## The `instr` field at body positions -/
+
+/-- The instructions simulated at body positions: `Straight` ones, `lea`
+with a defined address, and `div`. -/
+def BodyInstr (E : ECtx) (a : Mx.Act) (i : Mx.Instr) : Prop :=
+  Straight i ∨ (∃ dst x, i = .lea dst x ∧ (Mx.addrOf E.FL a x).isSome) ∨
+    ∃ sg w q r x y, i = .div sg w q r x y
+
+/-- **The `instr` obligation at a body position**: a matched pair whose
+match is at a body position (not `EntryAt`, before the prologue, nor
+`ContAt`, after a call) and whose instruction is `BodyInstr` is `SimAt`,
+given that the activation's frame lies in the stack (`FrameIn`) and the
+innermost call in returns to foreign code (`EnvForeign`). -/
+theorem simAt_instr_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    (hM : Match E (.run s ctl h) (.run a (i :: is) term stk m))
+    (hnb : ∀ l k, ¬ EntryAt E s a l k stk ctl) (hnc : ∀ l k, ¬ ContAt E s a l k stk ctl)
+    (hin : FrameIn E a) (henv : EnvForeign E.I ctl) (hi : BodyInstr E a i) :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  obtain ⟨hdf, hmem, l, b, k, hb, hcode, hterm, -, hpos⟩ := hM
+  have hbody : BodyAt E s a l k stk ctl := by
+    rcases hpos with h1 | h2 | h3
+    · exact h1
+    · exact absurd h2 (hnb l k)
+    · exact absurd h3 (hnc l k)
+  have hdrop : b.body.drop k = i :: is := hcode.symm
+  rcases hi with hs | ⟨dst, x, rfl, hA⟩ | ⟨sg, w, q, r, x, y, rfl⟩
+  · exact simAt_straight hP hdf hmem hb hdrop hterm hbody hin henv hs
+  · exact simAt_lea hP hdf hmem hb hdrop hterm hbody hin henv hA
+  · exact simAt_div hP hdf hmem hb hdrop hterm hbody hin henv
 
 end VerifiedCC.Proof.Emit
