@@ -525,7 +525,7 @@ theorem callSeq_labels {c : Ctx} {x : Var} {tgt : Label} {args : List Expr} {cod
   intro d hd l hl
   have hd' : d ∈ (ca ++ argLoads c args.length ++ (if (c.fi.overhead + c.depth) % 16 = 0 then [] else
       [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat ((c.fi.overhead + c.depth) % 16)))))])) ∨
-      d = i64 (w := .W64) (.call (relTo tgt)) ∨
+      d = i64 (w := .W64) (.call (relTo tgt) false) ∨
       d ∈ ((if (c.fi.overhead + c.depth) % 16 = 0 then [] else shrink ((c.fi.overhead + c.depth) % 16)) ++ cx) := by
     simp only [List.mem_append, List.mem_singleton] at hd ⊢
     rcases hd with ((hd | hd) | hd) | hd

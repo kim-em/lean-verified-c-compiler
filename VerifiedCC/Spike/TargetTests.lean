@@ -2200,7 +2200,7 @@ section Rev24
 /-! ### The executable's extent (twenty-fourth review) -/
 
 /-- A NOP whose directive claims `2 ^ 64 - 1` bytes. -/
-def bigNop : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1)), size := 2 ^ 64 - 1 }
+def bigNop : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1) false), size := 2 ^ 64 - 1 }
 
 /-- A raw image whose code `[0x1000, 0x2000)` holds the external `g`'s
 label and one-byte stub at `0x1000`, then `bigNop` at `0x1001`, then a
@@ -2208,7 +2208,7 @@ one-byte NOP, which `bigNop`'s size wraps round to `0x1000`, the stub's
 address. -/
 def wrapStubImage : Image where
   exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 },
-    bigNop, nop1]⟩
+    bigNop, nop1], fun _ => none⟩
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun _ => False
   envRet := "env"
@@ -2276,12 +2276,12 @@ section Rev25
 
 /-- `jz missing`: a two-byte conditional jump to a label the executable
 does not have. -/
-def jzMissing : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.jcc .z "missing")), size := 2 }
+def jzMissing : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.jcc .z "missing") false), size := 2 }
 
 /-- A raw image whose code `[0x1000, 0x2000)` holds `jzMissing` at
 `0x1000` then a one-byte NOP. -/
 def missImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [jzMissing, nop1]⟩
+  exe := ⟨Int64.ofNat 0x1000, [jzMissing, nop1], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -2327,7 +2327,7 @@ theorem missJcc_not_loaded (s : MachineState) :
 /-- A raw image whose code `[2 ^ 47, 2 ^ 47 + 0x1000)`, at the first
 non-canonical address of 48-bit mode, holds a one-byte NOP. -/
 def highImage : Image where
-  exe := ⟨Int64.ofNat (2 ^ 47), [nop1]⟩
+  exe := ⟨Int64.ofNat (2 ^ 47), [nop1], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
