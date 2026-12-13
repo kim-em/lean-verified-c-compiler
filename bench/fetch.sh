@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # bench/fetch.sh: fetch the third-party benchmark inputs recorded in
 # tests/MANIFEST into the ignored cache directory, at their pinned
 # revisions, and verify every sha256 checksum. Refuses (exit 1) on any
 # mismatch. Nothing fetched is ever committed.
 #
-# Usage: bench/fetch.sh [--verify-only] [record ...]
-#   With no records, processes every record in tests/MANIFEST.
+# Usage: bench/fetch.sh [--verify-only] [--kind=bench|tool] [--] [record ...]
+#   With no records, processes every record of kind "bench" in
+#   tests/MANIFEST (the benchmark inputs). Records of kind "tool"
+#   (Cerberus's licence files) are processed only when named.
 #   --verify-only: no network; only check what is already in the cache.
+#   --kind=K: refuse unless every named record is of kind K (bench/run.sh
+#   verifies the records its workloads use with --verify-only --kind=bench).
 #
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
 #   offline manifest)
+#
+# Every record directory $BENCH_CACHE/<record> must be a real directory,
+# not a symlink (refused); $BENCH_CACHE itself may be a symlink.
 #
 # Safety: downloads go to a fresh temporary directory and are moved into
 # place only after their checksum matches. Archives are listed first and
@@ -28,15 +35,21 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 manifest=${BENCH_MANIFEST:-"$repo/tests/MANIFEST"}
 cache=${BENCH_CACHE:-"$repo/.cache/bench"}
 verify_only=0
+need_kind=
 want=()
 
+opts=1
 for a in "$@"; do
-  case "$a" in
-    --verify-only) verify_only=1 ;;
-    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
-    *) want+=("$a") ;;
-  esac
+  if ((opts)); then
+    case "$a" in
+      --) opts=0; continue ;;
+      --verify-only) verify_only=1; continue ;;
+      --kind=bench|--kind=tool) need_kind=${a#--kind=}; continue ;;
+      -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
+      -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
+    esac
+  fi
+  want+=("$a")
 done
 
 die() { echo "fetch.sh: error: $*" >&2; exit 1; }
@@ -109,6 +122,13 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   done
   echo "[$name]"
   local dir="$cache/$name"
+  # A record's directory must be a real directory in the cache, never a
+  # symlink (twenty-third review): the scan below for unlisted files does
+  # not follow a symlinked record root, so a stray file in its target
+  # would go unseen. bench/run.py attributes a file reached through, or
+  # lying inside the target of, such a link to the record, so using it is
+  # refused here.
+  [[ -L "$dir" ]] && die "$name: record directory $dir is a symlink (refusing; replace it with a real directory)"
   mkdir -p -- "$dir"
   local f sha dest url
   for f in "${fetches[@]}"; do
@@ -197,11 +217,22 @@ parsed=$(awk '
 if grep -q $'^ERR\t' <<<"$parsed"; then die "tests/MANIFEST: $(grep $'^ERR\t' <<<"$parsed" | cut -f2-)"; fi
 
 mapfile -t records < <(cut -f1 <<<"$parsed" | awk '!seen[$0]++')
+# Every record has exactly one kind, bench or tool.
+declare -A kind_of=()
+for r in "${records[@]}"; do
+  k=$(awk -F'\t' -v r="$r" '$1 == r && $2 == "kind" { print $3 }' <<<"$parsed")
+  [[ "$k" == bench || "$k" == tool ]] || die "tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'"
+  kind_of["$r"]=$k
+done
 if ((${#want[@]})); then
   for w in "${want[@]}"; do
-    printf '%s\n' "${records[@]}" | grep -qxF -- "$w" || die "no record [$w] in tests/MANIFEST"
+    [[ -n "${kind_of[$w]:-}" ]] || die "no record [$w] in tests/MANIFEST"
+    [[ -z "$need_kind" || "${kind_of[$w]}" == "$need_kind" ]] \
+      || die "kind mismatch: record [$w] is 'kind: ${kind_of[$w]}', not 'kind: $need_kind' (refusing)"
   done
   records=("${want[@]}")
+else
+  mapfile -t records < <(awk -F'\t' -v k="${need_kind:-bench}" '$2 == "kind" && $3 == k { print $1 }' <<<"$parsed")
 fi
 
 for r in "${records[@]}"; do

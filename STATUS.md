@@ -10,9 +10,10 @@
   is set up (`docs/BENCHMARKS.md`, *Nightly runs*). The human waived the
   parity recheck of the performance thresholds (ledger decision 5).
 
-Milestone 2 (the memory-bridge spike) is in progress on branch
-`m2-spike`: constprop and the memory bridge are proved; the code
-generator to Kraken x86-64 is being proved.
+Milestone 2 (the memory-bridge spike) is proved end to end down to Kraken
+x86-64 (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`) and is in
+review in PR #6, which waits for the human (it adds the draft
+`docs/TARGET-SEMANTICS.md` and the definitions it describes).
 
 ## Available
 
@@ -36,12 +37,22 @@ generator to Kraken x86-64 is being proved.
 
 ## Waiting on
 
-- Kraken: branch `bump/v4.37.0-rc2` of `kim-em/kraken` does not exist yet.
-  Needed for milestone 2.
+- Kraken: scalar SSE instructions (`addsd`, `mulsd`, `divsd`, GPR/XMM
+  moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-x86-64-asm`
+  milestone 3 (kim-em/lean-x86-64-asm#6), for floating point at the target
+  (the floats slice). The
+  branch itself is pinned and in use (commit `75260379`).
+- `lean-x86-float`: the C (Annex F) view of binary64 operations, in
+  particular which NaN results `0.0 / 0.0` and NaN operands permit, and an
+  evaluation function for constant folding (kim-em/lean-x86-float#6). Until
+  then the spike's NaN-bits item uses a toy float model (`nanFM`) and is
+  blocked on checking the folded NaN against the C view.
 - `lean-c-frontend`: elaborated AST and `WellTyped` (its milestones 5 and
   6), for milestone 3.
-- `lean-x86-64-asm`: instructions, program structure, frames and calls
-  (its milestones 3–5), for milestone 3.
+- `lean-x86-64-asm`: frames and calls (its milestone 5,
+  kim-em/lean-x86-64-asm#5), for milestone 3. Its milestones 3 and 4
+  (instructions and encoding, program structure, code and link models) are
+  on its `main`.
 
 
 ## Notes for consumers

@@ -1,0 +1,1164 @@
+"""Mutation checks of the semantics' regression tests (PLAN.md,
+*Validation*: mutation testing of the semantics and the target lifting).
+
+Each mutation is a small textual change to a definition of the source
+semantics (`VerifiedCC/Spike/Mem.lean`, `Lang.lean`) or of the target
+lifting (`VerifiedCC/Target/X64.lean`, `Lift.lean`), paired with the regression test
+that must reject it. For each mutation the script copies the repository
+(its tracked and untracked-but-not-ignored files, and `.lake`) to a
+scratch directory, applies the change there, runs `lake build` of the
+test's module, and reports
+
+* `KILLED`   the build fails with an error inside the named test;
+* `ELSEWHERE` the build fails, but not in the named test (a proof or
+  another declaration rejects the mutant first, so the named test is
+  either not reached or still passes);
+* `SURVIVED` the build succeeds;
+* `NOPATCH`  the text to replace does not occur exactly once (the
+  definition has changed; update the mutation);
+* `COPYFAIL` the scratch copy could not be made of private files (see
+  copy_private);
+* `NOSPAN`   the named test's span cannot be determined (see decl_span;
+  normally refused as a setup error before the mutants run).
+
+The copies never share files with the working tree or each other:
+symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
+through as real files, so no mutant's build writes outside its scratch
+directory; a dangling or cyclic symlink is refused (exit 2).
+
+A test's span (decl_span) runs from its declaration to the next line that
+starts a top-level command: any non-continuation line in column 0, or an
+indented line starting with a command-only keyword (Lean ignores
+indentation between commands). A named test that is missing, declared
+twice, or whose span contains an indented line that may or may not start
+a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`) is a setup
+error (exit 2) before any mutant is built.
+
+Only `KILLED` passes. With `--full`, the script then also runs a full
+`lake build` of the mutant and lists the other files (proofs, other
+tests) with errors, so that one sees what else rejects it. The working
+tree is never modified. Before the
+mutations, the unmutated copy must build every test module (`BASELINE`).
+
+Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [ID...]
+(see scripts/mutation-check.sh). The mutations are documented in
+docs/design/MUTATIONS.md.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+MEM = "VerifiedCC/Spike/Mem.lean"
+LANG = "VerifiedCC/Spike/Lang.lean"
+X64 = "VerifiedCC/Target/X64.lean"
+SEMTESTS = "VerifiedCC/Spike/SemTests.lean"
+GUARD = "VerifiedCC/Spike/CodegenProof/Guard.lean"
+TGTTESTS = "VerifiedCC/Spike/TargetTests.lean"
+
+# Each mutation: an identifier, what it breaks, the file, the hunks
+# (old, new) replaced (each `old` must occur exactly once), and the test
+# (file, declaration) that must reject it. Patterns are short and
+# distinctive so that unrelated edits to the files do not disturb them.
+MUTATIONS = [
+    dict(id="mem-align",
+         what="placement: blocks need no alignment (blockAlign 8 -> 1)",
+         file=MEM,
+         hunks=[("def blockAlign : Nat := 8", "def blockAlign : Nat := 1")],
+         test=(SEMTESTS, "one_byte_no_alias")),
+    dict(id="mem-nowrap",
+         what="placement: a block may run past the end of the address space",
+         file=MEM,
+         hunks=[("pl b + blk.size < 2 ^ 64", "pl b + blk.size < 2 ^ 65"),
+                ("a + blk.size < 2 ^ 64 ∧", "a + blk.size < 2 ^ 65 ∧")],
+         test=(SEMTESTS, "huge_unplaceable")),
+    dict(id="mem-nonzero",
+         what="placement: a block may be at address 0",
+         file=MEM,
+         hunks=[("0 < pl b ∧", "0 ≤ pl b ∧"), ("0 < a ∧ a + blk.size", "0 ≤ a ∧ a + blk.size")],
+         test=(SEMTESTS, "no_block_at_zero")),
+    dict(id="mem-lifetime",
+         what="placement: a dead block constrains no block, even one alive with it",
+         file=MEM,
+         hunks=[("  | some d => b₁.born < d", "  | some d => b₁.born < d ∧ False")],
+         test=(SEMTESTS, "dead_block_constrains")),
+    dict(id="mem-constraints",
+         what="placement: recorded comparisons do not constrain it",
+         file=MEM,
+         hunks=[("∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq",
+                 "∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq ∨ True")],
+         test=(SEMTESTS, "observed_eq_constrains")),
+    dict(id="mem-observe",
+         what="observe: a comparison's outcome is not recorded",
+         file=MEM,
+         hunks=[("{ m with constraints := ⟨p, q, r⟩ :: m.constraints }",
+                 "{ m with constraints := m.constraints }")],
+         test=(SEMTESTS, "observed_eq_constrains")),
+    dict(id="lang-scope",
+         what="Step.scope: no placement premise (an unplaceable object is allocated)",
+         file=LANG,
+         hunks=[("0 < n → (∃ pl, Mem.Consistent (m.alloc n).1 pl) →\n      Step (.run (.scope",
+                 "0 < n → (∃ pl, Mem.Consistent (m.alloc n).1 pl) ∨ True →\n      Step (.run (.scope")],
+         test=(SEMTESTS, "huge_scope_only_ub")),
+    dict(id="lang-readok",
+         what="ReadOK: an environment read need not see the source's byte",
+         file=LANG,
+         hunks=[("(intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) ∧",
+                 "(intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none ∨ True) ∧")],
+         test=(SEMTESTS, "env_read_sees_byte")),
+    dict(id="mem-commit",
+         what="commit: the pick of an ambiguous pointer is not recorded",
+         file=MEM,
+         hunks=[("{ m with ambChoice := fun j => if j = i then some second else m.ambChoice j } else m",
+                 "{ m with ambChoice := fun j => m.ambChoice j } else m")],
+         test=(SEMTESTS, "amb_copy_sub_only_ub")),
+    dict(id="mem-bumpamb",
+         what="bumpAmb: casts do not get fresh ambiguity identifiers",
+         file=MEM,
+         hunks=[("{ m with ambNext := m.ambNext + 1 }",
+                 "{ m with ambNext := m.ambNext }")],
+         test=(SEMTESTS, "amb_recast_sub")),
+    dict(id="lang-ret-order",
+         what="Step.retTop: the activation's objects die before the value is converted",
+         file=LANG,
+         hunks=[("ToAbi m [v] m₁ [i] → Step (.run (.ret e) k env stk m) none (.ret (.int i) stk (freeAll m₁ k.scopes))",
+                 "ToAbi (freeAll m k.scopes) [v] m₁ [i] → Step (.run (.ret e) k env stk m) none (.ret (.int i) stk m₁)")],
+         test=(SEMTESTS, "ret_local_top")),
+    dict(id="x64-stackop",
+         what="StackOp: operations that access memory away from their operands (movs, stos) "
+              "count as stack accesses (non-stack guard faults allowed; review 15)",
+         file=X64,
+         hunks=[("  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a\n  | none => False",
+                 "  | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a\n  | none => True")],
+         test=(TGTTESTS, "nonOperand_not_stackInstr")),
+    dict(id="x64-onstack",
+         what="OnStack: any base register is the stack (mov rax, [rbx] faults allowed)",
+         file=X64,
+         hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base ≠ none\n")],
+         test=(GUARD, "load_guard_stuck")),
+    dict(id="x64-call-explicit",
+         what="ImplicitStackFault: any fault of call counts (the load of [rax] too)",
+         file=X64,
+         hunks=[("| .regular _ _ (.call _), .noWrite span => span.lower.val = (rsp.toBitVec - 8).toNat",
+                 "| .regular _ _ (.call _), _ => True")],
+         test=(GUARD, "callMem_load_stuck")),
+    dict(id="x64-ret-implicit",
+         what="ImplicitStackFault: no ret case (review 6)",
+         file=X64,
+         hunks=[("  | .regular _ _ .ret, .noRead span => span.lower.val = rsp.toNat\n", "")],
+         test=(GUARD, "ret32_load_guard")),
+    dict(id="x64-pop-addr",
+         what="ImplicitStackFault: any pop fault counts (the store of pop [m] too)",
+         file=X64,
+         hunks=[("| .regular _ _ (.pop _), .noRead span => span.lower.val = rsp.toNat",
+                 "| .regular _ _ (.pop _), _ => True")],
+         test=(TGTTESTS, "popMem_store_not_stack")),
+    dict(id="x64-push-addr",
+         what="ImplicitStackFault: any push fault counts (the load of push [m] too)",
+         file=X64,
+         hunks=[("| .regular _ w (.push _), .noWrite span => span.lower.val = (rsp.toBitVec - w.bytesv).toNat",
+                 "| .regular _ _ (.push _), _ => True")],
+         test=(TGTTESTS, "pushMem_load_not_stack")),
+    dict(id="x64-first-unmapped",
+         what="GuardFault: any unmapped byte of the access in the guard, not the first",
+         file=X64,
+         hunks=[("(∀ b, span.lower.val ≤ b → b < a → (byte m b).isSome)",
+                 "(∀ b, span.lower.val ≤ b → b < span.lower.val → (byte m b).isSome)")],
+         test=(GUARD, "load_below_guard_stuck")),
+    dict(id="x64-guard-lo",
+         what="GuardFault: no lower bound (an unmapped byte below the guard counts)",
+         file=X64,
+         hunks=[("I.guardLo ≤ a ∧ a < I.stackLo", "0 ≤ a ∧ a < I.stackLo")],
+         test=(TGTTESTS, "unmapped_below_guard")),
+    dict(id="x64-fault-kind",
+         what="GuardFault: every fault kind is permitted (not only refused reads and writes)",
+         file=X64,
+         hunks=[("FirstUnmappedInGuard I m span\n  | _ => False",
+                 "FirstUnmappedInGuard I m span\n  | _ => True")],
+         test=(TGTTESTS, "only_unmapped_faults")),
+    dict(id="x64-exec-hi",
+         what="Image.canExec: no upper bound on executable spans",
+         file=X64,
+         hunks=[("span.upper.toBitVec.toNat ≤ I.codeHi", "span.upper.toBitVec.toNat < 2 ^ 64")],
+         test=(TGTTESTS, "exec_refuses_past_codeHi")),
+    dict(id="x64-exec-wrap",
+         what="Image.canExec: an executable span may wrap around the address space",
+         file=X64,
+         hunks=[("span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧",
+                 "0 ≤ span.upper.toBitVec.toNat ∧")],
+         test=(TGTTESTS, "exec_refuses_wrap")),
+]
+
+# --- Seventh review, target side (kept in a block of its own) ---
+LIFT = "VerifiedCC/Target/Lift.lean"
+MUTATIONS += [
+    dict(id="x64-callmem-stack",
+         what="StackOp: no memory forms of call/jmp (call [rsp - 8] into the guard stuck; review 7)",
+         file=X64,
+         hunks=[("  | .call t => some (RelRegOrMem.addrs t)\n  | .jmp t => some (RelRegOrMem.addrs t)\n",
+                 "  | .call t => if RelRegOrMem.addrs t = [] then some [] else none\n  | .jmp _ => some []\n")],
+         test=(GUARD, "callRsp_load_guard")),
+    dict(id="x64-jmpmem-stack",
+         what="StackOp: no memory form of jmp (jmp [rsp + 8] not a stack access; review 7)",
+         file=X64,
+         hunks=[("  | .jmp t => some (RelRegOrMem.addrs t)\n", "  | .jmp _ => some []\n")],
+         test=(TGTTESTS, "jmpRsp_stackInstr")),
+    dict(id="x64-extcall-slot",
+         what="Step.extCall: no mapped return slot needed; the premise saving the return "
+              "address becomes `True`, keeping the constructor's arity (reviews 7, 12)",
+         file=X64,
+         hunks=[("      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →\n", "      True →\n")],
+         test=(TGTTESTS, "extCall_needs_return_slot")),
+    dict(id="lift-one-choice",
+         what="Out.undefined: only the choice from_hash 0, not every choice (review 7)",
+         file=LIFT,
+         hunks=[("Out P (ret a) o → Out P (.undefined ret) o",
+                 "Out P (ret (NondetSupportingType.from_hash 0)) o → Out P (.undefined ret) o"),
+                ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
+                ("exact he a)", "exact he _)")],
+         test=(TGTTESTS, "undefined_all_choices")),
+]
+
+# --- Eighth review, source side ---
+MUTATIONS += [
+    dict(id="mem-ptrwhole",
+         what="Decode: a whole pointer may also be reloaded as a fresh integer-to-pointer cast "
+              "(review 8; since review 12 `ptrWhole` is kept and the premise of `ptrInts` "
+              "weakened in place, keeping the arity)",
+         file=MEM,
+         hunks=[("| ptrInts {bs m' ints p} : wholePtr bs = none → RevealFrags",
+                 "| ptrInts {bs m' ints p} : (wholePtr bs = none ∨ True) → RevealFrags")],
+         test=(SEMTESTS, "held_reload_sub_only_ub")),
+]
+
+# --- Eighth review, target side ---
+MUTATIONS += [
+    dict(id="x64-extret-reload",
+         what="Step.extRet: resume at the address in the slot after the environment's writes, "
+              "not the one saved at the call (review 8)",
+         file=X64,
+         # Since review 22 extRet has no slot premise: the mutant resumes at the
+         # slot's value when the slot is mapped (same binders and premises).
+         hunks=[("        (.run ⟨d', Int64.ofBitVec ra⟩ ctl)",
+                 "        (.run ⟨d', Int64.ofBitVec ((load64 m' sv.rsp.toNat).getD ra)⟩ ctl)")],
+         test=(TGTTESTS, "extRet_resumes_saved")),
+]
+
+# --- Ninth review, source side ---
+MUTATIONS += [
+    dict(id="lang-call-indet",
+         what="Step.call: an indeterminate argument may be passed into the unit (review 9; "
+              "the premise is weakened to `∀ v ∈ vs, True`, keeping the arity, review 12)",
+         file=LANG,
+         hunks=[("      vs.length = fn.params.length → (∀ v ∈ vs, ¬ v.Indet) →\n",
+                 "      vs.length = fn.params.length → (∀ v ∈ vs, True) →\n")],
+         test=(SEMTESTS, "call_undef_arg_only_ub")),
+    dict(id="lang-ret-indet",
+         what="Step.ret: an indeterminate result may be returned into the unit (review 9; "
+              "the premise is weakened to `True`, keeping the arity, review 12)",
+         file=LANG,
+         hunks=[("      ¬ v.Indet → Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))",
+                 "      True → Step (.run (.ret e) k env stk m) none (.ret v stk (freeAll m k.scopes))")],
+         test=(SEMTESTS, "ret_mixed_only_ub")),
+]
+
+# --- Ninth review, target side ---
+MUTATIONS += [
+    dict(id="x64-extcall-above-top",
+         what="Step.extCall: accept a return slot above `top` (mapped data), so the free stack "
+              "of the environment's return reaches above the stack; the premise becomes `True`, "
+              "keeping the constructor's arity (reviews 9, 12)",
+         file=X64,
+         hunks=[("      I.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.top →\n",
+                 "      I.stackLo ≤ s.data.regs.rsp.toNat → True →\n")],
+         test=(TGTTESTS, "extCall_needs_stack_slot")),
+]
+
+# --- Tenth review, target side ---
+MUTATIONS += [
+    dict(id="lift-read-unchecked",
+         what="Out.readOk: the read permission premise becomes `True`, so a refused read may "
+              "still continue (arity kept; Out.exists passes `trivial`) (reviews 10, 12)",
+         file=LIFT,
+         hunks=[("| readOk {span ok o} : P.read span → Out P (ok ()) o →",
+                 "| readOk {span ok o} : True → Out P (ok ()) o →"),
+                ("exact ⟨o, .readOk h ho⟩", "exact ⟨o, .readOk trivial ho⟩")],
+         test=(TGTTESTS, "read_refused")),
+    dict(id="lift-write-unchecked",
+         what="Out.writeOk: the write permission premise becomes `True`, so a refused write may "
+              "still continue (arity kept; Out.exists passes `trivial`) (reviews 10, 12)",
+         file=LIFT,
+         hunks=[("| writeOk {span ok o} : P.write span → Out P (ok ()) o →",
+                 "| writeOk {span ok o} : True → Out P (ok ()) o →"),
+                ("exact ⟨o, .writeOk h ho⟩", "exact ⟨o, .writeOk trivial ho⟩")],
+         test=(TGTTESTS, "write_refused")),
+]
+
+# --- Tenth review, source side ---
+PROGRESS = "VerifiedCC/Spike/Progress.lean"
+MUTATIONS += [
+    dict(id="lang-ptrcond-ub",
+         what="Mem.ptrTruth: branching on a pointer to a live object is undefined (review 10)",
+         file=LANG,
+         hunks=[("  | .blk b _ => if m.aliveB b then some true else none\n", "  | .blk b _ => none\n")],
+         test=(SEMTESTS, "ite_live_ptr_only_true")),
+    dict(id="lang-ptrcond-dangling",
+         what="Mem.ptrTruth: a pointer to a dead object is true, not undefined (review 10)",
+         file=LANG,
+         hunks=[("  | .blk b _ => if m.aliveB b then some true else none\n", "  | .blk b _ => some true\n")],
+         test=(SEMTESTS, "loop_dangling_ptr_only_ub")),
+    dict(id="lang-ptrcond-null",
+         what="Mem.ptrTruth: the null pointer is true (review 10)",
+         file=LANG,
+         hunks=[("  | .addr a => some (a != 0)", "  | .addr a => some true")],
+         test=(SEMTESTS, "ite_null_only_false")),
+    dict(id="lang-scope-zero",
+         what="MemOpUndefined: a zero-size scope is not UB, so it is stuck (review 10; "
+              "since review 12 the disjunct `n = 0` becomes `n = 0 ∧ False`, keeping the shape)",
+         file=LANG,
+         hunks=[("  | .scope _ n _, _, m => n = 0 ∨ ¬ ∃ pl", "  | .scope _ n _, _, m => (n = 0 ∧ False) ∨ ¬ ∃ pl")],
+         test=(SEMTESTS, "scope_zero_only_ub")),
+    dict(id="lang-no-retout-ub",
+         what="Step.retOutUB disabled (premise `∧ False`, keeping the arity; review 12): a value "
+              "that cannot be handed to the environment is stuck, not UB (review 10: caught by "
+              "source progress)",
+         file=LANG,
+         hunks=[("      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) → Step (.ret v stk m) none .wrong\n",
+                 "      (¬ ∃ m₁ i, ToAbi m [v] m₁ [i]) ∧ False → Step (.ret v stk m) none .wrong\n")],
+         test=(PROGRESS, "progress")),
+]
+
+# --- Eleventh review, target side ---
+MUTATIONS += [
+    dict(id="tgt-fetch-wrapped",
+         what="Fetch: a directive's extent is computed modulo 2^64, so a NOP of size 2^64 "
+              "passes and Step.exec takes Kraken's self-loop (review 11)",
+         file=X64,
+         hunks=[("pc.toBitVec.toNat + d.size ≤ I.codeHi",
+                 "(pc + Int64.ofNat d.size).toBitVec.toNat ≤ I.codeHi")],
+         test=(TGTTESTS, "wrapNop_no_step")),
+    dict(id="lift-exec-unchecked",
+         what="Out.execOk: the exec permission premise becomes `True`, so a refused fetch may "
+              "still continue (arity kept; Out.exists passes `trivial`) (reviews 11, 12)",
+         file=LIFT,
+         hunks=[("| execOk {span ok o} : P.exec span → Out P (ok ()) o →",
+                 "| execOk {span ok o} : True → Out P (ok ()) o →"),
+                ("exact ⟨o, .execOk h ho⟩", "exact ⟨o, .execOk trivial ho⟩")],
+         test=(TGTTESTS, "exec_refused")),
+]
+
+# --- Twelfth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-fetch-instr-unsized",
+         what="Fetch: an instruction at pc need not be sized (only some directive there), so a "
+              "zero-size jmp before a sized NOP is fetched and Step.exec takes Kraken's "
+              "self-loop (review 12)",
+         file=X64,
+         hunks=[("∀ i, d.directive = .instr i → 0 < d.size) ∧",
+                 "∀ i, d.directive = .instr i → True) ∧")],
+         test=(TGTTESTS, "jmp0_no_step")),
+]
+
+# --- Thirteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-fetch-any-sized",
+         what="Fetch: the sized directive at pc need not be an instruction, so a one-byte "
+              "label before a NOP is fetched and Step.exec steps silently from the label to "
+              "the NOP (review 13)",
+         file=X64,
+         hunks=[("(∃ i, d.directive = .instr i) ∧ 0 < d.size) ∧",
+                 "True ∧ 0 < d.size) ∧")],
+         test=(TGTTESTS, "sizedLabel_no_step")),
+]
+
+# --- Fourteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-read-granted",
+         what="Image.perms: every read is granted, whatever the mapping (`read _ := True`, keeping "
+              "the field), so a load from the guard goes on to Kraken's unmapped-load fault (review 14)",
+         file=X64,
+         hunks=[("  read := SpanMapped m\n", "  read _ := True\n")],
+         test=(TGTTESTS, "guardRead_denied")),
+    dict(id="tgt-read-granted-code",
+         what="Image.perms: every read is granted, so a read of the code is no longer refused "
+              "(the same change as tgt-read-granted; review 14)",
+         file=X64,
+         hunks=[("  read := SpanMapped m\n", "  read _ := True\n")],
+         test=(TGTTESTS, "codeRead_denied")),
+    dict(id="tgt-write-granted",
+         what="Image.perms: every write is granted, whatever the mapping (`write _ := True`), so a "
+              "push into the guard ends in Kraken's unmapped-store fault, which is no guard fault: "
+              "stack exhaustion is no longer witnessed (review 14)",
+         file=X64,
+         hunks=[("  write := SpanMapped m\n", "  write _ := True\n")],
+         test=(TGTTESTS, "pushGuard_faults")),
+]
+
+# --- Fifteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-movzx-stack",
+         what="Operation.memOperands: movzx accesses memory away from its operands (`none`), so "
+              "movzx rax, byte [rsp - 8] into the guard is stuck instead of faulting (review 15)",
+         file=X64,
+         hunks=[("  | .movzx d m => some (RegOrMem.addrs d ++ RegOrMem.addrs m)\n", "  | .movzx _ _ => none\n")],
+         test=(TGTTESTS, "movzxGuard_faults")),
+    dict(id="tgt-arith-stack",
+         what="Operation.memOperands: the two-operand arithmetic and logic operations (add, adc, "
+              "sub, sbb, and, or, xor) access memory away from their operands (`none`), so "
+              "add [rsp - 8], rax into the guard is stuck (review 15)",
+         file=X64,
+         hunks=[("  | .add d o | .adc d o | .sub d o | .sbb d o | .and d o | .or d o | .xor d o =>\n"
+                 "      some (RegOrMem.addrs d ++ Operand.addrs o)\n",
+                 "  | .add _ _ | .adc _ _ | .sub _ _ | .sbb _ _ | .and _ _ | .or _ _ | .xor _ _ =>\n"
+                 "      none\n")],
+         test=(TGTTESTS, "addGuard_faults")),
+    dict(id="tgt-onstack-movzx",
+         what="OnStack: any base register is the stack, so movzx rax, byte [rbx] with rbx in the "
+              "guard faults instead of being stuck (review 15)",
+         file=X64,
+         hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base ≠ none\n")],
+         test=(TGTTESTS, "movzxRbx_stuck")),
+    dict(id="tgt-btc-stack",
+         what="Operation.offsetReg: btc [m], r has no word-offset register, so it counts as "
+              "accessing m itself, a stack access whatever r (review 15; since review 18 the "
+              "word offset is in Operation.offsetReg, not a none in Operation.memOperands)",
+         file=X64,
+         hunks=[("  | .btc (.mem _) (.regOrMem (.reg x)) => some x\n",
+                 "  | .btc (.mem _) (.regOrMem (.reg x)) => none\n")],
+         test=(TGTTESTS, "nonOperand_not_stackInstr")),
+    dict(id="tgt-lea-stack",
+         what="Operation.memOperands: lea and prefetch access the memory at their address, so "
+              "lea rax, [rsp] counts as a stack access (review 15)",
+         file=X64,
+         hunks=[("  | .lea _ _ | .prefetch _ _ => some []\n", "  | .lea _ a | .prefetch _ a => some [a]\n")],
+         test=(TGTTESTS, "nonOperand_not_stackInstr")),
+]
+
+# --- Sixteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-narrow-stack",
+         what="StackAddr: only the 64-bit address size keeps the stack address, so "
+              "movzx rax, byte [esp - 8] with rsp at stackLo is stuck instead of faulting (review 16)",
+         file=X64,
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p ∧ aw = .W64\n")],
+         test=(TGTTESTS, "movzxEspGuard_faults")),
+    dict(id="tgt-narrow-trunc",
+         what="StackAddr: the address is ignored, so movzx rax, byte [esp - 8] whose truncated "
+              "address is in the guard but whose full rsp - 8 is elsewhere faults (review 16)",
+         file=X64,
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n", "  aw = aw\n")],
+         test=(TGTTESTS, "movzxEspMoved_stuck")),
+    dict(id="tgt-pop-regs",
+         what="Operation.accessRegs: pop addresses its destination with rsp before the increment "
+              "(review 16)",
+         file=X64,
+         hunks=[("  | .pop _ => r.set64 .rsp (r.get64 .rsp + w.bytesv)\n",
+                 "  | .pop _ => r.set64 .rsp (r.get64 .rsp)\n")],
+         test=(TGTTESTS, "popEsp_accessRegs")),
+    dict(id="tgt-shl-onechoice",
+         what="Out.undefined: only the choice from_hash 0 (the hunks of lift-one-choice), so "
+              "Step.exec from shl rax, 1 reaches one value of the adjust flag (review 16)",
+         file=LIFT,
+         hunks=[("Out P (ret a) o → Out P (.undefined ret) o",
+                 "Out P (ret (NondetSupportingType.from_hash 0)) o → Out P (.undefined ret) o"),
+                ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
+                ("exact he a)", "exact he _)")],
+         test=(TGTTESTS, "shl_af_both")),
+]
+
+# --- Seventeenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-idx-syntactic",
+         what="OnStack: an indexed operand is never on the stack (the syntactic rule before review "
+              "17), so movzx rax, byte [rsp + rcx*8 - 8] with rcx = 0 into the guard is stuck",
+         file=X64,
+         hunks=[(":= a.base = some (.reg .rsp)\n", ":= a.base = some (.reg .rsp) ∧ a.idx = none\n")],
+         test=(TGTTESTS, "movzxIdxGuard_faults")),
+    dict(id="tgt-idx-ignored",
+         what="StackAddr: compares with the 64-bit address of the operand with its index, so "
+              "movzx rax, byte [rsp + rcx*8 - 8] with rcx = -1, whose address is in the guard but "
+              "is not rsp - 8, faults (review 17)",
+         file=X64,
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := a.idx } r p\n")],
+         test=(TGTTESTS, "movzxIdxMoved_fails")),
+    dict(id="tgt-hw-as-fault",
+         what="Step.hwFault: a hardware fault that is no permitted exhaustion steps to fault, so a "
+              "divide error counts as stack exhaustion (review 17)",
+         file=X64,
+         hunks=[("      Step I (.run s ctl) none (.failHw s f)\n", "      Step I (.run s ctl) none .fault\n")],
+         test=(TGTTESTS, "divZero_failHw")),
+    dict(id="tgt-hw-any",
+         what="Step.hwFault: no side condition (`True`), so a permitted guard fault may also be "
+              "recorded as a failure, and an exhausting stack access may be stuck (review 17)",
+         file=X64,
+         hunks=[("      ¬ (GuardFault I s.data.dmem f ∧ StackFaultAt I s.pc s.data.regs f) →\n",
+                 "      True →\n")],
+         test=(TGTTESTS, "movzxIdxGuard_faults")),
+    dict(id="tgt-unimpl-as-hw",
+         what="Step.unimpl: an unimplemented outcome is recorded as the hardware fault failHw s "
+              ".divide, not apart (review 17)",
+         file=X64,
+         hunks=[("      Step I (.run s ctl) none (.unsupported s msg)\n",
+                 "      Step I (.run s ctl) none (.failHw s .divide)\n")],
+         test=(TGTTESTS, "unimpl_unsupported")),
+    dict(id="tgt-failed-final",
+         what="lts.final: the failed states are final, so a divide error terminates normally "
+              "(review 17)",
+         file=X64,
+         hunks=[("  final := fun | .wait _ [] => True | _ => False\n",
+                 "  final := fun | .wait _ [] => True | .failHw _ _ => True | _ => False\n")],
+         test=(TGTTESTS, "failed_stuck")),
+]
+
+# --- Eighteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-btc-none",
+         what="Operation.memOperands: btc [m], r accesses memory away from its operand (none, the "
+              "semantics before review 18), so btc qword [rsp - 8], rcx with rcx = 0 into the guard "
+              "goes to failHw",
+         file=X64,
+         hunks=[("  | .btc d o => some (RegOrMem.addrs d ++ Operand.addrs o)\n",
+                 "  | .btc d o => match d, o with\n"
+                 "    | .mem _, .regOrMem (.reg _) => none\n"
+                 "    | _, _ => some (RegOrMem.addrs d ++ Operand.addrs o)\n")],
+         test=(TGTTESTS, "btcGuard_faults")),
+    dict(id="tgt-btc-wordoff",
+         what="StackAddr: the displacement (the word offset of btc [m], r) is ignored (0), so "
+              "btc qword [rsp - 8], rcx with rcx = 64, which reads the next word, in the guard, "
+              "faults (review 18)",
+         file=X64,
+         hunks=[("  opAddrOff I aw a r p off = opAddr I .W64 { a with idx := none } r p\n",
+                 "  opAddrOff I aw a r p 0 = opAddr I .W64 { a with idx := none } r p\n")],
+         test=(TGTTESTS, "btcMoved_fails")),
+    dict(id="tgt-btc-bitoff",
+         what="Operation.wordOffset: the bit index itself, not its word, is the byte offset, so "
+              "btc qword [rsp - 8], rcx with rcx = 63, whose bit is in the word at rsp - 8, goes "
+              "to failHw (review 18)",
+         file=X64,
+         hunks=[("  | some x => (r.get x).toInt.fdiv w.bits * w.bytes\n",
+                 "  | some x => (r.get x).toInt\n")],
+         test=(TGTTESTS, "btcGuard_faults")),
+]
+
+# --- Nineteenth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-btc-trunc",
+         what="Operation.wordOffset: the bit index is divided by truncation toward zero (Int.tdiv), "
+              "not rounding down as Kraken does (Int.fdiv), so btc qword [rsp - 8], rcx with "
+              "rcx = -1 at rsp = stackLo, which reads the word below, faults as exhaustion "
+              "(review 19)",
+         file=X64,
+         hunks=[("  | some x => (r.get x).toInt.fdiv w.bits * w.bytes\n",
+                 "  | some x => (r.get x).toInt.tdiv w.bits * w.bytes\n")],
+         test=(TGTTESTS, "btcNeg_fails")),
+]
+
+# --- Twentieth review, target side ---
+MUTATIONS += [
+    dict(id="tgt-retout-df",
+         what="Step.retOut: the direction flag need not be clear (the premise s.data.df = false "
+              "becomes True, same arity), so the unit returns to the environment with DF set "
+              "(review 20)",
+         file=X64,
+         hunks=[("      s.data.df = false →\n      Step I (.run s (.env sv :: ctl))",
+                 "      True →\n      Step I (.run s (.env sv :: ctl))")],
+         test=(TGTTESTS, "retOut_needs_df_clear")),
+    dict(id="tgt-extcall-df",
+         what="Step.extCall: the direction flag need not be clear (the premise s.data.df = false "
+              "becomes True, same arity), so the unit calls out with DF set (review 20)",
+         file=X64,
+         hunks=[("      (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →\n",
+                 "      (s.data.regs.rsp.toNat + 8) % 16 = 0 → True →\n")],
+         test=(TGTTESTS, "extCall_needs_df_clear")),
+]
+
+# --- Twentieth review, source side ---
+MUTATIONS += [
+    dict(id="mem-ptrload-exposes",
+         what="Mem.RevealPtr: a pointer-typed load of bytes that are not one pointer's fragments in "
+              "order exposes the fragments' blocks (`Reveal` becomes `Expose`, keeping the arity; "
+              "the semantics before review 20), so overwriting byte 0 of a stored pointer to an "
+              "unexposed object and reloading it gives a usable pointer into the object (review 20)",
+         file=MEM,
+         hunks=[("  | blk {b off m' a} : Reveal m b m' a → RevealPtr m (.blk b off) m'\n",
+                 "  | blk {b off m' a} : Expose m b m' a → RevealPtr m (.blk b off) m'\n"),
+                ("  | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'\n",
+                 "  | amb {b₁ b₂ i m' a} : Expose m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'\n")],
+         test=(SEMTESTS, "overwrite_reload_no_access")),
+]
+
+# --- Twenty-first review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-fetch-inert",
+         what="Fetch: a non-instruction directive at pc need not be inert as Kraken runs it "
+              "(`Inert I d.directive` becomes True, same arity), so a nonempty byteArray declared "
+              "with size 0 before a NOP is fetched and Step.unimpl steps to unsupported (review 21)",
+         file=X64,
+         hunks=[("(∀ i, d.directive ≠ .instr i) → Inert I d.directive) ∧",
+                 "(∀ i, d.directive ≠ .instr i) → True) ∧")],
+         test=(TGTTESTS, "zData_no_step")),
+    dict(id="tgt-bnd-extaddr",
+         what="Boundary.extAddr: an external need not have an address (the conclusion becomes "
+              "True, same arity), so an image declaring an external with no label is loaded "
+              "(review 21)",
+         file=X64,
+         hunks=[("  extAddr : ∀ g n, I.extArity g = some n → ∃ pc, I.addr g = some pc\n",
+                 "  extAddr : ∀ g n, I.extArity g = some n → True\n")],
+         test=(TGTTESTS, "extNoAddr_not_boundary")),
+    dict(id="tgt-bnd-envaddr",
+         what="Boundary.envAddr: envRet need not have an address when a function is exported (the "
+              "conclusion becomes True, same arity), so an image whose callIn has no step is "
+              "loaded (review 21)",
+         file=X64,
+         hunks=[("  envAddr : ∀ f, I.exported f → ∃ ret, I.addr I.envRet = some ret\n",
+                 "  envAddr : ∀ f, I.exported f → True\n")],
+         test=(TGTTESTS, "envNoAddr_not_boundary")),
+    dict(id="tgt-bnd-entryfetch",
+         what="Boundary.entryFetch: an exported function's address need not be fetchable "
+              "(`Fetch I pc` becomes True, same arity), so an image whose exported label is at "
+              "no instruction, stuck right after callIn, is loaded (review 21)",
+         file=X64,
+         hunks=[("∃ pc, I.addr f = some pc ∧ Fetch I pc\n",
+                 "∃ pc, I.addr f = some pc ∧ True\n")],
+         test=(TGTTESTS, "entryNoInstr_not_boundary")),
+    dict(id="mem-inttoptr-distinct",
+         what="IntToPtr.two: the two candidates need not be distinct (`b₁ ≠ b₂` becomes True, "
+              "same arity), so casting the address of the one exposed zero-size object is also "
+              "an ambiguity of the object with itself (review 21)",
+         file=MEM,
+         hunks=[("  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : b₁ ≠ b₂ → Cand",
+                 "  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : True → Cand")],
+         test=(SEMTESTS, "zero_block_cast_one")),
+]
+
+# --- Twenty-second review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-bnd-offstack",
+         what="Boundary.inCode (review 22's offStack): an intercepted address may lie anywhere, in "
+              "the guard or the stack too (the conclusion becomes True, same arity), so an image "
+              "whose external is at 0x10800, in the guard, is loaded, and extCall intercepts a "
+              "jump into the guard (review 22; the field is inCode since review 23)",
+         file=X64,
+         hunks=[("  inCode : ∀ pc, Intercepted I pc → I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.codeHi\n",
+                 "  inCode : ∀ pc, Intercepted I pc → True\n")],
+         test=(TGTTESTS, "extGuard_not_boundary")),
+    dict(id="tgt-bnd-arity",
+         what="Boundary.arity: an external may take more than six arguments (`n ≤ 6` becomes "
+              "True, same arity), so an image whose external of arity 7 is stuck at its address "
+              "is loaded (review 22)",
+         file=X64,
+         hunks=[("  arity : ∀ g n, I.extArity g = some n → n ≤ 6\n",
+                 "  arity : ∀ g n, I.extArity g = some n → True\n")],
+         test=(TGTTESTS, "extSeven_not_boundary")),
+    dict(id="tgt-extret-slot",
+         what="Step.extRet: the environment's free stack stops below the return slot (the bound "
+              "`sv.rsp + 8` becomes `sv.rsp`, same arity), so a callee that pops the return "
+              "address and reuses the slot has no return (review 22: before, the slot had to "
+              "hold the return address afterwards)",
+         file=X64,
+         hunks=[("      EnvMem I (sv.rsp.toNat + 8) s.data.dmem acc m' →\n",
+                 "      EnvMem I sv.rsp.toNat s.data.dmem acc m' →\n")],
+         test=(TGTTESTS, "extRet_slot_reused")),
+]
+
+# --- Twenty-third review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-callin-slot",
+         what="bound: inside an external call the environment's stack stops below the call's "
+              "return slot (`sv.rsp.toNat + 8` becomes `sv.rsp.toNat`, review 22's bound), so a "
+              "callback whose return address is pushed into the slot the callee popped has no "
+              "callIn step (review 23)",
+         file=X64,
+         hunks=[("  | .ext sv _ :: _ => sv.rsp.toNat + 8\n",
+                 "  | .ext sv _ :: _ => sv.rsp.toNat\n")],
+         test=(TGTTESTS, "callIn_vacated_slot")),
+    dict(id="tgt-bnd-incode",
+         what="Boundary.inCode: an intercepted address need only lie outside the guard and the "
+              "stack (review 22's offStack, same arity), so an image whose envRet is at 0x30000, "
+              "in data outside the code, is loaded and retOut returns from data (review 23)",
+         file=X64,
+         hunks=[("  inCode : ∀ pc, Intercepted I pc → I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.codeHi\n",
+                 "  inCode : ∀ pc, Intercepted I pc → ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top)\n")],
+         test=(TGTTESTS, "envData_not_boundary")),
+]
+
+# --- Twenty-fourth review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-loaded-extent",
+         what="Loaded.extent: only the executable's start address need lie in the code (its "
+              "directives' sizes are not summed), so an image whose oversized directive wraps a "
+              "later instruction round onto an external's stub is loaded (review 24)",
+         file=X64,
+         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n",
+                 "    I.exe.startAddr.toBitVec.toNat < I.codeHi\n")],
+         test=(TGTTESTS, "wrapStub_not_loaded")),
+    dict(id="src-envbad-extret",
+         what="EnvViolation: a return with a bad access is a violation with no external call "
+              "pending (the prerequisite becomes True), so an unsolicited return from the "
+              "quiescent state steps to envWrong (review 24)",
+         file=LANG,
+         hunks=[("  | .extRet _ acc => (∃ x k env stk', stk = .pending x k env :: stk') ∧ Mem.EnvBadAccess m acc\n",
+                 "  | .extRet _ acc => True ∧ Mem.EnvBadAccess m acc\n")],
+         test=(SEMTESTS, "unsolicited_extRet_no_step")),
+    dict(id="src-envbad-callin",
+         what="EnvViolation: a call in with a bad access is a violation inside an internal call "
+              "(the prerequisite becomes True), where Step.callIn has no step (review 24)",
+         file=LANG,
+         hunks=[("  | .callIn f args acc => (∀ x k env stk', stk ≠ .internal x k env :: stk') ∧ (Mem.EnvBadAccess m acc ∨\n",
+                 "  | .callIn f args acc => True ∧ (Mem.EnvBadAccess m acc ∨\n")],
+         test=(SEMTESTS, "callIn_internal_no_step")),
+]
+
+# --- Twenty-fifth review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-loaded-labels",
+         what="LabelsResolve: only references to external functions need resolve, so an image "
+              "whose jcc targets a missing internal label is loaded and a taken jump continues at "
+              "Kraken's opaque unresolvedLabel (review 25)",
+         file=X64,
+         hunks=[("  ∀ d ∈ I.exe.program, ∀ l ∈ Directive.usedLabels d.directive, (I.addr l).isSome\n",
+                 "  ∀ d ∈ I.exe.program, ∀ l ∈ Directive.usedLabels d.directive, I.extArity l ≠ none → (I.addr l).isSome\n")],
+         test=(TGTTESTS, "missJcc_not_loaded")),
+    dict(id="tgt-loaded-canonical",
+         what="Canonical: the code, the stack and the mapped bytes need only lie below 2 ^ 64, so an "
+              "image whose code is at the non-canonical address 2 ^ 47 is loaded (review 25)",
+         file=X64,
+         hunks=[("  I.codeHi ≤ 2 ^ 47 ∧ I.top ≤ 2 ^ 47 ∧ ∀ a, 2 ^ 47 ≤ a → byte m a = none\n",
+                 "  I.codeHi ≤ 2 ^ 64 ∧ I.top ≤ 2 ^ 64 ∧ ∀ a, 2 ^ 64 ≤ a → byte m a = none\n")],
+         test=(TGTTESTS, "highCode_not_loaded")),
+]
+
+def module_of(path):
+    return path[:-len(".lean")].replace("/", ".")
+
+
+def run(cmd, cwd):
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return p.returncode, p.stdout
+
+
+class CopyError(Exception):
+    pass
+
+
+def copy_private(src, dst):
+    """Copy the tree SRC to DST so that nothing in DST is shared with
+    another tree: every symlink under SRC (or SRC itself, e.g. a
+    symlinked `.lake` or `.lake/build`, which a cache setup may point at a
+    shared directory) is copied through, as the real files and directories
+    it points to. Otherwise a mutant's `lake build` would write its
+    outputs (.olean, .ilean, traces) through the symlink into the shared
+    target, corrupting the baseline, the other mutants and the working
+    tree's build. A dangling or cyclic symlink is refused (CopyError), and
+    DST is checked to contain no symlink at all."""
+    try:
+        shutil.copytree(src, dst, symlinks=False)
+    except (shutil.Error, OSError) as e:
+        raise CopyError(f"cannot copy {src} as private files (a dangling or cyclic symlink?): "
+                        + str(e)[:600])
+    for d, dirs, files in os.walk(dst):
+        for n in dirs + files:
+            if os.path.islink(os.path.join(d, n)):
+                raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
+
+
+def make_copy(dest):
+    """Copy the working tree's files (tracked, and untracked but not
+    ignored) and `.lake` to `dest`, all as private files (copy_private:
+    symlinks are copied through, so no build output is shared)."""
+    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
+    if rc != 0:
+        sys.exit("mutation-check: git ls-files failed:\n" + out)
+    for rel in out.split("\0"):
+        if not rel or not os.path.isfile(os.path.join(ROOT, rel)):
+            continue
+        d = os.path.join(dest, os.path.dirname(rel))
+        os.makedirs(d, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, rel), os.path.join(dest, rel))
+    lake = os.path.join(ROOT, ".lake")
+    if os.path.isdir(lake):
+        copy_private(lake, os.path.join(dest, ".lake"))
+
+
+# Declaration spans. Lean ignores indentation between commands, so a
+# declaration ends at the first later line, at top level (outside block
+# comments and string literals), that starts a command at any indentation:
+#
+# * a line in column 0 that is not a continuation of the declaration
+#   (CONTINUATION): whatever command it starts (theorem, opaque, #guard,
+#   @[...], a doc comment, macro, someFutureCommand, ...), so no list of
+#   commands is needed in column 0. The continuations in column 0 are the
+#   clauses of a declaration and closing brackets; a `--` comment or a
+#   plain `/-` comment continues the declaration too (a `/--` or `/-!`
+#   comment does not: it starts the next command);
+# * an indented line whose first token, after any `@[...]` attributes and
+#   modifiers, is a keyword that only starts a command (COMMAND): no term,
+#   tactic or declaration clause begins with one.
+#
+# * (twenty-fourth review) no list of commands can be complete (e.g.
+#   `register_option`, `add_decl_doc`, `run_cmd` were missing), so an
+#   indented line inside the span whose first token is shaped like a
+#   command keyword (WORD_SHAPED: ASCII lowercase letters and `_`,
+#   possibly ending in `!`, `?` or `%`; every command of Lean, its
+#   standard library and this project starts with such a word or with an
+#   AMBIGUOUS token, and the project declares no command syntax) is
+#   refused unless that word is a known term or tactic word (CONT_WORDS,
+#   none of which starts a command), or is followed on the line by an
+#   operator or closing bracket (FOLLOW_INFIX: `x = ...`, `h ▸ ...`,
+#   `lemma_name]`) or by `:=` (a `where` or structure-instance field),
+#   which no command keyword is followed by, so the line continues a term. A word not known is never assumed to continue the
+#   declaration: the span is refused (SpanError, NOSPAN) and the word must
+#   be added to CONT_WORDS (if it is not a command) by hand.
+#
+# A command starting in the middle of a line (after another token on the
+# same line) is not detected; the test files start every command on its
+# own line.
+#
+# A line is judged by its first token after any leading plain block
+# comments (first_token), as if that token began the line (review 23).
+#
+# An indented line whose first token may start either a command or part
+# of the declaration (AMBIGUOUS: `open ... in` and `set_option ... in` are
+# also tactics and terms, a `/--` doc comment, `@[...]` or a modifier may
+# begin a structure field, a `#guard`-like `#` command may also be a
+# tactic; `#[` is an array literal and is not ambiguous) is not decided: if
+# one occurs inside the span, the span is refused (SpanError), as is a
+# name declared more than once or a span running into a block comment
+# never closed. The test files are written so that
+# neither happens (tests/mutation_check_test.py).
+CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
+                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
+NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
+ATTRS = r"(?:@\[[^\]]*\]\s*)*"
+COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
+                     r"local|scoped)\s+)*"
+                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
+                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
+                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
+                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
+AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
+                       r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
+
+
+# The first token of an indented line and the first non-blank character
+# after it. The token is a maximal run of identifier characters: any other
+# character ends it, so a comment delimiter (`/-`, `--`) or an operator
+# directly after a word is not part of it (review 25: `run_cmd/- c -/`
+# was one unknown-shaped token, hence accepted).
+FIRST_WORD = re.compile(r"^\s+([\w'!?%#.]+)\s*(.?)")
+WORD_SHAPED = re.compile(r"#?[a-z_]+[!?%]?")
+FOLLOW_INFIX = set("=≠∧∨→↔≤≥<>∈∉▸+*∘])}⟩,?")
+# Words that start a term, a tactic or a clause, never a command. Keep
+# command keywords out (tests/mutation_check_test.py checks some).
+CONT_WORDS = frozenset("""
+    fun let have show suffices if then else match with do by at from calc return for
+    in unless where some none true false and or not nofun nomatch
+    simp simp_all simpa dsimp simp_arith cases rcases obtain refine refine' rw rwa
+    rewrite erw intro intros rintro exact exacts apply constructor decide native_decide
+    omega rfl subst subst_vars revert unfold induction case next all_goals any_goals
+    first try repeat iterate focus rotate_left rotate_right exfalso split by_cases
+    by_contra contradiction trivial assumption congr ext funext specialize generalize
+    change conv injection left right exists use skip done and_intros bv_decide grind
+    norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
+    """.split())
+
+
+class SpanError(Exception):
+    pass
+
+
+def lex_state(line, depth, in_str):
+    """The (block-comment depth, inside a string literal) after LINE, given
+    those before it. Nested `/- -/` comments, `--` line comments, string
+    literals with escapes, and character literals such as '"' (so that
+    they open no string) are recognised."""
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif depth > 0:
+            if line.startswith("/-", i):
+                depth += 1
+                i += 2
+                continue
+            if line.startswith("-/", i):
+                depth -= 1
+                i += 2
+                continue
+        elif line.startswith("--", i):
+            break
+        elif line.startswith("/-", i):
+            depth += 1
+            i += 2
+            continue
+        elif c == '"':
+            in_str = True
+        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
+            if m:
+                i += m.end()
+                continue
+        i += 1
+    return depth, in_str
+
+
+def first_token(line, depth):
+    """Skip, from the start of LINE (inside DEPTH open block comments), the
+    rest of those comments, whitespace and any further plain `/- -/`
+    comments (nested, possibly several; a `/--` or `/-!` doc comment is a
+    token). Returns (index of the first token or None, depth at that point
+    or at the end of LINE)."""
+    i, n = 0, len(line)
+    while i < n:
+        if depth > 0:
+            if line.startswith("/-", i):
+                depth, i = depth + 1, i + 2
+            elif line.startswith("-/", i):
+                depth, i = depth - 1, i + 2
+            else:
+                i += 1
+        elif line[i] in " \t":
+            i += 1
+        elif line.startswith("/-", i) and not line.startswith(("/--", "/-!"), i):
+            depth, i = 1, i + 2
+        else:
+            return i, depth
+    return None, depth
+
+
+def unknown_word(eff):
+    """The first token of the indented line EFF if it is shaped like a
+    command keyword, is not a known term or tactic word and is not
+    followed by an operator or closing bracket; otherwise None."""
+    m = FIRST_WORD.match(eff)
+    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
+        return None
+    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
+        return None
+    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
+        return None
+    return m.group(1)
+
+
+def decl_span_lines(lines, name):
+    """The 1-based line range [start, end) of top-level declaration `name`
+    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
+    SpanError if `name` is declared more than once, an AMBIGUOUS line
+    occurs inside its span, or the span runs into a block comment that is
+    never closed. A line that begins with plain block comments is judged
+    by its first token after them (review 23: `/- c -/ opaque o` starts a
+    command), as if that token began the line: in column 0 if the line (or
+    the line where the comments began) does, indented otherwise."""
+    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
+                     + re.escape(name) + r"(?![\w'!?.])")
+    depth, in_str, span, start = 0, False, None, None
+    # Column mode ("0" or "indent") of a leading comment still open at the
+    # end of the previous line, whose first token is still to come.
+    pending = None
+    for i, l in enumerate(lines):
+        eff = None  # the line as judged, or None (nothing to judge)
+        if depth == 0 and not in_str:
+            pos, d = first_token(l, 0)
+            col0 = l[:1] not in ("", " ", "\t")
+            if pos is None:
+                pending = ("0" if col0 else "indent") if d > 0 else None
+            elif pos == 0 or not l[:pos].strip():
+                eff = l
+            else:
+                eff = l[pos:] if col0 else " " + l[pos:]
+        elif pending is not None and not in_str:
+            pos, d = first_token(l, depth)
+            if pos is not None:
+                eff = l[pos:] if pending == "0" else " " + l[pos:]
+                pending = None
+            elif d == 0:
+                pending = None
+        if eff is not None and pat.match(eff):
+            if span is not None or start is not None:
+                raise SpanError(f"{name} is declared more than once (lines "
+                                f"{(span or (start + 1,))[0]} and {i + 1})")
+            start = i
+        elif start is not None and eff is not None:
+            if (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
+                span, start = (start + 1, i + 1), None
+            elif AMBIGUOUS.match(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
+                                f"command; cannot determine where {name} ends")
+            elif unknown_word(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
+                                f"{unknown_word(eff)!r}, which may start a command and is not a "
+                                f"known term or tactic word (CONT_WORDS); cannot determine "
+                                f"where {name} ends")
+        depth, in_str = lex_state(l, depth, in_str)
+    if start is not None:
+        if depth > 0 or in_str:
+            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
+                            f"end of the file; cannot determine where {name} ends")
+        span = (start + 1, len(lines) + 1)
+    return span
+
+
+def decl_span(path, name):
+    """The 1-based line range [start, end) of top-level declaration `name`."""
+    return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
+
+
+def test_span_errors(base, muts):
+    """The named tests (in the unmutated copy BASE) that are missing or
+    whose span cannot be determined (SpanError)."""
+    bad = []
+    for tfile, tdecl in sorted({m["test"] for m in muts}):
+        try:
+            if decl_span(os.path.join(base, tfile), tdecl) is None:
+                bad.append(f"no declaration {tdecl} in {tfile}")
+        except SpanError as e:
+            bad.append(f"{tfile}: {e}")
+    return bad
+
+
+ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
+
+
+def classify(scratch, m, rc, out):
+    tfile, tdecl = m["test"]
+    try:
+        span = decl_span(os.path.join(scratch, tfile), tdecl)
+    except SpanError as e:
+        return "NOSPAN", f"{tfile}: {e}"
+    if span is None:
+        return "NOTEST", f"no declaration {tdecl} in {tfile}"
+    errs = []
+    for line in out.split("\n"):
+        g = ERR.match(line)
+        if g:
+            errs.append((g.group(1), int(g.group(2))))
+    if any(f == tfile and span[0] <= l < span[1] for f, l in errs):
+        return "KILLED", f"{tfile}:{span[0]} {tdecl}"
+    if rc != 0:
+        return "ELSEWHERE", first_errors(out, 3)
+    return "SURVIVED", ""
+
+
+def apply(path, hunks):
+    s = open(path, encoding="utf-8").read()
+    for old, new in hunks:
+        n = s.count(old)
+        if n != 1:
+            return f"pattern occurs {n} times: {old[:60]!r}"
+        s = s.replace(old, new)
+    open(path, "w", encoding="utf-8").write(s)
+    return None
+
+
+def first_errors(out, n=2):
+    errs = [g.group(1) + ":" + g.group(2) for g in map(ERR.match, out.split("\n")) if g]
+    return ", ".join(errs[:n]) or "(no located error)"
+
+
+def check(base, work, m, keep, full):
+    t0 = time.time()
+    scratch = os.path.join(work, m["id"])
+    try:
+        try:
+            copy_private(base, scratch)
+        except CopyError as e:
+            return m, "COPYFAIL", str(e), time.time() - t0
+        err = apply(os.path.join(scratch, m["file"]), m["hunks"])
+        if err:
+            return m, "NOPATCH", err, time.time() - t0
+        rc, out = run(["lake", "build", module_of(m["test"][0])], scratch)
+        with open(os.path.join(work, m["id"] + ".log"), "w", encoding="utf-8") as f:
+            f.write(out)
+        st, info = classify(scratch, m, rc, out)
+        if full:
+            rc2, out2 = run(["lake", "build"], scratch)
+            with open(os.path.join(work, m["id"] + ".full.log"), "w", encoding="utf-8") as f:
+                f.write(out2)
+            others = []
+            for g in map(ERR.match, out2.split("\n")):
+                if g and g.group(1) != m["test"][0] and g.group(1) + ":" + g.group(2) not in others:
+                    others.append(g.group(1) + ":" + g.group(2))
+            files = sorted({o.rsplit(":", 1)[0] for o in others})
+            info += "; full build: " + ("passes" if rc2 == 0 else
+                                        "also rejected in " + (", ".join(files) or "(no other file)"))
+        return m, st, info, time.time() - t0
+    finally:
+        if not keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def main(argv):
+    jobs, keep, full, ids = 4, False, False, []
+    it = iter(argv)
+    for a in it:
+        if a == "-j":
+            jobs = int(next(it))
+        elif a == "--full":
+            full = True
+        elif a == "--keep":
+            keep = True
+        elif a == "--list":
+            for m in MUTATIONS:
+                print(f"{m['id']:20} {m['file']:30} {m['test'][1]:28} {m['what']}")
+            return 0
+        else:
+            ids.append(a)
+    muts = [m for m in MUTATIONS if not ids or m["id"] in ids]
+    unknown = set(ids) - {m["id"] for m in MUTATIONS}
+    if unknown:
+        sys.exit("mutation-check: unknown mutation " + ", ".join(sorted(unknown)))
+    t0 = time.time()
+    work = tempfile.mkdtemp(prefix="vcc-mutation-")
+    status = 0
+    try:
+        base = os.path.join(work, "base")
+        try:
+            make_copy(base)
+        except CopyError as e:
+            print(f"mutation-check: {e}", file=sys.stderr)
+            return 2
+        bad = test_span_errors(base, muts)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
+            return 2
+        rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
+        if rc != 0:
+            print(out[-4000:])
+            print("BASELINE FAIL: the unmutated copy does not build the test modules")
+            return 1
+        print(f"BASELINE ok ({time.time() - t0:.0f}s)")
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
+        print()
+        print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
+        for m, st, info, dt in results:
+            print(f"{m['id']:20} {st:10} {dt:4.0f}s  {info}")
+            if st != "KILLED":
+                status = 1
+        n = sum(1 for r in results if r[1] == "KILLED")
+        print(f"\n{n}/{len(results)} mutants killed by their named test "
+              f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

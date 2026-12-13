@@ -1,0 +1,555 @@
+# Target semantics
+
+Status: **draft from the milestone-2 spike; waits for human review.**
+The definitions described here are in `VerifiedCC/Target/Lift.lean` and
+`VerifiedCC/Target/X64.lean`. Changes to this file, or to those
+definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
+
+The target is Kraken's x86-64 instruction semantics (`Executable.step`,
+pinned in `docs/TOOLCHAIN.md`), lifted to an open process: the compiled
+unit runs among other code (the environment) that is described only by
+the System V calling convention and the trace events it exchanges with the
+unit. The spike covers code, data in one flat mapping, and a stack with a
+guard; `.rodata` permissions, TLS, the GOT and PLT, the symbol table and
+preemption come with milestones 3 and 6.
+
+## Lifting Kraken's effects (`Target/Lift.lean`)
+
+`Executable.step` returns an effect tree. `Target.Out P e o` is the
+relation "tree `e` can end in outcome `o` under permissions `P`":
+
+| Kraken effect | Outcome |
+|---|---|
+| `done s` | `next s` |
+| `undefined k` | every `k a`, for every value `a` (all machine choices) |
+| `require_read_access span k` | `k ()` if `P.read span`, else fault `noRead` |
+| `require_write_access span k` | `k ()` if `P.write span`, else fault `noWrite` |
+| `require_exec_access span k` | `k ()` if `P.exec span`, else fault `noExec` |
+| `gp_unaligned`, `divide_error`, `unaligned_sp` | faults `gpUnaligned`, `divide`, `unalignedSp` |
+| `nonmem_load dmem addr bits`, `nonmem_store dmem addr v` | faults `unmappedLoad dmem addr bits`, `unmappedStore dmem addr bits` (no MMIO), keeping the memory, base address and width (under the open process's permissions, which refuse every access touching an unmapped byte first, these do not arise) |
+| `unimplemented msg` | `unimplemented msg`, kept apart from faults |
+
+Every tree has an outcome (`Out.exists`). With every access permitted, the
+successor states are exactly those Kraken's `Effects.All` constrains
+(`Out.all_of`). Every choice survives into the machine's steps: `shl rax,
+1` leaves the adjust flag undefined, and from the same state the machine
+has a step (`Step.exec`) to a state with `af` set and one with `af` clear
+(`shl_af_both` in `Spike/TargetTests.lean`, sixteenth review).
+
+## The open process (`Target/X64.lean`)
+
+An `Image` gives the laid-out executable, the external functions and their
+integer-argument counts (at most six in the spike), the exported
+functions, the label `envRet` of the environment's return address, the
+code range `[codeLo, codeHi)` (execute permission: a fetch span
+`[lower, upper)` may execute when `codeLo ≤ lower ≤ upper ≤ codeHi` as
+unsigned addresses, so a span that wraps around `2^64` is refused; a
+directive whose size wraps all the way round has an empty span, which only
+`Fetch`, below, refuses), and the stack
+`[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`.
+
+Read and write permission is checked against the mapping
+(`Image.perms I m`, for the data memory `m` at the start of the step; the
+fourteenth review): a read or write of a span `[lower, upper)` is
+permitted exactly when every byte of it is mapped in `m`
+(`SpanMapped`), and refused (fault `noRead` or `noWrite`) otherwise.
+Execute permission is `Image.canExec`, the code range above. The spike has
+one read-write data mapping, so every mapped byte is readable and
+writable. Code is not in data memory (the loader assumption below), so
+every read or write of a byte of the code is refused, as is every access
+that touches the guard or any other unmapped byte. No step maps or unmaps a
+byte (`Target/Loaded.lean`), so the mapping is the same throughout a step
+and from the loaded state on. Kraken checks an access of `n` bytes at `a`
+that does not wrap as the one span `[a, a + n)`, and one that wraps as
+`[a, 2^64)` then `[0, …)`; the last byte of the address space is unmapped
+(the loader assumption), so the first span of a wrapping access is
+refused. Because the permission check comes first, Kraken's own
+unmapped-load and unmapped-store faults (`unmappedLoad`, `unmappedStore`)
+no longer arise. (Fourteenth review: read and write permission used to be
+granted unconditionally, so a refused access was seen only as Kraken's
+unmapped-access fault, contrary to PLAN.md, *The target semantics*.)
+
+### The loader assumption (`Loaded I s₀`)
+
+The semantics assumes these facts of the image and of the initial state
+`s₀`, which the loader establishes. They are one definition, `X64.Loaded`, and every
+theorem about a loaded unit (`compile_correct`, `spike_correct`) takes it
+as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
+
+- **Code is not data:** no byte of `[codeLo, codeHi)` is mapped in
+  `s₀.data.dmem`, and `codeHi < 2^64`.
+- **Guard:** no byte of `[guardLo, stackLo)` is mapped.
+- **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
+- **Code outside the guard and stack:** `[codeLo, codeHi)` and
+  `[guardLo, top)` are disjoint (`codeHi ≤ guardLo` or `top ≤ codeLo`), so
+  execute permission never covers a guard byte and no stack access is
+  excused as exhaustion at an address the image maps as code.
+- **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
+  around the address space).
+- **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
+  without it an inverted stack range, `top < stackLo`, satisfied the
+  separation condition while executable code lay inside the declared
+  guard.)
+- **Boundary addresses** (`Boundary`): an intercepted address (the
+  address of an external function's label, or of `envRet`) holds no
+  instruction directive of the unit; two externals with the same address
+  are the same external; no external is at `envRet`'s address; and the
+  address of an exported function is not intercepted. These are the
+  `Image` invariant that each external has a label at an address of its
+  own holding no instruction. For an image of a compiled unit they are a
+  theorem (`boundary_of_compile`: every external and `envRet` has a stub,
+  a label and one byte, after all the functions' code). (Twentieth
+  review: `Loaded` did not require them, so an image marking the exported
+  `main` as external was loaded, and the environment's `callIn main` was
+  followed at once by `extCall main`; `tinyMis_not_loaded` checks that
+  such an image is not loaded.) And the boundary's labels resolve
+  (twenty-first review): every external has an address (`extAddr`); if
+  some function is exported, `envRet` has an address (`envAddr`), the
+  return address `callIn` pushes; and every exported function's label is
+  at an address whose directives may be fetched (`entryFetch`: `Fetch`),
+  so the unit's first step after `callIn` exists or records a failure.
+  Before, `Boundary` constrained only the labels that resolve: an image
+  could declare an external with no label, export a function with no
+  `envRet` (so `callIn` had no step), or export a function whose label
+  was at no instruction (so the state after `callIn` was stuck at once).
+  `extNoAddr_not_boundary`, `envNoAddr_not_boundary` and
+  `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`) check that such
+  images are not loaded. For a compiled unit the new fields are part of
+  `boundary_of_compile`, which now takes the code range (`hcode`): the
+  stubs give the addresses, and a function's label is followed at once
+  by the first instruction of its prologue (`grow`), inside the code.
+  Twenty-second review: an intercepted address lies outside the guard and
+  the stack, `¬ (guardLo ≤ pc < top)` (`offStack`), and every external
+  takes at most six arguments (`arity`). Before, an image could put an
+  external's label (or `envRet`'s) in the guard or the stack, where no
+  instruction is, so `Boundary.stub` held; a jump there was then
+  intercepted by `extCall` (or `retOut`) with no guard check, where it
+  should have been a fault or stuck; and an image could declare an
+  external of seven or more arguments, at whose address the machine has
+  no step, since `extCall` passes the six integer argument registers and
+  requires `n ≤ 6`. `extGuard_not_boundary` and `extSeven_not_boundary`
+  (`Spike/TargetTests.lean`) check that such images are not loaded. For a
+  compiled unit, `boundary_of_compile` shows that every stub is a label
+  and one byte inside the code. And it proves the arity bound from the compiler (`externs_le`: code
+  generation rejects a call with more than six arguments, `callSeq`).
+  `envRet` is treated as every other intercepted address: it is the
+  address of a stub in the code, not a sentinel outside the image.
+  Twenty-third review: an intercepted address lies inside the code,
+  `codeLo ≤ pc < codeHi` (`inCode`, replacing `offStack`, which follows
+  from it and `codeSep`: `Loaded.offStack` in `Target/Loaded.lean`). With
+  only `offStack` an image could still put `envRet` (or an external) at a
+  label in mapped non-executable data outside the guard and the stack:
+  `callIn` pushed that address and `retOut` accepted a jump there with no
+  fetch check, against the stub invariant above. `envData_not_boundary`
+  checks that such an image is not loaded (and that `offStack` held
+  there, and `retOut` stepped). For a compiled unit the stubs are in the
+  code, so `boundary_of_compile` no longer takes `hsep`.
+- **Executable extent** (`extent`): the executable's start address is at
+  least `codeLo`, and the start address plus the sum of its directives'
+  sizes is at most `codeHi` (so, with `codeHi < 2^64`, no directive's
+  address wraps). Twenty-fourth review: without it an oversized
+  directive could wrap a later instruction round the address space onto
+  an external's stub; Kraken's `directivesAtAddress` returns only the
+  first group of directives at an address (the label and the stub), so
+  `Boundary.stub` held and the wrapped instruction was invisible to it.
+  `wrapStub_not_loaded` (`Spike/TargetTests.lean`) checks that such an
+  image is not loaded (while its boundary holds), and `wrapNop_not_loaded`
+  that the eleventh review's `wrapImage`, whose one directive claims
+  `2^64` bytes, is no longer loaded either (`Fetch` still refuses that
+  directive, `wrapNop_no_step`). For a compiled unit the extent is the
+  code range `compile_correct` takes (`extent_of_compile`,
+  `Spike/CodegenProof/Compile.lean`).
+- **Referenced labels resolve** (`labels`, `LabelsResolve`): every label
+  any directive of the executable references (Kraken's
+  `Directive.usedLabels`: the target of a `jcc` or `jrcxz`, a label in a
+  relative `jmp` or `call` target, in an immediate, in a displacement or
+  in a data `word`) has an address in the image. Twenty-fifth review:
+  `Boundary` required only the boundary's own labels to resolve, so a
+  `jcc` to a missing internal label passed `Fetch`, and a taken jump made
+  `Step.exec` continue at Kraken's opaque `unresolvedLabel` value, an
+  address the model does not determine. `missJcc_not_loaded`
+  (`Spike/TargetTests.lean`) checks that such an image, fetchable at the
+  jump and with its boundary holding, is not loaded. For a compiled unit
+  it is a theorem (`labels_of_compile`, `Spike/CodegenProof/Compile.lean`:
+  every label the code references is a label of an `ite` or `loop` in the
+  same statement, a function of the unit, or an external called, which
+  has a stub; `compiles_labels`, `labels_mem_of_compile`).
+- **Canonical addresses** (`canonical`, `Canonical`): `codeHi ≤ 2^47`,
+  `top ≤ 2^47` (so the guard, below `stackLo`, too), and no byte at or
+  above `2^47` is mapped: the code, the stack and the data lie in the
+  lower canonical half of 48-bit mode, user space. Twenty-fifth review:
+  x86-64 raises `#GP` on an access or fetch at a non-canonical address,
+  which Kraken's flat 64-bit address space does not model. With this
+  premise, and no step mapping a byte (`Loaded.canonical_star`,
+  `Target/Loaded.lean`), an access touching a non-canonical byte is
+  refused and faults (`failHw`, or the permitted `fault` only when its
+  first unmapped byte is in the guard), and a `pc` at or above `2^47`
+  fails `Fetch` (outside the code) and is stuck; so wherever the hardware
+  faults on a non-canonical address the model fails too, and never
+  continues. The model is otherwise a flat address space: it does not
+  record a `#GP` as such. `highCode_not_loaded` checks that an image whose
+  code is at `2^47`, fetchable there, is not loaded. Every compiled
+  fixture uses addresses below `0x20000` and satisfies it directly.
+
+No step maps a byte or unmaps one (`Step.sameDom` in
+`Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
+writing, and the environment's writes and its use of the free stack keep
+the same bytes mapped. So code and data stay disjoint in every reachable
+state (`Step.code`, `Loaded.code_star`): a store can never change a byte
+that instruction fetch reads from `exe`.
+
+States: `run s ctl` (the unit executes), `wait s ctl` (the environment has
+control), `fault` (a guard fault: the permitted stack exhaustion), and the
+two failed states (`XState.Failed`, seventeenth review): `failHw s f` (the
+instruction at `s.pc` raised the hardware fault `f`, which is no
+permitted exhaustion) and `unsupported s msg` (Kraken does not model the
+instruction at `s.pc`). The failed states record why the unit failed; they
+have no step and are neither final nor `fault`, so an execution that
+reaches one is `stuck`, which the theorem rules out. `ctl` is the stack of pending boundary
+crossings: `ext sv ra` (the unit called out; `sv` holds the callee-saved
+registers and `rsp` at the call, `ra` the return address in the slot at
+`rsp` at the call) or `env sv` (the environment called in;
+`sv` must hold on return).
+
+A `wait` state steps only by an event of the environment (`extRet`,
+`callIn`); it has no silent step. So an external function that diverges
+without calling back after `extCall` (or never returns in another way,
+such as `exit`) has no execution here, and the theorems say nothing about
+such environments (the source semantics' `wait` has no silent step
+either). They are outside the spike until the external-contract format,
+whose contracts can state non-return, lands (PLAN.md, *External
+functions* and milestone 3; `docs/TRUST.md`).
+
+Steps:
+
+- **exec.** At a `pc` that is not a boundary label and whose directives
+  may be fetched (`Fetch I pc`), take any `next` outcome of
+  `Executable.step`. `Fetch I pc` holds when some instruction at `pc` has a
+  nonzero size, every instruction at `pc` has a nonzero size, every other
+  directive at `pc` is inert as Kraken runs it (`Inert`: Kraken's
+  `Directive.interp` of it is its fall-through continuation, on any span,
+  data and continuations), and every
+  directive at `pc` lies inside the code, its extent computed on natural
+  numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken's step runs
+  every directive at `pc` in order, each on its span `[pc, pc + size)`, so
+  a zero-size instruction executes on the empty span `[pc, pc)`, which
+  execute permission grants: a zero-size relative jump by `0` returns to
+  `pc`, even when a sized instruction follows it at the same address.
+  Zero-size labels and empty data are inert and allowed. Kraken runs the
+  directives at `pc` whatever sizes they declare: a nonempty `byteArray`
+  (or a `word` of positive width) declared with size zero, before the
+  instruction at the same address, is run first and the step is
+  `unimplemented`; so `Fetch` asks that every non-instruction there be
+  inert as Kraken runs it, not that it have size zero (twenty-first
+  review, below). A label (or
+  empty data) that claims bytes is not an instruction: Kraken runs it by
+  moving on to `pc + size`, so an address holding only such directives
+  has no step.
+  Kraken checks execute permission on the span `[pc, pc + size)` with the
+  end computed modulo `2^64`, so without the check a directive whose size
+  is a nonzero multiple of `2^64` (a raw image can declare a NOP of size
+  `2^64`) has the empty span `[pc, pc)`, which execute permission grants,
+  and its step returns to `pc`: a silent self-loop. With it (and
+  `codeHi < 2^64`) every directive at `pc` is shorter than `2^64`, so its
+  span does not wrap and is the span execute permission checks. Compiled
+  images satisfy it from the layout's code range (`hcode` of
+  `compile_correct`). (Eleventh spike review: `exec` and `guard` required
+  only a sized directive, and the wrapped NOP satisfied `Loaded` and
+  stepped to itself; `wrapNop_no_step` in `Spike/TargetTests.lean` checks
+  that it now has no step; since the twenty-fourth review `Loaded.extent`
+  also excludes the image, `wrapNop_not_loaded`. Twelfth review: `Fetch` asked for some sized
+  directive at `pc`, not that the instructions there be sized, and a
+  zero-size jump before a one-byte NOP satisfied `Loaded` and stepped to
+  itself; `jmp0_no_step` checks that it now has no step. Compiled images
+  satisfy the new conjunct because every laid-out instruction is sized,
+  `instrSize_pos` of Kraken's layouts. Thirteenth review: the sized
+  directive at `pc` could be any directive, and a one-byte label at
+  `0x1000` before a NOP at `0x1001` satisfied `Loaded` and stepped
+  silently from the label to the NOP; `sizedLabel_no_step` checks that it
+  now has no step. Compiled images satisfy it because the code proof
+  fetches only at the address of a laid-out instruction, which is sized.
+  Twenty-first review: `Fetch` did not look at the directives before the
+  instruction, and a one-byte `byteArray` declared with size zero before
+  a NOP at `0x1000` satisfied `Loaded` and `Fetch`, while Kraken's step
+  ran the data and returned `unimplemented`, so the machine stepped to
+  `unsupported`, not to the NOP; `zData_no_step` checks that it now has no
+  step. Compiled images satisfy the new conjunct because the directives
+  before a laid-out instruction at its address are laid out with size
+  zero, and Kraken's layout gives a `byteArray` its length and a `word`
+  its width, so they are labels, empty data or empty words, all inert
+  (`inert_of_size_zero`, in `fetch_at`).)
+- **guard.** At a `pc` as for **exec**, a refused read or write (`noRead`,
+  `noWrite`) whose first unmapped byte is in the guard, by a stack access,
+  steps to `fault` (`GuardFault I m`, `m` the memory at the start of the
+  step). The first unmapped byte of the refused span `[lower, upper)` is
+  the least `a` with `lower ≤ a < upper` not mapped in `m`
+  (`FirstUnmappedInGuard`); so an access that starts in mapped memory just
+  below `guardLo` and runs into the guard is a guard fault, and one whose
+  first unmapped byte lies outside the guard is not. This is the only permitted fault.
+  Stack exhaustion must be witnessed by an actual stack access or probe
+  (PLAN.md, *Finite stack*), so `StackFaultAt I pc r f` (`r` the
+  registers at the start of the step) requires, of every instruction at
+  `pc`, that the faulting access is a stack access: either the instruction
+  is a stack access whatever it touches (`StackInstrAt I r p`, `p` the
+  instruction's span `[pc, pc + size)` as Kraken runs it): an operation
+  that accesses memory, implicitly on the stack (`push`, `pop`, `call`,
+  `ret`) or through at least one memory operand, and every one of whose
+  memory operands is based on `rsp` (`StackOp`, `OnStack`), each memory
+  operand addressing the stack slot it names (`StackAddr`): the address
+  Kraken accesses for it, at the instruction's address size, is
+  `rsp + disp` at the 64-bit address size (the address of the operand
+  without its index, untruncated). For `btc [m], r` Kraken accesses the
+  word holding bit `r` counted from `m`: it adds to the operand's address
+  the word offset `Operation.wordOffset` (`r`, signed, divided by the
+  operand width in bits rounded down, times its width in bytes), modulo
+  the address size, before the zero extension (`opAddrOff`); every other
+  operation has word offset `0`. The address is Kraken's
+  (`opAddr`: `AddrExpr.interp` at the address size, which takes the low
+  bits of the base and index registers, adds the scaled index and the
+  displacement and truncates the sum, zero-extended to 64 bits as Kraken's
+  loads and stores do), computed with
+  the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
+  destination after incrementing `rsp`, every other operation before it
+  changes a register). The condition is on the address, not the syntax:
+  neither the index, nor the word offset, nor the truncation may move it.
+  At the 64-bit address size, for an operand without an index and an
+  operation without a word-offset register (`Operation.offsetReg`), it
+  always holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
+  `movzx rax, byte [esp - 8]` with `rsp = 0x11000` reads the stack slot
+  `[rsp - 8]` and is a stack access; with `rsp = 0x1_0001_1000` the
+  truncated address `0x10FF8` is another byte than `rsp - 8` and it is
+  not. Likewise `movzx rax, byte [rsp + rcx*8 - 8]` is a stack access
+  when `rcx * 8` is `0` modulo `2^64` (for `rcx = 0` it reads the byte of
+  `[rsp - 8]`), and not when the index moves the address (`rcx = -1`
+  reads `rsp - 16`). And `btc qword [rsp - 8], rcx` is a stack access
+  when the bit lies in the word at `rsp - 8` (`0 ≤ rcx < 64`: it accesses
+  the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
+  moves the address (`rcx = 64` accesses `rsp`). The base must be `rsp`: an access through another
+  register (`[rbx]` with `rbx` pointing into the guard) is never a stack
+  access, whatever its address, since no stack access of the unit
+  witnesses it. This holds whatever the operation:
+  `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
+  `inc`, the shifts, `btc`, `push [m]`, `pop [m]`, `call [m]` and
+  `jmp [m]` (the target is loaded from the stack), the AVX moves, and so
+  on.
+  `Operation.memOperands` lists each of Kraken's operations' memory
+  operands, read off Kraken's `Operation.interp`; an operation that also
+  accesses memory away from its operands is never a stack access this way:
+  `movs` and `stos` (through `rsi` and `rdi`). `btc [m], r` accesses its
+  operand displaced by the word offset; Kraken has no other bit-test
+  operation (`bt`, `bts`, `btr`). `lea` and `prefetch` access no memory. A memory
+  operand is on the stack when its base is `rsp` (any index and
+  displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
+  implicit stack access (`ImplicitStackFault`), at any address size and
+  whatever the explicit operand (the implicit access uses all of `rsp`; the
+  address size governs only the explicit operand):
+  - `push` of `n` bytes: a refused write of the span starting at `rsp - n`;
+  - `call`: a refused write of the span starting at `rsp - 8` (the return
+    address);
+  - `pop`: a refused read of the span starting at `rsp`;
+  - `ret`: a refused read of the span starting at `rsp` (Kraken loads the
+    eight-byte return address from all of `rsp` whatever the address size);
+
+  these are all of Kraken's instructions with an implicit stack access
+  (Kraken models no `enter` or `leave`; `movs` and `stos` address through
+  `rsi`/`rdi`, not the stack);
+
+  where `rsp` is its value before the instruction. The fault's kind (read
+  or write) and the start of its span identify the access, so for `call [rax]` a
+  fault of the return-address push is a stack access while a fault of the
+  load of `[rax]` is not, and likewise for the explicit operand of
+  `push [m]` (a load) and `pop [m]` (a store). (Fourth spike review: the
+  whole instruction used to be classified, so `call [rax]` with `[rax]`
+  mapped and `rsp - 8` in the guard was stuck. Sixth spike review: `ret`
+  had no implicit case, so `ret` at the 32-bit address size whose
+  return-address load hit the guard was stuck. Seventh spike review:
+  `call [rsp - 8]` with `rsp` at `stackLo`, whose target load from the
+  stack hit the guard, was stuck, because `StackOp` had no memory form of
+  `call`; it and `jmp [m]` with `m` on the stack are now stack accesses,
+  which closes the class: every form of `push`, `pop`, `call` and `jmp`
+  whose memory accesses are all on the stack is one. Fifteenth spike
+  review: `movzx rax, byte [rsp - 8]` with `rsp` at `stackLo`, whose load
+  hit the guard, was stuck, because among the operations with memory
+  operands `StackOp` listed only `mov`, `cmp` and `test`; it now treats
+  every operation alike (`movzxGuard_faults`, `addGuard_faults`,
+  `movzxRbx_stuck` in `Spike/TargetTests.lean`). Sixteenth spike review:
+  `movzx rax, byte [esp - 8]` with `rsp` at `stackLo`, which reads the
+  same byte as the `rsp` form, was stuck, because `StackInstr` refused
+  every explicit operand at an address size below 64 bits; it is now a
+  stack access exactly when the truncation does not move the address
+  (`movzxEspGuard_faults`, `movzxEspMoved_stuck`, `popEsp_accessRegs`).
+  Seventeenth spike review: `movzx rax, byte [rsp + rcx*8 - 8]` with
+  `rsp` at `stackLo` and `rcx = 0`, which reads the same byte as
+  `[rsp - 8]`, was stuck, because `OnStack` refused every indexed operand;
+  the condition is now on Kraken's address (`StackAddr`;
+  `movzxIdxGuard_faults`, `movzxIdxMoved_fails`). Eighteenth spike
+  review: `btc qword [rsp - 8], rcx` with `rsp` at `stackLo` and
+  `rcx = 0`, which accesses the same eight guard bytes as
+  `btc qword [rsp - 8], 0`, went to `failHw`, because
+  `Operation.memOperands` gave the register form of `btc` no operand
+  (`none`); it now lists the operand, and `StackAddr` checks the address
+  displaced by the word offset (`btcGuard_faults`, `btcMoved_fails`).) An access refused in
+  the guard by any other instruction or operand (for example a load
+  through another register) is a failure (**hwFault**, below), as is any
+  refused access outside the guard, including a read or write of the code
+  (`guardRead_denied`, `codeRead_denied` in `Spike/TargetTests.lean`). The generator's probe
+  `cmp byte [rsp], 0` and its `call`s qualify.
+- **hwFault.** At a `pc` as for **exec**, a fault outcome `f` that is not
+  a permitted guard fault (not `GuardFault I m f ∧ StackFaultAt I pc r f`)
+  steps silently to `failHw s f`: a divide error, a general-protection or
+  alignment fault, a refused access outside the guard or not by a stack
+  access. The step is silent, so the trace is the one at
+  `run s ctl`, and `failHw` has no step and is not final: the execution is
+  `stuck`, as it was when the machine had no step here, but the reason is
+  recorded in the state, and it is never `fault` (`divZero_failHw`).
+  A refused fetch is not among these outcomes (twenty-fourth review).
+  `hwFault`, like **exec**, requires `Fetch`, which puts every directive
+  at `pc` inside the code `[codeLo, codeHi)` without wrapping, so
+  `Image.canExec` grants each of their fetches and Kraken's step never
+  yields the `noExec` fault there. At a `pc` that is not intercepted and
+  whose directives are not all inside the code (a jump to mapped data,
+  say), `Fetch` fails and no rule applies: the machine is stuck where it
+  is, with no `failHw` step and no reason recorded. The `noExec` outcome
+  belongs to the standalone lifting `Out` alone: under a permission that
+  refuses a fetch, an execute check has only that outcome
+  (`exec_refused`), as a read or write permission denial has only
+  `noRead` or `noWrite`; those two do reach `hwFault` (or `guard`),
+  since `Fetch` constrains only the fetch.
+- **unimpl.** At a `pc` as for **exec**, an `unimplemented msg` outcome
+  steps silently to `unsupported s msg`, a failed state apart from
+  `failHw` (`unimpl_unsupported`). By inspection of Kraken, no
+  instruction reaches this outcome under `Fetch` and the mapping's
+  permissions: Kraken reports it for data directives that execution
+  reaches (which `Fetch` excludes: every directive at `pc` but the
+  instruction is inert, `Inert`)
+  and for AVX loads and stores of unmapped bytes (which the permission
+  check refuses first). The rule keeps the reason should another Kraken
+  version add such outcomes. (Seventeenth spike review: both kinds of
+  failure used to leave the machine without a step, so a divide error and
+  an unimplemented instruction were the same `stuck`, with no reason
+  recorded.)
+- **extCall.** At the label of external `g` with `n ≤ 6` arguments
+  (every external of a loaded image has at most six, `Boundary.arity`), with
+  `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight
+  bytes at `rsp`, `load64 dmem rsp` defined; every mapped byte is readable)
+  and inside the stack (`stackLo ≤ rsp` and `rsp + 8 ≤ top`)
+  and the direction flag clear: emit
+  `extCall g [rdi, rsi, rdx, rcx, r8, r9].take n` and wait, saving the
+  return address `ra = load64 dmem rsp` in the pending `ext` frame. An unmapped
+  return slot leaves the machine stuck rather than faulting: the
+  environment's code is not modelled, so no access of the unit's witnesses
+  exhaustion there, and a fault must be witnessed by one (PLAN.md,
+  *Finite stack*); a `call` that pushed the return address would itself
+  have faulted first, so reaching the label with an unmapped slot is a
+  broken calling convention. (Seventh spike review: `extCall` used to be
+  emitted with `rsp` in unmapped memory; only `extRet` noticed.) The slot
+  must lie in `[stackLo, top)` because the call's `rsp + 8` bounds the free
+  stack while the environment has control: the `extRet` response and any
+  `callIn` before it may change the bytes in `[stackLo, rsp + 8)`, so an `rsp`
+  above `top` (over mapped data such as globals) would let the environment
+  silently change those bytes. A call at such an `rsp` is a broken calling
+  convention and is stuck. (Ninth spike review: `extCall` used to accept
+  any aligned `rsp` whose slot was mapped. With it, every bound on the free
+  stack, the end of the pending call's return slot or `top`, is at most `top`, so the
+  free stack of `extRet` and of `callIn` is always inside the stack.)
+- **extRet v accesses.** The free stack below the call's `rsp + 8` may hold
+  anything (same bytes mapped); then the accesses, an ordered list of
+  `read a v` and `write a v`, are applied in order (`Accesses`): a read
+  must see the mapped byte as left by the earlier writes, a write must hit
+  a mapped byte. (Third spike review: responses used to carry a list of
+  reads, checked before, and a list of writes, applied after, which could
+  not record an environment that writes a byte and reads it back; the free
+  stack use still comes before the accesses.) `rax = v`;
+  `rbx, rbp, r12–r15` as at the call; `rsp` the call's plus 8; `pc` is
+  the return address `ra` saved at the call; every other register, flag
+  and vector register is any value; the direction flag is clear. The
+  return slot (the eight bytes at the call's `rsp`) may hold anything
+  afterwards: it is part of the free stack of the return, which ends at
+  the call's `rsp + 8` (`EnvMem I (sv.rsp + 8)`), and it is below the
+  `rsp` the return leaves, so it is dead. The SysV callee returns through
+  the address its caller pushed (psABI §3.2), but it may do so by popping
+  the address, reusing the slot and jumping to the address, so the slot's
+  bytes say nothing about the return. The machine resumes at the saved
+  `ra`, never at the address left in the slot, which would let the
+  environment send control anywhere in the unit. (Eighth spike review:
+  `extRet` used to load the return address after the environment's
+  writes, so a response that rewrote the slot resumed at the rewritten
+  address. From the eighth to the twenty-second review the slot had to
+  still hold `ra` after the accesses, and a response that changed it had
+  no `extRet` step: an assumption about the environment the convention
+  does not make. Now the slot is free (`extRet_slot_reused`: a response
+  that leaves another byte there, unlisted or by a listed write, returns
+  to `ra`). The compiled code never reads the slot after the return; the
+  flat machine already let the environment change it, as part of its
+  free stack below the frame's `sp`, so the proof needed no new fact. A
+  listed access to the slot, like any listed access outside the memory
+  shared with the environment, is a contract violation in the source; the
+  environment's own reuse of the slot is the unlisted change.)
+- **callIn f args accesses.** For exported `f`, when no `env` frame is
+  on top: free stack and accesses as above, with the free stack below the bound
+  (`bound`: the end of the pending call's return slot, its `rsp + 8`, or
+  `top`); the environment's `rsp` is any value with
+  `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤` bound, the
+  return address `envRet` at `[rsp]`; the argument registers hold `args`;
+  every other register is any value. Inside an external call the
+  callback's return slot may be the call's own: the callee may pop the
+  return address (as `extRet` allows) and then make an ABI-aligned call
+  in, whose `call` pushes into the vacated slot, so `rsp` may be the
+  call's `rsp` (`callIn_vacated_slot`). (Twenty-third review: the bound
+  was the call's `rsp`, so the callback's whole return slot had to lie
+  below it, and that call in had no step, although `extRet` already
+  counted the slot as the environment's. The flat machine follows: a
+  pending call's return address is no longer reserved, only its
+  alignment pad `[frameBase sp, sp)`, and the environment may call in at
+  or below `frameBase sp`, `Flat.envTop`; before, the 16 bytes below
+  `sp` were reserved and the bound was `sp - 16`.)
+- **retOut.** At `envRet`, if the callee-saved registers and `rsp` are as
+  the environment left them and the direction flag is clear: emit
+  `retOut rax` and wait. With the direction flag set there is no `retOut`
+  step (`retOut_needs_df_clear`), as there is no `extCall` step with it
+  set (`extCall_needs_df_clear`); the SysV ABI requires the flag clear at
+  calls and returns. (Twentieth review: neither check had a test.)
+
+A fault that is not a permitted exhaustion (including a guard access by
+an instruction that is not a stack access) reaches `failHw`, and an
+unimplemented outcome `unsupported`; both are stuck. A fetch that
+execute permission would refuse is not such a fault (twenty-fifth
+review, correcting this summary to match **hwFault**): every rule that
+runs Kraken's step requires `Fetch`, under which `Image.canExec` grants
+every fetch at `pc`, so a `pc` outside the code (a jump to mapped data,
+say) has no step at all, with no fault recorded; the `noExec` outcome
+belongs to the standalone lifting `Out` alone (`exec_refused`). Anything
+else leaves the machine stuck where it is: `pc`
+at an address with no sized instruction (only labels or data, whatever
+their sizes, or no directive), an instruction at `pc` without a size, a
+directive at `pc` that does not lie inside the code (`Fetch`), a broken
+calling convention. A
+directive whose extent leaves the code is stuck rather than a fault: the
+only fault outcome is a witnessed stack exhaustion, which the theorem
+permits, whereas such a directive is a malformed image that the compiler
+must never produce, and a stuck state is what the theorem rules out.
+
+Stuck target states count against the compiler, but `Beh.Improves` alone
+does not exclude them: it accepts a target `.stuck tr` when the source
+behaviour is the same `.stuck tr`, or when the source reaches UB or an
+environment contract violation (`envBad`) after a prefix of `tr`. The
+guarantee is `EndToEnd.spike_no_stuck`: under the hypotheses of
+`spike_correct` (a successful compilation, the image laid out from its
+output with its code inside `[codeLo, codeHi)`, `Loaded I s₀`, the initial
+memories related), every machine behaviour is permitted by a source
+behaviour that is not `.stuck` (the source never gets stuck), so a machine
+behaviour `.stuck tr` is possible only when the source reaches UB or an
+environment contract violation after a prefix of `tr` (`BadAfter`).
+
+The final states are `wait s []`: the environment has control and no call
+is pending.
+
+## Known gaps (spike)
+
+- No scalar SSE in Kraken, so no floating point at the target yet
+  (decision 4 in the ledger; `lean-x86-64-asm` milestone 3).
+- One read-write data mapping; no `.rodata` permissions yet.
+- At most six integer arguments; no stack-passed arguments, no struct
+  returns.
+- The linked-image check (that the bytes assembled match the `Executable`
+  the theorem is about) is milestone 3.

@@ -15,6 +15,13 @@
 #   - A record starts with a line "[name]". The name is [a-z0-9-]+ and is
 #     also the record's cache directory: .cache/bench/<name>/.
 #   - Every other line is "key: value". Keys marked (*) may repeat.
+#       kind:              "bench" (an input of the benchmarks) or "tool"
+#                          (a tool run by another job, whose licence files
+#                          only are fetched); exactly one per record.
+#                          bench/fetch.sh with no record names processes
+#                          only the "bench" records; bench/run.sh verifies
+#                          the records its workloads use and refuses any
+#                          of them that is not "bench"
 #       upstream:          canonical project URL
 #       revision:          pinned revision (git commit, or release version)
 #       licence:           SPDX licence expression of the files selected
@@ -43,6 +50,7 @@
 # upstream publishes a checksum, compared with it (recorded under note).
 
 [coremark]
+kind: bench
 upstream: https://github.com/eembc/coremark
 revision: git 1f483d5b8316753a742cbf5590caf5bd0a4e4777 (main, 2025-05-01)
 licence: Apache-2.0
@@ -64,6 +72,7 @@ fetch: 1dc67b5c1b9c773cccc740b911d708333d3bf154c3313f77b8a52e18209eda59 posix/co
 fetch: 25a50c96fe353523a331f3589fcda1702d6b622c94428df7766dee3e068940fb posix/core_portme.mak https://raw.githubusercontent.com/eembc/coremark/1f483d5b8316753a742cbf5590caf5bd0a4e4777/posix/core_portme.mak
 
 [embench-iot]
+kind: bench
 upstream: https://github.com/embench/embench-iot
 revision: git 09c2ed8c3b7008c95d08b038de4a3f6dc103ed70 (master, 2026-02-13)
 licence: MIT AND Apache-2.0 (per workload, see below)
@@ -78,6 +87,7 @@ fetch: 169eceee1116a517dd39403aeab4b48335e7d8577ea65fdfdb17bec1f56e6547 src/tarf
 fetch: a6aadf6e0741922d4b32b8a7821cbea64f9eae00ca8cb8603b1586ec49c94bad src/depthconv/depthconv.c https://raw.githubusercontent.com/embench/embench-iot/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70/src/depthconv/depthconv.c
 
 [benchmarksgame]
+kind: bench
 upstream: https://salsa.debian.org/benchmarksgame-team/benchmarksgame
 revision: git 40296663ed350d5fe4a6ab5e367bab61cb77c219 (master, 2025-03-07)
 licence: BSD-3-Clause
@@ -110,6 +120,7 @@ select: 628b37687acb8ae008116ed7dbbaf001308ee46de5367c60eb4743301de596ff fasta/f
 select: 730e4c677c1913d48d81535890070c6ca04b9768fc5edccb7600d1d251ea15ea binarytrees/binarytrees.gcc
 
 [sqlite]
+kind: bench
 upstream: https://www.sqlite.org
 revision: release 3.55.0 (sqlite-amalgamation-3550000.zip and the matching sqlite-src-3550000.zip)
 licence: blessing
@@ -128,6 +139,7 @@ select: e071ce555da9f0de59645fceab9a599fcb83e5b09d06d5efc9d9e5c88c3f2c16 sqlite-
 select: c9053892d578840a196d588ff68baa9bc0f5240eb215fb9cf91cd6b0b3209305 sqlite-src-3550000/LICENSE.md
 
 [lua]
+kind: bench
 upstream: https://www.lua.org
 revision: release 5.4.9 (lua-5.4.9.tar.gz, released 2026-08-10)
 licence: MIT
@@ -140,6 +152,19 @@ fetch: 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6 lua-5.4.
 unpack: lua-5.4.9.tar.gz
 select: 760d00c8b494ec2f170bcdd969e36b038027b0288232c60e15ffa6b0d784e9c7 lua-5.4.9/doc/readme.html
 select: 06138352a12f0710bc214eb3a2e134889979cadc9a7a761a4e43dafa926419af lua-5.4.9/src/lua.h
+
+[cerberus]
+kind: tool
+upstream: https://github.com/rems-project/cerberus
+revision: git 956cec5c9318f38c2b077f7552e6ccec99838fa6 (master, 2026-12-11; cerberus --version prints cn-pin-164-g956cec5)
+licence: BSD-2-Clause (with third-party exceptions for some files: MIT, BSD-3-Clause, BSD-4-Clause, ISC, GPL-2.0-or-later)
+licence-evidence: LICENSE (BSD 2-Clause) and THIRD_PARTY_FILES.md (the files under other licences) at the revision, read by hand; the only files of the source read (docs/SOURCES.md, Tools run as black-box binaries; docs/design/CERBERUS-WITNESS.md).
+redistributed: nothing; the nightly job `cerberus` clones the source at the revision and builds a binary in an opam switch on the runner, only to run it; neither source nor binary is published (the opam root is kept only in the Actions cache)
+used-by: scripts/cerberus-witness.sh (differential witness, docs/design/CERBERUS-WITNESS.md), built by .github/workflows/nightly.yml job `cerberus`
+note: Not a benchmark input (kind: tool), so bench/fetch.sh with no record names, and bench/run.sh, skip it; "bench/fetch.sh cerberus" only fetches and verifies the two licence files. The nightly job runs "bench/fetch.sh cerberus", then checks that its clone is at the revision above (git rev-parse HEAD) and that the clone's LICENSE and THIRD_PARTY_FILES.md have the checksums below, before building.
+note: Provenance: Cerberus is run as a black-box binary only. No other file of its source is read, by people or by this repository's scripts.
+fetch: 34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb LICENSE https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/LICENSE
+fetch: 4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09 THIRD_PARTY_FILES.md https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/THIRD_PARTY_FILES.md
 
 # RETAINED TEST CASES
 #

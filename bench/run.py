@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # bench/run.py: build and run the benchmark suite with one compiler and one
 # set of flags, check every output, and write a machine-readable results
@@ -25,8 +25,14 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Absolute, because every compile and run happens in a build directory.
-CACHE = os.path.abspath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
+# Absolute, because every compile and run happens in a build directory;
+# and resolved once as the kernel resolves it (realpath: a symlinked
+# directory is followed before a later `..` is applied), not collapsed
+# lexically as os.path.abspath would (twenty-third review). This one path
+# is used for every cached input, for the ownership checks, and is passed
+# to bench/fetch.sh as its BENCH_CACHE, so all three name the same
+# directory.
+CACHE = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
 EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
 SCHEMA = "lvcc-bench-results/1"
 # The measurement protocol's version (docs/BENCHMARKS.md). compare.py
@@ -208,6 +214,177 @@ def input_fingerprints(manifest=None):
                 repo={p: sha256_file(os.path.join(REPO, p)) for p in REPO_INPUTS})
 
 
+def check_record_paths():
+    """Every cached file a workload or the compile-time experiment uses
+    lies in its own manifest record's directory, so verifying the records
+    named by "record" covers every cached input."""
+    for w in WORKLOADS + [target_mode(w) for w in WORKLOADS] + [COMPILE_TIME]:
+        paths = list(w.get("srcs", [])) + list(w.get("incs", [])) + ([w["src"]] if "src" in w else [])
+        paths += [x for x in w.get("args", []) if not isinstance(x, str)]
+        for k in ("reference", "validate"):
+            if k in w and "file" in w[k]:
+                paths.append(("cache", w[k]["file"]))
+        for root, rel in paths:
+            if root == "cache" and rel.split("/")[0] != w["record"]:
+                raise Failure(f"{w['name']}: cached input {rel} is outside its record "
+                              f"[{w['record']}]")
+
+
+def verify_inputs(records):
+    """Run bench/fetch.sh --verify-only --kind=bench on exactly these
+    manifest records; its diagnostics go to stderr. True if all verify."""
+    cmd = [os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--kind=bench", "--", *records]
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, env=dict(os.environ, BENCH_CACHE=CACHE))
+    return r.returncode == 0
+
+
+def within(path, root):
+    return os.path.commonpath([path, root]) == root
+
+
+def fs_path(p, base=None):
+    """P (relative to BASE, by default the current directory) made absolute
+    as the kernel resolves it when opening it: every directory component is
+    followed, symlinks included, before a later `..` is applied, and only
+    the last component is kept as named (unless it is `.` or `..`).
+    os.path.abspath instead collapses `link/..` lexically, which names
+    another file than the one opened when `link` is a symlink to a
+    directory elsewhere."""
+    p = os.path.join(base or os.getcwd(), p)
+    head, tail = os.path.split(p)
+    if tail in ("", ".", ".."):
+        return os.path.realpath(p)
+    return os.path.join(os.path.realpath(head), tail)
+
+
+def kernel_names(p, _depth=0):
+    """The absolute names the kernel passes through when it opens the
+    absolute path P, and the path it ends at: each component in turn, as
+    named below the directory reached so far, before a symlink there is
+    followed (its target then walked the same way, relative to that
+    directory). So a file named through a symlinked directory of the
+    cache (e.g. $BENCH_CACHE/sqlite -> /elsewhere) passes through its
+    name in the cache, though it resolves outside."""
+    if _depth > 40:
+        raise OSError(f"too many levels of symbolic links: {p}")
+    names, cur = [], os.sep
+    for comp in p.split(os.sep):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            cur = os.path.dirname(cur)
+            continue
+        nxt = os.path.join(cur, comp)
+        names.append(nxt)
+        if os.path.islink(nxt):
+            sub, cur = kernel_names(os.path.join(cur, os.readlink(nxt)), _depth + 1)
+            names += sub
+        else:
+            cur = nxt
+    return names, cur
+
+
+def compile_input_arg(arg):
+    """The argument the compiler receives for --compile-input=ARG. The
+    compiler runs in its own build directory, so an ARG that is not an
+    option (does not start with "-") is always passed absolute, resolved
+    from the caller's directory as the kernel resolves it (fs_path),
+    whether or not it exists there: the compiler then opens exactly the
+    file compile_input_records checked, never one relative to the build
+    directory (twenty-fifth review: on a fresh tag that directory does
+    not exist when the check runs). An option is passed unchanged."""
+    if arg and not arg.startswith("-"):
+        return fs_path(arg)
+    return arg
+
+
+def manifest_records(manifest=None):
+    """The record names of the manifest (its `[name]` lines)."""
+    with open(manifest or manifest_path()) as f:
+        return [m.group(1) for m in (re.match(r"^\[([a-z0-9-]+)\]\s*$", l) for l in f) if m]
+
+
+class InputRefused(Exception):
+    pass
+
+
+def compile_input_records(arg, bdir):
+    """The manifest records owning the cached files that the compiler
+    argument --compile-input=ARG names; raises InputRefused for an input
+    the rules below refuse. An argument that is not an option names one
+    path, from the caller's directory only: compile_input_arg passes it to
+    the compiler absolute, so the build directory plays no part. It is
+    never split at "=": a filename may contain one. Only an option
+    (starting with "-") with a "=" is read as OPTION=VALUE, and VALUE is
+    read as a path from the caller's directory and from the build
+    directory bdir, where the compiler runs and the value is passed
+    unchanged; bdir must exist when this runs (main creates it first), or
+    a bdir-relative VALUE would be skipped as missing.
+
+    Each candidate is checked as named (joined to its base, nothing
+    resolved) and, for the argument the compiler receives, as resolved by
+    compile_input_arg; under every name the kernel passes through when it
+    opens it (kernel_names) and the path it ends at. Two conservative
+    rules (twenty-fourth review), no attempt at resolution:
+    - a name inside the bench cache (below $BENCH_CACHE) that is a
+      symlink is refused: fetch.sh never creates one (archives hold no
+      symlinks, and record directories must be real directories), so a
+      file reached through one is not a verified file;
+    - a name inside the resolved target of a manifest record directory
+      that is a symlink is refused (fetch.sh refuses such a record too).
+      Only manifest record names count: another symlink below the cache
+      (e.g. $BENCH_CACHE/results) confers no ownership.
+    Otherwise a name or end inside the cache belongs to the record named
+    by its first component below the cache (fetch.sh keeps record R in
+    $BENCH_CACHE/R) and must verify like any other used record; one the
+    manifest does not have (e.g. build/) is refused by fetch.sh, so a
+    file in the cache that is not a listed, verified file of a record is
+    never compiled. Paths outside the cache (fixture overrides,
+    repository files) need no cache at all."""
+    cache_real = CACHE  # already resolved
+    if not arg:
+        return []
+    if arg.startswith("-"):
+        value = arg.split("=", 1)[1] if "=" in arg else ""
+        paths = [os.path.join(base, value) for base in (os.getcwd(), bdir)] if value else []
+    else:
+        paths = [os.path.join(os.getcwd(), arg), compile_input_arg(arg)]
+    # Manifest record directories that are symlinks, with their targets.
+    linked = []
+    if os.path.isdir(cache_real):
+        for r in manifest_records():
+            rp = os.path.join(cache_real, r)
+            if os.path.islink(rp):
+                linked.append((os.path.realpath(rp), r))
+    recs = []
+    for p in paths:
+        if not os.path.lexists(p):
+            continue
+        try:
+            names, end = kernel_names(p)
+        except OSError:
+            names, end = [p], os.path.realpath(p)
+        for n in names:
+            if n != cache_real and within(n, cache_real) and os.path.islink(n):
+                raise InputRefused(f"{p} passes through {n}, a symlink inside the bench cache "
+                                   "(no verified file is reached through one)")
+        for k, path in enumerate(names + [end]):
+            for root, rec in linked:
+                if within(path, root):
+                    raise InputRefused(f"{p} lies in {root}, the target of record directory "
+                                       f"{os.path.join(cache_real, rec)}, which is a symlink "
+                                       "(record directories must be real directories)")
+            if within(path, cache_real):
+                rel = os.path.relpath(path, cache_real)
+                if rel != ".":
+                    recs.append(rel.split(os.sep)[0])
+                elif k == len(names) or (names and path == names[-1]):
+                    # The cache directory itself (passed through on
+                    # the way to a file is fine) is no record's file.
+                    recs.append(".")
+    return list(dict.fromkeys(recs))
+
+
 def check_repo_include_dirs():
     for w in WORKLOADS:
         for root, d in w.get("incs", []):
@@ -224,7 +401,7 @@ TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]*")
 
 
 # The compile-time measurement (PLAN Testing 9): sqlite3.c to an object.
-COMPILE_TIME = dict(name="sqlite3.c", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
+COMPILE_TIME = dict(name="sqlite3.c", record="sqlite", src=("cache", f"{SQ_AMALG}/sqlite3.c"),
                     incs=[("cache", SQ_AMALG)], defs=SQ_DEFS)
 
 
@@ -526,7 +703,7 @@ class Bench:
         if self.a.compile_input:
             # Testing only (--compile-input): one compiler argument instead
             # of sqlite3.c and its includes and defines.
-            cmd = self.cc + self.cflags + ["-c", self.a.compile_input, "-o", obj]
+            cmd = self.cc + self.cflags + ["-c", self.a.compile_input_arg, "-o", obj]
         else:
             cmd = self.compile_cmd(c["src"], obj, c)
         log = os.path.join(bdir, "compile.log")
@@ -613,7 +790,7 @@ def main():
         prog="bench/run.sh", allow_abbrev=False,
         description="Build, run and check the benchmark suite with one compiler. "
                     "Unrecognised arguments (e.g. -O1, -Os) are compiler flags.")
-    ap.add_argument("--cc", required=True, help="compiler driver (also used to link)")
+    ap.add_argument("--cc", help="compiler driver (also used to link); required except with --list")
     ap.add_argument("--ldflags", default="", help="extra link flags")
     ap.add_argument("--tag", help="name for this configuration (default: from cc and flags)")
     ap.add_argument("--out", help="results file (default: .cache/bench/results/<tag>.json)")
@@ -644,6 +821,8 @@ def main():
         for w in WORKLOADS:
             print(f"{w['name']:20} {w['suite']}")
         return 0
+    if not a.cc:
+        ap.error("the following arguments are required: --cc")
     if a.reps < 1:
         ap.error("--reps must be at least 1")
     if not a.tag:
@@ -670,6 +849,60 @@ def main():
         if unknown:
             ap.error(f"unknown workloads: {', '.join(sorted(unknown))}")
         sel = [w for w in sel if w["name"] in names]
+
+    # The compile-time experiment belongs to a full run; --size-only and a
+    # --workloads subset skip it.
+    do_compile_time = (a.compile_reps > 0 and not a.size_only
+                       and (a.compile_time_only or not a.workloads))
+    # Verify exactly the manifest records whose cached files this run
+    # compiles or reads, and require each to be of kind "bench", before
+    # anything is built. A --compile-input naming a file in the cache must
+    # verify against its owning record; one outside the cache needs none.
+    ci_records = []
+    # A GCC response file (@FILE, also as an option's value) would make the
+    # compiler read arguments, and so inputs, that are not checked here.
+    if a.compile_input and (a.compile_input.startswith("@") or (
+            a.compile_input.startswith("-") and "=" in a.compile_input
+            and a.compile_input.split("=", 1)[1].startswith("@"))):
+        ap.error(f"--compile-input {a.compile_input!r}: response files (@FILE) are not accepted")
+    if do_compile_time and a.compile_input:
+        # The compile directory must exist for an option VALUE relative to
+        # it to be checked (twenty-fifth review: on a fresh tag it did not,
+        # so such a VALUE was skipped, then opened unverified by the
+        # compiler). compile_time() recreates it at the same path.
+        ci_bdir = os.path.join(CACHE, "build", a.tag, "compile-time")
+        try:
+            os.makedirs(ci_bdir, exist_ok=True)
+        except OSError as e:
+            print(f"run.sh: cannot create {ci_bdir}: {e}", file=sys.stderr)
+            return 2
+        try:
+            ci_records = compile_input_records(a.compile_input, ci_bdir)
+        except InputRefused as e:
+            print(f"run.sh: --compile-input {a.compile_input!r} refused: {e}", file=sys.stderr)
+            return 1
+        if "." in ci_records:
+            print(f"run.sh: --compile-input {a.compile_input!r} names the bench cache "
+                  "directory itself, not a file of a manifest record", file=sys.stderr)
+            return 1
+    records = list(dict.fromkeys(
+        [w["record"] for w in sel]
+        + ([COMPILE_TIME["record"]] if do_compile_time and not a.compile_input else [])
+        + ci_records))
+    try:
+        check_record_paths()
+    except Failure as e:
+        print(f"run.sh: {e}", file=sys.stderr)
+        return 2
+    if records and not verify_inputs(records):
+        print("run.sh: benchmark inputs missing or corrupt, or a used record is not "
+              f"kind: bench (records {', '.join(records)}); run bench/fetch.sh", file=sys.stderr)
+        return 1
+    # The compiler runs in its own directory: a --compile-input that is not
+    # an option is passed absolute, resolved from the caller's directory as
+    # the kernel resolves it (fs_path), so that it names the file
+    # compile_input_records checked.
+    a.compile_input_arg = compile_input_arg(a.compile_input)
 
     b = Bench(a)
     try:
@@ -708,9 +941,7 @@ def main():
             failed = True
             results["failures"][w["name"]] = str(e).splitlines()[0]
             print(f"  FAILED: {e}", file=sys.stderr, flush=True)
-    # The compile-time experiment belongs to a full run; --size-only and a
-    # --workloads subset skip it.
-    if a.compile_reps > 0 and not a.size_only and (a.compile_time_only or not a.workloads):
+    if do_compile_time:
         try:
             results["compile_time"] = b.compile_time()
         except Failure as e:

@@ -1,0 +1,716 @@
+# Mutation checks of the semantics
+
+PLAN.md (*Validation*) asks for mutation testing of the semantics and the
+target lifting: deliberate bugs, injected one at a time, that the
+regression tests must catch. `scripts/mutation-check.sh` does this.
+
+## How it runs
+
+For each mutation the script copies the repository (tracked files,
+untracked files that are not ignored, and `.lake`) to a scratch directory,
+replaces a short distinctive piece of text in one definition, runs
+`lake build` of the module holding the named regression test, and reports:
+
+* `KILLED`: the build fails with an error inside the named test (the only
+  passing result);
+* `ELSEWHERE`: the build fails, but not in the named test (something
+  upstream, typically a proof, rejects the mutant first, so the test is
+  never reached);
+* `SURVIVED`: the build succeeds;
+* `NOPATCH`: the text to replace does not occur exactly once (the
+  definition changed; update the mutation);
+* `COPYFAIL`: the mutant's scratch copy could not be made of private
+  files (see below);
+* `NOSPAN`: the named test's span cannot be determined (see below;
+  normally refused as a setup error before any mutant runs).
+
+The copies share no file with the working tree or with each other: the
+baseline copy and every mutant's copy of it are made with every symlink
+copied through, as the real files and directories it points to. A
+symlinked `.lake` or `.lake/build` (e.g. pointing at a shared build
+cache) therefore becomes a private writable build directory, and a
+mutant's `lake build` cannot write its outputs into the shared target,
+the baseline or another mutant (twenty-first review). A dangling or
+cyclic symlink is refused with a clear error (exit 2 for the baseline),
+and each copy is checked to contain no symlink.
+
+"Inside the named test" means inside its span: from the line declaring it
+(after any attributes and modifiers such as `@[simp] private`, at any
+indentation) to the next line, outside block comments and string
+literals, that starts a command. Lean ignores indentation between
+commands, so two kinds of line end a span:
+
+* a line in column 0 that is not a continuation of the declaration (a `|`
+  match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
+  clause, `with`, `by`, `:=`, a closing bracket, a `--` comment or a
+  plain `/-` comment). Any other column-0 line starts a command
+  (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
+  `set_option`, a modifier, `macro`, ...), so no list of commands is
+  needed there (twenty-first review; before it, a list of commands missed
+  `opaque` and others, and `/--` doc comments);
+* an indented line whose first token, after any `@[...]` attributes and
+  modifiers, is a keyword that only starts a command: `theorem`, `def`,
+  `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
+  `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
+  `macro`, `syntax`, `notation`, `elab`, `deriving instance`, ...
+  (`COMMAND` in the script). No term, tactic or clause of a declaration
+  starts with one (twenty-second review: an indented `opaque` after the
+  named theorem used to stay in its span, so an error there was
+  `KILLED` instead of `ELSEWHERE`).
+
+No list of commands is complete (twenty-fourth review: an indented
+`register_option` was not in it, so an error there was credited to the
+named test). So an indented line inside the span whose first token is
+shaped like a command keyword (ASCII lowercase letters and `_`, possibly
+ending in `!`, `?` or `%`, as every command of Lean, its standard library
+and this project begins, if it does not begin with one of the ambiguous
+tokens below; the project declares no command syntax) is refused unless
+the word is a known term or tactic word (`CONT_WORDS`: `have`, `simp`,
+`exact`, `fun`, ..., none a command keyword) or is followed on the line
+by an operator, a closing bracket or `:=` (`s = ...`, `h ▸ ...`,
+`forall_eq]`, `aux := 0`), which no command keyword is followed by.
+Identifiers with an uppercase letter, a digit, a dot or a subscript
+(`X64.Step`, `letI`, `ret32_plain`) are never command keywords. A word not
+known is not guessed at: the span is refused (setup error, `NOSPAN`) and,
+if the word is not a command, it is added to `CONT_WORDS` by hand. The
+first token is a maximal run of identifier characters (letters, digits,
+`_`, `'`, `!`, `?`, `%`, `#`, `.`): any other character ends it, a comment
+delimiter (`/-`, `--`) or an operator written directly after the word
+included (twenty-fifth review: `run_cmd/- c -/` was taken as one token,
+not shaped like a keyword, so the line was accepted), and what follows
+is then judged like any other following character. A
+command beginning in the middle of a line, after another token, is not
+detected; the test files begin every command on its own line.
+
+A line is judged by its first token after any leading plain block
+comments (nested, possibly several, possibly closing on a later line),
+as if that token began the line: in column 0 if the line where the
+comments began does, indented otherwise. So `/- note -/ opaque other`
+ends the span (twenty-third review: before it, such a line was read as a
+comment, a continuation, and an error in `other` was `KILLED`); a line
+that is only comments continues it. A span that runs into a block
+comment (or string) never closed by the end of the file has no
+determinable end and is refused like an ambiguous line.
+
+An indented line that may start either a command or a part of the
+declaration (`open ... in` and `set_option ... in`, which are also
+tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
+alone, which may begin a structure field; a `#` command such as
+`#guard`, which may also be a tactic) is not guessed at: if one occurs
+inside a named test's span, or the test's name is declared more than
+once or not at all, the script refuses to run (setup error, exit 2,
+before any mutant is built), and a mutant's classification reports
+`NOSPAN`. The test files are written so that this does not happen (none
+of the current named tests needs it). An error in the following
+declaration, whatever it is, is thus never attributed to the named test.
+`tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
+classifier (an `opaque` after the named theorem, in column 0 and
+indented; every kind of command, in column 0 and indented; the
+continuations, comments and strings; commands, continuations and
+ambiguous tokens after leading block comments; the refused ambiguous
+lines, duplicate names and unterminated comments; indented uncommon
+commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
+`initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
+comment delimiter or other non-identifier character written directly
+after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
+tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
+dangling symlink).
+
+Before the mutations, the unmutated copy must build every test module
+(`BASELINE`). The working tree is never modified. `--full` also runs a
+full `lake build` of each mutant and lists the other files with errors;
+`--list` lists the mutations; `-j N` sets the number of mutants built in
+parallel (default 4); `--keep` keeps the scratch directory and build logs;
+mutation identifiers as arguments select a subset.
+
+It is not part of `tests/run.sh`. On a built tree it takes about 75
+seconds with `-j 4` on a developer machine (each X64 mutant named against
+`Guard.lean` rebuilds the codegen proofs, about 30 seconds), and about 3.5
+minutes with `--full`.
+
+CI runs it nightly: the `mutation` job of `.github/workflows/nightly.yml`
+(hosted `ubuntu-latest`, on `schedule` and `workflow_dispatch` only, with
+read-only permissions) sets up elan and the Lake cache as `ci.yml` does,
+runs `lake build`, then `scripts/mutation-check.sh -j 4`. Expect a few
+minutes for the mutations on a hosted runner's four slower cores, after a
+`lake build` that takes a few minutes with a warm cache and much longer
+with a cold one; the job's timeout is 60 minutes.
+
+## Where the tests live
+
+The bridge proofs (`Spike/Bridge/*`) reject nearly every change to the
+source definitions, so a test behind them (`Spike/Examples.lean` imports
+`Bridge.Proof`) is never reached by a source mutant: in a first run every
+source mutation named against `Examples.lean` was `ELSEWHERE`. The tests
+the source mutations name are therefore in `Spike/SemTests.lean`, which
+imports only `Spike.Lang`, and checks the definitions directly. Likewise
+`Spike/TargetTests.lean` imports only `Target.X64`. The machine-level
+guard checks of `CodegenProof/Guard.lean` sit behind the codegen proofs,
+which survive the X64 mutations named against them.
+
+A mutation must keep the mutated file itself compiling: `Spike/Mem.lean`
+proves `reveal_of_consistent` from `Consistent` and `ValidAddr`, so a
+change to one of their clauses that this proof does not survive (for
+example making overlapping live blocks need not be disjoint) is rejected
+by Mem.lean itself, and is replaced here by a change the proof survives
+(`mem-lifetime`), or by the same change to both definitions (`mem-nowrap`,
+`mem-nonzero`).
+
+## Mutations and results
+
+Run of 2026-12-12 (`scripts/mutation-check.sh -j 4`): 22/22 killed by
+their named test, in 50 s. The last column comes from `--full` runs (210 s
+for the first 19; the three review-7 mutations were run with `--full`
+separately). The
+last column is what else rejects the mutant in a full build: "none" means
+only the named test (and the tests in the same file) catches it, so the
+test is the only thing standing between that bug and the semantics.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mem-align` | Mem | `blockAlign` 8 → 1: blocks need no alignment | SemTests `one_byte_no_alias` | Bridge/Invariant, CodegenProof/Bnd |
+| `mem-nowrap` | Mem | `Consistent`, `ValidAddr`: a block may run past `2 ^ 64` | SemTests `huge_unplaceable` | Bridge/Ops |
+| `mem-nonzero` | Mem | `Consistent`, `ValidAddr`: a block may be at address 0 | SemTests `no_block_at_zero` | Bridge/Ops |
+| `mem-lifetime` | Mem | `lifetimesOverlap`: a dead block overlaps nothing | SemTests `dead_block_constrains` | Bridge/Ops |
+| `mem-constraints` | Mem | `Consistent`: recorded comparisons do not constrain it | SemTests `observed_eq_constrains` | Bridge/Ops |
+| `mem-observe` | Mem | `observe` records nothing | SemTests `observed_eq_constrains` | Bridge/Proof |
+| `lang-scope` | Lang | `Step.scope`: placement premise weakened to `… ∨ True` | SemTests `huge_scope_only_ub` | Bridge/Proof |
+| `lang-readok` | Lang | `ReadOK`: read need not see the source's byte (`… ∨ True`) | SemTests `env_read_sees_byte` | Bridge/Access |
+| `mem-commit` | Mem | `commit` records no pick (review 7) | SemTests `amb_copy_sub_only_ub` | none |
+| `mem-bumpamb` | Mem | `bumpAmb`: casts get no fresh ambiguity identifier (review 7) | SemTests `amb_recast_sub` | none |
+| `lang-ret-order` | Lang | `Step.retTop`: objects die before the value is converted (review 7) | SemTests `ret_local_top` | Bridge/Proof, ConstPropProof |
+| `x64-stackop` | X64 | `StackOp`: an operation that accesses memory away from its operands (`movs`, `stos`; until review 18 also `btc [m], r`) is a stack access (until review 15: every operation other than the listed ones, killed by `add_not_stackInstr`) | TargetTests `nonOperand_not_stackInstr` | none |
+| `x64-onstack` | X64 | `OnStack`: any base register | Guard `load_guard_stuck` | TargetTests |
+| `x64-call-explicit` | X64 | `ImplicitStackFault`: any fault of `call` | Guard `callMem_load_stuck` | none |
+| `x64-ret-implicit` | X64 | `ImplicitStackFault`: no `ret` case (review 6) | Guard `ret32_load_guard` | none |
+| `x64-pop-addr` | X64 | `ImplicitStackFault`: any fault of `pop` | TargetTests `popMem_store_not_stack` | none |
+| `x64-push-addr` | X64 | `ImplicitStackFault`: any fault of `push` | TargetTests `pushMem_load_not_stack` | none |
+| `x64-first-unmapped` | X64 | `FirstUnmappedInGuard`: earlier bytes need not be mapped | Guard `load_below_guard_stuck` | TargetTests |
+| `x64-guard-lo` | X64 | `FirstUnmappedInGuard`: no lower bound `guardLo` | TargetTests `unmapped_below_guard` | CodegenProof/Steps |
+| `x64-fault-kind` | X64 | `GuardFault`: every fault kind | TargetTests `only_unmapped_faults` | none |
+| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
+| `x64-exec-wrap` | X64 | `Image.canExec` (`Image.perms` until review 14): exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
+
+Seventh review, target side (`scripts/mutation-check.sh -j 4 --full` on
+these four: 4/4 killed, 86 s; the whole list without `--full`: 23/23
+killed, 80 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-callmem-stack` | X64 | `StackOp`: no memory forms of `call` and `jmp` (since review 15 in `Operation.memOperands`: `call` with a memory target has `none`, `jmp` no operand) | Guard `callRsp_load_guard` | TargetTests |
+| `x64-jmpmem-stack` | X64 | `StackOp`: no memory form of `jmp` (since review 15: `Operation.memOperands` gives `jmp` no operand) | TargetTests `jmpRsp_stackInstr` | none |
+| `x64-extcall-slot` | X64 | `Step.extCall`: no mapped return slot needed (the premise saving the return address becomes `True`, so the address is also unconstrained; since review 12 the constructor keeps its arity) | TargetTests `extCall_needs_return_slot` | CodegenProof |
+| `lift-one-choice` | Lift | `Out.undefined`: only the choice `from_hash 0` (with `Out.exists` and `Out.all_of` adjusted so `Lift.lean` builds) | TargetTests `undefined_all_choices` | CodegenProof/Wp, Target/Loaded |
+
+Eighth review, source side (`scripts/mutation-check.sh -j 4 --full
+mem-ptrwhole`: 1/1 killed, 53 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mem-ptrwhole` | Mem | `Decode`: the premise `wholePtr bs = none` of `ptrInts` weakened to `… ∨ True`, so a whole pointer may also be reloaded as a fresh integer-to-pointer cast (until review 12: `ptrWhole` removed, which changed the constructors) | SemTests `held_reload_sub_only_ub` | Bridge/Access |
+
+Eighth review, target side (`scripts/mutation-check.sh -j 4 --full
+x64-extret-reload x64-extcall-slot`: 2/2 killed, 33 s; the whole list
+without `--full`: 27/27 killed, 75 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extret-reload` | X64 | `Step.extRet`: resume at the address the slot holds after the environment's accesses, not the one saved at the call (the semantics before review 8; since review 22, which dropped the slot premise, the mutant resumes at `(load64 m' sv.rsp).getD ra`) | TargetTests `extRet_resumes_saved` (until review 22 `extRet_slot_rewritten`) | CodegenProof |
+
+Ninth review, source side (`scripts/mutation-check.sh -j 4 --full
+lang-call-indet lang-ret-indet`: 2/2 killed, 37 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lang-call-indet` | Lang | `Step.call`: the premise `∀ v ∈ vs, ¬ v.Indet` weakened to `∀ v ∈ vs, True` (an uninitialised argument may be passed into the unit; until review 12 the premise was deleted, changing the arity) | SemTests `call_undef_arg_only_ub` | Bridge/Proof, Progress |
+| `lang-ret-indet` | Lang | `Step.ret`: the premise `¬ v.Indet` weakened to `True` (an indeterminate result may be returned into the unit; until review 12 the premise was deleted, changing the arity) | SemTests `ret_mixed_only_ub` | Bridge/Proof, Progress |
+
+Ninth review, target side (`scripts/mutation-check.sh --full
+x64-extcall-above-top`: killed, 33 s; the whole list without `--full`:
+29/29 killed, 76 s):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extcall-above-top` | X64 | `Step.extCall`: `rsp + 8 ≤ top` becomes `True` (arity kept since review 12), so a return slot above the stack over mapped data (a global) is accepted, and the free stack of the environment's return reaches above `top` (the semantics before review 9) | TargetTests `extCall_needs_stack_slot` | CodegenProof |
+
+
+Tenth review, target side (`scripts/mutation-check.sh -j 4 --full
+lift-read-unchecked lift-write-unchecked`: 2/2 killed, 10 s; the whole list
+without `--full`: 33/33 killed, 81 s). The spike's
+`Image.perms` grants every read and write, so before these tests nothing
+checked that `Out` consults the read and write permissions; the tests use
+permissions that refuse them. The "also rejected" files only fail to match
+the changed arity of the mutated constructor in their proofs (as
+`Lift.lean`'s own proofs would, adjusted by the mutation); no other proof
+or test rejects the change of meaning. Since review 12 the premise is
+replaced by `True` instead of removed, so the arity is kept, `Out.exists`
+passes `trivial` and `Out.all_of` is unchanged; a `--full` run then finds
+no other file that rejects these mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lift-read-unchecked` | Lift | `Out.readOk`: the `P.read span` premise becomes `True`, so a refused read may also continue (`Out.exists` passes `trivial`) | TargetTests `read_refused` | none (before review 12, when the premise was removed: CodegenProof/Wp, Target/Loaded, on arity only) |
+| `lift-write-unchecked` | Lift | `Out.writeOk`: the `P.write span` premise becomes `True`, so a refused write may also continue (`Out.exists` passes `trivial`) | TargetTests `write_refused` | none (before review 12, when the premise was removed: CodegenProof/Wp, Target/Loaded, on arity only) |
+Tenth review, source side (`scripts/mutation-check.sh -j 4 --full
+lang-ptrcond-ub lang-ptrcond-dangling lang-ptrcond-null lang-scope-zero
+lang-no-retout-ub`: 5/5 killed, about 40 s each). `lang-no-retout-ub` is
+named against the source progress theorem (`Spike/Progress.lean`
+`progress`, which imports only `Spike.Lang` and the memory part of the
+bridge, not `Bridge.Proof`): a missing UB rule leaves a stuck source state,
+which progress rejects.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lang-ptrcond-ub` | Lang | `Mem.ptrTruth`: a pointer with provenance has no truth value, so `if (p)` on a live pointer is UB (the semantics before review 10) | SemTests `ite_live_ptr_only_true` | Bridge/Proof, Progress |
+| `lang-ptrcond-dangling` | Lang | `Mem.ptrTruth`: a pointer to a dead object is true instead of UB | SemTests `loop_dangling_ptr_only_ub` | Bridge/Proof, Progress |
+| `lang-ptrcond-null` | Lang | `Mem.ptrTruth`: the null pointer is true | SemTests `ite_null_only_false` | Bridge/Proof, Progress |
+| `lang-scope-zero` | Lang | `MemOpUndefined` for `scope`: the disjunct `n = 0` becomes `n = 0 ∧ False`, so a zero-size scope has no step (stuck, the semantics before review 10; until review 12 the mutation restored `0 < n ∧ ...`, changing the shape of the definition) | SemTests `scope_zero_only_ub` | Bridge/Proof, Progress |
+| `lang-no-retout-ub` | Lang | `Step.retOutUB` disabled (its premise becomes `… ∧ False`): a value that cannot be converted for the environment is stuck, not UB (until review 12 the constructor was removed) | Progress `progress` | Bridge/Proof |
+
+Not mutated: `null + 0` in `PtrAdd` (the rule was removed in review 6; `addr_add_no_result` covers it).
+
+Eleventh review, target side (`scripts/mutation-check.sh -j 2 --full
+tgt-fetch-wrapped lift-exec-unchecked`: 2/2 killed, 11 s; the whole list
+without `--full`: 40/40 killed, 82 s). `tgt-fetch-wrapped` puts back the
+bug the review found: Kraken computes the end of a fetch span modulo
+`2^64`, so a directive of size `2^64` has an empty span that execute
+permission grants, and its step returns to the same state. `Exec.lean`
+rejects it only because `fetch_at` proves the unwrapped bound from the
+layout (the proof no longer matches the mutated statement); no other
+proof or test rejects the change of meaning. `lift-exec-unchecked`
+completes the tenth review's read and write pair for execute permission.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-wrapped` | X64 | `Fetch`: the directive's end computed modulo `2^64` (`(pc + size).toNat ≤ codeHi`) instead of on naturals, so the wrapped NOP at `0x1000` is fetched and `Step.exec` takes Kraken's self-loop (the semantics before review 11, in effect) | TargetTests `wrapNop_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+| `lift-exec-unchecked` | Lift | `Out.execOk`: the `P.exec span` premise becomes `True`, so a refused fetch may also continue (`Out.exists` passes `trivial`) | TargetTests `exec_refused` | none (before review 12, when the premise was removed: CodegenProof/Wp, Target/Loaded, on arity only) |
+
+Twelfth review, source side. The review found that `lang-call-indet` and
+`lang-ret-indet` deleted a constructor argument, so their named tests
+failed on the arity ("too many variable names provided", unknown `hdet`),
+not on the meaning. A mutation must change the meaning while keeping
+every constructor and its arity, so that the named test fails because the
+semantics changed. Every source-side mutation was run with `--keep`, and
+the first error in its named test inspected (`scripts/mutation-check.sh
+-j 4 --keep` on the 19 `mem-*` and `lang-*` mutations). Three more did not
+keep the shape: `mem-ptrwhole` removed the constructor `ptrWhole`
+("unknown constant", "invalid alternative name"), `lang-scope-zero`
+turned a disjunction into a conjunction (`.inl` unknown), and
+`lang-no-retout-ub` removed `Step.retOutUB` ("unknown constant"). All
+five now weaken or disable a premise in place (rows above). After the
+change: 19/19 killed, 34 s; `--full` on the five changed ones: 5/5, 53 s.
+
+The kinds of failure are:
+
+* *unsolved goal*: a case the test closed by computation or contradiction
+  is now open, because the mutated definition admits it;
+* *tactic failure*: `omega` or `decide` cannot prove the fact the test
+  needs (the arithmetic of the placement changed);
+* *mismatch*: the evidence the test supplies no longer has the type the
+  mutated rule asks for. It can no longer prove a premise the mutation made
+  stronger (`∧ False`, a changed memory). Or a hypothesis the mutation
+  made weaker (`True`, `… ∨ True`) no longer yields the contradiction or
+  equality the test drew from it. In every such case the types differ in
+  the mutated proposition, not in the number or names of arguments.
+
+| Mutation | Failure in the named test |
+|---|---|
+| `mem-align` | tactic failure: `omega` cannot rule out a 1-aligned placement |
+| `mem-nowrap` | tactic failure: `omega` finds a placement past `2 ^ 64` |
+| `mem-nonzero` | tactic failure: `omega` (and `decide` on `¬ 0 ≤ 0`) cannot exclude address 0 |
+| `mem-lifetime` | unsolved goal `False` from a valid address overlapping the dead block |
+| `mem-constraints` | mismatch: the recorded constraint is now `… ∨ True`, which yields no equality |
+| `mem-observe` | unsolved goal: the comparison is not among the constraints |
+| `lang-scope` | mismatch: unplaceability no longer refutes the weakened premise `… ∨ True` |
+| `lang-readok` | unsolved goal: the read of 6 from a byte holding 5 is accepted (`True`) |
+| `mem-commit` | unsolved goal: the copy's `norm` is still ambiguous, so `q - 1` steps into `A` |
+| `mem-bumpamb` | mismatch: the second cast gets identifier 0, not a fresh 1 |
+| `lang-ret-order` | mismatch: the conversion now needs the object dead, the test's proof has it alive |
+| `mem-ptrwhole` | unsolved goal: the `ptrInts` case (a fresh cast of a whole pointer) is open |
+| `lang-call-indet` | mismatch: `hdet` gives `True`, not the contradiction `¬ True` |
+| `lang-ret-indet` | mismatch: `hdet` gives `True`, not the contradiction `¬ True` |
+| `lang-ptrcond-ub` | mismatch: `evalCond` on a live pointer is no longer `some true` |
+| `lang-ptrcond-dangling` | mismatch: `evalCond` on a dangling pointer is no longer `none` |
+| `lang-ptrcond-null` | mismatch: `evalCond` on null is no longer `some false` |
+| `lang-scope-zero` | mismatch: the UB disjunct is `0 = 0 ∧ False`, which `rfl` cannot prove |
+| `lang-no-retout-ub` | mismatch (in `progress`): `Step.retOutUB` now asks for `… ∧ False` |
+
+There is no mutation for the twelfth review's source decision
+(environment accesses resolve no ambiguity, docs/design/MEMORY-SPIKE.md):
+committing at an environment access is not a small textual change of
+`EnvAccesses`. `env_write_upper_keeps_amb` pins it.
+
+Twelfth review, target side (`scripts/mutation-check.sh -j 3 --full
+x64-extcall-slot x64-extcall-above-top lift-read-unchecked
+lift-write-unchecked lift-exec-unchecked tgt-fetch-instr-unsized`: 6/6
+killed, 91 s; the whole list without `--full`: 41/41 killed, 81 s).
+`tgt-fetch-instr-unsized` puts back the bug the review
+found: Kraken runs every directive at `pc` in order, each on its span
+`[pc, pc + size)`, so a zero-size relative jump by `0` placed before a
+one-byte NOP at the same address executes on the empty span (which
+execute permission grants) and returns to `pc`, while a `Fetch` that only
+asks for *some* sized directive at `pc` accepts the address. `Exec.lean`
+rejects it only because `fetch_at` proves the instruction bound from the
+layout (the proof no longer matches the mutated statement).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-instr-unsized` | X64 | `Fetch`: an instruction at `pc` need not be sized (`… → 0 < d.size` becomes `… → True`), so the zero-size jump before the NOP at `0x1000` is fetched and `Step.exec` takes Kraken's self-loop (the semantics before review 12) | TargetTests `jmp0_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+
+The review also asked that the named test reject each target-side mutant
+on its meaning, not on the shape of a constructor: a mutation that removes
+a premise of a constructor changes its arity, and a test that names the
+constructor's arguments (`cases h with | extCall _ _ _ _ _ _ _ hhi`) then
+fails with "Too many variable names provided" whatever the semantics. Such
+mutations now replace the premise by `True` (`x64-extcall-slot`,
+`x64-extcall-above-top`, `lift-read-unchecked`, `lift-write-unchecked`,
+`lift-exec-unchecked`); `x64-extret-reload` adds only an implicit binder
+(since review 22 none: it changes only the resumed address),
+and `lift-one-choice` keeps the binder `a` of `Out.undefined`. The
+failure of the named test in each mutant, from
+`scripts/mutation-check.sh -j 4 --keep` on the 22 target-side mutations
+(22/22 killed, 70 s; no log contains an arity error):
+
+| Mutation | Failure of the named test |
+|---|---|
+| `x64-stackop` | `add_not_stackInstr`: unsolved goal `False` (the `add` is now a stack access) |
+| `x64-onstack` | `load_guard_stuck`: unsolved goals (the `mov` fault through `rbx` now has a guard step) |
+| `x64-call-explicit` | `callMem_load_stuck`: unsolved goals (the load fault of `call [rax]` now counts) |
+| `x64-ret-implicit` | `ret32_load_guard`: `rfl` fails, the `ret` fault is no longer a stack fault |
+| `x64-pop-addr` | `popMem_store_not_stack`: type mismatch at `rfl` and unsolved goals (the store fault now counts) |
+| `x64-push-addr` | `pushMem_load_not_stack`: type mismatch at `rfl` and unsolved goals (the load fault now counts) |
+| `x64-first-unmapped` | `load_below_guard_stuck`: `omega` fails (a later unmapped byte now faults) |
+| `x64-guard-lo` | `unmapped_below_guard`: `omega` fails (no lower bound left to contradict) |
+| `x64-fault-kind` | `only_unmapped_faults`: unsolved goal `False` |
+| `x64-exec-hi` | `exec_refuses_past_codeHi`: `decide` evaluates the statement to false |
+| `x64-exec-wrap` | `exec_refuses_wrap`: `decide` evaluates the statement to false |
+| `x64-callmem-stack` | `callRsp_load_guard`: unsolved goals (`call [rsp - 8]` no longer a stack access) |
+| `x64-jmpmem-stack` | `jmpRsp_stackInstr`: unsolved goal `False` |
+| `x64-extcall-slot` | `extCall_needs_return_slot`: `rw [hslot]` finds no slot premise (the premise is `True`) |
+| `lift-one-choice` | `undefined_all_choices`: type mismatch, the outcome for `true` needs the choice `from_hash 0` |
+| `x64-extret-reload` | `extRet_resumes_saved`: `rfl` fails, the resumed `pc` is the slot's value, not `ra` (until review 22 `extRet_slot_rewritten`: type mismatch, the slot's value was a fresh `ra'`) |
+| `x64-extcall-above-top` | `extCall_needs_stack_slot`: `omega` fails (no `rsp + 8 ≤ top` left to contradict) |
+| `lift-read-unchecked` | `read_refused`: unsolved goal `o = .fault (.noRead span)` in the `readOk` case |
+| `lift-write-unchecked` | `write_refused`: unsolved goal `o = .fault (.noWrite span)` in the `writeOk` case |
+| `tgt-fetch-wrapped` | `wrapNop_no_step`: unsolved goals (the wrapped extent now fits) |
+| `lift-exec-unchecked` | `exec_refused`: unsolved goal `o = .fault (.noExec span)` in the `execOk` case |
+| `tgt-fetch-instr-unsized` | `jmp0_no_step`: `simp` makes no progress (the instruction-size premise is `True`) |
+
+Thirteenth review, target side (`scripts/mutation-check.sh -j 3 --full
+tgt-fetch-any-sized`: 1/1 killed; the whole list without `--full`: 42/42
+killed, 79 s). `tgt-fetch-any-sized` puts back the bug the review found:
+`Fetch` asked for *some* sized directive at `pc`, not a sized
+instruction, so a one-byte label at `0x1000` before a NOP at `0x1001`
+was fetched, and Kraken, which runs a label by moving on to `pc + size`,
+stepped silently from the label to the NOP. `Exec.lean` rejects it only
+because `fetch_at` proves the instruction conjunct from the layout (the
+proof no longer matches the mutated statement). In the `--keep` log the
+named test fails on its meaning: `simp` makes no progress on the
+hypothesis `True` that replaced "the sized directive is an instruction",
+so the goal `False` is left; there is no arity error.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-any-sized` | X64 | `Fetch`: the sized directive at `pc` need not be an instruction (`(∃ i, d.directive = .instr i) ∧ 0 < d.size` becomes `True ∧ 0 < d.size`), so the one-byte label at `0x1000` is fetched and `Step.exec` steps to the NOP at `0x1001` (the semantics before review 13) | TargetTests `sizedLabel_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+
+Fourteenth review, target side (`scripts/mutation-check.sh -j 3 --full
+--keep` on the three new mutations and the seven whose hunks changed:
+10/10 killed, 153 s; the whole list without `--full`: 45/45 killed,
+81 s). The review found that `Image.perms` granted every
+read and write, so a load or store outside the mapping reached Kraken's
+unmapped-memory faults, which no rule classified, and the guard was told
+apart only after Kraken's own check. Read and write permission is now the
+mapping's (`SpanMapped`: every byte of the span is mapped), so every
+access outside the mapping, the code included (the loader leaves it
+unmapped, `Loaded.code`), is a refused read or write, and `GuardFault`
+classifies refused spans by their first unmapped byte. The mutations put
+back the unconditional grants, keeping the structure's fields. In the
+`--keep` logs each named test fails on its meaning: the test refutes the
+`readOk`/`writeOk` case with the mapping (`hp`/`h` applied to a byte), and
+a granted permission `True` is not a function, so the case stays; there
+is no arity error. The full build also rejects them in
+`CodegenProof/Instr.lean` (the proofs of the access lemmas `wp_read` and
+`wp_write` only).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-read-granted` | X64 | `Image.perms`: `read := SpanMapped m` becomes `read _ := True`, so a load from the guard by a non-stack instruction passes the permission check (the semantics before review 14) | TargetTests `guardRead_denied` | CodegenProof/Instr |
+| `tgt-read-granted-code` | X64 | the same change, named against the read of the code | TargetTests `codeRead_denied` | CodegenProof/Instr |
+| `tgt-write-granted` | X64 | `Image.perms`: `write := SpanMapped m` becomes `write _ := True`, so `push` into the guard is no longer a refused write and has no guard step | TargetTests `pushGuard_faults` | CodegenProof/Instr |
+
+The seven earlier mutations whose hunks were rewritten for the
+span-based rules (`x64-call-explicit`, `x64-ret-implicit`,
+`x64-pop-addr`, `x64-push-addr`, `x64-first-unmapped`, `x64-guard-lo`,
+`x64-fault-kind`) are still killed by the same tests, with the same
+"also rejected by" columns as in the first table.
+
+Fifteenth review, target side (`scripts/mutation-check.sh -j 4 --full`
+on these five and the three changed rows above, `x64-stackop`,
+`x64-callmem-stack`, `x64-jmpmem-stack`: 8/8 killed, 118 s; the whole list
+without `--full`: 50/50 killed, 86 s). `StackOp`
+listed `mov`, `cmp` and `test` among the operations with memory operands,
+so `movzx rax, byte [rsp - 8]` with `rsp` at `stackLo` was stuck instead
+of a witnessed exhaustion. It now treats every operation alike, through
+`Operation.memOperands`, which lists the memory operands of every one of
+Kraken's operations (or `none` for one that accesses memory elsewhere).
+Each mutation keeps every constructor and the arity of every match arm,
+and its named test fails on the meaning: the guard fault is no longer a
+stack access (an unsolved `False` in the `StackFaultAt` premise), or a
+classification the test computes comes out the other way.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-movzx-stack` | X64 | `Operation.memOperands`: `movzx` accesses memory away from its operands (`none`), so `movzx rax, byte [rsp - 8]` into the guard is stuck (the semantics before review 15) | TargetTests `movzxGuard_faults` | none |
+| `tgt-arith-stack` | X64 | `Operation.memOperands`: `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor` have `none`, so `add [rsp - 8], rax` into the guard is stuck (the semantics before review 15) | TargetTests `addGuard_faults` | none |
+| `tgt-onstack-movzx` | X64 | `OnStack`: any base register (as `x64-onstack`), so `movzx rax, byte [rbx]` with `rbx` in the guard faults | TargetTests `movzxRbx_stuck` | Guard |
+| `tgt-btc-stack` | X64 | `btc [m], r` counts as accessing its operand `m` itself, though it accesses the word holding bit `r` counted from `m`. Until review 18: `Operation.memOperands` lists `m` (it had `none`); since review 18: `Operation.offsetReg` gives `btc` no word-offset register (`none`), so `StackInstr` holds of `btc [rsp], rax` whatever `rax` (same test, same expectation) | TargetTests `nonOperand_not_stackInstr` | none |
+| `tgt-lea-stack` | X64 | `Operation.memOperands`: `lea` and `prefetch` access the memory at their address, so `lea rax, [rsp]` is a stack access | TargetTests `nonOperand_not_stackInstr` | none |
+
+Sixteenth review, target side (`scripts/mutation-check.sh -j 4 --full`
+on these four: 4/4 killed, 67 s; the whole list without `--full`: 54/54
+killed, 103 s). `StackInstr` refused every explicit operand at an address
+size below 64 bits, so `movzx rax, byte [esp - 8]` with `rsp` at `stackLo`,
+which reads the same stack byte as the `rsp` form, was stuck. A stack
+operation is now a stack access at any address size when each memory
+operand's address as Kraken computes it (`opAddr`: `AddrExpr.interp` at
+the address size, truncated and zero-extended) is its 64-bit address
+(`FullAddr`), with the registers Kraken addresses it with
+(`Operation.accessRegs`: `pop` after incrementing `rsp`). And
+`undefined_all_choices` checked `Out` on a synthetic tree only; `shl_af_both`
+checks that `Step.exec` from a loaded `shl rax, 1` reaches both values of
+the adjust flag Kraken leaves undefined. Each mutation keeps every
+constructor and the arity of every definition, and its named test fails on
+the meaning: a `decide` on the computed addresses comes out the other way,
+or the reachable state has `af = from_hash 0` instead of the other value.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-narrow-stack` | X64 | `FullAddr` (`StackAddr` since review 17): also requires the 64-bit address size, so `movzx rax, byte [esp - 8]` with `rsp` at `stackLo` is stuck (the semantics before review 16) | TargetTests `movzxEspGuard_faults` | none |
+| `tgt-narrow-trunc` | X64 | `FullAddr` (`StackAddr` since review 17): the truncation is ignored (`aw = aw`), so `movzx rax, byte [esp - 8]` with `rsp = 0x1_0001_1000`, whose truncated address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxEspMoved_stuck` | none |
+| `tgt-pop-regs` | X64 | `Operation.accessRegs`: `pop` addresses its destination with `rsp` before the increment, so `pop [esp]` with `rsp = 0xFFFF_FFF8` counts as a stack access | TargetTests `popEsp_accessRegs` | none |
+| `tgt-shl-onechoice` | Lift | `Out.undefined`: only the choice `from_hash 0` (the hunks of `lift-one-choice`), so `Step.exec` from `shl rax, 1` reaches one value of the adjust flag | TargetTests `shl_af_both` | CodegenProof/Wp, Target/Loaded |
+
+Seventeenth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 60/60 killed, 132 s). `OnStack` refused every indexed operand,
+so `movzx rax, byte [rsp + rcx*8 - 8]` with `rcx = 0`, which reads the
+byte of `[rsp - 8]`, was stuck at the guard. A memory operand based on
+`rsp` is now a stack access when the address Kraken computes for it is
+`rsp + disp` at the 64-bit address size (`StackAddr`, replacing
+`FullAddr`). And a hardware fault that is no permitted exhaustion, or an
+unimplemented outcome, used to leave the machine without a step, so the
+two were the same `stuck` with no reason recorded; they now step silently
+to the failed states `failHw` and `unsupported` (`Step.hwFault`,
+`Step.unimpl`), which are stuck and are not `fault`. The OnStack
+mutations `x64-onstack` and `tgt-onstack-movzx` now replace
+`a.base = some (.reg .rsp)` by `a.base ≠ none`, and the tests they name
+(`load_guard_stuck`, `movzxRbx_stuck`, ...) now state that the only step
+is to `failHw`, not that there is none. Each mutation keeps every
+constructor and the arity of every definition and match arm.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-idx-syntactic` | X64 | `OnStack`: an indexed operand is never on the stack (the rule before review 17), so `movzx rax, byte [rsp + rcx*8 - 8]` with `rcx = 0` into the guard is stuck | TargetTests `movzxIdxGuard_faults` | not run with `--full` |
+| `tgt-idx-ignored` | X64 | `StackAddr`: compares with the 64-bit address with the index (`{ a with idx := a.idx }`; since review 18 the left side is `opAddrOff I aw a r p off`), so the same load with `rcx = -1`, whose address is in the guard but is not `rsp - 8`, faults | TargetTests `movzxIdxMoved_fails` | not run with `--full` |
+| `tgt-hw-as-fault` | X64 | `Step.hwFault`: steps to `fault`, so a divide error counts as stack exhaustion | TargetTests `divZero_failHw` | not run with `--full` |
+| `tgt-hw-any` | X64 | `Step.hwFault`: no side condition (`True`), so a permitted guard fault may also be recorded as a failure | TargetTests `movzxIdxGuard_faults` | not run with `--full` |
+| `tgt-unimpl-as-hw` | X64 | `Step.unimpl`: steps to `failHw s .divide`, not apart from hardware faults | TargetTests `unimpl_unsupported` | not run with `--full` |
+| `tgt-failed-final` | X64 | `lts.final`: `failHw` is final, so a divide error terminates normally | TargetTests `failed_stuck` | not run with `--full` |
+
+Eighteenth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 63/63 killed, 183 s). With `rsp` at `stackLo` and `rcx = 0`,
+`btc qword [rsp - 8], rcx` accesses the same eight guard bytes as
+`btc qword [rsp - 8], 0`, but went to `failHw`, because
+`Operation.memOperands` gave the register form of `btc` no operand
+(`none`). It now lists the operand `m`, and the word offset Kraken adds to
+its address (`Operation.offsetReg`, `Operation.wordOffset`: the bit index,
+signed, divided by the width in bits rounded down, times the width in
+bytes) is part of the address `StackAddr` checks (`opAddrOff`). `StackInstr`,
+a stack access whatever the registers, requires no word-offset register,
+so `tgt-btc-stack` now drops that register (`Operation.offsetReg` gives
+`none` for `btc`) and is still killed by `nonOperand_not_stackInstr`;
+`tgt-idx-ignored`, `tgt-narrow-stack` and `tgt-narrow-trunc` patch the
+new `StackAddr` body (`opAddrOff I aw a r p off = ...`) with the same
+expectations. Kraken has no other bit-test operation (`bt`, `bts`,
+`btr`). Each mutation keeps every constructor and the arity of every
+definition and match arm, and its named test fails on the meaning: the
+guard fault is no longer a stack access, or a `decide` on the computed
+addresses comes out the other way.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-btc-none` | X64 | `Operation.memOperands`: `btc [m], r` has `none` (the semantics before review 18), so `btc qword [rsp - 8], rcx` with `rcx = 0` into the guard goes to `failHw` | TargetTests `btcGuard_faults` | not run with `--full` |
+| `tgt-btc-wordoff` | X64 | `StackAddr`: the displacement is ignored (`opAddrOff I aw a r p 0`), so the same instruction with `rsp = 0x10FF8` and `rcx = 64`, which reads the next word, in the guard, not `rsp - 8`, faults | TargetTests `btcMoved_fails` | not run with `--full` |
+| `tgt-btc-bitoff` | X64 | `Operation.wordOffset`: the bit index itself is the byte offset, so with `rsp` at `stackLo` and `rcx = 63`, whose bit is in the word at `rsp - 8`, the access is no stack access and goes to `failHw` | TargetTests `btcGuard_faults` | not run with `--full` |
+
+Nineteenth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 64/64 killed, 123 s). The `btc` tests used the bit indices `0`,
+`63` and `64` only, none negative, so dividing the bit index by truncation
+toward zero (`Int.tdiv`) instead of rounding down survived. Kraken rounds
+down (`b.toInt.fdiv w.bits * w.bytes` in `Operation.interp` of `btc`):
+with `rcx = -1` (or `-64`) the bit lies in the word below, so
+`btc qword [rsp - 8], rcx` with `rsp` at `stackLo` reads the guard bytes at
+`rsp - 16`, not the slot `rsp - 8`, and the step goes to `failHw`
+(`btcNeg_fails`). The mutation keeps the arity; the test fails on the
+meaning: `decide` on the computed address comes out the other way.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-btc-trunc` | X64 | `Operation.wordOffset`: the bit index is divided by truncation toward zero (`Int.tdiv`), so with `rsp` at `stackLo` and `rcx = -1`, whose bit is in the word at `rsp - 16`, the word offset is `0` and the refused read counts as stack exhaustion | TargetTests `btcNeg_fails` | not run with `--full` |
+
+Twentieth review, target side (`scripts/mutation-check.sh -j 4`, the
+whole list: 66/66 killed, 113 s). Neither direction-flag check of the
+boundary had a test: `retOut` with DF set, and `extCall` with DF set
+(every `extCall` test assumed DF clear). Each mutation replaces the
+premise `s.data.df = false` by `True`, keeping the arity; the test then
+fails on the meaning: with DF set the `retOut` (`extCall`) case of the
+step is no longer refuted.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-retout-df` | X64 | `Step.retOut`: the direction flag need not be clear, so the unit returns to the environment with DF set | TargetTests `retOut_needs_df_clear` | not run with `--full` |
+| `tgt-extcall-df` | X64 | `Step.extCall`: the direction flag need not be clear, so the unit calls out with DF set | TargetTests `extCall_needs_df_clear` | not run with `--full` |
+
+Twentieth review, source side (`scripts/mutation-check.sh -j 4`, the
+whole list: 65/65 killed, 120 s; `--full` on the new one: 1/1, 43 s). The review found that
+a pointer-typed load of bytes that are not one pointer's fragments in order
+exposed the fragments' blocks before its integer-to-pointer conversion, so
+overwriting one byte of a stored pointer to an unexposed object, without
+reading it, and reloading it gave a usable pointer into the object. The
+load now only reveals them (`Mem.RevealPtr`, `Mem.RevealFrags`;
+docs/design/MEMORY-SPIKE.md, *Twentieth review*). `mem-ptrload-exposes`
+puts the exposure back by making `RevealPtr` expose (`Reveal` becomes
+`Expose`, same arguments). In the `--keep` log the named test fails on its
+meaning: its invariant that no block is exposed does not survive the
+load's step, whose result now has the block's `exposed` flag set
+(`assumption` finds no fact that the block is unexposed); there is no
+arity error. `mem-ptrwhole`'s pattern now names `RevealFrags` (the
+premise it weakens is unchanged; still an unsolved goal in the `ptrInts`
+case).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mem-ptrload-exposes` | Mem | `RevealPtr`: the `blk` and `amb` rules take `Expose` instead of `Reveal`, so a pointer-typed load of non-whole bytes exposes the fragments' blocks and the reload of a partly overwritten `&X` (`X` unexposed) is `&X[4]` (the semantics before review 20) | SemTests `overwrite_reload_no_access` | Bridge/Ops |
+
+Twenty-first review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 72/72 killed, 126 s; `--full` on the new ones: 5/5, 44 s).
+The review found that `Fetch` did not look at the directives Kraken runs
+before the instruction at `pc` (a nonempty `byteArray` declared with size
+zero passed, and Kraken's step returned `unimplemented`); that `Boundary`
+constrained only the labels that resolve (an external with no address, an
+exported function with no `envRet`, an exported label at no instruction
+were loaded); and that `IntToPtr.two` admitted the same block as both
+candidates (a zero-size exposed block). Each mutation replaces the new
+condition by `True`, keeping the arity. In the `--keep` logs the named
+test fails where it uses the condition: `zData_no_step` and
+`entryNoInstr_not_boundary` can no longer refute `Fetch` (the conjunct
+they apply is `True`; until review 22 this showed as "Function
+expected", since they applied the conjunct to arguments, and since
+review 22 they rewrite with the refuting fact, `zData_not_inert` and
+`hf`, so the goal `False` stays open: an unsolved goal on the meaning),
+`extNoAddr_not_boundary` and
+`envNoAddr_not_boundary` derive only `True` from `Boundary` and the goal
+`False` stays open, and `zero_block_cast_one` can no longer refute the
+ambiguity of the block with itself.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-fetch-inert` | X64 | `Fetch`: a non-instruction directive at `pc` need not be `Inert`, so a one-byte `byteArray` declared with size zero before a NOP is fetched and the step goes to `unsupported` (the semantics before review 21) | TargetTests `zData_no_step` | CodegenProof/Exec (proof of `fetch_at` only) |
+| `tgt-bnd-extaddr` | X64 | `Boundary.extAddr`: an external need not have an address | TargetTests `extNoAddr_not_boundary` | CodegenProof/Compile |
+| `tgt-bnd-envaddr` | X64 | `Boundary.envAddr`: `envRet` need not have an address when a function is exported, so `callIn` may have no step | TargetTests `envNoAddr_not_boundary` | CodegenProof/Compile |
+| `tgt-bnd-entryfetch` | X64 | `Boundary.entryFetch`: an exported function's address need not be fetchable, so the state right after `callIn` may be stuck | TargetTests `entryNoInstr_not_boundary` | CodegenProof/Compile |
+| `mem-inttoptr-distinct` | Mem | `IntToPtr.two`: the candidates need not be distinct, so casting the address of the one exposed zero-size block is also `.amb b b` (the semantics before review 21) | SemTests `zero_block_cast_one` | Bridge/Ptr, Progress |
+
+Twenty-second review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 75/75 killed, about 135 s; `--full` on the new ones and the
+two reworked ones: 5/5, 46 s). The review found that `Boundary` accepted
+an intercepted address in the guard or the stack and externals of more
+than six arguments, and that `extRet` required the return slot to still
+hold the return address. Each mutation keeps the arity: the two
+`Boundary` fields become `True`, and `extRet`'s free stack stops below the
+slot again (`sv.rsp + 8` becomes `sv.rsp`). In the `--keep` logs each
+named test fails on its meaning: `extGuard_not_boundary` and
+`extSeven_not_boundary` are left with the goal `False` (what they obtain
+from `Boundary` is `True`, which `simp` cannot refute), and
+`extRet_slot_reused` cannot show that the rewritten slot byte, now outside
+the free stack, is unchanged (`omega` fails on `sv.rsp < sv.rsp`). The
+review also asked that `tgt-fetch-inert` and `tgt-bnd-entryfetch`, killed
+until now only by "Function expected", fail on meaning: their tests now
+`revert` the fact from `Fetch` (`Boundary`) and close the goal with `simp`
+and the refuting lemma, so under the mutants the goal `False` stays open
+(unsolved goals in `zData_no_step` and `entryNoInstr_not_boundary`).
+`x64-extret-reload` (eighth review) no longer applied (the slot premise it
+edited is gone); it now resumes at the slot's value when mapped
+(`(load64 m' sv.rsp).getD ra`) and is killed by `extRet_resumes_saved`,
+whose `rfl` fails on the resumed address.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-bnd-offstack` | X64 | `Boundary.offStack` (`inCode` since review 23): an intercepted address may lie in the guard or the stack, so an external at `0x10800`, in the guard, is loaded and `extCall` intercepts a jump into the guard (the semantics before review 22) | TargetTests `extGuard_not_boundary` | CodegenProof/Compile, Target/Loaded (`Loaded.offStack`) |
+| `tgt-bnd-arity` | X64 | `Boundary.arity`: an external may take more than six arguments, so an image whose external of arity 7 is stuck at its address is loaded (the semantics before review 22) | TargetTests `extSeven_not_boundary` | CodegenProof/Compile |
+| `tgt-extret-slot` | X64 | `Step.extRet`: the free stack of the return stops below the return slot, so a callee that pops the return address and reuses the slot has no return | TargetTests `extRet_slot_reused` | CodegenProof (`step_extRet`) |
+
+Twenty-third review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 77/77 killed, about 215 s; `--full` on the new ones and the
+reworked one: 3/3, 42 s). The review found that `callIn` still required a
+callback's whole return slot below the pending call's `rsp`, although
+`extRet` lets the callee pop the return address and reuse the slot, and
+that `Boundary.offStack` let `envRet` (or an external) sit in mapped
+non-executable data outside the guard and the stack. Each mutation keeps
+the arity: `tgt-callin-slot` restores the old `bound` (`sv.rsp.toNat`),
+and `tgt-bnd-incode` weakens `Boundary.inCode` back to review 22's
+`offStack` condition. In the `--keep` logs each named test fails on its
+meaning: `callIn_vacated_slot` cannot show that the callback's slot byte
+is outside the free stack, nor that the slot ends at the bound (`omega`
+fails twice), and `envData_not_boundary` is left with the goal `False`
+(what it obtains from `Boundary` at `0x30000`, outside the guard and the
+stack, is true). `tgt-bnd-offstack` no longer applied (the field is now
+`inCode`); it now makes `inCode`'s conclusion `True` and is still killed
+by `extGuard_not_boundary`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-callin-slot` | X64 | `bound`: inside an external call the environment's stack stops below the call's return slot, so a callback whose return address is pushed into the slot the callee popped has no `callIn` step (the semantics before review 23) | TargetTests `callIn_vacated_slot` | CodegenProof (`step_callIn`) |
+| `tgt-bnd-incode` | X64 | `Boundary.inCode`: an intercepted address need only lie outside the guard and the stack, so an image whose `envRet` is at `0x30000`, in data outside the code, is loaded and `retOut` returns from data (the semantics before review 23) | TargetTests `envData_not_boundary` | CodegenProof/Compile |
+
+Twenty-fourth review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 80/80 killed, about 150 s; `--full` on the new ones: 3/3, 52 s). The
+review found that `Loaded` did not require the executable's directives
+to fit inside the code without wrapping, so a later instruction could
+wrap onto an external's stub unseen by `Boundary.stub`, and that
+`EnvViolation` ignored the call stack, so an unsolicited `extRet` with a
+bad access stepped to `envWrong` from the quiescent state. Each mutation
+keeps the arity: `tgt-loaded-extent` weakens `Loaded.extent` to the start
+address alone (`start < codeHi`), and `src-envbad-extret` and
+`src-envbad-callin` make the new prerequisite `True`. In the `--keep`
+logs each named test fails on its meaning: `wrapStub_not_loaded` (and
+`wrapNop_not_loaded`) is left with the goal `False` (what it obtains from
+`Loaded` is true), `unsolicited_extRet_no_step` with `¬
+oneByte.EnvBadAccess [.read 100 0]` (the access is bad, so the
+violation now holds), and `callIn_internal_no_step` with the violation
+`True ∧ (…)` unrefuted.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address need lie in the code, so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (the semantics before review 24) | TargetTests `wrapStub_not_loaded` | CodegenProof |
+| `src-envbad-extret` | Lang | `EnvViolation`: a return with a bad access is a violation with no external call pending, so an unsolicited return from the quiescent state steps to `envWrong` (the semantics before review 24) | SemTests `unsolicited_extRet_no_step` | Bridge/Proof, ConstPropProof |
+| `src-envbad-callin` | Lang | `EnvViolation`: a call in with a bad access is a violation inside an internal call, where `Step.callIn` has no step (the semantics before review 24) | SemTests `callIn_internal_no_step` | Bridge/Proof, ConstPropProof, Progress |
+
+Twenty-fifth review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 82/82 killed, about 160 s; `--full` on the new ones: 2/2, 71 s). The review found that `Loaded` required only the
+boundary's labels to resolve, so a taken `jcc` to a missing internal label
+passed `Fetch` and continued at Kraken's opaque `unresolvedLabel`, and
+that nothing kept the image's addresses canonical. Each mutation keeps
+the arity: `tgt-loaded-labels` restricts `LabelsResolve` to references
+to external functions (the boundary's labels, as `Boundary.extAddr`
+required before), and `tgt-loaded-canonical` replaces `2 ^ 47` by `2 ^
+64` throughout `Canonical` (the bounds `Loaded` had before). In the
+`--keep` logs each named test fails on its meaning:
+`missJcc_not_loaded` is left with the goal `False` given
+`missImage.extArity "missing" = none` (the weakened premise holds of the
+image), and `highCode_not_loaded` with the goal `False` (the code bound
+`2 ^ 47 + 0x1000 ≤ 2 ^ 64` holds).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-loaded-labels` | X64 | `LabelsResolve`: only labels of external functions need resolve, so an image whose `jcc` targets a missing internal label is loaded and a taken jump continues at Kraken's opaque `unresolvedLabel` (the semantics before review 25) | TargetTests `missJcc_not_loaded` | CodegenProof/Compile (`labels_of_compile`) |
+| `tgt-loaded-canonical` | X64 | `Canonical`: the code, the stack and the mapped bytes need only lie below `2 ^ 64`, so an image whose code is at the non-canonical `2 ^ 47` is loaded (the semantics before review 25) | TargetTests `highCode_not_loaded` | Target/Loaded (`Loaded.canonical_star`) |

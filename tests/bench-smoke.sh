@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).
 # Invoked by tests/run.sh; needs no network and no fetched input. The
@@ -32,84 +32,32 @@ for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh \
   else fail "$f is not executable (mode ${mode:-?})"; fi
 done
 
-# --- A local manifest and cache: one record with a plain file and an
-#     archive, already in the cache with the right checksums, so fetch.sh
-#     never downloads (the URLs are unreachable on purpose).
+# --- A local manifest and cache, already populated with the right
+#     checksums, so fetch.sh never downloads (the URLs are unreachable on
+#     purpose). [demo] has a plain file and an archive. The records the
+#     run.sh tests use ([coremark], [benchmarksgame], [sqlite]) hold fake
+#     inputs at the real workloads' paths: a one-line "sqlite3.c" for the
+#     compile-time experiment, an "nbody" program with its "reference
+#     output", and a fake CoreMark printing CoreMark-style output;
+#     $FAKE_COREMARK selects a fault in the performance run (seeds 0,0,0x66)
+#     or the validation run (seeds 0x3415,0x3415,0x66). [embench-iot] and
+#     [lua] are empty, so those workloads fail on missing sources.
 mkdir -p "$t/src/pkg" "$t/cache/demo"
 printf 'int demo(void) { return 1; }\n' > "$t/src/pkg/a.c"
 printf '#define DEMO 1\n' > "$t/src/pkg/b.h"
 tar -czf "$t/cache/demo/demo.tar.gz" -C "$t/src" pkg
 printf 'plain\n' > "$t/cache/demo/plain.txt"
 sha() { sha256sum "$1" | cut -c1-64; }
-cat > "$t/MANIFEST" <<EOF
-[demo]
-upstream: https://example.invalid/
-fetch: $(sha "$t/cache/demo/plain.txt") plain.txt https://example.invalid/plain.txt
-fetch: $(sha "$t/cache/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
-unpack: demo.tar.gz
-select: $(sha "$t/src/pkg/a.c") pkg/a.c
-EOF
-export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
-
-bench/fetch.sh --help | grep -q "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
-bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
-  || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
-bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only on a good cache" \
-  || fail "fetch.sh --verify-only on a good cache"
-u="$t/cache/demo/unpacked/pkg"
-expect_refused() { # description
-  if bench/fetch.sh --verify-only > "$t/v.log" 2>&1; then fail "$1 not detected"
-  elif grep -q "differs from its verified archives\|checksum mismatch\|missing or corrupt\|unexpected file" "$t/v.log"; then pass "$1 detected"
-  else fail "$1: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
-  bench/fetch.sh > /dev/null 2>&1   # repair from the (verified) archive
-}
-# An unpacked file that no select line names: only re-verification
-# against the archive can notice the edit.
-printf '#define DEMO 2\n' > "$u/b.h";     expect_refused "edited extracted header (archive unchanged)"
-printf 'x\n' >> "$u/a.c";                 expect_refused "edited extracted source (archive unchanged)"
-printf 'int x;\n' > "$u/planted.h";       expect_refused "file added to an extracted tree"
-rm -f "$u/b.h";                           expect_refused "file removed from an extracted tree"
-bench/fetch.sh --verify-only > /dev/null 2>&1 && grep -q "DEMO 1" "$u/b.h" \
-  && pass "fetch.sh re-extracts a modified tree" || fail "fetch.sh repair"
-cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"; printf 'x' >> "$t/cache/demo/demo.tar.gz"
-expect_refused "corrupted archive"
-cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"
-# A stray file beside the fetched files (a directory the compiler sees).
-printf '#error stale\n' > "$t/cache/demo/stdio.h"
-expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
-bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
-  || fail "fetch.sh after removing the stray file"
-
-# --- run.sh as documented. It verifies the inputs with fetch.sh first.
-bench/run.sh --cc gcc --help > "$t/help.txt" 2>&1 && grep -q -- "--size-only" "$t/help.txt" \
-  && pass "run.sh --cc gcc --help" || fail "run.sh --help: $(tail -3 "$t/help.txt")"
-bench/run.sh --cc gcc --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
-  && pass "run.sh --cc gcc --list" || fail "run.sh --list: $(tail -3 "$t/list.txt")"
-if BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --list > "$t/e.log" 2>&1; then fail "run.sh with an empty cache must refuse"
-else grep -q "inputs missing or corrupt" "$t/e.log" && pass "run.sh refuses unverified inputs" || fail "run.sh empty cache: wrong diagnostic"; fi
-bench/run.sh --cc gcc --workloads coremark --compile-time-only > /dev/null 2>&1 \
-  && fail "run.sh: --workloads with --compile-time-only must be rejected" || pass "run.sh rejects contradictory options"
-for tag in ../escape /tmp/escape a/b .hidden; do
-  if bench/run.sh --cc gcc --compile-time-only --tag "$tag" --cpu -1 > "$t/tag.log" 2>&1; then
-    fail "run.sh --tag $tag must be rejected"
-  elif grep -q "must be one path component" "$t/tag.log"; then pass "run.sh rejects --tag $tag"
-  else fail "run.sh --tag $tag: wrong diagnostic"; fi
-done
-
-# Fake inputs at the real paths: a one-line "sqlite3.c" for the
-# compile-time experiment, and an "nbody" program with its "reference
-# output". The real workloads' other inputs are missing and fail.
-sq="$t/cache/sqlite/unpacked/sqlite-amalgamation-3550000"
-mkdir -p "$sq" "$t/cache/benchmarksgame/unpacked/nbody" "$t/bin"
-printf 'int sqlite3_fake(void) { return 3; }\n' > "$sq/sqlite3.c"
+mkdir -p "$t/src/sq/sqlite-amalgamation-3550000" "$t/src/bg/nbody" \
+         "$t/cache/sqlite" "$t/cache/benchmarksgame" "$t/cache/coremark/posix" "$t/bin"
+printf 'int sqlite3_fake(void) { return 3; }\n' > "$t/src/sq/sqlite-amalgamation-3550000/sqlite3.c"
+tar -czf "$t/cache/sqlite/sq.tar.gz" -C "$t/src/sq" sqlite-amalgamation-3550000
 printf '#include <stdio.h>\nint main(void) { puts("nbody"); return 0; }\n' \
-  > "$t/cache/benchmarksgame/unpacked/nbody/nbody.gcc"
+  > "$t/src/bg/nbody/nbody.gcc"
+tar -czf "$t/cache/benchmarksgame/bg.tar.gz" -C "$t/src/bg" nbody
 printf 'nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
-# A fake CoreMark (at the real source paths) printing CoreMark-style
-# output; $FAKE_COREMARK selects a fault in the performance run (seeds
-# 0,0,0x66) or the validation run (seeds 0x3415,0x3415,0x66).
-mkdir -p "$t/cache/coremark/posix"
-for f in core_list_join.c core_matrix.c core_state.c core_util.c posix/core_portme.c; do
+cm_files="core_list_join.c core_matrix.c core_state.c core_util.c posix/core_portme.c"
+for f in $cm_files; do
   printf 'int fake_%s;\n' "$(basename "$f" .c)" > "$t/cache/coremark/$f"
 done
 cat > "$t/cache/coremark/core_main.c" <<'EOF2'
@@ -136,6 +84,133 @@ int main(int argc, char **argv) {
   return 0;
 }
 EOF2
+gen_manifest() { # output-file: a manifest pinning the cache's current contents
+  local c="$t/cache" f
+  {
+    cat <<EOF
+[demo]
+kind: bench
+upstream: https://example.invalid/
+fetch: $(sha "$c/demo/plain.txt") plain.txt https://example.invalid/plain.txt
+fetch: $(sha "$c/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
+unpack: demo.tar.gz
+select: $(sha "$t/src/pkg/a.c") pkg/a.c
+
+[demotool]
+kind: tool
+fetch: $(printf x | sha256sum | cut -c1-64) LICENSE https://example.invalid/LICENSE
+
+[sqlite]
+kind: bench
+fetch: $(sha "$c/sqlite/sq.tar.gz") sq.tar.gz https://example.invalid/sq.tar.gz
+unpack: sq.tar.gz
+
+[benchmarksgame]
+kind: bench
+fetch: $(sha "$c/benchmarksgame/bg.tar.gz") bg.tar.gz https://example.invalid/bg.tar.gz
+fetch: $(sha "$c/benchmarksgame/nbody-output.txt") nbody-output.txt https://example.invalid/nbody-output.txt
+unpack: bg.tar.gz
+
+[coremark]
+kind: bench
+EOF
+    for f in core_main.c $cm_files; do
+      echo "fetch: $(sha "$c/coremark/$f") $f https://example.invalid/$f"
+    done
+    printf '\n[embench-iot]\nkind: bench\n\n[lua]\nkind: bench\n'
+  } > "$1"
+}
+gen_manifest "$t/MANIFEST"
+export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
+
+bench/fetch.sh --help | grep -q "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
+bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
+  || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
+bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only on a good cache" \
+  || fail "fetch.sh --verify-only on a good cache"
+# A record of kind tool (never in this cache) is skipped unless named.
+if bench/fetch.sh --verify-only demotool > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only demotool must refuse (not cached)"
+elif grep -q "missing or corrupt" "$t/v.log"; then pass "fetch.sh processes a tool record when named"
+else fail "fetch.sh demotool: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+rm -rf "$t/cache/demotool"
+for k in '' 'kind: other' 'kind: bench
+kind: bench'; do
+  printf '[demo]\n%s\nupstream: https://example.invalid/\n' "$k" > "$t/BADKIND"
+  if BENCH_MANIFEST="$t/BADKIND" bench/fetch.sh --verify-only > "$t/v.log" 2>&1; then fail "record with kind '${k//$'\n'/;}' accepted"
+  elif grep -q "needs exactly one 'kind: bench' or 'kind: tool'" "$t/v.log"; then pass "record with kind '${k//$'\n'/;}' refused"
+  else fail "record with kind '${k//$'\n'/;}': wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+done
+u="$t/cache/demo/unpacked/pkg"
+expect_refused() { # description
+  if bench/fetch.sh --verify-only > "$t/v.log" 2>&1; then fail "$1 not detected"
+  elif grep -q "differs from its verified archives\|checksum mismatch\|missing or corrupt\|unexpected file" "$t/v.log"; then pass "$1 detected"
+  else fail "$1: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  bench/fetch.sh > /dev/null 2>&1   # repair from the (verified) archive
+}
+# An unpacked file that no select line names: only re-verification
+# against the archive can notice the edit.
+printf '#define DEMO 2\n' > "$u/b.h";     expect_refused "edited extracted header (archive unchanged)"
+printf 'x\n' >> "$u/a.c";                 expect_refused "edited extracted source (archive unchanged)"
+printf 'int x;\n' > "$u/planted.h";       expect_refused "file added to an extracted tree"
+rm -f "$u/b.h";                           expect_refused "file removed from an extracted tree"
+bench/fetch.sh --verify-only > /dev/null 2>&1 && grep -q "DEMO 1" "$u/b.h" \
+  && pass "fetch.sh re-extracts a modified tree" || fail "fetch.sh repair"
+cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"; printf 'x' >> "$t/cache/demo/demo.tar.gz"
+expect_refused "corrupted archive"
+cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"
+# A stray file beside the fetched files (a directory the compiler sees).
+printf '#error stale\n' > "$t/cache/demo/stdio.h"
+expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
+bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
+  || fail "fetch.sh after removing the stray file"
+
+# --- run.sh as documented. Before building, it verifies exactly the
+#     records the selected workloads and the compile-time experiment use.
+bench/run.sh --cc gcc --help > "$t/help.txt" 2>&1 && grep -q -- "--size-only" "$t/help.txt" \
+  && pass "run.sh --cc gcc --help" || fail "run.sh --help: $(tail -3 "$t/help.txt")"
+BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
+  && pass "run.sh --cc gcc --list (needs no inputs)" || fail "run.sh --list: $(tail -3 "$t/list.txt")"
+bench/run.sh --list > "$t/list.txt" 2>&1 && grep -q "^coremark " "$t/list.txt" \
+  && pass "run.sh --list (needs no --cc)" || fail "run.sh --list without --cc: $(tail -3 "$t/list.txt")"
+bench/run.sh -O1 > "$t/nocc.log" 2>&1 && fail "run.sh without --cc must be refused" \
+  || { grep -q "required: --cc" "$t/nocc.log" && pass "run.sh without --cc refused" || fail "run.sh without --cc: wrong diagnostic"; }
+if BENCH_CACHE="$t/empty" bench/run.sh --cc gcc --workloads bg-nbody --cpu -1 --out "$rel/e.json" > "$t/e.log" 2>&1; then fail "run.sh with an empty cache must refuse"
+else grep -q "inputs missing or corrupt" "$t/e.log" && [ ! -e "$t/e.json" ] && pass "run.sh refuses unverified inputs" || fail "run.sh empty cache: wrong diagnostic"; fi
+rm -rf "$t/empty"
+bench/run.sh --cc gcc --workloads coremark --compile-time-only > /dev/null 2>&1 \
+  && fail "run.sh: --workloads with --compile-time-only must be rejected" || pass "run.sh rejects contradictory options"
+for tag in ../escape /tmp/escape a/b .hidden; do
+  if bench/run.sh --cc gcc --compile-time-only --tag "$tag" --cpu -1 > "$t/tag.log" 2>&1; then
+    fail "run.sh --tag $tag must be rejected"
+  elif grep -q "must be one path component" "$t/tag.log"; then pass "run.sh rejects --tag $tag"
+  else fail "run.sh --tag $tag: wrong diagnostic"; fi
+done
+# A used record whose kind is not bench: fetch.sh would skip it in a
+# kind-filtered run, so run.sh must refuse it by name (kind mismatch).
+awk '{ print } /^\[coremark\]$/ { getline; print "kind: tool" }' "$t/MANIFEST" > "$t/MANIFEST-kind"
+if BENCH_MANIFEST="$t/MANIFEST-kind" bench/run.sh --cc gcc --workloads coremark --mode smoke --cpu -1 \
+     --reps 1 --warmup 0 --out "$rel/kind.json" > "$t/kind.log" 2>&1; then
+  fail "run.sh must refuse a used record of kind tool"
+elif grep -q "kind mismatch: record \[coremark\] is 'kind: tool'" "$t/kind.log" && [ ! -e "$t/kind.json" ]; then
+  pass "run.sh refuses a used record of kind tool"
+else fail "run.sh kind tool: wrong diagnostic: $(tail -2 "$t/kind.log")"; fi
+BENCH_MANIFEST="$t/MANIFEST-kind" bench/fetch.sh --verify-only --kind=bench coremark > "$t/kind.log" 2>&1 \
+  && fail "fetch.sh --kind=bench must refuse a tool record" \
+  || { grep -q "kind mismatch" "$t/kind.log" && pass "fetch.sh --kind=bench refuses a tool record" \
+       || fail "fetch.sh --kind=bench: wrong diagnostic"; }
+# A checksum mismatch in a used record fails the run before any build; the
+# same mismatch in a record the run does not use does not.
+cp "$t/cache/coremark/core_util.c" "$t/core_util.c.good"
+printf 'int planted;\n' >> "$t/cache/coremark/core_util.c"
+if bench/run.sh --cc gcc --workloads coremark --mode smoke --cpu -1 --reps 1 --warmup 0 \
+     --out "$rel/sum.json" > "$t/sum.log" 2>&1; then fail "run.sh must refuse a checksum mismatch in a used record"
+elif grep -q "checksum mismatch\|missing or corrupt in cache" "$t/sum.log" && [ ! -e "$t/sum.json" ]; then
+  pass "run.sh refuses a checksum mismatch in a used record"
+else fail "run.sh checksum mismatch: wrong diagnostic: $(tail -2 "$t/sum.log")"; fi
+bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --out "$rel/unused.json" > "$t/unused.log" 2>&1 \
+  && pass "run.sh verifies only the records it uses" || fail "run.sh unused record: $(tail -2 "$t/unused.log")"
+cp "$t/core_util.c.good" "$t/cache/coremark/core_util.c"
+
 # A compiler named by a relative path (a wrapper around gcc).
 printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 
@@ -149,6 +224,175 @@ bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 \
     --out "$rel/relcache.json" > "$t/relcache.log" 2>&1 \
   && json_has "$t/relcache.json" '"sqlite3.c" in d["compile_time"]' \
   && pass "relative BENCH_CACHE" || fail "relative BENCH_CACHE: $(tail -3 "$t/relcache.log")"
+
+# --- --compile-input naming a cached file is verified against its owning
+#     record (relative, absolute, and through a symlink from outside the
+#     cache); one outside the cache needs no cache.
+sq="$rel/cache/sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c"
+ln -sf "$root/$sq" "$t/sqlink.c"; ci_n=0
+ci_run() { # compile-input out-name
+  bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 \
+    --compile-input="$1" --out "$rel/$2.json" > "$t/$2.log" 2>&1
+}
+ci_run "$sq" ci-good && json_has "$t/ci-good.json" "\"$sq\" in d[\"compile_time\"]" \
+  && pass "--compile-input of an intact cached file" || fail "--compile-input cached, intact: $(tail -3 "$t/ci-good.log")"
+cp "$root/$sq" "$t/sqlite3.c.good"; printf 'int planted;\n' >> "$root/$sq"
+for v in "$sq" "$root/$sq" "--src=$sq" "$t/sqlink.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a modified cached file must be refused"
+  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: modified cached file refused"
+  else fail "--compile-input=$v, modified: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+# A directory symlink followed by `..` (twentieth review): the kernel
+# follows the symlink first, so "$t/sqdir/../sqlite-amalgamation-3550000/sqlite3.c"
+# is the cached file, while a lexical collapse names the decoy
+# "$t/sqlite-amalgamation-3550000/sqlite3.c" outside the cache. Both the
+# check and the compiler must name the cached (modified) file: refused.
+ln -sfn "$root/$(dirname "$sq")" "$t/sqdir"
+mkdir -p "$t/sqlite-amalgamation-3550000"; printf '#error decoy\n' > "$t/sqlite-amalgamation-3550000/sqlite3.c"
+for v in "$rel/sqdir/../sqlite-amalgamation-3550000/sqlite3.c" "--src=$t/sqdir/../sqlite-amalgamation-3550000/sqlite3.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a modified cached file named through symlink/.. must be refused"
+  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: modified cached file named through a directory symlink and .. refused"
+  else fail "--compile-input=$v, symlink/..: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+# A filename containing "=" (twenty-first review) is one path: the text
+# after "=" is not a second one. Here it names the (modified) cached file,
+# but the input is the file outside the cache, which needs no record.
+eqf="$rel/eq/x=$sq"; mkdir -p "$(dirname "$eqf")"; printf 'int eq_named;\n' > "$eqf"
+ci_run "$eqf" ci-eq \
+  && json_has "$t/ci-eq.json" "\"$eqf\" in d[\"compile_time\"]" \
+  && pass "--compile-input of a file whose name contains = is one path" \
+  || fail "--compile-input with = in the filename: $(tail -3 "$t/ci-eq.log")"
+rm -rf "$t/eq"
+cp "$t/sqlite3.c.good" "$root/$sq"; rm -f "$t/sqlink.c"
+# Intact, the same path is the cached file, compiled as named.
+ci_run "$rel/sqdir/../sqlite-amalgamation-3550000/sqlite3.c" ci-dotdot \
+  && json_has "$t/ci-dotdot.json" 'd["protocol"]["compile_input"].endswith("sqdir/../sqlite-amalgamation-3550000/sqlite3.c")' \
+  && pass "--compile-input through a directory symlink and .. of an intact cached file" \
+  || fail "--compile-input symlink/.., intact: $(tail -3 "$t/ci-dotdot.log")"
+rm -rf "$t/sqdir" "$t/sqlite-amalgamation-3550000"
+mkdir -p "$rel/cache/build"; printf 'int x;\n' > "$rel/cache/build/stray.c"
+ci_run "$rel/cache/build/stray.c" ci-norec \
+  && fail "--compile-input of a cached file owned by no record must be refused" \
+  || { grep -q "no record \[build\]" "$t/ci-norec.log" && pass "--compile-input of a cached file owned by no record refused" \
+       || fail "--compile-input no record: wrong diagnostic: $(tail -2 "$t/ci-norec.log")"; }
+rm -f "$rel/cache/build/stray.c"
+BENCH_CACHE="$t/nocache" ci_run "$rel/src/pkg/a.c" ci-outside \
+  && json_has "$t/ci-outside.json" "\"$rel/src/pkg/a.c\" in d[\"compile_time\"]" \
+  && pass "--compile-input outside the cache needs no cache" \
+  || fail "--compile-input outside the cache: $(tail -3 "$t/ci-outside.log")"
+rm -rf "$t/nocache"
+# A record directory that is a symlink out of the cache (twenty-second
+# review): a cached file named through it, or by its resolved name, still
+# belongs to [sqlite]. fetch.sh refuses every symlinked record directory
+# (twenty-third review: its unlisted-file scan does not follow the link),
+# so intact or modified, the input is refused.
+mv "$t/cache/sqlite" "$t/sqext"; ln -s "$t/sqext" "$t/cache/sqlite"
+if bench/fetch.sh --verify-only sqlite > "$t/reclink-fetch.log" 2>&1; then
+  fail "fetch.sh --verify-only of a symlinked record directory must be refused"
+elif grep -q "record directory .* is a symlink" "$t/reclink-fetch.log"; then
+  pass "fetch.sh --verify-only refuses a symlinked record directory"
+else fail "fetch.sh symlinked record: wrong diagnostic: $(tail -2 "$t/reclink-fetch.log")"; fi
+# An unlisted C file beside a verified one in the link's target is never
+# accepted (the case the twenty-third review found).
+printf 'int stray;\n' > "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"
+bench/fetch.sh --verify-only sqlite > /dev/null 2>&1 \
+  && fail "fetch.sh: unlisted file in a symlinked record directory accepted" \
+  || pass "fetch.sh: unlisted file in a symlinked record directory refused"
+for v in "$sq" "$t/sqext/unpacked/sqlite-amalgamation-3550000/sqlite3.c" \
+         "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a file of a symlinked record directory must be refused"
+  elif grep -q "refused: .*symlink" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: file of a symlinked record directory refused"
+  else fail "--compile-input=$v, symlinked record: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+rm -f "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"
+rm "$t/cache/sqlite"; mv "$t/sqext" "$t/cache/sqlite"
+# A symlink inside a real record directory (twenty-fourth review): the
+# compiler's argument resolves outside the cache, so a check of the
+# resolved path alone found no record. Any name inside the cache that is
+# a symlink is refused, a subdirectory or the file itself.
+sqd="$rel/cache/sqlite/unpacked/sqlite-amalgamation-3550000"
+mkdir -p "$t/subext"; printf 'int subext;\n' > "$t/subext/x.c"
+ln -s "$t/subext" "$root/$sqd/ext"; ln -s "$t/subext/x.c" "$root/$sqd/x.c"
+for v in "$sqd/ext/x.c" "$root/$sqd/ext/x.c" "--src=$sqd/ext/x.c" "$sqd/x.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a name through a symlink inside the cache must be refused"
+  elif grep -q "refused: .*a symlink inside the bench cache" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: name through a symlink inside a record directory refused"
+  else fail "--compile-input=$v, symlink in record: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+rm -f "$root/$sqd/ext" "$root/$sqd/x.c"; rm -rf "$t/subext"
+# Only manifest record directories confer ownership (twenty-fourth
+# review): a symlinked $BENCH_CACHE/results is no record, so a file in its
+# target, named from outside the cache, is an ordinary outside input.
+mv "$t/cache/results" "$t/resext" 2>/dev/null || mkdir -p "$t/resext"
+ln -s "$t/resext" "$t/cache/results"; printf 'int resext;\n' > "$t/resext/r.c"
+ci_run "$rel/resext/r.c" ci-resext \
+  && json_has "$t/ci-resext.json" "\"$rel/resext/r.c\" in d[\"compile_time\"]" \
+  && pass "--compile-input in the target of a symlinked non-record cache directory is an outside input" \
+  || fail "--compile-input, symlinked results/: $(tail -3 "$t/ci-resext.log")"
+rm -f "$t/resext/r.c" "$t/cache/results"; mv "$t/resext" "$t/cache/results"
+# BENCH_CACHE through a directory symlink followed by `..` (twenty-third
+# review): the kernel follows the link first, so "$t/cl/../cache" is
+# "$t/deep/cache", not the lexical "$t/cache". run.py must check
+# ownership against, and have fetch.sh verify, the same directory: a
+# modified file in "$t/deep/cache" is refused, the intact copy accepted.
+mkdir -p "$t/deep/x"; cp -a "$t/cache" "$t/deep/cache"; rm -rf "$t/deep/cache/build" "$t/deep/cache/results"
+ln -sfn "$t/deep/x" "$t/cl"
+dsq="$t/deep/cache/sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c"
+BENCH_CACHE="$rel/cl/../cache" ci_run "$dsq" ci-cachedd-good \
+  && json_has "$t/ci-cachedd-good.json" "\"$dsq\" in d[\"compile_time\"]" \
+  && pass "BENCH_CACHE through a directory symlink and .., intact" \
+  || fail "BENCH_CACHE symlink/.., intact: $(tail -3 "$t/ci-cachedd-good.log")"
+printf 'int planted;\n' >> "$dsq"
+n=ci-bad-$((++ci_n))
+if BENCH_CACHE="$rel/cl/../cache" ci_run "$dsq" "$n"; then
+  fail "BENCH_CACHE symlink/..: a modified cached file must be refused"
+elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+  pass "BENCH_CACHE through a directory symlink and ..: modified cached file refused"
+else fail "BENCH_CACHE symlink/..: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+rm -rf "$t/deep" "$t/cl"
+# A GCC response file (@FILE) names arguments that are not checked:
+# refused, also as an option's value, before anything is built.
+printf '%s\n' "$root/$sq" > "$t/args.rsp"
+for v in "@$t/args.rsp" "@$rel/args.rsp" "--src=@$t/args.rsp"; do
+  n=ci-rsp-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a response file must be refused"
+  elif grep -q "response files" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: response file refused"
+  else fail "--compile-input=$v, response file: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+rm -f "$t/args.rsp"
+# A path relative to the compile directory on a fresh tag (twenty-fifth
+# review): that directory did not exist when the input was checked, so the
+# check skipped the name and the compiler then opened the modified cached
+# file unverified. A non-option is now resolved from the caller's
+# directory only (where this name does not exist: the compile fails and
+# no time is recorded), and an option's VALUE is checked from the created
+# compile directory (a name through it lies in the cache's build/, no
+# record: refused).
+cp "$root/$sq" "$t/sqlite3.c.good"; printf 'int planted;\n' >> "$root/$sq"
+bdrel="../../../sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c"
+for v in "$bdrel" "--src=$bdrel"; do
+  n=ci-fresh-$((++ci_n)); rm -rf "$t/cache/build/fresh-$n"
+  if bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --tag "fresh-$n" \
+       --compile-input="$v" --out "$rel/$n.json" > "$t/$n.log" 2>&1; then
+    fail "--compile-input=$v on a fresh tag: a modified cached file must not be compiled"
+  elif case $v in
+         -*) grep -q "inputs missing or corrupt" "$t/$n.log" && [ ! -e "$t/$n.json" ];;
+         *) grep -q "compile failed" "$t/$n.log" && grep -q "No such file" "$t/$n.log" \
+              && json_has "$t/$n.json" '"compile-time" in d["failures"] and "compile_time" not in d';;
+       esac; then
+    pass "--compile-input=$v on a fresh tag: the modified cached file is not compiled"
+  else fail "--compile-input=$v on a fresh tag: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+  rm -rf "$t/cache/build/fresh-$n"
+done
+cp "$t/sqlite3.c.good" "$root/$sq"
 
 # --- CoreMark's run rules in target mode, on the fake's output.
 cm_run() { # FAKE_COREMARK-value mode
@@ -173,7 +417,8 @@ json_has "$t/cm-all-short-smoke.json" 'd["workloads"]["coremark"]["check"] == "o
 #     both would fail: the reference output is wrong and the fake CoreMark
 #     validation run too short).
 printf 'not nbody\n' > "$t/cache/benchmarksgame/nbody-output.txt"
-FAKE_COREMARK=val-short bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out "$rel/size.json" > /dev/null 2>&1
+gen_manifest "$t/MANIFEST-size"
+FAKE_COREMARK=val-short BENCH_MANIFEST="$t/MANIFEST-size" bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out "$rel/size.json" > /dev/null 2>&1
 if json_has "$t/size.json" 'all("exe" in d["workloads"][n]["size"] and n not in d["failures"] and "reference_check" not in d["workloads"][n] and "validation_run" not in d["workloads"][n] for n in ("bg-nbody", "coremark")) and "compile_time" not in d and "compile-time" not in d["failures"] and d["protocol"]["size_only"]'; then
   pass "--size-only: sizes only, no runs, no compile-time experiment"
 else fail "--size-only"; fi

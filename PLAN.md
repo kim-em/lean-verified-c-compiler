@@ -72,8 +72,7 @@ repository:
 ## Ground rules
 
 - **Licence:** Apache-2.0. Add `LICENSE` (the full Apache License 2.0
-  text) and a `NOTICE` file with copyright "the
-  lean-verified-c-compiler contributors" in the first commit. Every file
+  text) and a `NOTICE` file with copyright "Lean FRO, LLC" in the first commit. Every file
   in this repository is original work. Third-party material is fetched,
   never committed, and dependencies keep their own notices.
 - **Sources.** Work only from this plan and the sources recorded in

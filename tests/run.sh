@@ -124,6 +124,14 @@ cp "$out/k.S" "$out/alias.S"
 # -S -o - writes to standard output.
 "$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
 
+# --- The mutation harness's helpers (test spans, private scratch copies).
+python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?
+grep -E '^(PASS|FAIL) ' "$out/mutation-check-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/mutation-check-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
+if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
+  fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
+
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
 grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) the lean-verified-c-compiler contributors
+ * Copyright (c) 2026 Lean FRO, LLC.
  *
  * bench/embench/support.h: this repository's own harness interface for the
  * selected Embench-IoT workloads (see tests/MANIFEST, record embench-iot).

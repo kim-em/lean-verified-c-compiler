@@ -31,6 +31,13 @@ jobs:
       - name: Build
         run: lake build
 
+      # The Cerberus witness's Lean check (docs/design/CERBERUS-WITNESS.md,
+      # *Lean check*), built explicitly so that it is elaborated whatever
+      # VerifiedCC.lean imports. The nightly `cerberus` job has no Lean, so
+      # this is where a verdict or hash line that does not type-check fails.
+      - name: Build the witness check module
+        run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
+
       - name: Test suite
         run: tests/run.sh
 

@@ -17,8 +17,8 @@ semantics.
 | ISO/IEC 9899:2011 (C11) | WG14 N1570 (committee draft, April 2011) | all, as needed | the C semantics; cited clause by clause in `docs/C-SEMANTICS.md` |
 | ISO/IEC 9899:2018 (C17) | final draft (WG14 N2176) | all, as needed | C17 differences from C11 |
 | ISO/IEC 9899:2024 (C23) | final draft; WG14 document number recorded when first used | the frontend's C23 subset | C23 features accepted by the frontend |
-| ISO/IEC TS 6010 | the published technical specification; edition recorded when first used | all | pointer provenance model (PNVI-ae-udi) |
-| System V AMD64 psABI | version 1.0 and the current x86-64 psABI repository revision, pinned when first used | calling convention, data layout, code models, relocations | ABI compliance and the target lifting |
+| ISO/IEC TS 6010 | ISO/IEC TS 6010:2025 (first used by the milestone-2 spike) | all | pointer provenance model (PNVI-ae-udi): `docs/design/MEMORY-SPIKE.md`, `VerifiedCC/Spike/Mem.lean` |
+| System V AMD64 psABI | version 1.0, and `gitlab.com/x86-psABIs/x86-64-ABI` at commit `e1ce098331da5dbd66e1ffc74162380bcc213236` (2025-03-12), pinned by the milestone-2 spike | calling convention (§3.2), data layout, code models, relocations | ABI compliance and the target lifting: `docs/TARGET-SEMANTICS.md`, `VerifiedCC/Target/X64.lean` |
 | ELF Handling for Thread-Local Storage | Drepper, the version current when first used | x86-64 sections | TLS access models |
 | System V gABI (ELF) | the current gABI | object files, symbols, relocations, dynamic linking | link model and linked-image check |
 | Intel 64 and IA-32 Architectures SDM | the edition current when first used | instruction descriptions | instruction semantics questions not answered by Kraken |
@@ -47,4 +47,12 @@ Chapters are recorded here as they are used.
 
 ## Additions
 
-None yet.
+### Tools run as black-box binaries
+
+A tool listed here is run as a binary only. Its source code, semantic
+definitions, documentation (beyond its command-line usage) and papers about
+it are not read; the files read are listed.
+
+| Tool | Version | Licence | Files read | Purpose |
+|---|---|---|---|---|
+| Cerberus (`github.com/rems-project/cerberus`) | commit `956cec5c9318f38c2b077f7552e6ccec99838fa6` (2026-12-11; `cerberus --version`: `cn-pin-164-g956cec5`), built with opam into the switch `cerberus` (OCaml 4.14.2) | BSD 2-Clause, with third-party exceptions (MIT, BSD 3/4-Clause, ISC, GPL 2.0+ files, none of them used here); `LICENSE` sha256 `34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb`, `THIRD_PARTY_FILES.md` sha256 `4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09`; registered in `tests/MANIFEST`, record `[cerberus]`, and verified by the nightly job before building | `LICENSE`, `THIRD_PARTY_FILES.md` (licence exceptions), `cerberus --help` output | differential witness for the memory model, PLAN.md *Validation*: [design/CERBERUS-WITNESS.md](design/CERBERUS-WITNESS.md), `scripts/cerberus-witness.sh` |
