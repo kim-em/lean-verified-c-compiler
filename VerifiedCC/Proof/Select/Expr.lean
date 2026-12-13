@@ -167,8 +167,8 @@ theorem ResOK.stable {k k' : Nat} {o : Opnd} {ρ ρ' : Regs} (h : ResOK k o) (hf
       · have := tmpReg_inj hx; omega
   | mem => exact absurd h id
 
-theorem readOp_noMem (nm : Nat → SymRef → String) (FL : FlatLayout) (R : Nat → Bool) (a : Act) (m : FMem)
-    (w : Bits) {k : Nat} {o : Opnd} (h : ResOK k o) : readOp nm FL R a m w o = .ok (opVal a.regs o) := by
+theorem readOp_noMem (FL : FlatLayout) (R : Nat → Bool) (a : Act) (m : FMem)
+    (w : Bits) {k : Nat} {o : Opnd} (h : ResOK k o) : readOp FL R a m w o = .ok (opVal a.regs o) := by
   cases o with
   | reg => rfl
   | imm => rfl
@@ -176,20 +176,20 @@ theorem readOp_noMem (nm : Nat → SymRef → String) (FL : FlatLayout) (R : Nat
 
 section Tiles
 
-variable {nm : Nat → SymRef → String} {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
 
 /-- A tile from `k` runs to registers holding `v` in its result's low `w`
 bits. -/
-def TileOK (nm : Nat → SymRef → String) (P : List Mx.Unit) (FL : FlatLayout) (R : Nat → Bool) (a : Act) (m : FMem)
+def TileOK (P : List Mx.Unit) (FL : FlatLayout) (R : Nat → Bool) (a : Act) (m : FMem)
     (x : Tile) (k : Nat) (w : Bits) (v : BitVec w.n) : Prop :=
-  ∃ ρ', execs nm P FL R a m x.1 = .ok (ρ', m) ∧ low w (opVal ρ' x.2.1) = v ∧ Frame k x.2.2 a.regs ρ' ∧
+  ∃ ρ', execs P FL R a m x.1 = .ok (ρ', m) ∧ low w (opVal ρ' x.2.1) = v ∧ Frame k x.2.2 a.regs ρ' ∧
     ResOK x.2.2 x.2.1 ∧ k ≤ x.2.2
 
 /-- The tile `toReg` makes. -/
 def toRegT (x : Tile) : Tile := ((toReg x).1, .reg (toReg x).2.1, (toReg x).2.2)
 
-theorem toReg_ok {a : Act} {x : Tile} {k : Nat} {w : Bits} {v : BitVec w.n} (h : TileOK nm P FL R a m x k w v) :
-    TileOK nm P FL R a m (toRegT x) k w v := by
+theorem toReg_ok {a : Act} {x : Tile} {k : Nat} {w : Bits} {v : BitVec w.n} (h : TileOK P FL R a m x k w v) :
+    TileOK P FL R a m (toRegT x) k w v := by
   obtain ⟨is, o, k'⟩ := x
   obtain ⟨ρ', he, hv, hf, hr, hk⟩ := h
   cases o with
@@ -207,15 +207,15 @@ theorem toReg_ok {a : Act} {x : Tile} {k : Nat} {w : Bits} {v : BitVec w.n} (h :
         show BitVec.setWidth w.n (BitVec.setWidth 64 (BitVec.setWidth 64 c)) = BitVec.setWidth w.n c
         simp
 
-theorem execs_single {a : Act} {i : Mx.Instr} {ρ : Regs} (h : exec nm P FL R a m i = .ok (ρ, m)) :
-    execs nm P FL R a m [i] = .ok (ρ, m) := by
+theorem execs_single {a : Act} {i : Mx.Instr} {ρ : Regs} (h : exec P FL R a m i = .ok (ρ, m)) :
+    execs P FL R a m [i] = .ok (ρ, m) := by
   simp only [execs, h]
 
 /-- Two tiles in sequence. -/
 theorem tile_seq {a : Act} {is₁ is₂ : List Mx.Instr} {o₁ o₂ : Opnd} {k k₁ k₂ : Nat} {w₁ w₂ : Bits}
-    {v₁ : BitVec w₁.n} {v₂ : BitVec w₂.n} (h₁ : TileOK nm P FL R a m (is₁, o₁, k₁) k w₁ v₁)
-    (h₂ : ∀ ρ, Frame k k₁ a.regs ρ → TileOK nm P FL R { a with regs := ρ } m (is₂, o₂, k₂) k₁ w₂ v₂) :
-    ∃ ρ₂, execs nm P FL R a m (is₁ ++ is₂) = .ok (ρ₂, m) ∧ low w₁ (opVal ρ₂ o₁) = v₁ ∧ low w₂ (opVal ρ₂ o₂) = v₂ ∧
+    {v₁ : BitVec w₁.n} {v₂ : BitVec w₂.n} (h₁ : TileOK P FL R a m (is₁, o₁, k₁) k w₁ v₁)
+    (h₂ : ∀ ρ, Frame k k₁ a.regs ρ → TileOK P FL R { a with regs := ρ } m (is₂, o₂, k₂) k₁ w₂ v₂) :
+    ∃ ρ₂, execs P FL R a m (is₁ ++ is₂) = .ok (ρ₂, m) ∧ low w₁ (opVal ρ₂ o₁) = v₁ ∧ low w₂ (opVal ρ₂ o₂) = v₂ ∧
       Frame k k₂ a.regs ρ₂ ∧ ResOK k₂ o₁ ∧ ResOK k₂ o₂ ∧ k ≤ k₂ := by
   obtain ⟨ρ₁, he₁, hv₁, hf₁, hr₁, hk₁⟩ := h₁
   obtain ⟨ρ₂, he₂, hv₂, hf₂, hr₂, hk₂⟩ := h₂ ρ₁ hf₁
@@ -225,27 +225,27 @@ theorem tile_seq {a : Act} {is₁ is₂ : List Mx.Instr} {o₁ o₂ : Opnd} {k k
 
 /-- A final instruction writing scratch register `k'` at width `w`. -/
 theorem tile_last {a : Act} {is : List Mx.Instr} {k k' : Nat} {ρ₁ : Regs} {w : Bits} {i : Mx.Instr} {v : BitVec w.n}
-    (he : execs nm P FL R a m is = .ok (ρ₁, m)) (hf : Frame k k' a.regs ρ₁) (hk : k ≤ k')
-    (hi : exec nm P FL R { a with regs := ρ₁ } m i = .ok (ρ₁.setW w (tmpReg k') v, m)) :
-    TileOK nm P FL R a m (is ++ [i], .reg (tmpReg k'), k' + 1) k w v :=
+    (he : execs P FL R a m is = .ok (ρ₁, m)) (hf : Frame k k' a.regs ρ₁) (hk : k ≤ k')
+    (hi : exec P FL R { a with regs := ρ₁ } m i = .ok (ρ₁.setW w (tmpReg k') v, m)) :
+    TileOK P FL R a m (is ++ [i], .reg (tmpReg k'), k' + 1) k w v :=
   ⟨_, by rw [execs_append he]; exact execs_single hi, Regs.setW_same _ _ _ _, hf.setW hk _ _,
     .inr ⟨k', by show k' < k' + 1; omega, rfl⟩, by show k ≤ k' + 1; omega⟩
 
 /-- A final instruction setting scratch register `k'` to `y`, whose low
 `w` bits are `v`. -/
 theorem tile_set {a : Act} {is : List Mx.Instr} {k k' : Nat} {ρ₁ : Regs} {w : Bits} {i : Mx.Instr} {v : BitVec w.n}
-    {y : BitVec 64} (he : execs nm P FL R a m is = .ok (ρ₁, m)) (hf : Frame k k' a.regs ρ₁) (hk : k ≤ k')
-    (hi : exec nm P FL R { a with regs := ρ₁ } m i = .ok (ρ₁.set (tmpReg k') y, m)) (hy : low w y = v) :
-    TileOK nm P FL R a m (is ++ [i], .reg (tmpReg k'), k' + 1) k w v :=
+    {y : BitVec 64} (he : execs P FL R a m is = .ok (ρ₁, m)) (hf : Frame k k' a.regs ρ₁) (hk : k ≤ k')
+    (hi : exec P FL R { a with regs := ρ₁ } m i = .ok (ρ₁.set (tmpReg k') y, m)) (hy : low w y = v) :
+    TileOK P FL R a m (is ++ [i], .reg (tmpReg k'), k' + 1) k w v :=
   ⟨_, by rw [execs_append he]; exact execs_single hi, by simp [opVal, Regs.set_same, hy], hf.set hk _,
     .inr ⟨k', by show k' < k' + 1; omega, rfl⟩, by show k ≤ k' + 1; omega⟩
 
 /-- A tile of one operand and a final instruction. -/
 theorem tile_one {a : Act} {ia : List Mx.Instr} {oa : Opnd} {k k₁ : Nat} {wa w : Bits} {va : BitVec wa.n}
-    {i : Mx.Instr} {v : BitVec w.n} (ha : TileOK nm P FL R a m (ia, oa, k₁) k wa va)
+    {i : Mx.Instr} {v : BitVec w.n} (ha : TileOK P FL R a m (ia, oa, k₁) k wa va)
     (hi : ∀ ρ, low wa (opVal ρ oa) = va → ResOK k₁ oa →
-      ∃ y, exec nm P FL R { a with regs := ρ } m i = .ok (ρ.set (tmpReg k₁) y, m) ∧ low w y = v) :
-    TileOK nm P FL R a m (ia ++ [i], .reg (tmpReg k₁), k₁ + 1) k w v := by
+      ∃ y, exec P FL R { a with regs := ρ } m i = .ok (ρ.set (tmpReg k₁) y, m) ∧ low w y = v) :
+    TileOK P FL R a m (ia ++ [i], .reg (tmpReg k₁), k₁ + 1) k w v := by
   obtain ⟨ρ₁, he, hv, hf, hr, hk⟩ := ha
   obtain ⟨y, hy, hyv⟩ := hi ρ₁ hv hr
   exact tile_set he hf hk hy hyv
@@ -253,11 +253,11 @@ theorem tile_one {a : Act} {ia : List Mx.Instr} {oa : Opnd} {k k₁ : Nat} {wa w
 /-- Two tiles and a final instruction. -/
 theorem tile_two {a : Act} {ia ib : List Mx.Instr} {oa ob : Opnd} {k k₁ k₂ : Nat} {wa wb w : Bits}
     {va : BitVec wa.n} {vb : BitVec wb.n} {i : Mx.Instr} {v : BitVec w.n}
-    (ha : TileOK nm P FL R a m (ia, oa, k₁) k wa va)
-    (hb : ∀ ρ, Frame k k₁ a.regs ρ → TileOK nm P FL R { a with regs := ρ } m (ib, ob, k₂) k₁ wb vb)
+    (ha : TileOK P FL R a m (ia, oa, k₁) k wa va)
+    (hb : ∀ ρ, Frame k k₁ a.regs ρ → TileOK P FL R { a with regs := ρ } m (ib, ob, k₂) k₁ wb vb)
     (hi : ∀ ρ, low wa (opVal ρ oa) = va → low wb (opVal ρ ob) = vb → ResOK k₂ oa → ResOK k₂ ob →
-      ∃ y, exec nm P FL R { a with regs := ρ } m i = .ok (ρ.set (tmpReg k₂) y, m) ∧ low w y = v) :
-    TileOK nm P FL R a m (ia ++ ib ++ [i], .reg (tmpReg k₂), k₂ + 1) k w v := by
+      ∃ y, exec P FL R { a with regs := ρ } m i = .ok (ρ.set (tmpReg k₂) y, m) ∧ low w y = v) :
+    TileOK P FL R a m (ia ++ ib ++ [i], .reg (tmpReg k₂), k₂ + 1) k w v := by
   obtain ⟨ρ₂, he, hva, hvb, hf, hra, hrb, hk⟩ := tile_seq ha hb
   obtain ⟨y, hy, hyv⟩ := hi ρ₂ hva hvb hra hrb
   exact tile_set he hf hk hy hyv
@@ -277,15 +277,15 @@ end Tiles
 
 /-- The slot and symbol addresses of activation `a`, as its `lea`s
 compute them. -/
-def actAddrs (nm : Nat → SymRef → String) (FL : FlatLayout) (a : Act) : Addrs :=
-  { slot := fun s => (a.frame.slotOff s).map (a.base - ·), sym := fun g => FL.symAddr (nm a.unit g) }
+def actAddrs (FL : FlatLayout) (a : Act) : Addrs :=
+  { slot := fun s => (a.frame.slotOff s).map (a.base - ·), sym := fun g => FL.symAddr (Cfg.symOfRef a.unit g) }
 
-theorem actAddrs_regs (nm : Nat → SymRef → String) (FL : FlatLayout) (a : Act) (ρ : Regs) :
-    actAddrs nm FL { a with regs := ρ } = actAddrs nm FL a := rfl
+theorem actAddrs_regs (FL : FlatLayout) (a : Act) (ρ : Regs) :
+    actAddrs FL { a with regs := ρ } = actAddrs FL a := rfl
 
 section Correct
 
-variable {nm : Nat → SymRef → String} {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
 
 theorem Option.bind_some_iff' {α β : Type} {x : Option α} {f : α → Option β} {b : β} :
     (x >>= f) = some b ↔ ∃ a, x = some a ∧ f a = some b := by
@@ -316,7 +316,7 @@ theorem shiftMask_eq {w w' : Bits} {s' : Bool} {x : BitVec 64} {vn : BitVec w'.n
 
 theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
     ∀ (a : Act) (k : Nat) (v : BitVec (width t).n), RegsHold θ a.regs →
-      flatVal θ (actAddrs nm FL a) e = some v → TileOK nm P FL R a m (selExpr e k) k (width t) v := by
+      flatVal θ (actAddrs FL a) e = some v → TileOK P FL R a m (selExpr e k) k (width t) v := by
   induction e with
   | temp x =>
       intro a k v hθ hv
@@ -332,7 +332,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
       exact ⟨a.regs, rfl, rfl, .refl _ _ _, trivial, Nat.le_refl _⟩
   | sym g =>
       intro a k v hθ hv
-      cases hp : FL.symAddr (nm a.unit g) with
+      cases hp : FL.symAddr (Cfg.symOfRef a.unit g) with
       | none => simp only [flatVal, actAddrs, hp] at hv; cases hv
       | some p =>
           simp only [flatVal, actAddrs, hp] at hv
@@ -352,7 +352,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
           simp [exec, addrOf, baseVal, hp]
   | @un w s op a ih =>
       intro act k v hθ hv
-      cases hva : flatVal θ (actAddrs nm FL act) a with
+      cases hva : flatVal θ (actAddrs FL act) a with
       | none => simp only [flatVal, hva] at hv; cases hv
       | some va =>
           simp only [flatVal, hva] at hv
@@ -367,7 +367,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
           cases op <;> simp only [exec, Res.pure_eq, Regs.setW, hra'] <;> rfl
   | @lnot w s a ih =>
       intro act k v hθ hv
-      cases hva : flatVal θ (actAddrs nm FL act) a with
+      cases hva : flatVal θ (actAddrs FL act) a with
       | none => simp only [flatVal, hva] at hv; cases hv
       | some va =>
           simp only [flatVal, hva] at hv
@@ -386,10 +386,10 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             first | rfl | exact absurd ((beq_iff_eq (α := BitVec w.n)).mp h) h' | exact absurd ((beq_iff_eq (α := BitVec w.n)).mpr h') h
   | @cmp w s op a b iha ihb =>
       intro act k v hθ hv
-      cases hva : flatVal θ (actAddrs nm FL act) a with
+      cases hva : flatVal θ (actAddrs FL act) a with
       | none => simp only [flatVal, hva] at hv; cases hv
       | some va =>
-      cases hvb : flatVal θ (actAddrs nm FL act) b with
+      cases hvb : flatVal θ (actAddrs FL act) b with
       | none => simp only [flatVal, hva, hvb] at hv; cases hv
       | some vb =>
           simp only [flatVal, hva, hvb] at hv
@@ -404,12 +404,12 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
           have hra' : low w (ρ ra) = va := hra
           have hrb' : low w (opVal ρ ob) = vb := hrb
           rw [← hv']
-          simp only [exec, readOp_noMem _ _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hrb']
+          simp only [exec, readOp_noMem _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hrb']
           rw [cmpCond_eval (w := w) s op va vb]
           rfl
   | @conv w w' s s' a ih =>
       intro act k v hθ hv
-      cases hva : flatVal θ (actAddrs nm FL act) a with
+      cases hva : flatVal θ (actAddrs FL act) a with
       | none => simp only [flatVal, hva] at hv; cases hv
       | some va =>
           simp only [flatVal, hva] at hv
@@ -430,20 +430,20 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             have hle : w'.n ≤ 64 := Bits.n_le w'
             cases s
             · refine ⟨(low w (opVal ρ oa)).zeroExtend 64, ?_, ?_⟩
-              · simp only [exec, readOp_noMem _ _ _ _ _ _ hoa, Res.ok_bind, Res.pure_eq]; rfl
+              · simp only [exec, readOp_noMem _ _ _ _ _ hoa, Res.ok_bind, Res.pure_eq]; rfl
               · rw [← hv', hra']
                 simp only [Bool.false_eq_true, ↓reduceIte, low]
                 exact BitVec.setWidth_setWidth_of_le _ hle
             · refine ⟨(low w (opVal ρ oa)).signExtend 64, ?_, ?_⟩
-              · simp only [exec, readOp_noMem _ _ _ _ _ _ hoa, Res.ok_bind, Res.pure_eq]; rfl
+              · simp only [exec, readOp_noMem _ _ _ _ _ hoa, Res.ok_bind, Res.pure_eq]; rfl
               · rw [← hv', hra']
                 exact setWidth_signExtend _ hle
   | @shift w w' s s' op a n iha ihn =>
       intro act k v hθ hv
-      cases hva : flatVal θ (actAddrs nm FL act) a with
+      cases hva : flatVal θ (actAddrs FL act) a with
       | none => simp only [flatVal, hva] at hv; cases hv
       | some va =>
-      cases hvn : flatVal θ (actAddrs nm FL act) n with
+      cases hvn : flatVal θ (actAddrs FL act) n with
       | none => simp only [flatVal, hva, hvn] at hv; cases hv
       | some vn =>
           simp only [flatVal, hva, hvn, Option.bind_eq_bind, Option.bind_some] at hv
@@ -462,16 +462,16 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             have hm := shiftMask_eq (w := w) hrn hc hlt
             rw [← hv']
             cases op
-            · simp only [exec, readOp_noMem _ _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hm]; rfl
+            · simp only [exec, readOp_noMem _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hm]; rfl
             · cases s <;>
-                simp only [exec, readOp_noMem _ _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hm] <;> rfl
+                simp only [exec, readOp_noMem _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hm] <;> rfl
           · simp only [hlt, ↓reduceIte] at hv; cases hv
   | @bin w s op a b iha ihb =>
       intro act k v hθ hv
-      cases hva : flatVal θ (actAddrs nm FL act) a with
+      cases hva : flatVal θ (actAddrs FL act) a with
       | none => simp only [flatVal, hva] at hv; cases hv
       | some va =>
-      cases hvb : flatVal θ (actAddrs nm FL act) b with
+      cases hvb : flatVal θ (actAddrs FL act) b with
       | none => simp only [flatVal, hva, hvb] at hv; cases hv
       | some vb =>
           simp only [flatVal, hva, hvb, Option.bind_eq_bind, Option.bind_some] at hv
@@ -511,7 +511,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             have hrb' : low w (opVal ρ ob) = vb := hrb
             have hv' := Option.some.inj hv
             rw [← hv']
-            simp only [exec, readOp_noMem _ _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hrb']
+            simp only [exec, readOp_noMem _ _ _ _ _ hob, Res.ok_bind, Res.pure_eq, Regs.setW, hra', hrb']
             rfl
 
 end Correct

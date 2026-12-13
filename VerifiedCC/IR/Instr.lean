@@ -46,7 +46,7 @@ inductive Instr where
   | ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (scale : Nat)
   /-- `x := (p op q)` on pointers (equality 6.5.9, relational 6.5.8). -/
   | ptrCmp (x : Temp .cint) (op : Cmp) (p q : Expr .ptr)
-  /-- `x := (q - p) / scale` (6.5.6p9). Outside the first slice. -/
+  /-- `x := (p - q) / scale` (6.5.6p9). Outside the first slice. -/
   | ptrDiff (x : Temp .offset) (p q : Expr .ptr) (scale : Nat)
   /-- `x := (integer) p`, exposing `p`'s block (TS 6010). -/
   | ptrToInt {w : Bits} {s : Bool} (x : Temp (.int w s)) (p : Expr .ptr)

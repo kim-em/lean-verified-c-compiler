@@ -14,6 +14,9 @@ static int nchk = 0;
 void ext_check(long a, long b, long c, long d, long e, long f) {
   printf("chk%d %ld %ld %ld %ld %ld %ld\n", nchk++, a, b, c, d, e, f);
 }
+/* Reads its arguments as ints: the caller must have extended the 8- and
+   16-bit ones to 32 bits by their signedness. */
+void ext_small(int a, int b, int c, int d) { printf("small %d %d %d %d\n", a, b, c, d); }
 int main(void) {
   printf("%d %d %d\n", add3(1, 2, 3), add3(-5, 7, -2), sumto(5));
   printf("%ld\n", ops(-100, 7));

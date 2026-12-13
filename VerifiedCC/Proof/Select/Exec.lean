@@ -22,22 +22,22 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge
 
 section Exec
 
-variable (nm : Nat → SymRef → String) (P : List Unit) (FL : FlatLayout)
+variable (P : List Unit) (FL : FlatLayout)
 
 /-- Run instructions in order, each by `exec`. -/
 def execs (R : Nat → Bool) (a : Act) (m : FMem) : List Instr → Res (Regs × FMem)
   | [] => .ok (a.regs, m)
   | i :: is =>
-      match exec nm P FL R a m i with
+      match exec P FL R a m i with
       | .ok (ρ, m') => execs R { a with regs := ρ } m' is
       | .wrong => .wrong
       | .stuck => .stuck
 
-variable {nm P FL}
+variable {P FL}
 
 theorem execs_append {R : Nat → Bool} {a : Act} {m : FMem} {is is' : List Instr} {ρ : Regs} {m' : FMem}
-    (h : execs nm P FL R a m is = .ok (ρ, m')) :
-    execs nm P FL R a m (is ++ is') = execs nm P FL R { a with regs := ρ } m' is' := by
+    (h : execs P FL R a m is = .ok (ρ, m')) :
+    execs P FL R a m (is ++ is') = execs P FL R { a with regs := ρ } m' is' := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h; rfl
   | cons i is ih =>
@@ -51,8 +51,8 @@ theorem execs_append {R : Nat → Bool} {a : Act} {m : FMem} {is is' : List Inst
 theorem Act.reserved_regs (a : Act) (ρ : Regs) : ({ a with regs := ρ } : Act).reserved = a.reserved := rfl
 
 theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem} {ρ : Regs} {m' : FMem}
-    (h : execs nm P FL (fun x => a.reserved x || stkReserved stk x) a m is = .ok (ρ, m')) :
-    Star (lts nm P FL) (.run a (is ++ rest) t stk m) [] (.run { a with regs := ρ } rest t stk m') := by
+    (h : execs P FL (fun x => a.reserved x || stkReserved stk x) a m is = .ok (ρ, m')) :
+    Star (lts P FL) (.run a (is ++ rest) t stk m) [] (.run { a with regs := ρ } rest t stk m') := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h; exact .refl _
   | cons i is ih =>
@@ -65,8 +65,8 @@ theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame
       · cases h
 
 theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem}
-    (h : execs nm P FL (fun x => a.reserved x || stkReserved stk x) a m is = .wrong) :
-    Star (lts nm P FL) (.run a (is ++ rest) t stk m) [] .wrong := by
+    (h : execs P FL (fun x => a.reserved x || stkReserved stk x) a m is = .wrong) :
+    Star (lts P FL) (.run a (is ++ rest) t stk m) [] .wrong := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h
   | cons i is ih =>

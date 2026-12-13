@@ -202,16 +202,32 @@ rejects the program (`emit_check`: never, on an `Mx.Ok` unit). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
-    .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames }
+    .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
+/-- The linked name of the symbol `s` of the units `objs` (in order): its
+name for external linkage, `tag.name` for a symbol of unit `u` with tag
+`tag` (`Open.localLabel`, Proof/Emit/Names.lean). -/
+def Emit.symName (objs : List Obj) (s : C.Sym) : Option String :=
+  match s.unit with
+  | none => some s.name
+  | some u => objs[u]?.map fun o => o.tag ++ "." ++ s.name
+
+/-- The frame of the function `s`: from its unit's frames for a symbol of
+a unit, from the first unit defining it for external linkage. -/
+def Emit.frameOfSym (objs : List Obj) (s : C.Sym) : Option Bridge.FrameLayout :=
+  match s.unit with
+  | none => objs.findSome? (·.frames.lookup s.name)
+  | some u => objs[u]?.bind fun o => o.frames.lookup (o.tag ++ "." ++ s.name)
+
 /-- The flat layout of a linked program built from emitted units: symbols
 at their linked addresses, each function's frame as emission laid it
-out, the stack's lowest address. -/
+out, the loader's stack. -/
 def Emit.layout (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) : Bridge.FlatLayout where
-  symAddr n := (L.addr n).map (·.toBitVec.toNat)
-  frame n := objs.findSome? (·.frames.lookup n)
+  symAddr s := (Emit.symName objs s).bind fun n => (L.addr n).map (·.toBitVec.toNat)
+  frame := Emit.frameOfSym objs
   stackLo := st.stackLo
+  top := st.top
 
 end VerifiedCC.Backend.X64

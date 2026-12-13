@@ -44,18 +44,18 @@ theorem RegsHold.set {θ : TempVals} {ρ : Regs} {t : Sty} {x : Temp t} {v : Bit
 
 section
 
-variable {nm : Nat → SymRef → String} {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
 
 theorem selSet_correct {θ : TempVals} {t : Sty} (x : Temp t) (e : Expr t) {a : Act} {v : BitVec (width t).n}
-    (hθ : RegsHold θ a.regs) (hv : flatVal θ (actAddrs nm FL a) e = some v) :
-    ∃ ρ', execs nm P FL R a m (selInstr (.set x e)) = .ok (ρ', m) ∧ RegsHold (θ.set x v) ρ' := by
+    (hθ : RegsHold θ a.regs) (hv : flatVal θ (actAddrs FL a) e = some v) :
+    ∃ ρ', execs P FL R a m (selInstr (.set x e)) = .ok (ρ', m) ∧ RegsHold (θ.set x v) ρ' := by
   obtain ⟨ρ₁, he, hval, hf, hr, -⟩ := selExpr_correct (P := P) (R := R) (m := m) e a 0 v hθ hv
   obtain ⟨⟨is, o, k⟩, ht⟩ : ∃ y, selExpr e 0 = y := ⟨_, rfl⟩
   rw [ht] at he hval hf hr
   simp only [selInstr, ht]
   refine ⟨ρ₁.setW (width t) (tempReg x) v, ?_, ?_⟩
   · rw [execs_append he]
-    simp only [execs, exec, readOp_noMem _ _ _ _ _ _ hr, Res.ok_bind, Res.pure_eq]
+    simp only [execs, exec, readOp_noMem _ _ _ _ _ hr, Res.ok_bind, Res.pure_eq]
     simp only at hval
     rw [hval]
   · exact (hf.regsHold hθ).set
@@ -63,8 +63,8 @@ theorem selSet_correct {θ : TempVals} {t : Sty} (x : Temp t) (e : Expr t) {a : 
 /-- The tile of `x := e` as silent steps of `Mx.lts`. -/
 theorem selSet_star {θ : TempVals} {t : Sty} (x : Temp t) (e : Expr t) {a : Act} {v : BitVec (width t).n}
     {rest : List Mx.Instr} {tm : Term} {stk : List Mx.Frame}
-    (hθ : RegsHold θ a.regs) (hv : flatVal θ (actAddrs nm FL a) e = some v) :
-    ∃ ρ', Star (lts nm P FL) (.run a (selInstr (.set x e) ++ rest) tm stk m) [] (.run { a with regs := ρ' } rest tm stk m) ∧
+    (hθ : RegsHold θ a.regs) (hv : flatVal θ (actAddrs FL a) e = some v) :
+    ∃ ρ', Star (lts P FL) (.run a (selInstr (.set x e) ++ rest) tm stk m) [] (.run { a with regs := ρ' } rest tm stk m) ∧
       RegsHold (θ.set x v) ρ' := by
   obtain ⟨ρ', he, hh⟩ := selSet_correct (P := P) (R := fun z => a.reserved z || stkReserved stk z) (m := m) x e hθ hv
   exact ⟨ρ', execs_star he, hh⟩

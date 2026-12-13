@@ -26,7 +26,8 @@ definition is checked here even when it also breaks a proof downstream.
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
 * the boundary (`Step`): `inc_trace` (a call in, the body, the return
   out), `callIn_wrong_width_envBad`, `env_write_retaddr_envBad`,
-  `env_write_retaddr_not_ok`, `callInt_fault` (a frame below the stack's
+  `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
+  allocation covers mapped bytes), `env_alloc_mapped_ok`, `callInt_fault` (a frame below the stack's
   lowest address faults), `edge_simultaneous` (block parameters are
   assigned simultaneously).
 -/
@@ -34,11 +35,9 @@ definition is checked here even when it also breaks a proof downstream.
 namespace VerifiedCC.Backend.X64.Mx.SemTests
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Bridge.Flat (FMem)
 
 def r (i : Nat) : VReg := ⟨i⟩
-
-/-- Names as is (no internal symbols here). -/
-def nm : Nat → SymRef → String := fun _ g => g.name
 
 /-- A frame of 24 bytes: slot 0 (8 bytes) at `B - 16`; the return
 address at `B - 8`, a spill slot at `B - 24`. -/
@@ -55,7 +54,7 @@ def incF : Func :=
 /-- `deep()` calls `inc`; its frame is large. -/
 def deepF : Func :=
   { name := { name := "deep" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
-    blocks := [(0, { params := [], body := [.call { name := "inc" } [(.b32, r 0)] none], term := .ret none })] }
+    blocks := [(0, { params := [], body := [.call { name := "inc" } [⟨.b32, true, r 0⟩] none], term := .ret none })] }
 
 /-- A read-only global `k` of 8 bytes. -/
 def kG : Lc.Global := { name := { name := "k" }, size := 8, align := 8, readOnly := true, init := some #[] }
@@ -66,9 +65,9 @@ def U : Unit := { target := "x86_64-linux", globals := [kG], decls := [], funcs 
 def deepFr : FrameLayout := { size := 0x2F8, slotOff := fun _ => none }
 
 def FL : FlatLayout :=
-  { symAddr := fun s => if s = "inc" then some 0x1000 else if s = "k" then some 0x2000 else none,
-    frame := fun s => if s = "inc" then some fr else if s = "deep" then some deepFr else none,
-    stackLo := 0x100 }
+  { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x2000 else none,
+    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else if s = ⟨none, "deep"⟩ then some deepFr else none,
+    stackLo := 0x100, top := 0x400 }
 
 /-- The stack `[0x100, 0x400)` and the global `k` at `0x2000` are mapped. -/
 def mem0 : FMem := fun x =>
@@ -78,7 +77,7 @@ def mem0 : FMem := fun x =>
 def act0 (ρ : Regs) : Act := { unit := 0, fn := incF, base := 0x400, frame := fr, outSP := 0x400, regs := ρ }
 
 def run (ρ : Regs) (i : Instr) : Res (Regs × FMem) :=
-  exec nm [U] FL (act0 ρ).reserved (act0 ρ) mem0 i
+  exec [U] FL (act0 ρ).reserved (act0 ρ) mem0 i
 
 def regAfter (ρ : Regs) (i : Instr) (x : VReg) : Option (BitVec 64) :=
   match run ρ i with
@@ -173,19 +172,19 @@ theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2
 
 /-! ### The boundary -/
 
-def L := lts nm [U] FL
+def L := lts [U] FL
 
 /-- The registers of `inc` after the call in with argument 5. -/
 def ρin : Regs := fun x => if x = r 0 then 5 else 0
 
 /-- The environment calls `inc(5)`; it returns 6. -/
-theorem inc_trace : ∃ m', Star L (init 0x400 mem0) [.callIn "inc" [.mk 32 5] [], .retOut (some (.mk 32 6))]
+theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn "inc" [.mk 32 5] [], .retOut (some (.mk 32 6))]
     (.wait [] m' 0x400) := by
   refine ⟨mem0, ?_⟩
-  have h1 : L.step (init 0x400 mem0) (some (.callIn "inc" [.mk 32 5] []))
+  have h1 : L.step (init FL mem0) (some (.callIn "inc" [.mk 32 5] []))
       (.run (enter 0 incF fr 0x400 0x400 ρin) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) := by
-    exact Step.callIn (mh := mem0) (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
-      (fun x => ⟨fun _ => rfl, fun _ => rfl⟩) .nil rfl rfl rfl (by decide) (by decide) (by decide) rfl
+    exact Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
+      ⟨mem0, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
       (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
   have h2 : L.step (.run (enter 0 incF fr 0x400 0x400 ρin) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) none
       (.run { enter 0 incF fr 0x400 0x400 ρin with regs := ρin.setW .b32 (r 1) 6 } [] (.ret (some (.b32, r 1))) []
@@ -198,10 +197,8 @@ theorem inc_trace : ∃ m', Star L (init 0x400 mem0) [.callIn "inc" [.mk 32 5] [
 
 /-- A call in with a 64-bit argument for the 32-bit parameter breaks
 the contract. -/
-theorem callIn_wrong_width_envBad : L.step (init 0x400 mem0) (some (.callIn "inc" [.mk 64 5] [])) .envWrong :=
-  Step.envBad (Or.inr fun u fn h => by
-    have h' : findByName nm [U] "inc" = some (0, incF) := rfl
-    rw [h'] at h; cases h; rfl)
+theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn "inc" [.mk 64 5] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩, rfl⟩))
 
 /-- The state during an external call of `inc`'s activation, at its
 stack pointer `0x3E8`. -/
@@ -210,15 +207,32 @@ def pendSt : State := .wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] me
 /-- The environment writing the return address of `inc` breaks the
 contract. -/
 theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3F8 0])) .envWrong :=
-  Step.envBad (Or.inr (Or.inl ⟨mem0, fun x => ⟨fun _ => rfl, fun _ => rfl⟩, .writeBad (Or.inl (by decide))⟩))
+  Step.envBad ⟨_, _, _, _, _, rfl, Or.inl ⟨mem0, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .writeBad (Or.inl (by decide))⟩⟩
 
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
-    ¬ EnvOps (stkReserved [.pending (act0 (regs2 0 0)) none [] (.ret none)]) (readOnly nm [U] FL) m
-      [.write 0x3F8 0] m' := by
-  intro h
+    ¬ EnvResp [U] FL [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [.write 0x3F8 0] m' := by
+  rintro ⟨_, _, h⟩
   cases h with
-  | write hr _ _ _ => exact absurd hr (by decide)
+  | write hr _ _ _ => exact hr (by decide)
+
+/-- An allocation over unmapped memory is impossible (the environment maps
+memory before using it): it is neither accepted ... -/
+theorem env_alloc_unmapped_not_ok (m' : FMem) :
+    ¬ EnvResp [U] FL [] 0x400 mem0 [.alloc 0x3000 4] m' := by
+  rintro ⟨mh, hm, h⟩
+  cases h with
+  | alloc ha _ =>
+    have h1 := (ha 0 (by decide)).2
+    have h2 : mh 0x3000 = mem0 0x3000 := (hm 0x3000).2 (by decide)
+    rw [h2] at h1
+    exact absurd h1 (by decide)
+
+/-- ... but over mapped memory it is (`Mx` does not protect the units'
+memory from allocation: the flat semantics' violation is refinement's
+freedom). -/
+theorem env_alloc_mapped_ok : EnvResp [U] FL [] 0x400 mem0 [.alloc 0x2000 8] mem0 :=
+  ⟨mem0, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .alloc (by decide) .nil⟩
 
 /-- `deep`'s frame of `0x2F8` bytes, below the aligned stack pointer
 `0x3E0` of `inc`'s... here: called in at `0x400`, `deep` runs at
@@ -227,7 +241,7 @@ def deepAct : Act :=
   { unit := 0, fn := deepF, base := 0x400, frame := deepFr, outSP := 0x400, regs := fun _ => 0 }
 
 theorem callInt_fault :
-    L.step (.run deepAct [.call { name := "inc" } [(.b32, r 0)] none] (.ret none) [] mem0) none .fault :=
+    L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0⟩] none] (.ret none) [] mem0) none .fault :=
   Step.callFault (u := 0) (fn := incF) (fr := fr) rfl rfl (by decide) (by decide)
 
 /-- A function with a loop whose back edge swaps its two parameters. -/

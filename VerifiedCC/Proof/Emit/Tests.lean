@@ -62,7 +62,7 @@ def sumto : Mx.Func where
           term := .jmp { target := 1, args := [v 1, v 2] } }),
     (1, { params := [v 3, v 4], body := [],
           term := .br .b32 .l (v 3) (.reg (v 0)) { target := 2, args := [] } { target := 3, args := [v 4] } }),
-    (2, { params := [], body := [.call { name := "twice", internal := true } [(.b32, v 3)] (some (.b32, v 5)),
+    (2, { params := [], body := [.call { name := "twice", internal := true } [⟨.b32, true, v 3⟩] (some (.b32, v 5)),
             .alu .add .b32 (v 6) (v 4) (.reg (v 5)), .alu .add .b32 (v 7) (v 3) (.imm 1)],
           term := .jmp { target := 1, args := [v 7, v 6] } }),
     (3, { params := [v 8], body := [.store .b32 { base := .slot 0 } (.reg (v 8)),
@@ -72,7 +72,8 @@ def sumto : Mx.Func where
           term := .ret (some (.b32, v 11)) })]
 
 /-- Division, shifts, comparisons and extensions at every width, calling
-an external `ext_check(long, ...)`. -/
+an external `ext_check(long, ...)`, and 8- and 16-bit arguments of both
+signednesses, which the callee reads as `int`s (`ext_small`). -/
 def opsBody : List Mx.Instr :=
   [.div true .b32 (some (v 2)) (some (v 3)) (v 0) (v 1),
    .div false .b8 (some (v 4)) none (v 0) (v 1),
@@ -82,9 +83,10 @@ def opsBody : List Mx.Instr :=
    .movx .sign .b8 (v 8) (.reg (v 0)),
    .neg .b16 (v 9) (v 0), .not .b64 (v 10) (v 0),
    .lea (v 11) { base := .reg (v 0), index := some (v 1, .s8), disp := 5000000000 },
-   .call { name := "ext_check" } [(.b64, v 2), (.b64, v 3), (.b64, v 4), (.b64, v 5), (.b64, v 6), (.b64, v 7)] none,
-   .call { name := "ext_check" } [(.b64, v 8), (.b64, v 9), (.b64, v 10), (.b64, v 11), (.b64, v 0), (.b64, v 1)]
-     none]
+   .call { name := "ext_check" } [⟨.b64, true, v 2⟩, ⟨.b64, true, v 3⟩, ⟨.b64, true, v 4⟩, ⟨.b64, true, v 5⟩, ⟨.b64, true, v 6⟩, ⟨.b64, true, v 7⟩] none,
+   .call { name := "ext_check" } [⟨.b64, true, v 8⟩, ⟨.b64, true, v 9⟩, ⟨.b64, true, v 10⟩, ⟨.b64, true, v 11⟩, ⟨.b64, true, v 0⟩, ⟨.b64, true, v 1⟩]
+     none,
+   .call { name := "ext_small" } [⟨.b8, true, v 0⟩, ⟨.b16, false, v 0⟩, ⟨.b16, true, v 0⟩, ⟨.b8, false, v 0⟩] none]
 
 def ops : Mx.Func where
   name := { name := "ops" }
@@ -102,7 +104,8 @@ def unit1 : Mx.Unit where
     { name := { name := "table" }, size := 24, align := 8, readOnly := true,
       init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
     { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
-  decls := [{ name := { name := "ext_check" }, sig := { params := [.int .b64 true], ret := none } }]
+  decls := [{ name := { name := "ext_check" }, sig := { params := [.int .b64 true], ret := none } },
+            { name := { name := "ext_small" }, sig := { params := [.int .b8 true], ret := none } }]
   funcs := [add3, twice, sumto, ops]
 
 def opts1 : Opts := { unitTag := "u1" }
@@ -170,7 +173,7 @@ def unit2 (fname : String) : Mx.Unit where
 -- An indirect call through a parameter (lane D's `callInd`): the program
 -- checks and every instruction encodes.
 def indBlock : Mx.Block :=
-  { params := [], body := [.callInd (v 0) [(.b64, v 1), (.b32, v 1)] (some (.b16, v 2))], term := .ret none }
+  { params := [], body := [.callInd (v 0) [⟨.b64, true, v 1⟩, ⟨.b32, true, v 1⟩] (some (.b16, v 2))], term := .ret none }
 
 def unit3 : Mx.Unit where
   target := "x86_64-linux"
