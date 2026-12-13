@@ -40,7 +40,7 @@ semantics*):
 
 namespace VerifiedCC.C.SemTestsR4
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsR3
 
 variable (log : List Event)

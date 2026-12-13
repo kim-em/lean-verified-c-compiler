@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.Frontend
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -130,3 +131,22 @@ private def msg (args : List String) : String :=
 #guard rejected ["-Wl,--whole-arch", "x.o"]
 #guard (ok ["-Wl,-soname,-shared,--hash-style=gnu,-z,relro,-znow,--build-id", "x.o"]).isSome
 #guard (msg ["-Wl,--bogus", "x.o"]) == "lean-cc: unsupported linker option '--bogus' in '-Wl,--bogus' (rejected because it may change semantics)"
+
+-- The macros of the frontend's force-included feature header are refused
+-- with C input, joined or separate, as `-D` or `-U` (Codex review of PR 15,
+-- round 1): the header would override them after the command line.
+private def feOk (args : List String) : Bool :=
+  match ok args with
+  | some o => match frontendOptions o with | .ok _ => true | .error _ => false
+  | none => false
+
+#guard ["__has_builtin", "__has_feature", "__has_extension"].all frontendFeatureMacros.contains
+#guard frontendFeatureMacros.contains "__lean_cfront_has_builtin___builtin_expect"
+#guard !feOk ["-D__has_builtin(x)=0", "x.c"]
+#guard !feOk ["-D", "__has_feature(x)=1", "x.c"]
+#guard !feOk ["-U__has_extension", "x.c"]
+#guard !feOk ["-U", "__has_builtin", "x.c"]
+#guard !feOk ["-D__lean_cfront_has_builtin___builtin_expect=0", "x.c"]
+#guard !feOk ["-D__has_builtin", "x.c"]
+#guard feOk ["-D__has_builtinX=1", "-DFOO(x)=x", "-UBAR", "x.c"]
+#guard macroName "F(x)=1" == "F" && macroName "G=2" == "G" && macroName "H" == "H"

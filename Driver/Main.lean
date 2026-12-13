@@ -50,7 +50,7 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO Unit := do
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO Unit := do
   match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
   | .ok _ => pure ()
   | .error e => die e
@@ -62,7 +62,7 @@ reported before any step runs (`cPreflight`), after the refusals made
 while planning (`Driver/Build.lean`). The settings this backend cannot honour
 were refused before anything ran (`placeholderRefusal`); it honours all
 the others as it is. -/
-def compileToAsm (ref : IO.Ref Timing) (fo : Except String LeanCFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
+def compileToAsm (ref : IO.Ref Timing) (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .fixture =>
     let some tu := Fixture.registry.lookup i.path
@@ -97,7 +97,7 @@ def checkDepEnv : IO Unit := do
 (`build`'s `preflight`), so that no host step writes a file for an
 invocation that cannot succeed: options the frontend cannot take
 (`frontendOptions`), and C from standard input. -/
-def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Unit := do
+def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit := do
   let cs := o.inputs.filter (·.lang == .c)
   if cs.isEmpty then return
   if let .error e := fo then die e

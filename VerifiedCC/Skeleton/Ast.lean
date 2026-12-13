@@ -8,7 +8,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 
 PLAN.md allows exactly one stand-in in this repository: a hand-built
 elaborated AST and an assembly-text printer for milestone 1, used until
-`lean-c-frontend` and `lean-x86-64-asm` can do the job. This module is
+`lean-c-frontend` and `lean-verified-asm` can do the job. This module is
 that AST. It is deliberately tiny (32-bit `int` only, scalars and global
 `int` arrays, structured control flow and calls) and is **not** the
 compiler's input language: milestone 3 replaces it with an adapter from

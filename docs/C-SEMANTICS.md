@@ -38,8 +38,9 @@ a trace prefix.
 
 ## The input: the frontend's elaborated AST
 
-The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend
-at `d66eb89`; its `docs/AST.md` and `docs/INTERFACE.md`). The frontend makes
+The semantics is defined directly over `CFrontend.Ast` (lean-c-frontend,
+Lake package `CFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
+and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
 never applies C's conversion rules itself (C11 6.3.1.1, 6.3.1.8): it gives
@@ -863,7 +864,14 @@ static storage duration are initialised before program startup):
   flattened `DataItem`s: zero runs, little-endian integers, addresses of
   symbols plus offsets, resolved through the unit's symbols), or zeros for
   a tentative definition (6.9.2p2, 6.7.9p10); read-only if its type is
-  `const` (`objKind`);
+  `const` (`objKind`). Every byte of the initialiser is an integer byte
+  or a pointer fragment, none indeterminate: in the first slice that is
+  exact, since its object types (`int`, pointers and arrays of them)
+  have no padding, unnamed bit-fields or unions, so the frontend's
+  defined-bit mask (`--emit=data`, `defined`) covers the whole object
+  (`tests/lean/Slice1Tests.lean`). With structures and unions the bytes
+  outside the mask must start indeterminate (6.2.6.1p6, 6.7.9p9; *Known
+  imprecisions*);
 * an object no unit defines (`extern`), owned by the environment, of the
   size its declarations give (if all declare an incomplete array, the
   environment's choice of a positive multiple of the element size, as
@@ -1001,7 +1009,8 @@ startup memory, as no image of them can be loaded); enumerated, structure and un
 compatible only with the same table index (TODO with the milestone-4
 type identity); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
-definitions; constructs outside the slice.
+definitions, and no GNU `aligned(N)` on a defined function (the slice does
+not place code at a requested alignment); constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are
@@ -1023,8 +1032,33 @@ checked for compatibility (*Type compatibility*).
   the ABI-width events, the I/O operations (`EnvOp.output`,
   `EnvOp.input`), the operations of `exit` and `abort`, and the event of
   a callback whose parameters cannot be placed.
+* The startup bytes of an explicitly initialised object come from the
+  frontend's flattened items alone, which give padding as zero. That is
+  exact for the first slice (no padding: *The startup state*), but the
+  slice that adds structures and unions must make the bytes outside the
+  frontend's defined-bit mask (padding, unnamed bit-fields, a union's
+  bytes outside its initialised member) indeterminate; the mask is not
+  in the AST (lean-c-frontend computes it for `--emit=data` from the
+  typed initialiser and the layout, `Elab.definedMask`), so that slice
+  derives it from `StaticInit` and the composite table.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
-  the compiler; the semantics does not depend on it.
+  the compiler; the semantics does not depend on it. It holds of the
+  unit the intake returns (`Slice1.intake`): the elaborated unit without
+  the definitions of system headers with internal linkage that nothing
+  else in the unit refers to (`Slice1.prune`; lean-c-frontend's
+  `<math.h>` defines `static inline` helpers on `float` and `double`).
+  That unit is also the one compiled, so the theorems' domain and the
+  compiled unit are the same program.
+* **GNU range designators with side effects** (`[lo ... hi] = x`):
+  lean-c-frontend evaluates `x` once, into a block-scope temporary
+  `__range.N` that the first store of the range assigns and the later
+  stores read. The semantics performs an initialiser's steps in any order
+  (`Step.initStore`, 6.7.9p23), so it could read the temporary before
+  the assignment and reach undefined behaviour that the program does not
+  have. Such an initialiser is outside the first slice (the intake
+  rejects any `__range.N` temporary, `slice1.range`); a later slice can
+  sequence the assigning store before the stores that read it. A range
+  whose value has no side effects is a store per element, in the slice.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 

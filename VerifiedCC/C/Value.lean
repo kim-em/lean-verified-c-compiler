@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.Mem
-import LeanCFrontend.Ast.Program
+import CFrontend.Ast.Program
 
 /-!
 # Types, integer arithmetic, conversions and ABI values
@@ -20,7 +20,7 @@ environment (`docs/C-SEMANTICS.md`, *Values*, *Integers*, *Conversions*,
 
 namespace VerifiedCC.C
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 
 /-! ### Scalar types -/
 

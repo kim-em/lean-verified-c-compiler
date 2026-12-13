@@ -234,6 +234,24 @@ else grep -q "code generation for C is not implemented yet" "$out/s1.err" && [ !
 "$cc" -fsyntax-only -save-temps "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -fsyntax-only -save-temps must be refused" \
   || { grep -q "'-save-temps' is not supported with -fsyntax-only" "$out/s1.err" && pass "slice1: -fsyntax-only -save-temps refused" \
        || fail "slice1: -fsyntax-only -save-temps message: $(head -3 "$out/s1.err")"; }
+# Codex review of PR 15, round 1: the frontend's force-included feature
+# header redefines __has_builtin and the like after the command line, so a
+# -D or -U of them is refused rather than silently overridden.
+printf '#if __has_builtin(__builtin_expect)\nint f(void) { return 0; }\n#endif\n' > "$out/hb.c"
+"$cc" -fsyntax-only "$out/hb.c" && pass "slice1: __has_builtin answers for the frontend" || fail "slice1: __has_builtin"
+for d in "-D__has_builtin(x)=0" "-U__has_feature" "-D__has_extension(x)=1" "-D__lean_cfront_has_builtin___builtin_expect=0"; do
+  "$cc" -fsyntax-only "$d" "$out/hb.c" 2>"$out/s1.err" && fail "slice1: $d must be refused" \
+    || { grep -q "lean-c-frontend defines '.*' itself" "$out/s1.err" && pass "slice1: $d refused" \
+         || fail "slice1: $d message: $(head -3 "$out/s1.err")"; }
+done
+"$cc" -fsyntax-only -U __has_builtin "$out/hb.c" 2>"$out/s1.err" && fail "slice1: separate -U __has_builtin must be refused" \
+  || { grep -q "'-U __has_builtin' is not supported" "$out/s1.err" && pass "slice1: separate -U __has_builtin refused" \
+       || fail "slice1: separate -U message: $(head -3 "$out/s1.err")"; }
+# Same round: an unused helper of <math.h> is removed (accept/mathh.c), but
+# a used one is kept and checked: fpclassify's double helper is reported.
+"$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "slice1: fpclassify must be rejected" \
+  || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "slice1: a used <math.h> helper is checked" \
+       || fail "slice1: fpclassify helper: $(head -3 "$out/s1.err")"; }
 
 # --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
 #     without a newline (PR 10's first review).

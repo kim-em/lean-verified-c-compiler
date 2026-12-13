@@ -9,7 +9,7 @@ import VerifiedCC.Skeleton.Ast
 
 The second permitted stand-in (PLAN.md, milestone 1): a naive code
 generator that prints GNU assembler text (AT&T syntax) directly, until
-`lean-x86-64-asm` provides building blocks, an encoder and a printer.
+`lean-verified-asm` provides building blocks, an encoder and a printer.
 It exists only so that the test harnesses run end to end from day one.
 
 It is unverified, it is not referenced by any theorem, and milestone 3
