@@ -104,8 +104,17 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
   simp only [List.flatMap_cons, hat.seqList] at hc
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ty path.toList = some (off, sty) := by rw [target_eq hS hX]; exact hsub
+  have hsl : (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true := by
+    obtain ⟨-, -, P₀, B₀, -, -, hgk⟩ := hinv.sinv
+    have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1
+    simp only [Frontend.Typed1.initStep] at h₁
+    have hT : (Progress.ctxOf P₀ a).T = Target.x86_64_linux := rfl
+    have hT' : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
+    rw [hT, ← hT', hsub] at h₁
+    simp only [Bool.and_eq_true] at h₁
+    exact h₁.1.1
   refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub') hA hX hV
-    (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk) hm hi hstk hd ?_ hinv h
+    (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
 
 /-- **A lowered zero store still to run** after C's zero
