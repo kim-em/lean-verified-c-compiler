@@ -305,4 +305,30 @@ ask for one base per section (`Main.LinkedFrom`, lane E6). -/
       (o.component (o.sections.map fun _ => 0).dropLast).pieces.length + 1 == o.sections.length
   | .error _ => false
 
+/-! Every call passes at most six arguments and every declaration has at
+most six parameters (`callArgsOk`, lane E6): seven are refused, directly
+or indirectly, although the asm library's checker accepts the program. -/
+def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0⟩
+def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none } }
+
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) spillAll).toOption.isSome
+#guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).asm.check.isEmpty
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 7) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
+
+/-- Seven arguments to a call, direct or indirect, or a declaration of
+seven parameters fail emission's checks; six pass (named, for the
+mutation check). -/
+theorem seven_args_unchecked :
+    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) [] = false ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 7) none]) [] = false ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 6) none]) [] = true ∧
+      unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
+  decide
+
 end VerifiedCC.Proof.Emit.Tests

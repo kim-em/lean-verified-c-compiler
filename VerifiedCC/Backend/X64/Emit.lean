@@ -221,16 +221,27 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
   | .call f _ _ => !f.internal || u.funcs.any (·.name == f)
   | _ => true
 
+/-- A call passes at most six arguments (the argument registers). -/
+def callArgsOk : Mx.Instr → Bool
+  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)
+  | _ => true
+
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most six
 parameters (the argument registers; the source's `Bounds1`), returns
 values of its result width and calls only internal functions it defines,
-and every directive of the model is placeable (`dirPlaceable`). Each
+every directive of the model is placeable (`dirPlaceable`), every call
+passes at most six arguments (`callArgsOk`; `Bounds1` bounds every call)
+and every function the unit declares has at most six parameters (the
+declarations are those the unit uses, and slice 1 has no function
+pointers, so each is called, and `Bounds1` bounds the call). Each
 failure is an internal error, owed by `Emit.total`. -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
-  sections.all fun s => s.dirs.all dirPlaceable
+  (sections.all fun s => s.dirs.all dirPlaceable) &&
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
+  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length))
 
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
@@ -241,7 +252,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
     if unitChecks u e.sections then
       .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

@@ -968,8 +968,18 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (block and flat) external call (`extSigOK_of_extCallOK` gives it
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
-    declared foreign functions are `F`'s at their declared widths), the
-    one gap it shares with `.direct`, owed with `F := ifaceOf units`.
+    declared foreign functions of at most six parameters are `F`'s at
+    their declared widths), the one gap it shares with `.direct`, owed
+    with `F := ifaceOf units`. `ExtDecl` ranges over the declarations a
+    unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
+    an unused declaration has no block, so no pointer to it is called),
+    and `Open.extOf` filters likewise and to at most six arguments, so an
+    unused or uncalled seven-parameter prototype does not falsify
+    `Boundary.arity`. The call's own bound is emission's `callArgsOk`
+    (at most six arguments per call), and `unitChecks` also bounds every
+    declaration to six parameters; both are owed by `Emit.total'` from
+    `Bounds1` (slice 1 has no function pointers, so every used
+    declaration is called).
   - Where the owed chain fields can be proved: `prog_ok`, `syms_unique`,
     `layout_wf` and `RetW` are about predicates that lanes C and E
     define (`Bridge.ProgOk`, `Bridge.FuncSymsUnique`, `FlatLayout.WF`,

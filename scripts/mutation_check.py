@@ -2675,6 +2675,24 @@ MUTATIONS += [
          test=(MX_TESTS, "declFits_cases")),
 ]
 
+# --- Milestone 3, lane E6: at most six arguments per call and six
+#     parameters per declaration (`unitChecks`, untrusted) ---
+MUTATIONS += [
+    dict(id="emit-e6-call-args",
+         what="callArgsOk: a call may pass seven arguments",
+         file=EMIT,
+         hunks=[("  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)",
+                 "  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length + 1)")],
+         test=(EMIT_TESTS, "seven_args_unchecked")),
+    dict(id="emit-e6-decl-params",
+         what="unitChecks: a declaration may have seven parameters",
+         file=EMIT,
+         hunks=[("  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length))",
+                 "  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length + 1))")],
+         test=(EMIT_TESTS, "seven_args_unchecked")),
+]
+
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

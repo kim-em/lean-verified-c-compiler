@@ -219,16 +219,19 @@ theorem emitCorrect_of_hyps
 /-! ## The units' foreign functions -/
 
 /-- **The units' declared foreign functions are the boundary's**: a
-function a unit declares with external linkage and no unit defines is a
-foreign function of the interface, at its declared widths, with at most
-six parameters. One fact of the interface `F` against the units, which
+function a unit declares with external linkage, at most six parameters
+and no unit defines is a foreign function of the interface, at its
+declared widths. `un.decls` are the declarations `un` uses (lowering
+keeps those of `C.usedSyms`, as `C.unitSyms`): an unused declaration has
+no block in the C semantics, so no pointer to it is ever called. One
+fact of the interface `F` against the units, which
 `ExtIntercepted.indirect` follows from (`extIndirect_of`); `F :=
-ifaceOf units` gives it (`Open.extOf`). -/
+ifaceOf units` gives it (`Open.extOf`, filtered likewise, and to at most
+six arguments; the call's own bound is `callArgsOk`). -/
 def ExtDecl (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), E.P[u]? = some un → d ∈ un.decls → d.name.internal = false →
-    Mx.findDef E.P ⟨none, d.name.name⟩ = none →
-    E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => (Mx.width t).n), d.sig.ret.map (fun t => (Mx.width t).n)⟩ ∧
-      d.sig.params.length ≤ 6
+    Mx.findDef E.P ⟨none, d.name.name⟩ = none → d.sig.params.length ≤ 6 →
+    E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => (Mx.width t).n), d.sig.ret.map (fun t => (Mx.width t).n)⟩
 
 theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
@@ -261,16 +264,19 @@ theorem decl_of_symAt {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {sym
     exact absurd he (findDef_none hfd u un f (by simpa using List.mem_zipIdx_iff_getElem?.mp hz) hf)
 
 /-- **`ExtIntercepted.indirect` from `ExtDecl`**, where the layout's
-external symbols are at their labels (`hAddr`). -/
+external symbols are at their labels (`hAddr`) and an indirect call
+passes at most six arguments (`hArgs`, `callArgsOk`). -/
 theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
-      E.I.base.addr n = some (Int64.ofBitVec x)) :
+      E.I.base.addr n = some (Int64.ofBitVec x))
+    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length) :
     ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
       Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
       Mx.declFits E.P sym.name args ret = true →
       ∃ r, E.I.ext sym.name = some ⟨args.map (·.w.n), r⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧ args.length ≤ 6 ∧
         E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
-  intro u g args ret x sym _ hsym hfd hun hfits
+  intro u g args ret x sym hc hsym hfd hun hfits
+  have hal : args.length ≤ 6 := hArgs u g args ret hc
   obtain ⟨hadr, u', un, d, hu, hd, hs⟩ := decl_of_symAt hsym hfd
   obtain ⟨un0, nm⟩ := sym
   simp only at hun; subst hun
@@ -279,18 +285,19 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     revert hs; unfold Cfg.symOfRef; obtain ⟨⟨dn, di⟩, _⟩ := d; cases di <;> simp
   have hnm : d.name.name = nm := by rw [hdn]
   have hint : d.name.internal = false := by rw [hdn]
-  obtain ⟨hext, hlen⟩ := hD u' un d hu hd hint (by rw [hnm]; exact hfd)
-  rw [hnm] at hext
   -- the declaration's widths are the call's
   unfold Mx.declFits at hfits
   simp only [List.all_eq_true] at hfits
   have hd' := hfits un (List.mem_of_getElem? hu) d hd
   simp only [hdn, bne_self_eq_false, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hd'
   obtain ⟨hps, hrs⟩ := hd'
-  refine ⟨_, by rw [hext, hps], fun p hp => ?_, ?_, hAddr nm x hadr⟩
-  · rw [Option.mem_def] at hp; subst hp
-    simpa using hrs
-  · have := congrArg List.length hps; simp at this; omega
+  have hlen : d.sig.params.length ≤ 6 := by
+    have := congrArg List.length hps; simp at this; omega
+  have hext := hD u' un d hu hd hint (by rw [hnm]; exact hfd) hlen
+  rw [hnm] at hext
+  refine ⟨_, by rw [hext, hps], fun p hp => ?_, hal, hAddr nm x hadr⟩
+  rw [Option.mem_def] at hp; subst hp
+  simpa using hrs
 
 /-! ## From the link -/
 
@@ -375,6 +382,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hB : Open.Boundary E.I) (hFL : FuncLabels E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
       E.I.base.addr n = some (Int64.ofBitVec x))
+    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length)
     (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
@@ -397,7 +405,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := hRW }
-    ⟨G.extDirect, extIndirect_of G.extDecl hAddr, hB.extInj⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
+    ⟨G.extDirect, extIndirect_of G.extDecl hAddr hArgs, hB.extInj⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
   entryIface :=
@@ -444,6 +452,7 @@ theorem emitCorrect_of_gaps
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs))
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
       (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms objs L st F pl)
+      (callIndArgs_of he hl)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (hG pl hP)⟩
 
