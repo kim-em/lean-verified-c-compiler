@@ -57,10 +57,13 @@ def encChar (c : Char) : String :=
 /-- The tag of a unit as label characters. -/
 def encTag (t : String) : String := String.join (t.toList.map encChar)
 
-/-- The label of a symbol: its name, qualified by the unit's tag for
-internal linkage. -/
+/-- The label of a symbol: its plain name for external linkage, and
+`tag.name` for internal linkage (the unit's tag, then a dot, then the
+name). This is lane G's `Open.localLabel o.unitTag g.name`, the labels
+by which `Open` finds a unit's functions; it is spelled out here because
+this module does not import `Target.Open`. -/
 def symLabel (o : Opts) (g : SymRef) : String :=
-  if g.internal then g.name ++ ".Lv" ++ encTag o.unitTag else g.name
+  if g.internal then o.unitTag ++ "." ++ g.name else g.name
 
 /-- The local label of block `l` of function number `fi`. -/
 def blockLabel (o : Opts) (fi : Nat) (l : IR.Label) : String :=

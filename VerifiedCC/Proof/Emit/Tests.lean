@@ -105,7 +105,7 @@ def unit1 : Mx.Unit where
   decls := [{ name := { name := "ext_check" }, sig := { params := [.int .b64 true], ret := none } }]
   funcs := [add3, twice, sumto, ops]
 
-def opts1 : Opts := { unitTag := "unit-1" }
+def opts1 : Opts := { unitTag := "u1" }
 
 def emitted1 := emitUnit opts1 unit1 spillAll
 
@@ -126,7 +126,12 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard (Frame.ofFunc sumto (spillAll sumto)).slots = [(0, 12)]
 
 -- Internal names are qualified by the encoded tag.
-#guard symLabel opts1 { name := "twice", internal := true } = "twice.Lvunit_2d_1"
+#guard symLabel opts1 { name := "twice", internal := true } = "u1.twice"
+
+-- The label of an internal symbol carries the tag verbatim (lane G's
+-- `Open.localLabel`), so a tag that is not a plain label makes the checker
+-- reject a unit with internal symbols, and `emit` fail.
+#guard (emit { unitTag := "unit-1" } unit1 spillAll).toOption.isNone
 #guard encTag "a_b" ≠ encTag "a.b"
 
 end VerifiedCC.Proof.Emit.Tests
