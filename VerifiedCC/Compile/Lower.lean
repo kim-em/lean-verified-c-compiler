@@ -693,10 +693,14 @@ def unitRefs (P : Program) : List SymRef :=
 def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
   let globals ← P.globals.toList.mapM (global T)
-  -- Declarations whose types are outside the lowering's (unused, as the
-  -- slice check makes sure) are left out.
+  -- The declarations the unit uses (as `unitRefs`: an unused declaration,
+  -- a prototype from a header, say, is no symbol of the linked program
+  -- and no part of the unit's interface). Declarations whose types are
+  -- outside the lowering's (unused, as the slice check makes sure) are
+  -- left out too.
   let decls := P.functions.toList.filterMap fun f =>
-    if f.body.isNone then (sigOf? T f.type).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+    if f.body.isNone && (C.usedSyms P).contains f.symbol then
+      (sigOf? T f.type).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b

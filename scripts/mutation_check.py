@@ -2714,6 +2714,16 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_global_size")),
 ]
 
+# --- Milestone 3, integration A: Lower.unit's declarations are the used ones (as unitRefs) ---
+MUTATIONS += [
+    dict(id="lower-unused-decl",
+         what="Lower.unit: an unused function declaration (a header prototype) is kept in the unit's decls, "
+              "and so reaches its interface",
+         file=LOWER,
+         hunks=[("    if f.body.isNone && (C.usedSyms P).contains f.symbol then", "    if f.body.isNone then")],
+         test=(LOWER_TESTS, "lower_unused_decl")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

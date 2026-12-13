@@ -244,6 +244,14 @@ block `i` of the startup memory is the same symbol for both. -/
   | .ok u => u.syms.map fun r => (r.name, r.internal)
   | .error _ => []) = [("used", false), ("main", false)]
 
+/- Nor is it a declaration of the unit (`Lower.unit`'s `decls`, as
+`unitRefs`): an unused prototype from a header does not reach the unit's
+interface with the environment; a used one does. -/
+#guard (match lowerSrc "int unused(void); int used(void); int main(void) { return used(); }" with
+  | .ok u => u.decls.map (·.name.name)
+  | .error _ => ["error"]) = ["used"]
+
+
 /-! ### The source predicates -/
 
 /- Outside the first slice: rejected with the slice's reasons. -/
@@ -521,6 +529,34 @@ def lowers (f : Ast.FunctionDecl) : Bool :=
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
       (false, true) := by
+  decide
+
+/-! ### The unit's declarations
+
+`Lower.unit` keeps a declared function only if the unit uses it (as
+`unitRefs`): an unused prototype from a header is no part of the unit's
+interface. -/
+
+/-- The prototype `int name(void);`. -/
+def protoFn (name : String) : Ast.FunctionDecl :=
+  { name, symbol := name, type := .mk intTy [] false true, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := none, loc := pos0 }
+
+/-- `int unused(void); int used(void); void *p = (void *)&used;`, built
+directly (the frontend's run does not reduce in the kernel). -/
+def usedPtr : Ast.GlobalVar :=
+  { name := "p", symbol := "p", type := .mk (.pointer intTy) {} none, linkage := .external,
+    status := .definition, threadLocal := false, align := 8,
+    init := some (Ast.GlobalInit.mk default #[.addr "used" 0]), loc := pos0 }
+
+def declsProg : Ast.Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[],
+    functions := #[protoFn "unused", protoFn "used"], globals := #[usedPtr] }
+
+theorem lower_unused_decl :
+    (match Lower.unit Target.x86_64_linux declsProg with
+      | .ok u => u.decls.map (·.name.name)
+      | .error _ => ["error"]) = ["used"] := by
   decide
 
 /-! ### Globals of positive size

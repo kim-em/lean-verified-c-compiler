@@ -1402,3 +1402,13 @@ objects (C17 6.7.6.2p1: `int a[0]` is a constraint violation).
 | `lower-ret-fnptr` | Compile/Lower | Lower.func: a function returning a function pointer is lowered | IR/Lc/LowerTests `lower_fnptr_ret` | Proof/Lower/Total, Proof/Lower/CodeFunc |
 | `c-env-static-size` | C/Program | EnvStatic: the environment's own static storage may have size 0 | C/SemTestsR1 `env_static_zero_size` | Proof/Lower/SliceFacts |
 | `typed1-global-size` | Frontend/Typed1 | Typed1.check: a global needs only a size, so `int a[0]` is accepted | IR/Lc/LowerTests `typed1_global_size` | Proof/Lower/SliceFacts |
+
+## Milestone 3, integration A: the unit's declarations
+
+`Lower.unit` keeps a bodiless function in the unit's `decls` only if the
+unit uses it (`C.usedSyms`, as `Lower.unitRefs`), so that an unused
+prototype from a header does not reach the unit's interface.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-unused-decl` | Compile/Lower | Lower.unit: an unused function declaration is kept in `decls` | IR/Lc/LowerTests `lower_unused_decl` | |
