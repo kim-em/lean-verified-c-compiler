@@ -118,6 +118,7 @@ import VerifiedCC.Proof.Lower.ExprInstr
 import VerifiedCC.Proof.Lower.Activation
 import VerifiedCC.Proof.Lower.MemExt
 import VerifiedCC.Proof.Lower.Frame
+import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.Rel
 import VerifiedCC.Proof.Lower.SimEnv
 import VerifiedCC.Proof.Lower.SimRet
