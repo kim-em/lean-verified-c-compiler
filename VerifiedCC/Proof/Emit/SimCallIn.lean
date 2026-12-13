@@ -250,7 +250,7 @@ theorem placed_func_runnable {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Un
     refine .inl ⟨i, hdc, hat, ?_⟩
     rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
     · exact hext g sig hg ha
-    · exact hfor (hra ▸ (henv sv ra w ctl' rfl).1)
+    · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
   · exact .inr hz
 
 /-- **The `pfault` field**: from a `PFault` state the prologue's probes

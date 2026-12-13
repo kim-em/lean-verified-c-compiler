@@ -37,8 +37,9 @@ failure rules), with the boundary steps labelled by `C.Event`.
   its address, which the event carries (as `C.Event.callIn`: the ABI calls
   an address, so two units' static functions of one name are told apart),
   pushing a return address `ra` of its choice in foreign code that is no
-  foreign function's address (`ForeignRet`), and the pending `env` frame
-  records `ra`.
+  foreign function's address (`ForeignRet`: the image's foreign code, or,
+  in a dynamically linked program, a shared library's, outside the image,
+  `EnvCode`), and the pending `env` frame records `ra`.
   So a callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label: the
   milestone-2 lifting's single `envRet` (COMPILER-ARCH.md, *Open points*)
@@ -272,7 +273,23 @@ def bound (I : Image) : List Ctl → Nat
   | .ext _ sv _ _ :: _ => sv.rsp.toNat + 8
   | _ => I.base.top
 
-/-- The return address `ra` of a call in lies in foreign code, and is no
+/-- The address `a` is the environment's code outside the image
+(`ForeignRet`, lane D): canonical (below `2 ^ 47`), outside the code
+range, the guard and the stack, and the bytes the units' objects may
+occupy. In a dynamically linked program the C library is a shared
+object, which the dynamic loader maps outside the image (docs/TRUST.md,
+*The dynamic loader*): the startup code's call of `main` returns into
+`libc.so.6` (into `__libc_start_call_main`, which has no symbol), and so
+does every callback of a library function (`qsort`'s of our comparator).
+No instruction of ours lies there (they are in the code range), so
+reaching it is only ever a return (`retOut`). -/
+def EnvCode (I : Image) (a : Nat) : Prop :=
+  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+    ¬ InRanges I.visible a
+
+/-- The return address `ra` of a call in lies in foreign code: the
+image's (a foreign `.text` piece, `foreignCode`) or the environment's
+outside the image (`EnvCode`: a shared library's, lane D); and it is no
 foreign function's address (where the boundary intercepts a call out).
 
 The second condition settles the one overlap of the boundary's
@@ -289,7 +306,7 @@ either step priority: with priority to `retOut`, a call of `g` by our
 units at that moment would be a return, and with priority to `extCall`,
 a return would be a call. -/
 def ForeignRet (I : Image) (ra : BitVec 64) : Prop :=
-  InRanges I.foreignCode ra.toNat ∧ ∀ g sig, I.ext g = some sig → I.base.addr g ≠ some (Int64.ofBitVec ra)
+  (InRanges I.foreignCode ra.toNat ∨ EnvCode I ra.toNat) ∧ ∀ g sig, I.ext g = some sig → I.base.addr g ≠ some (Int64.ofBitVec ra)
 
 /-- The boundary intercepts `pc`: it is the address of a foreign function
 our units call, or the return address of the innermost call in. -/
