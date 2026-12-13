@@ -11,6 +11,10 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
+# A stale lean-cc (left over from an earlier build, when the current
+# sources do not build) would test another compiler: refuse it.
+if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
+  echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
 # --- The two-translation-unit fixtures, end to end, in all four
 #     combinations of lean-cc and gcc for the two units.
