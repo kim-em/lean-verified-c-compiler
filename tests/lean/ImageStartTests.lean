@@ -249,8 +249,9 @@ outcome**: no placement of the pinned memory (whatever the memory) puts
 `b` anywhere but right after `a`. -/
 theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin unitsAB abL m) (.blk 0 4) (.blk 1 0) false := by
   rintro ⟨pl, ⟨_, _, hc⟩, h⟩
-  have hp : ∀ c ∈ Main.pins unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := fun c hc' =>
-    hc c (List.mem_append_left _ hc')
+  have hp : ∀ c ∈ Main.pins unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
+    intro c hc'
+    exact hc c (List.mem_append_left _ hc')
   have hm : ∀ x ∈ (Main.pins unitsAB abL).map (fun c => (c.p, c.q, c.eq)),
       decide (Mem.locOf pl x.1 = Mem.locOf pl x.2.1) = x.2.2 := by
     intro x hx
