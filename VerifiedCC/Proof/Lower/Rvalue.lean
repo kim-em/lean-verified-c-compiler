@@ -34,11 +34,11 @@ abbrev IHL (X : ECtx) (Y : Typed1.Ctx) (e : Ast.Expr) : Prop :=
 
 theorem node_intConst (hc : Compat X Y) {ty : QualType} {v : Int} (h : Typed1.node' Y ty (.intConst v) = true) :
     Succ (rvalueNode X ty (.intConst v)) (ValOk ty) := by
-  simp only [Typed1.node'] at h
+  simp only [Typed1.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  refine Succ.bind (succ_styOf' hc.T (slice_int h)) fun t ht => ?_
+  refine Succ.bind (succ_styOf' hc.T (slice_int h.1)) fun t ht => ?_
   subst ht
-  exact Succ.pure (valOk_int h _)
+  exact Succ.pure (valOk_int h.1 _)
 
 theorem node_arith {ty : QualType} {op k a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.arith op k a b) = true) : Succ (rvalueNode X ty (.arith op k a b)) (ValOk ty) := by

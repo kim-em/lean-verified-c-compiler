@@ -21,6 +21,7 @@ pointers; `QualType.slice?`):
 
 * every variable a function uses is one of its parameters or locals
   (`local`), or a symbol the unit declares (`global`);
+* an integer constant is a value of `int`;
 * every operator's operands and result have the types its node
   prescribes (`docs/AST.md` of the frontend): `int` for the `int`
   operators in `int` arithmetic, pointers for pointer arithmetic and
@@ -109,7 +110,7 @@ def expr (X : Ctx) : Expr → Bool
   | .mk node ty _ _ => node' X ty node
 
 def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
-  | .intConst _ => qIsInt ty
+  | .intConst v => qIsInt ty && decide (-2147483648 ≤ v ∧ v < 2147483648)
   | .conv .lvalue e => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
   | .conv .arrayDecay e => lvalue X e && qIsPtr ty
   | .conv .toVoid e => expr X e && isVoidTy ty
@@ -279,10 +280,13 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   stmtScoped (b.params.toList.map (·.var.name)) b.body
 
 /-- **`Typed1`**: the functions the unit defines have distinct symbols,
+and so do all its functions (one entry per function, so that the C
+semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, and every
 global object has a type with a size. -/
 def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
+  (p.functions.toList.map (·.symbol)).Nodup &&
   p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).isSome) &&
   p.functions.toList.all fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
