@@ -186,6 +186,131 @@ theorem enter_ptrIncDec {pre inc lv sz ty q fp n₀ a' al n₁ mL}
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
 
+/-! ### At the head -/
+
+variable {X : ECtx} {Y : Typed1.Ctx} in
+/-- **A combined head's load**: the head's own code starts with the
+load, and each step of it gives C going wrong or the stage beginning
+(after C catches up on the operands); no step makes C go wrong. -/
+theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hT : L.target = Target.x86_64_linux)
+    (hg : GR L a h) (ht : TR Y h) (ho : Own X G ρ m h n₀ c₀ r₀ n₀') (hcomb : CombinedHead h) (hm : MemEq m mL) :
+    ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧
+      (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidH G ρ m h' n₀ ρ' mL' rest r₀ n₀')) ∧
+      ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
+  have hXT : X.T = Target.x86_64_linux := hAt.T
+  cases ho with
+  | @compound _ _ _ _ _ tc fc _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl hr h₁ h₂ hal hk har =>
+    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MR.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := ML.bounds hl
+    have br := MR.bounds hr
+    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
+    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    have hconv : Typed1.compoundConv tc fc = true := by
+      simp only [Typed1.node', Bool.and_eq_true] at hty; exact hty.2
+    rw [hXT] at h₁ h₂ hal
+    have hct : CompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ kl kc :=
+      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hconv⟩
+    refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
+        (enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).1 ρ' mL' hs
+    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
+        ((enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).2
+          hn)).wrongs
+  | incDec hl h₁ h₂ hal hk =>
+    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := ML.bounds hl
+    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
+    rw [hXT] at h₁ h₂ hal
+    have hit : IncTy Target.x86_64_linux _ _ _ _ _ _ _ kl kc :=
+      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk⟩
+    refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · exact Ent.op1L hcl fun q fp hq => (enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).1 ρ' mL' hs
+    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
+        ((enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).2 hn)).wrongs
+  | @ptrCompound _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
+    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MR.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := ML.bounds hl
+    have br := MR.bounds hr
+    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    obtain ⟨hv, hsome⟩ := hns
+    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    simp only [Typed1.node', Bool.and_eq_true] at hty
+    obtain ⟨⟨⟨⟨-, hptr⟩, -⟩, hint⟩, -⟩ := hty
+    obtain ⟨τ, hτ⟩ := ptr_of hptr
+    rw [hXT] at hal
+    rw [hT] at hsome
+    have hacc := slice_access rfl hτ (styOf?_slice hτ) hal hsome
+    obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
+    obtain ⟨rfl, rfl⟩ := valOk_int_of hint hvi
+    refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
+        (enter_ptrCompound hT hv hacc hx (by decide) (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
+          ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).1 ρ' mL' hs
+    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
+        ((enter_ptrCompound hT hv hacc hx (by decide) (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
+          ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).2 hn)).wrongs
+  | ptrIncDec hl hal =>
+    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := ML.bounds hl
+    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    obtain ⟨hv, hsome⟩ := hns
+    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    simp only [Typed1.node', Bool.and_eq_true] at hty
+    obtain ⟨⟨-, hptr⟩, -⟩ := hty
+    obtain ⟨τ, hτ⟩ := ptr_of hptr
+    rw [hXT] at hal
+    rw [hT] at hsome
+    have hacc := slice_access rfl hτ (styOf?_slice hτ) hal hsome
+    refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · exact Ent.op1L hcl fun q fp hq =>
+        (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).1 ρ' mL' hs
+    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
+        ((enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).2 hn)).wrongs
+  | cond hc => cases hc <;> exact hcomb.elim
+  | ptrConv hc => cases hc <;> exact hcomb.elim
+  | _ => exact hcomb.elim
+
 end
+
+/-- **`MidEnter`**: a combined head's load leads to the mid-stage
+`MidM`, C not having stepped (or caught up on the operands), or C
+silently goes wrong. -/
+theorem midEnter_holds : MidEnter := by
+  intro ps us hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
+    hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
+  have hAt := hx.act.atomR hS.lower
+  rw [← hx.ctx] at hAt
+  obtain ⟨i₀, rest, rfl, hic, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem
+  rw [hc] at hcode
+  obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
+  have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega
+  cases hst with
+  | instr hs =>
+    rcases hstep _ _ hs with hw | ⟨h', hrs', hH⟩
+    · exact .inl (.inl ((hw.ctx hK).pre hrs).bad)
+    rcases RStar.star (E := E) (c := c) (k := k) (stk := stk) (log := log) (hrs.trans (hrs'.ctx hK)) with
+      hstar | hbad
+    rotate_left
+    · exact .inl (.inl hbad)
+    refine .inl (.inr ⟨meas .skip K, _, .inr ⟨hstar, hlt⟩, .inl ?_⟩)
+    refine .expr (hx.act.temps _) hx.ctx hx.vars (.inr ⟨n, rest ++ tail₀, r, n', tail,
+      ⟨Kx, h', a'.temps, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH, hmc⟩, ?_, hf⟩) (Nat.le_refl _) hx.stk hx.dst
+    simp [cfg, flatS, hK₁]
+  | instrUB _ hn => exact .inl (.inl (((hstuck hn).ctx hK).pre hrs).bad)
+  | call hc' => cases hc' <;> simp [Cfg.isCall] at hic
+  | callUB hc' => rw [hic] at hc'; cases hc'
+
+/-- **The expression-step theorem** for the expression match, with every
+part proved (`stepParts`, `midStep_holds`, `midEnter_holds`). -/
+theorem exprMatch_step_all {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+    (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
+  exprMatch_step midStep_holds midEnter_holds hS hms hinv hnc hst
 
 end VerifiedCC.Proof.Lower
