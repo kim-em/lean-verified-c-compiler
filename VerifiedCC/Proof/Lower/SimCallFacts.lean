@@ -18,11 +18,7 @@ import VerifiedCC.Proof.Lower.InvStep
   parameters (`ArgsOK`) and fit their lowered types (`ArgFits`);
 * `toAbiList_lc`, `toAbiList_c`: the arguments of an external call
   become the same ABI values in both;
-* `retTyR_of_sig`: the call's C result type lowers to its signature's;
-* `PreBlind`: an external contract's precondition does not see the
-  memory's `extDefs` (C's memory records the environment's definitions,
-  `Lc`'s does not). It holds by `rfl` once the contracts see the
-  environment's view of memory (`envView`).
+* `retTyR_of_sig`: the call's C result type lowers to its signature's.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -190,9 +186,5 @@ theorem retTyR_of_sig {fty : FunType} {sig : Sig} (hft : Typed1.funTypeOk fty = 
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
     exact .inr ⟨_, hret τ hτ, abiTyR_slice hτ⟩
   · exact .inl ⟨void_of_isVoidTy hr, sigOf?_voidTy hsig (void_of_isVoidTy hr)⟩
-
-/-- **An external contract's precondition does not see `extDefs`.** -/
-def PreBlind (E : C.EnvSpec) : Prop :=
-  ∀ sym log vs (m : C.Mem) d, (E.contract sym).pre log vs (m.withExt d) ↔ (E.contract sym).pre log vs m
 
 end VerifiedCC.Proof.Lower

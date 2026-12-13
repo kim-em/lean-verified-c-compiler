@@ -20,18 +20,18 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   the definition's lowering `Lc` runs (`funcIn_of_funDefIn`) has the
   call's signature (`call_sig`), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
-  (`bindParams_c`); an external call has the same precondition
-  (`PreBlind`), ABI values (`toAbiList_c`) and sharing. So `Lc`'s
+  (`bindParams_c`); an external call has the same precondition (the
+  contracts see `Mem.envView`, without the `extDefs` only C's memory
+  records), ABI values (`toAbiList_c`) and sharing. So `Lc`'s
   undefined call is C's (`C.Step.callUB`);
-* `call_reach`, the `call` of `StmtFacts`, given `PreBlind E`: an
+* `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
   (`actR_entry`, `FrameR.internal`). An external call of `Lc` is C's,
   with the same event; the pending call is related (`FrameR.pending`,
   `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
 
-`PreBlind E` holds by `rfl` once the contracts see the environment's view
-of memory. `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
+`stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
 `call_reach` and the target's progress (`rel_progress`).
 
 Owner: lane A (`Lower.correct`).
@@ -60,7 +60,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
     C.ToAbiList L.target m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -100,7 +100,7 @@ theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
   exact ht.1.1.1.1.1.2
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
-theorem lc_of_c (hS : Setting ps us) (hpb : PreBlind E) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
+theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
     cargs fty vp vs fps Y} (hm₁ : MemEq m₁ m')
     (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
@@ -120,8 +120,8 @@ theorem lc_of_c (hS : Setting ps us) (hpb : PreBlind E) {a : C.Act} {a' : Lc.Act
     rw [hm₁] at hbl'
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hfi hsg (fun x hx => passable_not_indet (hpass x hx)) hbl'⟩
-  · have hpre' : (E.contract sym).pre log vs m' := by
-      rw [hm₁.eq_withExt] at hpre; exact (hpb _ _ _ _ _).1 hpre
+  · have hpre' : (E.contract sym).pre log vs m'.envView := by
+      rw [hm₁.eq_withExt] at hpre; exact hpre
     have hta' := (toAbiList_c habi hta).ext m'.extDefs
     rw [hm₁] at hta'
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -140,9 +140,8 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
   rw [hm.blocks, hb'] at hb; cases hb
   exact ⟨rfl, hk⟩
 
-/-- **The calls of `Lc`, from a ready call of C** (`StmtFacts.call`, given
-`PreBlind E`). -/
-theorem call_reach (hS : Setting ps us) (hpb : PreBlind E) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+/-- **The calls of `Lc`, from a ready call of C** (`StmtFacts.call`). -/
+theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MS EM ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
@@ -165,7 +164,7 @@ theorem call_reach (hS : Setting ps us) (hpb : PreBlind E) {i dst f sig args K a
   cases h with
   | instr hi => cases hi
   | instrUB hc _ => simp [Cfg.isCall] at hc
-  | callUB _ hno => exact absurd (lc_of_c hS hpb hm₁ hcv hev habi hfits hsig hal hft hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hal hft hinfo) hno
   | call hcall => ?_
   cases hcall with
   | internal hcv' hev' hcb hfi hsg _ hb =>
@@ -208,7 +207,7 @@ theorem call_reach (hS : Setting ps us) (hpb : PreBlind E) {i dst f sig args K a
 
 /-- **`StmtFacts`, from the steps at statements**: the calls are
 `call_reach`, the progress `rel_progress`. -/
-theorem stmtFacts_of (F : ExprFacts) (hpb : ∀ E, PreBlind E)
+theorem stmtFacts_of (F : ExprFacts)
     (hstmt : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t') :
@@ -216,7 +215,7 @@ theorem stmtFacts_of (F : ExprFacts) (hpb : ∀ E, PreBlind E)
   stmt := hstmt
   call := by
     intro ps us hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
-    exact call_reach hS (hpb E) hms hinv hR h
+    exact call_reach hS hms hinv hR h
   progress := by
     intro ps us hS E i t s h hf
     exact rel_progress F hS h hf
