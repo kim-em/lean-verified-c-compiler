@@ -268,6 +268,13 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     obtain ⟨h1, h2, h3⟩ := hS.func uo x hk
     exact ⟨hS.alive, h1, s, genvOf_iff.2 hs, startTa_eq hs, h2, h3⟩
 
+/-- The stack is mapped in the loaded image (`InitInv.stackMapped`, in the
+form `Select.correct` takes). -/
+theorem InitRel.stackMapped {genv : C.Sym → Option BlockId} {m₀ : Mem} {f₀ : FMem}
+    (h : InitRel genv gs FL m₀ f₀) : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome := by
+  obtain ⟨_, hI⟩ := h
+  exact fun x h1 h2 => hI.stackMapped x (by omega) h2
+
 end
 
 end VerifiedCC.Bridge
