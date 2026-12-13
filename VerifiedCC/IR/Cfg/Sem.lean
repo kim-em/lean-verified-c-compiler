@@ -1,0 +1,462 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg
+import VerifiedCC.C.Step
+
+/-!
+# The semantics of `Cfg` over block memory
+
+The open semantics of a list of `Cfg` units interacting with an
+environment (docs/design/COMPILER-ARCH.md, *Linearisation*, decisions D1
+and D2): the C semantics' values, memory, events, environment operations
+and external contracts (`C.Val`, `C.Mem`, `C.Event`, `C.Mem.EnvOps`,
+`C.EnvSpec`) are used unchanged, so that linearisation, SSA construction
+and the milestone-8 optimisations relate equal memories.
+
+**The shape follows the C semantics' `Step`** (`VerifiedCC/C/Step.lean`)
+rule for rule wherever the two meet:
+* an internal call (`CallStep.internal`) to a function defined by one of
+  the units, decided by the callee's block (`BlockKind.function (some u)
+  sym`), so that linking makes calls internal without changing the
+  instruction; an external call (`CallStep.external`) with the contract's
+  precondition, the arguments as ABI values and the sharing closure;
+* the parameters allocated and assigned at entry (`BindParams`), slots
+  allocated with the placement condition (`AllocSlots`, C's
+  `AllocLocals`), an object that cannot be placed undefined;
+* returns: into a caller of the units (`retInternal`, an indeterminate
+  value undefined), or to the environment (`retOut`, the value converted
+  while the activation's objects are alive, then those objects die, then
+  the sharing closure);
+* the environment's steps (`extRet`, `callIn`, `exit`, `abort`,
+  `envIdle`, `envBad`) and its contract checks (`ContractOK`,
+  `EnvViolation`), transcribed for this language's frames.
+
+What is new: a function body is a graph of blocks. A state runs the rest
+of a block (its remaining instructions and its terminator); an edge
+evaluates its arguments and assigns them to the target block's
+parameters simultaneously (loop back edges included), so SSA form
+(milestone 7) needs no other semantics. Slot instances are created by
+`alloc` and end by `free`, and every instance still allocated dies when
+the activation returns, open scopes innermost first, then the
+parameters, which is the C semantics' order (`Cont.scopes`).
+
+**The instruction rules are a parameter** (`InstrSem`): the evaluation
+of pure expressions and the step of every instruction other than a call.
+They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
+`IR/Instr/Sem.lean`, not yet written); `Cfg.ltsWith R gs E` is this
+semantics for rules `R`, and `Cfg.lts gs E` is to be `Cfg.ltsWith` at
+lane A's rules once they exist. Linearisation does not change
+instructions, so its proof is for every `R`. A non-call instruction with
+no step under `R` is undefined (as the C semantics' `exprUB`), as is an
+expression that does not evaluate.
+
+Symbols resolve as in the C semantics (`C.Linked.resolve`): one with
+external linkage is one block across the units, one with internal
+linkage its unit's own; block `i` of the startup memory is symbol `i` of
+`Cfg.syms gs`. The order is the units' globals, then declared
+functions, then defined functions; it must agree with the source's
+`C.Linked.syms` order where the chain needs equal memories (an interface
+point with lane A, recorded in COMPILER-ARCH.md's lane B report).
+
+Owner: lane B.
+-/
+
+namespace VerifiedCC.IR.Cfg
+
+open VerifiedCC.C (Val Mem AbiVal Event EnvSpec BlockId)
+open VerifiedCC.Sem
+
+/-! ### Values at the boundary, by IR type
+
+These mirror `C.ToAbi`/`C.OfAbi` on the C types that the IR types stand
+for (`int w s` the integer type of that width and signedness, `ptr` a
+pointer type). -/
+
+/-- The memory chunk of an IR type. -/
+def chunkOf : Sty → C.Chunk
+  | .int w s => .int w.bytes s
+  | .ptr => .ptr
+
+/-- A unit value of IR type `t` as an ABI value (as `C.ToAbi`): an
+integer as its bit pattern at the type's width, a pointer as its
+address, exposing its block (TS 6010). An indeterminate value has none. -/
+inductive ToAbi : Mem → Sty → Val → Mem → AbiVal → Prop
+  | int {m w s v} : ToAbi m (.int w s) (.int v) m (.mk w.n (BitVec.ofInt w.n v))
+  | ptr {m p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi m .ptr (.ptr p) m' (.mk 64 a)
+
+inductive ToAbiList : Mem → List (Sty × Val) → Mem → List AbiVal → Prop
+  | nil {m} : ToAbiList m [] m []
+  | cons {m m₁ m' t v vs a as} : ToAbi m t v m₁ a → ToAbiList m₁ vs m' as → ToAbiList m ((t, v) :: vs) m' (a :: as)
+
+/-- An ABI value from the environment as a unit value of IR type `t` (as
+`C.OfAbi`): the width must be the type's; an integer is read with the
+type's signedness; a pointer gets its provenance as by an
+integer-to-pointer conversion (`Mem.IntToPtr`). -/
+inductive OfAbi : Mem → Sty → AbiVal → Mem → Val → Prop
+  | int {m w s} {v : BitVec w.n} : OfAbi m (.int w s) (.mk w.n v) m (.int (if s then v.toInt else v.toNat))
+  | ptr {m a p} : m.IntToPtr a p → OfAbi m .ptr (.mk 64 a) m.bumpAmb (.ptr p)
+
+inductive OfAbiList : Mem → List Sty → List AbiVal → Mem → List Val → Prop
+  | nil {m} : OfAbiList m [] [] m []
+  | cons {m m₁ m' t ts a as v vs} : OfAbi m t a m₁ v → OfAbiList m₁ ts as m' vs →
+      OfAbiList m (t :: ts) (a :: as) m' (v :: vs)
+
+/-- A value returned to the environment (`none`: a `void` function). -/
+inductive ToAbiRet : Mem → Option Sty → Val → Mem → Option AbiVal → Prop
+  | void {m v} : ToAbiRet m none v m none
+  | val {m t v m' a} : ToAbi m t v m' a → ToAbiRet m (some t) v m' (some a)
+
+/-- The value an external function returns. -/
+inductive OfAbiRet : Mem → Option Sty → Option AbiVal → Mem → Val → Prop
+  | void {m} : OfAbiRet m none none m .void
+  | val {m t a m' v} : OfAbi m t a m' v → OfAbiRet m (some t) (some a) m' v
+
+/-! ### Temporaries, contexts and the instruction rules -/
+
+/-- The temporaries of an activation. One never assigned holds an
+indeterminate value. -/
+abbrev Temps := ATemp → Val
+
+/-- No temporary assigned. -/
+def Temps.init : Temps := fun _ => .undef
+
+def Temps.set (ρ : Temps) (x : ATemp) (v : Val) : Temps := fun y => if y = x then v else ρ y
+
+/-- Assign values to temporaries, in order (a later duplicate wins). The
+values are computed before any is assigned, so an edge's transfer is
+simultaneous. -/
+def Temps.setAll (ρ : Temps) : List (ATemp × Val) → Temps
+  | [] => ρ
+  | (x, v) :: xs => (ρ.set x v).setAll xs
+
+/-- What expression evaluation and instructions may consult besides the
+temporaries and the memory: the block of each symbol the unit names, and
+the current instance of each slot. -/
+structure Ctx where
+  sym : SymRef → Option BlockId
+  slot : SlotId → Option BlockId
+
+/-- The instruction rules shared with `Lc` (lane A): the value of a pure
+expression (`none`: undefined, for example signed overflow), and the
+steps of an instruction other than a call (none: undefined). -/
+structure InstrSem where
+  eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
+  exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
+
+/-- Calls are this semantics' own (they suspend the activation). -/
+def isCall : Instr → Bool
+  | .call .. => true
+  | _ => false
+
+/-- Evaluate a list of expressions. -/
+def evalList (R : InstrSem) (c : Ctx) (ρ : Temps) (es : List AExpr) : Option (List Val) :=
+  es.mapM fun e => R.eval c ρ e.2
+
+/-- The value of a callee: a direct callee is its symbol's block. -/
+def calleeVal (R : InstrSem) (c : Ctx) (ρ : Temps) : Callee → Option Val
+  | .direct f => (c.sym f).map fun b => .ptr (.blk b 0)
+  | .indirect p => R.eval c ρ p
+
+/-! ### Symbols and functions of the units -/
+
+/-- The symbol a reference of unit `u` denotes (as `C.symOf`). -/
+def symOfRef (u : Nat) (r : SymRef) : C.Sym := if r.internal then ⟨some u, r.name⟩ else ⟨none, r.name⟩
+
+/-- The symbols unit `u` names: its globals, declared functions, defined
+functions. -/
+def unitSyms (u : Nat) (g : Unit) : List C.Sym :=
+  g.globals.map (symOfRef u ·.name) ++ g.decls.map (symOfRef u ·.name) ++ g.funcs.map (symOfRef u ·.name)
+
+/-- Every symbol of the units, once each, in order of first mention. -/
+def syms (gs : List Unit) : List C.Sym := C.dedup (gs.zipIdx.flatMap fun (g, u) => unitSyms u g)
+
+/-- The block of a symbol named by unit `u`. -/
+def resolve (gs : List Unit) (u : Nat) (r : SymRef) : Option BlockId :=
+  if symOfRef u r ∈ syms gs then some ((syms gs).idxOf (symOfRef u r)) else none
+
+/-- The function `sym` defined by unit `u`, as named by a function block. -/
+def funcIn (gs : List Unit) (u : Nat) (sym : String) : Option Func :=
+  match gs[u]? with
+  | some g => g.funcs.find? (·.name.name == sym)
+  | none => none
+
+/-- The block labelled `l`. -/
+def Func.block (f : Func) (l : Label) : Option Block := f.blocks.lookup l
+
+/-- The declaration of slot `s`. -/
+def Func.slotDecl (f : Func) (s : SlotId) : Option SlotDecl := f.slots.find? (·.id == s)
+
+/-! ### States -/
+
+/-- An activation of a function of unit `unit`. -/
+structure Act where
+  unit : Nat
+  fn : Func
+  /-- The current instance of each slot. -/
+  slots : SlotId → Option BlockId
+  /-- The slot instances still allocated: the most recently allocated
+  scope first, each scope's instances in allocation order, the
+  parameters last (as the C semantics' `Cont.scopes`). -/
+  live : List BlockId
+  temps : Temps
+
+def Act.ctx (gs : List Unit) (a : Act) : Ctx := { sym := resolve gs a.unit, slot := a.slots }
+
+/-- Store the result of a call. -/
+def Act.setDst (a : Act) : Option ATemp → Val → Act
+  | some x, v => { a with temps := a.temps.set x v }
+  | none, _ => a
+
+/-- Enter block `blk`, its parameters receiving `vs`. -/
+def Act.enter (a : Act) (blk : Block) (vs : List Val) : Act := { a with temps := a.temps.setAll (blk.params.zip vs) }
+
+def setSlot (σ : SlotId → Option BlockId) (s : SlotId) (b : BlockId) : SlotId → Option BlockId :=
+  fun s' => if s' = s then some b else σ s'
+
+inductive Frame where
+  /-- A caller of the units, suspended at its call: the result goes to
+  `dst`, then the rest of its block runs. -/
+  | internal (dst : Option ATemp) (body : List Inst) (term : Term) (a : Act)
+  /-- An external call to `f` in progress, with its arguments, what has
+  happened during it so far (for its contract), its result type, and the
+  suspended caller. -/
+  | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : Option Sty)
+      (dst : Option ATemp) (body : List Inst) (term : Term) (a : Act)
+
+inductive State where
+  /-- Running the rest of a block: instructions `body`, then `term`. -/
+  | run (body : List Inst) (term : Term) (a : Act) (stk : List Frame) (m : Mem)
+  /-- The environment has control. -/
+  | wait (stk : List Frame) (m : Mem)
+  /-- Undefined behaviour. -/
+  | wrong
+  /-- The environment broke its contract. -/
+  | envWrong
+  /-- The process has terminated (`exit`, `abort`). -/
+  | halted
+
+/-- Record an event in the history of the innermost pending external
+call, if any (as `C.recordEv`). -/
+def recordEv : List Frame → Event → List Frame
+  | .pending f args hist rt dst body term a :: stk, ev => .pending f args (hist ++ [ev]) rt dst body term a :: stk
+  | stk, _ => stk
+
+/-- The response `ev` is allowed by the contract of the innermost pending
+external call (as `C.ContractOK`). -/
+def ContractOK (E : EnvSpec) : List Frame → Event → Prop
+  | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed args hist ev
+  | _, _ => True
+
+/-! ### Allocation -/
+
+/-- Allocate new instances of the slots `ss` of `f`, in order (as
+`C.AllocLocals`): indeterminate contents, and some placement must hold
+the memory with each new object (otherwise undefined, the C semantics'
+explicit restriction "object too large to place"). -/
+inductive AllocSlots (f : Func) : (SlotId → Option BlockId) → Mem → List SlotId →
+    (SlotId → Option BlockId) → Mem → List BlockId → Prop
+  | nil {σ m} : AllocSlots f σ m [] σ m []
+  | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
+      AllocSlots f (setSlot σ s (m.alloc d.size d.align).2) (m.alloc d.size d.align).1 ss σ' m' bs →
+      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align).2 :: bs)
+
+/-- Allocate the parameter slots of `f` and store the arguments in them
+(as `C.BindParams`, C11 6.9.1p10). -/
+inductive BindParams (f : Func) : (SlotId → Option BlockId) → Mem → List (SlotId × Sty) → List Val →
+    (SlotId → Option BlockId) → Mem → List BlockId → Prop
+  | nil {σ m} : BindParams f σ m [] [] σ m []
+  | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
+      (m.alloc d.size d.align).1.Store (chunkOf t) d.align (.blk (m.alloc d.size d.align).2 0) v
+        (m.alloc d.size d.align).2 0 m₂ →
+      BindParams f (setSlot σ s (m.alloc d.size d.align).2) m₂ ps vs σ' m' bs →
+      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align).2 :: bs)
+
+/-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
+def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
+  { unit := u, fn, slots := σ, live := bs, temps := Temps.init }
+
+section Semantics
+
+variable (R : InstrSem) (gs : List Unit) (E : EnvSpec)
+
+/-- A call `dst := f(args)` with signature `sig` from activation `a`
+(whose block continues with `body` and `term`): into a function of the
+units, or out to the environment (as `C.CallStep`). -/
+inductive CallStep (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
+    (body : List Inst) (term : Term) (stk : List Frame) (m : Mem) : Option Event → State → Prop
+  /-- A call to a function defined by one of the units (C11
+  6.5.2.2p4–10): its signature must be the call's (6.5.2.2p9; the slice
+  asks for identical types), no argument indeterminate (the C
+  semantics' explicit restriction), the parameters allocated and
+  assigned; the callee starts at its entry block. -/
+  | internal {p vs b blk u sym fn σ m' bs eb} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      funcIn gs u sym = some fn → fn.sig = sig → (∀ v ∈ vs, ¬ v.Indet) →
+      BindParams fn (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
+      CallStep a dst f sig args body term stk m none
+        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term a :: stk) m')
+  /-- A call to a function of the environment: its contract's
+  precondition holds (otherwise undefined), the arguments become ABI
+  values at their types (exposing the blocks of pointers), everything
+  reachable from them is shared, and the environment has control. -/
+  | external {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      (E.contract sym).pre vs m →
+      ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ →
+      CallStep a dst f sig args body term stk m (some (.extCall sym abis))
+        (.wait (.pending sym abis [] sig.ret dst body term a :: stk) m₂)
+
+/-- The function `f` the environment may call: a live function block of
+the units, shared with the environment (as `C.CallInTarget`). -/
+def CallInTarget (m : Mem) (f : String) (u : Nat) (fn : Func) : Prop :=
+  ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.kind = .function (some u) f ∧
+    funcIn gs u f = some fn
+
+/-- The environment broke its contract with event `ev` (as
+`C.EnvViolation`). -/
+def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
+  | .extRet r ops => (∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
+      m.EnvBadOps ops ∨ ¬ ContractOK E stk (.extRet r ops) ∨
+      ∃ f args hist rt dst body term a stk' m₁, stk = .pending f args hist rt dst body term a :: stk' ∧
+        m.EnvOps ops m₁ ∧ ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v
+  | .callIn f args ops => m.EnvBadOps ops ∨ ¬ ContractOK E stk (.callIn f args ops) ∨
+      (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
+      ∃ u fn m₁, CallInTarget gs m f u fn ∧ m.EnvOps ops m₁ ∧
+        ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs
+  | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
+  | _ => False
+
+/-- The value a `ret` returns: `none` returns nothing from a `void`
+function and an indeterminate value from any other (as falling off the
+end of a C function, C11 6.9.1p12). -/
+def retVal (a : Act) : Option AExpr → Option Val
+  | none => some (if a.fn.sig.ret = none then .void else .undef)
+  | some e => R.eval (a.ctx gs) a.temps e.2
+
+/-- The live instances of slots `ss`. -/
+def Act.instances (a : Act) (ss : List SlotId) : List BlockId := (ss.filterMap a.slots).filter (· ∈ a.live)
+
+/-- Take edge `e` from activation `a`: the target block, and the
+activation entering it. -/
+def Take (a : Act) (e : Edge) (blk : Block) (a' : Act) : Prop :=
+  a.fn.block e.target = some blk ∧ ∃ vs, evalList R (a.ctx gs) a.temps e.args = some vs ∧
+    blk.params.length = vs.length ∧ a' = a.enter blk vs
+
+inductive Step : State → Option Event → State → Prop
+  -- Instructions.
+  /-- An instruction other than a call, by the shared rules. -/
+  | op {i body term a stk m ρ' m'} : isCall i = false → R.exec (a.ctx gs) a.temps m i ρ' m' →
+      Step (.run (.op i :: body) term a stk m) none (.run body term { a with temps := ρ' } stk m')
+  /-- An instruction with no step is undefined (the rules give a step to
+  every defined case). -/
+  | opUB {i body term a stk m} : isCall i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
+      Step (.run (.op i :: body) term a stk m) none .wrong
+  | call {dst f sig args body term a stk m l s} : CallStep R gs E a dst f sig args body term stk m l s →
+      Step (.run (.op (.call dst f sig args) :: body) term a stk m) l s
+  /-- A call that cannot be made is undefined: an operand does not
+  evaluate, the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
+  its signature differs (6.5.2.2p9), an argument is indeterminate
+  (explicit restriction), the contract's precondition fails, or the
+  parameters cannot be placed (explicit restriction). -/
+  | callUB {dst f sig args body term a stk m} : (¬ ∃ l s, CallStep R gs E a dst f sig args body term stk m l s) →
+      Step (.run (.op (.call dst f sig args) :: body) term a stk m) none .wrong
+  /-- New instances of a scope's slots (C11 6.2.4p6). -/
+  | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.slots m ss σ m' bs →
+      Step (.run (.alloc ss :: body) term a stk m) none
+        (.run body term { a with slots := σ, live := bs ++ a.live } stk m')
+  /-- Slots that cannot be placed (explicit restriction). -/
+  | allocUB {ss body term a stk m} : (∀ s ∈ ss, (a.fn.slotDecl s).isSome) →
+      (¬ ∃ σ m' bs, AllocSlots a.fn a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
+  /-- The end of the lifetimes of the live instances of `ss` (C11
+  6.2.4p2). -/
+  | free {ss body term a stk m} : Step (.run (.free ss :: body) term a stk m) none
+      (.run body term { a with live := a.live.filter (· ∉ a.instances ss) } stk (m.freeAll (a.instances ss)))
+  -- Terminators.
+  | jump {e a stk m blk a'} : Take R gs a e blk a' →
+      Step (.run [] (.jump e) a stk m) none (.run blk.body blk.term a' stk m)
+  /-- Branch on the truth value of an integer (C11 6.8.4.1p2: whether it
+  compares unequal to 0). -/
+  | branch {w s} {c : Expr (.int w s)} {t f a stk m v b blk a'} : R.eval (a.ctx gs) a.temps c = some v →
+      C.truth m v = some b → Take R gs a (if b then t else f) blk a' →
+      Step (.run [] (.branch c t f) a stk m) none (.run blk.body blk.term a' stk m)
+  /-- A condition that does not evaluate, or is indeterminate, is
+  undefined (C11 6.2.4p2, 6.8.4.1). -/
+  | branchUB {w s} {c : Expr (.int w s)} {t f a stk m} :
+      (∀ v, R.eval (a.ctx gs) a.temps c = some v → C.truth m v = none) →
+      Step (.run [] (.branch c t f) a stk m) none .wrong
+  /-- An edge argument that does not evaluate is undefined. -/
+  | edgeUB {e a stk m} : evalList R (a.ctx gs) a.temps e.args = none → Step (.run [] (.jump e) a stk m) none .wrong
+  | branchEdgeUB {w s} {c : Expr (.int w s)} {t f a stk m v b} : R.eval (a.ctx gs) a.temps c = some v →
+      C.truth m v = some b → evalList R (a.ctx gs) a.temps (if b then t else f).args = none →
+      Step (.run [] (.branch c t f) a stk m) none .wrong
+  -- Returns.
+  /-- Returning into a caller of the units: the activation's slot
+  instances die, and the value goes to the caller's destination. -/
+  | retInternal {r a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
+      Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none
+        (.run body term (a'.setDst dst v) stk (m.freeAll a.live))
+  /-- Returning an indeterminate value into the units is undefined
+  (explicit restriction, as in the C semantics). -/
+  | retIndetUB {r a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
+      Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none .wrong
+  /-- Returning to the environment: the value becomes an ABI value while
+  the activation's objects are alive, then they die, and what the
+  environment can reach is shared. -/
+  | retOut {r a stk m v m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃ →
+      Step (.run [] (.ret r) a stk m) (some (.retOut x)) (.wait (recordEv stk (.retOut x)) m₃)
+  /-- Returning a value with no ABI value to the environment (an
+  indeterminate one) is undefined (explicit restriction). -/
+  | retOutUB {r a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) → Step (.run [] (.ret r) a stk m) none .wrong
+  /-- A return value that does not evaluate is undefined. -/
+  | retUB {r a stk m} : retVal R gs a r = none → Step (.run [] (.ret r) a stk m) none .wrong
+  -- The environment.
+  /-- The innermost external call returns, after the environment's
+  operations, as its contract allows. -/
+  | extRet {f args hist rt dst body term a stk m r ops m₁ m₂ v} :
+      (E.contract f).allowed args hist (.extRet r ops) → m.EnvOps ops m₁ → OfAbiRet m₁ rt r m₂ v →
+      Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.extRet r ops))
+        (.run body term (a.setDst dst v) stk m₂)
+  /-- The environment calls a function shared with it, at the top level
+  or as a callback during an external call. -/
+  | callIn {stk m f args ops u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E stk (.callIn f args ops) →
+      CallInTarget gs m f u fn → m.EnvOps ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb →
+      Step (.wait stk m) (some (.callIn f args ops))
+        (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops)) m₃)
+  /-- A callback whose parameters cannot be placed (explicit restriction). -/
+  | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
+      CallInTarget gs m f u fn → m.EnvOps ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) → Step (.wait stk m) none .wrong
+  /-- The environment terminates the process, as the contract of the
+  pending call (if any) allows. -/
+  | exit {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
+  | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
+  /-- During an external call, the environment may compute without
+  interacting, for ever. -/
+  | envIdle {f args hist rt dst body term a stk m} :
+      Step (.wait (.pending f args hist rt dst body term a :: stk) m) none
+        (.wait (.pending f args hist rt dst body term a :: stk) m)
+  /-- The environment broke its contract. -/
+  | envBad {stk m ev} : EnvViolation gs E stk m ev → Step (.wait stk m) (some ev) .envWrong
+
+end Semantics
+
+/-- The open semantics of the units `gs` over block memory, for
+instruction rules `R`, in an environment specified by `E` (as
+`C.openLTS`). -/
+def ltsWith (R : InstrSem) (gs : List Unit) (E : EnvSpec) : LTS State Event where
+  step := Step R gs E
+  final := fun | .wait [] _ => True | .halted => True | _ => False
+  ub := fun | .wrong => True | _ => False
+  envBad := fun | .envWrong => True | _ => False
+
+end VerifiedCC.IR.Cfg

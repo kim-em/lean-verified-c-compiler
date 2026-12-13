@@ -82,3 +82,8 @@ import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Frontend.Typed1
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.IR.Cfg.Sem
+import VerifiedCC.IR.Cfg.SemTests
+import VerifiedCC.IR.Cfg.Check
+import VerifiedCC.Compile.LineariseTests
+import VerifiedCC.Proof.Linearise.Ok
