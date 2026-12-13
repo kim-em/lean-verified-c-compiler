@@ -1,0 +1,108 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SimRet
+
+/-!
+# Assembling `Emit.correct`
+
+The obligations proved so far (`simAt_instr_bodyM`, `simAt_jmp_body`,
+`simAt_br_body`, `simAt_ret_body`), together with what is not yet proved,
+stated as the fields of `EmitHyps`, give `EmitSim` (`emitSim_of_hyps`),
+and so `EmitCorrectStatement` (`emitCorrect_of_hyps`).
+
+What `EmitHyps` still assumes:
+
+* invariants of the link and of `Mx.Ok` (`TermInv`, `TrampPlaced`,
+  `SlotsNodup`), and of the relation (`RetMapped`);
+* `StoreWritable` (foreign read-only data, lane D2's change (1)) and
+  `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
+* the code at the positions after a call in or a call (`EntryCont`: the
+  prologue, the result's store), before an instruction or a terminator;
+* the `call`, `callInd`, `extRet` and `callIn` fields.
+-/
+
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+  VerifiedCC.Compile
+
+/-- A source state whose match is after a call in (`EntryAt`) or a call
+(`ContAt`) simulates: the code there (the prologue, the result's store)
+runs to the body position. -/
+def EntryCont (E : ECtx) : Prop :=
+  ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
+    k ≤ b.body.length → s.data.df = false →
+    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
+    SimAt E (.run s ctl h) (.run a code term stk m)
+
+theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim E t :=
+  fun s ctl hp a stk m l b k hb ht hd hk hdf hMA hpos => h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hdf hMA hpos
+
+/-- **What `Emit.correct` still assumes** (see the module documentation). -/
+structure EmitHyps (E : ECtx) : Prop where
+  term : TermInv E
+  tramp : TrampPlaced E
+  slots : SlotsNodup E
+  store : StoreWritable E
+  retMapped : RetMapped E
+  retNotExt : RetNotExt E
+  entryCont : EntryCont E
+  call : ∀ s ctl h a f args ret is term stk m,
+    Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
+    SimAt E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
+  callInd : ∀ s ctl h a g args ret is term stk m,
+    Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
+    SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
+  extRet : ∀ s g sv ra w ctl h stk m sp v ops t',
+    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp) →
+    E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
+    ∃ s', Plus E.src (.wait stk m sp) [.extRet v ops] s' ∧ Match E t' s'
+  callIn : ∀ s ctl h stk m sp f args ops t',
+    Match E (.wait s ctl h) (.wait stk m sp) →
+    E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
+    ∃ s', Plus E.src (.wait stk m sp) [.callIn f args ops] s' ∧ Match E t' s'
+
+/-- **The `instr` field**: body positions, and `EntryCont`. -/
+theorem emitSim_instr {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
+    ∀ s ctl h a i is term stk m, (∀ f args ret, i ≠ .call f args ret) →
+    (∀ g args ret, i ≠ .callInd g args ret) →
+    Match E (.run s ctl h) (.run a (i :: is) term stk m) → SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  intro s ctl h a i is term stk m hc hci hm
+  obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  rcases hpos with hbody | hec
+  · exact simAt_instr_bodyM hP H.slots H.store hc hci hdf hMA hb hcode.symm hterm hbody
+  · exact H.entryCont s ctl h a _ term stk m l b k hb hterm hcode hk hdf hMA hec
+
+/-- **The obligations from the hypotheses.** -/
+theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E where
+  instr := emitSim_instr hP H
+  call := H.call
+  callInd := H.callInd
+  jmp := emitSim_jmp hP H.term fun e => H.entryCont.term _
+  br := emitSim_br' hP H.term H.tramp fun _ _ _ _ _ _ => H.entryCont.term _
+  ret := emitSim_ret hP H.retMapped H.retNotExt fun _ => H.entryCont.term _
+  extRet := H.extRet
+  callIn := H.callIn
+
+/-- **`Emit.correct` from the hypotheses**: a placement of every link of
+emitted units meeting `Placed` and `EmitHyps`. -/
+theorem emitCorrect_of_hyps
+    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+      (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+      (F : Open.Iface) (s₀ : MachineState),
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs →
+      os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+      Open.LinkLoaded L st F s₀ →
+      ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ EmitHyps (ctxOf os ms objs L st F pl)) :
+    EmitCorrectStatement :=
+  correct_of_sims writeWZext fun _ os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld =>
+    let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
+    ⟨pl, emitSim_of_hyps hP H⟩
+
+end VerifiedCC.Proof.Emit
