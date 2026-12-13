@@ -702,7 +702,8 @@ interface, so `EmitGaps.entry` (the environment's entries are the units'
 functions) and `ExtIntercepted.direct` (a direct call of a function no
 unit defines is a call of the interface's foreign function) are false in
 general. `IfaceMx os ms F` states, of the selected units `ms`, what these
-need of `F`; the main statements take `F := ifaceOf units`
+need of `F` (and, for the symbols' placement, what the C program's
+well-formedness says of the units' declarations); the main statements take `F := ifaceOf units`
 (`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
 (`Chain.iface_lower`, `Main/Compose.lean`), which keeps the C functions'
 names, the parameters' widths as passed (`Param.incoming`) and the
@@ -727,6 +728,35 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   extDecl : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
     d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none →
     F.ext.lookup d.name.name = some (abiOfSig d.sig)
+  /-- Every function a unit declares without defining it has external
+  linkage (intake rejects a `static` function the unit does not define,
+  C17 6.9p3). -/
+  declExt : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls → d.name.internal = false
+  /-- An external object a unit declares and no unit defines is an object
+  of `F` with the declaration's size and alignment (`Open.objsOf`). -/
+  objDecl : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → y.init = none →
+    y.name.internal = false →
+    (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ms[u']? = some un' → y' ∈ un'.globals → y'.name = y.name →
+      y'.init = none) →
+    (y.name.name, y.size, y.align) ∈ F.objs
+  /-- An object of internal linkage a unit declares is defined in the unit
+  (C11 6.9.2p2: its first declaration, `static`, is a tentative
+  definition). -/
+  objLocalDef : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
+    y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome
+  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`). -/
+  sameSize : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
+  /-- Every declaration's alignment is positive and divides the
+  definition's (`C.Linked.WF.alignDef`). -/
+  alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
+    0 < y.align ∧ y.align ∣ y'.align
+  /-- No symbol is an object of one unit and a function of another
+  (`C.Linked.WF.oneKind`). -/
+  oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
+    Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
 
 /-- **`Emit.correct`, its statement** (`Chain.emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units
