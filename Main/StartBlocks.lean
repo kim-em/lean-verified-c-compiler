@@ -123,9 +123,7 @@ theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP 
     ∃ G d, (lcs.map linearise)[u]? = some G ∧ d ∈ G.decls ∧ Cfg.symOfRef u d.name = C.symOf u f.symbol f.linkage := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
-  have hok : Frontend.Typed1.usedDeclsOk P = true := by
-    simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true] at ht
-    exact ht.2
+  have hok : Frontend.Typed1.usedDeclsOk P = true := ht.usedDecls
   have hft : Frontend.Typed1.sliceSig f.type = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
