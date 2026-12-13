@@ -20,10 +20,12 @@ memory with every block unshared, `preMem`, `exportReach_similar`).
 facts of the units (`BlockFacts`: linking's checks, `Typed1.alignPow2`,
 and complete, positive sizes) and of the layout (`AddrFacts`, which
 `addrFacts_of` derives from `FlatLayout.WF` and `LinkFacts`).
-`startMemPiece_of` assembles `StartMemPiece` from the pipeline, leaving
-as hypotheses the alignment of each symbol's address for its block
-and the mapping of the environment's objects (from the link's
-`Open.declsFit`, lane R1).
+`startMemPiece_of` assembles `StartMemPiece` from the pipeline, given
+the alignment of each symbol's address for its block and the mapping
+of the environment's objects. `startAlign` and `startMapped` prove both
+from the layout (`FlatLayout.WF.globalAlign`) and the link's
+`Open.declsFit` (`declsFit_env`), so `startMemPiece` proves
+`StartMemPiece`.
 -/
 
 namespace VerifiedCC.Main.StartBuild
@@ -652,5 +654,161 @@ theorem startMemPiece_of
     envMapped b s a hs ho hobj ha i hi :=
       hmapped units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ b s a hs ho hobj ha i hi }
   exact ⟨_, startMem_spec hB (addrFacts_of hWF hLF)⟩
+
+/-! ### The alignments and the mapping, from the link -/
+
+open Proof.Lower (lower_ok srcL)
+open Proof.Iface (lower_get_left mem_of_global global_ok cfg_symOfRef_refOf objDecls_inv objDefs_iff kept_of_def)
+
+/-- An object no unit defines is of external linkage (`Linked.WF.localDef`). -/
+theorem env_external {S : Linked} (hwf : S.WF) {s : Sym} (hs : s ∈ S.syms) (hdefs : S.objDefs s = [])
+    {d : Nat × GlobalVar} (hd : d ∈ S.objDecls s) : d.2.linkage = .external ∧ s = ⟨none, d.2.symbol⟩ := by
+  obtain ⟨P, hP, hg, he⟩ := mem_objDecls_iff hd
+  by_cases hl : d.2.linkage = .external
+  · refine ⟨hl, ?_⟩; rw [← he]; unfold symOf; simp [hl]
+  · exfalso
+    have hu : s.unit.isSome := by rw [← he]; unfold symOf; simp [hl]
+    have h1 := hwf.localDef s hs hu
+    rw [hdefs] at h1
+    rcases hwf.oneKind s hs with h | h
+    · rw [h] at hd; cases hd
+    · have : S.funDefs s = [] := by unfold Linked.funDefs; rw [h]; rfl
+      rw [this] at h1; simp at h1
+
+/-- **The environment's objects, from `Open.declsFit`**: an object no unit
+defines lies at an address aligned for every declaration of it
+(`objsOf` and `objAlignsOf`), inside a foreign piece of data of the
+link for the size of each complete declaration. -/
+theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
+    (hfit : Open.declsFit L (ifaceOf units) = true) (hwf : (srcOf units).WF) {s : Sym} (hs : s ∈ (srcOf units).syms)
+    (hdefs : (srcOf units).objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ (srcOf units).objDecls s)
+    (objs : List X64.Obj) (st : Link.Linked.Stack) (a : Nat) (ha : (X64.Emit.layout L objs st).symAddr s = some a) :
+    a % d.2.align = 0 ∧ ∀ n, C.sizeOf Target.x86_64_linux d.2.type.ty = some n →
+      ∃ p ∈ L.pieces, p.kind ≠ .text ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
+  obtain ⟨hext, rfl⟩ := env_external hwf hs hdefs hd
+  have ha' : Open.addrNat L d.2.symbol = some a := ha
+  obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
+  have hgm : d.2 ∈ (srcOf units).units.flatMap fun P => P.globals.toList :=
+    List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, hg⟩
+  have hcond : (d.2.linkage == .external && ((srcOf units).objDefs ⟨none, d.2.symbol⟩).isEmpty &&
+      (srcOf units).syms.contains ⟨none, d.2.symbol⟩) = true := by
+    have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
+    simp [he, hdefs, hs]
+  simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
+  obtain ⟨⟨⟨hA, -⟩, -⟩, hD⟩ := hfit
+  cases hn : C.sizeOf Target.x86_64_linux d.2.type.ty with
+  | some n =>
+    have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOf units).objs := by
+      show _ ∈ Open.objsOf (srcOf units)
+      unfold Open.objsOf
+      exact List.mem_filterMap.2 ⟨d.2, hgm, by rw [ite_eq_left_iff.mpr (fun h => absurd hcond h)]; simp [srcOf, hn]⟩
+    have h := hA _ hm
+    simp only [ha', Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, bne_iff_ne, ne_eq] at h
+    obtain ⟨-, ⟨hmod, ⟨p, hp, ⟨⟨⟨-, hk⟩, hb⟩, hh⟩⟩⟩, -⟩ := h
+    refine ⟨hmod, fun n' hn' => ?_⟩
+    cases hn'
+    exact ⟨p, hp, hk, hb, hh⟩
+  | none =>
+    have hm : (d.2.symbol, d.2.align) ∈ (ifaceOf units).objAligns := by
+      show _ ∈ Open.objAlignsOf (srcOf units)
+      unfold Open.objAlignsOf
+      refine List.mem_filterMap.2 ⟨d.2, hgm, ?_⟩
+      have hc : (d.2.linkage == .external && ((srcOf units).objDefs ⟨none, d.2.symbol⟩).isEmpty &&
+          (srcOf units).syms.contains ⟨none, d.2.symbol⟩ &&
+          (C.sizeOf (srcOf units).target d.2.type.ty).isNone) = true := by
+        rw [hcond]; simp [srcOf, hn]
+      rw [ite_eq_left_iff.mpr (fun h => absurd hc h)]
+    have h := hD _ hm
+    simp only [ha', decide_eq_true_eq] at h
+    exact ⟨h.2, fun n' hn' => by cases hn'⟩
+
+/-- **The alignment of a startup block's address**: a function's is 1; a
+unit's object is aligned by the layout (`FlatLayout.WF.globalAlign`) to
+its lowered global's alignment, its definition's; an environment's
+object is aligned to its declarations' (`declsFit_env`). -/
+theorem startAlign_of {ps : List Ast.Program} {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
+    {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map linearise))
+    (henv : ∀ s ∈ (srcL ps).syms, (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, ∀ a,
+      FL.symAddr s = some a → a % d.2.align = 0) :
+    ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk → ∀ a, FL.symAddr s = some a → a % blk.align = 0 := by
+  intro s hs blk hib a ha
+  cases hib with
+  | fnUnit _ _ _ _ hal => rw [hal]; exact Nat.mod_one a
+  | fnEnv _ _ _ _ _ hal => rw [hal]; exact Nat.mod_one a
+  | objUnit hd _ _ _ hal _ _ _ =>
+    rw [hal]
+    obtain ⟨hdecl, hst⟩ := objDefs_iff.1 (hd ▸ List.mem_singleton_self _)
+    obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
+    obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg (kept_of_def hst)
+    obtain ⟨hname, -, hya, -⟩ := global_ok hgy
+    rw [← hya]
+    exact (hFL.globalAlign _ (linearise U) y (gs_get hU) hy a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
+  | objEnv hmem hdefs _ _ hal _ _ _ _ =>
+    rw [hal]; exact henv s hs hdefs _ hmem a ha
+
+/-- The facts of the premises the startup memory uses: the lowering, the
+blocks' facts, and the layout's well-formedness. -/
+theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases foreign envRet L st s₀}
+    (hP : StartPremises units lcs objs bases foreign envRet L st s₀) :
+    (units.map (·.2)).mapM lower = .ok lcs ∧ BlockFacts (srcOf units) ∧
+      (X64.Emit.layout L objs st).WF (lcs.map linearise) := by
+  obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
+  have hB : BlockFacts (srcOf units) := blockFacts_of hwf
+    (fun _ _ hP g hg => pow2_of_typed1 (typed1_of_units hp.2.2.2.1 hP) g hg)
+    (fun _ _ hP g hg hk => (typed1_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+  have he := (emit_of_pipeline hp).1
+  have hlen := (emit_of_pipeline hp).2
+  have hI := iface_lower units lcs objs hp hwf
+  have hWF := layout_wf hp hb hbs hl hld
+    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
+  exact ⟨by rw [List.mapM_map]; exact hp.1, hB, hWF⟩
+
+/-- **`halign`**: under the premises, every symbol's address is aligned
+for its startup block. -/
+theorem startAlign : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+    StartPremises units lcs objs bases foreign envRet L st s₀ →
+    ∀ s ∈ (srcOf units).syms, ∀ a, (X64.Emit.layout L objs st).symAddr s = some a → a % symAlign (srcOf units) s = 0 := by
+  intro units lcs objs bases foreign envRet L st s₀ hP s hs a ha
+  obtain ⟨hl, hB, hWF⟩ := premises_facts hP
+  have hwf := hP.2.2.2.2.2.2.1
+  have hld := hP.2.2.2.2.2.2.2
+  have hib := initBlock_blockFor hB hs (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false
+  rw [show symAlign (srcOf units) s = (blockFor (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).align
+    from blockFor_align _ _ _]
+  exact startAlign_of hl hWF (fun s hs hdefs d hd a ha => (declsFit_env hld.declsFit hwf hs hdefs hd objs st a ha).1)
+    s hs _ hib a ha
+
+/-- **`hmapped`**: under the premises, an object of the environment is
+mapped in the loaded memory (`declsFit_env`, `Link.InitMem.mapped`). -/
+theorem startMapped : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+    StartPremises units lcs objs bases foreign envRet L st s₀ →
+    ∀ (b : Nat) s a, (srcOf units).syms[b]? = some s →
+      (blockFor (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).owner = .env →
+      (blockFor (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).isObject = true →
+      (X64.Emit.layout L objs st).symAddr s = some a → ∀ i, i < symSize (srcOf units) s →
+      (Proof.Emit.flatOf s₀ (a + i)).isSome := by
+  intro units lcs objs bases foreign envRet L st s₀ hP b s a hs ho hobj ha i hi
+  obtain ⟨-, hB, -⟩ := premises_facts hP
+  have hwf := hP.2.2.2.2.2.2.1
+  have hld := hP.2.2.2.2.2.2.2
+  have hsm := List.mem_of_getElem? hs
+  have hsz : symSize (srcOf units) s =
+      (blockFor (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).size := blockFor_size _ _ _
+  have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false
+  rw [hsz] at hi
+  generalize blockFor (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s = blk at hib ho hobj hi
+  cases hib with
+  | fnUnit _ _ hown _ _ => rw [hown] at ho; cases ho
+  | fnEnv _ _ hk _ _ _ => simp [Block.isObject, hk] at hobj
+  | objUnit _ _ _ _ _ _ hown _ => rw [hown] at ho; cases ho
+  | objEnv hmem hdefs hsizes _ _ _ _ _ _ =>
+    obtain ⟨d, hd, n, hn, -⟩ := hB.complete s hsm (List.ne_nil_of_mem hmem)
+    rw [hsizes d hd n hn] at hi
+    obtain ⟨p, hp, hk, hb, hh⟩ := (declsFit_env hld.declsFit hwf hsm hdefs hd objs st a ha).2 n hn
+    exact hld.link.init.mapped p hp hk (a + i) (by omega) (by omega)
+
+/-- **Piece 1**, `StartMemPiece`. -/
+theorem startMemPiece : StartMemPiece := startMemPiece_of startAlign startMapped
 
 end VerifiedCC.Main.StartBuild

@@ -949,7 +949,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (it is a `Bridge.StartMem`) and `DataImagePiece` (under `StartupOK`,
   the loaded flat memory is its `Bridge.DataImage`). Its premises are
   `LinkedFrom`'s placement facts too (one base per section, each
-  aligned), which `layout_wf` and `Emit.data` need.
+  aligned), which `layout_wf` and `Emit.data` need. `StartMemPiece` is
+  proved (`Main/StartMem.lean`, `startMemPiece`): the addresses'
+  alignment comes from `FlatLayout.WF.globalAlign` (unit objects) and
+  `Open.declsFit` (environment objects, through `objsOf` for complete
+  declarations and `objAlignsOf` for incomplete ones), and the
+  environment objects' bytes are mapped by `declsFit` and
+  `Link.InitMem.mapped`.
   - `Bridge.Correct` (lane C) takes `FL.WF gs`, `InitRel`, `ProgOk gs`,
     `FuncSymsUnique gs` and `FreshAllocs' gs E m₀` of the linearised
     units `gs`: `layout_wf`, `bridge_init`, `progOk_of_pipeline`,
