@@ -1700,7 +1700,7 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
       _, hsec, pre, mid, post, hit⟩
   · have hf := symLabel_facts hn.toNamesOk (glob_ref (o := o) (uDefined_mem hx).1)
     obtain ⟨hsec, pre, post, hit⟩ := data_section (o := o) (a := a) hx
-    obtain ⟨⟨j, hj, hj16⟩, hsz, -⟩ := hn.align g (uDefined_mem hx).1
+    obtain ⟨⟨j, hj, hj16⟩, hsz, -⟩ := hn.align g (uDefined_mem hx).1 _ (uDefined_mem hx).2.1
     have hl : Nat.log2 g.align = j := by rw [hj, Nat.log2_two_pow]
     refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, rfl,
       symType_ne (.inr (.inl rfl)), ⟨_, mem_labelsOf_of hsec (by rw [hit]; simp), fun h => nomatch h⟩,

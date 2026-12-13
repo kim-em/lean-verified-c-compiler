@@ -1,0 +1,702 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.TotalSource
+import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Frontend.Names1
+import VerifiedCC.Proof.Lower.SliceRefs
+import VerifiedCC.Proof.Lower.Pre
+
+/-!
+# Emission's premises, of the selected unit
+
+The parts of `NamesOk'` and of `unitChecks` that do not depend on the
+functions' bodies, for the selected linearisation `m` of a lowered unit
+`q = lower p` (which carries `Slice1`, `Bounds1`, `Names1` and `Typed1`
+of the source, `lower_ok`):
+
+* `names1_sound`: `Names1` gives the checker's name conditions `NameOk`;
+* the fields of `NamesOk'` other than `refs`, and `refs` for every symbol
+  the source code names (`SymGood`);
+* the parameter bounds and the alignments `unitChecks` asks;
+* a selected call (`MCall`) passes `callResolved`, `callDeclared` and
+  `callArgsOk`;
+* assembled with the bodies' facts (`select_good`): `namesOk'_of`, and
+  `unitChecks_of_lower` given the placeability of the model's directives.
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.Emit
+
+open CFrontend CFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Frontend
+
+/-! ### `Names1` gives the checker's name conditions -/
+
+section names
+open LeanX86Asm.Names
+
+theorem identChar_plain {x : Char} (h : Names1.isIdentChar x = true) : isPlainChar x = true := by
+  simp only [Names1.isIdentChar, Names1.isIdentStart, Bool.or_eq_true] at h
+  simp only [isPlainChar, isAsciiAlpha, isAsciiDigit, Bool.or_eq_true]
+  rcases h with ((h | h) | h) | h
+  · exact .inl (.inl (.inl (.inl h)))
+  · exact .inl (.inl (.inl (.inr h)))
+  · exact .inl (.inr h)
+  · exact .inl (.inl (.inr h))
+
+theorem identChar_ne_dot {x : Char} (h : Names1.isIdentChar x = true) : x ≠ '.' := by
+  rintro rfl; revert h; decide
+
+theorem identStart_ne_dot {x : Char} (h : Names1.isIdentStart x = true) : x ≠ '.' := by
+  rintro rfl; revert h; decide
+
+/-- **A name `Names1` takes passes the checker** (`NameOk`). -/
+theorem nameOk_sound {s : String} (h : Names1.nameOk s = true) : NameOk s := by
+  simp only [Names1.nameOk, Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨hi, hr⟩, hv⟩ := h
+  unfold Names1.isIdent at hi
+  cases hs : s.toList with
+  | nil => rw [hs] at hi; cases hi
+  | cons c cs =>
+    rw [hs] at hi
+    simp only [Bool.and_eq_true, List.all_eq_true] at hi
+    obtain ⟨hc, hcs⟩ := hi
+    refine ⟨isPlain_of hs ?_ fun x hx => identChar_plain (hcs x hx), ?_, ?_, ?_, ?_⟩
+    · simp only [Names1.isIdentStart, Bool.or_eq_true] at hc
+      simp only [isAsciiAlpha, Bool.or_eq_true]
+      exact .inl hc
+    · intro hm
+      simp only [LeanX86Asm.Check.reservedNames, List.mem_singleton] at hm
+      subst hm; revert hr; decide
+    · intro hL
+      rw [startsWith_iff, dotL_tl, hs] at hL
+      obtain ⟨u, hu⟩ := hL
+      simp only [List.cons_append, List.cons.injEq] at hu
+      exact identStart_ne_dot hc hu.1.symm
+    · intro hV
+      have : s.startsWith Names1.reservedPrefix = true := hV
+      rw [this] at hv; cases hv
+    · rw [hs, List.mem_cons]
+      rintro (h | h)
+      · exact identStart_ne_dot hc h.symm
+      · exact identChar_ne_dot (hcs _ h) rfl
+
+/-- **`Names1` is sound for the checker**: every symbol it checks passes
+the checker's name conditions, and the unit's symbols are distinct. -/
+theorem names1_sound {p : Ast.Program} (h : Names1 p) :
+    (∀ x ∈ Names1.names p, NameOk x.1) ∧ (Names1.allSyms p).Nodup := by
+  unfold Names1 Names1.check at h
+  rw [Proof.Lower.SliceCheck.isEmpty_append] at h
+  refine ⟨fun x hx => nameOk_sound ?_, ?_⟩
+  · have h1 := h.1
+    simp only [Array.isEmpty_iff_size_eq_zero, Array.size_map, List.size_toArray, List.length_eq_zero_iff,
+      List.filter_eq_nil_iff, Bool.not_eq_true'] at h1
+    have := h1 x hx
+    cases hn : Names1.nameOk x.1
+    · rw [hn] at this; exact absurd rfl this
+    · rfl
+  · have h2 := h.2
+    split at h2
+    · assumption
+    · cases h2
+
+end names
+
+/-! ### The source facts of a lowered unit -/
+
+section src
+open Proof.Lower.SliceCheck (isEmpty_append)
+variable {p : Ast.Program} {q : Lc.Unit}
+
+/-- A lowered unit is in the slice, within its bounds and names, and
+`Typed1`, and is `Lower.unit`'s. -/
+theorem src_of_lower (hq : lower p = .ok q) : Slice1.InSlice1 p ∧ Bounds1 p ∧ Names1 p ∧ Typed1 p ∧
+    Lower.unit Target.x86_64_linux p = .ok q := by
+  obtain ⟨hs, ht, hu⟩ := Proof.Lower.lower_ok hq
+  unfold sourceRejections at hs
+  rw [isEmpty_append, isEmpty_append] at hs
+  exact ⟨hs.1.1, hs.1.2, hs.2, ht, hu⟩
+
+theorem arr_foldl_empty {α β : Type} (r : α → Array β) :
+    ∀ (l : List α) (init : Array β), (l.foldl (fun acc x => acc ++ r x) init).isEmpty = true →
+      init.isEmpty = true ∧ ∀ x ∈ l, (r x).isEmpty = true
+  | [], _, h => ⟨h, by simp⟩
+  | x :: l, init, h => by
+    obtain ⟨h1, h2⟩ := arr_foldl_empty r l (init ++ r x) h
+    rw [isEmpty_append] at h1
+    refine ⟨h1.1, fun y hy => ?_⟩
+    rcases List.mem_cons.1 hy with rfl | hy
+    · exact h1.2
+    · exact h2 y hy
+
+theorem arr_foldl_empty_st {α β : Type} (st : Array β → α → Array β) (r : α → Array β)
+    (hst : ∀ acc x, st acc x = acc ++ r x) :
+    ∀ (l : List α) (init : Array β), (l.foldl st init).isEmpty = true →
+      init.isEmpty = true ∧ ∀ x ∈ l, (r x).isEmpty = true := by
+  have : st = fun acc x => acc ++ r x := by funext acc x; exact hst acc x
+  subst this; exact arr_foldl_empty r
+
+/-- What `Bounds1` checks of a function. -/
+def funRej (p : Ast.Program) (f : FunctionDecl) : Array Slice1.Rejection :=
+  match f.body with
+  | some b => Bounds1.tooMany f.loc s!"the function '{f.name}'" f.type ++ Bounds1.checkStmt b.body
+  | none => if (C.usedSyms p).contains f.symbol then Bounds1.tooMany f.loc s!"the function '{f.name}'" f.type else #[]
+
+theorem bounds_parts (h : Bounds1 p) : (∀ f ∈ p.functions.toList, (funRej p f).isEmpty = true) ∧
+    ∀ g ∈ p.globals.toList, (Bounds1.checkGlobal p g).isEmpty = true := by
+  unfold Bounds1 Bounds1.check at h
+  rw [isEmpty_append] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun f hf => ?_, fun g hg => (arr_foldl_empty _ _ _ h2).2 g hg⟩
+  rw [← Array.foldl_toList] at h1
+  exact (arr_foldl_empty_st _ (funRej p) (fun acc f => by
+    unfold funRej
+    cases hb : f.body with
+    | some b => simp only [hb]; rw [Array.append_assoc]
+    | none => simp only [hb]; split <;> simp) _ _ h1).2 f hf
+
+theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} (h : (Bounds1.tooMany loc w f).isEmpty = true) :
+    f.params.length ≤ 6 := by
+  unfold Bounds1.tooMany at h
+  split at h
+  · assumption
+  · exact nomatch h
+
+/-- **`Bounds1` bounds the parameters of every function the unit keeps.** -/
+theorem bounds_fun (h : Bounds1 p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) : f.type.params.length ≤ 6 := by
+  have := (bounds_parts h).1 f hf
+  unfold funRej at this
+  cases hb : f.body with
+  | some b =>
+    rw [hb] at this; simp only at this
+    exact tooMany_ok (isEmpty_append.1 this).1
+  | none =>
+    rw [hb] at this; simp only at this
+    have hu : f.symbol ∈ C.usedSyms p := by
+      rcases hk with hk | hk
+      · rw [hb] at hk; cases hk
+      · exact hk
+    rw [if_pos (List.contains_iff_mem.2 hu)] at this
+    exact tooMany_ok this
+
+/-- **`Bounds1` bounds the size of every object the unit keeps.** -/
+theorem bounds_glob (h : Bounds1 p) {g : GlobalVar} (hg : g ∈ p.globals.toList) (hk : Proof.Iface.kept p g = true) :
+    (∀ n, C.sizeOf Target.x86_64_linux g.type.ty = some n → n < 2 ^ 62) ∧
+      ∀ i, g.init = some i → (i.flat.toList.map Bounds1.itemLen).sum < 2 ^ 62 := by
+  have := (bounds_parts h).2 g hg
+  unfold Bounds1.checkGlobal at this
+  simp only [Proof.Iface.kept] at hk
+  rw [if_pos hk, isEmpty_append] at this
+  obtain ⟨h1, h2⟩ := this
+  refine ⟨fun n hn => ?_, fun i hi => ?_⟩
+  · rw [hn] at h1
+    split at h1
+    · next hc => simp only [Option.all, Bounds1.maxObjSize] at hc; exact of_decide_eq_true hc
+    · exact nomatch h1
+  · rw [hi] at h2; simp only at h2
+    split at h2
+    · next hc => simpa [Bounds1.maxObjSize] using hc
+    · exact nomatch h2
+
+end src
+
+/-! ### The symbols of the selected unit -/
+
+section unit
+open Proof.Lower (SymGood FuncsOf Pw unit_funcs func_name)
+open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf_mem_left funcsOf_mem_right
+  unit_globals select_linearise)
+variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
+
+theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (linearise q)).funcs) :
+    ∃ fn ∈ q.funcs, f = Select.selFunc (lineariseFunc fn) := by
+  rw [(select_linearise q).2.2] at hf
+  obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
+  exact ⟨fn, hfn, rfl⟩
+
+/-- The functions of the selected unit are the lowered definitions. -/
+theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {f : Mx.Func}
+    (hf : f ∈ (select (linearise q)).funcs) :
+    ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
+      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc (lineariseFunc fn) ∧
+      f.name = Lower.refOf fd.symbol fd.linkage := by
+  obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
+  obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
+  exact ⟨fd, hfd, b, hb, fn, hfn, hfb, rfl, func_name hfb⟩
+
+theorem mem_keptFunctions {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hk : f.body.isSome = true ∨ (C.usedSyms p).contains f.symbol = true) : f ∈ Names1.keptFunctions p := by
+  unfold Names1.keptFunctions
+  refine List.mem_filter.2 ⟨hf, ?_⟩
+  rcases hk with hk | hk
+  · simp [hk]
+  · simp [List.contains_iff_mem.1 hk]
+
+theorem mem_keptGlobals {g : GlobalVar} (hg : g ∈ p.globals.toList) (hk : kept p g = true) :
+    g ∈ Names1.keptGlobals p := List.mem_filter.2 ⟨hg, hk⟩
+
+theorem names_fun {f : FunctionDecl} (hf : f ∈ Names1.keptFunctions p) : (f.symbol, f.loc) ∈ Names1.names p :=
+  List.mem_append_right _ (List.mem_map.2 ⟨f, hf, rfl⟩)
+
+theorem names_glob {g : GlobalVar} (hg : g ∈ Names1.keptGlobals p) : (g.symbol, g.loc) ∈ Names1.names p :=
+  List.mem_append_left _ (List.mem_flatMap.2 ⟨g, hg, List.mem_cons_self⟩)
+
+/-- Every symbol of the selected unit is a name `Names1` checks. -/
+theorem ref_names (hu : Lower.unit Target.x86_64_linux p = .ok q) {g : SymRef}
+    (hg : g ∈ unitRefs o (select (linearise q))) : ∃ x ∈ Names1.names p, x.1 = g.name := by
+  simp only [unitRefs, List.mem_append, List.mem_map] at hg
+  rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
+  · obtain ⟨fd, hfd, b, hb, -, -, -, -, hn⟩ := mfunc_src hu hf
+    exact ⟨_, names_fun (mem_keptFunctions hfd (.inl (by simp [hb]))), by rw [hn]; rfl⟩
+  · rw [(select_linearise q).1] at hy
+    obtain ⟨g0, hg0, hk, hy0⟩ := global_of_mem hu hy
+    exact ⟨_, names_glob (mem_keptGlobals hg0 hk), by rw [(global_ok hy0).1]; rfl⟩
+  · rw [(select_linearise q).2.1] at hd
+    obtain ⟨f, hf, -, hc, -, hn⟩ := decl_of_mem hu hd
+    exact ⟨_, names_fun (mem_keptFunctions hf (.inr hc)), by rw [hn]; rfl⟩
+
+/-- **`NamesOk.plain`.** -/
+theorem plain_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ unitRefs o (select (linearise q)), NameOk g.name := by
+  intro g hg
+  obtain ⟨x, hx, he⟩ := ref_names hu hg
+  rw [← he]; exact (names1_sound hn).1 x hx
+
+theorem funcs_names {T : Target} : ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T p l fs →
+    fs.map (·.name.name) = (l.filter (·.body.isSome)).map (·.symbol)
+  | _, _, .nil => rfl
+  | _, _, .body hb hf hr => by
+    simp only [List.map_cons, List.filter_cons, hb, Option.isSome_some, if_true, func_name hf, funcs_names hr]
+    rfl
+  | _, _, .decl hb hr => by
+    simp only [List.filter_cons, hb, Option.isSome_none, Bool.false_eq_true, if_false, funcs_names hr]
+
+theorem globals_names {T : Target} : ∀ {l : List GlobalVar} {ys : List Lc.Global},
+    Pw (fun g y => Lower.global T g = .ok y) l ys → ys.map (·.name.name) = l.map (·.symbol)
+  | _, _, .nil => rfl
+  | _, _, .cons h hr => by
+    simp only [List.map_cons, (global_ok h).1, globals_names hr]
+    rfl
+
+/-- Distinct names (without `.`) have distinct labels. -/
+theorem symLabel_inj {a b : SymRef} (ha : '.' ∉ a.name.toList) (hb : '.' ∉ b.name.toList)
+    (h : symLabel o a = symLabel o b) : a.name = b.name := by
+  have h' := congrArg String.toList h
+  rw [symLabel_toList, symLabel_toList] at h'
+  apply String.toList_inj.mp
+  split at h' <;> split at h'
+  · have := List.append_cancel_left h'
+    exact (List.cons.inj this).2
+  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) hb
+  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) ha
+  · exact h'
+
+/-- **`NamesOk.distinct`.** -/
+theorem distinct_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    (((select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name)).map
+      (symLabel o)).Nodup := by
+  have hfn : ((select (linearise q)).funcs.map (·.name)).map (·.name) =
+      (p.functions.toList.filter (·.body.isSome)).map (·.symbol) := by
+    rw [(select_linearise q).2.2, List.map_map, List.map_map]
+    exact funcs_names (unit_funcs hu)
+  have hgn : ((select (linearise q)).globals.map (·.name)).map (·.name) =
+      (p.globals.toList.filter (kept p)).map (·.symbol) := by
+    rw [(select_linearise q).1, List.map_map]
+    exact globals_names (unit_globals hu)
+  have hA : (((select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name)).map
+      (·.name)).Nodup := by
+    rw [List.map_append, hfn, hgn]
+    have hs : ((p.globals.toList.filter (kept p)).map (·.symbol) ++
+        (p.functions.toList.filter (·.body.isSome)).map (·.symbol)).Sublist (Names1.allSyms p) :=
+      List.Sublist.append (List.filter_sublist.map _) (List.filter_sublist.map _)
+    exact List.perm_append_comm.nodup_iff.1 ((names1_sound hn).2.sublist hs)
+  have hdot : ∀ g ∈ (select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name),
+      '.' ∉ g.name.toList := by
+    intro g hg
+    have : g ∈ unitRefs o (select (linearise q)) := by
+      unfold unitRefs; exact List.mem_append_left _ hg
+    exact (plain_of hn hu g this).2.2.2.2
+  rw [List.Nodup, List.pairwise_map] at hA ⊢
+  exact hA.imp_of_mem fun ha hb hne heq => hne (symLabel_inj (hdot _ ha) (hdot _ hb) heq)
+
+/-! #### Objects -/
+
+theorem global_init {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T g = .ok y) :
+    y.init = if g.status == .declaration then none else some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
+  unfold Lower.global at h
+  obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
+  cases h; rfl
+
+open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
+/-- An object the unit defines passes `Slice1.checkGlobal`. -/
+theorem slice_global (h : Slice1.InSlice1 p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hd : g.status ≠ .declaration) : (Slice1.checkGlobal g).rejections.isEmpty = true := by
+  have hdf := (Proof.Lower.SliceRefs.check_parts h).1
+  unfold Proof.Lower.SliceRefs.defsOf at hdf
+  rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
+  have hgs := hdf.1.1
+  rw [← Array.foldl_toList] at hgs
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice1.checkGlobal g).rejections)
+    (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+  have hd' : (g.status == .declaration) = false := by
+    revert hd; cases g.status <;> decide
+  simpa [hd'] using this
+
+open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
+/-- An object of the slice has an alignment of at most 16. -/
+theorem slice_align_le {g : GlobalVar} (h : (Slice1.checkGlobal g).rejections.isEmpty = true) : g.align ≤ 16 := by
+  unfold Slice1.checkGlobal at h
+  simp only [rej_append, isEmpty_append] at h
+  have h1 := h.1.1.1.1
+  have h2 := h.1.1.1.2
+  unfold Slice1.checkObjTy at h1
+  unfold Slice1.checkAlign at h2
+  cases ho : Slice1.QualType.object? g.type with
+  | none => rw [ho] at h1; exact nomatch h1
+  | some tn =>
+    obtain ⟨t, n⟩ := tn
+    rw [ho] at h2
+    simp only at h2
+    split at h2
+    · next hc =>
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc
+      rcases hc with hc | ⟨-, hc⟩
+      · rw [hc]; cases t <;> simp [Slice1.Ty.size]
+      · omega
+    · exact nomatch h2
+
+theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds1.itemLen d
+  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .addr _ _ => rfl
+
+/-- The objects of the selected unit that it defines: lowered from object
+definitions of the source, with their initialisers. -/
+theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Global}
+    (hy : y ∈ (select (linearise q)).globals) {items : Array DataItem} (hi : y.init = some items) :
+    ∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux g = .ok y ∧
+      g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size] := by
+  rw [(select_linearise q).1] at hy
+  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem hu hy
+  have he := global_init hgy
+  rw [hi] at he
+  split at he
+  · cases he
+  · next hd =>
+    refine ⟨g, hg, hk, hgy, fun h => by rw [h] at hd; exact absurd rfl hd, ?_⟩
+    cases he; rfl
+
+/-- **`NamesOk.align`.** -/
+theorem align_of (hs : Slice1.InSlice1 p) (hb : Bounds1 p) (ht : Typed1 p)
+    (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
+      g.size < 2 ^ 63 ∧ (items.toList.map DataItem.size).sum < 2 ^ 63 := by
+  intro y hy items hi
+  obtain ⟨g, hg, hk, hgy, hd, hit⟩ := mglobal_src hu hy hi
+  obtain ⟨-, hsz, hal, -⟩ := global_ok hgy
+  have hpow := ht.aligns
+  simp only [Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpow
+  have hp := (hpow g hg).2
+  have hle := slice_align_le (slice_global hs hg hd)
+  obtain ⟨hb1, hb2⟩ := bounds_glob hb hg hk
+  have hys := hb1 _ hsz
+  refine ⟨⟨Nat.log2 g.align, by rw [hal, hp], ?_⟩, by omega, ?_⟩
+  · have := Nat.lt_two_pow_self (n := Nat.log2 g.align)
+    rw [hp] at this; omega
+  · rw [hit]
+    cases hgi : g.init with
+    | none => simp [DataItem.size]; omega
+    | some i =>
+      have := hb2 i hgi
+      simp only [Option.map_some, Option.getD_some]
+      rw [List.map_congr_left (fun d _ => itemLen_size d)]
+      omega
+
+/-- **`NamesOk'.dataNames`.** -/
+theorem dataNames_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
+      DataItem.addr s off ∈ items.toList → NameOk s := by
+  intro y hy items hi s off hs
+  obtain ⟨g, hg, hk, -, hd, hit⟩ := mglobal_src hu hy hi
+  rw [hit] at hs
+  cases hgi : g.init with
+  | none => rw [hgi] at hs; simp at hs
+  | some i =>
+    rw [hgi] at hs
+    simp only [Option.map_some, Option.getD_some] at hs
+    have hd' : (g.status == .declaration) = false := by revert hd; cases g.status <;> decide
+    have hm : (s, g.loc) ∈ Names1.names p := by
+      refine List.mem_append_left _ (List.mem_flatMap.2 ⟨g, mem_keptGlobals hg hk, List.mem_cons_of_mem _ ?_⟩)
+      refine List.mem_map.2 ⟨s, ?_, rfl⟩
+      unfold Names1.initSyms
+      rw [hd', hgi]
+      exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
+    exact (names1_sound hn).1 _ hm
+
+/-- **`NamesOk.dataRefs`.** -/
+theorem dataRefs_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
+      DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames :=
+  fun g hg items hi s off hs => (dataNames_of hn hu g hg items hi s off hs).2.1
+
+/-! #### References -/
+
+/-- A type of the slice's signatures (`Typed1.sliceSig`) has a signature. -/
+theorem sliceSig_sig {f : FunType} (h : Typed1.sliceSig f = true) :
+    ∃ sig, Lower.sigOf? Target.x86_64_linux f = some sig := by
+  obtain ⟨r, ps, v, pr⟩ := f
+  obtain ⟨sig, hs, -⟩ := Proof.Lower.sigOf?_ok (f := .mk r ps v true) (by
+    simpa [Typed1.funTypeOk, Typed1.sliceSig, FunType.prototyped, FunType.params, FunType.ret] using h)
+  exact ⟨sig, hs⟩
+
+theorem find_mem {α : Type} {l : List α} {P : α → Bool} {a : α} (h : l.find? P = some a) : a ∈ l ∧ P a = true :=
+  ⟨List.mem_of_find?_eq_some h, List.find?_some h⟩
+
+/-- **Every symbol the source's definitions name is one of the selected
+unit's**, by its linkage (`SymGood`): the first object of that symbol, or
+else its function, defined or a used declaration (of a signature, by
+`Typed1.usedDeclsOk`). -/
+theorem refs_of (ht : Typed1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (select (linearise q)) := by
+  rintro _ ⟨s, ln, rfl, hl, hs⟩
+  unfold C.declLinkage at hl
+  unfold unitRefs
+  cases hfg : p.globals.toList.find? (·.symbol == s) with
+  | some g0 =>
+    rw [hfg] at hl; cases hl
+    obtain ⟨hg0, he⟩ := find_mem hfg
+    have he : g0.symbol = s := beq_iff_eq.1 he
+    subst he
+    have hk : kept p g0 = true := by simp [kept, hs]
+    obtain ⟨y, hy, hgy⟩ := mem_of_global hu hg0 hk
+    refine List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨y, ?_, (global_ok hgy).1⟩))
+    rw [(select_linearise q).1]; exact hy
+  | none =>
+    rw [hfg] at hl
+    obtain ⟨fd, hfind, he'⟩ := Option.map_eq_some_iff.1 hl
+    subst he'
+    obtain ⟨hfd, he⟩ := find_mem hfind
+    have he : fd.symbol = s := beq_iff_eq.1 he
+    subst he
+    cases hb : fd.body with
+    | some b =>
+      obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩))
+      · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
+      · exact func_name hfb
+    | none =>
+      have hud := ht.usedDecls
+      simp only [Typed1.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
+      have hsl : Typed1.sliceSig fd.type = true := by
+        rcases hud fd hfd with (h | h) | h
+        · rw [hb] at h; cases h
+        · rw [List.contains_iff_mem.2 hs] at h; cases h
+        · exact h
+      obtain ⟨sig, hsig⟩ := sliceSig_sig hsl
+      refine List.mem_append_right _ (List.mem_map.2 ⟨{ name := Lower.refOf fd.symbol fd.linkage, sig }, ?_, rfl⟩)
+      rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
+      refine List.mem_filterMap.2 ⟨fd, hfd, ?_⟩
+      simp [hb, hs, hsig]
+
+/-! #### `unitChecks` -/
+
+theorem mapM_some_length {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
+  | [], r, h => by simp at h; subst h; rfl
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | none => rw [ha] at h; cases h
+    | some b =>
+      cases hl : l.mapM f with
+      | none => rw [ha, hl] at h; cases h
+      | some r' =>
+        rw [ha, hl] at h
+        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+        subst h
+        simp [mapM_some_length hl]
+
+theorem sig_params_length {f : FunType} {sig : Sig} (h : Lower.sigOf? Target.x86_64_linux f = some sig) :
+    sig.params.length = f.params.length :=
+  mapM_some_length (Proof.Lower.sigOf?_params h)
+
+/-- **`unitChecks`: every function has at most six parameters.** -/
+theorem params_of (hq : lower p = .ok q) :
+    ∀ f ∈ (select (linearise q)).funcs, f.params.length ≤ argRegs.length := by
+  obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
+  intro f hf
+  obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
+  have hsig := (Proof.Lower.func_inv hfb).2.1
+  have hpre := (Proof.Lower.pre_of_ok (Proof.Lower.lower_lcOk hq) fn hfn).sig
+  have h1 : (Select.selFunc (lineariseFunc fn)).params.length = fn.params.length := by
+    simp [Select.selFunc, lineariseFunc]
+  have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
+  rw [h1, h2, sig_params_length hsig]
+  exact bounds_fun hb hfd (.inl (by simp [hbd]))
+
+/-- **`unitChecks`: every declaration has at most six parameters.** -/
+theorem decls_of (hq : lower p = .ok q) :
+    ∀ d ∈ (select (linearise q)).decls, d.sig.params.length ≤ argRegs.length := by
+  obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
+  intro d hd
+  rw [(select_linearise q).2.1] at hd
+  obtain ⟨f, hf, -, hc, hsig, -⟩ := decl_of_mem hu hd
+  rw [sig_params_length hsig]
+  exact bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))
+
+/-- **`unitChecks`: every object's alignment is a power of two.** -/
+theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
+  obtain ⟨-, -, -, ht, hu⟩ := src_of_lower hq
+  intro y hy
+  rw [(select_linearise q).1] at hy
+  obtain ⟨g, hg, -, hgy⟩ := global_of_mem hu hy
+  have hpow := ht.aligns
+  simp only [Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true] at hpow
+  have := hpow g hg
+  unfold globalAlignOk
+  rw [(global_ok hgy).2.2.1]
+  simp [this.1, this.2]
+
+/-- A function `d` is the first of its symbol, and no object has it
+(`Names1`'s distinctness): its symbol's linkage is `d`'s. -/
+theorem declLinkage_fun (hn : Names1 p) {s : String} {d : FunctionDecl}
+    (hd : p.functions.toList.find? (·.symbol == s) = some d) : C.declLinkage p s = some d.linkage := by
+  unfold C.declLinkage
+  obtain ⟨hdm, hds⟩ := find_mem hd
+  have hds : d.symbol = s := beq_iff_eq.1 hds
+  cases hfg : p.globals.toList.find? (·.symbol == s) with
+  | none => simp [hd]
+  | some g =>
+    exfalso
+    obtain ⟨hgm, hgs⟩ := find_mem hfg
+    have hgs : g.symbol = s := beq_iff_eq.1 hgs
+    have hnd := (names1_sound hn).2
+    unfold Names1.allSyms at hnd
+    exact (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
+
+/-- What a selected call (`MCall`) calls: a function `d` of the unit,
+used by it, by its reference, whose type has the call's signature. -/
+theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Mx.VReg)}
+    (h : MCall p (C.usedSyms p) (.call f rs ret)) :
+    ∃ d ∈ p.functions.toList, ∃ sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
+      Lower.sigOf? Target.x86_64_linux d.type = some sig ∧ rs.map (·.w) = sig.params.map Mx.width ∧
+      ret.map (·.1) = sig.ret.map Mx.width := by
+  obtain ⟨hs, -, hn, -, -⟩ := src_of_lower hq
+  obtain ⟨s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, hw, hr⟩ := h
+  obtain ⟨hdm, hds⟩ := find_mem hd
+  have hds : d.symbol = s := beq_iff_eq.1 hds
+  subst hds
+  rw [declLinkage_fun hn hd] at hl
+  cases hl
+  have hdp := Proof.Lower.SliceRefs.used_decl_prototyped hs hdm hu
+  refine ⟨d, hdm, sig, rfl, hu, ?_, hw, hr⟩
+  rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hsig
+
+theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
+    {b : FunctionBody} (hb : d.body = some b) :
+    ((select (linearise q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
+  obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
+  refine List.any_eq_true.2 ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩
+  · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
+  · show (fn.name == _) = true
+    rw [func_name hfb]; exact beq_self_eq_true _
+
+/-- **`unitChecks`: a selected call of a function without external
+linkage calls one the unit defines** (`Slice1.checkStaticDecl`). -/
+theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
+    callResolved (select (linearise q)) i = true := by
+  obtain ⟨hs, -, -, -, hu⟩ := src_of_lower hq
+  cases i with
+  | call f rs ret =>
+    obtain ⟨d, hd, sig, rfl, -⟩ := call_facts hq h
+    simp only [callResolved]
+    by_cases hl : d.linkage = .external
+    · have : (Linkage.external != Linkage.external) = false := by decide
+      simp only [Lower.refOf, hl, this, Bool.not_false, Bool.true_or]
+    · have hb := Proof.Lower.SliceRefs.linkage_defined hs hd hl
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
+      rw [mfunc_named hu hd hb, Bool.or_true]
+  | _ => rfl
+
+/-- **`unitChecks`: a selected call passes at most six arguments.** -/
+theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
+    callArgsOk i = true := by
+  obtain ⟨-, hb, -, -, -⟩ := src_of_lower hq
+  cases i with
+  | call f rs ret =>
+    obtain ⟨d, hd, sig, -, hu, hsig, hw, -⟩ := call_facts hq h
+    unfold callArgsOk
+    have hl : rs.length = sig.params.length := by
+      have := congrArg List.length hw; simpa using this
+    rw [decide_eq_true_eq, hl, sig_params_length hsig]
+    exact bounds_fun hb hd (.inr hu)
+  | callInd _ _ _ => exact h.elim
+  | _ => rfl
+
+/-- **`unitChecks`: a selected call of a function the unit does not
+define calls a declaration of the unit with its widths.** -/
+theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
+    callDeclared (select (linearise q)) i = true := by
+  obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
+  cases i with
+  | call f rs ret =>
+    obtain ⟨d, hd, sig, rfl, hus, hsig, hw, hr⟩ := call_facts hq h
+    simp only [callDeclared]
+    cases hb : d.body with
+    | some b => rw [mfunc_named hu hd hb]; simp
+    | none =>
+      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig } : Lc.FuncDecl) ∈ (select (linearise q)).decls := by
+        rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
+        refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
+        simp [hb, hus, hsig]
+      have hany : (select (linearise q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
+          d'.sig.params.map (fun t => (Mx.width t).n) == rs.map (·.w.n) &&
+          d'.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)) = true := by
+        refine List.any_eq_true.2 ⟨_, hm, ?_⟩
+        have hw' : rs.map (·.w.n) = sig.params.map (fun t => (Mx.width t).n) := by
+          have := congrArg (List.map Bits.n) hw; simpa [List.map_map, Function.comp_def] using this
+        have hr' : ret.map (·.1.n) = sig.ret.map (fun t => (Mx.width t).n) := by
+          have := congrArg (Option.map Bits.n) hr; simpa [Option.map_map, Function.comp_def] using this
+        simp [hw', hr']
+      rw [hany]; simp
+  | _ => rfl
+
+end unit
+
+/-! ### Emission's premises -/
+
+section assemble
+variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
+
+/-- **`NamesOk'` of the selected unit of a lowered unit**, under a unit tag
+`TagOk` takes. -/
+theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (select (linearise q)) := by
+  obtain ⟨hs, hb, hn, hty, hu⟩ := src_of_lower hq
+  exact {
+    tag := ht
+    plain := fun g hg => plain_of hn hu g hg
+    distinct := distinct_of hn hu
+    align := align_of hs hb hty hu
+    refs := fun f hf lb hlb =>
+      have h := select_good hq hf lb hlb
+      ⟨fun i hi g hg => refs_of hty hu g ((h.1 i hi).1 g hg), fun g hg => refs_of hty hu g (h.2.1 g hg)⟩
+    dataRefs := dataRefs_of hn hu
+    dataNames := dataNames_of hn hu }
+
+/-- **`unitChecks` of the selected unit of a lowered unit**, given that
+every directive of its model is placeable. -/
+theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
+    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (select (linearise q)) secs = true :=
+  unitChecks_intro (params_of hq)
+    (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good hq hf lb hlb).1 i hi).2,
+      (select_good hq hf lb hlb).2.2⟩)
+    hd
+    (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good hq hf lb hlb).1 i hi).2)
+    (decls_of hq) (globalAlignOk_of hq)
+    (fun f hf lb hlb i hi => callDeclared_of hq ((select_good hq hf lb hlb).1 i hi).2)
+
+end assemble
+
+end VerifiedCC.Proof.Emit

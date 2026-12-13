@@ -111,6 +111,7 @@ import VerifiedCC.Compile.LineariseTests
 import VerifiedCC.Proof.Linearise.Ok
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.EmitFacts
+import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
@@ -181,6 +182,7 @@ import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Emit.Placeable
+import VerifiedCC.Proof.Emit.TotalUnit
 import VerifiedCC.Proof.Asm.CheckSpec
 import VerifiedCC.Proof.Select.Temps
 import VerifiedCC.Proof.Select.Args
