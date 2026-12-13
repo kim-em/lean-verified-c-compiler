@@ -249,7 +249,7 @@ def selTerm : Cfg.Term → List Mx.Instr × Mx.Term
 
 def selBlock (b : Cfg.Block) : Mx.Block :=
   let (it, t) := selTerm b.term
-  { params := b.params.map (fun ⟨_, x⟩ => tempReg x), body := b.body.flatMap selInst ++ it, term := t }
+  { params := b.params.map (fun x => tempReg x.2), body := b.body.flatMap selInst ++ it, term := t }
 
 /-- The label of the new entry block: above every label of the function. -/
 def entryLabel (f : Cfg.Func) : Label := (f.blocks.map (·.1)).foldl max 0 + 1
@@ -258,14 +258,14 @@ def entryLabel (f : Cfg.Func) : Label := (f.blocks.map (·.1)).foldl max 0 + 1
 then jump to `Cfg`'s entry. -/
 def entryBlock (f : Cfg.Func) : Mx.Block :=
   { params := [],
-    body := f.params.zipIdx.map fun ((s, t), i) => .store (Mx.width t) { base := .slot s } (.reg (paramReg i)),
+    body := f.params.zipIdx.map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2)),
     term := .jmp { target := f.entry, args := [] } }
 
 def selFunc (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
-    params := f.params.zipIdx.map fun ((_, t), i) => (Mx.width t, paramReg i),
+    params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
-    blocks := (entryLabel f, entryBlock f) :: f.blocks.map fun (l, b) => (l, selBlock b) }
+    blocks := (entryLabel f, entryBlock f) :: f.blocks.map fun lb => (lb.1, selBlock lb.2) }
 
 end Select
 
