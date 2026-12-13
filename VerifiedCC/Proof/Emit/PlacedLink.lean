@@ -903,4 +903,70 @@ theorem exeGood {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : 
     · exact hg.instrSized p hp c hcp i hi
     · exact hpos
 
+theorem toNat_ofNat_lt {a : Nat} (h : a < 2 ^ 64) : (Int64.ofNat a).toBitVec.toNat = a := by
+  simp [Nat.mod_eq_of_lt h]
+
+theorem instr_in_dirsAt {I : Image} (hG : ExeGood I) {k : Nat} {c : Link.SDir} (hc : I.exe.program[k]? = some c)
+    (hz : 0 < c.size) : c ∈ I.exe.directivesAtAddress (I.exe.addrOf k) := by
+  obtain ⟨pre, hpre, -⟩ := dirsAt_addrOf hG.ov hc hz
+  rw [hpre]; simp
+
+/-- **`Placed.plain`**, for the link's placement. -/
+theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L) :
+    let E := ctxOf os ms objs L st F (placementOf L os ms)
+    ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
+      ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
+        ∀ i, c.directive = .instr i →
+        InstrAt E.I.base (E.pl.entry u fi + m) i ∧
+        (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
+        ¬ Open.InRanges E.I.foreignCode (E.I.base.exe.addrOf (E.pl.entry u fi + m)).toBitVec.toNat := by
+  intro E u un fi f hu hf m c hc i hi
+  have hent : E.pl.entry u fi = entryOf L os ms u fi := rfl
+  rw [hent]
+  have hu' : ms[u]? = some un := hu
+  have hwf := hld.link.wf
+  have hG : ExeGood (L.toImage st) := exeGood hld.link hg
+  have h := entryOf_spec (funcAt_exists he hl hb hL hwf hg.cover hu' hf)
+  obtain ⟨p, a, hp, hpf, hpk, hcp, hk, ha, ha', h1, h2⟩ := funcAt_dir h hu' hf hc
+  have hz : 0 < c.size := hg.instrSized p hp c hcp i hi
+  have hhi := wf_high hwf p hp
+  have hhull := text_hull hwf hp hpk
+  have hat : (Int64.ofNat a).toBitVec.toNat = a := toNat_ofNat_lt (by omega)
+  have hat' : (Int64.ofNat (a + c.size)).toBitVec.toNat = a + c.size := toNat_ofNat_lt (by omega)
+  have hk' : (L.toImage st).exe.program[entryOf L os ms u fi + m]? = some c := hk
+  have hdir := instr_in_dirsAt hG hk' hz
+  have hnoint : ∀ (P : Prop), (∀ d ∈ (L.toImage st).exe.directivesAtAddress ((L.toImage st).exe.addrOf (entryOf L os ms u fi + m)),
+      ∀ i, d.directive ≠ .instr i) → P := fun P hno => absurd hi (hno c hdir i)
+  refine ⟨⟨⟨c, hk', hi, hz, ?_, ?_⟩, ?_, ?_⟩, ?_, ?_⟩
+  · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat
+    rw [ha, hat]; omega
+  · show (L.exe.addrOf _).toBitVec.toNat + c.size ≤ (L.hull .text).2
+    rw [ha, hat]; omega
+  · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤
+      (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤ (L.hull .text).2
+    rw [ha, ha', hat, hat']; omega
+  · intro hint
+    exact hnoint _ (hld.link.loaded.boundary.stub _ hint)
+  · intro g sig hext haddr
+    exact hnoint _ (hld.boundary.extStub g sig _ hext haddr)
+  · rintro ⟨r, hr, hr1, hr2⟩
+    simp only [E, ctxOf, Open.image, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hr
+    obtain ⟨q, ⟨hq, hqf, -⟩, rfl⟩ := hr
+    have hx : (E.I.base.exe.addrOf (entryOf L os ms u fi + m)).toBitVec.toNat = a := by
+      show (L.exe.addrOf _).toBitVec.toNat = a
+      rw [ha, hat]
+    rw [hx] at hr1 hr2
+    simp only at hr1 hr2
+    rcases pairwise_total (wf_sorted hwf) hp hq with rfl | hpq | hqp
+    · rw [hpf] at hqf; cases hqf
+    · have := hpq.1; omega
+    · have := hqp.1
+      have : p.base ≤ p.hi := Nat.le_add_right _ _
+      omega
+
 end VerifiedCC.Proof.Emit
