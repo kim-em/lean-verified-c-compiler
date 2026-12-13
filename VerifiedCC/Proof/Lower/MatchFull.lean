@@ -9,10 +9,11 @@ import VerifiedCC.Proof.Lower.Combined
 # The match relation, full expressions
 
 What the lowered code does with the value of a full expression, against
-the C semantics' `ExprCont`. `FullR G X c k r n tail B` says: a full
-expression lowered (from some fresh temporary) to a result `r`, ending
-at fresh temporary `n`, evaluated in the C context `c` with statement
-continuation `k`, is followed in the lowered code by the statements
+the C semantics' `ExprCont`. `FullR G rt X c k r n tail B` says: a full
+expression of a function of lowered result type `rt`, lowered (from some
+fresh temporary) to a result `r`, ending at fresh temporary `n`,
+evaluated in the C context `c` with statement continuation `k`, is
+followed in the lowered code by the statements
 `tail` and then the boundary `B` (`MatchCont.lean`):
 
 * `discard` (an expression statement): the continuation's statements;
@@ -23,7 +24,8 @@ continuation `k`, is followed in the lowered code by the statements
   loop's `loop`;
 * `doCond`: the truth value and the test's `ite`, in the loop's `loop`;
 * `forStep`: nothing, before the next iteration of the loop;
-* `ret`: the lowered `ret` of the result;
+* `ret`: the lowered `ret` of the result, of the function's lowered result
+  type `rt` (`RetR`);
 * `init b off ty`: the address of the subobject (`OffR`) and the
   initialising store (`Instr.init`).
 
@@ -59,34 +61,40 @@ theorem compoundConv_of_srcT {Y : Frontend.Typed1.Ctx} {o k l r ct tc fc ty c lc
 false. -/
 def testIte (cv : (w : Bits) × (s : Bool) × Expr (.int w s)) : St := .ite cv.2.2 .skip (.exit 0)
 
-/-- **The full-expression relation.** -/
-inductive FullR (G : Cfg.Ctx) : SCtx → C.ExprCont → C.Cont → Option AExpr → Nat → List St → Lc.Cont → Prop
-  | discard {X k r n L B} : LowK X k L B → FullR G X .discard k r n L B
+/-- The lowered result `r` of `return e` has the function's lowered
+result type `rt`: none for a `void` result, a value of type `t` for
+`some t`. -/
+def RetR (r : Option AExpr) (rt : Option Sty) : Prop := r.map (·.1) = rt
+
+/-- **The full-expression relation**, in a function of lowered result
+type `rt`. -/
+inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont → Option AExpr → Nat → List St → Lc.Cont → Prop
+  | discard {X k r n L B} : LowK X k L B → FullR G rt X .discard k r n L B
   | ite {X t e k v n cc cv n₁ st n₂ se n₃ L B} : CondR v n cc cv n₁ → LowS X t n₁ st n₂ → LowS X e n₂ se n₃ →
-      LowK X k L B → FullR G X (.ite t e) k (some v) n (cc ++ [.ite cv.2.2 st se] ++ L) B
+      LowK X k L B → FullR G rt X (.ite t e) k (some v) n (cc ++ [.ite cv.2.2 st se] ++ L) B
   /-- `while (c) body`, lowered to `loop (seq test (block b))`, `test` the
   code of `c`, its truth value and `testIte`. -/
   | whileCond {X c body k n₀ code v n cc cv n₁ b n₂ K} : LowR X.E c n₀ code (some v) n → CondR v n cc cv n₁ →
       LowS X.loopBody body n₁ b n₂ → LowK X k (kflat K).1 (kflat K).2 →
-      FullR G X.loopBody (.whileCond c body) k (some v) n (cc ++ [testIte cv, .block b])
+      FullR G rt X.loopBody (.whileCond c body) k (some v) n (cc ++ [testIte cv, .block b])
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.block b)) K)
   /-- `do body while (c)`, lowered to `loop (seq (block b) test)`. -/
   | doCond {X body c k n₀ b n code v n₁ cc cv n₂ K} : LowS X.loopBody body n₀ b n → LowR X.E c n code (some v) n₁ →
       CondR v n₁ cc cv n₂ → LowK X k (kflat K).1 (kflat K).2 →
-      FullR G X.loopBody (.doCond body c) k (some v) n₁ (cc ++ [testIte cv])
+      FullR G rt X.loopBody (.doCond body c) k (some v) n₁ (cc ++ [testIte cv])
         (.loop (.seq (.block b) (.seq (seqList (code ++ cc)) (testIte cv))) K)
   /-- `for (; c; step) body`, lowered to `loop (seq test (seq (block b) st))`. -/
   | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K} : LowR X.E c n₀ code (some v) n →
       CondR v n cc cv n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
       LowK X k (kflat K).1 (kflat K).2 →
-      FullR G X.loopBody (.forCond (some c) step body) k (some v) n (cc ++ [testIte cv, .block b] ++ flatS st)
+      FullR G rt X.loopBody (.forCond (some c) step body) k (some v) n (cc ++ [testIte cv, .block b] ++ flatS st)
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
   /-- The step of `for (; c; e) body`: the next iteration of the loop
   the `for` is lowered to follows. -/
   | forStep {X X₀ cond e body k r n n₀ body' n' K} : LowS X₀ (.for cond (some e) body) n₀ (.loop body') n' →
-      LowK X₀ k (kflat K).1 (kflat K).2 → FullR G X (.forStep cond (some e) body) k r n [] (.loop body' K)
-  /-- `return e`. -/
-  | ret {X k r n L B} : LowK X k L B → FullR G X .ret k r n (.ret r :: L) B
+      LowK X₀ k (kflat K).1 (kflat K).2 → FullR G rt X (.forStep cond (some e) body) k r n [] (.loop body' K)
+  /-- `return e`, whose result has the function's result type. -/
+  | ret {X k r n L B} : RetR r rt → LowK X k L B → FullR G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
   (whose block is `b`): its address, then the initialising store
   (`Instr.init`), then the object's remaining initialisation steps, in
@@ -94,7 +102,7 @@ inductive FullR (G : Cfg.Ctx) : SCtx → C.ExprCont → C.Cont → Option AExpr 
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
       styOf? X.E.T ty.ty = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
       LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B →
-      FullR G X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
+      FullR G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
 
 /-! ### Truth values -/

@@ -194,7 +194,7 @@ structure StepParts : Prop where
   value (`FullR`). -/
   done : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
     ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    MR X.E (a'.ctx us) a'.temps m e n [] r n' → FullR (a'.ctx us) X c k r n' (cfg S K).1 (cfg S K).2 →
+    MR X.E (a'.ctx us) a'.temps m e n [] r n' → FullR (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecR`). -/
   dec : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
@@ -205,7 +205,7 @@ structure StepParts : Prop where
   ready : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
     ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondR r n cc cv n₁ → IsCond c →
-    FullR (a'.ctx us) X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
+    FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- The own code of `&&`, `||`, `?:`. -/
   cond : HeadSteps CondHead
