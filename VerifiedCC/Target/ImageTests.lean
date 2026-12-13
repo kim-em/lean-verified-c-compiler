@@ -54,6 +54,14 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   read-only data range, an export sharing its address with an erased
   weak alias, and no prefix in objdump's text the model's instruction
   does not have.
+* `call_target`, `contract_callee_data`, `weak_tie`, `nop_xchg`,
+  `symtype_winner`, `listing_at` (PR 18's fourth review): our direct
+  branches reach a declared foreign function or an instruction of ours
+  (not a foreign data object winning a called name), a contract for every
+  foreign callee wherever it is, no weak definition of ours lost to a
+  weak foreign one, `objdump`'s `xchg` for a two-byte `nop` exchanging a
+  register with itself, the ELF type of the winner of two of our
+  definitions, and `./` before an image name starting with `@`.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -386,7 +394,9 @@ theorem segment_wx_in_code : True := by
   trivial
 
 /-- `objdump` gets `--` before the file name. -/
-theorem listing_dashdash : listingArgs "-image" = #["-d", "-z", "-w", "--insn-width=16", "--", "-image"] := by decide
+theorem listing_dashdash : True := by
+  run_tac expectEq (listingArgs "-image") #["-d", "-z", "-w", "--insn-width=16", "--", "-image"]
+  trivial
 
 /-! ### PR 18's third review -/
 
@@ -465,6 +475,99 @@ theorem prefixes_flags : True := by
   run_tac expectEq (prefixesOk { mnem := .ret, rep := true } ["rep", "rep"]) false
   run_tac expectEq (prefixesOk { mnem := .ret, rep := true } ["rep", "repz"]) false
   run_tac expectEq (prefixesOk { mnem := .ret, addr := .W32 } ["addr32"]) true
+  trivial
+
+/-! ### PR 18's fourth review -/
+
+/-- A foreign component defining a strong `helper` as a data object (in a
+`.data` piece), which wins over `weakHelperA`'s weak function `helper`
+that `main` calls. -/
+def libcDataHelper : Component :=
+  { foreign := true
+    pieces := [opaquePiece .text 0x401010 16 [(envRetL, 8)], opaquePiece .data 0x403100 8 [("helper", 0)]]
+    defs := [{ name := "helper", func := false, size := 8 }, { name := envRetL }] }
+
+def dataHelperL : Linked := match link [libcDataHelper, weakHelperA] envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- Our direct branches reach a declared foreign function or an
+instruction of ours: the fixture's `call helper` (an external) passes, and
+so does `weakHelperA`'s call of its own winning weak `helper`; with no
+contract for the foreign `helper` (`externs` emptied), or with a foreign
+data object `helper` winning, the call is refused. -/
+theorem call_target : True := by
+  run_tac expectEq (piecesCallees fixtureL.pieces) ["helper"]
+  run_tac expectEq (callTargetProblems fixtureL) []
+  run_tac expectEq (callTargetProblems { fixtureL with externs := [] }) [.callTarget "helper"]
+  run_tac expectEq ((link [weakHelperA, libcNoHelper] envRetL).toOption.map callTargetProblems) (some [])
+  run_tac expectEq dataHelperL.pieces.isEmpty false
+  run_tac expectEq (callTargetProblems dataHelperL) [.callTarget "helper"]
+  trivial
+
+/-- A foreign label our code branches to needs a contract wherever it is:
+`helper` in `.data` (`0x403000`, not code) is counted when it is a
+callee, and not otherwise. -/
+def helperData : List RawSym := [{ name := "helper", value := 0x403000, size := 8, func := false }]
+def helperCode : List RawSym := [{ name := "helper", value := 0x401010, size := 8, func := true }]
+
+theorem contract_callee_data : True := by
+  run_tac expectEq (foreignCodeLabels image helperData ["helper"]) ["helper"]
+  run_tac expectEq (foreignCodeLabels image helperData []) []
+  run_tac expectEq (foreignCodeLabels image helperCode []) ["helper"]
+  trivial
+
+/-- A weak definition of ours losing to a weak foreign one is refused; to
+a strong foreign one, or a foreign weak one of a name we do not define
+weakly, it is not. -/
+def weakWfn : RawSym := { name := "wfn", value := 0x401010, size := 1, func := true, weak := true }
+
+theorem weak_tie : True := by
+  run_tac expectEq (weakTies [weakWfn] ["wfn"]) [.weakTie "wfn"]
+  run_tac expectEq (weakTies [{ weakWfn with weak := false }] ["wfn"]) []
+  run_tac expectEq (weakTies [weakWfn] ["other"]) []
+  trivial
+
+/-- `objdump`'s `xchg` for the model's two-byte `nop` must exchange a
+register with itself: `xchg %ax,%ax` passes, `xchg %ax,%bx` does not; a
+`nopw` is not concerned, nor an `xchg` of an instruction that is not a
+`nop` (`checkText` compares those operands). -/
+def nop2 : LeanX86Asm.Encode.NormInstr Int := { mnem := .nop 2 }
+
+theorem nop_xchg : True := by
+  run_tac expectEq (nopXchgOk nop2 "xchg" [.reg "ax", .reg "ax"]) true
+  run_tac expectEq (nopXchgOk nop2 "xchg" [.reg "ax", .reg "bx"]) false
+  run_tac expectEq (nopXchgOk nop2 "xchg" []) false
+  run_tac expectEq (nopXchgOk nop2 "nopw" [.mem none 0 (some "rax") (some "rax") 1]) true
+  run_tac expectEq (nopXchgOk { mnem := .ret } "xchg" [.reg "ax", .reg "bx"]) true
+  trivial
+
+def tallyDirs : List SDir := [⟨.label "tally", 0⟩, ⟨.byteArray ⟨#[1, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩]
+
+/-- `aux`'s weak object `tally` (at `0x403010`) loses to a strong `tally`
+of a later unit of ours (at `0x403100`): the winner's type is checked
+against its own declaration (`STT_OBJECT`), not skipped because the first
+unit's label is elsewhere. -/
+def strongTally : Component :=
+  { foreign := false
+    pieces := [{ foreign := false, kind := .data, base := 0x403100, dirs := tallyDirs }]
+    defs := [{ name := "tally", func := false, size := 8 }] }
+
+def tallySyms (t : Nat) : List Elf.Symbol :=
+  [symAt "aux" 0x401020, symLocal "aux_data" 0x403010, { symAt "tally" 0x403100 with type := t }]
+
+theorem symtype_winner : True := by
+  run_tac expectEq (symTypeProblems (tallySyms 1) (auxPlaced (tallySyms 1) ++ [strongTally])) []
+  run_tac expectEq (symTypeProblems (tallySyms 0) (auxPlaced (tallySyms 0) ++ [strongTally])) [.symType "tally" 0]
+  trivial
+
+/-- A relative image name starting with `@` (a response file to `objdump`
+even after `--`) is passed as `./@...`; an absolute one, or another, as
+is. -/
+theorem listing_at : True := by
+  run_tac expectEq (listingArgs "@image") #["-d", "-z", "-w", "--insn-width=16", "--", "./@image"]
+  run_tac expectEq (listingArgs "/tmp/@image") #["-d", "-z", "-w", "--insn-width=16", "--", "/tmp/@image"]
+  run_tac expectEq (listingArgs "image@") #["-d", "-z", "-w", "--insn-width=16", "--", "image@"]
   trivial
 
 end VerifiedCC.Target.ImageTests

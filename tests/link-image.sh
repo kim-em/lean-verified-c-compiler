@@ -31,6 +31,7 @@ as "$src/start.s" -o "$out/start.o" && as "$out/demo.s" -o "$out/demo.o" && as "
   && as "$src/helper-notype.s" -o "$out/helper-notype.o" \
   && as "$out/weakCall.s" -o "$out/weakCall.o" && as "$src/wfn.s" -o "$out/wfn.o" \
   && as "$src/rofar.s" -o "$out/rofar.o" && as "$src/min.s" -o "$out/min.o" \
+  && as "$src/wfn-data.s" -o "$out/wfn-data.o" && as "$src/wfn-weak.s" -o "$out/wfn-weak.o" \
   || fail "assemble and compile"
 ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/a.out" \
   || fail "ld --emit-relocs"
@@ -55,6 +56,12 @@ ld -static --emit-relocs -Tbss=0x600000 "${base[@]}" -o "$out/bssfar" || fail "l
 ld -static --emit-relocs --section-start=.debug_info=0x10000000 "$out/start.o" "$out/demo.o" "$out/aux.o" \
   "$out/helper-g.o" -o "$out/dbgaddr" || fail "ld (.debug_info at an address)"
 ld -static "$out/min.o" -o "$out/min" || fail "ld (minimal)"
+ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data.o" -o "$out/wcall-data" \
+  || fail "ld (weakCall, wfn-data.s)"
+ld -static --emit-relocs "${base[@]}" "$out/wfn-weak.o" "$out/weakCall.o" -o "$out/wcall-weakfirst" \
+  || fail "ld (wfn-weak.s before weakCall)"
+ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-weak.o" -o "$out/wcall-weaklast" \
+  || fail "ld (weakCall before wfn-weak.s)"
 
 if check "$out/a.out" 2>"$out/err"; then pass "the linked image (relocations kept) passes"
 else fail "the linked image must pass: $(head -5 "$out/err")"; fi
@@ -111,6 +118,16 @@ else fail "--loader-only on a minimal executable without objdump must pass: $(he
 if python3 -I "$src/corrupt.py" "$out/a.out" "$out/ph73" phnum 73 2>"$out/err" && chmod +x "$out/ph73" \
   && check "$out/ph73" 2>"$out/err" && "$out/ph73"; then pass "73 program headers (4088 bytes) pass (and run)"
 else fail "the image with 73 program headers must pass and run: $(head -5 "$out/err")"; fi
+
+# PR 18's fourth review: weakCall linked before a weak foreign wfn (ours
+# wins, as with our units first); an image file named `@image` next to a
+# file `image` that objdump would read as a response file.
+if checkw "$out/wcall-weaklast" 2>"$out/err"; then pass "our weak wfn winning over a later weak foreign one passes"
+else fail "the image with weakCall before wfn-weak.s must pass: $(head -5 "$out/err")"; fi
+cp "$out/a.out" "$out/@image"; printf '%s\n' "$out/helper.o" > "$out/image"
+if (cd "$out" && "$cc" --check-image=@image --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"); then
+  pass "an image file named @image passes (objdump reads no response file)"
+else fail "the image named @image must pass: $(head -5 "$out/err")"; fi
 
 # Must be rejected: name, the problem's text, then the lean-cc arguments.
 reject() {
@@ -184,6 +201,17 @@ corrupt ph74 phnum 74 && reject "74 program headers" "Linux loads a table of at 
 reject "74 program headers (--loader-only)" "Linux loads a table of at most 4096 bytes" "$cc" --check-image="$out/ph74" --loader-only
 corrupt adup allocdup .comment .text && reject "two allocated sections at one range" "allocated sections .text and .comment overlap" check "$out/adup"
 reject "--loader-only: the startup symbol missing" "the startup symbol nosuch" "$cc" --check-image="$out/min" --loader-only --start=nosuch
+# PR 18's fourth review.
+reject "a call of our weak wfn won by a foreign data object" "foreign code label wfn, which has no declared contract" \
+  checkw "$out/wcall-data"
+reject "a call of our weak wfn won by a foreign data object (the branch)" "our code branches to wfn" \
+  checkw "$out/wcall-data"
+reject "a call of our weak wfn won by a foreign data object, with a contract" \
+  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data" --foreign=wfn:0
+reject "our weak wfn losing to a weak foreign one linked first" "lost to a weak foreign one" \
+  checkw "$out/wcall-weakfirst" --foreign=wfn:0
+corrupt xnum xnum && reject "e_phnum PN_XNUM, the count in section 0" "e_phnum is PN_XNUM" check "$out/xnum"
+reject "e_phnum PN_XNUM (--loader-only)" "e_phnum is PN_XNUM" "$cc" --check-image="$out/xnum" --loader-only
 reject "no --unit, no --loader-only" "needs a --unit" "$cc" --check-image="$out/code1"
 if "$cc" --check-image="$out/code1" --loader-only 2>"$out/err"; then pass "--loader-only checks the loader's view alone"
 else fail "--loader-only on a well-formed image must pass: $(head -3 "$out/err")"; fi

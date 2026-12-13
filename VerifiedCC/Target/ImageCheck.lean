@@ -59,7 +59,13 @@ units and the declared foreign components:
    (`segmentProblems`), and no writable or executable one its read-only
    data range (`roSegmentProblems`); the entry point is executable, outside our
    pieces, and the startup symbol's (`entryProblems`); our symbols'
-   ELF types are the unit's (`symTypeProblems`).
+   ELF types are the unit's (`symTypeProblems`); our direct branches
+   reach a declared foreign function or an instruction of ours
+   (`callTargetProblems`).
+
+A weak definition of ours that loses to a weak foreign one is refused
+(`weakTie`): the image's linker chose by link order, and the
+separate-compilation statement links our units first.
 
 A declared foreign function must be a function the image defines outside
 our pieces (`foreignMissing`).
@@ -121,6 +127,16 @@ inductive Problem where
   /-- One of our units refers to a foreign label in code with no declared
   contract (`ForeignFn`): the boundary could not intercept a call to it. -/
   | noContract (name : Label)
+  /-- A direct branch target of our code (a `call`'s, `jmp`'s or `jcc`'s
+  label) is neither a declared foreign function nor an address where the
+  model fetches an instruction of ours: say a foreign data object that
+  won resolution of a called name. -/
+  | callTarget (name : Label)
+  /-- A weak definition of one of our units lost to a weak definition in
+  the foreign part: which weak definition wins depends on the link order,
+  and the separate-compilation statement links our units first, where
+  ours would win. -/
+  | weakTie (name : Label)
   /-- A foreign function is declared with two different arities. -/
   | foreignConflict (name : Label)
   /-- An exported function's address is not one the model can fetch an
@@ -171,6 +187,8 @@ instance : ToString Problem where
     | .anchorWeak u l => s!"unit {u}: the label {l} that places a piece is a weak symbol of the unit"
     | .anchorSection u l => s!"unit {u}: the piece placed by {l} is not inside the section its symbol names"
     | .noContract n => s!"our code refers to the foreign code label {n}, which has no declared contract (--foreign)"
+    | .callTarget n => s!"our code branches to {n}, which is neither a declared foreign function nor an instruction of ours"
+    | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
     | .foreignConflict n => s!"foreign function {n} is declared with different arities"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
@@ -244,7 +262,20 @@ def foreignConflicts (foreign : List ForeignFn) : List Problem :=
   (foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g'.arity != g.arity).map (·.name)
     |>.eraseDups.map .foreignConflict
 
-/-- The foreign labels in code (`code`) our units refer to without a
+/-- The direct branch targets of an instruction: the labels of a `jcc` or
+`jrcxz`, and those of a `call`'s or `jmp`'s `.rel` operand. -/
+def branchTargets (i : Instr) : List Label :=
+  LeanX86Asm.X86.branchLabels i ++ (LeanX86Asm.X86.instrConsts i).flatMap fun (c, e) =>
+    if c == .branch then LeanX86Asm.X86.constLabels e else []
+
+/-- The direct branch targets of the pieces' instructions. -/
+def piecesCallees (ps : List Piece) : List Label :=
+  (ps.flatMap fun p => p.dirs.flatMap fun d => match d.directive with
+    | .instr i => branchTargets i
+    | _ => []).eraseDups
+
+/-- The foreign labels (`code`: those in code, and those our code branches
+to, wherever they are) our units refer to without a
 declared contract. Every name our units mention counts, not only the ones
 they leave undefined (`Component.refs`): a call of a weak function the
 unit defines itself reaches the foreign definition when that one wins
@@ -252,6 +283,25 @@ unit defines itself reaches the foreign definition when that one wins
 def contractProblems (ours : List Component) (code : List Label) (foreign : List ForeignFn) : List Problem :=
   ((ours.flatMap Component.mentions).eraseDups.filter fun l => code.contains l && !foreign.any (·.name == l)).map
     .noContract
+
+/-- The foreign labels that need a contract when our units mention them:
+those in code (`R.codeByte`), and those our code branches to (`callees`),
+whatever their ELF type and wherever they are (PR 18's fourth review: a
+foreign data object winning a called name; `callTargetProblems` then
+refuses the branch, and `boundaryProblems` a contract for it). -/
+def foreignCodeLabels (R : RawImage) (fsyms : List RawSym) (callees : List Label) : List Label :=
+  (fsyms.filter fun s => (R.codeByte s.value).isSome || callees.contains s.name).map (·.name)
+
+/-- **Weak ties the image cannot settle** (PR 18's fourth review): a name
+with a weak definition in our units (`weakOurs`) whose image symbol is a
+weak foreign one (`fsyms`). Between weak definitions the linker picks the
+first in link order, and the separate-compilation statement
+(`Link.SepCompCorrect`) links our units first, where ours would win: the
+image is then not the program the theorem describes. A strong foreign
+winner wins in every order, and a weak one of ours that won is the first
+weak one with ours first, so neither is refused. -/
+def weakTies (fsyms : List RawSym) (weakOurs : List Label) : List Problem :=
+  ((fsyms.filter fun s => s.weak && weakOurs.contains s.name).map (·.name)).eraseDups.map .weakTie
 
 /-- The relocation types the static model supports in our code and data. -/
 def staticRelocTypes : List Nat := [1, 2, 4, 10, 11]
@@ -266,6 +316,7 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   let ourPieces := ours.flatMap (·.pieces)
   let inOurs (v : Nat) := ourPieces.any fun p => p.base ≤ v && v < p.hi
   let strongOurs := units.flatMap fun u => (u.defs.filter (!·.weak)).map (·.name)
+  let weakOurs := units.flatMap fun u => (u.defs.filter (·.weak)).map (·.name)
   -- The image's global and weak symbols in foreign code or data.
   -- Linker-defined symbols past the end of a section (`_end`, ...) label
   -- no foreign byte and are left out.
@@ -285,9 +336,13 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
   -- Every foreign label in code our units refer to (a call's or jump's
-  -- target, or an address taken) needs a contract (PR 18's second review).
-  let code := (fsyms.filter fun s => (R.codeByte s.value).isSome).map (·.name) ++ [envRet]
-  let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign
+  -- target, or an address taken) needs a contract (PR 18's second
+  -- review), and so does every foreign label our code branches to,
+  -- whatever its ELF type and wherever it is: a foreign data object
+  -- winning a called name (PR 18's fourth review; `callTargetProblems`
+  -- then refuses the branch, and `boundaryProblems` the contract).
+  let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
+  let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++ weakTies fsyms weakOurs
   match link (fc :: ours) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
@@ -372,12 +427,15 @@ def entryProblems (syms : List Elf.Symbol) (R : RawImage) (L : Linked) (entry : 
 
 /-- The ELF type of our symbols that won resolution (those at their
 label's address in our pieces): `STT_FUNC` for a function, `STT_OBJECT`
-for an object, as the unit declares and its assembly source says. -/
+for an object, as the unit declares and its assembly source says. Each
+definition is compared at its own unit's label, so the winner of two of
+ours (a weak object losing to a strong one of a later unit) is checked
+against its own declaration (PR 18's fourth review). -/
 def symTypeProblems (syms : List Elf.Symbol) (ours : List Component) : List Problem :=
-  let labelAt (l : Label) : Option Nat := ours.findSome? fun c => c.pieces.findSome? fun p =>
+  let labelAt (c : Component) (l : Label) : Option Nat := c.pieces.findSome? fun p =>
     p.withAddrs.findSome? fun (a, d) => if d.directive == .label l then some a else none
   ours.flatMap fun c => c.defs.filterMap fun d =>
-    match syms.find? (fun s => s.name == d.name && s.isGlobal), labelAt d.name with
+    match syms.find? (fun s => s.name == d.name && s.isGlobal), labelAt c d.name with
     | some s, some a =>
       if s.value == a && s.type != (if d.func then Elf.STT_FUNC else Elf.STT_OBJECT) then some (.symType d.name s.type)
       else none
@@ -405,13 +463,26 @@ def exportProblems (L : Linked) : List Problem :=
     | some pc => if fetchOk L pc then none else some (.notFetchable f)
     | none => some (.notFetchable f)
 
+/-- **Our direct branches reach modelled code** (PR 18's fourth review):
+every direct branch target of our pieces (`call`, `jmp`, `jcc`) is a
+declared foreign function (an external, whose address `boundaryProblems`
+checks is executable) or an address where `fetchOk` holds (an
+instruction of ours). A foreign data object that won resolution of a
+called name is neither. -/
+def callTargetProblems (L : Linked) : List Problem :=
+  (piecesCallees (L.pieces.filter (!·.foreign))).filterMap fun l =>
+    if L.externs.any (·.1 == l) then none
+    else match L.addr l with
+      | some pc => if fetchOk L pc then none else some (.callTarget l)
+      | none => some (.callTarget l)
+
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
-addresses, the segments in our code range, the entry point and our
-symbols' ELF types. -/
+addresses, the segments in our code range, the entry point, our
+branches' targets and our symbols' ELF types. -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (start : Option Label) :
     List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L ++
     match units.mapM (place f.sections f.definedSymbols) with
     | .ok ours => symTypeProblems f.definedSymbols ours
     | .error e => [e]
@@ -717,7 +788,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,

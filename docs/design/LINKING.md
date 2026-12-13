@@ -234,7 +234,10 @@ section's `sh_addr`, which need not be 0, and a compressed section's
 `sh_size` is not the size its relocations address; PR 18's second and
 third reviews);
 a failure is an `Elf.Error` naming the header, section, symbol or
-relocation. It recurses only over `List.range` of checked counts.
+relocation. It recurses only over `List.range` of checked counts. Symbol
+names are decoded once per string-table offset and reused, so many
+entries sharing one long name cost no more memory than the name (PR 18's
+fourth review).
 
 `File.toRawImage` is the loader's view, which is what the check must see:
 
@@ -243,7 +246,11 @@ relocation. It recurses only over `List.range` of checked counts.
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
   x86-64, so 73 entries of 56 bytes); with 74 it refuses the file
-  (`ENOEXEC`, checked on Linux 6.12; PR 18's third review);
+  (`ENOEXEC`, checked on Linux 6.12; PR 18's third review). Linux counts
+  `e_phnum` itself and does not read the gABI's extended numbering, so
+  `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
+  refused whatever section 0 says (`Header.phXnum`; Linux gives
+  `ENOEXEC`; PR 18's fourth review);
 * the allocated sections do not overlap, checked on the section headers
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
@@ -314,7 +321,8 @@ units** and **the declared foreign components**:
   arity, which `link` rejects (`LinkError.noArity`). The environment's return
   label (`__vcc_env_ret`, `--env-ret`) is an image symbol in foreign code;
 * the components are linked by `link` (foreign first, so that between
-  weak definitions the image's choice wins), which includes the linked
+  weak definitions the image's choice wins; a tie the image cannot
+  settle is refused, see *Weak ties* below), which includes the linked
   program's well-formedness (`Linked.wfErrors`: layout, opaque foreign
   pieces, arities, no relocation modifier `sym@MOD`, so a unit calling
   `helper@PLT` is refused even though `ld -static` resolves it to a
@@ -352,7 +360,22 @@ units** and **the declared foreign components**:
   only those they leave undefined (`Component.refs`): a unit's call of a
   weak function it defines itself binds, after resolution, to the
   foreign winner when that one wins, and needs its contract; `link`'s
-  `noArity` counts them the same way (PR 18's third review);
+  `noArity` counts them the same way (PR 18's third review). A foreign
+  label our code branches to (a `call`'s, `jmp`'s or `jcc`'s target)
+  needs a contract wherever it is, not only in code
+  (`foreignCodeLabels`): a foreign data object that preempts a weak
+  function of ours that we call is not exempt (PR 18's fourth review);
+* every direct branch target of our code is a declared foreign function
+  (an external, whose address `boundaryProblems` checks is executable)
+  or an address where the model fetches an instruction of ours
+  (`fetchOk`; `callTargetProblems`, `callTarget`): a call of a name a
+  foreign data object won is refused, with or without a contract (with
+  one, `boundaryProblems` also refuses its non-executable address; PR 18's
+  fourth review);
+* our symbols' ELF types are checked against each definition's own
+  label, so the winner of two of ours (a weak object of one unit losing
+  to a strong one of a later unit) is checked against its own
+  declaration, not skipped (PR 18's fourth review);
 * finally our code is read back (`Target/Disasm.lean`), each reading
   compared with the model's instruction normalised and resolved at its
   address (`LeanX86Asm.Decode.normalise`): by the asm library's decoder
@@ -367,7 +390,10 @@ units** and **the declared foreign components**:
   other prefix word `objdump` prints, such as `data16` or `repnz` on a
   `ret`, unless the instruction has it: `addr32` for a 32-bit address
   size, and any on a `nop`, whose padding forms `objdump` prints with
-  prefixes; PR 18's third review). The row read is the one listed at
+  prefixes; PR 18's third review; `objdump`'s `xchg` reading of the
+  model's two-byte `nop`, which `checkText` accepts without reading its
+  operands, must exchange a register with itself, `nopXchgOk`: `xchg
+  %ax,%bx` is no `nop`; PR 18's fourth review). The row read is the one listed at
   the address under the image's section holding it (`objdump` lists the
   executable sections that are not allocated too, and one may share an
   address with ours), exactly one, and its bytes must be the image's
@@ -402,11 +428,11 @@ is checked:
 |---|---|
 | instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
 | data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (permissions: read-only data not writable, no writable code, no data in the code range), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
-| symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (ours `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses) |
+| symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (ours `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
 | entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
-| an image Linux loads | `Elf.File.staticErrors` (the program-header table, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code and read-only data ranges) |
+| an image Linux loads | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code and read-only data ranges) |
 | resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds, every one read by its address, whatever section it names); `LinkError.modifier` (no `sym@MOD`) |
-| branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address) |
+| branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each target a declared foreign function or an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
 | part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link in `Driver/Main.lean`; inactive until the verified backend produces `CompiledUnit`s (no units today) |
@@ -433,7 +459,10 @@ startup symbol; it builds no model, so needs no environment return
 label, and runs no disassembler, so needs no `objdump`; PR 18's third
 review). The disassembler is `objdump` (or `$VCC_OBJDUMP`); if it
 cannot be run the check fails. It runs with `LC_ALL=C` (the listing's
-headings are read in English) and gets `--` before the file name.
+headings are read in English) and gets `--` before the file name; a
+relative name starting with `@`, which GNU `objdump` would read as a
+response file even after `--`, is passed as `./@...` (PR 18's fourth
+review).
 
 ### Tests
 
@@ -477,7 +506,16 @@ address, the far read-only section, a `.bss`-only segment whose file
 offset is past the end of the file (it also runs), 73 program headers
 (it also runs), the relocation section naming `.comment` (read by
 address), and `--loader-only` on a minimal executable with no
-`__vcc_env_ret` and no `objdump`. The flipped call byte is also reported by the
+`__vcc_env_ret` and no `objdump`. PR 18's fourth review adds: rejected,
+the `weakCall` unit's call of `wfn` when a strong foreign data object
+`wfn` (`wfn-data.s`) wins, without a contract (`noContract` and
+`callTarget`) and with one (the boundary's non-executable address); a
+weak foreign `wfn` (`wfn-weak.s`) linked before `weakCall`, which wins
+the tie (`weakTie`); `e_phnum = PN_XNUM` with the count in section 0
+(also with `--loader-only`; Linux refuses it); passing, the weak foreign
+`wfn` linked after `weakCall` (ours wins, as with our units first), and
+an image named `@image` next to a file `image` that `objdump` would read
+as a response file. The flipped call byte is also reported by the
 decoder and by `objdump`. Then the independent disassembler is replaced
 by a wrong one (`tests/link-image/fake-objdump.sh`, `--objdump`): a wrong
 mnemonic, register or branch target, a missing instruction, a moved
@@ -493,7 +531,8 @@ symbol section indexes, duplicate and local symbols, relocation
 addresses outside their allocated section; PR 18's third review: a
 `.bss`-only segment's offset past the end, overlapping sections, the
 program-header limit, relocations of sections that are not allocated,
-the loader-only check). `Target/ImageTests.lean` checks the read-back on the
+the loader-only check; PR 18's fourth review: `PN_XNUM`, symbols sharing
+a string-table offset). `Target/ImageTests.lean` checks the read-back on the
 `LinkTests` fixture (the decoder on a changed register and a short
 instruction; hand-written `objdump` listings with a wrong mnemonic,
 register, target, length, bytes, a missing line, another section's row
@@ -503,13 +542,38 @@ ELF types, the boundary's addresses (an alias, an external at `envRet`,
 one in `.rodata`), a data segment in the code range, and the entry
 point; PR 18's third review: a contract for a call of a unit's own weak
 function, relocations read by address, segments in the read-only data
-range, an export at an erased weak alias, and `objdump`'s prefixes.
+range, an export at an erased weak alias, and `objdump`'s prefixes; PR
+18's fourth review: branch targets (a foreign data object winning a
+called name), a contract for a foreign callee outside code, weak ties,
+`objdump`'s `xchg` for a two-byte `nop`, the ELF type of the winner of
+two of our definitions, and `./` before an image name starting with
+`@`.
 `Target/LinkTests.lean`'s `weak_self_call_no_arity` checks `link`'s
 `noArity` for a unit's own weak function preempted by a foreign one. The
 tests over strings are evaluated when the file is elaborated (`run_tac
 expectEq`), as the kernel does not reduce the string functions; the
 mutation blocks of `Target/Elf.lean`, `ImageCheck.lean` and
 `Disasm.lean` (docs/design/MUTATIONS.md) are killed by them.
+
+### Weak ties (a restriction)
+
+`checkFile_nil` describes the link `fc :: ours` (the image's foreign part
+first), but `SepCompCorrect` links our compiled units first. The two
+resolve every name alike except a tie between weak definitions, where
+the linker takes the first in link order. The image's symbol table shows
+only the winner, so the check cannot recover the order in which `ld`
+saw the losers. It therefore refuses a name with a weak definition in
+one of our units whose image symbol is a weak foreign one (`weakTies`,
+`Problem.weakTie`): with our units first, ours would have won. Every
+other case agrees in both orders: a strong definition wins in any order
+(two strong definitions do not link), and when a weak definition of
+ours wins, it is the first weak one with our units first. So the
+restriction is: **a weak definition in our units may lose only to a
+strong definition.** Link our objects before the foreign ones (as
+`lean-cc` does), or make the foreign definition strong, and ordinary
+`ld` output passes. `tests/link-image.sh` links a weak foreign `wfn`
+(`wfn-weak.s`) before and after the `weakCall` unit: before, the image
+is refused; after, it passes.
 
 ### What the check does not do yet, and where it goes
 

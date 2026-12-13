@@ -216,6 +216,9 @@ structure Header where
   phnum : Nat
   shnum : Nat
   shstrndx : Nat
+  /-- `e_phnum` is `PN_XNUM` (`0xffff`): the count is in section 0's
+  `sh_info` (gABI extended numbering), which Linux's loader does not read. -/
+  phXnum : Bool := false
   deriving Repr
 
 /-- A program header. -/
@@ -359,7 +362,7 @@ def parseHeader (b : ByteArray) : R Header := do
   let phnum ← if phnum == 0xffff then (if shoff > 0 then sh0 "sh_info, the segment count" 44 4
     else throw (.badHeader "e_phnum (PN_XNUM without section headers)" phnum)) else pure phnum
   let shstrndx ← if shstrndx == SHN_XINDEX then sh0 "sh_link, the section-name table" 40 4 else pure shstrndx
-  pure { type, entry := le b 24 8, phoff, shoff, phnum, shnum, shstrndx }
+  pure { type, entry := le b 24 8, phoff, shoff, phnum, shnum, shstrndx, phXnum := le b 56 2 == 0xffff }
 
 def parseSegment (b : ByteArray) (h : Header) (i : Nat) : R Segment := do
   let o := h.phoff + 56 * i
@@ -416,7 +419,12 @@ def parseSymbols (b : ByteArray) (secs : List Section) (st : Section) : R (List 
   unless st.entsize == 24 do throw (.badSection st.index s!"symbol table entry size {st.entsize}, not 24")
   unless st.size % 24 == 0 do throw (.badSection st.index "symbol table size not a multiple of 24")
   let some strtab := secs[st.link]? | throw (.badSection st.index s!"sh_link {st.link} names no section")
-  (List.range (st.size / 24)).mapM fun i => do
+  -- Entries may share a name's string-table offset: each name is decoded
+  -- once and reused, so many entries naming one long string cost no more
+  -- than the string (PR 18's fourth review).
+  let mut names : Std.HashMap Nat String := {}
+  let mut out : Array Symbol := #[]
+  for i in List.range (st.size / 24) do
     let o := st.offset + 24 * i
     let info := le b (o + 4) 1
     let shndx := le b (o + 6) 2
@@ -428,10 +436,15 @@ def parseSymbols (b : ByteArray) (secs : List Section) (st : Section) : R (List 
       throw (.badSymbol i s!"section index {shndx} names no section (of {secs.length})")
     if shndx ≥ SHN_LORESERVE && shndx != SHN_ABS then
       throw (.badSymbol i s!"unsupported reserved section index {hex shndx}")
-    let name ← (str b st.link strtab (le b o 4)).mapError fun e => .badSymbol i (toString e)
-    pure
+    let off := le b o 4
+    let name ← match names[off]? with
+      | some n => pure n
+      | none => (str b st.link strtab off).mapError fun e => .badSymbol i (toString e)
+    names := names.insert off name
+    out := out.push
       { index := i, name, value := le b (o + 8) 8, size := le b (o + 16) 8, bind := info / 16,
         type := info % 16, shndx }
+  pure out.toList
 
 def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Section) : R RelocSection := do
   unless rs.entsize == 24 do throw (.badSection rs.index s!"relocation entry size {rs.entsize}, not 24")
@@ -488,7 +501,8 @@ variable (f : File)
 def loads : List Segment := f.segments.filter (·.type == PT_LOAD)
 
 /-- The checks of a static non-PIC executable's segments: a program-header
-table Linux loads (one to 73 entries), no interpreter, no dynamic
+table Linux loads (one to 73 entries, counted by `e_phnum` itself, not
+`PN_XNUM`), no interpreter, no dynamic
 section, no TLS segment, loadable segments disjoint at page
 granularity. -/
 def staticErrors : R Unit := do
@@ -497,6 +511,11 @@ def staticErrors : R Unit := do
   -- (4 KiB on x86-64: at most 73 entries of 56 bytes; PR 18's third
   -- review).
   if f.header.phnum == 0 then throw (.unsupported "no program headers")
+  -- Linux's loader reads `e_phnum` itself, so `PN_XNUM` (extended
+  -- numbering, the count in section 0) is 65535 entries to it, past the
+  -- limit: refused, whatever section 0 says (PR 18's fourth review).
+  if f.header.phXnum then
+    throw (.unsupported "e_phnum is PN_XNUM (0xffff): Linux applies its program-header limit to e_phnum itself")
   if 56 * f.header.phnum > 4096 then
     throw (.unsupported s!"{f.header.phnum} program headers: Linux loads a table of at most 4096 bytes (73 entries)")
   if f.segments.any (·.type == PT_INTERP) then throw (.unsupported "a program interpreter (PT_INTERP): not a static executable")

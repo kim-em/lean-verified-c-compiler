@@ -48,6 +48,9 @@ section-name table, a symbol table with a local and two global symbols.
   allocated is not checked against the section's size), `loader_only`
   (the loader's view alone, with the startup symbol), `ro_segment_page`
   (a writable segment on the read-only data range's page).
+* PR 18's fourth review: `elf_xnum` (`e_phnum = PN_XNUM` is refused,
+  whatever section 0 says), `sym_shared_name` (symbols sharing a
+  string-table offset).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -382,6 +385,38 @@ size its relocations address, so the offset is not checked (PR 18's
 second review). -/
 theorem reloc_compressed : True := by
   run_tac expectEq (match Elf.parseRelocs (relaBytes 0x401001) [ImageTests.sec0, ImageTests.textSec, { debugSec with flags := 0x800 }] 1 (relaSec 2) with | .ok _ => true | .error _ => false) true
+  trivial
+
+/-! ### PR 18's fourth review -/
+
+/-- The executable with `e_phnum` set to `PN_XNUM` (`0xffff`) and the real
+count (2) in section 0's `sh_info` (at `0x300 + 44`): the reader takes the
+count from section 0, but Linux's loader reads `e_phnum` itself, so the
+file is refused, also when only the flag is set on a parsed file. -/
+def xnumElf : ByteArray := ((elf {}).set! 56 0xff |>.set! 57 0xff |>.set! (0x300 + 44) 2)
+
+def xnumMsg : String := "e_phnum is PN_XNUM (0xffff): Linux applies its program-header limit to e_phnum itself"
+
+def xnumErr : Option Elf.Error := match Elf.parse xnumElf >>= (·.toRawImage) with
+  | .error e => some e
+  | .ok _ => none
+
+theorem elf_xnum : True := by
+  run_tac expectEq ((Elf.parse xnumElf).toOption.map (·.header.phnum)) (some 2)
+  run_tac expectEq ((Elf.parse xnumElf).toOption.map (·.header.phXnum)) (some true)
+  run_tac expectEq ((Elf.parse (elf {})).toOption.map (·.header.phXnum)) (some false)
+  run_tac expectEq ((Elf.parse xnumElf >>= (·.toRawImage)).toOption.isNone) true
+  run_tac expectEq xnumErr (some (.unsupported xnumMsg))
+  run_tac expectEq (ImageCheck.loaderProblems xnumElf none) [.elf (.unsupported xnumMsg)]
+  trivial
+
+/-- Symbols sharing a string-table offset (the names are decoded once per
+offset and reused): `main` named by `loc`'s offset 8 is `loc`, and by
+offset 9, inside it, `oc`. -/
+theorem sym_shared_name : True := by
+  run_tac expectEq ((view { mainName := 8 }).toOption.map fun v => v.2.map (·.name)) (some ["loc", "x"])
+  run_tac expectEq ((view { mainName := 9 }).toOption.map fun v => v.2.map (·.name)) (some ["oc", "x"])
+  run_tac expectEq ((Elf.parse (elf { mainName := 8 })).toOption.map (·.symbols.map (·.name))) (some ["", "loc", "loc", "x"])
   trivial
 
 end VerifiedCC.Target.ElfTests

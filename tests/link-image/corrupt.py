@@ -25,6 +25,7 @@ usage: corrupt.py IN OUT KIND ARG...
   segoffset SECTION OFF  set p_offset of the loadable segment holding SECTION
   reltype RELA I T  set the type of relocation I of the relocation section RELA
   allocdup A B      make section A allocated, with B's address, offset and size
+  xnum              set e_phnum to PN_XNUM (0xffff), the real count in section 0's sh_info
 """
 import struct
 import sys
@@ -165,6 +166,11 @@ def main():
     elif kind == "allocdup":
         a, t = section(b, args[0]), section(b, args[1])
         struct.pack_into("<QQQQ", b, a["o"] + 8, a["flags"] | 2, t["addr"], t["off"], t["size"])
+    elif kind == "xnum":
+        phnum, = struct.unpack_from("<H", b, 56)
+        shoff, = struct.unpack_from("<Q", b, 40)
+        struct.pack_into("<H", b, 56, 0xFFFF)
+        struct.pack_into("<I", b, shoff + 44, phnum)
     else:
         raise SystemExit(f"unknown corruption {kind}")
     open(dst, "wb").write(b)

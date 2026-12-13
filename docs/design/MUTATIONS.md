@@ -1127,3 +1127,28 @@ fails in `ElfTests` (`elf_page_overlap`) and not first in `ImageTests`.
 | `dis-prefixes-twice` | Disasm | prefixesOk: objdump may print an allowed prefix twice | ImageTests `prefixes_flags` | none |
 | `img-fetch-erased` | ImageCheck | fetchOk: the empty data of an erased weak label at an export's address makes it unfetchable | ImageTests `export_erased_alias` | none |
 | `img-loader-start` | ImageCheck | loaderProblems: the loader-only check does not check the startup symbol | ElfTests `loader_only` | none |
+
+PR 18's fourth review adds the blocks below, and `dis-dashdash` follows
+the changed argument (the `./` for a name starting with `@`). The
+string-table name cache of `parseSymbols` has no block: it changes no
+result, only the memory used. The weak-tie and callee checks inside
+`model` (the calls of `weakTies` and `foreignCodeLabels`) are covered by
+`tests/link-image.sh` only (`wfn-weak.s` linked first, `wfn-data.s`),
+since no Lean test builds a model from a file.
+
+Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
+269/269 killed, about 530 s).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-call-target` | ImageCheck | callTargetProblems: a branch to any address with a label passes, a foreign data object's included | ImageTests `call_target` | none |
+| `img-call-target-ext` | ImageCheck | callTargetProblems: a branch to a declared foreign function is refused | ImageTests `call_target` | none |
+| `img-branch-targets` | ImageCheck | branchTargets: a call's or jmp's .rel operand is not a branch target | ImageTests `call_target` | none |
+| `img-callee-contract` | ImageCheck | foreignCodeLabels: a foreign callee outside code needs no contract | ImageTests `contract_callee_data` | none |
+| `img-weak-tie` | ImageCheck | weakTies: a weak definition of ours losing to a weak foreign one passes | ImageTests `weak_tie` | none |
+| `img-weak-tie-strong` | ImageCheck | weakTies: a weak definition of ours losing to a strong foreign one is refused too | ImageTests `weak_tie` | none |
+| `elf-xnum` | Elf | File.staticErrors: e_phnum = PN_XNUM, with the count in section 0, is accepted | ElfTests `elf_xnum` | none |
+| `elf-xnum-flag` | Elf | parseHeader: PN_XNUM is not recorded once the count is read from section 0 | ElfTests `elf_xnum` | none |
+| `dis-nop-xchg` | Disasm | nopXchgOk: objdump's xchg of two different registers passes as the model's two-byte nop | ImageTests `nop_xchg` | none |
+| `img-symtype-winner` | ImageCheck | symTypeProblems: each definition is compared at the first unit's label of its name, not its own | ImageTests `symtype_winner` | none |
+| `dis-at-path` | Disasm | listingArgs: an image name starting with @ is passed as is (objdump reads a response file) | ImageTests `listing_at` | none |

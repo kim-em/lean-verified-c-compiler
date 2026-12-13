@@ -30,7 +30,8 @@ other's output:
   model's instruction, as the asm library's `objdump` reader
   (`Encoding.checkText`, in its test suite, which reads `objdump`'s AT&T
   text without our decoder) compares them, and it prints no prefix the
-  model's instruction lacks (`prefixesOk`).
+  model's instruction lacks (`prefixesOk`); an `xchg` it reads as the
+  model's two-byte `nop` exchanges a register with itself (`nopXchgOk`).
 
 `expected` picks the branch form (near or short) whose encoding has the
 layout's size, as `LinkCheck.instrOk` does, so the three readings see the
@@ -84,10 +85,12 @@ elision), each instruction's bytes on its line (`--insn-width=16`; an
 x86-64 instruction has at most 15), raw numbers (no symbolic offsets
 replacing the values `Encoding.checkText` compares); `--` before the
 file, so a file name starting with `-` is not an option (PR 18's second
-review). The driver runs it with `LC_ALL=C`: the listing's headings are
-read in English. -/
+review). GNU `objdump` reads an argument `@FILE` as a response file even
+after `--`, so a relative name starting with `@` is passed as `./@...`
+(PR 18's fourth review). The driver runs it with `LC_ALL=C`: the
+listing's headings are read in English. -/
 def listingArgs (file : String) : Array String :=
-  #["-d", "-z", "-w", "--insn-width=16", "--", file]
+  #["-d", "-z", "-w", "--insn-width=16", "--", if file.startsWith "@" then "./" ++ file else file]
 
 def hexVal? (s : String) : Option Nat :=
   if s.isEmpty then none
@@ -151,6 +154,21 @@ def prefixesOk (n : NormInstr Int) (pfx : List String) : Bool :=
     pfx.all (allowed.contains ·) && pfx.eraseDups.length == pfx.length &&
       !(pfx.contains "rep" && pfx.contains "repz")
 
+/-- **`objdump`'s `xchg` reading of a `nop` exchanges a register with
+itself.** `objdump` prints the two-byte `nop` (`66 90`) as `xchg
+%ax,%ax`, and `Encoding.checkText` accepts any `xchg` there without
+reading its operands, so `xchg %ax,%bx` (`66 93`, not a `nop`) would pass
+it (PR 18's fourth review). Other texts are not concerned. -/
+def nopXchgOk (n : NormInstr Int) (mnem : String) (ops : List Encoding.DOp) : Bool :=
+  match n.mnem with
+  | .nop _ =>
+    if mnem.startsWith "xchg" then
+      match ops with
+      | [.reg a, .reg b] => a == b
+      | _ => false
+    else true
+  | _ => true
+
 /-- **The independent disassembler on the image**: every instruction of
 our units' code where `objdump`'s listing (`listingArgs`) does not read
 the image's bytes as the model's instruction, with the reason. The row
@@ -175,9 +193,12 @@ def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × S
         some (a, s!"objdump reads the bytes {reprStr r.bytes} ('{r.text}'), not the image's {n} bytes there")
       else match Encoding.checkText r.text want [] [] [] a r.bytes.length n false, Encoding.parseInsn r.text with
         | .error e, _ => some (a, s!"objdump reads '{r.text}': {e}")
-        | .ok (), some (pfx, _, _) =>
-          if prefixesOk want pfx then none
-          else some (a, s!"objdump reads '{r.text}': prefixes {pfx}, which the model's instruction does not have")
+        | .ok (), some (pfx, mnem, ops) =>
+          if !prefixesOk want pfx then
+            some (a, s!"objdump reads '{r.text}': prefixes {pfx}, which the model's instruction does not have")
+          else if !nopXchgOk want mnem ops then
+            some (a, s!"objdump reads '{r.text}': an exchange of two registers, not the model's nop")
+          else none
         | .ok (), none => some (a, s!"objdump reads '{r.text}': cannot parse it")
     | rs, _ => some (a, s!"objdump lists {rs.length} instructions here in section {sec.getD "?"}")
 
