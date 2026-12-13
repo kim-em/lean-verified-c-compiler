@@ -20,7 +20,10 @@ of the source, `lower_ok`):
 * the fields of `NamesOk'` other than `refs`, and `refs` for every symbol
   the source code names (`SymGood`);
 * the parameter bounds and the alignments `unitChecks` asks;
-* a selected call (`MCall`) passes `callResolved` and `callDeclared`.
+* a selected call (`MCall`) passes `callResolved`, `callDeclared` and
+  `callArgsOk`;
+* assembled with the bodies' facts (`select_good`): `namesOk'_of`, and
+  `unitChecks_of` given the placeability of the model's directives.
 
 Owner: lane T (totality).
 -/
@@ -661,5 +664,39 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
   | _ => rfl
 
 end unit
+
+/-! ### Emission's premises -/
+
+section assemble
+variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
+
+/-- **`NamesOk'` of the selected unit of a lowered unit**, under a unit tag
+`TagOk` takes. -/
+theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (select (linearise q)) := by
+  obtain ⟨hs, hb, hn, hty, hu⟩ := src_of_lower hq
+  exact {
+    tag := ht
+    plain := fun g hg => plain_of hn hu g hg
+    distinct := distinct_of hn hu
+    align := align_of hs hb hty hu
+    refs := fun f hf lb hlb =>
+      have h := select_good hq hf lb hlb
+      ⟨fun i hi g hg => refs_of hty hu g ((h.1 i hi).1 g hg), fun g hg => refs_of hty hu g (h.2.1 g hg)⟩
+    dataRefs := dataRefs_of hn hu
+    dataNames := dataNames_of hn hu }
+
+/-- **`unitChecks` of the selected unit of a lowered unit**, given that
+every directive of its model is placeable. -/
+theorem unitChecks_of (hq : lower p = .ok q) {secs : List ObjSection}
+    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (select (linearise q)) secs = true :=
+  unitChecks_intro (params_of hq)
+    (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good hq hf lb hlb).1 i hi).2,
+      (select_good hq hf lb hlb).2.2⟩)
+    hd
+    (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good hq hf lb hlb).1 i hi).2)
+    (decls_of hq) (globalAlign_of hq)
+    (fun f hf lb hlb i hi => callDeclared_of hq ((select_good hq hf lb hlb).1 i hi).2)
+
+end assemble
 
 end VerifiedCC.Proof.Emit
