@@ -135,3 +135,6 @@ import VerifiedCC.Proof.Emit.SeqTerm
 import VerifiedCC.Proof.Emit.Correct
 import VerifiedCC.Proof.Emit.DataLink
 import VerifiedCC.Proof.Select.Tiles
+import VerifiedCC.Proof.Emit.OpenRun
+import VerifiedCC.Proof.Emit.Placement
+import VerifiedCC.Proof.Emit.SimInstr
