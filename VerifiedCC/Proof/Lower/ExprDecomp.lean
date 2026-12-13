@@ -769,6 +769,161 @@ end
 
 end
 
+/-- A sequenced node (`.seqd`): the running operand's code, then the
+node's own. -/
+theorem dec_seqd {nd ty fp k lo n c own r n'} {P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop} (hn : n ≤ lo)
+    (d : c ≠ [] → GR L a k → TR Y k → Decomp L a X G Y ρ m k lo c P)
+    (hf : ∀ ρ' m' e c', P ρ' m' e c' → MR X G ρ' m' (.seqd nd ty fp e) n (c' ++ own) r n')
+    (hb : c = [] → Own X G ρ m (.seqd nd ty fp k) n own r n') (hc : c ++ own ≠ [])
+    (hg : GR L a (.seqd nd ty fp k)) (ht : TR Y (.seqd nd ty fp k)) :
+    Decomp L a X G Y ρ m (.seqd nd ty fp k) n (c ++ own) (MRP X G n r n') := by
+  by_cases h0 : c = []
+  · subst h0; simpa using Decomp.own (hb rfl) hg ht
+  · exact Decomp.lift (IsCtx.seqd nd ty fp) hn (d h0 (gr_seqd hg) (tr_seqd ht)) fun ρ' m' e c' h _ => hf ρ' m' e c' h
+
+theorem dec_ptrAddTail {p i sz sub ty q f₁ j f₂ n vp code x n₃} (hv : vp.eval G ρ = some (.ptr q))
+    (hr : ReadsBelow n vp) (hpt : PtrTail G ρ vp sz j sub code x) (hn : n ≤ n₃) (hw : WritesIn n n₃ code)
+    (hrb : ReadsBelow n₃ x) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]))
+    (ht : TR Y (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂])) :
+    Decomp L a X G Y ρ m (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n code
+      (MRP X G n (some ⟨.ptr, x⟩) n₃) := by
+  cases hpt with
+  | last ho => exact Decomp.own (.ptrAddLast hv hr ho hn hw hrb) hg ht
+  | neg hsub ho => exact Decomp.own (.ptrConv (.neg hv hr hsub ho hn hw hrb)) hg ht
+
+section
+variable (hA : AtomR X G L a)
+include hA
+
+mutual
+theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ [] → GR L a k → TR Y k →
+    Decomp L a X G Y ρ m k n code (MRP X G n r n')
+  | _, _, _, _, _, .src h, hc, hg, ht => LowR.decomp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, .valSet hv hty hx hx', _, hg, ht => Decomp.own (.valSet hv hty hx hx') hg ht
+  | _, _, _, _, _, .load hl hs hal, _, hg, ht =>
+    dec_load hl hs hal (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, .arrayDecay hl, hc, hg, ht =>
+    dec_passL hc (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) (fun _ _ _ _ h => .arrayDecay h) hg ht
+  | _, _, _, _, _, .funDecay hl, hc, hg, ht =>
+    dec_passL hc (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) (fun _ _ _ _ h => .funDecay h) hg ht
+  | _, _, _, _, _, .addrOf hl, hc, hg, ht =>
+    dec_passL hc (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) (fun _ _ _ _ h => .addrOf h) hg ht
+  | _, _, _, _, _, .toVoid h, hc, hg, ht => dec_toVoid h (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hc hg ht
+  | _, _, _, _, _, .nullPtr h hp, hc, hg, ht => dec_nullPtr h hp (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hc hg ht
+  | _, _, _, _, _, .nullKeep h, hc, hg, ht =>
+    dec_passR hc (fun h1 h2 h3 => MR.decomp h h1 h2 h3) (fun _ _ _ _ h => .nullKeep h) hg ht
+  | _, _, _, _, _, .ptrPtr h, hc, hg, ht =>
+    dec_passR hc (fun h1 h2 h3 => MR.decomp h h1 h2 h3) (fun _ _ _ _ h => .ptrPtr h) hg ht
+  | _, _, _, _, _, .convPtr hk h hs, hc, hg, ht =>
+    dec_passR hc (fun h1 h2 h3 => MR.decomp h h1 h2 h3) (fun _ _ _ _ h => .convPtr hk h hs) hg ht
+  | _, _, _, _, _, .ptrToInt h hs, _, hg, ht => dec_ptrToInt h hs (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .intToPtr h, _, hg, ht => dec_intToPtr h (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .convInt hk h hs, _, hg, ht => dec_convInt hk h hs (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .unary h hk, _, hg, ht => dec_unary h hk (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_logNot h hc' (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .logNotReady hr hn, _, hg, ht => Decomp.own (.logNotReady hr hn) hg ht
+  | _, _, _, _, _, .arith ha hb hs hk har, _, hg, ht =>
+    dec_arith ha hb hs hk har (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
+  | _, _, _, _, _, .cmpPtr ha hb hs, _, hg, ht =>
+    dec_cmpPtr ha hb hs (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
+  | _, _, _, _, _, .cmpInt hk ha hb hs, _, hg, ht =>
+    dec_cmpInt hk ha hb hs (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
+  | _, _, _, _, _, .ptrAdd ha hb hs hx, _, hg, ht =>
+    dec_ptrAdd ha hb hs hx (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
+  | _, _, _, _, _, .ptrAddTail hv hr hpt hn hw hrb, _, hg, ht => dec_ptrAddTail hv hr hpt hn hw hrb hg ht
+  | _, _, _, _, _, .ptrDiff ha hb hs hty, _, hg, ht =>
+    dec_ptrDiff ha hb hs hty (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
+  | _, _, _, _, _, .logAnd ha hc' hy hsb, _, hg, ht =>
+    dec_logAnd ha hc' hy hsb (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) hg ht
+  | _, _, _, _, _, .logAndReady hr hn hy hsb, _, hg, ht => Decomp.own (.cond (.logAndReady hr hn hy hsb)) hg ht
+  | _, _, _, _, _, .logOr ha hc' hy hsb, _, hg, ht =>
+    dec_logOr ha hc' hy hsb (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) hg ht
+  | _, _, _, _, _, .logOrReady hr hn hy hsb, _, hg, ht => Decomp.own (.cond (.logOrReady hr hn hy hsb)) hg ht
+  | _, _, _, _, _, .logRight hnd hn hb hsb, hc, hg, ht =>
+    dec_seqd (by omega) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) (fun _ _ _ _ h => .logRight hnd hn h hsb)
+      (fun h0 => by subst h0; exact .logRight hnd hn hb hsb) hc hg ht
+  | _, _, _, _, _, .condVoid hv hk hc' hx hy, _, hg, ht =>
+    dec_condVoid hv hk hc' hx hy (fun h1 h2 h3 => MR.decomp hk h1 h2 h3) hg ht
+  | _, _, _, _, _, .condVoidReady hv hr hn hx hy, _, hg, ht =>
+    Decomp.own (.cond (.condVoidReady hv hr hn hx hy)) hg ht
+  | _, _, _, _, _, .condVoidRight hv hn hn' hb, hc, hg, ht =>
+    (dec_seqd (own := []) hn (fun h1 h2 h3 => MR.decomp hb h1 h2 h3)
+      (fun _ _ _ _ h => by simpa using MR.condVoidRight hv hn hn' h)
+      (fun h0 => absurd h0 hc) (by simpa using hc) hg ht).code (by simp)
+  | _, _, _, _, _, .condVal hv hk hc' hs hx hy, _, hg, ht =>
+    dec_condVal hv hk hc' hs hx hy (fun h1 h2 h3 => MR.decomp hk h1 h2 h3) hg ht
+  | _, _, _, _, _, .condValReady hv hr hn hs hx hy, _, hg, ht =>
+    Decomp.own (.cond (.condValReady hv hr hn hs hx hy)) hg ht
+  | _, _, _, _, _, .condValRight hv hn hn5 hn3 hb, hc, hg, ht =>
+    dec_seqd (by omega) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) (fun _ _ _ _ h => .condValRight hv hn hn5 hn3 h)
+      (fun h0 => by subst h0; exact .condValRight hv hn hn5 hn3 hb) hc hg ht
+  | _, _, _, _, _, .comma ha hy, hc, hg, ht =>
+    dec_comma hA ha hy hc (fun h1 h2 h3 => MR.decomp ha h1 h2 h3)
+      (fun h1 h2 h3 => LowR.decomp hA hy h1 (gr_src h2) (tr_src h3)) hg ht
+  | _, _, _, _, _, .commaRight hn hb, hc, hg, ht =>
+    (dec_seqd (own := []) hn (fun h1 h2 h3 => MR.decomp hb h1 h2 h3)
+      (fun _ _ _ _ h => by simpa using MR.commaRight hn h)
+      (fun h0 => absurd h0 hc) (by simpa using hc) hg ht).code (by simp)
+  | _, _, _, _, _, .assign hl hs hr hq hal, _, hg, ht =>
+    dec_assign hl hs hr hq hal (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) (fun h1 h2 h3 => MR.decomp hr h1 h2 h3) hg ht
+  | _, _, _, _, _, .compound hl hr hq h₁ h₂ hal hk har, _, hg, ht =>
+    dec_compound hl hr hq h₁ h₂ hal hk har (fun h1 h2 h3 => ML.decomp hl h1 h2 h3)
+      (fun h1 h2 h3 => MR.decomp hr h1 h2 h3) hg ht
+  | _, _, _, _, _, .ptrCompound hl hr hq hal hx, _, hg, ht =>
+    dec_ptrCompound hl hr hq hal hx (fun h1 h2 h3 => ML.decomp hl h1 h2 h3)
+      (fun h1 h2 h3 => MR.decomp hr h1 h2 h3) hg ht
+  | _, _, _, _, _, .incDec hl h₁ h₂ hal hk, _, hg, ht =>
+    dec_incDec hl h₁ h₂ hal hk (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, .ptrIncDec hl hal, _, hg, ht =>
+    dec_ptrIncDec hl hal (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret) .call
+      (fun h1 h2 h3 => MCallee.decomp hcal h1 h2 h3)
+      (fun _ h1 hf => MArgs.decomp hargs (pre := [kf]) h1
+        (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
+  | _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret) .call
+      (fun h1 h2 h3 => MCallee.decomp hcal h1 h2 h3)
+      (fun _ h1 hf => MArgs.decomp hargs (pre := [kf]) h1
+        (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
+
+theorem ML.decomp : ∀ {k n code p n'}, ML X G ρ m k n code p n' → code ≠ [] → GR L a k → TR Y k →
+    Decomp L a X G Y ρ m k n code (MLP X G n p n')
+  | _, _, _, _, _, .src h, hc, hg, ht => LowL.decomp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, .loc _ _ _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, .deref h, hc, hg, ht =>
+    dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
+      (fun h1 => MR.decomp h h1 (gr_kid hg (by simp)) (tr_kid ht (by simp))) fun _ _ _ _ h _ => ML.deref h
+
+theorem MCallee.decomp : ∀ {k n code f n'}, MCallee X G ρ m k n code f n' → code ≠ [] → GR L a k → TR Y k →
+    Decomp L a X G Y ρ m k n code (MCP X G n f n')
+  | _, _, _, _, _, .src h, hc, hg, ht => CalleeR.decomp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, .indirect h, hc, hg, ht => (MR.decomp h hc hg ht).map fun _ _ _ _ h _ => .indirect h
+
+theorem MArgs.decomp : ∀ {ks n code vs n'}, MArgs X G ρ m ks n code vs n' → ∀ {nd ty pre}
+    {Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}, code ≠ [] → (∀ k ∈ ks, GR L a k) → (∀ k ∈ ks, TR Y k) →
+    (∀ ρ' m' ks' c, MArgs X G ρ' m' ks' n c vs n' → AgreeBelow n ρ ρ' → Q ρ' m' (.op nd ty (pre ++ ks')) c) →
+    Decomp L a X G Y ρ m (.op nd ty (pre ++ ks)) n code Q
+  | _, _, _, _, _, .nil, _, _, _, _, hc, _, _, _ => absurd rfl hc
+  | _, _, _, _, _, .cons (k := k) (ks := ks) (c := c0) h hs hq, nd, ty, pre, _, hc, hg, ht, hf => by
+    by_cases h0 : c0 = []
+    case pos =>
+      subst h0
+      have hn := (MR.bounds h).1
+      have := MArgs.decomp hs (nd := nd) (ty := ty) (pre := pre ++ [k]) (by simpa using hc)
+        (fun k' hk => hg k' (by simp [hk])) (fun k' hk => ht k' (by simp [hk])) fun ρ' m' ks' c h' ag => by
+          simpa using hf ρ' m' (k :: ks') c (.cons (MR.done h rfl ag) h' (.inl rfl)) (ag.mono hn)
+      simpa using this.lo hn
+    case neg =>
+      exact Decomp.lift (isCtx_mid nd ty pre ks) (Nat.le_refl _)
+        (MR.decomp h h0 (hg k (by simp)) (ht k (by simp))) fun ρ' m' e' c h' ag =>
+          hf ρ' m' (e' :: ks) _ (.cons h' (hs.src_any (hq.resolve_left h0)) (.inr (hq.resolve_left h0))) ag
+end
+
+end
+
 end Nodes2
 
 end
