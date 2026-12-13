@@ -1378,6 +1378,51 @@ MUTATIONS += [
          test=(LC_TESTS, "lc_ok_accepts")),
 ]
 
+# --- Milestone 3, lane C ---
+FLAT_EXPR = "VerifiedCC/IR/Expr/Flat.lean"
+FLAT_CFG = "VerifiedCC/IR/Cfg/Flat.lean"
+FLAT_TESTS = "VerifiedCC/Bridge/FlatTests.lean"
+MUTATIONS += [
+    dict(id="flat-signed-overflow",
+         what="Expr.feval: signed integer + is computed unsigned, so INT_MAX + 1 wraps",
+         file=FLAT_EXPR,
+         hunks=[("let r ← C.intArith op.arith s w.n (ival s x) (ival s y)",
+                 "let r ← C.intArith op.arith false w.n (ival s x) (ival s y)")],
+         test=(FLAT_TESTS, "feval_add_overflow")),
+    dict(id="flat-conv-zext",
+         what="Expr.feval: a signed source is zero-extended by a conversion",
+         file=FLAT_EXPR,
+         hunks=[("pure (BitVec.ofInt w'.n (ival s x))", "pure (BitVec.ofInt w'.n (ival false x))")],
+         test=(FLAT_TESTS, "feval_conv_sign")),
+    dict(id="flat-store-reserved",
+         what="storeBytes: a program store may overwrite reserved frame bytes (the return address)",
+         file=FLAT_CFG,
+         hunks=[("if touches R a bs.length then none else writeBytes m a bs",
+                 "if false then none else writeBytes m a bs")],
+         test=(FLAT_TESTS, "store_retaddr_wrong")),
+    dict(id="flat-reserved-none",
+         what="FAct.reserved: no frame byte is reserved, so the environment may read a return address",
+         file=FLAT_CFG,
+         hunks=[("decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x", "decide (a.sp ≤ x ∧ x < a.base) && false")],
+         test=(FLAT_TESTS, "env_read_reserved_bad")),
+    dict(id="flat-owned-stack",
+         what="Owned: the stack is not the units', so the environment may allocate over it",
+         file=FLAT_CFG,
+         hunks=[("(FL.stackLo - 16 ≤ x ∧ x < FL.top) ∨", "False ∨")],
+         test=(FLAT_TESTS, "env_alloc_stack_bad")),
+    dict(id="flat-callin-room",
+         what="Step.callInFault: a call-in faults only below the stack, not when the frame does not fit",
+         file=FLAT_CFG,
+         hunks=[("sp' < FL.stackLo + fl.size →", "sp' < FL.stackLo →")],
+         test=(FLAT_TESTS, "callIn_low_faults")),
+    dict(id="flat-callee-base",
+         what="CallStep.internal: the callee's frame starts at the caller's frame base, over the caller's frame",
+         file=FLAT_CFG,
+         hunks=[("(.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero⟩",
+                 "(.run ⟨u, fn, fl, a.base, a.sp, FTemps.zero⟩")],
+         test=(FLAT_TESTS, "internal_call_base")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
