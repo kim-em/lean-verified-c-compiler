@@ -49,8 +49,10 @@ review in PR #6, which waits for the human (it adds the draft
   blocked on checking the folded NaN against the C view.
 - `lean-c-frontend`: elaborated AST and `WellTyped` (its milestones 5 and
   6), for milestone 3.
-- `lean-x86-64-asm`: instructions, program structure, frames and calls
-  (its milestones 3–5), for milestone 3.
+- `lean-x86-64-asm`: frames and calls (its milestone 5,
+  kim-em/lean-x86-64-asm#5), for milestone 3. Its milestones 3 and 4
+  (instructions and encoding, program structure, code and link models) are
+  on its `main`.
 
 
 ## Notes for consumers
