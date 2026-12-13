@@ -468,4 +468,151 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
 
 end
 
+/-! ### Statements -/
+
+section
+variable {E : ECtx} {Y : Typed1.Ctx} {S : List String} {ret : QualType}
+
+theorem zeroR_good {base : IR.Expr .ptr} {es : Nat} (hb : ESyms (SymGood E.P S) base) :
+    ∀ {off k n cs n'}, ZeroR base es off k n cs n' → CodeGood E.P S cs := by
+  intro off k n cs n' h
+  induction h with
+  | nil => exact CodeGood.nil
+  | cons _ hO _ ih =>
+    have := offR_good hO hb
+    refine (this.1.append ?_).append ih
+    exact CodeGood.one ⟨⟨this.2, by simp⟩, trivial⟩
+
+theorem stepListRefs_cons_store {path : Array SubobjectStep} {e : Ast.Expr} {st : List InitStep} :
+    C.stepListRefs (.store path e :: st) = C.exprRefs e ++ C.stepListRefs st := rfl
+
+theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty i n st n'}
+    (h : LowI X s ty i n st n') (ht : Typed1.initStep Y ty i = true)
+    (hr : ∀ x ∈ (match i with | .store _ e => C.exprRefs e | _ => []), x ∈ S) :
+    st.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+  subst hX
+  cases h with
+  | store hsub hs hal hR hO =>
+    have hse : Typed1.expr Y ‹Ast.Expr› = true := by
+      simp only [Typed1.initStep] at ht
+      split at ht
+      · simp only [Bool.and_eq_true] at ht; exact ht.1.2
+      · cases ht
+    have h1 := lowR_good hT hY hR hse hr
+    have h2 := offR_good hO (P := X.E.P) (S := S) trivial
+    exact CodeGood.seq ((h1.1.append h2.1).append (CodeGood.one ⟨⟨h2.2, h1.2.get⟩, trivial⟩))
+  | zero hsub hz hO hZ =>
+    have h2 := offR_good hO (P := X.E.P) (S := S) trivial
+    exact CodeGood.seq (h2.1.append (zeroR_good h2.2 hZ))
+
+theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty} :
+    ∀ {is n sts n'}, LowIs X s ty is n sts n' → (∀ i ∈ is, Typed1.initStep Y ty i = true) →
+      (∀ x ∈ C.stepListRefs is, x ∈ S) → CodeGood E.P S sts := by
+  intro is n sts n' h
+  induction h with
+  | nil => intros; exact CodeGood.nil
+  | @cons i is n st n₁ sts n₂ hI _ ih =>
+    intro ht hr
+    refine CodeGood.cons (lowI_good hT hY hX hI (ht i (by simp)) ?_) (ih (fun j hj => ht j (by simp [hj])) ?_)
+    · intro x hx
+      cases i with
+      | store path e => exact hr x (by rw [stepListRefs_cons_store]; exact List.mem_append_left _ hx)
+      | _ => cases hx
+    · intro x hx
+      cases i with
+      | store path e => exact hr x (by rw [stepListRefs_cons_store]; exact List.mem_append_right _ hx)
+      | _ => exact hr x (by simpa [C.stepListRefs] using hx)
+
+theorem condS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {c n sc cv n'}
+    (h : CondS X c n sc cv n') (ht : Typed1.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
+    sc.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) ∧ ESyms (SymGood E.P S) cv.2.2 := by
+  subst hX
+  cases h with
+  | mk hR hC =>
+    have h1 := lowR_good hT hY hR ht hr
+    have h2 := condR_good hC h1.2.get
+    exact ⟨CodeGood.seq (h1.1.append h2.1), h2.2⟩
+
+theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {c n t n'}
+    (h : TestS X c n t n') (ht : Typed1.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
+    t.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+  cases h with
+  | mk hc =>
+    have := condS_good hT hY hX hc ht hr
+    exact ⟨this.1, this.2, trivial, trivial⟩
+
+theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
+  cases a; rfl
+
+theorem stmts_toList {a : Array Ast.Stmt} : Typed1.stmts Y ret a = Typed1.stmtList Y ret a.toList := by
+  cases a; rfl
+
+/-- **The lowered code of a `Typed1` statement** names only good symbols
+and makes only good calls. -/
+theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {st n st' n'}
+    (h : LowS X st n st' n') :
+    X.E = E → X.vars = Y.vars → Typed1.stmt Y ret st = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
+      st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+  apply LowS.rec
+    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed1.stmt Y ret st = true →
+      (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
+    (motive_2 := fun _ _ _ _ _ _ => True)
+    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed1.stmtList Y ret ss = true →
+      (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts) (t := h)
+  case expr =>
+    intro X e n code r n₁ hR hE _ ht hr
+    subst hE
+    exact CodeGood.seq (lowR_good hT hY hR ht hr).1
+  case init =>
+    intro X x steps n s lv sts n₁ hs hlv hI hE hv ht hr
+    simp only [Typed1.stmt] at ht
+    have hty : Y.varTy x = some lv.type := by
+      simp only [Typed1.Ctx.varTy, ← hv, hlv, Option.map_some]
+    rw [hty] at ht
+    simp only [List.all_eq_true] at ht
+    have hr' : ∀ x ∈ C.stepListRefs steps.toList, x ∈ S := by
+      intro x hx; apply hr; cases steps; exact hx
+    exact CodeGood.seq (lowIs_good hT hY hE hI ht hr')
+  case block =>
+    intro X xs body n ss sts n₁ hm hL ih hE hv ht hr
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    rw [stmts_toList] at ht
+    exact CodeGood.seq (ih hE hv ht.2 (by intro x hx; apply hr; simp only [C.stmtRefs, stmtArrRefs_toList]; exact hx))
+  case ite =>
+    intro X c t e n sc cv n₁ st n₂ se n₃ hC hT' hE' iht ihe hE hv ht hr
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [C.stmtRefs, List.mem_append] at hr
+    have h1 := condS_good hT hY hE hC ht.1.1.1 (fun x hx => hr x (.inl (.inl hx)))
+    exact ⟨h1.1, h1.2, iht hE hv ht.1.2 (fun x hx => hr x (.inl (.inr hx))),
+      ihe hE hv ht.2 (fun x hx => hr x (.inr hx))⟩
+  case «while» =>
+    intro X c body n test n₁ b n₂ hTe hB ih hE hv ht hr
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [C.stmtRefs, List.mem_append] at hr
+    exact ⟨testS_good hT hY hE hTe ht.1.1 (fun x hx => hr x (.inl hx)),
+      ih hE hv ht.2 (fun x hx => hr x (.inr hx))⟩
+  case doWhile => intros; simp_all [Typed1.stmt]
+  case forTest => intros; simp_all [Typed1.stmt]
+  case forNone => intros; simp_all [Typed1.stmt]
+  case brk => intros; simp_all [Typed1.stmt]
+  case cont => intros; simp_all [Typed1.stmt]
+  case retSome =>
+    intro X e n code r n₁ hR hE _ ht hr
+    subst hE
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    have := lowR_good hT hY hR ht.1.1 hr
+    exact ⟨CodeGood.seq this.1, this.2⟩
+  case retNone => intros; exact RGood.none
+  case null => intros; trivial
+  case some => intros; trivial
+  case none => intros; trivial
+  case nil => intros; exact CodeGood.nil
+  case cons =>
+    intro X s ss n st n₁ sts n₂ hS hL ihs ihl hE hv ht hr
+    simp only [Typed1.stmtList, Bool.and_eq_true] at ht
+    simp only [C.stmtListRefs, List.mem_append] at hr
+    exact CodeGood.cons (ihs hE hv ht.1 (fun x hx => hr x (.inl hx))) (ihl hE hv ht.2 (fun x hx => hr x (.inr hx)))
+
+end
+
 end VerifiedCC.Proof.Lower
