@@ -925,7 +925,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`. (`Typed1` and
   `Scoped1` are not totality premises: they are facts of the frontend's
-  output, checked by the pipeline, which `WellTyped` is to imply.)
+  output, checked by the pipeline, which `WellTyped` is to imply.
+  `Typed1` asks a positive size only of the objects a unit defines or
+  declares and uses, the ones `Lower.unit` keeps: an unused declaration
+  (not a definition) of an object of type `double` or `int[]` gets no
+  startup block and is not lowered, so it does not stop compilation;
+  PR 21's first review, `tests/slice1/accept/unused-*.c`.)
 * The closed corollary must assume that the units define `int main(void)`
   with external linkage (the closed C semantics boots only that form,
   `C.MainDef`; otherwise it has no boot step), as the closed target does

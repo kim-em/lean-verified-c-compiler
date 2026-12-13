@@ -304,6 +304,42 @@ theorem symtype_func : True := by
   run_tac expectEq (symTypeProblems auxAsObject (auxPlaced auxAsObject)) [.symType "aux" 1]
   trivial
 
+/-! ### Our pieces' alignment (PR 21's first review) -/
+
+/-- `aux` with its `.data` piece needing a 16-byte alignment. -/
+def auxAligned : CompiledUnit :=
+  { ImageUnits.aux with pieces := ImageUnits.aux.pieces.map fun p => if p.kind == .data then { p with align := 16 } else p }
+
+/-- A file with `placeSecs`'s sections, `aux` at `0x401020`, `aux_data`
+at `dataAt` and the environment's return label at `0x401000`. -/
+def alignFile (dataAt : Nat) : Elf.File :=
+  { relocFile 1 with
+    sections := placeSecs
+    relocs := []
+    symbols := [symAt envRetL 0x401000, symAt "aux" 0x401020, symLocal "aux_data" dataAt] }
+
+def alignRaw : RawImage :=
+  { sections := [{ name := ".text", addr := 0x401000, size := 0x100, exec := true },
+      { name := ".data", addr := 0x403000, size := 0x200, write := true }], symbols := [] }
+
+/-- The problems `model` finds (whether or not it builds a model). -/
+def modelProblems (dataAt : Nat) : List Problem :=
+  match model (alignFile dataAt) alignRaw [auxAligned] [] envRetL with
+  | .ok (ps, _) => ps
+  | .error ps => ps
+
+def alignPlaced : List (Nat × Nat) :=
+  placements [auxAligned] (auxPlaced [symAt "aux" 0x401020, symLocal "aux_data" 0x403018])
+
+/-- The `.data` piece at `0x403010` is 16-aligned and passes; at
+`0x403018` it is not, and `model` reports it (`alignErrors` of
+`placements`); `aux`'s pieces of alignment 1 pass anywhere. -/
+theorem model_piece_align : True := by
+  run_tac expectEq ((modelProblems 0x403010).contains (.image (.misaligned 0x403010))) false
+  run_tac expectEq ((modelProblems 0x403018).contains (.image (.misaligned 0x403018))) true
+  run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
+  trivial
+
 /-! ### The boundary's addresses -/
 
 theorem boundary_fixture : True := by

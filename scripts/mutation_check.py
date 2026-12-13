@@ -3578,6 +3578,79 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_align_pow2")),
 ]
 
+# --- PR 21, round 1: Typed1's size requirement is on the defined or used
+#     objects only (trusted, Frontend/Typed1.lean) ---
+MUTATIONS += [
+    dict(id="typed1-size-all-globals",
+         what="Typed1.check: every global, an unused declaration included, needs a type of positive size "
+              "(an unused double or int[] declaration stops compilation)",
+         file=TYPED1,
+         hunks=[("  (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all",
+                 "  (p.globals.toList.filter fun g => true || (C.usedSyms p).contains g.symbol).all")],
+         test=(LOWER_TESTS, "typed1_unused_decl_unsized")),
+]
+
+# --- PR 21, round 1: the environment's objects are the live symbols'
+#     declarations, incomplete ones' alignments included (trusted,
+#     Target/Open.lean) ---
+MUTATIONS += [
+    dict(id="objsof-unused-decl",
+         what="Open.objsOf: an object only declared, and used by no unit, is listed (declsFit then asks a "
+              "foreign definition of it, and a normal link fails)",
+         file=OPEN,
+         hunks=[("S.syms.contains ⟨none, g.symbol⟩ then\n      (C.sizeOf S.target g.type.ty).map",
+                 "true then\n      (C.sizeOf S.target g.type.ty).map")],
+         test=(OPEN_TESTS, "iface_old_decl")),
+    dict(id="declsfit-objaligns",
+         what="Open.declsFit: the address of an object is not checked against the alignment of its "
+              "incomplete declarations (objAligns)",
+         file=OPEN,
+         hunks=[("    | some a => decide (a % al = 0)\n    | none => false)",
+                 "    | some _ => true\n    | none => false)")],
+         test=(OPEN_TESTS, "decls_incomplete_misaligned")),
+    dict(id="ifaceof-objaligns",
+         what="Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := [])",
+         file=OPEN,
+         hunks=[("objs := objsOf S, objAligns := objAlignsOf S }", "objs := objsOf S, objAligns := [] }")],
+         test=(OPEN_TESTS, "iface_incomplete_align")),
+]
+
+# --- PR 21, round 1: the compiled unit's writable objects reach the link
+#     (Backend/X64/Emit.lean, Obj.lean) ---
+OBJ = "VerifiedCC/Backend/X64/Obj.lean"
+LINK_PIPE_TESTS = "VerifiedCC/Compile/LinkPipelineTests.lean"
+MUTATIONS += [
+    dict(id="emit-drop-writable",
+         what="Emit.emit: the object's writable metadata is dropped (a declared non-const object links "
+              "against a foreign .rodata definition)",
+         file=EMIT,
+         hunks=[("tag := o.unitTag, writable := e.writable }", "tag := o.unitTag, writable := [] }")],
+         test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
+    dict(id="obj-component-writable",
+         what="Obj.component: the link component has no writable objects",
+         file=OBJ,
+         hunks=[("  writable := o.writable", "  writable := []")],
+         test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
+]
+
+# --- PR 21, round 1: the linked-image check asks each of our pieces'
+#     alignment of its placement (Target/ImageCheck.lean, Driver/CUnit.lean) ---
+MUTATIONS += [
+    dict(id="imagecheck-no-align",
+         what="ImageCheck.model: our pieces' alignment is not checked (no alignErrors of placements)",
+         file=IMGCHECK,
+         hunks=[("    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours) ++\n"
+                 "    (alignErrors (placements units ours)).map .image\n",
+                 "    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours)\n")],
+         test=(IMGTESTS, "model_piece_align")),
+    dict(id="cunit-drop-align",
+         what="CUnit.unitOfObj: the compiled sections' alignment is not carried to the check",
+         file="Driver/CUnit.lean",
+         hunks=[("dirs := s.dirs, align := s.align }", "dirs := s.dirs }")],
+         test=("tests/lean/DriverTests.lean", "unitOfObj_align")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

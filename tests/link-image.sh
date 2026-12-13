@@ -218,6 +218,36 @@ if "$cc" --check-image="$out/yro-const" --unit=roMain 2>"$out/err"; then
 else fail "extern const int y against a foreign .rodata y must pass: $(head -3 "$out/err")"; fi
 reject "extern int y against a foreign .rodata y" 'LinkError.readOnlyObject "y"' \
   "$cc" --check-image="$out/yro-mut" --unit=rwMain
+# PR 21's first review: the same, from the verified pipeline's output on
+# rw-main.c (`lean-cc --emit-c-unit`: frontend, compileUnit; checked with
+# `--c-unit`, the compiled unit's writable objects): against the foreign
+# .rodata y the link is refused, against a foreign .data y (yrw.c) it
+# passes, and runs.
+"$cc" --emit-c-unit="$src/rw-main.c" -o "$out/rw-c.s" && as "$out/rw-c.s" -o "$out/rw-c.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/yrw.c" -o "$out/yrw.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/yro.o" -o "$out/rw-c-ro" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/yrw.o" -o "$out/rw-c-rw" \
+  || fail "compile rw-main.c through the pipeline, assemble and link"
+reject "compiled rw-main.c against a foreign .rodata y" 'LinkError.readOnlyObject "y"' \
+  "$cc" --check-image="$out/rw-c-ro" --c-unit="$src/rw-main.c"
+if "$cc" --check-image="$out/rw-c-rw" --c-unit="$src/rw-main.c" 2>"$out/err" && { "$out/rw-c-rw"; [ $? -eq 5 ]; }; then
+  pass "compiled rw-main.c against a foreign .data y: passes (and returns y)"
+else fail "compiled rw-main.c against a foreign .data y must pass and exit 5: $(head -3 "$out/err")"; fi
+# PR 21's first review: each of our pieces is placed at a multiple of its
+# alignment (UnitPiece.align, the compiled section's ObjSection.align).
+# alignedData's .data piece needs 64 but is printed without an alignment,
+# so after odd.s's byte it is misaligned; the compiled aligned-data.c
+# asks its 4 (.p2align), so the linker aligns it there.
+"$cc" --emit-unit=alignedData -o "$out/alignedData.s" && as "$out/alignedData.s" -o "$out/alignedData.o" \
+  && as "$src/odd.s" -o "$out/odd.o" \
+  && ld -static --emit-relocs "${base[@]}" "$out/odd.o" "$out/alignedData.o" -o "$out/misaligned" \
+  && "$cc" --emit-c-unit="$src/aligned-data.c" -o "$out/aligned-data.s" && as "$out/aligned-data.s" -o "$out/aligned-data.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/odd.o" "$out/aligned-data.o" -o "$out/aligned-c" \
+  || fail "assemble and link the alignment fixtures"
+reject "a piece placed off its alignment" "ImageError.misaligned" check "$out/misaligned" --unit=alignedData
+if "$cc" --check-image="$out/aligned-c" --c-unit="$src/aligned-data.c" 2>"$out/err" && { "$out/aligned-c"; [ $? -eq 7 ]; }; then
+  pass "a compiled 4-aligned .data after a foreign byte: placed aligned, passes (and runs)"
+else fail "the compiled aligned-data.c after odd.s must pass and exit 7: $(head -3 "$out/err")"; fi
 printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
 reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only

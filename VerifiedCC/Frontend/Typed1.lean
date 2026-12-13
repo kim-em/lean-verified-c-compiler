@@ -351,14 +351,20 @@ semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
 declaration the unit uses is prototyped (as `Slice1` checks; the
 lowering's `decls`, `Lower.unit`, are those declarations), with a
-function type of the slice (`usedDeclsOk`), and every
-global object has a type of positive size (C17 6.7.6.2p1: an array's
-length is greater than zero, so `int a[0]` is a constraint violation)
-and a positive power-of-two alignment (`alignPow2`). -/
+function type of the slice (`usedDeclsOk`), every
+global object the unit defines, or declares and uses (`C.usedSyms`, as
+`Lower.unit` keeps them: the objects that get a startup block or reach
+the lowering), has a type of positive size (C17 6.7.6.2p1: an array's
+length is greater than zero, so `int a[0]` is a constraint violation),
+and every global object has a positive power-of-two alignment
+(`alignPow2`). An unused declaration takes no part in the program, so it
+may have a type without a size here (a `double`, or an array of unknown
+length). -/
 def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
-  p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
+  (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
+    (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
@@ -388,8 +394,10 @@ theorem Typed1.defsNodup (h : Typed1 p) :
 theorem Typed1.funcsNodup (h : Typed1 p) : (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [Typed1, Typed1.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1.2
 theorem Typed1.globalSize (h : Typed1 p) :
-    ∀ g ∈ p.globals.toList, (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·) = true := by
-  simp only [Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.1.1.2
+    ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·) = true := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
+  exact fun g hg hk => h.1.1.1.2 g ⟨hg, hk⟩
 theorem Typed1.funcs (h : Typed1 p) : ∀ f ∈ p.functions.toList, (match f.body with
     | some b => Typed1.func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by

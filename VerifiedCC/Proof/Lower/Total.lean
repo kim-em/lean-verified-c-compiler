@@ -272,7 +272,7 @@ theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
   dsimp only
   obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux)
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
-    obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1)
+    obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     exact ⟨_, by unfold Lower.global; rw [hsz]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)

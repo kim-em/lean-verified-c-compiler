@@ -1741,7 +1741,9 @@ model's `LinkError.readOnlyObject` (lane E6, mutation
 `link-e6-readonly-object`) applies to a checked file. That plumbing has
 no block: it is covered by `tests/link-image.sh` only (`roMain` against a
 foreign `.rodata` `y` passes, `rwMain` is rejected with
-`readOnlyObject "y"`), since no Lean test builds a linked file.
+`readOnlyObject "y"`), since no Lean test builds a linked file. The
+compiled unit's side (emission's and `Obj.component`'s writable lists)
+has blocks since PR 21's first review (below).
 
 ## Milestone 3, lane A22: a call's type is its callee's declaration's
 
@@ -1824,3 +1826,61 @@ the units only declare has an alignment every declaration's divides
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `typed1-align-pow2` | Frontend/Typed1 | alignPow2: any alignment passes | IR/Lc/LowerTests `typed1_align_pow2` | not measured |
+## PR 21, round 1: `Typed1`'s sizes are those of the kept objects
+
+`Typed1.check` asks a type of positive size only of the objects a unit
+defines, or declares and uses (`C.usedSyms`, as `Lower.unit` keeps
+them): an unused declaration gets no startup block and is not lowered, so
+`double unused;` or `int unused[];` declared and never used does not stop
+compilation (`tests/slice1/accept/unused-double.c`,
+`unused-incomplete.c`, compiled by `Compile.PipelineTests`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-size-all-globals` | Frontend/Typed1 | Typed1.check: every global needs a positive size | IR/Lc/LowerTests `typed1_unused_decl_unsized` | Compile/PipelineTests (the `unused-*.c` sources; not measured) |
+
+## PR 21, round 1: the environment's objects are the live symbols'
+
+`Open.objsOf` lists the declarations (external linkage, no definition)
+of a symbol of the linked program (`C.Linked.syms`: some unit declares
+it and uses it), every declaration of it, used in its own unit or not,
+as `C.InitBlock.objEnv` asks of the environment's block; an object only
+declared, used by no unit, is not listed, so a normal link does not
+fail `declsFit` on it (as `extOf` intercepts used declarations only).
+The declarations of such an object that have no size (an array of
+unknown length) give their alignments (`Iface.objAligns`,
+`Open.objAlignsOf`), which `declsFit` checks against the object's
+address: `objEnv` aligns the block to every declaration's alignment.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `objsof-unused-decl` | Target/Open | objsOf: an unused declaration is listed | Target/OpenTests `iface_old_decl` | not measured |
+| `declsfit-objaligns` | Target/Open | declsFit: `objAligns` is not checked against the address | Target/OpenTests `decls_incomplete_misaligned` | not measured |
+| `ifaceof-objaligns` | Target/Open | ifaceOf: `objAligns := []` | Target/OpenTests `iface_incomplete_align` | not measured |
+
+## PR 21, round 1: the compiled unit's writable objects reach the link
+
+`tests/link-image/rw-main.c` compiled by `compileUnit` lists `y` in
+`Obj.writable`, and its `Obj.component` linked with a foreign `.rodata`
+`y` fails with `readOnlyObject "y"`, with a foreign `.data` `y` links
+(`Compile/LinkPipelineTests.lean`); `tests/link-image.sh` runs the same
+source end to end (`lean-cc --emit-c-unit`, `--check-image --c-unit`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-drop-writable` | Backend/X64/Emit | emit: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
+| `obj-component-writable` | Backend/X64/Obj | Obj.component: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
+
+## PR 21, round 1: our pieces' alignment on the delivery path
+
+`ImageCheck.model` runs `LinkCheck.alignErrors` on `placements`: each of
+our units' pieces (`UnitPiece.align`, carried from the compiled
+section's `ObjSection.align` by `CUnit.unitOfObj`) with the base the
+image places it at. `tests/link-image.sh` refuses `alignedData` (a piece
+needing 64, printed without an alignment, after `odd.s`'s byte) with
+`ImageError.misaligned`, and passes the compiled `aligned-data.c` there.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagecheck-no-align` | Target/ImageCheck | model: no `alignErrors` of `placements` | Target/ImageTests `model_piece_align` | tests/link-image.sh (not measured) |
+| `cunit-drop-align` | Driver/CUnit | unitOfObj: the sections' alignment is dropped | tests/lean/DriverTests `unitOfObj_align` | not measured |

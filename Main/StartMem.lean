@@ -636,7 +636,7 @@ theorem startMemPiece_of
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_typed1 (typed1_of_units hp.2.2.2.1 hP) g hg)
-    (fun _ _ hP g hg _ => (typed1_of_units hp.2.2.2.1 hP).globalSize g hg)
+    (fun _ _ hP g hg hk => (typed1_of_units hp.2.2.2.1 hP).globalSize g hg hk)
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.ImageUnits
+import Driver.CUnit
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -24,10 +25,18 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE (--unit=NAME... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE (--unit=NAME... | --c-unit=FILE.c... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD]
 lean-cc --emit-unit=NAME [-o FILE]
+lean-cc --emit-c-unit=FILE.c [-o FILE]
 ```
+
+`--emit-c-unit` prints the verified pipeline's output on a C file
+(`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
+with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
+image against that compiled unit (`CUnit.unitOfObj`: its sections,
+symbols and writable objects), as `postLink` will once the driver
+compiles C.
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -113,15 +122,29 @@ argument is the mode option (only there, so that an option's value is
 never taken for a mode). -/
 def wants (args : List String) : Bool :=
   match args with
-  | a :: _ => a.startsWith "--check-image=" || a.startsWith "--emit-unit="
+  | a :: _ => a.startsWith "--check-image=" || a.startsWith "--emit-unit=" || a.startsWith "--emit-c-unit="
   | [] => false
 
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- Run `--check-image` or `--emit-unit`; the exit status. -/
+/-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
+for a C file (`CUnit.compileC`). -/
+def emitC (path : String) (args : List String) : IO UInt32 := do
+  let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
+  let out ← match args with
+    | [] => pure none
+    | ["-o", f] => pure (some f)
+    | _ => return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT"
+  match ← CUnit.compileC path with
+  | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
+  | .error e => fail e
+
+/-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit status. -/
 def main (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
+  if let a :: rest := args then
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
@@ -141,6 +164,10 @@ def main (args : List String) : IO UInt32 := do
       match lookupUnit v with
       | .ok u => units := units.push u
       | .error e => return ← fail e
+    else if let some v := valueOf "--c-unit=" a then
+      match ← CUnit.compileC v with
+      | .ok o => units := units.push (CUnit.unitOfObj v o)
+      | .error e => return ← fail e
     else if let some v := valueOf "--foreign=" a then
       match parseForeign v with
       | .ok g => foreign := foreign.push g
@@ -154,7 +181,7 @@ def main (args : List String) : IO UInt32 := do
   match image, emit with
   | some path, none =>
     if units.isEmpty && !loaderOnly then
-      return ← fail "lean-cc: --check-image needs a --unit (without one nothing is compared with a model), or --loader-only"
+      return ← fail "lean-cc: --check-image needs a --unit or --c-unit (without one nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).

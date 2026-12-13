@@ -413,10 +413,14 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
       (y.name.name, y.size, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs := by
   intro u un y hu hy hi hint hall
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
-  obtain ⟨g, hg, -, hgy⟩ := global_of_mem (lower_ok hlow).2.2 hy
+  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem (lower_ok hlow).2.2 hy
   obtain ⟨hn, hsz, hal, -⟩ := global_ok hgy
   rw [hn] at hint hall
   have hlk := refOf_internal.1 hint
+  have hs : (srcL ps).syms.contains ⟨none, g.symbol⟩ = true := by
+    have := mem_syms hP (global_unitSyms (u := u) hg hk)
+    simp only [C.symOf, hlk] at this
+    exact List.contains_iff_mem.2 this
   have hnd : (srcL ps).objDefs ⟨none, g.symbol⟩ = [] := by
     apply List.eq_nil_iff_forall_not_mem.2
     intro x hx
@@ -432,7 +436,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
     exact absurd (hini'.2 hst) (by simp)
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objsOf, List.mem_filterMap, List.mem_flatMap]
   refine ⟨g, ⟨P, List.mem_of_getElem? hP, hg⟩, ?_⟩
-  rw [hlk, hnd, hsz, hn, hal]
+  rw [hlk, hnd, hs, hsz, hn, hal]
   rfl
 
 theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
