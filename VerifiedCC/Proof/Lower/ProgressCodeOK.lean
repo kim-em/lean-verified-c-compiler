@@ -241,7 +241,7 @@ theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B)
       (lowStep_plain hst).allOK
   | forStep => exact AllOK.nil
   | ret _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
-  | init _ _ _ ho hi hk =>
+  | init _ _ _ ho hi hk _ =>
     exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_plain hi).allOK.append (lowK_allOK hk hs))
 
 theorem decR_allOK {fn X c k t code B} (h : DecR X c k t code B) : AllOK fn code B := by
