@@ -76,3 +76,5 @@ import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
+import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.IR.Lc.LowerTests
