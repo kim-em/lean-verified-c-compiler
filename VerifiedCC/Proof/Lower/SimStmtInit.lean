@@ -102,7 +102,7 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
   have hat : Atoms (code ++ co ++ [.instr (.init addr v al)]) :=
     ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
   simp only [List.flatMap_cons, hat.seqList] at hc
-  obtain ⟨h1, h2⟩ := cfg_eq hc
+  obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ty path.toList = some (off, sty) := by rw [target_eq hS hX]; exact hsub
   refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub') hA hX hV
     (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk) hm hi hstk hd ?_ hinv h
