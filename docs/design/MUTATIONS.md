@@ -1236,7 +1236,7 @@ the new boot event (the address of `main`).
 | `open-objs-fit` | Target/Open | objsFit: a foreign object smaller than the declaration fits | OpenTests `objs_too_small` |
 | `open-loaded-objs` | Target/Open | LinkLoaded: the fit of the declared objects is not assumed | OpenTests `linkLoaded_objsFit` |
 | `open-ext-proto` | Target/Open | extOf: an old-style declaration gives a signature with no arguments | OpenTests `iface_old_decl` |
-| `open-objs-none` | Target/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_old_decl` |
+| `open-objs-none` | Target/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_used_decl` (since PR 21: `iface_old_decl`'s object is unused) |
 
 ### Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review
 
