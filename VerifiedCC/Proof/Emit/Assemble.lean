@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimEnv
+import VerifiedCC.Proof.Emit.SimEntry
 
 /-!
 # Assembling `Emit.correct`
@@ -33,20 +34,6 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
-
-/-- A source state whose match is after a call in (`EntryAt`) or a call
-(`ContAt`) simulates: the code there (the prologue, the result's store)
-runs to the body position. -/
-def EntryCont (E : ECtx) : Prop :=
-  ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
-    k ≤ b.body.length → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
-    OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
-    SimAtI E (.run s ctl h) (.run a code term stk m)
-
-theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim E t :=
-  fun s ctl hp a stk m l b k hb ht hd hk hhp hdf hMA hi hpos =>
-    h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hhp hdf hMA hi hpos
 
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
