@@ -79,9 +79,9 @@ theorem table_layout : sizeOf T tableTy.ty = some 16 ∧ alignOf T tableTy.ty = 
   ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ### Linking: two units. The first declares `int counter` without defining
-it and declares `int add(int, int)`; the second defines
-`int counter = 40; int add(int a, int b) { ... }`. Each has its own
-`static int s;` -/
+it and declares `int add(int, int)`, and uses both in its `main`; the
+second defines `int counter = 40; int add(int a, int b) { ... }`. Each has
+its own `static int s;` -/
 
 def gv (n : String) (l : Linkage) (st : DefStatus) : GlobalVar :=
   { name := n, symbol := n, type := intTy, linkage := l, status := st, threadLocal := false, align := 4,
@@ -95,13 +95,19 @@ def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
+def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
+
+/-- `counter; add(40, 2);` -/
+def mainBody : FunctionBody :=
+  { params := #[], locals := #[], body := .block #[] #[.expr (ex (.var (.global "counter"))), .expr (ex callNode)] }
+
 def unitA : Program where
   target := "x86_64-linux"
   composites := #[]
   enums := #[]
   strings := #[]
   globals := #[gv "counter" .external .declaration, gv "s" .internal .tentative]
-  functions := #[fd "add" .external .none none]
+  functions := #[fd "add" .external .none none, fd "main" .external .external (some mainBody)]
 
 def unitB : Program where
   target := "x86_64-linux"
@@ -114,13 +120,14 @@ def unitB : Program where
 def L2 : Linked := { target := T, units := [unitA, unitB] }
 
 /-- The symbols: `counter` and `add` once each, the two `s` apart. -/
-theorem L2_syms : L2.syms = [⟨none, "counter"⟩, ⟨some 0, "s"⟩, ⟨none, "add"⟩, ⟨some 1, "s"⟩] := by decide
+theorem L2_syms : L2.syms = [⟨none, "counter"⟩, ⟨some 0, "s"⟩, ⟨none, "add"⟩, ⟨none, "main"⟩, ⟨some 1, "s"⟩] := by
+  decide
 
 /-- Both units' `counter` is one block (C11 6.2.2p2). -/
 theorem resolve_global_shared : L2.resolve 0 "counter" = some 0 ∧ L2.resolve 1 "counter" = some 0 := by decide
 
 /-- Each unit's `static int s` is its own block (C11 6.2.2p3). -/
-theorem resolve_static_distinct : L2.resolve 0 "s" = some 1 ∧ L2.resolve 1 "s" = some 3 := by decide
+theorem resolve_static_distinct : L2.resolve 0 "s" = some 1 ∧ L2.resolve 1 "s" = some 4 := by decide
 
 /-- In every startup memory, the block of `add` is the function defined
 by unit 1, not a function of the environment. -/
@@ -135,8 +142,6 @@ theorem add_block_internal (m : Mem) (hm : InitMem L2 m) :
   | fnEnv _ hd => exact absurd hd (by decide)
   | objUnit hd => have : L2.objDefs ⟨none, "add"⟩ = [] := rfl; rw [this] at hd; cases hd
   | objEnv hd => have : L2.objDecls ⟨none, "add"⟩ = [] := rfl; rw [this] at hd; cases hd
-
-def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
 
 /-- Linking makes the call internal: every step of unit 0's call
 `add(40, 2)`, its operands evaluated, is silent (no `extCall`). -/
@@ -275,20 +280,19 @@ def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.int
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/
 theorem unseq_write_read_ub (m : Mem) :
-    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4⟩], .val (.int 2) [⟨false, 0, 0, 4⟩]]) ∧
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4⟩], .val (.int 2) [⟨false, 0, 0, 4⟩]])
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false⟩]])
       m r' m' := by
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
   | arith _ hnc _ =>
-    exact hnc 0 1 _ _ (by decide) rfl rfl
-      ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl⟩, Or.inl rfl⟩
+    exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
 /-- `i + i`: two reads do not conflict, and the sum is computed. -/
 theorem unseq_reads_step (m : Mem) :
-    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4⟩], .val (.int 2) [⟨false, 0, 0, 4⟩]]) m
-      (.val (.int 3) [⟨false, 0, 0, 4⟩, ⟨false, 0, 0, 4⟩]) m := by
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false⟩]]) m
+      (.val (.int 3) [⟨false, 0, 0, 4, false⟩, ⟨false, 0, 0, 4, false⟩]) m := by
   refine .arith rfl ?_ (by decide)
   rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
   have hf' := List.mem_of_getElem? hf
@@ -304,7 +308,7 @@ def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
 /-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
 the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4⟩, ⟨true, 0, 0, 4⟩]])
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]])
       intObj r' m' := by
   intro h
   cases h with
@@ -315,7 +319,7 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
     | mk hr _ _ _ =>
       cases hr with
       | blk =>
-        exact hcl ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _), rfl, rfl, rfl, rfl⟩
+        exact hcl (by unfold WriteClash Touch.Same; decide)
 
 /-! ### The environment -/
 
@@ -366,7 +370,7 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=
   { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 4, clock := 1 }
+    next := 5, clock := 1 }
 
 /-- The environment can call only functions shared with it. -/
 theorem callIn_unshared_rejected (u : Nat) (d : FunctionDecl) (body : FunctionBody) :

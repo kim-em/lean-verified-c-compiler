@@ -56,6 +56,75 @@ def chunkOf (T : Target) : CType → Option Chunk
   | .pointer _ => some .ptr
   | _ => none
 
+/-! ### Type compatibility (C11 6.2.7)
+
+Types are compared as C compares them: by their meaning, never by the
+typedef names they were written with (`QualType.written` is spelling
+metadata, lean-c-frontend `docs/AST.md`), and with their qualifiers. The
+frontend's `QualType.same` is `partial`, so it cannot be unfolded in the
+definitions; this is a total, structural version of the relation C
+actually asks for between declarations and calls, compatibility. -/
+
+/-- A type that the default argument promotions change (C11 6.5.2.2p6):
+the integer types of rank below `int`, and `float`. An enumerated type
+counts as changed (its compatible type is not known here). -/
+def promoChanges : CType → Bool
+  | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => true
+  | .float .float | .enum _ => true
+  | _ => false
+
+mutual
+/-- Compatible unqualified types (C11 6.2.7p1, 6.7.2p5: `int` and
+`signed int` are one type; 6.7.6.1p2: pointers to compatible types with
+identical qualifiers; 6.7.6.2p6: arrays of compatible element types whose
+lengths, if both known, agree; 6.7.6.3p15: functions). Structures,
+unions and enumerations are compared by their entry in the table, which
+is exact within one translation unit. TODO (structures and unions slice):
+across units, compatibility of tagged types is member by member
+(6.2.7p1), and the tables are the units' own. -/
+def tyCompat : CType → CType → Bool
+  | .void, .void => true
+  | .int a, .int b => a == b
+  | .enum a, .enum b => a == b
+  | .float a, .float b => a == b
+  | .pointer a, .pointer b => qtCompat a b
+  | .array a n, .array b n' => qtCompat a b && (n == n' || n == .incomplete || n' == .incomplete)
+  | .function f, .function g => funCompat f g
+  | .composite a, .composite b => a == b
+  | .nullptr, .nullptr => true
+  | _, _ => false
+  termination_by structural t => t
+
+/-- Compatible qualified types: identically qualified versions of
+compatible types (C11 6.7.3p10). The typedef name is ignored. -/
+def qtCompat : QualType → QualType → Bool
+  | .mk t q _, .mk t' q' _ => q == q' && tyCompat t t'
+  termination_by structural q => q
+
+/-- Compatible function types (C11 6.7.6.3p15): compatible return types;
+if both have prototypes, the same number of parameters, compatible
+(unqualified, 6.7.6.3p15) parameter types and the same use of the
+ellipsis; if only one has, it has no ellipsis and no parameter type that
+the default argument promotions change. (For a K&R definition,
+6.7.6.3p15 also compares the prototype's parameters with the
+definition's; a call checks this with `ArgsOK`.) -/
+def funCompat : FunType → FunType → Bool
+  | .mk r ps v p, .mk r' ps' v' p' =>
+    qtCompat r r' &&
+      (if p && p' then v == v' && paramsCompat ps ps'
+       else if p then !v && ps.all (fun q => !promoChanges q.ty)
+       else if p' then !v' && ps'.all (fun q => !promoChanges q.ty)
+       else true)
+  termination_by structural f => f
+
+/-- Parameter lists, pairwise, as unqualified types. -/
+def paramsCompat : List QualType → List QualType → Bool
+  | [], [] => true
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs' => tyCompat t t' && paramsCompat qs qs'
+  | _, _ => false
+  termination_by structural qs => qs
+end
+
 /-- `v` is a value of the integer type `k` (C11 6.2.5, 6.2.6.2). -/
 def InRange (T : Target) (k : IntKind) (v : Int) : Prop := T.intMin k ≤ v ∧ v ≤ (T.intMax k : Int)
 
@@ -169,6 +238,11 @@ def IsScalar : CType → Prop
   | .int _ | .pointer _ => True
   | _ => False
 
+/-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
+object type of the slice; 1 for the types without one here (`void`, a
+function type, the types of later slices), which asks nothing. -/
+def ptrAlign (T : Target) (q : QualType) : Nat := (alignOf T q.ty).getD 1
+
 /-- The conversions of the slice, as the frontend tags them
 (`ConvKind`), from type `src` to type `dst`: `Conv T m k src dst v m' v'`.
 Lvalue conversion and the decays are not value conversions; the
@@ -190,15 +264,24 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   for a pointer to a dead object (6.2.4p2). -/
   | ptrToInt {src dst k p m' a} : dst = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       InRange T k a.toNat → Conv T m .pointerToInt src dst (.ptr p) m' (.int a.toNat)
-  /-- Integer to pointer (C11 6.3.2.3p5, implementation-defined; TS 6010
-  PNVI-ae-udi): the integer's 64-bit pattern, with the provenance
-  `Mem.IntToPtr` gives it. -/
-  | intToPtr {src dst v p} : m.IntToPtr (BitVec.ofInt 64 v) p →
+  /-- Integer to pointer to an object type (C11 6.3.2.3p5,
+  implementation-defined; TS 6010 PNVI-ae-udi): the integer's 64-bit
+  pattern, with the provenance `Mem.IntToPtr` gives it. -/
+  | intToPtr {src dst q v p} : dst = .pointer q → (∀ f, q.ty ≠ .function f) → m.IntToPtr (BitVec.ofInt 64 v) p →
       Conv T m .intToPointer src dst (.int v) m.bumpAmb (.ptr p)
+  /-- Integer to pointer to a function type (C11 6.3.2.3p5,
+  implementation-defined): the function exposed at that address
+  (`Mem.IntToFunPtr`). -/
+  | intToFunPtr {src dst q f v p} : dst = .pointer q → q.ty = .function f →
+      m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T m .intToPointer src dst (.int v) m (.ptr p)
   /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7): the value is unchanged.
-  The alignment requirement of 6.3.2.3p7 is checked at the access
-  (`Mem.Aligned`). -/
-  | ptrToPtr {src dst p} : Conv T m .pointerToPointer src dst (.ptr p) m (.ptr p)
+  A result that is not correctly aligned for the referenced type is
+  undefined (6.3.2.3p7), at the conversion itself, whatever is done with
+  the result: the pointer must be aligned for it in every consistent
+  placement (`Mem.Aligned`, as for an access; docs/C-SEMANTICS.md,
+  *Alignment*). -/
+  | ptrToPtr {src dst q p} : dst = .pointer q → m.Aligned (m.norm p) (ptrAlign T q) →
+      Conv T m .pointerToPointer src dst (.ptr p) m (.ptr p)
   /-- A cast to `void` discards the value (C11 6.3.2.2). -/
   | toVoid {src dst v} : Conv T m .toVoid src dst v m .void
 
@@ -245,18 +328,57 @@ inductive ToAbiList (T : Target) : Mem → List (CType × Val) → Mem → List 
 /-- An ABI value from the environment as a unit value of type `t`. The
 width must be the type's; an integer is read with the type's signedness;
 a `_Bool` must be 0 or 1 (otherwise the environment broke the ABI); a
-pointer gets its provenance as by an integer-to-pointer conversion: the
-environment passes addresses, and only exposed objects are found
-(`Mem.IntToPtr`). -/
+pointer to an object type gets its provenance as by an integer-to-pointer
+conversion: the environment passes addresses, and only exposed objects
+are found (`Mem.IntToPtr`); a pointer to a function type designates the
+function exposed at that address (`Mem.IntToFunPtr`), so a function
+pointer passed to the environment and given back is the same pointer. -/
 inductive OfAbi (T : Target) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → scalarSize T (.int k) = some n →
       OfAbi T m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
   | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T m (.int .bool) (.mk 8 v) m (.int v.toNat)
-  | ptr {q a p} : m.IntToPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
+  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
+  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m (.ptr p)
 
 inductive OfAbiList (T : Target) : Mem → List CType → List AbiVal → Mem → List Val → Prop
   | nil {m} : OfAbiList T m [] [] m []
   | cons {m m₁ m' t ts a as v vs} : OfAbi T m t a m₁ v → OfAbiList T m₁ ts as m' vs →
       OfAbiList T m (t :: ts) (a :: as) m' (v :: vs)
+
+/-! ### Arguments of calls (C11 6.5.2.2p6) -/
+
+/-- The unsigned type corresponding to a promoted signed one. -/
+def corrUnsigned : IntKind → Option IntKind
+  | .int => some .uint
+  | .long => some .ulong
+  | .llong => some .ullong
+  | _ => none
+
+/-- A pointer to a (qualified or unqualified) character type or `void`. -/
+def charOrVoidPtr : CType → Bool
+  | .pointer (.mk .void _ _) | .pointer (.mk (.int .char) _ _) | .pointer (.mk (.int .schar) _ _)
+  | .pointer (.mk (.int .uchar) _ _) => true
+  | _ => false
+
+/-- The exceptions of C11 6.5.2.2p6 for a call without a prototype to a
+K&R definition: a promoted signed integer type and the corresponding
+unsigned one, the value representable in both; or two pointers to
+character types or `void`. -/
+def ArgExc (T : Target) (a p : CType) (v : Val) : Prop :=
+  (∃ k k' x, ((a = .int k ∧ p = .int k') ∨ (a = .int k' ∧ p = .int k)) ∧ corrUnsigned k = some k' ∧
+    v = .int x ∧ InRange T k x ∧ InRange T k' x) ∨
+  (charOrVoidPtr a = true ∧ charOrVoidPtr p = true)
+
+/-- The arguments of a call, of types `as` (as the call converted or
+promoted them) and values `vs`, against the parameter types `ps` of the
+function called (C11 6.5.2.2p6): as many of them, each of a compatible
+type, or (`exc`, a call without a prototype to a K&R definition) one of
+the exceptions `ArgExc`. With `variadic`, arguments beyond the
+parameters are allowed. -/
+inductive ArgsOK (T : Target) (exc variadic : Bool) : List CType → List CType → List Val → Prop
+  | nil : ArgsOK T exc variadic [] [] []
+  | extra {as vs} : variadic = true → ArgsOK T exc variadic as [] vs
+  | cons {a as p ps v vs} : (tyCompat a p = true ∨ (exc = true ∧ ArgExc T a p v)) →
+      ArgsOK T exc variadic as ps vs → ArgsOK T exc variadic (a :: as) (p :: ps) (v :: vs)
 
 end VerifiedCC.C

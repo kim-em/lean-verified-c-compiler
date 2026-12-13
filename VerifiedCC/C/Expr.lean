@@ -21,11 +21,16 @@ Sequenced operators (`&&`, `||`, `?:`, the comma) evaluate their first
 operand alone, then continue with the chosen remainder (`seqd`).
 
 Each value carries the footprint of the accesses its evaluation made
-since the last sequence point (`Footprint`). When a node with unsequenced
-operands combines them, a side effect on a scalar object in one operand
-together with an access to the same object in another is undefined (C11
-6.5p2: `NoConflict`); so is a store unsequenced with a side effect of its
-operands on the same object (`WriteClash`, for `i = i++`).
+in the current full expression (`Footprint`), each marked with whether it
+is sequenced before the value computation of the expression (`settled`:
+it happened before a sequence point inside it). When a node with
+unsequenced operands combines them, a side effect on a scalar object in
+one operand together with an access to the same object in another is
+undefined (C11 6.5p2: `NoConflict`), sequence points inside the operands
+notwithstanding; a store, or the update of `++`/`--`, unsequenced with a
+side effect of its operands on the same object is undefined too
+(`WriteClash`, for `i = i++`), unless a sequence point inside the operand
+orders that side effect before the operand's value (`i = (i++, i)`).
 
 `Red` is the rule for one redex. A redex of the slice that has every
 operand evaluated and no `Red` step is undefined behaviour
@@ -41,15 +46,27 @@ open LeanCFrontend LeanCFrontend.Ast
 /-! ### Footprints -/
 
 /-- One access, by an evaluation, to `size` bytes at offset `off` of
-object `blk`: a read (value computation) or a write (side effect). -/
+object `blk`: a read (value computation) or a write (side effect).
+`settled`: the access is sequenced before the value computation of the
+expression whose footprint it is in, because a sequence point inside
+that expression comes after it (the first operand of `,`, `&&`, `||`,
+`?:`, C11 6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4; a call's designator and
+arguments, 6.5.2.2p10). A read is a value computation of an operand, so
+it always precedes the value computation of the node using it; a write
+that is not settled may still be pending (6.5.2.4p2, 6.5.16p3). -/
 structure Touch where
   write : Bool
   blk : BlockId
   off : Nat
   size : Nat
+  settled : Bool := false
   deriving DecidableEq, Repr
 
 abbrev Footprint := List Touch
+
+/-- The footprint after a sequence point: every access in it is
+sequenced before what follows. -/
+def Footprint.settle (fp : Footprint) : Footprint := fp.map fun t => { t with settled := true }
 
 /-- Two accesses are to the same scalar object: the same bytes of the
 same object, accessed with the same size (C11 6.5p2 speaks of one scalar
@@ -58,7 +75,8 @@ one of its bytes through a character type, are not covered). -/
 def Touch.Same (x y : Touch) : Prop := x.blk = y.blk ∧ x.off = y.off ∧ x.size = y.size
 
 /-- A side effect in one footprint and an access to the same scalar
-object in the other (C11 6.5p2). -/
+object in the other (C11 6.5p2). Settled or not: a sequence point inside
+one operand does not order it with another operand. -/
 def Conflict (f g : Footprint) : Prop := ∃ x ∈ f, ∃ y ∈ g, x.Same y ∧ (x.write ∨ y.write)
 
 /-- The footprints of unsequenced operands do not conflict. -/
@@ -66,10 +84,13 @@ def NoConflict (fs : List Footprint) : Prop :=
   ∀ (i j : Nat) (f g : Footprint), i ≠ j → fs[i]? = some f → fs[j]? = some g → ¬ Conflict f g
 
 /-- A store's side effect on `t` and a side effect on the same object
-among its operands' evaluations: the store is sequenced after their value
-computations only, not after their side effects (C11 6.5.16p3), so this
-is undefined (6.5p2). -/
-def WriteClash (fp : Footprint) (t : Touch) : Prop := ∃ x ∈ fp, x.write ∧ x.Same t
+among its operands' evaluations that is not settled: the store is
+sequenced after their value computations only, not after their side
+effects (C11 6.5.16p3, 6.5.2.4p2), so this is undefined (6.5p2). A
+settled side effect precedes a sequence point that precedes the
+operand's value computation, hence the store (`i = (i++, i)`,
+`i = f(i++)` are defined). -/
+def WriteClash (fp : Footprint) (t : Touch) : Prop := ∃ x ∈ fp, x.write ∧ x.settled = false ∧ x.Same t
 
 /-! ### Runtime expressions -/
 
@@ -173,7 +194,7 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   empty provenance, a `_Bool` holding neither 0 nor 1). -/
   | load {e ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
       m.Load c al p b off m' v →
-      Red X (.op (.conv .lvalue e) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size⟩])) m'
+      Red X (.op (.conv .lvalue e) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. -/
   | arrayDecay {e ty p fp m} : Red X (.op (.conv .arrayDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
@@ -231,17 +252,17 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   (C11 6.5.13p4); otherwise `b` is evaluated after `a`. -/
   | logAndL {a b ty v fp m t} : truth m v = some t →
       Red X (.op (.logAnd a b) ty [.val v fp]) m
-        (if t then .seqd (.logAnd a b) ty fp (.src b) else .val (.int 0) fp) m
+        (if t then .seqd (.logAnd a b) ty fp.settle (.src b) else .val (.int 0) fp) m
   /-- `a || b` (C11 6.5.14p4). -/
   | logOrL {a b ty v fp m t} : truth m v = some t →
       Red X (.op (.logOr a b) ty [.val v fp]) m
-        (if t then .val (.int 1) fp else .seqd (.logOr a b) ty fp (.src b)) m
+        (if t then .val (.int 1) fp else .seqd (.logOr a b) ty fp.settle (.src b)) m
   /-- `c ? t : e`: exactly one of `t` and `e` is evaluated (C11 6.5.15p4). -/
   | condL {c t e ty v fp m b} : truth m v = some b →
-      Red X (.op (.cond c t e) ty [.val v fp]) m (.seqd (.cond c t e) ty fp (.src (if b then t else e))) m
+      Red X (.op (.cond c t e) ty [.val v fp]) m (.seqd (.cond c t e) ty fp.settle (.src (if b then t else e))) m
   /-- `a, b`: `a` is evaluated as a void expression first (C11 6.5.17p2). -/
   | commaL {a b ty k fp m} : k.done = some fp →
-      Red X (.op (.comma a b) ty [k]) m (.seqd (.comma a b) ty fp (.src b)) m
+      Red X (.op (.comma a b) ty [k]) m (.seqd (.comma a b) ty fp.settle (.src b)) m
   /-- The second operand of `&&` or `||`: the result is 1 if it compares
   unequal to 0. -/
   | logR {n ty fp v fp' m t} : ((∃ a b, n = .logAnd a b) ∨ ∃ a b, n = .logOr a b) → truth m v = some t →
@@ -260,8 +281,8 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   unsequenced with a side effect of an operand on the same object. -/
   | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size⟩ →
-      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size⟩])) m'
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
   and stored. -/
@@ -269,33 +290,37 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] →
       m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
-      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size⟩ →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size⟩, ⟨true, b, off, c.size⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8). -/
   | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁, f₂] →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8⟩, ⟨true, b, off, 8⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
-  value is the new value, a postfix one's the old (6.5.2.4p2). -/
+  value is the new value, a postfix one's the old (6.5.2.4p2). The update
+  is unsequenced with the side effects of the lvalue operand
+  (`WriteClash`: `a[a[0]++]++`, 6.5p2). -/
   | incDec {pre inc l k ct ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
-      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false⟩ →
       Red X (.op (.incDec pre inc l k ct) ty [.loc p fp]) m
-        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size⟩, ⟨true, b, off, c.size⟩])) m₂
-  /-- `++`/`--` on a pointer lvalue. -/
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₂
+  /-- `++`/`--` on a pointer lvalue (C11 6.5.2.4, 6.5.6p8), with the
+  same check of the operand's side effects. -/
   | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8⟩, ⟨true, b, off, 8⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
