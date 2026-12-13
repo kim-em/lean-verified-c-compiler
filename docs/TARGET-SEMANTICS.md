@@ -698,7 +698,8 @@ a static non-PIC x86-64 `ET_EXEC` (no interpreter, dynamic section, TLS
 or indirect functions), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section in one segment, its bytes the file
 bytes that segment loads at its address (`SHT_NOBITS` in the zero-filled
-part); writable or executable if its segment or its own flags say so;
+part); with its segment's permissions, which grant what its flags ask
+for; the entry point executable;
 read-only notes left out (loader metadata); the defined global and weak
 symbols. **The model** (`Target/ImageCheck.lean`, `model`): our units'
 pieces placed at their anchor labels' addresses in the symbol table, every
@@ -709,7 +710,8 @@ for every foreign function our units refer to); plus every retained
 relocation in our pieces a static kind, and every one of our instructions
 read back from the image by the asm library's decoder and by `objdump`
 as the model's instruction (`Target/Disasm.lean`). A passing file gives
-the `wf` and `init` parts of `LinkLoaded` (`checkFile_nil`). The driver
+the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
+facts, for exactly the `model` of the units (`checkFile_nil`). The driver
 runs it after each link (`Driver/CheckImage.lean`).
 
 ## Known gaps

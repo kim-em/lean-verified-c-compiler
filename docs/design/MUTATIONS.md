@@ -1035,5 +1035,42 @@ Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
 | `dis-decode-cmp` | Disasm | decodeErrors: the decoder's instruction is not compared with the model's | ImageTests `decode_wrong_reg` | none |
 | `dis-decode-len` | Disasm | decodeErrors: the decoder's length is not compared with the layout's | ImageTests `decode_short` | none |
 | `dis-objdump-missing` | Disasm | disasmErrors: an instruction objdump does not start is accepted | ImageTests `disasm_missing` | none |
-| `dis-objdump-len` | Disasm | disasmErrors: objdump's instruction length is not compared with the layout's | ImageTests `disasm_long` | none |
 | `dis-objdump-text` | Disasm | disasmErrors: objdump's text is not compared with the model's instruction | ImageTests `disasm_wrong_mnem` | none |
+
+PR 18's first review adds the blocks below (a second list at the very
+end) and updates five hunks of the block above to the changed code:
+`elf-seg-write` and `elf-seg-exec` now replace the segment's permission
+by the section's (the view is the segment's), and `dis-objdump-missing`
+and `dis-objdump-text` follow the rows that keep their bytes and section.
+`dis-objdump-len` is removed: comparing the row's bytes with the image's
+`n` bytes compares its length too, so a separate length check is
+redundant and its mutant equivalent (`disasm_long` is now killed by the
+bytes comparison, `dis-objdump-bytes`). Mutants of `boundaryProblems`,
+`segmentProblems` and `entryProblems` are not listed: the theorems
+`boundaryProblems_nil`, `segmentProblems_nil` and `entryProblems_nil` in
+the same file reject each of them (a dropped condition makes the stated
+fact false), before the regression tests `boundary_*`,
+`segment_in_code` and `entry_*` run.
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+237/237 killed, about 460 s). `chk-cover` drops the coverage of the interval form of
+`pieceOk`; the coverage and per-section conditions of `pieceMapped` and
+`bssOk` are not listed, as `check_initMem` (through `pieceMapped_spec`
+and `bssOk_spec`) rejects their mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-perm-exec` | Elf | File.rawSection: an SHF_EXECINSTR section may lie in a segment without PF_X | ElfTests `elf_seg_perm` | none |
+| `elf-perm-write` | Elf | File.rawSection: an SHF_WRITE section may lie in a segment without PF_W | ElfTests `elf_seg_perm` | none |
+| `elf-perm-read` | Elf | File.rawSection: a section may lie in a segment without PF_R | ElfTests `elf_seg_perm` | none |
+| `elf-entry` | Elf | File.toRawImage: the entry point need not be in an executable section | ElfTests `elf_entry` | none |
+| `elf-page` | Elf | parseSegment: p_vaddr and p_offset need be congruent only modulo p_align, not the page | ElfTests `seg_page` | none |
+| `elf-align-pow2` | Elf | parseSegment: p_align need not be a power of two | ElfTests `seg_align_pow2` | none |
+| `elf-shndx` | Elf | parseSymbols: a symbol's ordinary section index may be past the section table | ElfTests `elf_shndx` | none |
+| `elf-reloc-section` | Elf | parseRelocs: a relocation's address need not be in the section sh_info names | ElfTests `reloc_in_section` | none |
+| `chk-cover` | LinkCheck | pieceOk: a piece need not be covered by sections, only every section meeting it of its kind | LinkTests `check_uncovered_code` | none |
+| `img-anchor-weak` | ImageCheck | place: a weak symbol of the unit may be an anchor | ImageTests `place_weak_anchor` | none |
+| `img-anchor-binding` | ImageCheck | place: a local anchor may match a global symbol of its name | ImageTests `place_local` | none |
+| `img-symtype-object` | ImageCheck | symTypeProblems: an object of ours may have any ELF type (STT_NOTYPE) | ImageTests `symtype_object` | none |
+| `dis-objdump-section` | Disasm | disasmErrors: objdump's rows of every section at the address are read, not the image's section's | ImageTests `disasm_other_section` | none |
+| `dis-objdump-bytes` | Disasm | disasmErrors: objdump's bytes are not compared with the image's | ImageTests `disasm_wrong_bytes` | none |

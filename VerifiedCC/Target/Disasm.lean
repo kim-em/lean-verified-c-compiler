@@ -89,40 +89,70 @@ def hexVal? (s : String) : Option Nat :=
   if s.isEmpty then none
   else s.toList.foldlM (fun a c => (Encoding.hexDigit? c).map (a * 16 + ·)) 0
 
+/-- One instruction of the listing: the section it was disassembled
+from, its address, its bytes and its text. -/
+structure Row where
+  sec : String
+  addr : Nat
+  bytes : List UInt8
+  text : String
+  deriving Repr
+
 /-- One line of the listing, `ADDR:<TAB>BYTES<TAB>TEXT`: the address, the
-number of bytes and the text (an instruction without text, such as
-objdump's `(bad)` continuation, has empty text). Other lines (headers,
-symbol labels `ADDR <name>:`, blank lines) are none. -/
-def parseLine (line : String) : Option (Nat × Nat × String) :=
+bytes and the text (an instruction without text, such as objdump's
+`(bad)` continuation, has empty text). Other lines (headers, symbol
+labels `ADDR <name>:`, blank lines) are none. -/
+def parseLine (line : String) : Option (Nat × List UInt8 × String) :=
   match line.splitOn "\t" with
   | addr :: bytes :: rest => do
     let addr := addr.trimAscii.toString
     guard (addr.endsWith ":")
     let a ← hexVal? (addr.dropEnd 1).toString
     let bs := (bytes.splitOn " ").filter (· ≠ "")
-    guard (!bs.isEmpty && bs.all fun b => b.length == 2 && (hexVal? b).isSome)
-    pure (a, bs.length, ("\t".intercalate rest).trimAscii.toString)
+    guard (!bs.isEmpty && bs.all fun b => b.length == 2)
+    let vs ← bs.mapM hexVal?
+    pure (a, vs.map (·.toUInt8), ("\t".intercalate rest).trimAscii.toString)
   | _ => none
 
-/-- The listing's instructions: address, length and text. -/
-def parseListing (listing : String) : List (Nat × Nat × String) :=
-  (listing.splitOn "\n").filterMap parseLine
+/-- The section a `Disassembly of section NAME:` header line opens. -/
+def sectionHeader? (line : String) : Option String :=
+  let pre := "Disassembly of section "
+  let t := line.trimAscii.toString
+  if t.startsWith pre && t.endsWith ":" then some ((t.drop pre.length).dropEnd 1).toString else none
+
+/-- The listing's instructions, each with the section it is listed under. -/
+def parseListing (listing : String) : List Row :=
+  ((listing.splitOn "\n").foldl (fun (acc : String × Array Row) line =>
+    match sectionHeader? line with
+    | some sec => (sec, acc.2)
+    | none => match parseLine line with
+      | some (a, bs, t) => (acc.1, acc.2.push { sec := acc.1, addr := a, bytes := bs, text := t })
+      | none => acc) ("", #[])).2.toList
 
 /-- **The independent disassembler on the image**: every instruction of
-our units' code where `objdump`'s listing (`listingArgs`) starts no
-instruction, or one of another length, or one whose text is not the
-model's instruction, with the reason. -/
-def disasmErrors (L : Linked) (listing : String) : List (Nat × String) :=
-  let insns : Std.HashMap Nat (Nat × String) :=
-    (parseListing listing).foldl (fun m (a, n, t) => m.insert a (n, t)) {}
+our units' code where `objdump`'s listing (`listingArgs`) does not read
+the image's bytes as the model's instruction, with the reason. The row
+read is the one at the instruction's address in the image's section
+holding it (`objdump` lists the executable sections that are not
+allocated too, and one of them may share an address with ours: PR 18's
+first review); there must be exactly one, its bytes must be the image's
+there (so `objdump` read the bytes the other checks read), of the
+layout's size, and its text the model's instruction. -/
+def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × String) :=
+  let rows := parseListing listing
+  let insns : Std.HashMap Nat (List Row) := rows.foldl (fun m r => m.insert r.addr (r :: m.getD r.addr [])) {}
   (ourInstrs L).filterMap fun (a, n, i) =>
-    match insns[a]?, expected L a n i with
-    | none, _ => some (a, "objdump starts no instruction here")
+    let sec := (R.sectionAt a).map (·.name)
+    match (insns.getD a []).filter (some ·.sec == sec), expected L a n i with
+    | [], _ => some (a, "objdump starts no instruction here")
     | _, .error e => some (a, e)
-    | some (len, txt), .ok want =>
-      if len != n then some (a, s!"objdump reads {len} bytes ('{txt}'), the layout has {n}")
-      else match Encoding.checkText txt want [] [] [] a len n false with
+    | [r], .ok want =>
+      -- The image's `n` bytes there: so also the layout's length.
+      if some r.bytes != bytesOf R.codeByte a n then
+        some (a, s!"objdump reads the bytes {reprStr r.bytes} ('{r.text}'), not the image's {n} bytes there")
+      else match Encoding.checkText r.text want [] [] [] a r.bytes.length n false with
         | .ok () => none
-        | .error e => some (a, s!"objdump reads '{txt}': {e}")
+        | .error e => some (a, s!"objdump reads '{r.text}': {e}")
+    | rs, _ => some (a, s!"objdump lists {rs.length} instructions here in section {sec.getD "?"}")
 
 end VerifiedCC.Target.Disasm

@@ -32,10 +32,16 @@ used.
   section with file contents lies in the segment's file part, at the file
   offset the segment maps to its address (so its bytes are the ones
   loaded there), and a `SHT_NOBITS` section lies in the zero-filled part;
-* a section's permissions are the union of its segment's (`PF_W`, `PF_X`,
-  what the loader maps) and its own flags (`SHF_WRITE`,
-  `SHF_EXECINSTR`): either one making it writable or executable makes it
-  so, so the check sees the most permissive view;
+* a section's permissions are its segment's (`PF_W`, `PF_X`: what the
+  loader maps), and the segment grants what the section's flags ask for
+  (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for `SHF_EXECINSTR`;
+  `Error.permission`): a segment more permissive than its sections makes
+  them so, and the check sees it;
+* the loadable segments map the file by pages: `p_offset` and `p_vaddr`
+  have the same offset in a 4 KiB page, and `p_align` is a power of two
+  (or 0 or 1) they are congruent modulo;
+* the entry point `e_entry` is in an executable section (`Error.entry`;
+  that it is the startup code's is `ImageCheck`'s);
 * read-only notes (`SHT_NOTE`, such as `.note.gnu.property`) are loader
   metadata, like the file and program headers that the first segment also
   maps: they are not part of the program and are left out;
@@ -81,6 +87,11 @@ inductive Error where
   /-- A `SHT_NOBITS` section overlaps its segment's file part (the loader
   maps file bytes there, not zeros). -/
   | nobitsInFile (name : String)
+  /-- A section needs a permission (`PF_R`; `PF_W` for `SHF_WRITE`;
+  `PF_X` for `SHF_EXECINSTR`) its segment does not grant. -/
+  | permission (name : String) (why : String)
+  /-- The entry point `e_entry` is not in an executable section. -/
+  | entry (addr : Nat)
   /-- The file has no symbol table (linked with `-s`?). -/
   | noSymtab
   /-- Two global or weak symbols of the same name. -/
@@ -105,6 +116,8 @@ instance : ToString Error where
     | .notLoaded n => s!"allocated section {n} is in no loadable segment"
     | .offsetMismatch n => s!"section {n}: its file bytes are not the bytes its segment loads at its address"
     | .nobitsInFile n => s!"section {n} is SHT_NOBITS but overlaps its segment's file contents"
+    | .permission n w => s!"section {n}: {w}"
+    | .entry a => s!"the entry point {hex a} is not in an executable section"
     | .noSymtab => "no symbol table (was the image stripped?)"
     | .duplicateSymbol n => s!"two global or weak symbols named {n}"
 
@@ -155,9 +168,13 @@ def SHF_ALLOC := 2
 def SHF_EXECINSTR := 4
 def SHF_TLS := 0x400
 def SHN_UNDEF := 0
+def SHN_LORESERVE := 0xff00
+def SHN_ABS := 0xfff1
 def SHN_XINDEX := 0xffff
 def STB_GLOBAL := 1
 def STB_WEAK := 2
+def STT_NOTYPE := 0
+def STT_OBJECT := 1
 def STT_FUNC := 2
 def STT_SECTION := 3
 def STT_FILE := 4
@@ -188,6 +205,7 @@ structure Segment where
   deriving Repr
 
 namespace Segment
+def read (s : Segment) : Bool := s.flags &&& PF_R != 0
 def write (s : Segment) : Bool := s.flags &&& PF_W != 0
 def exec (s : Segment) : Bool := s.flags &&& PF_X != 0
 /-- The pages the loader maps for the segment, `[lo, hi)`, 4 KiB aligned. -/
@@ -323,6 +341,12 @@ def parseSegment (b : ByteArray) (h : Header) (i : Nat) : R Segment := do
     if s.filesz > s.memsz then throw (.badSegment i "p_filesz exceeds p_memsz")
     if s.offset + s.filesz > b.size then throw (.badSegment i s!"file contents end beyond the file ({b.size} bytes)")
     if s.vaddr + s.memsz > 2 ^ 64 then throw (.badSegment i "ends beyond the address space")
+    -- The loader maps the file by pages: whatever `p_align` says, the
+    -- file offset and the address must have the same offset in a page.
+    if s.vaddr % 4096 != s.offset % 4096 then
+      throw (.badSegment i "p_vaddr and p_offset are not congruent modulo the page size (4096)")
+    if s.align > 1 && s.align &&& (s.align - 1) != 0 then
+      throw (.badSegment i s!"p_align {s.align} is not a power of two")
     if s.align > 1 && s.vaddr % s.align != s.offset % s.align then
       throw (.badSegment i "p_vaddr and p_offset are not congruent modulo p_align")
   pure s
@@ -359,6 +383,13 @@ def parseSymbols (b : ByteArray) (secs : List Section) (st : Section) : R (List 
     let info := le b (o + 4) 1
     let shndx := le b (o + 6) 2
     if shndx == SHN_XINDEX then throw (.unsupported s!"symbol {i}: extended section index (SHT_SYMTAB_SHNDX)")
+    -- An ordinary index names a section; of the reserved ones only
+    -- `SHN_ABS` (an absolute value) is supported (`SHN_COMMON` has no
+    -- place in an executable).
+    if shndx < SHN_LORESERVE && shndx ≥ secs.length then
+      throw (.badSymbol i s!"section index {shndx} names no section (of {secs.length})")
+    if shndx ≥ SHN_LORESERVE && shndx != SHN_ABS then
+      throw (.badSymbol i s!"unsupported reserved section index {hex shndx}")
     let name ← (str b st.link strtab (le b o 4)).mapError fun e => .badSymbol i (toString e)
     pure
       { index := i, name, value := le b (o + 8) 8, size := le b (o + 16) 8, bind := info / 16,
@@ -367,13 +398,24 @@ def parseSymbols (b : ByteArray) (secs : List Section) (st : Section) : R (List 
 def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Section) : R RelocSection := do
   unless rs.entsize == 24 do throw (.badSection rs.index s!"relocation entry size {rs.entsize}, not 24")
   unless rs.size % 24 == 0 do throw (.badSection rs.index "relocation section size not a multiple of 24")
-  unless rs.info < secs.length do throw (.badSection rs.index s!"sh_info {rs.info} names no section")
+  let some t := secs[rs.info]? | throw (.badSection rs.index s!"sh_info {rs.info} names no section")
   let relocs ← (List.range (rs.size / 24)).mapM fun i => do
     let o := rs.offset + 24 * i
     let info := le b (o + 8) 8
     let sym := info / 2 ^ 32
     if sym ≥ nsyms then throw (.badReloc rs.index i s!"symbol {sym} is not in the symbol table")
-    pure { offset := le b o 8, type := info % 2 ^ 32, sym, addend := ← sfield64 b "r_addend" (o + 16) }
+    let offset := le b o 8
+    -- The field lies in the section `sh_info` names: at an address of it
+    -- when it is allocated (`r_offset` is then a virtual address), at an
+    -- offset into it otherwise. A relocation whose address and target
+    -- disagree would be filtered by the wrong section (`allocRelocs`).
+    if t.alloc then
+      unless t.addr ≤ offset && offset < t.addr + t.size do
+        throw (.badReloc rs.index i s!"address {hex offset} is not in its section {t.name}")
+    else
+      unless offset < t.size do
+        throw (.badReloc rs.index i s!"offset {hex offset} is not in its section {t.name}")
+    pure { offset, type := info % 2 ^ 32, sym, addend := ← sfield64 b "r_addend" (o + 16) }
   pure { index := rs.index, name := rs.name, target := rs.info, relocs }
 
 /-- **Read an ELF file** (see the module documentation). -/
@@ -429,9 +471,14 @@ def rawSection (s : Section) : R RawSection := do
       if s.addr + s.size > seg.vaddr + seg.filesz || s.offset != seg.offset + (s.addr - seg.vaddr) then
         throw (.offsetMismatch s.name)
       else pure (f.bytes.extract s.offset (s.offset + s.size))
+  -- The loader grants the segment's permissions: those are the section's.
+  -- What the section's flags ask for, the segment must grant.
+  unless seg.read do throw (.permission s.name s!"its segment {seg.index} is not readable (PF_R)")
+  if s.write && !seg.write then throw (.permission s.name s!"SHF_WRITE, but its segment {seg.index} is not writable (PF_W)")
+  if s.exec && !seg.exec then throw (.permission s.name s!"SHF_EXECINSTR, but its segment {seg.index} is not executable (PF_X)")
   pure
-    { name := s.name, addr := s.addr, size := s.size, write := s.write || seg.write,
-      exec := s.exec || seg.exec, nobits := s.nobits, bytes }
+    { name := s.name, addr := s.addr, size := s.size, write := seg.write, exec := seg.exec,
+      nobits := s.nobits, bytes }
 
 /-- The allocated sections the check sees (see the module documentation). -/
 def rawSections : R (List RawSection) := do
@@ -462,7 +509,10 @@ def rawSymbols : R (List RawSym) := do
 documentation). -/
 def toRawImage : R RawImage := do
   f.staticErrors
-  pure { sections := ← f.rawSections, symbols := ← f.rawSymbols }
+  let R : RawImage := { sections := ← f.rawSections, symbols := ← f.rawSymbols }
+  -- The loader starts the process at `e_entry`: it must be code.
+  if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
+  pure R
 
 /-- The retained relocations that apply to allocated sections, with the
 section they apply to. -/

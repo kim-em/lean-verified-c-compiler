@@ -17,7 +17,10 @@ linked file against the model of the units (`ImageCheck.checkFile`).
 * `demo`: `main` calls the foreign `helper` and our `aux`, then loads
   `counter`; `.rodata` holds `msg` (local), `.data` holds `counter: .quad
   msg` and `limit: .long buf` (an `R_X86_64_32`), `.bss` holds `buf`;
-* `aux`: `aux: ret`, and a weak `.data` object `tally`;
+* `aux`: `aux: ret`, and a weak `.data` object `tally`, its piece placed
+  by the local label `aux_data` (not by `tally`: a weak definition that
+  loses to a strong foreign `tally` leaves the winner's symbol under that
+  name, `ImageCheck.place`);
 * `demoPlt`: `demo` with `call helper@PLT` for `call helper`, a
   relocation modifier the linked model rejects (`LinkError.modifier`:
   no PLT in milestone 3), though `ld -static` links it to the same bytes.
@@ -59,7 +62,7 @@ def aux : CompiledUnit where
   name := "aux"
   pieces := [
     { kind := .text, dirs := [⟨.label "aux", 0⟩, ⟨.instr retI, 1⟩] },
-    { kind := .data, dirs := [⟨.label "tally", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩] }]
+    { kind := .data, dirs := [⟨.label "aux_data", 0⟩, ⟨.label "tally", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩] }]
   defs := [{ name := "aux", size := 1 }, { name := "tally", func := false, size := 8, weak := true }]
 
 def demoPlt : CompiledUnit :=

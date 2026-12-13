@@ -367,8 +367,8 @@ non-executable sections as they are in the file (`RawImage.dataByte`):
 that, and that the image the check reads is the one the OS loads, stay
 trusted. The ELF reader that builds a `RawImage` from a file
 (`Target/Elf.lean`) is trusted to give the loader's view of it (bytes
-from the segments' file offsets, permissions from the segments and the
-section flags; docs/design/LINKING.md); `tests/link-image.sh` checks it on
+from the segments' file offsets, permissions from the segments, which
+must grant what the section flags ask for; docs/design/LINKING.md); `tests/link-image.sh` checks it on
 `ld`'s output and on corrupted files, and `Target/ElfTests.lean` on
 hand-built files. The encoder's bytes are what the check compares with
 the image; they are read back twice more, each reading compared with the
@@ -379,8 +379,10 @@ text, `Encoding.checkText`), so a bug in the encoder passes only if the
 decoder and `objdump` share it. `objdump` and that reader are trusted
 not to accept a wrong instruction in the same way as the encoder.
 `checkFile_nil` (`Target/ImageCheck.lean`) gives, for a file passing the
-check, the well-formedness and `InitMem` parts of `LinkLoaded` and the
-unmapped code. Foreign code is opaque: the
+check, that its linked program is the `model` of the units, the
+well-formedness and `InitMem` parts of `LinkLoaded`, the unmapped code
+(by sections and by segments), the boundary's address facts
+(`Boundary.extAddr`, `extInj`, `extRet`) and the entry point. Foreign code is opaque: the
 model never executes it, and intercepts every call to it at its labels
 (`Boundary`), so its bytes are trusted to follow the SysV contract of
 `docs/TARGET-SEMANTICS.md`. The model enforces the opacity: a foreign

@@ -19,8 +19,17 @@ section-name table, a symbol table with a local and two global symbols.
 * `elf_ok`: the loader's view of the executable: the three sections with
   their permissions, the global symbols only (`elf_ok_syms`; the local
   `loc` is left out);
+* `seg_page`, `seg_align_pow2`: a segment whose address and file offset
+  differ modulo the page, or whose `p_align` is not a power of two, is
+  refused;
 * `elf_seg_write`, `elf_seg_exec`: a section is writable or executable
   when its segment is, whatever its own flags;
+* `elf_seg_perm`: a section whose segment does not grant what its flags
+  ask for (`PF_R`; `PF_X` for `SHF_EXECINSTR`, `PF_W` for `SHF_WRITE`) is
+  refused;
+* `elf_entry`: an entry point outside the executable sections is refused;
+* `elf_shndx`: a symbol whose section index names no section, or is a
+  reserved index other than `SHN_ABS`, is refused;
 * `elf_page_overlap`: two segments disjoint in bytes but sharing a page
   are refused;
 * `elf_offset`: a section whose file offset is not the one its segment
@@ -28,7 +37,9 @@ section-name table, a symbol table with a local and two global symbols.
 * `elf_nobits_in_file`: a `SHT_NOBITS` section in its segment's file part
   is refused;
 * `elf_interp`: a program interpreter (a dynamic executable) is refused;
-* `elf_dup_global`: two global symbols of one name are refused.
+* `elf_dup_global`: two global symbols of one name are refused;
+* `reloc_in_section`: a relocation whose address is not in the section
+  its relocation section applies to is refused.
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -84,6 +95,26 @@ theorem seg_errors : True := by
   run_tac expectEq (err (withSeg 100 50)) (some (.badSegment 0 "p_filesz exceeds p_memsz"))
   trivial
 
+/-- A loadable segment at `vaddr`, file offset 0, aligned to `align`. -/
+def withSegAt (vaddr align : Nat) : List UInt8 :=
+  ((header 2 2 62).set 32 64 |>.set 56 1) ++
+    le 4 1 ++ le 4 5 ++ le 8 0 ++ le 8 vaddr ++ le 8 vaddr ++ le 8 120 ++ le 8 120 ++ le 8 align
+
+def pageMsg : String := "p_vaddr and p_offset are not congruent modulo the page size (4096)"
+
+/-- Congruent modulo `p_align` (16, or 1, or 0) but not modulo the page:
+the loader cannot map it (PR 18's first review). -/
+theorem seg_page : True := by
+  run_tac expectEq (err (withSegAt 0x400010 0x10)) (some (.badSegment 0 pageMsg))
+  run_tac expectEq (err (withSegAt 0x400010 1)) (some (.badSegment 0 pageMsg))
+  run_tac expectEq (err (withSegAt 0x400010 0)) (some (.badSegment 0 pageMsg))
+  run_tac expectEq (err (withSegAt 0x401000 0x1000)) none
+  trivial
+
+theorem seg_align_pow2 : True := by
+  run_tac expectEq (err (withSegAt 0x400000 0x3000)) (some (.badSegment 0 "p_align 12288 is not a power of two"))
+  trivial
+
 /-! ### A small static executable -/
 
 /-- What the tests vary in the executable. -/
@@ -96,6 +127,8 @@ structure Spec where
   dataOff : Nat := 0x200
   bssAddr : Nat := 0x401208
   mainName : Nat := 1
+  mainShndx : Nat := 1
+  entry : Nat := 0x400100
 
 def pad (bs : List UInt8) (n : Nat) : List UInt8 := bs ++ List.replicate (n - bs.length) 0
 
@@ -118,10 +151,10 @@ bytes of file contents, 16 in memory); symbols `loc` (local, in `.data`),
 `main` (global function) and `x` (global object). -/
 def elf (sp : Spec := {}) : ByteArray :=
   let ehdr := [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1] ++ List.replicate 9 0 ++ le 2 2 ++ le 2 62 ++ le 4 1 ++
-    le 8 0x400100 ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
+    le 8 sp.entry ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
   let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 0x104 ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
-  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 1 0x400100 4 ++ sym 6 0x11 2 0x401200 4
+  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
   let shdrs := List.replicate 64 0 ++ shdr 1 1 6 0x400100 0x100 4 ++ shdr 7 1 sp.dataFlags 0x401200 sp.dataOff 8 ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
@@ -174,6 +207,28 @@ theorem elf_seg_exec : True := by
   run_tac expectEq ((view { seg1flags := 7 }).toOption.map (·.1[1]?)) (some (some (".data", 0x401200, 8, true, true, false)))
   trivial
 
+/-- The loader grants the segment's permissions, and the segment must
+grant what the section asks for (PR 18's first review): `.text`
+(`SHF_EXECINSTR`) in a read-only segment, `.data` (`SHF_WRITE`) in a
+read-only one, `.text` in an execute-only one. -/
+theorem elf_seg_perm : True := by
+  run_tac expectEq (viewErr { seg0flags := 4 }) (some (.permission ".text" "SHF_EXECINSTR, but its segment 0 is not executable (PF_X)"))
+  run_tac expectEq (viewErr { seg1flags := 4 }) (some (.permission ".data" "SHF_WRITE, but its segment 1 is not writable (PF_W)"))
+  run_tac expectEq (viewErr { seg0flags := 1 }) (some (.permission ".text" "its segment 0 is not readable (PF_R)"))
+  trivial
+
+/-- The entry point in `.data`, or in no section: not code. -/
+theorem elf_entry : True := by
+  run_tac expectEq (viewErr { entry := 0x401200 }) (some (.entry 0x401200))
+  run_tac expectEq (viewErr { entry := 0x500000 }) (some (.entry 0x500000))
+  trivial
+
+/-- `main`'s section index beyond the section table, or `SHN_COMMON`. -/
+theorem elf_shndx : True := by
+  run_tac expectEq (viewErr { mainShndx := 99 }) (some (.badSymbol 2 "section index 99 names no section (of 7)"))
+  run_tac expectEq (viewErr { mainShndx := 0xfff2 }) (some (.badSymbol 2 "unsupported reserved section index 0xfff2"))
+  trivial
+
 /-- Segment 1 at `0x400200`: past segment 0's last byte (`0x400103`) but on its page. -/
 theorem elf_page_overlap : True := by
   run_tac expectEq (viewErr { seg1vaddr := 0x400200, bssAddr := 0x400208 }) (some (.segmentsOverlap 0 1))
@@ -196,6 +251,31 @@ theorem elf_interp : True := by
 /-- `main` renamed `x`: two global symbols named `x`. -/
 theorem elf_dup_global : True := by
   run_tac expectEq (viewErr { mainName := 6 }) (some (.duplicateSymbol "x"))
+  trivial
+
+/-! ### Relocations -/
+
+/-- One `Elf64_Rela` at offset 0 of the file: `R_X86_64_PC32` at `off`. -/
+def relaBytes (off : Nat) : ByteArray := ⟨(le 8 off ++ le 8 2 ++ le 8 (2 ^ 64 - 4)).toArray⟩
+
+def relaSec (target : Nat) : Elf.Section :=
+  { ImageTests.sec0 with index := 3, name := ".rela.text", type := 4, size := 24, entsize := 24, info := target }
+
+def debugSec : Elf.Section := { ImageTests.sec0 with index := 2, name := ".debug_x", type := 1, size := 0x10 }
+
+def relocErr (off target : Nat) : Option Elf.Error :=
+  match Elf.parseRelocs (relaBytes off) [ImageTests.sec0, ImageTests.textSec, debugSec] 1 (relaSec target) with
+  | .error e => some e
+  | .ok _ => none
+
+/-- A relocation's address lies in the section `sh_info` names: an
+address of `.text` (allocated, at `0x401000`, `0x20` bytes), an offset
+into `.debug_x` (not allocated, `0x10` bytes; PR 18's first review). -/
+theorem reloc_in_section : True := by
+  run_tac expectEq (relocErr 0x401001 1) none
+  run_tac expectEq (relocErr 0x8 2) none
+  run_tac expectEq (relocErr 0x401020 1) (some (.badReloc 3 0 "address 0x401020 is not in its section .text"))
+  run_tac expectEq (relocErr 0x401001 2) (some (.badReloc 3 0 "offset 0x401001 is not in its section .debug_x"))
   trivial
 
 end VerifiedCC.Target.ElfTests

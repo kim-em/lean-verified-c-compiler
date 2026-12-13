@@ -15,19 +15,32 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   reports a byte that turns `%rax` into `%rcx`, and a `call` turned into
   a one-byte `ret`, at their addresses;
 * `disasm_fixture`, `disasm_wrong_mnem`, `disasm_wrong_reg`,
-  `disasm_wrong_target`, `disasm_missing`, `disasm_long`: `objdump`'s
-  listing of the fixture (written out by hand, in the format binutils
-  prints) agrees with the model; a wrong mnemonic, register or branch
-  target, a missing instruction, and an instruction of another length do
-  not. The kernel does not reduce the string functions the listing's
+  `disasm_wrong_target`, `disasm_missing`, `disasm_long`,
+  `disasm_other_section`, `disasm_wrong_bytes`: `objdump`'s listing of the
+  fixture (written out by hand, in the format binutils prints) agrees with
+  the model, also when another section is listed at the same address (its
+  row is not read); a wrong mnemonic, register or branch target, a missing
+  instruction, an instruction of another length, and a row whose bytes
+  are not the image's do not. The kernel does not reduce the string functions the listing's
   reader uses, so these are evaluated when the file is elaborated
   (`run_tac expectEq`, by the interpreter) and are proofs of `True` only:
   a failing test is an elaboration error at its declaration;
 * `reloc_static`, `reloc_gotpcrel`: a retained `R_X86_64_PC32` in our code
   is accepted, an `R_X86_64_GOTPCREL` (9) is not;
 * `subtract_*`: the interval arithmetic of the foreign pieces;
-* `place_ok`, `place_ambiguous`, `place_missing`: a piece is placed at its
-  anchor's one symbol; an anchor naming two symbols, or none, is refused.
+* `place_ok`, `place_ambiguous`, `place_missing`, `place_local`,
+  `place_weak_anchor`: a piece is placed at its anchor's one symbol (a
+  local anchor at the local symbol); an anchor naming two symbols, or
+  none, or a weak symbol of the unit, is refused;
+* `symtype_object`, `symtype_func`: our winning symbols have the ELF type
+  the unit declares (`STT_OBJECT`, `STT_FUNC`);
+* `boundary_fixture`, `boundary_alias`, `boundary_envret`,
+  `boundary_exec`: two externals at one address, an external at the
+  environment's return label, or one at a non-executable address, are
+  refused (`X64.Boundary`'s `extInj`, `extRet`);
+* `segment_in_code`: a loadable data segment in the code range is refused;
+* `entry_checks`, `entry_ours`, `entry_data`: the entry point is the
+  startup symbol, not in our pieces, and executable.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -75,10 +88,10 @@ def missingListing : String := listingOf [callLine, retLine]
 def longListing : String := listingOf [callLine, loadLine, "  40100c:\tc3 90 \tret"]
 
 /-- The addresses `disasmErrors` reports for a listing of the fixture. -/
-def disasmAt (listing : String) : List Nat := (disasmErrors fixtureL listing).map (·.1)
+def disasmAt (listing : String) : List Nat := (disasmErrors fixtureL image listing).map (·.1)
 
 theorem disasm_fixture : True := by
-  run_tac expectEq (disasmErrors fixtureL okListing) []
+  run_tac expectEq (disasmErrors fixtureL image okListing) []
   trivial
 
 theorem disasm_wrong_mnem : True := by
@@ -94,11 +107,28 @@ theorem disasm_wrong_target : True := by
   trivial
 
 theorem disasm_missing : True := by
-  run_tac expectEq (disasmErrors fixtureL missingListing) [(0x401005, "objdump starts no instruction here")]
+  run_tac expectEq (disasmErrors fixtureL image missingListing) [(0x401005, "objdump starts no instruction here")]
   trivial
 
 theorem disasm_long : True := by
   run_tac expectEq (disasmAt longListing) [0x40100c]
+  trivial
+
+/-- An executable section that is not allocated (so not in the image),
+listed by `objdump` at the address of our `ret`: its row is not read. -/
+def otherSectionListing : String :=
+  okListing ++ "\nDisassembly of section .debug_x:\n\n0000000000401000 <.debug_x>:\n  40100c:\t90 \tnop\n"
+
+theorem disasm_other_section : True := by
+  run_tac expectEq (disasmErrors fixtureL image otherSectionListing) []
+  trivial
+
+/-- `objdump` reads `ret` from a byte `c2`, not the image's `c3`: it read
+other bytes than the ones checked. -/
+def wrongBytesListing : String := listingOf [callLine, loadLine, "  40100c:\tc2 \tret"]
+
+theorem disasm_wrong_bytes : True := by
+  run_tac expectEq (disasmAt wrongBytesListing) [0x40100c]
   trivial
 
 /-! ### Retained relocations -/
@@ -147,6 +177,9 @@ theorem subtract_nested : subtract 0 100 [(0, 50), (10, 20)] = [(50, 100)] := by
 def symAt (name : String) (v : Nat) : Elf.Symbol :=
   { index := 1, name, value := v, size := 0, bind := 1, type := 2, shndx := 1 }
 
+/-- A local symbol. -/
+def symLocal (name : String) (v : Nat) : Elf.Symbol := { symAt name v with bind := 0, type := 1 }
+
 def placed (syms : List Elf.Symbol) : Option (List Nat) :=
   ((place syms ImageUnits.aux).map fun c => c.pieces.map (·.base)).toOption
 
@@ -157,15 +190,136 @@ def placeProblem (syms : List Elf.Symbol) : Bool × Bool :=
   | _ => (false, false)
 
 theorem place_ok : True := by
-  run_tac expectEq (placed [symAt "aux" 0x401020, symAt "tally" 0x403010]) (some [0x401020, 0x403010])
+  run_tac expectEq (placed [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]) (some [0x401020, 0x403010])
   trivial
 
 theorem place_ambiguous : True := by
-  run_tac expectEq (placeProblem [symAt "aux" 0x401020, symAt "aux" 0x401030, symAt "tally" 0x403010]) (true, false)
+  run_tac expectEq (placeProblem [symAt "aux" 0x401020, symAt "aux" 0x401030, symLocal "aux_data" 0x403010]) (true, false)
   trivial
 
 theorem place_missing : True := by
   run_tac expectEq (placeProblem [symAt "aux" 0x401020]) (false, true)
+  trivial
+
+/-- A local anchor is placed by the local symbol of its name, not by a
+global one (another component's). -/
+theorem place_local : True := by
+  run_tac expectEq (placed [symAt "aux" 0x401020, symAt "aux_data" 0x403100, symLocal "aux_data" 0x403010]) (some [0x401020, 0x403010])
+  trivial
+
+/-- `aux` with its `.data` piece placed by the weak `tally` (PR 18's first
+review): if `tally` loses to a strong foreign definition, the image's
+`tally` is the winner's, so a weak symbol is no anchor. -/
+def weakAnchored : CompiledUnit :=
+  { ImageUnits.aux with
+    pieces := [{ kind := .text, dirs := [⟨.label "aux", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+      { kind := .data, dirs := [⟨.label "tally", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩] }] }
+
+def weakAnchorRefused : Bool :=
+  match place [symAt "aux" 0x401020, symAt "tally" 0x403100] weakAnchored with
+  | .error (.anchorWeak _ "tally") => true
+  | _ => false
+
+theorem place_weak_anchor : True := by
+  run_tac expectEq weakAnchorRefused true
+  trivial
+
+/-! ### Our symbols' ELF types -/
+
+def auxPlaced (syms : List Elf.Symbol) : List Component :=
+  match place syms ImageUnits.aux with
+  | .ok c => [c]
+  | .error _ => []
+
+def auxSyms (tallyType tallyAt : Nat) : List Elf.Symbol :=
+  [symAt "aux" 0x401020, symLocal "aux_data" 0x403010,
+    { symAt "tally" tallyAt with bind := 2, type := tallyType }]
+
+/-- `tally` (an object) as `STT_OBJECT` passes; as `STT_NOTYPE` it does
+not; a `tally` elsewhere (a foreign winner) is not ours. -/
+theorem symtype_object : True := by
+  run_tac expectEq (symTypeProblems (auxSyms 1 0x403010) (auxPlaced (auxSyms 1 0x403010))) []
+  run_tac expectEq (symTypeProblems (auxSyms 0 0x403010) (auxPlaced (auxSyms 0 0x403010))) [.symType "tally" 0]
+  run_tac expectEq (symTypeProblems (auxSyms 0 0x403100) (auxPlaced (auxSyms 0 0x403100))) []
+  trivial
+
+/-- `aux` (a function) as `STT_OBJECT` does not pass. -/
+def auxAsObject : List Elf.Symbol := [{ symAt "aux" 0x401020 with type := 1 }, symLocal "aux_data" 0x403010]
+
+theorem symtype_func : True := by
+  run_tac expectEq (symTypeProblems auxAsObject (auxPlaced auxAsObject)) [.symType "aux" 1]
+  trivial
+
+/-! ### The boundary's addresses -/
+
+theorem boundary_fixture : True := by
+  run_tac expectEq (boundaryProblems fixtureL image) []
+  trivial
+
+/-- A foreign library with `helper2`, an alias of `helper`: two externals
+at one address (`X64.Boundary.extInj`). -/
+def libcAlias : Component :=
+  { libc with
+    pieces := [opaquePiece .text 0x401010 16 [("helper", 0), ("helper2", 0), (envRetL, 8)]]
+    defs := libc.defs ++ [{ name := "helper2", size := 8, arity := some 1 }] }
+
+def aliasL : Linked := match link [unitA, libcAlias] envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+def boundaryNames (L : Linked) : List Label :=
+  (boundaryProblems L image).filterMap fun | .boundary g _ => some g | _ => none
+
+theorem boundary_alias : True := by
+  run_tac expectEq (aliasL.externs.map (·.1)) ["helper", "helper2"]
+  run_tac expectEq (boundaryNames aliasL) ["helper", "helper2"]
+  trivial
+
+/-- The environment's return label declared as an external
+(`X64.Boundary.extRet`). -/
+theorem boundary_envret : True := by
+  run_tac expectEq (boundaryNames { fixtureL with externs := [("helper", 1), (envRetL, 0)] }) [envRetL]
+  trivial
+
+/-- An external at a label of `.rodata`: not executable. -/
+theorem boundary_exec : True := by
+  run_tac expectEq (boundaryNames { fixtureL with externs := [("helper", 1), ("msg", 0)] }) ["msg"]
+  trivial
+
+/-! ### Segments in the code range -/
+
+def seg (i flags vaddr memsz : Nat) : Elf.Segment :=
+  { index := i, type := 1, flags, offset := vaddr % 4096, vaddr, filesz := 0, memsz, align := 0x1000 }
+
+def segsFile (segs : List Elf.Segment) : Elf.File := { relocFile 1 with segments := segs }
+
+/-- The fixture's code range is `[0x401000, 0x401020)`: a data segment on
+its page is reported, an executable one or one past it is not. -/
+theorem segment_in_code : True := by
+  run_tac expectEq (segmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 6 0x403000 8]) fixtureL) []
+  run_tac expectEq (segmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 4 0x401018 4]) fixtureL) [.segmentInCode 1]
+  trivial
+
+/-! ### The entry point -/
+
+def startSym (v : Nat) : Elf.Symbol := symAt "_start" v
+
+/-- The fixture's foreign code is at `0x401010`; our `main` at `0x401000`;
+`counter` (data) at `0x403000`. -/
+theorem entry_checks : True := by
+  run_tac expectEq (entryProblems [startSym 0x401010] image fixtureL 0x401010 (some "_start")).length 0
+  run_tac expectEq (entryProblems [startSym 0x401010] image fixtureL 0x401018 none).length 0
+  run_tac expectEq (entryProblems [startSym 0x401010] image fixtureL 0x401018 (some "_start")).length 1
+  run_tac expectEq (entryProblems [] image fixtureL 0x401010 (some "_start")).length 1
+  trivial
+
+theorem entry_ours : True := by
+  run_tac expectEq (entryProblems [startSym 0x401000] image fixtureL 0x401000 (some "_start")).length 1
+  trivial
+
+/-- At `counter`: not executable, and in our pieces. -/
+theorem entry_data : True := by
+  run_tac expectEq (entryProblems [startSym 0x403000] image fixtureL 0x403000 (some "_start")).length 2
   trivial
 
 end VerifiedCC.Target.ImageTests

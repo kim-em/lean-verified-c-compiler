@@ -192,6 +192,14 @@ theorem check_unmapped_piece :
     check fixtureL { image with sections := [textS, rodataS, dataS] } = [.piece 0x404000, .data 0x404000] := by
   decide +kernel
 
+/-- `.text` cut short at `0x401018`: the end of the foreign code piece
+`[0x401010, 0x401020)` is in no section (the coverage is checked by
+interval, not byte by byte; PR 18's first review). -/
+theorem check_uncovered_code :
+    check fixtureL { image with sections := [{ textS with size := 0x18 }, rodataS, dataS, bssS] } =
+      [.piece 0x401010] := by
+  decide +kernel
+
 /-- A data section inside the code range: outside the model's `.data`, and
 the code range is mapped as data. -/
 theorem check_code_mapped :

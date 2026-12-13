@@ -8,6 +8,13 @@ usage: corrupt.py IN OUT KIND ARG...
   overlap A B       move the segment holding section B onto the last page of
                     the segment holding section A
   truncate N        keep the first N bytes
+  entry SYM         set the entry point e_entry to the value of SYM
+  symtype SYM T     set the ELF type of the symbol SYM to T
+  symshndx SYM N    set the section index of the symbol SYM to N
+  segflags SECTION F  set the flags of the loadable segment holding SECTION to F
+  segvaddr SECTION D  add D to p_vaddr of the loadable segment holding SECTION
+  segalign SECTION A  set p_align of the loadable segment holding SECTION to A
+  relinfo RELA SECTION  make the relocation section RELA apply to SECTION (sh_info)
 """
 import struct
 import sys
@@ -30,6 +37,10 @@ def sections(b):
 
 def section(b, name):
     return next(h for h in sections(b) if h["name"] == name)
+
+
+def section_index(b, name):
+    return next(i for i, h in enumerate(sections(b)) if h["name"] == name)
 
 
 def symbol(b, name):
@@ -83,6 +94,28 @@ def main():
         struct.pack_into("<QQ", b, o + 16, new, new)
     elif kind == "truncate":
         del b[int(args[0]):]
+    elif kind == "entry":
+        o = symbol(b, args[0])
+        value, = struct.unpack_from("<Q", b, o + 8)
+        struct.pack_into("<Q", b, 24, value)
+    elif kind == "symtype":
+        o = symbol(b, args[0])
+        b[o + 4] = (b[o + 4] & 0xF0) | int(args[1], 0)
+    elif kind == "symshndx":
+        o = symbol(b, args[0])
+        struct.pack_into("<H", b, o + 6, int(args[1], 0))
+    elif kind == "segflags":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<I", b, o + 4, int(args[1], 0))
+    elif kind == "segvaddr":
+        o, _, _, vaddr, _ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<QQ", b, o + 16, vaddr + int(args[1], 0), vaddr + int(args[1], 0))
+    elif kind == "segalign":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<Q", b, o + 48, int(args[1], 0))
+    elif kind == "relinfo":
+        h = section(b, args[0])
+        struct.pack_into("<I", b, h["o"] + 44, section_index(b, args[1]))
     else:
         raise SystemExit(f"unknown corruption {kind}")
     open(dst, "wb").write(b)

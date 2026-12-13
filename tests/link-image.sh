@@ -13,8 +13,9 @@ cc="$root/.lake/build/bin/lean-cc"
 src="$root/tests/link-image"
 out="$root/tests/out/link-image"
 rm -rf "$out"; mkdir -p "$out"
+nfail=0
 pass() { echo "PASS link-image: $1"; }
-fail() { echo "FAIL link-image: $1"; }
+fail() { echo "FAIL link-image: $1"; nfail=$((nfail + 1)); }
 check() { "$cc" --check-image="$1" --unit=demo --unit=aux --foreign=helper:1 "${@:2}"; }
 
 "$cc" --emit-unit=demo -o "$out/demo.s" && "$cc" --emit-unit=aux -o "$out/aux.s" \
@@ -23,12 +24,20 @@ check() { "$cc" --check-image="$1" --unit=demo --unit=aux --foreign=helper:1 "${
 as "$src/start.s" -o "$out/start.o" && as "$out/demo.s" -o "$out/demo.o" && as "$out/aux.s" -o "$out/aux.o" \
   && as "$out/demoPlt.s" -o "$out/demoPlt.o" \
   && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/helper.c" -o "$out/helper.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/tally.c" -o "$out/tally.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/alias.c" -o "$out/alias.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/big.c" -o "$out/big.o" \
   || fail "assemble and compile"
 ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/a.out" \
   || fail "ld --emit-relocs"
 ld -static "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/norelocs" || fail "ld"
 ld -static -s "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/stripped" || fail "ld -s"
 ld -static --emit-relocs "$out/start.o" "$out/demoPlt.o" "$out/aux.o" "$out/helper.o" -o "$out/plt" || fail "ld (plt)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" "$out/tally.o" -o "$out/tally" \
+  || fail "ld (tally)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/alias.o" -o "$out/alias" || fail "ld (alias)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" "$out/big.o" -o "$out/big" \
+  || fail "ld (big)"
 
 if check "$out/a.out" 2>"$out/err"; then pass "the linked image (relocations kept) passes"
 else fail "the linked image must pass: $(head -5 "$out/err")"; fi
@@ -36,6 +45,14 @@ if check "$out/norelocs" 2>"$out/err"; then pass "the linked image without reloc
 else fail "the image without relocations must pass: $(head -5 "$out/err")"; fi
 "$out/a.out"; rc=$?
 [ "$rc" -lt 128 ] && pass "the linked image runs (exit $rc)" || fail "the linked image crashed ($rc)"
+# The weak `tally` of `aux` loses to tally.c's strong one; the piece is
+# placed by its local anchor, so the image still matches (PR 18's first review).
+if check "$out/tally" 2>"$out/err"; then pass "a weak definition of ours that loses to a foreign one passes"
+else fail "the image with a foreign tally must pass: $(head -5 "$out/err")"; fi
+# A 4 GiB foreign .bss: checked by interval, not byte by byte.
+if timeout 120 "$cc" --check-image="$out/big" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
+  pass "a large foreign .bss passes (checked by interval)"
+else fail "the image with a large .bss must pass quickly: $(head -5 "$out/err")"; fi
 
 # Must be rejected: name, the problem's text, then the lean-cc arguments.
 reject() {
@@ -44,7 +61,11 @@ reject() {
   elif grep -qF -- "$want" "$out/err"; then pass "$name: rejected ($want)"
   else fail "$name: wrong reason: $(head -3 "$out/err")"; fi
 }
-corrupt() { python3 -I "$src/corrupt.py" "$out/a.out" "$out/$1" "${@:2}"; }
+# A fixture that cannot be generated is a failure, not a skipped case.
+corrupt() {
+  python3 -I "$src/corrupt.py" "$out/a.out" "$out/$1" "${@:2}" 2>"$out/corrupt-err" \
+    || { fail "fixture $1 ($2): corrupt.py failed: $(head -3 "$out/corrupt-err")"; return 1; }
+}
 
 corrupt code1 code main 6 && reject "flipped byte in our call" "image: VerifiedCC.Target.LinkCheck.ImageError.code" check "$out/code1"
 reject "flipped byte in our call (the decoder)" "decoder at 0x" check "$out/code1"
@@ -59,7 +80,17 @@ corrupt sym2 symval helper 1 && reject "wrong value of the foreign symbol helper
 corrupt sym3 symval main 4 && reject "wrong value of the anchor main" "LinkError.layout" check "$out/sym3"
 corrupt ovl overlap .rodata .data && reject "overlapping segments" "overlap" check "$out/ovl"
 corrupt segw segw .rodata && reject "writable .rodata (segment)" 'ImageError.outside ".rodata"' check "$out/segw"
-corrupt secw secw .rodata && reject "writable .rodata (section flag)" 'ImageError.outside ".rodata"' check "$out/secw"
+corrupt secw secw .rodata && reject "writable .rodata (section flag) in a read-only segment" "SHF_WRITE, but its segment" check "$out/secw"
+corrupt segnx segflags .text 4 && reject ".text in a segment without PF_X" "SHF_EXECINSTR, but its segment" check "$out/segnx"
+corrupt segnr segflags .rodata 0 && reject ".rodata in a segment without PF_R" "is not readable (PF_R)" check "$out/segnr"
+corrupt segpg segvaddr .rodata 16 && reject "segment address and offset in different page offsets" "modulo the page size" check "$out/segpg"
+corrupt segal segalign .data 3 && reject "p_align not a power of two" "is not a power of two" check "$out/segal"
+corrupt ent1 entry counter && reject "entry point in .data" "is not in an executable section" check "$out/ent1"
+corrupt ent2 entry main && reject "entry point in our code" "is in our units' pieces" check "$out/ent2"
+corrupt ent3 entry helper && reject "entry point not the startup symbol" "is not the startup symbol _start" check "$out/ent3"
+corrupt styp symtype counter 0 && reject "our object counter as STT_NOTYPE" "our symbol counter has ELF type 0" check "$out/styp"
+corrupt shx symshndx limit 999 && reject "a symbol's section index past the table" "names no section" check "$out/shx"
+corrupt rinfo relinfo .rela.text .comment && reject "a relocation applying to another section than its address's" "is not in its section" check "$out/rinfo"
 corrupt textw segw .text && reject "writable .text" 'ImageError.writeExec ".text"' check "$out/textw"
 corrupt trunc truncate 1000 && reject "truncated file" "end beyond the file" check "$out/trunc"
 reject "stripped image" "no symbol table" check "$out/stripped"
@@ -67,8 +98,22 @@ reject "undeclared foreign function" 'LinkError.noArity "helper"' "$cc" --check-
 reject "call helper@PLT (a relocation modifier)" 'LinkError.modifier' "$cc" --check-image="$out/plt" --unit=demoPlt --unit=aux --foreign=helper:1
 reject "declared foreign function the image lacks" "declared foreign function nosuch" check "$out/a.out" --foreign=nosuch:0
 printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
-reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn"
-reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c"
+reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
+reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
+reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
+  "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1
+# Without a --unit the comparisons would be vacuous: refused unless
+# --loader-only asks for the loader's view alone (PR 18's first review).
+reject "no --unit, no --loader-only" "needs a --unit" "$cc" --check-image="$out/code1"
+if "$cc" --check-image="$out/code1" --loader-only 2>"$out/err"; then pass "--loader-only checks the loader's view alone"
+else fail "--loader-only on a well-formed image must pass: $(head -3 "$out/err")"; fi
+# The modes are selected by the first argument only: an option's value
+# that looks like a mode is a value (PR 18's first review).
+printf '\t.text\n' > "$out/empty.s"
+rm -f "$out/--emit-unit=demo"
+if (cd "$out" && "$cc" -c empty.s -o --emit-unit=demo 2>"$out/err") && [ -f "$out/--emit-unit=demo" ]; then
+  pass "-o --emit-unit=demo names an output file, not a mode"
+else fail "-c empty.s -o --emit-unit=demo must compile: $(head -3 "$out/err")"; fi
 
 # The independent disassembler must agree with the model: a wrong listing
 # (one instruction's mnemonic, an operand, a branch target, an instruction
@@ -79,7 +124,10 @@ reject "objdump: wrong register" "independent disassembler at" fake 's/,%rax  /,
 reject "objdump: wrong branch target" "independent disassembler at" fake 's/call   \([0-9a-f]*\) <aux>/call   401021 <aux>/'
 reject "objdump: an instruction missing" "objdump starts no instruction here" fake '/<aux>$/d'
 reject "objdump: a boundary moved" "objdump reads" fake 's/^\(  [0-9a-f]*:\)\tc3 \( *\tret\)/\1\tc3 00\2/'
+reject "objdump: other bytes than the image's" "not the image's" fake 's/^\(  [0-9a-f]*:\)\tc3 \( *\tret\)/\1\tc2\2/'
 reject "objdump: none" "cannot run" check "$out/a.out" --objdump=/nonexistent/objdump
 if FAKE_OBJDUMP_SED='s/x/x/' check "$out/a.out" --objdump="$src/fake-objdump.sh" 2>"$out/err"; then
   pass "objdump through the wrapper unchanged: passes"
 else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
+
+[ "$nfail" -eq 0 ]
