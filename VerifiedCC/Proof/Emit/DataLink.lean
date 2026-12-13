@@ -960,7 +960,7 @@ theorem link_multi {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.
   unfold Link.link at h
   have he := key _ _ _ h
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  have hm := he.1.1.1.1.1
+  have hm := he.1.1.1.1.1.1
   rw [List.filterMap_eq_nil_iff] at hm
   have := hm l (List.mem_eraseDups.mpr hl)
   revert this; split

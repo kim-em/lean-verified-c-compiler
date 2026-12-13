@@ -64,7 +64,11 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
 * `fixture_loaded` (PR 10's first review): the fixture is loaded
   (`LinkLoaded`) for a concrete initial state, the stack and the image's
   data sections mapped (`ldMem`), so the loader assumption of a linked
-  program with data is satisfiable.
+  program with data is satisfiable;
+* `writable_outside_rodata`, `writable_in_rodata_rejected`,
+  `writable_foreign_rodata_rejected`, `writable_foreign_unchecked` (lane
+  E6): an object our unit may modify links in `.data` or `.bss`, and
+  overlapping `.rodata` (ours or a foreign definition) is a link error.
 -/
 
 namespace VerifiedCC.Target.LinkTests
@@ -676,5 +680,37 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   · rw [hc.2.2] at hr
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
+
+/-! ### Objects our units may modify lie outside the read-only data
+
+`LinkError.readOnlyObject` (lane E6): an object our unit may modify
+(`Component.writable`) overlapping the `.rodata` hull does not link, be it
+our own `.rodata` (`msg`) or a foreign definition in `.rodata` (`table`,
+as a non-`const` declaration satisfied by a foreign read-only object);
+the fixture's `.data` and `.bss` objects link. -/
+
+/-- A foreign `.rodata` piece defining the object `table` (4 bytes),
+after our unit's `.rodata`. -/
+def libcRO : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .rodata 0x402100 4 [("table", 0)]]
+    defs := libc.defs ++ [{ name := "table", func := false, size := 4 }] }
+
+/-- Our unit, with the objects `ws` it may modify. -/
+def unitW (ws : List (Label × Nat)) : Component := { unitA with writable := ws }
+
+theorem writable_outside_rodata : errors (link [unitW [("counter", 8), ("buf", 16)], libcRO] envRetL) = [] := by
+  decide +kernel
+
+theorem writable_in_rodata_rejected : errors (link [unitW [("counter", 8), ("msg", 3)], libcRO] envRetL) = [.readOnlyObject "msg"] := by
+  decide +kernel
+
+theorem writable_foreign_rodata_rejected : errors (link [unitW [("table", 4)], libcRO] envRetL) = [.readOnlyObject "table"] := by
+  decide +kernel
+
+/-- A foreign component's entries are not checked (they are no units of
+ours). -/
+theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable := [("table", 4)] }] envRetL) = [] := by
+  decide +kernel
 
 end VerifiedCC.Target.LinkTests

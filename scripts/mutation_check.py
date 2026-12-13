@@ -2692,6 +2692,17 @@ MUTATIONS += [
          test=(EMIT_TESTS, "seven_args_unchecked")),
 ]
 
+# --- Milestone 3, lane E6: our modifiable objects lie outside the
+#     read-only data (trusted, Target/Link.lean) ---
+MUTATIONS += [
+    dict(id="link-e6-readonly-object",
+         what="link: an object our unit may modify may overlap the read-only data",
+         file=LINK,
+         hunks=[("        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none",
+                 "        if True then none")],
+         test=(LINKTESTS, "writable_in_rodata_rejected")),
+]
+
 
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")

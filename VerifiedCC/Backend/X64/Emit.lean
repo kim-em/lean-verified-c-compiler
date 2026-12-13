@@ -159,6 +159,7 @@ structure Emitted where
   sections : List ObjSection
   defs : List Link.SymDef
   frames : List (String × Bridge.FrameLayout)
+  writable : List (String × Nat) := []
 
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
   let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fi f (alloc f))
@@ -195,7 +196,8 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       { name := g.name.name, func := false, size := g.size })
   { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms }
     sections := model, defs
-    frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f)) }
+    frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
+    writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size) }
 
 /-! ### The checks emission's correctness relies on -/
 
@@ -250,7 +252,8 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
     if unitChecks u e.sections then
-      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
+      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames,
+            tag := o.unitTag, writable := e.writable }
     else
       .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters)")
   else

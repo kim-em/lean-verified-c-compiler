@@ -51,6 +51,10 @@ structure Obj where
   /-- The unit's tag (`Opts.unitTag`): its internal symbols are labelled
   `tag.name`. -/
   tag : String
+  /-- The objects the unit defines or declares that are not read-only
+  (`Lc.Global.readOnly`), by label, with their sizes: the link keeps them
+  out of the read-only data (`Link.Component.writable`). -/
+  writable : List (String × Nat) := []
 
 /-- The compiled unit as a link component, its sections placed at
 `bases` (one per section, in order). -/
@@ -59,5 +63,6 @@ def Obj.component (o : Obj) (bases : List Nat) : Link.Component where
   pieces := (o.sections.zip bases).map fun (s, b) =>
     { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
   defs := o.defs
+  writable := o.writable
 
 end VerifiedCC.Backend.X64
