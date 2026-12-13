@@ -11,3 +11,4 @@
 Main.Theorems VerifiedCC.Main.compile_refines VerifiedCC.Main.RefinesStatement
 Main.Theorems VerifiedCC.Main.compile_no_stuck VerifiedCC.Main.NoStuckStatement
 Main.Theorems VerifiedCC.Main.compile_safe VerifiedCC.Main.SafeStatement
+Main.Theorems VerifiedCC.Main.compile_total VerifiedCC.Main.TotalIntakeStatement

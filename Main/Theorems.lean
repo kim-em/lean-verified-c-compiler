@@ -6,6 +6,7 @@ import Main.StartMem
 import Main.StartBlocks
 import Main.DataImage
 import VerifiedCC.Proof.Progress.Main
+import Main.Total
 
 /-!
 # The milestone-3 theorems, proved
@@ -37,5 +38,10 @@ theorem compile_no_stuck : NoStuckStatement := chain.noStuck (ProgressStatement.
 
 /-- **The safe-program corollary.** -/
 theorem compile_safe : SafeStatement := safe_of_refines compile_refines
+
+/-- **Theorem 1 (totality) for the intake**: every unit of the intake
+within the first slice's implementation limits (`Bounds1`, `Names1`)
+compiles, for every unit tag the asm library accepts. -/
+theorem compile_total : TotalIntakeStatement := total_intake
 
 end VerifiedCC.Main
