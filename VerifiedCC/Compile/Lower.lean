@@ -233,19 +233,31 @@ def convFresh (t : Sty) (v : AExpr) : LM AExpr := do
   | .int w' s' => setFresh ⟨.int w' s', .conv e⟩
   | .ptr => fail "an integer conversion to a pointer type"
 
+/-- `o`, or `-o` in a fresh temporary for a subtraction. -/
+def negIf (o : Temp .offset) : Bool → LM (Temp .offset)
+  | false => pure o
+  | true => do
+    let o' ← fresh .offset
+    emitI (.set o' (.un .neg (.temp o)))
+    pure o'
+
 /-- `p + k * scale` (or `p - k * scale`) into a fresh temporary. -/
 def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Expr .ptr) := do
   let ⟨_, _, ek⟩ ← asInt k
   let o ← fresh .offset
   emitI (.set o (.conv ek))
-  let o' ← if sub then do
-      let o' ← fresh .offset
-      emitI (.set o' (.un .neg (.temp o)))
-      pure o'
-    else pure o
+  let o' ← negIf o sub
   let x ← fresh .ptr
   emitI (.ptrAdd x p (.temp o') scale)
   pure (.temp x)
+
+/-- The address `off` bytes into the object at `base`: `base` itself, or
+a fresh temporary. -/
+def offsetAddr (base : Expr .ptr) (off : Nat) : LM (Expr .ptr) :=
+  if off = 0 then pure base else do
+    let x ← fresh .ptr
+    emitI (.ptrAdd x base (constOf .b64 true off) 1)
+    pure (Expr.temp x)
 
 /-! ### Expressions -/
 
@@ -521,12 +533,8 @@ def zeroStores (base : Expr .ptr) (es : Nat) (off : Nat) : Nat → LM (List Lc.S
     let w ← match bitsOf (8 * es) with
       | some w => pure w
       | none => fail "zero initialisation of an element of an unsupported size"
-    let addr ← if off = 0 then pure base else do
-      let x ← fresh .ptr
-      emitI (.ptrAdd x base (constOf .b64 true off) 1)
-      pure (Expr.temp x)
+    let addr ← offsetAddr base off
     emitI (.store addr (constOf w false 0) 1)
-    let _ := addr
     zeroStores base es (off + es) n
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
@@ -539,10 +547,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
     let al ← alignOfQ X.E.T sty
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e))
-      let addr ← if off = 0 then pure (Expr.slot s) else do
-        let p ← fresh .ptr
-        emitI (.ptrAdd p (.slot s) (constOf .b64 true off) 1)
-        pure (Expr.temp p)
+      let addr ← offsetAddr (.slot s) off
       emitI (.store addr v al)
     pure st
   | .zero path => do
@@ -557,10 +562,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
         | some es => pure (1, es)
         | none => fail "zero initialisation of an unsupported type"
     let (st, _) ← sub do
-      let base ← if off = 0 then pure (Expr.slot s) else do
-        let p ← fresh .ptr
-        emitI (.ptrAdd p (.slot s) (constOf .b64 true off) 1)
-        pure (Expr.temp p)
+      let base ← offsetAddr (.slot s) off
       let stores ← zeroStores base es 0 n
       stores.forM emit
     pure st

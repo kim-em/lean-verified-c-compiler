@@ -78,3 +78,6 @@ import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Proof.Lower.Monad
+import VerifiedCC.Proof.Lower.Expr

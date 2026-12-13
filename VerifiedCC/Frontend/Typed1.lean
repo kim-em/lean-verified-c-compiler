@@ -1,0 +1,242 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Frontend.Slice1
+import VerifiedCC.C.Step
+
+/-!
+# `Typed1`: the typing facts the first slice's lowering uses
+
+`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: until the
+frontend's `WellTyped` judgement exists (lean-c-frontend milestones 5
+and 6), the totality of the lowering is proved from this decidable
+predicate on the AST, which states exactly the typing facts the lowering
+relies on; later `WellTyped p → Typed1 p` is proved, and `Typed1`
+disappears from the premises. It is about the AST only, never about the
+lowering's result.
+
+The facts, all at the first slice's types (`Slice1.Ty`: `int` and
+pointers; `QualType.slice?`):
+
+* every variable a function uses is one of its parameters or locals
+  (`local`), or a symbol the unit declares (`global`);
+* every operator's operands and result have the types its node
+  prescribes (`docs/AST.md` of the frontend): `int` for the `int`
+  operators in `int` arithmetic, pointers for pointer arithmetic and
+  comparison, the left operand's type for an assignment's right operand
+  and result, the function type's parameter types for a call's arguments
+  and its result type for the call;
+* an lvalue conversion, `&`, an assignment or an increment is applied to
+  a designator (a variable or `*e`); a call is to a named function;
+* an expression used for its value has a value (a slice type, not
+  `void`);
+* an initialisation names an object of the function and initialises a
+  subobject that exists with a value of the subobject's type; every block
+  names objects of the function;
+* `return e` returns a value of the function's result type, `return;`
+  occurs in a `void` function;
+* each parameter and each local has an object type of the slice, and
+  their names are distinct; each local is an object of at most one
+  block and no parameter is (so that the lowering's slots are each bound
+  once).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Frontend.Typed1
+
+open LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.Frontend.Slice1 (Ty QualType.slice? QualType.object? isVoidTy)
+
+/-- The context of a function body: the target, the unit, and the types
+of the function's objects. -/
+structure Ctx where
+  T : Target := Target.x86_64_linux
+  P : Program
+  vars : List LocalVar
+
+/-- The type of the object `x` of the function. -/
+def Ctx.varTy (X : Ctx) (x : String) : Option QualType := (X.vars.find? (·.name == x)).map (·.type)
+
+/-- The slice type of an expression. -/
+def tyOf (e : Expr) : Option Ty := QualType.slice? e.ty
+
+/-- `e` has the slice type `int`. -/
+def isInt (e : Expr) : Bool := tyOf e == some .int
+
+/-- `e` has a slice pointer type. -/
+def isPtr (e : Expr) : Bool :=
+  match tyOf e with
+  | some (.ptr _) => true
+  | _ => false
+
+/-- `e` has a slice type (it has a value that is a scalar). -/
+def isScalar (e : Expr) : Bool := (tyOf e).isSome
+
+def qIsInt (q : QualType) : Bool := QualType.slice? q == some .int
+
+def qIsPtr (q : QualType) : Bool :=
+  match QualType.slice? q with
+  | some (.ptr _) => true
+  | _ => false
+
+/-- The arithmetic of `int`. -/
+def intArith : ArithKind → Bool
+  | .signed 32 => true
+  | _ => false
+
+/-- The integer conversion kinds. -/
+def intConv : ConvKind → Bool
+  | .intPromotion | .usualArith | .defaultArgPromotion | .assign | .cast => true
+  | _ => false
+
+/-- A function type of the slice: its parameters and result slice types
+(or `void`). -/
+def funTypeOk (f : FunType) : Bool :=
+  f.params.all (fun q => (QualType.slice? q).isSome) && ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
+
+/-- The result type of a function type, as an expression's: the call has
+it. -/
+def retMatches (f : FunType) (ty : QualType) : Bool :=
+  QualType.slice? f.ret == QualType.slice? ty && isVoidTy f.ret == isVoidTy ty
+
+mutual
+/-- The typing facts of an expression (the node at its type). -/
+def expr (X : Ctx) : Expr → Bool
+  | .mk node ty _ _ => node' X ty node
+
+def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
+  | .intConst _ => qIsInt ty
+  | .conv .lvalue e => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
+  | .conv .arrayDecay e => lvalue X e && qIsPtr ty
+  | .conv .toVoid e => expr X e && isVoidTy ty
+  | .conv .nullToPointer e => expr X e && qIsPtr ty
+  | .conv .pointerToPointer e => expr X e && isPtr e && qIsPtr ty
+  | .conv k e => intConv k && expr X e &&
+      ((isInt e && qIsInt ty) || (isPtr e && qIsPtr ty && QualType.slice? ty == tyOf e))
+  | .unary _ k e => intArith k && expr X e && isInt e && qIsInt ty
+  | .logNot e => expr X e && isScalar e && qIsInt ty
+  | .arith _ k a b => intArith k && expr X a && expr X b && isInt a && isInt b && qIsInt ty
+  | .cmp _ .pointer a b => expr X a && expr X b && isPtr a && isPtr b && qIsInt ty
+  | .cmp _ k a b => (match k with | .signed 32 => true | _ => false) && expr X a && expr X b &&
+      isInt a && isInt b && qIsInt ty
+  | .ptrAdd p i _ _ => expr X p && expr X i && isPtr p && isInt i && qIsPtr ty
+  | .logAnd a b | .logOr a b => expr X a && expr X b && isScalar a && isScalar b && qIsInt ty
+  | .cond c a b => expr X c && isScalar c && expr X a && expr X b &&
+      (isVoidTy ty || (QualType.slice? ty).isSome && tyOf a == QualType.slice? ty && tyOf b == QualType.slice? ty)
+  | .comma a b => expr X a && expr X b &&
+      (isVoidTy ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
+  | .addrOf e => lvalue X e && qIsPtr ty
+  | .assign l r => lvalue X l && isScalar l && expr X r && tyOf r == tyOf l && QualType.slice? ty == tyOf l
+  | .compoundAssign _ k l r ct _ _ => intArith k && lvalue X l && isInt l && expr X r && isInt r &&
+      qIsInt ct && qIsInt ty
+  | .ptrCompoundAssign l i _ _ => lvalue X l && isPtr l && expr X i && isInt i && QualType.slice? ty == tyOf l
+  | .incDec _ _ l k ct => intArith k && lvalue X l && isInt l && qIsInt ct && qIsInt ty
+  | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l
+  | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
+      argList X args.toList fty.params
+  | _ => false
+
+/-- A designator the lowering takes the address of. -/
+def lvalue (X : Ctx) : Expr → Bool
+  | .mk (.var (.local x)) _ _ _ => (X.varTy x).isSome
+  | .mk (.var (.global s)) _ _ _ => (C.declLinkage X.P s).isSome
+  | .mk (.deref e) _ _ _ => expr X e && isPtr e
+  | _ => false
+
+/-- The callee of a call: a named function the unit declares. -/
+def callee (X : Ctx) : Expr → Bool
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => (C.declLinkage X.P f).isSome
+  | _ => false
+
+/-- The arguments of a call, each of its parameter's type. -/
+def argList (X : Ctx) : List Expr → List QualType → Bool
+  | [], [] => true
+  | e :: es, q :: qs => expr X e && tyOf e == QualType.slice? q && (QualType.slice? q).isSome && argList X es qs
+  | _, _ => false
+end
+
+/-- An initialisation step of the object of type `ty`: the subobject
+exists (`C.subobject`), and a store stores a value of its type; a zero
+initialisation zeroes a scalar or an array of scalars. -/
+def initStep (X : Ctx) (ty : QualType) : InitStep → Bool
+  | .store path e => match C.subobject X.T ty path.toList with
+    | some (_, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty
+    | none => false
+  | .zero path => match C.subobject X.T ty path.toList with
+    | some (_, sty) => (QualType.object? sty).isSome
+    | none => false
+  | .string _ _ _ => false
+
+mutual
+/-- The typing facts of a statement of a function with result type `ret`. -/
+def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
+  | .expr e => expr X e
+  | .init x steps => match X.varTy x with
+    | some ty => steps.toList.all (initStep X ty)
+    | none => false
+  | .block xs body => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body
+  | .ite c t e => expr X c && isScalar c && stmt X ret t && stmt X ret e
+  | .while c b => expr X c && isScalar c && stmt X ret b
+  | .ret (some e) => expr X e && (QualType.slice? ret).isSome && tyOf e == QualType.slice? ret
+  | .ret none => isVoidTy ret
+  | .null => true
+  | _ => false
+
+def stmts (X : Ctx) (ret : QualType) : Array Stmt → Bool
+  | ⟨ss⟩ => stmtList X ret ss
+
+def stmtList (X : Ctx) (ret : QualType) : List Stmt → Bool
+  | [] => true
+  | s :: ss => stmt X ret s && stmtList X ret ss
+end
+
+mutual
+/-- The objects the blocks of a statement name, each occurrence. -/
+def blockVars : Stmt → List String
+  | .block xs body => xs.toList ++ blockVarsArr body
+  | .ite _ t e => blockVars t ++ blockVars e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b | .case _ _ b | .default b | .label _ b => blockVars b
+  | _ => []
+
+def blockVarsArr : Array Stmt → List String
+  | ⟨ss⟩ => blockVarsList ss
+
+def blockVarsList : List Stmt → List String
+  | [] => []
+  | s :: ss => blockVars s ++ blockVarsList ss
+end
+
+/-- The typing facts of a function definition. -/
+def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool :=
+  let vars := b.params.toList.map (·.var) ++ b.locals.toList
+  let X : Ctx := { T, P, vars }
+  (vars.map (·.name)).Nodup &&
+  vars.all (fun v => (C.sizeOf T v.type.ty).isSome && 0 < v.align) &&
+  b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome) &&
+  b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
+  funTypeOk f.type &&
+  (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
+  stmt X f.type.ret b.body
+
+/-- **`Typed1`**: the typing facts the lowering uses hold for every
+function the unit defines, and every global object has a type with a
+size. -/
+def check (p : Program) : Bool :=
+  p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).isSome) &&
+  p.functions.toList.all fun f => match f.body with
+    | some b => func Target.x86_64_linux p f b
+    | none => true
+
+end VerifiedCC.Frontend.Typed1
+
+namespace VerifiedCC.Frontend
+
+/-- **`Typed1`**, decidable: the typing facts of the first slice's
+lowering (`Typed1.check`). -/
+def Typed1 (p : LeanCFrontend.Ast.Program) : Prop := Typed1.check p = true
+
+instance (p : LeanCFrontend.Ast.Program) : Decidable (Typed1 p) := inferInstanceAs (Decidable (_ = true))
+
+end VerifiedCC.Frontend

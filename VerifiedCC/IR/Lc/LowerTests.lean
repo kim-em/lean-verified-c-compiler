@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
+import VerifiedCC.Frontend.Typed1
 import LeanCFrontend.Frontend
 
 /-!
@@ -18,7 +19,8 @@ Build-time tests, on C sources parsed and elaborated by the frontend
 * the source predicates: a unit outside the first slice or with a
   function of seven parameters is rejected with its reasons (`Slice1`,
   `Bounds1`);
-* every program of `tests/slice1/accept` lowers to a well-formed unit
+* every program of `tests/slice1/accept` satisfies `Typed1` and lowers
+  to a well-formed unit
   (`Lc.Ok`) whose symbols are the C semantics' (`C.unitSyms`), and every
   program of `tests/slice1/reject` is rejected.
 
@@ -255,6 +257,7 @@ def checkSlice1 : IO PUnit := do
       | .ok p =>
         match lower p, accept with
         | .ok u, true =>
+          unless Frontend.Typed1 p do throw (IO.userError s!"{f.path}: not Typed1")
           unless Lc.Ok u do throw (IO.userError s!"{f.path}: lowered to a unit that is not Lc.Ok")
           unless u.syms.map (fun r => (r.name, r.internal)) == cSyms p do
             throw (IO.userError s!"{f.path}: the lowered symbols are not the C semantics' symbols")
