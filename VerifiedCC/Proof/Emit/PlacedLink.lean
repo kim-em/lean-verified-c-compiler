@@ -755,4 +755,88 @@ theorem ilCode_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : I
   exact (((((ILCode.label _).append (.ofAllI (allI_prologue _ _))).append (.ofAllI (allI_jumpTo _))).append
     hb.1).append hb.2).append (ILCode.label _)
 
+/-! ## Our instructions in the image -/
+
+theorem sizeOf_take_succ : ∀ {l : List Link.SDir} {t : Nat} {c : Link.SDir}, l[t]? = some c →
+    sizeOf (l.take (t + 1)) = sizeOf (l.take t) + c.size
+  | [], _, _, h => by simp at h
+  | d :: l, 0, c, h => by simp at h; subst h; simp [sizeOf]
+  | d :: l, t + 1, c, h => by
+    simp only [List.take_succ_cons, sizeOf_cons]
+    rw [sizeOf_take_succ (l := l) (t := t) (by simpa using h)]; omega
+
+theorem sizeOf_take_le : ∀ (l : List Link.SDir) (t : Nat), sizeOf (l.take t) ≤ sizeOf l
+  | [], _ => by simp [sizeOf]
+  | d :: l, 0 => by simp [sizeOf]
+  | d :: l, t + 1 => by
+    simp only [List.take_succ_cons, sizeOf_cons]; have := sizeOf_take_le l t; omega
+
+theorem wf_high {L : Link.Linked} (h : L.wfErrors = []) : ∀ p ∈ L.pieces, p.hi ≤ 2 ^ 47 := by
+  unfold Link.Linked.wfErrors at h
+  simp only [List.append_eq_nil_iff] at h
+  have hhigh : L.pieces.all (·.hi ≤ 2 ^ 47) = true := by
+    have := h.1.1.1.1.2; revert this; split <;> simp_all
+  intro p hp; simpa using List.all_eq_true.mp hhigh p hp
+
+theorem text_hull {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp : p ∈ L.pieces)
+    (hk : p.kind = .text) : (L.hull .text).1 ≤ p.base ∧ p.hi ≤ (L.hull .text).2 := by
+  have hs : (L.ofKind .text).Pairwise PieceLe := (wf_sorted h).filter _
+  have hm : p ∈ L.ofKind .text := List.mem_filter.mpr ⟨hp, by simp [hk]⟩
+  unfold Link.Linked.hull
+  revert hs hm
+  cases L.ofKind .text with
+  | nil => intro _ hm; cases hm
+  | cons q qs =>
+    intro hs hm
+    refine ⟨?_, ?_⟩
+    · simp only [List.mem_cons] at hm
+      rcases hm with rfl | hm
+      · exact Nat.le_refl _
+      · have h3 := (List.rel_of_pairwise_cons hs hm).1
+        have h4 : q.base ≤ q.hi := Nat.le_add_right _ _
+        simp only; omega
+    · have := hi_le_last (q :: qs) q hs p hm
+      have hl : (q :: qs).getLast?.getD q = qs.getLast?.getD q := by
+        cases qs <;> simp [List.getLast?_cons_cons]
+      rw [hl] at this
+      exact this
+
+/-- The `m`-th directive of a placed function: its index, its address and
+the next one, inside its piece. -/
+theorem funcAt_dir {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi j : Nat} {un : Mx.Unit}
+    {f : Mx.Func} (h : FuncAt L os ms u fi j) (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {m : Nat}
+    {c : Link.SDir} (hc : (sized (emitFunc (optsOf os u) fi f (spillAll f)))[m]? = some c) :
+    ∃ (p : Link.Piece) (a : Nat), p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧ c ∈ p.dirs ∧
+      L.exe.program[j + m]? = some c ∧ L.exe.addrOf (j + m) = Int64.ofNat a ∧
+      L.exe.addrOf (j + m + 1) = Int64.ofNat (a + c.size) ∧ p.base ≤ a ∧ a + c.size ≤ p.hi := by
+  obtain ⟨p, pre, post, X, Y, hp, hpf, hpk, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
+  have hm : m < (sized (emitFunc (optsOf os u) fi f (spillAll f))).length := by
+    rcases Nat.lt_or_ge m (sized (emitFunc (optsOf os u) fi f (spillAll f))).length with h' | h'
+    · exact h'
+    · rw [List.getElem?_eq_none h'] at hc; cases hc
+  have hpt : p.dirs[1 + pre.length + m]? = some c := by
+    rw [hd, List.cons_append, List.cons_append]
+    have := getElem?_mid [] (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre)
+      (sized (emitFunc (optsOf os u) fi f (spillAll f))) post [] hm
+    simp only [List.nil_append, List.append_nil, List.length_cons, List.cons_append, List.length_nil,
+      Nat.zero_add] at this
+    rw [show 1 + pre.length + m = pre.length + 1 + m by omega, this, hc]
+  have hlt : 1 + pre.length + m < p.dirs.length := by
+    rcases Nat.lt_or_ge (1 + pre.length + m) p.dirs.length with h' | h'
+    · exact h'
+    · rw [List.getElem?_eq_none h'] at hpt; cases hpt
+  refine ⟨p, p.base + sizeOf (p.dirs.take (1 + pre.length + m)), hp, hpf, hpk, List.mem_of_getElem? hpt, ?_, ?_, ?_,
+    by omega, ?_⟩
+  · rw [hXY, show X.length + (1 + pre.length) + m = X.length + (1 + pre.length + m) by omega,
+      List.append_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
+      List.getElem?_append_left hlt, hpt]
+  · rw [show X.length + (1 + pre.length) + m = X.length + (1 + pre.length + m) by omega]
+    exact haddr _ (by omega)
+  · rw [show X.length + (1 + pre.length) + m + 1 = X.length + (1 + pre.length + m + 1) by omega,
+      haddr _ (by omega), sizeOf_take_succ hpt]; congr 1; omega
+  · have := sizeOf_take_le p.dirs (1 + pre.length + m + 1)
+    rw [sizeOf_take_succ hpt] at this
+    show _ ≤ p.base + sizeOf p.dirs
+    omega
+
 end VerifiedCC.Proof.Emit
