@@ -1040,4 +1040,74 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun)
     · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
 
+/-- **An indirect call at its body position.** -/
+theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
+    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg}
+    {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hi : OInv E.I (.run s ctl h)) (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hcode : b.body.drop k = .callInd g args ret :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) :
+    SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) := by
+  have hrest := hbody.2.2.2
+  have hok := hrest.frameOK
+  obtain ⟨⟨un, hu, hfm⟩, -, -⟩ := hok
+  have hf := fidx_at hu hfm
+  have henv := hrest.envForeign
+  have hk : b.body[k]? = some (.callInd g args ret) := getElem?_of_drop hcode
+  have hcs : CallSite a l k ret is term := ⟨b, hb, (drop_succ_of hcode).symm, hterm, .inr ⟨g, args, hk⟩⟩
+  have hcall : CallIn E a.unit (.callInd g args ret) := ⟨un, a.fn, l, b, k, hu, hfm, hb, hk⟩
+  -- the source's cases
+  by_cases hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
+        Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) ∨
+      (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none)
+  case neg =>
+    rcases hsym : Mx.symAt E.P E.FL (a.regs g).toNat with _ | sym
+    · exact simAt_wrong_step (Mx.Step.callIndWrong (.inl hsym))
+    rcases hfd : Mx.findDef E.P sym with _ | ⟨u, fn⟩
+    · by_cases hun : sym.unit = none
+      · exact absurd (.inr ⟨sym, hsym, hfd, hun⟩) hsrc
+      · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr ⟨sym, hsym, hfd, hun⟩))
+    · cases hfit : Mx.argsFit fn.params (Mx.abiArgs a.regs args)
+      · exact simAt_wrong_step (Mx.Step.callIndBad hsym hfd hfit)
+      · exact absurd (.inl ⟨sym, u, fn, hsym, hfd, hfit⟩) hsrc
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
+  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
+      sized (argMoves (fctx a) args ++ (fctx a).ldV .r10 g) ++ ⟨callReg .r10, dirSize (callReg .r10)⟩ ::
+        sized (callRet c.toFCtx ret ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
+    rw [hcode, List.flatMap_cons, instr_callInd]
+    simp only [callPre, hcfr, sized_append, List.append_assoc]
+    rfl
+  rw [hsplit] at hpl hrun
+  have hvr : ∀ x ∈ args, x.reg ∈ a.fn.vregs := fun x hx =>
+    vregs_of_block hb (List.mem_of_getElem? hk) (by simp [Mx.Instr.vregs]; exact .inr (.inl ⟨x, hx, rfl⟩))
+  have hvg : g ∈ a.fn.vregs := vregs_of_block hb (List.mem_of_getElem? hk) (by simp [Mx.Instr.vregs])
+  have hS := spans_of_allI hP.good (AllI.append (allI_argMoves _ _) (allI_ldV _ _ _)) hpl.append.1 hrun.append.1
+  have hr10 : Reg64.r10 ∉ Backend.X64.argRegs := by simp [Backend.X64.argRegs]
+  refine simAt_seqCall hP rfl hpl hrun hbody.1
+    (Q := fun d => RegEffect s.data d (Backend.X64.argRegs ++ [.r10]) ∧ (∀ q ∈ args.zip Backend.X64.argRegs,
+      Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) ∧ d.regs.get64 .r10 = a.regs g)
+    (seq_then (P := fun d => RegEffect s.data d Backend.X64.argRegs ∧ ∀ q ∈ args.zip Backend.X64.argRegs,
+      Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) hS
+      (fun hS1 hQ' => seq_argMoves_body hbody hvr hS1 fun d he hl => hQ' d ⟨he, hl⟩)
+      fun d ⟨he, hl⟩ hS2 => seq_ldV' hS2 (by decide)
+        ((homeVal_of_body hbody hvg).keep he (by simp [HomeOut, fctx, spillAll, Backend.X64.argRegs]))
+        fun d' he' hd' => ⟨he.comp he' (fun r hr => by simp [hr]) (by simp), fun q hq => by
+          rw [he'.regs q.2 (fun h' => hr10 (by rw [← (List.mem_singleton.mp h')]; exact (List.of_mem_zip hq).2))]; exact hl q hq, hd'⟩) ?_
+  rintro t hk' hc' htpc ⟨he, hl, hr⟩
+  refine ev_call_indirect hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
+    (callState_of (fun r hr' => by
+      simp only [List.mem_append, List.mem_singleton] at hr'
+      rcases hr' with hr' | rfl
+      · exact ⟨argRegs_ne_rsp' hr', fun h' => argRegs_not_allocatable h' hr'⟩
+      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl) hr hsrc
+  have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.callInd g args ret)).length =
+      (sized (argMoves (fctx a) args ++ (fctx a).ldV .r10 g)).length + 1 := by
+    rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton]
+  rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hpre, Nat.add_assoc]
+
 end VerifiedCC.Proof.Emit
