@@ -170,6 +170,48 @@ theorem ptrAddr (h : Grow m m') {p : Ptr} {x : Nat} (hp : m.ptrAddr p = some x) 
 
 end Grow
 
+/-- `m'` has the blocks of `m`, with the same size, alignment, liveness,
+kind and owner (their contents, addresses and flags may differ): what an
+instruction other than a call changes. -/
+structure Keeps (m m' : Mem) : Prop where
+  gone : ∀ b, m.blocks b = none → m'.blocks b = none
+  kept : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
+    blk'.align = blk.align ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.owner = blk.owner
+
+namespace Keeps
+variable {m m' m'' : Mem}
+
+theorem refl (m : Mem) : Keeps m m := ⟨fun _ h => h, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+theorem trans (h₁ : Keeps m m') (h₂ : Keeps m' m'') : Keeps m m'' where
+  gone b h := h₂.gone b (h₁.gone b h)
+  kept b blk h := by
+    obtain ⟨blk₁, h₁', e1, e2, e3, e4, e5⟩ := h₁.kept b blk h
+    obtain ⟨blk₂, h₂', f1, f2, f3, f4, f5⟩ := h₂.kept b blk₁ h₁'
+    exact ⟨blk₂, h₂', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, f5.trans e5⟩
+
+theorem ofBlocks (h : m'.blocks = m.blocks) : Keeps m m' :=
+  ⟨fun b hb => by rw [h]; exact hb, fun b blk hb => ⟨blk, by rw [h]; exact hb, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+theorem ofGrow (h : Grow m m') : Keeps m m' where
+  gone b hb := (h.none_iff b).2 hb
+  kept b blk hb := by
+    obtain ⟨a, e, s, h', -⟩ := h.same b blk hb
+    exact ⟨_, h', rfl, rfl, rfl, rfl, rfl⟩
+
+theorem setBytes {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
+    Keeps m (m.update b (Mem.setBytes blk off bs)) where
+  gone b' h' := by
+    by_cases e : b' = b
+    · subst e; rw [hb] at h'; cases h'
+    · rw [Mem.update_ne _ _ e]; exact h'
+  kept b' blk' h' := by
+    by_cases e : b' = b
+    · subst e; rw [hb] at h'; cases h'; exact ⟨_, Mem.update_self _ _ _, rfl, rfl, rfl, rfl, rfl⟩
+    · exact ⟨blk', by rw [Mem.update_ne _ _ e]; exact h', rfl, rfl, rfl, rfl, rfl⟩
+
+end Keeps
+
 theorem reveal_grow {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Reveal m b m' a) : Grow m m' := by
   cases h with
   | known => exact Grow.refl m

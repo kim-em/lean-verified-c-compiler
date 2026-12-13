@@ -172,7 +172,7 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
     (hoff : off + c.size ≤ blk.size)
     {ws : List (BitVec 8)} (hread : readBytes f (a + off) c.size = some ws) :
     ∃ m' v, Mem.Decode m c (Mem.getBytes blk off c.size) m' v ∧ MemInv ta m' f ∧
-      MemExt ta ta m m' ∧ m'.blocks = m'.blocks ∧ ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
+      MemExt ta ta m m' ∧ Keeps m m' ∧ ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
   obtain ⟨hl, hrel⟩ := hI.read_rel hb hal ho hta hoff hread
   have hxl : (Mem.getBytes blk off c.size).length = c.size := by simp [Mem.getBytes]
   have hxi : ∀ i (hi : i < (Mem.getBytes blk off c.size).length),
@@ -199,7 +199,7 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
   -- Case: a pointer copied whole.
   by_cases hw : c = .ptr ∧ ∃ q, Mem.wholePtr (Mem.getBytes blk off c.size) = some q
   · obtain ⟨rfl, q, hq⟩ := hw
-    refine ⟨m, .ptr q, .ptrWhole hq, hI, MemExt.refl ta m, rfl, ?_⟩
+    refine ⟨m, .ptr q, .ptrWhole hq, hI, MemExt.refl ta m, Keeps.refl m, ?_⟩
     have hxs := wholePtr_eq hq
     have h0 := hrel' 0 (by simp [Chunk.size, Mem.getBytes])
     simp only [hxs, List.getElem_map, List.getElem_range] at h0
@@ -231,13 +231,13 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
         | some q => exact absurd ⟨rfl, q, h⟩ hw
       obtain ⟨q, hq⟩ := hI₁.intToPtr_exists (BitVec.ofNat 64 (natOfBytes ints))
       refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn (hef₁ rfl) hib hq, hI₁.bumpAmb,
-        hle₁.trans (MemExt.ofBlocks rfl), rfl, ?_⟩
+        hle₁.trans (MemExt.ofBlocks rfl), (Keeps.ofGrow hg₁).trans (Keeps.ofBlocks rfl), ?_⟩
       exact ⟨_, PtrTgt.congr rfl (hI₁.intToPtr_tgt hq), by apply BitVec.eq_of_toNat_eq; simp [ofBytes, Chunk.size]⟩
     · cases c with
       | bool => exact absurd rfl hcb
       | ptr => exact absurd rfl hc
       | int n s =>
-        refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc) hib, hI₁, hle₁, rfl, ?_⟩
+        refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         show ofBytes (8 * n) ints = BitVec.ofInt (8 * n) (intOfBytes s ints)
         have hl' : ints.length = n := hl
         subst hl'
@@ -254,8 +254,8 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
         cases h : Mem.wholePtr (Mem.getBytes blk off Chunk.ptr.size) with
         | none => rfl
         | some q => exact absurd ⟨rfl, q, h⟩ hw
-      exact ⟨m₁, _, .ptrIndet hwn (hef₁ rfl) hib, hI₁, hle₁, rfl, hmix⟩
-    · refine ⟨m₁, _, .indet hcp (hef₂ hcp) hib, hI₁, hle₁, rfl, ?_⟩
+      exact ⟨m₁, _, .ptrIndet hwn (hef₁ rfl) hib, hI₁, hle₁, Keeps.ofGrow hg₁, hmix⟩
+    · refine ⟨m₁, _, .indet hcp (hef₂ hcp) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
       by_cases hc : c.isByte = true
       · simp only [hc, ↓reduceIte]; trivial
       · simp only [hc]; exact hmix
@@ -266,7 +266,7 @@ related to the word they spell. -/
 theorem load (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {t : Nat}
     (hp : PtrTgt ta m p t) {b : BlockId} {off : Nat} {m₀ : Mem} {v₀ : Val} (hL : Mem.Load m c al p b off m₀ v₀) :
     ∃ ws, readBytes f t c.size = some ws ∧
-      ∃ m' v, Mem.Load m c al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧
+      ∃ m' v, Mem.Load m c al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
         ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
   cases hL with
   | mk hR hb _ =>
@@ -275,8 +275,9 @@ theorem load (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p 
   rw [hb] at hb'; cases hb'
   obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
   have hIc : MemInv ta (m.commit p true) f := hI.commit p true
-  obtain ⟨m', v, hD', hI', hle, -, hv⟩ := hIc.decode hcb (by simpa using hb) hal ho hta hoff hread
-  exact ⟨ws, hread, m', v, .mk hR hb hD', hI', (MemExt.ofBlocks (by simp)).trans hle, hv⟩
+  obtain ⟨m', v, hD', hI', hle, hk, hv⟩ := hIc.decode hcb (by simpa using hb) hal ho hta hoff hread
+  exact ⟨ws, hread, m', v, .mk hR hb hD', hI', (MemExt.ofBlocks (by simp)).trans hle,
+    (Keeps.ofBlocks (by simp)).trans hk, hv⟩
 
 end MemInv
 
