@@ -51,9 +51,9 @@ restate the code and symbol checks.
 
 `Target/Elf.lean` reads a `RawImage` from `ld`'s output, and
 `Target/ImageCheck.lean` builds the model of a linked file and runs the
-check. The independent comparison PLAN.md asks for (an independent
-disassembler against the asm library's decoder) comes with the
-milestone-3 compiler (docs/design/LINKING.md).
+check; `Target/Disasm.lean` reads our code back with the asm library's
+decoder and with an independent disassembler (`objdump`), the
+independent comparison PLAN.md asks for (docs/design/LINKING.md).
 -/
 
 namespace VerifiedCC.Target.LinkCheck

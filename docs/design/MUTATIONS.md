@@ -1003,3 +1003,37 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
 | `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
 | `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |
+
+### Milestone 3, the linked file
+
+The ELF reader (`Target/Elf.lean`), the model of a linked file
+(`Target/ImageCheck.lean`) and the read-back of our code by the asm
+library's decoder and by `objdump` (`Target/Disasm.lean`) have their own
+block at the very end of the list, killed by `Target/ElfTests.lean` and
+`Target/ImageTests.lean`. Most of those tests compare strings or parse
+bytes with functions the kernel does not reduce, so they are proofs of
+`True` whose `run_tac expectEq a b` fails the elaboration unless `a == b`;
+`run_tac` (a tactic; the command is `run_cmd`) is in `CONT_WORDS`.
+`img-subtract` changes two hunks: with only one, the mutant is
+equivalent (the guard `b ≤ cur` makes `max cur b` equal to `b`).
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+224/224 killed, 405 s).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-seg-write` | Elf | File.rawSection: a section is writable only by its own flags, not its segment's PF_W | ElfTests `elf_seg_write` | none |
+| `elf-seg-exec` | Elf | File.rawSection: a section is executable only by its own flags, not its segment's PF_X | ElfTests `elf_seg_exec` | none |
+| `elf-pages` | Elf | Segment.pages: segments are compared by bytes, not pages, so two sharing a page load | ElfTests `elf_page_overlap` | none |
+| `elf-offset` | Elf | File.rawSection: a section's file offset is not checked against its segment's mapping | ElfTests `elf_offset` | none |
+| `elf-nobits` | Elf | File.rawSection: a SHT_NOBITS section may lie in its segment's file part | ElfTests `elf_nobits_in_file` | none |
+| `elf-interp` | Elf | File.staticErrors: a program interpreter (a dynamic executable) is accepted | ElfTests `elf_interp` | none |
+| `elf-locals` | Elf | File.rawSymbols: local symbols are taken as the image's global symbols | ElfTests `elf_ok_syms` | none |
+| `img-reloc-got` | ImageCheck | staticRelocTypes: R_X86_64_GOTPCREL is taken as a static relocation | ImageTests `reloc_gotpcrel` | none |
+| `img-subtract` | ImageCheck | subtract: a piece inside an earlier one moves the cursor back, so foreign pieces overlap ours | ImageTests `subtract_nested` | none |
+| `img-place-ambiguous` | ImageCheck | place: an anchor naming several symbols of the image is placed at the first | ImageTests `place_ambiguous` | none |
+| `dis-decode-cmp` | Disasm | decodeErrors: the decoder's instruction is not compared with the model's | ImageTests `decode_wrong_reg` | none |
+| `dis-decode-len` | Disasm | decodeErrors: the decoder's length is not compared with the layout's | ImageTests `decode_short` | none |
+| `dis-objdump-missing` | Disasm | disasmErrors: an instruction objdump does not start is accepted | ImageTests `disasm_missing` | none |
+| `dis-objdump-len` | Disasm | disasmErrors: objdump's instruction length is not compared with the layout's | ImageTests `disasm_long` | none |
+| `dis-objdump-text` | Disasm | disasmErrors: objdump's text is not compared with the model's instruction | ImageTests `disasm_wrong_mnem` | none |

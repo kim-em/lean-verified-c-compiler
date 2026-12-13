@@ -267,13 +267,48 @@ units** and **the declared foreign components**:
   byte and are left out; a symbol our units define strongly is never
   taken as foreign, so a wrong value of it is a symbol error). A
   `ForeignFn` declares a foreign function's arity (its contract); a
-  declared function the image lacks, or a foreign function our units
-  refer to without a declaration, is an error. The environment's return
+  declared function the image lacks is an error (`foreignMissing`), and
+  a foreign function our units refer to without a declaration has no
+  arity, which `link` rejects (`LinkError.noArity`). The environment's return
   label (`__vcc_env_ret`, `--env-ret`) is an image symbol in foreign code;
 * the components are linked by `link` (foreign first, so that between
-  weak definitions the image's choice wins), and `check` runs; finally
-  every retained relocation in our pieces must be `R_X86_64_64`, `_PC32`,
-  `_PLT32`, `_32` or `_32S`.
+  weak definitions the image's choice wins), which includes the linked
+  program's well-formedness (`Linked.wfErrors`: layout, opaque foreign
+  pieces, arities, no relocation modifier `sym@MOD`, so a unit calling
+  `helper@PLT` is refused even though `ld -static` resolves it to a
+  direct call), and `check` runs; every retained relocation in our
+  pieces must be `R_X86_64_64`, `_PC32`, `_PLT32`, `_32` or `_32S`;
+* finally our code is read back (`Target/Disasm.lean`), each reading
+  compared with the model's instruction normalised and resolved at its
+  address (`LeanX86Asm.Decode.normalise`): by the asm library's decoder
+  on the image's bytes (`decodeErrors`: one instruction of the layout's
+  size, equal to the model's), and by `objdump -d -z -w --insn-width=16`,
+  the independent disassembler (`disasmErrors`: an instruction starts at
+  each of ours, of the layout's size, and its mnemonic, prefixes and
+  operands, branch targets and `%rip` displacements included, are the
+  model's, as the asm library's reader of `objdump`'s AT&T text,
+  `Encoding.checkText`, compares them). A bug in the encoder therefore
+  passes only if the decoder and `objdump` agree with it.
+
+`checkFile_nil`: a file that passes parses, its loader view is `R`, the
+components link into `L` with `L.wfErrors = []` and `check L R = []`,
+hence `InitMem L R.dataByte` and no code mapped as data: the `wf` and
+`init` parts of `LinkLoaded` and the image's part of `Loaded.code`.
+
+The conditions PLAN.md lists for the linked-image check, and where each
+is checked:
+
+| PLAN.md condition | Where |
+|---|---|
+| instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
+| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (permissions: read-only data not writable, no writable code, no data in the code range), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
+| symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `place` (one image symbol per anchor); `foreignMissing` |
+| resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds); `LinkError.modifier` (no `sym@MOD`) |
+| branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address) |
+| the asm library's decoder | `Disasm.decodeErrors` |
+| an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
+| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link in `Driver/Main.lean`; inactive until the verified backend produces `CompiledUnit`s (no units today) |
+| executable or shared object | static executables only; shared objects and PIE come with milestone 6 (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
@@ -284,8 +319,10 @@ placeholder backend emits text, with no model), so it is called with none
 and does nothing; when the backend returns `CompiledUnit`s, the driver
 passes them, links with `-static -no-pie -Wl,--emit-relocs`, and the step
 is live on every build. `lean-cc --check-image=FILE --unit=NAME...
---foreign=NAME:ARITY... [--env-ret=LABEL]` runs the check alone against
-registered units, and `lean-cc --emit-unit=NAME` prints one.
+--foreign=NAME:ARITY... [--env-ret=LABEL] [--objdump=CMD]` runs the
+check alone against registered units, and `lean-cc --emit-unit=NAME`
+prints one. The disassembler is `objdump` (or `$VCC_OBJDUMP`); if it
+cannot be run the check fails.
 
 ### Tests
 
@@ -297,17 +334,36 @@ its reason: a flipped byte in a call, a displacement, a data word, a
 `.long` and `.rodata`; a wrong symbol value (ours, a foreign function's,
 an anchor's); overlapping segments; `.rodata` writable by its segment or
 by its section flags; a writable `.text`; a truncated file; a stripped
-file; an undeclared or missing foreign function; a dynamically linked
-executable; a file that is not ELF. `tests/lean/ElfTests.lean` checks
-the reader's header and segment validation on hand-built bytes.
+file; an undeclared (`noArity`) or missing foreign function; a unit
+calling `helper@PLT` (`modifier`); a dynamically linked executable; a
+file that is not ELF. The flipped call byte is also reported by the
+decoder and by `objdump`. Then the independent disassembler is replaced
+by a wrong one (`tests/link-image/fake-objdump.sh`, `--objdump`): a wrong
+mnemonic, register or branch target, a missing instruction and a moved
+boundary are each rejected, as is a disassembler that cannot be run.
+
+`Target/ElfTests.lean` checks the reader on hand-built bytes: the header
+and segment validation, and the loader's view of a small static
+executable (permissions from the segment, page-shared segments, a wrong
+file offset, `SHT_NOBITS` in the file part, an interpreter, duplicate
+and local symbols). `Target/ImageTests.lean` checks the read-back on the
+`LinkTests` fixture (the decoder on a changed register and a short
+instruction; hand-written `objdump` listings with a wrong mnemonic,
+register, target, length or a missing line), the retained relocation
+kinds, the foreign pieces' intervals and the anchors' placement. The
+tests over strings are evaluated when the file is elaborated (`run_tac
+expectEq`), as the kernel does not reduce the string functions; the
+mutation blocks of `Target/Elf.lean`, `ImageCheck.lean` and
+`Disasm.lean` (docs/design/MUTATIONS.md) are killed by them.
 
 ### What the check does not do yet, and where it goes
 
-* **The independent comparison**: an independent disassembler on the
-  image against the asm library's decoder, so that matching bugs in the
-  encoder and decoder cannot both pass. The check above compares with the
-  encoder's output; the encoder is proved against the decoder in the asm
-  library.
+* **Read-back of data and of foreign code**: the decoder and `objdump`
+  read back our instructions only; our data is compared byte by byte
+  with the model (`dataDirOk`), and foreign code is opaque. Padding
+  (`blank`) and byte directives in our `.text` are not disassembled, and
+  `objdump` may lose synchronisation after them (it then reports no
+  instruction at our next one, which fails the check, not passes it).
 * **The startup code of the C library**: with glibc's `crt1.o` the
   environment's return site has no symbol, and a static glibc has
   `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the reader

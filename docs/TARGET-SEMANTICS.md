@@ -704,8 +704,13 @@ symbols. **The model** (`Target/ImageCheck.lean`, `model`): our units'
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with
 the image's global and weak symbols in it, the declared foreign functions'
-arities, linked by `link`; plus every retained relocation in our pieces a
-static kind. The driver runs it after each link (`Driver/CheckImage.lean`).
+arities, linked by `link` (well formed: no relocation modifier, an arity
+for every foreign function our units refer to); plus every retained
+relocation in our pieces a static kind, and every one of our instructions
+read back from the image by the asm library's decoder and by `objdump`
+as the model's instruction (`Target/Disasm.lean`). A passing file gives
+the `wf` and `init` parts of `LinkLoaded` (`checkFile_nil`). The driver
+runs it after each link (`Driver/CheckImage.lean`).
 
 ## Known gaps
 
@@ -718,7 +723,7 @@ static kind. The driver runs it after each link (`Driver/CheckImage.lean`).
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
-- The independent disassembler comes with the milestone-3 compiler. The
-  driver's post-link check has no units to check until the verified
+- The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
-  static glibc (`STT_GNU_IFUNC`, TLS).
+  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects and PIE (the
+  check covers static executables only).

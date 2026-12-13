@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.Elf
+import VerifiedCC.Target.Disasm
 import LeanX86Asm.Program.Print
 import LeanX86Asm.Program.Check
 
@@ -34,16 +35,29 @@ units and the declared foreign components:
    arguments, from the function's contract), their arities. The
    environment's return label (`envRet`) is a symbol of the image in
    foreign code;
-4. the components are linked by the model's linker (`Link.link`), and the
-   result is checked against the image (`LinkCheck.check`);
+4. the components are linked by the model's linker (`Link.link`, which
+   also checks the linked program's well-formedness `Linked.wfErrors`:
+   layout, opaque foreign pieces, no relocation modifier `sym@MOD`,
+   arities at most six, and a declared arity for every foreign function
+   our units refer to, `LinkError.noArity`), and the result is checked
+   against the image (`LinkCheck.check`);
 5. every retained relocation (`ld --emit-relocs`) applying to one of our
    pieces is one the static model supports (`R_X86_64_64`, `_PC32`,
-   `_PLT32`, `_32`, `_32S`: no GOT, TLS or dynamic relocation).
+   `_PLT32`, `_32`, `_32S`: no GOT, TLS or dynamic relocation);
+6. our instructions are read back by the asm library's decoder and by the
+   independent disassembler (`objdump`'s listing of the file), each
+   compared with the model's instruction (`Disasm.decodeErrors`,
+   `Disasm.disasmErrors`).
 
-The declarations are checked too: a declared foreign function must be a
-function the image defines outside our pieces (`foreignMissing`), and a
-foreign function our units refer to must be declared, so that the model
-knows its arity (`undeclaredForeign`).
+A declared foreign function must be a function the image defines outside
+our pieces (`foreignMissing`).
+
+`checkFile_nil`: a file passing the check parses, its image is `R`, the
+components link into `L` with `L.wfErrors = []` (the `wf` part of
+`Link.LinkLoaded`), and `LinkCheck.check L R = []`, so the data the
+loader maps from the file is `L`'s initial memory (`InitMem`, the `init`
+part) and none of `L`'s code is mapped as data (the image's part of
+`X64.Loaded.code`).
 
 `CompiledUnit.toProgram` gives the unit as an asm-library `Program`,
 printed as GNU `as` source by `Program.print`: the text the driver
@@ -88,11 +102,15 @@ inductive Problem where
   /-- A declared foreign function is not a function the image defines
   outside our pieces. -/
   | foreignMissing (name : Label)
-  /-- Our unit refers to a foreign function without a declaration. -/
-  | undeclaredForeign (unit : String) (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
   | reloc (addr type : Nat)
+  /-- The asm library's decoder reads something else from our code at
+  `addr` (`Disasm.decodeErrors`). -/
+  | decode (addr : Nat) (why : String)
+  /-- The independent disassembler reads something else from our code at
+  `addr` (`Disasm.disasmErrors`). -/
+  | disasm (addr : Nat) (why : String)
   /-- The model's linker rejects the components. -/
   | link (e : LinkError)
   /-- The image disagrees with the model. -/
@@ -107,8 +125,9 @@ instance : ToString Problem where
     | .anchorAmbiguous u l => s!"unit {u}: the label {l} that places a piece names several symbols of the image"
     | .envRetMissing l => s!"the environment's return label {l} is not a symbol of the image"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
-    | .undeclaredForeign u n => s!"unit {u} refers to the foreign function {n}, which has no declaration (arity)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
+    | .decode a w => s!"decoder at {Elf.hex a}: {w}"
+    | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
     | .link e => s!"link: {reprStr e}"
     | .image e => s!"image: {reprStr e}"
 
@@ -178,12 +197,9 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
       defs := fdefs }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
-  let undeclared := (units.zip ours).flatMap fun (u, c) =>
-    (c.refs.eraseDups.filter fun l => fdefs.any fun d => d.name == l && d.func && d.arity.isNone)
-      |>.map (Problem.undeclaredForeign u.name)
   match link (fc :: ours) envRet with
-  | .ok L => pure (missing ++ undeclared, L)
-  | .error es => throw (missing ++ undeclared ++ es.map .link)
+  | .ok L => pure (missing, L)
+  | .error es => throw (missing ++ es.map .link)
 
 /-- The retained relocations in our pieces of a type the model does not
 support. -/
@@ -194,17 +210,108 @@ def relocProblems (f : Elf.File) (L : Linked) : List Problem :=
       some (.reloc r.offset r.type)
     else none
 
-/-- **The linked-image check of a file**: every problem found; `[]` when
-the image is the linked program of our units and the declared foreign
-components. -/
-def checkFile (b : ByteArray) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Label) :
-    List Problem :=
+/-- The read-back problems: the decoder's and the independent
+disassembler's (`listing`: `objdump`'s output for the file,
+`Disasm.listingArgs`). -/
+def readBackProblems (L : Linked) (R : RawImage) (listing : String) : List Problem :=
+  (Disasm.decodeErrors L R).map (fun (a, w) => .decode a w) ++
+    (Disasm.disasmErrors L listing).map fun (a, w) => .disasm a w
+
+/-- **The linked-image check of a file** `b`, with `objdump`'s listing of
+it: every problem found; `[]` when the image is the linked program of our
+units and the declared foreign components. -/
+def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (envRet : Label) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
     match model f R units foreign envRet with
     | .error ps => ps
-    | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L
+    | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing
+
+/-! ## What a passing check establishes -/
+
+theorem ite_ok {α ε : Type} {errs : List ε} {x y : α}
+    (h : (if errs.isEmpty then Except.ok x else .error errs) = .ok y) : errs = [] ∧ x = y := by
+  cases he : errs.isEmpty
+  · rw [he] at h; cases h
+  · rw [he] at h; cases h; exact ⟨List.isEmpty_iff.mp he, rfl⟩
+
+theorem ite_error {α ε : Type} {errs es : List ε} {x : α}
+    (h : (if errs.isEmpty then Except.ok x else .error errs) = .error es) : es ≠ [] := by
+  cases he : errs.isEmpty
+  · rw [he] at h; cases h; simpa using he
+  · rw [he] at h; cases h
+
+theorem link_wf {cs : List Component} {envRet : Label} {L : Linked} (h : link cs envRet = .ok L) :
+    L.wfErrors = [] := by
+  unfold link at h
+  obtain ⟨he, rfl⟩ := ite_ok h
+  simp only [List.append_eq_nil_iff] at he
+  exact he.1.2
+
+theorem link_error_ne_nil {cs : List Component} {envRet : Label} {es : List LinkError}
+    (h : link cs envRet = .error es) : es ≠ [] := by
+  unfold link at h
+  exact ite_error h
+
+theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} {ps : List Problem}
+    (h : model f R units foreign envRet = .error ps) : ps ≠ [] := by
+  unfold model at h
+  cases hu : units.mapM (place f.definedSymbols) with
+  | error e => simp [hu, bind, Except.bind, Except.mapError] at h; simp [← h]
+  | ok ours =>
+    simp only [hu, bind, Except.bind, Except.mapError, pure, Except.pure] at h
+    revert h
+    split
+    · split
+      · intro h; cases h
+      · rename_i hl; intro h; cases h; have := link_error_ne_nil hl; simp_all
+    · intro h; cases h; simp
+
+theorem model_link {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {foreign : List ForeignFn}
+    {envRet : Label} {ps : List Problem} {L : Linked} (h : model f R units foreign envRet = .ok (ps, L)) :
+    ∃ cs, link cs envRet = .ok L := by
+  unfold model at h
+  cases hu : units.mapM (place f.definedSymbols) with
+  | error e => simp [hu, bind, Except.bind, Except.mapError] at h
+  | ok ours =>
+    simp only [hu, bind, Except.bind, Except.mapError, pure, Except.pure] at h
+    revert h
+    split
+    · split
+      · rename_i hl; intro h; cases h; exact ⟨_, hl⟩
+      · intro h; cases h
+    · intro h; cases h
+
+/-- **A file passing the check** parses to `f`, its image is `R`, and our
+units and the foreign components link into a well-formed `L` (the `wf`
+part of `Link.LinkLoaded`) that the image matches (`LinkCheck.check`):
+so the loader's data from the file is `L`'s initial memory (the `init`
+part, `LinkCheck.check_initMem`) and `L`'s code is not mapped as data
+(`LinkCheck.check_code_unmapped`). -/
+theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} (h : checkFile b listing units foreign envRet = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ (∃ cs, link cs envRet = .ok L) ∧
+      L.wfErrors = [] ∧ check L R = [] ∧ InitMem L R.dataByte ∧
+      ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none := by
+  unfold checkFile at h
+  cases hp : Elf.parse b with
+  | error e => simp [hp, bind, Except.bind] at h
+  | ok f =>
+    cases hr : f.toRawImage with
+    | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
+    | ok R =>
+      simp only [hp, hr, bind, Except.bind, Except.map] at h
+      cases hm : model f R units foreign envRet with
+      | error ps => simp only [hm] at h; exact absurd h (model_error_ne_nil hm)
+      | ok r =>
+        obtain ⟨ps, L⟩ := r
+        simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
+        obtain ⟨cs, hl⟩ := model_link hm
+        have hc := h.1.1.2
+        exact ⟨f, R, L, rfl, hr, ⟨cs, hl⟩, link_wf hl, hc, check_initMem L R hc, check_code_unmapped L R hc⟩
 
 /-! ## The unit as assembly source -/
 

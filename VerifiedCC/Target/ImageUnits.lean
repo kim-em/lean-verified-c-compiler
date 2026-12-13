@@ -17,7 +17,10 @@ linked file against the model of the units (`ImageCheck.checkFile`).
 * `demo`: `main` calls the foreign `helper` and our `aux`, then loads
   `counter`; `.rodata` holds `msg` (local), `.data` holds `counter: .quad
   msg` and `limit: .long buf` (an `R_X86_64_32`), `.bss` holds `buf`;
-* `aux`: `aux: ret`, and a weak `.data` object `tally`.
+* `aux`: `aux: ret`, and a weak `.data` object `tally`;
+* `demoPlt`: `demo` with `call helper@PLT` for `call helper`, a
+  relocation modifier the linked model rejects (`LinkError.modifier`:
+  no PLT in milestone 3), though `ld -static` links it to the same bytes.
 
 Every instruction has one encoding `as` can choose (no branches within a
 section, which `as` may relax to a short form), so the layout's sizes are
@@ -30,6 +33,9 @@ open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.ImageCheck
 
 def callTo (l : Label) : Instr :=
   .regular .W64 .W64 (.call (.rel (.sub (.label l) .after_current_instruction)) false) false
+
+def callPlt (l : Label) : Instr :=
+  .regular .W64 .W64 (.call (.rel (.sub (.sym .plt l) .after_current_instruction)) false) false
 
 def loadRip (l : Label) : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
     { base := some .rip, idx := none, disp := .sub (.label l) .after_current_instruction, seg := none }))) false
@@ -56,7 +62,13 @@ def aux : CompiledUnit where
     { kind := .data, dirs := [⟨.label "tally", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩] }]
   defs := [{ name := "aux", size := 1 }, { name := "tally", func := false, size := 8, weak := true }]
 
+def demoPlt : CompiledUnit :=
+  { demo with
+    name := "demoPlt"
+    pieces := demo.pieces.map fun p =>
+      { p with dirs := p.dirs.map fun d => if d.directive == .instr (callTo "helper") then ⟨.instr (callPlt "helper"), 5⟩ else d } }
+
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
-def registry : List (String × CompiledUnit) := [("demo", demo), ("aux", aux)]
+def registry : List (String × CompiledUnit) := [("demo", demo), ("aux", aux), ("demoPlt", demoPlt)]
 
 end VerifiedCC.Target.ImageUnits

@@ -1528,6 +1528,98 @@ MUTATIONS += [
          test=(LINKTESTS, "no_arity_rejected")),
 ]
 
+# The linked-image check of a linked file (m3-elf): the ELF reader's
+# loader view, the model of a file, and the read-back by the asm library's
+# decoder and by objdump (docs/design/MUTATIONS.md, *Milestone 3, the
+# linked file*).
+ELF = "VerifiedCC/Target/Elf.lean"
+ELFTESTS = "VerifiedCC/Target/ElfTests.lean"
+IMGCHECK = "VerifiedCC/Target/ImageCheck.lean"
+DISASM = "VerifiedCC/Target/Disasm.lean"
+IMGTESTS = "VerifiedCC/Target/ImageTests.lean"
+MUTATIONS += [
+    dict(id="elf-seg-write",
+         what="File.rawSection: a section is writable only by its own flags, not its segment's PF_W",
+         file=ELF,
+         hunks=[("write := s.write || seg.write,", "write := s.write,")],
+         test=(ELFTESTS, "elf_seg_write")),
+    dict(id="elf-seg-exec",
+         what="File.rawSection: a section is executable only by its own flags, not its segment's PF_X",
+         file=ELF,
+         hunks=[("exec := s.exec || seg.exec, nobits", "exec := s.exec, nobits")],
+         test=(ELFTESTS, "elf_seg_exec")),
+    dict(id="elf-pages",
+         what="Segment.pages: segments are compared by bytes, not pages, so two sharing a page load",
+         file=ELF,
+         hunks=[("(s.vaddr / 4096 * 4096, (s.vaddr + s.memsz + 4095) / 4096 * 4096)",
+                 "(s.vaddr, s.vaddr + s.memsz)")],
+         test=(ELFTESTS, "elf_page_overlap")),
+    dict(id="elf-offset",
+         what="File.rawSection: a section's file offset is not checked against its segment's mapping",
+         file=ELF,
+         hunks=[(" || s.offset != seg.offset + (s.addr - seg.vaddr) then", " then")],
+         test=(ELFTESTS, "elf_offset")),
+    dict(id="elf-nobits",
+         what="File.rawSection: a SHT_NOBITS section may lie in its segment's file part",
+         file=ELF,
+         hunks=[("if s.addr < seg.vaddr + seg.filesz then throw (.nobitsInFile s.name)",
+                 "if false then throw (.nobitsInFile s.name)")],
+         test=(ELFTESTS, "elf_nobits_in_file")),
+    dict(id="elf-interp",
+         what="File.staticErrors: a program interpreter (a dynamic executable) is accepted",
+         file=ELF,
+         hunks=[("if f.segments.any (·.type == PT_INTERP) then", "if false then")],
+         test=(ELFTESTS, "elf_interp")),
+    dict(id="elf-locals",
+         what="File.rawSymbols: local symbols are taken as the image's global symbols",
+         file=ELF,
+         hunks=[("let gs := f.definedSymbols.filter (·.isGlobal)", "let gs := f.definedSymbols")],
+         test=(ELFTESTS, "elf_ok_syms")),
+    dict(id="img-reloc-got",
+         what="staticRelocTypes: R_X86_64_GOTPCREL is taken as a static relocation",
+         file=IMGCHECK,
+         hunks=[("def staticRelocTypes : List Nat := [1, 2, 4, 10, 11]",
+                 "def staticRelocTypes : List Nat := [1, 2, 4, 9, 10, 11]")],
+         test=(IMGTESTS, "reloc_gotpcrel")),
+    dict(id="img-subtract",
+         what="subtract: a piece inside an earlier one moves the cursor back, so foreign pieces overlap ours",
+         file=IMGCHECK,
+         hunks=[("if b ≤ cur || hi ≤ a then (out, cur)", "if hi ≤ a then (out, cur)"),
+                ("max cur b)) ([], lo)", "b)) ([], lo)")],
+         test=(IMGTESTS, "subtract_nested")),
+    dict(id="img-place-ambiguous",
+         what="place: an anchor naming several symbols of the image is placed at the first",
+         file=IMGCHECK,
+         hunks=[("    | _ => throw (.anchorAmbiguous u.name l)",
+                 "    | s :: _ => pure ({ foreign := false, kind := p.kind, base := s.value, dirs := p.dirs } : Piece)")],
+         test=(IMGTESTS, "place_ambiguous")),
+    dict(id="dis-decode-cmp",
+         what="decodeErrors: the decoder's instruction is not compared with the model's",
+         file=DISASM,
+         hunks=[("        else if d != want then", "        else if false then")],
+         test=(IMGTESTS, "decode_wrong_reg")),
+    dict(id="dis-decode-len",
+         what="decodeErrors: the decoder's length is not compared with the layout's",
+         file=DISASM,
+         hunks=[("        if len != n then some (a, s!\"the decoder reads", "        if false then some (a, s!\"the decoder reads")],
+         test=(IMGTESTS, "decode_short")),
+    dict(id="dis-objdump-missing",
+         what="disasmErrors: an instruction objdump does not start is accepted",
+         file=DISASM,
+         hunks=[("    | none, _ => some (a, \"objdump starts no instruction here\")", "    | none, _ => none")],
+         test=(IMGTESTS, "disasm_missing")),
+    dict(id="dis-objdump-len",
+         what="disasmErrors: objdump's instruction length is not compared with the layout's",
+         file=DISASM,
+         hunks=[("      if len != n then some (a, s!\"objdump reads", "      if false then some (a, s!\"objdump reads")],
+         test=(IMGTESTS, "disasm_long")),
+    dict(id="dis-objdump-text",
+         what="disasmErrors: objdump's text is not compared with the model's instruction",
+         file=DISASM,
+         hunks=[("        | .error e => some (a, s!\"objdump reads '{txt}': {e}\")", "        | .error _ => none")],
+         test=(IMGTESTS, "disasm_wrong_mnem")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
@@ -1662,7 +1754,7 @@ CONT_WORDS = frozenset("""
     by_contra contradiction trivial assumption congr ext funext specialize generalize
     change conv injection left right exists use skip done and_intros bv_decide grind
     norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
-    truth subobject check c m stk h
+    truth subobject check c m stk h run_tac
     """.split())
 
 

@@ -11,7 +11,9 @@ The check is part of the delivery path: `postLink` runs after every link
 the driver performs, on the linked file, with the units the verified
 backend compiled for it and the foreign functions their contracts
 declare, and fails the build when the image does not match
-(`ImageCheck.checkFile`). Today no unit comes from the verified backend
+(`ImageCheck.checkFile`, which reads the file's code back with the asm
+library's decoder and with `objdump`, the independent disassembler,
+whose listing `listing` gets). Today no unit comes from the verified backend
 (C code generation is not there yet, and the placeholder backend emits
 text, with no model), so the list is empty and the step does nothing;
 once the backend returns `CompiledUnit`s, the driver passes them here and
@@ -22,13 +24,14 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME]... [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME]... [--foreign=NAME:ARITY]... [--env-ret=LABEL] [--objdump=CMD]
 lean-cc --emit-unit=NAME [-o FILE]
 ```
 
 `--check-image` exits with status 0 when the image passes and 1 with
 every problem listed otherwise; `--emit-unit` prints a registered unit as
-GNU `as` source.
+GNU `as` source. `--objdump` names the disassembler (default `objdump`, or
+`$VCC_OBJDUMP`); the tests use it to substitute a wrong one.
 -/
 
 namespace Driver.CheckImage
@@ -40,11 +43,28 @@ leaves (the environment's return, `Image.envRet`) unless `--env-ret`
 names another. -/
 def defaultEnvRet : String := "__vcc_env_ret"
 
-/-- Check the linked file `path`; the problems, as lines. -/
-def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String) :
-    IO (List String) := do
+/-- The independent disassembler: `$VCC_OBJDUMP`, else `objdump`. -/
+def defaultObjdump : IO String := do
+  return (← IO.getEnv "VCC_OBJDUMP").getD "objdump"
+
+/-- `objdump`'s listing of the file (`Disasm.listingArgs`), or why there
+is none. -/
+def listing (objdump path : String) : IO (Except String String) := do
+  try
+    let r ← IO.Process.output { cmd := objdump, args := VerifiedCC.Target.Disasm.listingArgs path }
+    if r.exitCode == 0 then return .ok r.stdout
+    return .error s!"{objdump} exited with status {r.exitCode}: {r.stderr.trimAscii}"
+  catch e => return .error s!"cannot run {objdump}: {e}"
+
+/-- Check the linked file `path`; the problems, as lines. Without a
+listing the independent comparison cannot run, and that is a problem. -/
+def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
+    (objdump : String) : IO (List String) := do
   let b ← IO.FS.readBinFile path
-  return (checkFile b units foreign envRet).map toString
+  let (lst, err) := match ← listing objdump path with
+    | .ok s => (s, [])
+    | .error e => ("", [s!"independent disassembler: {e}"])
+  return err ++ (checkFile b lst units foreign envRet).map toString
 
 /-- **The post-link step**: check the linked image `out` against the units
 the verified backend compiled for it, and fail if it does not match. With
@@ -52,7 +72,7 @@ no verified units there is no model to check, and nothing is done. -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : String := defaultEnvRet) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet
+  let ps ← checkPath out units foreign envRet (← defaultObjdump)
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
@@ -86,6 +106,7 @@ def main (args : List String) : IO UInt32 := do
   let mut units : Array CompiledUnit := #[]
   let mut foreign : Array ForeignFn := #[]
   let mut envRet := defaultEnvRet
+  let mut objdump ← defaultObjdump
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -101,11 +122,12 @@ def main (args : List String) : IO UInt32 := do
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
     else if let some v := valueOf "--env-ret=" a then envRet := v
+    else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
   match image, emit with
   | some path, none =>
-    let ps ← checkPath path units.toList foreign.toList envRet
+    let ps ← checkPath path units.toList foreign.toList envRet objdump
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"
