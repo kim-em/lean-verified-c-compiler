@@ -9,21 +9,22 @@ import VerifiedCC.Proof.CStep.Placed
 # The combined load-and-compute redexes, between the lowered load and store
 
 `Red.compound` and `Red.incDec` load, compute and store in one C step;
-their lowering is a `load`, three `set`s and a `store`. Between the
+their lowering is a `load`, three `set`s and a `store` (for `++`/`--`,
+the arithmetic is `± 1`, `incEr`, and the stages are the same). Between the
 lowered load and the lowered store the C semantics has not stepped: the
 C memory is the one before the combined step, the lowered memory the one
 after the load (`m.Load … m₁ x`), and the lowered temporaries hold what
 the code has computed so far (`CompStage`, `IncStage`). The lemmas:
 
-* the lowered load starts the stages (`compound_load`, `incDec_load`):
+* the lowered load starts the stages (`compound_load`; `load_inv`):
   the C load of the same address with the same result is the lowered
   one, unless the operands' accesses conflict, which is undefined;
-* each `set` continues them (`compStage_step`, `incStage_step`);
+* each `set` continues them (`compStage_step`);
 * the lowered `store` is the C step (`compStage_store`,
   `incStage_store`), unless the store clashes with an unsettled write of
   an operand, which is undefined;
 * an instruction with no step makes the C redex undefined
-  (`compStage_stuck`, `incStage_stuck`): it means that this result of the
+  (`compStage_stuck`, then `compound_wrong` or `incDec_wrong`): it means that this result of the
   load has no completion, so `CombinedLoadUB` (`combinedLoadUB`) applies.
 
 Undefined behaviour of the C redex is `RedWrong` in the memory before
@@ -384,5 +385,147 @@ theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ 
       · exact .inr (compound_wrong hT hty hw hpos hv hacc hnc hl ht)
 
 end CompoundLemmas
+
+/-! ### `++` and `--`
+
+The lowering of `++`/`--` is the code of a compound assignment whose
+arithmetic is `± 1` (`incEr`), so `CompStage` describes its stages, with
+the constant `1` as the right operand. -/
+
+section IncDec
+variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₁ : Nat} {a : Expr .ptr} {al : Nat}
+  {wl wc : Bits} {sl sc : Bool} {x : C.Val} {pre inc : Bool} {l : Ast.Expr} {k : ArithKind} {ct ty : QualType}
+  {p : C.Ptr} {fp : C.Footprint} {m m₁ : C.Mem} {b : C.BlockId} {off : Nat} {kl kc : IntKind}
+
+/-- The arithmetic of `++`/`--`. -/
+def incEr (inc : Bool) (n₁ : Nat) (wc : Bits) (sc : Bool) : Expr (.int wc sc) :=
+  .bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1)
+
+theorem incEr_arithR (inc : Bool) (n₁ : Nat) (wc : Bits) (sc : Bool) :
+    ArithR (if inc then .add else .sub) ⟨.int wc sc, .temp ⟨n₁ + 1⟩⟩ ⟨.int wc sc, constOf wc sc 1⟩
+      ⟨.int wc sc, incEr inc n₁ wc sc⟩ := by
+  cases inc <;> exact .bin rfl rfl
+
+theorem constOf_one {G : Cfg.Ctx} {ρ : Cfg.Temps} (wc : Bits) (sc : Bool) :
+    (constOf wc sc 1).eval G ρ = some (.int 1) := by
+  cases wc <;> cases sc <;> rfl
+
+theorem readsBelow_const {hi : Nat} (wc : Bits) (sc : Bool) : ReadsBelow hi (constOf wc sc 1) := ReadsBelow.const
+
+/-- The facts about the types of `++`/`--` the lemmas use. -/
+structure IncTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl wc : Bits) (sl sc : Bool)
+    (kl kc : IntKind) : Prop where
+  hl : l.ty.ty = .int kl
+  hct : ct.ty = .int kc
+  sl' : styOf? T (.int kl) = some (.int wl sl)
+  sc' : styOf? T (.int kc) = some (.int wc sc)
+  kind : KindR k (.int wc sc)
+
+/-- The redex of `++`/`--`. -/
+abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct ty : QualType) (p : C.Ptr) (fp : C.Footprint) :
+    C.RExpr :=
+  .op (.incDec pre inc l k ct) ty [.loc p fp]
+
+/-- The C redex of `++`/`--` is undefined if the load's result has no
+completion. -/
+theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
+    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
+        m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
+        ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩) :
+    C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct ty p fp) m := by
+  subst hT
+  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hl ?_
+  · rw [kindR_arith hty.kind]; rfl
+  · rintro ⟨kl', kc', s, w, xi, r, m₂, hl', hc', hk, rfl, hi, hs, hwc⟩
+    rw [hty.hl] at hl'; cases hl'
+    rw [hty.hct] at hc'; cases hc'
+    rw [kindR_arith hty.kind] at hk; cases hk
+    refine ht ⟨xi, r, m₂, rfl, ?_, ?_, by simpa using hwc⟩
+    · rw [convTo_convInt hty.sc']; exact hi
+    · rw [convTo_convInt hty.sl']; exact hs
+
+/-- **The lowered store of `++`/`--` is the C step**, or the redex is
+undefined. The value is the new one for a prefix operator, the loaded one
+for a postfix one. -/
+theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
+    (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
+    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
+    (h : CompStage G ρ n₁ a al (incEr inc n₁ wc sc) x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
+    (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
+    (ρ'' = ρ' ∧ ∃ v, ValR G ρ' v (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) ∧
+      C.Red ⟨L, A⟩ (incRedex pre inc l k ct ty p fp) m
+        (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩,
+          ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩])) m₄) ∨
+      C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct ty p fp) m := by
+  have hag := compStage_agree h
+  have har := incEr_arithR inc n₁ wc sc
+  cases h with
+  | s₁ | s₂ | s₃ => simp [compSets] at hc
+  | @s₄ xi z hx hz =>
+    simp only [compSets, List.tail, List.cons.injEq, and_true] at hc
+    cases hc
+    cases hs with
+    | store hp he hst =>
+      rw [← eval_agree hag _ hra, ha] at hp; cases hp
+      simp only [Expr.eval, Cfg.Temps.set, ite_true, Option.some.injEq] at he
+      subst he
+      have hz' := hz
+      rw [compEr_eval har (readsBelow_const wc sc) (constOf_one wc sc)] at hz'
+      have hi : C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z := by
+        cases h' : C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 with
+        | none => rw [h'] at hz'; cases hz'
+        | some z₀ => rw [h'] at hz'; cases hz'; rfl
+      by_cases ht : ∃ xi z m₄, x = .int xi ∧
+          C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
+          m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
+          ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩
+      · obtain ⟨xi', z', m₄', hx', hi', hs', hwc⟩ := ht
+        rw [hx] at hx'; cases hx'
+        rw [hi] at hi'; cases hi'
+        obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
+        subst hx
+        refine .inl ⟨rfl, if pre then .int (convTo wl sl z) else .int xi, ?_, ?_⟩
+        · cases pre
+          · refine ⟨?_, fun _ h => by cases h⟩
+            show (Expr.temp (⟨n₁⟩ : Temp (.int wl sl))).eval G _ = _
+            simp only [compT₁]
+            rw [eval_temp_set_ne (by omega), eval_temp_set_ne (by omega), eval_temp_set_ne (by omega),
+              eval_temp_set]; rfl
+          · exact ⟨by simp [Expr.eval, Cfg.Temps.set], fun _ h => by cases h⟩
+        · subst hT
+          have e : (if pre then C.Val.int (convTo wl sl z) else C.Val.int xi) =
+              .int (if pre then C.convInt L.target kl z else xi) := by
+            cases pre <;> simp [convTo_convInt hty.sl']
+          rw [e]
+          refine C.Red.incDec hv hacc hty.hl hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
+          · rw [← convTo_convInt hty.sc']; exact hi
+          · rw [← convTo_convInt hty.sl']; exact hst
+      · exact .inr (incDec_wrong hT hty hw hpos hv hacc hl ht)
+
+/-- A lowered load: the C semantics' load of the address. -/
+theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Expr .ptr} {al : Nat} {p : C.Ptr}
+    {m m₁ : C.Mem} (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n⟩ : Temp t) a al) m ρ' m₁) :
+    ∃ b off x, ρ' = ρ.set ⟨t, ⟨n⟩⟩ x ∧ m.Load (Cfg.chunkOf t) al p b off m₁ x := by
+  cases h with
+  | load ha' hl => rw [ha] at ha'; cases ha'; exact ⟨_, _, _, rfl, hl⟩
+
+/-- The C access of an integer lvalue of a lowered type. -/
+theorem accessOf_int {T : Target} {q : QualType} {kl : IntKind} {wl : Bits} {sl : Bool} {al : Nat}
+    (hl : q.ty = .int kl) (hs : styOf? T (.int kl) = some (.int wl sl)) (hal : C.alignOf T q.ty = some al) :
+    C.accessOf T q = some (Cfg.chunkOf (.int wl sl), al) := by
+  obtain ⟨c, hc⟩ : ∃ c, C.chunkOf T q.ty = some c := by
+    rw [hl]; obtain ⟨hb, -⟩ := styOf_int hs
+    cases kl <;> first | exact absurd rfl hb | exact ⟨_, rfl⟩
+  have : C.accessOf T q = some (c, al) := by unfold C.accessOf; rw [hc, hal]
+  have h := chunk_of_sty (t := .int wl sl) (by rw [hl]; exact hs) (by rw [hl]; exact id) this
+  rw [this, h.1]
+
+end IncDec
 
 end VerifiedCC.Proof.Lower
