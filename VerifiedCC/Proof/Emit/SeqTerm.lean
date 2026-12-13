@@ -653,12 +653,6 @@ theorem seq_edgeMoves {Q : MachineData → Prop} {pc : Int64} {s : MachineData} 
 
 /-! ### The side conditions from the frame and a valid assignment -/
 
-/-- The edges a terminator takes. -/
-def Mx.Term.edges : Mx.Term → List Mx.Edge
-  | .jmp e => [e]
-  | .br _ _ _ _ t f => [t, f]
-  | .ret _ => []
-
 theorem edgeCount_fold : ∀ (bs : List (IR.Label × Mx.Block)) (n : Nat),
     n ≤ bs.foldl (fun n (_, b) => match b.term with
       | .jmp e => max n e.args.length
@@ -907,5 +901,71 @@ theorem seq_ret {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c
       · exact absurd h (by decide)
       · obtain ⟨q, hq, he⟩ := List.mem_map.mp hm; exact (hsp q hq).2 he)]
     exact hx1 hs
+
+/-! ### Agreement with `Mx`'s edges -/
+
+theorem assignParams_nodup (ρ : Mx.Regs) : ∀ (ps : List Mx.VReg) (vs : List (BitVec 64)), ps.Nodup →
+    ps.length = vs.length →
+    (∀ i (h : i < ps.length) (h' : i < vs.length), Mx.assignParams ρ ps vs ps[i] = vs[i]) ∧
+    ∀ r, r ∉ ps → Mx.assignParams ρ ps vs r = ρ r
+  | [], [], _, _ => ⟨fun i h => absurd h (by simp), fun _ _ => rfl⟩
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+  | p :: ps, v :: vs, hn, hl => by
+    simp only [List.nodup_cons] at hn
+    obtain ⟨ih1, ih2⟩ := assignParams_nodup ρ ps vs hn.2 (by simpa using hl)
+    refine ⟨fun i h h' => ?_, fun r hr => ?_⟩
+    · cases i with
+      | zero => simp [Mx.assignParams, Mx.Regs.set]
+      | succ i =>
+        simp only [Mx.assignParams, Mx.Regs.set, List.getElem_cons_succ]
+        have hne : ps[i]'(by simp at h; omega) ≠ p := fun e => hn.1 (e ▸ List.getElem_mem _)
+        rw [if_neg hne]; exact ih1 i (by simp at h; omega) (by simp at h'; omega)
+    · simp only [List.mem_cons, not_or] at hr
+      simp only [Mx.assignParams, Mx.Regs.set, if_neg hr.1]; exact ih2 r hr.2
+
+/-- `Mx.takeEdge`'s simultaneous assignment, for distinct parameters:
+parameter `i` gets argument `i`'s value, every other register keeps its
+value. -/
+theorem assignParams_rev (ρ : Mx.Regs) (ps : List Mx.VReg) (vs : List (BitVec 64)) (hn : ps.Nodup)
+    (hl : ps.length = vs.length) :
+    (∀ i (h : i < ps.length) (h' : i < vs.length), Mx.assignParams ρ ps.reverse vs.reverse ps[i] = vs[i]) ∧
+    ∀ r, r ∉ ps → Mx.assignParams ρ ps.reverse vs.reverse r = ρ r := by
+  obtain ⟨h1, h2⟩ := assignParams_nodup ρ ps.reverse vs.reverse (by unfold List.Nodup at *; rw [List.pairwise_reverse]; exact hn.imp fun h e => h e.symm) (by simpa using hl)
+  refine ⟨fun i h h' => ?_, fun r hr => h2 r (by simpa using hr)⟩
+  have := h1 (ps.length - 1 - i) (by simp; omega) (by simp; omega)
+  have e1 : ps.reverse[ps.length - 1 - i]'(by simp; omega) = ps[i] := by
+    rw [List.getElem_reverse]; congr 1; omega
+  have e2 : vs.reverse[ps.length - 1 - i]'(by simp; omega) = vs[i] := by
+    rw [List.getElem_reverse]; congr 1; omega
+  rw [e1, e2] at this; exact this
+
+/-! ### An edge: its moves, then the jump to the target block -/
+
+theorem edge_eq (c : SCtx) (e : Mx.Edge) :
+    c.edge e = (c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)]) ++ [jmpR .r11] := by
+  simp [SCtx.edge, jumpTo_eq]
+
+/-- **An edge** (`SCtx.edge`, also a trampoline's body): the moves, then
+`r11` set to the target block's label, then the jump through it. -/
+theorem seq_edge {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c : SCtx} {e : Mx.Edge}
+    {xs : List (BitVec 64)}
+    (hS : Spans I pc (sized (c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)])))
+    (hj : I.canExec ⟨P0, P0 + .ofNat (dirSize (jmpR .r11))⟩)
+    (hxl : xs.length = ((c.params e.target).zip e.args).length)
+    (hv : ∀ i (h : i < ((c.params e.target).zip e.args).length) (h' : i < xs.length),
+      HomeVal c.toFCtx s ((c.params e.target).zip e.args)[i].2 xs[i])
+    (hA : ∀ q ∈ (c.params e.target).zip e.args, HomeAbove c.toFCtx q.1 ∧ HomeAbove c.toFCtx q.2)
+    (hnd : (((c.params e.target).zip e.args).map fun q => c.a.loc q.1).Nodup)
+    (hsz : c.fr.edgeBase + 8 * ((c.params e.target).zip e.args).length ≤ c.fr.size)
+    (hF : FrameOk I s c.fr)
+    (hJ : ∀ d, EdgePost c.toFCtx s d ((c.params e.target).zip e.args) xs →
+      J ⟨{ d with regs := d.regs.set64 .r11 (@Kraken.label! I.exe.labels (blockLabel c.o c.fi e.target)).toBitVec },
+        @Kraken.label! I.exe.labels (blockLabel c.o c.fi e.target)⟩) :
+    SeqWp I F (JumpWp I F P0 ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc
+      (sized (c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)])) s :=
+  seq_then (P := fun d => EdgePost c.toFCtx s d ((c.params e.target).zip e.args) xs) hS
+    (fun hS' hk => seq_edgeMoves hS' hxl hv hA hnd hsz hF hk)
+    fun d hd hS2 => seq_leaLabel hS2.head (jumpWp_jmpR hj (by simpa [get64_set64_same] using hJ d hd))
 
 end VerifiedCC.Proof.Emit
