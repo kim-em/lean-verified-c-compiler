@@ -94,7 +94,8 @@ def regs2 (a b : BitVec 64) : Regs := fun x => if x = r 0 then a else if x = r 1
 /-! ### Widths -/
 
 theorem add32_zero_extends :
-    regAfter (regs2 0xFFFFFFFF00000005 0) (.alu .add .b32 (r 1) (r 0) (.imm 1)) (r 1) = some 6 := by decide
+    regAfter (regs2 0xFFFFFFFF00000005 0xFFFFFFFFFFFFFFFF) (.alu .add .b32 (r 1) (r 0) (.imm 1)) (r 1) = some 6 := by
+  decide
 
 theorem mov8_keeps_upper :
     regAfter (regs2 0x1234 0xFFFFFFFFFFFFFFFF) (.mov .b8 (r 1) (.reg (r 0))) (r 1) = some 0xFFFFFFFFFFFFFF34 := by
