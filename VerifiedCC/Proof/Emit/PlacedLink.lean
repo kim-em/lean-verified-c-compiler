@@ -551,4 +551,52 @@ theorem framesPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L :
     have : (optsOf os u).unitTag ++ "." ++ fn.name.name = symLabel (optsOf os u) fn.name := by simp [symLabel, hint]
     rw [this, hlab]
 
+/-- **`FuncLabels`**, for the link's placement. -/
+theorem funcLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hwf : L.wfErrors = [])
+    (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
+    FuncLabels (ctxOf os ms objs L st F (placementOf L os ms)) := by
+  intro u un fi fn hu hf
+  have h := entryOf_spec (funcAt_exists he hl hb hL hwf hcover hu hf)
+  show L.exe.labels.label? _ = some (L.exe.addrOf _)
+  rw [L.addr_eq]
+  exact funcAt_label hwf h hu hf
+
+/-! ## Block labels -/
+
+theorem split_at {α : Type _} (A : List α) (x : α) (B : List α) :
+    A ++ x :: B = (A ++ x :: B).take A.length ++ x :: (A ++ x :: B).drop (A.length + 1) := by
+  induction A with
+  | nil => simp
+  | cons a A ih => simp
+
+/-- Block `l`'s label is the directive just before its first body
+position. -/
+theorem emitFunc_label (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
+    (hb : f.block l = some b) :
+    ∃ n, instrOff o fi f a l b 0 = n + 1 ∧
+      emitFunc o fi f a = (emitFunc o fi f a).take n ++ .label (blockLabel o fi l) :: (emitFunc o fi f a).drop (n + 1) ∧
+      ((emitFunc o fi f a).take n).length = n := by
+  obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
+  have hcode : emitFunc o fi f a =
+      (headCode o fi f a ++ blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks)) ++
+        Kraken.Directive.label (blockLabel o fi l) :: (b.body.flatMap (sctxOf o fi f a).instr ++
+          ((sctxOf o fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
+          (blocksCode (sctxOf o fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++
+            trampsCode (sctxOf o fi f a) 0 f.blocks ++ [.label (endLabel o fi)])) := by
+    rw [emitFunc_eq]
+    conv => lhs; rw [hp]
+    rw [blocksCode_append]
+    simp only [blocksCode, blockCode, headCode, List.append_assoc, Nat.zero_add, List.cons_append,
+      List.singleton_append]
+    rw [← hp]; rfl
+  refine ⟨(headCode o fi f a ++ blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks)).length, ?_, ?_, ?_⟩
+  · simp [instrOff]
+  · rw [hcode]; exact split_at _ _ _
+  · rw [hcode, List.take_left]
+
 end VerifiedCC.Proof.Emit
