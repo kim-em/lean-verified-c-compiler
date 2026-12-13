@@ -1322,7 +1322,7 @@ MUTATIONS += [
     dict(id="cfg-alloc-noplace",
          what="AllocSlots: no placement condition, so an object of 2^64 bytes gets an instance",
          file=CFG_SEM,
-         hunks=[("(∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →\n      AllocSlots f",
+         hunks=[("(∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →\n      AllocSlots f",
                  "True →\n      AllocSlots f")],
          test=(CFG_TESTS, "alloc_unplaceable_ub")),
     dict(id="cfg-free-noop",

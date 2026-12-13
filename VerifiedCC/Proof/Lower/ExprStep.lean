@@ -17,10 +17,11 @@ wrong), or, when the instruction has no step, that C goes wrong
 (`Wrongs`).
 
 Done: integer conversions (`step_convInt`, `step_convInt_stuck`) and
-integer arithmetic (`step_arith`, `step_arith_stuck`). The remaining
-nodes, and the induction over `MR` that finds the instruction's node and
-rebuilds the match around it (lifting through `IsCtx`), are not yet
-here.
+integer arithmetic (`step_arith`, `step_arith_stuck`); the nodes whose
+instruction may change the memory are `ExprInstr.lean`. Not yet here:
+`ptrToInt` and `ptrDiff`, the stuck forms of the `ExprInstr` lemmas, and
+the induction over `MR` that finds the instruction's node and rebuilds
+the match around it (lifting through `IsCtx`).
 
 Owner: lane A (`Lower.correct`).
 -/
