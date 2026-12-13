@@ -319,6 +319,97 @@ theorem distinct_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok
   rw [List.Nodup, List.pairwise_map] at hA ⊢
   exact hA.imp_of_mem fun ha hb hne heq => hne (symLabel_inj (hdot _ ha) (hdot _ hb) heq)
 
+/-! #### Objects -/
+
+theorem global_init {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T g = .ok y) :
+    y.init = if g.status == .declaration then none else some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
+  unfold Lower.global at h
+  obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
+  cases h; rfl
+
+open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
+/-- An object the unit defines passes `Slice1.checkGlobal`. -/
+theorem slice_global (h : Slice1.InSlice1 p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hd : g.status ≠ .declaration) : (Slice1.checkGlobal g).rejections.isEmpty = true := by
+  have hdf := (Proof.Lower.SliceRefs.check_parts h).1
+  unfold Proof.Lower.SliceRefs.defsOf at hdf
+  rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
+  have hgs := hdf.1.1
+  rw [← Array.foldl_toList] at hgs
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice1.checkGlobal g).rejections)
+    (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+  have hd' : (g.status == .declaration) = false := by
+    revert hd; cases g.status <;> decide
+  simpa [hd'] using this
+
+open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
+/-- An object of the slice has an alignment of at most 16. -/
+theorem slice_align_le {g : GlobalVar} (h : (Slice1.checkGlobal g).rejections.isEmpty = true) : g.align ≤ 16 := by
+  unfold Slice1.checkGlobal at h
+  simp only [rej_append, isEmpty_append] at h
+  have h1 := h.1.1.1.1
+  have h2 := h.1.1.1.2
+  unfold Slice1.checkObjTy at h1
+  unfold Slice1.checkAlign at h2
+  cases ho : Slice1.QualType.object? g.type with
+  | none => rw [ho] at h1; exact nomatch h1
+  | some tn =>
+    obtain ⟨t, n⟩ := tn
+    rw [ho] at h2
+    simp only at h2
+    split at h2
+    · next hc =>
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc
+      rcases hc with hc | ⟨-, hc⟩
+      · rw [hc]; cases t <;> simp [Slice1.Ty.size]
+      · omega
+    · exact nomatch h2
+
+theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds1.itemLen d
+  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .addr _ _ => rfl
+
+/-- The objects of the selected unit that it defines: lowered from object
+definitions of the source, with their initialisers. -/
+theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Global}
+    (hy : y ∈ (select (linearise q)).globals) {items : Array DataItem} (hi : y.init = some items) :
+    ∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux g = .ok y ∧
+      g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size] := by
+  rw [(select_linearise q).1] at hy
+  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem hu hy
+  have he := global_init hgy
+  rw [hi] at he
+  split at he
+  · cases he
+  · next hd =>
+    refine ⟨g, hg, hk, hgy, fun h => by rw [h] at hd; exact absurd rfl hd, ?_⟩
+    cases he; rfl
+
+/-- **`NamesOk.align`.** -/
+theorem align_of (hs : Slice1.InSlice1 p) (hb : Bounds1 p) (ht : Typed1 p)
+    (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
+      g.size < 2 ^ 63 ∧ (items.toList.map DataItem.size).sum < 2 ^ 63 := by
+  intro y hy items hi
+  obtain ⟨g, hg, hk, hgy, hd, hit⟩ := mglobal_src hu hy hi
+  obtain ⟨-, hsz, hal, -⟩ := global_ok hgy
+  have hpow := ht.aligns
+  simp only [Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpow
+  have hp := (hpow g hg).2
+  have hle := slice_align_le (slice_global hs hg hd)
+  obtain ⟨hb1, hb2⟩ := bounds_glob hb hg hk
+  have hys := hb1 _ hsz
+  refine ⟨⟨Nat.log2 g.align, by rw [hal, hp], ?_⟩, by omega, ?_⟩
+  · have := Nat.lt_two_pow_self (n := Nat.log2 g.align)
+    rw [hp] at this; omega
+  · rw [hit]
+    cases hgi : g.init with
+    | none => simp [DataItem.size]; omega
+    | some i =>
+      have := hb2 i hgi
+      simp only [Option.map_some, Option.getD_some]
+      rw [List.map_congr_left (fun d _ => itemLen_size d)]
+      omega
+
 end unit
 
 end VerifiedCC.Proof.Emit
