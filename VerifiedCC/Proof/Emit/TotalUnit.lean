@@ -200,4 +200,68 @@ theorem bounds_glob (h : Bounds1 p) {g : GlobalVar} (hg : g ∈ p.globals.toList
 
 end src
 
+/-! ### The symbols of the selected unit -/
+
+section unit
+open Proof.Lower (SymGood FuncsOf Pw unit_funcs func_name)
+open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf_mem_left funcsOf_mem_right
+  unit_globals select_linearise)
+variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
+
+theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (linearise q)).funcs) :
+    ∃ fn ∈ q.funcs, f = Select.selFunc (lineariseFunc fn) := by
+  rw [(select_linearise q).2.2] at hf
+  obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
+  exact ⟨fn, hfn, rfl⟩
+
+/-- The functions of the selected unit are the lowered definitions. -/
+theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {f : Mx.Func}
+    (hf : f ∈ (select (linearise q)).funcs) :
+    ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
+      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc (lineariseFunc fn) ∧
+      f.name = Lower.refOf fd.symbol fd.linkage := by
+  obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
+  obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
+  exact ⟨fd, hfd, b, hb, fn, hfn, hfb, rfl, func_name hfb⟩
+
+theorem mem_keptFunctions {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hk : f.body.isSome = true ∨ (C.usedSyms p).contains f.symbol = true) : f ∈ Names1.keptFunctions p := by
+  unfold Names1.keptFunctions
+  refine List.mem_filter.2 ⟨hf, ?_⟩
+  rcases hk with hk | hk
+  · simp [hk]
+  · simp [List.contains_iff_mem.1 hk]
+
+theorem mem_keptGlobals {g : GlobalVar} (hg : g ∈ p.globals.toList) (hk : kept p g = true) :
+    g ∈ Names1.keptGlobals p := List.mem_filter.2 ⟨hg, hk⟩
+
+theorem names_fun {f : FunctionDecl} (hf : f ∈ Names1.keptFunctions p) : (f.symbol, f.loc) ∈ Names1.names p :=
+  List.mem_append_right _ (List.mem_map.2 ⟨f, hf, rfl⟩)
+
+theorem names_glob {g : GlobalVar} (hg : g ∈ Names1.keptGlobals p) : (g.symbol, g.loc) ∈ Names1.names p :=
+  List.mem_append_left _ (List.mem_flatMap.2 ⟨g, hg, List.mem_cons_self⟩)
+
+/-- Every symbol of the selected unit is a name `Names1` checks. -/
+theorem ref_names (hu : Lower.unit Target.x86_64_linux p = .ok q) {g : SymRef}
+    (hg : g ∈ unitRefs o (select (linearise q))) : ∃ x ∈ Names1.names p, x.1 = g.name := by
+  simp only [unitRefs, List.mem_append, List.mem_map] at hg
+  rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
+  · obtain ⟨fd, hfd, b, hb, -, -, -, -, hn⟩ := mfunc_src hu hf
+    exact ⟨_, names_fun (mem_keptFunctions hfd (.inl (by simp [hb]))), by rw [hn]; rfl⟩
+  · rw [(select_linearise q).1] at hy
+    obtain ⟨g0, hg0, hk, hy0⟩ := global_of_mem hu hy
+    exact ⟨_, names_glob (mem_keptGlobals hg0 hk), by rw [(global_ok hy0).1]; rfl⟩
+  · rw [(select_linearise q).2.1] at hd
+    obtain ⟨f, hf, -, hc, -, hn⟩ := decl_of_mem hu hd
+    exact ⟨_, names_fun (mem_keptFunctions hf (.inr hc)), by rw [hn]; rfl⟩
+
+/-- **`NamesOk.plain`.** -/
+theorem plain_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ unitRefs o (select (linearise q)), NameOk g.name := by
+  intro g hg
+  obtain ⟨x, hx, he⟩ := ref_names hu hg
+  rw [← he]; exact (names1_sound hn).1 x hx
+
+end unit
+
 end VerifiedCC.Proof.Emit
