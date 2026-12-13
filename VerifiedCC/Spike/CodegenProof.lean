@@ -715,7 +715,8 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
       ⟨by rw [tinyLayout_start]; simp only [tinyImage]; omega, by
         have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
         rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩,
-    extent_of_compile (l := tinyLayout) rfl tiny_code⟩
+    extent_of_compile (l := tinyLayout) rfl tiny_code, labels_of_compile (l := tinyLayout) tiny_ok rfl,
+    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega

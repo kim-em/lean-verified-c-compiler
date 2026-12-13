@@ -717,6 +717,25 @@ MUTATIONS += [
          test=(SEMTESTS, "callIn_internal_no_step")),
 ]
 
+# --- Twenty-fifth review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-loaded-labels",
+         what="LabelsResolve: only references to external functions need resolve, so an image "
+              "whose jcc targets a missing internal label is loaded and a taken jump continues at "
+              "Kraken's opaque unresolvedLabel (review 25)",
+         file=X64,
+         hunks=[("  ∀ d ∈ I.exe.program, ∀ l ∈ Directive.usedLabels d.directive, (I.addr l).isSome\n",
+                 "  ∀ d ∈ I.exe.program, ∀ l ∈ Directive.usedLabels d.directive, I.extArity l ≠ none → (I.addr l).isSome\n")],
+         test=(TGTTESTS, "missJcc_not_loaded")),
+    dict(id="tgt-loaded-canonical",
+         what="Canonical: the code, the stack and the mapped bytes need only lie below 2 ^ 64, so an "
+              "image whose code is at the non-canonical address 2 ^ 47 is loaded (review 25)",
+         file=X64,
+         hunks=[("  I.codeHi ≤ 2 ^ 47 ∧ I.top ≤ 2 ^ 47 ∧ ∀ a, 2 ^ 47 ≤ a → byte m a = none\n",
+                 "  I.codeHi ≤ 2 ^ 64 ∧ I.top ≤ 2 ^ 64 ∧ ∀ a, 2 ^ 64 ≤ a → byte m a = none\n")],
+         test=(TGTTESTS, "highCode_not_loaded")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

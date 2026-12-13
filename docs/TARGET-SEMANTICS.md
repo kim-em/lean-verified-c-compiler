@@ -159,6 +159,37 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   directive, `wrapNop_no_step`). For a compiled unit the extent is the
   code range `compile_correct` takes (`extent_of_compile`,
   `Spike/CodegenProof/Compile.lean`).
+- **Referenced labels resolve** (`labels`, `LabelsResolve`): every label
+  any directive of the executable references (Kraken's
+  `Directive.usedLabels`: the target of a `jcc` or `jrcxz`, a label in a
+  relative `jmp` or `call` target, in an immediate, in a displacement or
+  in a data `word`) has an address in the image. Twenty-fifth review:
+  `Boundary` required only the boundary's own labels to resolve, so a
+  `jcc` to a missing internal label passed `Fetch`, and a taken jump made
+  `Step.exec` continue at Kraken's opaque `unresolvedLabel` value, an
+  address the model does not determine. `missJcc_not_loaded`
+  (`Spike/TargetTests.lean`) checks that such an image, fetchable at the
+  jump and with its boundary holding, is not loaded. For a compiled unit
+  it is a theorem (`labels_of_compile`, `Spike/CodegenProof/Compile.lean`:
+  every label the code references is a label of an `ite` or `loop` in the
+  same statement, a function of the unit, or an external called, which
+  has a stub; `compiles_labels`, `labels_mem_of_compile`).
+- **Canonical addresses** (`canonical`, `Canonical`): `codeHi ≤ 2^47`,
+  `top ≤ 2^47` (so the guard, below `stackLo`, too), and no byte at or
+  above `2^47` is mapped: the code, the stack and the data lie in the
+  lower canonical half of 48-bit mode, user space. Twenty-fifth review:
+  x86-64 raises `#GP` on an access or fetch at a non-canonical address,
+  which Kraken's flat 64-bit address space does not model. With this
+  premise, and no step mapping a byte (`Loaded.canonical_star`,
+  `Target/Loaded.lean`), an access touching a non-canonical byte is
+  refused and faults (`failHw`, or the permitted `fault` only when its
+  first unmapped byte is in the guard), and a `pc` at or above `2^47`
+  fails `Fetch` (outside the code) and is stuck; so wherever the hardware
+  faults on a non-canonical address the model fails too, and never
+  continues. The model is otherwise a flat address space: it does not
+  record a `#GP` as such. `highCode_not_loaded` checks that an image whose
+  code is at `2^47`, fetchable there, is not loaded. Every compiled
+  fixture uses addresses below `0x20000` and satisfies it directly.
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -480,9 +511,15 @@ Steps:
   calls and returns. (Twentieth review: neither check had a test.)
 
 A fault that is not a permitted exhaustion (including a guard access by
-an instruction that is not a stack access, and a fetch execute permission
-refuses) reaches `failHw`, and an unimplemented outcome `unsupported`;
-both are stuck. Anything else leaves the machine stuck where it is: `pc`
+an instruction that is not a stack access) reaches `failHw`, and an
+unimplemented outcome `unsupported`; both are stuck. A fetch that
+execute permission would refuse is not such a fault (twenty-fifth
+review, correcting this summary to match **hwFault**): every rule that
+runs Kraken's step requires `Fetch`, under which `Image.canExec` grants
+every fetch at `pc`, so a `pc` outside the code (a jump to mapped data,
+say) has no step at all, with no fault recorded; the `noExec` outcome
+belongs to the standalone lifting `Out` alone (`exec_refused`). Anything
+else leaves the machine stuck where it is: `pc`
 at an address with no sized instruction (only labels or data, whatever
 their sizes, or no directive), an instruction at `pc` without a size, a
 directive at `pc` that does not lie inside the code (`Fetch`), a broken

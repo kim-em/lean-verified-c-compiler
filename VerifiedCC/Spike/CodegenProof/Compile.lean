@@ -437,6 +437,281 @@ theorem extent_of_compile {prog : Program} [l : WellFormedLayout prog] {I : Imag
   rw [hexe, Kraken.Program.map_size_toExecutable_eq]
   exact hcode
 
+/-! ### Every label the code references resolves (twenty-fifth review) -/
+
+/-- No directive of `code` references a label. -/
+def NoLab (code : Code) : Prop := ∀ d ∈ code, Directive.usedLabels d = []
+
+theorem NoLab.nil : NoLab [] := fun _ h => by cases h
+
+theorem NoLab.append {a b : Code} (ha : NoLab a) (hb : NoLab b) : NoLab (a ++ b) :=
+  fun d hd => (List.mem_append.mp hd).elim (ha d) (hb d)
+
+theorem NoLab.cons {d : Directive} {a : Code} (hd : Directive.usedLabels d = []) (ha : NoLab a) :
+    NoLab (d :: a) := fun d' h => by
+  rcases List.mem_cons.mp h with rfl | h
+  · exact hd
+  · exact ha d' h
+
+theorem noLab_one {d : Directive} (hd : Directive.usedLabels d = []) : NoLab [d] := NoLab.cons hd NoLab.nil
+
+theorem noLab_binop (op : BinOp) : NoLab (binop op) := by
+  cases op <;> first | exact noLab_one rfl | exact NoLab.cons rfl (NoLab.cons rfl (noLab_one rfl))
+
+theorem noLab_expr {c : Ctx} : ∀ {dd : Nat} {e : Expr} {code : Code}, expr c dd e = .ok code → NoLab code
+  | dd, .const v, code, h => by simp only [expr] at h; cases pure_ok h; exact noLab_one rfl
+  | dd, .var x, code, h => by
+    simp only [expr] at h
+    obtain ⟨off, -, h⟩ := bind_ok h; cases pure_ok h; exact noLab_one rfl
+  | dd, .binop op a b, code, h => by
+    simp only [expr] at h
+    obtain ⟨ca, hca, h⟩ := bind_ok h
+    obtain ⟨cb, hcb, h⟩ := bind_ok h
+    cases pure_ok h
+    have := (((noLab_expr hca).append (noLab_one (d := storeRax (c.tempOff dd)) rfl)).append (noLab_expr hcb)).append
+      ((NoLab.cons (d := i64 (.mov (.reg Reg.rcx) (.reg Reg.rax))) rfl
+        (noLab_one (d := loadRax (c.tempOff dd)) rfl)).append (noLab_binop op))
+    simpa only [List.append_assoc] using this
+
+theorem noLab_assignRax {c : Ctx} {x : Var} {code : Code} (h : assignRax c x = .ok code) : NoLab code := by
+  unfold assignRax at h
+  obtain ⟨off, -, h⟩ := bind_ok h; cases pure_ok h; exact noLab_one rfl
+
+theorem noLab_argsCode {c : Ctx} : ∀ {i : Nat} {args : List Expr} {code : Code}, argsCode c i args = .ok code → NoLab code
+  | i, [], code, h => by simp only [argsCode] at h; cases pure_ok h; exact NoLab.nil
+  | i, a :: as, code, h => by
+    simp only [argsCode] at h
+    obtain ⟨ca, hca, h⟩ := bind_ok h
+    obtain ⟨cs, hcs, h⟩ := bind_ok h
+    cases pure_ok h
+    exact ((noLab_expr hca).append (noLab_one rfl)).append (noLab_argsCode hcs)
+
+theorem noLab_argLoads (c : Ctx) (n : Nat) : NoLab (argLoads c n) := fun d hd => by
+  obtain ⟨⟨r, i⟩, -, rfl⟩ := List.mem_map.mp hd; rfl
+
+theorem noLab_grow (n : Nat) : NoLab (grow n) := NoLab.cons rfl (noLab_one rfl)
+
+theorem noLab_shrink (n : Nat) : NoLab (shrink n) := noLab_one rfl
+
+theorem noLab_retSeq (c : Ctx) : NoLab (retSeq c) := (noLab_shrink _).append (noLab_one rfl)
+
+theorem noLab_zeroSlots (c : Ctx) : NoLab (zeroSlots c) := NoLab.cons rfl fun d hd => by
+  obtain ⟨i, -, rfl⟩ := List.mem_map.mp hd; rfl
+
+theorem noLab_paramStores {c : Ctx} : ∀ {ps : List (Var × Reg64)} {code : Code}, paramStores c ps = .ok code → NoLab code
+  | [], code, h => by simp only [paramStores] at h; cases pure_ok h; exact NoLab.nil
+  | (p, r) :: ps, code, h => by
+    simp only [paramStores] at h
+    obtain ⟨off, -, h⟩ := bind_ok h
+    obtain ⟨cs, hcs, h⟩ := bind_ok h
+    cases pure_ok h
+    exact NoLab.cons rfl (noLab_paramStores hcs)
+
+/-- The labels a call sequence references: its target alone. -/
+theorem callSeq_labels {c : Ctx} {x : Var} {tgt : Label} {args : List Expr} {code : Code}
+    (h : callSeq c x tgt args = .ok code) : ∀ d ∈ code, ∀ l ∈ Directive.usedLabels d, l = tgt := by
+  obtain ⟨-, ca, cx, hca, hcx, rfl⟩ := callSeq_ok h
+  have hpad : NoLab (if (c.fi.overhead + c.depth) % 16 = 0 then [] else
+      [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat ((c.fi.overhead + c.depth) % 16)))))]) := by
+    split
+    · exact NoLab.nil
+    · exact noLab_one rfl
+  have hshr : NoLab (if (c.fi.overhead + c.depth) % 16 = 0 then [] else shrink ((c.fi.overhead + c.depth) % 16)) := by
+    split
+    · exact NoLab.nil
+    · exact noLab_shrink _
+  have hpre := ((noLab_argsCode hca).append (noLab_argLoads c args.length)).append hpad
+  have hpost := hshr.append (noLab_assignRax hcx)
+  intro d hd l hl
+  have hd' : d ∈ (ca ++ argLoads c args.length ++ (if (c.fi.overhead + c.depth) % 16 = 0 then [] else
+      [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat ((c.fi.overhead + c.depth) % 16)))))])) ∨
+      d = i64 (w := .W64) (.call (relTo tgt)) ∨
+      d ∈ ((if (c.fi.overhead + c.depth) % 16 = 0 then [] else shrink ((c.fi.overhead + c.depth) % 16)) ++ cx) := by
+    simp only [List.mem_append, List.mem_singleton] at hd ⊢
+    rcases hd with ((hd | hd) | hd) | hd
+    · exact .inl hd
+    · exact .inr (.inl hd)
+    · exact .inr (.inr (.inl hd))
+    · exact .inr (.inr (.inr hd))
+  rcases hd' with hd | rfl | hd
+  · rw [hpre d hd] at hl; cases hl
+  · simpa [Directive.usedLabels, Instr.usedLabels, Operation.usedLabels, RelRegOrMem.usedLabels, relTo,
+      ConstExpr.usedLabels, i64] using hl
+  · rw [hpost d hd] at hl; cases hl
+
+/-- **The labels a compiled statement references**: each is a label of
+its own code (an `ite` or `loop` target), a function of the unit (a
+call's target, `c.arity`), or an external it calls (`stmtExts`). -/
+theorem compiles_labels : ∀ {c : Ctx} {s : Stmt} {code : Code}, Compiles c s code →
+    ∀ d ∈ code, ∀ l ∈ Directive.usedLabels d,
+      Kraken.Directive.label l ∈ code ∨ (c.arity l).isSome ∨ l ∈ (stmtExts s).map (·.1)
+  | c, .skip, code, h, d, hd, l, hl => by rw [compiles_skip h] at hd; cases hd
+  | c, .assign x e, code, h, d, hd, l, hl | c, .ptrToInt x e, code, h, d, hd, l, hl
+  | c, .intToPtr x e, code, h, d, hd, l, hl => by
+    first
+      | obtain ⟨ce, cx, hce, hcx, rfl⟩ := compiles_assign h
+      | obtain ⟨ce, cx, hce, hcx, rfl⟩ := compiles_ptrToInt h
+      | obtain ⟨ce, cx, hce, hcx, rfl⟩ := compiles_intToPtr h
+    rw [(noLab_expr hce).append (noLab_assignRax hcx) d hd] at hl; cases hl
+  | c, .ptrAdd x p q, code, h, d, hd, l, hl | c, .ptrEq x p q, code, h, d, hd, l, hl => by
+    first
+      | obtain ⟨ce, cx, hce, hcx, rfl⟩ := compiles_ptrAdd h
+      | obtain ⟨ce, cx, hce, hcx, rfl⟩ := compiles_ptrEq h
+    rw [(noLab_expr hce).append (noLab_assignRax hcx) d hd] at hl; cases hl
+  | c, .load x ch p, code, h, d, hd, l, hl => by
+    obtain ⟨ce, cx, hce, hcx, rfl⟩ := compiles_load h
+    have : NoLab [loadInstr ch] := by cases ch <;> exact noLab_one rfl
+    rw [((noLab_expr hce).append this).append (noLab_assignRax hcx) d hd] at hl; cases hl
+  | c, .store ch p v, code, h, d, hd, l, hl => by
+    obtain ⟨ce, cv, hce, hcv, rfl⟩ := compiles_store h
+    have : NoLab [i64 (.mov (.reg Reg.rcx) (.mem (atRsp (c.tempOff 0)))), storeInstr ch] := by
+      cases ch <;> exact NoLab.cons rfl (noLab_one rfl)
+    rw [(((noLab_expr hce).append (noLab_one rfl)).append (noLab_expr hcv)).append this d hd] at hl; cases hl
+  | c, .addrOf x g, code, h, d, hd, l, hl => by
+    obtain ⟨a, cx, -, hcx, rfl⟩ := compiles_addrOf h
+    rw [NoLab.cons rfl (noLab_assignRax hcx) d hd] at hl; cases hl
+  | c, .fop .., code, h, d, hd, l, hl => (compiles_fop h).elim
+  | c, .ret e, code, h, d, hd, l, hl => by
+    obtain ⟨ce, hce, rfl⟩ := compiles_ret h
+    rw [(noLab_expr hce).append (noLab_retSeq c) d hd] at hl; cases hl
+  | c, .call x f args, code, h, d, hd, l, hl => by
+    obtain ⟨ha, hcs⟩ := compiles_call h
+    cases callSeq_labels hcs d hd l hl
+    exact .inr (.inl (by rw [ha]; rfl))
+  | c, .ext x f args, code, h, d, hd, l, hl => by
+    cases callSeq_labels (compiles_ext h) d hd l hl
+    exact .inr (.inr (by simp [stmtExts]))
+  | c, .seq s₁ s₂, code, h, d, hd, l, hl => by
+    obtain ⟨c₁, c₂, h₁, h₂, rfl⟩ := compiles_seq h
+    simp only [stmtExts, List.map_append, List.mem_append]
+    rcases List.mem_append.mp hd with hd | hd
+    · rcases compiles_labels h₁ d hd l hl with h | h | h
+      · exact .inl (.inl h)
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+    · rcases compiles_labels h₂ d hd l hl with h | h | h
+      · exact .inl (.inr h)
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inr h))
+  | c, .ite e s₁ s₂, code, h, d, hd, l, hl => by
+    obtain ⟨l₁, l₂, ce, c₁, c₂, hce, h₁, h₂, rfl⟩ := compiles_ite h
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, or_assoc] at hd
+    rcases hd with hd | rfl | rfl | hd | rfl | rfl | hd | rfl
+    · rw [noLab_expr hce d hd] at hl; cases hl
+    · cases hl
+    · simp [Directive.usedLabels, Instr.usedLabels, Operation.usedLabels, i64] at hl; subst hl; exact .inl (by simp)
+    · rcases compiles_labels h₁ d hd l hl with h | h | h
+      · exact .inl (by simp [h])
+      · exact .inr (.inl h)
+      · exact .inr (.inr (by simp only [stmtExts, List.map_append, List.mem_append]; exact .inl h))
+    · simp [Directive.usedLabels, Instr.usedLabels, Operation.usedLabels, RelRegOrMem.usedLabels, relTo,
+        ConstExpr.usedLabels, i64] at hl; subst hl; exact .inl (by simp)
+    · cases hl
+    · rcases compiles_labels h₂ d hd l hl with h | h | h
+      · exact .inl (by simp [h])
+      · exact .inr (.inl h)
+      · exact .inr (.inr (by simp only [stmtExts, List.map_append, List.mem_append]; exact .inr h))
+    · cases hl
+  | c, .loop e b, code, h, d, hd, l, hl => by
+    obtain ⟨l₁, l₂, ce, cb, hce, hb, rfl⟩ := compiles_loop h
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, or_assoc] at hd
+    rcases hd with rfl | hd | rfl | rfl | hd | rfl | rfl
+    · cases hl
+    · rw [noLab_expr hce d hd] at hl; cases hl
+    · cases hl
+    · simp [Directive.usedLabels, Instr.usedLabels, Operation.usedLabels, i64] at hl; subst hl; exact .inl (by simp)
+    · rcases compiles_labels hb d hd l hl with h | h | h
+      · exact .inl (by simp [h])
+      · exact .inr (.inl h)
+      · exact .inr (.inr (by simpa only [stmtExts] using h))
+    · simp [Directive.usedLabels, Instr.usedLabels, Operation.usedLabels, RelRegOrMem.usedLabels, relTo,
+        ConstExpr.usedLabels, i64] at hl; subst hl; exact .inl (by simp)
+    · cases hl
+  | c, .scope x sz b, code, h, d, hd, l, hl => by
+    obtain ⟨-, -, cx, cb, hcx, hb, rfl⟩ := compiles_scope h
+    simp only [stmtExts]
+    rcases List.mem_append.mp hd with hd | hd
+    · rcases List.mem_append.mp hd with hd | hd
+      · rw [((noLab_grow _).append (NoLab.cons rfl (noLab_assignRax hcx))) d hd] at hl; cases hl
+      · rcases compiles_labels hb d hd l hl with h | h | h
+        · exact .inl (List.mem_append_left _ (List.mem_append_right _ h))
+        · exact .inr (.inl h)
+        · exact .inr (.inr h)
+    · rw [noLab_shrink _ d hd] at hl; cases hl
+
+omit l in
+/-- **Every label a compiled unit references is a label of its code.** A
+directive of a function's code references only the labels of its body
+(`compiles_labels`): one of the body's own labels, a function of the unit,
+whose code starts with its label (`funcAt_of`), or an external the body
+calls, which has a stub (`stub_of_mem`). The stubs reference none. -/
+theorem labels_mem_of_compile (hc : compile P ga = .ok out) :
+    ∀ d ∈ out.code, ∀ l ∈ Directive.usedLabels d, Kraken.Directive.label l ∈ out.code := by
+  obtain ⟨codes, n', hmap, hcode, hext, -, -, -⟩ := compile_ok hc
+  obtain ⟨hlen, hall⟩ := mapM_ok P.funcs 0 (codes, n') hmap
+  have hlab : ∀ {g j}, out.code[j]? = some (Kraken.Directive.label g) → Kraken.Directive.label g ∈ out.code :=
+    fun h => List.mem_of_getElem? h
+  intro d hd l hl
+  rw [hcode] at hd
+  rcases List.mem_append.mp hd with hd | hd
+  · rcases List.mem_append.mp hd with hd | hd
+    · obtain ⟨b, hb, hdb⟩ := List.mem_flatten.mp hd
+      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb
+      have hi' : i < P.funcs.length := by simp only at hlen; omega
+      obtain ⟨n₁, n₂, b, hb, hfb⟩ := hall i hi'
+      simp only at hb
+      rw [List.getElem?_eq_getElem hi] at hb
+      cases Option.some.inj hb
+      obtain ⟨-, -, cp, cb, hcp, hcb, hbe⟩ := func_ok hfb
+      simp only at hbe
+      rw [hbe] at hdb
+      simp only [List.append_assoc, List.mem_append, List.mem_singleton] at hdb
+      rcases hdb with rfl | hdb | hdb | hdb | hdb | rfl | hdb
+      · cases hl
+      · rw [noLab_grow _ d hdb] at hl; cases hl
+      · rw [noLab_zeroSlots _ d hdb] at hl; cases hl
+      · rw [noLab_paramStores hcp d hdb] at hl; cases hl
+      · rcases compiles_labels hcb d hdb l hl with h | h | h
+        · have hm : Kraken.Directive.label l ∈ codes[i] := by rw [hbe]; simp [h]
+          rw [hcode]
+          exact List.mem_append_left _ (List.mem_append_left _ (List.mem_flatten.mpr ⟨_, List.getElem_mem hi, hm⟩))
+        · obtain ⟨fn, hfn⟩ := Option.isSome_iff_exists.mp h
+          simp only [fctx, arityOf, Option.map_eq_some_iff] at hfn
+          obtain ⟨fn, hfn, -⟩ := hfn
+          obtain ⟨j, hj, -⟩ := funcAt_of hc { stackLo := 0, globalAddr := ga, overhead := out.frame } rfl hfn
+          exact hlab hj
+        · obtain ⟨j, hj, -⟩ := stub_of_mem hc (g := l) (List.mem_append_left _ (by
+            rw [hext]
+            obtain ⟨⟨g, k⟩, hgk, rfl⟩ := List.mem_map.mp h
+            refine List.mem_map.mpr ⟨(g, k), ?_, rfl⟩
+            rw [List.mem_eraseDups]
+            exact List.mem_flatten.mpr ⟨_, List.mem_map.mpr ⟨P.funcs[i], List.getElem_mem _, rfl⟩, hgk⟩))
+          exact hlab hj
+      · cases hl
+      · rw [noLab_retSeq _ d hdb] at hl; cases hl
+    · obtain ⟨b, hb, hdb⟩ := List.mem_flatten.mp hd
+      obtain ⟨g, -, rfl⟩ := List.mem_map.mp hb
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hdb
+      rcases hdb with rfl | rfl <;> cases hl
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> cases hl
+
+/-- **Every label the executable of a compiled unit references resolves**
+(`Loaded.labels`; twenty-fifth review): it is a label of the code
+(`labels_mem_of_compile`), which Kraken's resolver finds. -/
+theorem labels_of_compile (hc : compile P ga = .ok out) {I : Image} (hexe : I.exe = out.code.toExecutable) :
+    LabelsResolve I := by
+  intro d hd l hl
+  have hd' : d.directive ∈ out.code := by
+    have := List.mem_map_of_mem (f := (·.directive)) hd
+    rw [hexe] at this
+    change d.directive ∈ (Kraken.Program.toExecutable out.code).program.map (·.directive) at this
+    rwa [Kraken.Layout.map_directive_apply] at this
+  unfold Image.addr
+  rw [hexe]
+  exact Kraken.label?_isSome_of_mem
+    (List.mem_filterMap.mpr ⟨_, labels_mem_of_compile hc _ hd' l hl, rfl⟩)
+
 /-- The static facts, for an image of a compiled unit. -/
 theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Layout}
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
