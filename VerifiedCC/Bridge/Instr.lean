@@ -63,7 +63,7 @@ theorem Avoids.keeps {ta' : TA} {m' : Mem} {R : Nat → Bool} {sel : BlockKind �
   cases hb : m.blocks b with
   | none => rw [hk.gone b hb] at hb'; cases hb'
   | some blk =>
-    obtain ⟨blk₁, h₁, e1, -, e3, e4, -⟩ := hk.kept b blk hb
+    obtain ⟨blk₁, h₁, e1, -, e3, e4, -, -⟩ := hk.kept b blk hb
     rw [hb'] at h₁; cases h₁
     have ho' : blk.isObject = true := by unfold Block.isObject at ho ⊢; rw [← e4]; exact ho
     rw [hta b (by simp [hb])] at hta'
