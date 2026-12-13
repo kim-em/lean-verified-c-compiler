@@ -35,7 +35,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Emit.Placeable
 
-open VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
+open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
 
 set_option maxRecDepth 10000
 
@@ -298,5 +298,172 @@ theorem encB_leaLabel (R : Reg64) (l : Kraken.Label) : encB (leaLabel R l) = tru
 theorem encB_call (l : Kraken.Label) : encB (i64 (w := .W64) (.call (relTo l) false)) = true := by
   refine encB_of _ { mnem := .call, args := [.imm (Value.sym l 0 (some .finish) none)] } ?_ (norm_call l)
   low_simp
+
+/-! ### Frame sequences -/
+
+theorem enc_ldV (c : FCtx) (R : Reg64) (hR : R ≠ .rsp) (v : Mx.VReg) : Enc (c.ldV R v) := by
+  unfold FCtx.ldV; split
+  · exact Enc.one (encB_movReg _ _)
+  · exact enc_ldRsp R hR _
+
+theorem enc_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : Enc (c.stV v R) := by
+  unfold FCtx.stV; split
+  · exact Enc.one (encB_movReg _ _)
+  · exact enc_stRsp _ R
+
+theorem enc_zext (w : Bits) (R : Reg64) : Enc (zext w R) :=
+  Enc.of_all (by cases w <;> cases R <;> decide +kernel)
+
+theorem enc_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) : Enc (prologue c ps) := by
+  unfold prologue
+  refine ((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x _ => ?_)
+  exact Enc.cons (encB_movReg _ _) ((enc_zext _ _).append (enc_stV _ _ _))
+
+theorem encB_ret : encB (i64 (w := .W64) .ret) = true := by decide +kernel
+
+theorem enc_epilogue (c : FCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) : Enc (epilogue c) := by
+  unfold epilogue
+  exact ((Enc.flatMap fun p hp => enc_ldRsp _ (hs p hp) _).append (enc_shrink _)).append (Enc.one encB_ret)
+
+theorem enc_argExt (a : Mx.Arg) (R : Reg64) : Enc (argExt a R) := by
+  obtain ⟨w, sg, v⟩ := a
+  unfold argExt
+  cases w <;> cases sg <;> dsimp only <;>
+    first | exact enc_zext _ _ | exact Enc.nil | exact Enc.of_all (by cases R <;> decide +kernel)
+
+theorem argRegs_ne {r : Reg64} (h : r ∈ argRegs) : r ≠ .rsp := by
+  simp only [argRegs, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+theorem enc_argMoves (c : FCtx) (args : List Mx.Arg) : Enc (argMoves c args) := by
+  unfold argMoves
+  exact Enc.flatMap fun x hx => (enc_ldV _ _ (argRegs_ne (List.of_mem_zip hx).2) _).append (enc_argExt _ _)
+
+theorem enc_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : Enc (callRet c r) := by
+  unfold callRet; split
+  · exact (enc_zext _ _).append (enc_stV _ _ _)
+  · exact Enc.nil
+
+theorem enc_callSeq (c : FCtx) (l : Kraken.Label) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
+    Enc (callSeq c l args r) :=
+  ((enc_argMoves c args).append (Enc.one (encB_call l))).append (enc_callRet c r)
+
+theorem enc_callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
+    Enc (callIndSeq c f args r) :=
+  (((enc_argMoves c args).append (enc_ldV _ _ (by decide) _)).append (Enc.one (by decide +kernel))).append
+    (enc_callRet c r)
+
+/-! ### Instruction sequences -/
+
+theorem encB_leaRcx {d : Int} (h : fits32 d = true) : encB (i64 (.lea (r64 .rcx) (atReg .rcx d))) = true := by
+  have := fits32_iff h
+  refine encB_of _ { mnem := .lea, args := [.reg ⟨.W64, .low .rcx .W64⟩,
+      .mem (Mem.mk (some (.reg .rcx)) none (Value.const d) none)] } ?_ (norm_leaRcx d this.1 this.2)
+  have := toInt_ofInt32 h
+  low_simp
+  exact bmod_self (by omega) (by omega)
+
+theorem enc_addr (c : SCtx) (a : Mx.Addr) : Enc (c.addr a) := by
+  unfold SCtx.addr
+  refine (Enc.append ?_ ?_).append ?_
+  · split
+    · exact enc_ldV _ _ (by decide) _
+    · exact enc_leaRsp _ _
+    · exact Enc.one (encB_leaLabel _ _)
+  · split
+    · rename_i v sc _
+      exact (enc_ldV _ _ (by decide) _).append (Enc.one (by cases sc <;> decide +kernel))
+    · exact Enc.nil
+  · split
+    · exact Enc.nil
+    · split
+      · exact Enc.one (encB_leaRcx (by assumption))
+      · exact (enc_ldImm _ _).append (Enc.one (encB_addReg _ _))
+
+theorem enc_loadAt (w : Bits) (R : Reg64) : Enc (loadAt w R) :=
+  Enc.of_all (by cases w <;> cases R <;> decide +kernel)
+
+theorem enc_ldOp (c : SCtx) (w : Bits) (R : Reg64) (hR : R ≠ .rsp) (o : Mx.Opnd) : Enc (c.ldOp w R o) := by
+  cases o with
+  | reg v => exact enc_ldV _ _ hR _
+  | imm v => exact enc_ldImm _ _
+  | mem a => exact (enc_addr _ _).append (enc_loadAt _ _)
+
+theorem enc_storeAt (w : Bits) : Enc (storeAt w) := Enc.of_all (by cases w <;> decide +kernel)
+theorem enc_sextRax (w : Bits) : Enc (sextRax w) := Enc.of_all (by cases w <;> decide +kernel)
+theorem enc_zextSmall (w : Bits) : Enc (aluCore.zextSmall w) := Enc.of_all (by cases w <;> decide +kernel)
+theorem enc_aluCore (op : Mx.Alu) (w : Bits) : Enc (aluCore op w) :=
+  Enc.of_all (by cases op <;> cases w <;> decide +kernel)
+theorem enc_divCore (sg : Bool) (w : Bits) : Enc (divCore sg w) :=
+  Enc.of_all (by cases sg <;> cases w <;> decide +kernel)
+theorem enc_shiftCore (op : Mx.ShiftOp) (w : Bits) : Enc (shiftCore op w) :=
+  Enc.of_all (by cases op <;> cases w <;> decide +kernel)
+theorem enc_cmpCore (w : Bits) : Enc (cmpCore w) := Enc.of_all (by cases w <;> decide +kernel)
+
+theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
+  have ha : Reg64.rax ≠ .rsp := by decide
+  have hc : Reg64.rcx ≠ .rsp := by decide
+  cases i with
+  | mov w d s => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | store w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
+  | movx e w d s =>
+    refine ((enc_ldOp _ _ _ ha _).append ?_).append (enc_stV _ _ _)
+    cases e
+    · exact enc_zext _ _
+    · exact enc_sextRax _
+  | lea d a => exact (enc_addr _ _).append (enc_stV _ _ _)
+  | alu op w d a b =>
+    exact (((enc_ldOp _ _ _ hc _).append (enc_ldV _ _ ha _)).append (enc_aluCore _ _)).append (enc_stV _ _ _)
+  | neg w d a =>
+    exact (((enc_ldV _ _ ha _).append (Enc.of_all (by cases w <;> decide +kernel))).append
+      (enc_zextSmall _)).append (enc_stV _ _ _)
+  | not w d a =>
+    exact (((enc_ldV _ _ ha _).append (Enc.of_all (by cases w <;> decide +kernel))).append
+      (enc_zextSmall _)).append (enc_stV _ _ _)
+  | div sg w q r a b =>
+    refine ((((enc_ldV _ _ ha _).append (enc_ldV _ _ hc _)).append (enc_divCore _ _)).append ?_).append ?_
+    · cases q
+      · exact Enc.nil
+      · exact enc_stV _ _ _
+    · cases r
+      · exact Enc.nil
+      · exact enc_stV _ _ _
+  | shift op w d a n =>
+    exact (((enc_ldOp _ _ _ hc _).append (enc_ldV _ _ ha _)).append (enc_shiftCore _ _)).append (enc_stV _ _ _)
+  | setcc w cc d a b =>
+    exact (((((enc_ldOp _ _ _ hc _).append (enc_ldV _ _ ha _)).append (enc_cmpCore _)).append
+      (Enc.of_all (by cases cc <;> decide +kernel))).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | call f args ret => exact enc_callSeq _ _ _ _
+  | callInd f args ret => exact enc_callIndSeq _ _ _ _
+
+theorem enc_jumpTo (l : Kraken.Label) : Enc (jumpTo l) :=
+  Enc.cons (encB_leaLabel _ _) (Enc.one (by decide +kernel))
+
+theorem enc_edgeMoves (c : SCtx) (e : Mx.Edge) : Enc (c.edgeMoves e) := by
+  unfold SCtx.edgeMoves
+  exact (Enc.flatMap fun _ _ => (enc_ldV _ _ (by decide) _).append (enc_stRsp _ _)).append
+    (Enc.flatMap fun _ _ => (enc_ldRsp _ (by decide) _).append (enc_stV _ _ _))
+
+theorem enc_edge (c : SCtx) (e : Mx.Edge) : Enc (c.edge e) := (enc_edgeMoves c e).append (enc_jumpTo _)
+
+theorem enc_term (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (n : Nat) (t : Mx.Term) :
+    Enc (c.term n t).1 ∧ Enc (c.term n t).2 := by
+  cases t with
+  | jmp e => exact ⟨enc_edge _ _, Enc.nil⟩
+  | br w cc a b t f =>
+    have tr : ∀ (e : Mx.Edge) (k : Nat),
+        Enc (if e.args.isEmpty then [] else (.label (trampLabel c.o c.fi k) : _root_.Directive) :: c.edge e) := by
+      intro e k; split
+      · exact Enc.nil
+      · exact Enc.cons (Enc.label _) (enc_edge _ _)
+    refine ⟨?_, (tr t n).append (tr f (n + 1))⟩
+    refine (((((Enc.cons (encB_leaLabel _ _) (Enc.one (encB_leaLabel _ _))).append
+      (enc_ldOp _ _ _ (by decide) _)).append (enc_ldV _ _ (by decide) _)).append (enc_cmpCore _)).append ?_)
+    exact Enc.cons (by cases cc <;> decide +kernel) (Enc.one (by decide +kernel))
+  | ret v =>
+    refine ⟨Enc.append ?_ (enc_epilogue _ hs), Enc.nil⟩
+    split
+    · exact enc_ldV _ _ (by decide) _
+    · exact Enc.nil
 
 end VerifiedCC.Proof.Emit.Placeable
