@@ -139,7 +139,17 @@ theorem's type is its statement constant itself
 (`scripts/CheckStatementType.lean`), so the statement tracked is the one
 proved; its self-test refuses a listed theorem with a non-standard
 axiom, one whose type is the statement unfolded, one of another
-statement, and a statement that is not a `Prop`.
+statement, and a statement that is not a `Prop`. It also cross-checks the
+lists (PR 21's second review): `main-proved.txt` is not empty, every
+proved row's statement is listed in `main-statements.txt` (so
+`statement-deps.sh` tracks the statement proved, not an older one), and
+every statement of `main-statements.txt` has a proved theorem or is
+listed in `scripts/main-unproved.txt` (intentionally unproved, then not
+proved; `TotalStatement` for now). A new statement is added to
+`main-unproved.txt` until it is proved. Its self-test refuses an empty
+proved list, an untracked proved statement, an uncovered statement, a
+proved statement listed as unproved, and an unproved entry that is no
+statement.
 
 ### Elided bodies
 

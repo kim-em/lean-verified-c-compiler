@@ -58,9 +58,9 @@ failure rules), with the boundary steps labelled by `C.Event`.
 * **The environment computing** (`envIdle`): during an external call the
   environment may step silently, for ever (an external call that never
   returns diverges). The target checks no contract, so this step has no
-  premise; in the C semantics the same step is `envIdle` when the
-  contract of the call allows divergence and the contract violation
-  `envIdleBad` when it does not.
+  premise, nor does the C semantics' `envIdle`, whatever the call's
+  contract says (a forbidden divergence is a silent divergence, which
+  permits only this one; PR 21's second review).
 
 The target checks no contract, so, unlike the C semantics' states (a
 `State` and the trace so far, which the contracts see), its states carry

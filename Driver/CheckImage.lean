@@ -86,12 +86,13 @@ def listing (objdump path : String) : IO (Except String String) := do
 /-- Check the linked file `path`; the problems, as lines. Without a
 listing the independent comparison cannot run, and that is a problem. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
-    (start : Option String) (objdump : String) : IO (List String) := do
+    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
+    IO (List String) := do
   let b ← IO.FS.readBinFile path
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
-  return err ++ (checkFile b lst units foreign envRet start).map toString
+  return err ++ (checkFile b lst units foreign envRet start iface).map toString
 
 /-- **The post-link step**: check the linked image `out` against the units
 the verified backend compiled for it, and fail if it does not match. With
@@ -153,6 +154,9 @@ def main (args : List String) : IO UInt32 := do
   let mut envRet := defaultEnvRet
   let mut start : Option String := some defaultStart
   let mut loaderOnly := false
+  -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
+  let mut srcs : Array (String × CFrontend.Ast.Program) := #[]
+  let mut registryUnits := false
   let mut objdump ← defaultObjdump
   let mut rest := args
   while !rest.isEmpty do
@@ -162,11 +166,11 @@ def main (args : List String) : IO UInt32 := do
     else if let some v := valueOf "--emit-unit=" a then emit := some v
     else if let some v := valueOf "--unit=" a then
       match lookupUnit v with
-      | .ok u => units := units.push u
+      | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
     else if let some v := valueOf "--c-unit=" a then
-      match ← CUnit.compileC v with
-      | .ok o => units := units.push (CUnit.unitOfObj v o)
+      match ← CUnit.compileCSrc v with
+      | .ok (p, o) => units := units.push (CUnit.unitOfObj v o); srcs := srcs.push (v, p)
       | .error e => return ← fail e
     else if let some v := valueOf "--foreign=" a then
       match parseForeign v with
@@ -185,9 +189,14 @@ def main (args : List String) : IO UInt32 := do
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
+    let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfC srcs.toList)
     let ps ← if loaderOnly then
         pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
-      else checkPath path units.toList foreign.toList envRet start objdump
+      -- With C units only, their source interface is checked too (the
+      -- foreign definitions of their declarations fit, `Open.objsFit`,
+      -- `Open.declsFit`; PR 21's second review). A registry unit has no
+      -- source, so a mix is checked without it.
+      else checkPath path units.toList foreign.toList envRet start objdump ifc
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

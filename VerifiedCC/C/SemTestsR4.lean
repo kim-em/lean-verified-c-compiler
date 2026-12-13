@@ -31,8 +31,9 @@ semantics*):
 * `void *` round trips: `void_ptr_round_trip` (`Conv.ptrToPtr`);
 * alignment across declarations: `env_obj_align_all_decls`
   (`InitBlock.objEnv`), `def_align_unlinkable` (`Linked.WF.alignDef`);
-* forbidden silent divergence: `idle_forbidden_envBad`
-  (`Step.envIdleBad`);
+* forbidden silent divergence: `forbidden_idle_immediate_return`
+  (`Step.envIdle`: no contract violation at a pending call, the
+  environment that returns at once continues the execution);
 * call-ins by address: `callIn_by_address` (`CallInTarget`);
 * the environment's allocations over the units' objects:
   `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`);
@@ -357,11 +358,60 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 
 /-! ### Forbidden silent divergence -/
 
-/-- `exit` must terminate: an environment that computes for ever during
-it breaks the contract (`envBad`). -/
-theorem idle_forbidden_envBad (r : AbiVal) (a : Act) (m : Mem) :
-    Step L2 exitSpec log (.wait [exitFrame r a] m) none .envWrong :=
-  .envIdleBad (by simp [exitSpec])
+/-- `putchar('A')` must return (`diverge` is false): its contract
+forbids computing for ever. -/
+def putcharMustSpec : EnvSpec :=
+  { contract := fun f => if f = "putchar" then
+      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ => False }
+      else Contract.any }
+
+/-- A silent step of the environment during an external call keeps the
+call pending, whatever its contract (`Step.envIdle`, the only one). -/
+theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk : List Frame} {m : Mem} {s' : State}
+    (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a)
+    (h : Step L2 E log (.wait (fr :: stk) m) none s') : s' = .wait (fr :: stk) m := by
+  obtain ⟨f, args, hist, rt, e, c, k, a, rfl⟩ := hp
+  cases h with
+  | envIdle => rfl
+
+/-- Silent executions of the open semantics from a pending call stay there. -/
+theorem pending_silent_star {E : EnvSpec} {fr : Frame} {stk : List Frame} {m : Mem}
+    (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a) :
+    ∀ {c tr c'}, Sem.Star (openLTS L2 E) c tr c' → tr = [] → c.1 = .wait (fr :: stk) m → c' = c := by
+  intro c tr c' hst
+  induction hst with
+  | refl => intro _ _; rfl
+  | @step s s₁ s₂ l tr hs _ ih =>
+    intro htr hc
+    obtain ⟨hl, rfl⟩ : l = none ∧ tr = [] := by cases l <;> simp_all
+    subst hl
+    obtain ⟨hs, h2⟩ := hs
+    rw [hc] at hs
+    have h1 := pending_silent_step hp hs
+    have he : s₁ = s := by
+      rcases s with ⟨x, y⟩; rcases s₁ with ⟨x₁, y₁⟩
+      simp only at hc h1 h2; subst hc h1; simp [h2]
+    subst he
+    exact ih rfl hc
+
+/-- **A forbidden divergence excuses nothing after a return** (PR 21's
+second review). `putchar` must return (its contract forbids divergence);
+during the call the source has no environment contract violation at the
+call's trace (no `Beh.envBad []`: the environment's silent steps keep the
+call pending, `pending_silent_star`), so no target continuation is
+excused there, and the environment that returns at once, as the contract
+asks, continues the source execution. -/
+theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) :
+    ¬ Sem.Behaves (openLTS L2 putcharMustSpec) (.wait [putcharFrame k] m, log) (.envBad []) ∧
+    ∃ s', Step L2 putcharMustSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
+      s' ≠ .envWrong := by
+  refine ⟨fun h => ?_, ⟨_, .extRet (by simp [putcharMustSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
+    (by decide) rfl)) .here, fun h => by cases h⟩⟩
+  cases h with
+  | envBad hst hb =>
+    have := pending_silent_star (stk := []) (m := m) ⟨_, _, _, _, _, _, _, _, rfl⟩ hst rfl rfl
+    subst this
+    exact hb
 
 /-! ### Call-ins by address: two units' `static void f(void)` -/
 

@@ -437,15 +437,23 @@ def exitSpec : EnvSpec :=
   { contract := fun f => if f = "exit" then { allowed := fun _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ => False }
       else Contract.any }
 
-/-- During the `exit` that returning from `main` is, the environment has
-no silent step but a contract violation (`envIdleBad`): it must respond,
-and the closing environment can tell a terminating `exit` from a
-function that computes forever. -/
+/-- During the `exit` that returning from `main` is, even though its
+contract forbids divergence, the environment's only silent step is to
+compute on with the call still pending (`envIdle`), never a contract
+violation (`envWrong`): computing for a while before responding breaks
+no contract, and computing for ever is the silent divergence of the
+infinite execution, which permits only a target that diverges silently
+too (PR 21's second review; `SemTestsR4.forbidden_idle_immediate_return`). -/
 theorem exit_contract_no_idle (r : AbiVal) (a : Act) (m : Mem) (s' : State)
-    (h : Step L2 exitSpec log (.wait [exitFrame r a] m) none s') : s' = .envWrong := by
+    (h : Step L2 exitSpec log (.wait [exitFrame r a] m) none s') : s' = .wait [exitFrame r a] m := by
   cases h with
-  | envIdle hd => simp [exitSpec] at hd
-  | envIdleBad => rfl
+  | envIdle => rfl
+
+/-- The environment may compute for a while during `exit` (before it
+terminates, as its contract asks): the silent step needs no permission
+of the contract (`Step.envIdle`). -/
+theorem exit_idle_stays (r : AbiVal) (a : Act) (m : Mem) :
+    Step L2 exitSpec log (.wait [exitFrame r a] m) none (.wait [exitFrame r a] m) := .envIdle
 
 /-! ### Contracts and observable I/O -/
 

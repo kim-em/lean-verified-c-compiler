@@ -326,8 +326,8 @@ the target of its simulation).
   is the function block revealed at `fa`), and during a pending
   external call it may make operations and keep control
   (`FStep.envStep`, as `Cfg.Step.envStep`) or compute silently for ever
-  (`FStep.envIdle`, whatever the contract's `diverge`: a forbidden
-  divergence is the block side's `Cfg.Step.envIdleBad`). A program store
+  (`FStep.envIdle`, as `Cfg.Step.envIdle`, whatever the contract's
+  `diverge`). A program store
   writes only bytes known to be writable (`Cfg.writableB`): the stack,
   the extent of an object the units define or declare that is not
   read-only, and the environment's live allocations outside the units'
@@ -399,7 +399,8 @@ the target of its simulation).
   layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` owed
   by lane E). The former
   gaps `IdleAllowed` and `CallInNamesUnambiguous` are closed by the
-  block semantics (`Step.envIdleBad`; the call in at an address,
+  block semantics (`Step.envIdle`, unconditional since PR 21's second
+  review; the call in at an address,
   `CallInTarget`, which the layout gives one function, `findByAddr`).
   `FreshAllocs'` holds of linearised units
   (`Linearise.freshAllocs`) and is discharged at composition. Its
@@ -974,9 +975,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   - The semantic gaps lane C2's `Bridge.correct` (d9413b4) still takes as
     premises are closed by the semantics and drop when lane C3 ports to
     main: `CallInNamesUnambiguous` (call-ins by address),
-    `IdleAllowed E` (forbidden silent divergence is the violation
-    `C.Step.envIdleBad`, so `Open.Step.envIdle` during any external call
-    has a source counterpart: the `envBad` behaviour), `EnvAllocOwnedBad`
+    `IdleAllowed E` (`C.Step.envIdle` needs no permission of the
+    contract, so `Open.Step.envIdle` during any external call has a
+    source counterpart), `EnvAllocOwnedBad`
     (`C.Mem.ValidAddr` makes an environment allocation over a live
     revealed block of the units a violation, C test
     `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the

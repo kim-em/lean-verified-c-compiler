@@ -82,7 +82,13 @@ reasons (`Compile/Lower.lean`, `sourceRejections`).
   (`scripts/CheckStatementType.lean`; `compile_refines : RefinesStatement`),
   so that a weaker type cannot be swapped in. `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
-  by `statement-deps.sh` only, which tracks what the statements mean.
+  by `statement-deps.sh`, which tracks what the statements mean, and by
+  `check-axioms.sh`, which cross-checks the lists (PR 21's second review):
+  the proved list is not empty, every proved row's statement is in
+  `main-statements.txt` (so the statement proved is the one tracked), and
+  every statement there is proved or listed in `scripts/main-unproved.txt`
+  (intentionally unproved: `TotalStatement` for now), and then not
+  proved; self-tested.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
   the theorem's own type (never its proof), followed by the
@@ -309,8 +315,11 @@ its boundary assumes of the other code in the process:
   declared foreign function (`F.ext`) and every external lies inside a
   foreign `.text` piece (`declsFit`). Both are
   decidable checks of the linked program; an image failing them is
-  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. No link
-  check establishes them yet: assumed.
+  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  linked-image check establishes both for C units (`lean-cc --check-image
+  --c-unit`, which carries their source interface, `CUnit.ifaceOfC`, to
+  `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review);
+  with a registry unit (`--unit`, no source) they are assumed.
 - **Intercepted functions** (`Open.extOf`, integration round 3): the
   interface intercepts a declared foreign function only if a unit that
   declares it uses it (`C.usedSyms`) and it has at most six parameters,
@@ -321,6 +330,18 @@ its boundary assumes of the other code in the process:
   the slice, so a used declaration is called, and `Bounds1` bounds the
   call by six arguments. `iface_two_units`, `iface_seven_params`
   (`Target/OpenTests.lean`).
+- **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;
+  PR 21's second review): the statements choose the source's startup
+  memory among those matching the loaded image (the symbols' blocks only,
+  revealed at their labels' link addresses, a foreign object's bytes the
+  loaded bytes as integers), and the safe-program corollary asks safety
+  of these only. Excluded from the guarantee: **a pointer that a foreign
+  component stores in its data at startup** (a relocated `int *p = &x;`
+  of a foreign `static int x`) is an integer there, with no provenance,
+  and the foreign private storage it points to has no block, so a
+  dereference of it in our units is undefined in the source and the
+  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7). Foreign
+  pointers in foreign data are outside the slice-1 guarantee.
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.

@@ -14,7 +14,7 @@ against the C semantics' steps, in the terms of the overall relation
 that matches with the invariants, or to undefined behaviour or a
 contract violation (`Matched`).
 
-* `envIdle_step`, `envIdleBad_step`, `envStep_step`, `exit_step`,
+* `envIdle_step`, `envStep_step`, `exit_step`,
   `abort_step`: the same contract decisions (the stacks' pending calls
   are related, `StkR.contractOK`), the same operations on memories equal
   but for `extDefs` (`EnvOps.ext`);
@@ -293,25 +293,15 @@ theorem envBad_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {i stk m stk'
   cases hms with
   | wait hs hdc hm => exact ⟨_, .envBad (envViolation_lc hl hD hs hm h), .inr (.inl rfl)⟩
 
-/-- The environment computes silently, as the call's contract allows, or
-not. -/
+/-- The environment computes silently (whatever the call's contract
+says: `C.Step.envIdle`). -/
 theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
-    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
-    (hd : (E.contract f).diverge log args hist) :
+    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : Inv ps (.wait stk m)) :
     Matched EM ps us E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt₀, e, c, k, a, stk₀, rfl, -, -, -⟩ := hs.pending
-    exact ⟨_, .envIdle hd, .inr (.inr ⟨i, .wait hs hdc hm, hinv⟩)⟩
-
-theorem envIdleBad_step {i stk m stk' m' f args hist rt dst K a'}
-    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
-    (hd : ¬ (E.contract f).diverge log args hist) :
-    Matched EM ps us E log (.wait stk m) none .envWrong := by
-  cases hms with
-  | wait hs hdc hm =>
-    obtain ⟨rt₀, e, c, k, a, stk₀, rfl, -, -, -⟩ := hs.pending
-    exact ⟨_, .envIdleBad hd, .inr (.inl rfl)⟩
+    exact ⟨_, .envIdle, .inr (.inr ⟨i, .wait hs hdc hm, hinv⟩)⟩
 
 /-- The environment makes operations during a call, as its contract
 allows. -/
@@ -465,8 +455,7 @@ theorem wait_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us) 
   | callInUB hc ht hops hv hno => exact callInUB_step hl hD hms hc ht hops hv hno
   | exit_ hc hops => exact exit_step hU hms hinv hc hops
   | abort hc hops => exact abort_step hU hms hinv hc hops
-  | envIdle hd => exact envIdle_step hms hinv hd
-  | envIdleBad hd => exact envIdleBad_step hms hd
+  | envIdle => exact envIdle_step hms hinv
   | envStep ha hops => exact envStep_step hU hms hinv ha hops
   | envBad hv => exact envBad_step hl hD hms hv
 

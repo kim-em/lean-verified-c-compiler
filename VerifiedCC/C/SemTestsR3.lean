@@ -141,7 +141,7 @@ theorem output_then_diverge (k : Cont) (m : Mem) :
     Step L2 spinSpec log (.wait [spinFrame [] k] m) (some (.envStep [.output 1 65])) (.wait [spinFrame [.envStep [.output 1 65]] k] m) ∧
       Step L2 spinSpec (log ++ [.envStep [.output 1 65]]) (.wait [spinFrame [.envStep [.output 1 65]] k] m) none
         (.wait [spinFrame [.envStep [.output 1 65]] k] m) :=
-  ⟨.envStep (by simp [spinSpec]) (.output .nil), .envIdle (by simp [spinSpec])⟩
+  ⟨.envStep (by simp [spinSpec]) (.output .nil), .envIdle⟩
 
 /-- An `envStep` the contract does not allow (`putchar` must return) is
 a contract violation. -/

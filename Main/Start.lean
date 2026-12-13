@@ -95,6 +95,64 @@ theorem stack_of_loaded {L : Link.Linked} {objs : List X64.Obj} {st : Link.Linke
       (Proof.Emit.flatOf s₀ x).isSome :=
   fun x h1 h2 => hld.link.loaded.stack x h1 h2
 
+theorem mapM_getElem? {α β ε : Type} {f : α → Except ε β} :
+    ∀ {l : List α} {ys : List β}, l.mapM f = .ok ys → ∀ {i : Nat} {y : β}, ys[i]? = some y →
+      ∃ x, l[i]? = some x ∧ f x = .ok y
+  | [], ys, h, i, y, hy => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h; subst h; simp at hy
+  | x :: l, ys, h, i, y, hy => by
+    simp only [List.mapM_cons] at h
+    cases hf : f x with
+    | error e => simp [hf, bind, Except.bind] at h
+    | ok z =>
+      cases hr : l.mapM f with
+      | error e => simp [hf, hr, bind, Except.bind] at h
+      | ok zs =>
+        simp only [hf, hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        cases i with
+        | zero => simp at hy; subst hy; exact ⟨x, rfl, hf⟩
+        | succ i => simp at hy; obtain ⟨x', h1, h2⟩ := mapM_getElem? hr hy; exact ⟨x', by simpa using h1, h2⟩
+
+/-- The linked name emission gives a symbol of the units is its label
+`imageLabel` (the trusted statement's). -/
+theorem symName_symLabel {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) {s : C.Sym} {n : String} (h : X64.Emit.symName objs s = some n) :
+    imageLabel units s = some n := by
+  unfold X64.Emit.symName at h
+  unfold imageLabel
+  cases hu : s.unit with
+  | none => rw [hu] at h; exact h
+  | some u =>
+    rw [hu] at h
+    obtain ⟨o, ho, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨x, lc⟩, hx, he⟩ := mapM_getElem? hp.2.1 ho
+    rw [List.getElem?_zip_eq_some] at hx
+    have ht := Proof.Emit.emit_tag he
+    split at h
+    · cases h; simp [hx.1, Open.localLabel, ht]
+    · cases h
+
+/-- The address `Emit.layout` gives a symbol is its label's in the link. -/
+theorem symAddr_label {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s : C.Sym} {a : Nat}
+    (h : (X64.Emit.layout L objs st).symAddr s = some a) :
+    ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a := by
+  obtain ⟨n, hn, ha⟩ := Option.bind_eq_some_iff.mp h
+  exact ⟨n, symName_symLabel hp hn, ha⟩
+
+/-- **The startup memory of the shape `StartShape` matches the image**
+(`ImageMem`, the statements' `ImageStart`). -/
+theorem imageMem_of_shape {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {m₀ : C.Mem}
+    (hsh : StartShape (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀) :
+    ImageMem units L s₀ m₀ := by
+  refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_⟩
+  intro b s blk hs hb ho hob i hi
+  obtain ⟨a, w, ha, hw, hc⟩ := hsh.envBytes b s blk hs hb ho hob i hi
+  obtain ⟨l, hl, hla⟩ := symAddr_label hp ha
+  exact ⟨l, a, w, hl, hla, hw, hc⟩
+
 /-- **`bridge_init` from the three pieces.** -/
 theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImagePiece) :
     ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -103,13 +161,13 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
       BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
       (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-      ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+      ∃ m₀, C.InitMem (srcOf units) m₀ ∧ ImageMem units L s₀ m₀ ∧
         (C.StartupOK (srcOf units) m₀ →
           InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)) := by
   intro units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hP : StartPremises units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
   obtain ⟨m₀, hm₀, hsh⟩ := h1 units lcs objs bases foreign envRet L st s₀ hP
-  refine ⟨m₀, hm₀, fun hok => ?_⟩
+  refine ⟨m₀, hm₀, imageMem_of_shape hp hsh, fun hok => ?_⟩
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf

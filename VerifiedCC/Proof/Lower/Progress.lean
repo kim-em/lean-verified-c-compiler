@@ -123,10 +123,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
 theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
     ∃ l t, Lc.Step us E log (.wait stk' m') l t := by
   match stk', hne with
-  | .pending f args hist rt dst k a :: stk₀, _ =>
-    by_cases hd : (E.contract f).diverge log args hist
-    · exact ⟨_, _, .envIdle hd⟩
-    · exact ⟨_, _, .envIdleBad hd⟩
+  | .pending f args hist rt dst k a :: stk₀, _ => exact ⟨_, _, .envIdle⟩
   | .internal dst k a :: stk₀, _ => exact ⟨_, _, .exit_ (s := 0) trivial .nil⟩
 
 /-- **Progress of a matching state.** -/

@@ -173,3 +173,21 @@ def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
 theorem unitOfObj_align : True := by
   run_tac expectEq alignedPieces (some [(.text, 1), (.data, 4)])
   trivial
+
+/-! PR 21's second review: `--check-image --c-unit` carries the C units'
+source interface (`CUnit.ifaceOfC`, `Open.ifaceOf`), so the check asks
+the foreign definition of a declared object to fit it
+(`ImageCheck.ifaceProblems`; tests/link-image.sh runs it on an
+undersized and a misaligned foreign `y`). -/
+
+/-- The declared objects of `rw-main.c`'s source: `y`, four bytes,
+aligned to 4. -/
+def rwMainObjs : IO (Option (List (String × Nat × Nat))) := do
+  let src ← IO.FS.readFile "tests/link-image/rw-main.c"
+  return match VerifiedCC.IR.Lc.LowerTests.parse src with
+    | .ok p => some (CUnit.ifaceOfC [("rw-main.c", p)]).objs
+    | .error _ => none
+
+theorem ifaceOfC_objs : True := by
+  run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
+  trivial

@@ -174,9 +174,13 @@ A response is an `extRet` (the call returns, with its operations), a
 `callIn` (a callback), `exit` or `abort` (non-return, with the operations
 of the termination), or an `envStep` (operations, after which the call is
 still pending). Besides responding, the environment may compute
-silently forever (`Step.envIdle`), if `diverge` allows it at that point
-of the call: a contract can so tell a function that never returns but
-computes forever from one that must respond (`exit`, which terminates).
+silently, for a while or forever (`Step.envIdle`), whatever the contract
+says: `diverge` states the environment's obligation (a function that
+never returns but computes forever, or one that must respond, as `exit`,
+which terminates), but a forbidden infinite idle is no finite contract
+violation, which would excuse a return the environment then makes; it is
+a silent divergence of the source, which only a silently diverging target
+matches.
 A function that never returns is one whose contract allows no `extRet`;
 one that makes operations and then computes for ever makes them in
 `envStep` responses. Memory effects, including on exported objects the
@@ -218,8 +222,13 @@ structure Contract where
   /-- The environment's permitted responses: `allowed log args hist e`. -/
   allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
-  silently for ever instead of responding (`diverge log args hist`;
-  `Step.envIdle`). -/
+  silently for ever instead of responding (`diverge log args hist`): an
+  obligation of the environment, part of the contract format shared with
+  the frontend interpreter's libc model. The semantics does not check it
+  (`Step.envIdle` needs no permission): computing for a while is never
+  a violation, and a forbidden infinite idle is a silent divergence of
+  the source (`Beh.diverge`), which permits only a target that diverges
+  silently after the same trace, never one that returns. -/
   diverge : List Event → List AbiVal → List Event → Prop := fun _ _ _ => True
 
 /-- The contract of a function about which nothing is known: any

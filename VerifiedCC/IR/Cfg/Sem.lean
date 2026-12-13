@@ -479,15 +479,11 @@ inductive Step : State → Option Event → State → Prop
   | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute without
-  interacting, for ever, if the call's contract allows it at this point
-  (`C.Contract.diverge`). -/
-  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge log args hist →
+  interacting, for a while or for ever, whatever the call's contract says
+  (as `C.Step.envIdle`). -/
+  | envIdle {f args hist rt dst body term a stk m} :
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) none
         (.wait (.pending f args hist rt dst body term a :: stk) m)
-  /-- Computing silently for ever when the call's contract forbids it is
-  the environment's contract violation (`C.Step.envIdleBad`). -/
-  | envIdleBad {f args hist rt dst body term a stk m} : ¬ (E.contract f).diverge log args hist →
-      Step (.wait (.pending f args hist rt dst body term a :: stk) m) none .envWrong
   /-- During an external call, the environment makes operations and keeps
   control, as the call's contract allows; the call stays pending (as
   `C.Step.envStep`). -/

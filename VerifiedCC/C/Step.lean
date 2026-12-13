@@ -579,17 +579,19 @@ inductive Step : State → Option Event → State → Prop
   | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute without
-  interacting, for ever (so a call that never returns diverges), if the
-  contract of the call allows it at this point (`Contract.diverge`). -/
-  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge log args hist →
+  interacting, for a while or for ever (so a call that never returns
+  diverges), whatever the contract of the call says: computing for a
+  while before a response is never a violation, and computing for ever
+  where the contract forbids it (`Contract.diverge` false: `exit` must
+  terminate, `putchar` must return) is a violation only of the infinite
+  execution, whose behaviour is then the silent divergence `Beh.diverge`,
+  which only a target that diverges silently after the same trace
+  matches (docs/C-SEMANTICS.md, *The environment*). A finite step to
+  `envWrong` here would let the source excuse any target continuation
+  after the call, even one in which the environment returns at once
+  (PR 21's second review). -/
+  | envIdle {f args hist rt e c k a stk m} :
       Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)
-  /-- Computing silently for ever when the contract of the call forbids
-  it (`Contract.diverge` is false: `exit` must terminate, `putchar` must
-  return) is the environment's contract violation, like a response the
-  contract does not allow (`envBad`), not a step the units' semantics
-  lacks. -/
-  | envIdleBad {f args hist rt e c k a stk m} : ¬ (E.contract f).diverge log args hist →
-      Step (.wait (.pending f args hist rt e c k a :: stk) m) none .envWrong
   /-- During an external call, the environment makes operations (on
   memory, and observable I/O) and keeps control, as the contract of the
   call allows: the call stays pending, so a function that writes a byte

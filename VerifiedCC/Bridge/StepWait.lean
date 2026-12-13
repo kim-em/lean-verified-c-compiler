@@ -1001,9 +1001,8 @@ theorem exit_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv 
       · exact .inr ⟨m', hops, hc⟩
       · exact .inr ⟨m', hops, hc⟩
 
-/-- Silent divergence of the environment during an external call: allowed
-by the call's contract, or the source's contract violation
-(`Step.envIdleBad`). -/
+/-- Silent computation of the environment during an external call, as
+the source's (`Step.envIdle`, whatever the call's contract says). -/
 theorem idle_case {ta : TA} {fa : FAct} {dst : Option ATemp} {ret : Option Sty}
     {fname : String} {rest : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {sp : Nat} {H : Heap}
     {s : Cfg.State} {log : List Event}
@@ -1015,11 +1014,9 @@ theorem idle_case {ta : TA} {fa : FAct} {dst : Option ATemp} {ret : Option Sty}
   cases hsr with
   | pending ha hs =>
     rename_i args hist a stk'
-    by_cases hd : (E.contract fname).diverge log args hist
-    · have hs' : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m) none
-          (.wait (.pending fname args hist ret dst rest term a :: stk') m) := .envIdle hd
-      exact .inr ⟨_, .inr (.inr ⟨ta, { hI with reach := reach_step hI.reach hs' }⟩), plus1 hs'⟩
-    · exact .inl ⟨_, Star.single (l := none) (cstep (.envIdleBad hd)), .inr trivial⟩
+    have hs' : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m) none
+        (.wait (.pending fname args hist ret dst rest term a :: stk') m) := .envIdle
+    exact .inr ⟨_, .inr (.inr ⟨ta, { hI with reach := reach_step hI.reach hs' }⟩), plus1 hs'⟩
 
 /-- A flat contract violation is a source one. -/
 theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsUnique gs)

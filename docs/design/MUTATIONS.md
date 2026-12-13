@@ -977,7 +977,7 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
 | `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
 | `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
-| `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
+| `c-r2-idle-contract` | C/Step | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2: idling is unconditional) | C/SemTestsR2 `exit_idle_stays` | none |
 | `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |
 
 ### Milestone 3, lane A3: Lc and Cfg after the C semantics' second review
@@ -998,8 +998,8 @@ blocks kills 4/4.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cfg-retval-undef` | IR/Cfg/Sem | retVal: `ret none` returns an indeterminate value from a function with a result | IR/Cfg/SemTests `ret_none_nonvoid_defined` | none |
-| `lc-idle-free` | IR/Lc/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Lc/SemTests `lc_idle_needs_contract` | none |
-| `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Cfg/SemTests `idle_needs_contract` | none |
+| `lc-idle-free` | IR/Lc/Sem | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2) | IR/Lc/SemTests `lc_idle_needs_contract` | none |
+| `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2) | IR/Cfg/SemTests `idle_needs_contract` | none |
 
 ### Milestone 3, lane A3: pointer-to-integer conversion in every placement
 
@@ -1191,7 +1191,8 @@ identifies the callee by its address), `c-r1-ext-type` (the declarations
 are checked in `ExtDefOK`), `c-r1-conv-align` (a conversion from `void *`
 is not checked) and `c-r2-ext-def-type` (`ExtCallOK` also asks
 `ExtDefAgrees`); `exit_contract_no_idle` now shows that the only silent
-step during `exit` is the violation `envIdleBad`, and a few earlier tests
+step during `exit` is the violation `envIdleBad` (PR 21's second round:
+now the step that keeps the call pending), and a few earlier tests
 take the mutated premise either way (`first | ... | trivial`) so that
 the new mutants are rejected by their own test, not before it.
 
@@ -1214,7 +1215,7 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
 | `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
 | `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
-| `c-r4-idle-bad` | C/Step | Step.envIdleBad: silent divergence the contract forbids is no contract violation | C/SemTestsR4 `idle_forbidden_envBad` | none |
+| `c-r4-idle-bad` | C/Step | Step.envIdleBad restored: a forbidden silent divergence is a finite violation, excusing a later return (PR 21 round 2) | C/SemTestsR2 `exit_contract_no_idle` | C/SemTestsR4 `pending_silent_step` |
 | `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
 | `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
 | `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |
@@ -1245,15 +1246,16 @@ follow the fourth review of the C semantics: the precondition of a
 contract sees the trace (`pre log`, so `CallStep` takes it); the
 environment calls an address (`Event.callIn fa`, `CallInTarget` matches
 the block revealed at `fa`); silent divergence the contract forbids is a
-contract violation (`Step.envIdleBad`). Neither records the environment's
+contract violation (`Step.envIdleBad`; removed in PR 21's second round,
+where idling became unconditional). Neither records the environment's
 definition of an external function (`Mem.extDefs`): they have no C types
 to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
+| `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad restored: a forbidden silent divergence is a finite violation (PR 21 round 2) | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
 | `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
-| `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
+| `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad restored: a forbidden silent divergence is a finite violation (PR 21 round 2) | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
 
 ### Milestone 3, lane D3: flat and Mx after the C semantics' fourth review
 
@@ -1263,8 +1265,8 @@ an address (`Event.callIn fa`; `findByAddr`, the function whose symbol
 the layout puts at `fa`), and during a pending external call it may make
 operations and keep control (`Event.envStep`). Neither has an `EnvSpec`,
 so neither checks `pre` or `diverge`: their environment is the more
-permissive side, and a divergence the contract forbids is the block
-side's `envIdleBad`.
+permissive side, and a divergence the contract forbids is a silent
+divergence on both sides (PR 21's second round).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1925,3 +1927,62 @@ field says.
 | `bounds1-kept` | Frontend/Bounds1 | checkGlobal: unused declarations bounded | Slice1Tests `bounds1_unused_decl_accepted` | not measured |
 | `bounds1-used-decl` | Frontend/Bounds1 | check: a used declaration never called is not bounded | Slice1Tests `bounds1_used_decl_rejected` | not measured |
 | `s1-nolink-bodyless` | Frontend/Slice1 | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | Slice1Tests `nolink_bodyless_rejected` | not measured |
+
+## PR 21, round 2: idling during an external call is unconditional
+
+`C.Step.envIdle` (and `Lc`'s, `Cfg`'s) needs no permission of the
+call's contract, and `envIdleBad` is gone: a finite step to `envWrong`
+at a pending call let the source excuse every continuation of the trace,
+a return the environment then makes included. A forbidden infinite idle
+is the source's silent divergence, which permits only a silently
+diverging target (`SemTestsR4.forbidden_idle_immediate_return`). The
+earlier blocks `c-r2-idle-contract`, `lc-idle-free`, `cfg-idle-free`
+(now: idling needs `diverge`) and `c-r4-idle-bad`, `lc-r4-idle-bad`,
+`cfg-r4-idle-bad` (now: `envIdleBad` restored) are rewritten in place.
+
+## PR 21, round 2: the statements' initial states match the loaded image
+
+The statements choose the source's initial state among `Main.ImageStart`
+(`C.openInit` with a startup memory matching the image, `Main.ImageMem`),
+and the safe-program corollary asks safety of those only. The startup
+memory `SemTestsR1.mE`, with a block of the environment's own static
+storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagemem-envstatic` | Main/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+
+## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
+
+`lean-cc --check-image --c-unit` carries the C units' source interface
+(`CUnit.ifaceOfC`, `Open.ifaceOf`) to `ImageCheck.checkFile`, which reports
+`ifaceProblems` (`Open.objsFit`, `Open.declsFit`; `checkFile_nil` gives
+both). Disabling the decision in `ifaceProblems` breaks `ifaceProblems_nil`
+(a proof), so the blocks below mutate what it decides and what it is
+given. `tests/link-image.sh` refuses the compiled `rw-main.c` against a
+1-byte (`ysmall.s`) and a misaligned (`ymis.s`) foreign `y`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `objsfit-size-image` | Target/Open | objsFit: any size fits | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as `objsfit-size`), tests/link-image.sh (not measured) |
+| `declsfit-align-image` | Target/Open | declsFit: no alignment | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as the declsFit block), tests/link-image.sh (not measured) |
+| `cunit-iface-empty` | Driver/CUnit | ifaceOfC: no units | tests/lean/DriverTests `ifaceOfC_objs` | tests/link-image.sh (not measured) |
+
+## PR 21, round 2: the statements' premises are satisfiable
+
+`Compile/LinkPipelineTests.lean` `id_unit_premises`: `int f(int x) {
+return x; }` compiled by `compileUnit`, placed and linked before a
+foreign startup component, satisfies the computable parts of the
+premises (`LinkedFrom`'s clauses, `wfErrors`, `Open.objsFit`,
+`Open.declsFit`, the entry `f` at the address of its label), checked by
+the interpreter (the kernel does not evaluate the asm library's checker,
+so `compileUnit`). `tests/lean/ImageStartTests.lean`
+`image_start_witness`: an initial state of the statements
+(`Main.ImageStart`) against the loaded fixture `LinkTests.fixtureL`, with
+a defined start (`StartupOK`), from which `main` is called in and
+returns 0 (a nonempty call/return trace).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
+| `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |

@@ -1280,12 +1280,12 @@ MUTATIONS += [
                  "  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, True ∧")],
          test=(C_TESTS_R2, "impossible_read_not_envbad")),
     dict(id="c-r2-idle-contract",
-         what="Step.envIdle: the environment may compute forever whatever the contract says, so exit may "
-              "never terminate",
+         what="Step.envIdle: the environment may compute silently only where the contract allows divergence, "
+              "so an environment that computes a while before exit terminates is not matched (PR 21's second review)",
          file=C_STEP,
-         hunks=[("  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge log args hist →",
-                 "  | envIdle {f args hist rt e c k a stk m} : True →")],
-         test=(C_TESTS_R2, "exit_contract_no_idle")),
+         hunks=[("  | envIdle {f args hist rt e c k a stk m} :\n",
+                 "  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge log args hist →\n")],
+         test=(C_TESTS_R2, "exit_idle_stays")),
     dict(id="c-r2-io-output",
          what="EnvOps.output: an output operation is not a valid environment operation, so no I/O can be "
               "observed",
@@ -1602,16 +1602,18 @@ MUTATIONS += [
 # --- Milestone 3, lane A3: Lc and Cfg follow the C semantics' second review ---
 MUTATIONS += [
     dict(id="lc-idle-free",
-         what="Step.envIdle: the environment may compute silently whatever the call's contract says",
+         what="Step.envIdle: the environment may compute silently only where the call's contract allows "
+              "divergence (PR 21's second review: it computes silently whatever the contract says)",
          file=LC_SEM,
-         hunks=[("  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →",
-                 "  | envIdle {f args hist rt dst k a stk m} : True →")],
+         hunks=[("  | envIdle {f args hist rt dst k a stk m} :\n",
+                 "  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →\n")],
          test=(LC_TESTS, "lc_idle_needs_contract")),
     dict(id="cfg-idle-free",
-         what="Step.envIdle: the environment may compute silently whatever the call's contract says",
+         what="Step.envIdle: the environment may compute silently only where the call's contract allows "
+              "divergence (PR 21's second review: it computes silently whatever the contract says)",
          file=CFG_SEM,
-         hunks=[("  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge log args hist →",
-                 "  | envIdle {f args hist rt dst body term a stk m} : True →")],
+         hunks=[("  | envIdle {f args hist rt dst body term a stk m} :\n",
+                 "  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge log args hist →\n")],
          test=(CFG_TESTS, "idle_needs_contract")),
 ]
 
@@ -2296,11 +2298,14 @@ MUTATIONS += [
          hunks=[("∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align", "∀ d' ∈ L.objDecls s, d'.2.align ∣ d'.2.align")],
          test=(C_TESTS_R4, "def_align_unlinkable")),
     dict(id="c-r4-idle-bad",
-         what="Step.envIdleBad: silent divergence the contract forbids is no contract violation",
+         what="Step.envIdleBad restored: silent divergence the contract forbids is a finite contract violation, "
+              "which excuses a return the environment then makes (PR 21's second review)",
          file=C_STEP,
-         hunks=[("  | envIdleBad {f args hist rt e c k a stk m} : ¬ (E.contract f).diverge log args hist →",
-                 "  | envIdleBad {f args hist rt e c k a stk m} : False →")],
-         test=(C_TESTS_R4, "idle_forbidden_envBad")),
+         hunks=[("      Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)\n",
+                 "      Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)\n"
+                 "  | envIdleBad {f args hist rt e c k a stk m} : ¬ (E.contract f).diverge log args hist →\n"
+                 "      Step (.wait (.pending f args hist rt e c k a :: stk) m) none .envWrong\n")],
+         test=(C_TESTS_R2, "exit_contract_no_idle")),
     dict(id="c-r4-callin-addr",
          what="CallInTarget: the callee is not identified by its address, so a call-in at one static f's "
               "address may run another unit's f",
@@ -2415,10 +2420,12 @@ MUTATIONS += [
 # --- Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review ---
 MUTATIONS += [
     dict(id="lc-r4-idle-bad",
-         what="Lc Step.envIdleBad: silent divergence the contract forbids is no contract violation",
+         what="Lc Step.envIdleBad restored: silent divergence the contract forbids is a finite contract violation",
          file=LC_SEM,
-         hunks=[("  | envIdleBad {f args hist rt dst k a stk m} : ¬ (E.contract f).diverge log args hist →",
-                 "  | envIdleBad {f args hist rt dst k a stk m} : False →")],
+         hunks=[("      Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)\n",
+                 "      Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)\n"
+                 "  | envIdleBad {f args hist rt dst k a stk m} : ¬ (E.contract f).diverge log args hist →\n"
+                 "      Step (.wait (.pending f args hist rt dst k a :: stk) m) none .envWrong\n")],
          test=(LC_TESTS, "lc_idle_forbidden_envBad")),
     dict(id="lc-r4-callin-addr",
          what="Lc CallInTarget: the callee is not identified by its address",
@@ -2429,10 +2436,13 @@ MUTATIONS += [
                  "    blk.kind = .function (some u) f ∧ funcIn us u f = some fn")],
          test=(LC_TESTS, "lc_callIn_by_address")),
     dict(id="cfg-r4-idle-bad",
-         what="Cfg Step.envIdleBad: silent divergence the contract forbids is no contract violation",
+         what="Cfg Step.envIdleBad restored: silent divergence the contract forbids is a finite contract violation",
          file=CFG_SEM,
-         hunks=[("  | envIdleBad {f args hist rt dst body term a stk m} : ¬ (E.contract f).diverge log args hist →",
-                 "  | envIdleBad {f args hist rt dst body term a stk m} : False →")],
+         hunks=[("        (.wait (.pending f args hist rt dst body term a :: stk) m)\n  /-- During an external call, the environment makes operations",
+                 "        (.wait (.pending f args hist rt dst body term a :: stk) m)\n"
+                 "  | envIdleBad {f args hist rt dst body term a stk m} : ¬ (E.contract f).diverge log args hist →\n"
+                 "      Step (.wait (.pending f args hist rt dst body term a :: stk) m) none .envWrong\n"
+                 "  /-- During an external call, the environment makes operations")],
          test=(CFG_TESTS, "idle_forbidden_envBad")),
 ]
 
@@ -3762,6 +3772,54 @@ MUTATIONS += [
          hunks=[("  if f.linkage != .external && f.body.isNone then",
                  "  if f.linkage == .internal && f.body.isNone then")],
          test=(SLICE1_TESTS, "nolink_bodyless_rejected")),
+]
+
+# --- PR 21, round 2: the statements' initial states match the loaded image ---
+MUTATIONS += [
+    dict(id="imagemem-envstatic",
+         what="ImageMem: a startup memory with blocks of the environment's own static storage matches the "
+              "image, so the safety premise asks safety of states unrelated to it",
+         file=MAIN_CORR,
+         hunks=[("  m.next = (srcOf units).syms.length ∧\n", "  True ∧\n")],
+         test=("tests/lean/ImageStartTests.lean", "env_static_not_image")),
+]
+
+# --- PR 21, round 2: the linked-image check carries the C units' interface ---
+MUTATIONS += [
+    dict(id="objsfit-size-image",
+         what="objsFit: a foreign object smaller than our units' declaration fits (seen by the linked-image check)",
+         file=OPEN,
+         hunks=[("d.name != l || d.func || decide (n ≤ d.size)", "d.name != l || d.func || true")],
+         test=(IMGTESTS, "iface_fit_checked")),
+    dict(id="declsfit-align-image",
+         what="declsFit: a declared object's address need not be a multiple of its alignment (seen by the "
+              "linked-image check)",
+         file=OPEN,
+         hunks=[("    | some a => decide (a % al = 0) &&\n", "    | some a => true &&\n")],
+         test=(IMGTESTS, "iface_fit_checked")),
+    dict(id="cunit-iface-empty",
+         what="CUnit.ifaceOfC: the C units' sources are dropped, so the linked-image check asks nothing of the "
+              "foreign definitions of their declarations",
+         file="Driver/CUnit.lean",
+         hunks=[("units := srcs.map (·.2) }", "units := [] }")],
+         test=("tests/lean/DriverTests.lean", "ifaceOfC_objs")),
+]
+
+# --- PR 21, round 2: the statements' premises are satisfiable ---
+MUTATIONS += [
+    dict(id="imagelabel-external-none",
+         what="imageLabel: a symbol of external linkage has no label, so no startup memory with a revealed "
+              "block matches the image (the statements' initial states are empty)",
+         file=MAIN_CORR,
+         hunks=[("  | none => some s.name\n  | some u => units[u]?.map", "  | none => none\n  | some u => units[u]?.map")],
+         test=("tests/lean/ImageStartTests.lean", "mU_image")),
+    dict(id="entries-external-local",
+         what="entriesOf: a function of external linkage is entered at its unit-qualified label, which a "
+              "compiled unit does not define",
+         file=OPEN,
+         hunks=[("{ label := if f.linkage == .external then f.symbol else localLabel tag f.symbol,",
+                 "{ label := localLabel tag f.symbol,")],
+         test=("VerifiedCC/Compile/LinkPipelineTests.lean", "id_unit_premises")),
 ]
 
 

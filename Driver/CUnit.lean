@@ -27,8 +27,8 @@ def tagOf (path : String) : String :=
   (System.FilePath.mk path).fileStem.getD "unit"
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, or say why it cannot be. -/
-def compileC (path : String) : IO (Except String Backend.X64.Obj) := do
+pipeline, with the elaborated source, or say why it cannot be. -/
+def compileCSrc (path : String) : IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj)) := do
   let fo ← match frontendOptions {} with
     | .ok fo => pure fo
     | .error e => return .error e
@@ -36,8 +36,19 @@ def compileC (path : String) : IO (Except String Backend.X64.Obj) := do
   | .error e => return .error e
   | .ok p =>
     match Compile.compileUnit { unitTag := tagOf path } p with
-    | .ok o => return .ok o
+    | .ok o => return .ok (p, o)
     | .error e => return .error s!"lean-cc: {path}: compileUnit fails: {reprStr e}"
+
+/-- Elaborate and compile the C file `path` through the verified
+pipeline, or say why it cannot be. -/
+def compileC (path : String) : IO (Except String Backend.X64.Obj) :=
+  return (← compileCSrc path).map (·.2)
+
+/-- The interface of the C units `srcs` (path and elaborated source, in
+link order) with the environment (`Open.ifaceOf`, the statements'
+`Main.ifaceOf`: the units' tags are the files' stems). -/
+def ifaceOfC (srcs : List (String × CFrontend.Ast.Program)) : Target.Open.Iface :=
+  Target.Open.ifaceOf { target := CFrontend.Target.x86_64_linux, units := srcs.map (·.2) } (srcs.map (tagOf ·.1))
 
 /-- The compiled unit as the linked-image check's input: its sections as
 pieces (each anchored by its start label, with its alignment, which the

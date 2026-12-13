@@ -343,8 +343,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | callInUB => exact good_nil _
   | exit => exact good_nil _
   | abort => exact good_nil _
-  | envIdle _ => exact h
-  | envIdleBad _ => exact good_nil _
+  | envIdle => exact h
   | envStep _ hops =>
     refine Good.sub ?_ (h.mono (OwnK.envOps hops))
     intro x hx

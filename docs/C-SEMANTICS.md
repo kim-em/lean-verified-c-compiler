@@ -688,12 +688,17 @@ environment has control (`State.wait`), it may:
   correctness theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
-* compute silently for ever during an external call (`envIdle`), so that
-  a call that never returns is a divergence, if the call's contract
-  allows it at that point (`Contract.diverge`); computing silently where
-  the contract forbids it is a contract violation (`envIdleBad`, to
-  `envWrong`, like any other breach of a contract;
-  `idle_forbidden_envBad`);
+* compute silently during an external call, for a while or for ever
+  (`envIdle`), so that a call that never returns is a divergence,
+  whatever the call's contract says (`exit_idle_stays`). Computing for
+  a while before responding breaks no contract; computing for ever where
+  the contract forbids it (`Contract.diverge`) is the environment's
+  breach, but only of the infinite execution, so it is not a step to
+  `envWrong` (a finite violation would excuse any continuation of the
+  trace, a return the environment then makes included: PR 21's second
+  review). Its behaviour is the silent divergence `Beh.diverge tr`,
+  which permits only a target that diverges silently after the same
+  trace (`forbidden_idle_immediate_return`, `exit_contract_no_idle`);
 * make operations during an external call and keep control
   (`envStep ops`, an event; the call stays pending), as the call's
   contract allows: a function that writes a byte and then computes for
@@ -837,18 +842,23 @@ Each external function is specified by a `Contract`:
   the call (`hist`: its earlier responses, and the units' returns from
   its callbacks). A response that is not allowed is a contract violation.
 * `diverge : List Event → List AbiVal → List Event → Prop`, whether, after `log` and `hist`, the
-  environment may compute silently for ever instead of responding
-  (`Step.envIdle`). Divergence is not an event, so it cannot be a
-  response that `allowed` rejects: without this predicate, a contract
-  could not tell a function that never returns but computes for ever
-  from one that must respond. The contract of `exit` allowing only
-  `exit 0 []` and no divergence leaves the environment no silent step
-  during the `exit` that returning from `main` is
-  (`exit_contract_no_idle`), so closing tells a terminating `exit` from
-  a non-returning function. An environment that diverges where its
-  contract does not allow it breaks the contract (`Step.envIdleBad`:
-  `envWrong`, `Beh.envBad`), so a target environment that idles there is
-  matched by an `envBad` behaviour.
+  environment may compute silently for ever instead of responding: the
+  environment's obligation (a contract can so tell a function that never
+  returns but computes for ever from one that must respond, as `exit`,
+  which terminates). It is part of the contract format shared with the
+  frontend interpreter's libc model (PLAN.md, *External functions*), and
+  the semantics does not check it: `Step.envIdle` needs no permission,
+  and the theorems' guarantee does not depend on `diverge`. Divergence is
+  not an event, and a forbidden one is the environment's breach only of
+  an infinite execution: it shows as the source's silent divergence
+  `Beh.diverge tr`, which `Beh.Improves` matches only with a target that
+  diverges silently after the same trace (the environment never
+  returning), never with one that returns and goes on. A finite step to
+  `envWrong` (the former `Step.envIdleBad`) would have excused every
+  continuation after the call, even one in which the environment returns
+  at once (PR 21's second review; `forbidden_idle_immediate_return`).
+  During the `exit` that returning from `main` is, the environment's only
+  silent step keeps the call pending (`exit_contract_no_idle`).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to
@@ -1107,6 +1117,21 @@ justified*):
    stack below the stack pointer. TODO: an area that follows the stack
    pointer (the units' frames only), with the flat machine's `Owned` to
    match.
+7. **A pointer that a foreign component stores in its data at startup**
+   (restricting the guarantee, not the semantics; PR 21's second
+   review). The semantics lets a foreign object's startup bytes hold a
+   whole pointer with its provenance, and the foreign component's
+   private static storage be blocks (`EnvBytes`, `EnvStatic`), but the
+   main theorems choose the source's initial state among those matching
+   the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
+   the symbols', and every byte of a foreign object the loaded byte as
+   an integer. So with a foreign `static int x = 7; int *p = &x;`, a
+   `*p` in our units is undefined in the source the theorems compare
+   with (the integer has no provenance, and `x` has no block), and the
+   guarantee ends there: foreign pointers in foreign data are outside
+   the slice-1 guarantee. Preserving them needs the relocations and the
+   local symbols of the foreign pieces, which the link model does not
+   have (its foreign pieces are opaque).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,
