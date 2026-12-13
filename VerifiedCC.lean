@@ -112,6 +112,7 @@ import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
 import VerifiedCC.Proof.Lower.Combined
 import VerifiedCC.Proof.Lower.CombinedPtr
+import VerifiedCC.Proof.Lower.MidStage
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.ExprStep
 import VerifiedCC.Proof.Lower.ExprInstr
