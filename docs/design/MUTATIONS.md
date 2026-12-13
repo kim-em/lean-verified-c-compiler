@@ -847,3 +847,45 @@ With the milestone-3 branches together on `main`'s semantics (Kraken
 230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
 in `CONT_WORDS` (identifiers that begin continuation lines of the new
 tests; none is a command).
+
+### PR 10 review 1, C semantics
+
+The fixes of the first review of the C semantics (PR 10, "Codex review of
+408934b") have their own block at the very end of the list, each killed
+by a definitions-only test in `VerifiedCC/C/SemTestsR1.lean` on its
+meaning: a `decide` evaluating to `false`, or a step or proof whose
+premise no longer holds. The span rules needed `stk` and `h` in
+`CONT_WORDS`. Two older tests (`unseq_write_read_ub`, `assign_clash_ub`)
+now prove their conflicts by `decide` rather than by spelling out the
+witness, so that `c-r1-conflict-settled` and `c-r1-writeclash-settled`,
+which change the shape of `Conflict` and `WriteClash`, reach their named
+tests. The hunks of `c-writeclash` and `c-callext-defined` follow the
+new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
+-j 4` on the whole list kills 150/150 mutants by their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r1-comma-settle` | C/Expr | Red.commaL: the comma's sequence point does not settle its first operand's accesses | C/SemTestsR1 `seq_point_settles` | none |
+| `c-r1-writeclash-settled` | C/Expr | WriteClash: a settled side effect clashes with the store (i = (i++, i) is undefined) | C/SemTestsR1 `assign_after_seq_ok` | none |
+| `c-r1-conflict-settled` | C/Expr | Conflict: a settled side effect in one operand does not conflict with an unsettled access in another ((i++, 0) + i is defined) | C/SemTestsR1 `seq_sibling_conflict_ub` | none |
+| `c-r1-call-settle` | C/Step | Step.retInternal: the call's sequence point does not settle its operands' accesses (i = f(i++) is undefined) | C/SemTestsR1 `call_return_settles` | none |
+| `c-r1-incdec-clash` | C/Expr | Red.incDec: the update is not checked against side effects in the operand (a[a[0]++]++ is defined) | C/SemTestsR1 `incdec_clash_ub` | none |
+| `c-r1-ptrincdec-clash` | C/Expr | Red.ptrIncDec: the update is not checked against side effects in the operand | C/SemTestsR1 `ptr_incdec_clash_ub` | none |
+| `c-r1-compat-quals` | C/Value | qtCompat: qualifiers are ignored (const int is compatible with int) | C/SemTestsR1 `compat_semantic` | none |
+| `c-r1-compat-written` | C/Value | qtCompat: the typedef name a type was written with takes part (int and I differ) | C/SemTestsR1 `compat_semantic` | none |
+| `c-r1-call-identical` | C/Step | CallStep.internal: the call's function type must be identical to the definition's (typedef spellings included), not compatible | C/SemTestsR1 `call_add_enters` | none |
+| `c-r1-call-frame` | C/Step | CallStep.internal: the callee runs without the caller's internal frame | C/SemTestsR1 `call_add_enters` | none |
+| `c-r1-unused-decl` | C/Program | unitSyms: unused declarations are symbols of the program (extern double unused; blocks linking) | C/SemTestsR1 `unused_decl_ignored` | none |
+| `c-r1-openinit-wf` | C/Step | openInit: the units need not link (Linked.WF) | C/SemTestsR1 `openInit_requires_WF` | none |
+| `c-r1-ext-type` | C/Step | CallStep.external: the call's type is not checked against the declarations of the environment's function | C/SemTestsR1 `ext_call_type_ub` | none |
+| `c-r1-ofabi-funptr` | C/Value | OfAbi.funPtr: a function pointer from the environment gets its provenance from the exposed objects only, so it never designates a function | C/SemTestsR1 `abi_fun_ptr_roundtrip` | none |
+| `c-r1-static-addr` | C/Program | InitAddrsOK: a static address may lie a word past the end of its object (&x + 2 for int x) | C/SemTestsR1 `static_addr_out_of_bounds_ub` | none |
+| `c-r1-ptradd-input` | C/Mem | Mem.PtrAdd: the operand need not be within its object, only the result | C/SemTestsR1 `ptradd_input_bound` | none |
+| `c-r1-ptradd-element` | C/Mem | Mem.PtrAdd: arithmetic is bounded by one element (the alignment stands for it), so a character view of a[0] cannot reach a[1] | C/SemTestsR1 `char_view_whole_array` | none |
+| `c-r1-conv-align` | C/Value | Conv.ptrToPtr: a conversion to a misaligned pointer is defined (only accesses check alignment) | C/SemTestsR1 `ptr_conv_misaligned_ub` | none |
+| `c-r1-fallthrough` | C/Step | Step.nullStop: falling off a non-void function returns an indeterminate value, so returning into the caller is undefined even if the value is discarded | C/SemTestsR1 `fallthrough_unused_ok` | none |
+| `c-r1-dangling-arg` | C/Step | CallStep.internal: a pointer to a dead object may be passed (only indeterminate values are checked) | C/SemTestsR1 `dangling_arg_ub` | none |
+| `c-r1-init-order` | C/Step | Step.initStore: initialisers are evaluated in layout order only | C/SemTestsR1 `init_any_order` | none |
+| `c-r1-env-static` | C/Program | InitMem: no block beyond the units' symbols, so the environment's own static storage cannot exist at startup | C/SemTestsR1 `env_static_startup` | none |
+| `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
+| `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |

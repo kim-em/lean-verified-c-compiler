@@ -72,7 +72,8 @@ inductive Cont where
   /-- After the body of `for (; cond; step) body`. -/
   | loopFor (cond step : Option Ast.Expr) (body : Stmt) (k : Cont)
   /-- The remaining initialisation steps of the automatic object `b` of
-  type `ty` (the frontend's `InitStep`s, in layout order). -/
+  type `ty` (the frontend's `InitStep`s, of disjoint subobjects, taken in
+  any order). -/
   | initRest (b : BlockId) (ty : QualType) (steps : List InitStep) (k : Cont)
 
 /-- The blocks whose lifetimes end when the activation returns. -/
@@ -150,6 +151,16 @@ def isVoid : CType → Bool
   | .void => true
   | _ => false
 
+/-- A value that may be passed to a function or returned from one: not
+indeterminate, and, for a pointer, not to an object whose lifetime has
+ended (C11 6.2.4p2 makes its value indeterminate). Passing any other is
+undefined, an explicit restriction applied alike to internal calls and
+returns and to the environment boundary (`ToAbi`; docs/C-SEMANTICS.md,
+*Restrictions*). -/
+def Passable (m : Mem) : Val → Prop
+  | .ptr p => m.LivePtr (m.norm p)
+  | v => ¬ v.Indet
+
 /-- The values of evaluated operands, with their footprints. -/
 def valsOf : List RExpr → Option (List Val × List Footprint)
   | [] => some ([], [])
@@ -188,42 +199,68 @@ def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
   { unit := u, fn := d, body, locals := fun _ => none }
 
 /-- A value returned to the environment, as an ABI value (`none` for a
-`void` function). -/
+`void` function). A non-`void` function that reached its closing `}`
+returns no value (`.void`, `Step.nullStop`): the environment receives
+bits of the right width that mean nothing, any of them (C11 6.9.1p12:
+only a use of the value by the caller is undefined). -/
 inductive ToAbiRet : Mem → CType → Val → Mem → Option AbiVal → Prop
   | void {m v} : ToAbiRet m .void v m none
   | val {m t v m' a} : ToAbi L.target m t v m' a → ToAbiRet m t v m' (some a)
+  | missing {m t w} {a : BitVec w} : isVoid t = false → abiWidth L.target t = some w →
+      ToAbiRet m t .void m (some (.mk w a))
 
 /-- The value an external function returns, as a unit value. -/
 inductive OfAbiRet : Mem → CType → Option AbiVal → Mem → Val → Prop
   | void {m} : OfAbiRet m .void none m .void
   | val {m t a m' v} : OfAbi L.target m t a m' v → OfAbiRet m t (some a) m' v
 
+/-- A call from unit `u` through the function type `fty`, with arguments
+of types `argTys` and values `vs`, to a function the environment defines,
+of type `t` as unit `u'` (or, for a contract, `u`) declares it: the types are compatible (C11 6.5.2.2p9), and if `t` has a
+prototype, the arguments agree with its parameters (6.5.2.2p6; implied
+when `fty` has one too). -/
+def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (vs : List Val) (t : FunType) :
+    Prop :=
+  L.CompatTy u' u (.function t) (.function fty) ∧
+    (t.prototyped = true → ArgsOK L.target false t.variadic argTys (t.params.map (·.ty)) vs)
+
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
 or an external call. -/
 inductive CallStep : RExpr → ExprCont → Cont → Act → List Frame → Mem → Option Event → State → Prop
   /-- A call to a function defined by one of the units (C11 6.5.2.2p4–10):
-  the arguments are already converted to the parameter types; the call's
-  function type must be the definition's (6.5.2.2p9: a call through an
-  incompatible type is undefined; the slice asks for identical types);
-  the callee's parameters are allocated and assigned. Passing an
-  indeterminate value is undefined (an explicit restriction, as in the
-  spike: docs/C-SEMANTICS.md, *Restrictions*). -/
+  the arguments are already converted to the parameter types (or, for a
+  call without a prototype, promoted); the call's function type must be
+  compatible with the definition's (6.5.2.2p9, `Linked.CompatTy`), and the
+  arguments must agree with the parameters as the definition receives
+  them (6.5.2.2p6, `ArgsOK`); the callee's parameters are allocated and
+  assigned. Passing an indeterminate value, or a pointer to an object
+  whose lifetime has ended, is undefined (`Passable`, an explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*). -/
   | internal {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → d.type = fty → (∀ v ∈ vs, ¬ v.Indet) →
+      L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
+      ArgsOK L.target (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty)) vs →
+      (∀ v ∈ vs, Passable m v) →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
-  /-- A call to a function of the environment: the precondition of its
-  contract must hold (otherwise undefined); the arguments become ABI
-  values (exposing the blocks of pointers), everything reachable from
-  them is shared (`ExposeClosure`), and the environment has control. -/
+  /-- A call to a function of the environment: the call's function type
+  must be compatible with the function's type, which is compatible with
+  every declaration of it (6.5.2.2p9, 6.2.7p2): with each declaration in
+  the units and the type its contract gives, if any (`ExtTypeOK`); the
+  precondition of its contract must hold (otherwise undefined); the
+  arguments become ABI values (exposing the blocks of pointers),
+  everything reachable from them is shared (`ExposeClosure`), and the
+  environment has control. -/
   | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym m₁ abis m₂} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      (∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L a.unit d.1 fty (args.toList.map (·.ty.ty)) vs d.2.type) →
+      (∀ t, (E.contract sym).type = some t → ExtTypeOK L a.unit a.unit fty (args.toList.map (·.ty.ty)) vs t) →
       (E.contract sym).pre vs m →
       ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
@@ -263,12 +300,13 @@ inductive Step : State → Option Event → State → Prop
       (.expr (.src e) (.forStep cond (some e) body) k a stk m)
   | nullFor {cond body k a stk m} : Step (.stmt .null (.loopFor cond none body k) a stk m) none
       (.stmt (.for cond none body) k a stk m)
-  /-- Reaching the `}` that ends a function returns (C11 6.9.1p12); a
-  non-`void` function returns an indeterminate value, whose use is
-  undefined. (`main` is given an explicit `return 0` by the frontend,
-  5.1.2.2.3.) -/
-  | nullStop {a stk m} : Step (.stmt .null .stop a stk m) none
-      (.ret (if isVoid a.fn.type.ret.ty then .void else .undef) .stop a stk m)
+  /-- Reaching the `}` that ends a function returns (C11 6.9.1p12) no
+  value (`.void`), also from a non-`void` function: the call is defined,
+  and only a use of its value by the caller is undefined, as any use of
+  `.void` other than discarding it is (no rule converts, stores, tests,
+  passes or returns it). (`main` is given an explicit `return 0` by the
+  frontend, 5.1.2.2.3.) -/
+  | nullStop {a stk m} : Step (.stmt .null .stop a stk m) none (.ret .void .stop a stk m)
   | exprS {e k a stk m} : Step (.stmt (.expr e) k a stk m) none (.expr (.src e) .discard k a stk m)
   /-- Entering a block allocates its automatic objects (C11 6.2.4p6). -/
   | block {xs body k a stk m a' m' bs} : AllocLocals L a m xs.toList a' m' bs →
@@ -278,24 +316,28 @@ inductive Step : State → Option Event → State → Prop
       (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (sizeOf L.target lv.type.ty).isSome) →
       (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.stmt (.block xs body) k a stk m) none .wrong
   /-- The initialisation of an automatic object at its declaration (C11
-  6.8p3, 6.7.9): its steps, in the frontend's layout order. The values of
-  an initialiser list are indeterminately sequenced (6.7.9p23); the
-  semantics takes them in this one order (a TODO of
-  docs/C-SEMANTICS.md: every order). -/
+  6.8p3, 6.7.9): its steps, which initialise disjoint subobjects. The
+  evaluations of an initialiser list are indeterminately sequenced
+  (6.7.9p23), so the steps are taken in any order, each value stored into
+  its own subobject (`initStore`, `initZero`). -/
   | initS {x steps k a stk m b lv} : a.locals x = some b → a.localVar x = some lv →
       Step (.stmt (.init x steps) k a stk m) none (.stmt .null (.initRest b lv.type steps.toList k) a stk m)
   | initNil {b ty k a stk m} : Step (.stmt .null (.initRest b ty [] k) a stk m) none (.stmt .null k a stk m)
-  /-- Store the value of an initialiser into its subobject. -/
-  | initStore {b ty path e rest k a stk m off sty} : subobject L.target ty path.toList = some (off, sty) →
-      Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
-        (.expr (.src e) (.init b off sty) (.initRest b ty rest k) a stk m)
+  /-- Evaluate any remaining initialiser, then store its value into its
+  subobject. -/
+  | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
+      subobject L.target ty path.toList = some (off, sty) →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
   zero, which is arithmetic zero and, on this target, the null pointer
   (psABI: the null pointer is all zero bits). -/
-  | initZero {b ty path rest k a stk m off sty n blk} : subobject L.target ty path.toList = some (off, sty) →
+  | initZero {b ty steps i path k a stk m off sty n blk} : steps[i]? = some (.zero path) →
+      subobject L.target ty path.toList = some (off, sty) →
       sizeOf L.target sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
-      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
-        (.stmt .null (.initRest b ty rest k) a stk (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+          (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
@@ -321,10 +363,11 @@ inductive Step : State → Option Event → State → Prop
   | call {e c k a stk m l s} : CallStep L E e c k a stk m l s → Step (.expr e c k a stk m) l s
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
-  its type or arity differs (6.5.2.2p6, p9), an argument is indeterminate
-  (explicit restriction), the contract's precondition fails (the
-  library's clause), or the parameters cannot be placed (explicit
-  restriction). -/
+  its type is not compatible with the function's or the arguments do not
+  agree with the parameters (6.5.2.2p6, p9), an argument is indeterminate
+  or a dangling pointer (explicit restriction), the contract's
+  precondition fails (the library's clause), or the parameters cannot be
+  placed (explicit restriction). -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
@@ -350,19 +393,34 @@ inductive Step : State → Option Event → State → Prop
       ((∃ t e, c = .ite t e) ∨ (∃ c' b, c = .whileCond c' b) ∨ (∃ b c', c = .doCond b c') ∨
         ∃ x y z, c = .forCond x y z) → truth m v = none →
       Step (.expr (.val v fp) c k a stk m) none .wrong
-  | retV {v fp k a stk m} : Step (.expr (.val v fp) .ret k a stk m) none (.ret v k a stk m)
+  /-- `return e` (C11 6.8.6.4). Returning the missing value of a call
+  that reached the `}` of a non-`void` function uses it (6.9.1p12), so
+  it is undefined (`retMissingUB`). -/
+  | retV {v fp k a stk m} : (v = .void → isVoid a.fn.type.ret.ty = true) →
+      Step (.expr (.val v fp) .ret k a stk m) none (.ret v k a stk m)
+  | retMissingUB {fp k a stk m} : isVoid a.fn.type.ret.ty = false →
+      Step (.expr (.val .void fp) .ret k a stk m) none .wrong
   | initV {v fp b off ty k a stk m c al m'} : accessOf L.target ty = some (c, al) →
       m.Store c al (.blk b off) v b off m' →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none (.stmt .null k a stk m')
+  /-- An initialiser whose value cannot be stored is undefined (the
+  missing value of a call, 6.9.1p12; the cases of `Mem.Store`). -/
+  | initUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) →
+      (¬ ∃ m', m.Store c al (.blk b off) v b off m') →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   -- Returns.
-  /-- Returning into a caller of the units: the activation's objects die
-  (a pointer to one of them is now dangling, C11 6.2.4p2), and the value
-  fills the caller's hole. -/
-  | retInternal {v k a e c k' a' stk m fp e'} : ¬ v.Indet → Plug e (.hole fp) (.val v fp) e' →
+  /-- Returning into a caller of the units: the value is checked while
+  the activation's objects are alive (`Passable`), then they die (a
+  pointer to one of them is now dangling, C11 6.2.4p2), and the value
+  fills the caller's hole. The call's operands were evaluated before the
+  sequence point before the call (6.5.2.2p10), so their accesses are
+  settled. -/
+  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → Plug e (.hole fp) (.val v fp.settle) e' →
       Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
-  /-- Returning an indeterminate value into the units is undefined
-  (explicit restriction, as in the spike). -/
-  | retIndetUB {v k a e c k' a' stk m} : v.Indet →
+  /-- Returning an indeterminate value, or a pointer to an object whose
+  lifetime had already ended, into the units is undefined (explicit
+  restriction, as for arguments). -/
+  | retIndetUB {v k a e c k' a' stk m} : ¬ Passable m v →
       Step (.ret v k a (.internal e c k' a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
@@ -379,7 +437,7 @@ inductive Step : State → Option Event → State → Prop
   operations, as its contract allows. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed args hist (.extRet r ops) → m.EnvOps ops m₁ →
-      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp) e' →
+      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settle) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
@@ -418,8 +476,11 @@ def openLTS (L : Linked) (E : EnvSpec) : LTS State Event where
   ub := fun | .wrong => True | _ => False
   envBad := fun | .envWrong => True | _ => False
 
-/-- The initial states of the open semantics: a startup memory, with the
-environment in control. -/
-def openInit (L : Linked) (s : State) : Prop := ∃ m, InitMem L m ∧ s = .wait [] m
+/-- The initial states of the open semantics, for units that link
+(`Linked.WF`): a startup memory, with the environment in control, or
+undefined behaviour if an address in a static initialiser is outside its
+object (`InitAddrsOK`). -/
+def openInit (L : Linked) (s : State) : Prop :=
+  L.WF ∧ ∃ m, InitMem L m ∧ ((InitAddrsOK L m ∧ s = .wait [] m) ∨ (¬ InitAddrsOK L m ∧ s = .wrong))
 
 end VerifiedCC.C

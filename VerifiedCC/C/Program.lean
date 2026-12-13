@@ -53,17 +53,101 @@ def declLinkage (P : Program) (name : String) : Option Linkage :=
   | some g => some g.linkage
   | none => (P.functions.toList.find? (·.symbol == name)).map (·.linkage)
 
-/-- The symbols unit `u` declares or defines. -/
+/-! ### The symbols a unit uses
+
+An unused declaration takes no part in the program, as in the intake
+(`VerifiedCC/Frontend/Slice1.lean`, *Programs*: a declaration is checked
+only when the unit refers to it, so an unused declaration of `double unused` from a
+header is ignored): only the symbols a unit defines, and those its
+definitions refer to, are symbols of the linked program (`unitSyms`). -/
+
+mutual
+/-- The global symbols an expression refers to (`var (.global s)`),
+including inside the subexpressions, initialisers and statements of
+every form the frontend has. -/
+def exprRefs : Ast.Expr → List String
+  | .mk n _ _ _ => nodeRefs n
+
+def nodeRefs : ExprNode → List String
+  | .var (.global s) => [s]
+  | .var (.local _) | .intConst _ | .floatConst _ | .stringLit _ => []
+  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
+  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprRefs e
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+      exprRefs a ++ exprRefs b
+  | .cond c t e => exprRefs c ++ exprRefs t ++ exprRefs e
+  | .call f args _ => exprRefs f ++ exprArrRefs args
+  | .builtin _ args => exprArrRefs args
+  | .compoundLit _ steps => stepArrRefs steps
+  | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v
+
+def exprArrRefs : Array Ast.Expr → List String
+  | ⟨es⟩ => exprListRefs es
+
+def exprListRefs : List Ast.Expr → List String
+  | [] => []
+  | e :: es => exprRefs e ++ exprListRefs es
+
+def optRefs : Option Ast.Expr → List String
+  | none => []
+  | some e => exprRefs e
+
+def stepArrRefs : Array InitStep → List String
+  | ⟨st⟩ => stepListRefs st
+
+def stepListRefs : List InitStep → List String
+  | [] => []
+  | .store _ e :: st => exprRefs e ++ stepListRefs st
+  | _ :: st => stepListRefs st
+
+def stmtRefs : Stmt → List String
+  | .expr e => exprRefs e
+  | .init _ steps => stepArrRefs steps
+  | .block _ body => stmtArrRefs body
+  | .ite c t e => exprRefs c ++ stmtRefs t ++ stmtRefs e
+  | .while c b | .switch c b => exprRefs c ++ stmtRefs b
+  | .doWhile b c => stmtRefs b ++ exprRefs c
+  | .for c st b => optRefs c ++ optRefs st ++ stmtRefs b
+  | .case _ _ b | .default b | .label _ b => stmtRefs b
+  | .ret e => optRefs e
+  | .goto _ | .break | .continue | .null => []
+
+def stmtArrRefs : Array Stmt → List String
+  | ⟨ss⟩ => stmtListRefs ss
+
+def stmtListRefs : List Stmt → List String
+  | [] => []
+  | st :: ss => stmtRefs st ++ stmtListRefs ss
+end
+
+/-- The global symbols the definitions of `P` refer to: in the bodies of
+its function definitions, and as addresses in the initialisers of its
+object definitions. -/
+def usedSyms (P : Program) : List String :=
+  P.functions.toList.flatMap (fun f => match f.body with
+    | some b => stmtRefs b.body
+    | none => []) ++
+  P.globals.toList.flatMap (fun g => if g.status = .declaration then [] else match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => [])
+
+/-- The symbols unit `u` defines, or declares and uses (`usedSyms`). -/
 def unitSyms (u : Nat) (P : Program) : List Sym :=
-  P.globals.toList.map (fun g => symOf u g.symbol g.linkage) ++
-    P.functions.toList.map (fun f => symOf u f.symbol f.linkage)
+  (P.globals.toList.filter fun g => g.status != .declaration || (usedSyms P).contains g.symbol).map
+      (fun g => symOf u g.symbol g.linkage) ++
+    (P.functions.toList.filter fun f => f.body.isSome || (usedSyms P).contains f.symbol).map
+      (fun f => symOf u f.symbol f.linkage)
 
 /-- Remove later duplicates. -/
 def dedup {α : Type} [DecidableEq α] : List α → List α :=
   List.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) []
 
-/-- Every symbol of the linked program, once each, in order of first
-declaration. Block `i` of the startup memory is symbol `i`. -/
+/-- Every symbol of the linked program (defined, or declared and used,
+by some unit), once each, in order of first declaration. Block `i` of the
+startup memory is symbol `i`. -/
 def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P)
 
 /-- The block of a symbol. -/
@@ -84,7 +168,8 @@ def Linked.unitsOf (L : Linked) (s : Sym) : List (Nat × Program) :=
     | none => []
   | none => L.units.zipIdx.map fun (P, u) => (u, P)
 
-/-- Every declaration of the object `s`, with its unit. -/
+/-- Every declaration of the object `s`, with its unit (used or not:
+C11 6.2.7p2 asks all of them to be compatible). -/
 def Linked.objDecls (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
   (L.unitsOf s).flatMap fun (u, P) =>
     (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage = s)).map (u, ·)
@@ -122,12 +207,14 @@ restrictions on declarations are part of it. -/
 (lean-c-frontend `docs/AST.md`, *Static and thread storage*): zero runs,
 little-endian integers, and the addresses of symbols plus offsets, named
 by symbol as the unit sees them. Floating-point items are outside the
-slice. -/
+slice. Whether an address is within its object (C11 6.5.6p8) is checked
+against the startup memory (`InitAddrsOK`); a negative offset, which
+never is, is recorded as offset 0 here. -/
 def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .zeros n => some (List.replicate n (.int 0))
   | .int w v => some ((bytesOfInt w v).map .int)
   | .addr sym off => match L.resolve u sym with
-    | some b => if 0 ≤ off then some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte)) else none
+    | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
     | none => none
   | _ => none
 
@@ -138,6 +225,23 @@ def initBytes (L : Linked) (u : Nat) (g : GlobalVar) (size : Nat) : Option (List
   match g.init with
   | some i => (i.flat.toList.mapM (initItemBytes L u)).map List.flatten
   | none => some (List.replicate size (.int 0))
+
+/-- `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it, are
+compatible types (C11 6.2.7p1; `tyCompat`): typedef spellings ignored,
+qualifiers of nested types compared. The units are arguments, so that
+types naming table entries (enumerations, structures and unions, whose
+indices are per unit) can be compared through the entries; this has the
+shape of the milestone-4 branch's `Linked.SameTy` (a type identity over
+per-unit type environments), and is to be merged with it as its
+compatibility generalisation. -/
+def Linked.CompatTy (_L : Linked) (_u₁ _u₂ : Nat) (t₁ t₂ : CType) : Prop := tyCompat t₁ t₂ = true
+
+/-- A type an object may be declared with: one of the slice (with a
+size), or an array of unknown length of scalars (C11 6.7.6.2p4, an
+incomplete type, completed by another declaration or by the
+environment's definition). -/
+def DeclTypeOK (T : Target) (t : CType) : Prop :=
+  (sizeOf T t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
 
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
@@ -151,13 +255,17 @@ structure Linked.WF (L : Linked) : Prop where
   oneDef : ∀ s ∈ L.syms, (L.objDefs s).length + (L.funDefs s).length ≤ 1
   /-- A symbol is an object or a function, not both. -/
   oneKind : ∀ s ∈ L.syms, L.objDecls s = [] ∨ L.funDecls s = []
-  /-- All declarations of a symbol have the same type (C11 6.2.7p2 asks
-  for compatible types; the slice asks for identical ones). -/
-  sameObjType : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, d.2.type.ty = d'.2.type.ty
-  sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s, d.2.type = d'.2.type
-  /-- Objects have a type of the slice: a scalar, or a one-dimensional
-  array of scalars of fixed length. -/
-  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, (sizeOf L.target d.2.type.ty).isSome
+  /-- All declarations of a symbol have compatible types (C11 6.2.7p2),
+  qualifiers included and typedef names ignored (`Linked.CompatTy`). -/
+  sameObjType : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
+    d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
+  sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s,
+    L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)
+  /-- Objects are declared with a type of the slice: a scalar, or a
+  one-dimensional array of scalars, of fixed length or (for a
+  declaration) incomplete; a definition's type is complete. -/
+  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, DeclTypeOK L.target d.2.type.ty
+  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (sizeOf L.target d.2.type.ty).isSome
   /-- No thread-local objects, no symbol attributes (weak, alias, section,
   visibility), and no inline-only function definitions (C11 6.7.4p7). -/
   noTls : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.threadLocal = false
@@ -177,8 +285,10 @@ exposure and sharing (which `InitMem` constrains):
 * an object defined by a unit: of its type's size and its alignment,
   holding its initial bytes, writable unless the frontend marks it
   read-only (`const`, C11 6.7.3p6);
-* an object no unit defines: owned by the environment, holding integer
-  bytes the environment chose (unknown to the units). -/
+* an object no unit defines: owned by the environment, of the size of
+  every declaration of it that has one (any size, the environment's
+  choice, if each declares an incomplete array), holding integer bytes
+  the environment chose (unknown to the units). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
@@ -188,30 +298,44 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = .object (!g.readOnly) → blk.owner = .unit →
       (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
-  | objEnv {u g n blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] → sizeOf L.target g.type.ty = some n →
-      blk.size = n → blk.align = g.align → blk.kind = .object (!g.readOnly) → blk.owner = .env →
-      (∀ i, i < n → ∃ v, blk.contents i = .int v) → InitBlock L s blk
+  | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
+      (∀ d ∈ L.objDecls s, ∀ n, sizeOf L.target d.2.type.ty = some n → blk.size = n) →
+      blk.align = g.align → blk.kind = .object (!g.readOnly) → blk.owner = .env →
+      (∀ i, i < blk.size → ∃ v, blk.contents i = .int v) → InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
-environment), and every block a pointer stored whole in a reachable
-block points to (as `Mem.Reachable`; the spike's `ExportReach`). -/
+environment), the environment's own storage, and every block a pointer
+stored whole in a reachable block points to (as `Mem.Reachable`; the
+spike's `ExportReach`). -/
 inductive ExportReach (L : Linked) (m : Mem) : BlockId → Prop
   | sym {b s} : L.syms[b]? = some s → s.unit = none → ExportReach L m b
+  | env {b blk} : m.blocks b = some blk → blk.owner = .env → ExportReach L m b
   | word {b b' blk' i} : ExportReach L m b' → m.blocks b' = some blk' → i + 8 ≤ blk'.size →
       Mem.WordReach m (Mem.getBytes blk' i 8) b → ExportReach L m b
 
+/-- A block of the environment's own static storage that no symbol of
+the units names (the private static object of a foreign component, say),
+reachable at startup through the external objects (as a pointer `int *p`
+the environment defines to point to it): a live object the environment
+owns, born at time 0, holding integer bytes it chose. -/
+def EnvStatic (blk : Block) : Prop :=
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧
+    ∀ i, i < blk.size → ∃ v, blk.contents i = .int v
+
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
-live block per symbol, in `L.syms` order, born at time 0; the blocks the
-environment can reach (`ExportReach`) are shared, exposed and at their
-load addresses, and the others are unrevealed and unexposed; some
-placement of all of them is consistent. -/
+live block per symbol, in `L.syms` order, born at time 0, then any number
+of blocks of the environment's own static storage (`EnvStatic`); the
+blocks the environment can reach (`ExportReach`) are shared, exposed and
+at their load addresses, and the others are unrevealed and unexposed;
+some placement of all of them is consistent. -/
 structure InitMem (L : Linked) (m : Mem) : Prop where
-  next : m.next = L.syms.length
+  next : L.syms.length ≤ m.next
   clock : m.clock = 1
   blocks : ∀ b s, L.syms[b]? = some s → ∃ blk, m.blocks b = some blk ∧ InitBlock L s blk ∧
     blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
-  noOther : ∀ b, L.syms.length ≤ b → m.blocks b = none
+  envStatic : ∀ b, L.syms.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
+  noOther : ∀ b, m.next ≤ b → m.blocks b = none
   sharedIff : ∀ b blk, m.blocks b = some blk → (blk.shared = true ↔ ExportReach L m b)
   exposedShared : ∀ b blk, m.blocks b = some blk → blk.exposed = blk.shared
   revealed : ∀ b blk, m.blocks b = some blk → (blk.addr.isSome = blk.shared)
@@ -219,5 +343,13 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
   placed : ∃ pl, Mem.Consistent m pl
+
+/-- Every address in the units' static initialisers is within its object,
+one past the end included (C11 6.5.6p8: an address constant `&x + n`,
+6.6p9, is evaluated as pointer arithmetic). Otherwise the program is
+undefined from startup (`openInit`, `CStep.bootUB`). -/
+def InitAddrsOK (L : Linked) (m : Mem) : Prop :=
+  ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ i, d.2.init = some i → ∀ sym off, DataItem.addr sym off ∈ i.flat.toList →
+    ∃ b blk, L.resolve d.1 sym = some b ∧ m.blocks b = some blk ∧ 0 ≤ off ∧ off ≤ blk.size
 
 end VerifiedCC.C
