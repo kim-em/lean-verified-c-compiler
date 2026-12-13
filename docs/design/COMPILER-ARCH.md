@@ -957,7 +957,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Open.declsFit` (environment objects, through `objsOf` for complete
   declarations and `objAlignsOf` for incomplete ones), and the
   environment objects' bytes are mapped by `declsFit` and
-  `Link.InitMem.mapped`.
+  `Link.InitMem.mapped`. `DataImagePiece` is proved too
+  (`Main/DataImage.lean`, `dataImagePiece`), so `Main/Theorems.lean`
+  proves `compile_refines : RefinesStatement`, `compile_no_stuck :
+  NoStuckStatement` (with `C.progress1_units`) and `compile_safe :
+  SafeStatement` with no hypothesis, from `Chain.ofPieces`. They are not
+  yet in `scripts/main-theorems.txt`: `statement-deps.sh` refuses a
+  theorem whose type is a statement definition that mentions the elided
+  `compileUnit`, so their statements stay tracked through
+  `scripts/main-statements.txt`.
   - `Bridge.Correct` (lane C) takes `FL.WF gs`, `InitRel`, `ProgOk gs`,
     `FuncSymsUnique gs` and `FreshAllocs' gs E m₀` of the linearised
     units `gs`: `layout_wf`, `bridge_init`, `progOk_of_pipeline`,
