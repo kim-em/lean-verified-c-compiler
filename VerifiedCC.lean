@@ -113,6 +113,7 @@ import VerifiedCC.Proof.Lower.Combined
 import VerifiedCC.Proof.Lower.CombinedPtr
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.ExprStep
+import VerifiedCC.Proof.Lower.ExprInstr
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
