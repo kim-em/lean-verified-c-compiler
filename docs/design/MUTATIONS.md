@@ -1402,6 +1402,7 @@ program (`declsL`).
 | `decls-func` | Target/Open | declsFit: a declared object's symbol may be a function | OpenTests `decls_func_symbol` | not measured |
 | `decls-disjoint` | Target/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
 | `decls-extern` | Target/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/Open | declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code | OpenTests `decls_ext_not_text` | not measured |
 | `decls-loaded` | Target/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
 
 ### Integration round 3, the pieces apart from the stack

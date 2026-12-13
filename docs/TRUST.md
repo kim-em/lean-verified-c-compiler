@@ -277,7 +277,8 @@ its boundary assumes of the other code in the process:
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
   non-`.text` piece, disjoint from the other declared objects; every
-  external lies inside a foreign `.text` piece (`declsFit`). Both are
+  declared foreign function (`F.ext`) and every external lies inside a
+  foreign `.text` piece (`declsFit`). Both are
   decidable checks of the linked program; an image failing them is
   undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. No link
   check establishes them yet: assumed.

@@ -436,10 +436,14 @@ its size is the symbol table's. The check asks:
   is not `.text`, and its symbol is an object (`SymDef.func = false`);
 * (b) the extents `[a, a + n)` of two different such objects are
   disjoint;
-* (c) every external (`L.externs`: every foreign function the units may
+* (c) every foreign function the interface lists (`F.ext`: every
+  function our units declare and no unit defines, used or not; an unused
+  declaration still has the foreign symbol's address in the layout) and
+  every external (`L.externs`: every foreign function the units may
   call; every foreign function our units refer to is one, since `link`
-  fails with `LinkError.noArity` otherwise) has an address `a` inside a
-  foreign `.text` piece (`a` before the piece's end).
+  fails with `LinkError.noArity` otherwise) lies, if it has an address
+  `a`, inside a foreign `.text` piece (`a` before the piece's end; a
+  label of `F.ext` has an address by `Boundary.extAddr`).
 
 An image failing it is rejected, which is sound: a foreign definition
 incompatible with the units' declarations (of the other kind, smaller,
@@ -459,10 +463,10 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     match addrNat L l, addrNat L l' with
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
-  (L.externs.all fun (g, _) =>
+  ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>
     match addrNat L g with
     | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
-    | none => false)
+    | none => true)
 
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,

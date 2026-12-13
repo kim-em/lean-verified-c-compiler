@@ -874,8 +874,9 @@ how it is aligned or of what kind it is: (a) every object in `objs` has
 an address, a multiple of its alignment (which is positive), with its
 declared extent inside one foreign piece that is not `.text`, and its
 symbol is an object; (b) the extents of two different objects in `objs`
-are disjoint; (c) every external (`L.externs`) has an address inside a
-foreign `.text` piece. Every foreign function our units refer to is an
+are disjoint; (c) every foreign function the interface lists (`F.ext`,
+used or not) and every external (`L.externs`) lies, if it has an
+address, inside a foreign `.text` piece. Every foreign function our units refer to is an
 external: `link` fails with `LinkError.noArity` on a foreign function
 our units refer to that has no arity, and `externs` holds every winning
 foreign function with one. Rejecting an image that fails it is sound:
@@ -883,7 +884,8 @@ such a foreign definition is incompatible with the declarations, which
 is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
 between units). `declsFit` is decidable too. OpenTests `decls_fit`,
 `decls_misaligned`, `decls_too_large`, `decls_in_text`,
-`decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`.
+`decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
+`decls_ext_not_text`.
 
 **The loaded image's footprint** (`Open.footprint L st F`): the
 addresses the loaded program occupies, from the link and the loader
