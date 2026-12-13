@@ -32,9 +32,12 @@ the combined step. The pointer forms (`ptrCompound`, `ptrIncDec`) are
 not yet here.
 
 The conversion kinds of a compound assignment are integer conversions
-(`IntConv`): `Typed1` does not say so, and with `toBool` the C
-semantics computes a truth value where the lowering converts by
-`convTo`; the premise is kept explicit (`htc`, `hfc`).
+(`IntConv`, `CompTy.htc`, `CompTy.hfc`): `Typed1` gives a compound
+assignment the usual arithmetic conversions (or the integer promotions)
+into the computation type and the conversion as if by assignment back
+(`Typed1.compoundConv`, `compoundConv_of_srcT`); with `toBool` the C
+semantics would compute a truth value where the lowering converts by
+`convTo`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -131,8 +134,18 @@ structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc
   sl' : styOf? T (.int kl) = some (.int wl sl)
   sc' : styOf? T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
-  htc : IntConv tc
-  hfc : IntConv fc
+  /-- `Typed1`'s conversions of a compound assignment (`compoundConv_of_srcT`). -/
+  conv : Frontend.Typed1.compoundConv tc fc = true
+
+theorem compoundConv_intConv {tc fc : ConvKind} (h : Frontend.Typed1.compoundConv tc fc = true) :
+    IntConv tc ∧ IntConv fc := by
+  cases tc <;> cases fc <;> first | exact absurd h (by decide) | simp [IntConv]
+
+theorem CompTy.htc {T k l ct tc fc wl wc sl sc kl kc} (h : CompTy T k l ct tc fc wl wc sl sc kl kc) : IntConv tc :=
+  (compoundConv_intConv h.conv).1
+
+theorem CompTy.hfc {T k l ct tc fc wl wc sl sc kl kc} (h : CompTy T k l ct tc fc wl wc sl sc kl kc) : IntConv fc :=
+  (compoundConv_intConv h.conv).2
 
 /-- `CompoundTail` in the terms of the lowered code: the loaded value is
 an integer, the arithmetic is defined, and the store of its conversion

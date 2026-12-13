@@ -472,7 +472,6 @@ read-only object admits. The lowering declares its slot read-only
 block) and lowers its initialiser to an `init`, not a `store` (which
 would be undefined on a read-only object). -/
 
-def intTy : Ast.QualType := .mk (.int .int) {} none
 def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
 
 /-- `int f(void) { const int c = 1; int d; }`. -/

@@ -45,6 +45,16 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Sem
 
+/-- **The conversions of a typed compound assignment** are `Typed1`'s
+(`CompTy.conv`). -/
+theorem compoundConv_of_srcT {Y : Frontend.Typed1.Ctx} {o k l r ct tc fc ty c lc}
+    (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc) ty c lc)) : Frontend.Typed1.compoundConv tc fc = true := by
+  rcases h with h | h | h
+  · simp only [Frontend.Typed1.expr, Frontend.Typed1.node', Bool.and_eq_true] at h
+    exact h.2
+  · simp [Frontend.Typed1.lvalue] at h
+  · simp [Frontend.Typed1.callee] at h
+
 /-- The lowered test of a loop condition: branch out of the loop when
 false. -/
 def testIte (cv : (w : Bits) × (s : Bool) × Expr (.int w s)) : St := .ite cv.2.2 .skip (.exit 0)
