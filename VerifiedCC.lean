@@ -116,3 +116,4 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Progress.ScopeTests
+import VerifiedCC.Proof.CStep.Placed
