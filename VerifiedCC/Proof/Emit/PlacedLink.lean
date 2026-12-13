@@ -1028,4 +1028,106 @@ theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
       · exact h4 h'
       · exact h3 h'
 
+/-! ## Trampolines -/
+
+theorem trampsCode_append (c : SCtx) : ∀ (n : Nat) (xs ys : List (IR.Label × Mx.Block)),
+    trampsCode c n (xs ++ ys) = trampsCode c n xs ++ trampsCode c (n + 2 * xs.length) ys
+  | n, [], ys => by simp [trampsCode]
+  | n, x :: xs, ys => by
+    simp only [List.cons_append, trampsCode, List.append_assoc, List.length_cons]
+    rw [trampsCode_append c (n + 2) xs ys]
+    congr 3; omega
+
+/-- A label inside a placed function's code resolves to the index after it. -/
+theorem funcAt_inner_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
+    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {A C : Code} {lbl : Kraken.Label}
+    (hsplit : emitFunc (optsOf os u) fi f (spillAll f) = A ++ .label lbl :: C) :
+    L.addr lbl = some (L.exe.addrOf (j + (A.length + 1))) := by
+  obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu hf
+  generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized A : List Link.SDir) = D
+  have hd' : p.dirs = D ++ ⟨.label lbl, 0⟩ :: (sized C ++ post) := by
+    rw [hd, hsplit, ← hD]; simp [sized, dirSize]
+  have hDl : D.length = 1 + pre.length + A.length := by rw [← hD]; simp [sized_length]; omega
+  rw [label_addr hwf hp hd', hj, show X.length + (1 + pre.length) + (A.length + 1) = X.length + (D.length + 1) by omega,
+    haddr _ (by rw [hd']; simp), hd', take_succ_mid, sizeOf_append]
+  simp [sizeOf]
+
+/-- The trampoline of edge `i` of a `br`: inside the function's code. -/
+theorem emitFunc_tramp (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
+    (hb : f.block l = some b) {w : Bits} {cc : Mx.Cond} {x : Mx.VReg} {y : Mx.Opnd} {t fl : Mx.Edge}
+    (ht : b.term = .br w cc x y t fl) {i : Nat} {e : Mx.Edge} (hie : i = 0 ∧ e = t ∨ i = 1 ∧ e = fl)
+    (hne : e.args.isEmpty = false) :
+    ∃ A B, emitFunc o fi f a =
+      A ++ .label (trampLabel o fi (2 * (blocksBefore l f.blocks).length + i)) :: ((sctxOf o fi f a).edge e ++ B) := by
+  obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
+  have htr : trampsCode (sctxOf o fi f a) 0 f.blocks = trampsCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks) ++
+      ((sctxOf o fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).2 ++
+      trampsCode (sctxOf o fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest := by
+    conv => lhs; rw [hp]
+    rw [trampsCode_append]
+    simp only [trampsCode, Nat.zero_add, List.append_assoc]
+  generalize 2 * (blocksBefore l f.blocks).length = n at htr ⊢
+  rw [emitFunc_eq, htr, ht]
+  simp only [SCtx.term]
+  rcases hie with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · simp only [hne, Bool.false_eq_true, ite_false, Nat.add_zero]
+    exact ⟨[.label (symLabel o f.name)] ++ prologue (sctxOf o fi f a).toFCtx f.params ++
+      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fi f a) 0 f.blocks ++
+      trampsCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks), _, by simp only [List.append_assoc, List.cons_append]; rfl⟩
+  · simp only [hne, Bool.false_eq_true, ite_false]
+    exact ⟨[.label (symLabel o f.name)] ++ prologue (sctxOf o fi f a).toFCtx f.params ++
+      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fi f a) 0 f.blocks ++
+      trampsCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks) ++
+      (if t.args.isEmpty then [] else .label (trampLabel o fi n) :: (sctxOf o fi f a).edge t), _,
+      by simp only [List.append_assoc, List.cons_append]; rfl⟩
+
+/-- **Code inside a placed function is placed and runnable.** -/
+theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
+    (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) {A C B : Code}
+    (hsplit : emitFunc (E.opts u) fi f (spillAll f) = A ++ C ++ B) :
+    PlacedAt E.I.base (E.pl.entry u fi + A.length) (sized C) ∧
+      ∀ ctl, EnvForeign E.I ctl → ORunnable E.I ctl (E.pl.entry u fi + A.length) (sized C) := by
+  have hpl := hP.func u un fi f hu hf
+  have hidx : ∀ m, m < (sized C).length →
+      (sized (emitFunc (E.opts u) fi f (spillAll f)))[A.length + m]? = (sized C)[m]? := by
+    intro m hm
+    rw [hsplit, sized_append, sized_append, List.getElem?_append_left (by simp [sized_length] at hm ⊢; omega),
+      List.getElem?_append_right (by simp [sized_length]), sized_length, Nat.add_sub_cancel_left]
+  refine ⟨fun m hm => ?_, fun ctl henv m c hm hc => ?_⟩
+  · rw [Nat.add_assoc, hpl _ (by rw [sized_length, hsplit]; simp [sized_length] at hm ⊢; omega), hidx m hm]
+  · have hc' := (hidx m hm).trans hc
+    rcases hP.kinds u un fi f hu hf _ c hc' with ⟨i, hdc⟩ | hz
+    · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf _ c hc' i hdc
+      rw [← Nat.add_assoc] at hat hext hfor
+      refine .inl ⟨i, hdc, hat, ?_⟩
+      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
+      · exact hext g sig hg ha
+      · exact hfor (hra ▸ henv sv ra w ctl' rfl)
+    · exact .inr hz
+
+/-- **`TrampPlaced`** for the link's placement. -/
+theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) :
+    TrampPlaced (ctxOf os ms objs L st F (placementOf L os ms)) := by
+  intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
+  have hP := placed_link he hl hb hL hld hg
+  have hu' : ms[u]? = some un := hu
+  obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) fi f (spillAll f) hbl ht hie hne
+  have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hg.cover hu' hf)
+  have hlab := funcAt_inner_label hld.link.wf h hu' hf hsplit
+  have hsplit' : emitFunc (optsOf os u) fi f (spillAll f) =
+      (A ++ [.label (trampLabel (optsOf os u) fi (2 * (blocksBefore l f.blocks).length + i))]) ++
+        (sctxOf (optsOf os u) fi f (spillAll f)).edge e ++ B := by
+    rw [hsplit]; simp
+  obtain ⟨hpl, hrun⟩ := placed_sub hP hu hf hsplit'
+  simp only [List.length_append, List.length_singleton] at hpl hrun
+  refine ⟨_, ?_, hpl, hrun⟩
+  show L.exe.labels.label? _ = some (L.exe.addrOf _)
+  rw [L.addr_eq]; exact hlab
+
 end VerifiedCC.Proof.Emit
