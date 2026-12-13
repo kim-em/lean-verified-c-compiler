@@ -69,7 +69,8 @@ theorem goodK_seq {P a B rest k} (h : Progress.GoodK P a B (.seq rest k)) : Prog
 /-- **The end of a statement**, related by `StR.run`. -/
 theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
     {i S K a' stk' m' k a stk m log l t' P X L B}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hk : LowK X k L B)
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (hk : LowK X k L B)
     (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkR EM ps us stk stk')
     (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : Inv ps (.stmt .null k a stk m))
     (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -83,22 +84,22 @@ theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
   | @seq _ rest k' n₀ sts n₁ L' _ hsl hk' =>
     cases hsl with
     | nil =>
-      refine IH.via hS (s := .null) (k := k') .nullSeqEnd ?_ (.stmt hA hX (.run (LowS.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
+      refine IH.via hS (s := .null) (k := k') .nullSeqEnd ?_ (.stmt hA hX hV (.run (LowS.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
         hstk hd) hinv h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
     | @cons _ s₁ rest' _ st₁ n₂ sts' _ hs₁ hsl' =>
       refine IH.via hS (s := s₁) (k := .seq rest' k') .nullSeq ?_
-        (.stmt hA hX (.run hs₁ (.seq hsl' hk') (by simpa using hc) hm) hi hstk hd) hinv h
+        (.stmt hA hX hV (.run hs₁ (.seq hsl' hk') (by simpa using hc) hm) hi hstk hd) hinv h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
   | @endBlock _ bs k' K₀ hk' =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
-    exact reach_step .nullEnd (.stmt (i := meas .skip K₀) hA hX (.run (LowS.null (n := 0)) hk' (by simp [cfg_skip, flatS]) (hm.freeAll bs).2)
+    exact reach_step .nullEnd (.stmt (i := meas .skip K₀) hA hX hV (.run (LowS.null (n := 0)) hk' (by simp [cfg_skip, flatS]) (hm.freeAll bs).2)
       (Nat.le_refl _) hstk hd)
   | @loopWhile X₀ c body k' n₀ test n₁ b n₂ K' K₀ hk' ht hb hK₀ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
-    exact reach_stay (.stmt hA hX (.ahead (.loopWhile hk' ht hb hK₀) (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
+    exact reach_stay (.stmt hA hX hV (.ahead (.loopWhile hk' ht hb hK₀) (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
       (by have := meas_skipBlock K₀; omega)
   | loopDo => exact hgk.elim
   | loopForTest => exact hgk.elim
@@ -108,6 +109,7 @@ theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
 iteration (`skipLoop`), C runs the `while` again (`nullWhile`). -/
 theorem null_ahead {i S K a' stk' m' c body k a stk m log l t' P X K₀}
     (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
     (hk : LowK X (.loopWhile c body k) [] (.block K₀)) (hc : cfg S K = kflat K₀) (hm : MemEq m m')
     (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -117,7 +119,7 @@ theorem null_ahead {i S K a' stk' m' c body k a stk m log l t' P X K₀}
     rw [hK₀] at hc
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
-    exact reach_step .nullWhile (.stmt (X := X₀) (i := meas (.loop (.seq test (.block b))) K') hA hX
+    exact reach_step .nullWhile (.stmt (X := X₀) (i := meas (.loop (.seq test (.block b))) K') hA hX hV
       (.run (.while ht hb) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
 
 end VerifiedCC.Proof.Lower

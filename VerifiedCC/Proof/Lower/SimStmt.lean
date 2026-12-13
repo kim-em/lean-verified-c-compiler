@@ -78,7 +78,7 @@ theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
   obtain ⟨rfl, S', K', rfl, hc, hm⟩ := stutter_cfg h hs
   refine ⟨rfl, ?_⟩
   cases hms with
-  | stmt hA hX hst hi hstk hd => exact reach_stay (.stmt hA hX (hst.cfg hc) (Nat.le_refl _) hstk hd) (by omega)
+  | stmt hA hX hV hst hi hstk hd => exact reach_stay (.stmt hA hX hV (hst.cfg hc) (Nat.le_refl _) hstk hd) (by omega)
 
 /-- **The target at an atom of its code**, or at `skip` before a
 boundary. -/
