@@ -365,7 +365,7 @@ its boundary assumes of the other code in the process:
   and the foreign private storage it points to has no block, so a
   dereference of it in our units is undefined in the source and the
   guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
-  Also excluded, until a follow-up (PR 21's fourth review): **the
+  Also excluded, until a follow-up (PR 21's fourth review, issue #29): **the
   placement of unrevealed blocks** (internal statics) is not fixed to
   the image's, so the source may choose an outcome of `&a + 1 == &b`, or
   an address, that the image cannot have, and reach undefined behaviour

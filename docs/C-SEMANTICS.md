@@ -1205,7 +1205,7 @@ justified*):
    `.object false` block at the source, read-only bytes allowed at the
    target).
 9. **The placement of unrevealed internal blocks** (restricting the
-   guarantee; PR 21's fourth review, deferred to a follow-up issue). The
+   guarantee; PR 21's fourth review, deferred to issue #29). The
    statements' startup memory (`Main.ImageStart`, `Main.ImageMem`)
    fixes the addresses of the revealed blocks only (those the
    environment can reach). A block of an internal-linkage object or
