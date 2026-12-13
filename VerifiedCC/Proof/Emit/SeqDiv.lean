@@ -335,4 +335,103 @@ theorem ofInt32_eq_zext (z : Int) :
   simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, IR.Bits.n]
   rw [setWidth_ofInt (k := 32) (m := 64) (by decide)]
 
+/-! ### The division's results -/
+
+theorem divRes_rax64 (s : MachineData) (st : StatusFlags) (q r : BitVec 64) :
+    (divRes s st .W64 q r).regs.get64 .rax = q := by
+  rw [divRes, set_low64, set_low64, get64_set64_other _ (by simp), get64_set64_same]
+
+theorem divRes_rdx64 (s : MachineData) (st : StatusFlags) (q r : BitVec 64) :
+    (divRes s st .W64 q r).regs.get64 .rdx = r := by
+  rw [divRes, set_low64, set_low64, get64_set64_same]
+
+theorem divRes_rax32 (s : MachineData) (st : StatusFlags) (q r : BitVec 32) :
+    (divRes s st .W32 q r).regs.get64 .rax = q.zeroExtend 64 := by
+  rw [divRes, set_low32, set_low32, get64_set64_other _ (by simp), get64_set64_same]
+
+theorem divRes_rdx32 (s : MachineData) (st : StatusFlags) (q r : BitVec 32) :
+    (divRes s st .W32 q r).regs.get64 .rdx = r.zeroExtend 64 := by
+  rw [divRes, set_low32, set_low32, get64_set64_same]
+
+theorem divRes_eff64 (s : MachineData) (st : StatusFlags) (q r : BitVec 64) :
+    RegEffect s (divRes s st .W64 q r) [.rax, .rdx] := by
+  refine ⟨fun R hR => ?_, rfl, rfl⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hR
+  rw [divRes, set_low64, set_low64, get64_set64_other _ hR.2, get64_set64_other _ hR.1]
+
+theorem divRes_eff32 (s : MachineData) (st : StatusFlags) (q r : BitVec 32) :
+    RegEffect s (divRes s st .W32 q r) [.rax, .rdx] := by
+  refine ⟨fun R hR => ?_, rfl, rfl⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hR
+  rw [divRes, set_low32, set_low32, get64_set64_other _ hR.2, get64_set64_other _ hR.1]
+
+theorem zext_toNat (w : IR.Bits) (x : BitVec 64) : (Val.zext w x).toNat = (x.truncate w.n).toNat := by
+  have := (x.truncate w.n).isLt
+  have : 2 ^ w.n ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (Bits.n_le w)
+  simp only [Val.zext, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth]
+  exact Nat.mod_eq_of_lt (by omega)
+
+/-! ### The division core -/
+
+theorem lt32_of_small (w : IR.Bits) (hw : w.n ≤ 16) (X : Nat) (h : X < 2 ^ w.n) : X < 2 ^ 32 :=
+  Nat.lt_of_lt_of_le h (Nat.pow_le_pow_right (by decide) (by omega))
+
+theorem divCoreU_ok (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64)
+    (ha : s.regs.get64 .rax = a) (hb : s.regs.get64 .rcx = b) (h0 : b.truncate w.n ≠ 0)
+    (hp : Spans I pc (sized (divCore false w))) :
+    SeqWp I F (fun d => d.regs.get64 .rax = Val.quotW false w a b ∧ d.regs.get64 .rdx = Val.remW false w a b ∧
+      RegEffect s d [.rax, .rcx, .rdx]) pc (sized (divCore false w)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  rw [divCore_eq, List.append_assoc] at hp ⊢
+  refine seq_then hp (fun hs hq => SeqWp.mono hq (divPreU_ok w a b s pc ha hb hs)) (fun d hd hs => ?_)
+  rw [List.singleton_append] at hs ⊢
+  have hA := zext_toNat_lt w a
+  have hB0 : (Val.zext w b).toNat ≠ 0 := by
+    rw [zext_toNat]; intro h; exact h0 (BitVec.eq_of_toNat_eq (by rw [h]; rfl))
+  have hQ : (Val.zext w a).toNat / (Val.zext w b).toNat < 2 ^ w.n := Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hA
+  have hR : (Val.zext w a).toNat % (Val.zext w b).toNat < 2 ^ w.n := Nat.lt_of_le_of_lt (Nat.mod_le _ _) hA
+  have hq : Val.quotW false w a b = BitVec.ofNat 64 ((Val.zext w a).toNat / (Val.zext w b).toNat) := by
+    simp only [Val.quotW, Bool.false_eq_true, ite_false]; exact zext_ofNat_small w _ hQ
+  have hr : Val.remW false w a b = BitVec.ofNat 64 ((Val.zext w a).toNat % (Val.zext w b).toNat) := by
+    simp only [Val.remW, Bool.false_eq_true, ite_false]; exact zext_ofNat_small w _ hR
+  cases w
+  case b64 =>
+    have hn : divN d.regs .W64 = _ := hd.n
+    have hbn : (d.regs.get (.low .rcx .W64)).toNat = _ := hd.b
+    refine SeqWp.head ?_
+    simp only [divOp, i64, Directive.interp, Instr.interp, WpF, rw]
+    refine ⟨hs.head, wp_div _ (by decide) (fun h => hB0 (by rw [← hbn, h]; rfl))
+      (by rw [hn, hbn]; exact hQ) (fun st => ⟨rfl, ?_⟩)⟩
+    simp only [divNorm, sized, List.map_nil, SeqWp]
+    rw [divRes_rax64, divRes_rdx64, hn, hbn, hq, hr]
+    exact ⟨rfl, rfl, RegEffect.comp hd.eff (divRes_eff64 _ _ _ _) (by simp) (by simp)⟩
+  case b32 =>
+    have hn : divN d.regs .W32 = _ := hd.n
+    have hbn : (d.regs.get (.low .rcx .W32)).toNat = _ := hd.b
+    refine SeqWp.head ?_
+    simp only [divOp, i64, Directive.interp, Instr.interp, WpF, rw]
+    refine ⟨hs.head, wp_div _ (by decide) (fun h => hB0 (by rw [← hbn, h]; rfl))
+      (by rw [hn, hbn]; exact hQ) (fun st => ⟨rfl, ?_⟩)⟩
+    simp only [divNorm, sized, List.map_nil, SeqWp]
+    rw [divRes_rax32, divRes_rdx32, hn, hbn, hq, hr, zext64_ofNat32 _ hQ, zext64_ofNat32 _ hR]
+    exact ⟨rfl, rfl, RegEffect.comp hd.eff (divRes_eff32 _ _ _ _) (by simp) (by simp)⟩
+  all_goals
+    have hn : divN d.regs .W32 = _ := hd.n
+    have hbn : (d.regs.get (.low .rcx .W32)).toNat = _ := hd.b
+    refine SeqWp.head ?_
+    simp only [divOp, i64, Directive.interp, Instr.interp, WpF, rw]
+    refine ⟨hs.head, wp_div _ (by decide) (fun h => hB0 (by rw [← hbn, h]; rfl))
+      (by rw [hn, hbn]; exact lt32_of_small _ (by decide) _ hQ)
+      (fun st => ⟨rfl, ?_⟩)⟩
+    simp only [divNorm]
+    have hs' := hs.tail
+    simp only [divNorm] at hs'
+    refine seq_zext_then hs' (fun d1 e1 v1 hs1 => seq_zext hs1 (fun d2 e2 v2 => ?_))
+    rw [e1.regs .rdx (by simp), divRes_rdx32, hn, hbn, zext64_ofNat32 _ (lt32_of_small _ (by decide) _ hR),
+      zext_ofNat_small _ _ hR] at v2
+    rw [divRes_rax32, hn, hbn, zext64_ofNat32 _ (lt32_of_small _ (by decide) _ hQ), zext_ofNat_small _ _ hQ] at v1
+    rw [e2.regs .rax (by simp), v1, v2, hq, hr]
+    exact ⟨rfl, rfl, RegEffect.comp hd.eff (RegEffect.comp (rs := [.rax, .rdx]) (divRes_eff32 _ _ _ _)
+      (RegEffect.comp (rs := [.rax, .rdx]) e1 e2 (by simp) (by simp)) (by simp) (by simp)) (by simp) (by simp)⟩
+
 end VerifiedCC.Proof.Emit
