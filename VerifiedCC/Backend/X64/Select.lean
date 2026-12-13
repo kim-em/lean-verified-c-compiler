@@ -44,9 +44,10 @@ Calls are `Mx.call` (direct) and `Mx.callInd`; slot `alloc` and `free`
 have no code.
 
 **Functions.** A new entry block (label one above every label of the
-function) stores each argument into its parameter slot (the flat `Cfg`
-semantics' entry: the parameter slots hold the arguments) and jumps to
-`Cfg`'s entry.
+function) zeroes the register of every temporary the function mentions
+(the flat `Cfg` semantics' temporaries start at zero), stores each
+argument into its parameter slot (the flat `Cfg` semantics' entry: the
+parameter slots hold the arguments) and jumps to `Cfg`'s entry.
 
 Owner: lane D.
 -/
@@ -270,11 +271,40 @@ def selBlock (b : Cfg.Block) : Mx.Block :=
 /-- The label of the new entry block: above every label of the function. -/
 def entryLabel (f : Cfg.Func) : Label := (f.blocks.map (·.1)).foldl max 0 + 1
 
-/-- The new entry block: store each argument into its parameter slot,
-then jump to `Cfg`'s entry. -/
+/-- The temporaries a terminator mentions, with their types. -/
+def termTemps : Cfg.Term → List (Nat × Sty)
+  | .jump e => e.args.flatMap (·.2.temps)
+  | .branch c t f => c.temps ++ t.args.flatMap (·.2.temps) ++ f.args.flatMap (·.2.temps)
+  | .ret none => []
+  | .ret (some e) => e.2.temps
+
+def instTemps : Cfg.Inst → List (Nat × Sty)
+  | .op i => i.temps
+  | .alloc _ | .free _ => []
+
+/-- The temporaries a block mentions: its parameters, its instructions'
+and its terminator's. -/
+def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
+  b.params.map (fun p => (p.2.idx, p.1)) ++ b.body.flatMap instTemps ++ termTemps b.term
+
+/-- The temporaries a function mentions, each once. -/
+def funcTemps (f : Cfg.Func) : List (Nat × Sty) := (f.blocks.flatMap (blockTemps ·.2)).eraseDups
+
+/-- Set the register of every temporary of the function to zero: the flat
+`Cfg` semantics starts an activation with every temporary zero
+(`FTemps.zero`), and an `Mx` activation's registers hold anything. -/
+def zeroTemps (f : Cfg.Func) : List Mx.Instr :=
+  (funcTemps f).map fun p => .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)
+
+/-- Store each argument into its parameter slot. -/
+def paramStores (f : Cfg.Func) : List Mx.Instr :=
+  f.params.zipIdx.map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))
+
+/-- The new entry block: zero the temporaries' registers, store each
+argument into its parameter slot, then jump to `Cfg`'s entry. -/
 def entryBlock (f : Cfg.Func) : Mx.Block :=
   { params := [],
-    body := f.params.zipIdx.map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2)),
+    body := zeroTemps f ++ paramStores f,
     term := .jmp { target := f.entry, args := [] } }
 
 def selFunc (f : Cfg.Func) : Mx.Func :=
