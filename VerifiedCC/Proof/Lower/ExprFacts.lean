@@ -24,7 +24,9 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
   state matched to a C expression, other than a call instruction, is
   matched (`Reach`: C silently goes wrong, or reaches a matching state
   by at least one step with the target's label, or by none with a smaller
-  index);
+  index), or C hands the same target state off to the statements
+  (`Handoff`: it uses the expression's value, and the target's step is
+  the continuation's);
 * `call`: at a call instruction, C catches up on the call's operands
   (`CallReady`): it goes wrong, or reaches the call node with its
   operands' values those the instruction evaluates, and the expression
@@ -104,6 +106,13 @@ def Reach (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) 
     (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) ∧
     (MS EM ps us i' t' s'.1 ∨ SilentBad (C.openLTS (srcL ps) E) s')
 
+/-- **A hand-off to the statements**: C silently reaches a statement
+state that matches the same target state (the next target statement is
+the continuation's, after C has used the expression's value). -/
+def Handoff (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
+    (s : C.State × List C.Event) (t : Lc.State) : Prop :=
+  ∃ s₁, Star (C.openLTS (srcL ps) E) s [] s₁ ∧ MS EM ps us i t s₁.1 ∧ ∃ s k a stk m, s₁.1 = .stmt s k a stk m
+
 /-- An argument value that is its own value at entry: an integer of
 lowered type `int w s` fits it (C's values of integer type are in their
 type's range). -/
@@ -152,7 +161,8 @@ structure ExprFacts where
   step : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MS (EM ps us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) → Inv ps (.expr e c k a stk m) →
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
-    Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t'
+    Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
   /-- A call instruction's operands are ready in C. -/
   call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
