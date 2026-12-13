@@ -156,4 +156,73 @@ theorem emitCorrect_of_hyps
     let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     ⟨pl, emitSim_of_hyps hP H⟩
 
+/-! ## From the link -/
+
+/-- **What `Emit.correct` assumes beyond the link's placement**
+(`placed_ctxOf`) and `Mx.Ok`. -/
+structure EmitGaps (E : ECtx) : Prop where
+  /-- `TermInv.frame`: a running state's frame is placed. -/
+  frame : ∀ (s : MachineState) (ctl : List Open.Ctl) (h : Open.Heap) (a : Mx.Act) (code : List Mx.Instr)
+    (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem),
+    Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
+    FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
+  store : StoreWritable E
+  retMapped : RetMapped E
+  retNotExt : RetNotExt E
+  callBody : CallBodySim E
+  waitFrames : WaitFrames E
+  guardBig : GuardBig E
+  shape : ShapeStep E.I
+  /-- `EntryIface.entry`: the open image's entries are the units'
+  functions, by name. -/
+  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), Mx.findByName E.P e.name = some (u, fn) ∧
+    E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
+    e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+  /-- `EntryIface.retW`: a return's width is the result's. -/
+  retW : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
+    b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n
+  /-- At most six parameters (the argument registers; not in `Mx.Ok`). -/
+  paramsLe : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+    f.params.length ≤ Backend.X64.argRegs.length
+
+/-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
+theorem emitHyps_of {E : ECtx} (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
+    (hF : FramesPlaced E) (hEA : EnvAgree E) (G : EmitGaps E) : EmitHyps E where
+  term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
+  tramp := hT
+  slots := slotsNodup_of_ok hOk
+  store := G.store
+  retMapped := G.retMapped
+  retNotExt := G.retNotExt
+  callBody := G.callBody
+  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
+  envAgree := hEA
+  waitFrames := G.waitFrames
+  entryIface :=
+    { entry := G.entry
+      frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
+      entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
+      paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
+      retW := G.retW }
+  guardBig := G.guardBig
+  shape := G.shape
+
+/-- **`Emit.correct` from the link's gaps** (`LinkGaps`) and `EmitGaps`,
+for every placement meeting `Placed`. -/
+theorem emitCorrect_of_gaps
+    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+      (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+      (F : Open.Iface) (s₀ : MachineState),
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+      os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+      Open.LinkLoaded L st F s₀ →
+      LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms objs L st F pl) → EmitGaps (ctxOf os ms objs L st F pl)) :
+    EmitCorrectStatement :=
+  emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
+    let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
+    let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
+    ⟨pl, hP, emitHyps_of hok hLP hT hFP hEA (hG pl hP)⟩
+
 end VerifiedCC.Proof.Emit
