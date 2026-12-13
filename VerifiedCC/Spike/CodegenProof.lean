@@ -717,7 +717,7 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
         rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩,
     extent_of_compile (l := tinyLayout) rfl tiny_code (by simp only [tinyImage]; omega), labels_of_compile (l := tinyLayout) tiny_ok rfl,
     ⟨by decide, by decide, fun a h => hnone a (by omega)⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega

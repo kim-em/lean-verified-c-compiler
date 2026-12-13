@@ -657,7 +657,7 @@ theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Ima
     noLabels_resolve (by simp [jmp0Image, jmp0, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
       Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels, ConstExpr.usedLabels]),
     ⟨by decide, by decide, fun a _ => hb a⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
 
 /-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
 directives at `0x1000` in order, so it executes `jmp0` first, on the empty
@@ -728,7 +728,7 @@ theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded s
     by simp [sizedLabelImage, label1, nop1],
     noLabels_resolve (by simp [sizedLabelImage, label1, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels]),
     ⟨by decide, by decide, fun a _ => hb a⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
 
 /-- **Kraken's step at the sized label moves past it.** Kraken runs a label
 by moving on to `pc + size`, so its step at `0x1000` gives the same data at
@@ -819,7 +819,7 @@ theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permIma
     noLabels_resolve (by simp [permImage, pushRax, loadGuard, loadCode, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
       Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels, ConstExpr.usedLabels, absAt]),
     ⟨by decide, by decide, fun a _ => hb a⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
 
 /-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
 single span `[a, a + n)`. -/
@@ -1905,7 +1905,7 @@ theorem zData_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded zDataI
     noLabels_resolve (by simp [zDataImage, zData, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
       Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels]),
     ⟨by decide, by decide, fun a _ => hb a⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
 
 /-- **Kraken runs the data before the instruction.** At `0x1000` Kraken's
 step runs `zData` first, whatever size it declares, and reports
@@ -2375,5 +2375,30 @@ theorem highCode_not_loaded (s : MachineState) :
     · simp [highImage, nop1]
 
 end Rev25
+
+/-! ### The stack's alignment (milestone 3, integration round 3) -/
+
+namespace StackAlign
+
+/-- `highImage`'s bounds with the code in the canonical half and a stack
+whose `top` is 8 bytes off a multiple of 16. -/
+def topOffImage : Image := { highImage with codeLo := 0x1000, codeHi := 0x2000, top := 0x12008 }
+
+/-- `stackLo` 8 bytes off a multiple of 16. -/
+def loOffImage : Image := { highImage with codeLo := 0x1000, codeHi := 0x2000, stackLo := 0x11008, top := 0x12000 }
+
+/-- **A stack whose top is not 16-byte aligned is not loaded**
+(`Loaded.stackAlign`: the psABI's process-entry stack pointer and page
+size). -/
+theorem unaligned_stack_not_loaded (s : MachineState) : ¬ Loaded topOffImage s := fun hL => by
+  have h := hL.stackAlign.2
+  revert h; simp [topOffImage, highImage]
+
+/-- **Nor is one whose lowest byte is not.** -/
+theorem unaligned_stackLo_not_loaded (s : MachineState) : ¬ Loaded loOffImage s := fun hL => by
+  have h := hL.stackAlign.1
+  revert h; simp [loOffImage, highImage]
+
+end StackAlign
 
 end VerifiedCC.Spike.TargetTests

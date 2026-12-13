@@ -2699,6 +2699,21 @@ MUTATIONS += [
          test=(EMIT_TESTS, "placeable_cases")),
 ]
 
+# Integration round 3: the loader assumption's stack alignment
+# (`X64.Loaded.stackAlign`, the psABI's page size and process-entry rsp).
+MUTATIONS += [
+    dict(id="loaded-top-align8",
+         what="Loaded.stackAlign: top need only be 8-byte aligned",
+         file=X64,
+         hunks=[("  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 16 = 0", "  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 8 = 0")],
+         test=(TGTTESTS, "unaligned_stack_not_loaded")),
+    dict(id="loaded-lo-align8",
+         what="Loaded.stackAlign: stackLo need only be 8-byte aligned",
+         file=X64,
+         hunks=[("  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 16 = 0", "  stackAlign : I.stackLo % 8 = 0 ∧ I.top % 16 = 0")],
+         test=(TGTTESTS, "unaligned_stackLo_not_loaded")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

@@ -106,6 +106,17 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   lower half, where `canonical` puts every mapped byte; PR 10's first
   review: it was `2^64`) and lies outside the guard and the stack
   (`hi ≤ guardLo` or `top ≤ lo`), so the stack is writable.
+- **Stack alignment** (milestone 3, integration round 3, `stackAlign`):
+  `stackLo` and `top` are multiples of 16. The psABI (§3.3.3, *Page
+  Size*) allows only power-of-two page sizes between 4KB and 64KB, so the
+  stack's lowest mapped byte above the unmapped guard, and the end of its
+  mapping, are multiples of 4096; and `%rsp` "is guaranteed to be 16-byte
+  aligned at process entry" (§3.4.1, *Initial Stack and Register
+  State*), so `top` is aligned also when it is the entry stack pointer.
+  The flat layout of the memory bridge asks it of its stack
+  (`Bridge.FlatLayout.WF`, `stackLo` and `top`); TargetTests
+  `unaligned_stack_not_loaded` checks that an image with `top` off by 8 is
+  not loaded.
 - **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
   without it an inverted stack range, `top < stackLo`, satisfied the
   separation condition while executable code lay inside the declared

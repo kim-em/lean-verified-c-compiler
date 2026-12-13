@@ -654,7 +654,7 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   have hc := ld_code
   have hs : ldI.guardLo = 0x10000 ∧ ldI.stackLo = 0x11000 ∧ ldI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
   refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_⟩, fixture_initMem⟩
+    .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem⟩
   · rw [hc.1] at h1; rw [hc.2.1] at h2
     exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
   · rw [hc.2.1]; decide

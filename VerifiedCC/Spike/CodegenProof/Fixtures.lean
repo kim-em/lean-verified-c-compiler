@@ -539,7 +539,7 @@ theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
     Or.inl (by decide), by decide, fix_boundary globOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile globOut_ok rfl,
     ⟨by decide, by decide, fun a h => ?_⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -655,7 +655,7 @@ theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
     Or.inl (by decide), by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shareOut_ok rfl,
     ⟨by decide, by decide, fun a h => ?_⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -990,7 +990,7 @@ theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
     Or.inl (by decide), by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shortOut_ok rfl,
     ⟨by decide, by decide, fun a h => ?_⟩,
-    fun _ h => by cases h⟩
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]

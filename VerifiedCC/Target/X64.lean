@@ -384,7 +384,8 @@ data satisfies. Every label the
 executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
 review); and the code, the stack and every mapped byte lie in the
 canonical lower half `[0, 2 ^ 47)` (`canonical`, `Canonical`;
-twenty-fifth review).
+twenty-fifth review); and the stack's bounds `stackLo` and `top` are multiples of 16
+(`stackAlign`; the psABI's page size and process-entry stack pointer).
 Nothing maps a byte later (`Step.unmapped` in `Target/Loaded.lean`), so
 the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
@@ -405,6 +406,18 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   writable), in the canonical lower half, as every mapped byte
   (`Canonical`; milestone 3). -/
   readOnly : ∀ r ∈ I.readOnly, r.2 ≤ 2 ^ 47 ∧ (r.2 ≤ I.guardLo ∨ I.top ≤ r.1)
+  /-- **The stack's bounds are 16-byte aligned** (milestone 3, integration
+  round 3). `stackLo` is the lowest mapped byte of the stack above the
+  unmapped guard and `top` its end or the stack pointer at process entry.
+  The System V x86-64 psABI (docs/SOURCES.md: version 1.0 at the pinned
+  commit), §3.3.3, *Page Size*: "Systems are permitted to use any
+  power-of-two page size between 4KB and 64KB, inclusive", so a boundary
+  between mapped and unmapped memory, and the end of a mapping, is a
+  multiple of 4096; §3.4.1, *Initial Stack and Register State*: `%rsp`
+  "is guaranteed to be 16-byte aligned at process entry". Either way both
+  bounds are multiples of 16, which the flat layout's stack asks
+  (`Bridge.FlatLayout.WF`'s `stackLo` and `top`). -/
+  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 16 = 0
 
 /-- The environment's accesses, in order: a read sees the mapped byte
 (after the earlier writes), a write hits a mapped byte. -/
