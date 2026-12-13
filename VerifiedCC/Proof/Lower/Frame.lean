@@ -354,7 +354,7 @@ continuation runs the code still to run for the suspended expression,
 its use and the statement continuation (`EM.susp`). -/
 def SuspR (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
     (a' : Lc.Act) : Prop :=
-  ∃ P X, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧
+  ∃ P X, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
 /-- Call-stack frames. -/

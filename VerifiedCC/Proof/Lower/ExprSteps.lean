@@ -33,8 +33,8 @@ theorem exprStep_stutter {i S K a' stk' m' e c k a stk m l t'}
     Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' := by
   obtain ⟨rfl, S', K', rfl, hcfg, hlt⟩ := stutter_cfg hst hs
   cases hms with
-  | expr hA hX hcur hi hstk hdc =>
+  | expr hA hX hV hcur hi hstk hdc =>
     refine .inr ⟨meas S' K', _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩
-    exact .expr hA hX (by rw [hcfg]; exact hcur) (Nat.le_refl _) hstk hdc
+    exact .expr hA hX hV (by rw [hcfg]; exact hcur) (Nat.le_refl _) hstk hdc
 
 end VerifiedCC.Proof.Lower
