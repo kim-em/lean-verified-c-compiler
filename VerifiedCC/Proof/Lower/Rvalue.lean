@@ -89,7 +89,7 @@ theorem node_convNull {ty : QualType} {e} (ih : IH X Y e)
     Succ (rvalueNode X ty (.conv .nullToPointer e)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  refine Succ.bind (ih h.1) fun r _ => ?_
+  refine Succ.bind (ih h.1.1) fun r _ => ?_
   match r with
   | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
@@ -234,7 +234,7 @@ theorem node_logOr {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
 theorem node_comma {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.comma a b) = true) : Succ (rvalueNode X ty (.comma a b)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨ha, hb, hv | ⟨-, hty⟩⟩ := h
+  obtain ⟨ha, hb, ⟨hv, -⟩ | ⟨-, hty⟩⟩ := h
   · rw [rvalueNode]
     exact Succ.bind (iha ha) fun _ _ => Succ.mono (ihb hb) fun _ _ => fun τ hτ => by
       rw [slice_void hv] at hτ; cases hτ
@@ -244,7 +244,7 @@ theorem node_comma {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
 theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c) (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.cond c a b) = true) : Succ (rvalueNode X ty (.cond c a b)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hcc, hsc, ha, hb, hv | ⟨hs, hta, htb⟩⟩ := h
+  obtain ⟨hcc, hsc, ha, hb, ⟨hv, -, -⟩ | ⟨hs, hta, htb⟩⟩ := h
   · obtain ⟨τc, hτc⟩ := scalar_of hsc
     have hvoid := slice_void hv
     obtain ⟨t, qs, w⟩ := ty
