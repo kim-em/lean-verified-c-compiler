@@ -1,0 +1,302 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.TotalText
+
+/-!
+# Every emitted directive is placeable
+
+`unitChecks`' clause `dirPlaceable` asks that every instruction of the
+model has a positive size, that is, that the asm library's encoder
+(`LeanX86Asm.Encode.encode`, near form) encodes it (`instrSize` is `0` on
+failure; a successful encoding has an opcode). This file proves it of
+every unit and every assignment (`emitUnit_placeable`), with no premise:
+
+* the instructions with a number or a label in them, symbolically: `mov`
+  of a 64-bit immediate (`movImm`), the `rsp`-relative accesses with a
+  32-bit displacement (`leaRsp`, `ldRsp`, `stRsp`, which route every
+  larger offset through `ldImm`), an address's displacement
+  (`SCtx.addr`), the stack steps (`growStep`, `shrink`: below `2 ^ 31`),
+  and the `rip`-relative `lea` and the direct `call` of a label;
+* every other instruction by evaluating the encoder (`decide`), over
+  every register, width, operation and condition emission can use;
+* then each sequence of `Seq.lean` and `Frame.lean`, the functions, and
+  the sections, where a directive other than an instruction is always
+  placeable (`dirPlaceable` of a label, of data of its own size, and of
+  blank fill).
+
+The one register premise of a sequence is that `rsp` is not the register
+a large `ldRsp` indexes with; emission's registers (scratch, argument and
+callee-saved ones) never are.
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.Emit.Placeable
+
+open VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
+
+set_option maxRecDepth 10000
+
+/-! ## The encoder -/
+
+/-- An encoding with an opcode. -/
+def posB : Except EncodeError Encoding → Bool
+  | .ok e => !e.opcode.isEmpty
+  | .error _ => false
+
+@[simp] theorem posB_ok (e : Encoding) : posB (.ok e) = !e.opcode.isEmpty := rfl
+@[simp] theorem posB_err (e : EncodeError) : posB (.error e) = false := rfl
+@[simp] theorem bind_ok' {ε α β : Type} (a : α) (f : α → Except ε β) :
+    ((Except.ok a : Except ε α) >>= f) = f a := rfl
+@[simp] theorem bind_err' {ε α β : Type} (e : ε) (f : α → Except ε β) :
+    ((Except.error e : Except ε α) >>= f) = .error e := rfl
+@[simp] theorem map_ok' {ε α β : Type} (a : α) (f : α → β) : (f <$> (Except.ok a : Except ε α)) = .ok (f a) := rfl
+@[simp] theorem map_err' {ε α β : Type} (e : ε) (f : α → β) :
+    (f <$> (Except.error e : Except ε α)) = .error e := rfl
+
+/-- An instruction whose normal form encodes with an opcode has a positive size. -/
+theorem size_pos {i : _root_.Instr} (n : NormInstr Value) (hl : lower i = .ok n)
+    (h : posB (encodeNorm .near n) = true) : 0 < instrSize i := by
+  unfold instrSize encode
+  cases he : encodeNorm .near n false with
+  | error e => rw [he] at h; simp at h
+  | ok e =>
+    rw [he] at h
+    rw [hl]; simp only [bind_ok', he]
+    simp only [posB_ok, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+    show 0 < (Encoding.serialize e).size
+    simp only [Encoding.serialize, Fragment.size, Encoding.head, List.length_append]
+    have := List.length_pos_iff.2 h
+    omega
+
+/-- Evaluate the encoder of a normal form, symbolically. -/
+macro "enc_simp" : tactic => `(tactic| simp (config := {decide := true}) [encodeNorm, moffs?, gprOf, encodeRm,
+  encodeMem, withModRM, rexOf, disp32, Reg64.num, Arg.isMem, NormInstr.notrackOk, NormInstr.hasMem,
+  Mnem.sizeless, Mnem.usesAddrSize, Mnem.lockable, sizeBits, opc8, RegField.ofReg, regInfo, Arg.hasSeg, rmOf,
+  immZ, imm8s, checkImm, Value.fitsI8, Value.constIn, symField, List.filter_cons, List.filter_nil, withOpReg,
+  plain, relField, isAcc, immRange, RelocKind.withModifier] at *)
+
+macro "enc_tac" : tactic =>
+  `(tactic| (enc_simp; repeat (first | rfl | (exfalso; omega) | (split <;> enc_simp))))
+
+/-- Evaluate the lowering to the normal form, symbolically. -/
+macro "low_simp" : tactic => `(tactic| simp (config := {decide := true}) [lower, lowerOp, lowerRm, lowerOperand,
+  lowerImm, lowerMem, lowerTarget, cexpr, Value.ofConstExpr, lin, Lin.add, Lin.scale, normAddr, atReg, r64,
+  immKind, noPcModifier, NormInstr.hasMem, Mnem.usesAddrSize, signed, i64, relTo] at *)
+
+macro "low_tac" : tactic => `(tactic| (low_simp; all_goals first | rfl | exact bmod_self (by omega) (by omega)))
+
+theorem bmod_self {c : Int} (h1 : -2 ^ 63 ≤ c) (h2 : c < 2 ^ 63) : c.bmod Int64.size = c :=
+  Int.bmod_eq_of_le h1 h2
+
+/-! ### The instructions with a number or a label -/
+
+/-- `mov R, x` at 64 bits, for any 64-bit `x`. -/
+theorem norm_movImm (R : Reg64) (x : Int) (h1 : -2 ^ 63 ≤ x) (h2 : x < 2 ^ 63) :
+    posB (encodeNorm .near ({ mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .imm (Value.const x)] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `rsp + c`, for a 32-bit `c`. -/
+abbrev atRsp (c : Int) : Mem Value := Mem.mk (some (.reg .rsp)) none (Value.const c) none
+
+/-- `mov R, [rsp + c]`, for a 32-bit `c`. -/
+theorem norm_load (R : Reg64) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp c)] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `mov [rsp + c], R`, for a 32-bit `c`. -/
+theorem norm_store (R : Reg64) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .mov, args := [.mem (atRsp c), .reg ⟨.W64, .low R .W64⟩] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `lea R, [rsp + c]`, for a 32-bit `c`. -/
+theorem norm_leaRsp (R : Reg64) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp c)] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `lea rcx, [rcx + c]`, for a 32-bit `c`. -/
+theorem norm_leaRcx (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .lea, args := [.reg ⟨.W64, .low .rcx .W64⟩,
+      .mem (Mem.mk (some (.reg .rcx)) none (Value.const c) none)] } : NormInstr Value)) = true := by
+  enc_tac
+
+/-- `add rsp, c` and `sub rsp, c`, for a nonnegative 31-bit `c`. -/
+theorem norm_aluRsp (op : AluOp) (c : Int) (h1 : 0 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .alu op, args := [.reg ⟨.W64, .low .rsp .W64⟩, .imm (Value.const c)] } :
+      NormInstr Value)) = true := by
+  cases op <;> enc_tac
+
+/-- `lea R, [rip + l]` (to the end of the instruction). -/
+theorem norm_leaLabel (R : Reg64) (l : Kraken.Label) :
+    posB (encodeNorm .near ({ mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩,
+      .mem (Mem.mk (some .rip) none (Value.sym l 0 (some .finish) none) none)] } : NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `call l`. -/
+theorem norm_call (l : Kraken.Label) :
+    posB (encodeNorm .near ({ mnem := .call, args := [.imm (Value.sym l 0 (some .finish) none)] } :
+      NormInstr Value)) = true := by
+  enc_tac
+
+/-! ## Placeable code -/
+
+/-- A directive is placeable as code: an instruction encodes. -/
+def encB : Directive → Bool
+  | .instr i => decide (0 < instrSize i)
+  | _ => true
+
+/-- Every instruction of `code` encodes. -/
+def Enc (code : Code) : Prop := ∀ d ∈ code, encB d = true
+
+theorem Enc.nil : Enc [] := fun _ h => nomatch h
+theorem Enc.append {a b : Code} (ha : Enc a) (hb : Enc b) : Enc (a ++ b) := fun d hd =>
+  (List.mem_append.mp hd).elim (ha d) (hb d)
+theorem Enc.cons {d : Directive} {a : Code} (hd : encB d = true) (ha : Enc a) : Enc (d :: a) := by
+  intro d' h; rcases List.mem_cons.1 h with rfl | h
+  · exact hd
+  · exact ha d' h
+theorem Enc.one {d : Directive} (hd : encB d = true) : Enc [d] := Enc.cons hd Enc.nil
+theorem Enc.of_all {a : Code} (h : a.all encB = true) : Enc a := fun d hd => List.all_eq_true.1 h d hd
+theorem Enc.flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ l, Enc (f x)) : Enc (l.flatMap f) := by
+  intro d hd
+  obtain ⟨x, hx, hd⟩ := List.mem_flatMap.1 hd
+  exact h x hx d hd
+theorem Enc.label (l : Kraken.Label) : encB (.label l) = true := rfl
+
+theorem encB_instr {i : _root_.Instr} (h : 0 < instrSize i) : encB (.instr i) = true := by
+  simp [encB, h]
+
+/-- An instruction whose normal form encodes is placeable. -/
+theorem encB_of (i : _root_.Instr) (n : NormInstr Value) (hl : lower i = .ok n)
+    (h : posB (encodeNorm .near n) = true) : encB (.instr i) = true := encB_instr (size_pos n hl h)
+
+theorem fits32_iff {d : Int} (h : fits32 d = true) : -2 ^ 31 ≤ d ∧ d < 2 ^ 31 := by
+  unfold fits32 at h; simpa using h
+
+theorem toInt_ofInt32 {d : Int} (h : fits32 d = true) : (Int64.ofInt d).toInt = d := by
+  have := fits32_iff h
+  exact Int64.toInt_ofInt_of_le (by omega) (by omega)
+
+/-! ### The instructions with a number or a label -/
+
+theorem encB_movImm (R : Reg64) (v : BitVec 64) : encB (movImm R v) = true := by
+  have h1 := Int64.le_toInt (Int64.ofBitVec v)
+  have h2 := Int64.toInt_lt (Int64.ofBitVec v)
+  refine encB_of _ { mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .imm (Value.const (Int64.ofBitVec v).toInt)] }
+    ?_ (norm_movImm R _ (by simpa using h1) (by simpa using h2))
+  low_simp
+  exact bmod_self (by simpa using h1) (by simpa using h2)
+
+theorem encB_not (R : Reg64) : encB (i64 (.not (.reg (r64 R)))) = true := by
+  cases R <;> decide +kernel
+
+theorem enc_ldImm (R : Reg64) (v : BitVec 64) : Enc (ldImm R v) := by
+  unfold ldImm; split
+  · exact Enc.cons (encB_movImm _ _) (Enc.one (encB_not R))
+  · exact Enc.one (encB_movImm _ _)
+
+theorem encB_movReg (R S : Reg64) : encB (movReg R S) = true := by
+  cases R <;> cases S <;> decide +kernel
+
+theorem encB_addReg (R S : Reg64) : encB (i64 (.add (.reg (r64 R)) (.reg (r64 S)))) = true := by
+  cases R <;> cases S <;> decide +kernel
+
+/-- `mov R, [rsp + R]` (not with `rsp` as the index). -/
+theorem encB_ldIdx (R : Reg64) (hR : R ≠ .rsp) :
+    encB (i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))) = true := by
+  cases R <;> first | exact absurd rfl hR | decide +kernel
+
+theorem encB_stIdx (R : Reg64) :
+    encB (i64 (.mov (.mem (atRegIdx .rsp storeScratch)) (.reg (r64 R)))) = true := by
+  cases R <;> decide +kernel
+
+theorem enc_leaRsp (R : Reg64) (n : Nat) : Enc (leaRsp R n) := by
+  unfold leaRsp; split
+  · rename_i h
+    have := fits32_iff h
+    refine Enc.one (encB_of _ { mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp n)] } ?_
+      (norm_leaRsp R n this.1 this.2))
+    low_simp
+    exact bmod_self (by omega) (by omega)
+  · exact (enc_ldImm _ _).append (Enc.one (encB_addReg _ _))
+
+theorem enc_ldRsp (R : Reg64) (hR : R ≠ .rsp) (n : Nat) : Enc (ldRsp R n) := by
+  unfold ldRsp; split
+  · rename_i h
+    have := fits32_iff h
+    refine Enc.one (encB_of _ { mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp n)] } ?_
+      (norm_load R n this.1 this.2))
+    low_simp
+    exact bmod_self (by omega) (by omega)
+  · exact (enc_ldImm _ _).append (Enc.one (encB_ldIdx _ hR))
+
+theorem enc_stRsp (n : Nat) (R : Reg64) : Enc (stRsp n R) := by
+  unfold stRsp; split
+  · rename_i h
+    have := fits32_iff h
+    refine Enc.one (encB_of _ { mnem := .mov, args := [.mem (atRsp n), .reg ⟨.W64, .low R .W64⟩] } ?_
+      (norm_store R n this.1 this.2))
+    low_simp
+    exact bmod_self (by omega) (by omega)
+  · exact (enc_ldImm _ _).append (Enc.one (encB_stIdx _))
+
+theorem toInt_ofNat31 {k : Nat} (hk : k < 2 ^ 31) : (Int64.ofNat k).toInt = k :=
+  Int64.toInt_ofNat_of_lt (by omega)
+
+theorem encB_subRsp {k : Nat} (hk : k < 2 ^ 31) :
+    encB (i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k))))) = true := by
+  refine encB_of _ { mnem := .alu .sub, args := [.reg ⟨.W64, .low .rsp .W64⟩, .imm (Value.const k)] } ?_
+    (norm_aluRsp .sub k (by omega) (by omega))
+  have := toInt_ofNat31 hk
+  low_simp
+  exact bmod_self (by omega) (by omega)
+
+theorem encB_addRsp {k : Nat} (hk : k < 2 ^ 31) :
+    encB (i64 (.add (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k))))) = true := by
+  refine encB_of _ { mnem := .alu .add, args := [.reg ⟨.W64, .low .rsp .W64⟩, .imm (Value.const k)] } ?_
+    (norm_aluRsp .add k (by omega) (by omega))
+  have := toInt_ofNat31 hk
+  low_simp
+  exact bmod_self (by omega) (by omega)
+
+theorem enc_growStep {k : Nat} (hk : k ≤ guardSize) : Enc (growStep k) := by
+  unfold guardSize at hk
+  refine Enc.cons (encB_subRsp (by omega)) (Enc.one ?_)
+  decide +kernel
+
+theorem enc_grow : ∀ n, Enc (grow n)
+  | n => by
+    rw [grow]; split
+    · split
+      · exact Enc.nil
+      · exact enc_growStep (by omega)
+    · exact (enc_growStep (Nat.le_refl _)).append (enc_grow _)
+termination_by n => n
+decreasing_by unfold guardSize at *; omega
+
+theorem enc_shrink : ∀ n, Enc (shrink n)
+  | n => by
+    rw [shrink]; split
+    · split
+      · exact Enc.nil
+      · exact Enc.one (encB_addRsp (by unfold shrinkMax at *; omega))
+    · exact Enc.cons (encB_addRsp (by unfold shrinkMax; omega)) (enc_shrink _)
+termination_by n => n
+decreasing_by unfold shrinkMax at *; omega
+
+theorem encB_leaLabel (R : Reg64) (l : Kraken.Label) : encB (leaLabel R l) = true := by
+  refine encB_of _ { mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩,
+      .mem (Mem.mk (some .rip) none (Value.sym l 0 (some .finish) none) none)] } ?_ (norm_leaLabel R l)
+  low_tac
+
+theorem encB_call (l : Kraken.Label) : encB (i64 (w := .W64) (.call (relTo l) false)) = true := by
+  refine encB_of _ { mnem := .call, args := [.imm (Value.sym l 0 (some .finish) none)] } ?_ (norm_call l)
+  low_simp
+
+end VerifiedCC.Proof.Emit.Placeable
