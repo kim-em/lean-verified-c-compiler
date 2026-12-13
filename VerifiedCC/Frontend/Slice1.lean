@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import CFrontend.Ast.Program
+import VerifiedCC.C.Program
 
 /-!
 # Frontend intake: the first slice
@@ -44,11 +45,14 @@ and it can be checked independently of the compiler.
 * **Functions.** Declared or defined with a slice function type, without
   symbol attributes and not `_Noreturn`. A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
-  the K&R style, and its parameters and locals have slice types and their
-  natural alignment.
+  the K&R style, without GNU `aligned(N)` on any of its declarations (the
+  slice does not place code at a requested alignment), and its parameters
+  and locals have slice types and their natural alignment.
 * **Statements.** Expression statements, initialisations of locals
   (stores and zero initialisation, of the whole object or of an array
-  element), blocks, `if`,
+  element; not a GNU range designator whose value has side effects,
+  which the frontend holds in a `__range.N` temporary: see `checkLocal`),
+  blocks, `if`,
   `while`, `return` and the null statement. Not `do`, `for`, `switch`,
   labels, `goto`, `break` or `continue`.
 * **Expressions.** Locals and globals; `int` constants; lvalue
@@ -66,7 +70,9 @@ and it can be checked independently of the compiler.
   conversion to `_Bool`, builtins, `va_arg` or statement expressions.
 
 Only what the unit defines, and the declarations it uses, must be in the
-slice: an unused declaration from a header (`printf`, say) is ignored.
+slice: an unused declaration from a header (`printf`, say) is ignored, and
+so is an unused definition with internal linkage from a system header
+(`prune`, *Unused header definitions*).
 -/
 
 namespace VerifiedCC.Frontend.Slice1
@@ -470,14 +476,38 @@ def checkGlobal (g : GlobalVar) : Result :=
         reject "slice1.init" g.loc s!"the initialiser of {what} is outside the first slice") ++
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
 
+/-- The frontend's temporary for the shared value of a GNU range
+designator (`[lo ... hi] = x` with side effects in `x`, `docs/AST.md` of
+lean-c-frontend, *Initialisers*): an unnamed automatic object (no source
+name) `__range.N`. Its name contains a `.`, which no C identifier does, so
+no object the program declares is taken for one (a user's shadowed
+`__range` is also renamed `__range.N`, but keeps its source name). -/
+def isRangeTemp (v : LocalVar) : Bool :=
+  v.source.isEmpty && v.name.startsWith "__range."
+
 def checkLocal (fn : String) (v : LocalVar) : Result :=
   let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
+  -- The first store of the range assigns the temporary and the later ones
+  -- read it, but the semantics may perform an initialiser's stores in any
+  -- order (`Step.initStore`), so a read could come before the assignment
+  -- (Codex review of PR 15, round 1). A later slice can sequence the
+  -- assigning store first (docs/C-SEMANTICS.md, *Known imprecisions*).
+  (if isRangeTemp v then
+    reject "slice1.range" v.loc
+      s!"a GNU range designator whose value has side effects (held in '{v.name}' in '{fn}') is outside the first slice"
+   else ok) ++
   checkObjTy v.loc what v.type ++ checkAlign v.loc what v.type v.align
 
 def checkFunction (f : FunctionDecl) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type ++ checkAttrs f.loc what f.attrs ++
   (if f.noreturn then reject "slice1.function" f.loc s!"{what} is _Noreturn, outside the first slice" else ok) ++
+  -- `aligned(N)` on any declaration of the function (the frontend keeps the
+  -- largest): the slice does not place code at a requested alignment.
+  (match f.body, f.align with
+    | some _, some n => reject "slice1.align" f.loc
+        s!"{what} has the code alignment {n} (aligned); function alignment is outside the first slice"
+    | _, _ => ok) ++
   (if f.definition == .inlineOnly then
     reject "slice1.function" f.loc
       s!"{what} has an inline definition only (no symbol is emitted for it), outside the first slice"
@@ -522,5 +552,84 @@ def check (p : Program) : Array Rejection :=
 def InSlice1 (p : Program) : Prop := (check p).isEmpty = true
 
 instance (p : Program) : Decidable (InSlice1 p) := inferInstanceAs (Decidable (_ = true))
+
+/-! ## Unused header definitions
+
+A system header may define functions and objects with internal linkage:
+lean-c-frontend's own `<math.h>` defines `static inline` helpers on
+`float` and `double` (`__lean_cfront_fpclassifyf`, ...) for the
+classification macros. A unit that includes the header but uses none of
+them is otherwise in the slice. The intake therefore removes such a
+definition when nothing the unit keeps refers to it (`prune`), and then
+checks the rest (`check`): a use of a helper, through a macro or
+directly, keeps it, and it is checked whole like any other definition.
+
+The provenance is the frontend's: the files that the preprocessor's line
+markers flag as system headers (flag 3, `CFrontend.FrontendResult.systemFiles`).
+These are the host's headers and the frontend's own, which it puts on the
+`-isystem` path; a user file is one only with `#pragma GCC system_header`.
+The pruned unit, not the elaborated one, is the unit of the slice predicate
+and the one compiled (`intake`), so the two cannot differ. Removing a
+definition with internal linkage that nothing kept refers to does not
+change the program's behaviour: no other unit can name it (C11 6.2.2p3),
+and no kept definition does. -/
+
+/-- The global symbols a definition refers to, as for the symbols of a
+linked program (`VerifiedCC.C.usedSyms`): in a function's body, and as
+addresses in an object's initialiser. -/
+def funRefs (f : FunctionDecl) : List String :=
+  match f.body with
+  | some b => VerifiedCC.C.stmtRefs b.body
+  | none => []
+
+def globalRefs (g : GlobalVar) : List String :=
+  if g.status = .declaration then [] else match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => []
+
+/-- The candidates of `prune`: definitions without external linkage from
+a system header (`sys` holds of its file). -/
+def funPrunable (sys : String → Bool) (f : FunctionDecl) : Bool :=
+  f.body.isSome && f.linkage != .external && sys f.loc.file
+
+def globalPrunable (sys : String → Bool) (g : GlobalVar) : Bool :=
+  g.status != .declaration && g.linkage != .external && sys g.loc.file
+
+/-- The symbols of the candidates `cs` (symbol and references) reachable
+from the references `refs`. -/
+def reachable (cs : List (String × List String)) (refs : List String) : List String :=
+  let hit := cs.filter fun c => refs.contains c.1
+  let rest := cs.filter fun c => !refs.contains c.1
+  if h : hit = [] then [] else
+    have : rest.length < cs.length := by
+      apply List.length_filter_lt_length_iff_exists.mpr
+      obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil hit h
+      obtain ⟨hm, hr⟩ := List.mem_filter.mp hc
+      exact ⟨c, hm, by rw [hr]; decide⟩
+    hit.map (·.1) ++ reachable rest (hit.flatMap (·.2))
+termination_by cs.length
+decreasing_by exact this
+
+/-- `p` without the definitions from system headers with internal (or no)
+linkage that no definition it keeps refers to, directly or through other
+such definitions. -/
+def prune (sys : String → Bool) (p : Program) : Program :=
+  let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap funRefs ++
+    (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs
+  let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, funRefs f)) ++
+    (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, globalRefs g))
+  let kept := reachable cs roots
+  { p with
+    functions := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
+    globals := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol }
+
+/-- The intake of an elaborated unit whose system headers are the files of
+`sys`: the unit to compile (`prune`), and why it is outside the first
+slice (`check` of that same unit). -/
+def intake (sys : String → Bool) (p : Program) : Program × Array Rejection :=
+  let q := prune sys p
+  (q, check q)
 
 end VerifiedCC.Frontend.Slice1

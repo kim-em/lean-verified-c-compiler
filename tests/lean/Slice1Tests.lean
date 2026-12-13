@@ -18,7 +18,7 @@ preprocessed text (no external preprocessor, so no headers).
   the slice every byte of an initialised object is defined, so the flat
   items alone give its initial bytes (`VerifiedCC.C.initBytes`). -/
 
-open CFrontend VerifiedCC.Frontend.Slice1
+open CFrontend CFrontend.Ast VerifiedCC.Frontend.Slice1
 
 /-- Elaborate preprocessed text, or `none` if the frontend reports an error. -/
 private def elab? (src : String) : Option Ast.Program :=
@@ -69,8 +69,140 @@ private def initialised : String :=
 
 -- A GNU range initialiser with a side effect goes through a `__range.N`
 -- temporary of the enclosing block (an `int` local, assigned by the first
--- store): in the slice.
+-- store and read by the others). The semantics may perform the stores in
+-- any order, so a read could precede the assignment: outside the slice
+-- (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
-#guard ids? range == some []
+#guard ids? range == some ["slice1.range"]
 #guard (elab? range).map (fun p => p.functions.any fun f =>
-  f.body.any fun b => b.locals.any (·.name.startsWith "__range.")) == some true
+  f.body.any fun b => b.locals.any isRangeTemp) == some true
+-- A range without side effects is a store per element, with no temporary.
+#guard ids? "int f(void) { int a[4] = {[0 ... 3] = 7}; return a[0]; }" == some []
+-- A user's shadowed `__range` is renamed `__range.N` too, but keeps its
+-- source name: not a range temporary.
+#guard ids? "int f(void) { int __range = 1; { int __range = 2; return __range; } }" == some []
+
+-- GNU `aligned(N)` on a function, on its definition or on another
+-- declaration (the frontend keeps the largest in `FunctionDecl.align`).
+#guard ids? "int f(void) __attribute__((aligned(64))); int f(void) { return 0; }" == some ["slice1.align"]
+#guard ids? "__attribute__((aligned(32))) int f(void) { return 0; }" == some ["slice1.align"]
+-- A used declaration only: no code of this unit is placed.
+#guard ids? "int g(void) __attribute__((aligned(64))); int f(void) { return g(); }" == some []
+
+/-! Unused definitions from system headers (`prune`, `intake`). A line
+marker with flag 3 makes the following lines a system header, as the
+external preprocessor writes them. -/
+
+/-- Elaborate preprocessed text and run the intake, giving the rejection
+identifiers and the symbols of the functions it keeps. -/
+private def intake? (src : String) : Option (List String × List String) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else
+  let (q, rs) := intake sys.contains p
+  some (rs.toList.map (·.id), q.functions.toList.map (·.symbol))
+
+/-- A header with a helper outside the slice (a `double` parameter), one
+calling it, and a static object outside the slice. -/
+private def sysHdr : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\n" ++
+  "static inline int h_cls(double x) { return x != x; }\n" ++
+  "static inline int h_wrap(double x) { return h_cls(x); }\n" ++
+  "static double h_obj;\n" ++
+  "# 2 \"t.c\" 2\n"
+
+-- Unused: removed, and the rest is in the slice.
+#guard intake? (sysHdr ++ "int f(void) { return 0; }\n") == some ([], ["f"])
+-- Used, directly or through another helper: kept and checked.
+#guard (intake? (sysHdr ++ "int f(double d) { return h_cls(d); }\n")).map (fun r =>
+  r.1.contains "slice1.type" && r.2.contains "h_cls" && !r.2.contains "h_wrap") == some true
+#guard (intake? (sysHdr ++ "int f(void) { return h_wrap(0); }\n")).map (fun r =>
+  !r.1.isEmpty && r.2.contains "h_cls" && r.2.contains "h_wrap") == some true
+-- The same helper in the user's file is checked even when unused.
+#guard (intake? "static inline int h_cls(double x) { return x != x; }\nint f(void) { return 0; }\n").map
+  (·.1.contains "slice1.type") == some true
+-- A header function with external linkage is not removed.
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nint e(double x) { return 0; }\n# 2 \"t.c\" 2\n" ++
+  "int f(void) { return 0; }\n")).map (fun r => r.2.contains "e" && !r.1.isEmpty) == some true
+
+/-! Kernel-checked tests on hand-built programs, the regression tests of
+the mutation checks (scripts/mutation_check.py) of the round-1 fixes of
+PR 15's Codex review: the range temporary, function alignment and the
+removal of unused header definitions. -/
+
+private def at_ (f : String) : SrcPos := { file := f, line := 1, col := 1 }
+private def intQ : QualType := .mk (.int .int) {} none
+private def dblQ : QualType := .mk (.float .double) {} none
+
+/-- A function definition, in file `file`, returning `int` and taking
+`params` (the body takes none of them). -/
+private def mkFn (name file : String) (linkage : Linkage) (params : List QualType)
+    (locals : Array LocalVar) (body : Stmt) (align : Option Nat := none) : FunctionDecl :=
+  { name, symbol := name, type := .mk intQ params false true, linkage,
+    definition := if linkage == .external then .external else .internal, isInline := false,
+    noreturn := false, body := some { params := #[], locals, body }, align, loc := at_ file }
+
+private def ret0 : Stmt := .block #[] #[.ret (some (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))]
+
+/-- `return g();` -/
+private def retCall (g : String) : Stmt :=
+  .block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
+      (.mk (.var (.global g)) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")) #[]
+    (.mk intQ [] false true)) intQ .rvalue (at_ "t.c")))]
+
+private def unit (fs : Array FunctionDecl) : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], globals := #[], functions := fs,
+    strings := #[] }
+
+private def idsOf (rs : Array Rejection) : List String := rs.toList.map (·.id)
+
+theorem range_temp_rejected :
+    idsOf (check (unit #[mkFn "f" "t.c" .external []
+      #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
+    ["slice1.range"] := by
+  decide +kernel
+
+theorem user_range_name_accepted :
+    idsOf (check (unit #[mkFn "f" "t.c" .external []
+      #[{ name := "__range.0", source := "__range", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
+    [] := by
+  decide +kernel
+
+theorem fun_align_rejected :
+    idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice1.align"] := by
+  decide +kernel
+
+/-- An internal helper outside the slice (a `double` parameter) in a
+system header. -/
+private def helper : FunctionDecl := mkFn "h" "/usr/include/m.h" .internal [dblQ] #[] ret0
+private def sysM (f : String) : Bool := f == "/usr/include/m.h"
+
+theorem unused_helper_pruned :
+    idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] ret0])).2 = [] := by
+  decide +kernel
+
+theorem used_helper_kept :
+    idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] (retCall "h")])).2 =
+    ["slice1.type"] := by
+  decide +kernel
+
+theorem helper_via_helper_kept :
+    idsOf (intake sysM (unit #[helper, mkFn "w" "/usr/include/m.h" .internal [] #[] (retCall "h"),
+      mkFn "f" "t.c" .external [] #[] (retCall "w")])).2 = ["slice1.type"] := by
+  decide +kernel
+
+theorem user_static_checked :
+    idsOf (intake sysM (unit #[{ helper with loc := at_ "t.c" }, mkFn "f" "t.c" .external [] #[] ret0])).2 =
+    ["slice1.type"] := by
+  decide +kernel
+
+theorem external_header_def_checked :
+    idsOf (intake sysM (unit #[mkFn "e" "/usr/include/m.h" .external [dblQ] #[] ret0,
+      mkFn "f" "t.c" .external [] #[] ret0])).2 = ["slice1.type"] := by
+  decide +kernel
+
+/-- The intake compiles what it checks: the unit it returns is the one
+`check` ran on. -/
+theorem intake_checks_its_unit (sys : String → Bool) (p : Program) :
+    (intake sys p).2 = check (intake sys p).1 := rfl

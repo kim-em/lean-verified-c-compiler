@@ -1009,7 +1009,8 @@ startup memory, as no image of them can be loaded); enumerated, structure and un
 compatible only with the same table index (TODO with the milestone-4
 type identity); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
-definitions; constructs outside the slice.
+definitions, and no GNU `aligned(N)` on a defined function (the slice does
+not place code at a requested alignment); constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are
@@ -1041,7 +1042,23 @@ checked for compatibility (*Type compatibility*).
   typed initialiser and the layout, `Elab.definedMask`), so that slice
   derives it from `StaticInit` and the composite table.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
-  the compiler; the semantics does not depend on it.
+  the compiler; the semantics does not depend on it. It holds of the
+  unit the intake returns (`Slice1.intake`): the elaborated unit without
+  the definitions of system headers with internal linkage that nothing
+  else in the unit refers to (`Slice1.prune`; lean-c-frontend's
+  `<math.h>` defines `static inline` helpers on `float` and `double`).
+  That unit is also the one compiled, so the theorems' domain and the
+  compiled unit are the same program.
+* **GNU range designators with side effects** (`[lo ... hi] = x`):
+  lean-c-frontend evaluates `x` once, into a block-scope temporary
+  `__range.N` that the first store of the range assigns and the later
+  stores read. The semantics performs an initialiser's steps in any order
+  (`Step.initStore`, 6.7.9p23), so it could read the temporary before
+  the assignment and reach undefined behaviour that the program does not
+  have. Such an initialiser is outside the first slice (the intake
+  rejects any `__range.N` temporary, `slice1.range`); a later slice can
+  sequence the assigning store before the stores that read it. A range
+  whose value has no side effects is a store per element, in the slice.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
