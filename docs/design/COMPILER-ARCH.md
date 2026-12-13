@@ -667,7 +667,8 @@ startup's one `callIn main`, `retOut v` as `exit v`; lane G) refines
 `C.closedLTS (srcOf units) E` from `.start m₀`. Proved from Theorem 2 by
 a lemma that closing both sides preserves refinement.
 
-`scripts/main-theorems.txt` then lists `compile_total`,
+`scripts/main-theorems.txt` then lists `compile_total` (proved for
+`TotalIntakeStatement`, listed in `scripts/main-proved.txt`),
 `compile_refines` and `compile_no_stuck` (module `Main`), replacing the
 spike's three; the statement-dependency golden files are regenerated and
 the changes to `docs/C-SEMANTICS.md`/`docs/TARGET-SEMANTICS.md` made in
@@ -1096,8 +1097,31 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `2 ^ 64`) emit printable code (`Proof/Emit/Tests.lean`
     `large_offsets_printable`, `large_offsets_sweep`); that such a frame
     runs is correctness's concern (the stack bound), not totality's.
-    `total_of_passes` takes it as `names_ok`, owed from the source
-    predicates and the tag (lanes A and E).
+    `total_of_passes` takes it as `names_ok`.
+  - **Totality is proved** (lane T): `Main.compile_total :
+    TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
+    hypothesis, standard axioms only. Its domain is `Intake p ∧
+    Bounds1 p ∧ Names1 p` (`Main/Correctness.lean`, trusted;
+    docs/C-SEMANTICS.md, *Implementation limits of totality*). The
+    debts: `CheckSpec` proved against the pinned checker
+    (`Proof/Asm/CheckSpec.lean`, `checkSpec`); `lin_checks`
+    (`Proof/Lower/LinChecks.lean`); `NamesOk'` of the selected unit
+    from the source (`Proof/Emit/TotalUnit.lean`, `namesOk'_of`: names
+    from `Names1`, `names1_sound`; sizes from `Bounds1`; alignments from
+    `Typed1.alignPow2` and `Slice1.checkAlign`; references from the
+    lowered bodies, `Proof/Lower/EmitFacts.lean` and
+    `Proof/Emit/TotalSource.lean`, `select_good`); `unitChecks`
+    (`unitChecks_of_lower`: parameter counts from `Bounds1`, which bounds
+    every function the unit keeps; calls resolved and declared at their
+    widths from `Typed1.calleeCompat` and `Slice1.checkStaticDecl`, which
+    rejects every function without a body whose linkage is not external;
+    `dirPlaceable` for every unit and assignment,
+    `Proof/Emit/Placeable.lean`). `NamesOk.align` now concerns
+    initialised objects only. Three AST-only counterexamples (a used
+    declaration of seven parameters reached only through an
+    initialiser's `flat` item; a bodyless function with no linkage; a
+    bodyless static whose `definition` field claims one) were closed in
+    the trusted `Bounds1` and `Slice1`.
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do
