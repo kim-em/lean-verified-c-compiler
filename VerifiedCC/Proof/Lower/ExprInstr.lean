@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprStep
+import VerifiedCC.Proof.Lower.SimVoid
 
 /-!
 # Step lemmas: a node's own instruction, continued
@@ -29,7 +30,7 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-open VerifiedCC.Proof.CStep
+open VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem}
@@ -301,6 +302,92 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
         exact hc ⟨hnc', hwc'⟩
+
+/-! ### The lowered `ite` of `&&`, `||` and `?:`
+
+From a ready state (`MR.logAndReady`, `MR.logOrReady`,
+`MR.condVoidReady`, `MR.condValReady`), the lowered `ite` branches on the
+truth value `b` of the condition (`Lc.Step.ite`), and C takes the node's
+first rule (`Red.logAndL`, `Red.logOrL`, `Red.condL`) with the same `b`,
+in the same memory; the match continues with the chosen branch. -/
+
+theorem ready_truth {w : C.Val} {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {v : C.Val} {b : Bool}
+    (hr : Ready G ρ m w cv) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) : C.truth m w = some b := by
+  obtain ⟨z, b', hz, ht, hw⟩ := hr
+  rw [hz] at hv; cases hv
+  rw [ht] at hb; cases hb
+  exact hw
+
+section Ite
+variable {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} {fp : C.Footprint} {n n₂ n₃ : Nat}
+  {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {cb : List St} {vb : AExpr} {sb : St} {v : C.Val} {b : Bool}
+
+/-- **`a && b` from its ready state**: C's `Red.logAndL`; when true, the
+second operand runs (`MR.logRight`), when false the value 0 is set. -/
+theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val w fp]) m
+        (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) m ∧
+      MR X G ρ m₀ (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) n
+        (if b then cb ++ [sb] else [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))])
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
+  refine ⟨.logAndL (ready_truth hr hv hb), ?_⟩
+  have := (lowR_temps hy).1
+  cases b
+  · exact .valSet rfl (fun _ h => by cases h) hn (by omega)
+  · exact .logRight (.inl ⟨_, _, rfl⟩) hn (.src hy) hsb
+
+/-- **`a || b` from its ready state**: C's `Red.logOrL`; when true the
+value 1 is set, when false the second operand runs. -/
+theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.logOr x y) ty [.val w fp]) m
+        (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) m ∧
+      MR X G ρ m₀ (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) n
+        (if b then [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))] else cb ++ [sb])
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
+  refine ⟨.logOrL (ready_truth hr hv hb), ?_⟩
+  have := (lowR_temps hy).1
+  cases b
+  · exact .logRight (.inr ⟨_, _, rfl⟩) hn (.src hy) hsb
+  · exact .valSet rfl (fun _ h => by cases h) hn (by omega)
+
+/-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
+operand runs (`MR.condVoidRight`; it has no lowered result by `Typed1`,
+`condVoid_branch`). -/
+theorem ite_condVoid {Y : Typed1.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x n₂ ca ra n₃) (hy : LowR X y n₃ cb' rb n₄)
+    (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
+      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n (if b then ca else cb') none n₄ := by
+  refine ⟨.condL (ready_truth hr hv hb), ?_⟩
+  have h₃ := (lowR_temps hx).1
+  have h₄ := (lowR_temps hy).1
+  cases b
+  · have := condVoid_branch hsrc hvt false hy; subst this
+    exact .condVoidRight hvt (by omega) (Nat.le_refl _) (.src hy)
+  · have := condVoid_branch hsrc hvt true hx; subst this
+    exact .condVoidRight hvt hn (by omega) (.src hx)
+
+/-- **A `?:` with a value from its ready state**: C's `Red.condL`; the
+chosen operand runs and its result is copied into the node's temporary
+(`MR.condValRight`). -/
+theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
+    (hy : LowR X y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
+      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n
+        (if b then ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)] else cb' ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)])
+        (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
+  refine ⟨.condL (ready_truth hr hv hb), ?_⟩
+  have h₃ := (lowR_temps hx).1
+  have h₄ := (lowR_temps hy).1
+  cases b
+  · exact .condValRight hvt hn (by omega) (Nat.le_refl _) (.src hy)
+  · exact .condValRight hvt hn (by omega) h₄ (.src hx)
+
+end Ite
 
 end
 
