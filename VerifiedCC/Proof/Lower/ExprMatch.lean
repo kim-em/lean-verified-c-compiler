@@ -17,7 +17,10 @@ import VerifiedCC.Proof.Lower.MatchFull
   loop has been decided (`DecR`): C has its value, of truth value `t`
   in `m`, and the lowered code has branched on it, `skip` when true and
   `exit 0` when false, and runs the body's `block` (and the `for` step)
-  in the loop's `loop` before C takes its loop step.
+  in the loop's `loop` before C takes its loop step. Or a condition's
+  truth value is ready (`Ready`): C has its value, the lowered code of its
+  truth value (`CondR`: for a pointer, its `ptrTruth`) has run, and the
+  test's branch follows (`FullR` of the code before the truth value).
 * `susp X e c k a dst code B a'`: whatever value fits the destination
   (`DstOK`) fills the call's hole, the expression matches the code after
   the call, with the value in the destination. So both resumes hold by
@@ -57,7 +60,9 @@ def FullM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.C
     (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
   (∃ n code₀ r n' tail, MR X.E (a'.ctx us) a'.temps m e n code₀ r n' ∧ code = code₀ ++ tail ∧
     FullR (a'.ctx us) X c k r n' tail B) ∨
-  ∃ v fp t, e = .val v fp ∧ C.truth m v = some t ∧ DecR X c k t code B
+  (∃ v fp t, e = .val v fp ∧ C.truth m v = some t ∧ DecR X c k t code B) ∨
+  ∃ v fp r n cc cv n₁, e = .val v fp ∧ Ready (a'.ctx us) a'.temps m v cv ∧ CondR r n cc cv n₁ ∧ IsCond c ∧
+    FullR (a'.ctx us) X c k (some r) n (cc ++ code) B
 
 /-- **The expression match.** -/
 def exprMatch (us : List Lc.Unit) : EMatch where
