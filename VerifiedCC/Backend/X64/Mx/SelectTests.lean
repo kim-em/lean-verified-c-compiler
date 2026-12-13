@@ -98,12 +98,13 @@ theorem star_some {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : L.st
 
 /-- The selected `inc` returns 42 for 41. -/
 theorem inc_select_runs : ∃ m', Star L (init FL mem0)
-    [.callIn "inc" [.mk 32 41] [], .retOut (some (.mk 32 42))] (.wait [] m' 0x400) := by
+    [.callIn "inc" [.mk 32 41] [], .retOut (some (.mk 32 42))] (.wait [] m' 0x400 []) := by
   have hb : incMx.block 1 = some ⟨[], [.mov .b32 (tempReg (ti 0)) (.imm 0), .mov .b32 (tempReg (ti 1)) (.imm 0),
     .store .b32 { base := .slot 0 } (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
   refine ⟨memAfter, star_some (Step.callIn (f := "inc") (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
-    ⟨mem0, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
+    rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
@@ -217,7 +218,8 @@ def dummyF : Mx.Func :=
 def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0 }
 
 def dummyAct (ρ : Regs) : Act :=
-  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ }
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+    heap := [] }
 
 /-- Run straight-line code from registers `ρ` (no memory access). -/
 def runCode (ρ : Regs) : List Mx.Instr → Option Regs

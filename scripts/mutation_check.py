@@ -1663,6 +1663,17 @@ MUTATIONS += [
          file=FLAT_MEM,
          hunks=[("(¬ (lo ≤ a ∧ a < sp) → ¬ Pv a → m' a = m a)", "(¬ (lo ≤ a ∧ a < sp) → m' a = m a)")],
          test=(FLAT_TESTS, "env_scribble_private_ok")),
+    dict(id="mx-retout-noheap",
+         what="Step.retOut: the environment resumes with no live allocation (the activation's are forgotten)",
+         file=MX_SEM,
+         hunks=[("        (.wait stk m' a.outSP a.heap)", "        (.wait stk m' a.outSP [])")],
+         test=(MX_TESTS, "retOut_heap")),
+    dict(id="mx-envresp-noheap",
+         what="Mx.EnvResp: the live allocations are private to the environment before its operations",
+         file=MX_SEM,
+         hunks=[("  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) FL.stackLo sp m m₁ ∧",
+                 "  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) []) FL.stackLo sp m m₁ ∧")],
+         test=(MX_TESTS, "env_scribble_alloc_kept")),
 ]
 
 def module_of(path):
