@@ -151,6 +151,7 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprCall
 import VerifiedCC.Proof.Lower.CallSearch
+import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr
