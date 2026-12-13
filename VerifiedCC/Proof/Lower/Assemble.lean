@@ -139,7 +139,7 @@ theorem ms_reach (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) {E : C.E
   | @expr e c k a stk m S K a' stk' m' P X hA hX hc hi hstk hd =>
     have hms := MS.expr (EM := F.EM ps us) (ps := ps) (us := us) hA hX hc hi hstk hd
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
-    · rcases F.step hS hms hinv hn h with hr | ⟨s₂, hs₂, hms₂, s, k₂, a₂, stk₂, m₂, he⟩
+    · rcases F.step hS hms hinv hn h with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact hr
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he

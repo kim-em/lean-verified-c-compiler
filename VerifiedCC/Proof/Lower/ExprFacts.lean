@@ -115,12 +115,49 @@ def Reach (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) 
     (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) ∧
     (MS EM ps us i' t' s'.1 ∨ SilentBad (C.openLTS (srcL ps) E) s')
 
+section
+noncomputable section
+
+/-- The measure of a C continuation, for `CMeas`. -/
+def kMeas : C.Cont → Nat
+  | .stop => 0
+  | .seq rest k => 2 * sizeOf rest + kMeas k
+  | .endBlock _ k => kMeas k + 1
+  | .loopWhile c body k => 2 * sizeOf (Stmt.while c body) + kMeas k + 1
+  | .loopDo _ _ k | .loopFor _ _ _ k => kMeas k + 1
+  | .initRest _ _ steps k => 4 * steps.length + kMeas k + 1
+
+/-- The measure of what C does with a full expression's value, for
+`CMeas`. -/
+def cMeas : C.ExprCont → Nat
+  | .discard | .ret | .init .. => 3
+  | .ite t e => 2 * sizeOf t + 2 * sizeOf e + 3
+  | .whileCond c body => 2 * sizeOf body + 2 * sizeOf (Stmt.while c body) + 2
+  | _ => 0
+
+/-- **The measure of C's silent statement steps** while the target stays
+put: it decreases from a statement to the full expression it starts
+(`C.Step.exprS`, `iteS`, `retSome`, `initStore`), from one statement to
+the next (`nullSeq`, `nullSeqEnd`, `initS`, `initNil`), and from a full
+expression's value to the statement C continues with (`discardV`,
+`iteV`, `whileV`, `initV`). The statement step lemmas recurse on it,
+through the hand-offs of the expression match (`Handoff`). -/
+def CMeas : C.State → Nat
+  | .stmt s k .. => 2 * sizeOf s + kMeas k
+  | .expr _ c k .. => cMeas c + kMeas k
+  | _ => 0
+
+end
+end
+
 /-- **A hand-off to the statements**: C silently reaches a statement
 state that matches the same target state (the next target statement is
-the continuation's, after C has used the expression's value). -/
+the continuation's, after C has used the expression's value), of a
+smaller measure (`CMeas`). -/
 def Handoff (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
     (s : C.State × List C.Event) (t : Lc.State) : Prop :=
-  ∃ s₁, Star (C.openLTS (srcL ps) E) s [] s₁ ∧ MS EM ps us i t s₁.1 ∧ ∃ s k a stk m, s₁.1 = .stmt s k a stk m
+  ∃ s₁, Star (C.openLTS (srcL ps) E) s [] s₁ ∧ MS EM ps us i t s₁.1 ∧ (∃ s k a stk m, s₁.1 = .stmt s k a stk m) ∧
+    CMeas s₁.1 < CMeas s.1
 
 /-- An argument value that is its own value at entry: an integer of
 lowered type `int w s` fits it (C's values of integer type are in their
