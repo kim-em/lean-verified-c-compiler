@@ -69,3 +69,22 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 #guard rejected ["main.cc"]
 #guard rejected ["x.cpp", "-o", "x"]
 #guard (ok ["-x", "c", "main.cc"]).isSome
+
+-- Assembler options may not override the target.
+#guard rejected ["-Wa,--32", "x.s"]
+#guard rejected ["-Wa,--noexecstack,--x32", "x.s"]
+#guard rejected ["-Xassembler", "--32", "x.s"]
+#guard (ok ["-Wa,--64", "-Xassembler", "--noexecstack", "x.s"]).isSome
+
+-- Linker options are read with their operands: `-Map`'s operand may be
+-- `-shared`; `-G` without a numeric size asks for a shared object.
+#guard (ok ["-Wl,-Map,-shared", "x.o"]).isSome
+#guard (ok ["-Xlinker", "-Map", "-Xlinker", "-shared", "x.o"]).isSome
+#guard (ok ["-Wl,-Map", "-Wl,--shared", "x.o"]).isSome
+#guard (ok ["-Wl,-G,8", "x.o"]).isSome
+#guard (ok ["-Wl,-soname,-G", "x.o"]).isSome
+#guard rejected ["-Wl,-G", "x.o"]
+#guard rejected ["-Wl,-G,-Map,m", "x.o"]
+#guard rejected ["-Xlinker", "-G", "x.o"]
+#guard rejected ["-Wl,-Map,m,-shared", "x.o"]
+#guard rejected ["-Wl,-Bshareable", "x.o"]

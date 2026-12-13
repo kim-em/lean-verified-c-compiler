@@ -7,15 +7,18 @@
 # the script finds out first by compiling and linking a one-line C
 # program:
 #  * if that works, each tool's detection must succeed;
-#  * if it does not (before the verified backend compiles C), each tool's
-#    detection must fail, and its log must show that it failed because
-#    lean-cc refused to compile C with an explicit diagnostic about the C
-#    input file, and not because of a driver deficiency.
+#  * if it does not, the failure must be the explicit diagnostic that C
+#    needs lean-c-frontend, which is not yet available (any other failure
+#    of the one-line program is a FAIL, and the tools are not run); then
+#    each tool's detection must fail, and its log must show that it failed
+#    on that diagnostic, about a C input file, and not because of a driver
+#    deficiency.
 # In both cases, every option lean-cc refused during detection must be one
 # that gcc refuses too: the tools probe compilers with options of other
 # vendors (`-V`, `-qversion`, `-Aa`, `--target=…`), and a GCC-compatible
 # driver may reject only those. The version probe (`--version`) must
-# have been answered, where the tool asks it.
+# have been answered, where the tool asks it: its log must contain
+# lean-cc's version banner itself, not just the command.
 #
 # Usage: tests/driver/probes.sh LEAN-CC OUTDIR
 set -uo pipefail
@@ -26,14 +29,17 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 skip() { echo "SKIP $1"; }
 
+# The one diagnostic for which detection is expected to fail.
+nofrontend='compiling C requires lean-c-frontend, which is not yet available'
+banner=$("$cc" --version | head -1)
 printf 'int main(void) { return 0; }\n' > "$out/hello.c"
 if (cd "$out" && "$cc" hello.c -o hello 2>"$out/hello.err") && "$out/hello"; then
   c_ok=1; echo "# lean-cc compiles and links C: detection must succeed"
+elif grep -qF -- "lean-cc: hello.c: $nofrontend" "$out/hello.err"; then
+  c_ok=0; echo "# lean-cc does not compile C yet: detection must fail for that reason"
 else
-  c_ok=0
-  # The diagnostic, without the file name it starts with.
-  cmsg=$(head -1 "$out/hello.err" | sed -e 's/^lean-cc: [^ ]*hello\.c: //')
-  echo "# lean-cc does not compile C yet ($cmsg): detection must fail for that reason"
+  fail "a one-line C program fails to build, but not for want of lean-c-frontend: $(head -1 "$out/hello.err")"
+  echo "---"; echo "$passes passed, $fails failed"; exit 1
 fi
 
 # check TOOL RC VERSION-PROBED LOG...: the expected outcome, read from the
@@ -48,15 +54,13 @@ check() {
   else
     [ "$rc" -ne 0 ] && pass "$tool: compiler detection fails while C is not compiled" \
       || fail "$tool: detection succeeded although lean-cc cannot compile C"
-    # The diagnostic may differ from the one-line program's (a probe
-    # program may be outside the current language slice), but it is
-    # lean-cc's own, about a C input file.
-    grep -qE -- "lean-cc: [^ ]*\.c: " "$all" && pass "$tool: it failed on lean-cc's explicit diagnostic about C input" \
-      || fail "$tool: its log does not show lean-cc's diagnostic about C input"
+    grep -qE -- "lean-cc: [^ ]*\.c: $nofrontend" "$all" \
+      && pass "$tool: it failed on lean-cc's diagnostic that C needs lean-c-frontend" \
+      || fail "$tool: its log does not show lean-cc's diagnostic that C needs lean-c-frontend"
   fi
   if [ "$vp" -eq 1 ]; then
-    grep -q "^lean-cc [0-9]\|lean-cc --version" "$all" && pass "$tool: the version probe was answered" \
-      || fail "$tool: no lean-cc version text in its log"
+    grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \
+      || fail "$tool: no lean-cc version banner ($banner) in its log"
   fi
   local bad=0 n=0 f
   while IFS= read -r f; do

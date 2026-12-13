@@ -151,6 +151,27 @@ elif grep -q "unsupported option '-fbogus-flag'" "$out/e" && ! gcc -fbogus-flag 
   pass "unknown -f flag rejected (gcc rejects it too)"
 else fail "unknown -f flag: $(head -1 "$out/e")"; fi
 
+echo "# code-generation settings reach the backend"
+# The settings are passed to the backend with each input; one it does not
+# carry out is refused before anything runs, never accepted unseen
+# (docs/DRIVER.md, Code-generation settings). The fixture inputs go
+# through the placeholder backend.
+for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-sections -g -g3 \
+         -fexceptions -funwind-tables -fno-plt; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  if (cd "$work" && "$cc" "$f" -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err"); then
+    fail "$f with the placeholder backend: accepted although it is not carried out"
+  elif ! grep -qF -- "'$f" "$out/cg.err"; then fail "$f with the placeholder backend: $(head -1 "$out/cg.err")"
+  elif [ -e "$work/fx.o" ]; then fail "$f with the placeholder backend: an output was written"
+  else pass "$f refused by the placeholder backend, which does not carry it out"; fi
+done
+for f in -O2 -fno-omit-frame-pointer -fomit-frame-pointer -fpie -fno-pie -fno-builtin -ffreestanding \
+         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  (cd "$work" && "$cc" "$f" -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
+    && pass "$f honoured by the placeholder backend" || fail "$f with the placeholder backend: $(head -1 "$out/cg.err")"
+done
+
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \
          -mno-avx2 -mno-sse4.2 -mno-popcnt -mred-zone -mcmodel=small -mno-omit-leaf-frame-pointer; do
@@ -191,6 +212,27 @@ macros_as_gcc -pthread
 
 echo "# dependency files"
 same_as_gcc "-M" -M main.S
+same_as_gcc "-E -MD -o of C" -E -MD t.c -o out.i
+same_as_gcc "-E -MD -Wp,-MT,custom of C: no default target is added" -E -MD -Wp,-MT,custom t.c -o out.i
+same_as_gcc "-E -MD -Xpreprocessor -MQ of C" -E -MD -Xpreprocessor -MQ -Xpreprocessor 'q$' t.c -o out.i
+same_as_gcc "-E -MD -Wp,-MF of C" -E -MD -Wp,-MF,sub/w.d t.c -o out.i
+same_as_gcc "-M - without -E or -x is an error" -M -
+same_as_gcc "-M -x c -" -M -x c -
+same_as_gcc "-c -MD -o out.d: the object replaces the dependency file" -c -MD main.S -o out.d
+same_as_gcc "link -MD -o out.d" -MD main.S f.s -o out.d
+rm -rf "$work"; cp -a "$tmpl" "$work"
+# C from standard input with -MD: one preprocessing pass reads it, and
+# writes the dependency file; a failed compilation leaves none, as in gcc.
+(cd "$work" && "$cc" -### -x c -MD -c - -o si.o 2>"$out/si-dry.err") \
+  && [ "$(grep -c '"-x" "c" "-"$' "$out/si-dry.err")" -eq 1 ] && ! grep -q '"-cc1" "-"' "$out/si-dry.err" \
+  && pass "-x c -MD -c -: standard input is read once, for both the compilation and the dependencies" \
+  || fail "-x c -MD -c -: standard input is not read exactly once: $(grep -c '"-"' "$out/si-dry.err") steps name it"
+if (cd "$work" && printf '#include "hdr.h"\nint v;\n' | "$cc" -x c -MD -c - -o si.o 2>"$out/si.err"); then
+  if grep -q '^si.o: .*hdr.h' "$work/si.d"; then pass "-x c -MD -c -: the rule lists the headers"
+  else fail "-x c -MD -c -: the rule omits the headers"; fi
+elif grep -q "lean-c-frontend" "$out/si.err" && [ ! -e "$work/si.d" ] && [ ! -e "$work/si.o" ]; then
+  pass "-x c -MD -c - (C not compiled yet): no dependency file is left after the failure"
+else fail "-x c -MD -c -: $(head -1 "$out/si.err")"; fi
 same_as_gcc "-MM" -MM main.S -isystem inc
 same_as_gcc "-M -MF -MT -MQ -MP" -M -MF dep.d -MT 'odd $tgt' -MQ 'odd $tgt#2' -MP main.S
 same_as_gcc "-MM -MG with a missing header" -MM -MG mg.S -Iinc
@@ -212,6 +254,15 @@ same_as_gcc "link -save-temps -o prog" -save-temps main.S f.s -o prog
 same_as_gcc "link -save-temps without -o" -save-temps main.S f.s
 same_as_gcc "link -save-temps=obj -o sub/prog" -save-temps=obj main.S f.s -o sub/prog
 same_as_gcc "-S -save-temps on .S" -S -save-temps main.S
+
+rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/f.s" "$work/a.s"
+# gcc carries this out, overwriting the input a.s with the saved assembly
+# of the other input and then assembling that; lean-cc refuses it.
+if (cd "$work" && "$cc" -c -save-temps --fixture=two-unit/a a.s 2>"$out/ow.err"); then
+  fail "-c -save-temps: a saved intermediate overwrote an input"
+elif cmp -s "$tmpl/f.s" "$work/a.s" && grep -q "input file 'a.s'" "$out/ow.err" && [ ! -e "$work/a.o" ]; then
+  pass "-c -save-temps: an intermediate named like another input is refused, the input intact"
+else fail "-c -save-temps overwriting an input: $(head -1 "$out/ow.err")"; fi
 
 echo "# -x and input kinds"
 same_as_gcc "-x assembler on a .txt" -c -x assembler notes.txt
@@ -249,6 +300,24 @@ same_as_gcc "-Wa,--noexecstack" -c -Wa,--noexecstack f.s
 same_as_gcc "-Wa,a,b with two options" -c -Wa,--noexecstack,--64 f.s
 same_as_gcc "-Xassembler" -c -Xassembler --noexecstack main.S
 same_as_gcc "-Wa,-al listing" -c -Wa,-al f.s
+# The assembler may not be told to produce another target than the one
+# lean-cc fixes, whatever the spelling.
+rejected -Wa,--32 -m64
+rejected -Wa,--noexecstack,--x32
+rejected -Xassembler --32
+
+echo "# tool selection (-B)"
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/tools"
+printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work/tools/as"; chmod +x "$work/tools/as"
+(cd "$work" && gcc -B tools/ -c f.s -o g.o) && [ -s "$work/tools/used" ] || fail "-B: gcc does not use tools/as (test setup)"
+rm -f "$work/tools/used"
+[ "$(cd "$work" && "$cc" -B tools/ -print-prog-name=as)" == "$(cd "$work" && gcc -B tools/ -print-prog-name=as)" ] \
+  && pass "-B: -print-prog-name=as as gcc" || fail "-B: -print-prog-name=as"
+(cd "$work" && "$cc" -B tools/ -c --fixture=two-unit/a -o fx.o) && [ -s "$work/tools/used" ] \
+  && pass "-B: the selected assembler assembles generated code too" || fail "-B: generated code assembled by another assembler"
+rm -f "$work/tools/used"
+(cd "$work" && "$cc" -B tools/ -c f.s -o l.o) && [ -s "$work/tools/used" ] \
+  && pass "-B: the selected assembler assembles user assembly" || fail "-B: user assembly"
 
 echo "# link"
 same_as_gcc "link .S, .s, an object and an archive in order" main.S lib.o -L. -lfx -o prog
@@ -275,16 +344,30 @@ same_as_gcc "-r (relocatable link)" -r main.S f.s -o both.o
 same_as_gcc "unresolved symbol fails" main.S -o prog
 same_as_gcc "-o a.out by default" main.S f.s
 same_as_gcc "-Wl,--version alone (Meson's linker probe)" -Wl,--version
-for f in -shared -static-pie -Wl,-shared -Wl,--shared "-Xlinker -shared"; do
+same_as_gcc "-Wl,-G,8 is a small-data size, not a shared link" main.S f.s -Wl,-G,8 -o prog
+rm -rf "$work"; cp -a "$tmpl" "$work"
+# The map names the (temporary) objects, so it is checked, not compared.
+(cd "$work" && gcc main.S f.s -Wl,-Map,-shared -o gprog) && [ -s "$work/-shared" ] || fail "-Wl,-Map,-shared: gcc refuses it (test setup)"
+rm -f "$work/-shared"
+(cd "$work" && "$cc" main.S f.s -Wl,-Map,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
+  && pass "-Wl,-Map,-shared: -shared is the map's file name, as in gcc" || fail "-Wl,-Map,-shared"
+for f in -shared -static-pie -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
+         -Wl,-Map,m.map,-shared -Wl,-Bshareable; do
   # shellcheck disable=SC2086
   rejected $f
 done
 
 echo "# queries"
+# The answer and the exit status are gcc's (a query gcc cannot answer, such
+# as -print-sysroot-headers-suffix without a configured suffix, fails).
 for q in -print-prog-name=ld -print-prog-name=as -print-file-name=libc.so -print-file-name=crt1.o \
          -print-search-dirs -print-libgcc-file-name -print-multi-directory -print-multi-lib \
-         -print-multi-os-directory -print-multiarch -print-sysroot; do
-  [ "$("$cc" "$q")" == "$(gcc "$q")" ] && pass "$q as gcc" || fail "$q"
+         -print-multi-os-directory -print-multiarch -print-sysroot -print-sysroot-headers-suffix; do
+  lo=$("$cc" "$q" 2>"$out/q.err"); lr=$?; go=$(gcc "$q" 2>/dev/null); gr=$?
+  if [ "$lo" == "$go" ] && [ $((lr == 0)) -eq $((gr == 0)) ]; then
+    if [ "$gr" -ne 0 ] && ! [ -s "$out/q.err" ]; then fail "$q: fails without a diagnostic"
+    else pass "$q as gcc (exit $gr)"; fi
+  else fail "$q (gcc exit $gr, lean-cc exit $lr)"; fi
 done
 "$cc" --version > "$out/v.txt" && head -1 "$out/v.txt" | grep -q "^lean-cc " \
   && grep -qF "$(gcc --version | head -1)" "$out/v.txt" \
@@ -309,6 +392,13 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   && grep -q '^ "gcc" .*"-o" "prog"$' "$out/dry.err" && pass "-### prints the steps and runs none" || fail "-###"
 (cd "$work" && "$cc" -### --fixture=two-unit/a -c -o fx.o 2>"$out/dry2.err") && [ ! -e "$work/fx.o" ] \
   && grep -q '"lean-cc" "-cc1" "two-unit/a"' "$out/dry2.err" && pass "-### shows the in-process compilation" || fail "-### compile"
+same_as_gcc "-### -c of a missing input prints the plan" -### -c missing.c
+same_as_gcc "-### -E of a missing input prints the plan" -### -E missing.c
+rm -rf "$work"; cp -a "$tmpl" "$work"
+# With nowhere to make a scratch directory, a dry run still prints its plan.
+(cd "$work" && TMPDIR="$out/no-such-dir" "$cc" -### --fixture=two-unit/a -c -o fx.o 2>"$out/dry3.err") \
+  && grep -q '"-cc1"' "$out/dry3.err" && [ ! -e "$out/no-such-dir" ] \
+  && pass "-### makes no scratch directory" || fail "-### needs a scratch directory: $(tail -1 "$out/dry3.err")"
 
 echo "# response files"
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -318,13 +408,30 @@ printf -- "-c 'odd name.S'\n-o \"sub/r s.o\" -MD\n" > "$work/args.rsp"
 same_as_gcc "a missing @file is an input name" -c @nosuchfile
 
 echo "# harness self-check"
-# A wrapper that silently drops -MP must be caught by the comparison.
+# A wrapper that silently drops -MP must be caught by the comparison, for
+# that reason only. The wrapper is fixed text; the compiler's path reaches
+# it as data, in an environment variable expanded as one quoted argument.
 real=$cc; cc="$out/dropping-cc"
-printf '#!/bin/sh\nfor a; do shift; [ "$a" = -MP ] || set -- "$@" "$a"; done\nexec "%s" "$@"\n' "$real" > "$cc"
-chmod +x "$cc"
-before=$fails; same_as_gcc "self-check" -M -MP main.S >/dev/null; caught=$((fails - before)); fails=$before
-cc=$real
-[ "$caught" -eq 1 ] && pass "harness self-check: a dropped flag is detected" || fail "harness self-check"
+cat > "$cc" <<'WRAPPER'
+#!/bin/sh
+for a; do shift; [ "$a" = -MP ] || set -- "$@" "$a"; done
+exec "$LEAN_CC_REAL" "$@"
+WRAPPER
+chmod +x "$cc"; export LEAN_CC_REAL=$real
+# Control: without -MP the wrapper runs lean-cc and agrees with gcc.
+before=$fails; same_as_gcc "self-check control" -M main.S >/dev/null; control=$((fails - before)); fails=$before
+before=$fails; same_as_gcc "self-check" -M -MP main.S >"$out/self.txt"; caught=$((fails - before)); fails=$before
+cc=$real; unset LEAN_CC_REAL
+# The only difference must be gcc's phony rules (lines `FILE:`, and the
+# blank lines before them), missing from the wrapper's output.
+diff "$out/l.stdout" "$out/g.stdout" > "$out/self.diff"
+if [ "$control" -ne 0 ]; then fail "harness self-check: the wrapper does not run lean-cc correctly"
+elif [ "$caught" -ne 1 ] || ! grep -q "(standard output differs)" "$out/self.txt"; then
+  fail "harness self-check: $(cat "$out/self.txt")"
+elif grep -q '^<' "$out/self.diff" || ! grep -Eq '^> [^ ]+:$' "$out/self.diff" \
+     || grep '^>' "$out/self.diff" | grep -Evq '^> ?$|^> [^ ]+:$'; then
+  fail "harness self-check: the outputs differ in more than the phony rules"
+else pass "harness self-check: a dropped flag is detected, by the rules it would add"; fi
 
 echo "---"; echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

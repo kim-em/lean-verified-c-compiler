@@ -185,10 +185,62 @@ def cppSeparate : List String :=
   ["-include", "-imacros", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot",
    "-imultilib"]
 
-/-- Does a linker option (`-Wl,…` or `-Xlinker …`) ask for a shared object? -/
-def linkerAsksShared (a : String) : Bool :=
-  let ws := if a.startsWith "-Wl," then (dropS a 4).splitOn "," else [a]
-  ws.any fun w => w == "-shared" || w == "--shared" || w == "-Bshareable"
+/-- GNU ld options whose operand is the next word (without their leading
+dashes; ld accepts the long ones with one dash or two). Used to tell an
+option from an operand: in `-Wl,-Map,-shared`, `-shared` is a file name. -/
+def ldSeparateOperand : List String :=
+  ["a", "A", "b", "c", "e", "f", "F", "h", "I", "l", "L", "m", "o", "P", "R", "T", "u", "y",
+   "Y", "z", "dT", "architecture", "format", "mri-script", "dependency-file", "entry",
+   "auxiliary", "filter", "gpsize", "soname", "dynamic-linker", "library", "library-path",
+   "output", "out-implib", "plugin", "plugin-opt", "just-symbols", "remap-inputs-file",
+   "remap-inputs", "script", "default-script", "undefined", "require-defined",
+   "trace-symbol", "assert", "defsym", "fini", "init", "Map", "oformat",
+   "retain-symbols-file", "rpath", "rpath-link", "sort-section", "section-ordering-file",
+   "spare-dynamic-tags", "task-link", "section-start", "Tbss", "Tdata", "Ttext",
+   "Ttext-segment", "Trodata-segment", "Tldata-segment", "version-script",
+   "version-exports-section", "dynamic-list", "export-dynamic-symbol",
+   "export-dynamic-symbol-list", "wrap", "ignore-unresolved-symbol", "error-handling-script",
+   "audit", "depaudit", "exclude-libs", "build-id-dir"]
+
+/-- The words the linker sees from the link items, in order, each with
+the command-line argument it came from: the words of `-Wl,…`, the operand
+of `-Xlinker`, and every other item (inputs, `-l`, …) as one word, since
+the linker sees those too and an option may take one as its operand. -/
+def linkerWords (items : Array LinkItem) : List (String × String) := Id.run do
+  let mut ws : Array (String × String) := #[]
+  let mut prevX := false
+  for it in items do
+    match it with
+    | .input i => ws := ws.push (i.path, i.path); prevX := false
+    | .arg a =>
+      if prevX then ws := ws.push (a, s!"-Xlinker {a}"); prevX := false
+      else if a == "-Xlinker" then prevX := true
+      else if a.startsWith "-Wl," then
+        ws := ws ++ ((dropS a 4).splitOn ",").toArray.map (·, a)
+      else ws := ws.push (a, a)
+  return ws.toList
+
+/-- The first linker option, read with GNU ld's operand boundaries, that
+asks for a shared object (`-shared`, `--shared`, `-Bshareable`, or `-G`
+without a numeric small-data size), with the argument it came from. -/
+def linkerAsksShared : List (String × String) → Option String
+  | [] => none
+  | (w, src) :: rest =>
+    let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
+    if name == "shared" || name == "Bshareable" then some src
+    else if w == "-G" then
+      match rest with
+      | (v, _) :: rest' => if v.toNat?.isSome then linkerAsksShared rest' else some src
+      | [] => some src
+    else if !name.isEmpty && ldSeparateOperand.contains name then
+      match rest with
+      | _ :: rest' => linkerAsksShared rest'
+      | [] => none
+    else linkerAsksShared rest
+
+/-- Assembler options that change the target's ELF class or ABI, which
+would override the fixed x86-64 System V target. -/
+def asmChangesTarget (w : String) : Bool := w == "--32" || w == "--x32"
 
 /-- Link-line flags taken verbatim, in order. -/
 def linkWords : List String :=
@@ -197,7 +249,10 @@ def linkWords : List String :=
    "-fno-use-linker-plugin", "-flto", "-fno-lto"]
 
 /-- Parse already-expanded arguments. -/
-def parse (args : List String) : Except String Options := go args {} none
+def parse (args : List String) : Except String Options := do
+  let o ← go args {} none
+  if let some src := linkerAsksShared (linkerWords o.items) then throw (rejectMsg src whyPic)
+  return o
 where
   go : List String → Options → Option Lang → Except String Options
   | [], o, _ => pure o
@@ -263,7 +318,11 @@ where
     else if a.startsWith "--sysroot=" || (a.startsWith "-B" && a.length > 2) then
       next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a) }
     -- Assembler.
-    else if a.startsWith "-Wa," then next { o with asmArgs := o.asmArgs.push a }
+    else if a.startsWith "-Wa," then
+      if ((dropS a 4).splitOn ",").any asmChangesTarget then throw (rejectMsg a whyAbi)
+      else next { o with asmArgs := o.asmArgs.push a }
+    else if a == "-Xassembler" && (rest.head?.map asmChangesTarget).getD false then
+      throw (rejectMsg s!"-Xassembler {rest.head!}" whyAbi)
     else if a == "-Xassembler" then
       needArg fun v => { o with asmArgs := o.asmArgs ++ #["-Xassembler", v] }
     -- Driver behaviour.
@@ -283,14 +342,11 @@ where
       throw (rejectMsg a whyPic)
     else if a == "-l" || a == "-L" then
       needArg fun v => { o with items := o.items.push (.arg (a ++ v)) }
-    else if a.startsWith "-Wl," && linkerAsksShared a then throw (rejectMsg a whyPic)
     else if a.startsWith "-l" || a.startsWith "-L" || a.startsWith "-Wl," then
       next { o with items := o.items.push (.arg a) }
     else if a == "-Xlinker" then
       match rest with
-      | v :: rest' =>
-        if linkerAsksShared v then throw (rejectMsg s!"-Xlinker {v}" whyPic)
-        else go rest' { o with items := o.items ++ #[.arg "-Xlinker", .arg v] } xl
+      | v :: rest' => go rest' { o with items := o.items ++ #[.arg "-Xlinker", .arg v] } xl
       | [] => throw s!"lean-cc: missing argument to '{a}'"
     else if a == "-T" || a == "-u" || a == "-z" then
       needArg fun v => { o with items := o.items ++ #[.arg a, .arg v] }

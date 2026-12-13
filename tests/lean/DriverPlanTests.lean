@@ -121,19 +121,62 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard compiles ["-S", "d/x.c"] == some #[("d/x.c", "x.s")]
 #guard compiles ["-S", "x.c", "-o", "-"] == some #[("x.c", "-")]
 
--- Dependency files of compiled C, named as gcc names them.
-#guard (hostArgs "deps" ["-c", "-MD", "x.c"]).map (·.map (has · ["-MF", "x.d", "-MQ", "x.o"])) == some #[true]
-#guard (hostArgs "deps" ["-c", "-MMD", "x.c", "-o", "sub/z.o"]).map (·.map (has · ["-MF", "sub/z.d", "-MQ", "sub/z.o"])) == some #[true]
-#guard (hostArgs "deps" ["-S", "-MD", "x.c", "-o", "q.s"]).map (·.map (has · ["-MF", "q.d", "-MQ", "q.s"])) == some #[true]
-#guard (hostArgs "deps" ["-S", "-MD", "x.c"]).map (·.map (has · ["-MF", "x.d", "-MQ", "x.o"])) == some #[true]
-#guard (hostArgs "deps" ["-MD", "x.c", "-o", "prog"]).map (·.map (has · ["-MF", "prog.d", "-MQ", "prog"])) == some #[true]
-#guard (hostArgs "deps" ["-MD", "x.c"]).map (·.map (has · ["-MF", "a-x.d", "-MQ", "x.o"])) == some #[true]
--- A user's -MF and -MT are kept, and no default is added.
-#guard (hostArgs "deps" ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"]).map
-  (·.map fun a => has a ["-MF", "f.d", "-MT", "t"] && !has a ["-MQ"] && a.toList.count "-MF" == 1) == some #[true]
--- The dependency step comes after the compilation (none is left if it fails).
-#guard (steps ["-c", "-MD", "x.c"]).map (fun ss => ss.map fun | .compile .. => "compile" | .host s .. => s) ==
-  some #["compile", "assemble", "deps"]
+-- Dependency files of compiled C, named as gcc names them. One
+-- preprocessing pass writes the preprocessed source and a private
+-- dependency file, with the target gcc chooses; the file is copied to the
+-- name gcc chooses once the compilation has succeeded.
+private def copies (args : List String) : Option (Array (String × String)) :=
+  (steps args).map fun ss => ss.filterMap fun | .copy s d => some (s, d) | _ => none
+#guard (hostArgs "preprocess" ["-c", "-MD", "x.c"]).map (·.map (has · ["-MF", "/T/0-x.d", "-MQ", "x.o", "-o", "/T/0-x.i"])) == some #[true]
+#guard copies ["-c", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
+#guard compiles ["-c", "-MD", "x.c"] == some #[("/T/0-x.i", "/T/0-x.s")]
+#guard (hostArgs "preprocess" ["-c", "-MMD", "x.c", "-o", "sub/z.o"]).map (·.map (has · ["-MQ", "sub/z.o"])) == some #[true]
+#guard copies ["-c", "-MMD", "x.c", "-o", "sub/z.o"] == some #[("/T/0-x.d", "sub/z.d")]
+#guard (hostArgs "preprocess" ["-S", "-MD", "x.c", "-o", "q.s"]).map (·.map (has · ["-MQ", "q.s"])) == some #[true]
+#guard copies ["-S", "-MD", "x.c", "-o", "q.s"] == some #[("/T/0-x.d", "q.d")]
+#guard (hostArgs "preprocess" ["-S", "-MD", "x.c"]).map (·.map (has · ["-MQ", "x.o"])) == some #[true]
+#guard copies ["-S", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
+#guard (hostArgs "preprocess" ["-MD", "x.c", "-o", "prog"]).map (·.map (has · ["-MQ", "prog"])) == some #[true]
+#guard copies ["-MD", "x.c", "-o", "prog"] == some #[("/T/0-x.d", "prog.d")]
+#guard (hostArgs "preprocess" ["-MD", "x.c"]).map (·.map (has · ["-MQ", "x.o"])) == some #[true]
+#guard copies ["-MD", "x.c"] == some #[("/T/0-x.d", "a-x.d")]
+-- A user's -MF and -MT are kept, and no default target is added; the
+-- private file replaces the -MF on the preprocessor's command line.
+#guard (hostArgs "preprocess" ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"]).map
+  (·.map fun a => has a ["-MT", "t"] && !has a ["-MQ"] && a.toList.count "-MF" == 1 && !a.contains "f.d") == some #[true]
+#guard copies ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"] == some #[("/T/0-x.d", "f.d")]
+#guard copies ["-c", "-MD", "-Wp,-MF,g.d", "x.c"] == some #[("/T/0-x.d", "g.d")]
+#guard copies ["-c", "-MD", "-Wp,-MF,g.d", "-MF", "f.d", "x.c"] == some #[("/T/0-x.d", "f.d")]
+-- -save-temps keeps the preprocessed source, as gcc does.
+#guard (hostArgs "preprocess" ["-c", "-save-temps", "-MD", "x.c"]).map (·.map (has · ["-o", "x.i"])) == some #[true]
+#guard compiles ["-c", "-save-temps", "-MD", "x.c"] == some #[("x.i", "x.s")]
+-- The steps' order: preprocess once, compile, assemble, then publish the
+-- dependency file (none is left if the compilation fails).
+#guard (steps ["-c", "-MD", "x.c"]).map (fun ss => ss.map fun | .compile .. => "compile" | .host s .. => s | .copy .. => "copy") ==
+  some #["preprocess", "compile", "assemble", "copy"]
+-- Standard input is read once, by the one preprocessing pass.
+#guard (steps ["-x", "c", "-MD", "-c", "-", "-o", "s.o"]).map (fun ss =>
+  (ss.filter fun | .host _ _ a => a.contains "-" | .compile i _ => i.path == "-" | _ => false).size) == some 1
+#guard compiles ["-x", "c", "-MD", "-c", "-", "-o", "s.o"] == some #[("/T/0--.i", "/T/0--.s")]
+-- With -c, gcc's object replaces a dependency file of the same name; with
+-- -S, gcc's dependency file replaces the assembly.
+#guard copies ["-c", "-MD", "x.c", "-o", "out.d"] == some #[]
+#guard copies ["-c", "-MD", "-MF", "x.o", "x.c"] == some #[]
+#guard copies ["-S", "-MD", "x.c", "-o", "out.d"] == some #[("/T/0-x.d", "out.d")]
+-- A dependency target given through the preprocessor options is respected.
+#guard (hostArgs "preprocess" ["-c", "-MD", "-Wp,-MT,custom", "x.c"]).map (·.map fun a => !has a ["-MQ"]) == some #[true]
+#guard (match parse ["-E", "-MD", "-Wp,-MT,custom", "x.c", "-o", "out.i"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => !has a ["-MQ"] && has a ["-MF", "out.d"] | _ => false)
+  | .error _ => none) == some #[true]
+#guard (match parse ["-E", "-MD", "-Xpreprocessor", "-MQ", "q", "x.c"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => !has a ["-MQ", "x.o"] | _ => false)
+  | .error _ => none) == some #[true]
+-- -M of standard input needs -E or -x, as in gcc.
+#guard (match parse ["-M", "-"] with
+  | .ok o => (match planPreprocess o hostCpp with | .error e => e | .ok _ => "")
+  | .error _ => "") == "lean-cc: -E or -x required when input is from standard input"
+#guard (match parse ["-M", "-x", "c", "-"] with | .ok o => (planPreprocess o hostCpp).toOption.isSome | .error _ => false)
+#guard (match parse ["-E", "-M", "-"] with | .ok o => (planPreprocess o hostCpp).toOption.isSome | .error _ => false)
 -- -E -MD of C, through the C preprocessor command.
 #guard (match parse ["-E", "-MD", "x.c", "-o", "out.i"] with
   | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "out.d", "-MQ", "x.o", "-o", "out.i"] | _ => false)
@@ -167,3 +210,31 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard dropExt "sub/y.o" == "sub/y"
 #guard dropExt "a.b/y" == "a.b/y"
 #guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""
+
+-- The files a plan writes, which are checked against its inputs.
+#guard (steps ["-c", "-save-temps", "--fixture=two-unit/a", "a.s"]).map (·.toList.flatMap Step.writes) ==
+  some ["a.s", "a.o", "a.o"]
+#guard (steps ["-c", "-MD", "x.c"]).map (·.toList.flatMap Step.writes) == some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
+
+-- The tool-selection options reach the assembly of generated code.
+#guard (hostArgs "assemble" ["-B", "/p/", "--sysroot=/s", "-c", "x.c"]).map (·.map (has · ["-B/p/", "--sysroot=/s"])) == some #[true]
+
+-- `-fhosted` gives builtins back (as gcc), keeping per-function exclusions.
+#guard (cg ["-ffreestanding", "-fhosted", "x.c"]).map (fun c => (c.freestanding, c.noBuiltin)) == some (false, false)
+#guard (cg ["-fno-builtin-memcpy", "-fno-builtin", "-fhosted", "x.c"]).map (fun c => (c.noBuiltin, c.noBuiltinFns)) ==
+  some (false, #["memcpy"])
+#guard (cg ["-fhosted", "-ffreestanding", "x.c"]).map (fun c => (c.freestanding, c.noBuiltin)) == some (true, true)
+
+-- What the placeholder backend refuses, for fixture inputs only.
+private def refusal (args : List String) : Option String :=
+  (ok args).bind fun o => o.inputs.findSome? (placeholderRefusal o.codegen)
+#guard refusal ["--fixture=f", "-O2", "-fno-omit-frame-pointer", "-fno-builtin", "-fpie", "-fvisibility=default", "-g0"] == none
+#guard (refusal ["--fixture=f", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported") == some true
+#guard (refusal ["--fixture=f", "-ffunction-sections"]).map (·.startsWith "lean-cc: '-ffunction-sections' is not supported") == some true
+#guard (refusal ["--fixture=f", "-fdata-sections"]).isSome
+#guard (refusal ["--fixture=f", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
+#guard (refusal ["--fixture=f", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
+#guard (refusal ["--fixture=f", "-fasynchronous-unwind-tables"]).isSome
+#guard (refusal ["--fixture=f", "-fexceptions"]).isSome
+#guard (refusal ["--fixture=f", "-fno-plt"]).isSome
+#guard refusal ["x.c", "-fvisibility=hidden", "-g"] == none

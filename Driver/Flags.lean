@@ -18,8 +18,10 @@ An accepted flag is *recorded*: its effect on code generation is kept in
 the host steps that handle the user's own preprocessing and assembly
 (so that, for example, `-O2` defines `__OPTIMIZE__` and `-g` gives
 debug information for a `.S` input, as with GCC). Nothing is silently
-dropped: a flag that the backend does not act on yet is recorded too,
-and `docs/DRIVER.md` lists what each recorded field promises.
+dropped: the backend receives the settings with each input, and a setting
+it cannot carry out yet is refused before anything runs (`Driver.build`'s
+`refusal`); `docs/DRIVER.md` lists what each field promises and which the
+current backend honours.
 
 A rejected flag is rejected for one of these reasons, each with its own
 message:
@@ -198,7 +200,10 @@ def classifyF (a body : String) : Verdict :=
   | "builtin" => acc fun c => { c with noBuiltin := false }
   | "no-builtin" => acc fun c => { c with noBuiltin := true }
   | "freestanding" => acc fun c => { c with freestanding := true, noBuiltin := true }
-  | "hosted" => acc fun c => { c with freestanding := false }
+  -- As in GCC, `-fhosted` gives the library functions their library
+  -- semantics again (a global `-fno-builtin` is undone); the per-function
+  -- `-fno-builtin-NAME` exclusions stay.
+  | "hosted" => acc fun c => { c with freestanding := false, noBuiltin := false }
   -- Defaults of this compiler, accepted because they state what it does.
   | "no-common" | "strict-aliasing" | "no-strict-aliasing" | "strict-overflow" | "no-wrapv"
   | "no-wrapv-pointer" | "no-trapv" | "signed-char" | "no-unsigned-char" | "signed-bitfields"

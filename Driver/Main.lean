@@ -43,8 +43,10 @@ partial def expandResponse (args : List String) (active : List String := []) : I
     else out := out.push a
   return out.toList
 
-/-- Compile one compilable input to assembly text. -/
-def compileToAsm (ref : IO.Ref Timing) (i : Input) : IO String := do
+/-- Compile one compilable input to assembly text. The settings this
+backend cannot honour were refused before anything ran
+(`placeholderRefusal`); it honours all the others as it is. -/
+def compileToAsm (ref : IO.Ref Timing) (_settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .fixture =>
     let some tu := Fixture.registry.lookup i.path
@@ -64,7 +66,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   checkOutputNotInput o
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   -- `-S`, `-c` and linking (`Driver/Build.lean`), with this backend.
-  build ref o (compileToAsm ref)
+  build ref o (compileToAsm ref) placeholderRefusal
 
 def main (args : List String) : IO UInt32 := do
   try
