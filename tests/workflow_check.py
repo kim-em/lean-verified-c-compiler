@@ -5,15 +5,21 @@
 GitHub refuses a workflow, starting none of its jobs, if workflow-level or
 job-level `env:` uses a context that is not available there (for example
 `runner`, which exists only once a job is on a runner). This is a
-dependency-free check of that rule; `actionlint` (if found as $ACTIONLINT
-or on PATH) is run as well, with .github/actionlint.yaml.
+dependency-free check of that rule, with each scope's own allowlist;
+`actionlint` ($ACTIONLINT, else on PATH) is run as well, with
+.github/actionlint.yaml. With --require-actionlint (or
+REQUIRE_ACTIONLINT=1, which CI sets, with the release pinned in
+tests/MANIFEST [actionlint]) a missing actionlint is an error.
 
-Usage: workflow_check.py [--no-actionlint] FILE.yml..."""
+Usage: workflow_check.py [--no-actionlint | --require-actionlint] FILE.yml..."""
 import os, re, shutil, subprocess, sys
 
-# Contexts available in workflow- and job-level env (GitHub's
-# context-availability table).
-ENV_OK = {"github", "inputs", "matrix", "needs", "secrets", "strategy", "vars"}
+# The contexts available in each scope's env (GitHub's context-availability
+# table): workflow-level env sees no job, so no matrix, needs or strategy.
+ENV_OK = {
+    "workflow-level": {"github", "inputs", "secrets", "vars"},
+    "job-level": {"github", "inputs", "matrix", "needs", "secrets", "strategy", "vars"},
+}
 EXPR = re.compile(r"\$\{\{(.*?)\}\}")
 CTX = re.compile(r"(?<![\w.'\"])([A-Za-z_][\w-]*)\s*(?:\.|\[)")
 
@@ -32,6 +38,7 @@ def env_problems(path):
         m = re.match(r"^( *)env:\s*(.*)$", line)
         if m and (len(m.group(1)) == 0 or (in_jobs and len(m.group(1)) == 4)):
             ind = len(m.group(1))
+            scope = "job-level" if ind else "workflow-level"
             block = [(i, m.group(2))]
             j = i + 1
             while j < len(lines) and (not lines[j].strip() or
@@ -41,10 +48,9 @@ def env_problems(path):
             for k, text in block:
                 for e in EXPR.findall(text):
                     for c in CTX.findall(e):
-                        if c not in ENV_OK:
-                            where = "job-level" if ind else "workflow-level"
+                        if c not in ENV_OK[scope]:
                             out.append(f"{path}:{k + 1}: context \"{c}\" is not "
-                                       f"available in {where} env")
+                                       f"available in {scope} env")
             i = j
             continue
         i += 1
@@ -52,23 +58,38 @@ def env_problems(path):
 
 
 def main(argv):
-    use_al = True
-    if argv and argv[0] == "--no-actionlint":
-        use_al, argv = False, argv[1:]
+    mode = "auto"
+    if argv and argv[0] in ("--no-actionlint", "--require-actionlint"):
+        mode, argv = argv[0][2:], argv[1:]
+    if mode == "auto" and os.environ.get("REQUIRE_ACTIONLINT") == "1":
+        mode = "require-actionlint"
     probs = []
     for p in argv:
         probs += env_problems(p)
     for p in probs:
         print(p)
     rc = 1 if probs else 0
+    if mode == "no-actionlint":
+        return rc
     al = os.environ.get("ACTIONLINT") or shutil.which("actionlint")
-    if use_al and al:
+    if al and not os.access(al, os.X_OK):
+        print(f"workflow_check: ACTIONLINT={al} is not executable", file=sys.stderr)
+        return 1
+    if al:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         cfg = os.path.join(root, ".github", "actionlint.yaml")
         cmd = [al] + (["-config-file", cfg] if os.path.exists(cfg) else []) + argv
-        if subprocess.run(cmd).returncode != 0:
+        try:
+            if subprocess.run(cmd).returncode != 0:
+                rc = 1
+        except OSError as e:
+            print(f"workflow_check: cannot run actionlint: {e}", file=sys.stderr)
             rc = 1
-    elif use_al:
+    elif mode == "require-actionlint":
+        print("workflow_check: actionlint is required (REQUIRE_ACTIONLINT=1) but not found: "
+              "run bench/fetch.sh actionlint and set ACTIONLINT", file=sys.stderr)
+        return 1
+    else:
         print("workflow_check: actionlint not found; context check only",
               file=sys.stderr)
     return rc

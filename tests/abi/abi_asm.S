@@ -18,8 +18,9 @@
      unless %rsp + 8 is 16-byte aligned on entry (i.e. unless %rsp was
      aligned at the call).
    int abi_clobber(int v)
-     Reports its entry and v to the driver (abi_clobber_entered, in
-     abi_rt.c), then returns v in %eax with garbage in the upper half of
+     Increments abi_clobber_misaligned unless %rsp was 16-byte aligned at
+     the call, reports its entry and v to the driver (abi_clobber_entered,
+     in abi_rt.c), then returns v in %eax with garbage in the upper half of
      %rax, and garbage in every other caller-saved general register. */
 
 	.text
@@ -107,7 +108,14 @@ abi_align:
 	.globl	abi_clobber
 	.type	abi_clobber, @function
 abi_clobber:
-	/* On entry %rsp = 8 (mod 16): the push aligns it for the call. */
+	/* The caller must call with %rsp aligned, so %rsp = 8 (mod 16) on
+	   entry; checked before anything moves it. */
+	movq	%rsp, %rax
+	andq	$15, %rax
+	cmpq	$8, %rax
+	je	1f
+	incl	abi_clobber_misaligned(%rip)
+1:	/* The push aligns %rsp for the call. */
 	pushq	%rdi
 	call	abi_clobber_entered@PLT
 	popq	%rdi

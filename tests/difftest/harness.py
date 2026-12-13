@@ -23,13 +23,27 @@ NOT_YET_C = "compiling C requires lean-c-frontend, which is not yet available"
 # harnesses skip running lean-cc's code; any other failure to compile is a
 # failure.
 INTAKE_ONLY = "code generation for C is not implemented yet"
+# The exit status of both refusals (lean-cc's error exit).
+REFUSAL_EXIT = 1
 
 # The status of a command that could not be started at all (OSError):
 # never an exit status of the program, so it is never compared as one.
 LAUNCH_ERROR = "launch-error"
 
+# The code model of milestone 3 (docs/TESTING.md, *Code model*): non-PIC
+# objects in non-PIE executables. Every compile of the harnesses passes
+# CODE_MODEL_CC (the reference, the compiler under test, the runtime, the
+# sanitizer and init-guard builds) and every link CODE_MODEL_LD (gcc's
+# links and the compiler under test's own), whatever the host gcc's
+# default: a PIE-default gcc would otherwise reject the valid non-PIE
+# objects of the compiler under test (R_X86_64_32). PIE and PIC are later
+# code-model slices (PLAN.md), which add their own mode here.
+CODE_MODEL = "non-pie"
+CODE_MODEL_CC = ["-fno-pie"]
+CODE_MODEL_LD = ["-no-pie"]
+
 # The reference compiler of PLAN.md, Testing item 1.
-REFERENCE = ["gcc", "-O0"]
+REFERENCE = ["gcc", "-O0"] + CODE_MODEL_CC
 
 # Warnings that must not occur in a valid generated (or reduced) program;
 # they catch, for instance, a reducer deleting a return statement.
@@ -109,13 +123,16 @@ def probe_cut(cut, scratch):
     src = os.path.join(scratch, "probe.c")
     with open(src, "w") as f:
         f.write(PROBE_SRC)
-    st, out, err = run(cut + ["-c", src, "-o", os.path.join(scratch, "probe.o")], timeout=120)
+    st, out, err = run(cut + CODE_MODEL_CC + ["-c", src, "-o", os.path.join(scratch, "probe.o")], timeout=120)
     if st == 0 and os.path.exists(os.path.join(scratch, "probe.o")):
         return "ready", ""
     msg = err.decode(errors="replace").strip()
-    if st != LAUNCH_ERROR and NOT_YET_C in msg:
+    # A refusal is lean-cc's normal error exit (1) with its message: a
+    # crash or a timeout after the message is broken, never a reason to
+    # skip the compiler.
+    if st == REFUSAL_EXIT and NOT_YET_C in msg:
         return "not-yet", msg
-    if st != LAUNCH_ERROR and INTAKE_ONLY in msg:
+    if st == REFUSAL_EXIT and INTAKE_ONLY in msg:
         return "intake-only", msg
     return "broken", f"status {st}: {msg[:400]}"
 
@@ -228,11 +245,14 @@ def sanitizer_env():
     return env
 
 
-def sanitizer_report(status, stderr):
+def sanitizer_report(status, stderr, reserved_exit=True):
     """Did a sanitizer report an error? stderr is bytes or str. Independent
-    of whatever the program printed on stdout or how it exited otherwise."""
+    of whatever the program printed on stdout or how it exited otherwise.
+    With reserved_exit (generated programs, which never exit with
+    SANITIZER_EXIT), that status alone is a report; a corpus program may
+    exit with any status, so for it only the runtime's own text counts."""
     s = stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr
-    return status == SANITIZER_EXIT or any(m in s for m in SANITIZER_MARKERS)
+    return (reserved_exit and status == SANITIZER_EXIT) or any(m in s for m in SANITIZER_MARKERS)
 
 
 def reports_expected(name, status, stderr):

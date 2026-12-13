@@ -48,6 +48,22 @@ harness invokes it in two ways:
   program; the check's own ability to reject a bad image is tested with
   the check itself.
 
+### Code model
+
+Milestone 3's code model is non-PIC code in non-PIE executables, whatever
+the host gcc's default. Both harnesses pass `-fno-pie` to every compile
+(the reference, the compiler under test, `rt.c`, `probe.c` and the ABI
+support objects, the sanitizer and init-guard builds) and `-no-pie` to
+every link (gcc's links and the compiler under test's own delivery
+link): on a gcc that defaults to PIE, a PIE link would otherwise reject
+the compiler under test's valid non-PIE objects (`R_X86_64_32`
+relocations). The flags are `harness.CODE_MODEL_CC` and
+`harness.CODE_MODEL_LD`; the summaries record `"code_model": "non-pie"`.
+PIE and then PIC shared libraries are later code-model slices (PLAN.md,
+milestone 6), which will add their own mode here. The self-tests
+simulate a PIE-default gcc (a wrapper first on `PATH`) with a compiler
+under test that emits non-PIE code, which both harnesses must pass.
+
 `difftest.py probe` compiles a one-line program. It exits:
 - 0 if that works;
 - 3 if the compiler is `lean-cc` refusing C input with its milestone-1
@@ -58,6 +74,10 @@ harness invokes it in two ways:
   refused with "in the first slice, but code generation for C is not
   implemented yet" (`Driver/Main.lean`, milestone-3 intake);
 - 1 on anything else.
+
+A refusal counts only with `lean-cc`'s error exit (1) as well as the
+message: a crash, a timeout or another status after either message is
+exit 1, so a broken compiler is never skipped.
 
 The quick modes and the nightly job skip running the compiler under
 test's code *only* on exit 3 or 4. Once `lean-cc` accepts C, any failure
@@ -218,7 +238,9 @@ The checks below confirm this for every program tested.
    `invalid`, whatever it printed and however it exited: the runtimes
    are run with `exitcode=223` (a status no generated program has), and
    stderr is searched for their diagnostics (`runtime error:`,
-   `AddressSanitizer`, `MemorySanitizer`, `SUMMARY:` ...). A clean run
+   `AddressSanitizer`, `MemorySanitizer`, `SUMMARY:` ...). A corpus
+   program may exit 223 itself, so for corpora only the diagnostics
+   count. A clean run
    must also have a permitted observation. The builds are, in order of
    preference:
    - gcc ASan+UBSan, or clang ASan+UBSan if gcc's runtime is missing;
@@ -318,12 +340,19 @@ through the same steps as a generated program, with these differences:
   differ, and a conclusive interpreter verdict does not permit both, the
   program reads uninitialised storage, has no valid reference
   observation, and is `uninit-dependent` (reported, not a pass). A
-  program that varies from run to run is left to the comparisons.
+  program that varies from run to run is left to the comparisons. The
+  guard is evidence, not proof (two runs can agree by chance): it
+  replaces only the comparisons with gcc and the sanitizer builds, so a
+  failure of the compiler under test, a crash or a timeout on either
+  path, or a miss of the suite's oracle still fails.
   Without such a compiler the guard is off, with a notice;
 - a file whose object does not define `main` (checked with `nm`, not from
   the linker's messages) is `compile-only`: it passes if the compiler
   under test's output is an x86-64 ELF relocatable object that defines
-  the same external symbols as the reference's (else `cut-compile-fail`).
+  the same external symbols as the reference's, with the same kinds
+  (function, data object, ...) and bindings, and the same sizes for data
+  objects (from `readelf -s`; section placement and function sizes may
+  differ), else `cut-compile-fail`.
   A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
   permitted observations unknown, so a compiled program that runs
@@ -337,7 +366,10 @@ through the same steps as a generated program, with these differences:
   newer than the host gcc: exit 1 with an error diagnostic, not an
   internal compiler error) is `reference-rejects`: there is no reference
   observation, so it is reported, neither a pass nor a failure. A crash,
-  a timeout or a launch failure of the reference compiler is `invalid`. Files are
+  a timeout or a launch failure of the reference compiler is `invalid`,
+  and so is a compiler under test that crashed, timed out or could not
+  be started on the file (`cut-compile-fail`): a missing gcc oracle
+  prevents a comparison, not the report of a failure. Files are
   compiled in the default dialect; the frontend corpus's per-file dialect
   annotations are not used.
 
@@ -486,7 +518,10 @@ only if it was derived from a third-party program.
   view after each call (the result, the writes through pointers, the
   live values), then `abi_clobber`'s. `abi_clobber` itself reports its
   entry and argument (it calls `abi_clobber_entered` in `abi_rt.c`), so
-  a caller that replaces the call by its result fails. The runtime records them only while
+  a caller that replaces the call by its result fails. It also checks,
+  before it moves `%rsp`, that the stack was 16-byte aligned at the call
+  (`FAIL abi_clobber: stack misaligned on entry`), since the runtime it
+  calls might tolerate a misaligned stack. The runtime records them only while
   `abi_run` runs, and after it returns compares the recording with the
   generator's plan (tables in `probe.c`): every expected event, in order,
   with its expected value, and nothing more. So a caller that makes none
@@ -551,7 +586,11 @@ The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
 - the unit tests of `harness_test.py`, each a regression for a way the
   harnesses could pass without testing: empty seed ranges, launch
-  failures, the two lean-cc refusals and the slice-check probe, sanitizer
+  failures, the two lean-cc refusals (exit 1 with the message; a crash, a
+  timeout or another status after it is broken) and the slice-check
+  probe, a compiler-under-test crash on a file gcc rejects, the init guard
+  not hiding a crash, the kinds and data sizes of compile-only objects,
+  a corpus program exiting 223 under the sanitizers, sanitizer
   reports and the sanitizer probe (a timeout, a launch failure, a crash,
   a trap or a failing status without the expected diagnostic is not
   detection), interpreter replies (exit statuses 0..255, exact bytes),
@@ -600,6 +639,8 @@ by `tests/run.sh`) check:
   finds one on every seed. It must catch `stub-abi_run` (an `abi_run`
   that returns at once) and `skip-abi_clobber` (the call of `abi_clobber`
   replaced by a copy of its argument) on every seed, by the call-sequence
+  check, `misalign-abi_clobber` (that call made with `%rsp` 8 bytes off,
+  restored afterwards) on every seed, by the helper's own alignment
   check, and still run the callee probes with `ABI_SKIP_PROBES` exported.
   It
   must also catch a callee clobbering `%rbx`
@@ -633,12 +674,16 @@ by `tests/run.sh`) check:
   then crashes (every case `slice-check-error`, the run fails; likewise
   for `run`, which must not reduce them), with a diagnostic quoting a
   corpus file (only in `--raw-out`, never in the log or `--out`), on
-  c-testsuite when it has been fetched (CI fetches it; also with a
+  c-testsuite when its cache is present (CI fetches it; a present cache
+  that does not verify is a failure, not a skip, and the self-tests check
+  this on a copy with a changed `.expected`; also with a
   manifest whose checksum is wrong, which must be refused; with a
   manifest that does not exclude the unlicensed `00001.c`, refused; and
   from an alternate `$BENCH_CACHE`, whose files must be the ones run),
   and on the frontend corpus when lean-c-frontend is a dependency (also
   with a wrong recorded checksum, refused);
+- the code model: with a simulated PIE-default gcc, a compiler under test
+  that emits non-PIE code passes both harnesses (*Code model*);
 - a configured `$INTERP_UNDER_TEST` stays out of the self-tests, which
   assume a two-way comparison or bring their own stand-in; it applies to
   the runs of the compiler under test;
@@ -678,9 +723,14 @@ step (`$RUNNER_TEMP` into `$GITHUB_ENV`): the `runner` context is not
 available in job-level `env`, and a workflow that uses it there is
 rejected before any job starts. `tests/run.sh` runs
 `tests/workflow_check.py` on both workflows, which checks the contexts
-of workflow- and job-level `env` and runs `actionlint` (with
-`.github/actionlint.yaml`, which names the self-hosted `bench-pinned`
-label) when it is installed.
+of workflow- and job-level `env`, each scope with its own allowlist
+(workflow-level `env` has no `matrix`, `needs` or `strategy`), and runs
+`actionlint` (with `.github/actionlint.yaml`, which names the
+self-hosted `bench-pinned` label). In CI actionlint is mandatory: the
+`ci.yml` job fetches the release pinned in `tests/MANIFEST`
+(`[actionlint]`, v1.7.12, archive and binary checksums; `bench/fetch.sh
+actionlint`) and runs `tests/run.sh` with `REQUIRE_ACTIONLINT=1`, under
+which a missing actionlint fails. Elsewhere it runs if installed.
 
 ## Exit criteria for milestone 3
 

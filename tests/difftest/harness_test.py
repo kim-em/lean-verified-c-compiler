@@ -305,6 +305,71 @@ def run(d):
       "SOURCE_LINE" not in red and "PROGRAM_OUTPUT" not in red and '"reference does not compile"' in red
       and '"ref": 0' in red)
 
+    # --- The compiler-under-test probe: a refusal is exit 1 with the message.
+    for body, want, what in (
+            (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nexit 1\n', "not-yet", "the milestone-1 refusal is not-yet"),
+            (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nkill -SEGV $$\n', "broken",
+             "a crash after the milestone-1 message is broken"),
+            (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nexit 1\n', "intake-only", "the milestone-3 refusal is intake-only"),
+            (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nsleep 200\n', "broken",
+             "a timeout after the milestone-3 message is broken"),
+            (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nexit 2\n', "broken",
+             "another exit status after the milestone-3 message is broken")):
+        cc = script(d, f"probe-cc-{len(body)}", body)
+        saved_run = harness.run
+        try:
+            harness.run = lambda argv, timeout=None, **k: saved_run(argv, timeout=min(timeout or 3, 3), **k)
+            got = harness.probe_cut([cc], d)[0]
+        finally:
+            harness.run = saved_run
+        t(f"compiler probe: {what}", got == want)
+
+    # --- A compiler-under-test crash is kept when gcc rejects the file.
+    crashcc = script(d, "crashcc", "kill -SEGV $$\n")
+    cfgk = difftest.Config([crashcc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    t("corpus: a crash of the compiler under test on a file gcc rejects is a failure, not reference-rejects",
+      difftest.classify(os.path.join(d, "rej.c"), cfgk, os.path.join(d, "w-rejk"))["class"] == "cut-compile-fail")
+
+    # --- The init guard does not hide a crash of the compiler under test.
+    if guard:
+        un = wfile("un.c", "int main(void) { int x; int y = 0; if (y) { x = 1; } return x == 0; }\n")
+        wfile("v-ok.c", "int main(void) { return 0; }\n")
+        crdel = script(d, "crdel", pick_o + f'case " $* " in *" -c "*) exec gcc -O0 -c {d}/v-ok.c -o "$o";; '
+                       f'*) exec gcc -O0 {d}/v-del.c -o "$o";; esac\n')
+        cfgu = difftest.Config([crdel], frozenset(), "small", 10, [], None, d, runtime="none", deliver=True,
+                               init_guard=guard)
+        r = difftest.classify(un, cfgu, os.path.join(d, "w-un"))
+        t("corpus: a delivered program that crashes fails even when the init guard sees an uninitialised read",
+          r["class"] == "disagree")
+
+    # --- Compile-only objects: symbol kinds and data sizes.
+    wfile("v-int.c", "int twice = 3;\n")
+    kindcc = script(d, "kindcc", pick_o + f'exec gcc -O0 -c {d}/v-int.c -o "$o"\n')
+    cfgk2 = difftest.Config([kindcc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    t("corpus: an object defining a function's name as data is not a compile-only pass",
+      difftest.classify(lib, cfgk2, os.path.join(d, "w-kind"))["class"] == "cut-compile-fail")
+    tab = wfile("tab.c", "int tab[4] = {1, 2, 3, 4};\n")
+    wfile("v-tab.c", "int tab[2] = {1, 2};\n")
+    sizecc = script(d, "sizecc", pick_o + f'exec gcc -O0 -c {d}/v-tab.c -o "$o"\n')
+    cfgk3 = difftest.Config([sizecc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    t("corpus: an object whose data object has another size is not a compile-only pass",
+      difftest.classify(tab, cfgk3, os.path.join(d, "w-size"))["class"] == "cut-compile-fail")
+    t("corpus: the same data object from gcc -O2 is a compile-only pass",
+      difftest.classify(tab, difftest.Config(["gcc", "-O2"], frozenset(), "small", 10, [], None, d, runtime="none",
+                                             deliver=False), os.path.join(d, "w-size2"))["class"] == "compile-only")
+
+    # --- Exit 223 is reserved only in generated programs.
+    t("sanitizer report: exit 223 alone is not a report for a corpus program",
+      not harness.sanitizer_report(harness.SANITIZER_EXIT, b"", reserved_exit=False))
+    sans = harness.detect_sanitizers()
+    if sans:
+        e223 = wfile("e223.c", "int main(void) { return 223; }\n")
+        cfgz = difftest.Config(["gcc"], frozenset(), "small", 10, sans, None, d, runtime="none", deliver=True)
+        t("corpus: a clean program exiting 223 agrees under the sanitizer builds",
+          difftest.classify(e223, cfgz, os.path.join(d, "w-223"))["class"] == "agree")
+    else:
+        print("SKIP difftest unit: exit 223 under the sanitizer builds (no sanitizer here)")
+
     # --- Slice diagnostics: paths with spaces; the probe's rejection rule.
     sp = wfile("has space.c", "int f(int x) { return x; }\n")
     chk = script(d, "chk-space", 'echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nexit 1\n')

@@ -69,6 +69,21 @@ done
 if abi run --seeds "$SEEDS" --cc gcc --out "$out/gcc" $SL > "$out/gcc.log" 2>&1; then pass "gcc vs gcc: $nseeds seeds, all four combinations and the delivery path"
 else fail "gcc vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/gcc.log" | head -3)"; fi
 
+# --- The code model (docs/TESTING.md, *Code model*): non-PIE, whatever
+#     the host gcc's default. A gcc that defaults to PIE is simulated (a
+#     wrapper first on PATH adding -pie -fpie, which later flags override),
+#     with a compiler under test that emits non-PIE code (absolute
+#     relocations, R_X86_64_32): the harness must link it with -no-pie.
+piedir="$out/pie-gcc"; mkdir -p "$piedir"
+realgcc=$(command -v gcc)
+printf '#!/bin/sh\n# Copyright (c) 2026 Lean FRO, LLC.\nexec %s -pie -fpie "$@"\n' "$realgcc" > "$piedir/gcc"
+nopie="$piedir/nopie-cc"
+printf '#!/bin/sh\n# Copyright (c) 2026 Lean FRO, LLC.\nexec gcc "$@" -fno-pie\n' > "$nopie"
+chmod +x "$piedir/gcc" "$nopie"
+if PATH="$piedir:$PATH" abi run --seeds 0:20 --cc "$nopie" --out "$out/pie" > "$out/pie.log" 2>&1
+then pass "a non-PIE compiler under test passes with a PIE-default gcc (links are -no-pie, compiles -fno-pie)"
+else fail "non-PIE objects with a PIE-default gcc: $(grep -m1 -E 'R_X86_64|FAIL|failing' "$out/pie.log")"; fi
+
 # --- Injected faults are detected.
 if abi run --seeds "$SEEDS" --cc "$fcc --fault=none" --out "$out/none" > "$out/none.log" 2>&1; then pass "fault wrapper without a fault passes"
 else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$out/none.log" | head -2)"; fi
@@ -114,6 +129,16 @@ abi run --seeds "$SEEDS" --cc "$fcc --fault=skip-abi_clobber" --out "$out/skipcl
 n=$(nfailing "$out/skipclob")
 if [ "$rc" -eq 1 ] && [ "$n" -eq "$nseeds" ]; then pass "fault skip-abi_clobber detected ($n of $nseeds seeds fail)"
 else fail "fault skip-abi_clobber not detected on every seed (exit $rc, $n failing seeds)"; fi
+# A call of abi_clobber with a misaligned stack (restored afterwards): the
+# helper checks %rsp on entry.
+if abi one --seed 5 --caller "$fcc --fault=misalign-abi_clobber" --callee "gcc -O2" > "$out/misclob.log" 2>&1; then
+  fail "a misaligned call of abi_clobber passes"
+elif grep -q "abi_clobber: stack misaligned on entry" "$out/misclob.log"; then pass "a misaligned call of abi_clobber is caught by the helper's own check"
+else fail "a misaligned call of abi_clobber: $(head -3 "$out/misclob.log")"; fi
+abi run --seeds "$SEEDS" --cc "$fcc --fault=misalign-abi_clobber" --out "$out/misclob" > "$out/misclob-run.log" 2>&1; rc=$?
+n=$(nfailing "$out/misclob")
+if [ "$rc" -eq 1 ] && [ "$n" -eq "$nseeds" ]; then pass "fault misalign-abi_clobber detected ($n of $nseeds seeds fail)"
+else fail "fault misalign-abi_clobber not detected on every seed (exit $rc, $n failing seeds)"; fi
 # ABI_SKIP_PROBES (for `one --skip-probes`) exported in the shell does not
 # reach a full run: the standalone probes of the callees still report.
 ABI_SKIP_PROBES=1 abi run --seeds 0:5 --cc "$fcc --fault=clobber-rbx" --out "$out/skipenv" > "$out/skipenv.log" 2>&1; rc=$?

@@ -100,7 +100,8 @@ class Config:
                 "size": self.size, "timeout": self.timeout,
                 "sanitizers": self.sanitizers, "interp": self.interp,
                 "slice_check": self.slice_argv, "runtime": self.runtime,
-                "deliver": self.deliver, "init_guard": self.init_guard, "reference": harness.REFERENCE}
+                "deliver": self.deliver, "init_guard": self.init_guard, "reference": harness.REFERENCE,
+                "code_model": harness.CODE_MODEL}
 
     @staticmethod
     def from_json(d, scratch):
@@ -158,11 +159,23 @@ def defines_main(obj):
 
 
 def global_defs(obj):
-    """The names of the external symbols an object defines."""
-    st, out, _ = harness.run(["nm", "-P", "-g", "--defined-only", obj], timeout=60)
+    """The external symbols an object defines: name -> (kind, binding,
+    size), from readelf's symbol table. kind is FUNC, OBJECT, ... ; the
+    size is kept for data objects only (a function's byte size, and any
+    symbol's section, are the compiler's choice)."""
+    st, out, _ = harness.run(["readelf", "-s", "-W", obj], timeout=60)
     if st != 0:
         return None
-    return {ln.split()[0] for ln in out.decode(errors="replace").splitlines() if ln.split()}
+    defs = {}
+    for ln in out.decode(errors="replace").splitlines():
+        f = ln.split()
+        # Num: Value Size Type Bind Vis Ndx Name
+        if len(f) < 8 or not f[0].endswith(":") or f[4] not in ("GLOBAL", "WEAK") or f[6] == "UND":
+            continue
+        kind = f[3]
+        size = int(f[2], 0) if kind == "OBJECT" else None
+        defs[f[7]] = (kind, f[4], size)
+    return defs
 
 
 def object_problem(obj, ref_obj):
@@ -181,8 +194,9 @@ def object_problem(obj, ref_obj):
     if got is None:
         return "nm cannot read the output"
     if want is not None and got != want:
-        return (f"the object's external definitions differ from the reference's (missing: "
-                f"{sorted(want - got)[:10]}, extra: {sorted(got - want)[:10]})")
+        diff = sorted(n for n in set(got) | set(want) if got.get(n) != want.get(n))[:10]
+        return ("the object's external definitions differ from the reference's (name: tested, reference): "
+                + ", ".join(f"{n}: {got.get(n)}, {want.get(n)}" for n in diff))
     return None
 
 
@@ -287,7 +301,7 @@ def classify(src, cfg, work, want=None, oracle=None):
     # The compiler under test first: when reducing a disagreement, most
     # candidates either break it or compile, and these steps are cheap.
     cut_o = os.path.join(work, "cut.o")
-    st, _, err = harness.run(cfg.cut + ["-c", src, "-o", cut_o], timeout=max(120, cfg.timeout))
+    st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + ["-c", src, "-o", cut_o], timeout=max(120, cfg.timeout))
     cut_compiled = st == 0 and os.path.exists(cut_o)
     if not cut_compiled:
         res["cut_compile"] = {"status": st, "stderr": harness.decode(err)}
@@ -307,6 +321,12 @@ def classify(src, cfg, work, want=None, oracle=None):
     ref_o, ref_exe = os.path.join(work, "ref.o"), os.path.join(work, "ref")
     st, _, err = harness.run(harness.REFERENCE + harness.REF_WERROR + ["-c", src, "-o", ref_o], timeout=120)
     if st != 0:
+        # No reference observation prevents a comparison, not the report
+        # of a failure seen independently: a compiler under test that
+        # crashed, timed out or could not be started fails regardless.
+        cc = res.get("cut_compile")
+        if cc and cc["status"] != harness.REFUSAL_EXIT:
+            return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}", **res}
         if cfg.runtime == "none" and harness.is_rejection(st, err) and b"internal compiler error" not in err:
             # A corpus file that the frontend accepts but the host gcc
             # rejects (a GNU extension newer than this gcc, say): there is
@@ -326,7 +346,7 @@ def classify(src, cfg, work, want=None, oracle=None):
         if bad:
             return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, **res}
         return {"class": "compile-only", **res}
-    st, _, err = harness.run(["gcc", ref_o] + rt_objs + ["-o", ref_exe], timeout=120)
+    st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [ref_o] + rt_objs + ["-o", ref_exe], timeout=120)
     if st != 0:
         return {"class": "invalid", "why": "reference does not link: " + harness.decode(err)}
     ref = observe(ref_exe, cfg.timeout, merge=merge)
@@ -342,7 +362,7 @@ def classify(src, cfg, work, want=None, oracle=None):
     cut = cut_del = None
     if cut_compiled:
         cut_exe = os.path.join(work, "cut")
-        st, _, err = harness.run(["gcc", cut_o] + rt_objs + ["-o", cut_exe], timeout=120)
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [cut_o] + rt_objs + ["-o", cut_exe], timeout=120)
         if st != 0:
             res["cut_link"] = {"status": st, "stderr": harness.decode(err)}
             if want not in (None, "cut-link-fail"):
@@ -356,7 +376,8 @@ def classify(src, cfg, work, want=None, oracle=None):
         # the gcc-built runtime object), so its linked-image check runs.
         if cfg.deliver:
             del_exe = os.path.join(work, "cut-delivered")
-            st, _, err = harness.run(cfg.cut + [src] + rt_objs + ["-o", del_exe], timeout=max(120, cfg.timeout))
+            st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [src] + rt_objs
+                                     + ["-o", del_exe], timeout=max(120, cfg.timeout))
             if st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
@@ -391,14 +412,18 @@ def classify(src, cfg, work, want=None, oracle=None):
     # depends on the contents of uninitialised automatic storage has no
     # valid reference observation. Only a difference that is repeatable
     # (each build run twice, the same each time) and not permitted by a
-    # conclusive verdict counts; run-to-run variation is left to the
-    # comparisons below.
+    # conclusive verdict counts. It is evidence, not proof (two runs can
+    # agree by chance), so it only replaces the comparisons with gcc (and
+    # the sanitizer builds, whose observations are compared too): a
+    # failure of the compiler under test, a crash or a timeout of either
+    # path, or a miss of the suite's oracle still fails.
+    uninit = None
     if cfg.init_guard and cfg.runtime == "none":
         obs, repeatable = [], True
         for init in ("pattern", "zero"):
             exe = os.path.join(work, "init-" + init)
-            st, _, err = harness.run(cfg.init_guard + [f"-ftrivial-auto-var-init={init}", "-w", src, "-o", exe],
-                                     timeout=120)
+            st, _, err = harness.run(cfg.init_guard + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD
+                                     + [f"-ftrivial-auto-var-init={init}", "-w", src, "-o", exe], timeout=120)
             if st != 0:
                 return {"class": "invalid", "why": f"init guard ({init}) build fails: " + harness.decode(err), **res}
             pair = [observe(exe, cfg.timeout, merge=merge) for _ in range(2)]
@@ -409,23 +434,27 @@ def classify(src, cfg, work, want=None, oracle=None):
             repeatable = repeatable and same(pair[0], pair[1])
             obs.append(pair[0])
         if repeatable and not same(obs[0], obs[1]) and not (conclusive and all(permitted(o) for o in obs)):
-            return {"class": "uninit-dependent", "why": "behaviour differs between -ftrivial-auto-var-init=pattern "
-                    "and =zero (each repeatable), so it reads uninitialised storage", **res}
+            uninit = ("behaviour differs between -ftrivial-auto-var-init=pattern and =zero (each repeatable), "
+                      "so it reads uninitialised storage")
     if want == "disagree" and all(o is None or permitted(o) and runs_normally(o) and oracle_ok(o, oracle)
                                   for o in (cut, cut_del)):
         return {"class": "uninteresting"}
     # Sanitizer builds of the program and its runtime: each must run
     # without any sanitizer report (whatever it printed and however it
     # exited), and with a permitted observation.
-    for name, argv in cfg.sanitizers:
+    for name, argv in ([] if uninit else cfg.sanitizers):
         exe = os.path.join(work, "san-" + name)
-        st, _, err = harness.run(argv + ["-w", src] + cfg.runtime_srcs() + ["-o", exe], timeout=180)
+        st, _, err = harness.run(argv + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + ["-w", src]
+                                 + cfg.runtime_srcs() + ["-o", exe], timeout=180)
         if st != 0:
             return {"class": "invalid", "why": f"{name} build fails: " + harness.decode(err)}
         o = observe(exe, cfg.timeout * 4, env=harness.sanitizer_env(), merge=merge)
         if o["status"] == harness.LAUNCH_ERROR:
             return {"class": "launch-fail", "why": f"{name} build could not be started: " + harness.decode(o["stderr"])}
-        if harness.sanitizer_report(o["status"], o["stderr"] + (o["stdout"] if merge else b"")):
+        # SANITIZER_EXIT is reserved only in generated programs; a corpus
+        # program may exit with it, so there only the report text counts.
+        if harness.sanitizer_report(o["status"], o["stderr"] + (o["stdout"] if merge else b""),
+                                    reserved_exit=cfg.runtime == "gen"):
             return {"class": "invalid", "why": f"{name} reports an error (status {o['status']}): "
                     + harness.decode(o["stderr"] + (o["stdout"] if merge else b""), 2000)}
         if strict and not permitted(o) or not runs_normally(o) or not oracle_ok(o, oracle):
@@ -447,6 +476,8 @@ def classify(src, cfg, work, want=None, oracle=None):
         if not oracle_ok(o, oracle):
             return {"class": "disagree", "why": f"{what} program fails the suite's own oracle (exit status 0 and "
                     "the expected output)", **res}
+    if uninit:
+        return {"class": "uninit-dependent", "why": uninit, **res}
     for what, o in paths:
         if not permitted(o) and not strict:
             return {"class": "interp-inconclusive", "why": f"{what} program differs from gcc, and the "

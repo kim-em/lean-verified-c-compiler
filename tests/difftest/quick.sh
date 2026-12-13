@@ -233,6 +233,21 @@ if echo "$sans" | grep -q msan; then
   else fail "DIFFTEST_SANITIZERS=clang-msan gives '$only'"; fi
 fi
 
+# --- The code model (docs/TESTING.md, *Code model*): non-PIE, whatever
+#     the host gcc's default. A gcc that defaults to PIE is simulated (a
+#     wrapper first on PATH adding -pie -fpie, which later flags override),
+#     with a compiler under test that emits non-PIE code (absolute
+#     relocations, R_X86_64_32): the harness must link it with -no-pie.
+piedir="$out/pie-gcc"; mkdir -p "$piedir"
+realgcc=$(command -v gcc)
+printf '#!/bin/sh\n# Copyright (c) 2026 Lean FRO, LLC.\nexec %s -pie -fpie "$@"\n' "$realgcc" > "$piedir/gcc"
+nopie="$piedir/nopie-cc"
+printf '#!/bin/sh\n# Copyright (c) 2026 Lean FRO, LLC.\nexec gcc "$@" -fno-pie\n' > "$nopie"
+chmod +x "$piedir/gcc" "$nopie"
+if PATH="$piedir:$PATH" dt run --seeds 0:20 --size small --sanitize off --cc "$nopie" --out "$out/pie" > "$out/pie.log" 2>&1
+then pass "a non-PIE compiler under test passes with a PIE-default gcc (links are -no-pie, compiles -fno-pie)"
+else fail "non-PIE objects with a PIE-default gcc: $(grep -m1 -E 'R_X86_64|FAIL|failing' "$out/pie.log")"; fi
+
 # --- Corpora. A local corpus: two in-slice programs (one with its suite's
 #     expected output), one in-slice file with no main (compile-only), one
 #     outside the slice; and a corpus whose expected output is wrong.
@@ -318,7 +333,17 @@ if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('cut-compile-fail') == 1" \
    && ! grep -rq quoted_marker_7f3a "$d" "$d.log" && grep -rq quoted_marker_7f3a "$out/corpus-quote-raw"
 then pass "corpus mode: diagnostics quoting a corpus file stay in --raw-out, out of the log and the exported results"
 else fail "corpus mode: a quoted source line is exported (exit $rc)"; fi
-if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
+# The c-testsuite cache: absent (skipped), or present and verified; a
+# present cache that does not verify is a failure, never a skip.
+cts_state() { # CACHE-ROOT: prints absent, ok or bad
+  if [ ! -e "$1/c-testsuite" ]; then echo absent
+  elif BENCH_CACHE="$1" "$root/bench/fetch.sh" --verify-only c-testsuite > /dev/null 2>&1; then echo ok
+  else echo bad; fi
+}
+cts=$(cts_state "${BENCH_CACHE:-$root/.cache/bench}")
+if [ "$cts" = bad ]; then
+  fail "the c-testsuite cache is present but does not verify against tests/MANIFEST (bench/fetch.sh --verify-only c-testsuite)"
+elif [ "$cts" = ok ]; then
   # The pin is verified when the corpus is opened: a manifest whose
   # checksum differs from the cached tree is refused.
   sed 's/^\(fetch: \)010008bf/\1110008bf/' "$root/tests/MANIFEST" > "$out/MANIFEST-bad"
@@ -335,6 +360,16 @@ if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
   # The cases run come from the tree that was verified ($BENCH_CACHE).
   alt="$out/altcache"; rm -rf "$alt"; mkdir -p "$alt"
   cp -a "${BENCH_CACHE:-$root/.cache/bench}/c-testsuite" "$alt/"
+  # The state check itself: a changed .expected in a present cache is
+  # "bad", an empty cache root "absent".
+  cp -a "$alt" "$alt-bad"
+  f=$(ls "$alt-bad"/c-testsuite/unpacked/c-testsuite-*/tests/single-exec/00107.c.expected)
+  printf 'changed\n' >> "$f"
+  mkdir -p "$alt-empty"
+  if [ "$(cts_state "$alt-bad")" = bad ] && [ "$(cts_state "$alt-empty")" = absent ] && [ "$(cts_state "$alt")" = ok ]
+  then pass "a present c-testsuite cache that does not verify fails (not skipped); an absent one is skipped"
+  else fail "c-testsuite cache states: $(cts_state "$alt-bad") / $(cts_state "$alt-empty") / $(cts_state "$alt")"; fi
+  rm -rf "$alt-bad" "$alt-empty"
   d="$out/cts-alt"
   if BENCH_CACHE="$alt" dt corpus --c-testsuite --cc gcc --out "$d" --sanitize off --no-init-guard $SL > "$d.log" 2>&1 \
      && summary "$d" "d['selected'] and all(s['path'].startswith('$alt/') for s in d['selected'])"

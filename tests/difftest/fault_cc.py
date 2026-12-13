@@ -26,6 +26,9 @@ It runs `gcc -O0 -S`, rewrites the assembly, then assembles it. Modes:
   skip-abi_clobber  the call of abi_clobber (the ABI tests' hand-written
                   helper) becomes a copy of its argument into %eax, so the
                   result is right but the helper never runs
+  misalign-abi_clobber  the call of abi_clobber is made with %rsp 8 bytes
+                  off (restored afterwards), so only the helper's own
+                  alignment check can see it
   refuse          compilation fails (exit 1)
 --fault-in=compile|link|both (default both) applies the fault only to
 `-c`, only to the link mode, or to both: `--fault-in=link` is a compiler
@@ -79,6 +82,9 @@ def rewrite(mode, text):
         if mode == "skip-abi_clobber" and re.match(r"^\tcall\tabi_clobber(@PLT)?$", line):
             out[-1] = "\tmovl\t%edi, %eax"
             n += 1
+        if mode == "misalign-abi_clobber" and re.match(r"^\tcall\tabi_clobber(@PLT)?$", line):
+            out[-1:] = ["\tsubq\t$8, %rsp", line, "\taddq\t$8, %rsp"]
+            n += 1
         if mode == "misalign-stack" and line.strip() == "movq\t%rsp, %rbp":
             out.append("\tsubq\t$8, %rsp")
             n += 1
@@ -99,7 +105,7 @@ def main(argv):
     if where not in ("compile", "link", "both"):
         print("fault_cc: --fault-in must be compile, link or both", file=sys.stderr)
         return 2
-    modes = ["none", "clobber-rbx", "misalign-stack", "stub-abi_run", "skip-abi_clobber", "refuse"] + list(SUBST)
+    modes = ["none", "clobber-rbx", "misalign-stack", "stub-abi_run", "skip-abi_clobber", "misalign-abi_clobber", "refuse"] + list(SUBST)
     if mode not in modes:
         print(f"fault_cc: --fault=MODE required, one of {', '.join(modes)}", file=sys.stderr)
         return 2
@@ -124,7 +130,9 @@ def main(argv):
                 link.append(o)
             elif not a.startswith("-"):
                 link.append(a)
-        return subprocess.run(["gcc"] + link + ["-o", out]).returncode
+        # The link flags that select the code model are kept.
+        model = [a for a in flags if a in ("-no-pie", "-pie", "-static")]
+        return subprocess.run(["gcc"] + model + link + ["-o", out]).returncode
 
 
 def compile_one(mode, args, out, d):

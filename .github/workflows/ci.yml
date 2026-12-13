@@ -44,8 +44,17 @@ jobs:
       - name: Fetch c-testsuite
         run: bench/fetch.sh c-testsuite
 
+      # actionlint (tests/MANIFEST, kind tool), at its pinned release and
+      # checksum: tests/run.sh's workflow check requires it here
+      # (REQUIRE_ACTIONLINT), so CI never falls back to the context check
+      # alone.
+      - name: Fetch actionlint
+        run: bench/fetch.sh actionlint
+
       - name: Test suite
-        run: tests/run.sh
+        run: |
+          export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
+          REQUIRE_ACTIONLINT=1 tests/run.sh
 
       - name: Audit for forbidden constructs
         run: |

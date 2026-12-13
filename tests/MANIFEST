@@ -177,6 +177,20 @@ note: Provenance: Cerberus is run as a black-box binary only. No other file of i
 fetch: 34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb LICENSE https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/LICENSE
 fetch: 4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09 THIRD_PARTY_FILES.md https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/THIRD_PARTY_FILES.md
 
+[actionlint]
+kind: tool
+upstream: https://github.com/rhysd/actionlint
+revision: v1.7.12 (release; tag commit 914e7df21a07ef503a81201c76d2b11c789d3fca), the linux_amd64 binary
+licence: MIT
+licence-evidence: LICENSE.txt in the release archive ("the MIT License / Copyright (c) 2021 rhysd" and the MIT permission notice), read by hand; its sha256 is recorded below
+redistributed: nothing; CI downloads the release archive at test time ("bench/fetch.sh actionlint") and runs the binary on this repository's workflows only
+used-by: tests/workflow_check.py (run by tests/run.sh; .github/workflows/ci.yml sets REQUIRE_ACTIONLINT=1, so a missing actionlint fails CI)
+note: The archive's checksum equals the one upstream publishes for it in actionlint_1.7.12_checksums.txt of the same release.
+fetch: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint_1.7.12_linux_amd64.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+unpack: actionlint_1.7.12_linux_amd64.tar.gz
+select: 03a26b06d224380a02bf100e05fff3b2dfc71b14d4e2fa685ec9963a87563c22 LICENSE.txt
+select: c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4 actionlint
+
 [c-testsuite]
 kind: tool
 upstream: https://github.com/c-testsuite/c-testsuite

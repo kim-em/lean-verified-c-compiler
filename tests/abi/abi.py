@@ -106,14 +106,15 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
         src = os.path.join(work, unit + ".c")
         for who, argv in (("cut", cut), ("gcc", ["gcc"] + gflags)):
             o = os.path.join(work, f"{unit}-{who}.o")
-            st, _, err = harness.run(argv + ["-c", src, "-o", o], timeout=300)
+            st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
             if st != 0 or not os.path.exists(o):
                 res.setdefault("compile_failures", {})[f"{unit}-{who}"] = harness.decode(err, 2000)
                 failed = True
             else:
                 objs[(unit, who)] = o
     probe_o = os.path.join(work, "probe.o")
-    st, _, err = harness.run(["gcc", "-O2", "-c", os.path.join(work, "probe.c"), "-o", probe_o], timeout=300)
+    st, _, err = harness.run(["gcc", "-O2"] + harness.CODE_MODEL_CC + ["-c", os.path.join(work, "probe.c"), "-o", probe_o],
+                             timeout=300)
     if st != 0:
         res["invalid"] = "probe.c does not compile: " + harness.decode(err)
         failed = True
@@ -124,7 +125,7 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
             failed = True
             continue
         exe = os.path.join(work, key)
-        st, _, err = harness.run(["gcc", objs[("caller", cr)], objs[("callee", ce)], probe_o] + support
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [objs[("caller", cr)], objs[("callee", ce)], probe_o] + support
                                  + ["-o", exe], timeout=300)
         if st != 0:
             res["combos"][key] = {"status": "link failure", "stderr": harness.decode(err, 2000)}
@@ -137,7 +138,8 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
     # links them itself, with the gcc-built probe and support objects.
     if deliver and "invalid" not in res:
         exe = os.path.join(work, DELIVERED)
-        st, _, err = harness.run(cut + [os.path.join(work, "caller.c"), os.path.join(work, "callee.c"), probe_o]
+        st, _, err = harness.run(cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD
+                                 + [os.path.join(work, "caller.c"), os.path.join(work, "callee.c"), probe_o]
                                  + support + ["-o", exe], timeout=300)
         if st != 0 or not os.path.exists(exe):
             res["combos"][DELIVERED] = {"status": "delivery failure", "stderr": harness.decode(err, 2000)}
@@ -190,7 +192,7 @@ def cmd_run(a):
         support = []
         for src in (ABI_RT, ABI_ASM):
             o = os.path.join(scratch, os.path.basename(src) + ".o")
-            st, _, err = harness.run(["gcc", "-O0", "-c", src, "-o", o], timeout=120)
+            st, _, err = harness.run(["gcc", "-O0"] + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=120)
             if st != 0:
                 print("abi: cannot build " + src + ": " + harness.decode(err), file=sys.stderr)
                 return 2
@@ -229,6 +231,7 @@ def cmd_run(a):
                    "seeds": [seeds.start, seeds.stop], "cut": cut, "passed": n_ok, "failed": n_fail,
                    "invalid": n_invalid, "combinations_run": combos, "check_sites": sites,
                    "slice_check": "frontend" if sl else "lexical", "delivery_path": deliver,
+                   "code_model": harness.CODE_MODEL,
                    "failed_seeds": failed_seeds, "seconds": round(time.time() - t0, 1)}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
@@ -278,15 +281,15 @@ def cmd_one(a):
         objs = []
         for unit, cc in (("caller", a.caller), ("callee", a.callee)):
             o = os.path.join(scratch, unit + ".o")
-            st, _, err = harness.run(harness.shlex.split(cc) + ["-c", os.path.join(scratch, unit + ".c"), "-o", o],
-                                     timeout=300)
+            st, _, err = harness.run(harness.shlex.split(cc) + harness.CODE_MODEL_CC + ["-c", os.path.join(scratch, unit + ".c"),
+                                     "-o", o], timeout=300)
             if st != 0:
                 print(f"abi: {unit}.c does not compile with {cc}: " + harness.decode(err), file=sys.stderr)
                 return 2
             objs.append(o)
         exe = os.path.join(scratch, "x")
-        st, _, err = harness.run(["gcc", "-O2", os.path.join(scratch, "probe.c"), ABI_RT, ABI_ASM] + objs
-                                 + ["-o", exe], timeout=300)
+        st, _, err = harness.run(["gcc", "-O2"] + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [os.path.join(scratch, "probe.c"), ABI_RT, ABI_ASM]
+                                 + objs + ["-o", exe], timeout=300)
         if st != 0:
             print("abi: link failure: " + harness.decode(err), file=sys.stderr)
             return 2
@@ -298,6 +301,10 @@ def cmd_one(a):
         for d in sorted({meta["sites"][int(x)] for x in re.findall(r"site (\d+)", text)
                          if int(x) < len(meta["sites"])}):
             print(d)
+        # The runtime's other failures (misaligned calls), verbatim.
+        for ln in text.splitlines():
+            if ln.startswith("FAIL ") and not ln.startswith("FAIL site "):
+                print(ln)
         return 0 if st == 0 and text.rstrip().endswith("abi: 0 failures") else 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

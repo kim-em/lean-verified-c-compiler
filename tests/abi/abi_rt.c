@@ -36,6 +36,7 @@ int abi_failures;
 int abi_align_bad;
 int abi_align_site = -1;
 int abi_probe_bad;
+int abi_clobber_misaligned; /* set by abi_clobber (abi_asm.S) */
 
 static unsigned abi_salt;
 
@@ -108,6 +109,9 @@ int main(void) {
   if (abi_align_bad) {
     printf("FAIL misaligned stack in %d calls; last at site %d\n", abi_align_bad, abi_align_site);
   }
-  printf("abi: %d failures\n", abi_failures + abi_align_bad);
-  return abi_failures || abi_align_bad ? 1 : 0;
+  if (abi_clobber_misaligned) {
+    printf("FAIL abi_clobber: stack misaligned on entry in %d calls\n", abi_clobber_misaligned);
+  }
+  printf("abi: %d failures\n", abi_failures + abi_align_bad + abi_clobber_misaligned);
+  return abi_failures || abi_align_bad || abi_clobber_misaligned ? 1 : 0;
 }
