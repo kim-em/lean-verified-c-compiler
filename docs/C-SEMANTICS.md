@@ -77,6 +77,16 @@ subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
 
+The intake also rejects a function declared with internal linkage
+(`static`) and never defined in its unit (`slice1.static`,
+`Slice1.checkStaticDecl`), whether or not it is used. C17 6.9p3 makes a
+used one a constraint violation and an unused one is pointless; the
+back end's symbol placement has no case for an internal symbol without
+a definition. The check runs on the unit the intake keeps, after an
+unused header definition is pruned; since the frontend records one
+declaration per symbol, merged with its definition, a static prototype
+whose definition was pruned goes with it.
+
 TODO (later slices): structs and unions, bit-fields, `switch`/`goto`,
 floating point, varargs, volatile, string literals, compound literals,
 statement expressions, builtins, TLS, atomics.

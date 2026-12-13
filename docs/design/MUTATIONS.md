@@ -1424,6 +1424,7 @@ The loader assumption's stack alignment (`X64.Loaded.stackAlign`,
 |---|---|---|---|---|
 | `loaded-top-align8` | Target/X64 | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
 | `loaded-lo-align8` | Target/X64 | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
+
 ### Integration round 3: the sections' alignment
 
 Emission records each section's alignment (`secAlign`, the largest
@@ -1456,3 +1457,12 @@ declaration.
 |---|---|---|---|---|
 | `extof-unused` | Target/Open | extOf: an unused declaration is intercepted | Target/OpenTests `iface_two_units` | not measured |
 | `extof-arity` | Target/Open | extOf: a declaration with more than six parameters is intercepted | Target/OpenTests `iface_seven_params` | not measured |
+
+
+The first-slice intake's rule that a function with internal linkage is
+defined in its unit (`Slice1.checkStaticDecl`, C17 6.9p3; integration
+round 3).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-static-decl` | Frontend/Slice1 | Slice1.checkStaticDecl: a static function declared and never defined is accepted | Slice1Tests `static_undefined_rejected` | tests/slice1 `reject/staticdecl.c` (not measured) |
