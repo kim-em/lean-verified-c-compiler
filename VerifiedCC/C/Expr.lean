@@ -1,0 +1,324 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.Program
+import VerifiedCC.C.Env
+
+/-!
+# Expressions
+
+Expressions are evaluated by small steps over the frontend's elaborated
+expressions (`LeanCFrontend.Ast.Expr`), in the style of Plotkin's
+structural operational semantics. A runtime expression (`RExpr`) is the
+frontend's expression as far as it has been evaluated: an untouched
+subexpression (`src`), a value or a designated object (`val`, `loc`), or
+a node of the frontend's AST (`op`) whose operands are runtime
+expressions. Any operand of a node may take the next step
+(`Plug`), so the nondeterminism of unsequenced evaluation is the choice of
+operand (C11 6.5p3, 5.1.2.3p3: unsequenced evaluations may interleave).
+Sequenced operators (`&&`, `||`, `?:`, the comma) evaluate their first
+operand alone, then continue with the chosen remainder (`seqd`).
+
+Each value carries the footprint of the accesses its evaluation made
+since the last sequence point (`Footprint`). When a node with unsequenced
+operands combines them, a side effect on a scalar object in one operand
+together with an access to the same object in another is undefined (C11
+6.5p2: `NoConflict`); so is a store unsequenced with a side effect of its
+operands on the same object (`WriteClash`, for `i = i++`).
+
+`Red` is the rule for one redex. A redex of the slice that has every
+operand evaluated and no `Red` step is undefined behaviour
+(`RedInSlice`, used by `Step.exprUB`); the reason is given at each rule,
+with the clause of the standard. Function calls are handled by the state
+rules (`VerifiedCC/C/Step.lean`).
+-/
+
+namespace VerifiedCC.C
+
+open LeanCFrontend LeanCFrontend.Ast
+
+/-! ### Footprints -/
+
+/-- One access, by an evaluation, to `size` bytes at offset `off` of
+object `blk`: a read (value computation) or a write (side effect). -/
+structure Touch where
+  write : Bool
+  blk : BlockId
+  off : Nat
+  size : Nat
+  deriving DecidableEq, Repr
+
+abbrev Footprint := List Touch
+
+/-- Two accesses are to the same scalar object: the same bytes of the
+same object, accessed with the same size (C11 6.5p2 speaks of one scalar
+object; accesses to different, overlapping objects, such as an `int` and
+one of its bytes through a character type, are not covered). -/
+def Touch.Same (x y : Touch) : Prop := x.blk = y.blk ∧ x.off = y.off ∧ x.size = y.size
+
+/-- A side effect in one footprint and an access to the same scalar
+object in the other (C11 6.5p2). -/
+def Conflict (f g : Footprint) : Prop := ∃ x ∈ f, ∃ y ∈ g, x.Same y ∧ (x.write ∨ y.write)
+
+/-- The footprints of unsequenced operands do not conflict. -/
+def NoConflict (fs : List Footprint) : Prop :=
+  ∀ (i j : Nat) (f g : Footprint), i ≠ j → fs[i]? = some f → fs[j]? = some g → ¬ Conflict f g
+
+/-- A store's side effect on `t` and a side effect on the same object
+among its operands' evaluations: the store is sequenced after their value
+computations only, not after their side effects (C11 6.5.16p3), so this
+is undefined (6.5p2). -/
+def WriteClash (fp : Footprint) (t : Touch) : Prop := ∃ x ∈ fp, x.write ∧ x.Same t
+
+/-! ### Runtime expressions -/
+
+/-- An expression as far as it has been evaluated. -/
+inductive RExpr where
+  /-- Not yet evaluated. -/
+  | src (e : Ast.Expr)
+  /-- An rvalue, with the footprint of its evaluation. -/
+  | val (v : Val) (fp : Footprint)
+  /-- An lvalue or function designator: the object or function at `p`. -/
+  | loc (p : Ptr) (fp : Footprint)
+  /-- The frontend's node `n` of type `ty`, with its operands as far as
+  evaluated (for a sequenced operator, only the first). -/
+  | op (n : ExprNode) (ty : QualType) (kids : List RExpr)
+  /-- A sequenced operator `n` whose first operand has been evaluated
+  (footprint `fp`), evaluating the operand it chose. -/
+  | seqd (n : ExprNode) (ty : QualType) (fp : Footprint) (rest : RExpr)
+  /-- A function call in progress: the caller waits for its value. The
+  footprint is that of the call's operands. -/
+  | hole (fp : Footprint)
+
+/-- The footprint of an evaluated operand. -/
+def RExpr.done : RExpr → Option Footprint
+  | .val _ fp | .loc _ fp => some fp
+  | _ => none
+
+/-- The operands of a node, in order, that are evaluated before the node
+itself (for a sequenced operator, only the first). `none` for the leaves,
+which have their own rules, and for the nodes outside the slice. -/
+def kidsOf : ExprNode → Option (List Ast.Expr)
+  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e => some [e]
+  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ => some [e]
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
+  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
+  | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
+  | .call f args _ => some (f :: args.toList)
+  | _ => none
+
+/-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
+next, and `e'` is `e` with it replaced by `r'`. Any operand of a node may
+be evaluated next; within a sequenced operator, only the operand being
+evaluated. -/
+inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
+  | here {r r'} : Plug r r r' r'
+  | kid {n ty kids i k r r' k'} : kids[i]? = some k → Plug k r r' k' →
+      Plug (.op n ty kids) r r' (.op n ty (kids.set i k'))
+  | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
+
+/-- An integer comparison kind. -/
+def cmpIsInt : CmpKind → Bool
+  | .signed _ | .unsigned _ => true
+  | _ => false
+
+/-! ### Activations -/
+
+/-- A function activation: the unit and the definition it runs, and the
+blocks of its automatic objects (parameters and locals; the frontend
+makes their names unique within the function). -/
+structure Act where
+  unit : Nat
+  fn : FunctionDecl
+  body : FunctionBody
+  locals : String → Option BlockId
+
+/-- The declaration of an automatic object of the activation. -/
+def Act.localVar (a : Act) (x : String) : Option LocalVar :=
+  (a.body.params.toList.map (·.var) ++ a.body.locals.toList).find? (·.name == x)
+
+/-- Give the local `x` the block `b`. -/
+def Act.bind (a : Act) (x : String) (b : BlockId) : Act :=
+  { a with locals := fun y => if y = x then some b else a.locals y }
+
+/-- What a redex needs to know. -/
+structure Ctx where
+  L : Linked
+  act : Act
+
+/-- The chunk and alignment of an access through an lvalue of type `t`. -/
+def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
+  match chunkOf T t.ty, alignOf T t.ty with
+  | some c, some al => some (c, al)
+  | _, _ => none
+
+/-! ### Redexes -/
+
+/-- One step of a redex. Silent; it may change memory. -/
+inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
+  /-- A local variable designates its object in the activation. -/
+  | localVar {x ty cat loc b m} : X.act.locals x = some b →
+      Red X (.src (.mk (.var (.local x)) ty cat loc)) m (.loc (.blk b 0) []) m
+  /-- A global designates its symbol's block (`Linked.resolve`). -/
+  | globalVar {s ty cat loc b m} : X.L.resolve X.act.unit s = some b →
+      Red X (.src (.mk (.var (.global s)) ty cat loc)) m (.loc (.blk b 0) []) m
+  /-- An integer constant (its value is representable in its type). -/
+  | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
+  /-- Start evaluating a node: its operands become runtime expressions. -/
+  | unfold {n ty cat loc es m} : kidsOf n = some es →
+      Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
+  /-- Lvalue conversion (C11 6.3.2.1p2): read the object. Undefined if
+  the access is (`Mem.Load`: dead object, out of bounds, misaligned,
+  empty provenance, a `_Bool` holding neither 0 nor 1). -/
+  | load {e ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
+      m.Load c al p b off m' v →
+      Red X (.op (.conv .lvalue e) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size⟩])) m'
+  /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
+  element, which has the array's address. -/
+  | arrayDecay {e ty p fp m} : Red X (.op (.conv .arrayDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
+  | funDecay {e ty p fp m} : Red X (.op (.conv .functionDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  /-- A value conversion (`Conv`). Undefined if it has no result: an
+  indeterminate operand, a pointer to a dead object converted to an
+  integer or tested, a pointer whose address does not fit the integer
+  type (C11 6.3.2.3p6). -/
+  | conv {k e ty v fp m m' v'} : Conv X.L.target m k e.ty.ty ty.ty v m' v' →
+      Red X (.op (.conv k e) ty [.val v fp]) m (.val v' fp) m'
+  /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
+  | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
+      Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
+  /-- `!e` (C11 6.5.3.3p5). -/
+  | logNot {e ty v fp m t} : truth m v = some t →
+      Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
+  /-- Integer arithmetic (C11 6.5.5–6.5.7, 6.5.10–6.5.12), undefined in
+  the cases of `intArith`. -/
+  | arith {o k a b ty x y f₁ f₂ m s w r} : arithIntOf k = some (s, w) → NoConflict [f₁, f₂] →
+      intArith o s w x y = some r →
+      Red X (.op (.arith o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m (.val (.int r) (f₁ ++ f₂)) m
+  /-- Integer comparison (C11 6.5.8p6, 6.5.9p3). -/
+  | cmpInt {o k a b ty x y f₁ f₂ m} : cmpIsInt k → NoConflict [f₁, f₂] →
+      Red X (.op (.cmp o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m
+        (.val (.int (if cmpNum o x y then 1 else 0)) (f₁ ++ f₂)) m
+  /-- Pointer equality (C11 6.5.9p6, `Mem.PtrEq`); an unspecified outcome
+  is recorded as a placement constraint (`Mem.observe`). Undefined for a
+  pointer to a dead object (6.2.4p2). -/
+  | ptrEq {o a b ty p q f₁ f₂ m} {r : Bool} : (o = .eq ∨ o = .ne) → NoConflict [f₁, f₂] →
+      m.PtrEq (m.norm p) (m.norm q) r →
+      Red X (.op (.cmp o .pointer a b) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
+        (.val (.int (if r = (o == .eq) then 1 else 0)) (f₁ ++ f₂)) (m.observe (m.norm p) (m.norm q) r)
+  /-- Relational pointer comparison: defined within one object only
+  (C11 6.5.8p5, `Mem.SameObj`). -/
+  | ptrRel {o a b ty p q f₁ f₂ m m' bk} {o₁ o₂ : Nat} : (o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) →
+      NoConflict [f₁, f₂] → m.SameObj (m.norm p) (m.norm q) m' bk o₁ o₂ →
+      Red X (.op (.cmp o .pointer a b) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
+        (.val (.int (if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0)) (f₁ ++ f₂)) m'
+  /-- Pointer plus or minus an integer, scaled (C11 6.5.6p8, `Mem.PtrAdd`):
+  undefined outside the object and one past its end. -/
+  | ptrAdd {a i sz sub ty p n f₁ f₂ m p'} : NoConflict [f₁, f₂] →
+      m.PtrAdd (m.norm p) ((if sub then -n else n) * sz) p' →
+      Red X (.op (.ptrAdd a i sz sub) ty [.val (.ptr p) f₁, .val (.int n) f₂]) m (.val (.ptr p') (f₁ ++ f₂))
+        (m.commitAdd p ((if sub then -n else n) * sz))
+  /-- Pointer difference (C11 6.5.6p9): both into one object, the byte
+  distance a multiple of the element size, the result representable in
+  `ptrdiff_t` (the node's type); otherwise undefined. -/
+  | ptrDiff {a b ty p q f₁ f₂ m m' bk k} {sz o₁ o₂ : Nat} : NoConflict [f₁, f₂] →
+      m.SameObj (m.norm p) (m.norm q) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % (sz : Int) = 0 →
+      ty.ty = .int k → InRange X.L.target k (((o₁ : Int) - o₂) / sz) →
+      Red X (.op (.ptrDiff a b sz) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
+        (.val (.int (((o₁ : Int) - o₂) / sz)) (f₁ ++ f₂)) m'
+  /-- `a && b`: if `a` is 0 the result is 0 and `b` is not evaluated
+  (C11 6.5.13p4); otherwise `b` is evaluated after `a`. -/
+  | logAndL {a b ty v fp m t} : truth m v = some t →
+      Red X (.op (.logAnd a b) ty [.val v fp]) m
+        (if t then .seqd (.logAnd a b) ty fp (.src b) else .val (.int 0) fp) m
+  /-- `a || b` (C11 6.5.14p4). -/
+  | logOrL {a b ty v fp m t} : truth m v = some t →
+      Red X (.op (.logOr a b) ty [.val v fp]) m
+        (if t then .val (.int 1) fp else .seqd (.logOr a b) ty fp (.src b)) m
+  /-- `c ? t : e`: exactly one of `t` and `e` is evaluated (C11 6.5.15p4). -/
+  | condL {c t e ty v fp m b} : truth m v = some b →
+      Red X (.op (.cond c t e) ty [.val v fp]) m (.seqd (.cond c t e) ty fp (.src (if b then t else e))) m
+  /-- `a, b`: `a` is evaluated as a void expression first (C11 6.5.17p2). -/
+  | commaL {a b ty k fp m} : k.done = some fp →
+      Red X (.op (.comma a b) ty [k]) m (.seqd (.comma a b) ty fp (.src b)) m
+  /-- The second operand of `&&` or `||`: the result is 1 if it compares
+  unequal to 0. -/
+  | logR {n ty fp v fp' m t} : ((∃ a b, n = .logAnd a b) ∨ ∃ a b, n = .logOr a b) → truth m v = some t →
+      Red X (.seqd n ty fp (.val v fp')) m (.val (.int (if t then 1 else 0)) (fp ++ fp')) m
+  /-- The chosen operand of `?:`, the second of `,`: its value. -/
+  | valR {n ty fp v fp' m} : ((∃ c t e, n = .cond c t e) ∨ ∃ a b, n = .comma a b) →
+      Red X (.seqd n ty fp (.val v fp')) m (.val v (fp ++ fp')) m
+  /-- `*e` designates the object (or function) `e` points to (C11
+  6.5.3.2p4). Whether it may be accessed is decided by the access. -/
+  | deref {e ty p fp m} : Red X (.op (.deref e) ty [.val (.ptr p) fp]) m (.loc p fp) m
+  /-- `&e` (C11 6.5.3.2p3). -/
+  | addrOf {e ty p fp m} : Red X (.op (.addrOf e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  /-- Simple assignment (C11 6.5.16.1p2): store the converted right
+  operand; the value is the stored value. Undefined if the store is
+  (`Mem.Store`: dead, out of bounds, misaligned, read-only), or
+  unsequenced with a side effect of an operand on the same object. -/
+  | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size⟩])) m'
+  /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
+  converted to the computation type, combined with `r`, converted back
+  and stored. -/
+  | compound {o k l r ct tc fc ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
+      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] →
+      m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size⟩ →
+      Red X (.op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]) m
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size⟩, ⟨true, b, off, c.size⟩])) m₄
+  /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8). -/
+  | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁, f₂] →
+      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
+      (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8⟩ →
+      Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8⟩, ⟨true, b, off, 8⟩])) m₂
+  /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
+  `k` on the promoted value and converted back; a prefix operator's
+  value is the new value, a postfix one's the old (6.5.2.4p2). -/
+  | incDec {pre inc l k ct ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ →
+      Red X (.op (.incDec pre inc l k ct) ty [.loc p fp]) m
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size⟩, ⟨true, b, off, c.size⟩])) m₂
+  /-- `++`/`--` on a pointer lvalue. -/
+  | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (.ptr, al) →
+      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
+      (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
+      Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8⟩, ⟨true, b, off, 8⟩])) m₂
+
+/-- The nodes of the slice, with the types the slice covers. -/
+def NodeInSlice (T : Target) : ExprNode → QualType → Prop
+  | .conv .lvalue e, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
+  | .conv .functionDecay _, _ | .conv .arrayDecay _, _ => True
+  | .conv k e, ty => ConvInSlice k e.ty.ty ty.ty
+  | .unary _ k _, _ | .arith _ k _ _, _ => (arithIntOf k).isSome
+  | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
+  | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
+  | .comma .., _ | .deref _, _ | .addrOf _, _ => True
+  | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
+      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome
+  | .compoundAssign _ k l _ ct _ _, _ | .incDec _ _ l k ct, _ =>
+      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (arithIntOf k).isSome ∧
+        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc
+  | _, _ => False
+
+/-- A redex of the slice with every operand evaluated. If it has no `Red`
+step, it is undefined behaviour (`Step.exprUB`). Calls are not
+included: their rules are the state's. -/
+def RedInSlice (T : Target) : RExpr → Prop
+  | .op n ty kids => (∀ k ∈ kids, k.done.isSome) ∧ NodeInSlice T n ty
+  | .seqd _ _ _ k => k.done.isSome
+  | _ => False
+
+end VerifiedCC.C

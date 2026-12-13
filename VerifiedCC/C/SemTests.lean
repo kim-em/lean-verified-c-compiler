@@ -1,0 +1,379 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.Closed
+
+/-!
+# Regression tests of the C semantics, independent of any proof
+
+These tests import only the definitions (`VerifiedCC/C/`), like
+`Spike/SemTests.lean` for the spike. `scripts/mutation-check.sh` checks
+that each rejects its mutation (docs/design/MUTATIONS.md, *Milestone 3, C
+semantics*):
+
+* integers: `signed_add_overflow_ub`, `unsigned_add_wraps`,
+  `int_min_div_ub`, `shift_width_ub`, `shr_negative_arith`,
+  `conv_signed_wraps` (`intArith`, `convInt`);
+* unsequenced accesses (C11 6.5p2): `unseq_write_read_ub`,
+  `unseq_reads_step` (`Conflict`), `assign_clash_ub` (`WriteClash`);
+* accesses: `misaligned_int_ub`, `byte_access_unaligned_ok`
+  (`Mem.Aligned`), `store_readonly_ub` (`Mem.Store`), `bool_two_ub`
+  (`Mem.Decode.bool`), `ptrToInt_out_of_range_ub` (`Conv.ptrToInt`),
+  `relcmp_distinct_ub` (`Mem.SameObj`), `branch_mixed_ub` (`truth`);
+* the environment: `env_alloc_shared` (`Mem.EnvOps.alloc`),
+  `env_free_unit_rejected` (`Mem.EnvOps.free`), `contract_rejects_ret`
+  (`Step.extRet`), `callIn_unshared_rejected` (`CallInTarget`);
+* arrays: `table_layout` (`sizeOf`, `subobject`);
+* linking: `resolve_global_shared`, `resolve_static_distinct`
+  (`Linked.resolve`, `symOf`), `add_block_internal` (`InitBlock`),
+  `call_add_silent` (a call to a function another unit defines makes no
+  event).
+-/
+
+namespace VerifiedCC.C.SemTests
+
+open LeanCFrontend LeanCFrontend.Ast
+
+abbrev T : Target := Target.x86_64_linux
+
+def intTy : QualType := .mk (.int .int) {} none
+def addTy : FunType := .mk intTy [intTy, intTy] false true
+
+/-- An expression node of type `int`. -/
+def ex (n : ExprNode) : Ast.Expr := .mk n intTy .rvalue default
+
+/-! ### Integers -/
+
+/-- `INT_MAX + 1` overflows (C11 6.5p5). -/
+theorem signed_add_overflow_ub : intArith .add true 32 2147483647 1 = none := by decide
+
+/-- `UINT_MAX + 1u` is `0` (C11 6.2.5p9). -/
+theorem unsigned_add_wraps : intArith .add false 32 4294967295 1 = some 0 := by decide
+
+/-- `INT_MIN / -1` and `INT_MIN % -1` are undefined (C11 6.5.5p6). -/
+theorem int_min_div_ub : intArith .div true 32 (-2147483648) (-1) = none ∧
+    intArith .rem true 32 (-2147483648) (-1) = none ∧ intArith .div true 32 (-7) 2 = some (-3) := by decide
+
+/-- A shift by the width is undefined (C11 6.5.7p3); by one less, it is
+defined. -/
+theorem shift_width_ub : intArith .shl false 32 1 32 = none ∧ intArith .shl false 32 1 31 = some 2147483648 := by
+  decide
+
+/-- `-8 >> 1` is `-4`: the implementation-defined shift is arithmetic. -/
+theorem shr_negative_arith : intArith .shr true 32 (-8) 1 = some (-4) := by decide
+
+/-- `(signed char)200` is `-56` (C11 6.3.1.3p3, the profile's choice);
+`(_Bool)5` is `1` (6.3.1.2). -/
+theorem conv_signed_wraps : convInt T .schar 200 = -56 ∧ convInt T .bool 5 = 1 ∧ convInt T .uchar (-1) = 255 := by
+  decide
+
+/-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
+
+def tableTy : QualType := .mk (.array intTy (.fixed 4)) {} none
+
+/-- `int table[4]` has 16 bytes, alignment 4; `table[2]` is at offset
+8; there is no `table[4]` to initialise. -/
+theorem table_layout : sizeOf T tableTy.ty = some 16 ∧ alignOf T tableTy.ty = some 4 ∧
+    subobject T tableTy [.element 2] = some (8, intTy) ∧ subobject T tableTy [.element 4] = none :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-! ### Linking: two units. The first declares `int counter` without defining
+it and declares `int add(int, int)`; the second defines
+`int counter = 40; int add(int a, int b) { ... }`. Each has its own
+`static int s;` -/
+
+def gv (n : String) (l : Linkage) (st : DefStatus) : GlobalVar :=
+  { name := n, symbol := n, type := intTy, linkage := l, status := st, threadLocal := false, align := 4,
+    loc := default }
+
+def fd (n : String) (l : Linkage) (d : FunctionDef) (b : Option FunctionBody) : FunctionDecl :=
+  { name := n, symbol := n, type := addTy, linkage := l, definition := d, isInline := false, noreturn := false,
+    body := b, loc := default }
+
+def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy⟩
+
+def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
+
+def unitA : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gv "counter" .external .declaration, gv "s" .internal .tentative]
+  functions := #[fd "add" .external .none none]
+
+def unitB : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gv "counter" .external .definition, gv "s" .internal .tentative]
+  functions := #[fd "add" .external .external (some addBody)]
+
+def L2 : Linked := { target := T, units := [unitA, unitB] }
+
+/-- The symbols: `counter` and `add` once each, the two `s` apart. -/
+theorem L2_syms : L2.syms = [⟨none, "counter"⟩, ⟨some 0, "s"⟩, ⟨none, "add"⟩, ⟨some 1, "s"⟩] := by decide
+
+/-- Both units' `counter` is one block (C11 6.2.2p2). -/
+theorem resolve_global_shared : L2.resolve 0 "counter" = some 0 ∧ L2.resolve 1 "counter" = some 0 := by decide
+
+/-- Each unit's `static int s` is its own block (C11 6.2.2p3). -/
+theorem resolve_static_distinct : L2.resolve 0 "s" = some 1 ∧ L2.resolve 1 "s" = some 3 := by decide
+
+/-- In every startup memory, the block of `add` is the function defined
+by unit 1, not a function of the environment. -/
+theorem add_block_internal (m : Mem) (hm : InitMem L2 m) :
+    ∃ blk, m.blocks 2 = some blk ∧ blk.kind = .function (some 1) "add" := by
+  obtain ⟨blk, hb, hi, -⟩ := hm.blocks 2 ⟨none, "add"⟩ (by decide)
+  refine ⟨blk, hb, ?_⟩
+  cases hi with
+  | fnUnit hd hk =>
+    have : L2.funDefs ⟨none, "add"⟩ = [(1, fd "add" .external .external (some addBody), addBody)] := rfl
+    rw [this] at hd; cases hd; exact hk
+  | fnEnv _ hd => exact absurd hd (by decide)
+  | objUnit hd => have : L2.objDefs ⟨none, "add"⟩ = [] := rfl; rw [this] at hd; cases hd
+  | objEnv hd => have : L2.objDecls ⟨none, "add"⟩ = [] := rfl; rw [this] at hd; cases hd
+
+def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
+
+/-- Linking makes the call internal: every step of unit 0's call
+`add(40, 2)`, its operands evaluated, is silent (no `extCall`). -/
+theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c : ExprCont) (k : Cont)
+    (stk : List Frame) (l : Option Event) (s' : State) :
+    Step L2 E (.expr (.op callNode intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+      c k a stk m) l s' → l = none := by
+  intro h
+  obtain ⟨blk, hb, hk⟩ := add_block_internal m hm
+  cases h
+  case call hc =>
+    cases hc with
+    | internal => rfl
+    | external hp hv _ hn hb' _ hk' =>
+      cases hp with
+      | here =>
+        simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+        obtain ⟨⟨rfl, -⟩, -⟩ := hv
+        simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+        obtain ⟨rfl, -⟩ := hn
+        rw [hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'
+      | kid hi hp' =>
+        rename_i i _ _
+        match i, hi with
+        | 0, hi | 1, hi | 2, hi => cases hi; cases hp'
+  all_goals rfl
+
+/-! ### Memories for the access tests -/
+
+/-- A live block 0 at `addr` (if revealed), of `size` bytes and alignment
+`align`, holding `byte`. -/
+def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
+    (byte : AByte := .int 0) : Block :=
+  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
+    shared, kind, owner }
+
+def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1 }
+
+/-- A placement of a one-block memory at `a`. -/
+theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size < 2 ^ 64)
+    (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Consistent (mem1 blk) (fun _ => a) := by
+  refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩
+  · by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, h₃, h₄⟩
+    · simp [mem1, h] at hb
+  · by_cases h : b = 0
+    · by_cases h' : b' = 0
+      · exact absurd (h.trans h'.symm) hne
+      · simp [mem1, h'] at hb'
+    · simp [mem1, h] at hb
+
+/-- An unrevealed 8-byte `int` pair object, aligned to 4. -/
+def intObj : Mem := mem1 (blk0 8 4 (.object true) .unit none false)
+
+/-- An `int` access at offset 1 is misaligned in a placement (the block
+at 8), so it is undefined (C11 6.3.2.3p7). -/
+theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b off := by
+  intro h
+  cases h with
+  | blk _ _ _ _ hal =>
+    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp [Mem.locOf] at this
+
+/-- A byte access at offset 1 is aligned in every placement. -/
+theorem byte_access_unaligned_ok : Mem.Resolve intObj (.blk 0 1) 1 1 0 1 :=
+  .blk (blk := blk0 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
+
+/-- Storing to a read-only object (a `const` global) is undefined (C11
+6.7.3p6). -/
+theorem store_readonly_ub (b off : Nat) (m' : Mem) :
+    ¬ Mem.Store (mem1 (blk0 4 4 (.object false) .unit none false)) (.int 4 true) 4 (.blk 0 0) (.int 1) b off m' := by
+  intro h
+  cases h with
+  | mk hr hb hw _ =>
+    cases hr with
+    | blk hb' =>
+      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp [blk0, Block.isWritable] at hw
+
+/-- A `_Bool` holding 2 cannot be read (C11 6.2.6.1p5); one holding 1 can. -/
+theorem bool_two_ub (m m' : Mem) (v : Val) : ¬ Mem.Decode m .bool [.int 2] m' v ∧
+    Mem.Decode m .bool [.int 1] m (.int 1) := by
+  refine ⟨fun h => ?_, .bool (v := 1) (.other (by intro p i h; cases h) .nil) rfl (by decide)⟩
+  cases h with
+  | bool _ hb hle => simp [Mem.intBytes, Mem.intByte] at hb; subst hb; simp at hle
+  | indet _ _ hb => simp [Mem.intBytes, Mem.intByte] at hb
+
+/-- An `int` object revealed at `2 ^ 32`. -/
+def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
+
+/-- Converting a pointer whose address does not fit `int` to `int` is
+undefined (C11 6.3.2.3p6): no conversion. -/
+theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
+    ¬ Conv T highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
+  intro h
+  cases h with
+  | ptrToInt hdst _ hp hr =>
+    cases hdst
+    cases hp with
+    | blk hb _ he =>
+      cases he with
+      | mk hrev _ =>
+        cases hrev with
+        | known hb' _ ha =>
+          simp only [highObj, mem1, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+          simp only [blk0, Option.some.injEq] at ha; subst ha
+          exact absurd hr (by decide)
+        | fresh hb' _ ha =>
+          simp only [highObj, mem1, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+          simp [blk0] at ha
+
+/-- Two live objects, 0 and 1. -/
+def twoObjs : Mem :=
+  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2 }
+
+/-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
+one object it is defined. -/
+theorem relcmp_distinct_ub : (¬ ∃ m' b o₁ o₂, Mem.SameObj twoObjs (.blk 0 0) (.blk 1 0) m' b o₁ o₂) ∧
+    Mem.SameObj twoObjs (.blk 0 0) (.blk 0 4) twoObjs 0 0 4 := by
+  refine ⟨(fun ⟨m', b, o₁, o₂, h⟩ => by cases h), .blk ⟨_, rfl, rfl, rfl⟩⟩
+
+/-- Branching on a partly indeterminate value is undefined; on an integer
+it is not. -/
+theorem branch_mixed_ub (m : Mem) : truth m (.mixed [.undef, .int 1, .int 0, .int 0]) = none ∧
+    truth m .undef = none ∧ truth m (.int 2) = some true := by
+  simp [truth]
+
+/-! ### Unsequenced accesses (C11 6.5p2) -/
+
+def actA : Act := Act.start 0 (fd "main" .external .external none) addBody
+
+def ctxA : Ctx := ⟨L2, actA⟩
+
+def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.intConst 0))
+
+/-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
+no step, and the redex is in the slice, so it is undefined. -/
+theorem unseq_write_read_ub (m : Mem) :
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4⟩], .val (.int 2) [⟨false, 0, 0, 4⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4⟩], .val (.int 2) [⟨false, 0, 0, 4⟩]])
+      m r' m' := by
+  refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | arith _ hnc _ =>
+    exact hnc 0 1 _ _ (by decide) rfl rfl
+      ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl⟩, Or.inl rfl⟩
+
+/-- `i + i`: two reads do not conflict, and the sum is computed. -/
+theorem unseq_reads_step (m : Mem) :
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4⟩], .val (.int 2) [⟨false, 0, 0, 4⟩]]) m
+      (.val (.int 3) [⟨false, 0, 0, 4⟩, ⟨false, 0, 0, 4⟩]) m := by
+  refine .arith rfl ?_ (by decide)
+  rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
+  have hf' := List.mem_of_getElem? hf
+  have hg' := List.mem_of_getElem? hg
+  simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf' hg'
+  subst hf' hg'
+  simp only [List.mem_singleton] at hx hy
+  subst hx hy
+  simp at hw
+
+def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
+
+/-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
+the side effect of `i++` on `i` are unsequenced, so there is no step. -/
+theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4⟩, ⟨true, 0, 0, 4⟩]])
+      intObj r' m' := by
+  intro h
+  cases h with
+  | assign _ hacc _ hs hcl =>
+    have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
+    rw [this] at hacc; cases hacc
+    cases hs with
+    | mk hr _ _ _ =>
+      cases hr with
+      | blk =>
+        exact hcl ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _), rfl, rfl, rfl, rfl⟩
+
+/-! ### The environment -/
+
+/-- An allocation by the environment creates a shared, exposed object it
+owns, at the address it gives. -/
+theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps Mem.empty [.alloc 16 8] m') :
+    ∃ blk, m'.blocks 0 = some blk ∧ blk.shared ∧ blk.exposed ∧ blk.owner = .envHeap ∧ blk.addr = some 16 := by
+  cases h with
+  | alloc _ hb _ hn =>
+    cases hn
+    simp only [Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb ⊢
+    subst hb
+    exact ⟨_, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- A unit object, shared, at 16. -/
+def sharedUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 16) true)
+
+/-- The environment may not free the units' objects: no `EnvOps`, and a
+contract violation. -/
+theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps sharedUnitObj [.free 16] m') ∧
+    Mem.EnvBadOps sharedUnitObj [.free 16] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .freeBad fun b blk hb _ ho => ?_⟩
+  · cases h with
+    | free hb _ ho _ _ =>
+      simp only [sharedUnitObj, mem1] at hb
+      split at hb
+      · cases hb; cases ho
+      · cases hb
+  · by_cases h0 : b = 0
+    · subst h0; simp only [sharedUnitObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; cases ho
+    · simp [sharedUnitObj, mem1, h0] at hb
+
+/-- The contract of `f`: it returns 0, touching nothing. -/
+def retZeroSpec : EnvSpec :=
+  { contract := fun f => if f = "f" then { allowed := fun _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
+      else Contract.any }
+
+/-- A response the contract does not allow is a contract violation, and
+nothing else. -/
+theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (s' : State) :
+    Step L2 retZeroSpec (.wait [.pending "f" [] [] intTy e c k a] m) (some (.extRet (some (.mk 32 1)) [])) s' →
+      s' = .envWrong := by
+  intro h
+  cases h with
+  | extRet hal => simp [retZeroSpec] at hal
+  | envBad => rfl
+
+/-- The startup-like memory of `L2` with `add`'s block not shared. -/
+def addUnshared : Mem :=
+  { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
+    next := 4, clock := 1 }
+
+/-- The environment can call only functions shared with it. -/
+theorem callIn_unshared_rejected (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ¬ CallInTarget L2 addUnshared "add" u d body := by
+  rintro ⟨b, blk, hb, -, hsh, -⟩
+  by_cases h2 : b = 2
+  · subst h2; simp only [addUnshared, ↓reduceIte, Option.some.injEq] at hb; subst hb; cases hsh
+  · simp [addUnshared, h2] at hb
+
+end VerifiedCC.C.SemTests

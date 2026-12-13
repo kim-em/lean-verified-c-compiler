@@ -777,3 +777,44 @@ loaded).
 | `chk-symbol-value` | LinkCheck | `symOk`: a symbol's value not compared | LinkTests `check_wrong_symbol` |
 | `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
 | `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |
+
+### Milestone 3, C semantics
+
+The first-slice C source semantics (`VerifiedCC/C/`, docs/C-SEMANTICS.md)
+has its own block at the end of the list. Each mutation breaks one rule
+the document states, with the clause it follows, and is killed by a
+definitions-only test in `VerifiedCC/C/SemTests.lean`; no proof uses the
+C semantics yet, so nothing else rejects them. In the `--keep` logs each
+named test fails on its meaning (a `decide` evaluating to `false`, a
+case analysis left with an open goal, or a constructor whose premise no
+longer holds), not on a name or a type. The full run (`-j 4`) kills all
+101 mutants in their named tests. (`c-writeclash` was once reported
+ELSEWHERE in an earlier run because Lean was killed, exit 143, under
+load; it is killed by `assign_clash_ub` alone and in the full run.)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-signed-overflow` | C/Value | intArith: signed + does not overflow (INT_MAX + 1 is defined) | C/SemTests `signed_add_overflow_ub` | none |
+| `c-unsigned-wrap` | C/Value | intArith: unsigned + is not reduced modulo 2^w | C/SemTests `unsigned_add_wraps` | none |
+| `c-div-intmin` | C/Value | intArith: a signed quotient that is not representable (INT_MIN / -1) is defined | C/SemTests `int_min_div_ub` | none |
+| `c-shift-width` | C/Value | intArith: a left shift by the width is defined | C/SemTests `shift_width_ub` | none |
+| `c-shr-logical` | C/Value | intArith: the right shift of a negative signed value is logical, not arithmetic | C/SemTests `shr_negative_arith` | none |
+| `c-conv-signed` | C/Value | convInt: an out-of-range value converted to a signed type is kept, not reduced | C/SemTests `conv_signed_wraps` | none |
+| `c-truth-indet` | C/Value | truth: an indeterminate value is false, so branching on it is defined | C/SemTests `branch_mixed_ub` | none |
+| `c-ptrtoint-range` | C/Value | Conv.ptrToInt: a pointer whose address does not fit the integer type converts | C/SemTests `ptrToInt_out_of_range_ub` | none |
+| `c-conflict-rw` | C/Expr | Conflict: a write and a read of one object, unsequenced, do not conflict (only two writes do) | C/SemTests `unseq_write_read_ub` | none |
+| `c-conflict-reads` | C/Expr | Conflict: two unsequenced reads of one object conflict | C/SemTests `unseq_reads_step` | none |
+| `c-writeclash` | C/Expr | WriteClash: a store unsequenced with an operand's side effect on the same object is defined (i = i++) | C/SemTests `assign_clash_ub` | none |
+| `c-align-none` | C/Mem | Mem.Aligned: accesses need no alignment | C/SemTests `misaligned_int_ub` | none |
+| `c-align-word` | C/Mem | Mem.Aligned: every access must be 8-aligned, so a byte access at offset 1 is undefined | C/SemTests `byte_access_unaligned_ok` | none |
+| `c-store-readonly` | C/Mem | Mem.Store: a read-only (const) object may be written | C/SemTests `store_readonly_ub` | none |
+| `c-bool-range` | C/Mem | Mem.Decode.bool: a _Bool holding 2 can be read | C/SemTests `bool_two_ub` | none |
+| `c-relcmp-objects` | C/Mem | Mem.SameObj: pointers into different objects compare relationally | C/SemTests `relcmp_distinct_ub` | none |
+| `c-env-alloc-unshared` | C/Env | EnvOps.alloc: an object the environment allocates is not shared with it | C/SemTests `env_alloc_shared` | none |
+| `c-env-free-owner` | C/Env | EnvOps.free: the environment may free the units' objects | C/SemTests `env_free_unit_rejected` | none |
+| `c-contract-extret` | C/Step | Step.extRet: the pending call's contract does not restrict its return | C/SemTests `contract_rejects_ret` | none |
+| `c-callin-shared` | C/Step | CallInTarget: the environment may call functions not shared with it | C/SemTests `callIn_unshared_rejected` | none |
+| `c-callext-defined` | C/Step | CallStep.external: a call to a function another unit defines is an external call (linking does not make it internal) | C/SemTests `call_add_silent` | none |
+| `c-symof-linkage` | C/Program | symOf: every symbol is global, so two units' static objects are one | C/SemTests `resolve_static_distinct` | none |
+| `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
+| `c-subobject-offset` | C/Step | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |

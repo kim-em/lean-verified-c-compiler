@@ -17,6 +17,11 @@ name = "lean-x86-64-asm"
 git = "https://github.com/kim-em/lean-x86-64-asm"
 rev = "49b9461f08014fa88b5c657edb57d7acb6ca33f7"
 
+[[require]]
+name = "lean-c-frontend"
+git = "https://github.com/kim-em/lean-c-frontend"
+rev = "d66eb89e08112ea4818d175e4995a206a7cadceb"
+
 [leanOptions]
 autoImplicit = false
 relaxedAutoImplicit = false

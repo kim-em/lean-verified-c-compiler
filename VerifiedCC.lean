@@ -3,6 +3,14 @@ import VerifiedCC.Skeleton.Fixture
 import VerifiedCC.Skeleton.Backend
 import VerifiedCC.Sem.Behaviour
 import VerifiedCC.Spike.Mem
+import VerifiedCC.C.Mem
+import VerifiedCC.C.Value
+import VerifiedCC.C.Program
+import VerifiedCC.C.Env
+import VerifiedCC.C.Expr
+import VerifiedCC.C.Step
+import VerifiedCC.C.Closed
+import VerifiedCC.C.SemTests
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
