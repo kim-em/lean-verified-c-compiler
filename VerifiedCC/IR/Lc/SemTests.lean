@@ -1,0 +1,214 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Lc.Sem
+
+/-!
+# Regression tests of the `Lc` semantics, independent of any proof
+
+These tests import only the definitions (`IR/Expr/Sem.lean`,
+`IR/Instr/Sem.lean`, `IR/Lc.lean`, `IR/Lc/Sem.lean`), like
+`C/SemTests.lean` for the C semantics. `scripts/mutation-check.sh`
+checks that each rejects its mutation (docs/design/MUTATIONS.md,
+*Milestone 3, lane A*):
+
+* expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
+  `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
+  `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
+* instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
+  `lc_store_load` (`InstrStep.store`, `InstrStep.load`);
+* control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
+  (`Cont.scopes`), `lc_fall_off_undef` (`Step.skipStop`);
+* symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
+* well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
+  `lc_ok_accepts` (`Stmt.check`, `Func.check`).
+-/
+
+namespace VerifiedCC.IR.Lc.SemTests
+
+open VerifiedCC.IR VerifiedCC.C VerifiedCC.IR.Lc
+open LeanCFrontend
+
+abbrev T : Target := Target.x86_64_linux
+
+/-- A context with no symbols or slots. -/
+def ctx : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
+
+/-- No temporary assigned. -/
+abbrev ρ₀ : Cfg.Temps := Cfg.Temps.init
+
+def ci (v : Int) : Expr .cint := .const (BitVec.ofInt 32 v)
+
+/-! ### Expressions -/
+
+/-- `INT_MAX + 1` at `int` has no value (C11 6.5p5); `INT_MAX + 0` is
+`INT_MAX`. -/
+theorem lc_add_overflow_ub : (Expr.bin .add (ci 2147483647) (ci 1)).eval ctx ρ₀ = none ∧
+    (Expr.bin .add (ci 2147483647) (ci 0)).eval ctx ρ₀ = some (.int 2147483647) := by decide
+
+/-- `UINT_MAX + 1u` is `0` (C11 6.2.5p9). -/
+theorem lc_unsigned_wraps :
+    (Expr.bin (s := false) (w := .b32) .add (.const (BitVec.ofNat 32 4294967295)) (.const 1)).eval
+      ctx ρ₀ = some (.int 0) := by decide
+
+/-- The constant with all bits set is `-1` at `int` and `UINT_MAX` at
+`unsigned int`. -/
+theorem lc_const_signedness :
+    (Expr.const (s := true) (w := .b32) (BitVec.allOnes 32)).eval ctx ρ₀ = some (.int (-1)) ∧
+    (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32)).eval ctx ρ₀ = some (.int 4294967295) := by
+  decide
+
+/-- `(signed char)200` is `-56`, `(unsigned char)-1` is `255` (C11
+6.3.1.3; the profile's reduction modulo `2^N`). -/
+theorem lc_conv_wraps :
+    (Expr.conv (w' := .b8) (s' := true) (ci 200)).eval ctx ρ₀ = some (.int (-56)) ∧
+    (Expr.conv (w' := .b8) (s' := false) (ci (-1))).eval ctx ρ₀ = some (.int 255) := by decide
+
+/-- An operator on an indeterminate temporary has no value, but reading
+the temporary does (copying is defined). -/
+theorem lc_indet_operand_ub :
+    (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval ctx ρ₀ = none ∧
+    (Expr.temp (t := .cint) ⟨0⟩).eval ctx ρ₀ = some .undef ∧
+    (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval ctx (ρ₀.set ⟨.cint, ⟨0⟩⟩ (.int 41)) = some (.int 42) := by decide
+
+/-- A shift's count has its own type: `1 << 31u` is undefined at `int`
+(6.5.7p4), `1u << 31` is `2^31`; a count of 32 is undefined (6.5.7p3). -/
+theorem lc_shift_count_type :
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = none ∧
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
+
+/-! ### Instructions -/
+
+/-- A live, unrevealed 16-byte object (an `int[4]`), block 0, aligned to
+4. -/
+def arr : Block :=
+  { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none }
+
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1 }
+
+/-- Slot 0 is block 0. -/
+def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
+
+/-- Temporary 1 holds `&a[1]`. -/
+abbrev ρ₁ : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4))
+
+def off (v : Int) : Expr .offset := .const (BitVec.ofInt 64 v)
+
+/-- `&a[0] + 2` on `int a[4]` is `a + 8` (C11 6.5.6p8: scaled by the
+element size). -/
+theorem lc_ptrAdd_scaled :
+    InstrStep ctxArr ρ₀ (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4) memArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) memArr := by
+  have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨1⟩) (p := .slot 0) (k := off 2) (scale := 4)
+    (m := memArr) (q := .blk 0 0) (n := 2) (q' := .blk 0 8) (by decide) (by decide)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
+  exact h
+
+/-- Every consistent placement puts block 0 of `memArr` at a multiple of
+4. -/
+theorem memArr_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memArr (.blk 0 o) 4 := by
+  intro pl hc
+  have := (hc.1 0 arr (by simp [memArr])).1
+  simp only [arr] at this
+  simp only [Mem.locOf]
+  omega
+
+/-- `memArr` after storing `int 7` at `a[1]`. -/
+def memArr' : Mem := memArr.update 0 (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int))
+
+/-- `*t1 = 7` with `t1 = &a[1]` stores the four bytes of 7 at offset 4
+(`Mem.Store`), and `t2 = *t1` then reads `7` back (`Mem.Load`). -/
+theorem lc_store_load :
+    InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ₁ memArr' ∧
+    ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
+  refine ⟨.store (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
+    (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
+      (by simp [memArr]) rfl rfl), ?_⟩
+  have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
+    simp [memArr', Mem.update]
+  have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
+    intro pl hc
+    have := (hc.1 0 _ hb).1
+    simp only [Mem.setBytes, arr] at this
+    simp only [Mem.locOf]
+    omega
+  refine ⟨_, .load (q := .blk 0 4) (by decide) (.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)), ?_⟩
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+  · decide
+
+/-! ### Control -/
+
+/-- Scope `[2]` inside a `block` inside scope `[1]` inside a `loop` inside
+scope `[0]`. -/
+def kNest : Cont := .scope [2] (.block (.scope [1] (.loop .skip (.scope [0] .stop))))
+
+/-- `exit 0` frees the innermost scope and leaves the `block`; `exit 1`
+also frees scope `[1]` and leaves the `loop`; `exit 2` leaves nothing
+that encloses it. -/
+theorem lc_exit_frees : kNest.exitOut 0 = some ([2], .scope [1] (.loop .skip (.scope [0] .stop))) ∧
+    kNest.exitOut 1 = some ([2, 1], .scope [0] .stop) ∧ kNest.exitOut 2 = none := ⟨rfl, rfl, rfl⟩
+
+/-- A return frees every open scope, innermost first. -/
+theorem lc_scopes_order : kNest.scopes = [2, 1, 0] := rfl
+
+def fnInt : Func :=
+  { name := ⟨"f", false⟩, sig := ⟨[], some .cint⟩, slots := [], params := [], body := .skip }
+
+def fnVoid : Func := { fnInt with sig := ⟨[], none⟩ }
+
+/-- Falling off the end of a non-`void` function returns an
+indeterminate value (C11 6.9.1p12), of a `void` one nothing. -/
+theorem lc_fall_off_undef (E : EnvSpec) (m : Mem) :
+    Step [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .undef .stop (Act.start 0 fnInt) [] m) ∧
+    Step [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) :=
+  ⟨.skipStop, .skipStop⟩
+
+/-! ### Symbols: two units, each with an external `x` and its own static `s` -/
+
+def u0 : Lc.Unit where
+  target := "x86_64-linux"
+  syms := [⟨"x", false⟩, ⟨"s", true⟩]
+  globals := []
+  decls := []
+  funcs := []
+
+def u1 : Lc.Unit where
+  target := "x86_64-linux"
+  syms := [⟨"s", true⟩, ⟨"x", false⟩]
+  globals := []
+  decls := []
+  funcs := []
+
+/-- `x` is one block for both units (C11 6.2.2p2); each `static s` is
+its unit's own (6.2.2p3); the order is the C semantics' (`C.Linked.syms`). -/
+theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨some 1, "s"⟩] ∧
+    resolve [u0, u1] 0 ⟨"x", false⟩ = some 0 ∧ resolve [u0, u1] 1 ⟨"x", false⟩ = some 0 ∧
+    resolve [u0, u1] 0 ⟨"s", true⟩ = some 1 ∧ resolve [u0, u1] 1 ⟨"s", true⟩ = some 2 := by decide
+
+/-! ### Well-formedness -/
+
+/-- `exit n` must leave only enclosing constructs. -/
+theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
+    Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
+
+def slot0 : SlotDecl := ⟨0, 4, 4⟩
+
+def fnScope (params : List (SlotId × Sty)) : Func :=
+  { name := ⟨"g", false⟩, sig := ⟨params.map (·.2), none⟩, slots := [slot0], params,
+    body := .scope [0] (.ret none) }
+
+/-- A slot is bound once: not by both the parameters and a scope. -/
+theorem lc_ok_slot_once : (fnScope []).check = true ∧ (fnScope [(0, .cint)]).check = false := by decide
+
+/-- A call must agree with its signature, a return with the result
+type. -/
+theorem lc_ok_accepts :
+    Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) ⟨[.cint], none⟩ [⟨.cint, ci 1⟩])) = true ∧
+    Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) ⟨[.ptr], none⟩ [⟨.cint, ci 1⟩])) = false ∧
+    Stmt.check (some .cint) 0 (.ret none) = false := by decide
+
+end VerifiedCC.IR.Lc.SemTests

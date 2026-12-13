@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.IR.Cfg
+import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.C.Program
 
 /-!
@@ -71,20 +71,16 @@ structure FlatLayout where
 
 /-! ### Symbols of a list of `Cfg` units -/
 
-/-- The symbol a reference of unit `u` denotes (C11 6.2.2). -/
-def symOfRef (u : Nat) (g : SymRef) : C.Sym :=
-  if g.internal then ⟨some u, g.name⟩ else ⟨none, g.name⟩
-
 /-- Every symbol unit `u` declares or defines, with the size of its block
 (a function's block has size 1, as in the C semantics). -/
-def unitSyms (u : Nat) (g : Cfg.Unit) : List (C.Sym × Nat) :=
-  g.globals.map (fun x => (symOfRef u x.name, x.size)) ++
-    g.decls.map (fun d => (symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (symOfRef u f.name, 1))
+def unitSymSizes (u : Nat) (g : Cfg.Unit) : List (C.Sym × Nat) :=
+  g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
+    g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
 
 /-- Every symbol of the units, with its size, in unit order (duplicates of
 a symbol with external linkage included). -/
 def symsOf (gs : List Cfg.Unit) : List (C.Sym × Nat) :=
-  gs.zipIdx.flatMap fun (g, u) => unitSyms u g
+  gs.zipIdx.flatMap fun (g, u) => unitSymSizes u g
 
 /-- The function definitions of the units, with their unit. -/
 def funcsOf (gs : List Cfg.Unit) : List (Nat × Cfg.Func) :=
@@ -124,8 +120,8 @@ back end checks against the function. -/
 structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   stackLo : 16 ≤ FL.stackLo ∧ FL.stackLo % 16 = 0
   top : FL.stackLo ≤ FL.top ∧ FL.top % 16 = 0 ∧ FL.top < 2 ^ 64
-  frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (symOfRef u f.name) = some fl ∧ fl.WF f
-  globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a, FL.symAddr (symOfRef u x.name) = some a →
+  frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (Cfg.symOfRef u f.name) = some fl ∧ fl.WF f
+  globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a, FL.symAddr (Cfg.symOfRef u x.name) = some a →
     0 < x.align ∧ a % x.align = 0
   sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, FL.symAddr s = some a ∧ 0 < a ∧ a + n < 2 ^ 64 ∧
     (a + n + 16 ≤ FL.stackLo ∨ FL.top ≤ a)

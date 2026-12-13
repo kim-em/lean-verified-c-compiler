@@ -82,29 +82,29 @@ theorem sdiv_toInt {n : Nat} (hn : 0 < n) {x y : BitVec n} (h : C.FitsSigned n (
   · exact .inl hx
 
 theorem binVal_of_arith {n : Nat} (hn : 0 < n) (s : Bool) (op : IntBin) (x y : BitVec n) (r : Int)
-    (h : C.intArith op.arith s n (ival s x) (ival s y) = some r) : binVal s op x y = some (BitVec.ofInt n r) := by
+    (h : C.intArith op.op s n (ival s x) (ival s y) = some r) : binVal s op x y = some (BitVec.ofInt n r) := by
   cases op with
   | add =>
-    simp only [IntBin.arith, C.intArith] at h
+    simp only [IntBin.op, C.intArith] at h
     cases s
     · simp at h; subst h; simp [binVal, ofInt_wrapU, BitVec.ofInt_add, ofInt_ival]
     · simp at h; obtain ⟨rfl, -⟩ := checkS_some h; simp [binVal, BitVec.ofInt_add, ofInt_ival]
   | sub =>
-    simp only [IntBin.arith, C.intArith] at h
+    simp only [IntBin.op, C.intArith] at h
     cases s
     · simp at h; subst h; simp [binVal, ofInt_wrapU, ofInt_sub, ofInt_ival]
     · simp at h; obtain ⟨rfl, -⟩ := checkS_some h; simp [binVal, ofInt_sub, ofInt_ival]
   | mul =>
-    simp only [IntBin.arith, C.intArith] at h
+    simp only [IntBin.op, C.intArith] at h
     cases s
     · simp at h; subst h; simp [binVal, ofInt_wrapU, BitVec.ofInt_mul, ofInt_ival]
     · simp at h; obtain ⟨rfl, -⟩ := checkS_some h; simp [binVal, BitVec.ofInt_mul, ofInt_ival]
   | and | or | xor =>
-    simp only [IntBin.arith, C.intArith, ofInt_ival, Option.some.injEq] at h
+    simp only [IntBin.op, C.intArith, ofInt_ival, Option.some.injEq] at h
     subst h
     exact congrArg some (ofInt_ival s _).symm
   | div =>
-    simp only [IntBin.arith, C.intArith] at h
+    simp only [IntBin.op, C.intArith] at h
     split at h; · simp at h
     rename_i hy0
     have hy : y ≠ 0 := fun e => hy0 ((ival_eq_zero s y).2 e)
@@ -121,7 +121,7 @@ theorem binVal_of_arith {n : Nat} (hn : 0 < n) (s : Bool) (op : IntBin) (x y : B
       simp only [ival, ↓reduceIte] at hf ⊢
       simp only [binVal, hy, true_and, ↓reduceIte, not_intMin_div hn hf, ← sdiv_toInt hn hf, BitVec.ofInt_toInt]
   | rem =>
-    simp only [IntBin.arith, C.intArith] at h
+    simp only [IntBin.op, C.intArith] at h
     split at h; · simp at h
     rename_i hy0
     have hy : y ≠ 0 := fun e => hy0 ((ival_eq_zero s y).2 e)
@@ -169,12 +169,12 @@ def shiftVal {n : Nat} (s : Bool) : Shift → BitVec n → Nat → BitVec n
   | .shr, x, c => if s then x.sshiftRight c else x >>> c
 
 theorem shift_of_arith {n n' : Nat} (s s' : Bool) (op : Shift) (x : BitVec n) (y : BitVec n') (r : Int)
-    (h : C.intArith op.arith s n (ival s x) (ival s' y) = some r) :
+    (h : C.intArith op.op s n (ival s x) (ival s' y) = some r) :
     countVal s' y = some y.toNat ∧ y.toNat < n ∧
       shiftVal s op x y.toNat = BitVec.ofInt n r := by
   cases op with
   | shl =>
-    simp only [Shift.arith, C.intArith] at h
+    simp only [Shift.op, C.intArith] at h
     split at h; · simp at h
     rename_i hb
     obtain ⟨hc, hv, hlt⟩ := count_of (n := n) s' y hb
@@ -193,7 +193,7 @@ theorem shift_of_arith {n n' : Nat} (s s' : Bool) (op : Shift) (x : BitVec n) (y
       rw [hxv, show ((x.toNat : Int) * 2 ^ y.toNat) = ((x.toNat * 2 ^ y.toNat : Nat) : Int) by push_cast; rfl,
         BitVec.ofInt_natCast, ofNat_mul_pow]; rfl
   | shr =>
-    simp only [Shift.arith, C.intArith] at h
+    simp only [Shift.op, C.intArith] at h
     split at h; · simp at h
     rename_i hb
     obtain ⟨hc, hv, hlt⟩ := count_of (n := n) s' y hb
@@ -215,10 +215,10 @@ def unVal {n : Nat} : IntUn → BitVec n → BitVec n
   | .not, x => ~~~ x
 
 theorem un_of_arith {n : Nat} (s : Bool) (op : IntUn) (x : BitVec n) (r : Int)
-    (h : C.intUnary op.arith s n (ival s x) = some r) : unVal op x = BitVec.ofInt n r := by
+    (h : C.intUnary op.op s n (ival s x) = some r) : unVal op x = BitVec.ofInt n r := by
   cases op with
   | neg =>
-    simp only [IntUn.arith, C.intUnary] at h
+    simp only [IntUn.op, C.intUnary] at h
     cases s
     · simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
       subst h; rw [ofInt_wrapU, BitVec.ofInt_neg, ofInt_ival]; rfl
@@ -226,7 +226,7 @@ theorem un_of_arith {n : Nat} (s : Bool) (op : IntUn) (x : BitVec n) (r : Int)
       obtain ⟨rfl, -⟩ := checkS_some h
       rw [BitVec.ofInt_neg, ofInt_ival]; rfl
   | not =>
-    simp only [IntUn.arith, C.intUnary, ofInt_ival, Option.some.injEq] at h
+    simp only [IntUn.op, C.intUnary, ofInt_ival, Option.some.injEq] at h
     subst h
     exact (ofInt_ival s _).symm
 

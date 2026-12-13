@@ -60,7 +60,7 @@ allocation over it is permitted here (the flat semantics makes it a
 contract violation, which refinement permits).
 
 **Symbols** are named as the C semantics and the flat layout name them
-(`C.Sym`): a reference `g` of unit `u` denotes `Bridge.symOfRef u g`.
+(`C.Sym`): a reference `g` of unit `u` denotes `Cfg.symOfRef u g`.
 
 Owner: lane D.
 -/
@@ -262,7 +262,7 @@ variable (P : List Unit) (FL : FlatLayout)
 /-- The bytes of the read-only globals the units define. -/
 def readOnly (x : Nat) : Bool :=
   P.zipIdx.any fun (u, i) => u.globals.any fun g =>
-    g.readOnly && g.init.isSome && match FL.symAddr (symOfRef i g.name) with
+    g.readOnly && g.init.isSome && match FL.symAddr (Cfg.symOfRef i g.name) with
       | some b => decide (b ≤ x) && decide (x < b + g.size)
       | none => false
 
@@ -270,7 +270,7 @@ def readOnly (x : Nat) : Bool :=
 def baseVal (a : Act) : Base → Option (BitVec 64)
   | .reg r => some (a.regs r)
   | .slot s => (a.frame.slotOff s).map fun off => BitVec.ofNat 64 (a.base - off)
-  | .sym g => (FL.symAddr (symOfRef a.unit g)).map (BitVec.ofNat 64)
+  | .sym g => (FL.symAddr (Cfg.symOfRef a.unit g)).map (BitVec.ofNat 64)
 
 /-- The address of a memory operand, modulo `2 ^ 64`. -/
 def addrOf (a : Act) (x : Addr) : Option Nat :=
@@ -367,22 +367,22 @@ def takeEdge (a : Act) (e : Edge) : Option (Regs × Block) :=
 `Bridge.symsOf` for `Cfg` units). -/
 def symsOf : List (C.Sym × Nat) :=
   P.zipIdx.flatMap fun (g, u) =>
-    g.globals.map (fun x => (symOfRef u x.name, x.size)) ++
-      g.decls.map (fun d => (symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (symOfRef u f.name, 1))
+    g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
+      g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
 
 /-- The function definitions of the units, with their unit. -/
 def funcsOf : List (Nat × Func) := P.zipIdx.flatMap fun (g, u) => g.funcs.map (u, ·)
 
 /-- `s` is a function symbol of the units (declared or defined). -/
 def isFuncSym (s : C.Sym) : Bool :=
-  P.zipIdx.any fun (g, u) => g.decls.any (fun d => symOfRef u d.name == s) ||
-    g.funcs.any (fun f => symOfRef u f.name == s)
+  P.zipIdx.any fun (g, u) => g.decls.any (fun d => Cfg.symOfRef u d.name == s) ||
+    g.funcs.any (fun f => Cfg.symOfRef u f.name == s)
 
 /-- The definition of the function symbol `s`, with its unit. -/
-def findDef (s : C.Sym) : Option (Nat × Func) := (funcsOf P).find? fun (u, f) => symOfRef u f.name == s
+def findDef (s : C.Sym) : Option (Nat × Func) := (funcsOf P).find? fun (u, f) => Cfg.symOfRef u f.name == s
 
 /-- The function a direct call from unit `u` runs. -/
-def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (symOfRef u f)
+def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (Cfg.symOfRef u f)
 
 /-- The function symbol at address `x`, for an indirect call. -/
 def symAt (x : Nat) : Option C.Sym :=
@@ -433,14 +433,14 @@ inductive Step : State → Option C.Event → State → Prop
   aligned stack pointer, its parameters holding the arguments, its
   other registers anything. -/
   | callInt {a f args ret is t stk m u fn fr b ρ} :
-      findDirect P a.unit f = some (u, fn) → FL.frame (symOfRef u fn.name) = some fr →
+      findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       argsFit fn.params (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
       Step (.run a (.call f args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ) b.body b.term (.internal a ret is t :: stk) m)
   /-- The callee's frame would reach the guard: its probe faults. -/
   | callFault {a f args ret is t stk m u fn fr} :
-      findDirect P a.unit f = some (u, fn) → FL.frame (symOfRef u fn.name) = some fr →
+      findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
       Step (.run a (.call f args ret :: is) t stk m) none .fault
   /-- A call with arguments of other widths than the callee's parameters. -/
@@ -454,14 +454,14 @@ inductive Step : State → Option C.Event → State → Prop
   /-- An indirect call to a function of the units. -/
   | callIndInt {a g args ret is t stk m sym u fn fr b ρ} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
-      FL.frame (symOfRef u fn.name) = some fr →
+      FL.frame (Cfg.symOfRef u fn.name) = some fr →
       argsFit fn.params (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
       Step (.run a (.callInd g args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ) b.body b.term (.internal a ret is t :: stk) m)
   | callIndFault {a g args ret is t stk m sym u fn fr} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
-      FL.frame (symOfRef u fn.name) = some fr →
+      FL.frame (Cfg.symOfRef u fn.name) = some fr →
       argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
       Step (.run a (.callInd g args ret :: is) t stk m) none .fault
   | callIndBad {a g args ret is t stk m sym u fn} :
@@ -512,14 +512,14 @@ inductive Step : State → Option C.Event → State → Prop
   a return address, at or below `envTop`. -/
   | callIn {stk m sp f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL stk sp m ops m' →
-      findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (symOfRef u fn.name) = some fr →
+      findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL stk sp sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp) (some (.callIn f args ops)) (.run (enter u fn fr sp' sp ρ) b.body b.term stk m')
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp f args ops m' u fn fr sp'} :
       EnvResp P FL stk sp m ops m' →
-      findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (symOfRef u fn.name) = some fr →
+      findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL stk sp sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp) (some (.callIn f args ops)) .fault
   | exit {stk m sp s} : Step (.wait stk m sp) (some (.exit s)) .halted

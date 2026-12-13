@@ -278,7 +278,7 @@ end Tiles
 /-- The slot and symbol addresses of activation `a`, as its `lea`s
 compute them. -/
 def actAddrs (FL : FlatLayout) (a : Act) : Addrs :=
-  { slot := fun s => (a.frame.slotOff s).map (a.base - ·), sym := fun g => FL.symAddr (symOfRef a.unit g) }
+  { slot := fun s => (a.frame.slotOff s).map (a.base - ·), sym := fun g => FL.symAddr (Cfg.symOfRef a.unit g) }
 
 theorem actAddrs_regs (FL : FlatLayout) (a : Act) (ρ : Regs) :
     actAddrs FL { a with regs := ρ } = actAddrs FL a := rfl
@@ -332,7 +332,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
       exact ⟨a.regs, rfl, rfl, .refl _ _ _, trivial, Nat.le_refl _⟩
   | sym g =>
       intro a k v hθ hv
-      cases hp : FL.symAddr (symOfRef a.unit g) with
+      cases hp : FL.symAddr (Cfg.symOfRef a.unit g) with
       | none => simp only [flatVal, actAddrs, hp] at hv; cases hv
       | some p =>
           simp only [flatVal, actAddrs, hp] at hv

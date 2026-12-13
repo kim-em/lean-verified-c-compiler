@@ -157,7 +157,7 @@ def x8 : Temp (.int .b8 false) := ⟨7⟩
 /-- Every expression former, every instruction, every terminator. -/
 def allB : Cfg.Block :=
   { params := [⟨.cint, ti 9⟩],
-    body := [.alloc 1,
+    body := [.alloc [1],
       .op (.set (ti 0) (.bin .add (.un .neg (.temp (ti 9))) (.bin .div (.const 7) (.bin .rem (.temp (ti 9)) (.const 2))))),
       .op (.set (ti 1) (.cmp .ge (.shift .shl (.temp (ti 0)) (.conv (w' := .b32) (s' := true) (.temp x8))) (.lnot (.un .not (.temp (ti 0)))))),
       .op (.load (ti 2) (.slot 1) 4), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
