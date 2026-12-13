@@ -1926,3 +1926,22 @@ given. `tests/link-image.sh` refuses the compiled `rw-main.c` against a
 | `objsfit-size-image` | Target/Open | objsFit: any size fits | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as `objsfit-size`), tests/link-image.sh (not measured) |
 | `declsfit-align-image` | Target/Open | declsFit: no alignment | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as the declsFit block), tests/link-image.sh (not measured) |
 | `cunit-iface-empty` | Driver/CUnit | ifaceOfC: no units | tests/lean/DriverTests `ifaceOfC_objs` | tests/link-image.sh (not measured) |
+
+## PR 21, round 2: the statements' premises are satisfiable
+
+`Compile/LinkPipelineTests.lean` `id_unit_premises`: `int f(int x) {
+return x; }` compiled by `compileUnit`, placed and linked before a
+foreign startup component, satisfies the computable parts of the
+premises (`LinkedFrom`'s clauses, `wfErrors`, `Open.objsFit`,
+`Open.declsFit`, the entry `f` at the address of its label), checked by
+the interpreter (the kernel does not evaluate the asm library's checker,
+so `compileUnit`). `tests/lean/ImageStartTests.lean`
+`image_start_witness`: an initial state of the statements
+(`Main.ImageStart`) against the loaded fixture `LinkTests.fixtureL`, with
+a defined start (`StartupOK`), from which `main` is called in and
+returns 0 (a nonempty call/return trace).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
+| `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |

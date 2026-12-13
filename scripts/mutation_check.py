@@ -3699,6 +3699,23 @@ MUTATIONS += [
          test=("tests/lean/DriverTests.lean", "ifaceOfC_objs")),
 ]
 
+# --- PR 21, round 2: the statements' premises are satisfiable ---
+MUTATIONS += [
+    dict(id="imagelabel-external-none",
+         what="imageLabel: a symbol of external linkage has no label, so no startup memory with a revealed "
+              "block matches the image (the statements' initial states are empty)",
+         file=MAIN_CORR,
+         hunks=[("  | none => some s.name\n  | some u => units[u]?.map", "  | none => none\n  | some u => units[u]?.map")],
+         test=("tests/lean/ImageStartTests.lean", "mU_image")),
+    dict(id="entries-external-local",
+         what="entriesOf: a function of external linkage is entered at its unit-qualified label, which a "
+              "compiled unit does not define",
+         file=OPEN,
+         hunks=[("{ label := if f.linkage == .external then f.symbol else localLabel tag f.symbol,",
+                 "{ label := localLabel tag f.symbol,")],
+         test=("VerifiedCC/Compile/LinkPipelineTests.lean", "id_unit_premises")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):
