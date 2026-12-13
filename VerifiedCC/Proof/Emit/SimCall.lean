@@ -856,4 +856,40 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       refine pfault_match hst.rsp hlo hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
 
+/-! ## Calls at body positions -/
+
+theorem allI_argExt (x : Mx.Arg) (R : Reg64) : AllI (argExt x R) := by
+  obtain ⟨w, sg, v⟩ := x
+  cases w <;> cases sg <;> simp only [argExt] <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
+
+theorem allI_argMoves (c : FCtx) (args : List Mx.Arg) : AllI (argMoves c args) :=
+  allI_flatMap fun q _ => AllI.append (allI_ldV _ _ _) (allI_argExt _ _)
+
+theorem zip_snd_sublist {α β : Type _} : ∀ (xs : List α) (ys : List β), ((xs.zip ys).map (·.2)).Sublist ys
+  | [], _ => by simp
+  | _ :: _, [] => by simp
+  | x :: xs, y :: ys => by simpa [List.zip_cons_cons] using (zip_snd_sublist xs ys).cons₂ y
+
+theorem argRegs_nodup : Backend.X64.argRegs.Nodup := by decide
+
+/-- **The argument moves at a body position.** -/
+theorem seq_argMoves_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) {args : List Mx.Arg}
+    (hargs : ∀ x ∈ args, x.reg ∈ a.fn.vregs) {pc : Int64} {Q : MachineData → Prop}
+    (hS : Spans E.I.base pc (sized (argMoves (fctx a) args)))
+    (hQ : ∀ d, RegEffect s.data d Backend.X64.argRegs →
+      (∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) → Q d) :
+    SeqWp E.I.base (fun _ => False) Q pc (sized (argMoves (fctx a) args)) s.data := by
+  rw [argMoves_eq] at hS ⊢
+  have hsub : ∀ q ∈ args.zip Backend.X64.argRegs, q.2 ∈ Backend.X64.argRegs := fun q hq => (List.of_mem_zip hq).2
+  have hmap : ∀ r ∈ (args.zip Backend.X64.argRegs).map (·.2), r ∈ Backend.X64.argRegs := by
+    intro r hr; obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hr; exact hsub q hq
+  refine seq_argMovesOf a.regs _ hS ?_ (fun q hq => argRegs_ne_rsp' (hsub q hq)) (fun q hq => ⟨?_, ?_⟩)
+    fun d he hl => hQ d (he.widen hmap) hl
+  · exact List.Nodup.sublist (zip_snd_sublist _ _) argRegs_nodup
+  · exact homeVal_of_body hbody (hargs _ (List.of_mem_zip hq).1)
+  · show HomeOut (fctx a) q.1.reg _
+    simp only [HomeOut, fctx, spillAll]
+    intro hr; exact argRegs_ne_rsp' (hmap _ hr) rfl
+
 end VerifiedCC.Proof.Emit
