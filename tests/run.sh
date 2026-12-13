@@ -176,6 +176,14 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
 if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
   fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
 
+# --- The linked-image check end to end (tests/link-image.sh).
+"$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
+grep -E '^(PASS|FAIL) ' "$out/link-image.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/link-image.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
+if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
+  fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
+
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
 grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"

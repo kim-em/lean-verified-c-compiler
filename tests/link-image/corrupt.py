@@ -1,0 +1,91 @@
+"""Corrupt one thing in a linked ELF64 executable (tests of the linked-image check).
+
+usage: corrupt.py IN OUT KIND ARG...
+  code SYM OFF      flip the bits of the byte at SYM + OFF
+  symval SYM DELTA  add DELTA to the value of the symbol SYM
+  segw SECTION      make the loadable segment holding SECTION writable (PF_W)
+  secw SECTION      set SHF_WRITE on SECTION
+  overlap A B       move the segment holding section B onto the last page of
+                    the segment holding section A
+  truncate N        keep the first N bytes
+"""
+import struct
+import sys
+
+
+def sections(b):
+    shoff, = struct.unpack_from("<Q", b, 40)
+    shnum, shstrndx = struct.unpack_from("<HH", b, 60)
+    hdrs = []
+    for i in range(shnum):
+        o = shoff + 64 * i
+        name, typ, flags, addr, off, size, link = struct.unpack_from("<IIQQQQI", b, o)
+        hdrs.append(dict(o=o, name=name, type=typ, flags=flags, addr=addr, off=off, size=size, link=link))
+    st = hdrs[shstrndx]
+    for h in hdrs:
+        n = st["off"] + h["name"]
+        h["name"] = b[n:b.index(b"\0", n)].decode()
+    return hdrs
+
+
+def section(b, name):
+    return next(h for h in sections(b) if h["name"] == name)
+
+
+def symbol(b, name):
+    ss = sections(b)
+    symtab = next(h for h in ss if h["type"] == 2)
+    strtab = ss[symtab["link"]]
+    for i in range(symtab["size"] // 24):
+        o = symtab["off"] + 24 * i
+        n, = struct.unpack_from("<I", b, o)
+        n += strtab["off"]
+        if b[n:b.index(b"\0", n)].decode() == name:
+            return o
+    raise SystemExit(f"no symbol {name}")
+
+
+def segment_of(b, addr):
+    phoff, = struct.unpack_from("<Q", b, 32)
+    phnum, = struct.unpack_from("<H", b, 56)
+    for i in range(phnum):
+        o = phoff + 56 * i
+        typ, flags, off, vaddr, paddr, filesz, memsz = struct.unpack_from("<IIQQQQQ", b, o)
+        if typ == 1 and vaddr <= addr < vaddr + memsz:
+            return o, flags, off, vaddr, memsz
+    raise SystemExit(f"no segment at {addr:#x}")
+
+
+def main():
+    src, dst, kind, *args = sys.argv[1:]
+    b = bytearray(open(src, "rb").read())
+    if kind == "code":
+        o = symbol(b, args[0])
+        value, = struct.unpack_from("<Q", b, o + 8)
+        addr = value + int(args[1], 0)
+        h = next(h for h in sections(b) if h["addr"] <= addr < h["addr"] + h["size"] and h["type"] != 8)
+        b[h["off"] + addr - h["addr"]] ^= 0xFF
+    elif kind == "symval":
+        o = symbol(b, args[0])
+        value, = struct.unpack_from("<Q", b, o + 8)
+        struct.pack_into("<Q", b, o + 8, value + int(args[1], 0))
+    elif kind == "segw":
+        o, flags, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<I", b, o + 4, flags | 2)
+    elif kind == "secw":
+        h = section(b, args[0])
+        struct.pack_into("<Q", b, h["o"] + 8, h["flags"] | 1)
+    elif kind == "overlap":
+        _, _, _, va, ma = segment_of(b, section(b, args[0])["addr"])
+        o, _, off, vb, _ = segment_of(b, section(b, args[1])["addr"])
+        last = (va + ma - 1) // 4096 * 4096
+        new = last + off % 4096
+        struct.pack_into("<QQ", b, o + 16, new, new)
+    elif kind == "truncate":
+        del b[int(args[0]):]
+    else:
+        raise SystemExit(f"unknown corruption {kind}")
+    open(dst, "wb").write(b)
+
+
+main()

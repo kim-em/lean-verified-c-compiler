@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.Frontend
+import Driver.CheckImage
 import VerifiedCC
 
 /-!
@@ -284,12 +285,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           else
             linkArgs := linkArgs.push i.path
       hostRun ref o "link" (linkArgs ++ #["-o", out])
+      -- The linked-image check (Driver/CheckImage.lean): no unit comes from
+      -- the verified backend yet, so there is no model and it does nothing.
+      timed ref "check-image" (CheckImage.postLink out [] [])
   finally
     IO.FS.removeDirAll tmp
 
 def main (args : List String) : IO UInt32 := do
   try
     let args ← expandResponse args
+    -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean).
+    if CheckImage.wants args then return ← CheckImage.main args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>

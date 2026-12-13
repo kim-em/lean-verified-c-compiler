@@ -359,8 +359,11 @@ a produced image by the linked-image check (`LinkCheck.check_initMem`,
 `check_code_unmapped`), *given* that the loader maps the image's
 non-executable sections as they are in the file (`RawImage.dataByte`):
 that, and that the image the check reads is the one the OS loads, stay
-trusted. The ELF reader that builds a `RawImage` from a file is not
-written yet (docs/design/LINKING.md). Foreign code is opaque: the
+trusted. The ELF reader that builds a `RawImage` from a file
+(`Target/Elf.lean`) is trusted to give the loader's view of it (bytes
+from the segments' file offsets, permissions from the segments and the
+section flags; docs/design/LINKING.md); `tests/link-image.sh` checks it on
+`ld`'s output and on corrupted files. Foreign code is opaque: the
 model never executes it, and intercepts every call to it at its labels
 (`Boundary`), so its bytes are trusted to follow the SysV contract of
 `docs/TARGET-SEMANTICS.md`.

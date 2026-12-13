@@ -49,9 +49,10 @@ part of the loader assumption `Link.LinkLoaded` about bytes;
 image's part of `X64.Loaded.code`). `check_code` and `check_symbols`
 restate the code and symbol checks.
 
-The independent comparison PLAN.md asks for (an independent disassembler
-against the asm library's decoder) and the ELF reader that produces a
-`RawImage` from `ld`'s output are the driver's, and come with the
+`Target/Elf.lean` reads a `RawImage` from `ld`'s output, and
+`Target/ImageCheck.lean` builds the model of a linked file and runs the
+check. The independent comparison PLAN.md asks for (an independent
+disassembler against the asm library's decoder) comes with the
 milestone-3 compiler (docs/design/LINKING.md).
 -/
 
