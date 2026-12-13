@@ -216,6 +216,15 @@ contract. -/
 theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3F8 0])) .envWrong :=
   Step.envBad ⟨_, _, _, _, _, rfl, Or.inl ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
 
+/-- `exit` carries the environment's operations: one that writes the
+return address of `inc` breaks the contract, one with permitted
+operations halts. -/
+theorem exit_write_retaddr_envBad : L.step pendSt (some (.exit 0 [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩
+
+theorem exit_halts : L.step pendSt (some (.exit 0 [])) .halted :=
+  Step.exit ⟨mem0, mem0, scr, .nil, scr⟩
+
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
     ¬ EnvResp [U] FL [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by

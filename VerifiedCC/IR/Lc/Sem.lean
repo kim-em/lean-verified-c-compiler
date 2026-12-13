@@ -192,15 +192,15 @@ def CallInTarget (m : Mem) (f : String) (u : Nat) (fn : Func) : Prop :=
 
 /-- The environment broke its contract with `ev` (`C.EnvViolation`). -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => (∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
-      m.EnvBadOps ops ∨ ¬ ContractOK E stk (.extRet r ops) ∨
-      ∃ f args hist rt dst k a stk' m₁, stk = .pending f args hist rt dst k a :: stk' ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v
-  | .callIn f args ops => m.EnvBadOps ops ∨ ¬ ContractOK E stk (.callIn f args ops) ∨
-      (¬ ∃ u fn, CallInTarget us m f u fn) ∨
-      ∃ u fn m₁, CallInTarget us m f u fn ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs
-  | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
+  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
+        ¬ ContractOK E stk (.extRet r ops) ∨
+        ∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
+          ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v)
+  | .callIn f args ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      (¬ ContractOK E stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m f u fn) ∨
+        ∃ u fn, CallInTarget us m f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E stk ev
   | _ => False
 
 /-- The step relation. -/
@@ -211,11 +211,10 @@ inductive Step : State → Option Event → State → Prop
   | skipLoop {body k a stk m} : Step (.stmt .skip (.loop body k) a stk m) none (.stmt (.loop body) k a stk m)
   /-- Leaving a scope frees its slot instances (C11 6.2.4p6). -/
   | skipScope {bs k a stk m} : Step (.stmt .skip (.scope bs k) a stk m) none (.stmt .skip k a stk (m.freeAll bs))
-  /-- Reaching the end of a function returns (C11 6.9.1p12): nothing for
-  a `void` function, an indeterminate value otherwise (whose return is
-  undefined, as in the C semantics' `nullStop`). -/
-  | skipStop {a stk m} : Step (.stmt .skip .stop a stk m) none
-      (.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)
+  /-- Reaching the end of a function returns no value (`.void`), also
+  from a non-`void` function (C11 6.9.1p12, the C semantics' `nullStop`):
+  only a use of the value by the caller is undefined. -/
+  | skipStop {a stk m} : Step (.stmt .skip .stop a stk m) none (.ret .void .stop a stk m)
   -- Statements.
   | seq {s₁ s₂ k a stk m} : Step (.stmt (.seq s₁ s₂) k a stk m) none (.stmt s₁ (.seq s₂ k) a stk m)
   /-- An instruction other than a call (`IR.InstrStep`). -/
@@ -254,10 +253,9 @@ inductive Step : State → Option Event → State → Prop
   | scopeUB {ss body k a stk m} : (∀ s ∈ ss, (slotDecl a.fn.slots s).isSome) →
       (¬ ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs) →
       Step (.stmt (.scope ss body) k a stk m) none .wrong
-  /-- `return;` returns nothing from a `void` function and an
-  indeterminate value from any other (as `Cfg`'s `retVal`). -/
-  | retNone {k a stk m} : Step (.stmt (.ret none) k a stk m) none
-      (.ret (if a.fn.sig.ret.isNone then .void else .undef) k a stk m)
+  /-- `return;` returns no value (`.void`, as `Cfg`'s `retVal` and the C
+  semantics' `retNone`). -/
+  | retNone {k a stk m} : Step (.stmt (.ret none) k a stk m) none (.ret .void k a stk m)
   | retSome {e k a stk m v} : e.2.eval (a.ctx us) a.temps = some v → Step (.stmt (.ret (some e)) k a stk m) none (.ret v k a stk m)
   | retSomeUB {e k a stk m} : e.2.eval (a.ctx us) a.temps = none → Step (.stmt (.ret (some e)) k a stk m) none .wrong
   -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`).
@@ -282,10 +280,12 @@ inductive Step : State → Option Event → State → Prop
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
       CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
-      Step (.wait stk m) none .wrong
-  | exit_ {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
-  | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
-  | envIdle {f args hist rt dst k a stk m} :
+      Step (.wait stk m) (some (.callIn f args ops)) .wrong
+  | exit_ {stk m s ops m₁} : ContractOK E stk (.exit s ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.exit s ops)) .halted
+  | abort {stk m ops m₁} : ContractOK E stk (.abort ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.abort ops)) .halted
+  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge args hist →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
   | envBad {stk m ev} : EnvViolation us E stk m ev → Step (.wait stk m) (some ev) .envWrong
 

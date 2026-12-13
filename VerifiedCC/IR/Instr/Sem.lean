@@ -84,9 +84,13 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       ((o₁ : Int) - o₂) % (scale : Int) = 0 → FitsSigned 64 (((o₁ : Int) - o₂) / scale) →
       InstrStep X ρ (.ptrDiff x p q scale) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / scale))) m'
   /-- Pointer to integer (C11 6.3.2.3p6; `Conv.ptrToInt`): exposes the
-  block (TS 6010); undefined for a dead pointer or if not representable. -/
+  block (TS 6010); undefined for a dead pointer, and if *some* consistent
+  placement of a block it reveals gives an address the type cannot
+  represent (as the C semantics' `RedUB.ptrToIntRange`), even when
+  another placement fits. -/
   | ptrToInt {w : Bits} {s : Bool} {x : Temp (.int w s)} {p m pv m' a} : p.eval X ρ = some (.ptr pv) →
-      m.LivePtr (m.norm pv) → m.PtrToInt (m.norm pv) m' a → Sty.IntFits w s a.toNat →
+      m.LivePtr (m.norm pv) → m.PtrToInt (m.norm pv) m' a →
+      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →
       InstrStep X ρ (.ptrToInt x p) m (ρ.set ⟨_, x⟩ (.int a.toNat)) m'
   /-- Integer to pointer (C11 6.3.2.3p5; TS 6010 PNVI-ae-udi;
   `Conv.intToPtr`). -/

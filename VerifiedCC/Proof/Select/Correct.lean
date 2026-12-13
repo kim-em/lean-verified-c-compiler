@@ -155,6 +155,9 @@ theorem resp_mapped {stk : List Mx.Frame} {sp : Nat} {m m' : FMem} {h : Flat.Hea
   obtain ⟨m₁, m₂, h1, hops, h2⟩ := hr
   exact ((hm.scribble h1).dom (envOps_dom hops)).scribble h2
 
+theorem scribble_refl {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo sp m m :=
+  fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
+
 /-- The result of an external call, delivered. -/
 theorem ext_set {S : List (Nat × Sty)} {env : FTemps} {ρ0 : Regs} {dst : Option ATemp} {fret : Option Sty}
     {v : Option C.AbiVal} {res : Option FVal} (hdst : ∀ d, dst = some d → fret = some d.1)
@@ -261,8 +264,14 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     rcases resp_widen hs hresp with hr | hr
     · exact ⟨0, _, R.fault, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hr hvs hsp' hfr hlt)⟩
     · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
-  | exit => exact ⟨0, _, R.halted, Plus.single' (l := some _) Cfg.FStep.exit⟩
-  | abort => exact ⟨0, _, R.halted, Plus.single' (l := some _) Cfg.FStep.abort⟩
+  | exit hresp =>
+    rcases resp_widen hs hresp with hr | hr
+    · exact ⟨0, _, R.halted, Plus.single' (l := some _) (Cfg.FStep.exit hr)⟩
+    · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong hr)⟩
+  | abort hresp =>
+    rcases resp_widen hs hresp with hr | hr
+    · exact ⟨0, _, R.halted, Plus.single' (l := some _) (Cfg.FStep.abort hr)⟩
+    · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong hr)⟩
   | envIdle =>
     cases hs with
     | cons hfr hrest hout =>
@@ -301,6 +310,8 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
             have := (ofAbiList_fit fn.params 0 hvs).1
             rw [selFunc_params, this] at hfit; cases hfit
         · exact .inl hr'
+    | .exit _ ops, hw => exact respBad_widen hs hw
+    | .abort ops, hw => exact respBad_widen hs hw
 
 /-! ### The simulation -/
 
@@ -349,7 +360,7 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | fault => exact .inr (.inr (.inl trivial))
     | halted => exact (hf trivial).elim
-    | wait => exact .inr (.inr (.inr ⟨_, _, Step.exit (s := 0)⟩))
+    | wait => exact .inr (.inr (.inr ⟨_, _, Step.exit (s := 0) ⟨_, _, scribble_refl, .nil, scribble_refl⟩⟩))
     | run hB hc hp hex =>
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨⟨l, t', hst⟩, -⟩
       · exact .inl hbad

@@ -22,12 +22,13 @@ the rules this file tests, all of them `Cfg`'s own:
 * slots: `alloc_scope_first` (`Step.alloc`: the new scope first in
   `Act.live`), `alloc_unplaceable_ub` (`AllocSlots`, `Step.allocUB`),
   `free_kills` (`Step.free`);
-* returns: `ret_frees_live` (`Step.retInternal`), `ret_none_nonvoid_ub`
+* returns: `ret_frees_live` (`Step.retInternal`), `ret_none_nonvoid_defined`
   (`retVal`), `retOut_local_exposed` (`Step.retOut`: the value is
   converted while the activation's objects are alive);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
-* symbols: `syms_shared_and_static` (`syms`, `resolve`).
+* symbols: `syms_shared_and_static` (`syms`, `resolve`);
+* the environment: `idle_needs_contract` (`Step.envIdle`).
 -/
 
 namespace VerifiedCC.IR.Cfg.SemTests
@@ -169,14 +170,15 @@ theorem ret_frees_live (E : EnvSpec) :
   ⟨_, .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig]), rfl⟩
 
 /-- Falling off the end of a function with a result (`ret none`) returns
-an indeterminate value, which is undefined in a caller of the units
-(C11 6.9.1p12); in a `void` function it is not. -/
-theorem ret_none_nonvoid_ub (E : EnvSpec) (m : Mem) :
+no value (`.void`, C11 6.9.1p12, as the C semantics' `nullStop`): the
+return into a caller of the units is defined (only a use of the value
+is undefined), and the environment receives any bits of the result's
+width. -/
+theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
     Step R [] E (.run [] (.ret none) (act (fn intSig []) Temps.init) [.internal none [] (.ret none) caller] m) none
-      .wrong ∧
-    Step R [] E (.run [] (.ret none) (act bodyFn Temps.init) [.internal none [] (.ret none) caller] m) none
-      (.run [] (.ret none) caller [] m) :=
-  ⟨.retIndetUB rfl (by simp [act, fn, intSig, Val.Indet]), .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig])⟩
+      (.run [] (.ret none) caller [] m) ∧
+    ToAbiRet m (some .cint) .void m (some (.mk 32 x)) :=
+  ⟨.retInternal rfl (by simp [Val.Indet]), .missing (t := .cint)⟩
 
 /-- Block 0 of `mem1`, revealed at 16 and exposed. -/
 def blkE : C.Block :=
@@ -272,5 +274,20 @@ theorem syms_shared_and_static :
     resolve [unitS "n" false, unitS "n" false] 0 ⟨"n", false⟩ = resolve [unitS "n" false, unitS "n" false] 1 ⟨"n", false⟩ ∧
     resolve [unitS "s" true, unitS "s" true] 0 ⟨"s", true⟩ = some 0 ∧
     resolve [unitS "s" true, unitS "s" true] 1 ⟨"s", true⟩ = some 1 := by decide
+
+/-! ### The environment's silent step -/
+
+/-- An environment whose contracts allow no silent divergence. -/
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ => False } }
+
+/-- During an external call, the environment computes silently only if
+the call's contract allows it (`C.Contract.diverge`, as the C
+semantics' `envIdle`). -/
+theorem idle_needs_contract (m : Mem) :
+    ¬ Step R [] noIdle (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
+      (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) ∧
+    Step R [] EnvSpec.any (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
+      (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) :=
+  ⟨fun h => by cases h; assumption, .envIdle trivial⟩
 
 end VerifiedCC.IR.Cfg.SemTests

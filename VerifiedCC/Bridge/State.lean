@@ -28,8 +28,7 @@ addresses `ta` of the blocks:
 
 `op_sim` is the simulation of an instruction other than a call, at the
 state level: a flat step of `.op i` is matched by the source's step, or
-the source silently goes wrong, or the instruction is a
-`PtrToIntMisfit`.
+the source silently goes wrong.
 
 `Correct` is the statement of `Bridge.correct` (COMPILER-ARCH.md 3.3),
 with the premises the proof needs beyond `FL.WF` and `InitRel`:
@@ -141,14 +140,13 @@ theorem ActRel.addrSym {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem
 
 /-- **Instructions other than calls**, at the state level: a flat step of
 `.op i` is matched by the source's step to a related state, or the source
-silently goes wrong, or `i` is a `PtrToIntMisfit`. -/
+silently goes wrong. -/
 theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {fa : FAct} {i : Instr}
     {body : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act} {stk : List Cfg.Frame}
     {m : Mem} {l : Option Event} {fs' : FState}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
     (hi : isCall i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m) ∨
-      PtrToIntMisfit ta m (a.ctx gs) a.temps i ∨
       (l = none ∧ ∃ s', (Cfg.lts gs E).step (.run (.op i :: body) term a stk m) none s' ∧
         StateRel gs FL ta fs' s') := by
   obtain ⟨-, -, hI, hsr, ha, hst, hfi⟩ := hr
@@ -163,19 +161,17 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rename_i temps f'
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rcases instr_sim hI hsym hslot hρ hfi.reserved hfi.readOnly hs₁ with hm | ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩
-      · exact .inr (.inl hm)
-      · rw [hf] at heq; cases heq
-        have h0 := ha.keeps hext hk
-        refine .inr (.inr ⟨rfl, _, Step.op (R := instrSem) hi hs, rfl, rfl, hI', hsr.ext hext,
-          ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup⟩, hst.keeps hext hk, hfi.keeps hk⟩)
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.readOnly hs₁
+      rw [hf] at heq; cases heq
+      have h0 := ha.keeps hext hk
+      refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hs, rfl, rfl, hI', hsr.ext hext,
+        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ hf =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rcases instr_sim hI hsym hslot hρ hfi.reserved hfi.readOnly hs₁ with hm | ⟨_, _, _, _, heq, _⟩
-      · exact .inr (.inl hm)
-      · rw [hf] at heq; cases heq
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.readOnly hs₁
+      rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi
@@ -214,23 +210,11 @@ def FreshAllocs (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
   ∀ tr ss body term a stk m, Sem.Star (Cfg.lts gs E) (.wait [] m₀) tr
     (.run (.alloc ss :: body) term a stk m) → ∀ s ∈ ss, a.instances [s] = []
 
-/-- Whether a pointer-to-integer conversion is representable does not
-depend on the address the source chooses for the block it reveals, in
-any execution from `m₀`. (It holds if `InstrStep.ptrToInt` requires the
-result to be representable at every address the conversion may give;
-see `PtrToIntMisfit`.) -/
-def PtrToIntSafe (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr (w : Bits) (s : Bool) (x : Temp (.int w s)) p body term a stk m pv, Sem.Star (Cfg.lts gs E)
-    (.wait [] m₀) tr (.run (.op (.ptrToInt x p) :: body) term a stk m) →
-    p.eval (a.ctx gs) a.temps = some (.ptr pv) →
-    (∃ m' v, m.PtrToInt (m.norm pv) m' v ∧ Sty.IntFits w s v.toNat) →
-    ∀ m' v, m.PtrToInt (m.norm pv) m' v → Sty.IntFits w s v.toNat
-
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states. -/
 def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
   ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
-    FuncNamesUnique gs → FreshAllocs gs E m₀ → PtrToIntSafe gs E m₀ →
+    FuncNamesUnique gs → FreshAllocs gs E m₀ →
     Sem.Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀)
 
 end VerifiedCC.Bridge

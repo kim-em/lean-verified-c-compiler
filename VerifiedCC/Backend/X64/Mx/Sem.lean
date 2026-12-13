@@ -422,7 +422,7 @@ with call stack `stk`, memory `m` and stack pointer `sp`: a return to a
 pending external call or a call in whose first impermissible operation
 touches reserved, read-only or unmapped bytes, or whose values do not
 have the expected widths; or a call in of a function the units do not
-define. -/
+define; or an `exit` or `abort` whose operations are impermissible. -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧
       (EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ resultFits r v = false))
@@ -430,6 +430,7 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
       EnvRespBad P FL stk sp m h ops ∨ findByName P f = none ∨
         ∃ u fn m', findByName P f = some (u, fn) ∧ EnvResp P FL stk sp m h ops m' ∧
           argsFit fn.params args = false
+  | .exit _ ops | .abort ops => EnvRespBad P FL stk sp m h ops
   | _ => False
 
 /-- The step relation. -/
@@ -535,8 +536,11 @@ inductive Step : State → Option C.Event → State → Prop
       findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL stk sp sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp h) (some (.callIn f args ops)) .fault
-  | exit {stk m sp h s} : Step (.wait stk m sp h) (some (.exit s)) .halted
-  | abort {stk m sp h} : Step (.wait stk m sp h) (some .abort) .halted
+  /-- The environment terminates the process, after its operations. -/
+  | exit {stk m sp h s ops m'} : EnvResp P FL stk sp m h ops m' →
+      Step (.wait stk m sp h) (some (.exit s ops)) .halted
+  | abort {stk m sp h ops m'} : EnvResp P FL stk sp m h ops m' →
+      Step (.wait stk m sp h) (some (.abort ops)) .halted
   /-- During an external call the environment may compute silently. -/
   | envIdle {a ret is t stk m sp h} :
       Step (.wait (.pending a ret is t :: stk) m sp h) none (.wait (.pending a ret is t :: stk) m sp h)
