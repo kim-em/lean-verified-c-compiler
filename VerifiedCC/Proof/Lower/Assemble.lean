@@ -146,7 +146,13 @@ theorem ms_reach (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) {E : C.E
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
         exact Reach.prepend hs₂ (G.stmt hS hms₂ (Inv.star hS.units hS.objs hs₂ hinv) h)
-    · exact G.call hS hms hinv (F.call hS hms hinv) h
+    · rcases F.call hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
+      · exact G.call hS hms hinv hr h
+      · obtain ⟨c₂, l₂⟩ := s₂
+        dsimp only at he hms₂; subst he
+        have hl₂ : l₂ = log := by simpa using star_log hs₂
+        subst hl₂
+        exact Reach.prepend hs₂ (G.stmt hS hms₂ (Inv.star hS.units hS.objs hs₂ hinv) h)
   | ret hA hk hrv hstk hd hm =>
     exact Matched.reach (ret_step (i := i) hS.units hS.rets (F.resumesInt ps us) (.ret hA hk hrv hstk hd hm) hinv h)
   | wait hstk hd hm =>

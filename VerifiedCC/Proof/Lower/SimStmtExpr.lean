@@ -50,7 +50,13 @@ theorem expr_dispatch (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM 
       have hl₂ : l₂ = log := by simpa using star_log hs₂
       subst hl₂
       exact Reach.prepend hs₂ (IH (by omega) hms₂ (Inv.star hS.units hS.objs hs₂ hinv) h)
-  · exact hcall hms hinv (F.call hS hms hinv) h
+  · rcases F.call hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, hlt₂⟩
+    · exact hcall hms hinv hr h
+    · obtain ⟨c₂, l₂⟩ := s₂
+      dsimp only at he hms₂ hlt₂; subst he
+      have hl₂ : l₂ = log := by simpa using star_log hs₂
+      subst hl₂
+      exact Reach.prepend hs₂ (IH (by omega) hms₂ (Inv.star hS.units hS.objs hs₂ hinv) h)
 
 /-- **C starts a full expression, the target stays**: C's silent step to
 the expression state, which matches the target's code; then the target's
