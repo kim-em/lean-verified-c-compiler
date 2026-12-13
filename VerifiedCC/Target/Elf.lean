@@ -626,12 +626,13 @@ asks the loader for no more than that (`dynamicErrors`):
   its string table, `DT_RELA`/`DT_RELASZ`/`DT_RELAENT` and
   `DT_JMPREL`/`DT_PLTRELSZ`/`DT_PLTREL` exactly the dynamic relocation
   sections, each once;
+* no preinitializers (`DT_PREINIT_ARRAY`, which run before `e_entry`);
 * every dynamic relocation (`dynRelocErrors`) is `R_X86_64_64`,
   `R_X86_64_COPY`, `R_X86_64_GLOB_DAT` or `R_X86_64_JUMP_SLOT` (only in
   the `DT_JMPREL` table), against a symbol, with addend 0 but for
   `R_X86_64_64`, and its field (8 bytes; a `COPY`'s, its defined
   symbol's size, not 0) inside one allocated writable section that is not
-  executable;
+  executable, and no two fields overlap;
 * no dynamic symbol is thread-local or an indirect function.
 
 The loader's view then gains the functions the shared libraries define,
@@ -660,9 +661,15 @@ def isDynamic : Bool :=
 /-- The psABI's program interpreter (x86-64 psABI §5.2.1). -/
 def interpreter : String := "/lib64/ld-linux-x86-64.so.2"
 
-/-- The dynamic tags the reader knows (`DT_*`): the others are refused. -/
+/-- The dynamic tags the reader knows (`DT_*`): the others are refused,
+among them `DT_PREINIT_ARRAY` and `DT_PREINIT_ARRAYSZ` (32, 33): the
+loader runs the executable's preinitializers before `e_entry`, where they
+could change the bytes the check establishes `Link.InitMem` of (PR 21's
+fifth review). The initializers `DT_INIT`, `DT_INIT_ARRAY` and the
+finalizers run after `e_entry`, as the environment's startup and exit
+code (docs/TRUST.md, *The dynamic loader*). -/
 def knownTags : List Nat :=
-  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33,
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30,
     0x6ffffef5, 0x6ffffff0, 0x6ffffff9, 0x6ffffffb, 0x6ffffffc, 0x6ffffffd, 0x6ffffffe, 0x6fffffff]
 
 /-- The dynamic tags the reader reads, each of which may occur once. -/
@@ -719,6 +726,13 @@ def dynRelocErrors : R Unit := do
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
       unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
+  -- No two fields overlap (PR 21's fifth review): the loader's writes to
+  -- a byte are then at most one, so a `R_X86_64_JUMP_SLOT` field ends up
+  -- holding its symbol's address (`pltSymbols`), whatever order the loader
+  -- applies the tables in.
+  let ts := Link.sortBy (·.1) f.dynTargets
+  for (a, b) in ts.zip ts.tail do
+    if b.1 < a.2 then throw (.dynamic s!"the dynamic relocations' fields at {hex a.1} and {hex b.1} overlap")
 
 /-- A table the loader reads by address is the bytes the reader decodes
 from the section's file offset: the section is allocated, nonempty, has

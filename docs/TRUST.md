@@ -586,6 +586,8 @@ executables*) passes the linked-image check when the reader
     and data are the environment's private memory, `Open.Private`, and
     their code is where its return addresses lie, `Open.EnvCode`);
   - before transferring control to `e_entry`, applies every relocation
+    (the reader refuses two whose fields overlap, so each byte is written
+    at most once, in any order; PR 21's fifth review)
     of `DT_RELA` and `DT_JMPREL` (eager binding, `DT_BIND_NOW`/
     `DF_BIND_NOW`/`DF_1_NOW`, which the reader requires): a
     `R_X86_64_JUMP_SLOT` or `R_X86_64_GLOB_DAT` field gets the address of
@@ -601,14 +603,44 @@ executables*) passes the linked-image check when the reader
     which the reader requires to be loaded from the file bytes it decodes
     (`Elf.File.loadBacked`), and applies no relative relocations
     (`DT_RELACOUNT` is absent or 0);
-  - makes `PT_GNU_RELRO` read-only after relocation (the model maps it
-    writable; the check keeps our pieces and every object out of it).
+  - makes `PT_GNU_RELRO` read-only after relocation, from the page
+    holding its start to the page holding its end, exclusive (glibc's
+    `_dl_protect_relro` rounds both ends down, so a trailing partial page
+    stays writable; PR 21's fifth review). The model maps it writable
+    and executable as its segments say; the check keeps our pieces,
+    every object and all code (any `.text` piece, ours or foreign, and
+    any executable segment: `PROT_READ` removes execute permission) out
+    of those pages.
     Without a program interpreter nothing applies it: the startup code
     of a static image is trusted not to (a static glibc's, which does, is
     outside the check, refused for its `R_X86_64_IRELATIVE` relocations),
     so the check ignores `PT_GNU_RELRO` there;
   - finds the executable's definitions through its hash tables, which
     are trusted to be what `ld` wrote.
+- **Initializers and finalizers** (PR 21's fifth review). The executable's
+  preinitializers (`DT_PREINIT_ARRAY`), which `ld.so` runs before
+  `e_entry` and so after the file bytes the check reads, are refused by
+  the reader. The shared libraries' constructors (run by `ld.so` before
+  `e_entry`), the executable's `DT_INIT` and `DT_INIT_ARRAY` (run by
+  `__libc_start_main` after `e_entry`, before `main`) and every
+  finalizer (`DT_FINI`, `DT_FINI_ARRAY`, the libraries' destructors, run
+  during `exit`) are foreign code: the environment's startup and exit
+  code. Every host link has some (`crti.o`'s `_init`, `crtbegin.o`'s
+  `frame_dummy`). The model gives them no listed memory operation before
+  `main`: the closed boot (`Open.CStep.boot`) is a call in with no
+  operations, and its unlisted changes (`Open.Scribble`) are to the free
+  stack and private bytes only. `C.closedLTS` boots from `C.InitMem`.
+  So they are **trusted to change no byte our units can see** (our
+  objects, the foreign objects our units declare) before `main`; during
+  `exit` they are the environment of the pending `exit` call, whose
+  writes are listed like any foreign function's. This is a known
+  restriction, not a checked fact: **a foreign constructor that writes one
+  of our globals before `main` (a static library's
+  `__attribute__((constructor))` storing to an external-linkage object of
+  ours, or a library constructor storing to a copy-relocated object)
+  voids the guarantee.** Modelling them as environment steps before
+  `main` (a boot with listed operations, applied to the source's initial
+  memory too) is a follow-up.
 - Hence a jump to a PLT entry (`jmp *G(%rip)` through `f`'s
   `R_X86_64_JUMP_SLOT` field `G`, checked by the reader), with the call's
   registers and stack, is a call of `f`: the boundary intercepting
@@ -629,7 +661,11 @@ executables*) passes the linked-image check when the reader
   pointer to a shared library's function in our data); a definition of
   ours in the executable's dynamic symbol table (a shared library could
   bind to it, say calling our `malloc` before `main`; `-rdynamic` is
-  refused). Lazy binding and PIE are not covered (milestone 6).
+  refused); overlapping dynamic relocation fields; a preinitializer
+  (`DT_PREINIT_ARRAY`). Lazy binding and PIE are not covered (milestone 6).
+  **Known restriction, assumed, not refused:** a foreign initializer
+  that writes memory our units can see before `main` (*Initializers and
+  finalizers* above) voids the guarantee.
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 

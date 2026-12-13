@@ -267,7 +267,7 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
-    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object"
+    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit ns =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
@@ -637,10 +637,11 @@ writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth
 review); and, when a dynamic loader runs (a `PT_INTERP`; PR 21's fourth
 review: a static file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
 the range the loader makes read-only after relocation
-(`PT_GNU_RELRO` from the page holding its start, which the model maps
-writable) meets none of our pieces
-nor any object symbol's extent, so a store there is to no object of the
-source. Empty for a static file. -/
+(`PT_GNU_RELRO`, its ends rounded down to pages as glibc does, which the
+model maps writable) meets none of our pieces, no code (a `.text` piece
+or an executable segment, which `PROT_READ` would make unexecutable)
+and no object symbol's extent, so a store there is to no object of the
+source and every fetch the check allows is executable. Empty for a static file. -/
 def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
@@ -651,11 +652,18 @@ def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
   ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
     if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
   ((f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)).filterMap fun g =>
-    -- The loader protects from the page holding `p_vaddr` (and up to
-    -- the end's page boundary, below `hi`).
+    -- The loader protects the pages from the one holding `p_vaddr` up
+    -- to the one holding the end, exclusive: glibc's `_dl_protect_relro`
+    -- rounds both ends down (PR 21's fifth review), so a trailing
+    -- partial page stays writable.
     let lo := g.vaddr / 4096 * 4096
-    let hi := g.vaddr + g.memsz
-    if meetsOurs lo hi || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)
+    let hi := (g.vaddr + g.memsz) / 4096 * 4096
+    -- `PROT_READ` takes execute permission away too: no code, ours or
+    -- foreign (a `.text` piece, an executable segment), may lie there
+    -- (PR 21's fifth review).
+    let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) ||
+      f.loads.any (fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi)
+    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point, our

@@ -720,9 +720,13 @@ The model:
   reads at their addresses are the bytes the reader decodes at their
   offsets (`loadBacked`; PR 21's fourth review); `DT_RELACOUNT` absent
   or 0 (the loader would apply that many leading `DT_RELA` entries as
-  relative relocations, which are not supported); no text relocations; the
-  dynamic relocations of the kinds above, their fields inside writable
-  sections that are not executable;
+  relative relocations, which are not supported); no text relocations; no
+  preinitializers (`DT_PREINIT_ARRAY`, run before `e_entry`; PR 21's
+  fifth review); the dynamic relocations of the kinds above, their fields
+  inside writable sections that are not executable, no two overlapping
+  (each byte is written at most once, so a jump slot holds its symbol's
+  address whatever order the loader applies them in; PR 21's fifth
+  review);
 * **what the loader may not touch** (`ImageCheck.dynamicProblems`): no
   dynamic relocation's field meets our pieces (our bytes are the file's
   once loaded: a function pointer to a library function in our data,
@@ -731,8 +735,12 @@ The model:
   definition of ours, say our `malloc` called by `libc.so.6` before
   `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
   which the loader makes read-only after relocation and the model maps
-  writable, meets none of our pieces nor any object symbol's extent (a
-  store there is to no object of the source), checked only when a
+  writable, from the page of its start to the page of its end, exclusive
+  (glibc rounds both ends down, so a trailing partial page stays
+  writable), meets none of our pieces, no code (a `.text` piece, ours or
+  foreign, or an executable segment: `PROT_READ` removes execute
+  permission) and no object symbol's extent (a store there is to no
+  object of the source; PR 21's fifth review), checked only when a
   program interpreter applies it: a static file's startup applies no
   `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup
   does, is refused by the reader for its `R_X86_64_IRELATIVE`
@@ -757,7 +765,12 @@ function our units call needs a PLT entry in `.plt`/`.plt.sec` (a
 function's GOT slot, gives no address); no function pointer to a shared
 library's function in our data; no definition of ours exported to the
 shared libraries; the hash tables (`.gnu.hash`) are trusted to be what
-`ld` writes (the loader finds the executable's copies through them).
+`ld` writes (the loader finds the executable's copies through them); no
+preinitializers; and foreign initializers (the libraries' constructors,
+the executable's `DT_INIT`/`DT_INIT_ARRAY`) are trusted to write no byte
+our units can see before `main`: a foreign constructor that writes one
+of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
+*Initializers and finalizers*).
 
 ## Hooks for later milestones
 

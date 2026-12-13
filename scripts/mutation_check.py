@@ -3972,8 +3972,8 @@ MUTATIONS += [
     dict(id="img-dyn-relro",
          what="dynamicProblems: PT_GNU_RELRO may cover our pieces",
          file=IMGCHECK,
-         hunks=[("    if meetsOurs lo hi || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)",
-                 "    if objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)")],
+         hunks=[("    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)",
+                 "    if code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)")],
          test=(ELFTESTS, "dyn_problems")),
 ]
 
@@ -4164,6 +4164,40 @@ MUTATIONS += [
          hunks=[("      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)",
                  "      X64.byte s₀.data.dmem (a + i) = some w)")],
          test=(ISTESTS, "foreign_start_witness")),
+]
+
+
+# PR 21's fifth review (lane R5): the reader refuses overlapping dynamic
+# relocation fields and preinitializers; PT_GNU_RELRO's end is rounded
+# down to a page and its pages hold no code.
+MUTATIONS += [
+    dict(id="r5-dyn-overlap",
+         what="dynRelocErrors: two dynamic relocations may write overlapping fields (a GLOB_DAT over a jump slot)",
+         file=ELF,
+         hunks=[("    if b.1 < a.2 then throw (.dynamic s!\"the dynamic relocations' fields", "    if false then throw (.dynamic s!\"the dynamic relocations' fields")],
+         test=(ELFTESTS, "dyn_reloc_overlap")),
+    dict(id="r5-preinit",
+         what="knownTags: DT_PREINIT_ARRAY and DT_PREINIT_ARRAYSZ are accepted (preinitializers run before e_entry)",
+         file=ELF,
+         hunks=[("23, 24, 25, 26, 27, 28, 29, 30,\n", "23, 24, 25, 26, 27, 28, 29, 30, 32, 33,\n")],
+         test=(ELFTESTS, "dyn_preinit")),
+    dict(id="r5-relro-round",
+         what="dynamicProblems: PT_GNU_RELRO's end is not rounded down (a trailing partial page counts as protected)",
+         file=IMGCHECK,
+         hunks=[("    let hi := (g.vaddr + g.memsz) / 4096 * 4096\n", "    let hi := g.vaddr + g.memsz\n")],
+         test=(ELFTESTS, "dyn_relro_partial")),
+    dict(id="r5-relro-piece-code",
+         what="dynamicProblems: PT_GNU_RELRO may cover a foreign .text piece",
+         file=IMGCHECK,
+         hunks=[("    let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) ||",
+                 "    let code := L.pieces.any (fun p => false && lo < p.hi && p.base < hi) ||")],
+         test=(ELFTESTS, "dyn_relro_code")),
+    dict(id="r5-relro-seg-code",
+         what="dynamicProblems: PT_GNU_RELRO may cover an executable segment",
+         file=IMGCHECK,
+         hunks=[("      f.loads.any (fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi)",
+                 "      f.loads.any (fun s => false && lo < s.vaddr + s.memsz && s.vaddr < hi)")],
+         test=(ELFTESTS, "dyn_relro_code")),
 ]
 
 def module_of(path):

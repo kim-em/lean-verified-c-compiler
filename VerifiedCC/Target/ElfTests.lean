@@ -58,6 +58,10 @@ section-name table, a symbol table with a local and two global symbols.
   section's tables are the reader's), `dyn_relocs`, `plt_symbols` and
   `plt_got` (the PLT entries as the library's functions, the GOT's lazy
   stubs), `dyn_meta`, and `dyn_problems` (`ImageCheck.dynamicProblems`).
+* PR 21's fifth review: `dyn_reloc_overlap` (overlapping dynamic
+  relocation fields), `dyn_preinit` (preinitializers refused),
+  `dyn_relro_partial` (`PT_GNU_RELRO`'s end rounded down to a page) and
+  `dyn_relro_code` (no code under `PT_GNU_RELRO`).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -587,6 +591,24 @@ theorem dyn_relocs : True := by
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, addend := 8 }))) (some (.dynReloc 8 0 "addend 8, not 0"))
   trivial
 
+/-- Two dynamic relocations writing one field (a `R_X86_64_GLOB_DAT` at
+`labs`'s jump slot) are refused: the slot's loaded value would depend on
+the loader's order (PR 21's fifth review). -/
+theorem dyn_reloc_overlap : True := by
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400100 }))) (some (.dynamic "the dynamic relocations' fields at 0x400100 and 0x400100 overlap"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6 }))) none
+  trivial
+
+/-- The executable's preinitializers (`DT_PREINIT_ARRAY`,
+`DT_PREINIT_ARRAYSZ`), which the loader runs before `e_entry`, are
+refused; its initializers and finalizers, which run after it, are not
+(PR 21's fifth review). -/
+theorem dyn_preinit : True := by
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(32, 0x400100)]))) (some (.dynamic "unsupported dynamic tag 0x20"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(33, 8)]))) (some (.dynamic "unsupported dynamic tag 0x21"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(12, 0x400050), (25, 0x400100), (27, 8), (13, 0x400050), (26, 0x400100), (28, 8)]))) none
+  trivial
+
 /-- The PLT: a corrupted displacement (the entry jumps through another
 field, no `R_X86_64_JUMP_SLOT`'s, so `labs` has no address); the
 relocation moved off the slot (likewise); a corrupted GOT slot, which no
@@ -623,16 +645,18 @@ against the linking fixture (our pieces at `0x401000`, `0x402000`,
 symbol defined at our `main`, a `PT_GNU_RELRO` over our `.data` (and its
 objects) or over our `.rodata` (no object there). -/
 def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
-    (dynAt : Option Nat := none) : List ImageCheck.Problem :=
+    (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [])
+    (L : Link.Linked := LinkTests.fixtureL) : List ImageCheck.Problem :=
   let f := ImageTests.relocFile 1
   ImageCheck.dynamicProblems
     { f with
       dynsyms := dynSyms.take 1 ++ [dsym]
       dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
       sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
-      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := 0x10, memsz := 0x10, align := 1 }] ++
-        (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) }
-    LinkTests.fixtureL
+      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := relroSz, memsz := relroSz, align := 1 }] ++
+        (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
+        loads }
+    L
 
 def far : Elf.Symbol := { index := 1, name := "far", value := 0x405000, size := 8, bind := 1, type := 1, shndx := 1 }
 
@@ -640,8 +664,38 @@ theorem dyn_problems : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x403004, sym := 1 } far 0x405100) [.dynReloc 0x403004 0x40300c]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } { far with name := "main", value := 0x401000 } 0x405100) [.dynExport "main"]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8) [.relro 0x402000 0x403008]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8) [.relro 0x401000 0x402008]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)) [.relro 0x403000 0x404000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8) [.relro 0x402000 0x403000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8) [.relro 0x401000 0x402000]
+  trivial
+
+/-- A foreign `.text` piece at `0x406000`, after the fixture's pieces. -/
+def foreignTextL : Link.Linked :=
+  { LinkTests.fixtureL with
+    pieces := LinkTests.fixtureL.pieces ++ [{ foreign := true, kind := .text, base := 0x406000, dirs := [Link.blank 1] }] }
+
+/-- glibc rounds both ends of `PT_GNU_RELRO` down to pages
+(`_dl_protect_relro`), so a trailing partial page stays writable (PR 21's
+fifth review): a range inside our `.data`'s page protects nothing; a
+range `[0x405000, 0x406010)` protects only the page `0x405000`, not the
+foreign code at `0x406000`; one to `0x407000` protects that too. -/
+theorem dyn_relro_partial : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x1010) (L := foreignTextL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (L := foreignTextL)) [.relro 0x405000 0x407000]
+  trivial
+
+/-- `PROT_READ` takes away execute permission: `PT_GNU_RELRO` over
+foreign code (a foreign `.text` piece, or an executable segment) is
+refused, as over a non-executable segment it is not (PR 21's fifth
+review). -/
+theorem dyn_relro_code : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x406000 (relroSz := 0x1000) (L := foreignTextL)) [.relro 0x406000 0x407000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x407000 (relroSz := 0x1000) (L := foreignTextL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x407000 (relroSz := 0x1000)
+    (loads := [{ index := 2, type := Elf.PT_LOAD, flags := 5, offset := 0x7000, vaddr := 0x407000, filesz := 0x10, memsz := 0x10, align := 0x1000 }])) [.relro 0x407000 0x408000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x407000 (relroSz := 0x1000)
+    (loads := [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x7000, vaddr := 0x407000, filesz := 0x10, memsz := 0x10, align := 0x1000 }])) []
   trivial
 
 /-- `PT_GNU_RELRO` is applied by the dynamic loader: in a file without a
@@ -652,7 +706,7 @@ review). -/
 theorem dyn_relro_static : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8 (interp := false)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8 (interp := false)) []
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8 (interp := true)) [.relro 0x402000 0x403008]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8 (interp := true)) [.relro 0x402000 0x403000]
   trivial
 
 /-- The dynamic section, whose `DT_DEBUG` value the loader writes, is
