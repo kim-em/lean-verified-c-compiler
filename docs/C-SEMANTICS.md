@@ -38,8 +38,9 @@ a trace prefix.
 
 ## The input: the frontend's elaborated AST
 
-The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend
-at `d66eb89`; its `docs/AST.md` and `docs/INTERFACE.md`). The frontend makes
+The semantics is defined directly over `CFrontend.Ast` (lean-c-frontend,
+Lake package `CFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
+and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
 never applies C's conversion rules itself (C11 6.3.1.1, 6.3.1.8): it gives
@@ -863,7 +864,14 @@ static storage duration are initialised before program startup):
   flattened `DataItem`s: zero runs, little-endian integers, addresses of
   symbols plus offsets, resolved through the unit's symbols), or zeros for
   a tentative definition (6.9.2p2, 6.7.9p10); read-only if its type is
-  `const` (`objKind`);
+  `const` (`objKind`). Every byte of the initialiser is an integer byte
+  or a pointer fragment, none indeterminate: in the first slice that is
+  exact, since its object types (`int`, pointers and arrays of them)
+  have no padding, unnamed bit-fields or unions, so the frontend's
+  defined-bit mask (`--emit=data`, `defined`) covers the whole object
+  (`tests/lean/Slice1Tests.lean`). With structures and unions the bytes
+  outside the mask must start indeterminate (6.2.6.1p6, 6.7.9p9; *Known
+  imprecisions*);
 * an object no unit defines (`extern`), owned by the environment, of the
   size its declarations give (if all declare an incomplete array, the
   environment's choice of a positive multiple of the element size, as
@@ -1023,6 +1031,15 @@ checked for compatibility (*Type compatibility*).
   the ABI-width events, the I/O operations (`EnvOp.output`,
   `EnvOp.input`), the operations of `exit` and `abort`, and the event of
   a callback whose parameters cannot be placed.
+* The startup bytes of an explicitly initialised object come from the
+  frontend's flattened items alone, which give padding as zero. That is
+  exact for the first slice (no padding: *The startup state*), but the
+  slice that adds structures and unions must make the bytes outside the
+  frontend's defined-bit mask (padding, unnamed bit-fields, a union's
+  bytes outside its initialised member) indeterminate; the mask is not
+  in the AST (lean-c-frontend computes it for `--emit=data` from the
+  typed initialiser and the layout, `Elab.definedMask`), so that slice
+  derives it from `StaticInit` and the composite table.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
   the compiler; the semantics does not depend on it.
 * No proofs about the semantics yet (progress, the interpreter soundness
