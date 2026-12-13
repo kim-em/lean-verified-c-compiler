@@ -544,9 +544,6 @@ theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} 
 theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
   cases a; rfl
 
-theorem stmts_toList {a : Array Ast.Stmt} : Typed1.stmts Y ret a = Typed1.stmtList Y ret a.toList := by
-  cases a; rfl
-
 /-- **The lowered code of a `Typed1` statement** names only good symbols
 and makes only good calls. -/
 theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {st n st' n'}
