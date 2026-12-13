@@ -3417,7 +3417,7 @@ MUTATIONS += [
     dict(id="s1-static-decl",
          what="Slice1.checkStaticDecl: a static function declared and never defined is accepted",
          file=SLICE1,
-         hunks=[("  if f.linkage == .internal && f.body.isNone && f.definition == .none then",
+         hunks=[("  if f.linkage == .internal && f.body.isNone && f.definition == .none && used.contains f.symbol then",
                  "  if false then")],
          test=(SLICE1_TESTS, "static_undefined_rejected")),
 ]
@@ -3714,6 +3714,65 @@ MUTATIONS += [
          hunks=[("{ label := if f.linkage == .external then f.symbol else localLabel tag f.symbol,",
                  "{ label := localLabel tag f.symbol,")],
          test=("VerifiedCC/Compile/LinkPipelineTests.lean", "id_unit_premises")),
+    # --- PR 21, round 3 ---
+    dict(id="toplevel-contract",
+         what="ContractOK: a top-level response is allowed whatever the top-level caller's contract "
+              "(EnvSpec.topLevel) says, so f(0) of an exported 1 / x enters the body",
+         file=C_STEP,
+         hunks=[("  | [], ev => E.topLevel log ev", "  | [], _ => True")],
+         test=("VerifiedCC/C/SemTestsR5.lean", "toplevel_zero_envBad")),
+    dict(id="extret-decode-before-ops",
+         what="Step.extRet: the result is decoded in the memory before the environment's operations, so a "
+              "pointer to the storage a foreign function announces has no provenance",
+         file=C_STEP,
+         hunks=[("      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settle) e' →\n"
+                 "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))",
+                 "      OfAbiRet L m rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settle) e' →\n"
+                 "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))")],
+         test=("VerifiedCC/Target/ForeignStaticTests.lean", "announce_step")),
+    dict(id="img-zero-piece",
+         what="zeroPieceProblems: pieces at low addresses (up to 0x401000) are refused too, the fixture's "
+              "main among them (the proof checkFile_nil rejects the weakening direction)",
+         file=IMGCHECK,
+         hunks=[("if p.base = 0 then some (.pieceAtZero", "if p.base ≤ 0x401000 then some (.pieceAtZero")],
+         test=(IMGTESTS, "zero_piece_checked")),
+    dict(id="img-arity-zero",
+         what="arityProblems: a declaration of no arguments is refused even when the prototype has none "
+              "(the proof arityProblems_nil rejects the weakening direction)",
+         file=IMGCHECK,
+         hunks=[("    if d.arity = sig.args.length then none else", "    if d.arity = sig.args.length ∧ d.arity ≠ 0 then none else")],
+         test=(IMGTESTS, "arity_checked")),
+    dict(id="img-arity-ignored",
+         what="ifaceProblems: the declared arities are not compared with the prototypes",
+         file=IMGCHECK,
+         hunks=[("  arityProblems F foreign ++\n", "  arityProblems F [] ++\n"),
+                ("    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
+                 "      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by\n"
+                 "  unfold ifaceProblems at h",
+                 "    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
+                 "      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length := by\n"
+                 "  unfold ifaceProblems at h"),
+                ("      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
+                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) := by",
+                 "      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
+                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length) := by")],
+         test=(IMGTESTS, "arity_checked")),
+    dict(id="cunit-tag-stem",
+         what="CUnit.tagOf: the tag is the file's stem only, so a/io.c and b/io.c get one tag",
+         file="Driver/CUnit.lean",
+         hunks=[("  stem ++ \"_\" ++ String.ofList (Nat.toDigits 16 (hash path).toNat)", "  stem")],
+         test=("tests/lean/DriverTests.lean", "tagOf_distinct")),
+    dict(id="s1-static-unused",
+         what="Slice1.checkStaticDecl: an unused static prototype is rejected too",
+         file=SLICE1,
+         hunks=[("f.definition == .none && used.contains f.symbol then", "f.definition == .none then")],
+         test=(SLICE1_TESTS, "static_unused_accepted")),
+    dict(id="imagemem-foreign-bytes",
+         what="ImageMem: the environment's objects need not hold the loaded bytes",
+         file=MAIN_CORR,
+         hunks=[("      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)",
+                 "      X64.byte s₀.data.dmem (a + i) = some w)")],
+         test=("tests/lean/ImageStartTests.lean", "foreign_bytes_checked")),
 ]
 
 

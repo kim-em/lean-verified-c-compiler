@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Main.Correctness
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.ImageTests
 
 /-!
 # The statements' initial states match the loaded image (PR 21's second review)
@@ -19,6 +20,11 @@ static storage (`C.EnvStatic`): it is a startup memory of the source
 matches no image (`env_static_not_image`), whatever the link and the
 loaded state. Such a block (one filling the address space, say) made the
 safety premise unsatisfiable for programs the image runs safely.
+
+`foreign_bytes_checked` (PR 21's third review): with a declared foreign
+object `y` loaded with a nonzero byte, the startup memory whose block of
+`y` holds the loaded bytes matches the image, and one with that byte
+changed does not (the clause `blk.contents i = .int w` of `ImageMem`).
 -/
 
 namespace ImageStartTests
@@ -157,5 +163,65 @@ theorem image_start_witness (s₀ : MachineState) :
   have hst : Sem.Star S (.wait [] mU, []) [e₁, e₂] (.wait [] mU, [e₁, e₂]) :=
     .step s1 (.step s2 (.step s3 (.step s4 (.step s5 (.refl _)))))
   exact .term hst trivial
+
+/-! ### The foreign objects hold the loaded bytes (PR 21's third review)
+
+`int main(void) { return y; }`, with `y` an `int` declared and not defined, against the linked
+`ImageTests.yL 4 0`, whose foreign `y` is at `0x403100`; the loaded state
+has `5, 0, 0, 0` there. The environment's block of `y` (unrevealed) must
+hold those bytes as integers: with `5` it matches, with `6` it does not. -/
+
+/-- `y`, read. -/
+def yRead : CFrontend.Ast.Expr :=
+  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default))
+
+def unitY : CFrontend.Ast.Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gv "y" .external .declaration]
+  functions := #[mainFd { params := #[], locals := #[], body := .ret (some yRead) }]
+
+def unitsY : List (Compile.Opts × CFrontend.Ast.Program) := [({ unitTag := "u" }, unitY)]
+
+theorem syms_Y : (Main.srcOf unitsY).syms = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
+
+/-- The environment's block of `y`, holding `b0` at offset 0 and zeros. -/
+def bY (b0 : BitVec 8) : Block :=
+  { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
+    exposed := false, born := 0, died := none, shared := true, kind := .object true, owner := .env }
+
+def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1 }
+
+theorem addr_y : Target.Open.addrNat (Target.ImageTests.yL 4 0) "y" = some 0x403100 := by
+  decide +kernel
+
+/-- **The loaded bytes of a foreign object are checked**: the memory
+holding them matches the image, the one with byte 0 changed does not. -/
+theorem foreign_bytes_checked (s₀ : MachineState)
+    (hb : Target.X64.byte s₀.data.dmem 0x403100 = some 5 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
+      Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
+    Main.ImageMem unitsY (Target.ImageTests.yL 4 0) s₀ (mY 5) ∧
+      ¬ Main.ImageMem unitsY (Target.ImageTests.yL 4 0) s₀ (mY 6) := by
+  have hcase : ∀ b0 b blk, (mY b0).blocks b = some blk → b = 0 ∧ blk = bY b0 := fun b0 b blk h => by
+    by_cases h0 : b = 0
+    · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
+    · simp [mY, h0] at h
+  refine ⟨⟨by rw [syms_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
+  · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'; cases ha
+  · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'
+    rw [syms_Y] at hs; cases hs
+    have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by simp [bY] at hi; omega
+    rcases this with rfl | rfl | rfl | rfl
+    · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.1, rfl⟩
+    · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.1, rfl⟩
+    · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.1, rfl⟩
+    · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.2, rfl⟩
+  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+    cases hl
+    rw [addr_y] at ha; cases ha
+    rw [hb.1] at hw; cases hw
+    simp [bY] at hc
 
 end ImageStartTests

@@ -1945,3 +1945,33 @@ returns 0 (a nonempty call/return trace).
 |---|---|---|---|---|
 | `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
 | `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |
+
+## PR 21, round 3
+
+The top-level caller's contract (`C.EnvSpec.topLevel`, checked by
+`ContractOK` with nothing pending); foreign static storage exposed through
+a call, announced by the response's operations (`Step.extRet` decodes the
+result after them; `Target/ForeignStaticTests.lean`); the linked-image
+check's refusal of pieces at address 0 (`ImageCheck.zeroPieceProblems`)
+and of declared arities that disagree with the units' prototypes
+(`ImageCheck.arityProblems`); the C units' tags from their paths
+(`CUnit.tagOf`); unused static prototypes (`Slice1.checkStaticDecl`); the
+foreign objects' loaded bytes (`Main.ImageMem`). The checker's decisions
+`zeroPieceProblems` and `arityProblems` have soundness proofs
+(`zeroPieceProblems_nil`, `arityProblems_nil`, carried by
+`checkFile_nil`), so a mutation that weakens them breaks a proof; the
+blocks below mutate them in the other direction (refusing good images)
+and what they are given. `tests/link-image.sh` refuses `get-main.c`
+linked with `ld -Ttext=0`, and checked with `--foreign=get:1`, and
+passes `a/io.c` with `b/io.c`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `toplevel-contract` | C/Step | ContractOK: no top-level caller's contract | C/SemTestsR5 `toplevel_zero_envBad` | not measured |
+| `extret-decode-before-ops` | C/Step | Step.extRet: the result decoded before the operations | Target/ForeignStaticTests `announce_step` | not measured |
+| `img-zero-piece` | Target/ImageCheck | zeroPieceProblems: low pieces refused too | Target/ImageTests `zero_piece_checked` | tests/link-image.sh (not measured) |
+| `img-arity-zero` | Target/ImageCheck | arityProblems: arity 0 refused | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
+| `img-arity-ignored` | Target/ImageCheck | ifaceProblems: arities not compared | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
+| `cunit-tag-stem` | Driver/CUnit | tagOf: the stem only | tests/lean/DriverTests `tagOf_distinct` | tests/link-image.sh (not measured) |
+| `s1-static-unused` | Frontend/Slice1 | checkStaticDecl: unused static prototypes rejected | tests/lean/Slice1Tests `static_unused_accepted` | tests/slice1 `accept/static-unused.c` (not measured) |
+| `imagemem-foreign-bytes` | Main/Correctness | ImageMem: foreign objects need not hold the loaded bytes | tests/lean/ImageStartTests `foreign_bytes_checked` | statement-deps (golden) |

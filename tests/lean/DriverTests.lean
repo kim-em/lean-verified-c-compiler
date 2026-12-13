@@ -191,3 +191,18 @@ def rwMainObjs : IO (Option (List (String × Nat × Nat))) := do
 theorem ifaceOfC_objs : True := by
   run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
   trivial
+
+/-! PR 21's third review: C units of one basename get different tags
+(`CUnit.tagOf` hashes the path), each one the asm library accepts
+(`Opts.TagOk`); tests/link-image.sh links `a/io.c` with `b/io.c`. -/
+
+def tagOkB (t : String) : Bool :=
+  LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_"
+
+theorem tagOf_distinct : True := by
+  run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/b/io.c") false
+  run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/a/io.c") true
+  run_tac expectEq ((CUnit.tagOf "/src/a/io.c").startsWith "io_") true
+  run_tac expectEq ([CUnit.tagOf "/src/a/io.c", CUnit.tagOf "/t/rw-main.c", CUnit.tagOf "/t/1x.c",
+    CUnit.tagOf "/t/__vcc_x.c"].all tagOkB) true
+  trivial
