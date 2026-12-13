@@ -17,7 +17,8 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
-  `lc_store_load` (`InstrStep.store`, `InstrStep.load`);
+  `lc_store_load` (`InstrStep.store`, `InstrStep.load`),
+  `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`);
@@ -229,5 +230,62 @@ theorem lc_idle_needs_contract (m : Mem) (a : Act) :
     Step [] EnvSpec.any (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) :=
   ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+
+/-! ### Pointer-to-integer conversion -/
+
+/-- A live 4-byte object, block 0, aligned to 4, at `addr` if revealed. -/
+def obj (addr : Option Nat) : Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
+    born := 0, died := none }
+
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1 }
+
+/-- Temporary 1 holds a pointer to block 0. -/
+abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
+
+theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a + 4 < 2 ^ 64) :
+    Mem.Consistent (memObj none) (fun _ => a) := by
+  refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [memObj] at hc⟩
+  · by_cases h : b = 0
+    · subst h; simp only [memObj, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      exact ⟨h₁, h₂, h₃, by simp [obj]⟩
+    · simp [memObj, h] at hb
+  · by_cases h : b = 0
+    · by_cases h' : b' = 0
+      · exact absurd (h.trans h'.symm) hne
+      · simp [memObj, h'] at hb'
+    · simp [memObj, h] at hb
+
+/-- `(int)p` for `p` pointing to an object not yet placed is undefined:
+the placement at `2 ^ 32` is consistent and gives an address `int`
+cannot represent (C11 6.3.2.3p6), though a placement at 8 would fit (as
+the C semantics' `RedUB.ptrToIntRange`). -/
+theorem lc_ptrToInt_high_placement_ub :
+    ¬ ∃ ρ' m', InstrStep ctx ρp (.ptrToInt (⟨2⟩ : Temp .cint) (.temp ⟨1⟩)) (memObj none) ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | ptrToInt hev _ _ hall =>
+    have h1 : Expr.eval ctx ρp (Expr.temp (⟨1⟩ : Temp .ptr)) = some (.ptr (.blk 0 0)) := by decide
+    rw [h1] at hev; cases hev
+    have hp := hall _ _ (.blk (b := 0) (off := 0) (a := 4294967296) rfl (by decide)
+      (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
+        fun b' _ _ hne hb _ _ => by simp [memObj, hne] at hb,
+        ⟨_, memObj_consistent 4294967296 (by decide) (by decide) (by decide), rfl⟩⟩) rfl))
+    exact absurd hp (by decide)
+
+/-- `(int)p` for `p` pointing to an object placed at 8 converts to 8. -/
+theorem lc_ptrToInt_placed :
+    ∃ m', InstrStep ctx ρp (.ptrToInt (⟨2⟩ : Temp .cint) (.temp ⟨1⟩)) (memObj (some 8))
+      (ρp.set ⟨_, (⟨2⟩ : Temp .cint)⟩ (.int 8)) m' := by
+  refine ⟨_, .ptrToInt (pv := .blk 0 0) (a := BitVec.ofNat 64 (8 + 0)) (by decide) (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, memObj, obj])
+    (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) ?_⟩
+  intro m'' a' h
+  cases h with
+  | blk hb _ he =>
+    cases he with
+    | mk hr _ =>
+      cases hr with
+      | known hb' _ ha => simp [memObj, obj] at hb'; subst hb'; simp at ha; subst ha; decide
+      | fresh hb' _ ha => simp [memObj, obj] at hb'; subst hb'; simp at ha
 
 end VerifiedCC.IR.Lc.SemTests

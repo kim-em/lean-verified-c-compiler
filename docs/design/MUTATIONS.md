@@ -978,3 +978,18 @@ blocks kills 4/4.
 | `cfg-retval-undef` | IR/Cfg/Sem | retVal: `ret none` returns an indeterminate value from a function with a result | IR/Cfg/SemTests `ret_none_nonvoid_defined` | none |
 | `lc-idle-free` | IR/Lc/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Lc/SemTests `lc_idle_needs_contract` | none |
 | `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Cfg/SemTests `idle_needs_contract` | none |
+
+### Milestone 3, lane A3: pointer-to-integer conversion in every placement
+
+`InstrStep.ptrToInt` (`IR/Instr/Sem.lean`, shared by `Lc` and by `Cfg`
+through `instrSem`) is undefined when *some* consistent placement of a
+block the conversion reveals gives an address the integer type cannot
+represent, even when another placement fits, as the C semantics'
+`RedUB.ptrToIntRange`. Before, it was defined when the placement it chose
+fitted. `Cfg`'s own tests use their own instruction rules, so the shared
+rule is tested in `IR/Lc/SemTests`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-ptrtoint-some-placement` | IR/Instr/Sem | InstrStep.ptrToInt: only the chosen placement must fit (the old rule) | IR/Lc/SemTests `lc_ptrToInt_high_placement_ub` | none |
+| `lc-ptrtoint-never` | IR/Instr/Sem | InstrStep.ptrToInt: never defined | IR/Lc/SemTests `lc_ptrToInt_placed` | none |

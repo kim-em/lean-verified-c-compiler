@@ -1511,6 +1511,22 @@ MUTATIONS += [
          test=(CFG_TESTS, "idle_needs_contract")),
 ]
 
+# --- Milestone 3, lane A3: pointer-to-integer conversion, every placement (RedUB.ptrToIntRange) ---
+MUTATIONS += [
+    dict(id="lc-ptrtoint-some-placement",
+         what="InstrStep.ptrToInt: defined when the placement chosen fits, though another placement does not",
+         file=LC_INSTR,
+         hunks=[("      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →",
+                 "      Sty.IntFits w s a.toNat →")],
+         test=(LC_TESTS, "lc_ptrToInt_high_placement_ub")),
+    dict(id="lc-ptrtoint-never",
+         what="InstrStep.ptrToInt: never defined",
+         file=LC_INSTR,
+         hunks=[("      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →",
+                 "      False →")],
+         test=(LC_TESTS, "lc_ptrToInt_placed")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
