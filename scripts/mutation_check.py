@@ -1081,6 +1081,41 @@ MUTATIONS += [
          test=(CFG_TESTS, "syms_shared_and_static")),
 ]
 
+LIN = "VerifiedCC/Compile/Linearise.lean"
+LIN_TESTS = "VerifiedCC/Compile/LineariseTests.lean"
+MUTATIONS += [
+    dict(id="lin-seq-order",
+         what="linearise: seq a b runs b before a",
+         file=LIN,
+         hunks=[("    let k' ← go b env k\n    go a env k'", "    let k' ← go a env k\n    go b env k'")],
+         test=(LIN_TESTS, "lin_straight_line")),
+    dict(id="lin-loop-noback",
+         what="linearise: a loop's body falls through to the code after the loop (no back edge)",
+         file=LIN,
+         hunks=[("let tb ← go body (.target l :: env) ([], goto h)", "let tb ← go body (.target l :: env) ([], goto l)")],
+         test=(LIN_TESTS, "lin_loop")),
+    dict(id="lin-ite-swap",
+         what="linearise: ite c a b runs b when c is nonzero",
+         file=LIN,
+         hunks=[("pure ([], .branch c ⟨la, []⟩ ⟨lb, []⟩)", "pure ([], .branch c ⟨lb, []⟩ ⟨la, []⟩)")],
+         test=(LIN_TESTS, "lin_loop")),
+    dict(id="lin-scope-nofree",
+         what="linearise: falling through the end of a scope does not free its slots",
+         file=LIN,
+         hunks=[("(.free ss :: k.1, k.2)", "(k.1, k.2)")],
+         test=(LIN_TESTS, "lin_loop")),
+    dict(id="lin-exit-depth",
+         what="exitTail: exit n leaves only the innermost construct, whatever n",
+         file=LIN,
+         hunks=[("  | .target _ :: env, n + 1, acc => exitTail env n acc", "  | .target l :: _, n + 1, acc => (acc, goto l)")],
+         test=(LIN_TESTS, "lin_continue_break")),
+    dict(id="lin-exit-order",
+         what="exitTail: an exit frees the outer scopes before the inner ones",
+         file=LIN,
+         hunks=[("exitTail env n (acc ++ [.free ss])", "exitTail env n ([.free ss] ++ acc)")],
+         test=(LIN_TESTS, "lin_exit_frees")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
