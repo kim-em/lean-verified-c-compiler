@@ -292,7 +292,7 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
       d'.dmem = m' → d'.df = false →
-      Step I (.wait s ctl h) (some (.callIn e.name (argVals e.sig.args d'.regs) ops))
+      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat (argVals e.sig.args d'.regs) ops))
         (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra e.sig.ret :: ctl) h')
   /-- The unit returns to the environment: control reaches the return
   address of the innermost call in, with the callee-saved registers and
@@ -415,7 +415,8 @@ but a call in with nothing pending, a return from a call of `exit`
 value `r` is the event of a call of `exit` with `r` (5.1.2.2.3), after
 which the environment has control with that call pending (`exitCtl`). -/
 inductive CStep (I : Image) : CState → Option Event → CState → Prop
-  | boot {s₀ t} : Step I (init s₀) (some (.callIn "main" [] [])) t → CStep I (.start s₀) none (.run t)
+  | boot {s₀ t e pc} : e ∈ I.entries → e.name = "main" → I.base.addr e.label = some pc →
+      Step I (init s₀) (some (.callIn pc.toBitVec.toNat [] [])) t → CStep I (.start s₀) none (.run t)
   | step {t l t'} : Step I t l t' →
       (∀ f args ops s h, l = some (.callIn f args ops) → t ≠ .wait s [] h) →
       (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →
