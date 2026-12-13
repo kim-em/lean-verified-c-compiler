@@ -3543,6 +3543,14 @@ MUTATIONS += [
                  "  ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f x).isSome")],
          test=(BRIDGE_INIT_TESTS, "guard_unmapped_stackMapped")),
 ]
+MUTATIONS += [
+    dict(id="reflabel-any-internal",
+         what="refLabel: a name is internal if any entry of the unit is (not the first, as C.declLinkage)",
+         file="VerifiedCC/Backend/X64/Emit.lean",
+         hunks=[("  match u.globals.find? (·.name.name == n) with\n  | some g => g.name.internal\n  | none =>",
+                 "  match u.globals.find? (fun g => g.name.name == n && g.name.internal) with\n  | some g => g.name.internal\n  | none =>")],
+         test=("VerifiedCC/Backend/X64/RefLabelTests.lean", "refLabel_first")),
+]
 
 # --- Milestone 3, StartBlocksPiece: only a const object is read-only in the lowered unit ---
 MUTATIONS += [
