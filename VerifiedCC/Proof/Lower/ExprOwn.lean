@@ -251,6 +251,18 @@ theorem tr_intToPtr {e ty k} (ht : TR Y (.op (.conv .intToPointer e) ty [k])) : 
 
 end
 
+/-! ### Heads proved apart, and calls -/
+
+theorem head_steps {H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop}
+    (hH : HeadSteps H) {k n s rest r n'} (hE : NodeEnv X G L a m) (hg : GR L a k) (ht : TR Y k)
+    (h : H X G ρ m k n (s :: rest) r n') : HeadOK L a X G ρ m k n s rest r n' :=
+  hH hE hg ht h
+
+/-- A call is no instruction step: its head has none to take. -/
+theorem head_call {k n dst callee sig vs r n'} :
+    HeadOK L a X G ρ m k n (.instr (.call dst callee sig vs)) [] r n' :=
+  ⟨fun _ _ _ h => by (cases h with | instr h => cases h), fun h => by cases h.1⟩
+
 end
 
 end VerifiedCC.Proof.Lower
