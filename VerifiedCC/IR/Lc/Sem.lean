@@ -149,9 +149,11 @@ def recordEv : List Frame → Event → List Frame
   | stk, _ => stk
 
 /-- The response is allowed, after the trace `log`, by the innermost
-pending call's contract (`C.ContractOK`). -/
+pending call's contract, or by the top-level caller's when none is
+pending (`C.ContractOK`). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
   | .pending f args hist _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
+  | [], ev => E.topLevel log ev
   | _, _ => True
 
 section Semantics

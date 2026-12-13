@@ -223,7 +223,13 @@ Theorem 2, if no source execution from any initial state matching the
 loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is a source
 behaviour, or extends a trace prefix after which the environment broke
 its contract, or is a stack-exhaustion fault after a source trace
-prefix. -/
+prefix. Safety is in the environment `E` (PLAN.md, *The correctness
+theorems*, *Safety*): its contracts restrict its responses during an
+external call (`C.Contract.allowed`) and, with nothing pending, its calls
+into the units (`C.EnvSpec.topLevel`, PR 21's third review), so an
+exported `int f(int x) { return 1 / x; }` can be safe in an environment
+whose top-level caller never passes `0`, a call it forbids being the
+environment's violation (`Beh.envBad`), not undefined behaviour. -/
 def SafeStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
