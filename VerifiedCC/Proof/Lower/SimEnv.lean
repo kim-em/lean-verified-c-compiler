@@ -192,9 +192,9 @@ return of an external call: a suspended expression, its hole filled
 with a value of the call's lowered result type, matches the code still
 to run with that value in the call's destination. -/
 def ResumesExt (EM : EMatch) : Prop :=
-  ∀ X e c k a dst code B a' rt' fp e' v m, EM.susp X e c k a dst code B a' →
-    C.Plug e (.hole fp) (.val v fp.settle) e' → RetVal rt' v → DstTy dst rt' →
-      EM.cur X e' c k a m code B (a'.setDst dst v)
+  ∀ X e c k a dst code B a' rt' fp e' v m mL, EM.susp X e c k a dst code B a' →
+    C.Plug e (.hole fp) (.val v fp.settle) e' → RetVal rt' v → DstTy dst rt' → MemEq m mL →
+      EM.cur X e' c k a m mL code B (a'.setDst dst v)
 
 /-! ### The step lemmas -/
 
@@ -374,8 +374,8 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
       ofAbiRet_lc hr (hv.ext _)
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' hv' hpl
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX
-      (hres X e c k a dst _ _ a' rt' fp e' v _ hsusp hpl (retVal_ofAbiRet hv) (hdc none).1) (Nat.le_refl _) hs₀
-      ((hdc none).2.setDst dst v) (memEq_withExt _ _), ?_⟩)⟩
+      (hres X e c k a dst _ _ a' rt' fp e' v _ _ hsusp hpl (retVal_ofAbiRet hv) (hdc none).1 (memEq_withExt _ _))
+      (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
     exact Inv.step hU hst hinv fun m₃ h₃ => by
         cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
 

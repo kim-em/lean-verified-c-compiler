@@ -72,8 +72,9 @@ with a value that is not indeterminate (C may pass it, `C.Passable`),
 matches the code still to run with that value in the call's
 destination. -/
 def ResumesInt (EM : EMatch) : Prop :=
-  ∀ X e c k a dst code B a' fp e' v m, EM.susp X e c k a dst code B a' →
-    C.Plug e (.hole fp) (.val v fp.settle) e' → ¬ v.Indet → DstOK dst v → EM.cur X e' c k a m code B (a'.setDst dst v)
+  ∀ X e c k a dst code B a' fp e' v m mL, EM.susp X e c k a dst code B a' →
+    C.Plug e (.hole fp) (.val v fp.settle) e' → ¬ v.Indet → DstOK dst v → MemEq m mL →
+      EM.cur X e' c k a m mL code B (a'.setDst dst v)
 
 theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
   cases v <;> simp_all [C.Passable, C.Val.Indet]
@@ -114,8 +115,8 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
       have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX
-        (hres X e c k' a₀ dst _ _ a'' fp e' v _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv))
-        (Nat.le_refl _) hs₀ (hdc.2.setDst dst v) hfm, ?_⟩)⟩
+        (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
+        (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
       exact Inv.step hU hst hinv fun m₃ h₃ => by
           cases h₃; exact objPos_freeAll _ (ret_objPos hinv)
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
