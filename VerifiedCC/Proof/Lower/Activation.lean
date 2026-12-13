@@ -94,13 +94,14 @@ theorem ActR.alloc {ps us P a a'} (hr : ActR ps us P a a') {a₁ : C.Act} {σ : 
 /-- A parameter bound as the lowering binds it, to slot `st.1` of IR
 type `st.2`: the slot of its name, declared with its size and
 alignment; the type the caller passes its declared type (not K&R); its
-access the slot's chunk at the slot's alignment; a writable object. -/
+access the slot's chunk at the slot's alignment; an object whose kind
+(writable or not, `C.localKind`) is the slot's. -/
 def ParamOK (T : Target) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
     (st : SlotId × Sty) : Prop :=
   slotOf p.var.name = some st.1 ∧ p.incoming.ty = p.var.type.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
-      C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align)) ∧
-    C.localKind p.var.type = .object true
+      C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
+      C.localKind p.var.type = .object d.writable)
 
 /-- An argument that is its own value at entry (`C.entryVal`): no
 conversion changes it. -/
@@ -116,12 +117,6 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
   cases h with
   | mk hr hb he => exact .mk hr hb (hw _ hb) he
 
-theorem alloc_writable (m : C.Mem) (n al : Nat) :
-    ∀ blk, (m.alloc n al).1.blocks (m.alloc n al).2 = some blk → blk.isWritable = true := by
-  intro blk h
-  simp only [C.Mem.alloc, C.Mem.update, ite_true, Option.some.injEq] at h
-  subst h; rfl
-
 /-- **Entry, from the lowered binding.** -/
 theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
@@ -134,17 +129,17 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
   | [], [], [], _, _, a, _, _, _, .nil, .nil, _, hr, h => by
     cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl⟩
   | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, .cons hp hps, .cons hv hvs, hinj, hr, h => by
-    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc⟩, hk⟩ := hp
+    obtain ⟨hs, hinc, d, hd, hsz, hal, hacc, hk⟩ := hp
     cases h with
     | cons hd' hpl hst h =>
       rw [hd] at hd'; cases hd'
-      have hr' := hr.bind hinj hs (m.alloc d.size d.align).2
-      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align).2)
+      have hr' := hr.bind hinj hs (m.alloc d.size d.align (.object d.writable)).2
+      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (.object d.writable)).2)
         hps hvs hinj hr' h
       refine ⟨a', ?_, hr'', hfn, hb, hu⟩
       have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
       have := C.BindParams.cons (L := L) (a := a) (m := m) (p := p) (ps := params) (v := v) (vs := vs) hsz hacc
-        (by rw [hk, ← hal]; exact hpl) (by rw [hk, ← hal, hev]; exact store_initialise hst)
+        (by rw [hk, ← hal]; exact hpl) (by rw [hk, ← hal, hev]; exact hst)
         (by rw [hk, ← hal]; exact ha)
       rw [hk, ← hal] at this; exact this
   | [], _ :: _, _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
@@ -167,14 +162,14 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     | @cons _ st _ lps hp hps =>
       cases hv with
       | cons hv hvs =>
-        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc'⟩, hk⟩ := hp
+        obtain ⟨hs, hinc, d, hd, hsz', hal, hacc', hk⟩ := hp
         rw [hsz] at hsz'; cases hsz'
         rw [hacc] at hacc'; cases hacc'
         have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
         rw [hk, ← hal] at hpl hin ⊢
         rw [hev] at hin
-        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align).2) hps hvs
-        exact ⟨σ', .cons hd hpl (initialise_store hin (alloc_writable _ _ _)) h'⟩
+        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (.object d.writable)).2) hps hvs
+        exact ⟨σ', .cons hd hpl hin h'⟩
 
 /-- The parameters of a definition bound as its lowering binds them, and
 its objects described by the slot declarations: what `actR_entry`

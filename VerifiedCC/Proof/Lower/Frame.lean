@@ -60,7 +60,7 @@ theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) : T.intWidt
   have : (k == IntKind.bool) = false := by cases k <;> first | exact absurd rfl hk | rfl
   unfold Target.intWidth; simp [this]
 
-theorem styOf_int {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
+theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
     k ≠ .bool ∧ C.scalarSize T (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
       s = T.isSigned k := by
   have hk : k ≠ .bool := by rintro rfl; simp [styOf?] at h
@@ -98,7 +98,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
   | @int w s bv =>
     cases c with
     | int k =>
-      obtain ⟨hk, hsz, hw, rfl⟩ := styOf_int hs
+      obtain ⟨hk, hsz, hw, rfl⟩ := styOf_int_size hs
       exact c_ofAbi_int bv hk hsz hw
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
@@ -114,7 +114,7 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
   | @int k n bv hk hsz =>
     cases t with
     | int w s =>
-      obtain ⟨-, hsz', hw, rfl⟩ := styOf_int hs
+      obtain ⟨-, hsz', hw, rfl⟩ := styOf_int_size hs
       rw [hsz] at hsz'; cases hsz'
       exact lc_ofAbi_int bv hw.symm
     | ptr => simp [styOf?] at hs
@@ -204,7 +204,7 @@ theorem toAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
   | @int w s x =>
     cases c with
     | int k =>
-      obtain ⟨-, hsz, hw, -⟩ := styOf_int hs
+      obtain ⟨-, hsz, hw, -⟩ := styOf_int_size hs
       exact c_toAbi_int hsz hw
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
@@ -219,7 +219,7 @@ theorem toAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
   | @int k x n hsz =>
     cases t with
     | int w s =>
-      obtain ⟨-, hsz', hw, -⟩ := styOf_int hs
+      obtain ⟨-, hsz', hw, -⟩ := styOf_int_size hs
       rw [hsz] at hsz'; cases hsz'
       exact lc_toAbi_int hw.symm
     | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
@@ -235,7 +235,7 @@ theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) 
   | int w s =>
     cases c with
     | int k =>
-      obtain ⟨-, hsz, hw, -⟩ := styOf_int hs
+      obtain ⟨-, hsz, hw, -⟩ := styOf_int_size hs
       simp [C.abiWidth, hsz, Cfg.abiBits, hw]
     | pointer => cases hs
     | _ => simp [styOf?] at hs
