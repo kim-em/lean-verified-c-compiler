@@ -126,7 +126,7 @@ private def has (xs : Array String) (w : List String) : Bool :=
 -- dependency file, with the target gcc chooses; the file is copied to the
 -- name gcc chooses once the compilation has succeeded.
 private def copies (args : List String) : Option (Array (String × String)) :=
-  (steps args).map fun ss => ss.filterMap fun | .copy s d => some (s, d) | _ => none
+  (steps args).map fun ss => ss.filterMap fun | .copy s d _ => some (s, d) | _ => none
 #guard (hostArgs "preprocess" ["-c", "-MD", "x.c"]).map (·.map (has · ["-MF", "/T/0-x.d", "-MQ", "x.o", "-o", "/T/0-x.i"])) == some #[true]
 #guard copies ["-c", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
 #guard compiles ["-c", "-MD", "x.c"] == some #[("/T/0-x.i", "/T/0-x.s")]
@@ -273,7 +273,7 @@ private def refusal (args : List String) : Option String :=
 -- like one is not.
 #guard (ok ["-include", "-Btools/header", "-c", "x.c"]).map (·.tools) == some #[]
 #guard (hostArgs "assemble" ["-include", "-Btools/header", "-c", "x.c"]).map (·.map fun a => !a.contains "-Btools/header") == some #[true]
-#guard (ok ["-B", "p/", "--sysroot", "/s", "-fuse-ld=gold", "x.o"]).map (·.tools) == some #["-Bp/", "--sysroot=/s", "-fuse-ld=gold"]
+#guard (ok ["-B", "p/", "--sysroot", "/s", "-fuse-ld=gold", "x.o"]).map (·.tools) == some #[#["-Bp/"], #["--sysroot=/s"], #["-fuse-ld=gold"]]
 #guard (ok ["-fuse-ld=gold", "-B", "p/", "x.o"]).map hostQueryArgs == some #["-m64", "-fuse-ld=gold", "-Bp/"]
 #guard (hostArgs "assemble" ["-fuse-ld=gold", "-c", "x.c"]).map (·.map fun a => !a.contains "-fuse-ld=gold") == some #[true]
 
@@ -283,3 +283,49 @@ private def refusal (args : List String) : Option String :=
 #guard commandWrites ["collect2", "-o", "prog", "-Map", "m.map", "--Map=n.map", "--dependency-file=d", "x.o"] ==
   ["prog", "m.map", "n.map", "d"]
 #guard commandWrites ["cc1", "-auxbase", "x", "-dumpbase", "x.c"] == []
+
+-- Round 3: one operand-aware model for every tool's arguments.
+-- Joined output spellings in gcc's planned command lines.
+#guard commandWrites ["/usr/libexec/gcc/x/11/cc1", "-E", "-MFdep.d", "x.c", "-ox.i"] == ["dep.d", "x.i"]
+#guard commandWrites ["as", "--MD=dep.d", "-o", "a.o", "a.s"] == ["dep.d", "a.o"]
+-- GNU as takes long options with one dash too.
+#guard commandWrites ["as", "-MD", "dep.d"] == ["dep.d"]
+#guard commandWrites ["/usr/bin/ld", "-Map=m.map", "--output=p", "-plugin-opt=-fresolution=r", "x.o"] == ["m.map", "p"]
+-- Operands are consumed with their options: `-MT -MF` names the target `-MF`.
+#guard commandWrites ["cc1", "-E", "-M", "-MT", "-MF", "t.c"] == []
+#guard commandWrites ["cc1", "-MQ", "-o", "-MT", "-MFx", "t.c"] == []
+#guard driverWrites ["-E", "-M", "-MT", "-MF", "t.c"] == []
+#guard driverWrites ["-E", "-include", "-ofoo", "-MFd", "-o", "out"] == ["d", "out"]
+#guard (steps ["-c", "-MD", "-MT", "-MF", "x.c"]).map (·.toList.flatMap Step.writes) ==
+  some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
+-- The dependency helpers read the parsed options: `-MT -MFcustom`'s target is `-MFcustom`.
+#guard copies ["-c", "-MD", "-MT", "-MFcustom", "x.c"] == some #[("/T/0-x.d", "x.d")]
+#guard (hostArgs "preprocess" ["-c", "-MD", "-MT", "-MFcustom", "x.c"]).map
+  (·.map fun a => has a ["-MT", "-MFcustom"] && !has a ["-MQ"]) == some #[true]
+-- -M/-MM give the dependency-only mode its default target, whatever -c says.
+#guard (match parse ["-MM", "-c", "-MD", "x.c", "-o", "all.d"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "all.d", "-MQ", "x.o"] | _ => false)
+  | .error _ => none) == some #[true]
+-- A dependency path naming the object is compared as a path.
+#guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
+#guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
+#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ _ k => k | _ => none) ==
+  some ["o.o"]
+-- -save-temps names for a single input with the output's stem, as GCC 11's.
+#guard compiles ["-save-temps", "main.c", "-o", "sub/main"] == some #[("sub/main.i", "sub/main.s")]
+#guard compiles ["-save-temps", "main.c", "-o", "sub/main.exe"] == some #[("sub/main.i", "sub/main.s")]
+#guard compiles ["-save-temps", "main.c", "lib.o", "-o", "sub/main"] == some #[("sub/main-main.i", "sub/main-main.s")]
+#guard compiles ["-save-temps", "x.c", "-o", "sub/main"] == some #[("sub/main-x.i", "sub/main-x.s")]
+#guard (hostArgs "link" ["-save-temps", "main.S", "-o", "sub/main"]) == some #[#["sub/main.o", "-o", "sub/main"]]
+-- Preprocessor-output options reach the host's preprocessing of assembly,
+-- and -H (and with a saved .i, -P, -C) that of compiled C.
+#guard (hostArgs "preprocess" ["-S", "-P", "m.S"]).map (·.map (·.contains "-P")) == some #[true]
+#guard (hostArgs "assemble" ["-c", "-H", "m.S"]).map (·.map (·.contains "-H")) == some #[true]
+#guard (hostArgs "assemble" ["-H", "m.S", "-o", "p"]).map (·.map (·.contains "-H")) == some #[true]
+#guard (hostArgs "preprocess" ["-c", "-H", "x.c"]).map (·.map (·.contains "-H")) == some #[true]
+#guard (hostArgs "preprocess" ["-c", "-save-temps", "-P", "-dM", "x.c"]).map (·.map fun a => a.contains "-P" && !a.contains "-dM") == some #[true]
+#guard (hostArgs "preprocess" ["-c", "-P", "x.c"]) == some #[]
+-- An empty program prefix stays a separate word.
+#guard (ok ["-B", "", "x.o"]).map (·.tools) == some #[#["-B", ""]]
+#guard (ok ["-B", "", "x.o"]).map hostQueryArgs == some #["-m64", "-B", ""]
+#guard (hostArgs "assemble" ["-B", "", "-c", "x.c"]).map (·.map (has · ["-c", "-B", "", "-x"])) == some #[true]

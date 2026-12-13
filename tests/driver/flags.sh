@@ -69,17 +69,29 @@ same_as_gcc() {
 }
 
 # rejected FLAG... : lean-cc refuses the flag, naming it, and produces
-# nothing; gcc accepts the same flag (so the refusal is deliberate).
+# nothing; gcc accepts the same flag (so the refusal is deliberate), at
+# the stage the flag is for: an assembly for -Wa/-Xassembler, a link for
+# -Wl/-Xlinker, else preprocessing. With KIND set, gcc's output at that
+# stage must be of that kind (`file` output), which is what the flag
+# selects: for example an ELF32 object for -Wa,-32.
 rejected() {
   rm -rf "$work"; cp -a "$tmpl" "$work"
+  local ctl
+  case $1 in
+    -Wa,*|-Xassembler) ctl=(-c f.s -o ctl.o) ;;
+    -Wl,*|-Xlinker) ctl=(-nostartfiles f.s -o ctl.o) ;;
+    *) ctl=(-E -x c /dev/null -o /dev/null) ;;
+  esac
   if (cd "$work" && "$cc" "$@" -c f.s -o rej.o 2>"$out/rej.err"); then
     fail "rejects $*: lean-cc accepted it"
   elif ! grep -qF -- "'$1" "$out/rej.err"; then
     fail "rejects $*: diagnostic does not name the flag: $(head -1 "$out/rej.err")"
   elif [ -e "$work/rej.o" ]; then fail "rejects $*: an output was written"
-  elif ! (cd "$work" && gcc "$@" -E -x c /dev/null -o /dev/null 2>/dev/null); then
-    fail "rejects $*: gcc rejects it too, so the test proves nothing"
-  else pass "rejects $* ($(sed -e "s/^lean-cc: '[^']*' is not supported: //" -e 's/^lean-cc: //' "$out/rej.err" | head -1 | cut -c1-60)...)"; fi
+  elif ! (cd "$work" && gcc "$@" "${ctl[@]}" >/dev/null 2>&1); then
+    fail "rejects $*: gcc rejects it too at its stage, so the test proves nothing"
+  elif [ -n "${KIND:-}" ] && ! file -b "$work/ctl.o" | grep -q -- "$KIND"; then
+    fail "rejects $*: with gcc it does not give $KIND ($(file -b "$work/ctl.o" | cut -c1-40))"
+  else pass "rejects $* ($(sed -e "s/^lean-cc: '[^']*' is not supported: //" -e 's/^lean-cc: //' "$out/rej.err" | head -1 | cut -c1-60)...)${KIND:+ (gcc: $KIND)}"; fi
 }
 
 # macros_as_gcc FLAG...: the flags reach the host preprocessor: the
@@ -224,6 +236,21 @@ for f in -ansi -std=c89 -std=c++17 -traditional-cpp; do
 done
 macros_as_gcc -pthread
 
+echo "# options forwarded to the preprocessor"
+# The target policy applies to them as on the command line.
+for f in "-Xpreprocessor -m32" "-Xpreprocessor -mx32" "-Xpreprocessor -m16" -Wp,-m32 -Wp,-funsigned-char; do
+  # shellcheck disable=SC2086
+  rejected $f
+done
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null 2>/dev/null) | grep -q "__i386__" \
+  && fail "-Xpreprocessor -m32 reached the preprocessor (__i386__ defined)" || pass "-Xpreprocessor -m32 does not reach the preprocessor"
+macros_as_gcc -Wp,-DX=1,-UY -Xpreprocessor -O2
+same_as_gcc "-Wp,-MT with an operand that looks like an option" -E -MD -Wp,-MT,-m32 t.c -o out.i
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -E -Xpreprocessor @nofile t.c 2>"$out/pr.err" >/dev/null) && fail "-Xpreprocessor @file accepted" \
+  || { grep -q "a response file forwarded" "$out/pr.err" && pass "-Xpreprocessor @file refused" || fail "-Xpreprocessor @file: $(head -1 "$out/pr.err")"; }
+
 echo "# dependency files"
 same_as_gcc "-M" -M main.S
 same_as_gcc "-E -MD -o of C" -E -MD t.c -o out.i
@@ -232,6 +259,9 @@ same_as_gcc "-E -MD -Xpreprocessor -MQ of C" -E -MD -Xpreprocessor -MQ -Xpreproc
 same_as_gcc "-E -MD of standard input: the target is -" -E -MD -x c - -o out.i
 same_as_gcc "-E -MD of standard input without -o" -E -MD -x c -
 same_as_gcc "-E -MD -Wp,-MF of C" -E -MD -Wp,-MF,sub/w.d t.c -o out.i
+same_as_gcc "-E -M -MT -MF: the target is named -MF, no file is written" -E -M -MT -MF t.c
+same_as_gcc "-MM -c -MD -o all.d: the rule is for STEM.o" -MM -c -MD t.c -o all.d
+same_as_gcc "-M -MD -o out" -M -MD t.c -o out
 same_as_gcc "-M - without -E or -x is an error" -M -
 same_as_gcc "-M -x c -" -M -x c -
 same_as_gcc "-c -MD -o out.d: the object replaces the dependency file" -c -MD main.S -o out.d
@@ -270,6 +300,15 @@ same_as_gcc "link -save-temps -o prog" -save-temps main.S f.s -o prog
 same_as_gcc "link -save-temps without -o" -save-temps main.S f.s
 same_as_gcc "link -save-temps=obj -o sub/prog" -save-temps=obj main.S f.s -o sub/prog
 same_as_gcc "-S -save-temps on .S" -S -save-temps main.S
+same_as_gcc "link -save-temps of one input with the output's stem" -save-temps main.S -o sub/main
+same_as_gcc "link -save-temps of one input, output with a suffix" -save-temps main.S -o sub/main.exe
+same_as_gcc "link -save-temps of one input and an object" -save-temps main.S lib.o -o sub/main
+same_as_gcc "-S -P on .S (no line markers)" -S -P main.S
+same_as_gcc "-c -P -save-temps on .S" -c -P -save-temps main.S
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && gcc "${base[@]}" -c -H main.S -o g.o 2>"$out/hg.err"; "$cc" -c -H main.S -o l.o 2>"$out/hl.err")
+grep -q '^\. hdr.h' "$out/hg.err" && grep -q '^\. hdr.h' "$out/hl.err" \
+  && pass "-c -H on .S reports the include tree, as gcc" || fail "-c -H on .S: no include tree"
 
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/f.s" "$work/a.s"
 # gcc carries this out, overwriting the input a.s with the saved assembly
@@ -299,6 +338,12 @@ refused_overwrite "-E -MD with a forwarded -MF naming the input" t.c -E -MD -Xpr
 rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-M -MF naming the input" t.c -M -MF t.c t.c
 rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-E -MD with a forwarded joined -MFFILE naming the input" t.c -E -MD -Xpreprocessor -MFt.c t.c
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wa,--MD=FILE naming an input" f.s -c -Wa,--MD=f.s main.S f.s
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,-Map=FILE naming an input" lib.o main.S lib.o -Wl,-Map=lib.o -o prog
+rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-MM -Wp,-MF naming the input" main.S -MM -Wp,-MF,main.S main.S
 rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-c -MD on assembly with -Wp,-MD naming an input" f.s -c -Wp,-MD,f.s main.S f.s
@@ -326,6 +371,14 @@ for f in "-Wp,-MF,public.d" "-Xpreprocessor -MF -Xpreprocessor public.d"; do
     pass "-c -MD $f of C: refused, nothing written"
   else fail "-c -MD $f of C: $(head -1 "$out/fw.err")"; fi
 done
+# The dependency helpers read options with their operands: with
+# -MT -MFcustom the target is -MFcustom and the file is the default.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -### -c -MD -MT -MFcustom t.c 2>"$out/mt.err") && grep -q '"-copy" "[^"]*" "t.d"$' "$out/mt.err" \
+  && grep -q '"-MT" "-MFcustom"' "$out/mt.err" && pass "-c -MD -MT -MFcustom of C: file t.d, target -MFcustom" \
+  || fail "-c -MD -MT -MFcustom of C: $(grep -- -copy "$out/mt.err")"
+(cd "$work" && "$cc" -### -c -MD -MF ./output.o t.c -o output.o 2>"$out/al.err") && ! grep -q '"-copy"' "$out/al.err" \
+  && pass "-c -MD -MF ./output.o -o output.o: the object is kept, as in gcc" || fail "-MF ./output.o would replace the object"
 # -save-temps of C keeps the preprocessed source, as gcc's (whatever
 # happens to the compilation itself).
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp -a "$tmpl" "$out/gst"
@@ -374,14 +427,32 @@ same_as_gcc "-Xassembler" -c -Xassembler --noexecstack main.S
 same_as_gcc "-Wa,-al listing" -c -Wa,-al f.s
 # The assembler may not be told to produce another target than the one
 # lean-cc fixes, whatever the spelling.
-rejected -Wa,--32 -m64
-rejected -Wa,--noexecstack,--x32
-rejected -Xassembler --32
+KIND="ELF 32-bit" rejected -Wa,--32 -m64
+KIND="ELF 32-bit" rejected -Wa,--noexecstack,--x32
+KIND="ELF 32-bit" rejected -Xassembler --32
 # GNU as reads abbreviated long options with one dash or two.
-for f in -Wa,-32 -Wa,-x32 -Wa,--x3 -Wa,-3 -Wa,--x -Wa,-64 -Wa,--64 "-Xassembler -x32" "-Xassembler --6"; do
+for f in -Wa,-32 -Wa,-x32 -Wa,--x3 -Wa,-3 -Wa,--x "-Xassembler -x32"; do
   # shellcheck disable=SC2086
-  rejected $f
+  KIND="ELF 32-bit" rejected $f
 done
+for f in -Wa,-64 -Wa,--64 "-Xassembler --6"; do
+  # shellcheck disable=SC2086
+  KIND="ELF 64-bit" rejected $f
+done
+# Words the assembler model does not classify are refused, as are
+# response files, which as would read after lean-cc's checks.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -Wa,--bogus-option-for-the-test -c f.s -o x.o 2>"$out/asu.err") && fail "unknown -Wa, word accepted" \
+  || { grep -q "unsupported assembler option '--bogus-option-for-the-test'" "$out/asu.err" \
+       && pass "an -Wa, word the assembler model does not know is refused" || fail "unknown -Wa, word: $(head -1 "$out/asu.err")"; }
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf -- '--32\n' > "$work/as.rsp"
+(cd "$work" && gcc -Wa,@as.rsp -c f.s -o g.o) && file -b "$work/g.o" | grep -q "ELF 32-bit" \
+  || fail "-Wa,@file: gcc's assembler does not read --32 from it (test setup)"
+(cd "$work" && "$cc" -Wa,@as.rsp -c f.s -o l.o 2>"$out/rsp.err") && fail "-Wa,@file accepted" \
+  || { grep -q "'-Wa,@as.rsp' is not supported: a response file" "$out/rsp.err" && [ ! -e "$work/l.o" ] \
+       && pass "-Wa,@file refused (the assembler would read --32 from it)" || fail "-Wa,@file: $(head -1 "$out/rsp.err")"; }
+(cd "$work" && "$cc" -Xassembler @as.rsp -c f.s -o l.o 2>/dev/null) && fail "-Xassembler @file accepted" \
+  || pass "-Xassembler @file refused"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && as -32 f.s -o a32.o 2>/dev/null) && file "$work/a32.o" | grep -q "ELF 32-bit" \
   && pass "as -32 does make an ELF32 object (why -Wa,-32 is refused)" || fail "as -32 (test setup)"
@@ -393,6 +464,12 @@ printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work
 rm -f "$work/tools/used"
 [ "$(cd "$work" && "$cc" -B tools/ -print-prog-name=as)" == "$(cd "$work" && gcc -B tools/ -print-prog-name=as)" ] \
   && pass "-B: -print-prog-name=as as gcc" || fail "-B: -print-prog-name=as"
+# An empty program prefix is kept as an operand.
+[ "$(cd "$work" && "$cc" -B '' -print-prog-name=as 2>&1)" == "$(cd "$work" && gcc -B '' -print-prog-name=as 2>&1)" ] \
+  && pass "-B '' -print-prog-name=as as gcc" || fail "-B '': $(cd "$work" && "$cc" -B '' -print-prog-name=as 2>&1)"
+same_as_gcc "-B '' when assembling" -B '' -c f.s -o b.o
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/tools"
+printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work/tools/as"; chmod +x "$work/tools/as"
 # An operand of another option is not a tool selector.
 [ "$(cd "$work" && "$cc" -include -Btools/ -print-prog-name=as)" == "$(cd "$work" && gcc -include -Btools/ -print-prog-name=as)" ] \
   && pass "-include -Btools/: the operand is a header name, not a program prefix (as gcc)" || fail "-include -Btools/ taken for -B"
@@ -453,11 +530,24 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 rm -f "$work/-shared"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
   && pass "-Wl,-Map,-shared: -shared is the map's file name, as in gcc" || fail "-Wl,-Map,-shared"
-for f in -shared -static-pie -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
+for f in -shared -static-pie; do rejected $f; done
+for f in -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
          -Wl,-Map,m.map,-shared -Wl,-Bshareable -Wl,--share -Wl,-sh -Wl,-Bsh "-Xlinker --sha"; do
   # shellcheck disable=SC2086
-  rejected $f
+  KIND="shared object" rejected $f
 done
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf -- '--shared\n' > "$work/ld.rsp"
+(cd "$work" && gcc -nostartfiles -Wl,@ld.rsp f.s -o gso) && file -b "$work/gso" | grep -q "shared object" \
+  || fail "-Wl,@file: gcc's linker does not read --shared from it (test setup)"
+(cd "$work" && "$cc" -nostartfiles -Wl,@ld.rsp f.s -o lso 2>"$out/rsp.err") && fail "-Wl,@file accepted" \
+  || { grep -q "'-Wl,@ld.rsp' is not supported: a response file" "$out/rsp.err" && [ ! -e "$work/lso" ] \
+       && pass "-Wl,@file refused (the linker would read --shared from it)" || fail "-Wl,@file: $(head -1 "$out/rsp.err")"; }
+(cd "$work" && "$cc" -nostartfiles -Xlinker @ld.rsp f.s -o lso 2>/dev/null) && fail "-Xlinker @file accepted" \
+  || pass "-Xlinker @file refused"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -Wl,--bogus-option-for-the-test main.S f.s -o prog 2>"$out/ldu.err") && fail "unknown -Wl, word accepted" \
+  || { grep -q "unsupported linker option '--bogus-option-for-the-test'" "$out/ldu.err" && pass "an -Wl, word the linker model does not know is refused" \
+       || fail "unknown -Wl, word: $(head -1 "$out/ldu.err")"; }
 
 echo "# queries"
 # The answer and the exit status are gcc's (a query gcc cannot answer, such

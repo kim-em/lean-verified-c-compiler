@@ -13,6 +13,9 @@ private def ok (args : List String) : Option Options :=
 
 private def rejected (args : List String) : Bool := (ok args).isNone
 
+private def msg (args : List String) : String :=
+  match parse args with | .ok _ => "" | .error e => e
+
 -- Response-file splitting.
 #guard splitResponse "a b\n  c" == #["a", "b", "c"]
 #guard splitResponse "'a b' \"c d\" e\\ f" == #["a b", "c d", "e f"]
@@ -105,3 +108,25 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 #guard (ok ["main.o", "-Wl,-Map", "-u", "f", "-z", "now", "-T", "s.ld", "-Wl,-shared"]).isSome
 #guard (ok ["main.o", "-Wl,-Map", "-lm", "-Wl,-shared"]).isNone
 #guard (ok ["-Wl,-Map", "main.o", "-Wl,-shared"]).isNone
+
+-- Round 3: forwarded words are read with each tool's model.
+-- The target policy applies to words forwarded to the preprocessor.
+#guard ["-m32", "-mx32", "-m16", "-mabi=ms", "-funsigned-char", "-fwrapv", "-ffast-math", "-march=haswell"].all
+  fun w => rejected [s!"-Wp,{w}", "-E", "x.c"] && rejected ["-Xpreprocessor", w, "-E", "x.c"]
+#guard (msg ["-Xpreprocessor", "-m32", "-E", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -m32' is not supported"
+#guard (msg ["-Wp,-DX,-m32", "-E", "x.c"]).startsWith "lean-cc: '-Wp,-DX,-m32' is not supported"
+#guard (ok ["-Wp,-DX=1,-Iinc,-MT,-m32,-O2,-Wall,-std=c11,-P", "-Xpreprocessor", "-MQ", "-Xpreprocessor", "-mx32", "-E", "x.c"]).isSome
+#guard rejected ["-Wp,-bogus", "-E", "x.c"]
+-- Forwarded response files are refused, in every tool.
+#guard ["-Wa,@f", "-Wl,@f", "-Wp,@f", "-Wa,--noexecstack,@f"].all fun a => rejected [a, "x.s"]
+#guard ["-Xassembler", "-Xlinker", "-Xpreprocessor"].all fun x => rejected [x, "@f", "x.s"]
+#guard (msg ["-Wl,@f", "x.o"]).startsWith "lean-cc: '-Wl,@f' is not supported: a response file forwarded"
+-- What the assembler and linker models do not classify is refused.
+#guard rejected ["-Wa,--bogus", "x.s"]
+#guard rejected ["-Wa,-o,elsewhere.o", "x.s"]
+#guard (ok ["-Wa,-alh=list.txt,--MD=d.d,-I,inc,--defsym,X=1", "x.s"]).isSome
+#guard rejected ["-Wl,--bogus", "x.o"]
+#guard rejected ["-Wl,-o,elsewhere", "x.o"]
+#guard rejected ["-Wl,--whole-arch", "x.o"]
+#guard (ok ["-Wl,-soname,-shared,--hash-style=gnu,-z,relro,-znow,--build-id", "x.o"]).isSome
+#guard (msg ["-Wl,--bogus", "x.o"]) == "lean-cc: unsupported linker option '--bogus' in '-Wl,--bogus' (rejected because it may change semantics)"

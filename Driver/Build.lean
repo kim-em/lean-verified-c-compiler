@@ -128,8 +128,10 @@ inductive Step where
   /-- Run a host program (`stage` names it in the time report). -/
   | host (stage : String) (cmd : String) (args : Array String)
   /-- Copy a private file to its final place (`-` is standard output):
-  a dependency file, published once the compilation has succeeded. -/
-  | copy (src dst : String)
+  a dependency file, published once the compilation has succeeded. Not
+  done if `dst` is the same file as `keep` (GCC's object replaces a
+  dependency file of the same name). -/
+  | copy (src dst : String) (keep : Option String := none)
   deriving Repr, BEq, Inhabited
 
 structure Plan where
@@ -142,37 +144,28 @@ def Plan.push (p : Plan) (s : Step) : Plan := { p with steps := p.steps.push s }
 
 def hasDepFile (o : Options) : Bool := o.depArgs.contains "-MD" || o.depArgs.contains "-MMD"
 
-/-- The words the preprocessor sees from `-Wp,…` and `-Xpreprocessor …`. -/
-def cppWords (o : Options) : List String := Id.run do
-  let mut ws : Array String := #[]
-  let mut prevX := false
-  for a in o.cppArgs do
-    if prevX then ws := ws.push a; prevX := false
-    else if a == "-Xpreprocessor" then prevX := true
-    else if a.startsWith "-Wp," then ws := ws ++ ((dropS a 4).splitOn ",").toArray
-  return ws.toList
+/-- The words forwarded to the preprocessor, as it reads them (validated
+when parsed, `parseCppForwarded`). -/
+def cppFwdArgs (o : Options) : List Arg :=
+  (parseCppForwarded o.cppFwd.toList).toOption.getD []
+
+/-- The user's direct dependency options, read with their operands (so
+in `-MT -MFx` the target is `-MFx`). -/
+def depArgsParsed (o : Options) : List Arg :=
+  (parseArgs driverTable .asFlag (fun _ _ => none) o.depArgs.toList).toOption.getD []
 
 /-- Did the user give the dependency option `flag` (`-MF`, `-MT`, `-MQ`),
 directly or through `-Wp,`/`-Xpreprocessor`? -/
 def userDepOpt (o : Options) (flag : String) : Bool :=
-  o.depArgs.contains flag || (cppWords o).any (·.startsWith flag)
+  (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some flag)
 
-/-- The operand of the last `flag` (separate or joined) in `ws`. -/
-def lastOperand (flag : String) : List String → Option String
-  | [] => none
-  | w :: rest =>
-    match lastOperand flag rest with
-    | some v => some v
-    | none =>
-      if w == flag then rest.head?
-      else if w.startsWith flag && w.length > flag.length then some (dropS w flag.length)
-      else none
+/-- The direct dependency options without `-MF FILE`. -/
+def depArgsWithoutMF (o : Options) : Array String :=
+  ((depArgsParsed o).filter (·.name? != some "-MF")).flatMap (·.words) |>.toArray
 
-/-- `args` without its `-MF FILE` pairs. -/
-def dropMF : List String → List String
-  | "-MF" :: _ :: rest => dropMF rest
-  | w :: rest => w :: dropMF rest
-  | [] => []
+/-- The effective mode for dependency names: `-M`/`-MM` preprocess,
+whatever `-c`, `-S` or linking also asks. -/
+def depMode (o : Options) : Mode := if o.depsOnly then .preprocess else o.mode
 
 /-- The dependency file GCC names for an input when the user names none:
 `OUT.d` with `-o OUT`, else `STEM.d` (`a-STEM.d` when linking). -/
@@ -181,11 +174,11 @@ def depFileDefault (o : Options) (i : Input) : String :=
   | some out => withExt out "d"
   | none => if o.mode == .link then s!"a-{stem i.path}.d" else s!"{stem i.path}.d"
 
-/-- The dependency file actually written: the user's last `-MF` (the
-direct ones come after `-Wp,` on the preprocessor's command line, so they
-win), else the default. -/
+/-- The dependency file of compiled C: the user's last direct `-MF`, else
+the default. (A forwarded `-MF` is refused when compiling C,
+`forwardedDepOutput`.) -/
 def depFile (o : Options) (i : Input) : String :=
-  (lastOperand "-MF" o.depArgs.toList <|> lastOperand "-MF" (cppWords o)).getD (depFileDefault o i)
+  (((depArgsParsed o).filter (·.name? == some "-MF")).getLast?.bind (·.value?)).getD (depFileDefault o i)
 
 /-- The default target: `OUT`, else `STEM.o` (also under `-E`, where
 standard input's target is `-`), quoted for Make (`-MQ`), unless the user
@@ -193,7 +186,7 @@ gave `-MT` or `-MQ`. -/
 def depTargetDefault (o : Options) (i : Input) : Array String :=
   if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else
     let s := stem i.path
-    #["-MQ", match o.mode, o.output with
+    #["-MQ", match depMode o, o.output with
       | .preprocess, _ => if i.path == "-" then "-" else s ++ ".o"
       | _, some out => out
       | _, none => s ++ ".o"]
@@ -210,10 +203,12 @@ def depDefaults (o : Options) (i : Input) : Array String :=
 /-- The base name of `-save-temps` files for an input, as GCC 11 names
 them: with `-c`/`-S`, the output without its suffix (else the input's
 stem, in the current directory); when linking, `OUT-STEM` (else
-`a-STEM`). -/
+`a-STEM`), except that a single input whose stem is the output's
+(`main.S -o sub/main`) gets `OUT` without its suffix. -/
 def auxBase (o : Options) (i : Input) : String :=
   match o.mode, o.output with
-  | .link, some out => out ++ "-" ++ stem i.path
+  | .link, some out =>
+    if o.inputs.size == 1 && stem out == stem i.path then dropExt out else out ++ "-" ++ stem i.path
   | .link, none => "a-" ++ stem i.path
   | _, some out => dropExt out
   | _, none => stem i.path
@@ -225,14 +220,7 @@ for every input: the target is fixed.) -/
 def asmOkForGenerated : List String := ["--noexecstack"]
 
 /-- The user's assembler options, split into the words the assembler sees. -/
-def asmWords (o : Options) : List String := Id.run do
-  let mut ws := #[]
-  let mut prevX := false
-  for a in o.asmArgs do
-    if prevX then ws := ws.push a; prevX := false
-    else if a == "-Xassembler" then prevX := true
-    else ws := ws ++ ((dropS a 4).splitOn ",").toArray
-  return ws.toList
+def asmWords (o : Options) : List String := (asmWordsSrc o.asmArgs).map (·.1)
 
 /-- The assembler options passed when assembling generated assembly. -/
 def generatedAsmArgs (o : Options) : Except String (Array String) := do
@@ -254,7 +242,7 @@ def unusedWarning (i : Input) : String :=
 `--sysroot`), as parsed (`Options.tools`): every host step that runs the
 assembler gets them. -/
 def toolSelection (o : Options) : Array String :=
-  o.tools.filter fun a => a.startsWith "-B" || a.startsWith "--sysroot="
+  (o.tools.filter fun ws => ws.any fun a => a.startsWith "-B" || a.startsWith "--sysroot=").flatten
 
 /-- A dependency-output option given through `-Wp,` or `-Xpreprocessor`
 (`-M`, `-MM`, `-MD`, `-MMD`, `-MF…`). For compiled C the driver must write
@@ -263,7 +251,21 @@ succeeds; the preprocessor would read such an option after the driver's
 own (GCC places the forwarded words later), so it cannot be redirected,
 and it is refused. -/
 def forwardedDepOutput (o : Options) : Option String :=
-  (cppWords o).find? fun w => ["-M", "-MM", "-MD", "-MMD"].contains w || w.startsWith "-MF"
+  ((cppFwdArgs o).find? fun a => ["-M", "-MM", "-MD", "-MMD", "-MF"].contains (a.name?.getD "")).bind
+    (·.name?)
+
+/-- The preprocessor-output options that reach the one preprocessing pass
+of compiled C (`-dM` and the other dumps would replace the source the
+backend reads; GCC ignores them when compiling). -/
+def cppOutForCompile (o : Options) : Array String :=
+  o.cppOutArgs.filter (["-H", "-P", "-C", "-CC"].contains ·)
+
+/-- A path with `.` and empty components removed, to compare two names of
+an output in the plan (`./out.o` is `out.o`). -/
+def normPath (p : String) : String :=
+  let abs := p.startsWith "/"
+  let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
+  (if abs then "/" else "") ++ "/".intercalate cs
 
 /-- Steps that compile one compilable input to assembly in `asmFile`, and
 then, unless `obj` is `none` (`-S`), assemble it to `obj`. `scratch` is a
@@ -285,16 +287,17 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   if i.lang == .c then
     if let some w := forwardedDepOutput o then
       throw (rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)")
-  if i.lang == .c && (hasDepFile o || o.saveTemps.isSome) then
+  if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
     if hasDepFile o then
       let depTmp := scratch ++ ".d"
-      let (cmd, args) := cpp { o with depArgs := (dropMF o.depArgs.toList).toArray } i
-        (#["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
+      let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
+        (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args)
-      if obj != some (depFile o i) then publish := #[.copy depTmp (depFile o i)]
+      if obj.map normPath != some (normPath (depFile o i)) then
+        publish := #[.copy depTmp (depFile o i) obj]
     else
-      let (cmd, args) := cpp o i #["-o", pp]
+      let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args)
     src := ⟨pp, .cpp_output⟩
   s := s.push (.compile src asmFile)
@@ -347,7 +350,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Pl
       else if i.lang == .asmCpp then
         -- As with GCC, `-S` on assembly with preprocessing preprocesses it
         -- to standard output (GCC ignores `-o` here).
-        p := p.push (.host "preprocess" "gcc" (#["-E"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path]))
+        p := p.push (.host "preprocess" "gcc" (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ #["-x", langFlag i.lang, i.path]))
       else if i.lang != .asm then
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | .compile =>
@@ -364,7 +367,8 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Pl
         for s in ← compileSteps o cpp i scratch asmFile (some out) do p := p.push s
       else if i.lang == .asm || i.lang == .asmCpp then
         p := p.push (.host "assemble" "gcc"
-          (#["-c"] ++ cppCommon o ++ o.asmArgs ++ saveTempsArgs o ++ #["-x", langFlag i.lang, i.path, "-o", out]))
+          (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++ o.asmArgs ++ saveTempsArgs o ++
+            #["-x", langFlag i.lang, i.path, "-o", out]))
       else
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | _ =>
@@ -384,7 +388,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Pl
         else if i.lang == .asm || i.lang == .asmCpp then
           n := n + 1
           p := p.push (.host "assemble" "gcc"
-            (#["-c"] ++ cppCommon o ++ depDefaults o i ++ o.asmArgs ++ saveTempsArgs o ++
+            (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++ depDefaults o i ++ o.asmArgs ++ saveTempsArgs o ++
               #["-x", langFlag i.lang, i.path, "-o", base ++ ".o"]))
           linkArgs := linkArgs.push (base ++ ".o")
         else
@@ -403,7 +407,7 @@ as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
   | .compile i out => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
   | .host _ cmd args => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
-  | .copy src dst => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
+  | .copy src dst _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
 /-- The files a step names as its outputs (not counting standard output
 and `/dev/null`): the compilation's output, a copy's destination, and the
@@ -411,38 +415,8 @@ and `/dev/null`): the compilation's output, a copy's destination, and the
 `checkWritesNotInputs` adds the outputs gcc itself plans (`gccWrites`). -/
 def Step.writes : Step → List String
   | .compile _ out => [out].filter (· != "-")
-  | .copy _ dst => [dst].filter (· != "-")
-  | .host _ _ args => (go args.toList).filter fun f => f != "-" && f != "/dev/null"
-where
-  go : List String → List String
-  | "-o" :: f :: r => f :: go r
-  | "-MF" :: f :: r => f :: go r
-  | _ :: r => go r
-  | [] => []
-
-/-- The files one command of `gcc -###` writes: the operands of `-o`, of
-the preprocessor's `-MD`/`-MMD` (which take the file in `cc1`'s command
-line) and `-MF`, of the assembler's `--MD` and listing options
-(`-a…=FILE`), and of the linker's `-Map`, `--dependency-file`,
-`--out-implib` and `--output`, separate or joined with `=`. -/
-def commandWrites : List String → List String
-  | [] => []
-  | w :: rest =>
-    let sep := ["-o", "-MD", "-MMD", "-MF", "--MD", "-Map", "--Map", "--dependency-file",
-                "-dependency-file", "--out-implib", "--output"]
-    let joined := ["-Map=", "--Map=", "--dependency-file=", "-dependency-file=", "--out-implib=",
-                   "--output="]
-    if sep.contains w then
-      match rest with
-      | f :: r => f :: commandWrites r
-      | [] => []
-    else match joined.find? (w.startsWith ·) with
-      | some j => dropS w j.length :: commandWrites rest
-      | none =>
-        let listing := w.startsWith "-a" && (w.splitOn "=").length > 1 &&
-          (((w.drop 2).toString.splitOn "=").head!.toList.all fun c => "cdghlmns".toList.contains c)
-        if listing then (dropS w ((w.splitOn "=").head!.length + 1)) :: commandWrites rest
-        else commandWrites rest
+  | .copy _ dst _ => [dst].filter (· != "-")
+  | .host _ _ args => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
 
 /-- The files gcc would write when run with `args`, as it plans them
 itself (`gcc -###`), so that its implicit outputs count too: `-save-temps`
@@ -485,9 +459,16 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
     if o.verbose then IO.eprintln (showStep s)
     match s with
     | .compile i out => writeOut out (← compile i)
-    | .copy src dst =>
-      let b ← IO.FS.readBinFile src
-      if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
+    | .copy src dst keep =>
+      let same ← match keep with
+        | some k =>
+          if dst != "-" && (← System.FilePath.pathExists k) && (← System.FilePath.pathExists dst) then
+            pure ((← fileIds #[k, dst]).toList.eraseDups.length == 1)
+          else pure false
+        | none => pure false
+      unless same do
+        let b ← IO.FS.readBinFile src
+        if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
     | .host stage cmd args =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
       timed ref s!"host:{stage}" (runOrDie cmd args)
@@ -627,7 +608,7 @@ def placeholderRefusal (c : Codegen) (i : Input) : Option String :=
 prefix, sysroot, linker), so that it answers for the installation and the
 programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
-  #["-m64"] ++ o.tools
+  #["-m64"] ++ o.tools.flatten
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error

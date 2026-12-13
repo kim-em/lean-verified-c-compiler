@@ -44,7 +44,10 @@ the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
 `-c`, whatever the order), `-o FILE`/`-oFILE` (the last wins), `-x LANG`
 (`c`, `cpp-output`, `assembler`, `assembler-with-cpp`, `none`; it applies
 to later inputs), `-` for standard input (with `-E`, or with `-x`, as in
-GCC), `-pipe` (no effect), `-save-temps`, `-save-temps=cwd|obj`.
+GCC), `-pipe` (no effect), `-save-temps`, `-save-temps=cwd|obj` (the
+saved files are named as GCC 11 names them: `OUT` without its suffix with
+`-c`/`-S`, `OUT-STEM` when linking, except that a single input whose stem
+is the output's, as in `main.S -o sub/main`, gives `sub/main.s`).
 
 **Inputs.** `.c`, `.i`, `.s`, `.S`, objects, archives and shared objects,
 any number, in link order. An input that does not exist is an error before
@@ -64,15 +67,24 @@ link). This is checked before any step runs, in every mode (`-c`, `-S`,
 **Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
 `-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
-`-nostdinc`, `-undef`, `-trigraphs`, `-Wp,…`, `-Xpreprocessor`; with
-`-E` only, the output options `-dM`, `-dD`, `-dN`, `-dI`, `-dU`, `-C`,
-`-CC`, `-P`, `-H`.
+`-nostdinc`, `-undef`, `-trigraphs`, `-Wp,…`, `-Xpreprocessor` (read as
+described under *Forwarded options*); the output options `-dM`, `-dD`,
+`-dN`, `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`, with `-E`, and, as with GCC,
+wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
+writes no line markers, `gcc -c -H x.S` reports the include tree); for
+compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
+preprocessing pass, while the dumps (`-d…`), which GCC ignores when
+compiling, do not.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (suffix
 replaced), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
-target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`. A `-MF`,
+target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
+`-MM`, which select dependency output whatever else is asked
+(`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. All of
+these read the options with their operands (`-MT -MFx` is the target
+`-MFx`, not a file). A `-MF`,
 `-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
 user's own, so no default is added beside it. Under `-E`, standard
 input's default target is `-`, as GCC's. For compiled C with a dependency
@@ -88,7 +100,9 @@ option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 driver's own, so the write could not be kept private; given directly, the
 same options work. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
-`-S` the dependency file. `-M -` and `-MM -` need `-E` or `-x`, as in GCC.
+`-S` the dependency file. The names are compared as paths (`./out.o` is
+`out.o`) when planning, and as files (device and inode) when the copy
+would be made. `-M -` and `-MM -` need `-E` or `-x`, as in GCC.
 
 **Link.** `-l`, `-L` (joined or separate), `-Wl,…`, `-Xlinker`, `-static`,
 `-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
@@ -99,7 +113,9 @@ relative order exactly. The tool selectors `--sysroot`, `-B` and
 `-fuse-ld=` are recorded as options when parsed (an operand of another
 option, as in `-include -Bx`, is never taken for one); `--sysroot` and
 `-B` reach the preprocessor, every assembly (also of generated code) and
-the link, and all three reach the `-print-…` queries.
+the link, and all three reach the `-print-…` queries. Each keeps its
+words: `-B ''` (an empty prefix) stays two words, so that the host does
+not take the next option for the prefix.
 The linker's arguments are read as GCC passes them and with GNU ld's
 operand boundaries. GCC passes the inputs, `-l`, the words of `-Wl,…` and
 the operands of `-Xlinker` in command-line order, and its other link flags
@@ -111,6 +127,21 @@ unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
 on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
 numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
 reads it; `-G 0x10` is a size).
+
+**Forwarded options.** The words given to the host preprocessor
+(`-Wp,…`, `-Xpreprocessor`), assembler (`-Wa,…`, `-Xassembler`) and linker
+(`-Wl,…`, `-Xlinker`) are read with one operand-aware model of each tool
+(`Driver/ToolArgs.lean`): a table of the tool's options and their arity
+(none, the next word, joined, after `=`), and one parser that consumes
+an option's operand with it. A forwarded word the model cannot classify is
+refused, not guessed; so is a forwarded response file (`-Wa,@file`,
+`-Wl,@file`, `-Xpreprocessor @file`, …), which the tool would expand after
+lean-cc's checks. Words forwarded to the preprocessor are also judged as on
+the command line, so `-Xpreprocessor -m32` and `-Wp,-funsigned-char` are
+refused like `-m32` and `-funsigned-char`. The same tables, with the
+options gcc itself passes, read the command lines of `gcc -###` for the
+overwrite check, so joined spellings (`-MFfile`, `--MD=file`,
+`-Map=file`) count and operands that look like options do not.
 
 **Assembler.** `-Wa,…` and `-Xassembler` are passed when assembling the
 user's `.s` and `.S` inputs. Generated code is not assembled with user
@@ -282,6 +313,10 @@ compiler detection, and each is tested:
   that flag must agree with gcc, and the outputs must differ exactly in the
   rules the flag adds. The wrapper is fixed text; the compiler's path reaches
   it in an environment variable.
+- Each rejection in `tests/driver/flags.sh` is controlled by gcc at the
+  stage the flag is for (an assembly for `-Wa`/`-Xassembler`, a link for
+  `-Wl`/`-Xlinker`), and, where the flag selects an output kind (an ELF32
+  object, a shared object), gcc's output is checked to be of that kind.
 - `tests/driver/probes.sh`, run by `tests/run.sh`: the compiler-detection
   phase of Autoconf (`AC_PROG_CC`, `AC_PROG_CPP`, `AC_PROG_CC_C_O`, a header
   check), CMake (`project(… C)`, `check_c_source_compiles`) and Meson
@@ -293,6 +328,9 @@ compiler detection, and each is tested:
   CMake's "simple test program" output, Meson's sanity check) must show that
   same diagnostic; any other failure of the one-line program is a failure of
   the suite. Where a tool runs
-  `--version`, its log must contain lean-cc's version banner. In both cases every option lean-cc refused
+  `--version`, its log must contain lean-cc's version banner. The probe
+  projects fail when their feature checks fail (the header check,
+  `check_c_source_compiles`, `has_argument`), and each is first configured
+  with gcc as a control. In both cases every option lean-cc refused
   during detection must be one gcc refuses too. CI installs the three
   tools.

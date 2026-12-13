@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Driver.Flags
+import Driver.ToolArgs
 
 /-!
 # `lean-cc` command-line parsing
@@ -99,8 +99,10 @@ structure Options where
   /-- Dependency-file options (`-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`,
   `-MQ`, `-MP`, `-MG`), in order. -/
   depArgs : Array String := #[]
-  /-- Options that change only the text `-E` writes (`-dM`, `-dD`, `-dN`,
-  `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`); used only with `-E`. -/
+  /-- Options of the preprocessor's output (`-dM`, `-dD`, `-dN`, `-dI`,
+  `-dU`, `-C`, `-CC`, `-P`, `-H`): with `-E`, and wherever the host gcc
+  preprocesses the user's assembly; for compiled C, `-H` (and with a saved
+  `.i`, `-P`, `-C`, `-CC`). -/
   cppOutArgs : Array String := #[]
   /-- Assembler options (`-Wa,…`, `-Xassembler …`), as given. -/
   asmArgs : Array String := #[]
@@ -112,8 +114,12 @@ structure Options where
   stdinNoLang : Bool := false
   /-- The options that select the host toolchain's programs and files
   (`-B…`, `--sysroot=…`, `-fuse-ld=…`), recorded as options when parsed,
-  so that an operand of another option can never be taken for one. -/
-  tools : Array String := #[]
+  so that an operand of another option can never be taken for one; each
+  as the words it is passed as (`-B ''` stays two words). -/
+  tools : Array (Array String) := #[]
+  /-- The words forwarded to the preprocessor (`-Wp,…`, `-Xpreprocessor
+  …`), in order, each with the argument it came from. -/
+  cppFwd : Array (String × String) := #[]
   deriving Repr, Inhabited
 
 def Options.inputs (o : Options) : Array Input :=
@@ -189,23 +195,6 @@ def cppSeparate : List String :=
   ["-include", "-imacros", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot",
    "-imultilib"]
 
-/-- GNU ld options whose operand is the next word (without their leading
-dashes; ld accepts the long ones with one dash or two). Used to tell an
-option from an operand: in `-Wl,-Map,-shared`, `-shared` is a file name. -/
-def ldSeparateOperand : List String :=
-  ["a", "A", "b", "c", "e", "f", "F", "h", "I", "l", "L", "m", "o", "P", "R", "T", "u", "y",
-   "Y", "z", "dT", "architecture", "format", "mri-script", "dependency-file", "entry",
-   "auxiliary", "filter", "gpsize", "soname", "dynamic-linker", "library", "library-path",
-   "output", "out-implib", "plugin", "plugin-opt", "just-symbols", "remap-inputs-file",
-   "remap-inputs", "script", "default-script", "undefined", "require-defined",
-   "trace-symbol", "assert", "defsym", "fini", "init", "Map", "oformat",
-   "retain-symbols-file", "rpath", "rpath-link", "sort-section", "section-ordering-file",
-   "spare-dynamic-tags", "task-link", "section-start", "Tbss", "Tdata", "Ttext",
-   "Ttext-segment", "Trodata-segment", "Tldata-segment", "version-script",
-   "version-exports-section", "dynamic-list", "export-dynamic-symbol",
-   "export-dynamic-symbol-list", "wrap", "ignore-unresolved-symbol", "error-handling-script",
-   "audit", "depaudit", "exclude-libs", "build-id-dir"]
-
 /-- The words the linker sees from the link items, in GCC's order, each
 with the command-line argument it came from. GCC passes the inputs, the
 `-l` libraries, the words of `-Wl,…` and the operands of `-Xlinker` to the
@@ -228,55 +217,16 @@ def linkerWords (items : Array LinkItem) : List (String × String) := Id.run do
       else if a.startsWith "-l" then ws := ws.push (a, a)
   return ws.toList
 
-/-- `strtoul`'s numbers, as GNU ld reads `-G`'s size: an optional sign,
-then decimal digits, or `0x`/`0X` and hexadecimal digits. -/
-def isLdNumber (s : String) : Bool :=
-  let t := if s.startsWith "-" || s.startsWith "+" then dropS s 1 else s
-  if t.startsWith "0x" || t.startsWith "0X" then
-    let h := dropS t 2
-    !h.isEmpty && h.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
-  else !t.isEmpty && t.all Char.isDigit
-
-/-- GNU ld reads long options with one dash or two, and accepts any
-unambiguous abbreviation (its option parser is `getopt_long_only`). The
-spellings it reads as a request for a shared object: any abbreviation of
-`shared` from `sh` on, or of `Bshareable` from `Bsh` on (`-s` alone is
-`--strip-all`, `-B` and `-Bs` are ambiguous). -/
-def ldAsksShared (w : String) : Bool :=
-  let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
-  (name.length ≥ 2 && "shared".startsWith name) || (name.length ≥ 3 && "Bshareable".startsWith name)
-
-/-- The first linker option, read with GNU ld's operand boundaries, that
-asks for a shared object (`ldAsksShared`, or `-G` without a numeric
-small-data size), with the argument it came from. Only an exact name of
-an option with a separate operand skips the next word; an abbreviation
-does not, so a doubtful word is checked rather than skipped. -/
-def linkerAsksShared : List (String × String) → Option String
-  | [] => none
-  | (w, src) :: rest =>
-    let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
-    if ldAsksShared w then some src
-    else if w == "-G" then
-      match rest with
-      | (v, _) :: rest' => if isLdNumber v then linkerAsksShared rest' else some src
-      | [] => some src
-    else if w.startsWith "-G" && !w.startsWith "--" then
-      if isLdNumber (dropS w 2) then linkerAsksShared rest else some src
-    else if !name.isEmpty && ldSeparateOperand.contains name
-        && (name.length > 1 || !w.startsWith "--") then
-      match rest with
-      | _ :: rest' => linkerAsksShared rest'
-      | [] => none
-    else linkerAsksShared rest
-
-/-- Could GNU `as` read this word as a switch of target or ABI? Its option
-parser is `getopt_long_only`, so a long option may have one dash or two
-and be abbreviated: any non-empty prefix of `32`, `x32` or `64` (`-3`,
-`--x`, `-64`, …) selects an ELF class. All are refused, `--64` included:
-the target is fixed, so the assembler is never asked to choose one. -/
-def asmChangesTarget (w : String) : Bool :=
-  let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
-  !name.isEmpty && ("32".startsWith name || "x32".startsWith name || "64".startsWith name)
+/-- The words the assembler sees from `-Wa,…` and `-Xassembler …`, in
+order, each with the argument it came from. -/
+def asmWordsSrc (asmArgs : Array String) : List (String × String) := Id.run do
+  let mut ws : Array (String × String) := #[]
+  let mut prevX := false
+  for a in asmArgs do
+    if prevX then ws := ws.push (a, s!"-Xassembler {a}"); prevX := false
+    else if a == "-Xassembler" then prevX := true
+    else ws := ws ++ ((dropS a 4).splitOn ",").toArray.map (·, a)
+  return ws.toList
 
 /-- Link-line flags taken verbatim, in order. -/
 def linkWords : List String :=
@@ -287,7 +237,11 @@ def linkWords : List String :=
 /-- Parse already-expanded arguments. -/
 def parse (args : List String) : Except String Options := do
   let o ← go args {} none
-  if let some src := linkerAsksShared (linkerWords o.items) then throw (rejectMsg src whyPic)
+  -- The words forwarded to the host tools, each read with its tool's
+  -- operand-aware model (`Driver/ToolArgs.lean`).
+  discard <| parseLdForwarded (linkerWords o.items)
+  discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
+  discard <| parseCppForwarded o.cppFwd.toList
   return o
 where
   go : List String → Options → Option Lang → Except String Options
@@ -326,10 +280,13 @@ where
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }
     else if cppJoinable.any (fun p => a.startsWith p && a.length > p.length) then
       next { o with cppArgs := o.cppArgs.push a }
-    else if a.startsWith "-Wp," || a == "-nostdinc" || a == "-undef" || a == "-trigraphs" then
+    else if a.startsWith "-Wp," then
+      next { o with cppArgs := o.cppArgs.push a,
+                    cppFwd := o.cppFwd ++ ((dropS a 4).splitOn ",").toArray.map (·, a) }
+    else if a == "-nostdinc" || a == "-undef" || a == "-trigraphs" then
       next { o with cppArgs := o.cppArgs.push a }
     else if a == "-Xpreprocessor" then
-      needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }
+      needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
     else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then
       throw (rejectMsg a "lean-c-frontend accepts the C11, C17 and C23 dialects and their GNU forms (-std=)")
     -- Text of `-E` output only.
@@ -349,16 +306,14 @@ where
     -- Both the host preprocessor and the link step: sysroot and program prefix.
     else if a == "--sysroot" || a == "-B" then
       needArg fun v =>
-        let w := if a == "-B" then "-B" ++ v else "--sysroot=" ++ v
-        { o with cppArgs := o.cppArgs.push w, items := o.items.push (.arg w), tools := o.tools.push w }
+        -- An empty prefix stays a separate (empty) word, so that the host
+        -- does not take the next option for it.
+        let ws := if a == "-B" then (if v.isEmpty then #["-B", ""] else #["-B" ++ v]) else #["--sysroot=" ++ v]
+        { o with cppArgs := o.cppArgs ++ ws, items := o.items ++ ws.map .arg, tools := o.tools.push ws }
     else if a.startsWith "--sysroot=" || (a.startsWith "-B" && a.length > 2) then
-      next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a), tools := o.tools.push a }
+      next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a), tools := o.tools.push #[a] }
     -- Assembler.
-    else if a.startsWith "-Wa," then
-      if ((dropS a 4).splitOn ",").any asmChangesTarget then throw (rejectMsg a whyAbi)
-      else next { o with asmArgs := o.asmArgs.push a }
-    else if a == "-Xassembler" && (rest.head?.map asmChangesTarget).getD false then
-      throw (rejectMsg s!"-Xassembler {rest.head!}" whyAbi)
+    else if a.startsWith "-Wa," then next { o with asmArgs := o.asmArgs.push a }
     else if a == "-Xassembler" then
       needArg fun v => { o with asmArgs := o.asmArgs ++ #["-Xassembler", v] }
     -- Driver behaviour.
@@ -387,7 +342,7 @@ where
     else if a == "-T" || a == "-u" || a == "-z" then
       needArg fun v => { o with items := o.items ++ #[.arg a, .arg v] }
     else if a.startsWith "-fuse-ld=" then
-      next { o with items := o.items.push (.arg a), tools := o.tools.push a }
+      next { o with items := o.items.push (.arg a), tools := o.tools.push #[a] }
     else if linkWords.contains a || a.startsWith "-flto" then
       next { o with items := o.items.push (.arg a) }
     else if a == "--param" then
