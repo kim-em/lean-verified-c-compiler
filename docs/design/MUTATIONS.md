@@ -2092,3 +2092,28 @@ corrupted gcc-linked images (not measured as mutation kills).
 | `img-dyn-reloc` | ImageCheck | dynamicProblems: a relocation field in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
 | `img-dyn-export` | ImageCheck | dynamicProblems: a dynamic symbol in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
 | `img-dyn-relro` | ImageCheck | dynamicProblems: RELRO over our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+
+## PR 21, round 6
+
+A foreign object no unit declares is private to the environment
+(`Open.image`'s visible ranges are our pieces and the objects the
+interface declares; `Open.footprint` still reserves every object symbol;
+`Target/ForeignPrivateTests.lean`); the synthetic `exit` frame records the
+entry stack pointer of the call (`Open.exitCtl`); the full open loader
+assumption with a resolved import and a call out
+(`Compile/OpenLoadedTests.lean`, `tc_loaded`, `tc_call_out`); no dynamic
+relocation into the loader's metadata (`Elf.File.loaderMeta`); every
+page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r6-visible-all-objects` | Target/Open | image: every object symbol visible | Target/ForeignPrivateTests `count_private` | not measured |
+| `r6-visible-no-decls` | Target/Open | image: the declared foreign objects not visible | Target/ForeignPrivateTests `count_declared_visible` | Proof/Emit/Gaps (not measured) |
+| `r6-footprint-decls-only` | Target/Open | footprint: only the visible objects reserved | Target/ForeignPrivateTests `count_footprint` | statement-deps (golden) |
+| `r6-exit-frame-rsp` | Target/Open | exitCtl: the post-`main` rsp recorded | Target/OpenTests `exit_bound` | not measured |
+| `r6-boundary-unsat-import` | Target/Open | Boundary: unsatisfiable with an import | Compile/OpenLoadedTests `tc_loaded` | not measured |
+| `r6-extcall-no-slot` | Target/Open | Step.extCall: 16 bytes above rsp needed | Compile/OpenLoadedTests `tc_call_out` | not measured |
+| `r6-dyn-meta-reloc` | Target/Elf | dynRelocErrors: a field may meet the loader's metadata | Target/ElfTests `dyn_reloc_meta` | not measured |
+| `r6-dyn-meta-tags` | Target/Elf | loaderMeta: the DT_STRTAB range left out | Target/ElfTests `dyn_reloc_meta` | not measured |
+| `r6-relro-unmapped` | Target/ImageCheck | dynamicProblems: RELRO pages need not be mapped | Target/ElfTests `dyn_relro_unmapped` | not measured |
+| `r6-relro-gap` | Target/ImageCheck | relroCovered: gaps skipped | Target/ElfTests `dyn_relro_unmapped` | not measured |
