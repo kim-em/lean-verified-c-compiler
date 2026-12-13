@@ -102,3 +102,4 @@ import VerifiedCC.Bridge.Lemmas
 import VerifiedCC.Bridge.Ptr
 import VerifiedCC.Bridge.Access
 import VerifiedCC.Bridge.Init
+import VerifiedCC.Bridge.Expr
