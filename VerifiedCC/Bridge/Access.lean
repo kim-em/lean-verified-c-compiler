@@ -533,5 +533,13 @@ theorem MemInv.envOps {R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covered 
       · exact Or.inl (.free hb hal hown hadd h)
       · exact Or.inr ⟨ta', m', .free hb hal hown hadd haw, hI', (memExt_free hb).trans hle, hc'⟩
     · exact Or.inl (.freeBad fun b blk hb hal hown hadd => hex ⟨b, blk, hb, hal, hown, hadd⟩)
+  | output _ ih =>
+    rcases ih hI hc with h | ⟨ta', m', haw, hI', hle, hc'⟩
+    · exact Or.inl (.output h)
+    · exact Or.inr ⟨ta', m', .output haw, hI', hle, hc'⟩
+  | input _ ih =>
+    rcases ih hI hc with h | ⟨ta', m', haw, hI', hle, hc'⟩
+    · exact Or.inl (.input h)
+    · exact Or.inr ⟨ta', m', .input haw, hI', hle, hc'⟩
 
 end VerifiedCC.Bridge

@@ -1,0 +1,225 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Select.Entry
+
+/-!
+# The simulation relation of `Select.correct`
+
+Between `Mx.lts (gs.map select) FL` and `Cfg.flatLTS gs FL`
+(docs/design/COMPILER-ARCH.md, *Instruction selection*):
+
+* activations (`ARel`): the same unit, frame base and frame layout, the
+  selected function, the registers of the function's temporaries holding
+  the flat temporaries (`RegsOn`), and where the frame lies (below the top
+  of the stack, above its lowest address);
+* suspended activations (`FrRel`, `StkRel`): related activations whose
+  rest is the selection of the flat rest; a pending external call's
+  destination of the call's result type;
+* the shape of the stack (`Nested`, `ActInv`, `StkInv`): each suspended
+  frame above the frames below it, so that every reserved byte lies above
+  the running frame (a new frame's parameter slots are not reserved);
+* a tile boundary (`Bnd`): the `Mx` code is the selection of the flat
+  block's rest; the same memory, with the stack mapped (`Mapped`).
+
+`Select.R` (in `Proof/Select/Sim.lean`) adds the positions inside a tile.
+
+Owner: lane D.
+-/
+
+namespace VerifiedCC.Backend.X64.Select
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Bridge.Flat (frameBase)
+
+/-- The reserved bytes of `Mx` activation `a` running on stack `stk`. -/
+def rsv (a : Act) (stk : List Mx.Frame) : Nat → Bool := fun x => a.reserved x || stkReserved stk x
+
+def _root_.VerifiedCC.Backend.X64.Mx.Frame.act : Mx.Frame → Act
+  | .internal a .. | .pending a .. => a
+
+def _root_.VerifiedCC.IR.Cfg.FFrame.act : Cfg.FFrame → Cfg.FAct
+  | .internal a .. | .pending a .. => a
+
+/-- The `Mx` stack is not inside an internal call. -/
+def NotInt (stk : List Mx.Frame) : Prop := ∀ c ret is t stk', stk ≠ .internal c ret is t :: stk'
+
+/-- Every suspended frame of `stk` lies at or above `B`, each above the
+ones below it. -/
+def Nested : Nat → List Mx.Frame → Prop
+  | _, [] => True
+  | B, .internal c .. :: stk => B ≤ c.sp ∧ Nested c.base stk
+  | B, .pending c .. :: stk => B ≤ frameBase c.sp ∧ Nested c.base stk
+
+theorem Nested.mono {B B' : Nat} (h : B' ≤ B) : ∀ {stk : List Mx.Frame}, Nested B stk → Nested B' stk
+  | [], _ => trivial
+  | .internal .. :: _, ⟨h1, h2⟩ => ⟨Nat.le_trans h h1, h2⟩
+  | .pending .. :: _, ⟨h1, h2⟩ => ⟨Nat.le_trans h h1, h2⟩
+
+theorem frameBase_le (x : Nat) : frameBase x ≤ x := by unfold frameBase; omega
+
+theorem Act.sp_le (a : Act) : a.sp ≤ a.base := Nat.sub_le _ _
+
+theorem Act.reserved_ge {a : Act} {x : Nat} (h : a.reserved x = true) : a.sp ≤ x := by
+  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1
+
+/-- The reserved bytes of a nested stack lie at or above `B`. -/
+theorem Nested.reserved : ∀ {B : Nat} {stk : List Mx.Frame}, Nested B stk → ∀ x, stkReserved stk x = true → B ≤ x
+  | _, [], _, _, h => by simp [stkReserved] at h
+  | B, .internal c .. :: stk, ⟨h1, h2⟩, x, h => by
+      simp only [stkReserved, Bool.or_eq_true] at h
+      rcases h with h | h
+      · exact Nat.le_trans h1 (Act.reserved_ge h)
+      · exact Nat.le_trans h1 (Nat.le_trans (Act.sp_le c) (h2.reserved x h))
+  | B, .pending c .. :: stk, ⟨h1, h2⟩, x, h => by
+      simp only [stkReserved, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with (h | h) | h
+      · exact Nat.le_trans h1 (Nat.le_trans (frameBase_le _) (Act.reserved_ge h))
+      · exact Nat.le_trans h1 h.1
+      · exact Nat.le_trans h1 (Nat.le_trans (frameBase_le _) (Nat.le_trans (Act.sp_le c) (h2.reserved x h)))
+
+section
+
+variable (gs : List Cfg.Unit) (FL : FlatLayout)
+
+/-- The invariant of an activation running (or suspended) on stack `stk`:
+the stack is nested below its frame base, and if the activation was
+called in by the environment, the environment's stack pointer to return
+to keeps the stack nested. -/
+def ActInv (a : Act) (stk : List Mx.Frame) : Prop :=
+  Nested a.base stk ∧ (NotInt stk → Nested (Mx.envTop stk a.outSP) stk ∧ a.outSP ≤ FL.top)
+
+def StkInv : List Mx.Frame → Prop
+  | [] => True
+  | f :: stk => ActInv FL f.act stk ∧ StkInv stk
+
+/-- Related activations. -/
+structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
+  on : ActOn (funcTemps fa.fn) fa a
+  fn : a.fn = selFunc fa.fn
+  mem : (fa.unit, fa.fn) ∈ funcsOf gs
+  fl : FL.frame (Cfg.symOfRef fa.unit fa.fn.name) = some fa.fl
+  top : fa.base ≤ FL.top
+  lo : FL.stackLo + fa.fl.size ≤ fa.base
+  heap : a.heap = fa.heap
+
+/-- `body` and `term` are the rest of a block of `fn`. -/
+def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
+  ∃ l blk pre, (l, blk) ∈ fn.blocks ∧ blk.body = pre ++ body ∧ blk.term = term
+
+/-- The `Mx` code of the rest of a flat block. -/
+def selRest (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr := body.flatMap selInst ++ (selTerm term).1
+
+inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
+  | internal {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {rest : List Cfg.Inst} {term : Cfg.Term} :
+      ARel gs FL fa a → BodyOf fa.fn rest term →
+      FrRel (.internal a (selDst dst) (selRest rest term) (selTerm term).2) (.internal fa dst rest term)
+  | pending {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String} {rest : List Cfg.Inst}
+      {term : Cfg.Term} :
+      ARel gs FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
+      FrRel (.pending a (selDst dst) (selRest rest term) (selTerm term).2) (.pending fa dst fret f rest term)
+
+inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
+  | nil : StkRel [] []
+  | cons {mf : Mx.Frame} {ff : Cfg.FFrame} {stk : List Mx.Frame} {fstk : List Cfg.FFrame} :
+      FrRel gs FL mf ff → StkRel stk fstk → (Cfg.NotInternal fstk → mf.act.outSP = ff.act.callerSp) →
+      StkRel (mf :: stk) (ff :: fstk)
+
+/-- Related run states at a tile boundary. -/
+structure Bnd (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
+    (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop where
+  code : code = selRest body fterm
+  term : term = (selTerm fterm).2
+  act : ARel gs FL fa a
+  body : BodyOf fa.fn body fterm
+  srel : StkRel gs FL stk fstk
+  sinv : StkInv FL stk
+  ainv : ActInv FL a stk
+  out : Cfg.NotInternal fstk → a.outSP = fa.callerSp
+  mem : Mapped FL m
+
+end
+
+/-! ### Basic facts -/
+
+theorem Act.inSlot_eq {a : Act} {fa : Cfg.FAct} (hs : a.fn.slots = fa.fn.slots) (hb : a.base = fa.base)
+    (hf : a.frame = fa.fl) : a.inSlot = fa.inSlot := by
+  funext x
+  simp only [Act.inSlot, Cfg.FAct.inSlot, hs, hb, hf]
+  congr 1
+
+theorem ARel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a) :
+    a.reserved = fa.reserved := by
+  have hs : a.fn.slots = fa.fn.slots := by rw [h.fn]; rfl
+  funext x
+  simp only [Act.reserved, Cfg.FAct.reserved, Act.sp, Cfg.FAct.sp, Act.inSlot_eq hs h.on.base h.on.frame,
+    h.on.base, h.on.frame]
+  by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2]
+
+theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
+    (h : FrRel gs FL mf ff) : mf.act.reserved = ff.act.reserved := by
+  cases h with
+  | internal ha _ => exact ha.reserved
+  | pending ha _ _ => exact ha.reserved
+
+theorem ARel.sp {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a) :
+    a.sp = fa.sp := by
+  simp only [Act.sp, Cfg.FAct.sp, h.on.base, h.on.frame]
+
+theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
+    ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →
+      stkReserved stk x = Cfg.stackReserved fstk x := by
+  intro stk fstk hs
+  induction hs with
+  | nil => rfl
+  | cons hf _ _ ih =>
+      cases hf with
+      | internal ha _ => simp only [stkReserved, Cfg.stackReserved, ha.reserved, ih]
+      | @pending a fa _ _ _ _ _ ha _ _ =>
+          simp only [stkReserved, Cfg.stackReserved, ha.reserved, ih, ha.sp]
+          by_cases h1 : frameBase fa.sp ≤ x <;> by_cases h2 : x < fa.sp <;> simp [h1, h2] <;>
+            cases Cfg.FAct.reserved fa x <;> simp
+
+theorem StkRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
+    (hs : StkRel gs FL stk fstk) : stkReserved stk = Cfg.stackReserved fstk :=
+  funext fun x => StkRel.reserved_at x hs
+
+theorem rsv_eq {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
+    {fstk : List Cfg.FFrame} (ha : ARel gs FL fa a) (hs : StkRel gs FL stk fstk) :
+    rsv a stk = Cfg.runReserved fa fstk := by
+  funext x; simp only [rsv, Cfg.runReserved, ha.reserved, hs.reserved]
+
+theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
+    (hs : StkRel gs FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by
+  constructor
+  · intro h a dst rest term stk' he
+    subst he
+    cases hs with
+    | cons hf _ _ => cases hf with
+      | internal => exact h _ _ _ _ _ rfl
+  · intro h c ret is t stk' he
+    subst he
+    cases hs with
+    | cons hf _ _ => cases hf with
+      | internal => exact h _ _ _ _ _ rfl
+
+theorem StkRel.envTop {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
+    (hs : StkRel gs FL stk fstk) (sp : Nat) : Mx.envTop stk sp = Cfg.envTop fstk sp := by
+  cases hs with
+  | nil => rfl
+  | cons hf _ _ => cases hf <;> rfl
+
+theorem funcsOf_mem {gs : List Cfg.Unit} {u : Nat} {fn : Cfg.Func} (h : (u, fn) ∈ funcsOf gs) :
+    ∃ g ∈ gs, fn ∈ g.funcs := by
+  simp only [Bridge.funcsOf, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at h
+  obtain ⟨⟨g, u'⟩, hg, f', hf, rfl, rfl⟩ := h
+  obtain ⟨-, hlt, he⟩ := List.mem_zipIdx hg
+  exact ⟨g, he ▸ List.getElem_mem _, hf⟩
+
+theorem mem_funcTemps {f : Cfg.Func} {l : Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks) {p : Nat × Sty}
+    (hp : p ∈ blockTemps blk) : p ∈ funcTemps f := by
+  simp only [funcTemps, List.mem_eraseDups, List.mem_flatMap]
+  exact ⟨(l, blk), h, hp⟩
+
+end VerifiedCC.Backend.X64.Select

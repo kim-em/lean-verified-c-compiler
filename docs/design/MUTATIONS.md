@@ -1013,3 +1013,75 @@ rule is tested in `IR/Lc/SemTests`.
 |---|---|---|---|---|
 | `lc-ptrtoint-some-placement` | IR/Instr/Sem | InstrStep.ptrToInt: only the chosen placement must fit (the old rule) | IR/Lc/SemTests `lc_ptrToInt_high_placement_ub` | none |
 | `lc-ptrtoint-never` | IR/Instr/Sem | InstrStep.ptrToInt: never defined | IR/Lc/SemTests `lc_ptrToInt_placed` | none |
+### Milestone 3, lane D
+
+The `Mx` semantics (`Backend/X64/Mx/Sem.lean`) and instruction selection
+(`Backend/X64/Select.lean`), against their definitions-only tests
+(`Backend/X64/Mx/SemTests.lean`, `Backend/X64/Mx/SelectTests.lean`).
+`sel-ptrdiff-no-mask` came with the exact `ptrDiff` tile (lane C's flat
+`ptrDiff` divides the integer distance `p - q`); `mx-noaddr-stuck` with
+the change that makes an undeclared slot or a symbol without an address
+undefined in `Mx` rather than stuck (lane E's request). Whether
+`Proof/Select` (`Select.correct`) also rejects each mutant was not
+measured.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `mx-write32-keeps` | Backend/X64/Mx/Sem | Regs.setW: a 32-bit write keeps the upper half instead of zero-extending | Backend/X64/Mx/SemTests `add32_zero_extends` | not measured |
+| `mx-write8-keeps` | Backend/X64/Mx/Sem | Regs.setW: an 8- or 16-bit write keeps the other bits (x86's own partial writes) | Backend/X64/Mx/SemTests `mov8_zero_extends` | not measured |
+| `mx-write8-sext` | Backend/X64/Mx/Sem | Regs.setW: a write sign-extends | Backend/X64/Mx/SemTests `mov8_zero_extends` | not measured |
+| `mx-div-zero` | Backend/X64/Mx/Sem | exec .div: division by zero is defined | Backend/X64/Mx/SemTests `div_zero_wrong` | not measured |
+| `mx-sdiv-overflow` | Backend/X64/Mx/Sem | exec .div: the overflowing signed quotient is defined | Backend/X64/Mx/SemTests `sdiv_overflow_wrong` | not measured |
+| `mx-shift-mask` | Backend/X64/Mx/Sem | shiftMask: counts are masked modulo the width (not modulo 32 below 64 bits) | Backend/X64/Mx/SemTests `shl8_wide` | not measured |
+| `mx-cond-l-unsigned` | Backend/X64/Mx/Sem | Cond.eval: `l` compares unsigned | Backend/X64/Mx/SemTests `setcc_signed` | not measured |
+| `mx-reserved-slots` | Backend/X64/Mx/Sem | Act.reserved: the slots are reserved too | Backend/X64/Mx/SemTests `store_slot_ok` | not measured |
+| `mx-reserved-none` | Backend/X64/Mx/Sem | Act.reserved: nothing is reserved (the return address is the program's) | Backend/X64/Mx/SemTests `store_retaddr_wrong` | not measured |
+| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `store_readonly_wrong` | not measured |
+| `mx-ofbytes-be` | Backend/X64/Mx/Sem | ofBytes: big-endian | Backend/X64/Mx/SemTests `load_le` | not measured |
+| `mx-slot-above` | Backend/X64/Mx/Sem | baseVal: a slot is at B + off instead of B - off | Backend/X64/Mx/SemTests `lea_slot` | not measured |
+| `mx-argsfit-width` | Backend/X64/Mx/Sem | argsFit: argument widths are not checked | Backend/X64/Mx/SemTests `callIn_wrong_width_envBad` | not measured |
+| `mx-env-write-reserved-bad` | Backend/X64/Mx/Sem | EnvRespBad: the reserved bytes are not protected from the environment (no violation) | Backend/X64/Mx/SemTests `env_write_retaddr_envBad` | not measured |
+| `mx-env-write-reserved-ok` | Backend/X64/Mx/Sem | EnvResp: the environment may write a reserved byte | Backend/X64/Mx/SemTests `env_write_retaddr_not_ok` | not measured |
+| `mx-callfault-guard` | Backend/X64/Mx/Sem | Step.callFault: the guard below stackLo is not counted | Backend/X64/Mx/SemTests `callInt_fault` | not measured |
+| `mx-retout-value` | Backend/X64/Mx/Sem | Step.retOut: the returned value is not the register's | Backend/X64/Mx/SemTests `inc_trace` | not measured |
+| `sel-cmp-lt-unsigned` | Backend/X64/Select | cmpCond: a signed < is selected as an unsigned comparison | Backend/X64/Mx/SelectTests `cmp_signed_l` | not measured |
+| `sel-shr-logical` | Backend/X64/Select | selExpr: a signed >> is selected as a logical shift | Backend/X64/Mx/SelectTests `shr_signed_sar` | not measured |
+| `sel-conv-zero` | Backend/X64/Select | selExpr: a widening conversion of a signed value zero-extends | Backend/X64/Mx/SelectTests `conv_widen_sign` | not measured |
+| `sel-div-rem-swapped` | Backend/X64/Select | selExpr: division keeps the remainder | Backend/X64/Mx/SelectTests `div_tile` | not measured |
+| `sel-ptradd-unscaled` | Backend/X64/Select | selInstr .ptrAdd: the offset is not scaled | Backend/X64/Mx/SelectTests `ptrAdd_scales` | not measured |
+| `sel-ptrcmp-signed` | Backend/X64/Select | selInstr .ptrCmp: pointers compare signed | Backend/X64/Mx/SelectTests `ptrCmp_unsigned` | not measured |
+| `sel-entry-store-width` | Backend/X64/Select | entryBlock: an argument is stored as one byte | Backend/X64/Mx/SelectTests `inc_select` | not measured |
+| `sel-tempreg-untyped` | Backend/X64/Select | tempReg: temporaries of different types share a register | Backend/X64/Mx/SelectTests `regs_disjoint` | not measured |
+| `sel-entry-label-clash` | Backend/X64/Select | entryLabel: the new entry block reuses the highest label | Backend/X64/Mx/SelectTests `all_select_ok` | not measured |
+| `sel-arg-unsigned` | Backend/X64/Select | selArgs: every call argument is marked unsigned, so emission zero-extends a signed char | Backend/X64/Mx/SelectTests `call_args_signedness` | not measured |
+| `mx-env-alloc-owned` | Backend/X64/Mx/Sem | EnvResp: an environment allocation over the units' memory is refused (Mx is permissive there) | Backend/X64/Mx/SemTests `env_alloc_mapped_ok` | not measured |
+| `sel-ptrdiff-no-mask` | Backend/X64/Select | selInstr .ptrDiff: the distance is divided without the sign mask (wrong for p < q) | Backend/X64/Mx/SelectTests `ptrDiff_tile_floor` | not measured |
+| `mx-noaddr-stuck` | Backend/X64/Mx/Sem | Res.ofOption: an undeclared slot or a symbol without an address is stuck, not undefined | Backend/X64/Mx/SelectTests `undeclared_slot_wrong` | not measured |
+
+### Milestone 3, lane D2: the environment's memory and missing return values
+
+The flat (`IR/Cfg/Flat.lean`, `Bridge/FlatMem.lean`, `Bridge/Layout.lean`)
+and `Mx` semantics, changed together: the environment's private bytes
+and its live allocations (`FlatLayout.Private`, `Flat.Scribble`,
+`heapAfter`, the heap of a run and of a wait state, as `Target.Open`),
+`exit` and `abort` with operations in `Mx` (as lane C2 made them in
+flat), the environment's output and input, and a `ret none` of a
+non-`void` function returning any bits. Against `Bridge/FlatTests.lean`
+and `Backend/X64/Mx/SemTests.lean`; `Proof/Select` was not measured.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `flat-private-heap` | Bridge/Layout | FlatLayout.Private: the environment's live allocations are private to it | Bridge/FlatTests `env_scribble_alloc_kept` | not measured |
+| `flat-heap-norecord` | Bridge/FlatMem | heapAfter: an allocation is not recorded | Bridge/FlatTests `heap_records` | not measured |
+| `flat-scribble-none` | Bridge/FlatMem | Scribble: the environment may not change its private bytes | Bridge/FlatTests `env_scribble_private_ok` | not measured |
+| `mx-retout-noheap` | Backend/X64/Mx/Sem | Step.retOut: the environment resumes with no live allocation | Backend/X64/Mx/SemTests `retOut_value_heap` | not measured |
+| `mx-envresp-noheap` | Backend/X64/Mx/Sem | EnvResp: the live allocations are private to the environment | Backend/X64/Mx/SemTests `env_scribble_alloc_kept` | not measured |
+| `mx-exit-ops-unchecked` | Backend/X64/Mx/Sem | EnvWrong: an exit or abort with impermissible operations is not a violation | Backend/X64/Mx/SemTests `exit_write_retaddr_envBad` | not measured |
+| `flat-envops-no-output` | Bridge/FlatMem | EnvOps: the environment's output is never permitted | Bridge/FlatTests `exit_output_halts` | not measured |
+| `flat-envbadops-no-output` | Bridge/FlatMem | EnvBadOps: a violation after output is not a violation | Bridge/FlatTests `output_read_reserved_bad` | not measured |
+| `flat-ret-missing-wrong` | IR/Cfg/Flat | FStep.retWrong: a `ret none` of a non-void function is undefined | Bridge/FlatTests `ret_missing_not_wrong` | not measured |
+| `flat-ret-missing-zero` | IR/Cfg/Flat | FStep.retOutMissing: a `ret none` of a non-void function returns 0 | Bridge/FlatTests `ret_missing_any` | not measured |
+| `mx-ret-missing-none` | Backend/X64/Mx/Sem | Step.retOut: a `ret none` of a non-void function returns no value | Backend/X64/Mx/SemTests `retOut_missing_some` | not measured |
+| `mx-ret-missing-zero` | Backend/X64/Mx/Sem | Step.retOutMissing: a `ret none` of a non-void function returns 0 | Backend/X64/Mx/SemTests `retOut_heap` | not measured |
+
+All 30 lane D blocks are killed by their named tests.

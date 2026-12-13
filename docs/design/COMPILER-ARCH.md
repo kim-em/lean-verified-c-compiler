@@ -287,8 +287,16 @@ the target of its simulation).
   with slot `s` at `B - off s`, the rest of the frame reserved, values
   64-bit patterns, pointer operations as integer operations, `alloc` and
   `free` without effect on bytes, the environment's accesses checked
-  against the reserved regions (the spike's `EnvBadAccess`, `EnvMem`,
-  `envTop`, `StackReserved`). The flat semantics has no `EnvSpec`: the
+  against the reserved regions (the spike's `EnvBadAccess`,
+  `envTop`, `StackReserved`). While it has control the environment may
+  change the free stack below its stack pointer and the bytes private to
+  it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
+  canonical bytes outside the stack and the 16 bytes below it, outside
+  every symbol's extent and outside the environment's live allocations,
+  which every state records, `FAct.heap` and the heap of a wait state,
+  `Flat.heapAfter`); its output and input do not touch memory. A `ret
+  none` of a non-`void` function returns any bits of the type (the
+  source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract
   violations are `envBad` on the block side only, which `Improves`
   permits.
@@ -346,15 +354,27 @@ the target of its simulation).
   check is then this exhaustiveness.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events and environment rules.
+  holding 64-bit values, the same events and environment rules
+  (including the private bytes and the record of live allocations).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
   instructions left in the current tile.
-* **Statement.** `Select.correct` *(to prove)*: for every `FL`,
-  `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs
-  FL) (Cfg.flatInit FL f₀)`; and `Select.slots`: selection keeps every
-  function's slots and signature.
+* **Statement.** `Select.correct` *(proved, `Proof/Select/Correct.lean`)*:
+  for units with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, `FL.WF gs`, and an
+  `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
+  `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
+  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; and `Select.slots`:
+  selection keeps every function's slots and signature. `ShapeExtra`
+  (decided by `ShapeExtra.check`, which the pipeline runs) adds to
+  `Cfg.Ok`: distinct block parameters, declared slot references, distinct
+  function names, `ptrDiff` scales in `(0, 2 ^ 63)`, calls of their
+  signature's types (`Instr.sigOk`), branch edge arguments that are
+  temporaries (`Mx.br` computes both edges' arguments first), parameter
+  slots as large as their types. The selected entry block zeroes the
+  registers of the function's temporaries (the flat semantics starts
+  every temporary at zero, `Mx` registers hold anything) before storing
+  the arguments; the relation covers only the function's temporaries.
 * **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
@@ -718,3 +738,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   then `Lower.correct` cannot be proved for these steps.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`.
+* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
+  temporary of an activation at zero (`FTemps.zero`), so the selected
+  entry block zeroes the registers of all the function's temporaries,
+  which costs code size and time on every call. A later pass should make
+  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
+  (any value, or indeterminate on the block side), which the lowering
+  justifies because it always writes a temporary before it reads it; then
+  `Select` can drop the entry zeroing and `Select.correct` relates only
+  temporaries written so far.

@@ -1,0 +1,422 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Select.Calls
+
+/-!
+# The backward simulation of selection: terminators
+
+`ItemOK` of a jump, a branch (its edges' arguments temporaries,
+`termExtra`) and a return (into a caller of the units, or to the
+environment). An edge assigns the target's parameters simultaneously:
+`Mx.takeEdge` assigns in reverse order, which is `seqSet` in order
+(`assignParams_rev`), as `FTemps.setAll`.
+
+Owner: lane D.
+-/
+
+namespace VerifiedCC.Backend.X64.Select
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Bridge.Flat (frameBase FrameMem)
+
+section
+
+variable {gs : List Cfg.Unit} {FL : FlatLayout}
+
+theorem ArgsHold.length {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, ArgsHold ρ rs vs → rs.length = vs.length
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, ⟨_, _, h⟩ => by simp [ArgsHold.length h]
+  | [], _ :: _, h | _ :: _, [], h => h.elim
+
+/-- Taking an edge whose arguments are in registers. -/
+theorem edge_ok {fa fa' : Cfg.FAct} {a : Act} {e : Cfg.Edge} {blk : Cfg.Block} {vs : List FVal}
+    {rs : List Mx.Arg} (hA : ARel gs FL fa a) (he : fa.edge FL e = some (fa', blk))
+    (hvs : fa.evalList FL e.args = some vs) (hh : ArgsHold a.regs rs vs) :
+    ∃ ρ', takeEdge a ⟨e.target, rs.map (·.reg)⟩ = some (ρ', selBlock blk) ∧ ARel gs FL fa' { a with regs := ρ' } ∧
+      fa'.fn = fa.fn ∧ fa'.callerSp = fa.callerSp ∧ (e.target, blk) ∈ fa.fn.blocks := by
+  simp only [Cfg.FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
+    Prod.mk.injEq] at he
+  obtain ⟨blk', hl, vs', hvs', temps, hset, rfl, rfl⟩ := he
+  rw [hvs] at hvs'; cases hvs'
+  have hlen := setAll_length hset
+  have hrl := hh.length
+  have hblk : a.fn.block e.target = some (selBlock blk') := by
+    rw [hA.fn]; exact selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hl)
+  refine ⟨seqSet a.regs (blk'.params.map fun p => tempReg p.2) (rs.map (a.regs ·.reg)), ?_, ?_, rfl, rfl,
+    lookup_pair hl⟩
+  · simp only [takeEdge, hblk, Option.bind_some, selBlock, List.length_map, hlen, ← hrl, ↓reduceIte,
+      Option.some.injEq, Prod.mk.injEq, and_true]
+    rw [List.map_map]
+    exact assignParams_rev _ _ _ (by simp [hlen, hrl])
+  · exact hA.update (RegsOn.setAllRegs blk'.params hA.on.regs hh.vals hset)
+
+theorem Bnd.edge {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa fa' : Cfg.FAct} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} {blk : Cfg.Block} {l : Label} {ρ' : Regs}
+    (hB : Bnd gs FL a code term stk m fa [] fterm fstk) (hA : ARel gs FL fa' { a with regs := ρ' })
+    (hfn : fa'.fn = fa.fn) (hcs : fa'.callerSp = fa.callerSp) (hl : (l, blk) ∈ fa.fn.blocks) :
+    Bnd gs FL { a with regs := ρ' } (selBlock blk).body (selBlock blk).term stk m fa' blk.body blk.term fstk :=
+  { code := by simp only [selBlock, selRest]
+    term := by simp only [selBlock]
+    act := hA
+    body := ⟨l, blk, [], hfn ▸ hl, rfl, rfl⟩
+    srel := hB.srel
+    sinv := hB.sinv
+    ainv := hB.ainv
+    out := fun h => hcs ▸ hB.out h
+    mem := hB.mem }
+
+/-- A jump. -/
+theorem item_jump {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa : Cfg.FAct} {e : Cfg.Edge} {fstk : List Cfg.FFrame} (hB : Bnd gs FL a code term stk m fa [] (.jump e) fstk) :
+    ItemOK gs FL a code term stk m fa [] (.jump e) fstk := by
+  cases hed : fa.edge FL e with
+  | none => exact .inl (silentBad_wrong (Cfg.FStep.jumpWrong hed))
+  | some p =>
+  obtain ⟨fa', blk⟩ := p
+  have hvs : ∃ vs, fa.evalList FL e.args = some vs := by
+    simp only [Cfg.FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff] at hed
+    obtain ⟨_, _, vs, hvs, _⟩ := hed; exact ⟨vs, hvs⟩
+  obtain ⟨vs, hvs⟩ := hvs
+  obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
+  have hT : ∀ p ∈ e.args.flatMap (·.2.temps), p ∈ funcTemps fa.fn := fun p hp =>
+    mem_funcTemps hlb (by
+      simp only [blockTemps, List.mem_append, hbt, termTemps]; exact .inr hp)
+  obtain ⟨⟨ia, rs, k⟩, hsa⟩ : ∃ x, selArgs e.args 0 = x := ⟨_, rfl⟩
+  obtain ⟨ρs, he, hf, -, hh, -⟩ :=
+    selArgs_ok (P := gs.map select) (R := rsv a stk) (m := m) e.args 0 hB.act.on hT hvs
+  rw [hsa] at he hf hh
+  have hA : ARel gs FL fa { a with regs := ρs } := hB.act.withRegs (hB.act.on.regs.frame hf)
+  obtain ⟨ρ', htk, hA', hfn, hcs, hl⟩ := edge_ok hA hed hvs hh
+  have hsel : selTerm (.jump e) = (ia, .jmp ⟨e.target, rs.map (·.reg)⟩) := by
+    simp only [selTerm, selEdge, hsa]
+  have hterm : term = .jmp ⟨e.target, rs.map (·.reg)⟩ := by rw [hB.term, hsel]
+  subst hterm
+  refine .inr ⟨ρs, m, [], ?_, ?_, ⟨_, _, Step.jmp htk⟩, ?_⟩
+  · rw [hB.code]; simp [stut, selRest, hsel]
+  · simpa [stut, hsel] using he
+  · intro l' t' hs
+    cases hs with
+    | jmp htk' =>
+      rw [htk] at htk'; cases htk'
+      exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.jump hed), R.bnd (hB.edge hA' hfn hcs hl)⟩
+
+theorem execs_nil_inv {P : List Mx.Unit} {R : Nat → Bool} {a : Act} {m : FMem} {ρ : Regs} {m' : FMem}
+    (h : execs P FL R a m [] = .ok (ρ, m')) : ρ = a.regs ∧ m' = m := by
+  simp only [execs] at h; cases h; exact ⟨rfl, rfl⟩
+
+/-- A branch: its condition's tile, then `Mx.br` on the condition's
+register; the edges' arguments are temporaries' registers. -/
+theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
+    {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {w : Bits} {sg : Bool} {c : Expr (.int w sg)}
+    {t f : Cfg.Edge} {fstk : List Cfg.FFrame} (hB : Bnd gs FL a code term stk m fa [] (.branch c t f) fstk) :
+    ItemOK gs FL a code term stk m fa [] (.branch c t f) fstk := by
+  cases hv : fa.eval FL c with
+  | none => exact .inl (silentBad_wrong (Cfg.FStep.branchWrong (.inl hv)))
+  | some v =>
+  cases hed : fa.edge FL (if v ≠ 0 then t else f) with
+  | none => exact .inl (silentBad_wrong (Cfg.FStep.branchWrong (.inr ⟨v, hv, hed⟩)))
+  | some p =>
+  obtain ⟨fa', blk⟩ := p
+  obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
+  have hx := (fn_facts hgs hB.act.mem).2.terms _ hlb
+  simp only [hbt, termExtra, Bool.and_eq_true] at hx
+  have hmem : ∀ p ∈ termTemps (.branch c t f), p ∈ funcTemps fa.fn := fun p hp =>
+    mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, hbt]; exact .inr hp)
+  have hcT : ∀ p ∈ c.temps, p ∈ funcTemps fa.fn := fun p hp =>
+    hmem p (by simp only [termTemps, List.mem_append]; exact .inl (.inl hp))
+  have ht0 := toReg_ok (exprTile_on (P := gs.map select) (R := rsv a stk) (m := m) hB.act.on hcT hv 0)
+  obtain ⟨⟨ic, rc, k₁⟩, ht⟩ : ∃ x, toReg (selExpr c 0) = x := ⟨_, rfl⟩
+  simp only [toRegT, ht] at ht0
+  obtain ⟨ρs, he, hval, hf, -, -⟩ := ht0
+  have hA : ARel gs FL fa { a with regs := ρs } := hB.act.withRegs (hB.act.on.regs.frame hf)
+  have htT := selArgs_temps t.args k₁ hx.1
+  have hfT := selArgs_temps f.args k₁ hx.2
+  let sel : Cfg.Edge → Mx.Edge := fun e => ⟨e.target, (selArgs e.args k₁).2.1.map (·.reg)⟩
+  have hsel : selTerm (.branch c t f) = (ic, .br w .ne rc (.imm 0) (sel t) (sel f)) := by
+    simp only [selTerm, selEdge, ht]
+    obtain ⟨⟨it, rt, kt⟩, hst⟩ : ∃ x, selArgs t.args k₁ = x := ⟨_, rfl⟩
+    obtain ⟨⟨iF, rf, kf⟩, hsf⟩ : ∃ x, selArgs f.args k₁ = x := ⟨_, rfl⟩
+    rw [hst] at htT; obtain ⟨rfl, rfl⟩ := htT
+    rw [hsf] at hfT; obtain ⟨rfl, rfl⟩ := hfT
+    simp only [hst, hsf, sel, List.append_nil]
+  have hterm : term = .br w .ne rc (.imm 0) (sel t) (sel f) := by rw [hB.term, hsel]
+  subst hterm
+  -- The edge taken.
+  have hchoose : (if Cond.ne.eval (low w (({ a with regs := ρs } : Act).regs rc)) (low w 0) then sel t else sel f) =
+      sel (if v ≠ 0 then t else f) := by
+    have : low w (ρs rc) = v := hval
+    simp only [this]
+    by_cases h0 : v = 0
+    · subst h0; simp [Cond.eval, low]
+    · have : (v != low w 0) = true := by
+        have h00 : BitVec.setWidth w.n (0 : BitVec 64) = 0 := by simp
+        simp only [low, h00, bne_iff_ne, ne_eq]; exact h0
+      simp only [Cond.eval, this, ↓reduceIte, ne_eq, h0, not_false_eq_true]
+  have hvs : ∃ vs, fa.evalList FL (if v ≠ 0 then t else f).args = some vs := by
+    simp only [Cfg.FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff] at hed
+    obtain ⟨_, _, vs, hvs, _⟩ := hed; exact ⟨vs, hvs⟩
+  obtain ⟨vs, hvs⟩ := hvs
+  have heT : ∀ p ∈ (if v ≠ 0 then t else f).args.flatMap (·.2.temps), p ∈ funcTemps fa.fn := by
+    intro p hp
+    apply hmem
+    simp only [termTemps, List.mem_append]
+    split at hp
+    · exact .inl (.inr hp)
+    · exact .inr hp
+  have hsT : (selArgs (if v ≠ 0 then t else f).args k₁).1 = [] := by split <;> simp [htT, hfT]
+  obtain ⟨ρ'', he'', -, -, hh, -⟩ := selArgs_ok (P := gs.map select) (R := rsv a stk) (m := m)
+    (if v ≠ 0 then t else f).args (a := { a with regs := ρs }) k₁ hA.on (heT) hvs
+  rw [hsT] at he''
+  rw [(execs_nil_inv he'').1] at hh
+  obtain ⟨ρ', htk, hA', hfn, hcs, hl⟩ := edge_ok hA hed hvs hh
+  have hread : readOp FL (fun z => ({ a with regs := ρs } : Act).reserved z || stkReserved stk z)
+      { a with regs := ρs } m w (.imm 0) = .ok 0 := rfl
+  have htk' : takeEdge { a with regs := ρs }
+      (if Cond.ne.eval (low w (({ a with regs := ρs } : Act).regs rc)) (low w 0) then sel t else sel f) =
+      some (ρ', selBlock blk) := by rw [hchoose]; exact htk
+  refine .inr ⟨ρs, m, [], ?_, ?_, ⟨_, _, Step.br hread htk'⟩, ?_⟩
+  · rw [hB.code]; simp [stut, selRest, hsel]
+  · simpa [stut, hsel] using he
+  · intro l' t' hs
+    cases hs with
+    | br hr htk'' =>
+      rw [hread] at hr; cases hr
+      rw [htk'] at htk''; cases htk''
+      exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.branch hv hed), R.bnd (hB.edge hA' hfn hcs hl)⟩
+    | brWrong hr => rw [hread] at hr; cases hr
+
+theorem low_setWidth (w : Bits) (x : BitVec w.n) : low w (x.setWidth 64) = x := by
+  have : w.n ≤ 64 := by cases w <;> decide
+  simp only [low]; rw [BitVec.setWidth_setWidth_of_le x this, BitVec.setWidth_eq]
+
+theorem resultIn_exists (ρ0 : Regs) : ∀ (ret : Option (Bits × VReg)) (v : Option C.AbiVal), ∃ ρ, ResultIn ρ0 ρ ret v
+  | none, _ => ⟨ρ0, rfl⟩
+  | some (_, r), none => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
+  | some (w, r), some (.mk n x) => by
+      by_cases h : n = w.n
+      · subst h
+        exact ⟨ρ0.set r (x.setWidth 64), _, rfl, fun x' h' => by cases h'; exact low_setWidth w x⟩
+      · exact ⟨ρ0.set r 0, 0, rfl, fun x' h' => by cases h'; exact absurd rfl h⟩
+
+/-- A return value in registers. -/
+def RetHold (ρ : Regs) : Option (Bits × VReg) → Option FVal → Prop
+  | none, none => True
+  | some (w, r), some ⟨t, x⟩ => w = width t ∧ low (width t) (ρ r) = toW x
+  | _, _ => False
+
+theorem RetHold.abi {ρ : Regs} : ∀ {mv : Option (Bits × VReg)} {r : Option FVal}, RetHold ρ mv r →
+    mv.map (fun (w, r) => C.AbiVal.mk w.n (low w (ρ r))) = r.map Cfg.FVal.abi
+  | none, none, _ => rfl
+  | some (w, rr), some ⟨t, x⟩, ⟨h1, h2⟩ => by
+      subst h1; simp only [Option.map_some, Option.some.injEq]; exact abi_eq _ _ h2
+  | none, some _, h | some _, none, h => h.elim
+
+theorem ret_regs {S : List (Nat × Sty)} {ρs ρc ρ : Regs} {mv : Option (Bits × VReg)} {r : Option FVal}
+    {env temps : FTemps} {dst : Option ATemp} (hret : RetHold ρs mv r) (hset : Cfg.setDst env dst r = some temps)
+    (hres : ResultIn ρc ρ (selDst dst) (mv.map fun (w, r) => C.AbiVal.mk w.n (low w (ρs r))))
+    (hon : RegsOn S (ofFTemps env) ρc) : RegsOn S (ofFTemps temps) ρ := by
+  cases dst with
+  | none =>
+    simp only [Cfg.setDst, Option.some.injEq] at hset; subst hset
+    simp only [selDst, ResultIn] at hres; subst hres; exact hon
+  | some d =>
+    obtain ⟨t', x'⟩ := d
+    cases r with
+    | none => simp [Cfg.setDst] at hset
+    | some rv =>
+      obtain ⟨t, x⟩ := rv
+      simp only [Cfg.setDst] at hset
+      split at hset
+      · rename_i h; subst h
+        simp only [Option.some.injEq] at hset; subst hset
+        cases mv with
+        | none => exact hret.elim
+        | some p =>
+          obtain ⟨w, rr⟩ := p
+          obtain ⟨h1, h2⟩ := hret
+          subst h1
+          obtain ⟨y, rfl, hy⟩ := hres
+          exact hon.setFull x' x y ((hy _ rfl).trans h2)
+      · cases hset
+
+theorem ret_code {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
+    (hB : Bnd gs FL a code term stk m fa [] (.ret v) fstk) {r : Option FVal}
+    (hr : (v.map fun e => (fa.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r) :
+    ∃ ρs mv, (selTerm (.ret v)).2 = .ret mv ∧
+      execs (gs.map select) FL (rsv a stk) a m (selTerm (.ret v)).1 = .ok (ρs, m) ∧
+      RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρs ∧ RetHold ρs mv r := by
+  cases v with
+  | none =>
+    cases r with
+    | none => exact ⟨a.regs, none, rfl, rfl, hB.act.on.regs, trivial⟩
+    | some _ => simp at hr
+  | some e =>
+    obtain ⟨t, e⟩ := e
+    obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
+    have heT : ∀ p ∈ e.temps, p ∈ funcTemps fa.fn := fun p hp =>
+      mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, hbt, termTemps]; exact .inr hp)
+    cases he : fa.eval FL e with
+    | none => cases r <;> simp [he] at hr
+    | some x =>
+      cases r with
+      | none => simp [he] at hr
+      | some rv =>
+        simp only [he, Option.map_some, Option.map_eq_map, Option.map_some, Option.some.injEq] at hr
+        subst hr
+        have ht0 := toReg_ok (exprTile_on (P := gs.map select) (R := rsv a stk) (m := m) hB.act.on heT he 0)
+        obtain ⟨⟨ie, rr, k⟩, ht⟩ : ∃ x, toReg (selExpr e 0) = x := ⟨_, rfl⟩
+        simp only [toRegT, ht] at ht0
+        obtain ⟨ρs, hex, hval, hf, -, -⟩ := ht0
+        refine ⟨ρs, some (width t, rr), by simp [selTerm, ht], by simpa [selTerm, ht] using hex,
+          hB.act.on.regs.frame hf, rfl, hval⟩
+
+/-- The destination of a `ret none` of a non-`void` function: any bits
+of the return type, as `Mx` leaves them in the register. -/
+theorem missing_regs {S : List (Nat × Sty)} {ρc ρ : Regs} {env : FTemps} {dst : Option ATemp} {t : Sty}
+    {x0 : BitVec t.width} (hs : (Cfg.setDst env dst (some ⟨t, x0⟩)).isSome)
+    (hres : ResultIn ρc ρ (selDst dst) none) (hon : RegsOn S (ofFTemps env) ρc) :
+    ∃ x temps, Cfg.setDst env dst (some ⟨t, x⟩) = some temps ∧ RegsOn S (ofFTemps temps) ρ := by
+  cases dst with
+  | none =>
+    simp only [selDst, ResultIn] at hres; subst hres
+    exact ⟨x0, env, rfl, hon⟩
+  | some d =>
+    obtain ⟨t', z⟩ := d
+    simp only [Cfg.setDst] at hs
+    split at hs
+    · rename_i h; subst h
+      obtain ⟨y, rfl, -⟩ := hres
+      exact ⟨ofW (low (width t) y), _, by simp [Cfg.setDst], hon.setFull z _ y (toW_ofW _).symm⟩
+    · cases hs
+
+theorem missing_abi (t : Sty) (y : BitVec (width t).n) : C.AbiVal.mk (width t).n y = Cfg.FVal.abi ⟨t, ofW y⟩ := by
+  have h := abi_eq (t := t) (y.setWidth 64) (ofW y) (by rw [low_setWidth, toW_ofW])
+  rwa [low_setWidth] at h
+
+/-- A `ret none` of a non-`void` function. -/
+theorem item_ret_missing {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa : Cfg.FAct} {fstk : List Cfg.FFrame} {t : Sty} (ht : fa.fn.sig.ret = some t)
+    (hB : Bnd gs FL a code term stk m fa [] (.ret none) fstk) :
+    ItemOK gs FL a code term stk m fa [] (.ret none) fstk := by
+  have hat : a.fn.sig.ret = some t := by rw [hB.act.fn]; exact ht
+  by_cases hgood : ¬ ∃ t x, (none : Option AExpr) = none ∧ fa.fn.sig.ret = some t ∧
+      ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
+        (Cfg.setDst c.temps dst (some ⟨t, x⟩)).isSome
+  · refine .inl (silentBad_wrong (Cfg.FStep.retWrong ?_ hgood))
+    rintro ⟨r, hr, hsig, -⟩
+    cases r with
+    | none => rw [ht] at hsig; cases hsig
+    | some _ => simp at hr
+  obtain ⟨t₁, x0, -, ht₁, hset⟩ := Classical.not_not.mp hgood
+  rw [ht] at ht₁; cases ht₁
+  have hterm : term = .ret none := by rw [hB.term]; rfl
+  subst hterm
+  have hfm : ∀ {m'}, FrameMem a.sp a.base m m' → FrameMem fa.sp fa.base m m' := fun h => by
+    rw [← hB.act.sp, ← hB.act.on.base]; exact h
+  refine .inr ⟨a.regs, m, [], by rw [hB.code]; simp [stut, selRest, selTerm], by simp [stut, selTerm]; rfl, ?_, ?_⟩
+  · cases stk with
+    | nil => exact ⟨_, _, Step.retOutMissing (y := 0) (m' := m) (fun _ _ _ _ _ h => by cases h) hat
+        fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+    | cons fr stk' =>
+      cases fr with
+      | internal c ret is t =>
+        obtain ⟨ρ, hρ⟩ := resultIn_exists c.regs ret none
+        exact ⟨_, _, Step.retInt (m' := m) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) hρ⟩
+      | pending c ret is t =>
+        exact ⟨_, _, Step.retOutMissing (y := 0) (m' := m) (fun _ _ _ _ _ h => by cases h) hat
+          fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+  · intro l' t' hs
+    cases hs with
+    | @retInt _ _ _ _ cc _ _ _ _ _ hfm' hρ =>
+      have hsr := hB.srel
+      have hsi := hB.sinv
+      cases hsr with
+      | cons hfr hrest hout =>
+        cases hfr with
+        | @internal c' fc dst rest fterm' hc hbody =>
+          obtain ⟨x, temps, htemps, hregs⟩ := missing_regs (hset fc dst rest fterm' _ rfl) hρ hc.on.regs
+          refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternalMissing ht (hfm hfm') htemps),
+            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+          exact { code := rfl, term := rfl, act := hc.updateH hregs hB.act.heap, body := hbody, srel := hrest,
+                  sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
+    | retOut _ hv _ => rw [hv rfl] at hat; cases hat
+    | @retOutMissing _ t₂ y _ _ m2 hni ht₂ hfm' =>
+      rw [hat] at ht₂; cases ht₂
+      have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
+      have hcs : a.outSP = fa.callerSp := hB.out hnot
+      obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
+      refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
+      · rw [missing_abi]
+        exact Plus.single' (l := some _) (Cfg.FStep.retOutMissing hnot ht (hfm hfm'))
+      · rw [← hcs]
+        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hB.act.heap
+
+/-- A return. -/
+theorem item_ret {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
+    (hB : Bnd gs FL a code term stk m fa [] (.ret v) fstk) :
+    ItemOK gs FL a code term stk m fa [] (.ret v) fstk := by
+  by_cases hmiss : v = none ∧ ∃ t, fa.fn.sig.ret = some t
+  · obtain ⟨rfl, t, ht⟩ := hmiss
+    exact item_ret_missing ht hB
+  by_cases hgood : ¬ ∃ r, (v.map fun e => (fa.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
+      (r.map (·.1)) = fa.fn.sig.ret ∧ ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
+        (Cfg.setDst c.temps dst r).isSome
+  · exact .inl (silentBad_wrong (Cfg.FStep.retWrong hgood fun ⟨t, _, hv, ht, _⟩ => hmiss ⟨hv, t, ht⟩))
+  obtain ⟨r, hr, hsig, hset⟩ := Classical.not_not.mp hgood
+  obtain ⟨ρs, mv, hmv, he, hon, hret⟩ := ret_code hB hr
+  have hA := hB.act.withRegs hon
+  have hterm : term = .ret mv := by rw [hB.term, hmv]
+  subst hterm
+  have hab := hret.abi
+  have hfm : ∀ {m'}, FrameMem ({ a with regs := ρs } : Act).sp ({ a with regs := ρs } : Act).base m m' →
+      FrameMem fa.sp fa.base m m' := fun h => by rw [← hA.sp, ← hA.on.base]; exact h
+  have hvoid : mv = none → ({ a with regs := ρs } : Act).fn.sig.ret = none := by
+    rintro rfl
+    cases r with
+    | none => show a.fn.sig.ret = none; rw [hB.act.fn]; exact hsig.symm
+    | some _ => exact hret.elim
+  refine .inr ⟨ρs, m, [], by rw [hB.code]; simp [stut, selRest], by simpa [stut] using he, ?_, ?_⟩
+  · cases stk with
+    | nil => exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) hvoid
+        fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+    | cons fr stk' =>
+      cases fr with
+      | internal c ret is t =>
+        obtain ⟨ρ, hρ⟩ := resultIn_exists c.regs ret (mv.map fun (w, r) => C.AbiVal.mk w.n (low w (ρs r)))
+        exact ⟨_, _, Step.retInt (m' := m) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) hρ⟩
+      | pending c ret is t =>
+        exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) hvoid
+          fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+  · intro l' t' hs
+    cases hs with
+    | @retInt _ _ _ _ cc _ _ _ _ _ hfm' hρ =>
+      have hsr := hB.srel
+      have hsi := hB.sinv
+      cases hsr with
+      | cons hfr hrest hout =>
+        cases hfr with
+        | @internal c' fc dst rest fterm' hc hbody =>
+          have hs' := hset fc dst rest fterm' _ rfl
+          obtain ⟨temps, htemps⟩ := Option.isSome_iff_exists.mp hs'
+          have hregs := ret_regs hret htemps hρ hc.on.regs
+          refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternal hr hsig (hfm hfm') htemps),
+            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+          exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
+                  sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
+    | retOutMissing _ ht _ => rw [hvoid rfl] at ht; cases ht
+    | @retOut _ _ _ _ m2 hni _ hfm' =>
+      have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
+      have hcs : a.outSP = fa.callerSp := hB.out hnot
+      obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
+      refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
+      · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm'))
+      · rw [← hcs]
+        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
+
+end
+
+end VerifiedCC.Backend.X64.Select

@@ -1,0 +1,266 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64.Select
+import VerifiedCC.Backend.X64.Mx.Sem
+
+/-!
+# Tests of baseline instruction selection
+
+Independent of the proofs: they import only `select` and the `Mx`
+definitions.
+
+* `inc_select`: the exact `Mx` code of a small function (the new entry
+  block zeroing the temporaries' registers and storing the argument into
+  its slot, a load from the slot, an add
+  into a scratch register, the copy into the temporary's register);
+* `inc_select_runs`: that code, run in `Mx.lts`, answers a call in with 41
+  by returning 42;
+* tile choices: `cmp_signed_l`, `cmp_unsigned_b` (the condition follows the
+  signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
+  (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
+  `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
+* `all_select_ok`: a function using every instruction and every
+  expression former selects to a unit `Mx.Unit.check` accepts;
+* `call_args_signedness`: call arguments carry their widths and
+  signedness (for emission's extension of 8- and 16-bit arguments);
+* `regs_disjoint`: temporaries of different types get different
+  registers;
+* `ptrDiff_tile_pos`, `ptrDiff_tile_floor`, `ptrDiff_tile_wide`,
+  `ptrDiff_tile_wide_neg`: the `ptrDiff` tile computes the flat
+  semantics' exact distance (first operand minus second) divided by the
+  scale rounding down, for every pair of 64-bit addresses.
+* `undeclared_slot_wrong`, `unaddressed_sym_wrong`: an access to an
+  undeclared slot, or the address of a symbol without one, is undefined
+  (`Res.wrong`), not stuck.
+-/
+
+namespace VerifiedCC.Backend.X64.SelectTests
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Backend.X64.Select
+
+def ti (i : Nat) : Temp .cint := ⟨i⟩
+
+/-- `int inc(int a) { int t0 = a; int t1 = t0 + 1; return t1; }`, with
+`a` in slot 0. -/
+def incB : Cfg.Block :=
+  { params := [],
+    body := [.op (.load (ti 0) (.slot 0) 4), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+    term := .ret (some ⟨.cint, .temp (ti 1)⟩) }
+
+def incF : Cfg.Func :=
+  { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
+
+def incMx : Mx.Func :=
+  { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }], params := [(.b32, paramReg 0)], entry := 1,
+    blocks := [
+      (1, { params := [],
+            body := [.mov .b32 (tempReg (ti 0)) (.imm 0), .mov .b32 (tempReg (ti 1)) (.imm 0),
+              .store .b32 { base := .slot 0 } (.reg (paramReg 0))],
+            term := .jmp ⟨0, []⟩ }),
+      (0, { params := [],
+            body := [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 0 }),
+              .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
+            term := .ret (some (.b32, tempReg (ti 1))) })] }
+
+theorem inc_select : selFunc incF = incMx := by decide
+
+def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
+
+/-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
+def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
+
+def FL : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else none,
+    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
+
+def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
+
+def L := lts [select incU] FL
+
+def ρin : Regs := fun x => if x = paramReg 0 then 41 else 0
+
+/-- The memory after the entry block stored 41 into slot 0, at `0x3F0`. -/
+def memAfter : FMem :=
+  match storeBytes (fun _ => false) (fun _ => false) mem0 0x3F0 (bytesOf .b32 41) with
+  | .ok m => m
+  | _ => mem0
+
+theorem star_none {s s' s'' : State} {tr : List C.Event} (h : L.step s none s') (h' : Star L s' tr s'') :
+    Star L s tr s'' := .step h h'
+
+theorem star_some {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : L.step s (some e) s')
+    (h' : Star L s' tr s'') : Star L s (e :: tr) s'' := .step h h'
+
+/-- The selected `inc` returns 42 for 41. -/
+theorem inc_select_runs : ∃ m', Star L (init FL mem0)
+    [.callIn "inc" [.mk 32 41] [], .retOut (some (.mk 32 42))] (.wait [] m' 0x400 []) := by
+  have hb : incMx.block 1 = some ⟨[], [.mov .b32 (tempReg (ti 0)) (.imm 0), .mov .b32 (tempReg (ti 1)) (.imm 0),
+    .store .b32 { base := .slot 0 } (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
+  refine ⟨memAfter, star_some (Step.callIn (f := "inc") (args := [.mk 32 41]) (ops := []) (u := 0)
+    (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
+    ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
+    rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    ⟨rfl, by decide, trivial⟩) ?_⟩
+  refine star_none (Step.exec rfl) ?_
+  refine star_none (Step.exec rfl) ?_
+  refine star_none (Step.exec rfl) ?_
+  refine star_none (Step.jmp rfl) ?_
+  refine star_none (Step.exec rfl) ?_
+  refine star_none (Step.exec rfl) ?_
+  refine star_none (Step.exec rfl) ?_
+  exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
+    (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)) (.refl _)
+
+/-! ### Tile choices -/
+
+def a8 : Expr (.int .b8 true) := .temp ⟨0⟩
+def u32 : Expr (.int .b32 false) := .temp ⟨1⟩
+def s32 : Expr (.int .b32 true) := .temp ⟨2⟩
+
+theorem cmp_signed_l : (selExpr (.cmp .lt s32 s32) 0).1.getLast? =
+    some (.setcc .b32 .l (tmpReg 0) (tempReg (⟨2⟩ : Temp (.int .b32 true))) (.reg (tempReg (⟨2⟩ : Temp (.int .b32 true))))) := by
+  decide
+
+theorem cmp_unsigned_b : (selExpr (.cmp .lt u32 u32) 0).1.getLast? =
+    some (.setcc .b32 .b (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.reg (tempReg (⟨1⟩ : Temp (.int .b32 false))))) := by
+  decide
+
+theorem shr_signed_sar : (selExpr (.shift .shr s32 u32) 0).1.map (fun | .shift op .. => some op | _ => none) =
+    [some .sar] := by decide
+
+theorem shr_unsigned_shr : (selExpr (.shift .shr u32 s32) 0).1.map (fun | .shift op .. => some op | _ => none) =
+    [some .shr] := by decide
+
+theorem conv_narrow_free : selExpr (.conv (w' := .b8) (s' := true) s32) 0 =
+    ([], .reg (tempReg (⟨2⟩ : Temp (.int .b32 true))), 0) := by decide
+
+theorem conv_widen_sign : (selExpr (.conv (w' := .b64) (s' := false) a8) 0).1 =
+    [.movx .sign .b8 (tmpReg 0) (.reg (tempReg (⟨0⟩ : Temp (.int .b8 true))))] := by decide
+
+theorem conv_widen_zero : (selExpr (.conv (w' := .b64) (s' := true) u32) 0).1 =
+    [.movx .zero .b32 (tmpReg 0) (.reg (tempReg (⟨1⟩ : Temp (.int .b32 false))))] := by decide
+
+theorem div_tile : (selExpr (.bin .div s32 (.const 3)) 0).1 =
+    [.mov .b64 (tmpReg 0) (.imm 3),
+      .div true .b32 (some (tmpReg 1)) none (tempReg (⟨2⟩ : Temp (.int .b32 true))) (tmpReg 0)] := by decide
+
+theorem rem_tile : (selExpr (.bin .rem u32 u32) 0).1 =
+    [.div false .b32 none (some (tmpReg 0)) (tempReg (⟨1⟩ : Temp (.int .b32 false)))
+      (tempReg (⟨1⟩ : Temp (.int .b32 false)))] := by decide
+
+def pt : Temp .ptr := ⟨5⟩
+def ot : Temp .offset := ⟨6⟩
+
+theorem ptrAdd_scales : selInstr (.ptrAdd pt (.temp pt) (.temp ot) 4) =
+    [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 4), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
+  decide
+
+theorem ptrCmp_unsigned : selInstr (.ptrCmp (ti 0) .lt (.temp pt) .null) =
+    [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide
+
+theorem load_slot_direct : selInstr (.load (ti 0) (.slot 3) 4) = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+  decide
+
+/-! ### Every former -/
+
+def x8 : Temp (.int .b8 false) := ⟨7⟩
+
+/-- Every expression former, every instruction, every terminator. -/
+def allB : Cfg.Block :=
+  { params := [⟨.cint, ti 9⟩],
+    body := [.alloc [1],
+      .op (.set (ti 0) (.bin .add (.un .neg (.temp (ti 9))) (.bin .div (.const 7) (.bin .rem (.temp (ti 9)) (.const 2))))),
+      .op (.set (ti 1) (.cmp .ge (.shift .shl (.temp (ti 0)) (.conv (w' := .b32) (s' := true) (.temp x8))) (.lnot (.un .not (.temp (ti 0)))))),
+      .op (.load (ti 2) (.slot 1) 4), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
+      .op (.store (.temp pt) (.const (w := .b8) (s := false) 3) 1),
+      .op (.ptrAdd pt (.slot 1) (.const 1) 4), .op (.ptrCmp (ti 3) .eq (.temp pt) (.sym { name := "g" })),
+      .op (.ptrDiff ot (.slot 1) (.temp pt) 4), .op (.ptrToInt (ti 4) (.temp pt)),
+      .op (.intToPtr pt (.temp (ti 4))), .op (.intToPtr pt (.temp ot)), .op (.ptrTruth (ti 5) .null),
+      .op (.call (some ⟨.cint, ti 6⟩) (.direct { name := "ext" }) { params := [.cint, .ptr], ret := some .cint }
+        [⟨.cint, .const 1⟩, ⟨.ptr, .temp pt⟩]),
+      .op (.call none (.indirect (.temp pt)) { params := [], ret := none } []),
+      .free [1]],
+    term := .branch (.temp (ti 1)) ⟨0, [⟨.cint, .const 0⟩]⟩ ⟨1, []⟩ }
+
+def allF : Cfg.Func :=
+  { name := { name := "all" }, sig := { params := [.cint, .ptr], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }, { id := 1, size := 4, align := 4 }, { id := 2, size := 8, align := 8 }],
+    params := [(0, .cint), (2, .ptr)], entry := 1,
+    blocks := [(0, allB), (1, { params := [], body := [], term := .jump ⟨0, [⟨.cint, .temp (ti 1)⟩]⟩ }),
+      (2, { params := [], body := [], term := .ret (some ⟨.cint, .temp (ti 1)⟩) }),
+      (3, { params := [], body := [], term := .ret none })] }
+
+def allU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [allF, incF] }
+
+theorem all_select_ok : (select allU).check = true := by decide +kernel
+
+/-- The new entry block's label is above all of `allF`'s. -/
+theorem all_entry : (selFunc allF).entry = 4 := by decide
+
+theorem call_args_signedness :
+    (selInstr (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
+      [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩])).getLast? =
+    some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true))⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false))⟩]
+      none) := by decide
+
+theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
+    tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide
+
+/-! ### The `ptrDiff` tile computes the exact distance, rounded down -/
+
+def dummyF : Mx.Func :=
+  { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
+
+def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0 }
+
+def dummyAct (ρ : Regs) : Act :=
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+    heap := [] }
+
+/-- Run straight-line code from registers `ρ` (no memory access). -/
+def runCode (ρ : Regs) : List Mx.Instr → Option Regs
+  | [] => some ρ
+  | i :: is =>
+      match exec [] dummyFL (fun _ => false) (dummyAct ρ) (fun _ => none) i with
+      | .ok (ρ', _) => runCode ρ' is
+      | _ => none
+
+def ptA : Temp .ptr := ⟨0⟩
+def ptB : Temp .ptr := ⟨1⟩
+def od : Temp .offset := ⟨2⟩
+
+/-- `(a - b) / scale` by the tile, with `a`, `b` in their registers. -/
+def ptrDiffRun (a b : BitVec 64) (scale : Nat) : Option (BitVec 64) :=
+  (runCode (fun r => if r = tempReg ptA then a else if r = tempReg ptB then b else 0)
+    (selInstr (.ptrDiff od (.temp ptA) (.temp ptB) scale))).map (· (tempReg od))
+
+/-- The distance is from the second operand to the first. -/
+theorem ptrDiff_tile_pos : ptrDiffRun 0x1008 0x1000 4 = some 2 := by decide +kernel
+/-- A negative distance that is not a multiple rounds down (as the flat
+semantics' integer division does). -/
+theorem ptrDiff_tile_floor : ptrDiffRun 3 8 4 = some (BitVec.ofInt 64 (-2)) := by decide +kernel
+/-- A distance of 64 bits is exact: no wrap through a signed division. -/
+theorem ptrDiff_tile_wide : ptrDiffRun 0xFFFFFFFFFFFFFFFF 0 2 = some 0x7FFFFFFFFFFFFFFF := by decide +kernel
+/-- A negative distance of 64 bits. -/
+theorem ptrDiff_tile_wide_neg : ptrDiffRun 0 0xFFFFFFFFFFFFFFF0 16 = some (BitVec.ofInt 64 (-0xFFFFFFFFFFFFFFF)) := by
+  decide +kernel
+
+/-- What one instruction does in the dummy activation: `0` defined, `1`
+undefined, `2` stuck. -/
+def execKind (i : Mx.Instr) : Nat :=
+  match exec [] dummyFL (fun _ => false) (dummyAct fun _ => 0) (fun _ => none) i with
+  | .ok _ => 0
+  | .wrong => 1
+  | .stuck => 2
+
+/-- A load from a slot the frame does not lay out is undefined. -/
+theorem undeclared_slot_wrong : execKind (.mov .b64 ⟨0⟩ (.mem { base := .slot 7 })) = 1 := by decide +kernel
+/-- The address of a symbol without an address is undefined. -/
+theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := "g" } }) = 1 := by decide +kernel
+
+end VerifiedCC.Backend.X64.SelectTests
