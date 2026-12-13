@@ -113,7 +113,20 @@ An external function that diverges without calling back is outside the
 theorem: a pending `wait` state steps only by an environment event
 (`extRet`, `callIn`), with no silent step, so such an environment has no
 execution in either semantics. Covering it waits for the external-contract
-format (PLAN.md, *External functions*; docs/TRUST.md). -/
+format (PLAN.md, *External functions*; docs/TRUST.md).
+
+**Supported domain: the unit dereferences only its own memory**
+(twenty-second review; PLAN.md, *Undefined behaviour must be justified*,
+an explicit restriction of the supported source domain). The source memory
+holds only the unit's objects: initially its globals (`InitRel.onlyGlobals`),
+later its locals. Memory the environment owns, such as a live static
+buffer of its own, has no block there. So when the environment passes the
+integer address of such a buffer to a callback (`callIn`) or returns it
+(`extRet`), and the unit casts it to a pointer and dereferences it, the
+target accesses the buffer while the source access has no block and is
+undefined: from that point the theorem permits any target behaviour, and
+says nothing about such a use. Programs in the supported domain access
+environment memory only through external calls. -/
 theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
     (hc : compile (ConstProp.transfProg fm P) globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
@@ -153,7 +166,14 @@ every behaviour of the machine is permitted by a behaviour of the original
 program that is not `.stuck` (the source never gets stuck,
 `Spike.no_stuck`). Hence a machine behaviour `.stuck tr` is only possible
 when the source, after a prefix `tr'` of `tr`, reaches undefined behaviour
-or an environment contract violation (`BadAfter`). -/
+or an environment contract violation (`BadAfter`).
+
+The supported domain is that of `spike_correct`: a dereference by the unit
+of memory the environment owns (the integer address of a live static
+buffer of the environment, passed to a callback or returned) is undefined
+in the source, which has no block for it (`InitRel.onlyGlobals`), so such a
+`.stuck` (or any other) target behaviour after it is permitted
+(twenty-second review). -/
 theorem spike_no_stuck (fm : FloatModel) {P : Prog} {globalAddr : String → Option Nat} {out : Output}
     (hc : compile (ConstProp.transfProg fm P) globalAddr = .ok out) [l : WellFormedLayout out.code] (I : Image)
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)

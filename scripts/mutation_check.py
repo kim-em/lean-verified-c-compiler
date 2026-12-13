@@ -236,10 +236,11 @@ MUTATIONS += [
          what="Step.extRet: resume at the address in the slot after the environment's writes, "
               "not the one saved at the call (review 8)",
          file=X64,
-         hunks=[("  | extRet {s sv ctl v acc m' d' ra} :", "  | extRet {s sv ctl v acc m' d' ra ra'} :"),
-                ("      load64 m' sv.rsp.toNat = some ra →", "      load64 m' sv.rsp.toNat = some ra' →"),
-                ("        (.run ⟨d', Int64.ofBitVec ra⟩ ctl)", "        (.run ⟨d', Int64.ofBitVec ra'⟩ ctl)")],
-         test=(TGTTESTS, "extRet_slot_rewritten")),
+         # Since review 22 extRet has no slot premise: the mutant resumes at the
+         # slot's value when the slot is mapped (same binders and premises).
+         hunks=[("        (.run ⟨d', Int64.ofBitVec ra⟩ ctl)",
+                 "        (.run ⟨d', Int64.ofBitVec ((load64 m' sv.rsp.toNat).getD ra)⟩ ctl)")],
+         test=(TGTTESTS, "extRet_resumes_saved")),
 ]
 
 # --- Ninth review, source side ---
@@ -629,6 +630,35 @@ MUTATIONS += [
          hunks=[("  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : b₁ ≠ b₂ → Cand",
                  "  | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : True → Cand")],
          test=(SEMTESTS, "zero_block_cast_one")),
+]
+
+# --- Twenty-second review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-bnd-offstack",
+         what="Boundary.offStack: an intercepted address may lie in the guard or the stack (the "
+              "conclusion becomes True, same arity), so an image whose external is at 0x10800, in "
+              "the guard, is loaded, and extCall intercepts a jump into the guard (review 22)",
+         file=X64,
+         hunks=[("  offStack : ∀ pc, Intercepted I pc → ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top)\n",
+                 "  offStack : ∀ pc, Intercepted I pc → True\n")],
+         test=(TGTTESTS, "extGuard_not_boundary")),
+    dict(id="tgt-bnd-arity",
+         what="Boundary.arity: an external may take more than six arguments (`n ≤ 6` becomes "
+              "True, same arity), so an image whose external of arity 7 is stuck at its address "
+              "is loaded (review 22)",
+         file=X64,
+         hunks=[("  arity : ∀ g n, I.extArity g = some n → n ≤ 6\n",
+                 "  arity : ∀ g n, I.extArity g = some n → True\n")],
+         test=(TGTTESTS, "extSeven_not_boundary")),
+    dict(id="tgt-extret-slot",
+         what="Step.extRet: the environment's free stack stops below the return slot (the bound "
+              "`sv.rsp + 8` becomes `sv.rsp`, same arity), so a callee that pops the return "
+              "address and reuses the slot has no return (review 22: before, the slot had to "
+              "hold the return address afterwards)",
+         file=X64,
+         hunks=[("      EnvMem I (sv.rsp.toNat + 8) s.data.dmem acc m' →\n",
+                 "      EnvMem I sv.rsp.toNat s.data.dmem acc m' →\n")],
+         test=(TGTTESTS, "extRet_slot_reused")),
 ]
 
 def module_of(path):

@@ -40,10 +40,12 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `undefined_all_choices`: an undefined Boolean choice (as Kraken makes
   for the flags it leaves undefined) whose two values lead to distinct
   states has both as outcomes (seventh review);
-* `extRet_resumes_saved`, `extRet_slot_rewritten`: a return from the
-  environment resumes at the return address saved at the call, and a
-  response that writes a different byte to the return slot has no
-  `extRet` step (eighth review);
+* `extRet_resumes_saved`, `extRet_slot_reused`: a return from the
+  environment resumes at the return address saved at the call (eighth
+  review), whatever the return slot holds afterwards: a response that
+  leaves another byte in the slot, unlisted or by a listed write, returns
+  to the saved address (twenty-second review; before, it had no `extRet`
+  step, `extRet_slot_rewritten`);
 * `extCall_needs_stack_slot`: at an external function's label, with the
   stack aligned, the direction flag clear and the eight bytes at `rsp`
   mapped (say, as a global), but `rsp` above `top`, the machine is stuck:
@@ -154,7 +156,14 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   function with no address for `envRet` (so `callIn` has no step), and an
   exported function whose label is at no instruction (so the state after
   `callIn` has no step) are not loaded (`Boundary.extAddr`, `envAddr`,
-  `entryFetch`; twenty-first review).
+  `entryFetch`; twenty-first review);
+* `extRet_slot_reused`: see above (twenty-second review);
+* `extGuard_not_boundary`: an external whose label is in the guard (where
+  no instruction is) is not loaded, so `extCall` never intercepts a jump
+  into the guard or the stack (`Boundary.offStack`; twenty-second review);
+* `extSeven_not_boundary`: an external of seven arguments, at whose
+  address the machine has no step, is not loaded (`Boundary.arity`;
+  twenty-second review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -341,13 +350,17 @@ theorem undefined_all_choices (P : Perms) (s : MachineState) :
 
 /-- **A return resumes at the saved address.** Whatever the environment's
 response, `extRet` resumes at the return address `ra` saved by the pending
-call, and the return slot still holds it (eighth review). -/
+call, with `rsp` just above the return slot (eighth review; until the
+twenty-second the slot also had to hold `ra` afterwards). -/
 theorem extRet_resumes_saved (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl)
     (v : BitVec 64) (acc : List Access) (t : XState)
     (h : X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v acc)) t) :
-    ∃ d', t = .run ⟨d', Int64.ofBitVec ra⟩ ctl ∧ load64 d'.dmem sv.rsp.toNat = some ra := by
+    ∃ d', t = .run ⟨d', Int64.ofBitVec ra⟩ ctl ∧ d'.regs.rsp = sv.rsp + 8 := by
   cases h with
-  | extRet _ hload hdm => exact ⟨_, rfl, hdm ▸ hload⟩
+  | extRet _ _ _ hrsp =>
+    -- the state resumed is at `ra` itself
+    refine ⟨_, ?_, hrsp⟩
+    rfl
 
 theorem byte_insert_self (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) :
     byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) a = some v := by
@@ -371,24 +384,59 @@ theorem load64_low {m : DataMem} {a : Nat} {r : BitVec 64} (h : load64 m a = som
     omega
   · cases h
 
-/-- **A response that rewrites the return slot has no return.** If the
-environment's response writes a byte to the slot of the pending call's
-return address that differs from the saved address's byte there, no
-`extRet` step takes it: the machine does not resume at the rewritten
-address (eighth review). -/
-theorem extRet_slot_rewritten (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl)
-    (v : BitVec 64) (b : BitVec 8) (hb : b ≠ ra.extractLsb' 0 8) (t : XState) :
-    ¬ X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v [.write sv.rsp.toNat b])) t := by
-  intro h
-  cases h with
-  | extRet hEnv hload =>
-    obtain ⟨_, -, hacc⟩ := hEnv
-    cases hacc with
-    | write _ hnil =>
-      cases hnil
-      have h1 := load64_low hload
-      rw [byte_insert_self _ sv.rsp.toNat_lt] at h1
-      exact hb (Option.some.inj h1)
+theorem byte_insert_ne (m : DataMem) {a a' : Nat} (ha : a < 2 ^ 64) (hne : a' ≠ a) (v : BitVec 8) :
+    byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) a' = byte m a' := by
+  unfold byte
+  split
+  · rename_i ha'
+    rw [Std.ExtHashMap.get?_eq_getElem?, Std.ExtHashMap.getElem?_insert, Std.ExtHashMap.get?_eq_getElem?]
+    have : (BitVec.ofNat 64 a == BitVec.ofNat 64 a') = false := by
+      rw [beq_eq_false_iff_ne]; intro e
+      have := congrArg BitVec.toNat e
+      rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt ha'] at this
+      exact hne this.symm
+    rw [this]; rfl
+  · rfl
+
+/-- The registers after a return from the environment that preserves the
+callee-saved registers and pops the return address, with result `v` and
+memory `m'`. -/
+def retData (d : MachineData) (sv : Saved) (v : BitVec 64) (m' : DataMem) : MachineData :=
+  { d with
+    regs := { d.regs with rbx := sv.rbx, rbp := sv.rbp, r12 := sv.r12, r13 := sv.r13, r14 := sv.r14, r15 := sv.r15,
+                          rsp := sv.rsp + 8, rax := UInt64.ofBitVec v }
+    dmem := m', df := false }
+
+/-- **A callee may reuse the return slot** (twenty-second review). A SysV
+callee may pop the return address, reuse its slot and jump to the saved
+address. With the slot mapped and in the stack, a response that leaves
+another byte `b` in the slot, unlisted (the environment's own use of its
+stack: here the slot's first byte, which is not among the accesses), or
+writes it by a listed access, returns: `extRet` resumes at the saved
+address `ra` with the rewritten slot. Before the twenty-second review the
+slot had to hold `ra` afterwards, and neither response had a step
+(`extRet_slot_rewritten`, eighth review). -/
+theorem extRet_slot_reused (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl)
+    (v : BitVec 64) (b : BitVec 8) (hlo : I.stackLo ≤ sv.rsp.toNat)
+    (hmap : (byte s.data.dmem sv.rsp.toNat).isSome) :
+    X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v []))
+        (.run ⟨retData s.data sv v (s.data.dmem.insert (BitVec.ofNat 64 sv.rsp.toNat) (UInt8.ofBitVec b)),
+          Int64.ofBitVec ra⟩ ctl) ∧
+      X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v [.write sv.rsp.toNat b]))
+        (.run ⟨retData s.data sv v (s.data.dmem.insert (BitVec.ofNat 64 sv.rsp.toNat) (UInt8.ofBitVec b)),
+          Int64.ofBitVec ra⟩ ctl) := by
+  have hlt := sv.rsp.toNat_lt
+  refine ⟨.extRet ⟨_, fun a => ⟨fun hout => ?_, fun _ => ?_⟩, .nil⟩ rfl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl
+    rfl, .extRet ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .write hmap .nil⟩ rfl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl rfl rfl⟩
+  · -- outside the free stack and the slot, the byte is unchanged
+    by_cases ha : a = sv.rsp.toNat
+    · subst ha
+      exact absurd ⟨hlo, by omega⟩ hout
+    · exact byte_insert_ne _ hlt ha _
+  · by_cases ha : a = sv.rsp.toNat
+    · subst ha; show (byte (s.data.dmem.insert _ _) _).isSome = _; rw [byte_insert_self _ hlt, hmap]; rfl
+    · show (byte (s.data.dmem.insert _ _) _).isSome = _; rw [byte_insert_ne _ hlt ha]
 
 /-! ### Refused accesses (tenth review) -/
 
@@ -1783,6 +1831,14 @@ theorem zData_unimplemented (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000)
   simp only [Directives.interp, zData, Directive.interp]
   exact ⟨_, .unimplemented _⟩
 
+/-- `zData` is not inert as Kraken runs it: from the machine data `d`,
+Kraken's step of it is `unimplemented`, not its fall-through. -/
+theorem zData_not_inert (d : MachineData) : ¬ Inert zDataImage zData.directive := fun h => by
+  have hne : (⟨#[0xCC]⟩ : ByteArray).isEmpty = false := by decide
+  have := h d ⟨0, 0⟩ (fun d => .done ⟨d, 0⟩) (fun _ d => .done ⟨d, 0⟩)
+  simp only [zData, Directive.interp, hne] at this
+  cases this
+
 /-- **Data before the instruction is not fetched.** At `0x1000` the image
 is loaded (`zData_loaded`), a sized instruction is there and every
 instruction there is sized, yet the machine has no step: `zData` is not
@@ -1793,12 +1849,12 @@ to `unsupported`, although the image declares the NOP at `0x1000`. -/
 theorem zData_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl : List Ctl) :
     ∀ e t, ¬ X64.Step zDataImage (.run s ctl) e t := by
   intro e t h
+  -- `Fetch` requires `zData`, which is not an instruction, to be inert:
+  -- what `Fetch` asserts of it is refuted by `zData_not_inert`
   have hf : ¬ Fetch zDataImage s.pc := fun ⟨_, _, h, _⟩ => by
-    have := h zData (by rw [hpc, zData_at]; simp) (fun i hi => by cases hi)
-    have hne : (⟨#[0xCC]⟩ : ByteArray).isEmpty = false := by decide
-    have := this s.data ⟨s.pc, s.pc⟩ (fun d => .done ⟨d, s.pc⟩) (fun _ d => .done ⟨d, s.pc⟩)
-    simp only [zData, Directive.interp, hne] at this
-    cases this
+    have hI := h zData (by rw [hpc, zData_at]; simp) (fun i hi => by cases hi)
+    revert hI
+    simp [zData_not_inert s.data]
   cases h with
   | exec _ h => exact hf h
   | guard _ h | hwFault _ h | unimpl _ h => exact hf h
@@ -1894,9 +1950,12 @@ theorem entryNoInstr_not_boundary : ¬ Boundary entryNoInstrImage ∧
     rw [entryNoInstr_at, List.mem_singleton] at hd
     subst hd; cases hi
   refine ⟨fun hB => ?_, fun s ctl hpc e t h => ?_⟩
-  · obtain ⟨pc, h, hF⟩ := hB.entryFetch "f" rfl
+  · -- what `Boundary` asserts of `f`'s address is refuted by `hf`
+    obtain ⟨pc, h, hF⟩ := hB.entryFetch "f" rfl
     rw [entryNoInstr_f] at h; cases h
-    exact hf hF
+    have hf' : ¬ Fetch entryNoInstrImage 4097 := hf
+    revert hF
+    simp [hf']
   · cases h with
     | exec _ h => exact hf (hpc ▸ h)
     | guard _ h | hwFault _ h | unimpl _ h => exact hf (hpc ▸ h)
@@ -1906,5 +1965,84 @@ theorem entryNoInstr_not_boundary : ¬ Boundary entryNoInstrImage ∧
       simp [entryNoInstrImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel, hpc] at h
 
 end Rev21
+
+/-! ### The boundary inside the stack, and arity (twenty-second review) -/
+
+namespace Rev22
+
+/-- A raw image whose external `g` (no arguments) has its label, and a
+one-byte stub, at `0x10800`, inside the guard `[0x10000, 0x11000)`; the
+code range `[0x1000, 0x2000)` is elsewhere. -/
+def extGuardImage : Image where
+  exe := ⟨Int64.ofNat 0x10800, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }]⟩
+  extArity := fun g => if g = "g" then some 0 else none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem extGuard_g : extGuardImage.addr "g" = some (Int64.ofNat 0x10800) := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [extGuardImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel]
+
+/-- **No boundary label in the guard or the stack.** In `extGuardImage`
+the external `g` is at `0x10800`, in the guard, where no instruction is,
+so `Boundary.stub` holds there; a jump into the guard at `0x10800` would
+be intercepted as a call to `g` (`Step.extCall`, which checks no guard)
+instead of being a fault. The image is not loaded (`Boundary.offStack`;
+before the twenty-second review it was). -/
+theorem extGuard_not_boundary : ¬ Boundary extGuardImage := fun hB => by
+  -- what `Boundary` asserts of `g`'s address, which is in the guard
+  have h := hB.offStack _ (Or.inr ⟨"g", 0, rfl, extGuard_g⟩)
+  revert h
+  simp [extGuardImage]
+
+/-- A raw image whose external `g` takes seven arguments, with its label
+and a one-byte stub at `0x1000`, in the code. -/
+def extSevenImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }]⟩
+  extArity := fun g => if g = "g" then some 7 else none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem extSeven_g : extSevenImage.addr "g" = some (Int64.ofNat 0x1000) := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [extSevenImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel]
+
+theorem extSeven_env : extSevenImage.addr "env" = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [extSevenImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel]
+
+/-- **Externals take at most six arguments.** In `extSevenImage` the
+external `g` takes seven: at its address the machine has no step at all
+(`Step.extCall` passes six argument registers and requires `n ≤ 6`), so a
+call to it is stuck. The image is not loaded (`Boundary.arity`; before the
+twenty-second review it was). -/
+theorem extSeven_not_boundary : ¬ Boundary extSevenImage ∧
+    ∀ s ctl, s.pc = Int64.ofNat 0x1000 → ∀ e t, ¬ X64.Step extSevenImage (.run s ctl) e t := by
+  have hint : Intercepted extSevenImage (Int64.ofNat 0x1000) := Or.inr ⟨"g", 7, rfl, extSeven_g⟩
+  refine ⟨fun hB => ?_, fun s ctl hpc e t h => ?_⟩
+  · -- what `Boundary` asserts of `g`'s arity
+    have h := hB.arity "g" 7 rfl
+    revert h
+    simp
+  · cases h with
+    | exec h => exact h (hpc ▸ hint)
+    | guard h | hwFault h | unimpl h => exact h (hpc ▸ hint)
+    | @extCall _ _ g n _ har h6 =>
+      by_cases hg : g = "g"
+      · subst hg; simp [extSevenImage] at har; omega
+      · simp [extSevenImage, hg] at har
+    | retOut h => rw [show extSevenImage.envRet = "env" from rfl, extSeven_env] at h; cases h
+
+end Rev22
 
 end VerifiedCC.Spike.TargetTests

@@ -118,6 +118,24 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   `boundary_of_compile`, which now takes the code range (`hcode`): the
   stubs give the addresses, and a function's label is followed at once
   by the first instruction of its prologue (`grow`), inside the code.
+  Twenty-second review: an intercepted address lies outside the guard and
+  the stack, `¬ (guardLo ≤ pc < top)` (`offStack`), and every external
+  takes at most six arguments (`arity`). Before, an image could put an
+  external's label (or `envRet`'s) in the guard or the stack, where no
+  instruction is, so `Boundary.stub` held; a jump there was then
+  intercepted by `extCall` (or `retOut`) with no guard check, where it
+  should have been a fault or stuck; and an image could declare an
+  external of seven or more arguments, at whose address the machine has
+  no step, since `extCall` passes the six integer argument registers and
+  requires `n ≤ 6`. `extGuard_not_boundary` and `extSeven_not_boundary`
+  (`Spike/TargetTests.lean`) check that such images are not loaded. For a
+  compiled unit, `boundary_of_compile` now also takes the code's
+  separation from the guard and the stack (`hsep`, which is
+  `Loaded.codeSep`): every stub is a label and one byte inside the code.
+  And it proves the arity bound from the compiler (`externs_le`: code
+  generation rejects a call with more than six arguments, `callSeq`).
+  `envRet` is treated as every other intercepted address: it is the
+  address of a stub in the code, not a sentinel outside the image.
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -342,7 +360,8 @@ Steps:
   failure used to leave the machine without a step, so a divide error and
   an unimplemented instruction were the same `stuck`, with no reason
   recorded.)
-- **extCall.** At the label of external `g` with `n` arguments, with
+- **extCall.** At the label of external `g` with `n ≤ 6` arguments
+  (every external of a loaded image has at most six, `Boundary.arity`), with
   `rsp + 8 ≡ 0 (mod 16)`, the return address's slot mapped (the eight
   bytes at `rsp`, `load64 dmem rsp` defined; every mapped byte is readable)
   and inside the stack (`stackLo ≤ rsp` and `rsp + 8 ≤ top`)
@@ -376,17 +395,28 @@ Steps:
   `rbx, rbp, r12–r15` as at the call; `rsp` the call's plus 8; `pc` is
   the return address `ra` saved at the call; every other register, flag
   and vector register is any value; the direction flag is clear. The
-  return slot (the eight bytes at the call's `rsp`) must still hold `ra`
-  after the accesses: a response that writes a different value there has
-  no `extRet` step. The SysV callee returns through the address its caller
-  pushed (psABI §3.2), so such a response is not a return the convention
-  permits; it is an assumption about the environment (`docs/TRUST.md`),
-  and the target's traces do not include it. The alternative, resuming at
-  the address left in the slot, would let the environment send control
-  anywhere in the unit and would contradict that assumption. (Eighth spike
-  review: `extRet` used to load the return address after the
-  environment's writes, so a response that rewrote the slot resumed at the
-  rewritten address.)
+  return slot (the eight bytes at the call's `rsp`) may hold anything
+  afterwards: it is part of the free stack of the return, which ends at
+  the call's `rsp + 8` (`EnvMem I (sv.rsp + 8)`), and it is below the
+  `rsp` the return leaves, so it is dead. The SysV callee returns through
+  the address its caller pushed (psABI §3.2), but it may do so by popping
+  the address, reusing the slot and jumping to the address, so the slot's
+  bytes say nothing about the return. The machine resumes at the saved
+  `ra`, never at the address left in the slot, which would let the
+  environment send control anywhere in the unit. (Eighth spike review:
+  `extRet` used to load the return address after the environment's
+  writes, so a response that rewrote the slot resumed at the rewritten
+  address. From the eighth to the twenty-second review the slot had to
+  still hold `ra` after the accesses, and a response that changed it had
+  no `extRet` step: an assumption about the environment the convention
+  does not make. Now the slot is free (`extRet_slot_reused`: a response
+  that leaves another byte there, unlisted or by a listed write, returns
+  to `ra`). The compiled code never reads the slot after the return; the
+  flat machine already let the environment change it, as part of its
+  free stack below the frame's `sp`, so the proof needed no new fact. A
+  listed access to the slot, like any listed access outside the memory
+  shared with the environment, is a contract violation in the source; the
+  environment's own reuse of the slot is the unlisted change.)
 - **callIn f args accesses.** For exported `f`, when no `env` frame is
   on top: free stack and accesses as above, with the free stack below the bound
   (the pending call's `rsp`, or `top`); the environment's `rsp` is any

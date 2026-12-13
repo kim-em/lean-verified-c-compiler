@@ -215,10 +215,11 @@ theorem react_cycle (ctl : List Ctl) (x : XState) (hx : ReactHead ctl x) :
     react_arity_f (by decide) react_addr_f (by dsimp only; decide) hdf9 hld
     (by dsimp only [reactImage, fixImage]; decide) (by dsimp only [reactImage, fixImage]; decide)
   have hback := X64.Step.extRet (I := reactImage) (acc := []) (v := 0) (d' := dr)
+    (ra := (reactCode.toExecutable.addrOf (10 + 1)).toBitVec)
     (s := ⟨{ d9 with regs := { rax := 1, rsp := UInt64.ofNat 0x1FFD8 }, dmem := m10 },
       reactCode.toExecutable.addrOf 18⟩)
     (sv := Saved.of { rax := 1, rsp := UInt64.ofNat 0x1FFD8 }) (ctl := ctl)
-    ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ hld
+    ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
     rfl react_holds (by dsimp only [dr]; decide) (by dsimp only [dr]; decide) rfl
   simp only [Int64.ofBitVec_toBitVec] at hback
   obtain ⟨t, hs, ht⟩ := hafter dr rfl hm10 rfl

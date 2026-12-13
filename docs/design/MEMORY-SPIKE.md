@@ -388,7 +388,26 @@ applied after that use of the free stack (`Flat.EnvMem`, then
 stack bytes (the first such access, in the order above), or calling a
 non-exported function or with the wrong arity, is a contract violation
 (`Flat.envWrong`), as in the source; a program
-access to reserved bytes stays UB (`Flat.wrong`).
+access to reserved bytes stays UB (`Flat.wrong`). On x86 the free stack of
+an `extRet` ends at the call's `rsp + 8`, so it includes the return slot
+the callee popped (twenty-second review); that slot lies below the flat
+`sp`, inside the flat machine's free stack.
+
+*Environment-owned memory is outside the supported domain* (twenty-second
+review). The source memory holds only the unit's objects: initially its
+globals (`InitRel.onlyGlobals`), then its locals. Memory that the
+environment owns, such as a live static buffer of its own, has no block.
+If the environment passes the integer address of such a buffer to a
+callback (`callIn`) or returns it (`extRet`), and the unit casts it to a
+pointer and dereferences it, the target accesses the buffer but the source
+finds no block (no exposed block at that address, `IntToPtr`), so the
+access is undefined and the theorem permits any target behaviour from
+there: the guarantee is vacuous for that use. Per PLAN.md (*Undefined
+behaviour must be justified*) this is an explicit restriction of the
+supported source domain, stated in the docstrings of `spike_correct` and
+`spike_no_stuck` and in `docs/TRUST.md`. Supporting it needs a source model
+of environment-owned objects (blocks the environment allocates, shared from
+their creation), which waits for the external-contract format.
 
 ### The initial memory
 The initial source memory is exactly the program's globals (`InitRel`):
@@ -1075,3 +1094,45 @@ Twenty-first review of the spike, source side:
   (third). New test `zero_block_cast_one` (`Spike/SemTests.lean`): the
   only cast of 8 in that memory is the block itself. Mutation
   `mem-inttoptr-distinct` (`b₁ ≠ b₂` becomes `True`).
+
+Twenty-second review of the spike, semantics:
+
+* `Boundary` accepted an external's label (or `envRet`'s) at an address
+  in the guard or the stack, as long as no instruction was there; a jump
+  there was then intercepted by `extCall` (or `retOut`) with no guard
+  check. Decision: `Boundary.offStack`, an intercepted address lies outside
+  `[guardLo, top)`. `envRet` is not a sentinel: it is a stub in the code
+  like the externals'. Test `extGuard_not_boundary`; mutation
+  `tgt-bnd-offstack`.
+* `Boundary` accepted externals of seven or more arguments, at whose
+  address `Step.extCall` (which requires `n ≤ 6`) has no step. Decision:
+  `Boundary.arity`, every external has at most six. For compiled images
+  `externs_le` (`Spike/CodegenProof/Compile.lean`) proves it from
+  `callSeq`, which rejects more than six arguments. Test
+  `extSeven_not_boundary`; mutation `tgt-bnd-arity`.
+* `extRet` required the return slot to still hold the return address after
+  the environment's response; a SysV callee may pop the address, reuse the
+  slot and jump to the saved address, so that was an extra restriction on
+  the environment. Decision (the preferred fix of the review): `extRet`
+  resumes at the saved address with `rsp = sv.rsp + 8` and the callee-saved
+  registers preserved, without the slot check; the slot is dead after the
+  return (below `rsp`), so it joins the free stack of the return
+  (`EnvMem I (sv.rsp + 8)`). The compiled code never reads it, and the flat
+  machine already counted it in the free stack, so the proof
+  (`step_extRet`) only drops the slot's reload. Test `extRet_slot_reused`
+  (replaces `extRet_slot_rewritten`); mutation `tgt-extret-slot`. The
+  abstract interpreter of `Spike/CodegenProof/Trace.lean` still checks the
+  slot on return; it is sound, only stricter than the semantics.
+* A callback can receive the integer address of an environment-owned live
+  static buffer, which the target can dereference and the source cannot
+  (no block). Decision: an explicit restriction of the supported source
+  domain (*The environment*, *Environment-owned memory is outside the
+  supported domain*), stated in the docstrings of `spike_correct` and
+  `spike_no_stuck`; no statement changes.
+* Definition changes (human review): `Boundary` gains `offStack : ∀ pc,
+  Intercepted I pc → ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat
+  < I.top)` and `arity : ∀ g n, I.extArity g = some n → n ≤ 6`;
+  `Step.extRet` drops its premise `load64 m' sv.rsp.toNat = some ra` and
+  its free stack bound becomes `sv.rsp.toNat + 8` (was `sv.rsp.toNat`).
+  `boundary_of_compile` takes `hsep : I.codeHi ≤ I.guardLo ∨ I.top ≤
+  I.codeLo`.

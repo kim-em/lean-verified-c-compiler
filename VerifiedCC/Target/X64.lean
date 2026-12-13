@@ -31,11 +31,12 @@ with the environment is the SysV calling convention:
   (`rbx, rbp, r12–r15`) keep their values; every other register, flag and
   vector register may hold anything; the return address is popped and
   control resumes at the address saved at the call. The environment may
-  have used the free stack below the call's stack pointer, so those bytes
-  may hold anything; then its listed accesses (reads and writes of bytes)
-  are applied in order. The return slot must still hold the saved address
-  afterwards: a response that changes it is not a return the calling
-  convention permits, and has no step.
+  have used the free stack below the call's stack pointer, and the return
+  slot it popped, so those bytes may hold anything; then its listed
+  accesses (reads and writes of bytes) are applied in order. The return
+  slot need not hold the saved address afterwards: a SysV callee may pop
+  it, reuse the slot and jump to the saved address (twenty-second review;
+  before, a response that changed the slot had no step).
 * **Calls in.** The environment may call an exported function with
   `callIn f args accesses`, with its own choice of stack pointer below
   the bound (the pending call's stack pointer, or the top of the stack), the
@@ -102,7 +103,8 @@ unmapped, the stack is mapped, the code range is disjoint from the guard
 and the stack, the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the
 last byte of the address space is unmapped, and the boundary's addresses
 are the loader's (`Boundary`): an intercepted address holds no
-instruction, externals have distinct addresses other than `envRet`'s,
+instruction and lies outside the guard and the stack, externals have at
+most six arguments and distinct addresses other than `envRet`'s,
 no exported function is at an intercepted address, every external has an
 address, `envRet` has one if a function is exported, and every exported
 function's label is at a fetchable instruction. No step maps a byte (`Target/Loaded.lean`), so code and data stay
@@ -248,9 +250,20 @@ if some function is exported, `envRet` has an address (`envAddr`), the
 return address `callIn` pushes, without which `callIn` has no step; and
 every exported function's label is at an address whose directives may be
 fetched (`entryFetch`), so the unit's first step after `callIn` is one of
-`exec`, `guard`, `hwFault` or `unimpl`, not a stuck state. -/
+`exec`, `guard`, `hwFault` or `unimpl`, not a stuck state.
+
+An intercepted address lies outside the guard and the stack
+`[guardLo, top)` (`offStack`; twenty-second review): there the unit's own
+accesses (a stack access, a guard fault) are what the semantics defines,
+and a boundary label there would let `extCall` or `retOut` intercept a
+jump into the guard or the stack, with no guard check. And every external
+takes at most six arguments (`arity`): `Step.extCall` passes only the six
+integer argument registers, so a call to an external of greater arity
+would have no step (twenty-second review). -/
 structure Boundary (I : Image) : Prop where
   stub : ∀ pc, Intercepted I pc → ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive ≠ .instr i
+  offStack : ∀ pc, Intercepted I pc → ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top)
+  arity : ∀ g n, I.extArity g = some n → n ≤ 6
   extInj : ∀ g g' n n' pc, I.extArity g = some n → I.extArity g' = some n' →
     I.addr g = some pc → I.addr g' = some pc → g = g'
   extRet : ∀ g n pc, I.extArity g = some n → I.addr g = some pc → I.addr I.envRet ≠ some pc
@@ -267,6 +280,11 @@ theorem Boundary.of_none {I : Image} (hext : ∀ g, I.extArity g = none) (hexp :
     rintro pc (h | ⟨g, n, hg, -⟩)
     · rw [henv] at h; cases h
     · rw [hext] at hg; cases hg
+  offStack := by
+    rintro pc (h | ⟨g, n, hg, -⟩)
+    · rw [henv] at h; cases h
+    · rw [hext] at hg; cases hg
+  arity := fun g _ hg => by rw [hext] at hg; cases hg
   extInj := fun g _ _ _ _ hg => by rw [hext] at hg; cases hg
   extRet := fun g _ _ hg => by rw [hext] at hg; cases hg
   entry := fun f _ hf => absurd hf (hexp f)
@@ -283,7 +301,8 @@ code lies outside the guard and the stack (`[codeLo, codeHi)` and
 guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
 of the address space is unmapped, and the code and the stack lie below
 `2 ^ 64`; and the boundary's addresses are the loader's (`Boundary`: no
-instruction at an intercepted address, externals at distinct addresses
+instruction at an intercepted address, which lies outside the guard and
+the stack, externals of at most six arguments at distinct addresses
 other than `envRet`'s, no exported function at an intercepted address;
 every external has an address, so does `envRet` if a function is
 exported, and every exported function's label is at a fetchable
@@ -337,7 +356,8 @@ def Saved.of (r : Reg64s) : Saved := ⟨r.rbx, r.rbp, r.r12, r.r13, r.r14, r.r15
 inductive Ctl where
   /-- The unit called the environment; `sv` is as at the call, and `ra` is
   the return address the unit pushed (the eight bytes at `sv.rsp` at the
-  call). -/
+  call), saved here: the return resumes at `ra` whatever the slot holds by
+  then. -/
   | ext (sv : Saved) (ra : BitVec 64)
   /-- The environment called the unit; on return `sv` must hold. -/
   | env (sv : Saved)
@@ -691,13 +711,16 @@ inductive Step (I : Image) : XState → Option Event → XState → Prop
       I.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.top →
       Step I (.run s ctl) (some (.extCall g ((argRegs s.data.regs).take n)))
         (.wait s (.ext (Saved.of s.data.regs) ra :: ctl))
-  /-- The environment returns `v`, to the return address saved at the call.
-  The return slot must still hold it after the environment's accesses: a
-  response that changes the slot breaks the calling convention (the callee
-  returns through the address the caller pushed) and has no step. -/
+  /-- The environment returns `v`, to the return address `ra` saved at the
+  call, with `rsp` just above the return slot (`sv.rsp + 8`), as `ret`
+  leaves it, and the callee-saved registers preserved. The return slot is
+  then below `rsp`, dead: the environment may have popped the return
+  address and reused the slot (a SysV callee may pop it and jump to the
+  saved address), so its bytes, with the free stack below them, may hold
+  anything (`EnvMem` up to `sv.rsp + 8`; twenty-second review, where a
+  response that changed the slot had no step). -/
   | extRet {s sv ctl v acc m' d' ra} :
-      EnvMem I sv.rsp.toNat s.data.dmem acc m' →
-      load64 m' sv.rsp.toNat = some ra →
+      EnvMem I (sv.rsp.toNat + 8) s.data.dmem acc m' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } →
       d'.regs.rsp = sv.rsp + 8 → d'.regs.rax = UInt64.ofBitVec v → d'.df = false →
       Step I (.wait s (.ext sv ra :: ctl)) (some (.extRet v acc))
