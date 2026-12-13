@@ -223,7 +223,7 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
     · rw [h1] at hP; cases hP
     · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
   obtain ⟨hsrc, ht, -⟩ := lower_ok hU
-  have hc : (Slice1.check P).isEmpty = true := (isEmpty_append.1 hsrc).1
+  have hc : (Slice1.check P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   obtain ⟨hv, hps, hls⟩ := checkFunction_facts hb (check_function hc hd (by simp [hb]))
   have htf : Typed1.func Target.x86_64_linux P d body = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this

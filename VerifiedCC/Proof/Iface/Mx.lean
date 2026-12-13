@@ -231,7 +231,7 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   have hS : (Frontend.Slice1.check P).isEmpty = true := by
     have := hrej
     simp only [sourceRejections, Proof.Lower.SliceCheck.isEmpty_append] at this
-    exact this.1
+    exact this.1.1
   have hcf := Proof.Lower.SliceCheck.checkFunction_facts hb
     (Proof.Lower.SliceCheck.check_function hS hf (by simp [hb]))
   have htf : Frontend.Typed1.func Target.x86_64_linux P f b = true := by
