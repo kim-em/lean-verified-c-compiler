@@ -181,6 +181,14 @@ the target of its simulation).
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: `C.progress1`, that an `InSlice1`
   program's C execution is never stuck, for the no-stuck theorem.
+  *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed1` and
+  `Scoped1` (`Proof/Progress/Scope.lean`) of each unit, not `InSlice1`:
+  neither `InSlice1` nor `Typed1` requires a local to be used inside a
+  block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
+  binding of `x`), and `Typed1` admits an integer conversion kind between
+  identical pointer types (stuck: `Conv.int` is for integers). The
+  frontend emits neither (`ScopeTests`), so `Scoped1` is to follow from
+  the frontend's `WellTyped`, as `Typed1` is.
 * **Totality.** `Lower.total` *(to prove)*: `Accepted p → ∃ q, lower p =
   .ok q ∧ Lc.Ok q`. Until the frontend's `WellTyped` exists
   (lean-c-frontend milestones 5 and 6), lane A proves it from a decidable
@@ -545,7 +553,7 @@ Owns `VerifiedCC/IR/Types.lean`, `IR/Expr.lean`, `IR/Instr.lean`,
 `IR/Instr/Sem.lean` (instruction rules over `C.Mem`, shared with lane B),
 `IR/Lc/Sem.lean`, `IR/Lc/SemTests.lean`; `Compile/Lower.lean`; new
 `Frontend/Bounds1.lean`, `Frontend/Typed1.lean`; new `Proof/Lower/*`,
-`C/Progress.lean` (proofs only; no change to the C definitions).
+`Proof/Progress/*` and `Proof/CStep/*` (proofs only; no change to the C definitions).
 Delivers `Lc.lts`, `Lc.Ok`, `Lower.correct`, `Lower.total`,
 `C.progress1`.
 
