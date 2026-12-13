@@ -35,6 +35,11 @@ against is refused (exit 1) until the translation is re-reviewed.
 Usage: python3 -I cerberus_witness.py --cerberus PATH --version V
          --bound SECONDS --expected EXPECTED --lean-file FILE
          --lean-root FILE [--lean-check auto|on|off] [--full] PROBE.c...
+       python3 -I cerberus_witness.py ... --format-only
+--format-only checks only EXPECTED, the Lean file's fixed format and its
+import (exit 0 or 2), running no probe: the wrapper calls it before Lake,
+so a malformed Lean file is a setup error (2) even when it would also
+fail to elaborate (1).
 --full means every probe was run (then EXPECTED must list exactly the
 probes given). Exit status: 0 every result matches EXPECTED and the Lean
 check passes (or is off); 1 some result differs from EXPECTED, the Lean
@@ -664,8 +669,11 @@ def main():
     ap.add_argument('--lean-root', required=True)
     ap.add_argument('--lean-check', choices=('auto', 'on', 'off'), default='auto')
     ap.add_argument('--full', action='store_true')
-    ap.add_argument('probes', nargs='+')
+    ap.add_argument('--format-only', action='store_true')
+    ap.add_argument('probes', nargs='*')
     a = ap.parse_args()
+    if not a.probes and not a.format_only:
+        ap.error('no probes given')
     bound, probes = a.bound, a.probes
     if bound <= 0:
         print('error: the bound must be positive', file=sys.stderr)
@@ -682,6 +690,8 @@ def main():
     except (RunnerError, OSError, ValueError) as e:
         print('error: %s' % e, file=sys.stderr)
         return 2
+    if a.format_only:
+        return 0
     print('cerberus %s (%s); flags: %s; watchdog %ss per run; Lean check: %s' % (
         a.version, a.cerberus, ' '.join(FLAGS), bound,
         ('on (%s)' % a.lean_file) if lean_on else 'off (no %s)' % a.lean_file

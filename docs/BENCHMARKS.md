@@ -298,7 +298,16 @@ it exists there, else from the compile's directory), and is never split at
 `=`, since a filename may contain one (twenty-first review); only an
 option (starting with `-`) is read as `OPTION=VALUE`, and its value is
 checked as a path from the caller's directory and from the compile's
-directory. Either is checked as named and through a final symlink. An
+directory. Either is checked under every name the kernel passes through
+when it opens it, each component as named before a symlink there is
+followed, and as finally resolved; and a file inside the resolved target
+of a record directory that is itself a symlink (e.g. `$BENCH_CACHE/sqlite`
+pointing to another disk) belongs to that record, however it is named
+(twenty-second review: such a file, named through the record's symlink,
+was resolved outside the cache first and so went unverified). A GCC
+response file (`@FILE`, or an option whose value starts with `@`) is
+refused (a usage error, exit 2), since the arguments it holds would not
+be checked (twenty-second review). An
 input outside the cache (a fixture, a repository file) needs no cache. An existing file named by a relative path
 is passed to the compiler as an absolute one, since the compile runs in its
 own directory. Both the check and that absolute path resolve the name as
@@ -308,7 +317,8 @@ symlinks included, is followed before a later `..` is applied
 would turn `link/../sqlite3.c`, with `link` a symlink to a directory in
 the cache, into a file beside `link`, outside the cache: the cached file
 the compiler opens would go unverified (twentieth review;
-`tests/bench-smoke.sh` checks both the plain and the `--src=` form).
+`tests/bench-smoke.sh` checks both the plain and the `--src=` form, a
+symlinked record directory, and the refused response files).
 
 ## CoreMark and its run rules
 

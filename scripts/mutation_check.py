@@ -17,7 +17,9 @@ test's module, and reports
 * `NOPATCH`  the text to replace does not occur exactly once (the
   definition has changed; update the mutation);
 * `COPYFAIL` the scratch copy could not be made of private files (see
-  copy_private).
+  copy_private);
+* `NOSPAN`   the named test's span cannot be determined (see decl_span;
+  normally refused as a setup error before the mutants run).
 
 The copies never share files with the working tree or each other:
 symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
@@ -25,7 +27,12 @@ through as real files, so no mutant's build writes outside its scratch
 directory; a dangling or cyclic symlink is refused (exit 2).
 
 A test's span (decl_span) runs from its declaration to the next line that
-starts a top-level command in column 0, whatever the command.
+starts a top-level command: any non-continuation line in column 0, or an
+indented line starting with a command-only keyword (Lean ignores
+indentation between commands). A named test that is missing, declared
+twice, or whose span contains an indented line that may or may not start
+a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`) is a setup
+error (exit 2) before any mutant is built.
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -683,22 +690,47 @@ def make_copy(dest):
         copy_private(lake, os.path.join(dest, ".lake"))
 
 
-# Declaration spans. A declaration ends at the first later line that, at
-# top level (outside block comments and string literals), starts in column
-# 0 and is not a continuation of the declaration: whatever command it
-# starts (theorem, def, opaque, axiom, instance, structure, inductive,
-# class, abbrev, example, namespace, section, end, open, variable,
-# set_option, #guard, #eval, @[...], a doc comment, a modifier such as
-# private/noncomputable/partial/unsafe/nonrec, macro, syntax, notation,
-# elab, mutual, initialization, ...), so no list of commands is needed.
-# The continuations in column 0 are the clauses of a declaration and
-# closing brackets; a `--` comment or a plain `/-` comment starting in
-# column 0 continues the declaration too (a `/--` or `/-!` comment does
-# not: it starts the next command).
+# Declaration spans. Lean ignores indentation between commands, so a
+# declaration ends at the first later line, at top level (outside block
+# comments and string literals), that starts a command at any indentation:
+#
+# * a line in column 0 that is not a continuation of the declaration
+#   (CONTINUATION): whatever command it starts (theorem, opaque, #guard,
+#   @[...], a doc comment, macro, someFutureCommand, ...), so no list of
+#   commands is needed in column 0. The continuations in column 0 are the
+#   clauses of a declaration and closing brackets; a `--` comment or a
+#   plain `/-` comment continues the declaration too (a `/--` or `/-!`
+#   comment does not: it starts the next command);
+# * an indented line whose first token, after any `@[...]` attributes and
+#   modifiers, is a keyword that only starts a command (COMMAND): no term,
+#   tactic or declaration clause begins with one.
+#
+# An indented line whose first token may start either a command or part
+# of the declaration (AMBIGUOUS: `open ... in` and `set_option ... in` are
+# also tactics and terms, a `/--` doc comment, `@[...]` or a modifier may
+# begin a structure field, a `#guard`-like `#` command may also be a
+# tactic; `#[` is an array literal and is not ambiguous) is not decided: if
+# one occurs inside the span, the span is refused (SpanError), as is a
+# name declared more than once. The test files are written so that
+# neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
                           r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
+ATTRS = r"(?:@\[[^\]]*\]\s*)*"
+COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
+                     r"local|scoped)\s+)*"
+                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
+                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
+                     r"attribute|initialization|builtin_initialization|deriving\s+instance|"
+                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
+                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
+AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
+                       r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
+
+
+class SpanError(Exception):
+    pass
 
 
 def lex_state(line, depth, in_str):
@@ -743,19 +775,29 @@ def lex_state(line, depth, in_str):
 
 def decl_span_lines(lines, name):
     """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see CONTINUATION), or None."""
-    pat = re.compile(r"^(?:@\[[^\]]*\]\s*)*" + MODIFIERS + NAMED + r"\s+"
+    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
+    SpanError if `name` is declared more than once or an AMBIGUOUS line
+    occurs inside its span."""
+    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
                      + re.escape(name) + r"(?![\w'!?.])")
-    depth, in_str, start = 0, False, None
+    depth, in_str, span, start = 0, False, None, None
     for i, l in enumerate(lines):
         top = depth == 0 and not in_str
-        if start is None:
-            if top and pat.match(l):
-                start = i
-        elif top and l[:1] not in ("", " ", "\t") and not CONTINUATION.match(l):
-            return start + 1, i + 1
+        if top and pat.match(l):
+            if span is not None or start is not None:
+                raise SpanError(f"{name} is declared more than once (lines "
+                                f"{(span or (start + 1,))[0]} and {i + 1})")
+            start = i
+        elif start is not None and top:
+            if (l[:1] not in ("", " ", "\t") and not CONTINUATION.match(l)) or COMMAND.match(l):
+                span, start = (start + 1, i + 1), None
+            elif AMBIGUOUS.match(l):
+                raise SpanError(f"line {i + 1} ({l.strip()[:40]!r}) inside {name} may start a "
+                                f"command; cannot determine where {name} ends")
         depth, in_str = lex_state(l, depth, in_str)
-    return None if start is None else (start + 1, len(lines) + 1)
+    if start is not None:
+        span = (start + 1, len(lines) + 1)
+    return span
 
 
 def decl_span(path, name):
@@ -763,12 +805,28 @@ def decl_span(path, name):
     return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
 
 
+def test_span_errors(base, muts):
+    """The named tests (in the unmutated copy BASE) that are missing or
+    whose span cannot be determined (SpanError)."""
+    bad = []
+    for tfile, tdecl in sorted({m["test"] for m in muts}):
+        try:
+            if decl_span(os.path.join(base, tfile), tdecl) is None:
+                bad.append(f"no declaration {tdecl} in {tfile}")
+        except SpanError as e:
+            bad.append(f"{tfile}: {e}")
+    return bad
+
+
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
 
 
 def classify(scratch, m, rc, out):
     tfile, tdecl = m["test"]
-    span = decl_span(os.path.join(scratch, tfile), tdecl)
+    try:
+        span = decl_span(os.path.join(scratch, tfile), tdecl)
+    except SpanError as e:
+        return "NOSPAN", f"{tfile}: {e}"
     if span is None:
         return "NOTEST", f"no declaration {tdecl} in {tfile}"
     errs = []
@@ -860,6 +918,11 @@ def main(argv):
             make_copy(base)
         except CopyError as e:
             print(f"mutation-check: {e}", file=sys.stderr)
+            return 2
+        bad = test_span_errors(base, muts)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
         if rc != 0:

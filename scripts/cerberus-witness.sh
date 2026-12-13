@@ -83,7 +83,14 @@ check_lean="$root/VerifiedCC/Spike/WitnessCheck.lean"
 if [ "$lean" = on ] && [ ! -f "$check_lean" ]; then
   die "--lean-check: $check_lean does not exist"
 fi
+helper_args=(--cerberus "$cerb" --version "$version" --bound "$bound"
+  --expected "$root/tests/cerberus/EXPECTED"
+  --lean-file "$check_lean" --lean-root "$root/VerifiedCC.lean" --lean-check "$lean")
 if [ "$lean" = on ] || { [ "$lean" = auto ] && [ -f "$check_lean" ]; }; then
+  # The fixed format (and the import) first: a malformed check file is a
+  # setup error (exit 2), found before Lake, on which it may also fail to
+  # parse (exit 1) (twenty-second review).
+  python3 -I "$root/scripts/cerberus_witness.py" "${helper_args[@]}" --format-only || exit 2
   if lake=$(command -v lake); then
     echo "lake build VerifiedCC.Spike.WitnessCheck"
     log=$(mktemp) || die "mktemp failed"
@@ -104,8 +111,4 @@ fi
 full=()
 if [ $# -eq 0 ]; then set -- "$root"/tests/cerberus/p*.c; full=(--full); fi
 for f in "$@"; do [ -f "$f" ] || die "no such probe: $f"; done
-exec python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$cerb" --version "$version" \
-  --bound "$bound" --expected "$root/tests/cerberus/EXPECTED" \
-  --lean-file "$root/VerifiedCC/Spike/WitnessCheck.lean" --lean-root "$root/VerifiedCC.lean" \
-  --lean-check "$lean" \
-  "${full[@]}" -- "$@"
+exec python3 -I "$root/scripts/cerberus_witness.py" "${helper_args[@]}" "${full[@]}" -- "$@"

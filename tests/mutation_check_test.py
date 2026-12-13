@@ -62,6 +62,60 @@ try:
     bad = [c for c in starts if span(body + c + "\n") != (1, 3)]
     check("every column-0 command ends the span", bad == [])
 
+    # --- Lean ignores indentation between commands: an indented command
+    #     after the test ends its span too (review 22).
+    isrc = ("theorem t : True := by\n"
+            "  trivial\n"
+            "  opaque o : Nat\n"
+            "theorem u : True := trivial\n")
+    with open(os.path.join(work, "T", "I.lean"), "w", encoding="utf-8") as f:
+        f.write(isrc)
+    mi = dict(test=("T/I.lean", "t"))
+    check("span of a theorem followed by an indented opaque ends at the opaque", span(isrc) == (1, 3))
+    st, _ = mc.classify(work, mi, 1, "error: T/I.lean:3:9: unknown\n")
+    check("an error in an indented opaque after the named test is ELSEWHERE", st == "ELSEWHERE")
+    st, _ = mc.classify(work, mi, 1, "error: T/I.lean:2:2: failed\n")
+    check("an error before the indented opaque is KILLED", st == "KILLED")
+    istarts = ["opaque o : Nat", "axiom a : False", "instance : Inhabited Nat := ⟨0⟩",
+               "abbrev A := Nat", "structure S where", "inductive I where", "class C where",
+               "def d := 0", "theorem v : True := trivial", "example : True := trivial",
+               "namespace N", "end N", "end", "section", "mutual", "universe u",
+               "variable (x : Nat)", "attribute [simp] foo", "@[simp] theorem s : True := trivial",
+               "private def p := 0", "noncomputable def r := 0", "@[simp] private def q := 0",
+               "macro \"m\" : term => `(0)", "syntax \"s\" : term", "notation \"n\" => 0",
+               "elab \"e\" : term => pure default", "initialization pure ()",
+               "deriving instance Repr for Nat", "local notation \"x\" => 0"]
+    bad = [c for c in istarts for ind in ("  ", "    ", "\t")
+           if span(body + ind + c + "\n") != (1, 3)]
+    check("every indented command-only keyword ends the span", bad == [])
+    check("an indented named test is found", span("  theorem t : True := trivial\nopaque o : Nat\n") == (1, 2))
+    check("an indented array literal continues the span",
+          span("def t : Array Nat :=\n  #[1, 2]\nopaque o : Nat\n") == (1, 3))
+
+    # A line that may or may not start a command inside the span, or a
+    # name declared twice, is refused, here and as a setup error.
+    def refused(text):
+        try:
+            span(text)
+            return False
+        except mc.SpanError:
+            return True
+    amb = ["open Nat in", "set_option pp.all true in", "/-- doc -/", "/-! doc -/", "@[simp]",
+           "private x : Nat", "protected y : Nat", "#guard 1 = 1", "#eval 1", "local x"]
+    bad = [c for c in amb if not refused(body + "  " + c + "\n  trivial\n")]
+    check("an ambiguous indented line inside the span is refused", bad == [])
+    check("an ambiguous line after the span is not refused",
+          span(body + "opaque o : Nat\n  open Nat in\n") == (1, 3))
+    check("a name declared twice is refused", refused(body + "namespace N\ntheorem t : True := trivial\n"))
+    with open(os.path.join(work, "T", "A.lean"), "w", encoding="utf-8") as f:
+        f.write(body + "  open Nat in\n  trivial\n")
+    st, _ = mc.classify(work, dict(test=("T/A.lean", "t")), 1, "error: T/A.lean:2:2: failed\n")
+    check("classify reports an undeterminable span as NOSPAN", st == "NOSPAN")
+    errs = mc.test_span_errors(work, [dict(test=("T/A.lean", "t")), dict(test=("T/X.lean", "t")),
+                                      dict(test=("T/X.lean", "missing"))])
+    check("test_span_errors reports the ambiguous and the missing test only",
+          len(errs) == 2 and "T/A.lean" in errs[0] and "missing" in errs[1])
+
     # Continuations in column 0, blank lines and comments do not end it.
     cont = ("def t : Nat → Nat\n"
             "| 0 => 0\n"

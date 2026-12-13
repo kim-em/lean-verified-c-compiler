@@ -285,6 +285,33 @@ BENCH_CACHE="$t/nocache" ci_run "$rel/src/pkg/a.c" ci-outside \
   && pass "--compile-input outside the cache needs no cache" \
   || fail "--compile-input outside the cache: $(tail -3 "$t/ci-outside.log")"
 rm -rf "$t/nocache"
+# A record directory that is a symlink out of the cache (twenty-second
+# review): a cached file named through it, or by its resolved name, still
+# belongs to [sqlite] and must verify; modified, it is refused.
+mv "$t/cache/sqlite" "$t/sqext"; ln -s "$t/sqext" "$t/cache/sqlite"
+ci_run "$sq" ci-reclink-good && json_has "$t/ci-reclink-good.json" "\"$sq\" in d[\"compile_time\"]" \
+  && pass "--compile-input through a symlinked record directory, intact" \
+  || fail "--compile-input through a symlinked record directory, intact: $(tail -3 "$t/ci-reclink-good.log")"
+printf 'int planted;\n' >> "$root/$sq"
+for v in "$sq" "$t/sqext/unpacked/sqlite-amalgamation-3550000/sqlite3.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a modified file of a symlinked record directory must be refused"
+  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "sqlite" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: modified file of a symlinked record directory refused"
+  else fail "--compile-input=$v, symlinked record: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+cp "$t/sqlite3.c.good" "$root/$sq"; rm "$t/cache/sqlite"; mv "$t/sqext" "$t/cache/sqlite"
+# A GCC response file (@FILE) names arguments that are not checked:
+# refused, also as an option's value, before anything is built.
+printf '%s\n' "$root/$sq" > "$t/args.rsp"
+for v in "@$t/args.rsp" "@$rel/args.rsp" "--src=@$t/args.rsp"; do
+  n=ci-rsp-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a response file must be refused"
+  elif grep -q "response files" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: response file refused"
+  else fail "--compile-input=$v, response file: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+rm -f "$t/args.rsp"
 
 # --- CoreMark's run rules in target mode, on the fake's output.
 cm_run() { # FAKE_COREMARK-value mode

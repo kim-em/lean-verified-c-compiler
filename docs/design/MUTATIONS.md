@@ -20,7 +20,9 @@ replaces a short distinctive piece of text in one definition, runs
 * `NOPATCH`: the text to replace does not occur exactly once (the
   definition changed; update the mutation);
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
-  files (see below).
+  files (see below);
+* `NOSPAN`: the named test's span cannot be determined (see below;
+  normally refused as a setup error before any mutant runs).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -33,21 +35,46 @@ cyclic symlink is refused with a clear error (exit 2 for the baseline),
 and each copy is checked to contain no symlink.
 
 "Inside the named test" means inside its span: from the line declaring it
-(after any attributes and modifiers such as `@[simp] private`) to the
-next line, outside block comments and string literals, that starts in
-column 0 and is not a continuation of the declaration (a `|` match arm,
-`where`, `termination_by`, `decreasing_by`, a `deriving` clause, `with`,
-`by`, `:=`, a closing bracket, a `--` comment or a plain `/-` comment).
-Any other column-0 line starts a command (`opaque`, `axiom`, `instance`,
-`#guard`, a doc comment, `namespace`, `set_option`, a modifier, `macro`,
-...), so no list of commands is needed and an error in the following
-declaration, whatever it is, is never attributed to the named test
-(twenty-first review; before it, a list of commands missed `opaque` and
-others, and `/--` doc comments, so a span could run into the next
-declaration). `tests/mutation_check_test.py`, run by `tests/run.sh`,
-tests the span classifier (an `opaque` after the named theorem, every
-kind of command, the continuations, comments and strings) and the
-private copies (a symlinked `.lake/build`, a dangling symlink).
+(after any attributes and modifiers such as `@[simp] private`, at any
+indentation) to the next line, outside block comments and string
+literals, that starts a command. Lean ignores indentation between
+commands, so two kinds of line end a span:
+
+* a line in column 0 that is not a continuation of the declaration (a `|`
+  match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
+  clause, `with`, `by`, `:=`, a closing bracket, a `--` comment or a
+  plain `/-` comment). Any other column-0 line starts a command
+  (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
+  `set_option`, a modifier, `macro`, ...), so no list of commands is
+  needed there (twenty-first review; before it, a list of commands missed
+  `opaque` and others, and `/--` doc comments);
+* an indented line whose first token, after any `@[...]` attributes and
+  modifiers, is a keyword that only starts a command: `theorem`, `def`,
+  `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
+  `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
+  `macro`, `syntax`, `notation`, `elab`, `deriving instance`, ...
+  (`COMMAND` in the script). No term, tactic or clause of a declaration
+  starts with one (twenty-second review: an indented `opaque` after the
+  named theorem used to stay in its span, so an error there was
+  `KILLED` instead of `ELSEWHERE`).
+
+An indented line that may start either a command or a part of the
+declaration (`open ... in` and `set_option ... in`, which are also
+tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
+alone, which may begin a structure field; a `#` command such as
+`#guard`, which may also be a tactic) is not guessed at: if one occurs
+inside a named test's span, or the test's name is declared more than
+once or not at all, the script refuses to run (setup error, exit 2,
+before any mutant is built), and a mutant's classification reports
+`NOSPAN`. The test files are written so that this does not happen (none
+of the current named tests needs it). An error in the following
+declaration, whatever it is, is thus never attributed to the named test.
+`tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
+classifier (an `opaque` after the named theorem, in column 0 and
+indented; every kind of command, in column 0 and indented; the
+continuations, comments and strings; the refused ambiguous lines and
+duplicate names) and the private copies (a symlinked `.lake/build`, a
+dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a

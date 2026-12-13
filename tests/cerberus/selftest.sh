@@ -453,6 +453,22 @@ OPAM="$t/fbin/opam" CERB_OPAM_SWITCH=cerberus PATH="$t/fbin:$PATH" \
 if [ -e "$t/lake-ran" ]; then fail "wrapper --lean-check, no WitnessCheck.lean: lake was invoked"
 else expect "wrapper --lean-check, no WitnessCheck.lean: setup error before lake" 2 $rc \
   'lean-check: .*WitnessCheck.lean does not exist'; fi
+# The wrapper with a malformed WitnessCheck.lean (one that would not even
+# parse) and Lake on PATH: the helper's format check runs first, so this is
+# a setup error (exit 2) and Lake is not invoked (twenty-second review),
+# with --lean-check and by default.
+mkdir -p "$fr/VerifiedCC/Spike"
+printf 'this is not Lean (\n' > "$fr/VerifiedCC/Spike/WitnessCheck.lean"
+echo 'import VerifiedCC.Spike.WitnessCheck' > "$fr/VerifiedCC.lean"
+for mode in --lean-check ""; do
+  rm -f "$t/lake-ran"
+  OPAM="$t/fbin/opam" CERB_OPAM_SWITCH=cerberus PATH="$t/fbin:$PATH" \
+    "$fr/scripts/cerberus-witness.sh" $mode "$probe" > "$t/out" 2>&1; rc=$?
+  if [ -e "$t/lake-ran" ]; then fail "wrapper ${mode:-(default)}, malformed WitnessCheck.lean: lake was invoked"
+  else expect "wrapper ${mode:-(default)}, malformed WitnessCheck.lean: setup error before lake" 2 $rc \
+    'WitnessCheck.lean:1: expected the line .*fixed format'; fi
+done
+rm -rf "$fr/VerifiedCC" "$fr/VerifiedCC.lean"
 
 # The real binary on a probe that loops forever, on one with an
 # unspecified order of calls of which one divides by zero, and on a valid

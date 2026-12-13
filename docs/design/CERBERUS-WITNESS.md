@@ -328,8 +328,13 @@ difference exits 1. Probes outside the overlap are not checked (`-`).
 wrapper reports before it invokes Lake (twenty-first review; it used to
 run `lake build` first and exit 1 on the missing module); `--no-lean-check`
 skips the check. The Python helper itself does not run Lean. The wrapper
-`scripts/cerberus-witness.sh`, with the Lean check on and `lake` on
-`PATH`, first runs `lake build VerifiedCC.Spike.WitnessProbes
+`scripts/cerberus-witness.sh`, with the Lean check on, first has the
+helper check the fixed format and the import alone (`--format-only`,
+which runs no probe), so that a malformed WitnessCheck.lean is a setup
+error (exit 2) even when it would also fail to parse in Lake (exit 1)
+(twenty-second review: with `lake` on `PATH`, such a file used to exit 1
+from the Lake step before the format check ran). With `lake` on `PATH`,
+it then runs `lake build VerifiedCC.Spike.WitnessProbes
 VerifiedCC.Spike.WitnessCheck` in the repository and exits 1 if it fails
 (the tail of its log on stderr), before running any probe. The nightly
 `cerberus` job installs no Lean, so there it prints `lake not on PATH`
@@ -410,7 +415,10 @@ under a 2 s bound (the `cc` is killed, and it is a runner error, exit 2);
 the wrapper `scripts/cerberus-witness.sh --lean-check`, run from a copy of
 the scripts in a scratch root with no WitnessCheck.lean, a fake `opam`
 whose switch holds a fake `cerberus` of the pinned version, and a fake
-`lake` (setup error, exit 2, and `lake` never invoked); a JSON line
+`lake` (setup error, exit 2, and `lake` never invoked); the same wrapper
+with a malformed WitnessCheck.lean that would not parse, imported by the
+scratch root, with `--lean-check` and by default (setup error, exit 2,
+`lake` never invoked); a JSON line
 nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
 (setup error, exit 2); and the Lean check (a line with the recorded verdict, the
 probe's source unchanged; a same-named probe with other contents, refused

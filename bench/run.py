@@ -251,6 +251,33 @@ def fs_path(p, base=None):
     return os.path.join(os.path.realpath(head), tail)
 
 
+def kernel_names(p, _depth=0):
+    """The absolute names the kernel passes through when it opens the
+    absolute path P, and the path it ends at: each component in turn, as
+    named below the directory reached so far, before a symlink there is
+    followed (its target then walked the same way, relative to that
+    directory). So a file named through a symlinked directory of the
+    cache (e.g. $BENCH_CACHE/sqlite -> /elsewhere) passes through its
+    name in the cache, though it resolves outside."""
+    if _depth > 40:
+        raise OSError(f"too many levels of symbolic links: {p}")
+    names, cur = [], os.sep
+    for comp in p.split(os.sep):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            cur = os.path.dirname(cur)
+            continue
+        nxt = os.path.join(cur, comp)
+        names.append(nxt)
+        if os.path.islink(nxt):
+            sub, cur = kernel_names(os.path.join(cur, os.readlink(nxt)), _depth + 1)
+            names += sub
+        else:
+            cur = nxt
+    return names, cur
+
+
 def compile_input_arg(arg):
     """The argument the compiler receives for --compile-input=ARG. The
     compiler runs in its own build directory, so an ARG that is not an
@@ -277,7 +304,11 @@ def compile_input_records(arg, bdir):
     too, belongs to the record named by its first path component below
     the cache (fetch.sh keeps record R in $BENCH_CACHE/R). Such a record
     must verify like any other used record; one the manifest does not have
-    (e.g. build/) is refused by fetch.sh. Paths outside the cache (fixture
+    (e.g. build/) is refused by fetch.sh. Every name the kernel passes
+    through (kernel_names) counts, not only the resolved file, so a file
+    reached through a record directory that is a symlink out of the cache
+    belongs to that record; so does a file inside the resolved target of
+    such a record directory, however named. Paths outside the cache (fixture
     overrides, repository files) need no cache at all."""
     cache_real = os.path.realpath(CACHE)
     if not arg:
@@ -287,15 +318,34 @@ def compile_input_records(arg, bdir):
         paths = [fs_path(value, base) for base in (os.getcwd(), bdir)] if value else []
     else:
         paths = [fs_path(compile_input_arg(arg), bdir)]
+    # Each record directory of the cache, as named and as resolved (a
+    # record directory may be a symlink to elsewhere).
+    roots = [(cache_real, None)]
+    if os.path.isdir(cache_real):
+        for r in sorted(os.listdir(cache_real)):
+            rp = os.path.join(cache_real, r)
+            if os.path.islink(rp) and os.path.isdir(rp):
+                roots.append((os.path.realpath(rp), r))
     recs = []
     for p in paths:
         if not os.path.lexists(p):
             continue
-        for path, root in ((p, cache_real), (os.path.realpath(p), cache_real)):
-            if within(path, root):
-                rel = os.path.relpath(path, root)
-                # The cache directory itself is no record's file.
-                recs.append(rel.split(os.sep)[0] if rel != "." else ".")
+        try:
+            names, end = kernel_names(p)
+        except OSError:
+            names, end = [p], os.path.realpath(p)
+        for k, path in enumerate(names + [end]):
+            for root, rec in roots:
+                if within(path, root):
+                    rel = os.path.relpath(path, root)
+                    if rec:
+                        recs.append(rec)
+                    elif rel != ".":
+                        recs.append(rel.split(os.sep)[0])
+                    elif k == len(names) or (names and path == names[-1]):
+                        # The cache directory itself (passed through on
+                        # the way to a file is fine) is no record's file.
+                        recs.append(".")
     return list(dict.fromkeys(recs))
 
 
@@ -773,6 +823,12 @@ def main():
     # anything is built. A --compile-input naming a file in the cache must
     # verify against its owning record; one outside the cache needs none.
     ci_records = []
+    # A GCC response file (@FILE, also as an option's value) would make the
+    # compiler read arguments, and so inputs, that are not checked here.
+    if a.compile_input and (a.compile_input.startswith("@") or (
+            a.compile_input.startswith("-") and "=" in a.compile_input
+            and a.compile_input.split("=", 1)[1].startswith("@"))):
+        ap.error(f"--compile-input {a.compile_input!r}: response files (@FILE) are not accepted")
     if do_compile_time and a.compile_input:
         ci_records = compile_input_records(
             a.compile_input, os.path.join(CACHE, "build", a.tag, "compile-time"))
