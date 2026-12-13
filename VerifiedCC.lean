@@ -132,3 +132,4 @@ import VerifiedCC.Proof.Select.Flat
 import VerifiedCC.Proof.Emit.SeqInstr
 import VerifiedCC.Proof.Emit.TotalOk
 import VerifiedCC.Proof.Emit.SeqTerm
+import VerifiedCC.Proof.Emit.Correct
