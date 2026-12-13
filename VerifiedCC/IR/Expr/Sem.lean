@@ -35,7 +35,7 @@ Owner: lane A.
 namespace VerifiedCC.IR
 
 open VerifiedCC.C
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 
 /-! ### Scalar types and the C semantics -/
 

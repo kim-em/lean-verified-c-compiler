@@ -20,7 +20,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Progress
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 variable {L : Linked} {a : Act}
 

@@ -91,7 +91,7 @@ def frontendGateB : TransUnit where
   ]
 
 /-- `tests/fixtures/asm-gate/a.c` (the program proposed in
-`lean-x86-64-asm`'s request, issue #2). -/
+`lean-verified-asm`'s request, issue #2). -/
 def asmGateA : TransUnit where
   name := "a.c"
   globals := [{ name := "g", init := [42] }]

@@ -20,7 +20,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-- `zeroStores base es off k`: `k` zero stores of `es` bytes from
 offset `off`. -/

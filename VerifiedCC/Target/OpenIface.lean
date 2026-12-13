@@ -23,10 +23,10 @@ Owner: lane G.
 
 namespace VerifiedCC.Target.Open
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 
 /-- Compatible types have the same scalar size. -/
-theorem scalarSize_of_compat (T : LeanCFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
@@ -38,7 +38,7 @@ theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void �
   cases t <;> cases t' <;> simp_all [C.tyCompat]
 
 /-- Compatible parameter lists have the same widths. -/
-theorem widths_of_paramsCompat (T : LeanCFrontend.Target) :
+theorem widths_of_paramsCompat (T : CFrontend.Target) :
     ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
       (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T)
   | [], [], _ => rfl
@@ -49,7 +49,7 @@ theorem widths_of_paramsCompat (T : LeanCFrontend.Target) :
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompat] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
-theorem abiSig_of_compat (T : LeanCFrontend.Target) {f f' : FunType} (h : C.funCompat f f' = true)
+theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompat f f' = true)
     (hp : f.prototyped = true) (hp' : f'.prototyped = true) :
     abiSig T (f.params.map (·.ty)) f.ret.ty = abiSig T (f'.params.map (·.ty)) f'.ret.ty := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f

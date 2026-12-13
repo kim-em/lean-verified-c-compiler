@@ -28,7 +28,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.CStep
 
-open VerifiedCC.C VerifiedCC.C.Mem LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C VerifiedCC.C.Mem CFrontend CFrontend.Ast
 
 /-! ### Filling in addresses -/
 

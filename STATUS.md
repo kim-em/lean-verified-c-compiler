@@ -31,8 +31,10 @@ not.
   reports acceptance or the precise rejections, and code generation for C
   is not there yet.
 - *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
-  first-slice predicate `InSlice1` over `LeanCFrontend.Ast.Program`
-  (`check` lists every reason a unit is outside the slice).
+  first-slice predicate `InSlice1` over `CFrontend.Ast.Program`
+  (`check` lists every reason a unit is outside the slice). `lean-cc`
+  refuses a program that the frontend's own checker
+  (`CFrontend.Check.checkWellTyped`) rejects before it checks the slice.
 - *(milestone 3, in progress)* Linked programs (`VerifiedCC/Target/Link.lean`,
   `docs/design/LINKING.md`): static linking of our units with foreign
   pieces, read-only data in the image (`Image.readOnly`,
@@ -41,7 +43,7 @@ not.
   program (`VerifiedCC/Spike/LinkedSingle.lean`, `compile_correct_single`,
   `spike_correct_single`).
 - *(milestone 3, draft for review)* The C source semantics of the first
-  slice over `LeanCFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
+  slice over `CFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
   definitions and tests only; no theorem uses it yet.
 - *(milestone 3, draft for review)* The open target semantics with the C
   semantics' events (`VerifiedCC/Target/Open.lean`, `Open.lts`,
@@ -66,7 +68,7 @@ not.
   (`scripts/statement-deps.sh`, `tests/statement-deps/`), also of the
   milestone-3 statements not yet proved (`scripts/main-statements.txt`).
 - *(pending)* The integration gates of `lean-c-frontend` and
-  `lean-x86-64-asm` (their milestone 2): the adapters from your public
+  `lean-verified-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or
   program type and printer (asm) is on your `main`, open a `cross-repo`
   issue here naming the module and commit, and the adapter will be written
@@ -88,28 +90,41 @@ not.
 
 ## Waiting on
 
+- `lean-verified-asm`: a declarative specification of `Program.check`
+  (or sufficient conditions for `Program.check p = []`), for the proof
+  that emission never fails (kim-em/lean-verified-asm#14), milestone 3.
+- `lean-c-frontend`: `const.overflow` reported for static initialisers in
+  system headers too, or the initialiser marked in the AST
+  (kim-em/lean-c-frontend#20), so that `lean-cc` can reject such an
+  overflow there as it does elsewhere (a known restriction until then,
+  `docs/C-SEMANTICS.md`).
 - Kraken: scalar SSE instructions (`addsd`, `mulsd`, `divsd`, GPR/XMM
-  moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-x86-64-asm`
-  milestone 3 (kim-em/lean-x86-64-asm#6), for floating point at the target
-  (the floats slice). Kraken is pinned at `b20d1148` (its `integration`
-  branch, which contains the `bump/v4.37.0-rc2` commit `75260379`), the
-  commit `lean-x86-64-asm` pins.
-- `lean-x86-float`: the C (Annex F) view of binary64 operations, in
-  particular which NaN results `0.0 / 0.0` and NaN operands permit, and an
-  evaluation function for constant folding (kim-em/lean-x86-float#6). Until
-  then the spike's NaN-bits item uses a toy float model (`nanFM`) and is
-  blocked on checking the folded NaN against the C view.
-- `lean-c-frontend`: `WellTyped` and its checker (its milestones 5 and 6),
-  and its elaborator on `main`, for milestone 3. Until then this repository
-  pins its `m4-expr` branch (`d66eb89e`), at the human's request.
-- `lean-x86-64-asm`: frames and calls (its milestone 5,
-  kim-em/lean-x86-64-asm#5), for milestone 3. Its milestones 3 and 4
-  (instructions and encoding, program structure, code and link models) are
-  on its `main`.
+  moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-verified-asm`
+  milestone 3 (kim-em/lean-verified-asm#6, accepted; its arithmetic waits
+  on `lean-x86-float`'s API reaching that repository), for floating point
+  at the target (the floats slice). Kraken is pinned at `b20d1148` (its
+  `integration` branch, which contains the `bump/v4.37.0-rc2` commit
+  `75260379`), the commit `lean-verified-asm` pins.
+- Not blocking now: the complex slice's publication order, profile entry
+  and mirrored table rows (kim-em/lean-c-frontend#11), agreed and
+  scheduled after the frontend's milestones 3 to 13.
 
+No longer waiting: `lean-c-frontend`'s elaborator and its `WellTyped`
+checker are on its `main`, which is pinned (`16f7e47f`); the C view of
+binary64 that `lean-x86-float` was asked for (kim-em/lean-x86-float#6,
+closed) is on its `main` (`IEEEFloat/C/Permitted.lean`), to be pinned with
+the floats slice, when the spike's NaN-bits item moves off its toy float
+model (`nanFM`); `lean-verified-asm`'s frames and calls (its milestone 5)
+are on its `main`, after the commit pinned here (`49b9461f`), and the pin
+moves with the code generation that uses them.
 
 ## Notes for consumers
 
 - `docs/PROFILE.md` is version 0, a proposal. Each entry names its owning
   repository; owners please confirm or correct through a `cross-repo`
   issue.
+- Dependency renames: `lean-c-frontend` is the Lake package `CFrontend`
+  (library and namespace `CFrontend`, formerly `LeanCFrontend`), checked
+  out under `.lake/packages/CFrontend`; `lean-x86-64-asm` is now the
+  repository `kim-em/lean-verified-asm`, pinned by that URL, with its Lake
+  package and library names unchanged (`docs/TOOLCHAIN.md`).

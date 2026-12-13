@@ -63,7 +63,7 @@ from hypotheses.
 
 namespace VerifiedCC.Main
 
-open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
+open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
 /-! ## The pipeline of a list of units -/
 

@@ -52,7 +52,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Frontend.Typed1
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 open VerifiedCC.Frontend.Slice1 (Ty QualType.slice? QualType.object? isVoidTy)
 
 /-- The context of a function body: the target, the unit, and the types
@@ -319,8 +319,8 @@ namespace VerifiedCC.Frontend
 
 /-- **`Typed1`**, decidable: the typing facts of the first slice's
 lowering (`Typed1.check`). -/
-def Typed1 (p : LeanCFrontend.Ast.Program) : Prop := Typed1.check p = true
+def Typed1 (p : CFrontend.Ast.Program) : Prop := Typed1.check p = true
 
-instance (p : LeanCFrontend.Ast.Program) : Decidable (Typed1 p) := inferInstanceAs (Decidable (_ = true))
+instance (p : CFrontend.Ast.Program) : Decidable (Typed1 p) := inferInstanceAs (Decidable (_ = true))
 
 end VerifiedCC.Frontend

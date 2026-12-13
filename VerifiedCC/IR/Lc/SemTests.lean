@@ -32,7 +32,7 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
 namespace VerifiedCC.IR.Lc.SemTests
 
 open VerifiedCC.IR VerifiedCC.C VerifiedCC.IR.Lc
-open LeanCFrontend
+open CFrontend
 
 abbrev T : Target := Target.x86_64_linux
 

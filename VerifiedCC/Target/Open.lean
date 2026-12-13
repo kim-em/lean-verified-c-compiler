@@ -438,7 +438,7 @@ def localLabel (tag name : String) : Label := tag ++ "." ++ name
 
 /-- The signature of a function with parameter types `params` and result
 type `ret`, when every one is of the slice (`C.abiWidth`). -/
-def abiSig (T : LeanCFrontend.Target) (params : List LeanCFrontend.Ast.CType) (ret : LeanCFrontend.Ast.CType) :
+def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFrontend.Ast.CType) :
     Option AbiSig := do
   let args ← params.mapM (C.abiWidth T)
   let r ← match ret with

@@ -144,7 +144,7 @@ executions apart by the definitions they bound
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (LeanCFrontend.Ast.FunType × Bool)) :
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (CFrontend.Ast.FunType × Bool)) :
     envView { m with extDefs := d } = envView m := rfl
 
 end Mem
@@ -199,7 +199,7 @@ structure Contract where
   definition, give the prototype of its promoted parameter types,
   6.7.6.3p15, and set `knr`); a type without one makes every call
   undefined. -/
-  type : Option LeanCFrontend.Ast.FunType := none
+  type : Option CFrontend.Ast.FunType := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or

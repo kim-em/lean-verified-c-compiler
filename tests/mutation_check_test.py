@@ -276,6 +276,10 @@ try:
         check("a dangling symlink is refused", False)
     except mc.CopyError as e:
         check("a dangling symlink is refused", "dangling or cyclic symlink" in str(e))
+    # --- Module names: a test of the `Tests` library (srcDir tests/lean)
+    #     is built by its module name, without the source directory.
+    check("module_of: a VerifiedCC file", mc.module_of("VerifiedCC/C/SemTests.lean") == "VerifiedCC.C.SemTests")
+    check("module_of: a Tests file", mc.module_of("tests/lean/Slice1Tests.lean") == "Slice1Tests")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

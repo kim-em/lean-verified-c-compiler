@@ -75,7 +75,7 @@ proves progress of the source (`C.progress1_units`) under `Typed1` and
 
 namespace VerifiedCC.Main
 
-open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
+open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 
 /-- The linked C program of a list of units (each with its options). -/
 def srcOf (units : List (Opts × Ast.Program)) : C.Linked :=

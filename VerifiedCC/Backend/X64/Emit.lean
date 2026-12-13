@@ -108,7 +108,7 @@ def refLabel (o : Opts) (u : Mx.Unit) (n : String) : String :=
     u.decls.any (fun d => d.name.name == n && d.name.internal)
   symLabel o { name := n, internal }
 
-def dataItem (o : Opts) (u : Mx.Unit) : LeanCFrontend.Ast.DataItem → EItem
+def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
   | .zeros n => .zero n
   | .int w v => .dir (.byteArray (LeanX86Asm.Item.leBytes w v))
   | .float32 b => .dir (.byteArray (LeanX86Asm.Item.leBytes 4 b))
@@ -118,7 +118,7 @@ def dataItem (o : Opts) (u : Mx.Unit) : LeanCFrontend.Ast.DataItem → EItem
       else .add (.label (refLabel o u s)) (.int64 (Int64.ofInt off))
     .dir (.word 8 e)
 
-def DataItem.size : LeanCFrontend.Ast.DataItem → Nat
+def DataItem.size : CFrontend.Ast.DataItem → Nat
   | .zeros n => n
   | .int w _ => w
   | .float32 _ => 4
@@ -126,13 +126,13 @@ def DataItem.size : LeanCFrontend.Ast.DataItem → Nat
   | .addr _ _ => 8
 
 /-- Where a defined object goes. -/
-def globalKind (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) : Link.SecKind :=
+def globalKind (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) : Link.SecKind :=
   if g.readOnly then .rodata
   else if items.all (fun i => match i with | .zeros _ => true | _ => false) then .bss
   else .data
 
 /-- The items of one defined object: alignment, label, data, padding. -/
-def emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
+def emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem)
     (bss : Bool) : List EItem :=
   let len := (items.toList.map DataItem.size).sum
   let body := if bss then [EItem.zero len] else items.toList.map (dataItem o u)

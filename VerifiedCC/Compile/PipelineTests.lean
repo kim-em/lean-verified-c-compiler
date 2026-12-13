@@ -29,6 +29,9 @@ def checkPipeline : IO PUnit := do
   let mut negatives := 0
   for f in cs do
     let src ← IO.FS.readFile f.path
+    -- Read without a preprocessor: a program that includes a header is
+    -- the driver's test (`tests/run.sh`).
+    if (src.splitOn "#include").length > 1 then continue
     match Lc.LowerTests.parse src with
     | .error e => throw (IO.userError s!"{f.path}: {e}")
     | .ok p =>

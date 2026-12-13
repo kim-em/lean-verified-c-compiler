@@ -14,7 +14,7 @@ import VerifiedCC.Proof.Select.Ok
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
-LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit
+CFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit
   ──B.select──▶ B.Mach ──B.emit──▶ B.Obj          (B : Backend)
 ```
 
@@ -62,7 +62,7 @@ open VerifiedCC.Backend
 
 /-- The checks after lowering (see the module documentation): the unit
 has the facts `Typed1` and `Scoped1`, and its lowering is `Lc.Ok`. -/
-def checkLowered (p : LeanCFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except CompileError Unit :=
+def checkLowered (p : CFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except CompileError Unit :=
   if Frontend.Typed1.check p && Proof.Progress.Scoped1.check p then
     if lc.check then .ok () else .error (.internal "pipeline" "the lowered unit is not Lc.Ok")
   else .error (.internal "pipeline" "the unit does not have the facts of Typed1 and Scoped1")
@@ -95,7 +95,7 @@ def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
   else .error (.internal "pipeline" "the linearised unit is not ShapeExtra")
 
 /-- Compile one translation unit for back end `B`. -/
-def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj := do
+def compileWith (B : Backend) (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
   let g := linearise lc
@@ -104,7 +104,7 @@ def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Excep
 
 /-- Compile one translation unit for x86-64: the asm library's checked
 program and its model. -/
-def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
+def compileUnit (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 
 theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
@@ -117,7 +117,7 @@ theorem checkLinearised_ok {g : IR.Cfg.Unit} :
   unfold checkLinearised
   cases X64.Select.ShapeExtra.check g <;> cases progExtra g <;> simp
 
-theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
+theorem checkLowered_ok {p : CFrontend.Ast.Program} {lc : IR.Lc.Unit} :
     checkLowered p lc = .ok () ↔ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc := by
   unfold checkLowered Frontend.Typed1 Proof.Progress.Scoped1 IR.Lc.Ok
   cases Frontend.Typed1.check p <;> cases Proof.Progress.Scoped1.check p <;> cases lc.check <;> simp
@@ -125,7 +125,7 @@ theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
 and after linearisation pass, and emission succeeds on the selected linearisation (the shape the
 composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
-theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
+theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc ∧
         X64.Select.ShapeExtra (linearise lc) ∧ progExtra (linearise lc) = true ∧

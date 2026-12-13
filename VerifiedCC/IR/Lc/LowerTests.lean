@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Frontend.Typed1
-import LeanCFrontend.Frontend
+import CFrontend.Frontend
 
 /-!
 # Tests of the lowering (`Compile/Lower.lean`)
@@ -29,7 +29,7 @@ Owner: lane A.
 
 namespace VerifiedCC.IR.Lc.LowerTests
 
-open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile
+open CFrontend VerifiedCC.IR VerifiedCC.Compile
 
 /-- Parse and elaborate a C source without preprocessing. -/
 def parse (src : String) : Except String Ast.Program :=
@@ -315,6 +315,9 @@ def checkSlice1 : IO PUnit := do
     if cs.isEmpty then throw (IO.userError s!"no C files in {dir / sub}")
     for f in cs do
       let src ← IO.FS.readFile f.path
+      -- `parse` reads the text without a preprocessor: a program that
+      -- includes a header is the driver's test (`tests/run.sh`).
+      if (src.splitOn "#include").length > 1 then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
@@ -336,7 +339,7 @@ def checkSlice1 : IO PUnit := do
 /-- `int *`. -/
 def intPtrTy : Ast.QualType := .mk (.pointer (.mk (.int .int) {} none)) {} none
 
-def pos0 : SrcPos := ⟨"t.c", 0, 0⟩
+def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=

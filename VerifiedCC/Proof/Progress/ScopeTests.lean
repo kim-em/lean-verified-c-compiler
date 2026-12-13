@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Scope
 import VerifiedCC.Frontend.Slice1
-import LeanCFrontend.Frontend
+import CFrontend.Frontend
 
 /-!
 # Tests of `Scoped1`
@@ -20,7 +20,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Progress.ScopeTests
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Progress
+open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
 /-- Parse and elaborate a C source. -/
 def parse (src : String) : Except String Ast.Program :=

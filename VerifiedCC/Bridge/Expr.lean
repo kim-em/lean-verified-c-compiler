@@ -118,7 +118,7 @@ theorem fits_bit {w : Bits} (s : Bool) (r : BitVec w.n) : Sty.IntFits w s (if s 
   unfold ival at this; exact this
 
 /-- The binary operators give integers of their type. -/
-theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : LeanCFrontend.Ast.ArithOp} {a b r : Int}
+theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : CFrontend.Ast.ArithOp} {a b r : Int}
     (ha : Sty.IntFits w s a) (hb : Sty.IntFits w' s' b) (hw : op = .shl ∨ op = .shr ∨ (w' = w ∧ s' = s))
     (h : intArith op s w.n a b = some r) : Sty.IntFits w s r := by
   cases op with
@@ -183,7 +183,7 @@ theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : LeanCFrontend.Ast.ArithO
     cases h
     exact fits_bit s _
 
-theorem intUnary_fits {w : Bits} {s : Bool} {op : LeanCFrontend.Ast.UnaryArith} {a r : Int}
+theorem intUnary_fits {w : Bits} {s : Bool} {op : CFrontend.Ast.UnaryArith} {a r : Int}
     (h : intUnary op s w.n a = some r) : Sty.IntFits w s r := by
   cases op with
   | neg =>

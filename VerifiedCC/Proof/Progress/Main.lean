@@ -26,7 +26,7 @@ Owner: lane A.
 
 namespace VerifiedCC.C
 
-open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
+open CFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
 /-- **Progress** of linked units of the first slice. -/
 theorem progress1 (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ : InitMem L m₀) (tr : List Event) :

@@ -44,7 +44,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Progress
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
+open CFrontend CFrontend.Ast VerifiedCC.Frontend
 
 /-- A conversion that `Scoped1` admits: not an integer conversion kind
 applied to a pointer. -/

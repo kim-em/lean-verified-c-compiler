@@ -43,8 +43,8 @@ Owner: lane A.
 namespace VerifiedCC.IR.Lc
 
 open VerifiedCC.IR VerifiedCC.C VerifiedCC.Sem
-open LeanCFrontend
-open LeanCFrontend.Ast (CType)
+open CFrontend
+open CFrontend.Ast (CType)
 
 /-! ### Symbols -/
 

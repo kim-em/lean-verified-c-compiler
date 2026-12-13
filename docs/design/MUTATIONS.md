@@ -1332,3 +1332,28 @@ contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
 | `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
 | `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |
+
+### PR 15 review 1, first-slice intake
+
+The first mutations of the intake (`VerifiedCC/Frontend/Slice1.lean`),
+killed by kernel-checked tests on hand-built programs in
+`tests/lean/Slice1Tests.lean` (module `Slice1Tests` of the `Tests`
+library: `module_of` names the modules under `tests/lean/` from there).
+The `#guard` tests of the same file, which elaborate C text, repeat the
+cases through the frontend.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-r1-range` | Frontend/Slice1 | Slice1.checkLocal: a GNU range temporary __range.N is in the slice, so a read of it may precede its assignment | Slice1Tests `range_temp_rejected` | none |
+| `s1-r1-range-source` | Frontend/Slice1 | Slice1.isRangeTemp: a user's shadowed __range (renamed __range.N) is taken for a temporary | Slice1Tests `user_range_name_accepted` | none |
+| `s1-r1-fun-align` | Frontend/Slice1 | Slice1.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined function | Slice1Tests `fun_align_rejected` | none |
+| `s1-r1-prune-none` | Frontend/Slice1 | Slice1.prune: nothing is removed, so an unused <math.h> helper rejects the unit | Slice1Tests `unused_helper_pruned` | none |
+| `s1-r1-prune-used` | Frontend/Slice1 | Slice1.prune: a used header helper is removed too, so its use is not checked | Slice1Tests `used_helper_kept` | none |
+| `s1-r1-prune-transitive` | Frontend/Slice1 | Slice1.reachable: only the helpers the unit's own definitions name are kept, not those they reach through other helpers | Slice1Tests `helper_via_helper_kept` | none |
+| `s1-r1-prune-provenance` | Frontend/Slice1 | Slice1.funPrunable: any unused static definition is removed, the user's own included | Slice1Tests `user_static_checked` | none |
+| `s1-r1-prune-linkage` | Frontend/Slice1 | Slice1.funPrunable: an unused header definition with external linkage is removed | Slice1Tests `external_header_def_checked` | none |
+
+The driver's refusal of `-D`/`-U` of the frontend's feature macros
+(`Driver.reservedMacroArg?`) is not a trusted definition and its string
+functions do not reduce in the kernel; it is tested by `#guard`s in
+`tests/lean/DriverTests.lean` and by `tests/run.sh`.

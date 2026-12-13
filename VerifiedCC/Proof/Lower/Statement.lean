@@ -33,7 +33,7 @@ statement is fixed and checked against the composition.
 
 namespace VerifiedCC.Proof.Lower
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 
 /-- **`Lower.correct`**, the statement. -/
 def CorrectStatement : Prop :=

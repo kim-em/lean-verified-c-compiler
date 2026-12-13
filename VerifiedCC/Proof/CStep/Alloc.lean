@@ -16,7 +16,7 @@ units, of the sizes of the objects' types (`allocLocals_facts`,
 
 namespace VerifiedCC.Proof.CStep
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
 
 /-- Every local the activation binds has a block of its object's size. -/
 def BoundOK (L : Linked) (a : Act) (m : Mem) : Prop :=

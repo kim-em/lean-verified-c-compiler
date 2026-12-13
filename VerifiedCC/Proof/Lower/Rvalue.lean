@@ -19,7 +19,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Lower
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice1 (Ty)
 

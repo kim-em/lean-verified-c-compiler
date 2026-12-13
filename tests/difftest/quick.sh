@@ -381,7 +381,7 @@ elif [ "$cts" = ok ]; then
   if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
   else fail "c-testsuite with gcc: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
-if [ -d "$root/.lake/packages/lean-c-frontend/tests" ]; then
+if [ -d "$root/.lake/packages/CFrontend/tests" ]; then
   corpora+=(--frontend)
   sed 's/^\(file: \)d40d691b/\1e40d691b/' "$root/tests/MANIFEST" > "$out/MANIFEST-fe-bad"
   if BENCH_MANIFEST="$out/MANIFEST-fe-bad" dt corpus --frontend --cc gcc --out "$out/fe-bad" > "$out/fe-bad.log" 2>&1; then

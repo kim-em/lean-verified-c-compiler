@@ -36,7 +36,7 @@ target semantics and the proofs.
 |---|---|---|
 | `github.com/kim-em/lean-c-frontend` | preprocessing, parsing and elaboration into a typed AST with every conversion and every sequencing constraint explicit; a checked `WellTyped` judgement; an executable reference interpreter | trusted for elaboration; `WellTyped` is a premise |
 | `github.com/kim-em/lean-x86-float` | bit-exact binary32/64 arithmetic, its C (Annex F) view, and its theory | shared by both semantics |
-| `github.com/kim-em/lean-x86-64-asm` | verified building blocks (frames, calls, varargs, block operations, jump tables, builtins, atomics, TLS), the link model, an encoder proved against a decoder, a verified peephole pass, and printing and object output | proved, except printing and ELF loading |
+| `github.com/kim-em/lean-verified-asm` | verified building blocks (frames, calls, varargs, block operations, jump tables, builtins, atomics, TLS), the link model, an encoder proved against a decoder, a verified peephole pass, and printing and object output | proved, except printing and ELF loading |
 | `github.com/AeneasVerif/kraken` | x86-64 instruction semantics | trusted, and differentially fuzzed against Intel SDE |
 
 The pipeline is: frontend → this compiler → the asm library's building
@@ -118,7 +118,7 @@ repository:
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
   - **Toolchain: `leanprover/lean4:v4.37.0-rc2`.** All four repositories
-    (`lean-c-frontend`, `lean-x86-64-asm`, `lean-x86-float`,
+    (`lean-c-frontend`, `lean-verified-asm`, `lean-x86-float`,
     `lean-verified-c-compiler`) and Kraken use this same toolchain, so
     everything builds in one process.
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
@@ -369,7 +369,7 @@ Requirements:
   The contract format is shared with the frontend interpreter's libc
   model.
 - **The reference interpreter is the frontend's.** The frontend provides
-  `LeanCFrontend.Interp`, which has bounded all-orders exploration and UB
+  `CFrontend.Interp`, which has bounded all-orders exploration and UB
   detection. Prove two results in this repository:
   - **Soundness.** Every termination or UB witness it reports is permitted
     by the relational semantics. `unsupported` and `out-of-fuel` are
@@ -441,7 +441,7 @@ as the source semantics.
   from the bytes alone.
 
 Keep the lifting small, and document it in `docs/TARGET-SEMANTICS.md`.
-Put it in the Kraken fork or the asm library where it fits. Kraken changes follow `lean-x86-64-asm`'s *Working with Kraken*
+Put it in the Kraken fork or the asm library where it fits. Kraken changes follow `lean-verified-asm`'s *Working with Kraken*
 rules: they live on the project's Kraken fork, agents never act on the
 upstream repository, and complete changes are offered to the human as
 proposed upstream PRs.
@@ -845,7 +845,7 @@ This project is four repositories, each built by its own agent running
 `/goal PLAN.md`, all at the same time:
 - `kim-em/lean-x86-float`;
 - `kim-em/lean-c-frontend`;
-- `kim-em/lean-x86-64-asm`;
+- `kim-em/lean-verified-asm`;
 - `kim-em/lean-verified-c-compiler`.
 
 This section is identical in all four plans.
@@ -854,9 +854,9 @@ This section is identical in all four plans.
 - Each agent owns only its own repository. Never push to, open PRs
   against, or edit another one. Communicate through `STATUS.md` and
   issues, as described below.
-- The `kim-em/kraken` fork belongs to the `lean-x86-64-asm` agent. If
+- The `kim-em/kraken` fork belongs to the `lean-verified-asm` agent. If
   another repository needs a Kraken change, it asks for it as a request to
-  `lean-x86-64-asm`.
+  `lean-verified-asm`.
 
 **`STATUS.md`.** Each repository keeps `STATUS.md` at its root on `main`,
 and updates it in every merged PR. It has these headings:
@@ -915,11 +915,11 @@ Read another repository's status with
   consumers`, adapt to it in that same kind of separate PR.
 
 **Kraken.**
-- `lean-x86-64-asm` and `lean-verified-c-compiler` build against the
+- `lean-verified-asm` and `lean-verified-c-compiler` build against the
   `bump/v4.37.0-rc2` branch of `kim-em/kraken`, which the human prepares
   outside this process. If that branch doesn't exist yet or doesn't build,
   treat Kraken as a dependency that isn't ready, as above.
-- After that, Kraken is the `lean-x86-64-asm` agent's responsibility (see
+- After that, Kraken is the `lean-verified-asm` agent's responsibility (see
   its *Working with Kraken*).
 
 **Expected dependencies.** These are milestone numbers in each
@@ -932,19 +932,19 @@ requests.
 | `lean-c-frontend` 1 | nothing |
 | `lean-c-frontend` 2 (integration gate) | `lean-verified-c-compiler` 1 |
 | `lean-c-frontend` 4 | `lean-x86-float` 6 and 7 (literals, C view). A temporary stand-in is allowed until then |
-| `lean-c-frontend` 9, 10 (tests through the core) | `lean-x86-64-asm` 10, 11, and the matching `lean-verified-c-compiler` slices |
+| `lean-c-frontend` 9, 10 (tests through the core) | `lean-verified-asm` 10, 11, and the matching `lean-verified-c-compiler` slices |
 | `lean-c-frontend` 14 (complex), its SysV tests through the core | the `lean-verified-c-compiler` complex slice |
 | `lean-c-frontend` 14 (complex), its AArch64 tests through the core | `lean-verified-c-compiler` 13 |
-| `lean-x86-64-asm` 1 | the Kraken branch |
-| `lean-x86-64-asm` 2 (integration gate) | `lean-verified-c-compiler` 1 |
-| `lean-x86-64-asm` 3 (SSE instructions) | `lean-x86-float` 3, and 7 for the C view |
+| `lean-verified-asm` 1 | the Kraken branch |
+| `lean-verified-asm` 2 (integration gate) | `lean-verified-c-compiler` 1 |
+| `lean-verified-asm` 3 (SSE instructions) | `lean-x86-float` 3, and 7 for the C view |
 | `lean-verified-c-compiler` 1 | nothing (it uses its allowed stand-ins) |
 | `lean-verified-c-compiler` 2 | the Kraken branch |
-| `lean-verified-c-compiler` 3 | `lean-c-frontend` 5 and 6, and `lean-x86-64-asm` 3–5 |
+| `lean-verified-c-compiler` 3 | `lean-c-frontend` 5 and 6, and `lean-verified-asm` 3–5 |
 | `lean-verified-c-compiler` floats slice | `lean-x86-float` 7 |
-| `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main` before its tests through the core; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-x86-64-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
-| `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-x86-64-asm` 4 and 6 |
-| `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-x86-64-asm` 10 and 11 |
+| `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main` before its tests through the core; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-verified-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
+| `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
+| `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 
 `lean-verified-c-compiler` milestone 1 unblocks two integration gates, so
 it goes first. `lean-x86-float` milestones 3, 6 and 7 unblock the most

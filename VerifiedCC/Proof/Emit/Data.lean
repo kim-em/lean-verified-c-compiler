@@ -26,7 +26,7 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Backend.X64 VerifiedCC.Target
 
 /-- The encoding of an initialiser item that holds no address. -/
-def itemBytes : LeanCFrontend.Ast.DataItem → Option (List UInt8)
+def itemBytes : CFrontend.Ast.DataItem → Option (List UInt8)
   | .zeros n => some (List.replicate n 0)
   | .int w v => some (LeanX86Asm.Item.leBytes w v).toList
   | .float32 b => some (LeanX86Asm.Item.leBytes 4 b).toList
@@ -36,7 +36,7 @@ def itemBytes : LeanCFrontend.Ast.DataItem → Option (List UInt8)
 /-- The model directive of a non-address item has the item's bytes,
 wherever it is placed. -/
 theorem dirBytes_dataItem (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
-    (it : LeanCFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytes it = some bs) (a : Nat) :
+    (it : CFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytes it = some bs) (a : Nat) :
     ∃ sd ∈ (EItem.lower 0 [dataItem o u it]).2, L.dirBytes sd a = some bs := by
   cases it with
   | zeros n =>

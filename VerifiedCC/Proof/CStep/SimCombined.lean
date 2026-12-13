@@ -27,7 +27,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.CStep
 
-open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C CFrontend CFrontend.Ast
 
 /-- The rest of `Red.compound` after the load of `x` into `m₁`. -/
 def CompoundTail (X : Ctx) (o : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (p : Ptr) (y : Int)

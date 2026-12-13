@@ -32,7 +32,7 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
 
 namespace VerifiedCC.C
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 open VerifiedCC.Sem
 
 /-- What to do with the value of a full expression (C11 6.8p4: the end

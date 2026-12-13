@@ -33,7 +33,7 @@ semantics*):
 
 namespace VerifiedCC.C.SemTests
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 

@@ -32,7 +32,7 @@ docs/C-SEMANTICS.md, *Linking*, *Closing*, *Startup*.
 
 namespace VerifiedCC.C
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 open VerifiedCC.Sem
 
 /-- Link two sets of translation units: the units of both, the first's

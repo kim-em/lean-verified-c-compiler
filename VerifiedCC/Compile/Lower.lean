@@ -65,7 +65,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Compile
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR
+open CFrontend CFrontend.Ast VerifiedCC.IR
 
 namespace Lower
 
