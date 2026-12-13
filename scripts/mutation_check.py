@@ -3981,6 +3981,7 @@ MUTATIONS += [
 # --- Milestone 3, lane F: C input through the verified pipeline in the
 #     driver (Driver/CUnit.lean, Driver/Build.lean) ---
 DTESTS = "tests/lean/DriverTests.lean"
+CCTESTS = "tests/lean/CompiledLoadedTests.lean"
 MUTATIONS += [
     dict(id="cunit-tag-chars",
          what="CUnit.sanitizeTag: characters outside letters, digits and _ are kept (d-x stays d-x)",
@@ -4437,6 +4438,22 @@ MUTATIONS += [
          file="Driver/CheckImage.lean",
          hunks=[("    else if er.value != a + 5 then\n", "    else if false then\n")],
          test=(DTESTS, "start_calls_main")),
+    # PR 21's seventh review (R7: 8): one compiled unit meets both premises and runs a call/return trace.
+    dict(id="r7-cc-foreign-in-code",
+         what="Open.Boundary.foreignInCode: the foreign code must end before the end of the code",
+         file=OPEN,
+         hunks=[("I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi\n", "I.base.codeLo ≤ r.1 ∧ r.2 < I.base.codeHi\n")],
+         test=(CCTESTS, "cc_loaded'")),
+    dict(id="r7-cc-iface-ext",
+         what="Open.ifaceOf: the units' interface lists no import",
+         file=OPEN,
+         hunks=[("  { ext := extOf S, entries := entriesOf S tags,", "  { ext := [], entries := entriesOf S tags,")],
+         test=(CCTESTS, "cc_compiled")),
+    dict(id="r7-cc-linked-foreign",
+         what="Main.LinkedFrom: the foreign components must be marked ours",
+         file=MAIN_CORR,
+         hunks=[("    (∀ c ∈ foreign, c.foreign = true) ∧\n", "    (∀ c ∈ foreign, c.foreign = false) ∧\n")],
+         test=(CCTESTS, "cc_linkedFrom")),
 ]
 
 

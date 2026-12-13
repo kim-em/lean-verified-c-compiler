@@ -591,7 +591,13 @@ not compare with the image, is fetched. `LinkLoaded` is satisfiable for a
 linked program with data (`fixture_loaded`), and the whole open loader
 assumption `Open.LinkLoaded`, with a call/return trace of the open
 process from it, for one with an entry (`Compile.OpenLoadedTests.id_loaded`,
-`id_call_return`; PR 21's fifth review).
+`id_call_return`; PR 21's fifth review), and for a compiled unit with a resolved
+import that also meets `Main.LinkedFrom compileUnit`, with a trace that
+calls out and returns (`tests/lean/CompiledLoadedTests.lean`,
+`cc_premises`, `cc_call_return`; PR 21's seventh review). The compiler's
+output there is checked by evaluation when the file is elaborated
+(`cc_compiled`), not in the kernel: `compileUnit` does not reduce in the
+kernel.
 
 ### The dynamic loader (lane D, dynamically linked executables)
 
