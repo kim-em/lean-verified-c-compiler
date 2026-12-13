@@ -545,6 +545,11 @@ These come with later milestones (PLAN.md, *The correctness theorems*).
 None of them is used by `spike_correct`:
 
 - the frontend's elaboration and the external preprocessor;
+  of a static initialiser, the theorems are about its flattened items
+  (`GlobalInit.flat`, which the lowering, emission and the C semantics'
+  startup memory all read); that they agree with its typed form
+  (`GlobalInit.typed`, which only the slice check reads) is the
+  frontend's obligation;
 - the asm library's printer;
 - the linker, the C library and the startup objects;
 - the driver;
