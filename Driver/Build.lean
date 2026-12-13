@@ -725,9 +725,11 @@ Every file the build reads counts: the inputs, the files named by the
 words forwarded to the assembler and the linker (`forwardedReads`), and
 the files the host tools read for each input (`inputReads`: headers,
 `.include`d files), listed only if some file the build writes exists
-already. A file is read if it has the same real path or the same device
+already. `extra` are further files the build writes that no step names:
+the output a staged link is published to (`build`; PR 21's fifth review:
+`-o defs.h` must not replace a header a compiled source includes). A file is read if it has the same real path or the same device
 and inode (a hard link). Checked before any step runs, in every mode. -/
-def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
+def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : IO Unit := do
   let envDeps ← depEnvVars.filterMapM fun v => do
     match ← IO.getEnv v with
     | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
@@ -743,6 +745,9 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
     for w in writes do
       if w != "/dev/null" && (← System.FilePath.pathExists w) then
         ws := ws.push (w, ← IO.FS.realPath w)
+  for w in extra do
+    if w != "/dev/null" && (← System.FilePath.pathExists w) then
+      ws := ws.push (w, ← IO.FS.realPath w)
   if ws.isEmpty then return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
     if i.path == "-" then none else some i.path
@@ -804,6 +809,62 @@ def stagingPath (out : String) : IO String := do
   let staged := s!".{name}.lean-cc-{pid}.tmp"
   return if dir.isEmpty then staged else (System.FilePath.mk dir / staged).toString
 
+/-- The path `p` stands for, for comparing two names of one file: its
+real path if it exists, else its directory's real path with its file
+name (a file not yet created). -/
+def canonicalPath (p : String) : IO String := do
+  if ← System.FilePath.pathExists p then return (← IO.FS.realPath p).toString
+  let fp := System.FilePath.mk p
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  if ← System.FilePath.pathExists dir then
+    return ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString
+  return p
+
+/-- `a` and `b` name one file: the same canonical path
+(`canonicalPath`), or, both existing, the same device and inode. -/
+def samePath (a b : String) : IO Bool := do
+  if (← canonicalPath a) == (← canonicalPath b) then return true
+  if (← System.FilePath.pathExists a) && (← System.FilePath.pathExists b) then
+    let ids ← fileIds #[a, b]
+    return ids[0]? == ids[1]?
+  return false
+
+/-- A staged link writes nothing at its final destination but by the
+rename after the check (PR 21's fifth review): an auxiliary output of the
+link (a linker map, `-Wl,-Map,OUT`, a dependency file) that is the final
+output `final` would be written before the check, over an existing
+output, and left there when the check fails. The link step's writes are
+those gcc plans (`gccWrites`), the staged image `staged` excepted. -/
+def checkAuxNotFinal (p : Plan) (staged final : String) : IO Unit := do
+  for s in p.steps do
+    let .host "link" "gcc" args _ := s | continue
+    let writes ← match ← gccWrites args with
+      | some (fs, _) => pure fs
+      | none => pure s.writes
+    for w in writes do
+      unless ← samePath w staged do
+        if ← samePath w final then
+          die s!"lean-cc: {final}: the link also writes '{w}' there (an auxiliary linker output aliasing the output); it would be written before the linked-image check, so it is refused"
+
+/-- How a staged link publishes its output `final` (PR 21's fifth
+review): renamed over a regular file or a new name (`.file`), discarded
+after the check for `/dev/null` (`.discard`: the image is staged in the
+private directory, as no file can be renamed over the device), refused
+for any other existing file that is not a regular one (a device, a
+directory, a FIFO: renaming over it would replace it, not write to it). -/
+inductive Publish where
+  | file
+  | discard
+  deriving BEq
+
+def publishMode (final : String) : IO Publish := do
+  unless ← System.FilePath.pathExists final do return .file
+  if (← canonicalPath final) == "/dev/null" then return .discard
+  let md ← System.FilePath.metadata final
+  if md.type == .file then return .file
+  die s!"lean-cc: {final}: not a regular file; a checked link publishes its image by renaming it over the output, so only a regular file, a new name or /dev/null is supported"
+
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
@@ -820,7 +881,11 @@ directory (`stagingPath`), `postLink` checks that file, and only then is
 it renamed to the output: an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
 cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
-link to the output itself. -/
+link to the output itself. The output is a write of the build, checked
+against its inputs (`checkWritesNotInputs`), and no auxiliary output of
+the link may be it (`checkAuxNotFinal`); a link to `/dev/null` is staged
+privately, checked and discarded, and one to another non-regular file is
+refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
     (preflight : IO Unit := pure ()) (postLink : String → String → IO Unit := fun _ _ => pure ())
@@ -841,19 +906,27 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   checkInputsExist o
   -- Without `-o`, gcc links to `a.out`.
   let final := o.output.getD "a.out"
-  let staged ← if stage && o.mode == .link then some <$> stagingPath final else pure none
+  let staging := stage && o.mode == .link
+  let publish ← if staging then publishMode final else pure .file
   let tmp ← mkTempDir
+  let staged ← if !staging then pure none
+    else if publish == .discard then pure (some (tmp ++ "/discarded.out"))
+    else some <$> stagingPath final
   try
     match planBuild o cpp tmp staged with
     | .error e => die e
     | .ok p =>
       preflight
-      checkWritesNotInputs o p
+      -- The final output is written too, by the rename (PR 21's fifth review).
+      checkWritesNotInputs o p (if staging then [final] else [])
+      if let some s := staged then
+        unless publish == .discard do checkAuxNotFinal p s final
       let run : IO Unit := do
         execute ref o (compile o.codegen) p
         if o.mode == .link then
           postLink (staged.getD final) final
-          if let some s := staged then IO.FS.rename s final
+          if let some s := staged then
+            if publish == .discard then IO.FS.removeFile s else IO.FS.rename s final
       let unstage : IO Unit := do
         if let some s := staged then
           if ← System.FilePath.pathExists s then IO.FS.removeFile s
@@ -903,7 +976,7 @@ statically with its own startup code (`freestandingLink`). Any other
 link of C compiled here links the host C library dynamically
 (`hostLink`); the check is mandatory on both, unless the user asks for an
 image outside its scope (`uncheckedReason`). -/
-def isFreestanding (o : Options) : Bool := o.items.contains (.arg "-nostdlib")
+def isFreestanding (o : Options) : Bool := hasDriverFlag o.items "-nostdlib"
 
 /-- The driver's startup code for a freestanding link (a foreign
 component, the environment's): the loader enters at `_start`, which calls
@@ -951,43 +1024,32 @@ def hostLink (o : Options) : Options :=
   { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
 
 /-- The `-z` keywords of the user's link items: the operands of the
-driver's `-z KEYWORD`, and those the linker reads from `-Wl,…` and
-`-Xlinker` (`-z KEYWORD` or `-zKEYWORD`). -/
-def zKeywords (items : Array LinkItem) : List String := Id.run do
-  let mut ks : Array String := #[]
-  let mut pending := false
-  for it in items do
-    match it with
-    | .arg a =>
-      if pending then ks := ks.push a; pending := false
-      else if a == "-z" then pending := true
-    | _ => pending := false
-  let ws := (linkerWords items).map (·.1)
-  let rec go : List String → Array String → Array String
-    | "-z" :: k :: rest, acc => go rest (acc.push k)
-    | w :: rest, acc => go rest (if w.startsWith "-z" && w.length > 2 then acc.push (dropS w 2) else acc)
-    | [], acc => acc
-  return (go ws ks).toList
-
-/-- The words the linker reads from `-Wl,…` and `-Xlinker`, in order. -/
-def ldWords (items : Array LinkItem) : List String := (linkerWords items).map (·.1)
+driver's `-z KEYWORD` (`driverLinkArgs`), then those the linker reads
+from `-Wl,…` and `-Xlinker` (`-z KEYWORD` or `-zKEYWORD`), read with their
+operands (`ldArgs`: in `-Wl,-Map,-z,-z,now` the map is `-z`; PR 21's fifth
+review). -/
+def zKeywords (items : Array LinkItem) : List String :=
+  ((driverLinkArgs items).filterMap fun (a, v) => if a == "-z" then v else none) ++
+    (ldArgs items).filterMap fun a => if a.name? == some "-z" then a.value? else none
 
 /-- A partial (relocatable) link, `-r` (the driver's, or the linker's
-`-r`, `-relocatable` or `--relocatable`): its output is an object, not an
-executable, so it gets no startup code, no C library flags and no
-linked-image check; the image is checked when it is linked into an
-executable (PR 21's fourth review). -/
+`-r`, `-i`, `--relocatable` or `-Ur`, which `parse` also makes the
+driver's): its output is an object, not an executable, so it gets no
+startup code, no C library flags and no linked-image check; the image is
+checked when it is linked into an executable (PR 21's fourth review).
+Both are read with their operands (`hasDriverFlag`, `ldPartialLink`), so
+that `-Wl,-Map,-r` (a map named `-r`) or `-T -r` (a script named `-r`)
+is a link of an executable and checked (PR 21's fifth review). -/
 def isPartialLink (o : Options) : Bool :=
-  o.items.contains (.arg "-r") ||
-    (ldWords o.items).any fun w => w == "-r" || w == "-relocatable" || w == "--relocatable"
+  hasDriverFlag o.items "-r" || ldPartialLink o.items
 
 /-- The effective position independence of a link: the last of the
 driver's `-pie` and `-no-pie` wins (they negate each other in GCC), so
 `-pie -no-pie` is not a PIE. `none` if neither is given. -/
 def effectivePie (items : Array LinkItem) : Option Bool :=
-  items.foldl (fun acc it => match it with
-    | .arg "-pie" => some true
-    | .arg "-no-pie" => some false
+  (driverLinkArgs items).foldl (fun acc it => match it with
+    | ("-pie", none) => some true
+    | ("-no-pie", none) => some false
     | _ => acc) none
 
 /-- The effective binding of a link: the last of the `-z lazy` and
@@ -1013,7 +1075,7 @@ errors), so the build fails rather than passing unchecked. -/
 def uncheckedReason (o : Options) : Option String :=
   let items := (hostLink o).items
   if effectivePie items == some true then some "-pie links a position-independent executable"
-  else if items.contains (.arg "-static") then some "-static links the host C library statically"
+  else if hasDriverFlag items "-static" then some "-static links the host C library statically"
   else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
   else none
 

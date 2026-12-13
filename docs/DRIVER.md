@@ -347,10 +347,34 @@ no rejected image is ever at the output (an existing output is left as
 it was). The check also requires the compiled C units to link as C
 (`C.Linked.WF`: one definition per symbol, compatible declarations
 across units, …; `Driver/CLinkCheck.lean`), so `int a[4]` declared in
-one unit against `int a[1]` defined in another is refused. A partial
+one unit against `int a[1]` defined in another is refused (decided on
+the initialisers' item lengths, so a large tentative array costs no
+memory; PR 21's fifth review). A partial
 link (`-r`) of C produces an object: it gets neither the driver's
 startup code or C library flags nor the check (which runs when the
-object is linked into an executable).
+object is linked into an executable). The link options are read with
+their operands (`Driver.driverLinkArgs`, `Driver.ldArgs`, ld's
+operand-aware table): `-Wl,-Map,-r` is a map named `-r`, not a partial
+link, and is checked. A partial link asked of the linker (`-Wl,-r`,
+`-Wl,-i`, `-Xlinker --relocatable`, `-Wl,-Ur`) is made the driver's
+`-r` too, so that GCC links without its startup files and libraries
+(PR 21's fifth review).
+
+The output is a file the build writes, so it may not be an input, a
+header an input includes among them (`-o defs.h` is refused when a
+compiled source includes `defs.h`); nor may an auxiliary output of the
+link (`-Wl,-Map,OUT`) be the output, which it would overwrite before the
+check. A checked link to `/dev/null` is staged in the private scratch
+directory, checked and discarded; one to another existing file that is
+not a regular file (a device, a FIFO, a directory) is refused, as the
+rename would replace it. A freestanding link calls `main` with no
+arguments (`Driver.startupAsm`), so only `int main(void)` (or `int
+main()`) is accepted there (`CLinkCheck.mainProblem`); with the C
+library, glibc passes the arguments, but the theorems boot only `int
+main(void)` (`C.MainDef`) (PR 21's fifth review). `--check-image
+--c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the
+order of the `--c-unit`s), so a link with one file given twice is
+checked as it was linked.
 
 **Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
 error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),

@@ -41,12 +41,52 @@ theorem declTypeOKB_sound {T : Target} {t : CType} (h : declTypeOKB T t = true) 
     | .array e .incomplete, h => exact ⟨e, rfl, h⟩
   · exact .inl rfl
 
-/-- `initOK`'s condition for one definition, decided. -/
+/-- The number of bytes `initItemBytes` gives for an item, without
+building them: a zero run's length is its count, so a large tentative
+or zero-initialised array costs nothing (PR 21's fifth review). -/
+def itemLen (L : Linked) (u : Nat) : DataItem → Option Nat
+  | .zeros n => some n
+  | .int w v => some (bytesOfInt w v).length
+  | .addr sym _ => (L.resolve u sym).map fun _ => 8
+  | _ => none
+
+theorem itemLen_eq (L : Linked) (u : Nat) (it : DataItem) :
+    itemLen L u it = (initItemBytes L u it).map List.length := by
+  cases it <;> simp only [itemLen, initItemBytes, Option.map_some, List.length_replicate, List.length_map]
+  case addr sym off => cases L.resolve u sym <;> simp
+  all_goals rfl
+
+theorem mapM_itemLen (L : Linked) (u : Nat) :
+    ∀ (l : List DataItem), (l.mapM (itemLen L u)).map List.sum =
+      ((l.mapM (initItemBytes L u)).map List.flatten).map List.length
+  | [] => by simp
+  | it :: l => by
+    have ih := mapM_itemLen L u l
+    rw [List.mapM_cons, List.mapM_cons, itemLen_eq]
+    cases initItemBytes L u it with
+    | none => simp
+    | some bs =>
+      cases h : l.mapM (initItemBytes L u) with
+      | none =>
+        rw [h] at ih
+        cases h' : l.mapM (itemLen L u) with
+        | none => simp [h']
+        | some ns => rw [h'] at ih; simp at ih
+      | some bss =>
+        rw [h] at ih
+        cases h' : l.mapM (itemLen L u) with
+        | none => rw [h'] at ih; simp at ih
+        | some ns => rw [h'] at ih; simp at ih; simp [ih]
+
+/-- `initOK`'s condition for one definition, decided by the items'
+lengths (`itemLen`), in time linear in the number of items, not in the
+object's size: a tentative definition's zeros and an initialiser's zero
+runs are not expanded (PR 21's fifth review). -/
 def initOKB (L : Linked) (d : Nat × GlobalVar) : Bool :=
   match sizeOf L.target d.2.type.ty with
-  | some n => match initBytes L d.1 d.2 n with
-    | some bs => bs.length == n
-    | none => false
+  | some n => match d.2.init with
+    | some i => (i.flat.toList.mapM (itemLen L d.1)).map List.sum == some n
+    | none => true
   | none => true
 
 theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = true) :
@@ -55,9 +95,20 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
   unfold initOKB at h
   rw [hn] at h
   simp only at h
-  cases hb : initBytes L d.1 d.2 n with
-  | none => rw [hb] at h; cases h
-  | some bs => rw [hb] at h; exact ⟨bs, rfl, by simpa using h⟩
+  unfold initBytes
+  cases hi : d.2.init with
+  | none => exact ⟨List.replicate n (.int 0), by simp, List.length_replicate⟩
+  | some i =>
+    rw [hi] at h
+    simp only at h
+    have e := mapM_itemLen L d.1 i.flat.toList
+    have h' : (i.flat.toList.mapM (itemLen L d.1)).map List.sum = some n := by simpa using h
+    rw [h'] at e
+    cases hb : (i.flat.toList.mapM (initItemBytes L d.1)).map List.flatten with
+    | none => rw [hb] at e; cases e
+    | some bs =>
+      rw [hb] at e
+      exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
 /-- The conditions of `C.Linked.WF` on one symbol, decided. -/
 def symOK (L : Linked) (s : Sym) : Bool :=
@@ -145,5 +196,17 @@ def problem (progs : List Program) : Option String :=
   else match L.syms.find? (!symOK L ·) with
     | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none => some "C.Linked.WF fails"
+
+/-- Why the units' `main` is not `int main(void)` (or `int main()`), the
+form `C.MainDef` boots and `Open.mainEntry` calls, if a unit defines a
+`main` of another form: the freestanding startup (`Driver.startupAsm`)
+calls `main` with no arguments, so a `main(int argc, char **argv)` would
+read whatever the argument registers hold (PR 21's fifth review). -/
+def mainProblem (progs : List Program) : Option String :=
+  let mains := progs.flatMap fun P => P.functions.toList.filterMap fun f =>
+    if f.symbol == "main" then f.body.map (f, ·) else none
+  match mains.find? fun (d, body) => !(body.params.isEmpty && d.type.ret.ty == .int .int && !d.type.variadic) with
+  | some _ => some "a freestanding link (-nostdlib) calls 'main' with no arguments (the driver's startup code), so only 'int main(void)' is supported there"
+  | none => none
 
 end Driver.CLinkCheck

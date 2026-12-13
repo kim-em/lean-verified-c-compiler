@@ -79,15 +79,18 @@ def compileProgram (path tag : String) (p : CFrontend.Ast.Program) : Except Stri
 pipeline, with the elaborated source, or say why it cannot be. `o` are
 the driver options whose frontend options (`frontendOptions`: `-D`, `-U`,
 `-I`, `-include`, `-std`, …) the unit is elaborated with: the standalone
-check replays those the unit was compiled with (PR 21's fourth review). -/
-def compileCSrc (path : String) (o : Options := {}) :
+check replays those the unit was compiled with (PR 21's fourth review).
+`used` are the tags of the units compiled before it in the invocation
+being replayed: the tag is `uniqueTag used` of the resolved path, as the
+driver gives it (PR 21's fifth review: one file given twice). -/
+def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj)) := do
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
   match ← frontendSlice1 fo path with
   | .error e => return .error e
-  | .ok p => return (compileProgram path (tagOf (← canonical path)) p).map (p, ·)
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, or say why it cannot be. -/

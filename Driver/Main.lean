@@ -210,6 +210,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       (postLink := fun path out => do
         let us := (← units.get).toList
         if us.isEmpty || !exe then return
+        -- The freestanding startup calls `main` with no arguments: only
+        -- `int main(void)` (PR 21's fifth review).
+        if free then
+          if let some e := CLinkCheck.mainProblem (us.map (·.prog)) then die s!"lean-cc: {out}: {e}"
         match unchecked with
         | some why => IO.eprintln (uncheckedNote out why)
         | none =>

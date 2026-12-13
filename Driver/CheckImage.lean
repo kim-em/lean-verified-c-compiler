@@ -219,7 +219,7 @@ def main (args : List String) : IO UInt32 := do
   let mut start : Option String := some defaultStart
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
-  let mut srcs : Array (String × CFrontend.Ast.Program) := #[]
+  let mut srcs : Array (CFrontend.Ast.Program × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
@@ -256,9 +256,14 @@ def main (args : List String) : IO UInt32 := do
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
+    -- The units' tags as the driver allocates them for one invocation
+    -- (`CUnit.uniqueTag`, in order), so that a file given twice is
+    -- replayed at the anchors it was linked with (PR 21's fifth review).
+    let mut used : List String := []
     for v in cUnits do
-      match ← CUnit.compileCSrc v o with
-      | .ok (p, ob) => units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (← CUnit.canonical v, p)
+      match ← CUnit.compileCSrc v o used with
+      | .ok (p, ob) =>
+        units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e
   match image, emit with
   | some path, none =>
@@ -267,7 +272,7 @@ def main (args : List String) : IO UInt32 := do
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
-    let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfC srcs.toList)
+    let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
     let ps ← if loaderOnly then
         pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
       -- With C units only, their source interface is checked too (the
@@ -277,7 +282,7 @@ def main (args : List String) : IO UInt32 := do
       else do
         -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
         let wf := if registryUnits then [] else
-          ((CLinkCheck.problem (srcs.toList.map (·.2))).map (s!"the C units do not link: " ++ ·)).toList
+          ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList foreign.toList envRet start objdump ifc))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"

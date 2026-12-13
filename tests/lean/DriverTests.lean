@@ -325,6 +325,35 @@ theorem effective_link_options : True := by
     (ok ["a.c"]).map isPartialLink) (false, some true, some true, some false)
   trivial
 
+/-- The link options are read with their operands (PR 21's fifth
+review): `-Wl,-Map,-r` is a map named `-r` and `-T -r` a script named
+`-r`, so neither is a partial link; a map named `-z` takes the `-z`, so
+the `lazy` after it is no keyword. A partial link forwarded to the linker
+(`-Wl,-r`, `-Xlinker --relocatable`, `-Wl,-Ur`) is the driver's `-r`
+too, so that GCC links in its partial-link mode. -/
+def driverR (args : List String) : Option Bool := (ok args).map (hasDriverFlag ·.items "-r")
+
+theorem link_operands : True := by
+  run_tac expectEq ((ok ["-Wl,-Map,-r", "a.c"]).map isPartialLink, (ok ["-T", "-r", "a.c"]).map isPartialLink,
+    (ok ["-Xlinker", "-Map", "-Xlinker", "-r", "a.c"]).map isPartialLink) (some false, some false, some false)
+  run_tac expectEq (unchecked ["-Wl,-Map,-z,-Wl,lazy", "a.c"], unchecked ["-Wl,-zlazy", "a.c"]) (false, true)
+  run_tac expectEq (driverR ["-Wl,-r", "a.c"], driverR ["-Xlinker", "--relocatable", "a.c"], driverR ["-Wl,-Ur", "a.c"],
+    driverR ["-Wl,-Map,-r", "a.c"], driverR ["a.c"]) (some true, some true, some true, some false, some false)
+  run_tac expectEq ((ok ["-Wl,-r", "a.c"]).map isPartialLink) (some true)
+  trivial
+
+/-- The freestanding startup calls `main` with no arguments
+(`CLinkCheck.mainProblem`, PR 21's fifth review): `int main(void)` and
+`int main()` pass, a `main` with parameters does not. -/
+def mainProblems : Option (List Bool) :=
+  ["int main(void) { return 0; }", "int main() { return 0; }", "int main(int argc, int **argv) { return argc; }",
+   "int f(int x) { return x; }"].mapM fun src =>
+    (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p => (CLinkCheck.mainProblem [p]).isSome
+
+theorem freestanding_main : True := by
+  run_tac expectEq mainProblems (some [false, false, true, false])
+  trivial
+
 /-- The link of C compiled here with the host C library (`hostLink`): a
 non-PIE executable with eager binding and its relocations kept, the
 driver's arguments before the user's so that the user's (`-pie`,
@@ -413,4 +442,22 @@ def linkProblems : Option (Bool × Bool) := do
 
 theorem c_units_link : True := by
   run_tac expectEq linkProblems (some (true, false))
+  trivial
+
+/-- The gate's initialiser check (`CLinkCheck.initOKB`) counts the
+items' lengths (`itemLen`), without expanding zero runs (PR 21's fifth
+review): a 2 GiB tentative array is checked in time linear in its items
+(none; expanded, as `C.initBytes` does, it would take a list cell per
+byte), as is a 4 KiB array with one initialised element; an
+initialiser one byte short of its object (its zero run shortened by
+hand) is refused. -/
+def bigInitProblems : Option (Bool × Bool × Bool) := do
+  let big ← (VerifiedCC.IR.Lc.LowerTests.parse "int big[536870912]; int main(void) { return big[0]; }").toOption
+  let one ← (VerifiedCC.IR.Lc.LowerTests.parse "int one[1024] = {1}; int main(void) { return one[0]; }").toOption
+  let short := { one with globals := one.globals.map fun g => { g with init := g.init.map fun i =>
+    { i with flat := i.flat.map fun | .zeros n => .zeros (n - 1) | it => it } } }
+  pure ((CLinkCheck.problem [big]).isSome, (CLinkCheck.problem [one]).isSome, (CLinkCheck.problem [short]).isSome)
+
+theorem init_lengths_linear : True := by
+  run_tac expectEq bigInitProblems (some (false, false, true))
   trivial

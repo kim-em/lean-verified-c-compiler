@@ -190,6 +190,67 @@ printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > 
 "$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" 2>/dev/null \
   && fail "--check-image without -DVAL=2 must reject the unit compiled with it" || pass "--check-image without the unit's -DVAL=2 rejects it"
 
+# --- PR 21's fifth review: the delivery path.
+r5="$out/r5"; mkdir -p "$r5"
+#     A linker option's operand that looks like -r (a map named -r) is no
+#     partial link: the image is an executable and checked (the check
+#     fails without objdump, so it ran).
+if (cd "$r5" && VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check -Wl,-Map,-r "$fx/a.c" "$fx/b.c" -o mapr 2>"$r5/err"); then
+  fail "delivery: -Wl,-Map,-r skipped the linked-image check"
+else pass "delivery: -Wl,-Map,-r (a map named -r) is checked, not taken for a partial link"; fi
+(cd "$r5" && "$cc" -fvcc-require-image-check -Wl,-Map,-r "$fx/a.c" "$fx/b.c" -o mapr 2>"$r5/err") \
+  && readelf -h "$r5/mapr" | grep -q "Type: *EXEC" && [ -s "$r5/-r" ] \
+  && check_run "delivery: -Wl,-Map,-r links a checked executable and writes the map" "$r5/mapr" \
+  || fail "delivery: -Wl,-Map,-r: $(head -3 "$r5/err")"
+#     Forwarded partial links are GCC's -r (no startup files, no -lc).
+for flags in "-Wl,-r" "-Xlinker --relocatable"; do
+  # shellcheck disable=SC2086
+  "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r5/part.o" 2>"$r5/err" && readelf -h "$r5/part.o" | grep -q "Type: *REL" \
+    && pass "delivery: '$flags' is a partial link (a relocatable object)" || fail "delivery: '$flags': $(head -3 "$r5/err")"
+done
+#     The published output is a write too: -o naming a header a compiled
+#     source includes (a transitive input) is refused, the header kept.
+printf '#define V 3\n' > "$r5/defs.h"; printf '#include "defs.h"\nint main(void) { return V; }\n' > "$r5/u.c"
+if (cd "$r5" && "$cc" -fvcc-require-image-check u.c -o defs.h 2>"$r5/err"); then fail "delivery: -o defs.h overwrote an included header"
+elif grep -q "would be overwritten" "$r5/err" && grep -q "define V 3" "$r5/defs.h"; then pass "delivery: -o naming an included header is refused, the header kept"
+else fail "delivery: -o defs.h: $(head -3 "$r5/err")"; fi
+#     An auxiliary linker output at the final destination is refused
+#     before the link, leaving the existing output as it was.
+echo old > "$r5/keep"
+if "$cc" -Wl,-Map,"$r5/keep" "$fx/a.c" "$fx/b.c" -o "$r5/keep" 2>"$r5/err"; then fail "delivery: a map at the output path must be refused"
+elif grep -q "auxiliary linker output" "$r5/err" && [ "$(cat "$r5/keep")" == old ]; then pass "delivery: a linker map aliasing the output is refused, the output kept"
+else fail "delivery: map at the output: $(head -3 "$r5/err")"; fi
+#     /dev/null: the image is checked in a private file and discarded;
+#     another non-regular destination is refused.
+"$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o /dev/null 2>"$r5/err" && [ -c /dev/null ] \
+  && pass "delivery: a checked link to /dev/null is checked and discarded" || fail "delivery: -o /dev/null: $(head -3 "$r5/err")"
+VCC_OBJDUMP=/nonexistent/objdump "$cc" "$fx/a.c" "$fx/b.c" -o /dev/null 2>/dev/null \
+  && fail "delivery: the check of a link to /dev/null must run" || pass "delivery: a link to /dev/null is still checked (fails without objdump)"
+rm -f "$r5/fifo"; mkfifo "$r5/fifo"
+"$cc" "$fx/a.c" "$fx/b.c" -o "$r5/fifo" 2>"$r5/err" && fail "delivery: a FIFO destination must be refused" \
+  || { grep -q "not a regular file" "$r5/err" && [ -p "$r5/fifo" ] && pass "delivery: a non-regular destination (a FIFO) is refused" \
+       || fail "delivery: FIFO: $(head -3 "$r5/err")"; }
+#     The freestanding startup calls main with no arguments.
+printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
+"$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
+  || { grep -q "only 'int main(void)' is supported" "$r5/err" && [ ! -e "$r5/argm" ] && pass "freestanding: a main with parameters is refused" \
+       || fail "freestanding: main(int, int **): $(head -3 "$r5/err")"; }
+#     The standalone check replays the driver's unit tags: a static-only
+#     unit given twice.
+printf 'static int k(void) { return 1; }\n' > "$r5/st.c"
+printf 'int main(void) { return 5; }\n' > "$r5/sm.c"
+"$cc" -nostdlib -fvcc-require-image-check "$r5/st.c" "$r5/st.c" "$r5/sm.c" -o "$r5/st2" 2>"$r5/err" \
+  && "$cc" --check-image="$r5/st2" --c-unit="$r5/st.c" --c-unit="$r5/st.c" --c-unit="$r5/sm.c" 2>"$r5/err" \
+  && pass "--check-image --c-unit: a unit given twice is replayed with the driver's distinct tags" \
+  || fail "--check-image: a unit given twice: $(head -3 "$r5/err")"
+#     A large tentative array: the C-link gate does not expand its zeros.
+printf 'int big[16777216];\nint main(void) { return big[5]; }\n' > "$r5/big.c"
+if [ -x /usr/bin/time ]; then
+  /usr/bin/time -f "%M" -o "$r5/rss" "$cc" -fvcc-require-image-check "$r5/big.c" -o "$r5/big" 2>"$r5/err" \
+    && [ "$(cat "$r5/rss")" -lt 400000 ] && pass "delivery: a 64 MiB tentative array is checked in bounded memory ($(cat "$r5/rss") KB)" \
+    || fail "delivery: 64 MiB tentative array: rss $(cat "$r5/rss" 2>/dev/null) KB: $(head -3 "$r5/err")"
+fi
+
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by
 #     gcc), with the C library and freestanding (the check required on

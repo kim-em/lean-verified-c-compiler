@@ -339,7 +339,8 @@ its boundary assumes of the other code in the process:
   decidable checks of the linked program; an image failing them is
   undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
   linked-image check establishes both for C units (`lean-cc --check-image
-  --c-unit`, which carries their source interface, `CUnit.ifaceOfC`, to
+  --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
+  with the driver's unit tags replayed (`CUnit.uniqueTag`), to
   `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review;
   and the driver's own check after a link of C it compiled,
   `CUnit.ifaceOfTagged` with the invocation's unit tags);
@@ -694,9 +695,14 @@ it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
-`ld` links, is refused. A partial link (`-r`, `Driver.isPartialLink`)
+`ld` links, is refused. A partial link (`-r`, `Driver.isPartialLink`, decided on
+the link options read with their operands, so that `-Wl,-Map,-r` is not
+one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
-check, which runs when the object is linked into an executable.
+check, which runs when the object is linked into an executable. The
+output is checked against the build's inputs (headers included), no
+auxiliary linker output may alias it, and a link to `/dev/null` is
+checked in a private file and discarded (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **PIE** (the

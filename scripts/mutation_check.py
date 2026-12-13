@@ -4146,7 +4146,7 @@ MUTATIONS += [
     dict(id="r4-partial-link",
          what="isPartialLink: -r is not a partial link (it gets startup code and the executable check)",
          file="Driver/Build.lean",
-         hunks=[('o.items.contains (.arg "-r") ||', 'false ||')],
+         hunks=[('  hasDriverFlag o.items "-r" || ldPartialLink', '  false || ldPartialLink')],
          test=(DTESTS, "effective_link_options")),
     dict(id="r4-frontend-args",
          what="CheckImage.frontendArg: -D is not replayed for --c-unit (a unit compiled with -DVAL=2 is checked with VAL=1)",
@@ -4198,6 +4198,37 @@ MUTATIONS += [
          hunks=[("      f.loads.any (fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi)",
                  "      f.loads.any (fun s => false && lo < s.vaddr + s.memsz && s.vaddr < hi)")],
          test=(ELFTESTS, "dyn_relro_code")),
+]
+
+
+# PR 21's fifth review (lane R5): the driver reads the link options with
+# their operands, makes a forwarded partial link the driver's -r, and boots
+# only int main(void) on the freestanding startup path. (CLinkCheck's
+# length-based initOKB is proved sound, initOKB_sound, so a mutant of it
+# fails that proof first.)
+MUTATIONS += [
+    dict(id="r5-partial-raw",
+         what="isPartialLink: the forwarded words are read without operands (-Wl,-Map,-r taken for -r, left unchecked)",
+         file="Driver/Build.lean",
+         hunks=[("  hasDriverFlag o.items \"-r\" || ldPartialLink o.items\n",
+                 "  hasDriverFlag o.items \"-r\" || (linkerWords o.items).any (ldRelocatable.contains ·.1)\n")],
+         test=(DTESTS, "link_operands")),
+    dict(id="r5-driver-operand",
+         what="driverLinkArgs: -T takes no operand (-T -r taken for the driver's -r)",
+         file="Driver/Args.lean",
+         hunks=[('      if a == "-Xlinker" || a == "-T" || a == "-u" || a == "-z" then pending := some a\n      else out := out.push (a, none)',
+                 '      if a == "-Xlinker" || a == "-u" || a == "-z" then pending := some a\n      else out := out.push (a, none)')],
+         test=(DTESTS, "link_operands")),
+    dict(id="r5-partial-normalise",
+         what="parse: a forwarded partial link (-Wl,-r) is not made the driver's -r (GCC links startup files and -lc)",
+         file="Driver/Args.lean",
+         hunks=[('    return { o with items := o.items.push (.arg "-r") }\n', '    return o\n')],
+         test=(DTESTS, "link_operands")),
+    dict(id="r5-main-params",
+         what="CLinkCheck.mainProblem: a main with parameters passes on the freestanding path",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("!(body.params.isEmpty && d.type.ret.ty", "!(true && d.type.ret.ty")],
+         test=(DTESTS, "freestanding_main")),
 ]
 
 def module_of(path):
