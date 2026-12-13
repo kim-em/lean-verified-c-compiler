@@ -209,12 +209,27 @@ C17 6.9p3; integration round 3). -/
 #guard ids? "static int f(void); static int f(void) { return 0; } int g(void) { return f(); }" == some []
 #guard ids? "int f(void); int g(void) { return 1; }" == some []
 
+-- A static forward declaration, a use, then the definition: the frontend
+-- gives one function with its body (tests/slice1/accept/staticfwd.c).
+#guard ids? "static int g(void); int f(void) { return g(); } static int g(void) { return 1; }" == some []
+#guard (elab? "static int g(void); int f(void) { return g(); } static int g(void) { return 1; }").map
+  (fun p => (p.functions.toList.filter (·.symbol == "g")).map (·.body.isSome)) == some [true]
+
 /-- A static prototype without its definition. -/
 private def staticProto : FunctionDecl :=
   { mkFn "s" "t.c" .internal [] #[] ret0 with body := none, definition := .none }
 
 theorem static_undefined_rejected :
     idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] ret0])) = ["slice1.static"] := by
+  decide +kernel
+
+/-- A static function without a body whose `definition` field claims one
+(an AST the frontend never gives, but which the AST type admits): no
+symbol is emitted for it, so it is rejected like a prototype (lane T,
+totality: emission's `callResolved` has no label to call). -/
+theorem static_bodyless_rejected :
+    idsOf (check (unit #[{ staticProto with definition := .external },
+      mkFn "f" "t.c" .external [] #[] (retCall "s")])) = ["slice1.static"] := by
   decide +kernel
 
 theorem static_defined_accepted :

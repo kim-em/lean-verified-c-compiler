@@ -534,7 +534,7 @@ declaration per symbol, with the body of its definition if any, so a
 prototype followed by its definition is one defined function; a header
 definition `prune` removes takes its prototype with it. -/
 def checkStaticDecl (f : FunctionDecl) : Result :=
-  if f.linkage == .internal && f.body.isNone && f.definition == .none then
+  if f.linkage == .internal && f.body.isNone then
     reject "slice1.static" f.loc
       s!"the function '{f.name}' is declared static and never defined (C17 6.9p3), outside the first slice"
   else ok

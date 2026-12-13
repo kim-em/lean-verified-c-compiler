@@ -3407,7 +3407,7 @@ MUTATIONS += [
     dict(id="s1-static-decl",
          what="Slice1.checkStaticDecl: a static function declared and never defined is accepted",
          file=SLICE1,
-         hunks=[("  if f.linkage == .internal && f.body.isNone && f.definition == .none then",
+         hunks=[("  if f.linkage == .internal && f.body.isNone then",
                  "  if false then")],
          test=(SLICE1_TESTS, "static_undefined_rejected")),
 ]
@@ -3657,6 +3657,17 @@ MUTATIONS += [
          hunks=[("dirs := s.dirs, align := s.align }", "dirs := s.dirs }")],
          test=("tests/lean/DriverTests.lean", "unitOfObj_align")),
 ]
+# Lane T (totality): a static function without a body is rejected whatever
+# its `definition` field says (Slice1.checkStaticDecl).
+MUTATIONS += [
+    dict(id="s1-static-bodyless",
+         what="Slice1.checkStaticDecl: a static function without a body whose definition field claims one is accepted",
+         file=SLICE1,
+         hunks=[("  if f.linkage == .internal && f.body.isNone then",
+                 "  if f.linkage == .internal && f.body.isNone && f.definition == .none then")],
+         test=(SLICE1_TESTS, "static_bodyless_rejected")),
+]
+
 
 
 def module_of(path):
