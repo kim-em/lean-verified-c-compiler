@@ -419,11 +419,25 @@ inductive FStep : FState → Option C.Event → FState → Prop
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' →
       FStep (.run a [] (.ret v) stk m) (some (.retOut (r.map FVal.abi))) (.wait stk m' a.callerSp a.heap)
+  /-- A `ret none` of a non-`void` function (it reached the end of its
+  body, or ran `return;`) returns bits of the function's type that mean
+  nothing, any of them: the source returns `.void`, which only a use by
+  the caller makes undefined (C11 6.9.1p12; `Cfg.ToAbiRet.missing`). Into
+  a caller of the units ... -/
+  | retInternalMissing {a t x stk m m' c dst rest term temps} : a.fn.sig.ret = some t →
+      FrameMem a.sp a.base m m' → setDst c.temps dst (some ⟨t, x⟩) = some temps →
+      FStep (.run a [] (.ret none) (.internal c dst rest term :: stk) m) none
+        (.run { c with temps, heap := a.heap } rest term stk m')
+  /-- ... and to the environment. -/
+  | retOutMissing {a t x stk m m'} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
+      FStep (.run a [] (.ret none) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)))) (.wait stk m' a.callerSp a.heap)
   /-- A return whose value is undefined or not of the function's type. -/
   | retWrong {a v stk m} :
       (¬ ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
         (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
           (setDst c.temps dst r).isSome) →
+      (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
+          (setDst c.temps dst (some ⟨t, x⟩)).isSome) →
       FStep (.run a [] (.ret v) stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns. -/

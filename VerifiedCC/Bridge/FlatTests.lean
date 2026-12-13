@@ -359,4 +359,17 @@ address. -/
 theorem heap_records : heapAfter [] [.alloc 0x8000 16, .alloc 0x9000 8, .free 0x8000] = [(0x9000, 0x9008)] := by
   decide
 
+/-- A `return;` in `h`, which returns `int`, gives the environment any
+bits (C11 6.9.1p12; the source's `Cfg.ToAbiRet.missing`), and is not
+undefined. -/
+theorem ret_missing_any :
+    (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7))))
+      (.wait [] m1 0x20000 []) :=
+  FStep.retOutMissing (a := hAct) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _)
+
+theorem ret_missing_not_wrong : ¬ (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) none .wrong := by
+  intro h
+  cases h with
+  | retWrong _ h2 => exact h2 ⟨.cint, 0, rfl, rfl, fun _ _ _ _ _ h => nomatch h⟩
+
 end VerifiedCC.Bridge.FlatTests

@@ -199,7 +199,7 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn "inc" [.mk 32 5] [], 
     Step.exec (a := enter 0 incF fr 0x400 0x400 ρin []) rfl
   have h3 : L.step (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } []
       (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 6)))) (.wait [] mem0 0x400 []) :=
-    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)
+    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)
   exact .step h1 (.step h2 (.step h3 (.refl _)))
 
 /-- A call in with a 64-bit argument for the 32-bit parameter breaks
@@ -278,11 +278,19 @@ theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x30
   rw [a1] at a2
   simp [memH', memH] at a2
 
-/-- A return to the environment hands it the live allocations. -/
+/-- A return to the environment hands it the live allocations (here a
+`return;` of `inc`, which returns `int`: any bits, C11 6.9.1p12). -/
 theorem retOut_heap :
-    L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret none) [] mem0) (some (.retOut none))
-      (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
-  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+    L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret none) [] mem0)
+      (some (.retOut (some (.mk 32 7)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+
+/-- ... and never returns no value for a non-`void` function. -/
+theorem retOut_missing_some (s : State) :
+    ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none)) s := by
+  intro h
+  cases h with
+  | retOut _ hv _ => exact absurd (hv rfl) (by decide)
 
 /-- `deep`'s frame of `0x2F8` bytes, below the aligned stack pointer
 `0x3E0` of `inc`'s... here: called in at `0x400`, `deep` runs at

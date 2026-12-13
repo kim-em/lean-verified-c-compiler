@@ -508,11 +508,20 @@ inductive Step : State → Option C.Event → State → Prop
       ResultIn c.regs ρ ret (v.map fun (w, r) => .mk w.n (low w (a.regs r))) →
       Step (.run a [] (.ret v) (.internal c ret is t :: stk) m) none
         (.run { c with regs := ρ, heap := a.heap } is t stk m')
-  /-- Return to the environment. -/
+  /-- Return to the environment, with the value of the register, if
+  any, ... -/
   | retOut {a v stk m m'} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      FrameMem a.sp a.base m m' →
+      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' →
       Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r)))))
         (.wait stk m' a.outSP a.heap)
+  /-- ... or, for a `ret none` of a non-`void` function (it reached the
+  end of its body, or ran `return;`), with bits of the function's type
+  that mean nothing, any of them (C11 6.9.1p12: only the caller's use of
+  the value is undefined). Into a caller of the units (`retInt`), the
+  destination register likewise receives any bits. -/
+  | retOutMissing {a t y stk m m'} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
+      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
+      Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)))) (.wait stk m' a.outSP a.heap)
   -- The environment.
   /-- The pending external call returns, after the environment's use of
   the free stack and its operations. -/

@@ -113,7 +113,8 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
-  exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)) (.refl _)
+  exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
+    (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)) (.refl _)
 
 /-! ### Tile choices -/
 

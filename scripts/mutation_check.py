@@ -1858,6 +1858,32 @@ MUTATIONS += [
          test=(FLAT_TESTS, "output_read_reserved_bad")),
 ]
 
+# --- Milestone 3, lane D2: a `ret none` of a non-void function returns any bits (flat, Mx) ---
+MUTATIONS += [
+    dict(id="flat-ret-missing-wrong",
+         what="Flat.FStep.retWrong: a `ret none` of a non-void function is undefined",
+         file="VerifiedCC/IR/Cfg/Flat.lean",
+         hunks=[("      (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →\n"
+                 "          (setDst c.temps dst (some ⟨t, x⟩)).isSome) →\n", "")],
+         test=(FLAT_TESTS, "ret_missing_not_wrong")),
+    dict(id="flat-ret-missing-zero",
+         what="Flat.FStep.retOutMissing: a `ret none` of a non-void function returns 0",
+         file="VerifiedCC/IR/Cfg/Flat.lean",
+         hunks=[("(some (.retOut (some (FVal.abi ⟨t, x⟩))))", "(some (.retOut (some (FVal.abi ⟨t, x &&& 0⟩))))")],
+         test=(FLAT_TESTS, "ret_missing_any")),
+    dict(id="mx-ret-missing-none",
+         what="Mx.Step.retOut: a `ret none` of a non-void function returns no value",
+         file=MX_SEM,
+         hunks=[("      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' →",
+                 "      True → FrameMem a.sp a.base m m' →")],
+         test=(MX_TESTS, "retOut_missing_some")),
+    dict(id="mx-ret-missing-zero",
+         what="Mx.Step.retOutMissing: a `ret none` of a non-void function returns 0",
+         file=MX_SEM,
+         hunks=[("(some (.retOut (some (.mk (width t).n y))))", "(some (.retOut (some (.mk (width t).n (y &&& 0)))))")],
+         test=(MX_TESTS, "retOut_heap")),
+]
+
 
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
