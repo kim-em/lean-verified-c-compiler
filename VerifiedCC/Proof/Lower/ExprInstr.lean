@@ -389,6 +389,72 @@ theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t}
 
 end Ite
 
+/-! ### The typing facts of runtime expressions are kept by C's steps -/
+
+/-- A redex step keeps `TR`: the operands of an unfolded node are typed
+(`srcT_kids`), and so are the operands a sequenced operator evaluates
+later (`srcT_seqRest`). -/
+theorem red_TR {Y : Typed1.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TR Y r) : TR Y r' := by
+  cases h with
+  | @unfold n ty cat loc es _ hk =>
+    have hs := tr_src hr
+    exact .op ⟨cat, loc, hs⟩ fun k hk' => by
+      obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
+      exact .src (srcT_kids hs hk e he)
+  | logAndL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    split
+    · exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
+    · exact .val
+  | logOrL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    split
+    · exact .val
+    · exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
+  | @condL c t e _ _ _ _ b _ =>
+    obtain ⟨⟨c', l, hs⟩, -⟩ := tr_op hr
+    exact .seqd ⟨c', l, hs⟩ (.src (srcT_seqRest hs _ (by cases b <;> simp [Progress.seqRest])))
+  | commaL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
+  | localVar | globalVar | deref => exact .loc
+  | intConst | load | arrayDecay | funDecay | conv | unary | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
+
+/-- `TR` of an expression gives it of the redex at a position, and back
+for the expression with the redex replaced by one with `TR`. -/
+theorem plug_TR {Y : Typed1.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TR Y e) :
+    TR Y r ∧ (TR Y r' → TR Y e') := by
+  induction h with
+  | here => exact ⟨he, id⟩
+  | kid hk _ ih =>
+    cases he with
+    | op hn hkids =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' => .op hn fun x hx => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h'
+  | seqd _ ih =>
+    cases he with
+    | seqd hn hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
+
+/-- **C's redex steps keep `TR`.** -/
+theorem RStep.tr {Y : Typed1.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
+    TR Y k' := by
+  obtain ⟨r, r', hp, hr⟩ := h
+  obtain ⟨h₁, h₂⟩ := plug_TR hp hk
+  exact h₂ (red_TR hr h₁)
+
+theorem RStar.tr {Y : Typed1.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m') (hk : TR Y k) :
+    TR Y k' := by
+  induction h with
+  | refl => exact hk
+  | step hs _ ih => exact ih (RStep.tr hs hk)
+
 end
 
 end VerifiedCC.Proof.Lower
