@@ -10,7 +10,7 @@ import VerifiedCC.Backend.X64.Mx.Sem
 `execs` runs a list of instructions other than calls, as `Mx.Step.exec`
 does one at a time; `execs_star` turns a successful run into silent
 `Mx.lts` steps, `execs_wrong_star` a run that reaches undefined behaviour
-into silent steps to `wrong`. Lemmas about widths (`low_writeW`, ...)
+into silent steps to `wrong`. Lemmas about widths (`Regs.setW_same`, ...)
 used by the tile proofs.
 
 Owner: lane D.
@@ -85,21 +85,8 @@ end Exec
 theorem setWidth_setWidth_64 {n : Nat} (h : n ≤ 64) (v : BitVec n) : (v.setWidth 64).setWidth n = v := by
   rw [BitVec.setWidth_setWidth_of_le _ h, BitVec.setWidth_eq]
 
-theorem setWidth_merge {n : Nat} (h : n ≤ 64) (old : BitVec 64) (v : BitVec n) :
-    ((old &&& ~~~ (BitVec.allOnes n).setWidth 64) ||| v.setWidth 64).setWidth n = v := by
-  ext i hi
-  have : i < 64 := by omega
-  simp [BitVec.getElem_setWidth, hi, this, BitVec.getLsbD_eq_getElem]
-
-theorem low_writeW (w : Bits) (old : BitVec 64) (v : BitVec w.n) : low w (writeW w old v) = v := by
-  cases w
-  · exact setWidth_merge (by decide) old v
-  · exact setWidth_merge (by decide) old v
-  · exact setWidth_setWidth_64 (by decide) v
-  · exact setWidth_setWidth_64 (by decide) v
-
 theorem Regs.setW_same (ρ : Regs) (w : Bits) (r : VReg) (v : BitVec w.n) : low w (ρ.setW w r v r) = v := by
-  simp [Regs.setW, Regs.set, low_writeW]
+  simp only [Regs.setW, Regs.set, ↓reduceIte, low]; exact setWidth_setWidth_64 (by cases w <;> decide) v
 
 theorem Regs.setW_other (ρ : Regs) (w : Bits) {r r' : VReg} (v : BitVec w.n) (h : r' ≠ r) :
     ρ.setW w r v r' = ρ r' := by

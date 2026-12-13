@@ -24,10 +24,11 @@ pointer, or the environment's stack pointer at a call in), its frame
 of virtual registers holding 64-bit values. Flags are not state (D4).
 
 **Widths.** An instruction at width `w` reads the low `w` bits of its
-register operands, and writes its destination as x86-64 does: a 64-bit
-write replaces the register, a 32-bit write zero-extends, an 8- or
-16-bit write keeps the other bits (`writeW`). Selection's relation is
-about the low bits only.
+register operands, and writes its destination zero-extended to 64 bits
+(`Regs.setW`): as x86-64 does for 32- and 64-bit writes, and as emission
+makes 8- and 16-bit writes (it zero-extends every result from its
+width), so that its relation to the machine is not width-indexed.
+Selection's relation is about the low bits only.
 
 **What is undefined (`wrong`).** A program access to a byte that is not
 mapped, or that is reserved for the code generator (`Act.reserved`: the
@@ -82,16 +83,8 @@ def Regs.set (ρ : Regs) (r : VReg) (v : BitVec 64) : Regs := fun r' => if r' = 
 /-- The low `w` bits of a 64-bit value. -/
 def low (w : Bits) (v : BitVec 64) : BitVec w.n := v.setWidth w.n
 
-/-- The new value of a 64-bit register after writing `v` at width `w`
-(x86-64: 32-bit writes zero-extend, 8- and 16-bit writes keep the other
-bits). -/
-def writeW (w : Bits) (old : BitVec 64) (v : BitVec w.n) : BitVec 64 :=
-  match w with
-  | .b64 | .b32 => v.setWidth 64
-  | .b8 | .b16 => (old &&& ~~~ (BitVec.allOnes w.n).setWidth 64) ||| v.setWidth 64
-
-/-- Write register `r` at width `w`. -/
-def Regs.setW (ρ : Regs) (w : Bits) (r : VReg) (v : BitVec w.n) : Regs := ρ.set r (writeW w (ρ r) v)
+/-- Write register `r` at width `w`: the value zero-extended to 64 bits. -/
+def Regs.setW (ρ : Regs) (w : Bits) (r : VReg) (v : BitVec w.n) : Regs := ρ.set r (v.setWidth 64)
 
 /-- The little-endian bytes of the low `w` bits of `v`. -/
 def bytesOf (w : Bits) (v : BitVec 64) : List (BitVec 8) :=

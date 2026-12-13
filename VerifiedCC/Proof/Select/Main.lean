@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.Instr
+import VerifiedCC.Proof.Select.Tiles
 
 /-!
 # Instruction selection: the top-level lemmas (lane D)
@@ -17,28 +18,36 @@ Proved:
   slots, and the unit's target, globals and declarations
   (`Proof/Select/Ok.lean`).
 * `Select.ok : Select.Shape g → (select g).Ok`, from the part of `Cfg.Ok`
-  selection relies on (`Proof/Select/Ok.lean`).
+  selection relies on, and `Select.ok_of_cfgOk : Cfg.Ok g → ShapeExtra g →
+  (select g).Ok` (`Proof/Select/Ok.lean`). `ShapeExtra` is what `Cfg.Ok`
+  does not state: distinct block parameters, declared slot references in
+  expressions, distinct function names.
 * `selExpr_correct`: every expression tile computes its expression's flat
   value (`flatVal`), writing only its scratch registers, without touching
-  memory (`Proof/Select/Expr.lean`); `selSet_correct` and `selSet_star`:
-  the tile of `x := e` as silent `Mx.lts` steps (`Proof/Select/Instr.lean`).
+  memory (`Proof/Select/Expr.lean`).
+* `Expr.flat_eq_flatVal`: lane C's flat evaluation `Expr.feval`, where
+  defined, is `flatVal` (`Proof/Select/Flat.lean`).
+* `selInstr_flat`: for every instruction but a call, a flat step
+  `Cfg.FAct.instr FL R (readOnly P FL) m i = some (temps, m')` is matched
+  by its tile, run in a related activation (`ActRel`), to the same memory
+  with registers holding `temps` (`Proof/Select/Tiles.lean`); `ptrDiff`
+  for scales `0 < scale < 2 ^ 63` (`ScaleOk`).
 
-Owed (they need lane B's `Cfg.Ok` and lane C's `Cfg.flatLTS` and flat
-`Expr` evaluation, not yet on this branch):
+Owed:
 
-* `Cfg.Ok g → Select.Shape g`, closing `Cfg.Ok g → Mx.Ok (select g)`;
-* `Expr.flat_eq_flatVal`: lane C's flat evaluation, where defined, is
-  `flatVal`;
-* the tiles of the other instructions and of terminators against the flat
-  `Cfg` instruction rules;
-* `Select.correct`: for every `FL`, the naming `nm` of the linked image,
-  the stack top `top` and initial flat memory `f₀`,
-  `Sem.Refines (Mx.lts nm (gs.map select) FL) (Mx.init top f₀)
+* the tiles of calls and terminators (edges with parallel parameter
+  assignment) against the flat rules, and the entry block's parameter
+  stores against `Cfg.bindParams`;
+* `readOnly (gs.map select) FL = readOnlyB gs FL` and the reserved bytes
+  of related stacks;
+* `Select.correct`: for every `FL` and initial flat memory `f₀`,
+  `Sem.Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
     (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`,
-  by a backward simulation whose relation is: the same memory, the same
-  stack and frames, each temporary's register holding its flat value in
-  its low bits (`RegsHold`), positions related tile by tile, index the
-  `Mx` instructions left in the current tile.
+  by a backward simulation (`Sem.BSim`) whose relation is: the same
+  memory, the same stack and frames, each activation related by
+  `ActRel`, positions related tile by tile, index the `Mx` instructions
+  left in the current tile; any `Mx` state is related to the flat `wrong`
+  and `envWrong` (which `Mx`'s permissive environment allocation needs).
 
 Owner: lane D.
 -/
