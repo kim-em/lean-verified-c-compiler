@@ -57,7 +57,7 @@ theorem Succ.seqRight {x : LM α} {y : LM β} {Q : α → Prop} {P : β → Prop
 
 theorem succ_fresh (t : IR.Sty) : Succ (fresh t) (fun _ => True) := fun s => ⟨⟨s.next⟩, _, rfl, trivial⟩
 
-theorem succ_emit (st : IR.Lc.Stmt) : Succ (emit st) (fun _ => True) := fun s => ⟨(), _, rfl, trivial⟩
+theorem succ_emit (st : IR.Lc.Stmt) : Succ (emit st) (fun _ => True) := fun _ => ⟨(), _, rfl, trivial⟩
 
 theorem succ_emitI (i : IR.Instr) : Succ (emitI i) (fun _ => True) := succ_emit _
 

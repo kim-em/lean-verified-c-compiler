@@ -88,3 +88,4 @@ import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Compile.LineariseTests
 import VerifiedCC.Proof.Linearise.Ok
 import VerifiedCC.Proof.Lower.Pre
+import VerifiedCC.Proof.Lower.Rvalue

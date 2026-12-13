@@ -246,4 +246,39 @@ theorem sigOf?_ok {f : FunType} (h : Typed1.funTypeOk f = true) :
     obtain ⟨t, qs, w⟩ := f.ret
     cases t <;> simp [Slice1.isVoidTy] <;> intro <;> rfl
 
+/-! ### Typing facts as slice types -/
+
+theorem int_of {e : Ast.Expr} (h : Typed1.isInt e = true) : Slice1.QualType.slice? e.ty = some .int :=
+  tyOf_int h
+
+theorem ptr_of {e : Ast.Expr} (h : Typed1.isPtr e = true) : ∃ τ, Slice1.QualType.slice? e.ty = some (.ptr τ) :=
+  tyOf_ptr h
+
+theorem scalar_of {e : Ast.Expr} (h : Typed1.isScalar e = true) : ∃ τ, Slice1.QualType.slice? e.ty = some τ :=
+  tyOf_scalar h
+
+theorem valOk_int {ty : QualType} (h : Typed1.qIsInt ty = true) (e : Expr .cint) : ValOk ty (some ⟨.cint, e⟩) :=
+  valOk_some fun τ hτ => by rw [slice_int h] at hτ; cases hτ; rfl
+
+theorem valOk_ptr {ty : QualType} (h : Typed1.qIsPtr ty = true) (e : Expr .ptr) : ValOk ty (some ⟨.ptr, e⟩) :=
+  valOk_some fun τ hτ => by
+    obtain ⟨τ', h'⟩ := slice_ptr h
+    rw [h'] at hτ; cases hτ; rfl
+
+theorem valOk_sty {ty : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? ty = some τ) (e : Expr (sty τ)) :
+    ValOk ty (some ⟨sty τ, e⟩) :=
+  valOk_some fun τ' h' => by rw [hτ] at h'; cases h'; rfl
+
+/-- Lower an operand of slice type `τ` as a value. -/
+theorem Succ.bindVal {β : Type} {x : LM (Option AExpr)} {ty : QualType} {τ : Ty} (hx : Succ x (ValOk ty))
+    (hτ : Slice1.QualType.slice? ty = some τ) {f : AExpr → LM β} {P : β → Prop}
+    (hf : ∀ v : AExpr, v.1 = sty τ → Succ (f v) P) : Succ (x >>= fun r => needVal r >>= f) P :=
+  Succ.bind hx fun r hr => by
+    obtain ⟨v, rfl, hv⟩ := hr τ hτ
+    exact Succ.bind (succ_needVal rfl) fun _ h => h ▸ hf v hv
+
+theorem sty_int : sty .int = .cint := rfl
+
+theorem sty_ptr (τ : Ty) : sty (.ptr τ) = .ptr := rfl
+
 end VerifiedCC.Proof.Lower
