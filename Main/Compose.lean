@@ -331,7 +331,8 @@ structure Chain where
   mx_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g)
   /-- `Emit.correct` (lane E, `EmitCorrectStatement` of
   `Proof/Emit/Correct.lean` on m3-laneE3, with `F := ifaceOf units` and
-  the premise `Mx.Ok` of the selected units): the
+  the premises `Mx.Ok` of the selected units and `IfaceMx` of the
+  interface, which `iface_lower` gives; integration round 3): the
   loaded linked image of the emitted units refines `Mx` under the layout
   emission gives it. Instantiated by `emitCorrect_of_hyps`
   (`Proof/Emit/Assemble.lean`), with
@@ -351,8 +352,23 @@ structure Chain where
     (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    Open.LinkLoaded L st F s₀ →
+    Open.LinkLoaded L st F s₀ → Proof.Emit.IfaceMx os ms F →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (X64.Emit.layout L objs st)) (mxInit (X64.Emit.layout L objs st) (flatOf s₀))
+  /-- **The interface against the selected units** (owed by lane A, from
+  the lowering): `Proof.Emit.IfaceMx` of `ifaceOf units`. Its entries
+  (`Open.entriesOf`: every function a unit defines, at its label, with
+  its parameters' widths as passed, `Param.incoming`, and its result's)
+  are the selected units' functions (`Lower.func` keeps the name, the
+  parameters as slots `0, 1, …` with `styOf?` of their types, and
+  `sigOf?` of the function type; linearisation and selection keep all
+  three); and every external function a selected unit declares and no
+  unit defines (`Lower.unit`'s `decls`, `sigOf?` of its type) is in
+  `Open.extOf` with the declaration's widths (`abiSig` and `sigOf?` agree
+  on the slice's types; every declaration has a prototype, intake's
+  `Slice1.checkFunType`). Gives `EmitGaps.entry`, with the functions'
+  placement, and `ExtIntercepted.direct`'s interface half. -/
+  iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
+    Proof.Emit.IfaceMx (units.map (·.1)) ((lcs.map linearise).map X64.select) (ifaceOf units)
   /-- What `layout_wf` does not derive yet of `FlatLayout.WF` of the
   layout emission gives the linked image (`Proof.Emit.LayoutGaps`: the
   symbols' fields; `Proof/Emit/LayoutWF.lean`). -/
@@ -395,7 +411,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
       exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
     have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ hmx (emit_of_pipeline hp).1
-      (emit_of_pipeline hp).2 hb hbs hf hl hld
+      (emit_of_pipeline hp).2 hb hbs hf hl hld (c.iface_lower units lcs objs hp hwf)
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel

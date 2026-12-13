@@ -208,11 +208,11 @@ theorem emitCorrect_of_hyps
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ →
+      Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
       ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ EmitHyps (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld =>
-    let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
+  correct_of_sims writeWZext fun _ os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif =>
+    let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
     ⟨pl, emitSim_of_hyps hP H⟩
 
 /-! ## From the link -/
@@ -343,11 +343,11 @@ theorem emitCorrect_of_gaps
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ →
+      Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
       LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms objs L st F pl) → EmitGaps (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement :=
-  emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld =>
-    let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
+  emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif =>
+    let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs))

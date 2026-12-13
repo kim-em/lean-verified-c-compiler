@@ -695,6 +695,39 @@ theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link
 
 /-! ## The statement -/
 
+/-! ## The interface against the selected units
+
+`EmitCorrectStatement` lets the open process's interface `F` be any
+interface, so `EmitGaps.entry` (the environment's entries are the units'
+functions) and `ExtIntercepted.direct` (a direct call of a function no
+unit defines is a call of the interface's foreign function) are false in
+general. `IfaceMx os ms F` states, of the selected units `ms`, what these
+need of `F`; the main statements take `F := ifaceOf units`
+(`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
+(`Chain.iface_lower`, `Main/Compose.lean`), which keeps the C functions'
+names, the parameters' widths as passed (`Param.incoming`) and the
+declared functions' prototypes (intake rejects functions without one,
+`Slice1.checkFunType`).
+-/
+
+
+/-- The ABI widths of a signature (`Open.AbiSig` of `Mx.width`). -/
+def abiOfSig (s : Sig) : Open.AbiSig :=
+  ⟨s.params.map fun t => (Mx.width t).n, s.ret.map fun t => (Mx.width t).n⟩
+
+/-- **The interface `F` against the selected units `ms`** (options
+`os`): every entry is a function of a unit, at its label, with its
+parameters' and result's widths; every external function a unit declares
+and no unit defines is a foreign function of `F` with the declaration's
+widths. -/
+structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop where
+  entries : ∀ e ∈ F.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), ms[u]? = some un ∧ fn ∈ un.funcs ∧
+    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
+    e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+  extDecl : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
+    d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none →
+    F.ext.lookup d.name.name = some (abiOfSig d.sig)
+
 /-- **`Emit.correct`, its statement** (`Chain.emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units
 emit to `objs` (with `spillAll`), which, placed at `bases`, link with
@@ -710,7 +743,7 @@ def EmitCorrectStatement : Prop :=
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    Open.LinkLoaded L st F s₀ →
+    Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀)
       (Mx.lts ms (Emit.layout L objs st)) (Mx.init (Emit.layout L objs st) (flatOf s₀))
 
@@ -727,10 +760,10 @@ theorem correct_of_sims (hw : WriteWZext)
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
+      Open.LinkLoaded L st F s₀ → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement := by
-  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
-  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
+  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
+  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
   exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit
