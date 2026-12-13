@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Main.Correctness
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
+import VerifiedCC.Proof.Lower.SymsUnique
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -35,7 +36,8 @@ The compiler's checks between passes (`Compile.checkLowered`,
 linearised unit (`shapeExtra_of_pipeline`, `progOk_of_pipeline`). The
 bridge's premises (`Bridge.Correct`, lane C) are `Bridge.ProgOk`
 (`progOk_of_pipeline`) and fields of the chain, each with the lemma that
-discharges it in the composition (`syms_unique`, `fresh_allocs`); see
+discharges it in the composition (`funcSymsUnique_of_pipeline`,
+`fresh_allocs`); see
 COMPILER-ARCH.md, *Open points*. Selection's premises (`Select.correct`,
 lane D2) are `Cfg.Ok` of each linearised unit (`cfg_ok`,
 `Linearise.ok`), `ShapeExtra` (`shapeExtra_of_pipeline`),
@@ -189,6 +191,14 @@ theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Uni
   simp only [Function.comp_def]
   exact he
 
+/-- **The functions' symbols of the linearised units are distinct**
+(`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:
+`Proof.Lower.funcSymsUnique`). -/
+theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs objs}
+    (hp : Pipeline units lcs objs) (hwf : (srcOf units).WF) : Bridge.FuncSymsUnique (lcs.map linearise) := by
+  have h : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  exact Proof.Lower.funcSymsUnique h hwf
+
 /-! ## Initial states -/
 
 /-- A refinement into a state that is undefined behaviour holds: every
@@ -234,10 +244,10 @@ structure Chain where
   InitRel : List Cfg.Unit → Bridge.FlatLayout → C.Mem → Flat → Prop
   /-- The premises of `Bridge.Correct` on the linearised units (lane C)
   besides `Bridge.ProgOk` (the bridge's checks beyond `Cfg.Ok`, which the
-  pipeline's checks give: `progOk_of_pipeline`): `FuncSymsUnique` (the
-  functions' symbols are distinct) and `FreshAllocs'` (an `alloc` names
-  slots with no live instance, in every execution from `m₀`). -/
-  SymsUnique : List Cfg.Unit → Prop
+  pipeline's checks give: `progOk_of_pipeline`) and `Bridge.FuncSymsUnique`
+  (the functions' symbols are distinct: `funcSymsUnique_of_pipeline`):
+  `FreshAllocs'` (an `alloc` names slots with no live instance, in every
+  execution from `m₀`). -/
   FreshAllocs : List Cfg.Unit → C.EnvSpec → C.Mem → Prop
   /-- `Cfg.Ok` (lane B's `Linearise.ok` gives it). -/
   CfgOk : Cfg.Unit → Prop
@@ -270,13 +280,8 @@ structure Chain where
   `Bridge.ImageAreaOK` (the environment's image area, `C.EnvSpec.imageArea`,
   covers the memory the bridge owns under the layout: `image_area`). -/
   bridge_correct : ∀ gs E FL m₀ f₀, WF FL gs → InitRel gs FL m₀ f₀ → Bridge.ImageAreaOK gs E FL →
-    Bridge.ProgOk gs → SymsUnique gs →
+    Bridge.ProgOk gs → Bridge.FuncSymsUnique gs →
     FreshAllocs gs E m₀ → Refines (flatLts gs FL) (flatInit FL f₀) (cfgLts gs E) (cfgInit m₀)
-  /-- The discharge of `FuncSymsUnique` (owed: from `C.Linked.WF` and
-  `Typed1`'s distinct symbols, with the unit-qualified symbols of static
-  functions). -/
-  syms_unique : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
-    SymsUnique (lcs.map linearise)
   /-- The discharge of `FreshAllocs'`: lane B3's `Linearise.freshAllocs`
   (`Proof/Linearise/Fresh.lean` on m3-laneB3), for `Lc.Ok` units. -/
   fresh_allocs : ∀ (lcs : List Lc.Unit) E m₀, (∀ U ∈ lcs, Lc.Ok U) → FreshAllocs (lcs.map linearise) E m₀
@@ -360,7 +365,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel
-        (c.image_area units lcs objs bases foreign envRet L st s₀ E hp hb hf hl hwf hld) (progOk_of_pipeline hp) (c.syms_unique units lcs objs hp hwf)
+        (c.image_area units lcs objs bases foreign envRet L st s₀ E hp hb hf hl hwf hld) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         (c.fresh_allocs lcs E m₀ hp.2.2.2.2.1)).trans <|
       (c.linearise_correct lcs E m₀ hp.2.2.2.2.1).trans
         (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)

@@ -175,6 +175,7 @@ import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
+import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Lower.MatchCont
 import VerifiedCC.Proof.Lower.SimCtl
 import VerifiedCC.Proof.Lower.SimAlloc

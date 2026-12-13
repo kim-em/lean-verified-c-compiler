@@ -903,8 +903,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     types through `Linearise.ok`; on m3-integrate the pipeline checks
     what `ProgOk` asks beyond `Cfg.Ok` (`progExtra`, so `ProgOk` is
     `Main.progOk_of_pipeline` and the chain has no `prog_ok` field) and
-    totality owes the check (`lin_checks`); `FuncSymsUnique` is owed
-    from `C.Linked.WF` and `Typed1`'s distinct symbols (`syms_unique`);
+    totality owes the check (`lin_checks`); `FuncSymsUnique` is
+    proved on m3-integrate2 from `C.Linked.WF.oneDef` alone
+    (`Main.funcSymsUnique_of_pipeline`, `Proof/Lower/SymsUnique.lean`:
+    the lowered functions are the C definitions, and a symbol's
+    occurrences among them number its definitions), so the chain has no
+    `syms_unique` field;
     `FreshAllocs'` is lane B3's `Linearise.freshAllocs` for `Lc.Ok` units
     (`fresh_allocs`, m3-laneB3 5a2bada, `Proof/Linearise/Fresh.lean`).
   - The semantic gaps lane C2's `Bridge.correct` (d9413b4) still takes as
@@ -939,7 +943,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (`Stmt.check`), and linearisation and selection keeping the
     terminators' types (lane C2's `ProgOk.rets`); not provable on this
     branch until `Mx` and the lowering are merged.
-  - Where the owed chain fields can be proved: `prog_ok`, `syms_unique`,
+  - Where the owed chain fields can be proved (`prog_ok` and
+    `syms_unique` are now proved, see above): `prog_ok`, `syms_unique`,
     `layout_wf` and `RetW` are about predicates that lanes C and E
     define (`Bridge.ProgOk`, `Bridge.FuncSymsUnique`, `FlatLayout.WF`,
     `Emit.layout`, lane E's `RetW`), applied to lanes A and B's `lower`
