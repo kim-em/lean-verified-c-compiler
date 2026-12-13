@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimCallFacts
+import VerifiedCC.Proof.Lower.Progress
+import VerifiedCC.Proof.Lower.Assemble
 
 /-!
 # Step lemmas: calls
@@ -29,7 +31,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 
 `call_reach` collects them: the `call` of `StmtFacts`, given `PreBlind E`
 (which holds by `rfl` once the contracts see the environment's view of
-memory).
+memory). `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
+`call_reach` and the target's progress (`rel_progress`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -123,5 +126,99 @@ theorem lc_of_c (hS : Setting ps us) (hpb : PreBlind E) {a : C.Act} {a' : Lc.Act
     rw [hm₁] at hta'
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hpre' hta' hlen (hx.ext _)⟩
+
+theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (h₁ : Star L a [] b) (h₂ : L.step b l c) :
+    Plus L a l.toList c := by
+  simpa using h₁.trans_plus (Plus.step h₂ (.refl _))
+
+theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (hn : m₁.norm p = .blk b 0)
+    (hb : m₁.blocks b = some blk) (h : CalleeBlock m' (.ptr p) b' kind) : b' = b ∧ blk.kind = kind := by
+  obtain ⟨p', blk', hp, hn', hb', -, hk⟩ := h
+  injection hp with hp; subst hp
+  have hnn : ∀ q, m'.norm q = m₁.norm q := fun q => by rw [← hm]; rfl
+  rw [hnn, hn] at hn'; cases hn'
+  rw [hm.blocks, hb'] at hb; cases hb
+  exact ⟨rfl, hk⟩
+
+/-- **The calls of `Lc`, from a ready call of C** (`StmtFacts.call`, given
+`PreBlind E`). -/
+theorem call_reach (hS : Setting ps us) (hpb : PreBlind E) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+    (hms : MS EM ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
+    (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
+    Reach EM ps us E i (.expr e c k a stk m, log) l t' := by
+  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hplug, hvals, huniq, hcv,
+    hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
+  · exact .inl hbad
+  cases hms with
+  | expr hA _ _ _ _ hstk hdc => ?_
+  obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
+  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := Inv.star hS.units hS.objs hst hinv
+  obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
+  have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
+  by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
+  case neg =>
+    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (valsOf_done hvals) hC,
+      by simp⟩), .inl trivial⟩
+  obtain ⟨_, _, hcs⟩ := hC
+  have hinfo := cstep_at huniq hvals hcs
+  cases h with
+  | instr hi => cases hi
+  | instrUB hc _ => simp [Cfg.isCall] at hc
+  | callUB _ hno => exact absurd (lc_of_c hS hpb hm₁ hcv hev habi hfits hsig hal hft hinfo) hno
+  | call hcall => ?_
+  cases hcall with
+  | internal hcv' hev' hcb hfi hsg _ hb =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [hev] at hev'; cases hev'
+    rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, hncf, hn, hbk, hal', hk, hdef, hcomp, hargs, hpass,
+      -⟩ | ⟨p, b, blk, sym, t, knr, -, -, -, rfl, -, hn, hbk, -, hk, -⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+      obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
+      rw [hfi] at hfi₀; cases hfi₀
+      rw [hok.variadic] at hargs
+      have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf)
+      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
+      rw [← hm₁.eq_withExt] at hbC
+      rw [← hok.variadic] at hargs
+      have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
+        hcomp hargs hpass hbC)
+      obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
+      exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
+        (.run hS' (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
+        (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+  | external hcv' hev' hcb _ hta hlen hx =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [hev] at hev'; cases hev'
+    rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
+      ⟨p, b, blk, sym, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, hpre, -, -, -⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+      have hta' := (toAbiList_lc habi hta).ext m₁.extDefs
+      rw [← hm₁.eq_withExt] at hta'
+      have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
+        hpre hta' hlen (hx.ext m₁.extDefs))
+      exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
+        ((memEq_withExt _ _).bindExt _ _ _)⟩
+
+/-- **`StmtFacts`, from the steps at statements**: the calls are
+`call_reach`, the progress `rel_progress`. -/
+theorem stmtFacts_of (F : ExprFacts) (hpb : ∀ E, PreBlind E)
+    (hstmt : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+      MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
+      Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t') :
+    StmtFacts F where
+  stmt := hstmt
+  call := by
+    intro ps us hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
+    exact call_reach hS (hpb E) hms hinv hR h
+  progress := by
+    intro ps us hS E i t s h hf
+    exact rel_progress F hS h hf
 
 end VerifiedCC.Proof.Lower
