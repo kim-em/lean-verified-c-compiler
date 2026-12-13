@@ -225,6 +225,10 @@ theorem exit_write_retaddr_envBad : L.step pendSt (some (.exit 0 [.write 0x3F8 0
 theorem exit_halts : L.step pendSt (some (.exit 0 [])) .halted :=
   Step.exit ⟨mem0, mem0, scr, .nil, scr⟩
 
+/-- Output and input do not touch memory. -/
+theorem exit_output_halts : L.step pendSt (some (.exit 0 [.output 1 65, .input 0 10])) .halted :=
+  Step.exit ⟨mem0, mem0, scr, .output (.input .nil), scr⟩
+
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
     ¬ EnvResp [U] FL [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by

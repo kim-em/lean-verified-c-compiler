@@ -217,6 +217,20 @@ theorem exit_read_reserved_bad :
 theorem exit_halts : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.exit 0 [])) .halted :=
   .exit (envResp_nil _ _ _ _)
 
+/-- The environment's output and input do not touch memory: an `exit`
+that writes a byte to `stdout` halts, and one that writes a byte and then
+reads a reserved byte is a contract violation. -/
+theorem exit_output_halts :
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.exit 0 [.output 1 65, .input 0 10])) .halted :=
+  .exit ⟨m1, m1, scribble_refl _ _ _ _, .output (.input .nil), scribble_refl _ _ _ _⟩
+
+theorem output_read_reserved_bad :
+    (flatLTS [unit1] FL1).step (.wait [.pending gAct none none "e" [] (.ret none)] m1 gAct.sp [])
+      (some (.extRet none [.output 1 65, .read (0x20000 - 8) 0])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨_, _, _, _, _, _, _, rfl, Or.inl ⟨m1, scribble_refl _ _ _ _, .output (.readBad (by decide))⟩⟩)
+
 /-- An allocation by the environment over the stack is a violation. -/
 theorem env_alloc_stack_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn "f" [] [.alloc 0x18000 16])) .envWrong :=

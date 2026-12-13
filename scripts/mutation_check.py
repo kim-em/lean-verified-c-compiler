@@ -1844,6 +1844,20 @@ MUTATIONS += [
          test=(MX_TESTS, "exit_write_retaddr_envBad")),
 ]
 
+# --- Milestone 3, lane D2: the environment's output and input in flat and Mx ---
+MUTATIONS += [
+    dict(id="flat-envops-no-output",
+         what="Flat.EnvOps: the environment's output is never permitted",
+         file=FLAT_MEM,
+         hunks=[("  | output {m m' fd v ops} : EnvOps R O W m ops m' → EnvOps R O W m (.output fd v :: ops) m'\n", "")],
+         test=(FLAT_TESTS, "exit_output_halts")),
+    dict(id="flat-envbadops-no-output",
+         what="Flat.EnvBadOps: a violation after output is not a violation",
+         file=FLAT_MEM,
+         hunks=[("  | output {m fd v ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.output fd v :: ops)\n", "")],
+         test=(FLAT_TESTS, "output_read_reserved_bad")),
+]
+
 
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
