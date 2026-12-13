@@ -37,16 +37,26 @@ def sanitizeTag (s : String) : String :=
   let t := String.ofList (s.toList.map fun c => if c.isAlphanum && c.toNat < 128 || c == '_' then c else '_')
   if !t.isEmpty && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_" then t else "u_" ++ t
 
-/-- The unit tag of the C file `path`: its stem, sanitized (`sanitizeTag`).
-Two units of one link need distinct tags only for the linked-image check,
-which places a unit's pieces by its start labels (`tag`-qualified): the
-driver makes the tags of one invocation distinct (`uniqueTag`). -/
+/-- The unit tag of the C file `path`, resolved (`canonical`): its stem,
+sanitized (`sanitizeTag`), then `_` and the hash of the whole path in
+hexadecimal (PR 21's third review), so that `a/io.c` and `b/io.c` get
+different tags, and so different labels (`Open.localLabel`, the section
+anchors), also when compiled by separate invocations (`lean-cc -c`).
+Emission and the check derive it from the same resolved path. The
+driver also makes the tags of one invocation distinct (`uniqueTag`: one
+file given twice). -/
 def tagOf (path : String) : String :=
-  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit")
+  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit") ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat)
 
-/-- The tag of the next unit, from its file's name (`CUnit.tagOf`), made
-distinct from the tags of the units compiled before it in this
-invocation (`used`) by a numeric suffix. -/
+/-- The path as the tag is derived from: resolved (`IO.FS.realPath`), so
+that two spellings of one file (`a/io.c`, `./a/io.c`) give one tag; the
+path itself if it cannot be resolved (the frontend then reports it). -/
+def canonical (path : String) : IO String := do
+  try return (← IO.FS.realPath path).toString catch _ => return path
+
+/-- The tag of the next unit, from its (resolved) file's name
+(`CUnit.tagOf`), made distinct from the tags of the units compiled
+before it in this invocation (`used`) by a numeric suffix. -/
 def uniqueTag (used : List String) (path : String) : String :=
   let t := tagOf path
   if !used.contains t then t else
@@ -73,7 +83,7 @@ def compileCSrc (path : String) : IO (Except String (CFrontend.Ast.Program × Ba
     | .error e => return .error e
   match ← frontendSlice1 fo path with
   | .error e => return .error e
-  | .ok p => return (compileProgram path (tagOf path) p).map (p, ·)
+  | .ok p => return (compileProgram path (tagOf (← canonical path)) p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, or say why it cannot be. -/
@@ -86,9 +96,9 @@ in link order) with the environment (`Open.ifaceOf`, the statements'
 def ifaceOfTagged (srcs : List (CFrontend.Ast.Program × String)) : Target.Open.Iface :=
   Target.Open.ifaceOf { target := CFrontend.Target.x86_64_linux, units := srcs.map (·.1) } (srcs.map (·.2))
 
-/-- The interface of the C units `srcs` (path and elaborated source, in
-link order) with the environment, the units' tags the files' stems
-(`tagOf`, as `--check-image --c-unit` compiles them). -/
+/-- The interface of the C units `srcs` (path, resolved as by `canonical`,
+and elaborated source, in link order) with the environment, the units'
+tags `tagOf` the paths, as `compileCSrc` gives them. -/
 def ifaceOfC (srcs : List (String × CFrontend.Ast.Program)) : Target.Open.Iface :=
   ifaceOfTagged (srcs.map fun (path, p) => (p, tagOf path))
 

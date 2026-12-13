@@ -141,10 +141,11 @@ def recordEv : List Frame → Event → List Frame
   | stk, _ => stk
 
 /-- The response `ev`, after the trace `log`, is allowed by the contract
-of the innermost pending external call (any response is, when none is
-pending). -/
+of the innermost pending external call, or, when nothing is pending, by
+the top-level caller's contract (`EnvSpec.topLevel`). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
   | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
+  | [], ev => E.topLevel log ev
   | _, _ => True
 
 /-- The type `void`. -/

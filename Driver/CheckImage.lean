@@ -176,7 +176,7 @@ def main (args : List String) : IO UInt32 := do
       | .error e => return ← fail e
     else if let some v := valueOf "--c-unit=" a then
       match ← CUnit.compileCSrc v with
-      | .ok (p, o) => units := units.push (CUnit.unitOfObj v o); srcs := srcs.push (v, p)
+      | .ok (p, o) => units := units.push (CUnit.unitOfObj v o); srcs := srcs.push (← CUnit.canonical v, p)
       | .error e => return ← fail e
     else if let some v := valueOf "--foreign=" a then
       match parseForeign v with

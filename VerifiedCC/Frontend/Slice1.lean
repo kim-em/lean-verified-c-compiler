@@ -524,21 +524,25 @@ def checkFunction (f : FunctionDecl) : Result :=
     b.locals.foldl (fun acc v => acc ++ checkLocal f.name v) ok ++
     checkStmt f.loc b.body
 
-/-- A function with internal linkage that the unit declares and does not
-define (`static int f(void);` and no definition). C17 6.9p3 allows it only
-when the function is not used, and GCC warns of it ("declared 'static' but
-never defined"). The slice rejects it, used or not: its symbol would be a
+/-- A function with internal linkage that the unit declares, does not
+define (`static int f(void);` and no definition) and uses (`used`, the
+unit's `C.usedSyms`). C17 6.9p3 allows such a declaration only when the
+function is not used, and GCC warns of it ("declared 'static' but never
+defined"). The slice rejects a used one: its symbol would be a
 declaration of the lowered unit that no unit can define, which the back
-end's placement of symbols has no case for. The frontend gives one
-declaration per symbol, with the body of its definition if any, so a
-prototype followed by its definition is one defined function; a header
-definition `prune` removes takes its prototype with it. A function
-without a body whose linkage is not external is rejected the same way: a
-function has internal or external linkage (C17 6.2.2p3, p5), so the
-frontend never gives one with no linkage, but the AST admits it, and its
-symbol would be internal (`Lower.refOf`) with no definition to call. -/
-def checkStaticDecl (f : FunctionDecl) : Result :=
-  if f.linkage != .external && f.body.isNone then
+end's placement of symbols has no case for. An unused one is accepted
+(PR 21's third review): the lowering keeps a body-less declaration only
+when `C.usedSyms` has it (`Lower.unit`), so it takes no part in the
+program. The frontend gives one declaration per symbol, with the body of
+its definition if any, so a prototype followed by its definition is one
+defined function; a header definition `prune` removes takes its prototype
+with it. A used function without a body whose linkage is not external is
+rejected the same way, whatever its `definition` field says: a function
+has internal or external linkage (C17 6.2.2p3, p5), so the frontend never
+gives one with no linkage, but the AST admits it, and its symbol would be
+internal (`Lower.refOf`) with no definition to call. -/
+def checkStaticDecl (used : List String) (f : FunctionDecl) : Result :=
+  if f.linkage != .external && f.body.isNone && used.contains f.symbol then
     reject "slice1.static" f.loc
       s!"the function '{f.name}' is declared static and never defined (C17 6.9p3), outside the first slice"
   else ok
@@ -550,8 +554,8 @@ def targetName : String := "x86_64-linux"
 
 /-- Every reason the translation unit is outside the first slice, in the
 order of the unit's globals and functions. Definitions are checked whole;
-a declaration only when the unit refers to it, except that a function with
-internal linkage must be defined (`checkStaticDecl`). -/
+a declaration only when the unit refers to it, and a function with
+internal linkage that the unit uses must be defined (`checkStaticDecl`). -/
 def check (p : Program) : Array Rejection :=
   let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
   let tgt : Result := if p.target == targetName then ok else
@@ -560,7 +564,7 @@ def check (p : Program) : Array Rejection :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl f) ok
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>

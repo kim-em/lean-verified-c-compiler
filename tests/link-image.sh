@@ -265,6 +265,38 @@ reject "a piece placed off its alignment" "ImageError.misaligned" check "$out/mi
 if "$cc" --check-image="$out/aligned-c" --c-unit="$src/aligned-data.c" 2>"$out/err" && { "$out/aligned-c"; [ $? -eq 7 ]; }; then
   pass "a compiled 4-aligned .data after a foreign byte: placed aligned, passes (and runs)"
 else fail "the compiled aligned-data.c after odd.s must pass and exit 7: $(head -3 "$out/err")"; fi
+# PR 21's third review: the compiled get-main.c calls the foreign
+# get(void) (get.c). Declared get:0, the prototype's arity, it passes and
+# runs; declared get:1 it is refused (ImageCheck.arityProblems). Linked
+# with -Ttext=0, the startup code's .text lies at address 0, which the
+# loader never maps: refused (ImageCheck.zeroPieceProblems, the static half
+# of Link.LinkLoaded.pieces).
+"$cc" --emit-c-unit="$src/get-main.c" -o "$out/get-main.s" && as "$out/get-main.s" -o "$out/get-main.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/get.c" -o "$out/get.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/get-main.o" "$out/get.o" -o "$out/get-c" \
+  && ld -static --emit-relocs -Ttext=0 "$out/start.o" "$out/get-main.o" "$out/get.o" -o "$out/get-c0" \
+  || fail "compile get-main.c through the pipeline, assemble and link"
+if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err" \
+    && { "$out/get-c"; [ $? -eq 7 ]; }; then
+  pass "compiled get-main.c with get:0: passes (and returns 7)"
+else fail "compiled get-main.c with get:0 must pass and exit 7: $(head -3 "$out/err")"; fi
+reject "compiled get-main.c with get:1, against the prototype get(void)" \
+  "foreign function get is declared with 1 arguments (--foreign), but our units' prototype has 0" \
+  "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
+reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
+  "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# PR 21's third review: a/io.c and b/io.c share a basename; their unit
+# tags (CUnit.tagOf, from the resolved path: b/io.c is emitted as
+# ./b/io.c and checked as b/io.c) differ, so their static k and their
+# section anchors have different labels, and the image passes and runs.
+"$cc" --emit-c-unit="$src/a/io.c" -o "$out/a-io.s" && as "$out/a-io.s" -o "$out/a-io.o" \
+  && (cd "$src" && "$cc" --emit-c-unit=./b/io.c -o "$out/b-io.s") && as "$out/b-io.s" -o "$out/b-io.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/a-io.o" "$out/b-io.o" -o "$out/io-c" \
+  || fail "compile a/io.c and b/io.c through the pipeline, assemble and link"
+if "$cc" --check-image="$out/io-c" --c-unit="$src/a/io.c" --c-unit="$src/b/io.c" 2>"$out/err" \
+    && { "$out/io-c"; [ $? -eq 7 ]; }; then
+  pass "compiled a/io.c and b/io.c (one basename): passes (and returns 7)"
+else fail "compiled a/io.c and b/io.c must pass and exit 7: $(head -3 "$out/err")"; fi
 printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
 reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only

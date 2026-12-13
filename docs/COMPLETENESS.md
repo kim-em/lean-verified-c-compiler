@@ -48,8 +48,9 @@ and totality owes it.
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
 with a letter or `_`, not `__vcc_…`); the driver chooses them from the
-file's stem, sanitized to such a label (`Driver.CUnit.tagOf`: `d-x.c`
-gets `d_x`, `9x.c` gets `u_9x`; distinct within one invocation,
+file's stem, sanitized to such a label (`Driver.CUnit.sanitizeTag`:
+`d-x.c` gives `d_x`, `9x.c` gives `u_9x`), with the hash of the resolved
+path appended (`CUnit.tagOf`; distinct within one invocation,
 `CUnit.uniqueTag`). A tag that is not is a driver error, not a branch of
 the compiler's census (an unsanitized `d-x` makes the asm library's
 checker reject the program, row 5's branch).

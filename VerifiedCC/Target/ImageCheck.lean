@@ -210,6 +210,14 @@ inductive Problem where
   `names` are the objects that fail its first part (none: another part
   fails). -/
   | declsFit (names : List Label)
+  /-- A piece of the program starts at address 0 (`Link.LinkLoaded.pieces`:
+  the loader maps nothing there); `foreign` says whose, `hi` is its end. -/
+  | pieceAtZero (foreign : Bool) (hi : Nat)
+  /-- A foreign function our units call is declared (`ForeignFn`, its
+  contract) with `declared` integer arguments, but the units' prototype
+  (`Open.Iface.ext`, the signature the boundary intercepts it with) has
+  `proto`. -/
+  | arity (name : Label) (declared proto : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -243,6 +251,11 @@ instance : ToString Problem where
     | .declsFit ns =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
         "misaligned, outside one foreign data piece, not an object, overlapping, or a function outside foreign code)"
+    | .pieceAtZero f hi =>
+      s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
+        "the loader maps nothing there"
+    | .arity n d p =>
+      s!"foreign function {n} is declared with {d} arguments (--foreign), but our units' prototype has {p}"
 
 /-- The label that places a piece: its first directive, a label of size 0. -/
 def UnitPiece.anchor? (p : UnitPiece) : Option Label :=
@@ -577,19 +590,59 @@ def callTargetProblems (L : Linked) : List Problem :=
         | none => some (.callTarget a (branchTargets i) none)
     | _ => []
 
+/-- **No piece of the program at address 0** (PR 21's third review): the
+static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
+psABI §3.3.4). An image linked with `ld -Ttext=0` puts the startup code's
+`.text` there. -/
+def zeroPieceProblems (L : Linked) : List Problem :=
+  L.pieces.filterMap fun p => if p.base = 0 then some (.pieceAtZero p.foreign p.hi) else none
+
+theorem zeroPieceProblems_nil {L : Linked} (h : zeroPieceProblems L = []) : ∀ p ∈ L.pieces, 0 < p.base := by
+  intro p hp
+  unfold zeroPieceProblems at h
+  rw [List.filterMap_eq_nil_iff] at h
+  have := h p hp
+  split at this
+  · simp at this
+  · omega
+
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point and our
 branches' destinations (our symbols' ELF types are checked in `model`,
 which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L ++
+    zeroPieceProblems L
+
+/-- **The declared arities agree with the units' prototypes** (PR 21's
+third review): every foreign function of the interface (`Open.Iface.ext`,
+the signature the open semantics intercepts a call with: the C
+prototype's) that is declared (`ForeignFn`, the arity of its contract,
+which the link model's externals carry) is declared with as many
+arguments as the prototype has. `--foreign=get:1` against the units'
+`int get(void);` is refused: the contract describes another calling
+convention than the one the units' calls follow. -/
+def arityProblems (F : Open.Iface) (foreign : List ForeignFn) : List Problem :=
+  F.ext.flatMap fun (g, sig) => (foreign.filter (·.name == g)).filterMap fun d =>
+    if d.arity = sig.args.length then none else some (.arity g d.arity sig.args.length)
+
+theorem arityProblems_nil {F : Open.Iface} {foreign : List ForeignFn} (h : arityProblems F foreign = []) :
+    ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by
+  intro g sig hg d hd hn
+  unfold arityProblems at h
+  rw [List.flatMap_eq_nil_iff] at h
+  have h1 := h _ hg
+  rw [List.filterMap_eq_nil_iff] at h1
+  have h2 := h1 d (List.mem_filter.2 ⟨hd, by simp [hn]⟩)
+  split at h2 <;> simp_all
 
 /-- **The loader assumption's fit of the foreign definitions** (PR 21's
 second review), with the source interface `F` of our units: the problems
 unless `Open.objsFit L F` and `Open.declsFit L F` hold (the decisions are
 those functions; the names only say which objects fail). -/
-def ifaceProblems (L : Linked) (F : Open.Iface) : List Problem :=
+def ifaceProblems (L : Linked) (F : Open.Iface) (foreign : List ForeignFn := []) : List Problem :=
+  arityProblems F foreign ++
   (if Open.objsFit L F then [] else
     [.objsFit ((F.objs.filter fun (l, n, _) =>
       !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
@@ -597,12 +650,14 @@ def ifaceProblems (L : Linked) (F : Open.Iface) : List Problem :=
     let one (x : Label × Nat × Nat) : Open.Iface := { F with objs := [x], ext := [], objAligns := [] }
     [.declsFit ((F.objs.filter fun x => !(Open.declsFit L (one x))).map (·.1))])
 
-theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} (h : ifaceProblems L F = []) :
-    Open.objsFit L F = true ∧ Open.declsFit L F = true := by
+theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {foreign : List ForeignFn}
+    (h : ifaceProblems L F foreign = []) :
+    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
+      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by
   unfold ifaceProblems at h
   simp only [List.append_eq_nil_iff] at h
-  obtain ⟨h1, h2⟩ := h
-  constructor
+  obtain ⟨⟨h0, h1⟩, h2⟩ := h
+  refine ⟨?_, ?_, arityProblems_nil h0⟩
   · cases h' : Open.objsFit L F
     · rw [h'] at h1; simp at h1
     · rfl
@@ -624,7 +679,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     match model f R units foreign envRet with
     | .error ps => ps
     | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
-        imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F | none => [])
+        imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
 
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
 the file is a static executable the reader accepts and turns into the
@@ -894,7 +949,9 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (R.codeByte f.header.entry).isSome ∧
       (∀ p ∈ L.pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) ∧
       (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
-      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true) := by
+      (∀ p ∈ L.pieces, 0 < p.base) ∧
+      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
+        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) := by
   unfold checkFile at h
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
@@ -914,11 +971,11 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
-          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3,
+          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3, zeroPieceProblems_nil hz,
           fun F hF => ifaceProblems_nil (by subst hF; exact hif)⟩
 
 /-! ## The unit as assembly source -/

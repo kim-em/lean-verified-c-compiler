@@ -96,7 +96,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled))
       | .ok f => pure f
       | .error e => die e
     let p ← checkC ref fo i
-    let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) i.path
+    let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.compileProgram i.path tag p) with
     | .ok obj =>
       units.modify (·.push { path := i.path, prog := p, obj })

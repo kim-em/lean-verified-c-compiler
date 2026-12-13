@@ -642,7 +642,8 @@ structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) : Pr
   segment arrangement leaves 0 unmapped. `X64.Loaded` says so of the code
   (`codeSep`) and of the read-only data (`readOnly`) only. The static
   half, no piece at address 0, is a property of the produced image that
-  the linked-image check can verify (not done yet). -/
+  the linked-image check verifies (`ImageCheck.zeroPieceProblems`,
+  `checkFile_nil`). -/
   pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)
 
 /-! ## A single unit -/

@@ -717,8 +717,10 @@ logical segments, commonly called text, data, and stack") and nothing at
 0x0 to be a valid address"; its conventional arrangement leaves 0
 unmapped). `Loaded` said so of the code (`codeSep`) and the read-only
 data (`readOnly`) only; the layout's symbol fields need it of every
-piece. The static half, no piece at 0, is for the linked-image check to
-verify. `atZero_not_loaded`, `onStack_not_loaded`. It is
+piece. The static half, no piece at 0, the linked-image check verifies
+(`ImageCheck.zeroPieceProblems`, carried by `checkFile_nil`; PR 21's
+third review: `ld -Ttext=0` puts the startup code's `.text` at 0,
+`tests/link-image.sh`). `atZero_not_loaded`, `onStack_not_loaded`. It is
 satisfiable for a program with data: `fixture_loaded`
 (`Target/LinkTests.lean`) proves it for the test fixture, with the stack
 and the image's data sections mapped.

@@ -38,6 +38,11 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   interface, a foreign definition of a declared object that is smaller
   than the declaration, or misaligned, is refused (`ifaceProblems`:
   `Open.objsFit`, `Open.declsFit`);
+* `zero_piece_checked`, `arity_checked` (PR 21's third review): a piece
+  of the program at address 0 is refused (`zeroPieceProblems`, the static
+  half of `Link.LinkLoaded.pieces`), and so is a foreign function declared
+  with another arity than the units' prototype (`arityProblems`, through
+  `ifaceProblems`); the fixture and an agreeing declaration pass;
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
   environment's return label, or one at a non-executable address, are
@@ -748,6 +753,31 @@ def tallyAsObject : List Elf.Symbol := [symAt "aux" 0x401020, { symAt "tally" 0x
 theorem symtype_shared_addr : True := by
   run_tac expectEq (symTypeProblems [symAt "aux" 0x401020, symAt "tally" 0x401021] [endTally, startTally]) []
   run_tac expectEq (symTypeProblems tallyAsObject [endTally, startTally]) [.symType "tally" 1]
+  trivial
+
+/-! ### PR 21's third review -/
+
+def zeroL : Linked := { fixtureL with pieces := opaquePiece .text 0 14 [] :: fixtureL.pieces }
+
+/-- The fixture's pieces lie above 0; a foreign `.text` piece placed at 0
+(as `ld -Ttext=0` places the startup code) is refused. -/
+theorem zero_piece_checked : True := by
+  run_tac expectEq (zeroPieceProblems fixtureL) []
+  run_tac expectEq (zeroPieceProblems zeroL) [.pieceAtZero true 14]
+  trivial
+
+/-- `int get(void);` in our units: the declaration `get:0` agrees with the
+prototype, `get:1` does not (also through `ifaceProblems`, with the
+foreign object fit of `yL`); an undeclared function or another name is
+not compared here. -/
+def getIface : Open.Iface := { ext := [("get", ⟨[], some 32⟩)], entries := [] }
+
+theorem arity_checked : True := by
+  run_tac expectEq (arityProblems getIface [⟨"get", 0⟩]) []
+  run_tac expectEq (arityProblems getIface [⟨"get", 1⟩]) [.arity "get" 1 0]
+  run_tac expectEq (arityProblems getIface [⟨"other", 3⟩]) []
+  run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 1⟩]) [.arity "get" 1 0]
+  run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 0⟩]) []
   trivial
 
 end VerifiedCC.Target.ImageTests

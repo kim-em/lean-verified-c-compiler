@@ -348,7 +348,20 @@ its boundary assumes of the other code in the process:
   and the foreign private storage it points to has no block, so a
   dereference of it in our units is undefined in the source and the
   guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7). Foreign
-  pointers in foreign data are outside the slice-1 guarantee.
+  pointers in foreign data are outside the slice-1 guarantee. A
+  foreign function that hands out a pointer to its own storage must
+  announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
+  of its bytes), and its contract should require it; otherwise the
+  pointer has no provenance and the guarantee ends after that return.
+  Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
+  *External contracts*; *Restrictions*, 8; PR 21's third review).
+- **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
+  the environment's calls into the units with nothing pending, and its
+  `exit` and `abort` then, are checked against the top-level caller's
+  contract, part of the trusted environment specification like every
+  `Contract`; a forbidden one is the environment's violation. The
+  safe-program corollary is so about safety in that environment, not
+  for every ABI-valid top-level call.
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
@@ -513,7 +526,12 @@ not to accept a wrong instruction in the same way as the encoder.
 check, that its linked program is the `model` of the units, the
 well-formedness and `InitMem` parts of `LinkLoaded`, the unmapped code
 (by sections and by segments), the boundary's address facts
-(`Boundary.extAddr`, `extInj`, `extRet`) and the entry point.
+(`Boundary.extAddr`, `extInj`, `extRet`), the entry point, the static
+half of `Link.LinkLoaded.pieces` (no piece at address 0,
+`zeroPieceProblems`), and, with C units' interface, that every declared
+foreign function the units call is declared (`--foreign=NAME:ARITY`)
+with the arity of their prototype (`arityProblems`; PR 21's third
+review).
 The statements' link premise
 places each of our sections at a multiple of its alignment
 (`LinkedFrom`, integration round 3); it is decidable and checked on a

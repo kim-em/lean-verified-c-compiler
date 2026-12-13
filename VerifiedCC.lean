@@ -12,6 +12,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
+import VerifiedCC.C.SemTestsR5
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -141,6 +142,7 @@ import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Target.Open
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.OpenIface
 import VerifiedCC.Proof.Progress.Scope
 import VerifiedCC.Proof.Emit.Scratch

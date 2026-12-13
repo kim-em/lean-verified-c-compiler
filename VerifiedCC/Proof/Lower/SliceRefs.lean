@@ -249,7 +249,7 @@ theorem global_rc (g : GlobalVar) (hd : (g.status == .declaration) = false) : RC
 def defsOf (p : Program) : Result :=
   p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g) ok ++
     p.functions.foldl (fun acc f => if f.body.isSome || f.definition != .none then acc ++ checkFunction f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl f) ok
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
 
 /-- The declarations' part of `Slice1.check`. -/
 def declsOf (p : Program) : Result :=
@@ -283,7 +283,7 @@ theorem used_refs {p : Program} (h : InSlice1 p) : ∀ s ∈ C.usedSyms p, s ∈
         else acc) ok)
       ((p.functions.toList.filter fun f : FunctionDecl => f.body.isSome || f.definition != .none).flatMap bodyRefs) := by
     rw [← Array.foldl_toList]; simpa using hf
-  have hall := RC.skipR (b := p.functions.foldl (fun acc f => acc ++ checkStaticDecl f) ok) (RC.app hg' hf') hd
+  have hall := RC.skipR (b := p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok) (RC.app hg' hf') hd
   intro s hs
   rw [usedSyms_eq] at hs
   apply hall
@@ -350,21 +350,24 @@ theorem used_decl_prototyped {p : Program} (h : InSlice1 p) {f : FunctionDecl} (
     (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
   checkFunction_prototyped (used_decl_checked h hf hu)
 
-/-- **A function without external linkage is defined** (`checkStaticDecl`). -/
+/-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {p : Program} (h : InSlice1 p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hl : f.linkage ≠ .external) : f.body.isSome = true := by
+    (hl : f.linkage ≠ .external) (hu : f.symbol ∈ C.usedSyms p) : f.body.isSome = true := by
   have hd := (check_parts h).1
   unfold defsOf at hd
   rw [rej_append, isEmpty_append] at hd
   have hfs := hd.2
   rw [← Array.foldl_toList] at hfs
-  have := (foldl_empty _ (fun f => (checkStaticDecl f).rejections) (fun acc f => rfl) _ _ hfs).2 f hf
+  have := (foldl_empty _ (fun f => (checkStaticDecl (C.usedSyms p) f).rejections) (fun acc f => rfl) _ _ hfs).2 f hf
   unfold checkStaticDecl at this
   split at this
   · exact nomatch this
   · next hc =>
     cases hb : f.body with
     | some _ => rfl
-    | none => exfalso; apply hc; simp only [hb, Option.isNone_none, Bool.and_true]; revert hl; cases f.linkage <;> decide
+    | none =>
+      exfalso; apply hc
+      simp only [hb, Option.isNone_none, Bool.and_true, List.contains_iff_mem.2 hu]
+      revert hl; cases f.linkage <;> decide
 
 end VerifiedCC.Proof.Lower.SliceRefs

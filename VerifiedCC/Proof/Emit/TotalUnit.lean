@@ -610,12 +610,12 @@ theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
   obtain ⟨hs, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
-    obtain ⟨d, hd, sig, rfl, -⟩ := call_facts hq h
+    obtain ⟨d, hd, sig, rfl, hdu, -⟩ := call_facts hq h
     simp only [callResolved]
     by_cases hl : d.linkage = .external
     · have : (Linkage.external != Linkage.external) = false := by decide
       simp only [Lower.refOf, hl, this, Bool.not_false, Bool.true_or]
-    · have hb := Proof.Lower.SliceRefs.linkage_defined hs hd hl
+    · have hb := Proof.Lower.SliceRefs.linkage_defined hs hd hl hdu
       obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
       rw [mfunc_named hu hd hb, Bool.or_true]
   | _ => rfl

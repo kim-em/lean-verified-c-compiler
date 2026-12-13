@@ -251,6 +251,17 @@ structure EnvSpec where
   (docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
   blocks are placed as before (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
+  /-- **The top-level caller's contract** (PR 21's third review): which
+  responses the environment may make while no external call is pending
+  (`topLevel log ev`, after the trace `log`): its calls into the units
+  (`callIn`, with their arguments and operations), and `exit` and
+  `abort`. As `Contract.allowed` for the responses during an external
+  call, a response it forbids is a contract violation of the environment
+  (`Beh.envBad`), not undefined behaviour: so an exported
+  `int f(int x) { return 1 / x; }` is safe in an environment whose
+  top-level caller never passes `0` (`C.ContractOK`). Any response, by
+  default. -/
+  topLevel : List Event → Event → Prop := fun _ _ => True
 
 /-- The most general environment: no contract restricts it, and no
 address is set aside for the program. -/

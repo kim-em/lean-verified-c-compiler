@@ -78,11 +78,13 @@ that widening the compiler's slice does not change the trusted
 definitions.
 
 The intake also rejects a function declared with internal linkage
-(`static`) and never defined in its unit (`slice1.static`,
-`Slice1.checkStaticDecl`), whether or not it is used. C17 6.9p3 makes a
-used one a constraint violation and an unused one is pointless; the
-back end's symbol placement has no case for an internal symbol without
-a definition. The check runs on the unit the intake keeps, after an
+(`static`), never defined in its unit and used by it (`C.usedSyms`;
+`slice1.static`, `Slice1.checkStaticDecl`). C17 6.9p3 makes a used one a
+constraint violation; the back end's symbol placement has no case for an
+internal symbol without a definition. An unused one (`static int
+unused(void);`) is accepted (PR 21's third review): the lowering keeps a
+body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
+takes no part in the program (`tests/slice1/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
 unused header definition is pruned; since the frontend records one
 declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
@@ -873,6 +875,52 @@ contract allowing no `extRet`, `exit`/`abort`, and whether silent
 divergence is allowed, `diverge`). A function with no specific contract
 has `Contract.any`, which allows any response and divergence.
 
+**The top-level caller's contract** (`EnvSpec.topLevel`, PR 21's third
+review). While no external call is pending, the environment's responses
+(its calls into the units, `exit`, `abort`) are checked against
+`EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
+the responses during a call are against the call's `allowed`: a response
+it forbids is the environment's contract violation (`Step.envBad`, to
+`envWrong`, so `Beh.envBad`), never undefined behaviour of the units and
+never a stuck state. The default allows everything, so `EnvSpec.any` is
+unchanged. So an exported `int f(int x) { return 1 / x; }` is safe in an
+environment whose top-level caller never passes `0`
+(`SemTestsR5.toplevel_zero_envBad`: the call `f(0)` steps only to
+`envWrong`; `toplevel_zero_any`: in `EnvSpec.any` it enters the body,
+whose division is undefined), as PLAN.md (*The correctness theorems*,
+*Safety*) asks: safety *in an environment*, the top-level caller
+included. `Lc` and `Cfg` check their top-level responses the same way
+(`Lc.ContractOK`, `Cfg.ContractOK`).
+
+**Foreign static storage exposed through a call** (PR 21's third
+review). A foreign function that hands the units the address of storage
+of its own that the units do not declare (GCC's `int *get(void) {
+static int x = 7; return &x; }`) exposes an object the source has no
+block for: the startup memory has only the symbols' blocks
+(`Main.ImageMem`), and the private static is no symbol of the link
+model (a local symbol), so not in the image's area either. The contract
+describes it as an *announcement*: the response that first hands out
+the address allocates the object (`EnvOp.alloc a n`) and writes its
+current bytes (`EnvOp.write`), in its operations. `Step.extRet` applies
+the operations before it decodes the result (`OfAbiRet` in the memory
+after them), so the returned address designates the new block, shared,
+exposed and writable, holding the bytes written, and `*get()` is
+defined. At the target the same operations are listed operations of the
+environment over the mapped, writable bytes of `x`, which they leave as
+they were (`Open.Ops`), recording the allocation: the real execution,
+read with these operations in its trace, is a target behaviour. A
+contract for `get` should require the announcement in its first return
+and none in later ones (the object is live, and a second allocation over
+it has no valid address, `Mem.ValidAddr`); under such a contract a
+return without it is the environment's violation, not undefined
+behaviour of the units, so the safe-program corollary can apply.
+`Target/ForeignStaticTests.lean`: `announce_source`, `announce_step`,
+`unannounced_no_provenance`, `announce_allowed`, `unannounced_envBad`,
+`announce_target`. Under `Contract.any` (or any contract allowing the
+return without the announcement) the pointer has empty provenance, its
+dereference is undefined, and the guarantee ends after that return. What
+an announcement cannot describe is restriction 8.
+
 TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
 pinned frontend commit. This format is the proposal to offer.
@@ -1132,6 +1180,26 @@ justified*):
    the slice-1 guarantee. Preserving them needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
+8. **Foreign storage that an announcement cannot describe** (restricting
+   the guarantee; PR 21's third review; see *External contracts*,
+   *Foreign static storage exposed through a call*). A foreign function
+   exposing its own writable static storage announces it
+   (`EnvOp.alloc` and `EnvOp.write` of its bytes in the response), but:
+   (a) *read-only* foreign data (a pointer into the foreign `.rodata`,
+   `const char *name(void) { return "abc"; }`, `strerror`) cannot be
+   announced: an allocation at the target names no read-only byte
+   (`Open.Ops.alloc`, `alloc_not_readOnly`), and the source's allocation
+   is always writable (`.object true`); (b) foreign data inside the
+   `.text` hull is in the loaded image's footprint, which the image's
+   area covers, so its allocation is a violation (`allocBad`); (c) the
+   announced bytes are integers (`EnvOp.write`), so a pointer stored in
+   the announced object has its provenance only through the
+   integer-to-pointer rules (exposure, `Mem.IntToPtr`). With such
+   storage the pointer has empty provenance in the source and the
+   guarantee ends after the return that hands it out. TODO: a read-only
+   allocation operation (`EnvOp.alloc` with a writability flag, a
+   `.object false` block at the source, read-only bytes allowed at the
+   target).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,

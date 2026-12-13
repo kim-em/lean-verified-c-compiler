@@ -287,12 +287,12 @@ symbols with a unit tag (`Opts.unitTag`), which must be a plain label
 (`Opts.TagOk`, a premise of totality). The driver derives it from the
 file's stem, with every character but ASCII letters, digits and `_`
 replaced by `_`, and `u_` in front of one that does not start with a
-letter or `_` (`CUnit.tagOf`: `d-x.c` is `d_x`, `9x.c` is `u_9x`); the
-units of one invocation get distinct tags (`CUnit.uniqueTag`: a second
-`a.c` is `a_2`). Units compiled separately (`-c`) with the same stem get
-the same tag: they link and run, but the linked-image check, which
-places a unit's pieces by its tag-qualified start labels, cannot check
-such a link (a known restriction).
+letter or `_` (`CUnit.sanitizeTag`: `d-x.c` gives `d_x`, `9x.c` gives
+`u_9x`), then `_` and the hash of the resolved path in hexadecimal
+(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), so that
+`a/io.c` and `b/io.c` get different tags, also when compiled by separate
+invocations (`-c`). Within one invocation the tags are also made
+distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).
 
 **Rejections.** A C input outside the first slice gets the intake's
 reasons (`file:line:col: error: … [slice1.…]`) and `lean-cc: FILE:

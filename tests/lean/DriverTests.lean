@@ -212,7 +212,7 @@ theorem tag_sanitized : True := by
   run_tac expectEq (CUnit.sanitizeTag "__vcc_a") "u___vcc_a"
   run_tac expectEq (CUnit.sanitizeTag "") "u_"
   run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
-  run_tac expectEq (CUnit.tagOf "sub/two-unit.c") "two_unit"
+  run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
   run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
     let t := CUnit.tagOf f
     LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
@@ -220,13 +220,16 @@ theorem tag_sanitized : True := by
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
 
-/-- The tags of one invocation are distinct: a second unit of stem `a`
-gets `a_2`, a third `a_3`. -/
+/-- The tags of one invocation are distinct: a file given a second time
+gets its tag with `_2`, a third time `_3`; files of one stem in different
+directories already differ (`tagOf_distinct`). -/
+def tagA : String := CUnit.tagOf "/x/a.c"
+
 theorem unique_tag : True := by
-  run_tac expectEq (CUnit.uniqueTag [] "x/a.c") "a"
-  run_tac expectEq (CUnit.uniqueTag ["a"] "y/a.c") "a_2"
-  run_tac expectEq (CUnit.uniqueTag ["a", "a_2"] "z/a.c") "a_3"
-  run_tac expectEq (CUnit.uniqueTag ["a", "a_2"] "a_2.c") "a_2_2"
+  run_tac expectEq (CUnit.uniqueTag [] "/x/a.c" == tagA) true
+  run_tac expectEq (CUnit.uniqueTag [tagA] "/x/a.c" == tagA ++ "_2") true
+  run_tac expectEq (CUnit.uniqueTag [tagA, tagA ++ "_2"] "/x/a.c" == tagA ++ "_3") true
+  run_tac expectEq (CUnit.uniqueTag [tagA] "/y/a.c" == CUnit.tagOf "/y/a.c") true
   trivial
 
 /-- A unit `compileUnit` rejects (`Bounds1`: seven parameters) gets every
@@ -322,4 +325,19 @@ theorem intake_agrees : True := by
   run_tac do
     let some (iok, _, cok, _) := intakeAndCompile "int g(void) { return 1; }" | throwError "parse"
     expectEq (iok, cok) (true, true)
+  trivial
+
+/-! PR 21's third review: C units of one basename get different tags
+(`CUnit.tagOf` hashes the path), each one the asm library accepts
+(`Opts.TagOk`); tests/link-image.sh links `a/io.c` with `b/io.c`. -/
+
+def tagOkB (t : String) : Bool :=
+  LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_"
+
+theorem tagOf_distinct : True := by
+  run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/b/io.c") false
+  run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/a/io.c") true
+  run_tac expectEq ((CUnit.tagOf "/src/a/io.c").startsWith "io_") true
+  run_tac expectEq ([CUnit.tagOf "/src/a/io.c", CUnit.tagOf "/t/rw-main.c", CUnit.tagOf "/t/1x.c",
+    CUnit.tagOf "/t/__vcc_x.c"].all tagOkB) true
   trivial
