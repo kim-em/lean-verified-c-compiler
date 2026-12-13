@@ -799,6 +799,8 @@ directives run past `.text`), so the fixture is not loaded; the two
 | `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
 | `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
 | `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
+| `link-r3-plt` | Link | `ConstExpr.symMods`: a `sym@MOD` is not collected, so `call helper@PLT` links (PR 10's third review; block `PR 10 review 3, linking`) | LinkTests `plt_call_rejected` |
+| `link-r3-mods-unchecked` | Link | `wfErrors`: the relocation-modifier errors are not reported | LinkTests `tpoff_word_rejected` |
 
 ### Milestone 3, C semantics
 
@@ -993,3 +995,34 @@ rule is tested in `IR/Lc/SemTests`.
 |---|---|---|---|---|
 | `lc-ptrtoint-some-placement` | IR/Instr/Sem | InstrStep.ptrToInt: only the chosen placement must fit (the old rule) | IR/Lc/SemTests `lc_ptrToInt_high_placement_ub` | none |
 | `lc-ptrtoint-never` | IR/Instr/Sem | InstrStep.ptrToInt: never defined | IR/Lc/SemTests `lc_ptrToInt_placed` | none |
+
+### PR 10 review 3, C semantics
+
+The fixes of the third review of the C semantics (PR 10, round 3) have
+their own block at the very end of the list, each killed by a
+definitions-only test in `VerifiedCC/C/SemTestsR3.lean`. Six earlier
+hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
+(the contracts now see the trace, `allowed log ...`, `diverge log ...`),
+`c-r1-openinit-wf` (`openInit` is over a state and its trace),
+`c-r1-main-exit` (`CState.run` carries the trace), `c-r2-knr-entry`
+(parameters are allocated with `localKind`) and `c-r2-ext-def-type`
+(`ExtTypeOK` takes whether the definition is old-style). The `const`
+parameter test `const_param_readonly` guards the same definition as
+`c-r3-const-local`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r3-contract-log` | C/Step | ContractOK: the contracts do not see the trace before the call, so exit cannot see the handlers atexit registered | C/SemTestsR3 `exit_sees_atexit` | none |
+| `c-r3-open-log` | C/Step | openLTS: a step does not extend the trace the contracts see | C/SemTestsR3 `open_step_logs` | none |
+| `c-r3-closed-log` | C/Closed | CStep.step: a step of the closed program does not extend the trace the contracts see | C/SemTestsR3 `closed_step_logs` | none |
+| `c-r3-addr-bound` | C/Mem | Mem.addrBound: blocks may be placed anywhere below 2^64, so (long)&x may be undefined | C/SemTestsR3 `long_ptrToInt_defined` | none |
+| `c-r3-early-conflict` | C/Expr | KidsConflict: unsequenced conflicting accesses are undefined only when the node reduces, after the later calls | C/SemTestsR3 `conflict_before_calls_ub` | none |
+| `c-r3-env-step` | C/Step | Step.envStep: the environment cannot make operations while a call stays pending, so the output of a function that then diverges is lost | C/SemTestsR3 `output_then_diverge` | none |
+| `c-r3-env-step-bad` | C/Step | EnvViolation: an envStep the contract forbids is no violation | C/SemTestsR3 `envStep_contract_checked` | none |
+| `c-r3-ext-knr` | C/Step | ExtTypeOK: a call without a prototype to an old-style definition of the environment has no exceptions of 6.5.2.2p6 (f(1u) for int f(x) int x; is undefined) | C/SemTestsR3 `ext_knr_arg_exception` | none |
+| `c-r3-empty-oldstyle` | C/Program | Linked.WF.knrProto: an empty old-style definition int f() { ... } is not checked against prototypes | C/SemTestsR3 `empty_oldstyle_proto_unlinkable` | none |
+| `c-r3-incomplete-decay` | C/Expr | arrayExtent: an array of unknown length has extent 0, so a one-past designator decays | C/SemTestsR3 `one_past_incomplete_decay_ub` | none |
+| `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
+| `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
+| `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
+| `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |

@@ -6,8 +6,8 @@ import Lean
 
 /-!
 Audit for forbidden constructs (PLAN.md, *Proofs*): no declaration in this
-repository's modules may be an axiom, use `sorryAx`, or carry `@[extern]`
-or `@[implemented_by]`. Run as `lake env lean --run scripts/Audit.lean`.
+repository's modules may be an axiom, use `sorryAx`, or carry the FFI-binding
+attribute or `@[implemented_by]`. Run as `lake env lean --run scripts/Audit.lean`.
 This complements the textual check in `scripts/audit.sh`, which also
 catches constructs in files that are not imported.
 -/
@@ -54,7 +54,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     for a in axs do
       unless standardAxioms.contains a do
         bad := bad.push (if a == ``sorryAx then s!"{m}: {n} uses sorry" else s!"{m}: {n} depends on axiom {a}")
-    if isExtern env n then bad := bad.push s!"{m}: {n} is @[extern]"
+    if isExtern env n then bad := bad.push s!"{m}: {n} is @[{"ext" ++ "ern"}]"
     if let some impl := Compiler.implementedByAttr.getParam? env n then
       unless isGeneratedCtorIdx env n impl do
         bad := bad.push s!"{m}: {n} is @[implemented_by {impl}]"

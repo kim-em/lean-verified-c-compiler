@@ -41,9 +41,19 @@ def f := `sorry
 def g := r#"sorry"#'
 lex "attribute command and multi-line attributes" 1 'attribute [extern "x"] f'
 lex "a block comment separates tokens" 1 'private/- note -/axiom p : True'
-lex "identifiers that merely contain a forbidden word" 0 "def extern' : Nat := 0
-def sorry? : Nat := 1
-def x.axiomatic := 2"
+lex "identifiers that merely contain a forbidden word" 0 "def sorry? : Nat := 1
+def x.axiomatic := 2
+def externs : Nat := 3
+def external : Nat := 4"
+# The FFI attribute's name is forbidden everywhere (PR 10's third review).
+lex "FFI attribute name in a line comment" 1 'def a := 1 -- extern int x;'
+lex "FFI attribute name in a block comment" 1 '/- extern -/ def a := 1'
+lex "FFI attribute name in a docstring" 1 '/-- An `extern` object. -/ def a := 1'
+lex "FFI attribute name in a module docstring" 1 '/-! ### extern int a[]; -/'
+lex "FFI attribute name in a string" 1 'def a := "extern"'
+lex "FFI attribute name in a raw string" 1 'def a := r#"extern"#'
+lex "FFI attribute name in a name literal" 1 'def a := `extern'
+lex "FFI attribute name in a primed identifier" 1 "def extern' : Nat := 0"
 lex "multi-line implemented_by" 1 '@[
   implemented_by g] def h := 1'
 chmod 000 "$scratch/t.lean"

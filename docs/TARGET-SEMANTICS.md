@@ -615,7 +615,11 @@ pieces do not overlap and come in section order (`.text`, `.rodata`,
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
 pieces opaque (`notOpaque`); externals take at most six integer
-arguments.
+arguments; no directive uses a relocation modifier (`modifier`: a
+`sym@MOD` such as `call helper@PLT` or a `counter@tpoff` word; PR 10's
+third review). Kraken's `usedLabels` omits modified symbols, so
+`Loaded.labels` does not catch them, and since `Linked.exe` resolves no
+modifier Kraken would use its unresolved-symbol fallback.
 
 **The executable** (`Linked.exe`): the pieces' directives in address
 order, gaps `blank`, starting at the first piece. It runs past the code

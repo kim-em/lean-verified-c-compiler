@@ -261,12 +261,16 @@ structure Linked.WF (L : Linked) : Prop where
     d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
   sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s,
     L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)
-  /-- A K&R definition and a declaration with a prototype agree: the
-  prototype has no ellipsis, and as many parameters as the definition,
-  each compatible with the promoted type of the definition's parameter
-  (C11 6.7.6.3p15, 6.2.7p2; `Param.incoming`), whether or not any call is
-  made through the prototype. -/
-  knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, d.2.2.knr = true → ∀ d' ∈ L.funDecls s,
+  /-- An old-style definition and a declaration with a prototype agree:
+  the prototype has no ellipsis, and as many parameters as the
+  definition, each compatible with the promoted type of the definition's
+  parameter (C11 6.7.6.3p15, 6.2.7p2; `Param.incoming`), whether or not
+  any call is made through the prototype. An old-style definition is a
+  K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
+  which the frontend gives no prototype and `knr = false`: it has no
+  parameters, so `int f(int);` does not agree with it. -/
+  knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
+    ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
       d'.2.type.variadic = false ∧ paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)) = true
   /-- A symbol with internal (or no) linkage that the program uses is
