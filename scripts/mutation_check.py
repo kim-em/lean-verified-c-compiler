@@ -1380,7 +1380,8 @@ MUTATIONS += [
     dict(id="open-boot-name",
          what="CStep.boot: the startup code calls `_start`, not `main`",
          file=OPEN,
-         hunks=[('Step I (init s₀) (some (.callIn "main" [] [])) t', 'Step I (init s₀) (some (.callIn "_start" [] [])) t')],
+         hunks=[('e ∈ I.entries → e.name = "main" → I.base.addr e.label = some pc →',
+                 'e ∈ I.entries → e.name = "_start" → I.base.addr e.label = some pc →')],
          test=(OPEN_TESTS, "boot_calls_main")),
     dict(id="open-mainret",
          what="CStep.mainRet: the return of main is a return event, not a call of exit",
@@ -2415,6 +2416,16 @@ MUTATIONS += [
          hunks=[("def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=\n  decide (FL.stackLo ≤ x ∧ x < FL.top) ||",
                  "def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=\n  false ||")],
          test=(FLAT_TESTS, "store_stack_ok")),
+]
+
+# --- Milestone 3, lane E4: a call in's event carries the entry's address (C.Event.callIn at round 4) ---
+MUTATIONS += [
+    dict(id="open-callin-addr",
+         what="Step.callIn: the event carries address 0, not the entry's address",
+         file=OPEN,
+         hunks=[("Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat (argVals e.sig.args d'.regs) ops))",
+                 "Step I (.wait s ctl h) (some (.callIn 0 (argVals e.sig.args d'.regs) ops))")],
+         test=(OPEN_TESTS, "callIn_at_entry_addr")),
 ]
 
 def module_of(path):
