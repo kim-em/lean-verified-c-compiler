@@ -12,6 +12,11 @@ import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Proof.Emit.Gaps
 import VerifiedCC.Proof.Iface.Mx
+import VerifiedCC.Bridge.Main
+import VerifiedCC.Bridge.Start
+import VerifiedCC.Proof.Linearise.Correct
+import VerifiedCC.Proof.Linearise.Fresh
+import VerifiedCC.Proof.Select.Correct
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -286,73 +291,22 @@ theorem basesAligned_of_alignErrors {objs : List X64.Obj} {bases : List (List Na
 
 /-! ## The chain of per-pass lemmas -/
 
-/-- **The milestone-3 chain**: the intermediate semantics, and each
-lane's top-level lemma as a hypothesis (COMPILER-ARCH.md, section 3).
-The flat machine's initial memories are `Mx.FMem`s, the flat memory of a
-loaded machine state is `Proof.Emit.flatOf` of it, and the semantics of
-the selected units is `Mx.lts` (lane D), so that emission's lemma is a
-theorem (`Proof.Emit.emitCorrect`, used in `Chain.refines`). -/
+/-- The bridge's initial relation on the linearised units
+(`Bridge.InitRel`, with each symbol's block its index among the units'
+symbols, `Bridge.genvOf`). -/
+def InitRel (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (m₀ : C.Mem) (f₀ : X64.Mx.FMem) : Prop :=
+  Bridge.InitRel (Bridge.genvOf gs) gs FL m₀ f₀
+
+/-- **The milestone-3 chain**: the one premise of the composition not yet
+proved (COMPILER-ARCH.md, section 3). The intermediate semantics are
+fixed: `Lc.lts` (lane A), `Cfg.lts` (lane B), `Cfg.flatLTS` (lane C) and
+`Mx.lts` (lane D), each started from the startup memory with the empty
+trace; and each lane's top-level lemma is a theorem, used in
+`Chain.refines`: `Proof.Lower.correct`, `Linearise.correct`,
+`Linearise.ok`, `Bridge.correct`, `Linearise.freshAllocs`,
+`InitRel.stackMapped`, `Select.correct`, `Select.ok_of_cfgOk`,
+`Proof.Emit.emitCorrect` and `Proof.Iface.ifaceMx`. -/
 structure Chain where
-  /-- `Lc` (lane A): states, `Lc.lts`, its initial state from a startup memory. -/
-  σLc : Type
-  lcLts : List Lc.Unit → C.EnvSpec → LTS σLc C.Event
-  lcInit : C.Mem → σLc
-  /-- `Cfg` over block memory (lane B). -/
-  σCfg : Type
-  cfgLts : List Cfg.Unit → C.EnvSpec → LTS σCfg C.Event
-  cfgInit : C.Mem → σCfg
-  /-- `Cfg` over flat memory (lane C), under a flat layout. -/
-  σFlat : Type
-  flatLts : List Cfg.Unit → Bridge.FlatLayout → LTS σFlat C.Event
-  flatInit : Bridge.FlatLayout → X64.Mx.FMem → σFlat
-  /-- The bridge's initial relation (lane C). The layout is emission's
-  (`Emit.layout`) and its well-formedness `Bridge.FlatLayout.WF`. -/
-  InitRel : List Cfg.Unit → Bridge.FlatLayout → C.Mem → X64.Mx.FMem → Prop
-  /-- The premises of `Bridge.Correct` on the linearised units (lane C)
-  besides `Bridge.ProgOk` (the bridge's checks beyond `Cfg.Ok`, which the
-  pipeline's checks give: `progOk_of_pipeline`) and `Bridge.FuncSymsUnique`
-  (the functions' symbols are distinct: `funcSymsUnique_of_pipeline`):
-  `FreshAllocs'` (an `alloc` names slots with no live instance, in every
-  execution from `m₀`). -/
-  FreshAllocs : List Cfg.Unit → C.EnvSpec → C.Mem → Prop
-  /-- `Cfg.Ok` (lane B's `Linearise.ok` gives it). -/
-  CfgOk : Cfg.Unit → Prop
-  /-- The flat memory maps the stack (`Bridge.InitRel`'s `stackMapped`,
-  in the form `Select.correct` takes: `∀ x, FL.stackLo ≤ x → x < FL.top →
-  (f₀ x).isSome`). -/
-  StackMapped : Bridge.FlatLayout → X64.Mx.FMem → Prop
-  /-- `Lower.correct` (lane A), from a startup memory whose static
-  initialisers are defined, with the empty trace. -/
-  lower_correct : ∀ (units : List (Opts × Ast.Program)) lcs E m₀,
-    units.mapM (fun u => lower u.2) = .ok lcs → (∀ u ∈ units, Frontend.Typed1 u.2 ∧ Proof.Progress.Scoped1 u.2) →
-    (srcOf units).WF → C.InitMem (srcOf units) m₀ → C.StartupOK (srcOf units) m₀ →
-    Refines (lcLts lcs E) (lcInit m₀) (C.openLTS (srcOf units) E) (.wait [] m₀, [])
-  /-- `Linearise.correct` (lane B), for well-formed units. -/
-  linearise_correct : ∀ lcs E m₀, (∀ U ∈ lcs, Lc.Ok U) →
-    Refines (cfgLts (lcs.map linearise) E) (cfgInit m₀) (lcLts lcs E) (lcInit m₀)
-  /-- `Linearise.ok` (lane B3, `Proof/Linearise/Corresp.lean` on
-  m3-laneB3): a well-formed `Lc` unit linearises to a `Cfg.Ok` unit. -/
-  cfg_ok : ∀ q, Lc.Ok q → CfgOk (linearise q)
-  /-- `Bridge.correct` (lane C, `Bridge.Correct`, m3-laneC4 with no gap
-  premise): its premises are those of `Bridge.Correct`, among them
-  `Bridge.ImageAreaOK` (the environment's image area, `C.EnvSpec.imageArea`,
-  covers the memory the bridge owns under the layout:
-  `imageAreaOK_of_footprint`, from the statements' footprint premise). -/
-  bridge_correct : ∀ gs E FL m₀ f₀, FL.WF gs → InitRel gs FL m₀ f₀ → Bridge.ImageAreaOK gs E FL →
-    Bridge.ProgOk gs → Bridge.FuncSymsUnique gs →
-    FreshAllocs gs E m₀ → Refines (flatLts gs FL) (flatInit FL f₀) (cfgLts gs E) (cfgInit m₀)
-  /-- The discharge of `FreshAllocs'`: lane B3's `Linearise.freshAllocs`
-  (`Proof/Linearise/Fresh.lean` on m3-laneB3), for `Lc.Ok` units. -/
-  fresh_allocs : ∀ (lcs : List Lc.Unit) E m₀, (∀ U ∈ lcs, Lc.Ok U) → FreshAllocs (lcs.map linearise) E m₀
-  /-- `InitRel.stackMapped` (lane C2, `Bridge/Start.lean`). -/
-  stack_mapped : ∀ gs FL m₀ f₀, InitRel gs FL m₀ f₀ → StackMapped FL f₀
-  /-- `Select.correct` (lane D2, `Proof/Select/Correct.lean` on
-  m3-laneD2), into `Mx.lts`. -/
-  select_correct : ∀ gs FL f₀, (∀ g ∈ gs, CfgOk g ∧ X64.Select.ShapeExtra g) → FL.WF gs → StackMapped FL f₀ →
-    Refines (X64.Mx.lts (gs.map X64.select) FL) (X64.Mx.init FL f₀) (flatLts gs FL) (flatInit FL f₀)
-  /-- `Select.ok_of_cfgOk` (lane D): selection of a `Cfg.Ok` unit with
-  `ShapeExtra` is `Mx.Ok`. -/
-  mx_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → (X64.select g).Ok
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -411,21 +365,21 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
   · have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
-    have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
-      ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
+    have hsel : ∀ g ∈ lcs.map linearise, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
+      ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩
     have hmx : ∀ m ∈ (lcs.map linearise).map X64.select, m.Ok := fun m hm => by
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
-      exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
+      exact X64.Select.Select.ok_of_cfgOk (hsel g hg).1 (hsel g hg).2
     have hE := Proof.Emit.emitCorrect _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1 hmx
       (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     refine ⟨_, hinit, ?_⟩
-    exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
-      (c.bridge_correct _ E _ _ _ hWF hrel
+    exact hE.trans <| (X64.Select.correct hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
+      (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
-        (c.fresh_allocs lcs E m₀ hp.2.2.2.2.1)).trans <|
-      (c.linearise_correct lcs E m₀ hp.2.2.2.2.1).trans
-        (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
+        (Linearise.freshAllocs hp.2.2.2.2.1 E m₀)).trans <|
+      (Linearise.correct lcs E hp.2.2.2.2.1 m₀).trans
+        (lower_correct_proved units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
   · exact ⟨_, hinit, refines_of_ub (S := C.openLTS (srcOf units) E) trivial⟩
 
 /-! ## Source progress -/
