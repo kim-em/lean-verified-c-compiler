@@ -157,7 +157,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       MR ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ →
       MR (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (some ⟨.ptr, x⟩) n₃
   | ptrAddTail {p i sz sub ty q f₁ j f₂ n vp code x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
-      PtrTail G ρ vp sz j sub code x → n ≤ n₃ → (∀ y, x = .temp ⟨y⟩ → n ≤ y ∧ y < n₃) →
+      PtrTail G ρ vp sz j sub code x → n ≤ n₃ → WritesIn n n₃ code → ReadsBelow n₃ x →
       MR (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n code (some ⟨.ptr, x⟩) n₃
   | ptrDiff {a b sz ty ka kb n ca pa n₁ cb pb n₂} : MR ka n ca (some ⟨.ptr, pa⟩) n₁ →
       MR kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → styOf? X.T ty.ty = some .offset →
@@ -353,7 +353,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
   | _, _, _, _, _, .condValReady .., hc, _ => by cases hc
   | _, _, _, _, _, .logRight .., hc, _ | _, _, _, _, _, .condValRight .., hc, _ => by simp at hc
-  | _, _, _, _, _, .ptrAddTail _ _ ht _ _, hc, _ => by subst hc; cases ht
+  | _, _, _, _, _, .ptrAddTail _ _ ht _ _ _, hc, _ => by subst hc; cases ht
   | _, _, _, _, _, .ptrAdd _ _ _ hx, hc, _ => by
     obtain ⟨-, h⟩ := nil_of_append_nil hc
     cases hx <;> cases h
@@ -363,6 +363,195 @@ theorem ML.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .src h, _, _ => .src h
   | _, _, _, _, _, .loc hv hr hn, _, ha => .loc (by rw [← eval_agree ha _ hr]; exact hv) hr hn
   | _, _, _, _, _, .deref h, hc, ha => .deref (MR.done h hc ha)
+end
+
+
+/-! ### Temporaries of a match -/
+
+mutual
+/-- The code still to run for an operand sets only its own temporaries,
+and its result reads only temporaries below its end. -/
+theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    ∀ {e n code r n'}, MR X G ρ m e n code r n' → n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
+  | _, _, _, _, _, .src h => lowR_temps h
+  | _, _, _, _, _, .val _ hr hn => ⟨hn, .nil, hr⟩
+  | _, _, _, _, _, .valSet _ h₁ h₂ => ⟨by omega, .set h₁ h₂, .some (.temp h₂)⟩
+  | _, _, _, _, _, .load h _ _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := ML.bounds h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h => by
+    obtain ⟨h₁, h₂, h₃⟩ := ML.bounds h
+    exact ⟨h₁, h₂, .some h₃⟩
+  | _, _, _, _, _, .toVoid h => by
+    obtain ⟨h₁, h₂, -⟩ := MR.bounds h
+    exact ⟨h₁, h₂, .none⟩
+  | _, _, _, _, _, .nullPtr h _ => by
+    obtain ⟨h₁, h₂, -⟩ := MR.bounds h
+    exact ⟨h₁, h₂, .some (fun p hp => by simp [Expr.temps] at hp)⟩
+  | _, _, _, _, _, .ptrPtr h | _, _, _, _, _, .convPtr _ h _ | _, _, _, _, _, .nullKeep h => MR.bounds h
+  | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
+  | _, _, _, _, _, .unary h _ => by
+    obtain ⟨h₁, h₂, -⟩ := MR.bounds h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .logNot h hc => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds h
+    obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.set (by omega) (by omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .logNotReady _ hn => ⟨by omega, .set hn (by omega), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .arith ha hb _ _ _ | _, _, _, _, _, .cmpPtr ha hb _ | _, _, _, _, _, .cmpInt _ ha hb _
+  | _, _, _, _, _, .ptrDiff ha hb _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MR.bounds ha
+    obtain ⟨h₄, h₅, -⟩ := MR.bounds hb
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .ptrAdd ha hb _ hx => by
+    obtain ⟨h₁, h₂, -⟩ := MR.bounds ha
+    obtain ⟨h₄, h₅, -⟩ := MR.bounds hb
+    obtain ⟨h₆, h₇, h₈⟩ := ptrAddR_temps hx
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (h₇.mono (by omega) (by omega)), .some h₈⟩
+  | _, _, _, _, _, .ptrAddTail _ _ _ hn hw hx => ⟨hn, hw, .some hx⟩
+  | _, _, _, _, _, .logAnd ha hc hb ht | _, _, _, _, _, .logOr ha hc hb ht => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds ha
+    obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps hb
+    have hsb := truthR_temps ht (Nat.lt_succ_self _) _ (Nat.le_refl _)
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.ite ?_ ?_), .some (.temp (by omega))⟩ <;>
+    first
+    | exact fun i hi => by simp [stWrites, Instr.dst] at hi; omega
+    | exact stWrites_seqList ((h₇.mono (by omega) (Nat.le_refl _)).append
+        (fun c hc i hi => by simp at hc; subst hc; have := hsb i hi; dsimp only at this; omega))
+  | _, _, _, _, _, .logAndReady _ hn hb ht | _, _, _, _, _, .logOrReady _ hn hb ht => by
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps hb
+    have hsb := truthR_temps ht (Nat.lt_succ_self _) _ (Nat.le_refl _)
+    refine ⟨by omega, .ite ?_ ?_, .some (.temp (by omega))⟩ <;>
+    first
+    | exact fun i hi => by simp [stWrites, Instr.dst] at hi; omega
+    | exact stWrites_seqList ((h₇.mono (by omega) (Nat.le_refl _)).append
+        (fun c hc i hi => by simp at hc; subst hc; have := hsb i hi; dsimp only at this; omega))
+  | _, _, _, _, _, .logRight _ hn hb ht => by
+    obtain ⟨h₆, h₇, -⟩ := MR.bounds hb
+    have hsb := truthR_temps ht (Nat.lt_succ_self _) _ (Nat.le_refl _)
+    exact ⟨by omega, (h₇.mono (by omega) (Nat.le_refl _)).append
+        (fun c hc i hi => by simp at hc; subst hc; have := hsb i hi; dsimp only at this; omega),
+      .some (.temp (by omega))⟩
+  | _, _, _, _, _, .condVoid _ hc ht ha hb => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds hc
+    obtain ⟨h₄, h₅, -⟩ := condR_temps ht (h₃ _ rfl)
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps ha
+    obtain ⟨h₈, h₉, -⟩ := lowR_temps hb
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.ite (stWrites_seqList (h₇.mono (by omega) (by omega))) (stWrites_seqList (h₉.mono (by omega) (by omega)))),
+      .none⟩
+  | _, _, _, _, _, .condVoidReady _ _ hn ha hb => by
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps ha
+    obtain ⟨h₈, h₉, -⟩ := lowR_temps hb
+    exact ⟨by omega, .ite (stWrites_seqList (h₇.mono (by omega) (by omega)))
+      (stWrites_seqList (h₉.mono (by omega) (by omega))), .none⟩
+  | _, _, _, _, _, .condVoidRight _ h₁ h₂ hb => by
+    obtain ⟨h₆, h₇, -⟩ := MR.bounds hb
+    exact ⟨by omega, h₇.mono (by omega) (by omega), .none⟩
+  | _, _, _, _, _, .condVal _ hc ht _ ha hb => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds hc
+    obtain ⟨h₄, h₅, -⟩ := condR_temps ht (h₃ _ rfl)
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps ha
+    obtain ⟨h₈, h₉, -⟩ := lowR_temps hb
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.ite (stWrites_seqList ((h₇.mono (by omega) (by omega)).append (.set (by omega) (by omega))))
+        (stWrites_seqList ((h₉.mono (by omega) (by omega)).append (.set (by omega) (by omega))))),
+      .some (.temp (by omega))⟩
+  | _, _, _, _, _, .condValReady _ _ hn _ ha hb => by
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps ha
+    obtain ⟨h₈, h₉, -⟩ := lowR_temps hb
+    exact ⟨by omega,
+      .ite (stWrites_seqList ((h₇.mono (by omega) (by omega)).append (.set (by omega) (by omega))))
+        (stWrites_seqList ((h₉.mono (by omega) (by omega)).append (.set (by omega) (by omega)))),
+      .some (.temp (by omega))⟩
+  | _, _, _, _, _, .condValRight _ h₁ h₂ h₃ hb => by
+    obtain ⟨h₆, h₇, -⟩ := MR.bounds hb
+    exact ⟨by omega, (h₇.mono (by omega) (by omega)).append (.set (by omega) (by omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .comma ha hb => by
+    obtain ⟨h₁, h₂, -⟩ := MR.bounds ha
+    obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hb
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega)), h₆⟩
+  | _, _, _, _, _, .commaRight hn hb => by
+    obtain ⟨h₄, h₅, h₆⟩ := MR.bounds hb
+    exact ⟨by omega, h₅.mono (by omega) (by omega), h₆⟩
+  | _, _, _, _, _, .assign hl _ hr _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := ML.bounds hl
+    obtain ⟨h₄, h₅, h₆⟩ := MR.bounds hr
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), h₆⟩
+  | _, _, _, _, _, .compound hl hr _ _ _ _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := ML.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MR.bounds hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | _, _, _, _, _, .ptrCompound hl hr _ _ hx => by
+    obtain ⟨h₁, h₂, -⟩ := ML.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MR.bounds hr
+    obtain ⟨h₆, h₇, h₈⟩ := ptrAddR_temps hx
+    exact ⟨by omega, ((((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega))).append (h₇.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .some h₈⟩
+  | _, _, _, _, _, .incDec (pre := pre) hl _ _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := ML.bounds hl
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
+    · intro c hc i hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+    · cases pre <;> exact .some (.temp (by omega))
+  | _, _, _, _, _, .ptrIncDec (pre := pre) hl _ => by
+    obtain ⟨h₁, h₂, -⟩ := ML.bounds hl
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
+    · intro c hc i hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+    · cases pre <;> exact .some (.temp (by first | omega | simp))
+  | _, _, _, _, _, .callVoid hc ha _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MCallee.bounds hc
+    obtain ⟨h₄, h₅, -⟩ := MArgs.bounds ha
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .none⟩
+  | _, _, _, _, _, .callVal hc ha _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := MCallee.bounds hc
+    obtain ⟨h₄, h₅, -⟩ := MArgs.bounds ha
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+
+theorem ML.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    ∀ {e n code a n'}, ML X G ρ m e n code a n' → n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a
+  | _, _, _, _, _, .src h => lowL_temps h
+  | _, _, _, _, _, .loc _ hr hn => ⟨hn, .nil, hr⟩
+  | _, _, _, _, _, .deref h => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds h
+    exact ⟨h₁, h₂, h₃ _ rfl⟩
+
+theorem MCallee.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    ∀ {e n code c n'}, MCallee X G ρ m e n code c n' →
+      n ≤ n' ∧ WritesIn n n' code ∧ ∀ p, c = .indirect p → ReadsBelow n' p
+  | _, _, _, _, _, .src h => calleeR_temps h
+  | _, _, _, _, _, .val _ hr hn => ⟨hn, .nil, hr⟩
+  | _, _, _, _, _, .indirect h => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds h
+    exact ⟨h₁, h₂, fun _ e => by cases e; exact h₃ _ rfl⟩
+
+theorem MArgs.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    ∀ {ks n code vs n'}, MArgs X G ρ m ks n code vs n' → n ≤ n' ∧ WritesIn n n' code ∧ ∀ v ∈ vs, ReadsBelow n' v.2
+  | _, _, _, _, _, .nil => ⟨Nat.le_refl _, .nil, fun _ h => by cases h⟩
+  | _, _, _, _, _, .cons h hs _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := MR.bounds h
+    obtain ⟨h₄, h₅, h₆⟩ := MArgs.bounds hs
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega)), ?_⟩
+    intro v hv
+    rcases List.mem_cons.1 hv with rfl | hv
+    · exact (h₃ _ rfl).mono h₄
+    · exact h₆ v hv
 end
 
 end VerifiedCC.Proof.Lower
