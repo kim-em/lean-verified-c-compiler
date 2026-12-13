@@ -771,7 +771,11 @@ the objects our units declare and no unit defines, with their declared
 sizes. For
 linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
 the foreign functions are those declared with external linkage that no
-unit defines (as `C.InitBlock.fnEnv`), with the signature of their
+unit defines, declared in a unit that uses them (`C.usedSyms`), with at
+most six parameters (an unused header declaration, or one slice 1 cannot
+call, is not intercepted, so the loader assumption `Boundary.arity` asks
+nothing of it; function pointers are outside the slice, so a used
+declaration is called, and `Bounds1` bounds the call), with the signature of their
 prototyped declarations (an old-style `int f();` gives no widths; for
 well-formed units every prototype gives the same signature,
 `Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those

@@ -282,6 +282,16 @@ its boundary assumes of the other code in the process:
   decidable checks of the linked program; an image failing them is
   undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. No link
   check establishes them yet: assumed.
+- **Intercepted functions** (`Open.extOf`, integration round 3): the
+  interface intercepts a declared foreign function only if a unit that
+  declares it uses it (`C.usedSyms`) and it has at most six parameters,
+  so the loader assumption on intercepted functions (`Boundary.arity`)
+  asks nothing of an unused header declaration (it would otherwise make
+  the main theorems vacuous for any unit including one with seven
+  parameters). Slice 1 calls only these: function pointers are outside
+  the slice, so a used declaration is called, and `Bounds1` bounds the
+  call by six arguments. `iface_two_units`, `iface_seven_params`
+  (`Target/OpenTests.lean`).
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.

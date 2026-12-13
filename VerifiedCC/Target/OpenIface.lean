@@ -104,12 +104,14 @@ theorem mem_funDecls {S : C.Linked} {P : Ast.Program} {u : Nat} (hP : S.units[u]
 
 /-- **The signature of a foreign function at the target is its
 declarations'**: for well-formed linked units, a function `name` that no
-unit defines, with a prototyped declaration `f` in some unit of
-signature `sig`, is intercepted with `sig` (`Image.ext` of `ifaceOf`). -/
+unit defines, with a prototyped declaration `f` in a unit that uses it,
+of signature `sig` with at most six parameters, is intercepted with
+`sig` (`Image.ext` of `ifaceOf`). -/
 theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none, name⟩ : C.Sym) ∈ S.syms)
     {u : Nat} {f : FunctionDecl} (hf : (u, f) ∈ S.funDecls ⟨none, name⟩) (hp : f.type.prototyped = true)
     (hnd : S.funDefs ⟨none, name⟩ = []) {sig : AbiSig}
-    (hsig : abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty = some sig) :
+    (hsig : abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty = some sig)
+    (hu : ∀ P, S.units[u]? = some P → (C.usedSyms P).contains name = true) (hlen : sig.args.length ≤ 6) :
     (extOf S).lookup name = some sig := by
   -- The declarations of `name` among the units' functions.
   have decl : ∀ g P, P ∈ S.units → g ∈ P.functions.toList → g.linkage = .external → g.symbol = name →
@@ -120,23 +122,26 @@ theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none,
   apply lookup_of_all
   · intro p hp' hk
     simp only [extOf, List.mem_filterMap, List.mem_flatMap] at hp'
-    obtain ⟨g, ⟨P, hP, hg⟩, hgp⟩ := hp'
+    obtain ⟨P, hP, g, hg, hgp⟩ := hp'
     split at hgp
     · rename_i hc
       simp only [Bool.and_eq_true, linkage_beq] at hc
-      obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.mp hgp
-      simp only at hk ⊢
-      obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1 hk
-      have hc' := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
-      have := abiSig_of_compat S.target hc' hp hc.1.2
-      rw [hsig] at this
-      exact Option.some.inj (this.trans hs').symm
+      obtain ⟨s', hs', hgp⟩ := Option.bind_eq_some_iff.mp hgp
+      split at hgp
+      · cases hgp
+        simp only at hk ⊢
+        obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1.1 hk
+        have hc' := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
+        have := abiSig_of_compat S.target hc' hp hc.1.1.2
+        rw [hsig] at this
+        exact Option.some.inj (this.trans hs').symm
+      · cases hgp
     · cases hgp
   · refine ⟨(name, sig), ?_, rfl⟩
     simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map] at hf
     obtain ⟨_, ⟨⟨P, u₂⟩, hP, rfl⟩, hf⟩ := hf
     simp only [List.mem_filter, Prod.mk.injEq] at hf
-    obtain ⟨g, ⟨hg, hsym⟩, -, rfl⟩ := hf
+    obtain ⟨g, ⟨hg, hsym⟩, rfl, rfl⟩ := hf
     have hP := List.mem_zipIdx_iff_getElem?.mp hP
     have hl : g.linkage = .external := by
       by_cases e : g.linkage = .external
@@ -144,8 +149,9 @@ theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none,
       · simp [C.symOf, e] at hsym
     have hn : g.symbol = name := by simpa [C.symOf, hl] using hsym
     simp only [extOf, List.mem_filterMap, List.mem_flatMap]
-    refine ⟨g, ⟨P, List.mem_of_getElem? hP, hg⟩, ?_⟩
+    refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
     have hp' : g.type.prototyped = true := hp
-    simp [hl, hp', hn, hnd, hsig, linkage_beq]
+    have hu' := hu P (by simpa using hP)
+    simpa [hl, hp', hn, hnd, hsig, hlen, linkage_beq] using hu'
 
 end VerifiedCC.Target.Open

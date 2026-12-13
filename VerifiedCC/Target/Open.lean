@@ -513,15 +513,24 @@ def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFr
   pure { args, ret := r }
 
 /-- The foreign functions linked C units call: every function declared
-with external linkage that no unit defines (the C semantics' environment
-functions, `C.InitBlock.fnEnv`), with the signature of its declarations
-that have a prototype (an old-style declaration `int f();` gives no
-parameter widths; linked declarations are compatible, so every
-prototype gives the same signature: `Open.extOf_lookup`). -/
+with external linkage that no unit defines, in a unit that refers to it
+(`C.usedSyms`: as `C.unitSyms` and the lowering's declarations, an
+unused declaration from a header takes no part in the program), with the
+signature of its declarations that have a prototype (an old-style
+declaration `int f();` gives no parameter widths; linked declarations
+are compatible, so every prototype gives the same signature:
+`Open.extOf_lookup`), if it has at most six parameters. The loader
+assumption on the intercepted functions (`Boundary.arity`: at most six)
+so asks nothing of the declarations the program does not intercept: an
+unused one, or one with more parameters, which slice 1 cannot call (a
+call has at most six arguments, `Bounds1`; function pointers are outside
+the slice, so a used declaration is called). -/
 def extOf (S : C.Linked) : List (Label × AbiSig) :=
-  (S.units.flatMap fun P => P.functions.toList).filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty then
-      (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).map (f.symbol, ·)
+  S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+        (C.usedSyms P).contains f.symbol then
+      (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).bind fun sig =>
+        if sig.args.length ≤ 6 then some (f.symbol, sig) else none
     else none
 
 /-- The functions of linked C units the environment may call: every

@@ -2824,6 +2824,23 @@ MUTATIONS += [
          test=(LINKTESTS, "misaligned_section_rejected")),
 ]
 
+# Integration round 3: the interface intercepts only the foreign functions
+# the units use, with at most six parameters (`Open.extOf`), so the loader
+# assumption `Boundary.arity` is not vacuous for an unused header
+# declaration.
+MUTATIONS += [
+    dict(id="extof-unused",
+         what="extOf: an unused declaration is intercepted",
+         file=OPEN,
+         hunks=[("        (C.usedSyms P).contains f.symbol then", "        true then")],
+         test=(OPEN_TESTS, "iface_two_units")),
+    dict(id="extof-arity",
+         what="extOf: a declaration with more than six parameters is intercepted",
+         file=OPEN,
+         hunks=[("        if sig.args.length ≤ 6 then some (f.symbol, sig) else none", "        if true then some (f.symbol, sig) else none")],
+         test=(OPEN_TESTS, "iface_seven_params")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

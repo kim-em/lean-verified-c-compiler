@@ -1444,3 +1444,15 @@ section placed at a multiple of its alignment aligns its objects
 |---|---|---|---|---|
 | `main-bases-aligned` | Main/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `Chain.refines` | not measured |
 | `linkcheck-align-unchecked` | Target/LinkCheck | alignErrors: a misaligned section passes | Target/LinkTests `misaligned_section_rejected` | not measured |
+
+### Integration round 3: the interface intercepts only used, callable functions
+
+The interface's foreign functions (`Open.extOf`, `Target/Open.lean`):
+only used declarations with at most six parameters, so the loader
+assumption `Boundary.arity` is not vacuous for an unused header
+declaration.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `extof-unused` | Target/Open | extOf: an unused declaration is intercepted | Target/OpenTests `iface_two_units` | not measured |
+| `extof-arity` | Target/Open | extOf: a declaration with more than six parameters is intercepted | Target/OpenTests `iface_seven_params` | not measured |
