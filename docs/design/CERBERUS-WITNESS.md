@@ -88,7 +88,13 @@ comments included) must name a system header (`<...>`). A quoted include
 of a file beside the probe (`#include "local.h"`), or one through a
 macro, is refused before Cerberus runs, as a runner error naming the
 line (exit 2; twenty-fourth review: such a probe failed in the snapshot,
-whose directory holds no `local.h`).
+whose directory holds no `local.h`). The directives are looked for twice:
+in the text as written, and with every comment (`/* */`, to the end of
+the file if unterminated, and `//`) replaced by one space as C
+translation phase 3 does, a comment not being recognised inside a string
+literal or character constant, nor a digit separator (`1'000`) taken
+for one (twenty-fifth review: `#/**/include "local.h"` is a directive
+the text as written does not show). Refusing too much is harmless.
 
 * **Dialect:** `--std=c11` (the default, stated explicitly).
 * **Implementation choices:** `--impl=gcc_4.9.0_x86_64-apple-darwin10.8.0`.
@@ -447,8 +453,12 @@ nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
 (setup error, exit 2); a probe with a sibling `local.h` that it includes
 as `#include "local.h"`, with spaces, as `%:include` and `??=include`,
 split by a backslash-newline, through a macro, and as `#include_next`
-after a comment (each refused as not self-contained, exit 2), and one
-that includes only `<stdint.h>` (run); and the Lean check (a line with the recorded verdict, the
+after a comment, with a comment between `#` and the directive name
+(`#/**/include`, `%:/* c */include`, a comment spanning lines, a `//`
+comment ending the line after `#`), and after a string, a character
+constant or a digit-separated number holding `/*` or a quote (each
+refused as not self-contained, exit 2), and one that includes only
+`<stdint.h>`, plainly and through comments (run); and the Lean check (a line with the recorded verdict, the
 probe's source unchanged; a same-named probe with other contents, refused
 as `STALE` (exit 1), both for a scratch probe and for a replacement of
 p01 against the repository's WitnessCheck.lean; with

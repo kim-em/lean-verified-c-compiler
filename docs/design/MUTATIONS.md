@@ -72,7 +72,13 @@ by an operator, a closing bracket or `:=` (`s = ...`, `h ▸ ...`,
 Identifiers with an uppercase letter, a digit, a dot or a subscript
 (`X64.Step`, `letI`, `ret32_plain`) are never command keywords. A word not
 known is not guessed at: the span is refused (setup error, `NOSPAN`) and,
-if the word is not a command, it is added to `CONT_WORDS` by hand. A
+if the word is not a command, it is added to `CONT_WORDS` by hand. The
+first token is a maximal run of identifier characters (letters, digits,
+`_`, `'`, `!`, `?`, `%`, `#`, `.`): any other character ends it, a comment
+delimiter (`/-`, `--`) or an operator written directly after the word
+included (twenty-fifth review: `run_cmd/- c -/` was taken as one token,
+not shaped like a keyword, so the line was accepted), and what follows
+is then judged like any other following character. A
 command beginning in the middle of a line, after another token, is not
 detected; the test files begin every command on its own line.
 
@@ -104,7 +110,9 @@ continuations, comments and strings; commands, continuations and
 ambiguous tokens after leading block comments; the refused ambiguous
 lines, duplicate names and unterminated comments; indented uncommon
 commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
-`initialize`, `builtin_initialize`, `run_cmd` and `#check`, and the
+`initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
+comment delimiter or other non-identifier character written directly
+after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
 tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 

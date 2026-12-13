@@ -287,10 +287,13 @@ def kernel_names(p, _depth=0):
 def compile_input_arg(arg):
     """The argument the compiler receives for --compile-input=ARG. The
     compiler runs in its own build directory, so an ARG that is not an
-    option (does not start with "-") and exists relative to the caller's
-    directory is passed absolute, resolved as the kernel resolves it
-    (fs_path); any other ARG is passed unchanged."""
-    if arg and not arg.startswith("-") and os.path.exists(arg):
+    option (does not start with "-") is always passed absolute, resolved
+    from the caller's directory as the kernel resolves it (fs_path),
+    whether or not it exists there: the compiler then opens exactly the
+    file compile_input_records checked, never one relative to the build
+    directory (twenty-fifth review: on a fresh tag that directory does
+    not exist when the check runs). An option is passed unchanged."""
+    if arg and not arg.startswith("-"):
         return fs_path(arg)
     return arg
 
@@ -309,11 +312,14 @@ def compile_input_records(arg, bdir):
     """The manifest records owning the cached files that the compiler
     argument --compile-input=ARG names; raises InputRefused for an input
     the rules below refuse. An argument that is not an option names one
-    path: the file itself (from the caller's directory if it exists there,
-    otherwise from the build directory bdir, where the compiler runs). It
-    is never split at "=": a filename may contain one. Only an option
+    path, from the caller's directory only: compile_input_arg passes it to
+    the compiler absolute, so the build directory plays no part. It is
+    never split at "=": a filename may contain one. Only an option
     (starting with "-") with a "=" is read as OPTION=VALUE, and VALUE is
-    read as a path from the caller's directory and from bdir.
+    read as a path from the caller's directory and from the build
+    directory bdir, where the compiler runs and the value is passed
+    unchanged; bdir must exist when this runs (main creates it first), or
+    a bdir-relative VALUE would be skipped as missing.
 
     Each candidate is checked as named (joined to its base, nothing
     resolved) and, for the argument the compiler receives, as resolved by
@@ -342,8 +348,7 @@ def compile_input_records(arg, bdir):
         value = arg.split("=", 1)[1] if "=" in arg else ""
         paths = [os.path.join(base, value) for base in (os.getcwd(), bdir)] if value else []
     else:
-        named = os.path.join(os.getcwd() if os.path.exists(arg) else bdir, arg)
-        paths = [named, fs_path(compile_input_arg(arg), bdir)]
+        paths = [os.path.join(os.getcwd(), arg), compile_input_arg(arg)]
     # Manifest record directories that are symlinks, with their targets.
     linked = []
     if os.path.isdir(cache_real):
@@ -861,9 +866,18 @@ def main():
             and a.compile_input.split("=", 1)[1].startswith("@"))):
         ap.error(f"--compile-input {a.compile_input!r}: response files (@FILE) are not accepted")
     if do_compile_time and a.compile_input:
+        # The compile directory must exist for an option VALUE relative to
+        # it to be checked (twenty-fifth review: on a fresh tag it did not,
+        # so such a VALUE was skipped, then opened unverified by the
+        # compiler). compile_time() recreates it at the same path.
+        ci_bdir = os.path.join(CACHE, "build", a.tag, "compile-time")
         try:
-            ci_records = compile_input_records(
-                a.compile_input, os.path.join(CACHE, "build", a.tag, "compile-time"))
+            os.makedirs(ci_bdir, exist_ok=True)
+        except OSError as e:
+            print(f"run.sh: cannot create {ci_bdir}: {e}", file=sys.stderr)
+            return 2
+        try:
+            ci_records = compile_input_records(a.compile_input, ci_bdir)
         except InputRefused as e:
             print(f"run.sh: --compile-input {a.compile_input!r} refused: {e}", file=sys.stderr)
             return 1
@@ -884,10 +898,10 @@ def main():
         print("run.sh: benchmark inputs missing or corrupt, or a used record is not "
               f"kind: bench (records {', '.join(records)}); run bench/fetch.sh", file=sys.stderr)
         return 1
-    # The compiler runs in its own directory: a --compile-input that is an
-    # existing file relative to the caller's directory is passed absolute,
-    # resolved as the kernel resolves it (fs_path), so that it names the
-    # file compile_input_records checked.
+    # The compiler runs in its own directory: a --compile-input that is not
+    # an option is passed absolute, resolved from the caller's directory as
+    # the kernel resolves it (fs_path), so that it names the file
+    # compile_input_records checked.
     a.compile_input_arg = compile_input_arg(a.compile_input)
 
     b = Bench(a)

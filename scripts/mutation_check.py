@@ -831,8 +831,12 @@ AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputab
                        r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
 
 
-# The first token of an indented line and what follows it on the line.
-FIRST_WORD = re.compile(r"^\s+([^\s()\[\]{}⟨⟩,;]+)\s*(.?)")
+# The first token of an indented line and the first non-blank character
+# after it. The token is a maximal run of identifier characters: any other
+# character ends it, so a comment delimiter (`/-`, `--`) or an operator
+# directly after a word is not part of it (review 25: `run_cmd/- c -/`
+# was one unknown-shaped token, hence accepted).
+FIRST_WORD = re.compile(r"^\s+([\w'!?%#.]+)\s*(.?)")
 WORD_SHAPED = re.compile(r"#?[a-z_]+[!?%]?")
 FOLLOW_INFIX = set("=≠∧∨→↔≤≥<>∈∉▸+*∘])}⟩,?")
 # Words that start a term, a tactic or a clause, never a command. Keep

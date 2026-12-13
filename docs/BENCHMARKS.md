@@ -299,12 +299,17 @@ manifest record owning it (the first path component below
 `$BENCH_CACHE`): a modified cached file, or one no record owns, is refused
 like any other unverified input. Which file the input names is taken
 from the argument the compiler actually receives: an argument that is not
-an option names one path, the file itself (from the caller's directory if
-it exists there, else from the compile's directory), and is never split at
-`=`, since a filename may contain one (twenty-first review); only an
+an option names one path, the file itself, always from the caller's
+directory, and is never split at `=`, since a filename may contain one
+(twenty-first review); only an
 option (starting with `-`) is read as `OPTION=VALUE`, and its value is
 checked as a path from the caller's directory and from the compile's
-directory. Either is checked as named (nothing resolved) and as the
+directory, which `run.py` creates before the check (twenty-fifth review:
+on a fresh `--tag` it did not yet exist, so a value relative to it was
+skipped as missing and the compiler then opened it, possibly a cached
+file, unverified). A name reached through the compile's directory lies
+in the cache's `build/`, which no record owns, so an option value that
+exists relative to it is refused. Either is checked as named (nothing resolved) and as the
 argument the compiler receives, under every name the kernel passes
 through when it opens it, each component as named before a symlink there
 is followed, and as finally resolved. Two conservative rules then refuse
@@ -331,9 +336,11 @@ verified file of a record is never compiled. A GCC
 response file (`@FILE`, or an option whose value starts with `@`) is
 refused (a usage error, exit 2), since the arguments it holds would not
 be checked (twenty-second review). An
-input outside the cache (a fixture, a repository file) needs no cache. An existing file named by a relative path
-is passed to the compiler as an absolute one, since the compile runs in its
-own directory. Both the check and that absolute path resolve the name as
+input outside the cache (a fixture, a repository file) needs no cache. An argument that is not an option
+is always passed to the compiler as an absolute path resolved from the
+caller's directory, whether or not it exists there (twenty-fifth review),
+since the compile runs in its own directory: the compiler opens exactly
+the file that was checked, never one relative to the compile's directory. Both the check and that absolute path resolve the name as
 the kernel does when it opens the file: each directory component,
 symlinks included, is followed before a later `..` is applied
 (`fs_path` in `bench/run.py`). A lexical collapse (`os.path.abspath`)
@@ -342,8 +349,10 @@ the cache, into a file beside `link`, outside the cache: the cached file
 the compiler opens would go unverified (twentieth review;
 `tests/bench-smoke.sh` checks both the plain and the `--src=` form, a
 symlinked record directory with an unlisted file in its target, a
-`BENCH_CACHE` named through a directory symlink and `..`, and the refused
-response files).
+`BENCH_CACHE` named through a directory symlink and `..`, the refused
+response files, and, on a fresh `--tag`, a modified cached file named
+relative to the compile's directory, plainly and as `--src=`, never
+compiled).
 
 ## CoreMark and its run rules
 

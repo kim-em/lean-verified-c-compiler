@@ -295,6 +295,22 @@ for d in '#include "local.h"' '  #  include"local.h"' '%:include "local.h"' '??=
   helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$t/inc/p94_local.c"; rc=$?
   expect "probe with ${d//\\n/ }: not self-contained, setup error" 2 $rc 'p94_local.c .*not self-contained: line [23] has .*(include|H)'
 done
+# A comment is replaced by a space before directives are matched
+# (twenty-fifth review: `#/**/include "local.h"` is a directive), but not
+# inside a string literal or character constant (so a `/*` in one cannot
+# hide the directive after it), nor after a digit separator.
+for d in '#/**/include "local.h"' '%:/* c */include "local.h"' '#/* a\n b */include "local.h"' \
+         '# // c\ninclude "local.h"' 'const char *s = "/*";\n#/**/include "local.h"\n// */' \
+         "char c = '\"'; const char *s = \"/*\";\n#/**/include \"local.h\"\n// */" \
+         "int n = 1'000; const char *s = \"'/*\";\n#/**/include \"local.h\"\n// */" \
+         '#inc/**/lude "local.h"\n#include/**/"local.h"'; do
+  printf '// spike-verdict: none\n%b\nint main(void) { return 0; }\n' "$d" > "$t/inc/p94_local.c"
+  helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$t/inc/p94_local.c"; rc=$?
+  expect "probe with ${d//\\n/ }: not self-contained, setup error" 2 $rc 'p94_local.c .*not self-contained: line [234] has .*include'
+done
+printf '// spike-verdict: none\n#/**/include /* c */ <stdint.h>\nint main(void) { return 0; }\n' > "$t/inc/p94_local.c"
+helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$t/inc/p94_local.c"; rc=$?
+expect "probe including a system header through comments: run (NEW)" 1 $rc '^p94_local +none +none +agree +NEW '
 printf '// spike-verdict: none\n#include <stdint.h>\nint main(void) { return 0; }\n' > "$t/inc/p94_local.c"
 helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$t/inc/p94_local.c"; rc=$?
 expect "probe including only a system header: run (NEW)" 1 $rc '^p94_local +none +none +agree +NEW '

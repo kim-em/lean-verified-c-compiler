@@ -368,6 +368,31 @@ for v in "@$t/args.rsp" "@$rel/args.rsp" "--src=@$t/args.rsp"; do
   else fail "--compile-input=$v, response file: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
 done
 rm -f "$t/args.rsp"
+# A path relative to the compile directory on a fresh tag (twenty-fifth
+# review): that directory did not exist when the input was checked, so the
+# check skipped the name and the compiler then opened the modified cached
+# file unverified. A non-option is now resolved from the caller's
+# directory only (where this name does not exist: the compile fails and
+# no time is recorded), and an option's VALUE is checked from the created
+# compile directory (a name through it lies in the cache's build/, no
+# record: refused).
+cp "$root/$sq" "$t/sqlite3.c.good"; printf 'int planted;\n' >> "$root/$sq"
+bdrel="../../../sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c"
+for v in "$bdrel" "--src=$bdrel"; do
+  n=ci-fresh-$((++ci_n)); rm -rf "$t/cache/build/fresh-$n"
+  if bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --tag "fresh-$n" \
+       --compile-input="$v" --out "$rel/$n.json" > "$t/$n.log" 2>&1; then
+    fail "--compile-input=$v on a fresh tag: a modified cached file must not be compiled"
+  elif case $v in
+         -*) grep -q "inputs missing or corrupt" "$t/$n.log" && [ ! -e "$t/$n.json" ];;
+         *) grep -q "compile failed" "$t/$n.log" && grep -q "No such file" "$t/$n.log" \
+              && json_has "$t/$n.json" '"compile-time" in d["failures"] and "compile_time" not in d';;
+       esac; then
+    pass "--compile-input=$v on a fresh tag: the modified cached file is not compiled"
+  else fail "--compile-input=$v on a fresh tag: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+  rm -rf "$t/cache/build/fresh-$n"
+done
+cp "$t/sqlite3.c.good" "$root/$sq"
 
 # --- CoreMark's run rules in target mode, on the fake's output.
 cm_run() { # FAKE_COREMARK-value mode

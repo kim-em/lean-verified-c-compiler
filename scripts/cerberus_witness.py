@@ -657,8 +657,46 @@ def snapshot(path, scratch, i):
 # A preprocessing directive that reads another file (`#include`,
 # `#include_next`, `#import`, `#embed`), with `#` also spelled `%:` or
 # `??=`, after backslash-newlines are removed. Matched anywhere in the
-# source, comments and strings included (refusing too much is harmless).
+# source, comments and strings included (refusing too much is harmless),
+# both in the text as written and with every comment replaced by a space
+# (strip_comments).
 READS_FILE = re.compile(r'(?:#|%:|\?\?=)\s*(include_next|include|import|embed)(?![A-Za-z0-9_])\s*(.?)')
+
+# The tokens strip_comments copies whole: an identifier (so that a digit in
+# it starts no number, and a prefix such as L or u8 is followed by its
+# literal), a preprocessing number (with C23 digit separators, so that
+# 1'000 starts no character constant), and a string literal or character
+# constant (ending at its closing quote or, unterminated, before the end
+# of the line), so that `/*` or `//` inside one starts no comment.
+_LEX_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*"
+                        r"|\.?[0-9](?:[eEpP][+-]|'[0-9A-Za-z_]|[0-9A-Za-z_.])*"
+                        r"|\"(?:\\[^\n]|[^\"\\\n])*\"?"
+                        r"|'(?:\\[^\n]|[^'\\\n])*'?")
+
+
+def strip_comments(text):
+    """TEXT (backslash-newlines already removed) with each comment replaced
+    by one space, as C translation phase 3 does: a `/* */` comment (to the
+    end of TEXT if unterminated) and a `//` comment (up to the newline),
+    neither recognised inside a string literal or character constant
+    (twenty-fifth review: `#/**/include "local.h"` is a directive that the
+    text as written does not show)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+            out.append(' ')
+        elif text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            out.append(' ')
+        else:
+            m = _LEX_TOKEN.match(text, i)
+            j = m.end() if m else i + 1
+            out.append(text[i:j])
+            i = j
+    return ''.join(out)
 
 
 def check_self_contained(data):
@@ -667,8 +705,16 @@ def check_self_contained(data):
     (`<...>`). Only the probe file is snapshotted (snapshot), so a quoted
     `#include "local.h"` (or a macro, which may expand to one) would name
     a file beside the probe that the snapshot lacks; the probes must not
-    use one (twenty-fourth review)."""
-    text = data.decode('utf-8').replace('\\\n', '')
+    use one (twenty-fourth review). The directives are looked for both in
+    the text as written and with its comments replaced by spaces
+    (strip_comments, which keeps every newline outside a block comment;
+    the line reported is that of the text searched)."""
+    raw = data.decode('utf-8').replace('\\\n', '')
+    for text in (raw, strip_comments(raw)):
+        check_reads_file(text)
+
+
+def check_reads_file(text):
     for m in READS_FILE.finditer(text):
         if m.group(2) != '<':
             line = text.count('\n', 0, m.start()) + 1

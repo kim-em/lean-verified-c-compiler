@@ -131,6 +131,16 @@ try:
                        "register_simp_attr my_simp", "init_quot"]
            if not refused(body + "  " + c + "\n")]
     check("an indented unknown command-shaped word is refused", bad == [])
+    # A comment delimiter or other non-identifier character directly after
+    # the word ends it (review 25): `run_cmd/- c -/` is the word run_cmd.
+    glued = ["run_cmd/- c -/ pure ()", "run_cmd-- c", "run_cmd/-c-/", "add_decl_doc/- x -/foo",
+             "init_quot--", "register_simp_attr/- a -/ my_simp", "run_cmd\"x\""]
+    bad = [c for c in glued if not refused(body + "  " + c + "\n")]
+    check("an unknown word glued to a comment or other non-identifier character is refused",
+          bad == [])
+    check("FIRST_WORD stops at a comment delimiter",
+          [mc.FIRST_WORD.match("  " + c).group(1) for c in ("run_cmd/- c -/", "run_cmd--x", "x.y'!")]
+          == ["run_cmd", "run_cmd", "x.y'!"])
     with open(os.path.join(work, "T", "R.lean"), "w", encoding="utf-8") as f:
         f.write(body + "  register_option foo : Bool := { defValue := false }\n")
     st, _ = mc.classify(work, dict(test=("T/R.lean", "t")), 1, "error: T/R.lean:3:2: failed\n")
