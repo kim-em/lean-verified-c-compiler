@@ -198,8 +198,8 @@ return of an external call: a suspended expression, its hole filled
 with a value of the call's lowered result type, matches the code still
 to run with that value in the call's destination. -/
 def ResumesExt (EM : EMatch) : Prop :=
-  ∀ X e c a dst code a' rt' fp e' v m, EM.susp X e c a dst code a' →
-    C.Plug e (.hole fp) (.val v fp.settle) e' → RetVal rt' v → EM.cur X e' c a m code (a'.setDst dst v)
+  ∀ X e c k a dst code B a' rt' fp e' v m, EM.susp X e c k a dst code B a' →
+    C.Plug e (.hole fp) (.val v fp.settle) e' → RetVal rt' v → EM.cur X e' c k a m code B (a'.setDst dst v)
 
 /-! ### The step lemmas -/
 
@@ -371,7 +371,7 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     Matched EM ps us E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
   cases hms with
   | wait hs hm =>
-    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, code, L, B, hA, hX, hsusp, hk, hK⟩, hr, hs₀⟩ := hs.pending
+    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hsusp⟩, hr, hs₀⟩ := hs.pending
     obtain ⟨fp, hplug⟩ := pending_hole (wait_memOK hinv)
     obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
     have hops' := hm.envOps hops
@@ -379,9 +379,9 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
       ofAbiRet_lc hr (hv.ext _)
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' hv' hpl
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX
-      (hres X e c a dst code a' rt' fp e' v _ hsusp hpl (retVal_ofAbiRet hv)) hk ?_ (Nat.le_refl _) hs₀ (memEq_withExt _ _), ?_⟩)⟩
-    · simp [cfg, flatS, hK]
-    · exact Inv.step hU hst hinv fun m₃ h₃ => by
+      (hres X e c k a dst _ _ a' rt' fp e' v _ hsusp hpl (retVal_ofAbiRet hv)) (Nat.le_refl _) hs₀
+      (memEq_withExt _ _), ?_⟩)⟩
+    exact Inv.step hU hst hinv fun m₃ h₃ => by
         cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
 
 /-- The arguments of a call read from the ABI need no conversion at

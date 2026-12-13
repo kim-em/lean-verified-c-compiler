@@ -17,10 +17,9 @@ relates them:
 
 * the activations are related (`ActR`);
 * the `Lc` continuation runs the code still to run for the suspended
-  expression and its use (`code`), then the lowered statement
-  continuation of the C one (`LowK`, `MatchCont.lean`);
-* the suspended expression matches `code` with the result going to
-  `dst`: this is the expression match's (`EMatch.susp`), a parameter
+  expression, its use and the C statement continuation, with the
+  result going to `dst`: this is the expression match's (`EMatch.susp`,
+  which describes the continuation too), a parameter
   here, so that the frames, the overall relation (`Rel.lean`) and the
   environment's step lemmas do not depend on how expressions in
   mid-evaluation are matched (`MatchExpr.lean`, `MatchFull.lean`);
@@ -284,25 +283,29 @@ theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x
 /-! ### Frames -/
 
 /-- What the overall relation needs of the expression match: a full
-expression of the activation `a`, lowered in the context `X`, against
-the lowered code `code` still to run for it and for the use of its value
-(`cur`, with the memory, which the truth values of conditions ready for
-the lowered `ite` are in: `MatchExpr.Ready`); and one suspended at a call
-whose result goes to `dst` (`susp`). Given by `MatchFull.lean`. -/
+expression of the activation `a`, lowered in the context `X`, evaluated
+in the C context `c` with statement continuation `k`, against the lowered
+statements `code` still to run for it, for the use of its value and for
+the continuation, then the boundary `B` (`cur`, with the memory, which
+the truth values of conditions ready for the lowered `ite` are in:
+`MatchExpr.Ready`); and one suspended at a call whose result goes to
+`dst` (`susp`). The continuation is the match's, not a separate `LowK`:
+a loop's condition runs inside the loop's `loop`, not before the code of
+the continuation after the loop. Given by `MatchFull.lean`. -/
 structure EMatch where
-  cur : SCtx → C.RExpr → C.ExprCont → C.Act → C.Mem → List St → Lc.Act → Prop
-  susp : SCtx → C.RExpr → C.ExprCont → C.Act → Option ATemp → List St → Lc.Act → Prop
+  cur : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → C.Mem → List St → Lc.Cont → Lc.Act → Prop
+  susp : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → Option ATemp → List St → Lc.Cont → Lc.Act → Prop
 
 section
 variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
 
 /-- A suspended caller, in C and in `Lc`: related activations; the `Lc`
 continuation runs the code still to run for the suspended expression,
-then the lowered statement continuation. -/
+its use and the statement continuation (`EM.susp`). -/
 def SuspR (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
     (a' : Lc.Act) : Prop :=
-  ∃ P X code L B, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧
-    EM.susp X e c a dst code a' ∧ LowK X k L B ∧ kflat K = (code ++ L, B)
+  ∃ P X, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧
+    EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
 /-- Call-stack frames. -/
 inductive FrameR : C.Frame → Lc.Frame → Prop

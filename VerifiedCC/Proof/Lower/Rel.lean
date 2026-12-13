@@ -28,8 +28,8 @@ target's stuttering steps decrease):
   that C has just ended (`StR.ahead`, after `loopWhile_skipBlock` and
   `continue_step`);
 * full expressions: the expression match (`EMatch.cur`, a parameter: see
-  `Frame.lean`) of the code still to run for the expression and its use,
-  then the lowered C continuation;
+  `Frame.lean`) of the code still to run for the expression, its use and
+  the C continuation;
 * returns: the same value, the same blocks to free;
 * the environment in control; termination.
 
@@ -82,9 +82,9 @@ inductive MS : Nat → Lc.State → C.State → Prop
   | stmt {i s k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → StR X s k S K → meas S K ≤ i →
       StkR EM ps us stk stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
-  | expr {i e c k a stk m S K a' stk' m' P X code L B} : ActR ps us P a a' →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c a m code a' → LowK X k L B →
-      cfg S K = (code ++ L, B) → meas S K ≤ i →
+  | expr {i e c k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m (cfg S K).1 (cfg S K).2 a' →
+      meas S K ≤ i →
       StkR EM ps us stk stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.expr e c k a stk m)
   | ret {i v k a stk m K a' stk' m' P} : ActR ps us P a a' → k.scopes = K.scopes →
       StkR EM ps us stk stk' → MemEq m m' → MS i (.ret v K a' stk' m') (.ret v k a stk m)
