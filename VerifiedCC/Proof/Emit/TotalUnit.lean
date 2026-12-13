@@ -23,7 +23,7 @@ of the source, `lower_ok`):
 * a selected call (`MCall`) passes `callResolved`, `callDeclared` and
   `callArgsOk`;
 * assembled with the bodies' facts (`select_good`): `namesOk'_of`, and
-  `unitChecks_of` given the placeability of the model's directives.
+  `unitChecks_of_lower` given the placeability of the model's directives.
 
 Owner: lane T (totality).
 -/
@@ -547,7 +547,7 @@ theorem decls_of (hq : lower p = .ok q) :
   exact bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))
 
 /-- **`unitChecks`: every object's alignment is a power of two.** -/
-theorem globalAlign_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
+theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
   obtain ⟨-, -, -, ht, hu⟩ := src_of_lower hq
   intro y hy
   rw [(select_linearise q).1] at hy
@@ -687,14 +687,14 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
 
 /-- **`unitChecks` of the selected unit of a lowered unit**, given that
 every directive of its model is placeable. -/
-theorem unitChecks_of (hq : lower p = .ok q) {secs : List ObjSection}
+theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (select (linearise q)) secs = true :=
   unitChecks_intro (params_of hq)
     (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good hq hf lb hlb).1 i hi).2,
       (select_good hq hf lb hlb).2.2⟩)
     hd
     (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good hq hf lb hlb).1 i hi).2)
-    (decls_of hq) (globalAlign_of hq)
+    (decls_of hq) (globalAlignOk_of hq)
     (fun f hf lb hlb i hi => callDeclared_of hq ((select_good hq hf lb hlb).1 i hi).2)
 
 end assemble
