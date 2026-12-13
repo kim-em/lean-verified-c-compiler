@@ -140,6 +140,9 @@ import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
+import VerifiedCC.Proof.Lower.ExprExt
+import VerifiedCC.Proof.Lower.ExprDecomp
+import VerifiedCC.Proof.Lower.ExprOwn
 import VerifiedCC.Proof.Lower.ExprDone
 import VerifiedCC.Proof.Lower.ExprStuck
 import VerifiedCC.Proof.Lower.ExprDoneCond
