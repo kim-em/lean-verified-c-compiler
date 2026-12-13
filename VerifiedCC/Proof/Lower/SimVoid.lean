@@ -63,7 +63,7 @@ theorem lowR_void {X : ECtx} {Y : Typed1.Ctx} :
     simp only [Ast.Expr.ty] at hv
     have hf : Typed1.funTypeOk fty = true ∧ Typed1.retMatches fty ty = true := by
       simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
-      exact ⟨ht.1.1.1.2, ht.1.1.2⟩
+      exact ⟨ht.1.1.1.1.2, ht.1.1.1.2⟩
     obtain ⟨hf₁, hf₂⟩ := hf
     simp only [Typed1.funTypeOk, Typed1.retMatches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
       slice_none_of_void hv] at hf₁ hf₂

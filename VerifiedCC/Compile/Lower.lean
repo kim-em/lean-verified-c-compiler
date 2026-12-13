@@ -698,7 +698,12 @@ def unitRefs (P : Program) : List SymRef :=
 /-- Lower a translation unit. -/
 def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
-  let globals ← P.globals.toList.mapM (global T)
+  -- The objects the unit defines, or declares and uses (as `unitRefs`: an
+  -- unused declaration, one from a header, say, is no symbol of the
+  -- linked program, has no startup block, and is no part of the unit's
+  -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
+  let globals ← (P.globals.toList.filter fun g =>
+    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T)
   -- The declarations the unit uses (as `unitRefs`: an unused declaration,
   -- a prototype from a header, say, is no symbol of the linked program
   -- and no part of the unit's interface). Declarations whose types are

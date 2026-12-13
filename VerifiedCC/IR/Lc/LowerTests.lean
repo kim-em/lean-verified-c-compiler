@@ -646,4 +646,57 @@ theorem typed1_funType_proto :
 -- A call through a type without a prototype is not `Typed1`.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
 
+/-! Lane A22: a call's function type is compatible with the callee's
+declaration in the unit (`Typed1.calleeCompat`, C17 6.5.2.2p2, p9;
+6.7.6.3p15), so that the lowered direct call has its declaration's
+signature (`Emit.callDeclared`). -/
+
+/-- The callee `g`, decayed, in `int g(void);`'s unit. -/
+def calleeG : Ast.Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
+    .lvalue pos0)) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
+
+def ctxG : Frontend.Typed1.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
+
+theorem typed1_callee_compat :
+    (Frontend.Typed1.calleeCompat ctxG (.mk intTy [] false true) calleeG,
+      Frontend.Typed1.calleeCompat ctxG (.mk (.mk (.pointer intTy) {} none) [] false true) calleeG,
+      Frontend.Typed1.calleeCompat ctxG (.mk intTy [intTy] false true) calleeG,
+      Frontend.Typed1.calleeCompat { ctxG with P := declsProg } (.mk intTy [] false true) calleeG) =
+      (true, false, false, false) := by
+  decide
+
+/-- The declarations of a unit with every parameter made `int *`. -/
+def ptrParamDecls (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun f => if f.body.isNone then
+      { f with type := match f.type with
+        | .mk r ps v pr => .mk r (ps.map fun _ => .mk (.pointer intTy) {} none) v pr } else f }
+
+-- From the frontend: a call through its declaration's type is `Typed1`; a
+-- call whose type (`int (int)`) is not compatible with the declaration's
+-- (`int (int *)`) is not.
+#guard typedAfter "int g(int); int f(void) { return g(1); }" ptrParamDecls = some false
+#guard typedAfter "int g(int *); int f(int *p) { return g(p); }" id = some true
+
+/-! Lane A22: an unused object declaration is no global of the lowered
+unit (as `unitRefs` and `decls`: it is no symbol of the linked program,
+and `C.Linked.WF` says nothing of it); a used one and a definition are. -/
+
+/-- A declaration of the object `int name` (no definition). -/
+def declInt (name : String) : Ast.GlobalVar :=
+  { name, symbol := name, type := intTy, linkage := .external, status := .declaration, threadLocal := false,
+    align := 4, loc := pos0 }
+
+/-- Declarations of the objects `int unusedX` and `int usedY`, and `void *p = (void *)&usedY;`. -/
+def objDeclsProg : Ast.Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
+    globals := #[declInt "unusedX", declInt "usedY",
+      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0]) }] }
+
+theorem lower_unused_obj_decl :
+    (match Lower.unit Target.x86_64_linux objDeclsProg with
+      | .ok u => u.globals.map (·.name.name)
+      | .error _ => ["error"]) = ["usedY", "p"] := by
+  decide
+
 end VerifiedCC.IR.Lc.LowerTests

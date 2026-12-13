@@ -298,7 +298,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨hf, -⟩, -⟩, -⟩, hargs⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨hf, -⟩, -⟩, -⟩, hargs⟩, -⟩ := h₁
     refine .node rfl (.inr ⟨_, _, _, rfl⟩) (fun e he => ?_) (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1

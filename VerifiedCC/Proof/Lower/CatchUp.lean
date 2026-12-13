@@ -66,8 +66,8 @@ theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk
       simp only [Typed1.node', Bool.and_eq_true] at h
       intro x hx
       rcases List.mem_cons.1 hx with rfl | hx
-      · exact .inr (.inr h.1.1.1.1)
-      · exact argList_kids h.2 x hx
+      · exact .inr (.inr h.1.1.1.1.1)
+      · exact argList_kids h.1.2 x hx
     case cmp k _ _ =>
       unfold Typed1.node' at h
       cases k <;> simp_all [SrcT]

@@ -712,7 +712,7 @@ general. `IfaceMx os ms F` states, of the selected units `ms`, what these
 need of `F` (and, for the symbols' placement, what the C program's
 well-formedness says of the units' declarations); the main statements take `F := ifaceOf units`
 (`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
-(`Chain.iface_lower`, `Main/Compose.lean`), which keeps the C functions'
+(`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
 names, the parameters' widths as passed (`Param.incoming`) and the
 declared functions' prototypes (intake rejects functions without one,
 `Slice1.checkFunType`).
@@ -739,9 +739,9 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none → d.sig.params.length ≤ 6 →
     F.ext.lookup d.name.name = some (abiOfSig d.sig)
   /-- A direct call of an external function no unit defines has a
-  declaration of the function in its unit, of the call's widths (owed by
-  `iface_lower`: `Lower` emits a direct call with its declaration's
-  `sigOf?`, and linearisation and selection keep both). -/
+  declaration of the function in its unit, of the call's widths (emission
+  checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
+  a type compatible with its declaration's, `Typed1.calleeCompat`). -/
   callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
     (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →

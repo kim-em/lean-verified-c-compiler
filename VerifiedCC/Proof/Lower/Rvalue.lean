@@ -391,7 +391,7 @@ abbrev IHA (X : ECtx) (Y : Typed1.Ctx) (args : Array Ast.Expr) : Prop :=
 theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty} (iha : IHA X Y args)
     (h : Typed1.node' Y ty (.call fn args fty) = true) : Succ (rvalueNode X ty (.call fn args fty)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hcal, hft, hret, -, hargs⟩ := h
+  obtain ⟨hcal, hft, hret, -, hargs, -⟩ := h
   obtain ⟨f, t, c, l, t', c', l', rfl, hf⟩ := callee_inv hcal
   simp only [Typed1.retMatches, Bool.and_eq_true, beq_iff_eq] at hret
   rw [rvalueNode]

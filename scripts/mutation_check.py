@@ -3487,6 +3487,43 @@ MUTATIONS += [
 ]
 
 
+# --- Milestone 3, lane A22: a call's type is compatible with its callee's declaration (Typed1) ---
+MUTATIONS += [
+    dict(id="typed1-callee-compat",
+         what="Typed1.calleeCompat: a call's function type need not be compatible with the callee's declaration "
+              "(the lowered direct call's signature is not its declaration's)",
+         file=TYPED1,
+         hunks=[("    | some d => C.funCompat d.type fty", "    | some _ => true")],
+         test=(LOWER_TESTS, "typed1_callee_compat")),
+]
+
+# --- Milestone 3, lane A22: the lowered unit's globals are its used or defined objects ---
+MUTATIONS += [
+    dict(id="lower-unused-obj-decl",
+         what="Lower.unit: an unused object declaration is a global of the lowered unit (no symbol of the link, "
+              "unconstrained by C.Linked.WF: IfaceMx.sameSize, objLocalDef)",
+         file=LOWER,
+         hunks=[("    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T)",
+                 "    true || (C.usedSyms P).contains g.symbol).mapM (global T)")],
+         test=(LOWER_TESTS, "lower_unused_obj_decl")),
+]
+
+# --- Milestone 3, lane A22: a direct external call has a declaration of its widths (unitChecks) ---
+MUTATIONS += [
+    dict(id="emit-call-declared",
+         what="callDeclared: a direct call of an external function the unit does not define needs no declaration",
+         file=EMIT,
+         hunks=[("  | .call f args ret => f.internal || u.funcs.any (·.name == f) ||",
+                 "  | .call f args ret => true || f.internal || u.funcs.any (·.name == f) ||")],
+         test=(EMIT_TESTS, "undeclared_call_unchecked")),
+    dict(id="emit-call-declared-widths",
+         what="callDeclared: the declaration's parameter widths are not compared with the call's",
+         file=EMIT,
+         hunks=[("      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&",
+                 "      u.decls.any fun d => d.name == f && true &&")],
+         test=(EMIT_TESTS, "undeclared_call_unchecked")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

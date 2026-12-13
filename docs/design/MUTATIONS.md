@@ -1742,3 +1742,36 @@ model's `LinkError.readOnlyObject` (lane E6, mutation
 no block: it is covered by `tests/link-image.sh` only (`roMain` against a
 foreign `.rodata` `y` passes, `rwMain` is rejected with
 `readOnlyObject "y"`), since no Lean test builds a linked file.
+
+## Milestone 3, lane A22: a call's type is its callee's declaration's
+
+`Typed1` asks a call's function type to be compatible with the unit's
+declaration of the callee (`Typed1.calleeCompat`; C17 6.5.2.2p2, p9 and
+6.7.6.3p15), so that the signature the lowering gives a direct call
+(`sigOf?` of the call's type) is that of the callee's lowered
+declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-callee-compat` | Frontend/Typed1 | calleeCompat: any declaration of the callee is accepted | IR/Lc/LowerTests `typed1_callee_compat` | not measured |
+
+The lowered unit's globals are the objects it defines, or declares and
+uses (`Lower.unit`, as `unitRefs` and `decls`): an unused declaration is
+no symbol of the linked program, so `C.Linked.WF` (its compatible types,
+its definition in its unit for internal linkage) says nothing of it, and
+`IfaceMx.sameSize` and `objLocalDef` would not hold of it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-unused-obj-decl` | Compile/Lower | Lower.unit: every object declaration is a global | IR/Lc/LowerTests `lower_unused_obj_decl` | not measured |
+
+Emission checks that a direct call of an external function the unit does
+not define has a declaration of the call's widths (`callDeclared` in
+`unitChecks`, internal error otherwise, owed by `Emit.total`; true of
+the lowering since `Typed1.calleeCompat`), which `IfaceMx.callDecl`
+takes.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-call-declared` | Backend/X64/Emit | callDeclared: an undeclared external call is accepted | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
+| `emit-call-declared-widths` | Backend/X64/Emit | callDeclared: the parameters' widths are not compared | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
