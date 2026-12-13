@@ -199,6 +199,10 @@ structure Placed (E : ECtx) : Prop where
   stackRW : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x
   /-- The stack ends below `2 ^ 64`. -/
   topLe : E.I.base.top ≤ 2 ^ 64
+  /-- The flat layout's symbol addresses are the image's addresses of
+  their labels. -/
+  sym : ∀ (u : Nat) (g : IR.SymRef) (A : Nat), E.FL.symAddr (IR.Cfg.symOfRef u g) = some A →
+    ∃ ad, E.I.base.addr (symLabel (E.opts u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=

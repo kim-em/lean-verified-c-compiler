@@ -571,4 +571,82 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     · exact instr_not hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | _ => exact absurd hi id
 
+
+/-! ## `lea` -/
+
+theorem scale_bytes (sc : Mx.Scale) : BitVec.ofNat 64 (scaleW sc).bytes = BitVec.ofNat 64 sc.n := by
+  cases sc <;> rfl
+
+/-- At a body position, an address the source computes is the address
+the code computes. -/
+theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a)
+    {x : Mx.Addr} (hv : ∀ v ∈ x.vregs, v ∈ a.fn.vregs) {p : Nat} (hp : Mx.addrOf E.FL a x = some p) :
+    AddrVal (ectxOf E a.unit (fidx E a) a.fn) E.I.base s.data x (BitVec.ofNat 64 p) := by
+  unfold Mx.addrOf at hp
+  obtain ⟨bv, hbv, rfl⟩ := Option.map_eq_some_iff.mp hp
+  refine ⟨bv, match x.index with | none => 0 | some (r, sc) => a.regs r * BitVec.ofNat 64 sc.n, ?_, ?_, ?_⟩
+  · cases hx : x.base with
+    | reg r =>
+      rw [hx] at hbv; simp only [Mx.baseVal, Option.some.injEq] at hbv; subst hbv
+      exact homeVal_of_body hbody (hv r (by simp [Mx.Addr.vregs, hx]))
+    | slot sl =>
+      rw [hx] at hbv
+      simp only [Mx.baseVal] at hbv
+      obtain ⟨off, hoff, rfl⟩ := Option.map_eq_some_iff.mp hbv
+      have hok := hbody.2.2.2.frameOK
+      rw [hok.2.1] at hoff
+      obtain ⟨sd, -, -, hle, -⟩ := slotOff_at hoff
+      have hlk : (Frame.ofFunc a.fn (spillAll a.fn)).slots.lookup sl = some off := hoff
+      have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
+      have hsb : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (spillAll a.fn)).size := by
+        have L := ofFunc_layout a.fn (spillAll a.fn)
+        have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; omega
+      show BitVec.ofNat 64 (a.base - off) = s.data.regs.get64 .rsp +
+        BitVec.ofNat 64 ((Frame.ofFunc a.fn (spillAll a.fn)).rspOff
+          (((Frame.ofFunc a.fn (spillAll a.fn)).slots.lookup sl).getD 0))
+      rw [hlk, Option.getD_some, Frame.rspOff]
+      have hrsp : s.data.regs.get64 .rsp = BitVec.ofNat 64 a.sp := by
+        rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+      rw [hrsp, ← BitVec.ofNat_add]
+      congr 1
+      unfold Mx.Act.sp; have := hin.2.1; omega
+    | sym g =>
+      rw [hx] at hbv
+      simp only [Mx.baseVal] at hbv
+      obtain ⟨A, hA, rfl⟩ := Option.map_eq_some_iff.mp hbv
+      obtain ⟨ad, had, hadv⟩ := hP.sym _ _ _ hA
+      exact ⟨ad, had, hadv.symm⟩
+  · cases hx : x.index with
+    | none => rfl
+    | some p' =>
+      obtain ⟨r, sc⟩ := p'
+      refine ⟨a.regs r, homeVal_of_body hbody (hv r (by simp [Mx.Addr.vregs, hx])), ?_⟩
+      rw [scale_bytes]
+  · exact (BitVec.ofNat_toNat 64 _).trans (BitVec.setWidth_eq _)
+
+/-- **`lea` at a body position**, when the source's address is defined
+(an undeclared slot or a symbol without an address leaves the source
+stuck). -/
+theorem simAt_lea {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {dst : Mx.VReg} {x : Mx.Addr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame}
+    {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .lea dst x :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
+    (hA : (Mx.addrOf E.FL a x).isSome) : SimAt E (.run s ctl h) (.run a (.lea dst x :: is) term stk m) := by
+  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp hA
+  have hib : Mx.Instr.lea dst x ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.lea dst x).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv
+    (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h))
+    (List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)) (dst := dst) (X := BitVec.ofNat 64 p)
+    (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+  · simp only [Mx.exec, hp]; rfl
+  · exact instr_lea hS hsafe hvs
+      (addrVal_of_body hP hbody hin (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hp)
+      (homeWritable_of_body hP hbody hin (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+
 end VerifiedCC.Proof.Emit
