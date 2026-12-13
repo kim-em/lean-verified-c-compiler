@@ -1,5 +1,7 @@
 # Constants the statement of VerifiedCC.Spike.EndToEnd.tiny_spike_correct depends on (scripts/StatementDeps.lean).
-# NAME KIND FINGERPRINT MODULE. Changes need human review (PLAN.md, *Ground rules*).
+# NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).
+# Changes need human review (PLAN.md, *Ground rules*).
+VerifiedCC.Spike.EndToEnd.tiny_spike_correct statement 220ee3df2b48b7fa VerifiedCC.Spike.EndToEnd
 Acc inductive ca31df983cdb8c90 Init.WF
 Acc.intro ctor 0fe8f47761dc8178 Init.WF
 Add inductive 074785c968ece609 Init.Prelude
@@ -2531,7 +2533,7 @@ VerifiedCC.Target.X64.Ctl.rec rec 02e9989255c2746e VerifiedCC.Target.X64
 VerifiedCC.Target.X64.EnvMem def 157ed95680896b5f VerifiedCC.Target.X64
 VerifiedCC.Target.X64.Fetch def 1254a3e74bd51e1b VerifiedCC.Target.X64
 VerifiedCC.Target.X64.FirstUnmappedInGuard def 57220a5a1c7cb055 VerifiedCC.Target.X64
-VerifiedCC.Target.X64.GuardFault def 1c2d4245e0306f3a VerifiedCC.Target.X64
+VerifiedCC.Target.X64.GuardFault def 236780e7da339211 VerifiedCC.Target.X64
 VerifiedCC.Target.X64.GuardFault._sparseCasesOn_1 def 824908763538c2ce VerifiedCC.Target.X64
 VerifiedCC.Target.X64.GuardFault.match_1 def 28e6d09d082d604c VerifiedCC.Target.X64
 VerifiedCC.Target.X64.Image inductive 5356388bc3de9c85 VerifiedCC.Target.X64

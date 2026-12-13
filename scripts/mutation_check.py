@@ -191,8 +191,8 @@ MUTATIONS = [
     dict(id="x64-fault-kind",
          what="GuardFault: every fault kind is permitted (not only refused reads and writes)",
          file=X64,
-         hunks=[("FirstUnmappedInGuard I m span\n  | _ => False",
-                 "FirstUnmappedInGuard I m span\n  | _ => True")],
+         hunks=[("FirstUnmappedInGuard I m span ∧ I.SpanWritable span\n  | _ => False",
+                 "FirstUnmappedInGuard I m span ∧ I.SpanWritable span\n  | _ => True")],
          test=(TGTTESTS, "only_unmapped_faults")),
     dict(id="x64-exec-hi",
          what="Image.canExec: no upper bound on executable spans",
@@ -1173,6 +1173,13 @@ MUTATIONS += [
                  "        s ≠ .wait (.pending \"exit\" args hist rt e c k a :: stk) m) →\n",
                  "      True →\n")],
          test=(C_TESTS_R1, "exit_never_returns")),
+    dict(id="x64-r2-guard-readonly",
+         what="GuardFault: a refused write touching read-only data counts as stack exhaustion when its first "
+              "unmapped byte is in the guard",
+         file=X64,
+         hunks=[("  | .noWrite span => FirstUnmappedInGuard I m span ∧ I.SpanWritable span\n",
+                 "  | .noWrite span => FirstUnmappedInGuard I m span ∧ True\n")],
+         test=(TGTTESTS, "readOnly_write_not_guard")),
 ]
 
 def module_of(path):

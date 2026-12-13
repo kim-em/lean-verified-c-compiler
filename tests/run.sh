@@ -154,11 +154,14 @@ else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "slice1: every inp
 if "$cc" -c "$s1/reject/for.c" -o "$out/for.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
 else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ ! -e "$out/for.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
 # Preprocessor options reach the frontend: -D, -U, -I, -include.
-printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\nlong y;\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/t.h"
-"$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out" "$out/d.c" 2>/dev/null && pass "slice1: -D, -U and -I reach the frontend" || fail "slice1: -D/-U/-I"
-"$cc" -fsyntax-only -D T=long -I "$out" "$out/d.c" 2>/dev/null && fail "slice1: -D T=long must be rejected" || pass "slice1: a -D that leaves the slice is rejected"
+# The header lives in its own directory, found only through -I.
+mkdir -p "$out/inc"
+printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\nlong y;\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
+"$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "slice1: -D, -U and -I reach the frontend" || fail "slice1: -D/-U/-I"
+"$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "slice1: without -I the header must not be found" || pass "slice1: the header needs the -I path"
+"$cc" -fsyntax-only -D T=long -I "$out/inc" "$out/d.c" 2>/dev/null && fail "slice1: -D T=long must be rejected" || pass "slice1: a -D that leaves the slice is rejected"
 printf '#define T int\n' > "$out/inc.h"
-"$cc" -fsyntax-only -include "$out/inc.h" -I"$out" "$out/d.c" 2>/dev/null && pass "slice1: -include reaches the frontend" || fail "slice1: -include"
+"$cc" -fsyntax-only -include "$out/inc.h" -I"$out/inc" "$out/d.c" 2>/dev/null && pass "slice1: -include reaches the frontend" || fail "slice1: -include"
 # Options and inputs the frontend path does not take are refused, not dropped.
 "$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -isystem must be refused" \
   || { grep -q "not supported with C input" "$out/s1.err" && pass "slice1: unsupported preprocessor option refused" || fail "slice1: -isystem message"; }

@@ -278,7 +278,19 @@ theorem unmapped_below_guard (I : Image) (m : DataMem) (span : Std.Rco Kraken.Ad
     · omega
     · have := hall span.lower.val (Nat.le_refl _) (by omega)
       rw [ha] at this; cases this
-  exact ⟨this, this⟩
+  exact ⟨this, fun h => this h.1⟩
+
+/-- **A write touching read-only data is never a guard fault** (PR 10,
+second review): a write span that covers a read-only byte (say mapped
+`.rodata` just below `guardLo`) and then runs into the guard is refused
+whether or not the guard is there, so even when its first unmapped byte is
+in the guard it is not permitted stack exhaustion. A read of the same span
+is (`FirstUnmappedInGuard` is all a refused read needs). -/
+theorem readOnly_write_not_guard (I : Image) (m : DataMem) (span : Std.Rco Kraken.AddressBound) (a : Nat)
+    (h1 : span.lower.val ≤ a) (h2 : a < span.upper.val) (hro : I.ReadOnlyAt a)
+    (hg : FirstUnmappedInGuard I m span) :
+    ¬ GuardFault I m (.noWrite span) ∧ GuardFault I m (.noRead span) :=
+  ⟨fun h => h.2 a h1 h2 hro, hg⟩
 
 /-- With code `[0x1000, 0x2000)`, an instruction straddling `codeHi` may
 not execute; one ending at `codeHi` may. -/
@@ -860,8 +872,8 @@ theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (h
   · intro d hd _ _; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; decide
   · intro d hd hni; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; exact absurd rfl (hni _)
   · intro d hd; rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd; rw [hpc]; decide
-  · refine ⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
-      by decide, by decide⟩
+  · exact ⟨⟨0x10FF8, Nat.le_refl _, by decide, by rw [hm]; exact byte_empty _, fun b h1 h2 => by simp at h1; omega,
+      by decide, by decide⟩, Image.spanWritable_of_nil rfl _⟩
   · intro d hd i hi
     rw [hpc, perm_at0, List.mem_singleton] at hd; subst hd
     cases hi

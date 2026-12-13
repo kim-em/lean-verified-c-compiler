@@ -496,7 +496,12 @@ def FirstUnmappedInGuard (I : Image) (m : DataMem) (span : Std.Rco Kraken.Addres
 step: a read or write refused by `Image.perms` (some byte of its span is
 unmapped) whose first unmapped byte is in the guard. An access that starts
 in mapped memory just below `guardLo` and runs into the guard qualifies;
-one whose first unmapped byte is outside the guard does not. Kraken checks
+one whose first unmapped byte is outside the guard does not. A refused
+write qualifies only if no byte of its span is read-only
+(`Image.SpanWritable`): a write that touches read-only data (say mapped
+read-only bytes just below the guard, then the guard) is forbidden
+whether or not the guard is there, so it is a hardware fault, never
+permitted stack exhaustion (PR 10, second review). Kraken checks
 an access that wraps around the address space as two spans, `[base, 2 ^
 64)` and then `[0, …)`; the last byte of the address space is unmapped
 (`Loaded.last`), so the first span of such an access is refused. Under
@@ -504,7 +509,8 @@ an access that wraps around the address space as two spans, `[base, 2 ^
 it, so Kraken's unmapped-load and unmapped-store faults do not arise and
 are not guard faults. -/
 def GuardFault (I : Image) (m : DataMem) : Fault → Prop
-  | .noRead span | .noWrite span => FirstUnmappedInGuard I m span
+  | .noRead span => FirstUnmappedInGuard I m span
+  | .noWrite span => FirstUnmappedInGuard I m span ∧ I.SpanWritable span
   | _ => False
 
 /-- A memory operand based on the stack pointer: base `rsp`, any index

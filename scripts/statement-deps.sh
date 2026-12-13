@@ -33,21 +33,31 @@ lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --el
 
 status=0
 if [ $update -eq 1 ]; then
-  mkdir -p "$golden"
-  for n in "${mt_names[@]}"; do cp "$scratch/now/$n.txt" "$golden/$n.txt"; done
+  # Any failure to write or remove a golden file fails the update.
+  mkdir -p "$golden" || { echo "statement-deps: cannot create $golden" >&2; exit 2; }
+  for n in "${mt_names[@]}"; do
+    cp "$scratch/now/$n.txt" "$golden/$n.txt" || { echo "FAIL statement-deps: could not write $golden/$n.txt" >&2; status=1; }
+  done
   # Golden files of theorems no longer listed.
   for f in "$golden"/*.txt; do
     b=$(basename "$f" .txt); [ "$b" = elided ] && continue
-    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" || { rm -f "$f"; echo "removed $f"; }
+    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" && continue
+    if rm -f "$f" && [ ! -e "$f" ]; then echo "removed $f"
+    else echo "FAIL statement-deps: could not remove $f" >&2; status=1; fi
   done
-  echo "statement-deps: golden files rewritten; review the diff (git diff $golden)."
+  if [ $status -eq 0 ]; then
+    echo "statement-deps: golden files rewritten; review the diff (git diff $golden)."
+  else
+    echo "statement-deps: the golden files were NOT fully rewritten; fix the errors above and rerun --update." >&2
+    exit 1
+  fi
 else
   for n in "${mt_names[@]}"; do
     g="$golden/$n.txt"
     if [ ! -r "$g" ]; then
       echo "FAIL statement-deps: no golden file $g"; status=1
     elif cmp -s "$g" "$scratch/now/$n.txt"; then
-      echo "PASS statement-deps: $n ($(grep -vc '^#' "$g") constants unchanged)"
+      echo "PASS statement-deps: $n (statement and $(( $(grep -vc '^#' "$g") - 1 )) constants unchanged)"
     else
       echo "FAIL statement-deps: the constants the statement of $n depends on changed:"
       diff -U0 "$g" "$scratch/now/$n.txt" | grep '^[-+][^-+]' | head -40 | sed 's/^/    /'
@@ -72,8 +82,9 @@ MSG
   fi
 fi
 
-# --- Self-test: the check sees a changed definition, a changed type and a
-#     new dependency, and ignores a changed proof and an elided body.
+# --- Self-test: the check sees a changed definition, a changed type, a
+#     new dependency and a changed statement over the same constants, and
+#     ignores a changed proof and an elided body.
 st() { # description, expect (same|differs), source A, source B
   local a b
   for v in A B; do
@@ -100,6 +111,9 @@ st "changed elided (compiler) body" same \
 st "new dependency of the statement" differs \
   "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
   "$base"$'\n''def probeOther (n : Nat) : Nat := n'$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile (probeOther n)) := Nat.succ_pos n'
+st "added redundant hypothesis (same constants)" differs \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "$base"$'\n''theorem probeThm (n : Nat) (_h : probeSem (probeCompile n)) : probeSem (probeCompile n) := Nat.succ_pos n'
 # An elided body used by a listed definition matters, so the listing refuses.
 printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem (n : Nat) : Prop := probeCompile n > 0' \
   'theorem probeThm (n : Nat) : probeSem n := Nat.succ_pos n' > "$probe"
