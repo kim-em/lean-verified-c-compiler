@@ -110,6 +110,7 @@ import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.Activation
 import VerifiedCC.Proof.Lower.MemExt
 import VerifiedCC.Proof.Lower.Frame
+import VerifiedCC.Proof.Lower.Rel
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
