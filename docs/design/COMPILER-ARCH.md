@@ -963,7 +963,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to
     `ms` in the chain's `emit_correct`; one base per section (`cover`)
-    needs the statements to ask for it; `StoreWritable` is false as stated
+    is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
+    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
     (the environment's allocations may name read-only data, and a
     declared non-`const` object may be defined in foreign read-only
     data); `ShapeStep` needs Kraken's stores to be preceded by their
@@ -986,10 +987,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
     `Main.layout_wf` proves the stack's bounds and the frames, and the
     chain's `layout_gaps` field, `Proof.Emit.LayoutGaps`, names the
-    rest: one base per section (`cover`, from which
-    `funcLabelsDistinct_of` gives `FuncLabelsDistinct`; the stack's
-    alignment is `X64.Loaded.stackAlign` since integration round 3), and
-    the symbols' fields `globalAlign`,
+    rest, the symbols' fields (since integration round 3 the stack's
+    alignment is `X64.Loaded.stackAlign` and `FuncLabelsDistinct` is
+    `funcLabelsDistinct_of` under lane E6's one base per section):
+    `globalAlign`,
     `sym`, `oneSize`, `disjoint`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from

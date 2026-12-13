@@ -609,6 +609,17 @@ review): a foreign piece holding anything but labels and empty
 linked-image check never compares with the image, can be fetched
 (`foreign_instr`).
 
+**One base per section** (lane E6). `Obj.component o bases` places the
+`i`-th section of a compiled unit at `bases[i]` and drops the sections
+past the end of `bases` (`List.zip`), so a short list links a unit
+without some of its code. The statements' link premise
+(`Main.LinkedFrom`, and `EmitCorrectStatement` and `Chain.emit_correct`
+with it) asks for exactly one base per section (`b.length =
+o.sections.length`), as the driver supplies (each section's placement is
+read from its start label, *The linked-image check* below). Tests:
+`Proof/Emit/Tests.lean` (a short list drops a section); mutation
+`main-e6-bases-per-section` (killed in `Chain.refines`).
+
 **Resolution** (`link cs envRet`). Every name has at most one strong
 definition (`multiplyDefined`); a reference binds to the strong one, else
 the first weak one in link order (`winner`); every name one of our units

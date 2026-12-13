@@ -2715,6 +2715,17 @@ MUTATIONS += [
 ]
 
 
+# --- Milestone 3, lane E6: one base per section in the link premise ---
+MAIN_CORR = "Main/Correctness.lean"
+MAIN_COMPOSE = "Main/Compose.lean"
+MUTATIONS += [
+    dict(id="main-e6-bases-per-section",
+         what="LinkedFrom: a unit's base list may be shorter than its sections (Obj.component drops the rest)",
+         file=MAIN_CORR,
+         hunks=[("      b.length = o.sections.length) ∧", "      b.length ≤ o.sections.length) ∧")],
+         test=(MAIN_COMPOSE, "Chain.refines")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

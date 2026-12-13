@@ -18,16 +18,14 @@ import VerifiedCC.Compile.Pipeline
   (`Loaded.stackAlign`);
 * **the frames** (`frame`): each function's frame is emission's
   (`framesPlaced`, under `FuncLabelsDistinct`, which the link's
-  `duplicateLabel` check gives: `funcLabelsDistinct_of`), which is well formed for
+  `duplicateLabel` check gives with one base per section:
+  `funcLabelsDistinct_of`), which is well formed for
   the function (`frameOf_wf`) when its slot identifiers are distinct
   (`Cfg.Ok`) and its slots' alignments divide 16 (the pipeline's
   `progExtra`).
 
 What is not derived yet is gathered in `LayoutGaps`:
 
-* `cover`: every section of each object has a base (`LinkGaps.cover`),
-  which `funcLabelsDistinct_of` needs; the statements are to ask for one
-  base per section (lane E6).
 * `globalAlign`, `sym`, `oneSize`, `disjoint`: the symbols' fields of
   `FlatLayout.WF` as they are. They need the link's placement of every
   symbol (ours in our pieces; the environment's from `L.symbols` with
@@ -113,9 +111,8 @@ theorem frameOf_wf (f : Cfg.Func) (a : Assignment) (hnd : (f.slots.map (·.id)).
 
 /-- What `layout_wf_of_gaps` does not derive (see the module
 documentation). -/
-structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (bases : List (List Nat))
-    (L : Link.Linked) (st : Link.Linked.Stack) : Prop where
-  cover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length
+structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) : Prop where
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
     (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
   sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ 0 < a ∧
@@ -138,15 +135,17 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
     (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs bases L st) :
+    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
     (Emit.layout L objs st).WF gs := by
   have hguard := hld.boundary.guard
   have horder := hld.link.loaded.order
   have hcan := hld.link.loaded.canonical
   have hal := hld.link.loaded.stackAlign
   simp only [Open.image, Open.guardMin, Link.Linked.toImage] at hguard horder hcan hal
-  have hFL := funcLabelsDistinct_of he hl hb hL hld.link.wf G.cover
+  have hFL := funcLabelsDistinct_of he hl hb hL hld.link.wf
+    (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
   refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
     ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.sym, G.oneSize,
     G.disjoint⟩

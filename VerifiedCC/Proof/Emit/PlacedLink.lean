@@ -876,15 +876,24 @@ theorem PiecesPlaceable.zeroInert {L : Link.Linked} (h : PiecesPlaceable L) :
 
 /-! ## What the link does not give (yet) -/
 
+/-- Every section of each object is placed (`Obj.component` drops
+sections without a base). `EmitCorrectStatement` asks for one base per
+section (`basesCover_of`). -/
+def BasesCover (objs : List Obj) (bases : List (List Nat)) : Prop :=
+  ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length
+
+theorem basesCover_of {objs : List Obj} {bases : List (List Nat)}
+    (h : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) :
+    BasesCover objs bases :=
+  fun u o b ho hb => Nat.le_of_eq (h u o b ho hb).symm
+
 /-- **The facts about the link `placed_ctxOf` assumes.** Derived
 elsewhere (lane E5): the guard's 16 bytes (`guard16_of`), the functions'
-distinct labels (`funcLabelsDistinct_of`, from `cover`), the directives'
-sizes (`PiecesPlaceable`, `piecesPlaceable_of`). What remains:
+distinct labels (`funcLabelsDistinct_of`, from `BasesCover`), the directives'
+sizes (`PiecesPlaceable`, `piecesPlaceable_of`), and every section placed
+(`BasesCover`, from the statement's one base per section, lane E6). What
+remains:
 
-* `cover` does not follow from `EmitCorrectStatement`, whose `bases`
-  need only have one list per object: `Obj.component` drops the sections
-  without a base, so a shorter list links a unit without some of its
-  code. The statements are to ask for one base per section (trusted).
 * `symsCovered` holds of the units' functions and defined objects (their
   labels are in our pieces) but not of every declared symbol: a declared
   function whose label is foreign data without a symbol definition, or
@@ -896,9 +905,6 @@ sizes (`PiecesPlaceable`, `piecesPlaceable_of`). What remains:
   further link check is needed for objects. -/
 structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
     (L : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
-  /-- Every section of each object is placed (`Obj.component` drops
-  sections without a base): the driver gives one base per section. -/
-  cover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length
   /-- Every byte of every symbol of the units (`Mx.symsOf`, with its
   size; a declaration counts one byte) lies in the code, the guard and
   the stack, or the bytes the open process gives the units' objects
@@ -968,7 +974,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hS : PiecesPlaceable L) :
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     let E := ctxOf os ms objs L st F (placementOf L os ms)
     ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
       ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
@@ -982,7 +988,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   have hu' : ms[u]? = some un := hu
   have hwf := hld.link.wf
   have hG : ExeGood (L.toImage st) := exeGood hld.link hS
-  have h := entryOf_spec (funcAt_exists he hl hb hL hwf hg.cover hu' hf)
+  have h := entryOf_spec (funcAt_exists he hl hb hL hwf hcov hu' hf)
   obtain ⟨p, a, hp, hpf, hpk, hcp, hk, ha, ha', h1, h2⟩ := funcAt_dir h hu' hf hc
   have hz : 0 < c.size := hS.instrSized p hp c hcp i hi
   have hhi := wf_high hwf p hp
@@ -1028,12 +1034,12 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hS : PiecesPlaceable L) :
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     Placed (ctxOf os ms objs L st F (placementOf L os ms)) where
   good := exeGood hld.link hS
   func u un fi f hu hf :=
-    placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hg.cover hu hf)) hu hf
-  plain := placedPlain he hl hb hL hld hg hS
+    placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu hf)) hu hf
+  plain := placedPlain he hl hb hL hld hg hcov hS
   kinds u un fi f hu hf m c hc := by
     rw [sized_getElem?] at hc
     obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp hc
@@ -1160,13 +1166,13 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hS : PiecesPlaceable L) :
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     TrampPlaced (ctxOf os ms objs L st F (placementOf L os ms)) := by
   intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
-  have hP := placed_link he hl hb hL hld hg hS
+  have hP := placed_link he hl hb hL hld hg hcov hS
   have hu' : ms[u]? = some un := hu
   obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) fi f (spillAll f) hbl ht hie hne
-  have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hg.cover hu' hf)
+  have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu' hf)
   have hlab := funcAt_inner_label hld.link.wf h hu' hf hsplit
   have hsplit' : emitFunc (optsOf os u) fi f (spillAll f) =
       (A ++ [.label (trampLabel (optsOf os u) fi (2 * (blocksBefore l f.blocks).length + i))]) ++
@@ -1191,13 +1197,13 @@ theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
     (hl : os.length = ms.length) (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hS : PiecesPlaceable L)
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hD : FuncLabelsDistinct os ms) :
     ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ LabelsPlaced (ctxOf os ms objs L st F pl) ∧
       TrampPlaced (ctxOf os ms objs L st F pl) ∧ FramesPlaced (ctxOf os ms objs L st F pl) ∧
       FuncLabels (ctxOf os ms objs L st F pl) ∧ EnvAgree (ctxOf os ms objs L st F pl) :=
-  ⟨placementOf L os ms, placed_link he hl hb hL hld hg hS, labelsPlaced he hl hb hL hld.link.wf hg.cover,
-    trampPlaced he hl hb hL hld hg hS, framesPlaced he hl hD,
-    funcLabels he hl hb hL hld.link.wf hg.cover, envAgree_link hg (guard16_of hld)⟩
+  ⟨placementOf L os ms, placed_link he hl hb hL hld hg hcov hS, labelsPlaced he hl hb hL hld.link.wf hcov,
+    trampPlaced he hl hb hL hld hg hcov hS, framesPlaced he hl hD,
+    funcLabels he hl hb hL hld.link.wf hcov, envAgree_link hg (guard16_of hld)⟩
 
 end VerifiedCC.Proof.Emit
