@@ -344,6 +344,13 @@ def retVal (a : Act) : Option AExpr → Option Val
   | none => some (if a.fn.sig.ret = none then .void else .undef)
   | some e => R.eval (a.ctx gs) a.temps e.2
 
+/-- Remove one occurrence of each of `bs` from `l`, in order. An
+activation's live list holds each instance once (allocation is fresh),
+so this removes exactly the instances `bs`. -/
+def eraseEach (l : List BlockId) : List BlockId → List BlockId
+  | [] => l
+  | b :: bs => eraseEach (l.erase b) bs
+
 /-- The live instances of slots `ss`. -/
 def Act.instances (a : Act) (ss : List SlotId) : List BlockId := (ss.filterMap a.slots).filter (· ∈ a.live)
 
@@ -379,9 +386,9 @@ inductive Step : State → Option Event → State → Prop
   | allocUB {ss body term a stk m} : (∀ s ∈ ss, (a.fn.slotDecl s).isSome) →
       (¬ ∃ σ m' bs, AllocSlots a.fn a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
   /-- The end of the lifetimes of the live instances of `ss` (C11
-  6.2.4p2). -/
+  6.2.4p2); each leaves the live list once (`eraseEach`). -/
   | free {ss body term a stk m} : Step (.run (.free ss :: body) term a stk m) none
-      (.run body term { a with live := a.live.filter (· ∉ a.instances ss) } stk (m.freeAll (a.instances ss)))
+      (.run body term { a with live := eraseEach a.live (a.instances ss) } stk (m.freeAll (a.instances ss)))
   -- Terminators.
   | jump {e a stk m blk a'} : Take R gs a e blk a' →
       Step (.run [] (.jump e) a stk m) none (.run blk.body blk.term a' stk m)
