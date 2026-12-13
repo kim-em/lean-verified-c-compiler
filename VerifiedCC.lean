@@ -125,6 +125,7 @@ import VerifiedCC.Proof.Lower.ProgressCode
 import VerifiedCC.Proof.Lower.ExprFacts
 import VerifiedCC.Proof.Lower.TInv
 import VerifiedCC.Proof.Lower.ExprMatch
+import VerifiedCC.Proof.Lower.ProgressCodeOK
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
 import VerifiedCC.Proof.Lower.Acts
