@@ -10,6 +10,7 @@ import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Proof.Iface.Mx
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -382,21 +383,6 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     Open.LinkLoaded L st F s₀ → Proof.Emit.IfaceMx os ms F →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (X64.Emit.layout L objs st)) (mxInit (X64.Emit.layout L objs st) (flatOf s₀))
-  /-- **The interface against the selected units** (owed by lane A, from
-  the lowering): `Proof.Emit.IfaceMx` of `ifaceOf units`. Its entries
-  (`Open.entriesOf`: every function a unit defines, at its label, with
-  its parameters' widths as passed, `Param.incoming`, and its result's)
-  are the selected units' functions (`Lower.func` keeps the name, the
-  parameters as slots `0, 1, …` with `styOf?` of their types, and
-  `sigOf?` of the function type; linearisation and selection keep all
-  three); and every external function a selected unit declares and no
-  unit defines (`Lower.unit`'s `decls`, `sigOf?` of its type) is in
-  `Open.extOf` with the declaration's widths (`abiSig` and `sigOf?` agree
-  on the slice's types; every declaration has a prototype, intake's
-  `Slice1.checkFunType`). Gives `EmitGaps.entry`, with the functions'
-  placement, and `ExtIntercepted.direct`'s interface half. -/
-  iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
-    Proof.Emit.IfaceMx (units.map (·.1)) ((lcs.map linearise).map X64.select) (ifaceOf units)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -404,6 +390,33 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (flatOf s₀)
+
+/-- **The interface against the selected units** (lane A22,
+`Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
+`ifaceOf units`. Its entries (`Open.entriesOf`: every function a unit
+defines, at its label, with its parameters' widths as passed,
+`Param.incoming`, and its result's) are the selected units' functions
+(`Lower.func` keeps the name, the parameters as slots `0, 1, …` with
+`styOf?` of their types, and `sigOf?` of the function type; linearisation
+and selection keep all three); every external function a selected unit
+declares and no unit defines (`Lower.unit`'s `decls`, `sigOf?` of its
+type) is in `Open.extOf` with the declaration's widths (`abiSig` and
+`sigOf?` agree on the slice's types; every used declaration has a
+prototype, `Typed1`); a direct external call has its declaration's widths
+(emission's `callDeclared`); and the lowered globals, the objects a unit
+defines or declares and uses, satisfy `C.Linked.WF`'s declaration
+consistency. Gives `EmitGaps.entry`, with the functions' placement, and
+`ExtIntercepted.direct`'s interface half. -/
+theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
+    Proof.Emit.IfaceMx (units.map (·.1)) ((lcs.map linearise).map X64.select) (ifaceOf units) := by
+  intro units lcs objs hp hwf
+  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  have h := Proof.Iface.ifaceMx hl (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hwf
+  have ht : (units.map (·.1)).map (·.unitTag) = units.map (·.1.unitTag) := by
+    rw [List.map_map]; rfl
+  unfold ifaceOf
+  rw [ht] at h
+  exact h
 
 /-- **`Lower.correct`, proved** (lane A, `Proof.Lower.correct`, with no
 hypothesis): the `lower_correct` field of a chain whose `Lc` is `Lc.lts`
@@ -422,7 +435,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
-  have hI := c.iface_lower units lcs objs hp hwf
+  have hI := iface_lower units lcs objs hp hwf
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩

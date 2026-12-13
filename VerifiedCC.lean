@@ -297,3 +297,5 @@ import VerifiedCC.Bridge.Main
 import VerifiedCC.Bridge.LiveOwner
 import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
+import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Mx

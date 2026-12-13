@@ -982,8 +982,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to
     `ms` in the chain's `emit_correct` (integration round 3: the premise
-    `Proof.Emit.IfaceMx`, which the chain's `iface_lower` owes from the
-    lowering, lane A; `EntryIface.entry` is `entry_of_iface` under
+    `Proof.Emit.IfaceMx`, which `Main.iface_lower` proves from the
+    lowering, lane A22, `Proof/Iface/Mx.lean`; `EntryIface.entry` is `entry_of_iface` under
     `FindByAddr`); one base per section (`cover`)
     is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
     `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
@@ -1034,7 +1034,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (`globalAlign` by `globalAlign_of`, from the aligned sections of
     `LinkedFrom`; `symAddr`, `sym`, `oneSize`, `disjoint` from the
     symbols' classification, `Proof/Emit/SymFields.lean`), given the
-    chain's `iface_lower`); `RetW` from
+    theorem `Main.iface_lower`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
     `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
