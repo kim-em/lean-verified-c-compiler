@@ -617,8 +617,8 @@ theorems assume an environment that keeps its allocations out of our
 image (`EnvSpec.imageArea`), and an allocation inside it is the
 environment's violation. The composition discharges `ImageAreaOK` from
 it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
-symbols through the chain's `syms_in_footprint` field, lane E's
-placement, owed).
+symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
+and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** Under the premises of
 Theorem 2 and `∀ p ∈ units, Slice1.InSlice1 p`: the same `m₀`, and every
@@ -993,13 +993,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Linearise.ok` and the lowering's types; `syms_unique` from
     `C.Linked.WF.oneDef` and `Typed1`, with `localLabel` keeping static
     symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
-    `Main.layout_wf` proves the stack's bounds and the frames, and the
-    chain's `layout_gaps` field, `Proof.Emit.LayoutGaps`, names the
-    rest, the symbols' fields (since integration round 3 the stack's
-    alignment is `X64.Loaded.stackAlign` and `FuncLabelsDistinct` is
-    `funcLabelsDistinct_of` under lane E6's one base per section):
-    `globalAlign`,
-    `sym`, `oneSize`, `disjoint`); `RetW` from
+    `Main.layout_wf` proves the stack's bounds and the frames, and
+    `Proof.Emit.LayoutGaps` the rest, the symbols' fields; since
+    integration round 3 the stack's alignment is `X64.Loaded.stackAlign`,
+    `FuncLabelsDistinct` is `funcLabelsDistinct_of` under lane E6's one
+    base per section, and `LayoutGaps` is `Proof.Emit.layoutGaps_of`
+    (`globalAlign` by `globalAlign_of`, from the aligned sections of
+    `LinkedFrom`; `symAddr`, `sym`, `oneSize`, `disjoint` from the
+    symbols' classification, `Proof/Emit/SymFields.lean`), given the
+    chain's `iface_lower`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
     `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the

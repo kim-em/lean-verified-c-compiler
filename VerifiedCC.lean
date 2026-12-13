@@ -161,6 +161,7 @@ import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.SymPlace
 import VerifiedCC.Proof.Emit.SecAlign
 import VerifiedCC.Proof.Emit.SymFields
+import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Select.Temps

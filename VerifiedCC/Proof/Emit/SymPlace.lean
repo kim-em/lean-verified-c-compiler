@@ -175,14 +175,16 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     ∃ (o : Obj) (b : List Nat) (j base : Nat) (A G C : List Link.SDir),
       objs[u]? = some o ∧ bases[u]? = some b ∧ b[j]? = some base ∧ o.sections[j]?.map (·.kind) = some (globalKind g items) ∧
       ({ foreign := false, kind := globalKind g items, base, dirs := A ++ ⟨.label (symLabel (optsOf os u) g.name), 0⟩ :: (G ++ C) } : Link.Piece) ∈ L.pieces ∧
-      (∀ d ∈ G, NoLabel d) ∧ g.size ≤ sizeOf G ∧ sizeOf A % 2 ^ Nat.log2 g.align = 0 := by
+      (∀ d ∈ G, NoLabel d) ∧ g.size ≤ sizeOf G ∧ sizeOf A % 2 ^ Nat.log2 g.align = 0 ∧
+      o.sections[j]?.map (·.align) = some (secAlign un (globalKind g items)) := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
-  obtain ⟨s, hs, hk, -, pre, post, pad, hd, hpad⟩ := section_of_global (optsOf os u) un spillAll hg hi
+  obtain ⟨s, hs, hk, hsa, pre, post, pad, hd, hpad⟩ := section_of_global (optsOf os u) un spillAll hg hi
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
   refine ⟨o, b, j, base, pre ++ [Link.blank pad], globalSds (optsOf os u) un g items (globalKind g items == .bss), post,
-    ho, hbu, hbj, by simp [List.getElem?_eq_getElem hj, hk], ?_, globalSds_noLabel _ _ _ _ _, ?_, ?_⟩
+    ho, hbu, hbj, by simp [List.getElem?_eq_getElem hj, hk], ?_, globalSds_noLabel _ _ _ _ _, ?_, ?_,
+    by simp [List.getElem?_eq_getElem hj, hsa]⟩
   · rw [hk, hd] at hmem; simpa using hmem
   · rw [sizeOf_globalSds]; omega
   · rw [sizeOf_append]; exact hpad
@@ -200,7 +202,7 @@ theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ p a, LabelRunIn L (symLabel (optsOf os u) g.name) g.size p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
       symNat L (symLabel (optsOf os u) g.name) = some a ∧ p.base ≤ a ∧ (a - p.base) % 2 ^ Nat.log2 g.align = 0 := by
-  obtain ⟨o, b, j, base, A, G, C, -, -, -, -, hmem, hG, hn, hal⟩ := global_run he hl hb hbs hL hu hg hi
+  obtain ⟨o, b, j, base, A, G, C, -, -, -, -, hmem, hG, hn, hal, -⟩ := global_run he hl hb hbs hL hu hg hi
   refine ⟨_, _, ⟨hmem, A, G, C, rfl, hG, hn⟩, rfl, globalKind_ne_text g items, labelRun_at hwf hmem rfl,
     Nat.le_add_right _ _, ?_⟩
   simpa using hal

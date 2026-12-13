@@ -7,6 +7,7 @@ import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Emit.LayoutWF
+import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Target.LinkCheck
 
 /-!
@@ -395,26 +396,6 @@ structure Chain where
   placement, and `ExtIntercepted.direct`'s interface half. -/
   iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
     Proof.Emit.IfaceMx (units.map (·.1)) ((lcs.map linearise).map X64.select) (ifaceOf units)
-  /-- What `layout_wf` does not derive yet of `FlatLayout.WF` of the
-  layout emission gives the linked image (`Proof.Emit.LayoutGaps`: the
-  symbols' fields; `Proof/Emit/LayoutWF.lean`). -/
-  layout_gaps : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    Pipeline units lcs objs → bases.length = objs.length → BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st
-  /-- **The units' symbols lie in the loaded image's footprint** (lane E,
-  owed: `Open.footprint`; the stack part of `Owned` is proved,
-  `imageAreaOK_of_footprint`). The units' functions lie in the `.text`
-  hull and their defined objects in our pieces (the link's placement,
-  as lane E's `LinkGaps.symsCovered`), a declared foreign object in the
-  symbol table's extent (`objsFit`), a declared foreign function at a
-  label of the `.text` hull. -/
-  syms_in_footprint : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    SymsInFootprint (lcs.map linearise) (X64.Emit.layout L objs st) L st (ifaceOf units)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -430,8 +411,12 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
+  have hI := c.iface_lower units lcs objs hp hwf
+  have he := (emit_of_pipeline hp).1
+  have hlen := (emit_of_pipeline hp).2
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · have hWF := layout_wf hp hb hbs hl hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hal hf hl hwf hld)
+  · have hWF := layout_wf hp hb hbs hl hld
+      (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
     have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩
@@ -439,11 +424,11 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
       exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
     have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ hmx (emit_of_pipeline hp).1
-      (emit_of_pipeline hp).2 hb hbs hf hl hld (c.iface_lower units lcs objs hp hwf)
+      (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel
-        (imageAreaOK_of_footprint hA (c.syms_in_footprint units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
+        (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         (c.fresh_allocs lcs E m₀ hp.2.2.2.2.1)).trans <|
       (c.linearise_correct lcs E m₀ hp.2.2.2.2.1).trans
         (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
