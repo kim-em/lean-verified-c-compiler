@@ -413,6 +413,21 @@ even though `Conv.ptrToInt` gives a result in the others (an unrevealed
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | ptrToIntRange {e ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e) ty [.val (.ptr p) fp]) m
+  /-- A redex of the slice that has no step once some addresses not yet
+  revealed are fixed (`Mem.RevealMore`) is undefined: the placement is
+  the implementation's choice, not the program's, so a step that reveals
+  or exposes a block and then computes with its address must be defined
+  for every placement it may pick, not for some (the placement is not
+  angelic). This covers every redex that picks a placement and computes
+  with it in one step: `Red.compound`, `Red.incDec` (an `int` read of a
+  pointer's bytes, then an overflowing `+=` or `++`), `Red.ptrCompound`,
+  `Red.ptrIncDec` (a pointer read from bytes that are not one pointer's,
+  whose provenance depends on the placement, then out-of-bounds
+  arithmetic), `Red.load` itself (a `_Bool` read of a pointer's byte, a
+  non-value representation for some placements) and the conversions
+  (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
+  | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
+      RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

@@ -153,6 +153,22 @@ placement can hold is undefined at its allocation, as an explicit
 restriction ("object too large to place"; the standard has no clause for
 it, 5.2.4.1 only bounds what an implementation must support).
 
+**Placements are not angelic.** The placement is the implementation's
+choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
+placement it may pick. A step that reveals or exposes a block and
+computes with its address in the same step (`Red.compound`, `Red.incDec`,
+`Red.ptrCompound`, `Red.ptrIncDec`: a load whose decoding exposes or
+reveals, then arithmetic; `Red.load` of a `_Bool` from a pointer's byte;
+the pointer-to-integer conversion) is undefined if fixing some
+addresses not yet revealed (`Mem.RevealMore`) leaves it with no step
+(`RedUB.placed`, `Step.exprUBSome`): `x += 4`, where `x` holds the low
+byte of a pointer to an unrevealed block and `ff ff 7f`, overflows when
+that block is at `0x7ffffffc` and is undefined, although other
+placements give it a result (`compound_placement_ub`).
+`RedUB.ptrToIntRange` is the instance for the conversion. Calls are not
+redexes: their placement choices (`ToAbi`, the sharing closure) are
+followed by no computation that can fail in the same step.
+
 ### Bytes and the uninitialised-read rule
 
 Bytes are indeterminate, an integer byte, or byte `i` of a pointer's
@@ -966,5 +982,5 @@ environment's state across calls, placements in the target's address
 space, unsequenced conflicts before later calls, operations before a
 call diverges, old-style external definitions, empty old-style
 definitions against prototypes, one-past designators of incomplete
-arrays, `const` automatic objects and parameters, and the type of
-`main` at closing.
+arrays, `const` automatic objects and parameters, the type of `main`
+at closing, and placements that are not angelic.

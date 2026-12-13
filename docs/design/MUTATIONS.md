@@ -960,3 +960,4 @@ parameter test `const_param_readonly` guards the same definition as
 | `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
 | `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
 | `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
+| `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |

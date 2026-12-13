@@ -31,7 +31,9 @@ mutation (docs/design/MUTATIONS.md, *PR 10 review 3, C semantics*):
   `const_param_readonly` (`localKind`), `const_local_init_ok`
   (`Step.initV`, `Mem.Initialise`);
 * the type of `main` at closing (5.1.2.2.1): `ptr_main_not_booted`
-  (`MainDef`).
+  (`MainDef`);
+* placements are not angelic (TS 6010): `compound_placement_ub`
+  (`RedUB.placed`, `Mem.RevealMore`).
 -/
 
 namespace VerifiedCC.C.SemTestsR3
@@ -87,29 +89,26 @@ def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalu
 
 /-- No placement of an unrevealed `int x` puts its address out of the
 range of `long` (C11 6.3.2.3p6): every object lies below `2 ^ 47`, where
-the target maps memory, so `(long)&x` is never undefined. -/
-theorem long_ptrToInt_defined : ¬ RedUB ctxA (.op toLongNode longTy [.val (.ptr (.blk 0 0)) []]) intObj := by
-  intro h
-  cases h with
-  | ptrToIntRange hk _ hp hnr =>
-    cases hk
-    cases hp with
-    | blk hb _ he =>
-      cases he with
-      | mk hr _ =>
-        cases hr with
-        | known hb' _ ha => simp [intObj, mem1, blk0] at hb'; subst hb'; cases ha
-        | fresh hb' _ _ hv =>
-          simp [intObj, mem1, blk0] at hb'; subst hb'
-          obtain ⟨-, -, hbound, -⟩ := hv
-          have h47 : Mem.addrBound = 140737488355328 := by decide
-          rw [h47] at hbound
-          apply hnr
-          have hmax : ctxA.L.target.intMax .long = 9223372036854775807 := by decide
-          have hmin : ctxA.L.target.intMin .long = -9223372036854775808 := by decide
-          unfold InRange; rw [hmax, hmin]
-          simp only [Nat.add_zero, BitVec.toNat_ofNat]
-          omega
+the target maps memory, so every address `(long)&x` may convert is in
+range (and `RedUB.ptrToIntRange` never applies to it). -/
+theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (.blk 0 0) m' a) :
+    InRange T .long a.toNat := by
+  cases hp with
+  | blk hb _ he =>
+    cases he with
+    | mk hr _ =>
+      cases hr with
+      | known hb' _ ha => simp [intObj, mem1, blk0] at hb'; subst hb'; cases ha
+      | fresh hb' _ _ hv =>
+        simp [intObj, mem1, blk0] at hb'; subst hb'
+        obtain ⟨-, -, hbound, -⟩ := hv
+        have h47 : Mem.addrBound = 140737488355328 := by decide
+        rw [h47] at hbound
+        have hmax : T.intMax .long = 9223372036854775807 := by decide
+        have hmin : T.intMin .long = -9223372036854775808 := by decide
+        unfold InRange; rw [hmax, hmin]
+        simp only [Nat.add_zero, BitVec.toNat_ofNat]
+        omega
 
 /-! ### Unsequenced conflicts before later calls: `(i++, add(40, 2)) + (i++, add(40, 2))` -/
 
@@ -314,5 +313,113 @@ theorem ptr_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Funct
     simp only [Linked.funDefIn, LPM, unitPM] at hdef
     cases hdef
     cases hret
+
+/-! ### Placements are not angelic: `x += 4` on an `int` holding a pointer's low byte -/
+
+/-- `int x` (block 0): its low byte is the low byte of a pointer to the
+`int` block 1, its other bytes `ff ff 7f`. -/
+def fragBlk : Block :=
+  { blk0 4 4 (.object true) .unit none false with
+    contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else if i = 3 then .int 0x7F else .int 0xFF }
+
+def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
+
+def fragMem : Mem :=
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1 }
+
+/-- Block 1 placed at `0x7ffffffc`. -/
+def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }
+
+theorem fragMem_consistent : Mem.Consistent fragMem (fun b => if b = 1 then 0x7FFFFFFC else 16) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [fragMem] at hc⟩
+  · by_cases h0 : b = 0
+    · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0]; decide
+    · by_cases h1 : b = 1
+      · subst h1; simp [fragMem] at hb; subst hb; simp [tgtBlk, blk0]; decide
+      · simp [fragMem, h0, h1] at hb
+  · have hb₀ : b = 0 ∨ b = 1 := by
+      by_cases h0 : b = 0
+      · exact .inl h0
+      · by_cases h1 : b = 1
+        · exact .inr h1
+        · simp [fragMem, h0, h1] at hb
+    have hb₁ : b' = 0 ∨ b' = 1 := by
+      by_cases h0 : b' = 0
+      · exact .inl h0
+      · by_cases h1 : b' = 1
+        · exact .inr h1
+        · simp [fragMem, h0, h1] at hb'
+    rcases hb₀ with rfl | rfl <;> rcases hb₁ with rfl | rfl
+    · exact absurd rfl hne
+    · simp [fragMem] at hb hb'; subst hb; subst hb'; simp [fragBlk, tgtBlk, blk0]
+    · simp [fragMem] at hb hb'; subst hb; subst hb'; simp [fragBlk, tgtBlk, blk0]
+    · exact absurd rfl hne
+
+/-- After the read of `x` exposes block 1. -/
+def fragMem₂ : Mem := fragMem₁.update 1 { tgtBlk with addr := some 0x7FFFFFFC, exposed := true }
+
+theorem frag_bytes : Mem.getBytes fragBlk 0 4 = [.frag (.blk 1 0) 0, .int 0xFF, .int 0xFF, .int 0x7F] := rfl
+
+/-- Reading the bytes of `x` as integers exposes block 1, and nothing else. -/
+theorem frag_expose (m₁ : Mem) (h : Mem.ExposeFrags fragMem₁ (Mem.getBytes fragBlk 0 4) m₁) : m₁ = fragMem₂ := by
+  rw [frag_bytes] at h
+  cases h with
+  | fragDead hd _ => exact absurd ⟨_, rfl, rfl⟩ hd
+  | other hne _ => exact absurd rfl (hne _ _)
+  | fragLive _ hp hr =>
+    cases hp with
+    | blk hb _ he =>
+      cases he with
+      | mk hrev hb' =>
+        cases hrev with
+        | fresh hb₁ _ ha => simp [fragMem₁, Mem.update] at hb₁; subst hb₁; cases ha
+        | known hb₁ _ _ =>
+          simp [fragMem₁, Mem.update] at hb₁ hb'; subst hb₁; subst hb'
+          cases hr with
+          | other _ hr => cases hr with
+            | other _ hr => cases hr with
+              | other _ hr => cases hr; rfl
+
+/-- The read of `x` by `x += 4` exposes block 1, and its value is
+`0x7fffff00` plus the low byte of block 1's address. In the executions
+that place block 1 at `0x7ffffffc` the sum overflows (C11 6.5p5), so the
+step is undefined, although other placements give it a result: the
+placement is the implementation's choice, not angelic (`RedUB.placed`). -/
+theorem compound_placement_ub :
+    RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
+  refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
+    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
+    ⟨by simp [RExpr.done], rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ ?_
+  · by_cases h0 : b' = 0
+    · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *
+    · simp [fragMem, h0, hne] at hb
+  · rintro ⟨r', m', h⟩
+    cases h with
+    | compound _ hacc _ hl hc₁ hk har =>
+      have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
+      rw [this] at hacc; cases hacc
+      cases hl with
+      | mk hr hb hd =>
+        cases hr with
+        | blk hb₀ =>
+          simp only [Mem.update] at hb hb₀
+          simp [fragMem] at hb; subst hb
+          change Mem.Decode fragMem₁ _ (Mem.getBytes fragBlk 0 4) _ _ at hd
+          cases hd with
+          | int he hi =>
+            rw [frag_expose _ he] at hi
+            have : Mem.intBytes fragMem₂ (Mem.getBytes fragBlk 0 4) = some [0xFC, 0xFF, 0xFF, 0x7F] := by
+              rw [frag_bytes]; rfl
+            rw [this] at hi; cases hi
+            cases hc₁ with
+            | int _ _ hdst =>
+              cases hdst
+              simp [arithIntOf] at hk; obtain ⟨rfl, rfl⟩ := hk
+              have hov : intArith .add true 32 (convInt ctxA.L.target .int (intOfBytes true [252, 255, 255, 127])) 4 =
+                  none := by decide
+              rw [hov] at har; cases har
+          | indet _ he hi =>
+            rw [frag_expose _ he] at hi
+            rw [frag_bytes] at hi; exact absurd hi (by decide)
 
 end VerifiedCC.C.SemTestsR3

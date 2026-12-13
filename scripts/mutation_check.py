@@ -1374,6 +1374,12 @@ MUTATIONS += [
          hunks=[("body.params = #[] ∧\n    d.type.ret.ty = .int .int ∧ d.type.variadic = false",
                  "body.params = #[] ∧\n    True ∧ d.type.variadic = false")],
          test=(C_TESTS_R3, "ptr_main_not_booted")),
+    dict(id="c-r3-placed-ub",
+         what="RedUB.placed: a step that picks a placement and then computes is defined if some placement "
+              "gives it a result (x += 4 overflowing for one placement of the exposed block is defined)",
+         file=C_EXPR,
+         hunks=[("  | placed {r m m₁} : Mem.RevealMore m m₁ →", "  | placed {r m m₁} : m₁ = m →")],
+         test=(C_TESTS_R3, "compound_placement_ub")),
 ]
 
 def module_of(path):

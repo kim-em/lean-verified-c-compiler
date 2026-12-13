@@ -280,6 +280,16 @@ inductive Reveal (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | fresh {blk a} : m.blocks b = some blk → blk.alive → blk.addr = none →
       ValidAddr m b blk a → Reveal m b (m.update b { blk with addr := some a }) a
 
+/-- `m'` is `m` with the addresses of some more live blocks revealed, each
+at an address valid for it (`Reveal.fresh`): a refinement of the
+placement, fixing part of a placement consistent with `m` in advance.
+The implementation chooses the placement (TS 6010, PNVI-ae-udi), so what
+a step would do in `m'` is what it may do in `m` in the executions with
+that placement (`RedUB.placed`). -/
+inductive RevealMore : Mem → Mem → Prop
+  | refl {m} : RevealMore m m
+  | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealMore m₁ m₂ → RevealMore m m₂
+
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | mk {m' blk a} : Reveal m b m' a → m'.blocks b = some blk →

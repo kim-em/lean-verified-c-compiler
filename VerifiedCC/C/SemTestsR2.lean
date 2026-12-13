@@ -350,7 +350,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
     (by decide))
   simp [intObj, mem1, hne] at hb
 
-/-! ### External incomplete arrays: `extern int a[];` -/
+/-! ### External incomplete arrays: an external incomplete array `int a[]` no unit defines -/
 
 def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
 
