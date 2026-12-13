@@ -108,13 +108,13 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
     Matched EM ps us E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hsusp⟩, hs₀⟩ := hs.internal
+    obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hV, hsusp⟩, hs₀⟩ := hs.internal
     by_cases hp : C.Passable m v
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1
       obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
       have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
-      refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX
+      refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX hV
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
         (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
       exact Inv.step hU hst hinv fun m₃ h₃ => by

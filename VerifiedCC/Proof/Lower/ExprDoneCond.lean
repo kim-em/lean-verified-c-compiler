@@ -27,7 +27,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- C catches up on an operand whose lowered code has run. -/
-theorem done_cu (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n'}
+theorem done_cuD (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n'}
     (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e c k a stk m))
     (hmr : MR X.E (a'.ctx us) a'.temps m e n [] r n') : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
   have hA := hx.act.atomR hS.lower
@@ -41,14 +41,14 @@ theorem done_discard (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n r 
     (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e .discard k a stk m))
     (hmr : MR X.E (a'.ctx us) a'.temps m e n [] r n') (hk : LowK X k (cfg S K).1 (cfg S K).2) :
     StepOut ps us E i e .discard k a stk m log S K a' stk' m' l t' := by
-  rcases full_discard (E := E) (stk := stk) (log := log) (done_cu hS hx hinv hmr) with h | h
-  · refine .inr ⟨_, h.star, .stmt hx.act hx.ctx (.run (n := 0) .null hk (by simp [flatS]) hx.mem) hx.meas hx.stk hx.dst,
+  rcases full_discard (E := E) (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with h | h
+  · refine .inr ⟨_, h.star, .stmt hx.act hx.ctx hx.vars (.run (n := 0) .null hk (by simp [flatS]) hx.mem) hx.meas hx.stk hx.dst,
       ⟨_, _, _, _, _, rfl⟩, ?_⟩
     simp [CMeas, cMeas]
   · exact .inl (.inl h)
 
 /-- A value of an integer type with a truth value is an integer. -/
-theorem int_of_truth {w s} {v : C.Val} {m : C.Mem} {b : Bool} (hv : TyOK (.int w s) v) (ht : C.truth m v = some b) :
+theorem int_of_truthD {w s} {v : C.Val} {m : C.Mem} {b : Bool} (hv : TyOK (.int w s) v) (ht : C.truth m v = some b) :
     ∃ z, v = .int z := by
   cases v with
   | int z => exact ⟨z, rfl⟩
@@ -56,7 +56,7 @@ theorem int_of_truth {w s} {v : C.Val} {m : C.Mem} {b : Bool} (hv : TyOK (.int w
   | _ => simp [C.truth] at ht
 
 /-- The truth value's code and the test after it. -/
-theorem fullR_cond {G : Cfg.Ctx} {X : SCtx} {c k r n tail B} (h : FullR G X c k (some r) n tail B) (hc : IsCond c) :
+theorem fullR_condD {G : Cfg.Ctx} {X : SCtx} {c k r n tail B} (h : FullR G X c k (some r) n tail B) (hc : IsCond c) :
     ∃ cc cv n₁ rest, CondR r n cc cv n₁ ∧ tail = cc ++ rest := by
   cases h with
   | discard | forStep | ret | init => simp [IsCond] at hc
@@ -72,23 +72,23 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
     (hf : FullR (a'.ctx us) X c k (some r) n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
-  obtain ⟨cc, cv, n₁, rest, hc, htl⟩ := fullR_cond hf hcond
+  obtain ⟨cc, cv, n₁, rest, hc, htl⟩ := fullR_condD hf hcond
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := c) (kk := k) (stk := stk) (log := log)
-    (done_cu hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
+    (done_cuD hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
   rotate_left
   · exact .inl (.inl hb)
   have hinv' : Inv ps (.expr (.val v fp) c k a stk m) := Inv.star hS.units hS.objs hs hinv
-  refine stepOut_pre hs ?_
+  refine stepOut_preD hs ?_
   cases hc with
   | @int w s ev =>
     cases ht : C.truth m v with
-    | none => exact .inl (reach_condUB hcond ht)
+    | none => exact .inl (reach_condUBD hcond ht)
     | some b =>
-      obtain ⟨z, rfl⟩ := int_of_truth hv.2 ht
+      obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       exact .inl (ready_step hx hinv' hns ⟨z, b, hv.1, ht, ht⟩ .int hcond (by simpa using hf) hst)
   | @ptr p =>
     simp only [List.singleton_append] at htl
-    obtain ⟨rfl, hK⟩ := cfg_cons htl hns
+    obtain ⟨rfl, hK⟩ := cfg_consD htl hns
     have hm₀ := hx.meas
     cases hst with
     | instr hi =>
@@ -97,7 +97,7 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
         rw [hv.1] at he; cases he
         rw [← truth_memEqC hx.mem] at htr
         refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by simp only [meas, stSize] at hm₀ ⊢; omega⟩, .inl ?_⟩)
-        refine .expr (hx.act.temps _) hx.ctx (.inl ⟨.inr (.inr ⟨v, fp, ⟨.ptr, p⟩, n', _, _, _, rfl,
+        refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inr (.inr ⟨v, fp, ⟨.ptr, p⟩, n', _, _, _, rfl,
           ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩, .ptr, hcond, ?_⟩), hx.mem⟩)
           (Nat.le_refl _) hx.stk hx.dst
         have hc₁ : (cfg .skip K).1 = rest := by simpa [cfg, flatS] using hK
@@ -105,7 +105,7 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
         rw [htl] at hf; exact hf
     | instrUB _ hno =>
       cases ht : C.truth m v with
-      | none => exact .inl (reach_condUB hcond ht)
+      | none => exact .inl (reach_condUBD hcond ht)
       | some b =>
         rw [truth_memEqC hx.mem] at ht
         exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno

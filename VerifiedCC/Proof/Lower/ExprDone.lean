@@ -34,18 +34,18 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl
 
-theorem cstep_plus {L : C.Linked} {E : C.EnvSpec} {log : List C.Event} {s s' : C.State}
+theorem cstep_plusD {L : C.Linked} {E : C.EnvSpec} {log : List C.Event} {s s' : C.State}
     (h : C.Step L E log s none s') : Plus (C.openLTS L E) (s, log) [] (s', log) := by
   simpa using Plus.step (L := C.openLTS L E) (l := none) (s' := (s', log))
     (show (C.openLTS L E).step (s, log) none (s', log) from ⟨h, by simp⟩) (.refl _)
 
-theorem condR_det {r n cc cv n₁ cc' cv' n₁'} (h : CondR r n cc cv n₁) (h' : CondR r n cc' cv' n₁') :
+theorem condR_detD {r n cc cv n₁ cc' cv' n₁'} (h : CondR r n cc cv n₁) (h' : CondR r n cc' cv' n₁') :
     cc = cc' ∧ cv = cv' := by
   cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
 
 /-- The first statement of a non-stuttering state is the head of its
 code. -/
-theorem cfg_cons {S : St} {K : Lc.Cont} {x : St} {rest : List St} (h : (cfg S K).1 = x :: rest)
+theorem cfg_consD {S : St} {K : Lc.Cont} {x : St} {rest : List St} (h : (cfg S K).1 = x :: rest)
     (hn : NoStutter S K) : S = x ∧ (kflat K).1 = rest := by
   cases S with
   | skip =>
@@ -57,7 +57,7 @@ theorem cfg_cons {S : St} {K : Lc.Cont} {x : St} {rest : List St} (h : (cfg S K)
     simp only [cfg, flatS, List.singleton_append, List.cons.injEq] at h
     exact ⟨h.1, h.2⟩
 
-theorem cfg_eq {S : St} {K : Lc.Cont} {L : List St} {B : Lc.Cont} (h₁ : (kflat K).1 = L) (h₂ : (kflat K).2 = B) :
+theorem cfg_eqD {S : St} {K : Lc.Cont} {L : List St} {B : Lc.Cont} (h₁ : (kflat K).1 = L) (h₂ : (kflat K).2 = B) :
     cfg S K = (flatS S ++ L, B) := by
   simp only [cfg, h₁, h₂]
 
@@ -81,7 +81,7 @@ theorem typedC_forStep {ps : List Program} {e : C.RExpr} {c st body k a stk m}
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- A silent prefix keeps what a target step reaches. -/
-theorem reach_pre {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
+theorem reach_preD {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
     (h : Star (C.openLTS (srcL ps) E) s [] s₁) (hr : Reach (exprMatch us) ps us E i s₁ l t') :
     Reach (exprMatch us) ps us E i s l t' := by
   rcases hr with ⟨s₂, h₂, hb⟩ | ⟨i', s', hp | ⟨hp, hi⟩, hr⟩
@@ -89,18 +89,18 @@ theorem reach_pre {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
   · exact .inr ⟨i', s', .inl (by simpa using h.trans_plus hp), hr⟩
   · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hp, hi⟩, hr⟩
 
-theorem stepOut_pre {i : Nat} {e₀ e c k a stk m S K a' stk' m' l t'}
+theorem stepOut_preD {i : Nat} {e₀ e c k a stk m S K a' stk' m' l t'}
     (h : Star (C.openLTS (srcL ps) E) (.expr e₀ c k a stk m, log) [] (.expr e c k a stk m, log))
     (hr : StepOut ps us E i e c k a stk m log S K a' stk' m' l t') :
     StepOut ps us E i e₀ c k a stk m log S K a' stk' m' l t' := by
   rcases hr with hr | ⟨s₁, h₁, hms, hst⟩
-  · exact .inl (reach_pre h hr)
+  · exact .inl (reach_preD h hr)
   · exact .inr ⟨s₁, by simpa using h.trans h₁, hms, hst⟩
 
 /-- C branches on a value of no truth value: undefined. -/
-theorem reach_condUB {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c) (ht : C.truth m v = none) :
+theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c) (ht : C.truth m v = none) :
     Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
-  refine .inl ⟨(.wrong, log), (cstep_plus (.condUB ?_ ht)).star, .inl trivial⟩
+  refine .inl ⟨(.wrong, log), (cstep_plusD (.condUB ?_ ht)).star, .inl trivial⟩
   cases c <;> simp only [IsCond] at hc
   · exact .inl ⟨_, _, rfl⟩
   · exact .inr (.inl ⟨_, _, rfl⟩)
@@ -127,28 +127,28 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
   | forCond => exact (typedC_forCond hinv).elim
   | ite hc' hst' hse hk =>
     cases hro
-    obtain ⟨rfl, rfl⟩ := condR_det hc hc'
+    obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
     obtain ⟨w, sg, ce⟩ := cv
     have h₁ := List.append_cancel_left (hT.trans (List.append_assoc _ _ _))
     simp only [List.singleton_append] at h₁
-    obtain ⟨rfl, hK⟩ := cfg_cons h₁ hns
+    obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
     cases hst with
     | ite he ht =>
       rw [hz] at he; cases he
       rw [← truth_memEqC hx.mem, htz] at ht; cases ht
-      exact .inr ⟨_, _, .inl (cstep_plus (.iteV hw)), .inl (.stmt hx.act hx.ctx
-        (by cases b' <;> first | exact .run hse hk (cfg_eq hK hB) hx.mem | exact .run hst' hk (cfg_eq hK hB) hx.mem)
+      exact .inr ⟨_, _, .inl (cstep_plusD (.iteV hw)), .inl (.stmt hx.act hx.ctx hx.vars
+        (by cases b' <;> first | exact .run hse hk (cfg_eqD hK hB) hx.mem | exact .run hst' hk (cfg_eqD hK hB) hx.mem)
         (Nat.le_refl _) hx.stk hx.dst)⟩
     | iteUB hall =>
       have := hall _ hz
       rw [← truth_memEqC hx.mem, htz] at this; cases this
   | @whileCond _ _ _ _ _ _ _ _ _ _ _ bb _ _ hl hc' hb hk =>
     cases hro
-    obtain ⟨rfl, rfl⟩ := condR_det hc hc'
+    obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
     obtain ⟨w, sg, ce⟩ := cv
     have h₁ := List.append_cancel_left hT
     simp only [testIte] at h₁
-    obtain ⟨rfl, hK⟩ := cfg_cons h₁ hns
+    obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
     have hm₀ := hx.meas
     cases hst with
     | ite he ht =>
@@ -156,7 +156,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       rw [← truth_memEqC hx.mem, htz] at ht; cases ht
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
-      refine .expr hx.act hx.ctx (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
       have hd := DecR.whileCond (t := b') hl hc' hb hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ [.block bb] := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
@@ -184,22 +184,22 @@ theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
     cases t
     · -- false: `exit 0` leaves the loop
       have h₁ : (cfg S K).1 = .exit 0 :: [.block bb] := by simpa using hT
-      obtain ⟨rfl, hK⟩ := cfg_cons h₁ hns
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
       cases hst with
       | @exit _ _ _ _ _ bs k' hout =>
         have hB' : (kflat K).2 = _ := hB
         rw [exitOut_kflat, hB'] at hout
         simp only [Lc.Cont.exitOut, Option.some.injEq, Prod.mk.injEq] at hout
         obtain ⟨rfl, rfl⟩ := hout
-        exact .inr ⟨_, _, .inl (cstep_plus (.whileV ht)),
-          .inl (.stmt (X := X₀) hx.act hx.ctx (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+        exact .inr ⟨_, _, .inl (cstep_plusD (.whileV ht)),
+          .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
     · -- true: into the body's `block`
       have h₁ : (cfg S K).1 = [.block bb] := by simpa using hT
-      obtain ⟨rfl, hK⟩ := cfg_cons h₁ hns
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
       cases hst with
       | block =>
         have hK₀ : kflat K = ([], _) := Prod.ext hK hB
-        exact .inr ⟨_, _, .inl (cstep_plus (.whileV ht)), .inl (.stmt hx.act hx.ctx
+        exact .inr ⟨_, _, .inl (cstep_plusD (.whileV ht)), .inl (.stmt hx.act hx.ctx hx.vars
           (.run hb (.loopWhile hk (.mk (.mk hl hcr)) hb hK₀) (by simp [cfg, kflat]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
 
 end VerifiedCC.Proof.Lower

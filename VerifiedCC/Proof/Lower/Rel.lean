@@ -124,10 +124,10 @@ variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
 /-- **The match of states.** -/
 inductive MS : Nat → Lc.State → C.State → Prop
   | stmt {i s k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → StR (a'.ctx us) a'.temps X s k m S K m' → meas S K ≤ i →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → StR (a'.ctx us) a'.temps X s k m S K m' → meas S K ≤ i →
       StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
   | expr {i e c k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m m' (cfg S K).1 (cfg S K).2 a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → EM.cur X e c k a m m' (cfg S K).1 (cfg S K).2 a' →
       meas S K ≤ i →
       StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MS i (.stmt S K a' stk' m') (.expr e c k a stk m)
   | ret {i v k a stk m K a' stk' m' P} : ActR ps us P a a' → k.scopes = K.scopes → RetVal a'.fn.sig.ret v →

@@ -135,9 +135,9 @@ theorem ms_reach (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) {E : C.E
     (hms : MS (F.EM ps us) ps us i t s₁) (hinv : Inv ps s₁) (h : Lc.Step us E log t l t') :
     Reach (F.EM ps us) ps us E i (s₁, log) l t' := by
   cases hms with
-  | stmt hA hX hs hi hstk hd => exact G.stmt hS (.stmt hA hX hs hi hstk hd) hinv h
-  | @expr e c k a stk m S K a' stk' m' P X hA hX hc hi hstk hd =>
-    have hms := MS.expr (EM := F.EM ps us) (ps := ps) (us := us) hA hX hc hi hstk hd
+  | stmt hA hX hV hs hi hstk hd => exact G.stmt hS (.stmt hA hX hV hs hi hstk hd) hinv h
+  | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd =>
+    have hms := MS.expr (EM := F.EM ps us) (ps := ps) (us := us) hA hX hV hc hi hstk hd
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
     · rcases F.step hS hms hinv hn h with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact hr

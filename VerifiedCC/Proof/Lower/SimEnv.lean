@@ -366,14 +366,14 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     Matched EM ps us E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
   cases hms with
   | wait hs hdc hm =>
-    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hsusp⟩, hr, hs₀⟩ := hs.pending
+    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hV, hsusp⟩, hr, hs₀⟩ := hs.pending
     obtain ⟨fp, hplug⟩ := pending_hole (wait_memOK hinv)
     obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
     have hops' := hm.envOps hops
     have hv' : C.OfAbiRet (srcL ps) (m₁.withExt m.extDefs) rt.ty r (m₂.withExt m.extDefs) v :=
       ofAbiRet_lc hr (hv.ext _)
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' hv' hpl
-    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX
+    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
       (hres X e c k a dst _ _ a' rt' fp e' v _ _ hsusp hpl (retVal_ofAbiRet hv) (hdc none).1 (memEq_withExt _ _))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
     exact Inv.step hU hst hinv fun m₃ h₃ => by
@@ -425,7 +425,7 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
     have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' hops' hv' hb'
     obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
-      (by rw [hbody]) (.run hS (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
+      (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
     exact Inv.step hU hst hinv fun m₄ h₄ => by
       cases h₄
