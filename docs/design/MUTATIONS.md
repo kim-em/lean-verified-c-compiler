@@ -1725,3 +1725,15 @@ round 3).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-static-decl` | Frontend/Slice1 | Slice1.checkStaticDecl: a static function declared and never defined is accepted | Slice1Tests `static_undefined_rejected` | tests/slice1 `reject/staticdecl.c` (not measured) |
+
+## Milestone 3, lane A22: a call's type is its callee's declaration's
+
+`Typed1` asks a call's function type to be compatible with the unit's
+declaration of the callee (`Typed1.calleeCompat`; C17 6.5.2.2p2, p9 and
+6.7.6.3p15), so that the signature the lowering gives a direct call
+(`sigOf?` of the call's type) is that of the callee's lowered
+declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-callee-compat` | Frontend/Typed1 | calleeCompat: any declaration of the callee is accepted | IR/Lc/LowerTests `typed1_callee_compat` | not measured |

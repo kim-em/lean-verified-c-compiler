@@ -50,7 +50,7 @@ theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs ft
   refine ⟨actY P a, ?_⟩
   rcases hs with h | h | h
   · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
-    exact ⟨h.2, h.1.1.1.2⟩
+    exact ⟨h.1.2, h.1.1.1.1.2⟩
   · simp [Typed1.lvalue] at h
   · simp [Typed1.callee] at h
 

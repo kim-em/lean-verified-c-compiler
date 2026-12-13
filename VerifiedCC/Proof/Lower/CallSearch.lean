@@ -114,7 +114,7 @@ theorem call_argList {Y : Typed1.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.ca
     Typed1.argList Y args.toList fty.params = true := by
   rcases h with h | h | h
   · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
-    exact h.2
+    exact h.1.2
   · simp [Typed1.lvalue] at h
   · simp [Typed1.callee] at h
 

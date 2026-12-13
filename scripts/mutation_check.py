@@ -3465,6 +3465,16 @@ MUTATIONS += [
 ]
 
 
+# --- Milestone 3, lane A22: a call's type is compatible with its callee's declaration (Typed1) ---
+MUTATIONS += [
+    dict(id="typed1-callee-compat",
+         what="Typed1.calleeCompat: a call's function type need not be compatible with the callee's declaration "
+              "(the lowered direct call's signature is not its declaration's)",
+         file=TYPED1,
+         hunks=[("    | some d => C.funCompat d.type fty", "    | some _ => true")],
+         test=(LOWER_TESTS, "typed1_callee_compat")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

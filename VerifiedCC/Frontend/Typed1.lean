@@ -27,7 +27,8 @@ pointers; `QualType.slice?`):
   operators in `int` arithmetic, pointers for pointer arithmetic and
   comparison, the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
-  and its result type for the call; a compound assignment converts by
+  and its result type for the call, whose function type is compatible
+  with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
@@ -123,6 +124,22 @@ it. -/
 def retMatches (f : FunType) (ty : QualType) : Bool :=
   QualType.slice? f.ret == QualType.slice? ty && isVoidTy f.ret == isVoidTy ty
 
+/-- The function type a call is made through is compatible with the
+callee's declaration in the unit (C17 6.5.2.2p2: the arguments agree
+with the parameters of the called function's prototype; 6.5.2.2p9: a
+call through a type not compatible with the function's is undefined;
+6.7.6.3p15: function type compatibility, `C.funCompat`). The frontend
+calls through the type of the function designator, which is its
+declaration's, so this holds of its output; it ties the signature the
+lowering gives a direct call (`sigOf?` of the call's type) to the
+signature of the unit's declaration (`sigOf?` of its type). -/
+def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ =>
+    match X.P.functions.toList.find? (·.symbol == f) with
+    | some d => C.funCompat d.type fty
+    | none => false
+  | _ => false
+
 mutual
 /-- The typing facts of an expression (the node at its type). -/
 def expr (X : Ctx) : Expr → Bool
@@ -165,7 +182,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .incDec _ _ l k ct => intArith k && lvalue X l && isInt l && qIsInt ct && qIsInt ty
   | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l
   | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
-      argList X args.toList fty.params
+      argList X args.toList fty.params && calleeCompat X fty fn
   | _ => false
 
 /-- A designator the lowering takes the address of. -/
