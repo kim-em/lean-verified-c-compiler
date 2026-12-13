@@ -239,4 +239,83 @@ theorem exe_split {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp :
     show p0.base + (sizeOf X + sizeOf (p.dirs.take k)) = _
     omega
 
+/-! ## The placement -/
+
+/-- Function `fi` of unit `u` is at executable index `j`: its code sits
+in the `.text` piece `p` of its unit, `j` directives into the executable
+(see `exe_split`). -/
+def FuncAt (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (u fi j : Nat) : Prop :=
+  ∃ (un : Mx.Unit) (f : Mx.Func) (p : Link.Piece) (pre post X Y : List Link.SDir),
+    ms[u]? = some un ∧ un.funcs[fi]? = some f ∧ p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧
+    p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (spillAll f)) ++ post ∧
+    L.exe.program = X ++ p.dirs ++ Y ∧
+    (∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k))) ∧
+    j = X.length + (1 + pre.length)
+
+open Classical in
+/-- The entry index of function `fi` of unit `u`. -/
+noncomputable def entryOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (u fi : Nat) : Nat :=
+  if h : ∃ j, FuncAt L os ms u fi j then Classical.choose h else 0
+
+theorem entryOf_spec {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi : Nat}
+    (h : ∃ j, FuncAt L os ms u fi j) : FuncAt L os ms u fi (entryOf L os ms u fi) := by
+  unfold entryOf; rw [dif_pos h]; exact Classical.choose_spec h
+
+/-- The function `fi` of unit `u`. -/
+def funcOf (ms : List Mx.Unit) (u fi : Nat) : Option Mx.Func := ms[u]?.bind (·.funcs[fi]?)
+
+/-- **The placement** of the emitted code of a link. -/
+noncomputable def placementOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) : Placement where
+  entry := entryOf L os ms
+  body u fi l k := match funcOf ms u fi with
+    | some f => match f.block l with
+      | some b => entryOf L os ms u fi + instrOff (optsOf os u) fi f (spillAll f) l b k
+      | none => 0
+    | none => 0
+  cont u fi l k := match funcOf ms u fi with
+    | some f => match f.block l with
+      | some b => entryOf L os ms u fi + instrOff (optsOf os u) fi f (spillAll f) l b k +
+          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) fi f (spillAll f)) i).length).getD 0
+      | none => 0
+    | none => 0
+
+theorem funcOf_eq {ms : List Mx.Unit} {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} (hu : ms[u]? = some un)
+    (hf : un.funcs[fi]? = some f) : funcOf ms u fi = some f := by
+  simp [funcOf, hu, hf]
+
+/-- The component list of the link. -/
+abbrev compsOf (objs : List Obj) (bases : List (List Nat)) (foreign : List Link.Component) : List Link.Component :=
+  (objs.zip bases).map (fun (o, b) => o.component b) ++ foreign
+
+theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Link.Component}
+    (hb : bases.length = objs.length) {u : Nat} {o : Obj} (ho : objs[u]? = some o) :
+    ∃ b, bases[u]? = some b ∧ (compsOf objs bases foreign)[u]? = some (o.component b) := by
+  have hu : u < objs.length := by
+    rcases Nat.lt_or_ge u objs.length with h | h
+    · exact h
+    · rw [List.getElem?_eq_none h] at ho; cases ho
+  obtain ⟨b, hb'⟩ : ∃ b, bases[u]? = some b := ⟨bases[u], List.getElem?_eq_getElem (by omega)⟩
+  refine ⟨b, hb', ?_⟩
+  rw [compsOf, List.getElem?_append_left (by simp; omega), List.getElem?_map]
+  have : (objs.zip bases)[u]? = some (o, b) := by rw [List.getElem?_zip_eq_some]; exact ⟨ho, hb'⟩
+  rw [this]; rfl
+
+/-- **Every function of the units is placed** (`FuncAt`), when the
+objects' sections are all placed (`hcover`). -/
+theorem funcAt_exists {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hwf : L.wfErrors = [])
+    (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
+    {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
+    ∃ j, FuncAt L os ms u fi j := by
+  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
+  obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
+  obtain ⟨p, hp, hpf, hpk, pre, post, hd⟩ := linked_func hL hc heo rfl (hcover u o b ho hbu) hf
+  have hlab : startLabel (optsOf os u) .text ∈ p.labels := by
+    rw [piece_labels, hd, List.cons_append, List.cons_append, dirLabels_label]; simp
+  obtain ⟨X, Y, hXY, haddr⟩ := exe_split hwf hp hlab
+  exact ⟨_, un, f, p, pre, post, X, Y, hu, hf, hp, hpf, hpk, hd, hXY, haddr, rfl⟩
+
 end VerifiedCC.Proof.Emit
