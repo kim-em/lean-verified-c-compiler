@@ -419,7 +419,11 @@ adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)
 and that the initial data memory is the linked program's (`InitMem`:
 every byte of a piece outside `.text` mapped, our units' `.rodata` and
 `.data` holding their resolved directives' bytes, our `.bss` zero;
-foreign data left open). `InitMem` and `Loaded.code` are discharged for
+foreign data left open), and that every piece lies above address 0 and
+outside the guard and the stack (`pieces`, integration round 3: the
+loader maps the segments apart from the stack and nothing at 0, psABI
+§3.3.2 and §3.3.4; assumed, the linked-image check could verify the
+static half). `InitMem` and `Loaded.code` are discharged for
 a produced image by the linked-image check (`LinkCheck.check_initMem`,
 `check_code_unmapped`), *given* that the loader maps the image's
 non-executable sections as they are in the file (`RawImage.dataByte`):

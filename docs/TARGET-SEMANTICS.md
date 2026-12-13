@@ -666,7 +666,18 @@ and `.data` hold their directives' bytes; our `.bss` is zero; foreign data
 is mapped with any contents.
 
 **The loader assumption** (`LinkLoaded L st s₀`): `L.wfErrors = []`,
-`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`. It is
+`Loaded (L.toImage st) s₀`, `InitMem L (byte s₀.data.dmem)`, and
+(`pieces`, integration round 3) every piece lies above address 0 and
+outside the guard and the stack (`0 < p.base`, and `p.hi ≤ guardLo` or
+`top ≤ p.base`): the loader maps the program's segments apart from the
+stack (psABI §3.3.2, *Virtual Address Space*: "Processes begin with three
+logical segments, commonly called text, data, and stack") and nothing at
+0 (§3.3.4, *Virtual Address Assignments*: "a process should not expect
+0x0 to be a valid address"; its conventional arrangement leaves 0
+unmapped). `Loaded` said so of the code (`codeSep`) and the read-only
+data (`readOnly`) only; the layout's symbol fields need it of every
+piece. The static half, no piece at 0, is for the linked-image check to
+verify. `atZero_not_loaded`, `onStack_not_loaded`. It is
 satisfiable for a program with data: `fixture_loaded`
 (`Target/LinkTests.lean`) proves it for the test fixture, with the stack
 and the image's data sections mapped.

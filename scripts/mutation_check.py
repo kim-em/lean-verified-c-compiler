@@ -2757,6 +2757,23 @@ MUTATIONS += [
          test=(OPEN_TESTS, "linkLoaded_declsFit")),
 ]
 
+# Integration round 3: the pieces lie above address 0 and apart from the
+# stack (`Link.LinkLoaded.pieces`, psABI 3.3.2, 3.3.4).
+MUTATIONS += [
+    dict(id="link-pieces-zero",
+         what="LinkLoaded.pieces: a piece may lie at address 0",
+         file=LINK,
+         hunks=[("  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)",
+                 "  pieces : ∀ p ∈ L.pieces, (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)")],
+         test=(LINKTESTS, "atZero_not_loaded")),
+    dict(id="link-pieces-stack",
+         what="LinkLoaded.pieces: a piece may overlap the stack",
+         file=LINK,
+         hunks=[("  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)",
+                 "  pieces : ∀ p ∈ L.pieces, 0 < p.base")],
+         test=(LINKTESTS, "onStack_not_loaded")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

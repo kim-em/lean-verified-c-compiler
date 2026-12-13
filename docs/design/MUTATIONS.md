@@ -1403,3 +1403,13 @@ program (`declsL`).
 | `decls-disjoint` | Target/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
 | `decls-extern` | Target/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
 | `decls-loaded` | Target/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
+
+### Integration round 3, the pieces apart from the stack
+
+The loader assumption of a linked program (`Link.LinkLoaded.pieces`,
+`Target/Link.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-pieces-zero` | Target/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
+| `link-pieces-stack` | Target/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |
