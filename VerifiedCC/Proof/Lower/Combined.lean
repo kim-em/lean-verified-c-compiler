@@ -29,7 +29,7 @@ the code has computed so far (`CompStage`). The lemmas:
 
 Undefined behaviour of the C redex is `RedWrong` in the memory before
 the combined step. The pointer forms (`ptrCompound`, `ptrIncDec`) are
-not yet here.
+`CombinedPtr.lean`.
 
 The conversion kinds of a compound assignment are integer conversions
 (`IntConv`, `CompTy.htc`, `CompTy.hfc`): `Typed1` gives a compound

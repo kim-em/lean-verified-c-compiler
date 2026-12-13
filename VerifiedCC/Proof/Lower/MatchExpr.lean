@@ -44,8 +44,8 @@ What happens to a full expression's value (discard, the tests of `if`,
 The states of the combined load-and-compute redexes between the lowered
 load and the lowered store, in which the C memory is the one before the
 combined step and the lowered memory the one after the load, are
-`Combined.lean` (`compoundAssign` and `incDec`; the pointer forms are not
-yet there).
+`Combined.lean` (`compoundAssign` and `incDec`) and `CombinedPtr.lean`
+(`ptrCompoundAssign` and `ptrIncDec`).
 
 Owner: lane A (`Lower.correct`).
 -/

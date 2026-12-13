@@ -17,8 +17,9 @@ changes twice, at the load (`m₁`) and at the `ptrAdd` (`commitAdd`), and
 `PtrStage` records the code still to run, the temporaries and the lowered
 memory. The lemmas:
 
-* the lowered load starts the stages (`ptr_load`): the C load of the same
-  address, unless the operands' accesses conflict (undefined);
+* the lowered load (`load_inv`) starts the stages (`ptrCompound_start`,
+  `ptrIncDec_start`); for `+=`/`-=` the operands' accesses may conflict
+  with the read, which is undefined (`ptrCompound_conflict`);
 * each instruction before the store continues them (`ptrStage_step`);
 * an instruction with no step means the load's result has no completion
   (`ptrStage_stuck`), so the redex is undefined (`CombinedLoadUB`:
@@ -233,6 +234,143 @@ theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.
     rename_i q₀' hpa₀
     cases ptrAdd_det hpa hpa₀
     exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst⟩
+
+/-- **The lowered store of the stages**: the lowered memory after it is
+the store of the computed pointer into the memory after the `ptrAdd`. -/
+theorem ptrStage_store {cs : List St} {i : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem} {p : C.Ptr}
+    (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
+    (h : PtrStage G ρ n a al sz x m₁ δ cs ρ' m') (hc : cs = [.instr i]) (hs : InstrStep G ρ' i m' ρ'' m₂) :
+    ρ'' = ρ' ∧ ∃ xt q q' b off, (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧ x = .ptr q ∧
+      m₁.PtrAdd (m₁.norm q) (δ * sz) q' ∧ (m₁.commitAdd q (δ * sz)).Store .ptr al p (.ptr q') b off m₂ ∧
+      cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] := by
+  have hag := ptrStage_agree h
+  cases h with
+  | add₀ | sub₀ | sub₁ | ready => simp [ptrTail] at hc
+  | @stored xt _ q q' _ hx hq hpa =>
+    simp only [List.cons.injEq, Lc.Stmt.instr.injEq, and_true] at hc
+    subst hc
+    cases hs with
+    | store hp he hst =>
+      rw [← eval_agree hag _ hra, ha] at hp; cases hp
+      rw [hx] at he; cases he
+      exact ⟨rfl, xt, q, q', _, _, hx, hq, hpa, hst, rfl⟩
+
+/-- **The stages of `p += i`, `p -= i` begin** after the lowered load:
+the lowered code that follows is the offset's (`PtrAddR`) and the
+store. -/
+theorem ptrCompound_start {sub : Bool} {vi : AExpr} {cx : List St} {xr : Expr .ptr} {n₃ : Nat} {y : Int}
+    (hx : PtrAddR (.temp ⟨n⟩) sz vi sub (n + 1) cx xr n₃) (hy : vi.2.eval G ρ = some (.int y))
+    (hr : ReadsBelow n vi.2) (hf : OffFits y) :
+    PtrStage G ρ n a al sz x m₁ (if sub then -y else y) (cx ++ [.instr (.store a xr al)]) (ptrT₁ ρ n x) m₁ := by
+  cases hx with
+  | add => exact .add₀ hy hr rfl hf.1
+  | sub => exact .sub₀ hy hr rfl hf
+
+/-- **The stages of `++`/`--` on a pointer begin** after the lowered
+load. -/
+theorem ptrIncDec_start (inc : Bool) :
+    PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1)
+      [.instr (.ptrAdd ⟨n + 1⟩ (.temp ⟨n⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+        .instr (.store a (.temp (⟨n + 1⟩ : Temp .ptr)) al)] (ptrT₁ ρ n x) m₁ :=
+  .ready (G := G) (k := constOf .b64 true (if inc then 1 else -1)) (AgreeBelow.refl _) (Nat.lt_succ_self n)
+    (constOf_pm1 inc)
+
+section Redexes
+variable {l i : Ast.Expr} {sub pre inc : Bool} {ty : QualType} {p : C.Ptr} {y : Int} {f₁ f₂ fp : C.Footprint}
+  {b off : Nat}
+
+/-- The redex of `p += i`, `p -= i`. -/
+abbrev ptrCompRedex (l i : Ast.Expr) (sz : Nat) (sub : Bool) (ty : QualType) (p : C.Ptr) (f₁ : C.Footprint)
+    (y : Int) (f₂ : C.Footprint) : C.RExpr :=
+  .op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int y) f₂]
+
+/-- The redex of `++`/`--` on a pointer. -/
+abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p : C.Ptr) (fp : C.Footprint) :
+    C.RExpr :=
+  .op (.ptrIncDec pre inc l sz) ty [.loc p fp]
+
+/-- **`p += i` with conflicting operand accesses** (the read of `p`
+against the writes of `i`): undefined. -/
+theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+    (hnc : ¬ C.NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂]) :
+    C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
+  subst hT
+  refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl <;> rfl
+  · rintro ⟨r', m', hr⟩
+    cases hr with
+    | ptrCompound _ hacc' hnc' hl' =>
+      obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
+      exact hnc hnc'
+
+/-- **`p += i` is undefined** if the load's result has no completion. -/
+theorem ptrCompound_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂])
+    (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
+    C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
+  subst hT
+  exact (combinedLoadUB ⟨L, A⟩).ptrCompound hw hpos hv hacc hnc hl ht
+
+/-- **`++`/`--` on a pointer is undefined** if the load's result has no
+completion. -/
+theorem ptrIncDec_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+    (ht : ¬ PTail (if inc then 1 else -1) sz p fp al b off m₁ x) :
+    C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
+  subst hT
+  exact (combinedLoadUB ⟨L, A⟩).ptrIncDec hw hpos hv hacc hl ht
+
+/-- **The lowered store of `p += i` is the C step**, in the memory before
+the combined step, with the memory after the lowered store; or the redex
+is undefined. Its value is the stored pointer. -/
+theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
+    (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂])
+    (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
+    (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
+    (hs : InstrStep G ρ' ins m' ρ'' m₂) :
+    (ρ'' = ρ' ∧ ∃ xt q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
+      (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧
+      C.Red ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂) ∨
+      C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
+  obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
+  by_cases ht : PTail (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
+  · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
+    cases hq
+    cases ptrAdd_det hpa hpa'
+    obtain ⟨rfl, rfl⟩ := store_resolve hst' hst
+    subst hT
+    exact .inl ⟨rfl, xt, q', hcs, hx, .ptrCompound hv hacc hnc hl hpa hst hwc⟩
+  · exact .inr (ptrCompound_wrong hT hw hpos hv hacc hnc hl ht)
+
+/-- **The lowered store of `++`/`--` on a pointer is the C step**, or the
+redex is undefined. The value is the new pointer for a prefix operator,
+the loaded one for a postfix one. -/
+theorem ptrIncDec_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
+    (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+    (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
+    (h : PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1) cs ρ' m') (hc : cs = [.instr ins])
+    (hs : InstrStep G ρ' ins m' ρ'' m₂) :
+    (ρ'' = ρ' ∧ ∃ xt q q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
+      (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧ x = .ptr q ∧
+      C.Red ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂) ∨
+      C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
+  obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
+  by_cases ht : PTail (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
+  · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
+    cases hq
+    cases ptrAdd_det hpa hpa'
+    obtain ⟨rfl, rfl⟩ := store_resolve hst' hst
+    subst hT
+    exact .inl ⟨rfl, xt, q, q', hcs, hx, rfl, .ptrIncDec hv hacc hl hpa hst hwc⟩
+  · exact .inr (ptrIncDec_wrong hT hw hpos hv hacc hl ht)
+
+end Redexes
 
 end Lemmas
 
