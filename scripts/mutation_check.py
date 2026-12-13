@@ -3561,6 +3561,24 @@ MUTATIONS += [
          test=(OPEN_TESTS, "iface_incomplete_align")),
 ]
 
+# --- PR 21, round 1: the compiled unit's writable objects reach the link
+#     (Backend/X64/Emit.lean, Obj.lean) ---
+OBJ = "VerifiedCC/Backend/X64/Obj.lean"
+LINK_PIPE_TESTS = "VerifiedCC/Compile/LinkPipelineTests.lean"
+MUTATIONS += [
+    dict(id="emit-drop-writable",
+         what="Emit.emit: the object's writable metadata is dropped (a declared non-const object links "
+              "against a foreign .rodata definition)",
+         file=EMIT,
+         hunks=[("tag := o.unitTag, writable := e.writable }", "tag := o.unitTag, writable := [] }")],
+         test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
+    dict(id="obj-component-writable",
+         what="Obj.component: the link component has no writable objects",
+         file=OBJ,
+         hunks=[("  writable := o.writable", "  writable := []")],
+         test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

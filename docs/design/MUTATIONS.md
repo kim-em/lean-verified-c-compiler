@@ -1741,7 +1741,9 @@ model's `LinkError.readOnlyObject` (lane E6, mutation
 `link-e6-readonly-object`) applies to a checked file. That plumbing has
 no block: it is covered by `tests/link-image.sh` only (`roMain` against a
 foreign `.rodata` `y` passes, `rwMain` is rejected with
-`readOnlyObject "y"`), since no Lean test builds a linked file.
+`readOnlyObject "y"`), since no Lean test builds a linked file. The
+compiled unit's side (emission's and `Obj.component`'s writable lists)
+has blocks since PR 21's first review (below).
 
 ## Milestone 3, lane A22: a call's type is its callee's declaration's
 
@@ -1807,3 +1809,16 @@ address: `objEnv` aligns the block to every declaration's alignment.
 | `objsof-unused-decl` | Target/Open | objsOf: an unused declaration is listed | Target/OpenTests `iface_old_decl` | not measured |
 | `declsfit-objaligns` | Target/Open | declsFit: `objAligns` is not checked against the address | Target/OpenTests `decls_incomplete_misaligned` | not measured |
 | `ifaceof-objaligns` | Target/Open | ifaceOf: `objAligns := []` | Target/OpenTests `iface_incomplete_align` | not measured |
+
+## PR 21, round 1: the compiled unit's writable objects reach the link
+
+`tests/link-image/rw-main.c` compiled by `compileUnit` lists `y` in
+`Obj.writable`, and its `Obj.component` linked with a foreign `.rodata`
+`y` fails with `readOnlyObject "y"`, with a foreign `.data` `y` links
+(`Compile/LinkPipelineTests.lean`); `tests/link-image.sh` runs the same
+source end to end (`lean-cc --emit-c-unit`, `--check-image --c-unit`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-drop-writable` | Backend/X64/Emit | emit: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
+| `obj-component-writable` | Backend/X64/Obj | Obj.component: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
