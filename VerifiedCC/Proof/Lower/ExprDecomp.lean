@@ -27,6 +27,13 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
+/-- The result of a call node's lowered `call`, whose operands' code
+ends at `n₂`: none for a `void` call, else the temporary `n₂` of the
+call's lowered result type. -/
+def CallRes (sig : Sig) (dst : Option ATemp) (n₂ : Nat) (r : Option AExpr) (n' : Nat) : Prop :=
+  (sig.ret = none ∧ dst = none ∧ r = none ∧ n' = n₂) ∨
+    ∃ t, sig.ret = some t ∧ dst = some ⟨t, ⟨n₂⟩⟩ ∧ r = some ⟨t, .temp ⟨n₂⟩⟩ ∧ n' = n₂ + 1
+
 section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
 
@@ -113,8 +120,13 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
-  /-- A call, its operands evaluated: its own statement is the call. -/
-  | call {k n dst callee sig vs r n'} : Own k n [.instr (.call dst callee sig vs)] r n'
+  /-- A call, its operands' code all run: its own statement is the call,
+whose result goes to the temporary `n₂` after the operands'
+(`CallRes`); the arguments' lowered values are of their types. -/
+  | call {fn args fty ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCallee X G ρ m kf n [] callee n₁ →
+      MArgs X G ρ m ks n₁ [] vs n₂ → sigOf? X.T fty = some sig → CallRes sig dst n₂ r n' →
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
+      Own (.op (.call fn args fty) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
 
 end
 
@@ -598,7 +610,7 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
     (hargs : MArgs X G ρ m ks n₁ ca vs n₂) (hq : cc = [] ∨ ∀ k ∈ ks, IsSrc k)
     (hmk : ∀ ρ' m' kf' ks' cc' ca', MCallee X G ρ' m' kf' n cc' callee n₁ → MArgs X G ρ' m' ks' n₁ ca' vs n₂ →
       (cc' = [] ∨ ∀ k ∈ ks', IsSrc k) → MR X G ρ' m' (.op nd ty (kf' :: ks')) n (cc' ++ ca' ++ [s]) r n')
-    (hown : Own X G ρ m (.op nd ty (kf :: ks)) n [s] r n')
+    (hown : cc = [] → ca = [] → Own X G ρ m (.op nd ty (kf :: ks)) n [s] r n')
     (df : DC L a X G Y ρ m kf n cc callee n₁)
     (dargs : cc = [] → ca ≠ [] →
       (∀ ρ' m' ks' c, MArgs X G ρ' m' ks' n₁ c vs n₂ → AgreeBelow n₁ ρ ρ' →
@@ -609,7 +621,7 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
   by_cases h0 : cc = []
   · subst h0
     by_cases h1 : ca = []
-    · subst h1; simpa using Decomp.own hown hg ht
+    · subst h1; simpa using Decomp.own (hown rfl rfl) hg ht
     · have d := dargs rfl h1 fun ρ' m' ks' c h ag => by
         simpa using hmk ρ' m' kf ks' [] c (MCallee.done hcal ag) h (.inl rfl)
       have := Decomp.lift IsCtx.id (MCallee.bounds hcal).1 d (rest := [s]) (Q := MRP X G n r n')
@@ -631,6 +643,34 @@ theorem dec_unfold {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : G
   refine Decomp.pre (.single (RStep.red (C.Red.unfold hk))) (d (.op hn hseq fun k hk' => ?_) (.op ⟨c, l, ht⟩ fun k hk' => ?_))
   · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (hes e he)
   · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (srcT_kids ht hk e he)
+
+theorem argList_typed {Y : Typed1.Ctx} :
+    ∀ {es : List Ast.Expr} {qs}, Typed1.argList Y es qs = true → ∀ e ∈ es, Typed1.expr Y e = true
+  | [], _, _ => by simp
+  | e :: es, q :: qs, h => by
+    simp only [Typed1.argList, Bool.and_eq_true] at h
+    intro x hx
+    rcases List.mem_cons.1 hx with rfl | hx
+    · exact h.1.1.1
+    · exact argList_typed h.2 x hx
+  | _ :: _, [], h => by simp [Typed1.argList] at h
+
+/-- The arguments of a typed call are typed. -/
+theorem call_args_typed {Y : Typed1.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
+    ∀ e ∈ args.toList, Typed1.expr Y e = true := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+    exact argList_typed h.2
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- **The lowered arguments of a typed call are of their types.** -/
+theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} :
+    ∀ {es n c vs n'}, LowArgs X es n c vs n' → (∀ e ∈ es, Typed1.expr Y e = true) →
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) es vs
+  | _, _, _, _, _, .nil, _ => .nil
+  | _, _, _, _, _, .cons (e := e) h hs, ht =>
+    .cons (lowR_valOk hT e h (ht e (by simp))) (lowArgs_valOk hT hs fun x hx => ht x (by simp [hx]))
 
 theorem LowArgs.toM {ρ' : Cfg.Temps} {m' : C.Mem} :
     ∀ {es n c vs n'}, LowArgs X es n c vs n' → MArgs X G ρ' m' (es.map .src) n c vs n'
@@ -720,15 +760,21 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_incDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .ptrIncDec hl hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ptrIncDec (.src hl) hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+    have hvo := lowArgs_valOk hA.T hargs (call_args_typed ht)
+    dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
-      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret) .call
+      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
+      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
       (fun h1 h2 h3 => CalleeR.decomp hcal h1 (gr_src h2) (tr_src h3))
       (fun _ h1 hf => LowArgs.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
-  | _, _, _, _, _, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+    have hvo := lowArgs_valOk hA.T hargs (call_args_typed ht)
+    dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
-      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret) .call
+      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
+      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
       (fun h1 h2 h3 => CalleeR.decomp hcal h1 (gr_src h2) (tr_src h3))
       (fun _ h1 hf => LowArgs.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
@@ -878,13 +924,15 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
     dec_incDec hl h₁ h₂ hal hk (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
   | _, _, _, _, _, .ptrIncDec hl hal, _, hg, ht =>
     dec_ptrIncDec hl hal (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
-  | _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret, _, hg, ht =>
-    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret) .call
+  | _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
+      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
       (fun h1 h2 h3 => MCallee.decomp hcal h1 h2 h3)
       (fun _ h1 hf => MArgs.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
-  | _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret, _, hg, ht =>
-    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret) .call
+  | _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
+      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
       (fun h1 h2 h3 => MCallee.decomp hcal h1 h2 h3)
       (fun _ h1 hf => MArgs.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht

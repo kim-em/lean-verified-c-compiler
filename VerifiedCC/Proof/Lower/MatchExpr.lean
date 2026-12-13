@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.IR.Lc.Sem
 
 /-!
@@ -315,11 +316,11 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T fty = some sig → sig.ret = none →
+      sigOf? X.T fty = some sig → sig.ret = none → Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
       MR (.op (.call fn args fty) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   | callVal {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T fty = some sig → sig.ret = some t →
+      sigOf? X.T fty = some sig → sig.ret = some t → Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
       MR (.op (.call fn args fty) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
@@ -564,12 +565,12 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
       rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
     · cases pre <;> exact .some (.temp (by first | omega | simp))
-  | _, _, _, _, _, .callVoid hc ha _ _ _ => by
+  | _, _, _, _, _, .callVoid hc ha _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MCallee.bounds hc
     obtain ⟨h₄, h₅, -⟩ := MArgs.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), .none⟩
-  | _, _, _, _, _, .callVal hc ha _ _ _ => by
+  | _, _, _, _, _, .callVal hc ha _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MCallee.bounds hc
     obtain ⟨h₄, h₅, -⟩ := MArgs.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append

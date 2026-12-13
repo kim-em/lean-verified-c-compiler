@@ -304,16 +304,23 @@ def RetVal : Option Sty → C.Val → Prop
   | some t, v => TyOK t v
 
 /-- The destination `dst` of a call's result has the type `rt` of the
-result (as the lowering makes it). -/
-def DstTy (dst : Option ATemp) (rt : Option Sty) : Prop := ∀ t x, dst = some ⟨t, x⟩ → rt = some t
+result, and there is none exactly when there is no result (as the
+lowering makes it: `call none` for a `void` call). -/
+def DstTy (dst : Option ATemp) (rt : Option Sty) : Prop := dst.map (·.1) = rt
 
-/-- The value `v` fits the destination `dst`. -/
-def DstOK (dst : Option ATemp) (v : C.Val) : Prop := ∀ t x, dst = some ⟨t, x⟩ → TyOK t v
+/-- The value `v` fits the destination `dst`: a value of its type, or
+`.void` when there is none (a `void` call's value). -/
+def DstOK (dst : Option ATemp) (v : C.Val) : Prop := RetVal (dst.map (·.1)) v
 
 theorem dstOK_of {dst : Option ATemp} {rt : Option Sty} {v : C.Val} (hd : DstTy dst rt) (hv : RetVal rt v) :
     DstOK dst v := by
-  intro t x h
-  have := hd t x h; subst this; exact hv
+  unfold DstOK; rw [hd]; exact hv
+
+/-- A value fitting a destination `some ⟨t, x⟩` is of type `t`. -/
+theorem DstOK.some {t : Sty} {x : Nat} {v : C.Val} (h : DstOK (some ⟨t, ⟨x⟩⟩) v) : TyOK t v := h
+
+/-- A value fitting no destination is `.void`. -/
+theorem DstOK.none {v : C.Val} (h : DstOK none v) : v = .void := h
 
 /-- The destinations of the `Lc` call stack fit the results they wait
 for: an internal caller's that of the activation above it (whose
