@@ -255,4 +255,48 @@ theorem lowArgs_temps {X : ECtx} {es n code vs n'} : LowArgs X es n code vs n' �
     · exact h₆ v hv
 end
 
+/-! ### Values of results -/
+
+/-- Two temporaries maps agree below `hi`. -/
+def AgreeBelow (hi : Nat) (ρ ρ' : Cfg.Temps) : Prop := ∀ x : ATemp, x.2.idx < hi → ρ x = ρ' x
+
+theorem AgreeBelow.refl {hi} (ρ : Cfg.Temps) : AgreeBelow hi ρ ρ := fun _ _ => rfl
+
+theorem AgreeBelow.trans {hi ρ₁ ρ₂ ρ₃} (h₁ : AgreeBelow hi ρ₁ ρ₂) (h₂ : AgreeBelow hi ρ₂ ρ₃) :
+    AgreeBelow hi ρ₁ ρ₃ := fun x hx => (h₁ x hx).trans (h₂ x hx)
+
+theorem AgreeBelow.mono {hi hi' ρ ρ'} (h : AgreeBelow hi ρ ρ') (h' : hi' ≤ hi) : AgreeBelow hi' ρ ρ' :=
+  fun x hx => h x (by omega)
+
+/-- Setting a temporary at or above `hi` keeps what is below. -/
+theorem AgreeBelow.set {hi} (ρ : Cfg.Temps) {x : ATemp} (hx : hi ≤ x.2.idx) (v : C.Val) :
+    AgreeBelow hi ρ (ρ.set x v) := by
+  intro y hy
+  simp only [Cfg.Temps.set]
+  have : y ≠ x := fun e => by subst e; omega
+  simp [this]
+
+/-- An expression that reads only temporaries below `hi` has the same
+value in temporaries that agree below `hi`. -/
+theorem eval_agree {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {hi : Nat} (h : AgreeBelow hi ρ ρ') :
+    ∀ {t : Sty} (e : Expr t), ReadsBelow hi e → e.eval X ρ = e.eval X ρ'
+  | t, .temp x, hr => by
+    have := hr (x.idx, t) (by simp [Expr.temps])
+    simp only [Expr.eval]; rw [h ⟨t, x⟩ this]
+  | _, .const _, _ | _, .sym _, _ | _, .slot _, _ | _, .null, _ => rfl
+  | _, .bin _ a b, hr | _, .shift _ a b, hr | _, .cmp _ a b, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
+      eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .un _ a, hr | _, .lnot a, hr | _, .conv a, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
+
+/-- An instruction other than a call sets at most its destination. -/
+theorem instrStep_temps {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : C.Mem}
+    (h : InstrStep X ρ i m ρ' m') {hi : Nat} (hd : ∀ x, Instr.dst i = some x → hi ≤ x) : AgreeBelow hi ρ ρ' := by
+  cases h <;> first
+    | exact AgreeBelow.refl _
+    | exact AgreeBelow.set _ (hd _ (by simp [Instr.dst])) _
+
 end VerifiedCC.Proof.Lower
