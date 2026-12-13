@@ -1414,3 +1414,13 @@ The loader assumption of a linked program (`Link.LinkLoaded.pieces`,
 |---|---|---|---|---|
 | `link-pieces-zero` | Target/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
 | `link-pieces-stack` | Target/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |
+
+### Integration round 3, the stack's alignment
+
+The loader assumption's stack alignment (`X64.Loaded.stackAlign`,
+`Target/X64.lean`: the psABI's page size and process-entry `%rsp`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `loaded-top-align8` | Target/X64 | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
+| `loaded-lo-align8` | Target/X64 | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
