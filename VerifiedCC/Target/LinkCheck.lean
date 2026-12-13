@@ -283,13 +283,6 @@ honours the section's `sh_addralign`, which this checks on real images. -/
 def alignErrors (placed : List (Nat × Nat)) : List ImageError :=
   placed.filterMap fun (al, base) => if base % al == 0 then none else some (.misaligned base)
 
-theorem alignErrors_nil {placed : List (Nat × Nat)} (h : alignErrors placed = []) :
-    ∀ x ∈ placed, x.2 % x.1 = 0 := by
-  intro x hx
-  have := List.filterMap_eq_nil_iff.mp h x hx
-  revert this
-  by_cases hx' : x.2 % x.1 = 0 <;> simp [hx']
-
 /-! ## What a passing check establishes -/
 
 theorem filterMap_nil {α β : Type} {l : List α} {p : α → Bool} {f : α → β}

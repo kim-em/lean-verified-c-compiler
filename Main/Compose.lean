@@ -261,6 +261,13 @@ def BasesAligned (objs : List X64.Obj) (bases : List (List Nat)) : Prop :=
   ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
     ∀ (k : Nat) (s : X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0
 
+theorem alignErrors_nil {placed : List (Nat × Nat)} (h : Target.LinkCheck.alignErrors placed = []) :
+    ∀ x ∈ placed, x.2 % x.1 = 0 := by
+  intro x hx
+  have := List.filterMap_eq_nil_iff.mp h x hx
+  revert this
+  by_cases hx' : x.2 % x.1 = 0 <;> simp [hx']
+
 /-- **`BasesAligned` from the linked-image check of the alignment**
 (`Target.LinkCheck.alignErrors` of the sections' placements). -/
 theorem basesAligned_of_alignErrors {objs : List X64.Obj} {bases : List (List Nat)}
@@ -271,7 +278,7 @@ theorem basesAligned_of_alignErrors {objs : List X64.Obj} {bases : List (List Na
     refine ⟨(o, b), ?_, (s, base), ?_, rfl⟩
     · rw [List.mem_iff_getElem?]; exact ⟨i, by rw [List.getElem?_zip_eq_some]; exact ⟨ho, hb⟩⟩
     · rw [List.mem_iff_getElem?]; exact ⟨k, by rw [List.getElem?_zip_eq_some]; exact ⟨hs, hbase⟩⟩
-  exact Target.LinkCheck.alignErrors_nil h _ hmem
+  exact alignErrors_nil h _ hmem
 
 /-! ## The chain of per-pass lemmas -/
 
