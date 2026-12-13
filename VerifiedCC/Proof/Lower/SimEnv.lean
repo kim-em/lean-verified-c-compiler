@@ -190,7 +190,7 @@ theorem retVal_ofAbiRet {m m' : C.Mem} {t r v} (h : Cfg.OfAbiRet m t r m' v) : R
   | void => rfl
   | val h =>
     cases h with
-    | int => exact fun _ h => by cases h
+    | int => exact TyOK.int (intFits_bitvec _ _ _)
     | ptr => exact fun _ h => by cases h
 
 /-- What the overall relation needs of the expression match at the

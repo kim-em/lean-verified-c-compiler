@@ -240,7 +240,7 @@ theorem cu_nullPtr {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .nullToPoin
     intro v hv
     match r₁, hv with
     | none, hv => exact fun p h => by rw [hv] at h; cases h
-    | some ⟨.int _ _, _⟩, hv => exact hv.2
+    | some ⟨.int _ _, _⟩, hv => exact hv.2.1
     | some ⟨.ptr, p⟩, _ => exact absurd rfl (hr₁ p)
   refine CU.node1 hn hk fun v _ _ _ hv hr => ?_
   cases hr with
@@ -339,7 +339,7 @@ theorem intConst_valR {Y : Typed1.Ctx} {T : Target} (hT : T = Target.x86_64_linu
   rw [hs] at h2
   simp only [sty, Option.some.injEq, Sty.int.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
-  refine ⟨?_, fun p h => by cases h⟩
+  refine ⟨?_, TyOK.int (by simp only [Sty.IntFits, C.FitsSigned, Bits.n, ite_true]; omega)⟩
   simp only [constOf, Expr.eval, constVal, ite_true, Bits.n, Option.some.injEq, C.Val.int.injEq]
   rw [BitVec.toInt_ofInt]
   exact Int.bmod_eq_of_le (by omega) (by omega)

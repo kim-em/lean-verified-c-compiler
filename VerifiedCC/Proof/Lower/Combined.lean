@@ -505,12 +505,12 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
         subst hx
         refine .inl ⟨rfl, if pre then .int (convTo wl sl z) else .int xi, ?_, ?_⟩
         · cases pre
-          · refine ⟨?_, fun _ h => by cases h⟩
+          · refine ⟨?_, load_tyOK hl⟩
             show (Expr.temp (⟨n₁⟩ : Temp (.int wl sl))).eval G _ = _
             simp only [compT₁]
             rw [eval_temp_set_ne (by omega), eval_temp_set_ne (by omega), eval_temp_set_ne (by omega),
               eval_temp_set]; rfl
-          · exact ⟨by simp [Expr.eval, Cfg.Temps.set], fun _ h => by cases h⟩
+          · exact ⟨by simp [Expr.eval, Cfg.Temps.set], TyOK.int (intFits_convTo _ _ _)⟩
         · subst hT
           have e : (if pre then C.Val.int (convTo wl sl z) else C.Val.int xi) =
               .int (if pre then C.convInt L.target kl z else xi) := by
