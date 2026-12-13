@@ -34,7 +34,7 @@ def xInternal : Ast.GlobalVar :=
 /-- `int *p = &x;`. -/
 def pX : Ast.GlobalVar := { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "x" 0]) }
 
-/-- g1 (`extern int x;`), g2 (`static int x = 1;`), p (`int *p = &x;`). -/
+/-- g1 (a declaration of `int x` with external linkage), g2 (`static int x = 1;`), p (`int *p = &x;`). -/
 def splitProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
     globals := #[declInt "x", xInternal, pX] }
