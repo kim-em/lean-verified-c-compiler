@@ -392,6 +392,18 @@ it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
 def MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop :=
   ∀ x, R x = false → byte M x = m x
 
+/-- Memory agrees outside the reserved bytes `R` while the environment
+has control with free stack below `sp`: on the free stack only the
+mapping (the environment may change those bytes, and the target's `call`
+has written its return address there), elsewhere the bytes. -/
+def WaitAgree (E : ECtx) (R : Nat → Bool) (sp : Nat) (M : DataMem) (m : Mx.FMem) : Prop :=
+  ∀ x, R x = false → (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
+    (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)
+
+theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
+    (hA : MemAgree E h R M m) (sp : Nat) : WaitAgree E R sp M m :=
+  fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩
+
 /-- Before the code of instruction `k` of block `l`. -/
 def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
@@ -466,7 +478,7 @@ def Match (E : ECtx) : Open.OState → Mx.State → Prop
       ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
   | .wait s ctl h, .wait stk m sp hp =>
-      Pend E s.data.dmem stk ctl ∧ MemAgree E h (Mx.stkReserved stk) s.data.dmem m ∧ sp = Open.bound E.I ctl ∧
+      Pend E s.data.dmem stk ctl ∧ WaitAgree E (Mx.stkReserved stk) sp s.data.dmem m ∧ sp = Open.bound E.I ctl ∧
         hp = h
   | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
@@ -628,7 +640,7 @@ def flatOf (s : MachineState) : Mx.FMem := byte s.data.dmem
 pending, the same memory, the top of the stack. -/
 theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
     Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
-  ⟨.nil, fun _ _ => rfl, htop, rfl⟩
+  ⟨.nil, MemAgree.wait (h := []) (fun _ _ => rfl) _, htop, rfl⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)

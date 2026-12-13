@@ -402,7 +402,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
             (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
-      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact memAgree_retMem hMA, hout, hhp⟩
+      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact (memAgree_retMem (h' := h) hMA).wait _, hout, hhp⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
     have hint : Open.Intercepted E.I (.env sv ra' w :: ctl') (Int64.ofBitVec (ofBytes bs)) :=

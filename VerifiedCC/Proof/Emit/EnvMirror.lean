@@ -148,7 +148,7 @@ in the stack, so the target keeps them). -/
 theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {sp : Nat}
     {M M₁ : DataMem} {m : Mx.FMem}
     (hres : ∀ y, R y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
-    (hsc : Open.Scribble E.I h sp M M₁) (hA : ∀ x, R x = false → byte M x = m x) :
+    (hsc : Open.Scribble E.I h sp M M₁) (hA : WaitAgree E R sp M m) :
     Bridge.Flat.Scribble (E.FL.Private (Mx.symsOf E.P) h) E.FL.stackLo sp m
         (fun x => if R x = true then m x else byte M₁ x) ∧
       (∀ x, R x = false → byte M₁ x = (fun x => if R x = true then m x else byte M₁ x) x) ∧
@@ -164,13 +164,13 @@ theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Op
       · rfl
       · have := (hres x hr).1; omega
     simp only [hR, Bool.false_eq_true, ↓reduceIte]
-    rw [← hA x hR]; exact (hsc x).1 hx
+    rw [← (hA x hR).1 hx]; exact (hsc x).1 hx
   · by_cases hr : R x = true
     · simp [hr]
     · have hr' : R x = false := by simpa using hr
       simp only [hr', Bool.false_eq_true, ↓reduceIte]
-      rw [← hA x hr']
       rw [hEA.stackLo] at hx
+      rw [← (hA x hr').2 hx]
       exact (hsc x).2 hx fun hp => hnp (hEA.priv h x hp)
 
 /-- **The source's environment mirrors the target's** (`EnvMirror`, from
@@ -179,7 +179,7 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FM
     {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
     (hmap : ∀ y, Mx.stkReserved stk y = true → (m y).isSome)
-    (hMA : MemAgree E h (Mx.stkReserved stk) M m) (hEnv : Open.EnvMem E.I sp M h ops M' h') :
+    (hMA : WaitAgree E (Mx.stkReserved stk) sp M m) (hEnv : Open.EnvMem E.I sp M h ops M' h') :
     h' = Bridge.Flat.heapAfter h ops ∧
       ((∃ m', Mx.EnvResp E.P E.FL stk sp m h ops m' ∧
           (∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) ∧
@@ -195,7 +195,8 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FM
   generalize (fun x => if Mx.stkReserved stk x = true then m x else byte M₁ x) = m₁ at hm1 hA1 hmap1
   rcases ops_mirror (Mx.stkReserved stk) (Mx.readOnly E.P E.FL) hops m₁ hA1 hmap1 with
     ⟨m₂, ho, hA2, hk2, hmap2⟩ | hb
-  · obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres hs2 hA2
+  · obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres hs2
+      (MemAgree.wait (E := E) (h := h') hA2 sp)
     refine .inl ⟨_, ⟨m₁, m₂, hm1, ho, hh ▸ hm3⟩, fun y hy => ?_, hA3, fun y hy => ?_⟩
     · rw [hk3 y hy, hk2 y hy, hk1 y hy]
     · simp only [hy, ↓reduceIte]; exact hmap2 y hy
