@@ -1092,9 +1092,38 @@ Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
 | `elf-canonical` | Elf | parseSegment: a loadable segment may end above 2^47 | ElfTests `seg_canonical` | none |
 | `elf-dup-section` | Elf | File.rawSections: a checked section may share its name with another section | ElfTests `elf_dup_section` | none |
 | `elf-str-end` | Elf | str: a string may run past the end of its table | ElfTests `str_unterminated` | none |
-| `elf-reloc-compressed` | Elf | parseRelocs: a compressed section's relocation offsets are checked against its compressed size | ElfTests `reloc_compressed` | none |
+| `elf-reloc-compressed` | Elf | parseRelocs: a relocation of a section that is not allocated (compressed, or at an address) is checked against the section's address range (third review's hunk) | ElfTests `reloc_compressed` | none |
 | `img-anchor-section` | ImageCheck | place: an anchor's piece need not be inside the allocated section its symbol indexes | ImageTests `place_section_binding` | none |
 | `img-anchor-bind-exact` | ImageCheck | place: a local anchor may match any binding but STB_GLOBAL (weak, GNU unique) | ImageTests `place_section_binding` | none |
 | `img-foreign-conflict` | ImageCheck | foreignConflicts: two arities for one foreign function are accepted | ImageTests `foreign_conflict` | none |
 | `img-contract` | ImageCheck | contractProblems: our units may refer to a foreign code label without a contract | ImageTests `contract_needed` | none |
 | `dis-dashdash` | Disasm | listingArgs: no -- before the file, so a name starting with - is an option | ImageTests `listing_dashdash` | none |
+
+PR 18's third review adds the blocks below. `elf-reloc-compressed`
+follows the changed relocation check (a section that is not allocated is
+not checked at all), and `dis-objdump-text` the read-back that now also
+reads `objdump`'s prefixes. Mutants of `roSegmentProblems`, like those of
+`segmentProblems`, are not listed: `roSegmentProblems_nil` (part of
+`checkFile_nil`) rejects them before the regression test
+`segment_in_rodata` runs; likewise `fetchOk_spec` for the erased-label
+case of `fetchOk`, except the mutant `img-fetch-erased`, which keeps the
+proof valid (a stricter `fetchOk`) and fails the test.
+
+Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
+258/258 killed, about 460 s). The page-granularity case of the read-only
+range moved to `ElfTests.ro_segment_page`, so that `elf-pages` still
+fails in `ElfTests` (`elf_page_overlap`) and not first in `ImageTests`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-r5-mentions` | Link | link: noArity looks only at the names a unit leaves undefined, not a call of its own weak function | LinkTests `weak_self_call_no_arity` | none |
+| `img-contract-mentions` | ImageCheck | contractProblems: only the names a unit leaves undefined need a contract | ImageTests `contract_weak_self` | none |
+| `elf-phnum-cap` | Elf | File.staticErrors: a program-header table of up to 64 KiB (more than the page Linux loads) is accepted | ElfTests `elf_phnum` | none |
+| `elf-phnum-zero` | Elf | File.staticErrors: an executable with no program headers is accepted | ElfTests `elf_phnum` | none |
+| `img-reloc-by-address` | ImageCheck | relocProblems: only relocations whose section is allocated are read, so one naming another is lost | ImageTests `reloc_by_address` | none |
+| `elf-bss-offset` | Elf | parseSegment: a segment with no file contents must have its offset inside the file | ElfTests `seg_bss_offset` | none |
+| `elf-section-overlap` | Elf | File.sectionOverlapErrors: overlapping allocated sections are copied before the overlap is found | ElfTests `elf_section_overlap` | none |
+| `dis-prefixes` | Disasm | prefixesOk: objdump may print a prefix the model's instruction does not have | ImageTests `disasm_prefix` | none |
+| `dis-prefixes-twice` | Disasm | prefixesOk: objdump may print an allowed prefix twice | ImageTests `prefixes_flags` | none |
+| `img-fetch-erased` | ImageCheck | fetchOk: the empty data of an erased weak label at an export's address makes it unfetchable | ImageTests `export_erased_alias` | none |
+| `img-loader-start` | ImageCheck | loaderProblems: the loader-only check does not check the startup symbol | ElfTests `loader_only` | none |

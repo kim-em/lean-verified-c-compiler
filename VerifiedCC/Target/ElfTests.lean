@@ -38,8 +38,16 @@ section-name table, a symbol table with a local and two global symbols.
   is refused;
 * `elf_interp`: a program interpreter (a dynamic executable) is refused;
 * `elf_dup_global`: two global symbols of one name are refused;
-* `reloc_in_section`: a relocation whose address is not in the section
-  its relocation section applies to is refused.
+* `reloc_in_section`: a relocation whose address is not in the allocated
+  section its relocation section applies to is refused;
+* PR 18's third review: `seg_bss_offset` (a segment with no file
+  contents may have its offset past the end of the file),
+  `elf_section_overlap` (overlapping sections are refused before their
+  bytes are copied), `elf_phnum` (a program-header table Linux loads, one
+  to 73 entries), `reloc_nonalloc` (a relocation of a section that is not
+  allocated is not checked against the section's size), `loader_only`
+  (the loader's view alone, with the startup symbol), `ro_segment_page`
+  (a writable segment on the read-only data range's page).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -66,10 +74,13 @@ def parse (bs : List UInt8) : Except Elf.Error Elf.File := Elf.parse ⟨bs.toArr
 def err (bs : List UInt8) : Option Elf.Error :=
   match parse bs with | .error e => some e | .ok _ => none
 
-/-- A loadable segment whose file contents are `filesz` bytes at offset 0. -/
-def withSeg (filesz memsz : Nat) : List UInt8 :=
+/-- A loadable segment whose file contents are `filesz` bytes at offset `off`. -/
+def withSegOff (off filesz memsz : Nat) : List UInt8 :=
   ((header 2 2 62).set 32 64 |>.set 56 1) ++
-    le 4 1 ++ le 4 5 ++ le 8 0 ++ le 8 0x400000 ++ le 8 0x400000 ++ le 8 filesz ++ le 8 memsz ++ le 8 0x1000
+    le 4 1 ++ le 4 5 ++ le 8 off ++ le 8 0x400000 ++ le 8 0x400000 ++ le 8 filesz ++ le 8 memsz ++ le 8 0x1000
+
+/-- A loadable segment whose file contents are `filesz` bytes at offset 0. -/
+def withSeg (filesz memsz : Nat) : List UInt8 := withSegOff 0 filesz memsz
 
 theorem hdr_length : (header 2 2 62).length = 64 := by decide
 
@@ -93,6 +104,14 @@ theorem seg_errors : True := by
   run_tac expectEq (err (withSeg 120 120)) none
   run_tac expectEq (err (withSeg 121 121)) (some (.badSegment 0 "file contents end beyond the file (120 bytes)"))
   run_tac expectEq (err (withSeg 100 50)) (some (.badSegment 0 "p_filesz exceeds p_memsz"))
+  trivial
+
+/-- A segment with no file contents (`.bss` only) may have its offset past
+the end of the file: nothing is read there; with one byte of contents it
+may not (PR 18's third review). -/
+theorem seg_bss_offset : True := by
+  run_tac expectEq (err (withSegOff 0x10000 0 0x1000)) none
+  run_tac expectEq (err (withSegOff 0x10000 1 0x1000)) (some (.badSegment 0 "file contents end beyond the file (120 bytes)"))
   trivial
 
 /-- A loadable segment at `vaddr`, file offset 0, aligned to `align`. -/
@@ -138,6 +157,7 @@ structure Spec where
   seg0memsz : Nat := 0x104
   dataName : Nat := 7
   textFlags : Nat := 6
+  dataSize : Nat := 8
 
 def pad (bs : List UInt8) (n : Nat) : List UInt8 := bs ++ List.replicate (n - bs.length) 0
 
@@ -165,7 +185,7 @@ def elf (sp : Spec := {}) : ByteArray :=
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
   let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
-  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff 8 ++
+  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff sp.dataSize ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
     shdr 28 2 0 0 0x280 symtab.length 6 2 24 ++ shdr 36 3 0 0 0x2e0 strtab.length
   let bs := pad (pad (pad (pad (pad (pad (ehdr ++ phdrs) 0x100 ++ [0xc3, 0x90, 0x90, 0x90]) 0x200 ++
@@ -266,8 +286,35 @@ theorem elf_offset : True := by
   run_tac expectEq (viewErr { dataOff := 0x208 }) (some (.offsetMismatch ".data"))
   trivial
 
+/-- `.data` cut to 4 bytes and `.bss` at `0x401204`: in the segment's
+file part (its 8 bytes). -/
 theorem elf_nobits_in_file : True := by
-  run_tac expectEq (viewErr { bssAddr := 0x401204 }) (some (.nobitsInFile ".bss"))
+  run_tac expectEq (viewErr { dataSize := 4, bssAddr := 0x401204 }) (some (.nobitsInFile ".bss"))
+  trivial
+
+/-- `.bss` at `0x401204`, inside `.data`: the sections overlap, which the
+reader refuses before copying any section's bytes (PR 18's third
+review). -/
+theorem elf_section_overlap : True := by
+  run_tac expectEq (viewErr { bssAddr := 0x401204 }) (some (.sectionsOverlap ".data" ".bss"))
+  trivial
+
+/-- The executable with its header's segment count set to `n` (the table
+read is the original one): Linux loads a table of one to 73 entries
+(4096 bytes; PR 18's third review). -/
+def phnumErr (n : Nat) : Option Elf.Error :=
+  match Elf.parse (elf {}) with
+  | .ok f => match ({ f with header := { f.header with phnum := n } } : Elf.File).toRawImage with
+    | .ok _ => none
+    | .error e => some e
+  | .error e => some e
+
+def phnumMsg : String := "74 program headers: Linux loads a table of at most 4096 bytes (73 entries)"
+
+theorem elf_phnum : True := by
+  run_tac expectEq (phnumErr 73) none
+  run_tac expectEq (phnumErr 74) (some (.unsupported phnumMsg))
+  run_tac expectEq (phnumErr 0) (some (.unsupported "no program headers"))
   trivial
 
 def interpMsg : String := "a program interpreter (PT_INTERP): not a static executable"
@@ -279,6 +326,25 @@ theorem elf_interp : True := by
 /-- `main` renamed `x`: two global symbols named `x`. -/
 theorem elf_dup_global : True := by
   run_tac expectEq (viewErr { mainName := 6 }) (some (.duplicateSymbol "x"))
+  trivial
+
+/-- The loader's view alone (`ImageCheck.loaderProblems`, `--loader-only`):
+no model and no listing; with a startup contract the entry point
+(`0x400100`) must be the startup symbol's: `main`'s, not `x`'s (PR 18's
+third review). -/
+theorem loader_only : True := by
+  run_tac expectEq (ImageCheck.loaderProblems (elf {}) none).length 0
+  run_tac expectEq (ImageCheck.loaderProblems (elf {}) (some "main")).length 0
+  run_tac expectEq (ImageCheck.loaderProblems (elf {}) (some "x")).length 1
+  run_tac expectEq (ImageCheck.loaderProblems (elf { entry := 0x401200 }) none).length 1
+  trivial
+
+/-- A writable segment at `0x402800`, past the fixture's read-only data
+range `[0x402000, 0x402003)` but on its page, is reported
+(`ImageCheck.roSegmentProblems` compares pages; PR 18's third review). -/
+theorem ro_segment_page : True := by
+  run_tac expectEq (ImageCheck.roSegmentProblems (ImageTests.segsFile [ImageTests.seg 0 5 0x401000 0x20,
+    ImageTests.seg 1 6 0x402800 8]) LinkTests.fixtureL) [.segmentInReadOnly 1]
   trivial
 
 /-! ### Relocations -/
@@ -296,14 +362,19 @@ def relocErr (off target : Nat) : Option Elf.Error :=
   | .error e => some e
   | .ok _ => none
 
-/-- A relocation's address lies in the section `sh_info` names: an
-address of `.text` (allocated, at `0x401000`, `0x20` bytes), an offset
-into `.debug_x` (not allocated, `0x10` bytes; PR 18's first review). -/
+/-- A relocation of an allocated section has its address in it: an
+address of `.text` (at `0x401000`, `0x20` bytes; PR 18's first review). -/
 theorem reloc_in_section : True := by
   run_tac expectEq (relocErr 0x401001 1) none
-  run_tac expectEq (relocErr 0x8 2) none
   run_tac expectEq (relocErr 0x401020 1) (some (.badReloc 3 0 "address 0x401020 is not in its section .text"))
-  run_tac expectEq (relocErr 0x401001 2) (some (.badReloc 3 0 "offset 0x401001 is not in its section .debug_x"))
+  trivial
+
+/-- A relocation of `.debug_x` (not allocated, `0x10` bytes at address
+0): `ld` writes `r_offset` from the section's `sh_addr`, which need not be
+0, so it is not checked (PR 18's third review). -/
+theorem reloc_nonalloc : True := by
+  run_tac expectEq (relocErr 0x8 2) none
+  run_tac expectEq (relocErr 0x401001 2) none
   trivial
 
 /-- A compressed `.debug_x` (`SHF_COMPRESSED`): its `sh_size` is not the

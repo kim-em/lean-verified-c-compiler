@@ -56,7 +56,8 @@ units and the declared foreign components:
    addresses are executable, distinct, and not the environment's return
    label's (`boundaryProblems`; `X64.Boundary`'s `extAddr`, `extInj`,
    `extRet`); no loadable data segment meets the model's code range
-   (`segmentProblems`); the entry point is executable, outside our
+   (`segmentProblems`), and no writable or executable one its read-only
+   data range (`roSegmentProblems`); the entry point is executable, outside our
    pieces, and the startup symbol's (`entryProblems`); our symbols'
    ELF types are the unit's (`symTypeProblems`).
 
@@ -69,7 +70,8 @@ units as `place` puts them), every problem list is empty, `L.wfErrors =
 []` (the `wf` part of `Link.LinkLoaded`), the data the loader maps from
 the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 `L`'s code is mapped as data by a section or a segment (the image's part
-of `X64.Loaded.code`), the externals' addresses satisfy `BoundaryAddrs`,
+of `X64.Loaded.code`), no writable or executable segment meets `L`'s
+read-only data range (the image's `readOnly`), the externals' addresses satisfy `BoundaryAddrs`,
 and the entry point is the startup code's.
 
 `CompiledUnit.toProgram` gives the unit as an asm-library `Program`,
@@ -136,6 +138,9 @@ inductive Problem where
   /-- A loadable segment that is not executable maps memory in the
   model's code range. -/
   | segmentInCode (index : Nat)
+  /-- A loadable segment that is writable or executable maps memory in
+  the model's read-only data range. -/
+  | segmentInReadOnly (index : Nat)
   /-- The entry point is not the startup code's. -/
   | entry (why : String)
   /-- One of our symbols has another ELF type in the image than the unit
@@ -171,6 +176,7 @@ instance : ToString Problem where
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
     | .segmentInCode i => s!"loadable segment {i} is not executable but maps memory in our code range"
+    | .segmentInReadOnly i => s!"loadable segment {i} is writable or executable but maps memory in the read-only data range"
     | .entry w => s!"entry point: {w}"
     | .symType n t => s!"our symbol {n} has ELF type {t} in the image, not the unit's"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
@@ -239,9 +245,12 @@ def foreignConflicts (foreign : List ForeignFn) : List Problem :=
     |>.eraseDups.map .foreignConflict
 
 /-- The foreign labels in code (`code`) our units refer to without a
-declared contract. -/
+declared contract. Every name our units mention counts, not only the ones
+they leave undefined (`Component.refs`): a call of a weak function the
+unit defines itself reaches the foreign definition when that one wins
+(PR 18's third review). -/
 def contractProblems (ours : List Component) (code : List Label) (foreign : List ForeignFn) : List Problem :=
-  ((ours.flatMap Component.refs).eraseDups.filter fun l => code.contains l && !foreign.any (·.name == l)).map
+  ((ours.flatMap Component.mentions).eraseDups.filter fun l => code.contains l && !foreign.any (·.name == l)).map
     .noContract
 
 /-- The relocation types the static model supports in our code and data. -/
@@ -284,10 +293,12 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   | .error es => throw (missing ++ es.map .link)
 
 /-- The retained relocations in our pieces of a type the model does not
-support. -/
+support. Every retained relocation is read by its address, whatever
+section its relocation section names (`sh_info`, which the reader checks
+only for allocated sections: PR 18's first and third reviews). -/
 def relocProblems (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
-  f.allocRelocs.filterMap fun (_, r) =>
+  (f.relocs.flatMap (·.relocs)).filterMap fun r =>
     if ours.any (fun p => p.base ≤ r.offset && r.offset < p.hi) && !staticRelocTypes.contains r.type then
       some (.reloc r.offset r.type)
     else none
@@ -325,6 +336,28 @@ def segmentProblems (f : Elf.File) (L : Linked) : List Problem :=
   f.loads.filterMap fun g =>
     if (g.exec && !g.write) || g.pages.2 ≤ lo || hi ≤ g.pages.1 then none else some (.segmentInCode g.index)
 
+/-- **The loader's mappings in the read-only data range**: no loadable
+segment that is writable or executable meets the range the model maps
+read-only (`Linked.hull .rodata`, the image's `readOnly`), at page
+granularity. A segment holding no section, between two read-only
+sections, is mapped all the same, with its own permissions (PR 18's
+third review). -/
+def roSegmentProblems (f : Elf.File) (L : Linked) : List Problem :=
+  let lo := (L.hull .rodata).1
+  let hi := (L.hull .rodata).2
+  f.loads.filterMap fun g =>
+    if (!g.write && !g.exec) || g.pages.2 ≤ lo || hi ≤ g.pages.1 then none else some (.segmentInReadOnly g.index)
+
+/-- With a startup contract (`start`), the entry point `entry` is the value
+of the startup symbol, a global symbol of the image. -/
+def startProblems (syms : List Elf.Symbol) (entry : Nat) (start : Option Label) : List Problem :=
+  match start with
+  | none => []
+  | some l => match syms.filter fun s => s.name == l && s.isGlobal with
+    | [s] => if s.value == entry then [] else [.entry s!"{Elf.hex entry} is not the startup symbol {l} ({Elf.hex s.value})"]
+    | [] => [.entry s!"the startup symbol {l} is not a global symbol of the image"]
+    | _ => [.entry s!"the startup symbol {l} names several symbols of the image"]
+
 /-- **The entry point**: the loader starts at `entry` (`e_entry`), which
 must be in an executable section, outside our units' pieces (the startup
 code is the environment's: it calls in), and, with a startup contract
@@ -335,12 +368,7 @@ def entryProblems (syms : List Elf.Symbol) (R : RawImage) (L : Linked) (entry : 
   (if (R.codeByte entry).isNone then [Problem.entry s!"{Elf.hex entry} is not in an executable section"] else []) ++
   (if (L.pieces.filter (!·.foreign)).any (fun p => p.base ≤ entry && entry < p.hi) then
     [.entry s!"{Elf.hex entry} is in our units' pieces"] else []) ++
-  match start with
-  | none => []
-  | some l => match syms.filter fun s => s.name == l && s.isGlobal with
-    | [s] => if s.value == entry then [] else [.entry s!"{Elf.hex entry} is not the startup symbol {l} ({Elf.hex s.value})"]
-    | [] => [.entry s!"the startup symbol {l} is not a global symbol of the image"]
-    | _ => [.entry s!"the startup symbol {l} names several symbols of the image"]
+  startProblems syms entry start
 
 /-- The ELF type of our symbols that won resolution (those at their
 label's address in our pieces): `STT_FUNC` for a function, `STT_OBJECT`
@@ -357,12 +385,15 @@ def symTypeProblems (syms : List Elf.Symbol) (ours : List Component) : List Prob
 
 /-- **The directives at `pc` may be fetched**, checked: one is an
 instruction of positive size, every instruction there has a positive
-size, every other directive there is a label, and each lies in the
-model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
+size, every other directive there is a label or empty data (the erased
+label of a preempted definition, `Link.erase`: an export may share its
+address with a losing weak alias; PR 18's third review), and each lies
+in the model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
 def fetchOk (L : Linked) (pc : Int64) : Bool :=
   let ds := L.exe.directivesAtAddress pc
   ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
-    (match d.directive with | .instr _ => 0 < d.size | .label _ => true | _ => false) &&
+    (match d.directive with
+      | .instr _ => 0 < d.size | .label _ => true | .byteArray arr => arr.isEmpty | _ => false) &&
       (L.hull .text).1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ (L.hull .text).2
 
 /-- **Our exported functions are fetchable** (`X64.Boundary.entryFetch`):
@@ -379,8 +410,8 @@ addresses, the segments in our code range, the entry point and our
 symbols' ELF types. -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (start : Option Label) :
     List Problem :=
-  boundaryProblems L R ++ segmentProblems f L ++ entryProblems f.definedSymbols R L f.header.entry start ++
-    exportProblems L ++
+  boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++
     match units.mapM (place f.sections f.definedSymbols) with
     | .ok ours => symTypeProblems f.definedSymbols ours
     | .error e => [e]
@@ -399,7 +430,19 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
         imageProblems f R L units start
 
-
+/-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
+the file is a static executable the reader accepts and turns into the
+loader's view (`Elf.File.toRawImage`), no section is writable and
+executable, and, with a startup contract, the entry point is the startup
+symbol. No model is built (so no environment return label is needed) and
+nothing is disassembled (so no `objdump`): with no unit of ours, there is
+nothing to compare (PR 18's third review). -/
+def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=
+  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => [.elf e]
+  | .ok (f, R) =>
+    (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
+      startProblems f.definedSymbols f.header.entry start
 
 /-! ## What a passing check establishes -/
 
@@ -532,6 +575,17 @@ theorem segmentProblems_nil {f : Elf.File} {L : Linked} (h : segmentProblems f L
   simp only [hx, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq] at this
   omega
 
+/-- `roSegmentProblems`: no loadable segment that is writable or
+executable meets the model's read-only data range, at page granularity. -/
+theorem roSegmentProblems_nil {f : Elf.File} {L : Linked} (h : roSegmentProblems f L = []) :
+    ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a → a < (L.hull .rodata).2 →
+      ¬ (g.pages.1 ≤ a ∧ a < g.pages.2) := by
+  intro g hg he a h1 h2 ⟨h3, h4⟩
+  have := filterMap_nil h g hg
+  have hx : (!g.write && !g.exec) = false := by rcases he with he | he <;> simp [he]
+  simp only [hx, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq] at this
+  omega
+
 /-- `fetchOk` implies the target semantics' fetch predicate. -/
 theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : Linked.Stack) :
     Fetch (L.toImage st) pc := by
@@ -549,6 +603,9 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
     revert this hn
     cases hdd : d'.directive with
     | label l => intro _ _ s p next jmp; rfl
+    | byteArray arr =>
+      intro _ he s p next jmp
+      simp_all [Directive.interp]
     | instr i => intro hn _; exact absurd rfl (hn i)
     | _ => intro _ h; simp at h
   · rw [he] at hd'
@@ -590,6 +647,7 @@ theorem entryProblems_nil {syms : List Elf.Symbol} {R : RawImage} {L : Linked} {
       exact hn (List.any_eq_true.mpr ⟨p, List.mem_filter.mpr ⟨hp, by simp [hf]⟩, by simp [c1, c2]⟩)
   · intro l hl
     subst hl
+    unfold startProblems at h3
     revert h3
     simp only
     split
@@ -615,7 +673,8 @@ and `L`'s code is not mapped as data by the sections,
 `LinkCheck.check_code_unmapped`), the retained relocations, the read-back
 by the decoder and `objdump`, and `imageProblems`: so no segment that is
 not executable maps memory in `L`'s code range (the rest of the image's
-part of `X64.Loaded.code`), the foreign functions' addresses satisfy the
+part of `X64.Loaded.code`), none that is writable or executable maps
+memory in its read-only data range, the foreign functions' addresses satisfy the
 boundary's `extAddr`, `extInj` and `extRet` (`BoundaryAddrs`), and the
 entry point is in an executable section, outside our pieces, and (with a
 startup contract) at the startup symbol. `L.wfErrors = []` is the `wf`
@@ -631,6 +690,8 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
       (∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none) ∧
       (∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
+        ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) ∧
+      (∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a → a < (L.hull .rodata).2 →
         ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) ∧
       (∀ st, BoundaryAddrs (L.toImage st) R) ∧
       (∀ st f, (L.toImage st).exported f → ∃ pc, (L.toImage st).addr f = some pc ∧ Fetch (L.toImage st) pc) ∧
@@ -656,10 +717,10 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨hb, hs⟩, he⟩, hx⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
-          check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs,
+          check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
           boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3⟩
 
 /-! ## The unit as assembly source -/

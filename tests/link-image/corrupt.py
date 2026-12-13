@@ -18,6 +18,13 @@ usage: corrupt.py IN OUT KIND ARG...
   segmemsz SECTION D  add D to p_memsz of the loadable segment holding SECTION
   secname A B       give section A the name of section B (sh_name)
   symsec SYM SECTION  set the section index of the symbol SYM to SECTION's
+  phnum N           move the program-header table to the end of the file,
+                    padded with PT_NULL entries to N entries
+  stackload VADDR MEMSZ FLAGS  turn PT_GNU_STACK into a PT_LOAD with no file
+                    contents at VADDR, MEMSZ bytes, with FLAGS
+  segoffset SECTION OFF  set p_offset of the loadable segment holding SECTION
+  reltype RELA I T  set the type of relocation I of the relocation section RELA
+  allocdup A B      make section A allocated, with B's address, offset and size
 """
 import struct
 import sys
@@ -131,6 +138,33 @@ def main():
     elif kind == "relinfo":
         h = section(b, args[0])
         struct.pack_into("<I", b, h["o"] + 44, section_index(b, args[1]))
+    elif kind == "phnum":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        table = bytes(b[phoff:phoff + 56 * phnum]) + bytes(56 * (int(args[0], 0) - phnum))
+        while len(b) % 8:
+            b.append(0)
+        struct.pack_into("<Q", b, 32, len(b))
+        struct.pack_into("<H", b, 56, int(args[0], 0))
+        b += table
+    elif kind == "stackload":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        o = next(phoff + 56 * i for i in range(phnum)
+                 if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E551)
+        vaddr, memsz, flags = (int(a, 0) for a in args)
+        struct.pack_into("<IIQQQQQQ", b, o, 1, flags, vaddr % 4096, vaddr, vaddr, 0, memsz, 0x1000)
+    elif kind == "segoffset":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<Q", b, o + 8, int(args[1], 0))
+    elif kind == "reltype":
+        h = section(b, args[0])
+        o = h["off"] + 24 * int(args[1], 0) + 8
+        info, = struct.unpack_from("<Q", b, o)
+        struct.pack_into("<Q", b, o, info // 2 ** 32 * 2 ** 32 + int(args[2], 0))
+    elif kind == "allocdup":
+        a, t = section(b, args[0]), section(b, args[1])
+        struct.pack_into("<QQQQ", b, a["o"] + 8, a["flags"] | 2, t["addr"], t["off"], t["size"])
     else:
         raise SystemExit(f"unknown corruption {kind}")
     open(dst, "wb").write(b)

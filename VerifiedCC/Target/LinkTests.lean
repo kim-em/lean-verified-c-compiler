@@ -47,6 +47,10 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   instruction fails the check whatever the image's bytes;
 * `weak_preempted`: a strong foreign definition preempts our unit's weak
   one: our label is erased, the name resolves to the foreign definition;
+* `weak_self_call_no_arity` (PR 18's third review): a unit's call of
+  its own weak function, preempted by a foreign function with no arity,
+  is a link error (`noArity` checks every name mentioned, not only the
+  undefined ones);
 * `strong_twice`, `undefined_ref`, `pieces_overlap`, `dup_local`,
   `instr_in_data`, `data_before_text`, `env_not_foreign`: two strong
   definitions, an undefined reference, overlapping pieces, a local label
@@ -274,6 +278,23 @@ the components do not link (PR 10's fourth review). -/
 def libcNoArity : Component := { libc with defs := [{ name := "helper", size := 8 }, { name := envRetL }] }
 
 theorem no_arity_rejected : errors (link [unitA, libcNoArity] envRetL) = [.noArity "helper"] := by
+  decide +kernel
+
+/-- `unitA` with its own weak `helper` (`ret`, at `0x401020`), which its
+`call helper` names: the name is not undefined in the unit
+(`Component.refs`), but when a foreign `helper` with no arity wins, the
+call reaches it, so the components do not link; with the arity they do,
+and with no foreign `helper` our weak one wins (PR 18's third review). -/
+def weakHelperA : Component :=
+  { unitA with
+    pieces := unitA.pieces ++
+      [{ foreign := false, kind := .text, base := 0x401020, dirs := [⟨.label "helper", 0⟩, ⟨.instr retI, 1⟩] }]
+    defs := unitA.defs ++ [{ name := "helper", weak := true, size := 1 }] }
+
+def weakSelfErrors : List (List LinkError) :=
+  [libcNoArity, libc, libcNoHelper].map fun c => errors (link [weakHelperA, c] envRetL)
+
+theorem weak_self_call_no_arity : weakSelfErrors = [[.noArity "helper"], [], []] := by
   decide +kernel
 
 theorem pieces_overlap : errors (link [unitA, { libc with pieces := [opaquePiece .text 0x401008 16 [("helper", 0), (envRetL, 8)]] }] envRetL) =

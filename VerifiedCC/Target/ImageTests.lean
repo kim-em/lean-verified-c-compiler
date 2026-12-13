@@ -47,6 +47,13 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   arities, a contract for every foreign code label our units refer to,
   fetchable exports, no writable segment in the code range, `--` before
   objdump's file.
+* `contract_weak_self`, `reloc_by_address`, `segment_in_rodata`,
+  `export_erased_alias`, `disasm_prefix`, `prefixes_flags` (PR 18's third
+  review): a contract for a call of a unit's own weak function, retained
+  relocations read by address, no writable or executable segment in the
+  read-only data range, an export sharing its address with an erased
+  weak alias, and no prefix in objdump's text the model's instruction
+  does not have.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -380,5 +387,84 @@ theorem segment_wx_in_code : True := by
 
 /-- `objdump` gets `--` before the file name. -/
 theorem listing_dashdash : listingArgs "-image" = #["-d", "-z", "-w", "--insn-width=16", "--", "-image"] := by decide
+
+/-! ### PR 18's third review -/
+
+/-- `weakHelperA` calls its own weak `helper`: when a foreign `helper` in
+code wins, the call needs a contract, though the name is defined in the
+unit. -/
+theorem contract_weak_self : True := by
+  run_tac expectEq (contractProblems [weakHelperA] ["helper"] []) [.noContract "helper"]
+  run_tac expectEq (contractProblems [weakHelperA] ["helper"] [⟨"helper", 1⟩]) []
+  trivial
+
+/-- A relocation section naming a section that is not allocated (`sh_info`
+0, here) whose relocation is at our `call`: it is read by its address. -/
+def relocFileNonalloc (t : Nat) : Elf.File :=
+  { relocFile t with relocs := [{ index := 2, name := ".rela.text", target := 0, relocs := [relocOf t] }] }
+
+theorem reloc_by_address : True := by
+  run_tac expectEq ((relocProblems (relocFileNonalloc 9) fixtureL).length) 1
+  run_tac expectEq ((relocProblems (relocFileNonalloc 2) fixtureL).length) 0
+  trivial
+
+/-- The fixture's read-only data range is `[0x402000, 0x402003)`: a
+writable or executable segment meeting it is reported, a read-only one
+is not (PR 18's third review; at page granularity:
+`ElfTests.ro_segment_page`). -/
+theorem segment_in_rodata : True := by
+  run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 4 0x402000 3]) fixtureL) []
+  run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 6 0x402001 8]) fixtureL) [.segmentInReadOnly 1]
+  run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 5 0x402000 3]) fixtureL) [.segmentInReadOnly 1]
+  run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 6 0x403000 8]) fixtureL) []
+  trivial
+
+/-- `unitA` with a weak alias `mainAlias` of `main`, which a strong
+foreign `mainAlias` preempts: the alias's label is erased to empty data at
+`main`'s address, and `main` is still fetchable. -/
+def aliasedA : Component :=
+  { unitA with
+    pieces := unitA.pieces.map fun p => if p.kind == .text then { p with dirs := ⟨.label "mainAlias", 0⟩ :: p.dirs } else p
+    defs := unitA.defs ++ [{ name := "mainAlias", weak := true, size := 13 }] }
+
+def libcMainAlias : Component :=
+  { libc with
+    pieces := [opaquePiece .text 0x401010 16 [("helper", 0), (envRetL, 8), ("mainAlias", 12)]]
+    defs := libc.defs ++ [{ name := "mainAlias", size := 4 }] }
+
+def aliasedL : Linked := match link [aliasedA, libcMainAlias] envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+theorem export_erased_alias : True := by
+  run_tac expectEq aliasedL.exported ["main"]
+  run_tac expectEq ((aliasedL.exe.directivesAtAddress (Int64.ofNat 0x401000)).any fun d =>
+    d.directive == .byteArray ByteArray.empty) true
+  run_tac expectEq (exportProblems aliasedL) []
+  trivial
+
+def retWith (t : String) : String := listingOf [callLine, loadLine, s!"  40100c:\tc3 \t{t}"]
+
+/-- A prefix the model's `ret` does not have: `data16`, `repnz`, `bnd`,
+`rep`, `lock`, `addr32`, `cs`. -/
+theorem disasm_prefix : True := by
+  run_tac expectEq (disasmAt (retWith "data16 ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "repnz ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "bnd ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "rep ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "lock ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "addr32 ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "cs ret")) [0x40100c]
+  run_tac expectEq (disasmAt (retWith "ret")) []
+  trivial
+
+/-- The prefixes an instruction with flags may show, once each. -/
+theorem prefixes_flags : True := by
+  run_tac expectEq (prefixesOk { mnem := .ret, rep := true } ["rep"]) true
+  run_tac expectEq (prefixesOk { mnem := .ret, rep := true } ["repz"]) true
+  run_tac expectEq (prefixesOk { mnem := .ret, rep := true } ["rep", "rep"]) false
+  run_tac expectEq (prefixesOk { mnem := .ret, rep := true } ["rep", "repz"]) false
+  run_tac expectEq (prefixesOk { mnem := .ret, addr := .W32 } ["addr32"]) true
+  trivial
 
 end VerifiedCC.Target.ImageTests

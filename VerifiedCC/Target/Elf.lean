@@ -52,9 +52,16 @@ used.
   maps: they are not part of the program and are left out;
 * the symbols are the global and weak defined symbols, each name once;
   a symbol's section index names a section, or is `SHN_ABS`;
-* a retained relocation's address lies in the section its relocation
-  section applies to (`sh_info`; not checked for a compressed section
-  that is not allocated, whose `sh_size` is the compressed size);
+* the program-header table is one Linux loads: one to 73 entries (at
+  most 4096 bytes, the page; Linux also caps it at 64 KiB);
+* a loadable segment's file contents lie in the file (when it has any:
+  a segment with `p_filesz = 0` may have its offset past the end);
+* the allocated sections do not overlap, checked before their bytes are
+  copied;
+* a retained relocation of an allocated section has its address in that
+  section (`sh_info`; not checked for a section that is not allocated,
+  whose `r_offset` is an address from its `sh_addr` and whose `sh_size`
+  may be a compressed size);
 * string-table names are read up to their terminator, without copying
   the rest of the table.
 
@@ -90,6 +97,8 @@ inductive Error where
   | unsupported (what : String)
   /-- The loadable segments `i` and `j` share a page. -/
   | segmentsOverlap (i j : Nat)
+  /-- The allocated sections `a` and `b` share an address. -/
+  | sectionsOverlap (a b : String)
   /-- An allocated section lies in no loadable segment. -/
   | notLoaded (name : String)
   /-- A section's file bytes are not the bytes its segment maps at its
@@ -126,6 +135,7 @@ instance : ToString Error where
     | .badReloc s i w => s!"relocation {i} of section {s}: {w}"
     | .unsupported w => s!"unsupported: {w}"
     | .segmentsOverlap i j => s!"loadable segments {i} and {j} overlap (at page granularity)"
+    | .sectionsOverlap a b => s!"allocated sections {a} and {b} overlap"
     | .notLoaded n => s!"allocated section {n} is in no loadable segment"
     | .offsetMismatch n => s!"section {n}: its file bytes are not the bytes its segment loads at its address"
     | .nobitsInFile n => s!"section {n} is SHT_NOBITS but overlaps its segment's file contents"
@@ -359,7 +369,11 @@ def parseSegment (b : ByteArray) (h : Header) (i : Nat) : R Segment := do
       vaddr := le b (o + 16) 8, filesz := le b (o + 32) 8, memsz := le b (o + 40) 8, align := le b (o + 48) 8 }
   if s.type == PT_LOAD then
     if s.filesz > s.memsz then throw (.badSegment i "p_filesz exceeds p_memsz")
-    if s.offset + s.filesz > b.size then throw (.badSegment i s!"file contents end beyond the file ({b.size} bytes)")
+    -- A segment with no file contents reads nothing at `p_offset`, which
+    -- `ld` may put past the end of the file (a `.bss`-only segment; PR 18's
+    -- third review).
+    if s.filesz > 0 && s.offset + s.filesz > b.size then
+      throw (.badSegment i s!"file contents end beyond the file ({b.size} bytes)")
     if s.vaddr + s.memsz > 2 ^ 64 then throw (.badSegment i "ends beyond the address space")
     -- The canonical user half of x86-64, page-rounded end included
     -- (`Link.LinkError.tooHigh` bounds the pieces; this bounds every
@@ -429,20 +443,18 @@ def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Sectio
     let sym := info / 2 ^ 32
     if sym ≥ nsyms then throw (.badReloc rs.index i s!"symbol {sym} is not in the symbol table")
     let offset := le b o 8
-    -- The field lies in the section `sh_info` names: at an address of it
-    -- when it is allocated (`r_offset` is then a virtual address), at an
-    -- offset into it otherwise. A relocation whose address and target
-    -- disagree would be filtered by the wrong section (`allocRelocs`).
+    -- The field of a relocation of an allocated section lies at an
+    -- address of it (`r_offset` is a virtual address). For a section that
+    -- is not allocated, `ld` writes `r_offset` as an address too, from the
+    -- section's `sh_addr` (usually 0, not always), and a compressed
+    -- section's `sh_size` is its compressed size: not checked (PR 18's
+    -- second and third reviews). The check of our pieces' relocations
+    -- reads every retained relocation by its address, whatever section it
+    -- names (`ImageCheck.relocProblems`), so a relocation naming the wrong
+    -- section is not lost.
     if t.alloc then
       unless t.addr ≤ offset && offset < t.addr + t.size do
         throw (.badReloc rs.index i s!"address {hex offset} is not in its section {t.name}")
-    else
-      -- A compressed section's `sh_size` is its compressed size, while
-      -- `r_offset` addresses its contents: not checked (the relocations
-      -- of sections that are not allocated do not enter the check,
-      -- `allocRelocs`; PR 18's second review).
-      unless t.flags &&& SHF_COMPRESSED != 0 || offset < t.size do
-        throw (.badReloc rs.index i s!"offset {hex offset} is not in its section {t.name}")
     pure { offset, type := info % 2 ^ 32, sym, addend := ← sfield64 b "r_addend" (o + 16) }
   pure { index := rs.index, name := rs.name, target := rs.info, relocs }
 
@@ -475,10 +487,18 @@ variable (f : File)
 
 def loads : List Segment := f.segments.filter (·.type == PT_LOAD)
 
-/-- The checks of a static non-PIC executable's segments: no interpreter,
-no dynamic section, no TLS segment, loadable segments disjoint at page
+/-- The checks of a static non-PIC executable's segments: a program-header
+table Linux loads (one to 73 entries), no interpreter, no dynamic
+section, no TLS segment, loadable segments disjoint at page
 granularity. -/
 def staticErrors : R Unit := do
+  -- Linux reads the program-header table into one buffer: it refuses an
+  -- empty table, and one of more than 64 KiB or of more than the page
+  -- (4 KiB on x86-64: at most 73 entries of 56 bytes; PR 18's third
+  -- review).
+  if f.header.phnum == 0 then throw (.unsupported "no program headers")
+  if 56 * f.header.phnum > 4096 then
+    throw (.unsupported s!"{f.header.phnum} program headers: Linux loads a table of at most 4096 bytes (73 entries)")
   if f.segments.any (·.type == PT_INTERP) then throw (.unsupported "a program interpreter (PT_INTERP): not a static executable")
   if f.segments.any (·.type == PT_DYNAMIC) then throw (.unsupported "a dynamic section (PT_DYNAMIC): not a static executable")
   if f.segments.any (·.type == PT_TLS) then throw (.unsupported "thread-local storage (PT_TLS)")
@@ -516,8 +536,21 @@ def rawSection (s : Section) : R RawSection := do
     { name := s.name, addr := s.addr, size := s.size, write := seg.write, exec := seg.exec,
       nobits := s.nobits, bytes }
 
+/-- The allocated sections with contents do not overlap (each address in
+at most one): checked on the section headers, before any section's bytes
+are copied, so overlapping sections cannot make the reader copy one range
+of the file again and again (PR 18's third review). `LinkCheck`'s
+`sectionErrors` checks the same of the image. -/
+def sectionOverlapErrors : R Unit := do
+  let ss := Link.sortBy (·.addr) (f.sections.filter fun s => s.alloc && s.size > 0)
+  for (s, t) in ss.zip ss.tail do
+    if t.addr < s.addr + s.size then throw (.sectionsOverlap s.name t.name)
+
 /-- The allocated sections the check sees (see the module documentation). -/
 def rawSections : R (List RawSection) := do
+  for s in f.sections do
+    if s.alloc && s.flags &&& SHF_TLS != 0 then throw (.unsupported s!"thread-local section {s.name}")
+  f.sectionOverlapErrors
   let ss ← (f.sections.filter fun s => s.alloc && s.size > 0).mapM fun s => do
     pure (s, ← f.rawSection s)
   let kept := ss.filterMap fun (s, r) => if s.type == SHT_NOTE && !r.write && !r.exec then none else some r
@@ -555,13 +588,6 @@ def toRawImage : R RawImage := do
   -- The loader starts the process at `e_entry`: it must be code.
   if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R
-
-/-- The retained relocations that apply to allocated sections, with the
-section they apply to. -/
-def allocRelocs : List (Section × Reloc) :=
-  f.relocs.flatMap fun rs => match f.sections[rs.target]? with
-    | some t => if t.alloc then rs.relocs.map (t, ·) else []
-    | none => []
 
 end File
 

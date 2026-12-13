@@ -36,9 +36,11 @@ with every problem listed otherwise; `--emit-unit` prints a registered
 unit as GNU `as` source. Without a `--unit` every allocated byte would be
 foreign, so the comparisons with the model would be vacuous: the check
 then refuses to run unless `--loader-only` asks for the loader's view
-alone (PR 18's first review). `--start` names the startup symbol the
-entry point must be (default `_start`; `--start=` for no startup
-contract). `--objdump` names the disassembler (default `objdump`, or
+alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
+model and runs no disassembler, so it needs neither `objdump` nor an
+environment return label; PR 18's third review). `--start` names the
+startup symbol the entry point must be (default `_start`; `--start=` for
+no startup contract). `--objdump` names the disassembler (default `objdump`, or
 `$VCC_OBJDUMP`); the tests use it to substitute a wrong one.
 -/
 
@@ -154,7 +156,11 @@ def main (args : List String) : IO UInt32 := do
     if units.isEmpty && !loaderOnly then
       return ← fail "lean-cc: --check-image needs a --unit (without one nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
-    let ps ← checkPath path units.toList foreign.toList envRet start objdump
+    -- The loader's view alone needs no model (so no environment return
+    -- label) and no objdump (PR 18's third review).
+    let ps ← if loaderOnly then
+        pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
+      else checkPath path units.toList foreign.toList envRet start objdump
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

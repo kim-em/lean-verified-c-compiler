@@ -1611,7 +1611,7 @@ MUTATIONS += [
     dict(id="dis-objdump-text",
          what="disasmErrors: objdump's text is not compared with the model's instruction",
          file=DISASM,
-         hunks=[("        | .error e => some (a, s!\"objdump reads '{r.text}': {e}\")", "        | .error _ => none")],
+         hunks=[("        | .error e, _ => some (a, s!\"objdump reads '{r.text}': {e}\")", "        | .error _, _ => none")],
          test=(IMGTESTS, "disasm_wrong_mnem")),
 ]
 
@@ -1722,9 +1722,10 @@ MUTATIONS += [
          hunks=[("    if e < sec.offset + sec.size then", "    if true then")],
          test=(ELFTESTS, "str_unterminated")),
     dict(id="elf-reloc-compressed",
-         what="parseRelocs: a compressed section's relocation offsets are checked against its compressed size",
+         what="parseRelocs: a relocation of a section that is not allocated (compressed, or at an address) "
+              "is checked against the section's address range",
          file=ELF,
-         hunks=[("      unless t.flags &&& SHF_COMPRESSED != 0 || offset < t.size do", "      unless offset < t.size do")],
+         hunks=[("    if t.alloc then\n      unless t.addr ≤ offset", "    if true then\n      unless t.addr ≤ offset")],
          test=(ELFTESTS, "reloc_compressed")),
     dict(id="img-anchor-section",
          what="place: an anchor's piece need not be inside the allocated section its symbol indexes",
@@ -1752,6 +1753,76 @@ MUTATIONS += [
          file=DISASM,
          hunks=[('"--insn-width=16", "--", file]', '"--insn-width=16", file]')],
          test=(IMGTESTS, "listing_dashdash")),
+]
+
+# PR 18's third review: contracts and arities for every name our units
+# mention (a call of a unit's own weak function), Linux's program-header
+# limit, relocations of
+# sections that are not allocated, .bss-only segments past the end of the
+# file, section overlap before copying, objdump's prefixes, erased labels
+# at exports, and the loader-only check (docs/design/MUTATIONS.md,
+# *Milestone 3, the linked file*). `roSegmentProblems`, like
+# `segmentProblems`, has no block: every mutant of it breaks its proof
+# (`roSegmentProblems_nil`, part of `checkFile_nil`) before a test runs.
+MUTATIONS += [
+    dict(id="link-r5-mentions",
+         what="link: noArity looks only at the names a unit leaves undefined, not a call of its own weak function",
+         file=LINK,
+         hunks=[("flatMap Component.mentions).eraseDups.filterMap fun l =>",
+                 "flatMap Component.refs).eraseDups.filterMap fun l =>")],
+         test=(LINKTESTS, "weak_self_call_no_arity")),
+    dict(id="img-contract-mentions",
+         what="contractProblems: only the names a unit leaves undefined need a contract",
+         file=IMGCHECK,
+         hunks=[("((ours.flatMap Component.mentions).eraseDups", "((ours.flatMap Component.refs).eraseDups")],
+         test=(IMGTESTS, "contract_weak_self")),
+    dict(id="elf-phnum-cap",
+         what="File.staticErrors: a program-header table of up to 64 KiB (more than the page Linux loads) is accepted",
+         file=ELF,
+         hunks=[("  if 56 * f.header.phnum > 4096 then", "  if 56 * f.header.phnum > 65536 then")],
+         test=(ELFTESTS, "elf_phnum")),
+    dict(id="elf-phnum-zero",
+         what="File.staticErrors: an executable with no program headers is accepted",
+         file=ELF,
+         hunks=[("  if f.header.phnum == 0 then throw", "  if false then throw")],
+         test=(ELFTESTS, "elf_phnum")),
+    dict(id="img-reloc-by-address",
+         what="relocProblems: only relocations whose section is allocated are read, so one naming another is lost",
+         file=IMGCHECK,
+         hunks=[("  (f.relocs.flatMap (·.relocs)).filterMap fun r =>",
+                 "  (f.relocs.flatMap fun rs => if ((f.sections[rs.target]?).map (·.alloc)).getD false then rs.relocs "
+                 "else []).filterMap fun r =>")],
+         test=(IMGTESTS, "reloc_by_address")),
+    dict(id="elf-bss-offset",
+         what="parseSegment: a segment with no file contents must have its offset inside the file",
+         file=ELF,
+         hunks=[("    if s.filesz > 0 && s.offset + s.filesz > b.size then", "    if s.offset + s.filesz > b.size then")],
+         test=(ELFTESTS, "seg_bss_offset")),
+    dict(id="elf-section-overlap",
+         what="File.sectionOverlapErrors: overlapping allocated sections are copied before the overlap is found",
+         file=ELF,
+         hunks=[("    if t.addr < s.addr + s.size then throw (.sectionsOverlap", "    if false then throw (.sectionsOverlap")],
+         test=(ELFTESTS, "elf_section_overlap")),
+    dict(id="dis-prefixes",
+         what="prefixesOk: objdump may print a prefix the model's instruction does not have",
+         file=DISASM,
+         hunks=[("    pfx.all (allowed.contains ·) && pfx.eraseDups.length", "    true && pfx.eraseDups.length")],
+         test=(IMGTESTS, "disasm_prefix")),
+    dict(id="dis-prefixes-twice",
+         what="prefixesOk: objdump may print an allowed prefix twice",
+         file=DISASM,
+         hunks=[("pfx.eraseDups.length == pfx.length &&", "true &&")],
+         test=(IMGTESTS, "prefixes_flags")),
+    dict(id="img-fetch-erased",
+         what="fetchOk: the empty data of an erased weak label at an export's address makes it unfetchable",
+         file=IMGCHECK,
+         hunks=[("| .byteArray arr => arr.isEmpty | _ => false) &&", "| .byteArray arr => arr.isEmpty && false | _ => false) &&")],
+         test=(IMGTESTS, "export_erased_alias")),
+    dict(id="img-loader-start",
+         what="loaderProblems: the loader-only check does not check the startup symbol",
+         file=IMGCHECK,
+         hunks=[("      startProblems f.definedSymbols f.header.entry start", "      []")],
+         test=(ELFTESTS, "loader_only")),
 ]
 
 def module_of(path):

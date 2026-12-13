@@ -29,7 +29,8 @@ other's output:
   operand: registers, immediates, memory operands, branch targets) is the
   model's instruction, as the asm library's `objdump` reader
   (`Encoding.checkText`, in its test suite, which reads `objdump`'s AT&T
-  text without our decoder) compares them.
+  text without our decoder) compares them, and it prints no prefix the
+  model's instruction lacks (`prefixesOk`).
 
 `expected` picks the branch form (near or short) whose encoding has the
 layout's size, as `LinkCheck.instrOk` does, so the three readings see the
@@ -132,6 +133,24 @@ def parseListing (listing : String) : List Row :=
       | some (a, bs, t) => (acc.1, acc.2.push { sec := acc.1, addr := a, bytes := bs, text := t })
       | none => acc) ("", #[])).2.toList
 
+/-- **The prefixes `objdump` prints are the model's instruction's**: each
+of `objdump`'s prefix words (`Encoding.prefixWords`) is one the
+instruction has (`lock`, `notrack`, `rep` or `repz` for its flags,
+`addr32` for a 32-bit address size), and none appears twice.
+`Encoding.checkText` compares `lock`, `notrack` and `rep` with the
+instruction's flags but lets the others through: a `data16` or `repnz`
+(`bnd`) prefix on a `ret` would pass, changing nothing the other checks
+see but the bytes (PR 18's third review). A `nop`, whose padding forms
+`objdump` prints with `data16` and `cs`, may have any. -/
+def prefixesOk (n : NormInstr Int) (pfx : List String) : Bool :=
+  match n.mnem with
+  | .nop _ => true
+  | _ =>
+    let allowed := (if n.lock then ["lock"] else []) ++ (if n.notrack then ["notrack"] else []) ++
+      (if n.rep then ["rep", "repz"] else []) ++ (if n.addr == .W32 then ["addr32"] else [])
+    pfx.all (allowed.contains ·) && pfx.eraseDups.length == pfx.length &&
+      !(pfx.contains "rep" && pfx.contains "repz")
+
 /-- **The independent disassembler on the image**: every instruction of
 our units' code where `objdump`'s listing (`listingArgs`) does not read
 the image's bytes as the model's instruction, with the reason. The row
@@ -140,7 +159,8 @@ holding it (`objdump` lists the executable sections that are not
 allocated too, and one of them may share an address with ours: PR 18's
 first review); there must be exactly one, its bytes must be the image's
 there (so `objdump` read the bytes the other checks read), of the
-layout's size, and its text the model's instruction. -/
+layout's size, and its text the model's instruction, with no prefix the
+instruction does not have (`prefixesOk`). -/
 def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × String) :=
   let rows := parseListing listing
   let insns : Std.HashMap Nat (List Row) := rows.foldl (fun m r => m.insert r.addr (r :: m.getD r.addr [])) {}
@@ -153,9 +173,12 @@ def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × S
       -- The image's `n` bytes there: so also the layout's length.
       if some r.bytes != bytesOf R.codeByte a n then
         some (a, s!"objdump reads the bytes {reprStr r.bytes} ('{r.text}'), not the image's {n} bytes there")
-      else match Encoding.checkText r.text want [] [] [] a r.bytes.length n false with
-        | .ok () => none
-        | .error e => some (a, s!"objdump reads '{r.text}': {e}")
+      else match Encoding.checkText r.text want [] [] [] a r.bytes.length n false, Encoding.parseInsn r.text with
+        | .error e, _ => some (a, s!"objdump reads '{r.text}': {e}")
+        | .ok (), some (pfx, _, _) =>
+          if prefixesOk want pfx then none
+          else some (a, s!"objdump reads '{r.text}': prefixes {pfx}, which the model's instruction does not have")
+        | .ok (), none => some (a, s!"objdump reads '{r.text}': cannot parse it")
     | rs, _ => some (a, s!"objdump lists {rs.length} instructions here in section {sec.getD "?"}")
 
 end VerifiedCC.Target.Disasm

@@ -21,6 +21,10 @@ linked file against the model of the units (`ImageCheck.checkFile`).
   by the local label `aux_data` (not by `tally`: a weak definition that
   loses to a strong foreign `tally` leaves the winner's symbol under that
   name, `ImageCheck.place`);
+* `weakCall`: `wcall` calls `wfn`, a weak function of the unit: when a
+  strong foreign `wfn` wins, the call needs `wfn`'s contract; and its weak
+  alias `walias`, when a foreign `walias` wins, is erased at `wcall`'s
+  address, which stays fetchable (PR 18's third review);
 * `demoPlt`: `demo` with `call helper@PLT` for `call helper`, a
   relocation modifier the linked model rejects (`LinkError.modifier`:
   no PLT in milestone 3), though `ld -static` links it to the same bytes.
@@ -71,7 +75,19 @@ def demoPlt : CompiledUnit :=
     pieces := demo.pieces.map fun p =>
       { p with dirs := p.dirs.map fun d => if d.directive == .instr (callTo "helper") then ⟨.instr (callPlt "helper"), 5⟩ else d } }
 
+/-- `wcall` calls `wfn`, a weak function of the same unit, whose piece is
+placed by the local label `wcall_wfn`; `walias` is a weak alias of
+`wcall` (PR 18's third review). -/
+def weakCall : CompiledUnit where
+  name := "weakCall"
+  pieces := [
+    { kind := .text, dirs := [⟨.label "wcall", 0⟩, ⟨.label "walias", 0⟩, ⟨.instr (callTo "wfn"), 5⟩, ⟨.instr retI, 1⟩] },
+    { kind := .text, dirs := [⟨.label "wcall_wfn", 0⟩, ⟨.label "wfn", 0⟩, ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "wcall", size := 6 }, { name := "walias", size := 6, weak := true },
+    { name := "wfn", size := 1, weak := true }]
+
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
-def registry : List (String × CompiledUnit) := [("demo", demo), ("aux", aux), ("demoPlt", demoPlt)]
+def registry : List (String × CompiledUnit) :=
+  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall)]
 
 end VerifiedCC.Target.ImageUnits
