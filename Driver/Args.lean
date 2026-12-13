@@ -83,6 +83,9 @@ structure Options where
   /-- `-M` or `-MM` was given (dependency output instead of preprocessing). -/
   depsOnly : Bool := false
   verbose : Bool := false
+  /-- `-fsyntax-only`: check the C inputs (here: elaborate them and check
+  them against the current language slice) and produce no output. -/
+  syntaxOnly : Bool := false
   /-- Flags that change the host preprocessor's predefined macros or its
   diagnostics (`-O…`, `-fpie`/`-fno-pie`, `-W…`, `-w`, `-pedantic…`),
   forwarded to every preprocessing step. -/
@@ -201,6 +204,7 @@ where
     else if a.startsWith "-x" && a.length > 2 then do
       let l ← langOfX (dropS a 2); go rest o l
     else if a == "-v" then next { o with verbose := true }
+    else if a == "-fsyntax-only" then next { o with syntaxOnly := true }
     else if a == "--version" then next { o with queries := o.queries.push .version }
     else if a == "-dumpversion" then next { o with queries := o.queries.push .dumpversion }
     else if a == "-dumpmachine" then next { o with queries := o.queries.push .dumpmachine }

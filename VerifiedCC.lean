@@ -42,3 +42,4 @@ import VerifiedCC.Spike.FlatExamples
 import VerifiedCC.Spike.CodegenProof.Exhaustion
 import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
+import VerifiedCC.Frontend.Slice1

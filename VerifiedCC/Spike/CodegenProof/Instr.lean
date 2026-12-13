@@ -173,7 +173,7 @@ theorem wp_load8 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp : I.canExe
     (hn : WpF I s.dmem F Q (next (s.setReg (.low R .W64) (Mem.ofBytes bs)))) :
     WpF I s.dmem F Q (Directive.interp (i64 (.mov (.reg (.low R .W64)) (.mem (Ad B off)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   refine (wp_read _ _ ?_ _).mpr ?_
@@ -190,7 +190,7 @@ theorem wp_load8_none {R B : Reg64} {off : Nat} (hp : I.canExec p)
     (hf : F (.noRead (accSpan (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 8))) :
     WpF I s.dmem F Q (Directive.interp (i64 (.mov (.reg (.low R .W64)) (.mem (Ad B off)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   exact wp_read_none _ _ (readBytes_ofNat_none hr hA) htop hf _
@@ -201,7 +201,7 @@ theorem wp_store8 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hp : I.canE
     (hn : WpF I s.dmem F Q (next { s with dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 8 (s.regs.get64 R).toInt })) :
     WpF I s.dmem F Q (Directive.interp (i64 (.mov (.mem (Ad B off)) (.reg (.low R .W64)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.store, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   refine (wp_write _ _ ?_ _).mpr ?_
@@ -215,7 +215,7 @@ theorem wp_store8_none {R B : Reg64} {off : Nat} (hp : I.canExec p)
     (hf : F (.noWrite (accSpan (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 8))) :
     WpF I s.dmem F Q (Directive.interp (i64 (.mov (.mem (Ad B off)) (.reg (.low R .W64)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.store, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   exact wp_write_none _ _ (readBytes_ofNat_none hr hA) htop hf _
@@ -226,7 +226,7 @@ theorem wp_load1 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp : I.canExe
     (hn : WpF I s.dmem F Q (next (s.setReg (.low R .W64) ((bs.headD 0).zeroExtend 64)))) :
     WpF I s.dmem F Q (Directive.interp (i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.mem (Ad B off)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   refine (wp_read _ _ ?_ _).mpr ?_
@@ -242,7 +242,7 @@ theorem wp_load1_none {R B : Reg64} {off : Nat} (hp : I.canExec p)
     (hf : F (.noRead (accSpan (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 1))) :
     WpF I s.dmem F Q (Directive.interp (i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.mem (Ad B off)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   exact wp_read_none _ _ (readBytes_ofNat_none hr hA) htop hf _
@@ -253,7 +253,7 @@ theorem wp_store1 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hp : I.canE
     (hn : WpF I s.dmem F Q (next { s with dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 1 ((s.regs.get64 R).truncate 8).toInt })) :
     WpF I s.dmem F Q (Directive.interp (i64 (w := .W8) (.mov (.mem (Ad B off)) (.reg (.low R .W8)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.store, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   refine (wp_write _ _ ?_ _).mpr ?_
@@ -267,7 +267,7 @@ theorem wp_store1_none {R B : Reg64} {off : Nat} (hp : I.canExec p)
     (hf : F (.noWrite (accSpan (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 1))) :
     WpF I s.dmem F Q (Directive.interp (i64 (w := .W8) (.mov (.mem (Ad B off)) (.reg (.low R .W8)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.store, MachineData.set, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.store, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   exact wp_write_none _ _ (readBytes_ofNat_none hr hA) htop hf _
@@ -278,7 +278,7 @@ theorem wp_probe (hp : I.canExec p) {bs : List (BitVec 8)}
     (hn : ∀ st, WpF I s.dmem F Q (next { s with status := st })) :
     WpF I s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (atRsp 0)) (.imm (.int64 0)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, AddrExpr.interp, atRsp_eq, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, atRsp_eq, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   refine (wp_read _ _ ?_ _).mpr ?_
@@ -292,7 +292,7 @@ theorem wp_probe_none (hp : I.canExec p)
     (hf : F (.noRead (accSpan (s.regs.get64 .rsp) 1))) :
     WpF I s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (atRsp 0)) (.imm (.int64 0)))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, AddrExpr.interp, atRsp_eq, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, atRsp_eq, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   simp only [Nat.add_zero, BitVec.ofNat_toNat, BitVec.setWidth_eq]
@@ -416,7 +416,7 @@ theorem wp_jcc {cc : CondCode} {l : String} (hp : I.canExec p)
 
 /-- `jmp l`. -/
 theorem wp_jmp {l : String} (hp : I.canExec p) (hn : WpF I s.dmem F Q (jmp (Kraken.label! l) s)) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.jmp (relTo l))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.jmp (relTo l) false)) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, relTo, RelRegOrMem.interp,
     ConstExpr.interp!]
   refine ⟨hp, ?_⟩
@@ -426,7 +426,7 @@ theorem wp_jmp {l : String} (hp : I.canExec p) (hn : WpF I s.dmem F Q (jmp (Krak
 theorem wp_call {l : String} {old : List (BitVec 8)} (hp : I.canExec p)
     (hr : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp - 8).toNat 8 = some old)
     (hn : WpF I s.dmem F Q (jmp (Kraken.label! l) { s with regs := s.regs.set64 .rsp (s.regs.get64 .rsp - 8), dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 (s.regs.get64 .rsp - 8).toNat) 8 p.upper.toBitVec.toInt })) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (relTo l))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (relTo l) false)) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, relTo, RelRegOrMem.interp,
     ConstExpr.interp!, MachineData.store]
   refine ⟨hp, ?_⟩
@@ -441,7 +441,7 @@ theorem wp_call_none {l : String} (hp : I.canExec p)
     (hr : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp - 8).toNat 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
     (hf : F (.noWrite (accSpan (s.regs.get64 .rsp - 8) 8))) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (relTo l))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (relTo l) false)) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, relTo, RelRegOrMem.interp,
     ConstExpr.interp!, MachineData.store]
   refine ⟨hp, ?_⟩

@@ -1,0 +1,499 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanCFrontend.Ast.Program
+
+/-!
+# Frontend intake: the first slice
+
+The first language slice (PLAN.md, milestone 3) is `int`, pointers,
+functions, `if`/`while`, globals and calls to external functions. This
+module decides whether an elaborated translation unit of
+`lean-c-frontend` (`LeanCFrontend.Ast.Program`, `docs/AST.md` of that
+repository) lies in the slice, and otherwise says precisely why not.
+
+The adapter is kept thin on purpose: the frontend's AST is not yet stable,
+so this module only inspects it and builds nothing of its own beyond the
+slice's types (`Ty`). `check` is a total, structurally recursive function,
+and `InSlice1` is its decidable predicate: it is one of the named source
+predicates of the totality theorem (PLAN.md, *The correctness theorems*),
+and it can be checked independently of the compiler.
+
+## The slice
+
+* **Types.** `int`, and pointers to slice types (`int *`, `int **`, ...),
+  all unqualified. Objects (globals and locals) may also be
+  one-dimensional arrays of a fixed, positive number of elements of a
+  slice type, as in the shared two-unit fixture's `int table[4]`.
+  Function types are prototyped, not variadic, take slice types and
+  return a slice type or `void`. Nothing else: no other integer type, no
+  `void *`, no multidimensional arrays or pointers to arrays, no
+  structures, unions, enums, floating types or function pointers, and no
+  `const`, `volatile` or `restrict`.
+* **Globals.** Objects of slice object type with their natural alignment, any
+  linkage and definition status, without thread storage and without symbol
+  attributes (`section`, `alias`, `weak`, `visibility`, `used`). Their
+  flattened initialisers consist of zero runs, 4- and 8-byte integers and
+  addresses.
+* **Functions.** Declared or defined with a slice function type, without
+  symbol attributes and not `_Noreturn`. A definition is external or
+  internal (not an inline definition only, which emits no symbol), not in
+  the K&R style, and its parameters and locals have slice types and their
+  natural alignment.
+* **Statements.** Expression statements, initialisations of locals
+  (stores and zero initialisation, of the whole object or of an array
+  element), blocks, `if`,
+  `while`, `return` and the null statement. Not `do`, `for`, `switch`,
+  labels, `goto`, `break` or `continue`.
+* **Expressions.** Locals and globals; `int` constants; lvalue
+  conversion, array-to-pointer decay, null pointer constants, `(void)`
+  casts and conversions
+  between identical slice types (the frontend writes `x += 2` on an `int`
+  with `int`-to-`int` conversions); the `int` operators (all arithmetic,
+  bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
+  comparison, pointer plus or minus an integer, `&&`, `||`, `?:`, the
+  comma operator, `*` and `&`, simple and compound assignment, `++` and
+  `--` on `int` and on pointers; and direct calls of a named function
+  (the callee is the decayed designator of a function the unit declares).
+  Not: floating, string or compound literals, member access, pointer
+  subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
+  conversion to `_Bool`, builtins, `va_arg` or statement expressions.
+
+Only what the unit defines, and the declarations it uses, must be in the
+slice: an unused declaration from a header (`printf`, say) is ignored.
+-/
+
+namespace VerifiedCC.Frontend.Slice1
+
+open LeanCFrontend LeanCFrontend.Ast
+
+/-! ## Diagnostics -/
+
+/-- Why a translation unit is outside the slice. `id` is a stable
+identifier (tests match it, never the text). -/
+structure Rejection where
+  id : String
+  message : String
+  loc : Option SrcPos := none
+  deriving Repr, BEq, DecidableEq
+
+/-- `file:line:col: error: message [id]`, the frontend's format. -/
+def Rejection.render (r : Rejection) : String :=
+  let at_ := match r.loc with
+    | some p => toString p ++ ": "
+    | none => ""
+  s!"{at_}error: {r.message} [{r.id}]"
+
+/-- The result of checking part of a program: rejections, and the global
+symbols it refers to (whose declarations must then be in the slice too). -/
+structure Result where
+  rejections : Array Rejection := #[]
+  refs : Array String := #[]
+
+instance : Append Result := ⟨fun a b => ⟨a.rejections ++ b.rejections, a.refs ++ b.refs⟩⟩
+
+def ok : Result := {}
+
+def reject (id : String) (loc : SrcPos) (msg : String) : Result :=
+  { rejections := #[{ id, message := msg, loc := some loc }] }
+
+def refer (sym : String) : Result := { refs := #[sym] }
+
+/-! ## Types -/
+
+/-- The slice's object types. -/
+inductive Ty where
+  | int
+  | ptr (t : Ty)
+  deriving DecidableEq, Repr
+
+/-- Size, and alignment, in bytes on x86-64. -/
+def Ty.size : Ty → Nat
+  | .int => 4
+  | .ptr _ => 8
+
+def IntKind.show : IntKind → String
+  | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
+  | .short => "short" | .ushort => "unsigned short" | .int => "int" | .uint => "unsigned int"
+  | .long => "long" | .ulong => "unsigned long" | .llong => "long long"
+  | .ullong => "unsigned long long"
+
+def Quals.show (q : Quals) : String :=
+  (if q.const then "const " else "") ++ (if q.volatile then "volatile " else "") ++
+    (if q.restrict then "restrict " else "")
+
+mutual
+/-- A type, spelt for diagnostics (in the order the parts are read, so
+`int *const` is `const pointer to int`). -/
+def CType.show : CType → String
+  | .void => "void"
+  | .int k => IntKind.show k
+  | .enum _ => "an enumerated type"
+  | .float .float => "float"
+  | .float .double => "double"
+  | .float _ => "long double"
+  | .pointer q => "pointer to " ++ QualType.show q
+  | .array q _ => "array of " ++ QualType.show q
+  | .function _ => "a function type"
+  | .composite _ => "a structure or union type"
+  | .nullptr => "nullptr_t"
+
+def QualType.show : QualType → String
+  | .mk t q _ => Quals.show q ++ CType.show t
+end
+
+mutual
+/-- The slice type of an unqualified `CType`, if it has one. -/
+def CType.slice? : CType → Option Ty
+  | .int .int => some .int
+  | .pointer q => (QualType.slice? q).map .ptr
+  | _ => none
+
+/-- The slice type of a qualified type: unqualified, and a slice type. -/
+def QualType.slice? : QualType → Option Ty
+  | .mk t q _ => if q.isNone then CType.slice? t else none
+end
+
+/-- The object types of the slice: a slice type, or a one-dimensional
+array of a positive, fixed number of elements of a slice type (the
+frontend keeps an array's qualifiers on its element type). The result is
+the element type and the number of elements (`1` for a scalar). -/
+def QualType.object? : QualType → Option (Ty × Nat)
+  | .mk (.array e (.fixed n)) q _ =>
+    if q.isNone && n > 0 then (QualType.slice? e).map (·, n) else none
+  | t => (QualType.slice? t).map (·, 1)
+
+/-- The type is `void`, unqualified. -/
+def isVoidTy : QualType → Bool
+  | .mk .void q _ => q.isNone
+  | _ => false
+
+/-- Check that `q` is a slice type, for `what`. -/
+def checkTy (loc : SrcPos) (what : String) (q : QualType) : Result :=
+  match QualType.slice? q with
+  | some _ => ok
+  | none => reject "slice1.type" loc
+      s!"{what} has type '{QualType.show q}', outside the first slice (only int and pointers to slice types, unqualified)"
+
+/-- Check that `q` is an object type of the slice, for `what`. -/
+def checkObjTy (loc : SrcPos) (what : String) (q : QualType) : Result :=
+  match QualType.object? q with
+  | some _ => ok
+  | none => reject "slice1.type" loc
+      s!"{what} has type '{QualType.show q}', outside the first slice (only int, pointers to slice types and one-dimensional arrays of them, unqualified)"
+
+/-- Check a function type: prototyped, not variadic, slice parameters and
+a slice or `void` result. -/
+def checkFunType (loc : SrcPos) (name : String) (f : FunType) : Result :=
+  (if f.prototyped then ok else
+    reject "slice1.function" loc s!"function '{name}' has no prototype; the first slice needs prototypes") ++
+  (if f.variadic then
+    reject "slice1.function" loc s!"function '{name}' is variadic; varargs are a later slice" else ok) ++
+  (if isVoidTy f.ret then ok else checkTy loc s!"the result of '{name}'" f.ret) ++
+  f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q) ok
+
+/-! ## Expressions and statements -/
+
+/-- The conversions between identical slice types (`int` to `int`, or a
+pointer type to itself): value-preserving no-ops. -/
+def identityConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some a, some b => a == b
+  | _, _ => false
+
+def ConvKind.show : ConvKind → String
+  | .intPromotion => "integer promotion" | .usualArith => "usual arithmetic conversion"
+  | .lvalue => "lvalue conversion" | .arrayDecay => "array-to-pointer decay"
+  | .functionDecay => "function-to-pointer decay" | .toBool => "conversion to _Bool"
+  | .nullToPointer => "null pointer constant" | .pointerToInt => "pointer-to-integer conversion"
+  | .intToPointer => "integer-to-pointer conversion"
+  | .pointerToPointer => "conversion between different pointer types"
+  | .defaultArgPromotion => "default argument promotion" | .assign => "conversion as if by assignment"
+  | .cast => "cast" | .toVoid => "cast to void"
+
+/-- The arithmetic of the slice: 32-bit signed (`int`). -/
+def intKind : ArithKind → Bool
+  | .signed 32 => true
+  | _ => false
+
+def cmpKind : CmpKind → Bool
+  | .signed 32 | .pointer => true
+  | _ => false
+
+/-- The conversion kinds of a compound assignment on `int` (computed in
+`int`), all of which are then `int`-to-`int`. -/
+def convOk : ConvKind → Bool
+  | .intPromotion | .usualArith | .assign | .cast => true
+  | _ => false
+
+/-- What an expression node is, for diagnostics. -/
+def ExprNode.what : ExprNode → String
+  | .var _ => "a variable" | .intConst _ => "an integer constant"
+  | .floatConst _ => "a floating constant" | .stringLit _ => "a string literal"
+  | .conv k _ => s!"the {ConvKind.show k}" | .unary _ _ _ => "a unary operator" | .logNot _ => "'!'"
+  | .arith _ _ _ _ => "an arithmetic operator" | .cmp _ _ _ _ => "a comparison"
+  | .ptrAdd _ _ _ _ => "pointer arithmetic" | .ptrDiff _ _ _ => "pointer subtraction"
+  | .logAnd _ _ => "'&&'" | .logOr _ _ => "'||'" | .cond _ _ _ => "'?:'" | .comma _ _ => "','"
+  | .deref _ => "'*'" | .addrOf _ => "'&'" | .member _ _ _ => "member access"
+  | .bitField _ _ _ => "a bit-field access" | .assign _ _ => "an assignment"
+  | .compoundAssign .. => "a compound assignment" | .ptrCompoundAssign .. => "a compound assignment"
+  | .incDec .. => "'++' or '--'" | .ptrIncDec .. => "'++' or '--'" | .call _ _ _ => "a call"
+  | .builtin _ _ => "a builtin" | .vaArg _ => "va_arg" | .compoundLit _ _ => "a compound literal"
+  | .stmtExpr _ _ _ => "a statement expression"
+
+/-- The conversions of the slice, to type `dst`: lvalue conversion, null
+pointer constants, casts to `void`, and conversions between identical
+slice types. A function designator decays only as a callee
+(`checkCallee`), so its decay is rejected here. -/
+def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) : Result :=
+  match k with
+  | .lvalue | .nullToPointer | .toVoid => ok
+  | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion | .pointerToPointer =>
+    if identityConv src dst then ok else
+      reject "slice1.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the first slice (only conversions between identical slice types)"
+  | .arrayDecay =>
+    -- The operand is a variable of array type (`checkExpr` checks it), and
+    -- the result a pointer to its element.
+    match QualType.object?  src, QualType.slice? dst with
+    | some (e, _), some (.ptr e') => if e == e' then ok else
+        reject "slice1.conv" loc "an array-to-pointer decay to another type"
+    | _, _ => reject "slice1.conv" loc
+        s!"an array-to-pointer decay of '{QualType.show src}' is outside the first slice"
+  | .functionDecay | .toBool | .pointerToInt | .intToPointer =>
+    reject "slice1.conv" loc s!"a {ConvKind.show k} is outside the first slice"
+
+/-- The expression forms outside the slice whatever their operands, with
+the reason. A string literal is reported as such also under its decay. -/
+def ExprNode.forbidden? : ExprNode → Option String
+  | .floatConst _ => some "floating constants are outside the first slice"
+  | .stringLit _ | .conv .arrayDecay (.mk (.stringLit _) _ _ _) =>
+    some "string literals are outside the first slice"
+  | .ptrDiff _ _ _ => some "pointer subtraction (of type ptrdiff_t) is outside the first slice"
+  | .member _ _ _ | .bitField _ _ _ => some "structure and union members are outside the first slice"
+  | .builtin _ _ => some "builtins are outside the first slice"
+  | .vaArg _ => some "va_arg is outside the first slice"
+  | .compoundLit _ _ => some "compound literals are outside the first slice"
+  | .stmtExpr _ _ _ => some "statement expressions are outside the first slice"
+  | _ => none
+
+mutual
+/-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
+its type is a slice type or `void` (or, for a variable, an object type of
+the slice), and its operands are in the slice. An expression of a form or
+type outside the slice is reported once, without its operands. -/
+def checkExpr : Expr → Result
+  | .mk node ty _ loc =>
+    match ExprNode.forbidden? node with
+    | some msg => reject "slice1.expr" loc msg
+    | none =>
+      match node with
+      | .var _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      | _ =>
+        if isVoidTy ty || (QualType.slice? ty).isSome then checkNode loc ty node
+        else checkTy loc (ExprNode.what node) ty
+
+def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
+  | .var (.local _) => ok
+  | .var (.global s) => refer s
+  | .intConst _ => ok
+  | .conv k e => checkConv loc k e.ty ty ++ checkExpr e
+  | .unary _ k e =>
+    (if intKind k then ok else reject "slice1.expr" loc "a unary operator outside int arithmetic") ++
+      checkExpr e
+  | .logNot e => checkExpr e
+  | .arith _ k a b =>
+    (if intKind k then ok else reject "slice1.expr" loc "an arithmetic operator outside int arithmetic") ++
+      checkExpr a ++ checkExpr b
+  | .cmp _ k a b =>
+    (if cmpKind k then ok else reject "slice1.expr" loc "a comparison outside int and pointer comparison") ++
+      checkExpr a ++ checkExpr b
+  | .ptrAdd p i _ _ => checkExpr p ++ checkExpr i
+  | .logAnd a b | .logOr a b | .comma a b | .assign a b => checkExpr a ++ checkExpr b
+  | .cond c a b => checkExpr c ++ checkExpr a ++ checkExpr b
+  | .deref e | .addrOf e => checkExpr e
+  | .compoundAssign _ k a b ct c₁ c₂ =>
+    (if intKind k && (QualType.slice? ct == some .int) && convOk c₁ && convOk c₂ then ok else
+      reject "slice1.expr" loc "a compound assignment outside int arithmetic") ++
+      checkExpr a ++ checkExpr b
+  | .ptrCompoundAssign a i _ _ => checkExpr a ++ checkExpr i
+  | .incDec _ _ a k ct =>
+    (if intKind k && QualType.slice? ct == some .int then ok else
+      reject "slice1.expr" loc "'++' or '--' outside int arithmetic") ++ checkExpr a
+  | .ptrIncDec _ _ a _ => checkExpr a
+  | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
+  -- Rejected by `checkExpr` (`ExprNode.forbidden?`).
+  | .floatConst _ | .stringLit _ | .ptrDiff _ _ _ | .member _ _ _ | .bitField _ _ _
+  | .builtin _ _ | .vaArg _ | .compoundLit _ _ | .stmtExpr _ _ _ => ok
+
+/-- The callee of a call: the decayed designator of a named function,
+called through a function type of the slice. -/
+def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) : Result :=
+  match fn with
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => refer f ++ checkFunType loc f fty
+  | _ => reject "slice1.expr" loc "only direct calls of a named function are in the first slice"
+
+def checkArgs : Array Expr → Result
+  | ⟨es⟩ => checkExprList es
+
+def checkExprList : List Expr → Result
+  | [] => ok
+  | e :: es => checkExpr e ++ checkExprList es
+end
+
+/-! ## Statements -/
+
+/-- The subobjects the slice initialises: the whole object, or an element
+of an array. -/
+def pathOk : Array SubobjectStep → Bool
+  | #[] | #[.element _] => true
+  | _ => false
+
+/-- An initialisation step of a local: a store into, or the zero
+initialisation of, the whole object or an element of an array. -/
+def checkInitStep (loc : SrcPos) : InitStep → Result
+  | .store path v =>
+    (if pathOk path then ok else
+      reject "slice1.init" v.loc "an initialiser of this subobject is outside the first slice") ++
+      checkExpr v
+  | .zero path =>
+    if pathOk path then ok else
+      reject "slice1.init" loc "an initialiser of this subobject is outside the first slice"
+  | .string _ _ _ => reject "slice1.init" loc "string initialisers are outside the first slice"
+
+/-- The position of a statement's first expression, if it has one at its
+top: the best position for a rejection of the statement, or of the
+statements that follow it, which carry none of their own. -/
+def Stmt.loc? : Stmt → Option SrcPos
+  | .expr e | .ite e _ _ | .while e _ | .doWhile _ e | .switch e _ | .ret (some e) => some e.loc
+  | .for (some e) _ _ => some e.loc
+  | .init _ steps => match (steps[0]? : Option InitStep) with
+    | some (.store _ v) => some v.loc
+    | _ => none
+  | _ => none
+
+mutual
+/-- Check a statement; `loc` is the position of the closest statement
+before it that has one. -/
+def checkStmt (loc : SrcPos) : Stmt → Result
+  | .expr e => checkExpr e
+  | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep loc st) ok
+  | .block _ body => checkStmts loc body
+  | .ite c t e => checkExpr c ++ checkStmt c.loc t ++ checkStmt c.loc e
+  | .while c b => checkExpr c ++ checkStmt c.loc b
+  | .ret (some e) => checkExpr e
+  | .ret none | .null => ok
+  | .doWhile _ c => reject "slice1.stmt" c.loc "do statements are outside the first slice"
+  | .for _ _ _ => reject "slice1.stmt" loc "for statements are outside the first slice"
+  | .switch e _ => reject "slice1.stmt" e.loc "switch statements are a later slice"
+  | .case _ _ _ | .default _ => reject "slice1.stmt" loc "case labels are a later slice"
+  | .label n _ => reject "slice1.stmt" loc s!"the label '{n}' is outside the first slice (labels and goto are a later slice)"
+  | .goto n => reject "slice1.stmt" loc s!"'goto {n}' is outside the first slice (labels and goto are a later slice)"
+  | .break => reject "slice1.stmt" loc "break statements are outside the first slice"
+  | .continue => reject "slice1.stmt" loc "continue statements are outside the first slice"
+
+def checkStmts (loc : SrcPos) : Array Stmt → Result
+  | ⟨ss⟩ => checkStmtList loc ss
+
+def checkStmtList (loc : SrcPos) : List Stmt → Result
+  | [] => ok
+  | st :: ss =>
+    let loc' := (Stmt.loc? st).getD loc
+    checkStmt loc' st ++ checkStmtList loc' ss
+end
+
+/-! ## Declarations -/
+
+/-- An object has the alignment of its element type, or, for an array of
+at least 16 bytes, 16 (which GCC gives such arrays, and so does the
+frontend, System V AMD64 ABI §3.1.2): no `_Alignas` or `aligned` beyond
+it. -/
+def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) : Result :=
+  match QualType.object? q with
+  | some (t, n) =>
+    if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
+      reject "slice1.align" loc s!"{what} has alignment {align}; explicit alignment is outside the first slice"
+  | none => ok
+
+def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
+  if a == {} then ok else
+    reject "slice1.attribute" loc
+      s!"{what} has symbol attributes (section, alias, weak, visibility or used), outside the first slice"
+
+/-- The data items of the slice's static initialisers. -/
+def DataItem.inSlice : DataItem → Bool
+  | .zeros _ | .addr _ _ => true
+  | .int w _ => w == 4 || w == 8
+  | .float32 _ | .float64 _ => false
+
+def DataItem.refs : DataItem → Result
+  | .addr s _ => refer s
+  | _ => ok
+
+def checkGlobal (g : GlobalVar) : Result :=
+  let what := s!"the global '{g.name}'"
+  checkObjTy g.loc what g.type ++ checkAlign g.loc what g.type g.align ++ checkAttrs g.loc what g.attrs ++
+  (if g.threadLocal then
+    reject "slice1.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
+  (match g.init with
+    | none => ok
+    | some i =>
+      (if i.flat.all DataItem.inSlice then ok else
+        reject "slice1.init" g.loc s!"the initialiser of {what} is outside the first slice") ++
+      i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
+
+def checkLocal (fn : String) (v : LocalVar) : Result :=
+  let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
+  checkObjTy v.loc what v.type ++ checkAlign v.loc what v.type v.align
+
+def checkFunction (f : FunctionDecl) : Result :=
+  let what := s!"the function '{f.name}'"
+  checkFunType f.loc f.name f.type ++ checkAttrs f.loc what f.attrs ++
+  (if f.noreturn then reject "slice1.function" f.loc s!"{what} is _Noreturn, outside the first slice" else ok) ++
+  (if f.definition == .inlineOnly then
+    reject "slice1.function" f.loc
+      s!"{what} has an inline definition only (no symbol is emitted for it), outside the first slice"
+   else ok) ++
+  match f.body with
+  | none => ok
+  | some b =>
+    (if b.knr then reject "slice1.function" f.loc s!"{what} has a K&R definition, outside the first slice"
+     else ok) ++
+    b.params.foldl (fun acc p => acc ++ checkLocal f.name p.var ++
+      -- They differ only in a K&R definition, rejected above.
+      (if QualType.slice? p.incoming == QualType.slice? p.var.type then ok else
+        reject "slice1.function" p.var.loc s!"a parameter of {what} is passed with another type")) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkLocal f.name v) ok ++
+    checkStmt f.loc b.body
+
+/-! ## Programs -/
+
+/-- The target the slice is compiled for, by the frontend's name. -/
+def targetName : String := "x86_64-linux"
+
+/-- Every reason the translation unit is outside the first slice, in the
+order of the unit's globals and functions. Definitions are checked whole;
+a declaration only when the unit refers to it. -/
+def check (p : Program) : Array Rejection :=
+  let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
+  let tgt : Result := if p.target == targetName then ok else
+    { rejections := #[{ id := "slice1.target", message := tgtMsg }] }
+  let defs : Result :=
+    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g) ok ++
+    p.functions.foldl (fun acc f =>
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction f else acc) ok
+  let used (s : String) : Bool := defs.refs.contains s
+  let decls : Result :=
+    p.globals.foldl (fun acc g =>
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal g else acc) ok ++
+    p.functions.foldl (fun acc f =>
+      if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f else acc) ok
+  tgt.rejections ++ defs.rejections ++ decls.rejections
+
+/-- **The first slice**, as a source predicate: `check` finds nothing. -/
+def InSlice1 (p : Program) : Prop := (check p).isEmpty = true
+
+instance (p : Program) : Decidable (InSlice1 p) := inferInstanceAs (Decidable (_ = true))
+
+end VerifiedCC.Frontend.Slice1

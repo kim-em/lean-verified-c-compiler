@@ -714,3 +714,23 @@ image), and `highCode_not_loaded` with the goal `False` (the code bound
 |---|---|---|---|---|
 | `tgt-loaded-labels` | X64 | `LabelsResolve`: only labels of external functions need resolve, so an image whose `jcc` targets a missing internal label is loaded and a taken jump continues at Kraken's opaque `unresolvedLabel` (the semantics before review 25) | TargetTests `missJcc_not_loaded` | CodegenProof/Compile (`labels_of_compile`) |
 | `tgt-loaded-canonical` | X64 | `Canonical`: the code, the stack and the mapped bytes need only lie below `2 ^ 64`, so an image whose code is at the non-canonical `2 ^ 47` is loaded (the semantics before review 25) | TargetTests `highCode_not_loaded` | Target/Loaded (`Loaded.canonical_star`) |
+
+### Kraken `b20d114`
+
+Moving Kraken to `b20d114` changed the text, not the meaning, of eleven
+target mutations: `Instr.regular` has a `lock` flag and `call`/`jmp` a
+`notrack` flag (extra `_` in the patterns), `OnStack` also requires no
+segment override (`a.seg = none`), and the bit tests `bt`, `bts` and
+`btr` share `btc`'s entries in `Operation.memOperands` and
+`Operation.offsetReg`. The hunks of `x64-onstack`, `tgt-onstack-movzx`,
+`tgt-idx-syntactic`, `x64-call-explicit`, `x64-ret-implicit`,
+`x64-pop-addr`, `x64-push-addr`, `x64-callmem-stack`, `x64-jmpmem-stack`,
+`tgt-btc-stack` and `tgt-btc-none` follow the new text; `tgt-btc-stack`
+and `tgt-btc-none` still change `btc` alone.
+
+Two mutations cover what the move added to the target semantics:
+
+| id | file | mutation | caught by | also |
+|---|---|---|---|---|
+| `tgt-onstack-seg` | X64 | `OnStack`: the segment override is ignored, so `add fs:[rsp], rax` counts as a stack access | TargetTests `b20d114_stackInstr` | |
+| `tgt-bt-offset` | X64 | `Operation.offsetReg`: `bt [m], r` has no word offset, so `bt [rsp], rax` counts as a stack access whatever `rax` | TargetTests `b20d114_stackInstr` | |

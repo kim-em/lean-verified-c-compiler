@@ -22,8 +22,13 @@ review in PR #6, which waits for the human (it adds the draft
   arguments in order, response files, `--version`, `-dumpmachine`, …).
   It compiles the hand-built two-translation-unit fixture
   and the two integration-gate fixtures (`--fixture=two-unit/a`, `frontend-gate/a`, `asm-gate/a`, …, sources in `tests/fixtures/`) through an unverified
-  placeholder backend that prints GAS text; `.c` input is rejected until
-  `lean-c-frontend` is available.
+  placeholder backend that prints GAS text. `.c` input is elaborated by
+  `lean-c-frontend` and checked against the first slice; `-fsyntax-only`
+  reports acceptance or the precise rejections, and code generation for C
+  is not there yet.
+- *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
+  first-slice predicate `InSlice1` over `LeanCFrontend.Ast.Program`
+  (`check` lists every reason a unit is outside the slice).
 - *(pending)* The integration gates of `lean-c-frontend` and
   `lean-x86-64-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or
@@ -40,15 +45,17 @@ review in PR #6, which waits for the human (it adds the draft
 - Kraken: scalar SSE instructions (`addsd`, `mulsd`, `divsd`, GPR/XMM
   moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-x86-64-asm`
   milestone 3 (kim-em/lean-x86-64-asm#6), for floating point at the target
-  (the floats slice). The
-  branch itself is pinned and in use (commit `75260379`).
+  (the floats slice). Kraken is pinned at `b20d1148` (its `integration`
+  branch, which contains the `bump/v4.37.0-rc2` commit `75260379`), the
+  commit `lean-x86-64-asm` pins.
 - `lean-x86-float`: the C (Annex F) view of binary64 operations, in
   particular which NaN results `0.0 / 0.0` and NaN operands permit, and an
   evaluation function for constant folding (kim-em/lean-x86-float#6). Until
   then the spike's NaN-bits item uses a toy float model (`nanFM`) and is
   blocked on checking the folded NaN against the C view.
-- `lean-c-frontend`: elaborated AST and `WellTyped` (its milestones 5 and
-  6), for milestone 3.
+- `lean-c-frontend`: `WellTyped` and its checker (its milestones 5 and 6),
+  and its elaborator on `main`, for milestone 3. Until then this repository
+  pins its `m4-expr` branch (`d66eb89e`), at the human's request.
 - `lean-x86-64-asm`: frames and calls (its milestone 5,
   kim-em/lean-x86-64-asm#5), for milestone 3. Its milestones 3 and 4
   (instructions and encoding, program structure, code and link models) are

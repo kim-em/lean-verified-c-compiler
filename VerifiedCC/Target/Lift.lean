@@ -13,7 +13,7 @@ continues the tree. Kraken's own `Effects.All` grants every access and
 merges every fault. Here we keep them apart, because they mean different
 things for the compiler's theorem:
 
-* a fault the hardware raises (`#GP`, `#DE`, an access the address space
+* a fault the hardware raises (`#GP`, `#DE`, `#UD`, a halt, an access the address space
   does not permit, an unmapped address) is a *fault outcome*. Whether it is
   allowed is decided by the target semantics: only a guard-page probe is a
   permitted fault (PLAN.md, *Finite stack*); every other fault is reported
@@ -41,6 +41,10 @@ structure Perms where
 inductive Fault where
   | gpUnaligned (addr : BitVec 64) (w : Nat)
   | divide
+  /-- `#UD`: an invalid opcode (Kraken's `invalid_opcode`). -/
+  | invalidOpcode
+  /-- The processor halted (Kraken's `halt`). -/
+  | halt
   | unalignedSp (sp : BitVec 64)
   | noRead (span : Std.Rco AddressBound)
   | noWrite (span : Std.Rco AddressBound)
@@ -68,6 +72,8 @@ inductive Out {Data : Type} (P : Perms) : Effects Data → Outcome Data → Prop
   | gpUnaligned (addr : BitVec 64) (w : Nat) :
       Out P (.gp_unaligned addr w) (.fault (.gpUnaligned addr w))
   | divide : Out P .divide_error (.fault .divide)
+  | invalidOpcode : Out P .invalid_opcode (.fault .invalidOpcode)
+  | halt : Out P .halt (.fault .halt)
   | unalignedSp (sp : BitVec 64) : Out P (.unaligned_sp sp) (.fault (.unalignedSp sp))
   | nonmemLoad (dmem : DataMem) (addr : BitVec 64) (bits : Nat) (ret) :
       Out P (.nonmem_load dmem addr bits ret) (.fault (.unmappedLoad dmem addr bits))
@@ -92,6 +98,8 @@ theorem Out.exists {Data : Type} (P : Perms) : ∀ e : Effects Data, ∃ o, Out 
   | .unimplemented m => ⟨_, .unimplemented m⟩
   | .gp_unaligned a w => ⟨_, .gpUnaligned a w⟩
   | .divide_error => ⟨_, .divide⟩
+  | .invalid_opcode => ⟨_, .invalidOpcode⟩
+  | .halt => ⟨_, .halt⟩
   | .unaligned_sp sp => ⟨_, .unalignedSp sp⟩
   | .nonmem_load d a b r => ⟨_, .nonmemLoad d a b r⟩
   | .nonmem_store d a v r => ⟨_, .nonmemStore d a v r⟩
@@ -121,7 +129,7 @@ theorem Out.all_of {Data : Type} {post : MachineState Data → Prop} :
   intro e he o ho
   induction ho with
   | done s => intro s' h; cases h; simpa [Effects.All] using he
-  | unimplemented | gpUnaligned | divide | unalignedSp | nonmemLoad | nonmemStore
+  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | nonmemLoad | nonmemStore
   | readBad h | writeBad h | execBad h => intro _ h; cases h
   | undefined ret a _ ih => exact ih (by simp [Effects.All] at he; exact he a)
   | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih => exact ih (by simpa [Effects.All] using he)

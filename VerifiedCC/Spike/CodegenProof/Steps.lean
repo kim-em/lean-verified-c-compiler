@@ -218,7 +218,7 @@ theorem reach_probe (hG : Good I prog)
   exact wp_probe (hG.perm hk) hr (fun st => wpf_done (h st))
 
 /-- The probe is a stack access. -/
-theorem stackInstr_probe : StackInstr (.regular .W64 .W8 (.cmp (.mem (atRsp 0)) (.imm (.int64 0)))) := by
+theorem stackInstr_probe : StackInstr (.regular .W64 .W8 (.cmp (.mem (atRsp 0)) (.imm (.int64 0))) false) := by
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs, OnStack,
       RegOrMem.addrs, Operand.addrs, atRsp]
 

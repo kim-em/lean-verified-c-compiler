@@ -210,11 +210,11 @@ theorem guard_plain {k : Nat} (hk : k < 3) : ¬ Intercepted guardImage (guardCod
           rw [show guardCode.toExecutable.addrOf 0 = guardCode.toExecutable.addrOf 1 from
             (label_pc (prog := guardCode) (k := 0) (lb := "f") (by decide +kernel)).symm]
           exact fun e => addrOf_lt_ne (prog := guardCode) (by decide : 1 < 3)
-            (size_pos (prog := guardCode) (k := 1) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))))
+            (size_pos (prog := guardCode) (k := 1) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))) false)
               (by decide +kernel)) (by decide +kernel) (Option.some.inj e).symm)
-      · exact size_pos (prog := guardCode) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))))
+      · exact size_pos (prog := guardCode) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rbx 0))) false)
           (by decide +kernel)
-      · exact size_pos (prog := guardCode) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 0))))
+      · exact size_pos (prog := guardCode) (i := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 0))) false)
           (by decide +kernel)
     exact addrOf_lt_ne (prog := guardCode) (by omega : k < 3) hz (by show k < 5; omega) (Option.some.inj h').symm
   · cases hg
@@ -362,9 +362,9 @@ theorem wp_callMem_push_none {B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hp 
     (hs : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp - 8).toNat 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
     (hf : F (.noWrite (accSpan (s.regs.get64 .rsp - 8) 8))) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)) false)) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, RelRegOrMem.interp,
-    MachineData.load, MachineData.store, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.store, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   refine (wp_read _ _ ?_ _).mpr ?_
@@ -379,9 +379,9 @@ theorem wp_callMem_load_none {B : Reg64} {off : Nat} (hp : I.canExec p)
     (hr : Flat.readBytes (byte s.dmem) ((s.regs.get64 B).toNat + off) 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none) (hA : (s.regs.get64 B).toNat + off < 2 ^ 64)
     (hf : F (.noRead (accSpan (BitVec.ofNat 64 ((s.regs.get64 B).toNat + off)) 8))) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)) false)) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, RelRegOrMem.interp,
-    MachineData.load, MachineData.store, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.store, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _, addr_ofNat]
   exact wp_read_none _ _ (readBytes_ofNat_none hr hA) htop hf _
@@ -390,7 +390,7 @@ end
 
 /-- `call [rax]` and the `envRet` stub. -/
 def callMemCode : Code :=
-  [.label "f", i64 (w := .W64) (.call (.mem (Ad .rax 0))), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+  [.label "f", i64 (w := .W64) (.call (.mem (Ad .rax 0)) false), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
 
 instance callMemLayout : WellFormedLayout callMemCode where
   start := 0x1000
@@ -402,7 +402,7 @@ instance callMemLayout : WellFormedLayout callMemCode where
 /-- The address space of `guardImage`, with `callMemCode`. -/
 def callMemImage : Image := { guardImage with exe := callMemCode.toExecutable }
 
-theorem callMem_k1 : callMemCode[1]? = some (i64 (w := .W64) (.call (.mem (Ad .rax 0)))) := by decide +kernel
+theorem callMem_k1 : callMemCode[1]? = some (i64 (w := .W64) (.call (.mem (Ad .rax 0)) false)) := by decide +kernel
 
 theorem callMem_plain : ¬ Intercepted callMemImage (callMemCode.toExecutable.addrOf 1) := by
   rintro (h | ⟨g, n, hg, -⟩)
@@ -486,9 +486,9 @@ theorem wp_callMem_load_none_bv {B : Reg64} {off : Nat} (hp : I.canExec p)
     (hr : Flat.readBytes (byte s.dmem) (s.regs.get64 B + BitVec.ofNat 64 off).toNat 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
     (hf : F (.noRead (accSpan (s.regs.get64 B + BitVec.ofNat 64 off) 8))) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W64) (.call (.mem (Ad B off)) false)) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, RelRegOrMem.interp,
-    MachineData.load, MachineData.store, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.store, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [addr_eq _ _]
   exact wp_read_none _ _ hr htop hf _
@@ -497,7 +497,7 @@ end
 
 /-- `call [rsp - 8]` and the `envRet` stub. -/
 def callRspCode : Code :=
-  [.label "f", i64 (w := .W64) (.call (.mem (Ad .rsp (2 ^ 64 - 8)))), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+  [.label "f", i64 (w := .W64) (.call (.mem (Ad .rsp (2 ^ 64 - 8))) false), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
 
 instance callRspLayout : WellFormedLayout callRspCode where
   start := 0x1000
@@ -509,7 +509,7 @@ instance callRspLayout : WellFormedLayout callRspCode where
 /-- The address space of `guardImage`, with `callRspCode`. -/
 def callRspImage : Image := { guardImage with exe := callRspCode.toExecutable }
 
-theorem callRsp_k1 : callRspCode[1]? = some (i64 (w := .W64) (.call (.mem (Ad .rsp (2 ^ 64 - 8))))) := by
+theorem callRsp_k1 : callRspCode[1]? = some (i64 (w := .W64) (.call (.mem (Ad .rsp (2 ^ 64 - 8))) false)) := by
   decide +kernel
 
 theorem callRsp_plain : ¬ Intercepted callRspImage (callRspCode.toExecutable.addrOf 1) := by
@@ -568,9 +568,9 @@ theorem wp_callMem32_push_none {B : Reg64} {off A : Nat} {bs : List (BitVec 8)} 
     (hs : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp - 8).toNat 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
     (hf : F (.noWrite (accSpan (s.regs.get64 .rsp - 8) 8))) :
-    WpF I s.dmem F Q (Directive.interp (.instr (.regular .W32 .W64 (.call (.mem (Ad B off))))) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (.instr (.regular .W32 .W64 (.call (.mem (Ad B off)) false) false)) s p next jmp) := by
   simp only [Directive.interp, Instr.interp, WpF, Operation.interp, RelRegOrMem.interp,
-    MachineData.load, MachineData.store, AddrExpr.interp, Ad, ConstExpr.interp!]
+    MachineData.load, MachineData.store, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
   refine ⟨hp, ?_⟩
   rw [hA]
   refine (wp_read _ _ ?_ _).mpr ?_
@@ -583,7 +583,7 @@ end
 
 /-- `call [eax]` (the 32-bit address size) and the `envRet` stub. -/
 def callMem32Code : Code :=
-  [.label "f", .instr (.regular .W32 .W64 (.call (.mem (Ad .rax 0)))), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+  [.label "f", .instr (.regular .W32 .W64 (.call (.mem (Ad .rax 0)) false) false), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
 
 instance callMem32Layout : WellFormedLayout callMem32Code where
   start := 0x1000
@@ -595,7 +595,7 @@ instance callMem32Layout : WellFormedLayout callMem32Code where
 /-- The address space of `guardImage`, with `callMem32Code`. -/
 def callMem32Image : Image := { guardImage with exe := callMem32Code.toExecutable }
 
-theorem callMem32_k1 : callMem32Code[1]? = some (.instr (.regular .W32 .W64 (.call (.mem (Ad .rax 0))))) := by
+theorem callMem32_k1 : callMem32Code[1]? = some (.instr (.regular .W32 .W64 (.call (.mem (Ad .rax 0)) false) false)) := by
   decide +kernel
 
 theorem callMem32_plain : ¬ Intercepted callMem32Image (callMem32Code.toExecutable.addrOf 1) := by
@@ -662,7 +662,7 @@ theorem wp_ret32_load_none (hp : I.canExec p)
     (hs : Flat.readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 8 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
     (hf : F (.noRead (accSpan (s.regs.get64 .rsp) 8))) :
-    WpF I s.dmem F Q (Directive.interp (.instr (.regular .W32 .W64 .ret)) s p next jmp) := by
+    WpF I s.dmem F Q (Directive.interp (.instr (.regular .W32 .W64 .ret false)) s p next jmp) := by
   simp only [Directive.interp, Instr.interp, WpF, Operation.interp, MachineData.load]
   refine ⟨hp, ?_⟩
   exact wp_read_none _ _ hs htop hf _
@@ -670,7 +670,7 @@ end
 
 /-- `ret` (the 32-bit address size) and the `envRet` stub. -/
 def ret32Code : Code :=
-  [.label "f", .instr (.regular .W32 .W64 .ret), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
+  [.label "f", .instr (.regular .W32 .W64 .ret false), .label Codegen.envRet, .byteArray ⟨#[0xCC]⟩]
 
 instance ret32Layout : WellFormedLayout ret32Code where
   start := 0x1000
@@ -682,7 +682,7 @@ instance ret32Layout : WellFormedLayout ret32Code where
 /-- The address space of `guardImage`, with `ret32Code`. -/
 def ret32Image : Image := { guardImage with exe := ret32Code.toExecutable }
 
-theorem ret32_k1 : ret32Code[1]? = some (.instr (.regular .W32 .W64 .ret)) := by
+theorem ret32_k1 : ret32Code[1]? = some (.instr (.regular .W32 .W64 .ret false)) := by
   decide +kernel
 
 theorem ret32_plain : ¬ Intercepted ret32Image (ret32Code.toExecutable.addrOf 1) := by

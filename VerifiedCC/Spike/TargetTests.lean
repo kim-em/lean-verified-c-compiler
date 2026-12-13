@@ -200,9 +200,9 @@ def atD (B : Reg64) (off : Int64) : AddrExpr := { base := some (.reg B), idx := 
 operation** (fifteenth review): `add [rsp], rax`, `movzx rax, byte [rsp -
 8]` and `xchg [rsp], rax` are stack accesses, as `mov` is. -/
 theorem operand_stackInstr :
-    StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64))))) ∧
-      StackInstr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8))))) ∧
-      StackInstr (.regular .W64 .W64 (.xchg (.mem (at0 .rsp)) (.low .rax .W64))) := by
+    StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) false) ∧
+      StackInstr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8)))) false) ∧
+      StackInstr (.regular .W64 .W64 (.xchg (.mem (at0 .rsp)) (.low .rax .W64)) false) := by
   simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs, OnStack, at0, atD]
 
 /-- **Accesses away from the stack are not stack accesses**: a memory
@@ -214,10 +214,26 @@ word of bit `rax` counted from `rsp` (`Operation.wordOffset`), which is
 the stack slot `[rsp]` only for some values of `rax` (`StackInstrAt`;
 `btcGuard_faults`, `btcMoved_fails`). -/
 theorem nonOperand_not_stackInstr :
-    ¬ StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rbx)) (.regOrMem (.reg (.low .rax .W64))))) ∧
-      ¬ StackInstr (.regular .W64 .W64 (.movs false)) ∧ ¬ StackInstr (.regular .W64 .W64 (.stos true)) ∧
-      ¬ StackInstr (.regular .W64 .W64 (.btc (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64))))) ∧
-      ¬ StackInstr (.regular .W64 .W64 (.lea (.low .rax .W64) (at0 .rsp))) := by
+    ¬ StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rbx)) (.regOrMem (.reg (.low .rax .W64)))) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.movs false) false) ∧ ¬ StackInstr (.regular .W64 .W64 (.stos true) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.btc (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.lea (.low .rax .W64) (at0 .rsp)) false) := by
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, Operand.addrs,
+    OnStack, at0]
+
+/-- **The operations and operands Kraken `b20d114` added.** An `rsp`-based
+operand with an `fs:` override does not address the stack (`OnStack`);
+`leave`, which reads at `rbp`, is never a stack access; `bt [rsp], rax`
+has `btc`'s word offset (`Operation.offsetReg`), so it is not a stack
+access whatever the registers; `xadd [rsp], rax` and `lock add [rsp], rax`
+are. -/
+theorem b20d114_stackInstr :
+    ¬ StackInstr (.regular .W64 .W64 (.add (.mem { at0 .rsp with seg := some .fs })
+        (.regOrMem (.reg (.low .rax .W64)))) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 .leave false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.bt (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) false) ∧
+      StackInstr (.regular .W64 .W64 (.xadd (.mem (at0 .rsp)) (.low .rax .W64)) false) ∧
+      StackInstr (.regular .W64 .W64 (.add (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) true) := by
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, Operand.addrs,
     OnStack, at0]
 
@@ -225,9 +241,9 @@ theorem nonOperand_not_stackInstr :
 whatever its span; the refused write of the span at `rsp - 8` is. -/
 theorem pushMem_load_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.AddressBound)
     (h : span'.lower.val = (rsp.toBitVec - 8).toNat) :
-    ¬ (StackInstr (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) ∨
-        ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.noRead span)) ∧
-      ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx))))) (.noWrite span') := by
+    ¬ (StackInstr (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx)))) false) ∨
+        ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx)))) false) (.noRead span)) ∧
+      ImplicitStackFault rsp (.regular .W64 .W64 (.push (.regOrMem (.mem (at0 .rbx)))) false) (.noWrite span') := by
   refine ⟨?_, h⟩
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, ImplicitStackFault,
       Operand.addrs, RegOrMem.addrs, OnStack, at0]
@@ -236,9 +252,9 @@ theorem pushMem_load_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.Addre
 whatever its span; the refused read of the span at `rsp` is. -/
 theorem popMem_store_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.AddressBound)
     (h : span'.lower.val = rsp.toNat) :
-    ¬ (StackInstr (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) ∨
-        ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.noWrite span)) ∧
-      ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx)))) (.noRead span') := by
+    ¬ (StackInstr (.regular .W64 .W64 (.pop (.mem (at0 .rbx))) false) ∨
+        ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx))) false) (.noWrite span)) ∧
+      ImplicitStackFault rsp (.regular .W64 .W64 (.pop (.mem (at0 .rbx))) false) (.noRead span') := by
   refine ⟨?_, h⟩
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, ImplicitStackFault,
       RegOrMem.addrs, OnStack, at0]
@@ -281,10 +297,10 @@ theorem exec_refuses_wrap (I : Image) (hlo : I.codeLo = 0) (hhi : I.codeHi = 2 ^
 /-- A `jmp` or `call` whose target is loaded from the stack is a stack
 access; through another register it is not. -/
 theorem jmpRsp_stackInstr :
-    StackInstr (.regular .W64 .W64 (.jmp (.mem (atD .rsp 8)))) ∧
-      StackInstr (.regular .W64 .W64 (.call (.mem (atD .rsp (-8))))) ∧
-      ¬ StackInstr (.regular .W64 .W64 (.jmp (.mem (at0 .rbx)))) ∧
-      ¬ StackInstr (.regular .W64 .W64 (.call (.mem (at0 .rbx)))) := by
+    StackInstr (.regular .W64 .W64 (.jmp (.mem (atD .rsp 8)) false) false) ∧
+      StackInstr (.regular .W64 .W64 (.call (.mem (atD .rsp (-8))) false) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.jmp (.mem (at0 .rbx)) false) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.call (.mem (at0 .rbx)) false) false) := by
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs, OnStack,
       atD, at0]
 
@@ -514,12 +530,12 @@ theorem exec_refused (s : MachineState) (span : Std.Rco Int64) (o : Outcome Mach
   · rintro rfl; exact .execBad fun h => h
 
 /-- A NOP whose directive claims `2 ^ 64` bytes. -/
-def wrapNop : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1)), size := 2 ^ 64 }
+def wrapNop : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1) false), size := 2 ^ 64 }
 
 /-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
 only `wrapNop`, at `0x1000`. -/
 def wrapImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [wrapNop]⟩
+  exe := ⟨Int64.ofNat 0x1000, [wrapNop], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -594,15 +610,15 @@ theorem noLabels_resolve {I : Image} (h : ∀ d ∈ I.exe.program, Directive.use
 /-! ### Zero-size instructions (twelfth review) -/
 
 /-- A relative jump by `0` whose directive claims no bytes. -/
-def jmp0 : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.jmp (.rel (.int64 0)))), size := 0 }
+def jmp0 : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.jmp (.rel (.int64 0)) false) false), size := 0 }
 
 /-- A one-byte NOP. -/
-def nop1 : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1)), size := 1 }
+def nop1 : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1) false), size := 1 }
 
 /-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
 `jmp0` then `nop1`, both at `0x1000`. -/
 def jmp0Image : Image where
-  exe := ⟨Int64.ofNat 0x1000, [jmp0, nop1]⟩
+  exe := ⟨Int64.ofNat 0x1000, [jmp0, nop1], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -672,7 +688,7 @@ def label1 : Kraken.Sized Directive := { directive := .label "skip", size := 1 }
 /-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
 `label1` at `0x1000` then `nop1` at `0x1001`. -/
 def sizedLabelImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [label1, nop1]⟩
+  exe := ⟨Int64.ofNat 0x1000, [label1, nop1], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -737,21 +753,21 @@ def absAt (c : Nat) : AddrExpr := { base := none, idx := none, disp := .int64 (I
 
 /-- `push rax`. -/
 def pushRax : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.push (.regOrMem (.reg (.low .rax .W64))))), size := 1 }
+  { directive := .instr (.regular .W64 .W64 (.push (.regOrMem (.reg (.low .rax .W64)))) false), size := 1 }
 
 /-- `mov rax, [0x10800]`, a load from the guard through no register. -/
 def loadGuard : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (absAt 0x10800)))), size := 1 }
+  { directive := .instr (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (absAt 0x10800))) false), size := 1 }
 
 /-- `mov rax, [0x1000]`, a load from the code. -/
 def loadCode : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (absAt 0x1000)))), size := 1 }
+  { directive := .instr (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.mem (absAt 0x1000))) false), size := 1 }
 
 /-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
 `pushRax` at `0x1000`, `loadGuard` at `0x1001` and `loadCode` at `0x1002`,
 with guard `[0x10000, 0x11000)` and an empty stack at `0x11000`. -/
 def permImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [pushRax, loadGuard, loadCode]⟩
+  exe := ⟨Int64.ofNat 0x1000, [pushRax, loadGuard, loadCode], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -828,7 +844,7 @@ theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (h
     rw [hpc, perm_at0]
     simp only [Directives.interp, pushRax, Directive.interp, Instr.interp]
     refine .execOk (by simp only [Image.perms, Image.canExec, permImage]; decide) ?_
-    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.store, hr]
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.store, MachineData.linear, hr]
     rw [require_access_eq _ _ _ (by decide)]
     refine .writeBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by show 0x10FF8 < 0x10FF8 + 8; decide)
@@ -872,7 +888,7 @@ theorem guardRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (h
     cases h with
     | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, permImage]; decide) hp
     | execOk _ h =>
-      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, absAt] at h
+      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, absAt] at h
       rw [require_access_eq] at h
       rotate_left
       · decide
@@ -917,7 +933,7 @@ theorem codeRead_denied (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm
     cases h with
     | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, permImage]; decide) hp
     | execOk _ h =>
-      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, absAt] at h
+      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, absAt] at h
       rw [require_access_eq] at h
       rotate_left
       · decide
@@ -949,23 +965,23 @@ namespace Stk15
 
 /-- `movzx rax, byte [rsp - 8]`. -/
 def movzxRsp : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8))))),
+  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8)))) false),
     size := 1 }
 
 /-- `add [rsp - 8], rax`, a read and a write of the stack slot. -/
 def addRsp : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.add (.mem (atD .rsp (-8))) (.regOrMem (.reg (.low .rax .W64))))),
+  { directive := .instr (.regular .W64 .W64 (.add (.mem (atD .rsp (-8))) (.regOrMem (.reg (.low .rax .W64)))) false),
     size := 1 }
 
 /-- `movzx rax, byte [rbx]`. -/
 def movzxRbx : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (at0 .rbx)))),
+  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (at0 .rbx))) false),
     size := 1 }
 
 /-- As `permImage`, with `movzxRsp` at `0x1000`, `addRsp` at `0x1001` and
 `movzxRbx` at `0x1002`. -/
 def stkImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [movzxRsp, addRsp, movzxRbx]⟩
+  exe := ⟨Int64.ofNat 0x1000, [movzxRsp, addRsp, movzxRbx], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -1009,7 +1025,7 @@ theorem movzxGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (
     refine .execOk (by simp only [Image.perms, Image.canExec, stkImage]; decide) ?_
     have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
       show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
-    simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr]
+    simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, atD, hr]
     rw [require_access_eq _ _ _ (by decide)]
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
@@ -1045,7 +1061,7 @@ theorem addGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (hm
     refine .execOk (by simp only [Image.perms, Image.canExec, stkImage]; decide) ?_
     have hr : s.data.regs.get64 .rsp = BitVec.ofNat 64 0x11000 := by
       show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
-    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr]
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, atD, hr]
     rw [require_access_eq _ _ _ (by decide)]
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
@@ -1090,7 +1106,7 @@ theorem movzxRbx_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1002) (hm 
     cases h with
     | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, stkImage]; decide) hp
     | execOk _ h =>
-      simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, at0, hr] at h
+      simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, at0, hr] at h
       rw [require_access_eq] at h
       rotate_left
       · decide
@@ -1126,11 +1142,11 @@ def idxAt : AddrExpr := { base := some (.reg .rsp), idx := some ⟨.rcx, .W64⟩
 
 /-- `movzx rax, byte [rsp + rcx*8 - 8]`. -/
 def movzxIdx : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem idxAt))), size := 1 }
+  { directive := .instr (.regular .W64 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem idxAt)) false), size := 1 }
 
 /-- As `stkImage`, with `movzxIdx` at `0x1000`. -/
 def idxImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [movzxIdx]⟩
+  exe := ⟨Int64.ofNat 0x1000, [movzxIdx], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -1180,7 +1196,7 @@ theorem movzxIdxGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000
     unfold Executable.step
     rw [hpc, idx_at0]
     simp only [Directives.interp, movzxIdx, Directive.interp, Instr.interp, Operation.interp, RegOrMem.interp,
-      MachineData.load, AddrExpr.interp, idxAt, hr, hc]
+      MachineData.load, MachineData.linear, AddrExpr.interp, idxAt, hr, hc]
     rw [require_access_eq _ _ _ (by decide)]
     have hbad : ¬ (idxImage.perms s.data.dmem).read ⟨⟨0x10FF8, by decide⟩, ⟨0x10FF9, by decide⟩⟩ := fun h => by
       have := h 0x10FF8 (Nat.le_refl _) (by decide)
@@ -1255,7 +1271,7 @@ theorem movzxIdxMoved_fails (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000)
       show s.data.regs.rsp.toBitVec = _; rw [hsp]; rfl
     have hc : s.data.regs.get64 .rcx = BitVec.ofNat 64 (2 ^ 64 - 1) := by
       show s.data.regs.rcx.toBitVec = _; rw [hcx]; rfl
-    simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, idxAt, hr, hc]
+    simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, idxAt, hr, hc]
     rw [require_access_eq _ _ _ (by decide)]
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
@@ -1285,11 +1301,11 @@ theorem failed_stuck (I : Image) {t : XState} (h : t.Failed) : (X64.lts I).Stuck
 
 /-- `div rcx`. -/
 def divRcx : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.div (.reg (.low .rcx .W64)))), size := 1 }
+  { directive := .instr (.regular .W64 .W64 (.div (.reg (.low .rcx .W64))) false), size := 1 }
 
 /-- As `stkImage`, with `divRcx` at `0x1000`. -/
 def divImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [divRcx]⟩
+  exe := ⟨Int64.ofNat 0x1000, [divRcx], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -1399,16 +1415,16 @@ namespace Stk16
 /-- `movzx rax, byte [esp - 8]`: the address-size override truncates the
 address to 32 bits. -/
 def movzxEsp : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W32 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8))))),
+  { directive := .instr (.regular .W32 .W64 (.movzx (w' := .W8) (.reg (.low .rax .W64)) (.mem (atD .rsp (-8)))) false),
     size := 1 }
 
 /-- `shl rax, 1`, which leaves the adjust flag undefined. -/
 def shlRax : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.shl (.reg (.low .rax .W64)) (.imm8 (.int64 1)))), size := 1 }
+  { directive := .instr (.regular .W64 .W64 (.shl (.reg (.low .rax .W64)) (.imm8 (.int64 1))) false), size := 1 }
 
 /-- As `stkImage`, with `movzxEsp` at `0x1000` and `shlRax` at `0x1001`. -/
 def espImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [movzxEsp, shlRax]⟩
+  exe := ⟨Int64.ofNat 0x1000, [movzxEsp, shlRax], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -1456,7 +1472,7 @@ theorem movzxEspGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000
     rw [hpc, esp_at0]
     simp only [Directives.interp, movzxEsp, Directive.interp, Instr.interp]
     refine .execOk (by simp only [Image.perms, Image.canExec, espImage]; decide) ?_
-    simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr]
+    simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, atD, hr]
     rw [require_access_eq _ _ _ (by decide)]
     refine .readBad fun h => ?_
     have := h 0x10FF8 (Nat.le_refl _) (by decide)
@@ -1505,7 +1521,7 @@ theorem movzxEspMoved_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000)
     cases h with
     | execBad hp => exact absurd (by simp only [Image.perms, Image.canExec, espImage]; decide) hp
     | execOk _ h =>
-      simp only [Operation.interp, RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr] at h
+      simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp, atD, hr] at h
       rw [require_access_eq] at h
       rotate_left
       · decide
@@ -1536,7 +1552,7 @@ theorem movzxEspMoved_stuck (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000)
   | retOut h => rw [esp_labels] at h; cases h
 
 /-- `pop qword [esp]`. -/
-def popEsp : Instr := .regular .W32 .W64 (.pop (.mem (at0 .rsp)))
+def popEsp : Instr := .regular .W32 .W64 (.pop (.mem (at0 .rsp))) false
 
 /-- **`pop` addresses its operand after moving `rsp`.** Kraken computes the
 address of `pop [esp]` with `rsp` already incremented by eight
@@ -1591,6 +1607,7 @@ theorem shl_af_both (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1001) (ctl : 
       simp only [Directives.interp, shlRax, Directive.interp, Instr.interp]
       refine .execOk (by simp only [Image.perms, Image.canExec, espImage]; decide) ?_
       letI := espImage.exe.labels
+      letI := espImage.exe.resolver
       have hc : (ShiftCountExpr.imm8 (.int64 1)).interpMasked s.data
           ⟨Int64.ofNat 0x1001, Int64.ofNat 0x1001 + Int64.ofNat 1⟩ .W64 = 1 := by
         simp only [ShiftCountExpr.interpMasked, ShiftCountExpr.interp, ConstExpr.interp!]; decide
@@ -1612,12 +1629,12 @@ namespace Stk18
 
 /-- `btc qword [rsp - 8], rcx`. -/
 def btcRcx : Kraken.Sized Directive :=
-  { directive := .instr (.regular .W64 .W64 (.btc (.mem (atD .rsp (-8))) (.regOrMem (.reg (.low .rcx .W64))))),
+  { directive := .instr (.regular .W64 .W64 (.btc (.mem (atD .rsp (-8))) (.regOrMem (.reg (.low .rcx .W64)))) false),
     size := 1 }
 
 /-- As `stkImage`, with `btcRcx` at `0x1000`. -/
 def btcImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [btcRcx]⟩
+  exe := ⟨Int64.ofNat 0x1000, [btcRcx], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -1664,7 +1681,8 @@ theorem btc_out (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : s.dat
   unfold Executable.step
   rw [hpc, btc_at0]
   simp only [Directives.interp, btcRcx, Directive.interp, Instr.interp, Operation.interp, Operand.interp,
-    RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr, hc, ConstExpr.interp!]
+    RegOrMem.interp, MachineData.bitTest, MachineData.load, MachineData.linear, AddrExpr.interp, atD, hr, hc,
+    ConstExpr.interp!]
   erw [hA]
   rw [require_access_eq _ _ _ (by decide)]
   have hbad : ¬ (btcImage.perms s.data.dmem).read ⟨⟨0x10FF8, by decide⟩, ⟨0x11000, by decide⟩⟩ := fun h => by
@@ -1776,7 +1794,8 @@ theorem btc_outBelow (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (hm : 
   unfold Executable.step
   rw [hpc, btc_at0]
   simp only [Directives.interp, btcRcx, Directive.interp, Instr.interp, Operation.interp, Operand.interp,
-    RegOrMem.interp, MachineData.load, AddrExpr.interp, atD, hr, hc, ConstExpr.interp!]
+    RegOrMem.interp, MachineData.bitTest, MachineData.load, MachineData.linear, AddrExpr.interp, atD, hr, hc,
+    ConstExpr.interp!]
   erw [hA]
   rw [require_access_eq _ _ _ (by decide)]
   have hbad : ¬ (btcImage.perms s.data.dmem).read ⟨⟨0x10FF0, by decide⟩, ⟨0x10FF8, by decide⟩⟩ := fun h => by
@@ -1844,7 +1863,7 @@ def zData : Kraken.Sized Directive := { directive := .byteArray ⟨#[0xCC]⟩, s
 /-- A raw image (not a compiled one) whose code `[0x1000, 0x2000)` holds
 `zData` then `nop1`, both at `0x1000`. -/
 def zDataImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [zData, nop1]⟩
+  exe := ⟨Int64.ofNat 0x1000, [zData, nop1], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
@@ -1915,7 +1934,7 @@ theorem zData_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ctl 
 /-- A raw image with the external `g` (no arguments) and no directive at
 all: `g` has no address. -/
 def extNoAddrImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [nop1]⟩
+  exe := ⟨Int64.ofNat 0x1000, [nop1], fun _ => none⟩
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun _ => False
   envRet := "env"
@@ -1940,7 +1959,7 @@ theorem extNoAddr_not_boundary : ¬ Boundary extNoAddrImage := fun hB => by
 
 /-- An exported function `f` at `0x1000`, a NOP, and no label `envRet`. -/
 def envNoAddrImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "f", size := 0 }, nop1]⟩
+  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "f", size := 0 }, nop1], fun _ => none⟩
   extArity := fun _ => none
   exported := fun f => f = "f"
   envRet := "env"
@@ -1972,7 +1991,7 @@ return label `env` and its one-byte stub at `0x1000`: no instruction
 follows `f`'s label. -/
 def entryNoInstrImage : Image where
   exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "env", size := 0 },
-    { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }, { directive := .label "f", size := 0 }]⟩
+    { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }, { directive := .label "f", size := 0 }], fun _ => none⟩
   extArity := fun _ => none
   exported := fun f => f = "f"
   envRet := "env"
@@ -2025,7 +2044,7 @@ namespace Rev22
 one-byte stub, at `0x10800`, inside the guard `[0x10000, 0x11000)`; the
 code range `[0x1000, 0x2000)` is elsewhere. -/
 def extGuardImage : Image where
-  exe := ⟨Int64.ofNat 0x10800, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }]⟩
+  exe := ⟨Int64.ofNat 0x10800, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }], fun _ => none⟩
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun _ => False
   envRet := "env"
@@ -2056,7 +2075,7 @@ theorem extGuard_not_boundary : ¬ Boundary extGuardImage := fun hB => by
 /-- A raw image whose external `g` takes seven arguments, with its label
 and a one-byte stub at `0x1000`, in the code. -/
 def extSevenImage : Image where
-  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }]⟩
+  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }], fun _ => none⟩
   extArity := fun g => if g = "g" then some 7 else none
   exported := fun _ => False
   envRet := "env"
@@ -2136,7 +2155,7 @@ theorem callIn_vacated_slot (I : Image) (s : MachineState) (sv : Saved) (ra : Bi
 `0x30000`: above the stack `[0x11000, 0x20000)` and its guard, and outside
 the code `[0x1000, 0x2000)`, where a loader may map data. -/
 def envDataImage : Image where
-  exe := ⟨Int64.ofNat 0x30000, [{ directive := .label "env", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }]⟩
+  exe := ⟨Int64.ofNat 0x30000, [{ directive := .label "env", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }], fun _ => none⟩
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"

@@ -335,7 +335,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     decide +kernel
   have hk4 : extCode[4]? = some (i64 (.mov (.mem (Ad .rsp 8)) (.reg (.low .rax .W64)))) := by decide +kernel
   have hk5 : extCode[5]? = some (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
-  have hk6 : extCode[6]? = some (i64 (w := .W64) (.call (relTo "g"))) := by decide +kernel
+  have hk6 : extCode[6]? = some (i64 (w := .W64) (.call (relTo "g") false)) := by decide +kernel
   have hk7 : extCode[7]? = some (i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
   have hk8 : extCode[8]? = some (i64 (.mov (.mem (Ad .rsp 8)) (.reg (.low .rax .W64)))) := by decide +kernel
   have hk9 : extCode[9]? = some (i64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 8)))) := by decide +kernel
@@ -517,14 +517,14 @@ def AI.enc : AI → Directive
   | .movzxReg R S => i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.reg (.low S .W8)))
   | .test => i64 (.test (.reg Reg.rax) (.reg Reg.rax))
   | .jcc cc l => i64 (w := .W64) (.jcc cc l)
-  | .jmp l => i64 (w := .W64) (.jmp (relTo l))
-  | .call l => i64 (w := .W64) (.call (relTo l))
+  | .jmp l => i64 (w := .W64) (.jmp (relTo l) false)
+  | .call l => i64 (w := .W64) (.call (relTo l) false)
   | .ret => i64 (w := .W64) .ret
 
 /-- A guess at the form of a directive; `astep` checks it against `AI.enc`,
 so the guess need not be right. -/
 def AI.decode : Directive → Option AI
-  | .instr (.regular .W64 .W64 op) =>
+  | .instr (.regular .W64 .W64 op _) =>
     match op with
     | .mov (.reg (.low R _)) (.imm (.int64 v)) => some (.movImm R v.toBitVec)
     | .mov (.reg (.low R _)) (.regOrMem (.reg (.low S _))) => some (.movReg R S)
@@ -546,11 +546,11 @@ def AI.decode : Directive → Option AI
     | .cmp _ _ => some .cmp
     | .test _ _ => some .test
     | .jcc cc l => some (.jcc cc l)
-    | .jmp (.rel (.sub (.label l) _)) => some (.jmp l)
-    | .call (.rel (.sub (.label l) _)) => some (.call l)
+    | .jmp (.rel (.sub (.label l) _)) false => some (.jmp l)
+    | .call (.rel (.sub (.label l) _)) false => some (.call l)
     | .ret => some .ret
     | _ => none
-  | .instr (.regular .W64 .W8 op) =>
+  | .instr (.regular .W64 .W8 op _) =>
     match op with
     | .cmp _ _ => some .probe
     | .setcc cc _ => some (.setcc cc)

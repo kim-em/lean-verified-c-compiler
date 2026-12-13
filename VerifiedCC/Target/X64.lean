@@ -194,7 +194,7 @@ runs an instruction. The condition is stated as Kraken executes the
 directive, not by the size the image declares for it. -/
 def Inert (I : Image) (d : Directive) : Prop :=
   ∀ (s : MachineData) (p : Std.Rco Int64) (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects),
-    (letI := I.exe.labels; Directive.interp d s p next jmp) = next s
+    (letI := I.exe.labels; letI := I.exe.resolver; Directive.interp d s p next jmp) = next s
 
 /-- **The directives at `pc` may be fetched.** One of them is an
 instruction with a size, every instruction among them has a size, every
@@ -475,11 +475,13 @@ def GuardFault (I : Image) (m : DataMem) : Fault → Prop
   | _ => False
 
 /-- A memory operand based on the stack pointer: base `rsp`, any index
-and displacement. Whether it addresses the stack slot `rsp + disp` is
-decided by the address Kraken computes (`StackAddr`, seventeenth review),
-not by its syntax: `[rsp + rcx*8 - 8]` with `rcx = 0` addresses the same
-byte as `[rsp - 8]`. -/
-def OnStack (a : AddrExpr) : Prop := a.base = some (.reg .rsp)
+and displacement, and no segment override (an `fs:` or `gs:` operand adds
+that segment's base, so it does not address the stack). Whether it
+addresses the stack slot `rsp + disp` is decided by the address Kraken
+computes (`StackAddr`, seventeenth review), not by its syntax:
+`[rsp + rcx*8 - 8]` with `rcx = 0` addresses the same byte as
+`[rsp - 8]`. -/
+def OnStack (a : AddrExpr) : Prop := a.base = some (.reg .rsp) ∧ a.seg = none
 
 /-- The memory operands of an operand. -/
 def RegOrMem.addrs {w : Width} : RegOrMem w → List AddrExpr
@@ -506,12 +508,13 @@ Kraken's `Operation` is listed. Kraken's semantics (`Operation.interp`)
 accesses memory only through `RegOrMem.interp`, `Operand.interp` and
 `RelRegOrMem.interp` at the operand's address, except for: the implicit
 stack accesses of `push`, `pop`, `call` and `ret`; `movs` and `stos`,
-which access `[rsi]` and `[rdi]` (`none`); and `btc [m], r`, which
-accesses the word at `m` displaced by a number of words given by `r`
-(`some [m]`, the displacement `Operation.wordOffset`; until the eighteenth
-review `none`, so it was never a stack access). `lea` and `prefetch` take an
-address but access no memory (`some []`). Kraken has no other bit-test
-operation (`bt`, `bts`, `btr`). -/
+which access `[rsi]` and `[rdi]` (`none`); `leave`, which reads at `rbp`
+(`none`, so it is never a stack access); and the bit tests `bt`, `bts`,
+`btr` and `btc [m], r`, which access the word at `m` displaced by a number
+of words given by `r` (`some [m]`, the displacement
+`Operation.wordOffset`; until the eighteenth review `none`, so it was never
+a stack access). `cmpxchg16b [m]` accesses `m` only. `lea` and `prefetch`
+take an address but access no memory (`some []`). -/
 def Operation.memOperands {w : Width} : Operation w → Option (List AddrExpr)
   | .mov d o | .cmp d o | .test d o => some (RegOrMem.addrs d ++ Operand.addrs o)
   | .add d o | .adc d o | .sub d o | .sbb d o | .and d o | .or d o | .xor d o =>
@@ -528,18 +531,22 @@ def Operation.memOperands {w : Width} : Operation w → Option (List AddrExpr)
   | .imul d m o => some (d.elim [] RegOrMem.addrs ++ RegOrMem.addrs m ++ Operand.addrs o)
   | .shl d _ | .shr d _ | .sar d _ | .rol d _ | .ror d _ | .rcl d _ | .rcr d _
   | .shld d _ _ | .shrd d _ _ => some (RegOrMem.addrs d)
-  | .btc d o => some (RegOrMem.addrs d ++ Operand.addrs o)
-  | .call t => some (RelRegOrMem.addrs t)
-  | .jmp t => some (RelRegOrMem.addrs t)
+  | .bt d o | .bts d o | .btr d o | .btc d o => some (RegOrMem.addrs d ++ Operand.addrs o)
+  | .xadd d _ | .cmpxchg d _ => some (RegOrMem.addrs d)
+  | .cmpxchg16b a => some [a]
+  | .call t _ => some (RelRegOrMem.addrs t)
+  | .jmp t _ => some (RelRegOrMem.addrs t)
   | .movs _ => none
   | .stos _ => none
+  | .leave => none
   | .lea _ _ | .prefetch _ _ => some []
-  | .bswap _ | .cld | .std | .ret | .nop _ | .nopalign _ _ | .jcc _ _ | .jrcxz _ => some []
+  | .bswap _ | .cld | .std | .ret | .nop _ | .nopalign _ _ | .jcc _ _ | .jrcxz _
+  | .cbw | .cwd | .ud2 | .hlt | .endbr64 | .mfence => some []
 
 /-- The operations with an implicit stack access: `push`, `pop`, `call`
 and `ret` (see `ImplicitStackFault`). -/
 def Operation.ImplicitStack {w : Width} : Operation w → Prop
-  | .push _ | .pop _ | .call _ | .ret => True
+  | .push _ | .pop _ | .call _ _ | .ret => True
   | _ => False
 
 /-- An operation that accesses the stack and nothing else in memory: it
@@ -560,7 +567,8 @@ def StackOp {w : Width} (op : Operation w) : Prop :=
 Kraken's AVX operations have no other memory access. Every constructor of
 Kraken's `AvxOperation` is listed. -/
 def AvxOperation.addrs {w : AvxWidth} : AvxOperation w → List AddrExpr
-  | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .vmovdqa d m | .subps d m | .addps d m
+  | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .movapd d m | .vmovdqa d m
+  | .subps d m | .addps d m | .movss d m | .movsd d m
   | .movdqu d m | .movdqa d m | .paddd d m | .pshufb d m | .vmovdqu d m | .sha256rnds2 d m
   | .sha256msg1 d m | .sha256msg2 d m | .vmovdqu32 d m | .vmovdqa32 d m
   | .pshufd d m _ | .palignr d m _ | .pblendw d m _ | .vprord d m _ | .vpsrld d m _ =>
@@ -569,14 +577,15 @@ def AvxOperation.addrs {w : AvxWidth} : AvxOperation w → List AddrExpr
   | .vpternlogd d m₁ m₂ _ | .vshufps d m₁ m₂ _ =>
       AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m₁ ++ AvxRegOrMem.addrs m₂
   | .vinserti64x4 d m₁ m₂ _ => AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m₁ ++ AvxRegOrMem.addrs m₂
-  | .vmovIn _ _ m => RegOrMem.addrs m
-  | .vmovOut _ d _ => RegOrMem.addrs d
-  | .vmovq _ _ | .vzeroupper => []
+  | .vmovIn _ _ m | .movIn _ _ m => RegOrMem.addrs m
+  | .vmovOut _ d _ | .movOut _ d _ => RegOrMem.addrs d
+  | .vmovq _ _ | .movq _ _ | .vzeroupper => []
 
-/-- The register of `btc [m], r` (`Operation.wordOffset`); `none` for
-every other operation. -/
+/-- The register of a bit test `bt`, `bts`, `btr` or `btc [m], r`
+(`Operation.wordOffset`); `none` for every other operation. -/
 @[simp] def Operation.offsetReg {w : Width} : Operation w → Option (Reg w)
-  | .btc (.mem _) (.regOrMem (.reg x)) => some x
+  | .bt (.mem _) (.regOrMem (.reg x)) | .bts (.mem _) (.regOrMem (.reg x))
+  | .btr (.mem _) (.regOrMem (.reg x)) | .btc (.mem _) (.regOrMem (.reg x)) => some x
   | _ => none
 
 /-- The displacement, in bytes, that Kraken adds to the address of the
@@ -598,7 +607,7 @@ for AVX, an operation with at least one memory operand, every one on the
 stack with no index. (An indexed operand, or `btc [m], r`, is a stack
 access only for some register values, `StackInstrAt`.) -/
 def StackInstr : Instr → Prop
-  | .regular .W64 _ op => StackOp op ∧ Operation.offsetReg op = none ∧
+  | .regular .W64 _ op _ => StackOp op ∧ Operation.offsetReg op = none ∧
       ∀ a ∈ (Operation.memOperands op).getD [], a.idx = none
   | .avx .W64 _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ a.idx = none
   | _ => False
@@ -612,6 +621,7 @@ forms). At a narrower address size Kraken takes the low bits of the base
 register, adds the displacement and truncates the sum. -/
 def opAddr (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) : BitVec 64 :=
   letI := I.exe.labels
+  letI := I.exe.resolver
   (AddrExpr.interp (address_size := ⟨aw⟩) a r p).zeroExtend 64
 
 /-- The address Kraken accesses for the memory operand `a` displaced by
@@ -622,6 +632,7 @@ review). With `off = 0` it is `opAddr` (`opAddrOff_zero`). -/
 def opAddrOff (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) (off : Int) :
     BitVec 64 :=
   letI := I.exe.labels
+  letI := I.exe.resolver
   (AddrExpr.interp (address_size := ⟨aw⟩) a r p + BitVec.ofInt aw.bits off).zeroExtend 64
 
 theorem opAddrOff_zero (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) :
@@ -674,7 +685,7 @@ when that word is the one at `rsp - 8`: for `0 ≤ rcx < 64`, not for
 address. Without an index or a word offset, at the 64-bit address size
 this is `StackInstr` (`StackInstr.at`). -/
 def StackInstrAt (I : Image) (r : Reg64s) (p : Std.Rco Int64) : Instr → Prop
-  | .regular aw _ op => StackOp op ∧
+  | .regular aw _ op _ => StackOp op ∧
       ∀ a ∈ (Operation.memOperands op).getD [],
         StackAddr I aw (Operation.accessRegs r op) p (Operation.wordOffset (Operation.accessRegs r op) op) a
   | .avx aw _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ StackAddr I aw r p 0 a
@@ -686,7 +697,7 @@ theorem StackAddr.of_idx {I : Image} {r : Reg64s} {p : Std.Rco Int64} {a : AddrE
 theorem StackInstr.at {I : Image} {i : Instr} (h : StackInstr i) (r : Reg64s) (p : Std.Rco Int64) :
     StackInstrAt I r p i := by
   cases i with
-  | regular aw _ op =>
+  | regular aw _ op _ =>
     cases aw <;> first | exact h.elim | exact ⟨h.1, fun a ha => by
       rw [Operation.wordOffset, h.2.1]; exact StackAddr.of_idx (h.2.2 a ha)⟩
   | avx aw _ op =>
@@ -709,10 +720,10 @@ whatever its address. The implicit access uses all of `rsp` whatever the
 instruction's address size (which governs only the explicit operand), so
 the rule holds at every address size. -/
 def ImplicitStackFault (rsp : UInt64) : Instr → Fault → Prop
-  | .regular _ w (.push _), .noWrite span => span.lower.val = (rsp.toBitVec - w.bytesv).toNat
-  | .regular _ _ (.call _), .noWrite span => span.lower.val = (rsp.toBitVec - 8).toNat
-  | .regular _ _ (.pop _), .noRead span => span.lower.val = rsp.toNat
-  | .regular _ _ .ret, .noRead span => span.lower.val = rsp.toNat
+  | .regular _ w (.push _) _, .noWrite span => span.lower.val = (rsp.toBitVec - w.bytesv).toNat
+  | .regular _ _ (.call _ _) _, .noWrite span => span.lower.val = (rsp.toBitVec - 8).toNat
+  | .regular _ _ (.pop _) _, .noRead span => span.lower.val = rsp.toNat
+  | .regular _ _ .ret _, .noRead span => span.lower.val = rsp.toNat
   | _, _ => False
 
 /-- The fault `f` of the instruction at `pc`, with registers `r`, is by a

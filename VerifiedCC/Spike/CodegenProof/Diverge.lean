@@ -95,7 +95,7 @@ theorem spin_cycle (ctl : List Ctl) (x : XState) (hx : SpinHead ctl x) :
     decide +kernel
   have hk6 : spinCode[6]? = some (i64 (.test (.reg Reg.rax) (.reg Reg.rax))) := by decide +kernel
   have hk7 : spinCode[7]? = some (i64 (w := .W64) (.jcc .z ".Lvcc1")) := by decide +kernel
-  have hk8 : spinCode[8]? = some (i64 (w := .W64) (.jmp (relTo ".Lvcc0"))) := by decide +kernel
+  have hk8 : spinCode[8]? = some (i64 (w := .W64) (.jmp (relTo ".Lvcc0") false)) := by decide +kernel
   letI := spinCode.toExecutable.labels
   rw [show spinCode.toExecutable.addrOf 4 = spinCode.toExecutable.addrOf 5 from (label_pc hk4).symm]
   -- mov rax, 1

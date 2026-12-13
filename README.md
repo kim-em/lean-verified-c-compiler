@@ -28,8 +28,11 @@ lean-cc -S --fixture=two-unit/a -o a.s
 lean-cc -c --fixture=two-unit/b -o b.o --time-report=times.jsonl
 ```
 
-C source input needs `lean-c-frontend` and is rejected until it is
-available. Preprocessing (`-E`, `-M`, `-MM`) uses the host preprocessor.
+C source input is elaborated by `lean-c-frontend` and checked against the
+first language slice (`int`, pointers, functions, `if`/`while`, globals
+and external calls): `lean-cc -fsyntax-only file.c` reports whether it is
+in the slice, with the reasons if not. Code generation for C is not
+implemented yet. Preprocessing (`-E`, `-M`, `-MM`) uses the host preprocessor.
 
 ## Testing and auditing
 

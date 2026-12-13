@@ -134,11 +134,11 @@ theorem react_cycle (ctl : List Ctl) (x : XState) (hx : ReactHead ctl x) :
   have hk7 : reactCode[7]? = some (i64 (.test (.reg Reg.rax) (.reg Reg.rax))) := by decide +kernel
   have hk8 : reactCode[8]? = some (i64 (w := .W64) (.jcc .z ".Lvcc1")) := by decide +kernel
   have hk9 : reactCode[9]? = some (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
-  have hk10 : reactCode[10]? = some (i64 (w := .W64) (.call (relTo "f"))) := by decide +kernel
+  have hk10 : reactCode[10]? = some (i64 (w := .W64) (.call (relTo "f") false)) := by decide +kernel
   have hk11 : reactCode[11]? = some (i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by
     decide +kernel
   have hk12 : reactCode[12]? = some (i64 (.mov (.mem (Ad .rsp 8)) (.reg (.low .rax .W64)))) := by decide +kernel
-  have hk13 : reactCode[13]? = some (i64 (w := .W64) (.jmp (relTo ".Lvcc0"))) := by decide +kernel
+  have hk13 : reactCode[13]? = some (i64 (w := .W64) (.jmp (relTo ".Lvcc0") false)) := by decide +kernel
   have hf : reactCode[18]? = some (.label "f") := by decide +kernel
   letI := reactCode.toExecutable.labels
   rw [show reactCode.toExecutable.addrOf 5 = reactCode.toExecutable.addrOf 6 from (label_pc hk5).symm]

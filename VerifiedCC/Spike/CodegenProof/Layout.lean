@@ -19,7 +19,7 @@ open Kraken (Layout WellFormedLayout)
 
 variable {prog : Program} [l : WellFormedLayout prog]
 
-theorem interp_zero_prefix [Kraken.Labels] :
+theorem interp_zero_prefix [Kraken.Labels] [SymbolResolver] :
     ∀ (pre : List (Kraken.Sized Directive)), (∀ c ∈ pre, ∃ m d, prog[m]? = some d ∧ c = {directive := d, size := 0} ∧ l.size m = 0) →
     ∀ (rest : List (Kraken.Sized Directive)) (s : MachineData) (pc : Int64) (ret : Int64 → MachineData → Effects),
       Directives.interp (pre ++ rest) s pc ret = Directives.interp rest s pc ret
@@ -42,9 +42,10 @@ theorem step_at {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.s
   unfold Executable.step
   rw [hpc, hpre]
   simp only []
-  rw [@interp_zero_prefix prog l prog.toExecutable.labels pre
+  rw [@interp_zero_prefix prog l prog.toExecutable.labels prog.toExecutable.resolver pre
     (fun c hc => Kraken.Program.mem_of_zeroSizePrefix hpre hz' hc)]
   simp [Directives.interp]
+  rfl
 
 theorem sized_at {k : Nat} {d : Directive} (hd : prog[k]? = some d) (hz : 0 < l.size k) :
     ∃ c ∈ prog.toExecutable.directivesAtAddress (prog.toExecutable.addrOf k), 0 < c.size := by
