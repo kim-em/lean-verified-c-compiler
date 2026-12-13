@@ -2103,7 +2103,11 @@ entry stack pointer of the call (`Open.exitCtl`); the full open loader
 assumption with a resolved import and a call out
 (`Compile/OpenLoadedTests.lean`, `tc_loaded`, `tc_call_out`); no dynamic
 relocation into the loader's metadata (`Elf.File.loaderMeta`); every
-page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`).
+page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`); the driver's
+freestanding `main` from a unit compiled here (`CLinkCheck.mainProblem`),
+every staged write compared with the output (`checkAuxNotFinal`), and
+the linker outputs named after the staging name refused
+(`stagedLinkProblem`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2117,3 +2121,8 @@ page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`).
 | `r6-dyn-meta-tags` | Target/Elf | loaderMeta: the DT_STRTAB range left out | Target/ElfTests `dyn_reloc_meta` | not measured |
 | `r6-relro-unmapped` | Target/ImageCheck | dynamicProblems: RELRO pages need not be mapped | Target/ElfTests `dyn_relro_unmapped` | not measured |
 | `r6-relro-gap` | Target/ImageCheck | relroCovered: gaps skipped | Target/ElfTests `dyn_relro_unmapped` | not measured |
+| `r6-drv-main-foreign` | Driver/CLinkCheck | mainProblem: units defining no `main` pass | tests/lean/DriverTests `freestanding_main` | tests/run.sh (not measured) |
+| `r6-drv-main-static` | Driver/CLinkCheck | mainProblem: a static `main` counts | tests/lean/DriverTests `freestanding_main` | not measured |
+| `r6-drv-timereport` | Driver/Build | unplannedWrites: the time report not compared with the output | tests/lean/DriverTests `staged_writes_named` | not measured |
+| `r6-drv-map-dir` | Driver/Build | stagedLinkProblem: `-Map=DIR` accepted | tests/lean/DriverTests `staged_link_derived` | tests/run.sh (not measured) |
+| `r6-drv-depfile` | Driver/Build | stagedLinkProblem: `--dependency-file` accepted | tests/lean/DriverTests `staged_link_derived` | tests/run.sh (not measured) |
