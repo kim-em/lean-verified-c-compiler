@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.SymPlace
 import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Select.Syms
+import VerifiedCC.Bridge.Inv
 
 /-!
 # The symbols' fields of `LayoutGaps`, and the units' symbols in the footprint
@@ -16,8 +17,8 @@ kind; a function a unit defines, in our `.text` piece; a foreign object
 the units declare (`Open.Iface.objs`), inside a foreign data piece; a
 foreign function the units declare (`Open.Iface.ext`), inside a foreign
 `.text` piece. From it, the `symAddr`, `sym`, `oneSize` and `disjoint`
-fields of `LayoutGaps` (`symAddr_of`, `sym_of`, `oneSize_of`,
-`disjoint_of`), and every byte of a symbol, or owned by the units, lies
+fields of `LayoutGaps` (`symAddr_of`, `symBounds_of`, `oneSize_of`,
+`disjoint_of`; `layoutGaps_of` assembles them with `globalAlign` given), and every byte of a symbol, or owned by the units, lies
 in the loaded image's footprint (`symsInFootprint_of`).
 
 Two of our definitions with one label are one symbol (`defLabel_inj`):
@@ -629,5 +630,105 @@ theorem disjoint_of (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 s
       ((L.addr_eq _).trans hpc) ((L.addr_eq _).trans hpc')))
 
 end disjoint
+
+/-! ## The units' symbols in the footprint -/
+
+theorem objsFit_le {L : Link.Linked} {F : Open.Iface} (h : Open.objsFit L F = true) {l : _root_.Label}
+    {n al : Nat} (hm : (l, n, al) ∈ F.objs) {d : Link.SymDef} (hd : d ∈ L.symbols) (hn : d.name = l)
+    (hfn : d.func = false) : n ≤ d.size := by
+  unfold Open.objsFit at h
+  simp only [List.all_eq_true] at h
+  have := h _ hm d hd
+  simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, hn, not_true_eq_false, false_or, hfn, Bool.false_eq_true,
+    decide_eq_true_eq] at this
+  exact this
+
+theorem symsOf_global {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? = some g) {y : Lc.Global}
+    (hy : y ∈ g.globals) : (Cfg.symOfRef u y.name, y.size) ∈ Bridge.symsOf gs := by
+  unfold Bridge.symsOf
+  refine List.mem_flatMap.mpr ⟨(g, u), List.mem_zipIdx_iff_getElem?.mpr hg, ?_⟩
+  simp only [Bridge.unitSymSizes, List.mem_append, List.mem_map]
+  exact .inl (.inl ⟨y, hy, rfl⟩)
+
+theorem symsOf_func {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? = some g) {f : Cfg.Func}
+    (hf : f ∈ g.funcs) : (Cfg.symOfRef u f.name, 1) ∈ Bridge.symsOf gs := by
+  unfold Bridge.symsOf
+  refine List.mem_flatMap.mpr ⟨(g, u), List.mem_zipIdx_iff_getElem?.mpr hg, ?_⟩
+  simp only [Bridge.unitSymSizes, List.mem_append, List.mem_map]
+  exact .inr ⟨f, hf, rfl⟩
+
+/-- A byte the units own outside the stack is in a symbol's extent. -/
+theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (h : Cfg.Owned gs FL x)
+    (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top)) : Bridge.InSym gs FL x := by
+  rcases h with h | ⟨u, g, y, a, hg, hy, -, ha, h1, h2⟩ | ⟨u, f, hf, ha⟩
+  · exact absurd h hs
+  · exact ⟨_, _, a, symsOf_global hg hy, ha, h1, h2⟩
+  · obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
+    exact ⟨_, _, x, symsOf_func hg (List.mem_of_getElem? hfi), ha, Nat.le_refl _, Nat.lt_succ_self _⟩
+
+section footprint
+
+variable {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+  {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+  {F : Open.Iface} {s₀ : MachineState}
+
+theorem visible_ours {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign = false) {x : Nat}
+    (h1 : p.base ≤ x) (h2 : x < p.hi) : Open.footprint L st F x :=
+  .inr (.inr ⟨(p.base, p.hi), List.mem_append_left _ (List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨hp, by simp [hpf]⟩, rfl⟩),
+    h1, h2⟩)
+
+/-- **`SymsInFootprint`, unfolded**: every byte the units own outside the
+stack, and every byte of a symbol's extent, is in the loaded image's
+footprint: ours in our pieces (`Image.visible`), a foreign object in its
+symbol's extent (`declsFit`, `objsFit`), a foreign function in the
+`.text` hull. -/
+theorem symsInFootprint_of (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F) :
+    ∀ x, Cfg.Owned gs (Emit.layout L objs st) x ∨ Bridge.InSym gs (Emit.layout L objs st) x →
+      ¬ ((Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (Emit.layout L objs st).top) → Open.footprint L st F x := by
+  intro x hx hs
+  have hwf := hld.link.wf
+  obtain ⟨s, n, b, h, ha, h1, h2⟩ : Bridge.InSym gs (Emit.layout L objs st) x := by
+    rcases hx with hx | hx
+    · exact inSym_of_owned hx hs
+    · exact hx
+  rcases symClass_at he hl hb hbs hf hL hld hI h ha with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
+      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
+  · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
+    exact visible_ours hp hpf (by omega) (by omega)
+  · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
+    exact visible_ours hp hpf (by omega) (by omega)
+  · obtain ⟨-, a', ha', -, -, d, hd, hdn, hdf⟩ := declObj_placed hld.declsFit hm
+    rw [hsa] at ha'; cases ha'
+    have hle := objsFit_le hld.objsFit hm hd hdn hdf
+    obtain ⟨pc, hpc, hpa⟩ := addrNat_some hsa
+    refine .inr (.inr ⟨(pc.toBitVec.toNat, pc.toBitVec.toNat + d.size), List.mem_append_right _ ?_, by omega, by omega⟩)
+    exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hpc]⟩
+  · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hld.declsFit hm hsa
+    obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
+    exact .inr (.inl ⟨by omega, by omega⟩)
+
+end footprint
+
+/-- **`LayoutGaps` but for `globalAlign`** (the section alignment of the
+units' objects, proved apart). -/
+theorem layoutGaps_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F)
+    (hga : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
+      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0) :
+    LayoutGaps os gs objs L st :=
+  ⟨hga, symAddr_of he hl hb hbs hf hL hld hI, symBounds_of he hl hb hbs hf hL hld hI, oneSize_of hI,
+    disjoint_of he hl hb hbs hf hL hld hI⟩
 
 end VerifiedCC.Proof.Emit
