@@ -263,4 +263,196 @@ theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h :
       unfold Mx.Act.sp; have := hin.2.1; rw [hsz] at this ⊢; omega
     · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr) (fun S hS => by simp [fctx, spillAll] at hS)
 
+/-! ## Instruction code is instructions only -/
+
+/-- Every directive of `code` is an instruction. -/
+def AllI (code : Code) : Prop := ∀ d ∈ code, ∃ i, d = .instr i
+
+theorem AllI.nil : AllI [] := fun _ h => absurd h List.not_mem_nil
+theorem AllI.append {a b : Code} (ha : AllI a) (hb : AllI b) : AllI (a ++ b) := fun d hd =>
+  (List.mem_append.mp hd).elim (ha d) (hb d)
+theorem AllI.one {w : Width} (op : Operation w) : AllI [i64 op] := fun d hd => by
+  simp only [List.mem_singleton] at hd; exact ⟨_, hd⟩
+theorem AllI.two {w w' : Width} (op : Operation w) (op' : Operation w') : AllI [i64 op, i64 op'] := fun d hd => by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
+
+theorem allI_ldRsp (R : Reg64) (n : Nat) : AllI (ldRsp R n) := by
+  unfold ldRsp; split
+  · exact AllI.one _
+  · exact AllI.two _ _
+theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
+  unfold stRsp; split
+  · exact AllI.one _
+  · exact AllI.two _ _
+theorem allI_leaRsp (R : Reg64) (n : Nat) : AllI (leaRsp R n) := by
+  unfold leaRsp; split
+  · exact AllI.one _
+  · exact AllI.two _ _
+theorem allI_ldImm (R : Reg64) (v : BitVec 64) : AllI (ldImm R v) := by
+  unfold ldImm; split
+  · exact AllI.two _ _
+  · exact AllI.one _
+theorem allI_ldV (c : FCtx) (R : Reg64) (v : Mx.VReg) : AllI (c.ldV R v) := by
+  unfold FCtx.ldV; split
+  · exact AllI.one _
+  · exact allI_ldRsp _ _
+theorem allI_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : AllI (c.stV v R) := by
+  unfold FCtx.stV; split
+  · exact AllI.one _
+  · exact allI_stRsp _ _
+theorem allI_zext (w : Bits) (R : Reg64) : AllI (zext w R) := by
+  cases w
+  all_goals first | exact AllI.one _ | exact AllI.nil
+theorem allI_loadAt (w : Bits) (R : Reg64) : AllI (loadAt w R) := by
+  cases w <;> exact AllI.one _
+theorem allI_storeAt (w : Bits) : AllI (storeAt w) := by
+  cases w <;> exact AllI.one _
+theorem allI_sextRax (w : Bits) : AllI (sextRax w) := by
+  cases w
+  all_goals first | exact AllI.one _ | exact AllI.nil
+theorem allI_zextSmall (w : Bits) : AllI (aluCore.zextSmall w) := by
+  unfold aluCore.zextSmall; split
+  all_goals first | exact AllI.one _ | exact AllI.nil | exact allI_zext _ _
+theorem allI_aluCore (op : Mx.Alu) (w : Bits) : AllI (aluCore op w) := by
+  unfold aluCore
+  split
+  all_goals first
+    | exact (AllI.one _).append (allI_zext _ _)
+    | exact (AllI.one _).append (allI_zextSmall _)
+    | skip
+theorem allI_shiftCore (op : Mx.ShiftOp) (w : Bits) : AllI (shiftCore op w) := by
+  unfold shiftCore
+  cases op <;> exact (AllI.one _).append (allI_zextSmall _)
+theorem allI_addr (c : SCtx) (a : Mx.Addr) : AllI (c.addr a) := by
+  unfold SCtx.addr
+  refine (AllI.append ?_ ?_).append ?_
+  · split
+    · exact allI_ldV _ _ _
+    · exact allI_leaRsp _ _
+    · exact AllI.one _
+  · split
+    · exact (allI_ldV _ _ _).append (AllI.one _)
+    · exact AllI.nil
+  · split
+    · exact AllI.nil
+    · split
+      · exact AllI.one _
+      · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_ldOp (c : SCtx) (w : Bits) (R : Reg64) (o : Mx.Opnd) : AllI (c.ldOp w R o) := by
+  cases o
+  · exact allI_ldV _ _ _
+  · exact allI_ldImm _ _
+  · exact (allI_addr _ _).append (allI_loadAt _ _)
+
+/-- The code of every instruction other than calls and division is
+instructions only. -/
+theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f args ret)
+    (hci : ∀ g args ret, i ≠ .callInd g args ret) (hd : ∀ sg w q r x y, i ≠ .div sg w q r x y) :
+    AllI (c.instr i) := by
+  cases i with
+  | mov => exact ((allI_ldOp _ _ _ _).append (allI_zext _ _)).append (allI_stV _ _ _)
+  | store => exact ((allI_ldOp _ _ _ _).append (allI_addr _ _)).append (allI_storeAt _)
+  | movx e =>
+    refine ((allI_ldOp _ _ _ _).append ?_).append (allI_stV _ _ _)
+    cases e
+    · exact allI_zext _ _
+    · exact allI_sextRax _
+  | lea => exact (allI_addr _ _).append (allI_stV _ _ _)
+  | alu => exact (((allI_ldOp _ _ _ _).append (allI_ldV _ _ _)).append (allI_aluCore _ _)).append (allI_stV _ _ _)
+  | neg => exact (((allI_ldV _ _ _).append (AllI.one _)).append (allI_zextSmall _)).append (allI_stV _ _ _)
+  | not => exact (((allI_ldV _ _ _).append (AllI.one _)).append (allI_zextSmall _)).append (allI_stV _ _ _)
+  | div => exact absurd rfl (hd _ _ _ _ _ _)
+  | shift => exact (((allI_ldOp _ _ _ _).append (allI_ldV _ _ _)).append (allI_shiftCore _ _)).append (allI_stV _ _ _)
+  | setcc => exact (((((allI_ldOp _ _ _ _).append (allI_ldV _ _ _)).append (AllI.one _)).append (AllI.one _)).append
+      (allI_zext _ _)).append (allI_stV _ _ _)
+  | call => exact absurd rfl (hc _ _ _)
+  | callInd => exact absurd rfl (hci _ _ _)
+
+
+/-! ## A straight-line instruction at a body position -/
+
+theorem spans_of_instrs {I : Open.Image} {ctl : List Open.Ctl} (hG : ExeGood I.base) {code : List (Kraken.Sized Directive)}
+    {j : Nat} (hP : PlacedAt I.base j code) (hR : ORunnable I ctl j code)
+    (hi : ∀ c ∈ code, ∃ i, c.directive = .instr i) : Spans I.base (I.base.exe.addrOf j) code := by
+  refine spans_of_placed code j hP hR fun c hc => ?_
+  obtain ⟨m, hm, hcm⟩ := List.getElem_of_mem hc
+  have hprog := hP m hm
+  rw [List.getElem?_eq_getElem hm, hcm] at hprog
+  obtain ⟨i, hi⟩ := hi c hc
+  exact hG.instrSized c (List.mem_of_getElem? hprog) i hi
+
+theorem sized_allI {code : Code} (h : AllI code) : ∀ c ∈ sized code, ∃ i, c.directive = .instr i := by
+  intro c hc
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc
+  exact h d hd
+
+theorem fidx_spec {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = some un) (hm : a.fn ∈ un.funcs) :
+    un.funcs[fidx E a]? = some a.fn := by
+  have hlt := List.idxOf_lt_length_of_mem hm
+  have : fidx E a = un.funcs.idxOf a.fn := by simp [fidx, hu]
+  rw [this, List.getElem?_eq_getElem hlt, List.getElem_idxOf hlt]
+
+/-- At a body position, every virtual register's home holds its value. -/
+theorem homeVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) {v : Mx.VReg}
+    (hv : v ∈ a.fn.vregs) : HomeVal (fctx a) s.data v (a.regs v) := by
+  rw [homeVal_iff, hbody.2.1]; exact hbody.2.2.1 v hv
+
+/-- At a body position, every virtual register's home is writable. -/
+theorem homeWritable_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label}
+    {k : Nat} {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl)
+    (hin : FrameIn E a) {v : Mx.VReg} (hv : v ∈ a.fn.vregs) : HomeWritable (fctx a) E.I.base s.data v := by
+  intro j hj
+  have : j = v.id := by simp [fctx, spillAll] at hj; exact hj.symm
+  subst this
+  have hok := hbody.2.2.2.frameOK
+  rw [hbody.2.1]
+  refine ⟨?_, fun x h1 h2 => ?_⟩
+  · have hh := hbody.2.2.1 v hv
+    rw [homeIn_spill, load64_cat8] at hh
+    cases hr : readBytes (byte s.data.dmem) (a.sp + (fctx a).fr.spillOff v.id) 8 with
+    | none => rw [hr] at hh; exact absurd hh (by simp)
+    | some _ => rfl
+  · have hres := spill_reserved hok hin hv h1 h2
+    simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
+    exact hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)
+
+/-- **A straight-line instruction writing one register, at a body
+position**: if the source's step sets `dst` to `X` (memory unchanged) and
+the instruction's code, wherever it is placed, ends in `InstrPost` of `X`,
+the pair is `SimAt`. -/
+theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
+    (hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr i))
+    (hne : (ectxOf E a.unit (fidx E a) a.fn).instr i ≠ [])
+    {dst : Mx.VReg} {X : BitVec 64} (hdst : dst ∈ i.vregs)
+    (hexec : Mx.exec E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m i = .ok (a.regs.set dst X, m))
+    (hw : ∀ Q : MachineData → Prop,
+      Spans E.I.base (E.addr (E.pl.body a.unit (fidx E a) l k)) (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) →
+      (∀ e, InstrPost (fctx a) s.data e dst X → Q e) →
+      SeqWp E.I.base (fun _ => False) Q (E.addr (E.pl.body a.unit (fidx E a) l k))
+        (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) s.data) :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  have hok := hbody.2.2.2.frameOK
+  obtain ⟨un, hu, hmf⟩ := hok.1
+  have hf := fidx_spec hu hmf
+  have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hdst' : dst ∈ a.fn.vregs := vregs_of_block hb hib hdst
+  -- the spans of the code
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧ c.directive = .instr i' := by
+    obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
+    exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+    (hw (fun e => InstrPost (fctx a) s.data e dst X) hS fun _ h => h) fun e he => ?_
+  refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
+  exact match_after_dst hdf hmem hb hdrop hterm hbody hin hdst' he
 end VerifiedCC.Proof.Emit

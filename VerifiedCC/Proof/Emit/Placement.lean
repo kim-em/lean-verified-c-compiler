@@ -195,6 +195,10 @@ structure Placed (E : ECtx) : Prop where
   body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
     E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) fi f (spillAll f) l b k
+  /-- No byte of the stack is read-only. -/
+  stackRW : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x
+  /-- The stack ends below `2 ^ 64`. -/
+  topLe : E.I.base.top ≤ 2 ^ 64
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=
