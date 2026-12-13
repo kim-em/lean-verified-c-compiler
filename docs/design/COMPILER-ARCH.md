@@ -961,7 +961,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     rest: the loader's stack alignment, which `X64.Loaded` does not
     state, `FuncLabelsDistinct`, and the symbols' fields `globalAlign`,
     `sym`, `oneSize`, `disjoint`); `RetW` from
-    `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets`.
+    `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
+    m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
+    `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
+    entries' widths against `entriesOf`, `EmitGaps.entry`, remain).
   - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
     asm library's checker accepts emission's fragment; owed upstream,
     kim-em/lean-verified-asm#14) and `NamesOk'` of the selected unit:

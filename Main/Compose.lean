@@ -314,10 +314,9 @@ structure Chain where
   `layout := Emit.layout` (the premise `FL.top = I.base.top` holds by
   `rfl`, `ctx_top`). Of lane E's `EmitHyps`, `RetNotExt` is
   `Open.ForeignRet`'s second half (OpenTests `callIn_ra_not_ext`), and
-  the guard of at least a page is `Open.Boundary.guard`; `RetW` at each
-  call in (the return width of `entriesOf` against the selected
-  function's returns) is owed by lane G (COMPILER-ARCH.md, *Open
-  points*). -/
+  the guard of at least a page is `Open.Boundary.guard`; `EmitGaps.retW`
+  (a selected function's returns have its result's width) is
+  `Proof.Emit.retW_of_progOk` of `progOk_of_pipeline`. -/
   emit_correct : ∀ (os : List Opts) (ms : List X64.Mx.Unit) (objs : List X64.Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
