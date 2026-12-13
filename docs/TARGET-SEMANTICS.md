@@ -2,8 +2,10 @@
 
 Status: **draft from the milestone-2 spike; waits for human review.**
 The definitions described here are in `VerifiedCC/Target/Lift.lean`,
-`VerifiedCC/Target/X64.lean` and (milestone 3, *Linked programs* below)
-`VerifiedCC/Target/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`. Changes to this file, or to those
+`VerifiedCC/Target/X64.lean`, (milestone 3, *Linked programs* below)
+`VerifiedCC/Target/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
+(milestone 3, *The open semantics with the C events* below)
+`VerifiedCC/Target/Open.lean`. Changes to this file, or to those
 definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
 
 The target is Kraken's x86-64 instruction semantics (`Executable.step`,
@@ -658,6 +660,127 @@ its label's address in the image's symbol table. A passing check gives
 allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
+## The open semantics with the C events (milestone 3, `Target/Open.lean`)
+
+The milestone-3 theorems are about `Open.lts (Open.image L st F)`, not
+`X64.lts`. It runs the same machine as `X64.Step`: the rules **exec**,
+**guard**, **hwFault** and **unimpl** are those above word for word
+(`Fetch`, `Image.perms`, `GuardFault`, `StackFaultAt` of the linked
+image `L.toImage st`), and the states `fault`, `failHw` and
+`unsupported` mean what they mean there. What changes is the boundary,
+whose events are now the C semantics' (`C.Event`, docs/C-SEMANTICS.md,
+*The environment*), so that source and target traces are compared event
+for event (docs/design/COMPILER-ARCH.md, decision D7). The milestone-2
+lifting and its theorems are unchanged, as the spike's evidence.
+
+**The interface** (`Iface`, `Image`). `ext`: the foreign functions our
+units call, by label, each with a signature (`AbiSig`: the width in bits
+of each argument and of the result, `none` for `void`); `entries`: the
+functions of our units the environment may call, each with the label of
+its entry, the C name its `callIn` events carry, and its signature. For
+linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
+the foreign functions are those declared with external linkage that no
+unit defines (as `C.InitBlock.fnEnv`), with the signature of their
+declaration; the entries are every function a unit defines, at its name
+for external linkage and at `localLabel tag name` (`tag.name`; a C
+identifier has no `.`) for internal linkage, with the widths of
+`Param.incoming` (as `C.Step.callIn` reads the arguments) and of the
+result. Widths are `C.abiWidth` (8 times the type's size). The open
+process `image L st F` adds the foreign code (the foreign `.text`
+pieces) and the bytes the units' objects may occupy (`visible`: our
+units' pieces, and the extent `[addr, addr + size)` of every object
+symbol of the symbol table, which includes foreign objects our units
+declare).
+
+**ABI values.** An argument or result of width `w` is the low `w` bits
+of its register (`abiOf`, `argVals`, `retVal`); the upper bits are not
+part of it, as the psABI leaves them unspecified (§3.2.3), and the
+machine leaves them arbitrary.
+
+**States.** `run s ctl heap`, `wait s ctl heap`, `fault`, `failHw`,
+`unsupported`, and `halted` (the environment ended the process). `ctl`
+holds the pending crossings: `ext sv ra w` (our call out: the registers
+to preserve and `rsp` at the call, the saved return address, the result
+width) and `env sv ra w` (a call in: the registers and `rsp` to restore,
+the return address the environment pushed, the result width). `heap` is
+the environment's live allocations, as ranges. The initial state is
+`wait s₀ [] []`; the final states are `wait _ [] _` and `halted`.
+
+**Steps at the boundary.**
+
+- **extCall.** At the label of `g` with `ext g = some sig`, under exactly
+  the conditions of `X64.Step.extCall` (at most six arguments, `rsp + 8`
+  a multiple of 16, the direction flag clear, the return slot mapped and
+  inside the stack), emit `extCall g (argVals sig.args regs)` and wait,
+  saving the return address and `sig.ret`.
+- **extRet.** As `X64.Step.extRet` (resume at the saved return address,
+  `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
+  flag clear, every other register any value), with the memory of
+  `EnvMem` below, and the event `extRet (retVal w rax) ops`: `none` for a
+  `void` function, whatever `rax` holds.
+- **callIn, by address.** For an entry `e` (`e ∈ entries`, its label at
+  `pc`): memory as `EnvMem` with the free stack below `bound ctl` (the
+  end of the pending call's return slot, or `top`); an `rsp` of the
+  environment's choice with `rsp + 8 ≡ 0 (mod 16)` and `[rsp, rsp + 8)`
+  inside the free stack; the return slot holding an address `ra` **in
+  foreign code** (`ForeignRet`); the arguments in the argument registers;
+  the direction flag clear; every other register any value. Emit
+  `callIn e.name (argVals e.sig.args regs) ops`, run from `pc`, and
+  record `env sv ra e.sig.ret`. The return address is the environment's
+  choice for each call in, so a callback from inside an external call
+  returns into the caller's code (this resolves the open point of
+  COMPILER-ARCH.md: the milestone-2 lifting had one `envRet` label for
+  every call in).
+- **retOut.** When `pc` is the `ra` of the innermost call in, with the
+  callee-saved registers and `rsp` as the environment left them and the
+  direction flag clear: emit `retOut (retVal w rax)` and wait. At that
+  address no instruction of ours executes (`Intercepted` covers the
+  externals' addresses and the innermost `ra`).
+- **exit, abort.** While it has control, the environment may end the
+  process: `wait` steps by `exit status` or `abort` to `halted`.
+- **envIdle.** While an external call is pending, the environment may
+  step silently, leaving the state as it is; so a call that never
+  returns diverges, as in the C semantics (`C.Step.envIdle`).
+
+**The environment's memory** (`EnvMem`). Unlisted changes, then the
+listed operations in order, then unlisted changes again:
+
+- *unlisted* (`Scribble`): a byte of the free stack `[stackLo, bound)`
+  may hold anything and keeps its mapping; a *private* byte (`Private`:
+  below `2 ^ 47`, outside the code, the guard and the stack, outside
+  `visible`, outside every live allocation of the environment) may hold
+  anything, and may be mapped or unmapped; every other byte is
+  unchanged. Private bytes are the C library's own state (its static
+  data, its heap's bookkeeping, its other mappings), which no C object
+  of the source occupies.
+- *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
+  byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
+  mapped bytes at `a` (the environment mapped them, while they were
+  private) and records `[a, a + n)`; `free a` ends the first recorded
+  allocation at `a`, whose bytes become private again (so a later
+  unlisted change may unmap them). Writes to read-only data are not
+  refused (as in `X64.Accesses`: such a write breaks the contract in the
+  source).
+
+**The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
+program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
+function in `ext` has an address, holding no instruction, in foreign
+code, and no other such function's; every signature takes at most six
+arguments of at most 64 bits, and returns at most 64 bits; every entry's
+label is at an address whose directives may be fetched; and the foreign
+code lies inside the code range.
+
+**The closed program** (`closedLTS`, the target side of `C.closedLTS`):
+`start s₀` steps silently to the state after the open semantics'
+`callIn "main" [] []` from `wait s₀ [] []` (the startup code calls
+`main`, with no listed memory operation); then every open step except a
+call in with nothing pending and a return to the top level; the return
+of `main` with a 32-bit value `v` is the event `exit v`, to `done`.
+Final: `done` and `halted`; the permitted fault is `fault`.
+
+Tests: `Target/OpenTests.lean` (definitions only), with mutations in
+docs/design/MUTATIONS.md (*Milestone 3, lane G*).
+
 ## Known gaps
 
 - No scalar SSE in Kraken, so no floating point at the target yet
@@ -669,6 +792,16 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
+- The open semantics (`Target/Open.lean`): the environment calls our
+  units only at the entries of their functions, and our units call
+  foreign code only at the labels of the foreign functions in `ext` (the
+  slice has no function pointers; a call through a pointer to a foreign
+  function the environment gave us is stuck until a later slice). A
+  callback is named by its C name (the C semantics' imprecision,
+  docs/C-SEMANTICS.md, *Known imprecisions*). The environment's changes to
+  memory that is not private to it, outside the free stack, are listed
+  operations (so its writes to its own objects our units can see, and to
+  the frames of its functions above the free stack, are in the trace).
 - The ELF reader that produces a `RawImage` from the linker's output, the
   driver's use of the check, and the independent disassembler come with
   the milestone-3 compiler.

@@ -224,6 +224,37 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   non-return (PLAN.md, *External functions*, lines 361–369; milestone 3,
   lines 969–971).
 
+### What the open target semantics assumes of the environment (milestone 3, `Target/Open.lean`)
+
+The milestone-3 theorems use `Open.lts` (docs/TARGET-SEMANTICS.md, *The
+open semantics with the C events*). Its machine rules are `X64.Step`'s;
+its boundary assumes of the other code in the process:
+
+- **Calls out and returns** as above (the saved return address, the
+  callee-saved registers, `rsp`, the direction flag), with the result in
+  the low bits of `rax` at the callee's result width; the upper bits are
+  any value.
+- **Calls in** only at the entry of one of our functions (`entries`), with
+  the stack as above, and a return address in foreign code
+  (`ForeignRet`), which may differ for every call in: a callback returns
+  into its caller's code. The single `envRet` of the milestone-2 lifting
+  is not used.
+- **Memory.** Unlisted, the environment changes only the free stack and
+  bytes private to it (`Private`: outside the code, the guard, the stack,
+  our units' pieces, the extent of every object symbol, and its live
+  allocations); it may map and unmap private bytes. Every other change is
+  a listed operation, so in particular its writes to memory our units can
+  see (their objects, the objects it allocated with `alloc` and has not
+  freed, the foreign objects they declare). Allocations are of mapped
+  bytes; a freed allocation's bytes become private.
+- **Termination and divergence**: `exit` and `abort` at any time it has
+  control, and silent steps during an external call. With the
+  external-contract format these are now in both semantics, which closes
+  the spike's gap above (*Silent divergence of an external function*).
+- **Not modelled:** a call in at an address that is not an entry, a
+  jump into foreign code other than at an external's label or the
+  innermost return address, concurrency, signals, `longjmp`.
+
 ## 3. The loader assumption `Loaded` (`X64.lean:382`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.

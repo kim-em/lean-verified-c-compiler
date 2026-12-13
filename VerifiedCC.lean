@@ -72,3 +72,5 @@ import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Target.Open
+import VerifiedCC.Target.OpenTests

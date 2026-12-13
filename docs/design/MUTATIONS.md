@@ -825,3 +825,36 @@ With the milestone-3 branches together on `main`'s semantics (Kraken
 230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
 in `CONT_WORDS` (identifiers that begin continuation lines of the new
 tests; none is a command).
+
+### Milestone 3, lane G
+
+The open target semantics with the C events (`VerifiedCC/Target/Open.lean`,
+docs/TARGET-SEMANTICS.md, *The open semantics with the C events*) has the
+last block of the list. Each mutation breaks one rule of the boundary and
+is killed by a definitions-only test in `VerifiedCC/Target/OpenTests.lean`
+(on meaning: an equation evaluating to `false`, a case analysis left
+open, or a step whose premise no longer holds). The run `-j 4` of the
+block kills 19/19 in their named tests. The span rules needed `byte` in
+`CONT_WORDS`.
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `open-arg-width` | Target/Open | abiOf: an ABI value is not the register's low bits | OpenTests `argVals_low_bits` |
+| `open-extcall-width` | Target/Open | Step.extCall: every argument is passed as 64 bits | OpenTests `extCall_widths` |
+| `open-ret-width` | Target/Open | Step.extRet: the result is all of `rax`, also for `void` | OpenTests `extRet_void` |
+| `open-retout-anywhere` | Target/Open | Step.retOut: return to the environment at any address | OpenTests `retOut_only_at_ra` |
+| `open-callin-ra` | Target/Open | Step.callIn: the return address need not be in foreign code | OpenTests `callIn_foreign_ra` |
+| `open-intercept-ra` | Target/Open | Intercepted: the unit may execute at the innermost return address | OpenTests `ra_intercepted` |
+| `open-alloc-unmapped` | Target/Open | Ops.alloc: unmapped bytes may be allocated | OpenTests `alloc_needs_mapped` |
+| `open-alloc-unrecorded` | Target/Open | Ops.alloc: the allocation is not recorded | OpenTests `alloc_needs_mapped` |
+| `open-unrecord` | Target/Open | unrecord: a free does not end the allocation | OpenTests `free_unrecords` |
+| `open-private-visible` | Target/Open | Private: the units' bytes are private to the environment | OpenTests `scribble_keeps_visible` |
+| `open-private-heap` | Target/Open | Private: live allocations are private to the environment | OpenTests `scribble_keeps_heap` |
+| `open-scribble-none` | Target/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
+| `open-exit-toplevel` | Target/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
+| `open-idle-any` | Target/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
+| `open-boot-name` | Target/Open | CStep.boot: the startup calls `_start` | OpenTests `boot_calls_main` |
+| `open-mainret` | Target/Open | CStep.mainRet: the return of `main` is not `exit` | OpenTests `mainRet_exits` |
+| `open-foreign-code` | Target/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
+| `open-local-label` | Target/Open | entriesOf: a static function's entry at its bare name | OpenTests `iface_two_units` |
+| `open-ext-defined` | Target/Open | extOf: a function another unit defines is foreign | OpenTests `iface_two_units` |
