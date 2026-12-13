@@ -121,6 +121,7 @@ theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Uni
       | nil => rfl
       | cons l ls => simp only [List.map_cons, List.zip_cons_cons, ih]
   rw [key, List.mapM_map]
+  simp only [Function.comp_def]
   exact he
 
 /-! ## Initial states -/
