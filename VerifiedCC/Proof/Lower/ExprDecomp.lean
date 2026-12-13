@@ -71,9 +71,9 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       MR X G ρ m ka n [] (some ⟨.int w s, ea⟩) n₁ → MR X G ρ m kb n₁ [] (some ⟨.int w s, eb⟩) n₂ →
       Own (.op (.cmp op ck x y) ty [ka, kb]) n [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | ptrAddLast {p i sz sub ty q f₁ j f₂ n vp o x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
-      (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j)) → n ≤ n₃ →
-      WritesIn n n₃ [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] → ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
+  | ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
+      ReadsBelow n₀ vp → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j)) →
+      n₀ ≤ n₃ → WritesIn n₀ n₃ [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] → ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       Own (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
         [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
   | ptrDiff {x y sz ty ka kb n pa n₁ pb n₂} : MR X G ρ m ka n [] (some ⟨.ptr, pa⟩) n₁ →
@@ -781,15 +781,16 @@ theorem dec_seqd {nd ty fp k lo n c own r n'} {P : Cfg.Temps → C.Mem → C.REx
   · subst h0; simpa using Decomp.own (hb rfl) hg ht
   · exact Decomp.lift (IsCtx.seqd nd ty fp) hn (d h0 (gr_seqd hg) (tr_seqd ht)) fun ρ' m' e c' h _ => hf ρ' m' e c' h
 
-theorem dec_ptrAddTail {p i sz sub ty q f₁ j f₂ n vp code x n₃} (hv : vp.eval G ρ = some (.ptr q))
-    (hr : ReadsBelow n vp) (hpt : PtrTail G ρ vp sz j sub code x) (hn : n ≤ n₃) (hw : WritesIn n n₃ code)
+theorem dec_ptrAddTail {p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} (hv : vp.eval G ρ = some (.ptr q))
+    (h₀ : n ≤ n₀) (hr : ReadsBelow n₀ vp) (hpt : PtrTail G ρ vp sz j sub code x) (hn : n₀ ≤ n₃)
+    (hw : WritesIn n₀ n₃ code)
     (hrb : ReadsBelow n₃ x) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]))
     (ht : TR Y (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂])) :
     Decomp L a X G Y ρ m (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n code
       (MRP X G n (some ⟨.ptr, x⟩) n₃) := by
   cases hpt with
-  | last ho => exact Decomp.own (.ptrAddLast hv hr ho hn hw hrb) hg ht
-  | neg hsub ho hf => exact Decomp.own (.ptrConv (.neg hv hr hsub ho hf hn hw hrb)) hg ht
+  | last ho => exact Decomp.own (.ptrAddLast hv h₀ hr ho hn hw hrb) hg ht
+  | neg hsub ho hf => exact Decomp.own (.ptrConv (.neg hv h₀ hr hsub ho hf hn hw hrb)) hg ht
 
 section
 variable (hA : AtomR X G L a)
@@ -831,7 +832,7 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
     dec_cmpInt hk ha hb hs (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
   | _, _, _, _, _, .ptrAdd ha hb hs hx hvi, _, hg, ht =>
     dec_ptrAdd ha hb hs hx hvi (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
-  | _, _, _, _, _, .ptrAddTail hv hr hpt hn hw hrb, _, hg, ht => dec_ptrAddTail hv hr hpt hn hw hrb hg ht
+  | _, _, _, _, _, .ptrAddTail hv h₀ hr hpt hn hw hrb, _, hg, ht => dec_ptrAddTail hv h₀ hr hpt hn hw hrb hg ht
   | _, _, _, _, _, .ptrDiff ha hb hs hty, _, hg, ht =>
     dec_ptrDiff ha hb hs hty (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
   | _, _, _, _, _, .logAnd ha hc' hy hsb, _, hg, ht =>
