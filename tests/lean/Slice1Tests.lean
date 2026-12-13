@@ -6,6 +6,8 @@ import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
 import CFrontend.Elab.Dump
 import VerifiedCC.Frontend.Slice1
+import VerifiedCC.Frontend.Names1
+import VerifiedCC.Frontend.Bounds1
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice1`),
 checked at build time on programs elaborated by `lean-c-frontend` from
@@ -241,3 +243,64 @@ theorem static_defined_accepted :
 `check` ran on. -/
 theorem intake_checks_its_unit (sys : String → Bool) (p : Program) :
     (intake sys p).2 = check (intake sys p).1 := rfl
+
+/-! The first slice's symbol names (`Names1`) and object sizes
+(`Bounds1`), the implementation limits under which every unit of the
+intake compiles (`Main.TotalIntakeStatement`): kernel-checked tests, the
+regression tests of their mutation checks. -/
+
+private def unitG (gs : Array GlobalVar) (fs : Array FunctionDecl) : Program :=
+  { unit fs with globals := gs }
+
+private def namesOf (p : Program) : List String := idsOf (VerifiedCC.Frontend.Names1.check p)
+private def boundsOf (p : Program) : List String := idsOf (VerifiedCC.Frontend.Bounds1.check p)
+
+private def fnSym (sym : String) : FunctionDecl := { mkFn "f" "t.c" .external [] #[] ret0 with symbol := sym }
+
+/-- A tentative definition of an object of type `ty`. -/
+private def mkGlob (sym : String) (ty : QualType) (status : DefStatus := .tentative)
+    (init : Option GlobalInit := none) : GlobalVar :=
+  { name := sym, symbol := sym, type := ty, linkage := .external, status, threadLocal := false, align := 1,
+    init, loc := at_ "t.c" }
+
+private def charArr (n : Nat) : QualType := .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+-- The assembler's GOT symbol, a local label, a compiler label, a name
+-- with a dot (an `__asm__` label), and two entities with one symbol.
+theorem names1_got_rejected : namesOf (unit #[fnSym "_GLOBAL_OFFSET_TABLE_"]) = ["names1.symbol"] := by
+  decide +kernel
+theorem names1_label_rejected : namesOf (unit #[fnSym ".Lx"]) = ["names1.symbol"] := by
+  decide +kernel
+theorem names1_vcc_rejected : namesOf (unit #[fnSym "__vcc_x"]) = ["names1.symbol"] := by
+  decide +kernel
+theorem names1_distinct_rejected : namesOf (unit #[fnSym "f", fnSym "f"]) = ["names1.distinct"] := by
+  decide +kernel
+-- The address an initialiser takes is a symbol of the unit too.
+theorem names1_init_rejected :
+    namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "__vcc_x" 0] })]
+      #[]) = ["names1.symbol"] := by
+  decide +kernel
+-- An unused declaration is no symbol of the unit: its name is not checked.
+theorem names1_unused_decl_accepted :
+    namesOf (unit #[{ fnSym ".Lx" with body := none, definition := .none }, fnSym "f"]) = [] := by
+  decide +kernel
+theorem names1_ident_accepted : namesOf (unit #[fnSym "_f9", fnSym "g__vcc"]) = [] := by
+  decide +kernel
+#guard (elab? "int g __asm__(\".Lg\"); int f(void) { return g; }").map namesOf == some ["names1.symbol"]
+#guard (elab? "int f(void) __asm__(\"a.b\"); int f(void) { return 0; }").map namesOf == some ["names1.symbol"]
+#guard (elab? "int _GLOBAL_OFFSET_TABLE_(void) { return 0; }").map namesOf == some ["names1.symbol"]
+#guard (elab? "int g; int f(void) { return g; }").map namesOf == some []
+
+-- Objects of 2 ^ 62 bytes or more, by type or by initialiser.
+theorem bounds1_size_rejected : boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62))] #[]) = ["bounds1.size"] := by
+  decide +kernel
+theorem bounds1_size_accepted : boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62 - 1))] #[]) = [] := by
+  decide +kernel
+theorem bounds1_init_rejected :
+    boundsOf (unitG #[mkGlob "a" intQ .definition (some { typed := .zero, flat := #[.zeros (2 ^ 62)] })] #[]) =
+      ["bounds1.size"] := by
+  decide +kernel
+-- An unused declaration is no object of the unit: its size is not checked.
+theorem bounds1_unused_decl_accepted :
+    boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
+  decide +kernel

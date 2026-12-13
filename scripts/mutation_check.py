@@ -3688,6 +3688,67 @@ MUTATIONS += [
 ]
 
 
+# Lane T (totality): the first slice's symbol names (Frontend/Names1.lean)
+# and object sizes (Frontend/Bounds1.lean), the implementation limits of
+# Main.TotalIntakeStatement, against tests/lean/Slice1Tests.lean.
+NAMES1 = "VerifiedCC/Frontend/Names1.lean"
+BOUNDS1 = "VerifiedCC/Frontend/Bounds1.lean"
+MUTATIONS += [
+    dict(id="names1-reserved",
+         what="Names1.nameOk: _GLOBAL_OFFSET_TABLE_ (the assembler's GOT) is taken as a symbol",
+         file=NAMES1,
+         hunks=[("  isIdent s && !reservedNames.contains s && !s.startsWith reservedPrefix",
+                 "  isIdent s && !s.startsWith reservedPrefix")],
+         test=(SLICE1_TESTS, "names1_got_rejected")),
+    dict(id="names1-ident",
+         what="Names1.nameOk: any __asm__ label (.Lx, a.b) is taken as a symbol",
+         file=NAMES1,
+         hunks=[("  isIdent s && !reservedNames.contains s && !s.startsWith reservedPrefix",
+                 "  !reservedNames.contains s && !s.startsWith reservedPrefix")],
+         test=(SLICE1_TESTS, "names1_label_rejected")),
+    dict(id="names1-prefix",
+         what="Names1.nameOk: a symbol may start with the compiler's label prefix __vcc_",
+         file=NAMES1,
+         hunks=[("  isIdent s && !reservedNames.contains s && !s.startsWith reservedPrefix",
+                 "  isIdent s && !reservedNames.contains s")],
+         test=(SLICE1_TESTS, "names1_vcc_rejected")),
+    dict(id="names1-distinct",
+         what="Names1.check: two entities of the unit may share a symbol",
+         file=NAMES1,
+         hunks=[("  (if (allSyms p).Nodup then #[] else", "  (if true then #[] else")],
+         test=(SLICE1_TESTS, "names1_distinct_rejected")),
+    dict(id="names1-init",
+         what="Names1.names: the symbols an initialiser takes the address of are not checked",
+         file=NAMES1,
+         hunks=[("  (keptGlobals p).flatMap (fun g => (g.symbol, g.loc) :: (initSyms g).map (·, g.loc)) ++",
+                 "  (keptGlobals p).flatMap (fun g => [(g.symbol, g.loc)]) ++")],
+         test=(SLICE1_TESTS, "names1_init_rejected")),
+    dict(id="names1-kept",
+         what="Names1.keptFunctions: an unused declaration's name is checked (stronger than the checker)",
+         file=NAMES1,
+         hunks=[("  p.functions.toList.filter fun f => f.body.isSome || (C.usedSyms p).contains f.symbol",
+                 "  p.functions.toList")],
+         test=(SLICE1_TESTS, "names1_unused_decl_accepted")),
+    dict(id="bounds1-size",
+         what="Bounds1.maxObjSize: objects of 2^62 bytes are in the slice",
+         file=BOUNDS1,
+         hunks=[("def maxObjSize : Nat := 2 ^ 62", "def maxObjSize : Nat := 2 ^ 62 + 1")],
+         test=(SLICE1_TESTS, "bounds1_size_rejected")),
+    dict(id="bounds1-init",
+         what="Bounds1.checkGlobal: an initialiser's length is not bounded",
+         file=BOUNDS1,
+         hunks=[("     | some i => if (i.flat.toList.map itemLen).sum < maxObjSize then #[] else",
+                 "     | some i => if true then #[] else")],
+         test=(SLICE1_TESTS, "bounds1_init_rejected")),
+    dict(id="bounds1-kept",
+         what="Bounds1.checkGlobal: an unused declaration's size is bounded (it is no object of the unit)",
+         file=BOUNDS1,
+         hunks=[("  if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then",
+                 "  if true then")],
+         test=(SLICE1_TESTS, "bounds1_unused_decl_accepted")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

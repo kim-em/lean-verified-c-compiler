@@ -1897,3 +1897,29 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 |---|---|---|---|---|
 | `frame-ldrsp-movimm` | Backend/X64/Frame | ldRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_printable` | Proof/Emit/Home (proof), not measured |
 | `frame-strsp-movimm` | Backend/X64/Frame | stRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_sweep` | Proof/Emit/Home (proof), not measured |
+
+## Lane T: the source limits of totality (`Names1`, `Bounds1`, static functions)
+
+`Main.TotalIntakeStatement` asks that every unit of the intake that is
+within the first slice's symbol names (`Frontend.Names1`) and bounds
+(`Frontend.Bounds1`) compiles. `Names1` rejects a used symbol that is not
+an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
+reserves both; an `__asm__` label is outside C17), and two entities of
+the unit with one symbol. `Bounds1` rejects an object of the unit of
+`2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
+are no symbols or objects of the unit and are not checked. The slice
+rejects every static function without a body, whatever its `definition`
+field says.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-static-bodyless` | Frontend/Slice1 | checkStaticDecl: only a static function with `definition = .none` and no body is rejected | Slice1Tests `static_bodyless_rejected` | not measured |
+| `names1-reserved` | Frontend/Names1 | nameOk: `_GLOBAL_OFFSET_TABLE_` accepted | Slice1Tests `names1_got_rejected` | not measured |
+| `names1-ident` | Frontend/Names1 | nameOk: any label accepted | Slice1Tests `names1_label_rejected` | not measured |
+| `names1-prefix` | Frontend/Names1 | nameOk: `__vcc_…` accepted | Slice1Tests `names1_vcc_rejected` | not measured |
+| `names1-distinct` | Frontend/Names1 | check: no distinctness rejection | Slice1Tests `names1_distinct_rejected` | not measured |
+| `names1-init` | Frontend/Names1 | names: initialisers' address symbols not checked | Slice1Tests `names1_init_rejected` | not measured |
+| `names1-kept` | Frontend/Names1 | keptFunctions: every function checked | Slice1Tests `names1_unused_decl_accepted` | not measured |
+| `bounds1-size` | Frontend/Bounds1 | maxObjSize: `2 ^ 62 + 1` | Slice1Tests `bounds1_size_rejected` | not measured |
+| `bounds1-init` | Frontend/Bounds1 | checkGlobal: initialiser length not bounded | Slice1Tests `bounds1_init_rejected` | not measured |
+| `bounds1-kept` | Frontend/Bounds1 | checkGlobal: unused declarations bounded | Slice1Tests `bounds1_unused_decl_accepted` | not measured |
