@@ -105,3 +105,10 @@ import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
 import VerifiedCC.Bridge.Instr
 import VerifiedCC.Bridge.State
+import VerifiedCC.IR.Cfg.Lts
+import VerifiedCC.Proof.Linearise.Static
+import VerifiedCC.Proof.Linearise.Corresp
+import VerifiedCC.Proof.Linearise.Catchup
+import VerifiedCC.Proof.Linearise.Sim
+import VerifiedCC.Proof.Linearise.Correct
+import VerifiedCC.IR.Cfg.LtsTests

@@ -3,12 +3,13 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.Instr
+import VerifiedCC.IR.Cfg.Lts
 
 /-!
 # The memory bridge: the state relation
 
 The flat states (`Cfg.flatLTS`) and the block states (`Cfg.ltsWith
-IR.instrSem`, which is `Cfg.lts`) are related by `StateRel`, for target
+IR.instrSem`: `Cfg.lts`, IR/Cfg/Lts.lean) are related by `StateRel`, for target
 addresses `ta` of the blocks:
 
 * the memories by `MemInv` (each live object's bytes are at its target
@@ -146,16 +147,16 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     {m : Mem} {l : Option Event} {fs' : FState}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
     (hi : isCall i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
-    Sem.SilentBad (Cfg.ltsWith instrSem gs E) (.run (.op i :: body) term a stk m) ∨
+    Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m) ∨
       PtrToIntMisfit ta m (a.ctx gs) a.temps i ∨
-      (l = none ∧ ∃ s', (Cfg.ltsWith instrSem gs E).step (.run (.op i :: body) term a stk m) none s' ∧
+      (l = none ∧ ∃ s', (Cfg.lts gs E).step (.run (.op i :: body) term a stk m) none s' ∧
         StateRel gs FL ta fs' s') := by
   obtain ⟨-, -, hI, hsr, ha, hst, hfi⟩ := hr
   have hsym := ha.addrSym hsr
   have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
   have hρ : TempsRel ta m a.temps fa.temps := ha.temps
   have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
-      Sem.SilentBad (Cfg.ltsWith instrSem gs E) (.run (.op i :: body) term a stk m) :=
+      Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m) :=
     fun hex => ⟨.wrong, Sem.Star.single (l := none) (Step.opUB (R := instrSem) hi hex), Or.inl trivial⟩
   cases hstep with
   | instr hf =>
@@ -210,7 +211,7 @@ def FuncNamesUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => p.
 /-- An `alloc` never names a slot whose current instance is live, in any
 execution from `m₀` (the flat machine has one address per slot). -/
 def FreshAllocs (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr ss body term a stk m, Sem.Star (Cfg.ltsWith instrSem gs E) (.wait [] m₀) tr
+  ∀ tr ss body term a stk m, Sem.Star (Cfg.lts gs E) (.wait [] m₀) tr
     (.run (.alloc ss :: body) term a stk m) → ∀ s ∈ ss, a.instances [s] = []
 
 /-- Whether a pointer-to-integer conversion is representable does not
@@ -219,7 +220,7 @@ any execution from `m₀`. (It holds if `InstrStep.ptrToInt` requires the
 result to be representable at every address the conversion may give;
 see `PtrToIntMisfit`.) -/
 def PtrToIntSafe (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr (w : Bits) (s : Bool) (x : Temp (.int w s)) p body term a stk m pv, Sem.Star (Cfg.ltsWith instrSem gs E)
+  ∀ tr (w : Bits) (s : Bool) (x : Temp (.int w s)) p body term a stk m pv, Sem.Star (Cfg.lts gs E)
     (.wait [] m₀) tr (.run (.op (.ptrToInt x p) :: body) term a stk m) →
     p.eval (a.ctx gs) a.temps = some (.ptr pv) →
     (∃ m' v, m.PtrToInt (m.norm pv) m' v ∧ Sty.IntFits w s v.toNat) →
@@ -230,6 +231,6 @@ semantics refines the block semantics from related startup states. -/
 def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
   ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
     FuncNamesUnique gs → FreshAllocs gs E m₀ → PtrToIntSafe gs E m₀ →
-    Sem.Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.ltsWith instrSem gs E) (.wait [] m₀)
+    Sem.Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀)
 
 end VerifiedCC.Bridge

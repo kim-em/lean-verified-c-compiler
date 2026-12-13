@@ -210,7 +210,7 @@ theorem retOut_local_exposed (E : EnvSpec) :
 /-- A unit defining `g` and declaring the external `h`. -/
 def gFn : Func := { name := ⟨"g", false⟩, sig := voidSig, slots := [], params := [], entry := 0, blocks := [(0, blkRet none)] }
 
-def unitG : Unit := { target := "x86_64-linux", globals := [], decls := [⟨⟨"h", false⟩, voidSig⟩], funcs := [gFn] }
+def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [⟨⟨"h", false⟩, voidSig⟩], funcs := [gFn] }
 
 /-- The memory with `h` (block 0, the environment's) and `g` (block 1,
 unit 0's), as in the startup state. -/
@@ -263,7 +263,7 @@ theorem extRet_sets_dst (m : Mem) :
 /-! ### Symbols -/
 
 def unitS (n : String) (internal : Bool) : Unit :=
-  { target := "x86_64-linux", globals := [{ name := ⟨n, internal⟩, size := 4, align := 4, readOnly := false, init := none }],
+  { target := "x86_64-linux", syms := [⟨n, internal⟩], globals := [{ name := ⟨n, internal⟩, size := 4, align := 4, readOnly := false, init := none }],
     decls := [], funcs := [] }
 
 /-- An external-linkage symbol is one block across the units; an
