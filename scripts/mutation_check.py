@@ -2737,7 +2737,8 @@ MUTATIONS += [
     dict(id="elf-locals",
          what="File.rawSymbols: local symbols are taken as the image's global symbols",
          file=ELF,
-         hunks=[("let gs := f.definedSymbols.filter (·.isGlobal)", "let gs := f.definedSymbols")],
+         hunks=[("let gs := f.definedSymbols.filter fun s => s.isGlobal && !f.versionedDynName s",
+                 "let gs := f.definedSymbols.filter fun s => !f.versionedDynName s")],
          test=(ELFTESTS, "elf_ok_syms")),
     dict(id="img-reloc-got",
          what="staticRelocTypes: R_X86_64_GOTPCREL is taken as a static relocation",
@@ -3142,7 +3143,8 @@ MUTATIONS += [
     dict(id="elf-dup-seen",
          what="File.rawSymbols: the names seen are not recorded, so a duplicate global symbol passes",
          file=ELF,
-         hunks=[("    seen := seen.insert s.name", "    seen := seen")],
+         hunks=[("    if seen.contains s.name then throw (.duplicateSymbol s.name)\n    seen := seen.insert s.name\n    out := out.push\n",
+                 "    if seen.contains s.name then throw (.duplicateSymbol s.name)\n    seen := seen\n    out := out.push\n")],
          test=(ELFTESTS, "elf_dup_global")),
 ]
 

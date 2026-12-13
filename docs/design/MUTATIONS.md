@@ -1953,8 +1953,11 @@ The reader's dynamic checks (`Elf.File.dynamicErrors`, `dynRelocErrors`,
 writes in the image (`ImageCheck.dynamicProblems`) and the open
 semantics' return addresses outside the image (`Open.EnvCode` in
 `Open.ForeignRet`; docs/design/LINKING.md, *Dynamically linked
-executables*). `open-ra-ext`'s hunk follows `ForeignRet`'s new first
-conjunct. `tests/link-image.sh` also rejects the corresponding
+executables*). `open-ra-ext`'s, `elf-locals`' and `elf-dup-seen`'s hunks follow the
+changed code (`ForeignRet`'s new first conjunct; `rawSymbols` leaves out
+versioned dynamic names and records the dynamic and PLT names too). Run
+of 2026-12-13 (`-j 4`, the whole list): 550/550 killed (the two updated
+`elf-` hunks rerun after the first pass reported them `NOPATCH`). `tests/link-image.sh` also rejects the corresponding
 corrupted gcc-linked images (not measured as mutation kills).
 
 | Mutation | File | Change | Killed by | Also rejected by |
