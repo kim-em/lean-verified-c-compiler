@@ -1884,3 +1884,16 @@ needing 64, printed without an alignment, after `odd.s`'s byte) with
 |---|---|---|---|---|
 | `imagecheck-no-align` | Target/ImageCheck | model: no `alignErrors` of `placements` | Target/ImageTests `model_piece_align` | tests/link-image.sh (not measured) |
 | `cunit-drop-align` | Driver/CUnit | unitOfObj: the sections' alignment is dropped | tests/lean/DriverTests `unitOfObj_align` | not measured |
+
+## Lane T: large frame offsets through `ldImm`
+
+`ldRsp`, `stRsp` and `leaRsp` load an offset that does not fit 32 bits
+with `ldImm`, whose second form (`mov R, ~v; not R`) prints `2 ^ 63`
+(`Int64.minValue`, which the asm library cannot print). Frames of any
+size, `2 ^ 64` and above included (offsets modulo `2 ^ 64`), so emit
+code the checker accepts, and `NamesOk` bounds no frame and no immediate.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `frame-ldrsp-movimm` | Backend/X64/Frame | ldRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_printable` | Proof/Emit/Home (proof), not measured |
+| `frame-strsp-movimm` | Backend/X64/Frame | stRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_sweep` | Proof/Emit/Home (proof), not measured |

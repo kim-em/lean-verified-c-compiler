@@ -149,6 +149,32 @@ open VerifiedCC.Backend.X64
 #guard ((ldRsp .rax (2 ^ 33)) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++ stRsp 8 .rdx).all
   fun d => match d with | .instr i => instrSize i > 0 | _ => false
 #guard (grow (3 * 4096 + 5)).length = 8
+
+-- An offset of `2 ^ 63` (`Int64.minValue`, which the asm library cannot
+-- print) and offsets at and above `2 ^ 64` (taken modulo `2 ^ 64`) go
+-- through `ldImm`: every instruction passes the checker's instruction
+-- checks and encodes. Emission needs no bound on frame sizes.
+def imm63Ok (c : Code) : Bool := c.all fun d => match d with
+  | .instr i => LeanX86Asm.X86.instrIssues i == [] && instrSize i > 0 | _ => false
+
+open Lean Elab Tactic in
+/-- Fail (an elaboration error) unless `a == b`. -/
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+theorem large_offsets_printable : True := by
+  run_tac expectEq (imm63Ok (ldRsp .rax (2 ^ 63) ++ stRsp (2 ^ 63) .rax ++ leaRsp .rcx (2 ^ 63) ++
+    ldRsp .rax (2 ^ 64 + 2 ^ 63) ++ stRsp (2 ^ 65) .rax ++ leaRsp .rcx (2 ^ 64))) true
+  run_tac expectEq (imm63Ok [movImm .rax immSpecial]) false
+  trivial
+
+-- Every frame offset near `2 ^ 63` and beyond `2 ^ 64`, as each of the
+-- three frame accesses: a frame of any size emits printable code. (A whole
+-- unit with such a frame is not built here: its prologue probes every page.)
+theorem large_offsets_sweep : True := by
+  run_tac expectEq ((((List.range 9).map fun k => 2 ^ 63 - 32 + 8 * k) ++ [2 ^ 64, 2 ^ 64 + 2 ^ 63]).all fun n =>
+    imm63Ok (ldRsp .rax n ++ stRsp n .rax ++ leaRsp .rcx n)) true
+  trivial
 #guard (shrink (2 ^ 31 + 7)).length = 3
 
 -- Data words with negative and positive offsets, symbols defined elsewhere,
