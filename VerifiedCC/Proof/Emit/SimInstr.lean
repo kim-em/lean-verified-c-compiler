@@ -455,4 +455,42 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
     (hw (fun e => InstrPost (fctx a) s.data e dst X) hS fun _ h => h) fun e he => ?_
   refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
   exact match_after_dst hdf hmem hb hdrop hterm hbody hin hdst' he
+
+/-! ## The straight-line instructions -/
+
+/-- The value of a register or immediate operand. -/
+def opv (a : Mx.Act) : Mx.Opnd → BitVec 64
+  | .reg r => a.regs r
+  | .imm v => v
+  | .mem _ => 0
+
+/-- Not a memory operand. -/
+def NoMem : Mx.Opnd → Prop
+  | .mem _ => False
+  | _ => True
+
+/-- The instructions this file simulates: the straight-line ones other
+than `div`, `lea` and `store`, with register or immediate operands. -/
+def Straight : Mx.Instr → Prop
+  | .mov _ _ o | .movx _ _ _ o => NoMem o
+  | .alu _ _ _ _ o | .shift _ _ _ _ o | .setcc _ _ _ _ o => NoMem o
+  | .neg .. | .not .. => True
+  | _ => False
+
+theorem readOp_noMem (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) (a : Mx.Act) (m : Mx.FMem)
+    (w : Bits) {o : Mx.Opnd} (ho : NoMem o) : Mx.readOp FL R a m w o = .ok (opv a o) := by
+  cases o with
+  | reg => rfl
+  | imm => rfl
+  | mem => exact absurd ho id
+
+theorem opVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) (c : SCtx)
+    (hc : c.toFCtx = fctx a) (w : Bits) {o : Mx.Opnd} (ho : NoMem o) (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) :
+    OpVal c E.I.base s.data w o (opv a o) := by
+  cases o with
+  | reg r => show HomeVal c.toFCtx s.data r (a.regs r); rw [hc]; exact homeVal_of_body hbody (hv r (by simp [Mx.Opnd.vregs]))
+  | imm => rfl
+  | mem => exact absurd ho id
+
 end VerifiedCC.Proof.Emit
