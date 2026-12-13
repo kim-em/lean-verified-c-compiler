@@ -170,6 +170,87 @@ theorem head_cmpInt (hP : StepParts) {op ck x y ty ka kb n w s ea n₁ eb n₂} 
 
 end
 
+/-! ### Typing facts of the heads -/
+
+theorem slice_notFnPtr {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) : ¬ IsFnPtr q.ty := by
+  intro hf
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  match t, hf with
+  | .pointer ⟨.function _, qs', w'⟩, _ =>
+    simp only [Slice1.CType.slice?, Slice1.QualType.slice?] at ht
+    split at ht <;> simp [Slice1.CType.slice?] at ht
+
+/-- An access of a slice type, as the lowering's chunk and alignment. -/
+theorem slice_access {T : Target} {q : QualType} {τ : Slice1.Ty} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
+    (h : Slice1.QualType.slice? q = some τ) (hs : styOf? T q.ty = some t) (hal : C.alignOf T q.ty = some al)
+    (ha : (C.accessOf T q).isSome) : C.accessOf T q = some (Cfg.chunkOf t, al) := by
+  obtain ⟨⟨c, al'⟩, hacc⟩ := Option.isSome_iff_exists.mp ha
+  obtain ⟨rfl, hal'⟩ := chunk_of_sty hs (slice_notFnPtr h) hacc
+  rw [hal] at hal'; cases hal'; exact hacc
+
+/-- The typing of a node other than a designator or a callee. -/
+theorem srcT_expr {Y : Typed1.Ctx} {nd ty c l} (h : SrcT Y (.mk nd ty c l)) (hl : Typed1.lvalue Y (.mk nd ty c l) = false)
+    (hc : Typed1.callee Y (.mk nd ty c l) = false) : Typed1.node' Y ty nd = true := by
+  rcases h with h | h | h
+  · simpa [Typed1.expr] using h
+  · rw [hl] at h; cases h
+  · rw [hc] at h; cases h
+
+theorem tr_node {Y : Typed1.Ctx} {nd ty ks} (h : TR Y (.op nd ty ks))
+    (hl : ∀ c l, Typed1.lvalue Y (.mk nd ty c l) = false) (hc : ∀ c l, Typed1.callee Y (.mk nd ty c l) = false) :
+    Typed1.node' Y ty nd = true := by
+  obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
+  exact srcT_expr hst (hl c l) (hc c l)
+
+section
+variable (hA : AtomR X G L a)
+include hA
+
+theorem head_load (hP : StepParts) {e ty k n p n₁ t al} (hT : X.T = L.target) (hT' : L.target = Target.x86_64_linux)
+    (hg : GR L a (.op (.conv .lvalue e) ty [k])) (ht : TR Y (.op (.conv .lvalue e) ty [k]))
+    (hl : ML X G ρ m k n [] p n₁) (hs : styOf? X.T ty.ty = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
+    HeadOK L a X G ρ m (.op (.conv .lvalue e) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al)) []
+      (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  have hcu := ML.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hb := ML.bounds hl
+  obtain ⟨hv, hacc⟩ := nis_of_gr hg fun _ _ _ h => by cases h
+  have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+  simp only [Typed1.node', Bool.and_eq_true, Typed1.isScalar, Typed1.tyOf, beq_iff_eq] at hty
+  obtain ⟨⟨-, hsc⟩, heq⟩ := hty
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
+  rw [hT] at hs hal
+  have hs' : styOf? L.target e.ty.ty = some t := by
+    rw [hT'] at hs ⊢; rw [styOf?_slice hτ]; rw [styOf?_slice (heq.trans hτ)] at hs; exact hs
+  have hacc' := slice_access hT' hτ hs' hal hacc
+  exact HeadOK.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
+    (hP.loadStuck hv hacc' hcu)
+
+theorem head_assign (hP : StepParts) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
+    (hT' : L.target = Target.x86_64_linux)
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TR Y (.op (.assign lv rv) ty [kl, kr]))
+    (hl : ML X G ρ m kl n [] p n₁) (hs : styOf? X.T lv.ty.ty = some t) (hr : MR X G ρ m kr n₁ [] (some ⟨t, v⟩) n₂)
+    (hal : C.alignOf X.T lv.ty.ty = some al) :
+    HeadOK L a X G ρ m (.op (.assign lv rv) ty [kl, kr]) n (.instr (.store p v al)) [] (some ⟨t, v⟩) n₂ := by
+  have hcl := ML.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcr := MR.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have bl := ML.bounds hl; have br := MR.bounds hr
+  obtain ⟨hv, hacc⟩ := nis_of_gr hg fun _ _ _ h => by cases h
+  have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+  simp only [Typed1.node', Bool.and_eq_true, Typed1.isScalar, Typed1.tyOf, beq_iff_eq] at hty
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
+  rw [hT] at hs hal
+  have hacc' := slice_access hT' hτ hs hal hacc
+  exact HeadOK.instr rfl (fun ρ' m' hi => by
+      have h2 := step_assign (rv := rv) (ty := ty) hv hacc' hcl hcr hi; rw [h2.1]; exact h2.2) br.2.2 (by omega)
+    (hP.assignStuck hv hacc' hcl hcr)
+
+/-- No integer to pointer conversion is typed. -/
+theorem tr_intToPtr {e ty k} (ht : TR Y (.op (.conv .intToPointer e) ty [k])) : False := by
+  have := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+  simp [Typed1.node', Typed1.intConv] at this
+
+end
+
 end
 
 end VerifiedCC.Proof.Lower
