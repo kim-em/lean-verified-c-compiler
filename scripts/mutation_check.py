@@ -3676,8 +3676,8 @@ MUTATIONS += [
     dict(id="s1-static-bodyless",
          what="Slice1.checkStaticDecl: a static function without a body whose definition field claims one is accepted",
          file=SLICE1,
-         hunks=[("  if f.linkage != .external && f.body.isNone then",
-                 "  if f.linkage != .external && f.body.isNone && f.definition == .none then")],
+         hunks=[("  if f.linkage != .external && f.body.isNone && used.contains f.symbol then",
+                 "  if f.linkage != .external && f.body.isNone && f.definition == .none && used.contains f.symbol then")],
          test=(SLICE1_TESTS, "static_bodyless_rejected")),
 ]
 
@@ -3772,8 +3772,8 @@ MUTATIONS += [
     dict(id="s1-nolink-bodyless",
          what="Slice1.checkStaticDecl: a bodyless function with no linkage is accepted (its internal symbol has no definition)",
          file=SLICE1,
-         hunks=[("  if f.linkage != .external && f.body.isNone then",
-                 "  if f.linkage == .internal && f.body.isNone then")],
+         hunks=[("  if f.linkage != .external && f.body.isNone && used.contains f.symbol then",
+                 "  if f.linkage == .internal && f.body.isNone && used.contains f.symbol then")],
          test=(SLICE1_TESTS, "nolink_bodyless_rejected")),
 ]
 
@@ -3874,7 +3874,7 @@ MUTATIONS += [
     dict(id="s1-static-unused",
          what="Slice1.checkStaticDecl: an unused static prototype is rejected too",
          file=SLICE1,
-         hunks=[("f.definition == .none && used.contains f.symbol then", "f.definition == .none then")],
+         hunks=[("f.body.isNone && used.contains f.symbol then", "f.body.isNone then")],
          test=(SLICE1_TESTS, "static_unused_accepted")),
     dict(id="imagemem-foreign-bytes",
          what="ImageMem: the environment's objects need not hold the loaded bytes",
