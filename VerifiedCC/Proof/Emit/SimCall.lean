@@ -268,4 +268,66 @@ theorem ev_jumpAt {J : MachineState → Prop} {k kc : Nat} {c : Kraken.Sized Dir
 
 end OpenCall
 
+/-! ## The callee's registers -/
+
+/-- The registers of a new activation: the parameters `ps` (number `j`
+of width `w` holding `vf j w`), `ρ` elsewhere. -/
+def paramRegs : List (Bits × Mx.VReg) → (Nat → Bits → BitVec 64) → Mx.Regs → Mx.Regs
+  | [], _, ρ => ρ
+  | (w, r) :: ps, vf, ρ => (paramRegs ps (fun j => vf (j + 1)) ρ).set r (vf 0 w)
+
+theorem paramRegs_param : ∀ (ps : List (Bits × Mx.VReg)) (vf : Nat → Bits → BitVec 64) (ρ : Mx.Regs)
+    (j : Nat) (w : Bits) (r : Mx.VReg), (ps.map (·.2)).Nodup → ps[j]? = some (w, r) → paramRegs ps vf ρ r = vf j w
+  | [], _, _, _, _, _, _, h => by simp at h
+  | (w', r') :: ps, vf, ρ, 0, w, r, _, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp [paramRegs, Mx.Regs.set]
+  | (w', r') :: ps, vf, ρ, j + 1, w, r, hnd, h => by
+    simp only [List.getElem?_cons_succ] at h
+    rw [List.map_cons, List.nodup_cons] at hnd
+    have hne : r ≠ r' := by
+      intro e; subst e
+      exact hnd.1 (List.mem_map.mpr ⟨(w, r), List.mem_of_getElem? h, rfl⟩)
+    simp only [paramRegs, Mx.Regs.set, hne, ↓reduceIte]
+    exact paramRegs_param ps _ ρ j w r hnd.2 h
+
+theorem paramRegs_other : ∀ (ps : List (Bits × Mx.VReg)) (vf : Nat → Bits → BitVec 64) (ρ : Mx.Regs)
+    (v : Mx.VReg), (∀ p ∈ ps, p.2 ≠ v) → paramRegs ps vf ρ v = ρ v
+  | [], _, _, _, _ => rfl
+  | (w', r') :: ps, vf, ρ, v, h => by
+    have hne : v ≠ r' := fun e => h (w', r') (List.mem_cons_self ..) e.symm
+    simp only [paramRegs, Mx.Regs.set, hne, ↓reduceIte]
+    exact paramRegs_other ps _ ρ v fun p hp => h p (List.mem_cons_of_mem _ hp)
+
+/-- `ArgsIn`, index by index. -/
+theorem argsIn_of : ∀ (ps : List (Bits × Mx.VReg)) (vs : List C.AbiVal) (ρ : Mx.Regs),
+    Mx.argsFit ps vs = true →
+    (∀ (j : Nat) (w : Bits) (r : Mx.VReg) (n : Nat) (x : BitVec n), ps[j]? = some (w, r) →
+      vs[j]? = some (C.AbiVal.mk n x) → ∃ h : n = w.n, Mx.low w (ρ r) = h ▸ x) → Mx.ArgsIn ps vs ρ
+  | [], [], _, _, _ => trivial
+  | (w, r) :: ps, .mk n x :: vs, ρ, hf, h => by
+    simp only [Mx.argsFit, Bool.and_eq_true, beq_iff_eq] at hf
+    exact ⟨hf.1, (h 0 w r n x rfl rfl).2, argsIn_of ps vs ρ hf.2 fun j w r n x h1 h2 => h (j + 1) w r n x h1 h2⟩
+  | [], _ :: _, _, hf, _ => by simp [Mx.argsFit] at hf
+  | _ :: _, [], _, hf, _ => by simp [Mx.argsFit] at hf
+
+/-- Fitting arguments have the parameters' widths. -/
+theorem argsFit_width : ∀ (ps : List (Bits × Mx.VReg)) (args : List Mx.Arg) (ρ : Mx.Regs),
+    Mx.argsFit ps (Mx.abiArgs ρ args) = true →
+    ps.length = args.length ∧
+      ∀ (j : Nat) (p : Bits × Mx.VReg) (x : Mx.Arg), ps[j]? = some p → args[j]? = some x → x.w = p.1
+  | [], [], _, _ => ⟨rfl, fun j p x h => by simp at h⟩
+  | (w, r) :: ps, x :: args, ρ, hf => by
+    simp only [Mx.abiArgs, List.map_cons, Mx.argsFit, Bool.and_eq_true, beq_iff_eq] at hf
+    obtain ⟨ih1, ih2⟩ := argsFit_width ps args ρ hf.2
+    refine ⟨by simp [ih1], fun j p y h1 h2 => ?_⟩
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h1 h2; subst h1 h2
+      exact bits_n_inj hf.1
+    | succ j => exact ih2 j p y (by simpa using h1) (by simpa using h2)
+  | [], _ :: _, _, hf => by simp [Mx.abiArgs, Mx.argsFit] at hf
+  | _ :: _, [], _, hf => by simp [Mx.abiArgs, Mx.argsFit] at hf
+
 end VerifiedCC.Proof.Emit
