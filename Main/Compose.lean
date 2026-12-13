@@ -46,32 +46,28 @@ The compiler's checks between passes (`Compile.checkLowered`,
 `Linearise.freshAllocs`), `ShapeExtra` and `progExtra` of each
 linearised unit (`shapeExtra_of_pipeline`, `progOk_of_pipeline`). The
 bridge's premises (`Bridge.Correct`, lane C) are `Bridge.ProgOk`
-(`progOk_of_pipeline`) and fields of the chain, each with the lemma that
-discharges it in the composition (`funcSymsUnique_of_pipeline`,
-`fresh_allocs`); see
-COMPILER-ARCH.md, *Open points*. Selection's premises (`Select.correct`,
-lane D2) are `Cfg.Ok` of each linearised unit (`cfg_ok`,
-`Linearise.ok`), `ShapeExtra` (`shapeExtra_of_pipeline`),
-`FL.WF` (`layout_wf`) and the stack mapped in the initial flat memory
-(`stack_mapped`, `InitRel.stackMapped`); emission's (lane E,
-`EmitCorrectStatement`) is `Mx.Ok` of each selected unit (`mx_ok`,
-`Select.ok_of_cfgOk`).
+(`progOk_of_pipeline`), `FuncSymsUnique` (`funcSymsUnique_of_pipeline`),
+`FreshAllocs'` (`Linearise.freshAllocs`), `ImageAreaOK`
+(`imageAreaOK_of_footprint`), `FL.WF` (`layout_wf`) and `InitRel`.
+Selection's premises (`Select.correct`, lane D2) are `Cfg.Ok` of each
+linearised unit (`Linearise.ok`), `ShapeExtra` (`shapeExtra_of_pipeline`),
+`FL.WF` and the stack mapped in the initial flat memory
+(`InitRel.stackMapped`); emission's (lane E, `Proof.Emit.emitCorrect`)
+are `Mx.Ok` of each selected unit (`Select.ok_of_cfgOk`) and the
+interface (`iface_lower`).
 
-The intermediate semantics do not exist yet, so this file states the
-chain as a structure (`Chain`) whose fields are the intermediate
-semantics, as parameters, and each lane's top-level lemma, as a
-hypothesis with the statement of section 3; and it proves the theorems'
-statements (`Main/Correctness.lean`) from any `Chain` (`Chain.refines`,
-`Chain.noStuck`), and totality from the lanes' totality lemmas
-(`total_of_passes`). Source progress is `C.progress1_units` (lane A),
-which discharges `ProgressStatement` (`ProgressStatement.of_units`) once
-it is restated for the open semantics with the trace (`Progress1Units`).
-Each lane instantiates its fields when its lemma is proved; the chain is then one value, and `compile_refines` is
-`chain.refines`. A field's statement may be refined when the owning lane
-fixes it (COMPILER-ARCH.md: "each lemma's exact statement is fixed by the
-owning lane's first PR and agreed with lane G"); the composition here
-then changes with it. None of this is in the trusted base: it is proofs,
-from hypotheses.
+The intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`, `Cfg.flatLTS`,
+`Mx.lts`) and every lane's top-level lemma is a theorem, except the
+startup memory and its bridge relation (`Bridge.init` for a loaded linked
+image), the one field of the structure `Chain` (`bridge_init`). The
+theorems' statements (`Main/Correctness.lean`) are proved from any
+`Chain` (`Chain.refines`, `Chain.noStuck`), and totality from the lanes'
+totality lemmas (`total_of_passes`). `Main/Start.lean` splits
+`bridge_init` in three pieces and proves it from them. Source progress is
+`C.progress1_units` (lane A), which discharges `ProgressStatement`
+(`ProgressStatement.of_units`) once it is restated for the open semantics
+with the trace (`Progress1Units`). None of this is in the trusted base:
+it is proofs, from hypotheses.
 -/
 
 namespace VerifiedCC.Main
@@ -308,12 +304,24 @@ trace; and each lane's top-level lemma is a theorem, used in
 `Proof.Emit.emitCorrect` and `Proof.Iface.ifaceMx`. -/
 structure Chain where
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
-  of the source related to the loaded image's flat memory. -/
+  of the source (`C.InitMem`) and, if its static initialisers are
+  defined (`C.StartupOK`), its relation to the loaded image's flat memory.
+  The relation is asked only then: an initialiser out of its object
+  (`int a[2]; int *p = a + 3;`) has no flat counterpart (`ByteRel` relates
+  a pointer within its block, one past the end included), and makes the
+  program undefined from startup (`refines_of_ub`). The premises are
+  `RefinesStatement`'s (`LinkedFrom`): one base per section of each
+  object, each a multiple of its section's alignment, so that no section
+  (the `.data` of an unreferenced `static int x = 1;`, say) is left out of
+  the link and each is placed aligned. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    Pipeline units lcs objs → bases.length = objs.length →
+    (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+    BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+      (C.StartupOK (srcOf units) m₀ → InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
@@ -358,12 +366,13 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
-  obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
+  obtain ⟨m₀, hm₀, hrel'⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hI := iface_lower units lcs objs hp hwf
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · have hWF := layout_wf hp hb hbs hl hld
+  · have hrel := hrel' hok
+    have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
     have hsel : ∀ g ∈ lcs.map linearise, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq),

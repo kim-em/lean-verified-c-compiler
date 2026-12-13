@@ -259,7 +259,7 @@ the target of its simulation).
       Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀) (Lc.lts us E) (.wait [] m₀)
   ```
 
-  For lane G's `Chain.linearise_correct` this adds the premise
+  For the composition (`Chain.refines`) this adds the premise
   `∀ U ∈ lcs, Lc.Ok U`. The pipeline gets it from the lowering: lane A
   owes `lower p = .ok q → Lc.Ok q` (or `lower` returns only checked
   units), since Theorem 2 assumes only that compilation succeeded, not
@@ -409,11 +409,20 @@ the target of its simulation).
   symbols' sizes, an object block is an object of the units (C11
   6.2.7p2), and none is the environment's allocation) and a data image
   (`DataImage`: the loaded bytes are C's initial bytes), parametric in
-  the image. Still to do: a loaded linked image
-  (`LinkLoaded L st s₀`) of the emitted units, with linking well formed
-  on the source (`C.Linked.WF`), has some `m₀` with `C.InitMem
-  (srcOf units) m₀` and `InitRel gs FL m₀ (flatOf s₀)` (it uses lane E's
-  `Emit.data`: our data bytes are the encodings of the `DataItem`s).
+  the image. The flat memory must map the stack, not the 16 bytes below
+  it (`InitInv.stackMapped`, `StackMapped`): those are the start of the
+  loader's unmapped guard (`X64.Loaded.guard`, `Open.Boundary.guard`), so
+  with that bound no loaded image had a startup relation (tests
+  `Bridge/InitTests.lean`; the 16 bytes stay free of blocks and owned,
+  `Clear`, `Owned`). Still to do (`Chain.bridge_init`, in three pieces
+  in `Main/Start.lean`): a loaded linked image (`LinkLoaded L st s₀`) of
+  the emitted units, with linking well formed on the source
+  (`C.Linked.WF`), has some `m₀` with `C.InitMem (srcOf units) m₀` and,
+  if `C.StartupOK (srcOf units) m₀`, `InitRel gs FL m₀ (flatOf s₀)` (it
+  uses lane E's `Emit.data`: our data bytes are the encodings of the
+  `DataItem`s). The relation is asked only under `StartupOK`: an
+  initialiser out of its object (`int a[2]; int *p = a + 3;`) has no flat
+  counterpart and the program is undefined from startup.
 * **Totality.** Nothing to compute: the bridge changes no program.
 
 ### 3.4 Instruction selection (lane D): `select : Cfg.Unit → Mx.Unit`
@@ -915,28 +924,26 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   with external linkage (the closed C semantics boots only that form,
   `C.MainDef`; otherwise it has no boot step), as the closed target does
   (`Open.CStep.boot` boots only `Open.mainEntry`, at the label `main`).
-* **Premises of the composition still open** (`Main/Compose.lean`,
-  fields of `Chain` besides the lanes' lemmas):
-  - `Bridge.Correct` (lane C, `Bridge/Correct.lean` on m3-laneC3) takes
-    `FL.WF gs`, `InitRel`, `ProgOk gs`, `FuncSymsUnique gs` and
-    `FreshAllocs' gs E m₀` of the linearised units `gs` (chain field
-    `bridge_correct`). Discharges: `FL.WF` is `layout_wf` (owed by lane C
-    with lane E's layout facts); `InitRel` and `m₀` are `bridge_init`
-    (lane C's `Bridge.init`, owing `StartMem`/`DataImage` from the loaded
-    image; `C.InitMem.envBytes` now lets the environment's static data
-    hold whole pointers, so foreign data with relocated addresses has a
-    startup memory); `ProgOk` is owed from `Lc.Ok` and the lowering's
-    types through `Linearise.ok`; on m3-integrate the pipeline checks
-    what `ProgOk` asks beyond `Cfg.Ok` (`progExtra`, so `ProgOk` is
-    `Main.progOk_of_pipeline` and the chain has no `prog_ok` field) and
-    totality owes the check (`lin_checks`); `FuncSymsUnique` is
-    proved on m3-integrate2 from `C.Linked.WF.oneDef` alone
-    (`Main.funcSymsUnique_of_pipeline`, `Proof/Lower/SymsUnique.lean`:
-    the lowered functions are the C definitions, and a symbol's
-    occurrences among them number its definitions), so the chain has no
-    `syms_unique` field;
-    `FreshAllocs'` is lane B3's `Linearise.freshAllocs` for `Lc.Ok` units
-    (`fresh_allocs`, m3-laneB3 5a2bada, `Proof/Linearise/Fresh.lean`).
+* **Premises of the composition still open** (`Main/Compose.lean`):
+  the intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`,
+  `Cfg.flatLTS`, `Mx.lts`, each from `(.wait [] m₀, [])` or `Mx.init`),
+  and `Chain.refines` uses the lanes' theorems: `Proof.Lower.correct`,
+  `Linearise.correct`, `Linearise.ok`, `Bridge.correct`,
+  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`, `Select.correct`,
+  `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
+  `Proof.Iface.ifaceMx`. The one field of `Chain` left is `bridge_init`
+  (lane C's `Bridge.init` for a loaded linked image; see 3.3), which
+  `Main/Start.lean` proves from three pieces: `StartMemPiece` (a startup
+  memory of the source of the shape `StartShape`), `StartBlocksPiece`
+  (it is a `Bridge.StartMem`) and `DataImagePiece` (under `StartupOK`,
+  the loaded flat memory is its `Bridge.DataImage`). Its premises are
+  `LinkedFrom`'s placement facts too (one base per section, each
+  aligned), which `layout_wf` and `Emit.data` need.
+  - `Bridge.Correct` (lane C) takes `FL.WF gs`, `InitRel`, `ProgOk gs`,
+    `FuncSymsUnique gs` and `FreshAllocs' gs E m₀` of the linearised
+    units `gs`: `layout_wf`, `bridge_init`, `progOk_of_pipeline`,
+    `funcSymsUnique_of_pipeline` (`Proof/Lower/SymsUnique.lean`) and
+    `Linearise.freshAllocs` (`Proof/Linearise/Fresh.lean`).
   - The semantic gaps lane C2's `Bridge.correct` (d9413b4) still takes as
     premises are closed by the semantics and drop when lane C3 ports to
     main: `CallInNamesUnambiguous` (call-ins by address),
@@ -947,20 +954,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     revealed block of the units a violation, C test
     `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the
     flat and `Mx` semantics leave a missing return value arbitrary).
-  - `Select.correct` (lane D2, 2cdb811) takes `∀ g ∈ gs, Cfg.Ok g ∧
-    ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀` (chain field
-    `select_correct`). `Cfg.Ok` is `Linearise.ok` (`cfg_ok`, lane B3),
-    `FL.WF` is `layout_wf`, the stack is `InitRel.stackMapped`
-    (`stack_mapped`, lane C2's `Bridge/Start.lean`), and `ShapeExtra` is
-    the pipeline's check after linearisation (`Compile.checkLinearised`,
-    `Main.shapeExtra_of_pipeline`; on m3-integrate).
+  - `Select.correct` (lane D2) takes `∀ g ∈ gs, Cfg.Ok g ∧
+    ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`: `Linearise.ok`,
+    `Main.shapeExtra_of_pipeline` (the pipeline's check after
+    linearisation, `Compile.checkLinearised`), `layout_wf` and
+    `InitRel.stackMapped`. Totality likewise passes `ShapeExtra`
+    (`lin_checks`) to selection's `Mx.Ok` (`total_of_passes`'s
+    `select_ok`): `Cfg.Ok` alone does not give it.
   - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
     a theorem (lane E7, `Proof.Emit.emitCorrect`, `Proof/Emit/Gaps.lean`),
-    no longer a chain field; the chain fixes the selected units'
-    semantics to `Mx.lts`/`Mx.init`, the flat memories to `Mx.FMem` and
-    the loaded image's flat memory to `Proof.Emit.flatOf`. Its premise
-    `Mx.Ok` of the selected units the chain derives from
-    `Select.ok_of_cfgOk` (`mx_ok`: `Cfg.Ok ∧ ShapeExtra`), and
+    no longer a chain field; the selected units' semantics is
+    `Mx.lts`/`Mx.init`, the flat memories `Mx.FMem` and the loaded
+    image's flat memory `Proof.Emit.flatOf`. Its premise `Mx.Ok` of the
+    selected units is `Select.ok_of_cfgOk` (`Cfg.Ok ∧ ShapeExtra`), and
     `IfaceMx` from `iface_lower`. `LinkGaps.symsCovered` is
     `symsCovered_of` (the symbols' classification `symClass_of`), and
     `EmitGaps` is `emitGaps_of` (`entry_of_iface`, `extDirect_of_iface`,
