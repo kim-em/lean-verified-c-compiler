@@ -198,23 +198,52 @@ the target of its simulation).
 ### 3.2 Linearisation (lane B): `linearise : Lc.Unit → Cfg.Unit`
 
 * **What it does.** One `Cfg` block per straight-line run; `ite` →
-  `branch`; `loop` → back edge; `exit n` → `jump` to the continuation of
-  the `n+1`-th enclosing construct, preceded by `free` of every scope it
-  leaves; `scope ss s` → `alloc` of each slot, `s`, `free ss` on every
-  exit; `ret` preceded by `free` of every open scope. No block
-  parameters. Structurally recursive.
-* **Semantics** (`IR/Cfg/Sem.lean`, lane B): `Cfg.lts (gs : List
-  Cfg.Unit) (E : C.EnvSpec)`, the instruction rules shared with `Lc`
-  (lane A's `IR/Instr/Sem.lean`); edges transfer their arguments to the
-  target block's parameters simultaneously.
-* **Relation.** Equal memories and temporaries; the Cfg position (block,
-  instruction index) is the linearisation of the Lc statement and
-  continuation stack; the set of allocated slots equals the Lc scopes
-  open. Index: Lc structural steps (`seq` reassociation, entering `block`
-  and `loop`) and Cfg jumps, each decreasing a measure on the other side.
-* **Totality.** `Linearise.ok` *(to prove)*: `Lc.Ok q → Cfg.Ok
-  (linearise q)`, with `Cfg.check` (a decidable checker proved sound for
-  `Cfg.Ok`) as the debugging aid.
+  `branch`; `loop` → back edge; `exit n` → one `free` of the slots of
+  every scope it leaves (innermost first; none if it leaves none), then
+  a `jump` to the continuation of the `n+1`-th enclosing construct;
+  `scope ss s` → `alloc ss`, `s`, `free ss` where it falls through; `ret`
+  with no `free` (the `Cfg` return ends every live instance, as C's does).
+  No block parameters. Structurally recursive. The unit's symbol list
+  (`Lc.Unit.syms`, C's per-unit order) is copied to `Cfg.Unit.syms`, and
+  `Cfg.syms` deduplicates it across units as `C.Linked.syms` does, so
+  `Cfg.syms (us.map linearise) = Lc.syms us` (`Linearise.syms_linearise`).
+* **Semantics** (`IR/Cfg/Sem.lean`, lane B): `Cfg.ltsWith R gs E` for
+  instruction rules `R`; `Cfg.lts gs E = Cfg.ltsWith IR.instrSem gs E`
+  (`IR/Cfg/Lts.lean`), lane A's rules, which `Lc` uses too. Edges
+  transfer their arguments to the target block's parameters
+  simultaneously. `free ss` removes each live instance of `ss` from the
+  activation's live list once (`Cfg.eraseEach`), which on fresh
+  allocations is the same as removing every occurrence; the flat
+  semantics (lane C) mirrors it.
+* **Statement** (`Proof/Linearise/Correct.lean`, proved):
+
+  ```lean
+  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : C.Mem) :
+      Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀) (Lc.lts us E) (.wait [] m₀)
+  ```
+
+  For lane G's `Chain.linearise_correct` this adds the premise
+  `∀ U ∈ lcs, Lc.Ok U`. The pipeline gets it from the lowering: lane A
+  owes `lower p = .ok q → Lc.Ok q` (or `lower` returns only checked
+  units), since Theorem 2 assumes only that compilation succeeded, not
+  `Accepted`.
+* **Relation** (`Proof/Linearise/Sim.lean`, `Linearise.Rel`). Equal
+  memories; the `Cfg` activation is the `Lc` one (`cact`: same unit,
+  linearised function, slot instances and temporaries), and its live
+  instances are the instances of the open scopes of the `Lc`
+  continuation (`Lc.Cont.scopes`); the `Cfg` code is what `go` produced
+  for the `Lc` statement and continuation (`SI`, `KI`, in
+  `Proof/Linearise/Static.lean`), and is the rest of a block of the
+  function (`Suffix`); call-stack frames correspond in the same way. The
+  `Lc` steps the code does not take (entering `seq`, `block`, `loop`,
+  falling out of `seq`/`block`, an `exit` that leaves no scope) are
+  matched by induction on the size of the statement and continuation
+  (`catchup`, `retnorm`); the index is 1 at a bare jump and 0 otherwise,
+  bounding the one `Cfg` step with no `Lc` step (a jump in front of an
+  `if` arm or after an `exit`'s `free`). No fuel.
+* **Totality.** `Linearise.ok_of_pre` (proved): `Linearise.Pre q → Cfg.Ok
+  (linearise q)`, and with lane A's `pre_of_ok`, `Lc.Ok q → Cfg.Ok
+  (linearise q)`; `Cfg.check` decides `Cfg.Ok` (`check_iff`).
 
 ### 3.3 The memory bridge (lane C)
 

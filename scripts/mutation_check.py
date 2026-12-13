@@ -1280,7 +1280,7 @@ MUTATIONS += [
     dict(id="lin-exit-depth",
          what="exitTail: exit n leaves only the innermost construct, whatever n",
          file=LIN,
-         hunks=[("  | .target _ :: env, n + 1, acc => exitTail env n acc", "  | .target l :: _, n + 1, acc => (acc, goto l)")],
+         hunks=[("  | .target _ :: env, n + 1, acc => exitTail env n acc", "  | .target l :: _, n + 1, acc => (freeOf acc, goto l)")],
          test=(LIN_TESTS, "lin_continue_break")),
     dict(id="lin-exit-order",
          what="exitTail: an exit frees the outer scopes before the inner ones",
@@ -1376,6 +1376,39 @@ MUTATIONS += [
          file=LC_SYN,
          hunks=[("  | .call dst _ sig args => args.map (·.1) == sig.params &&", "  | .call dst _ sig args => args.length == sig.params.length &&")],
          test=(LC_TESTS, "lc_ok_accepts")),
+]
+
+# --- Milestone 3, lane B (round 2: symbol order, Cfg.lts, Linearise.correct) ---
+CFG_LTS = "VerifiedCC/IR/Cfg/Lts.lean"
+CFG_LTS_TESTS = "VerifiedCC/IR/Cfg/LtsTests.lean"
+MUTATIONS += [
+    dict(id="lin-syms-dropped",
+         what="linearise: the unit's symbol list is not copied, so the linearised units have no symbols",
+         file=LIN,
+         hunks=[("{ target := u.target, syms := u.syms, globals := u.globals,", "{ target := u.target, globals := u.globals,")],
+         test=(LIN_TESTS, "lin_syms_order")),
+    dict(id="cfg-syms-old-order",
+         what="Cfg.syms: globals, then declared, then defined functions, not the C semantics' source order",
+         file=CFG_SEM,
+         hunks=[("C.dedup (gs.zipIdx.flatMap fun (g, u) => g.syms.map (symOfRef u))",
+                 "C.dedup (gs.zipIdx.flatMap fun (g, u) => g.globals.map (symOfRef u ·.name) ++ "
+                 "g.decls.map (symOfRef u ·.name) ++ g.funcs.map (symOfRef u ·.name))")],
+         test=(LIN_TESTS, "lin_syms_order")),
+    dict(id="cfg-free-noerase",
+         what="eraseEach: a freed instance stays in the live list, so the return frees it again",
+         file=CFG_SEM,
+         hunks=[("  | b :: bs => eraseEach (l.erase b) bs", "  | b :: bs => eraseEach l bs")],
+         test=(CFG_TESTS, "free_kills")),
+    dict(id="lin-exit-nofree",
+         what="freeOf: an exit frees none of the scopes it leaves",
+         file=LIN,
+         hunks=[("  | ss => [.free ss]", "  | _ => []")],
+         test=(LIN_TESTS, "lin_exit_frees")),
+    dict(id="cfg-lts-rules",
+         what="Cfg.lts: no instruction has a step (not lane A's rules)",
+         file=CFG_LTS,
+         hunks=[(":= ltsWith instrSem gs E", ":= ltsWith { instrSem with exec := fun _ _ _ _ _ _ => False } gs E")],
+         test=(CFG_LTS_TESTS, "lts_set_step")),
 ]
 
 def module_of(path):

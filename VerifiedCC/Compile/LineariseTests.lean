@@ -20,6 +20,9 @@ rejects its mutation (docs/design/MUTATIONS.md, *Milestone 3, lane B*):
   enclosing construct's continuation);
 * `lin_exit_frees` (`exitTail`: an `exit` frees every scope it leaves,
   innermost first);
+* `lin_syms_order` (`linearise` keeps the unit's symbols, and `Cfg.syms`
+  their order: globals, then functions in source order, a declared
+  function after a defined one where the source has it there);
 * `lin_checked` (`Cfg.check` accepts both, and rejects a jump to a
   missing block).
 -/
@@ -95,5 +98,16 @@ def badUnit : Cfg.Unit :=
 /-- The checker accepts the linearised unit, and rejects `badUnit`. -/
 theorem lin_checked : Cfg.check (linearise unitL) = true ∧ Cfg.check badUnit = false := by
   decide
+
+/-- A unit with a global `g`, then a defined `f`, then a declared `h`,
+in that source order (`Lc.Unit.syms`, the C semantics' `C.unitSyms`):
+the linearised unit's symbols are in that order, not globals, declared
+functions, defined functions. -/
+def unitSym : Lc.Unit :=
+  { target := "x86_64-linux", syms := [⟨"g", false⟩, ⟨"f", false⟩, ⟨"h", false⟩],
+    globals := [{ name := ⟨"g", false⟩, size := 4, align := 4, readOnly := false, init := none }],
+    decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [fnOf .skip] }
+
+theorem lin_syms_order : Cfg.syms [linearise unitSym] = [⟨none, "g"⟩, ⟨none, "f"⟩, ⟨none, "h"⟩] := by decide
 
 end VerifiedCC.Compile.LineariseTests
