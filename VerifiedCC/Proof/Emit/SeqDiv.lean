@@ -434,4 +434,40 @@ theorem divCoreU_ok (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int6
     exact ⟨rfl, rfl, RegEffect.comp hd.eff (RegEffect.comp (rs := [.rax, .rdx]) (divRes_eff32 _ _ _ _)
       (RegEffect.comp (rs := [.rax, .rdx]) e1 e2 (by simp) (by simp)) (by simp) (by simp)) (by simp) (by simp)⟩
 
+theorem Bits.n_pos (w : IR.Bits) : 8 ≤ w.n := by cases w <;> decide
+
+/-- The signed quotient and remainder of `w`-bit operands, when the divisor
+is nonzero and the quotient does not overflow, fit every width `m ≥ w.n`. -/
+theorem sdiv_fits (w : IR.Bits) (a b : BitVec 64) (h0 : b.truncate w.n ≠ 0)
+    (hov : ¬(a.truncate w.n = BitVec.intMin w.n ∧ b.truncate w.n = BitVec.allOnes w.n))
+    (m : Nat) (hm : w.n ≤ m) :
+    (BitVec.ofInt m ((Val.sext w a).toInt.tdiv (Val.sext w b).toInt)).toInt =
+        (Val.sext w a).toInt.tdiv (Val.sext w b).toInt ∧
+      (BitVec.ofInt m ((Val.sext w a).toInt.tmod (Val.sext w b).toInt)).toInt =
+        (Val.sext w a).toInt.tmod (Val.sext w b).toInt := by
+  rw [sext_toInt, sext_toInt]
+  have h8 := Bits.n_pos w
+  generalize hx : a.truncate w.n = x at h0 hov
+  generalize hy : b.truncate w.n = y at h0 hov
+  generalize w.n = n at h8 hm x y hx hy
+  have hX1 := BitVec.le_toInt x
+  have hX2 := BitVec.toInt_lt (x := x)
+  have hY1 := BitVec.le_toInt y
+  have hY2 := BitVec.toInt_lt (x := y)
+  have hH : (((2 ^ (n - 1) : Nat) : Int)) = (2 : Int) ^ (n - 1) := by rw [Int.natCast_pow]; rfl
+  have hM : (((2 ^ (m - 1) : Nat) : Int)) = (2 : Int) ^ (m - 1) := by rw [Int.natCast_pow]; rfl
+  have hHM : 2 ^ (n - 1) ≤ 2 ^ (m - 1) := Nat.pow_le_pow_right (by decide) (by omega)
+  have hlt : 2 ^ (n - 1) < 2 ^ n := Nat.pow_lt_pow_right (by decide) (by omega)
+  have hy0 : y.toInt ≠ 0 := fun h => h0 (BitVec.eq_of_toInt_eq (by rw [h]; simp))
+  have hov' : ¬(x.toInt = -((2 ^ (n - 1) : Nat) : Int) ∧ y.toInt = -1) := by
+    rintro ⟨h1, h2⟩
+    apply hov
+    refine ⟨BitVec.eq_of_toInt_eq ?_, BitVec.eq_of_toInt_eq ?_⟩
+    · rw [h1, BitVec.toInt_intMin, Nat.mod_eq_of_lt hlt]
+    · rw [h2, BitVec.toInt_allOnes, if_pos (by omega)]
+  obtain ⟨q1, q2⟩ := tdiv_fits (2 ^ (n - 1)) x.toInt y.toInt (by omega) (by omega) hy0 hov'
+  obtain ⟨r1, r2⟩ := tmod_fits (2 ^ (n - 1)) x.toInt y.toInt (by omega) (by omega) hy0
+  exact ⟨BitVec.toInt_ofInt_eq_self (by omega) (by omega) (by omega),
+    BitVec.toInt_ofInt_eq_self (by omega) (by omega) (by omega)⟩
+
 end VerifiedCC.Proof.Emit
