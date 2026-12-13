@@ -457,7 +457,7 @@ theorem link_pieces {cs : List Link.Component} {envRet : Kraken.Label} {L : Link
 /-- A directive that is no label. -/
 def NoLabel (d : Link.SDir) : Prop := ∀ l, d.directive ≠ .label l
 
-theorem erase_dirs_noLabel (cs : List Link.Component) (i : Nat) (p : Link.Piece) (c : Link.Component)
+theorem erase_dirs_noLabel (cs : List Link.Component) (i : Nat) (c : Link.Component)
     (d : Link.SDir) (hd : NoLabel d) :
     (match d.directive with
       | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
@@ -532,11 +532,250 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
       conv => rhs; rw [← List.map_id (globalSds o u g items _)]
       apply List.map_congr_left
       intro d hd
-      exact erase_dirs_noLabel cs i p c d (globalSds_noLabel o u g items _ d hd)
+      exact erase_dirs_noLabel cs i c d (globalSds_noLabel o u g items _ d hd)
     have hlab : f ⟨.label (symLabel o g.name), 0⟩ = ⟨.label (symLabel o g.name), 0⟩ := by
       simp [f, hnp]
     show p.dirs.map f = _
     simp only [p, hd, List.map_append, List.map_cons, hlab, hG]
     simp
+
+/-! ## Permissions -/
+
+/-- A defined global goes to `.rodata` exactly when it is read-only. -/
+theorem globalKind_rodata_iff (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) :
+    globalKind g items = .rodata ↔ g.readOnly = true := by
+  unfold globalKind
+  cases g.readOnly
+  · simp only [Bool.false_eq_true, ite_false, iff_false]; split <;> simp
+  · simp
+
+/-- The pieces' order: each ends before the next starts, in section order. -/
+def PieceLe (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank
+
+theorem pairwise_of_adj : ∀ l : List Link.Piece,
+    (∀ x ∈ l.zip l.tail, x.1.hi ≤ x.2.base ∧ x.1.kind.rank ≤ x.2.kind.rank) → l.Pairwise PieceLe
+  | [], _ => List.Pairwise.nil
+  | [_], _ => List.pairwise_singleton _ _
+  | p :: q :: rest, h => by
+    have hq := pairwise_of_adj (q :: rest) (fun x hx => h x (by simp at hx ⊢; exact Or.inr hx))
+    have hpq : p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank := h (p, q) (by simp)
+    refine List.Pairwise.cons ?_ hq
+    intro r hr
+    simp only [List.mem_cons] at hr
+    rcases hr with rfl | hr
+    · exact hpq
+    · have hqr := List.rel_of_pairwise_cons hq hr
+      have : q.base ≤ q.hi := Nat.le_add_right _ _
+      exact ⟨by have := hqr.1; omega, Nat.le_trans hpq.2 hqr.2⟩
+
+theorem wf_sorted {L : Link.Linked} (h : L.wfErrors = []) : L.pieces.Pairwise PieceLe := by
+  unfold Link.Linked.wfErrors at h
+  simp only [List.append_eq_nil_iff] at h
+  apply pairwise_of_adj
+  intro x hx
+  have := List.filterMap_eq_nil_iff.mp h.1.1.1.1.1 x hx
+  split at this
+  · assumption
+  · cases this
+
+
+theorem hi_le_last : ∀ (l : List Link.Piece) (d : Link.Piece), l.Pairwise PieceLe → ∀ x ∈ l,
+    x.hi ≤ (l.getLast?.getD d).hi
+  | [], _, _, x, hx => by cases hx
+  | [y], _, _, x, hx => by simp at hx; subst hx; simp
+  | y :: z :: zs, d, hp, x, hx => by
+    have hl : (y :: z :: zs).getLast?.getD d = (z :: zs).getLast?.getD d := by
+      simp [List.getLast?_cons_cons]
+    rw [hl]
+    simp only [List.mem_cons] at hx
+    rcases hx with rfl | hx
+    · have hlast : (z :: zs).getLast?.getD d ∈ z :: zs := by
+        rw [List.getLast?_eq_some_getLast (by simp)]; exact List.getLast_mem _
+      have h1 := (List.rel_of_pairwise_cons hp hlast).1
+      have h2 : ((z :: zs).getLast?.getD d).base ≤ ((z :: zs).getLast?.getD d).hi := Nat.le_add_right _ _
+      omega
+    · exact hi_le_last (z :: zs) d (List.Pairwise.of_cons hp) x (by simpa using hx)
+
+theorem pairwise_total {R : Link.Piece → Link.Piece → Prop} : ∀ {l : List Link.Piece}, l.Pairwise R →
+    ∀ {x y}, x ∈ l → y ∈ l → x = y ∨ R x y ∨ R y x
+  | [], _, _, _, hx, _ => by cases hx
+  | z :: zs, hp, x, y, hx, hy => by
+    simp only [List.mem_cons] at hx hy
+    rcases hx with rfl | hx <;> rcases hy with rfl | hy
+    · exact Or.inl rfl
+    · exact Or.inr (Or.inl (List.rel_of_pairwise_cons hp hy))
+    · exact Or.inr (Or.inr (List.rel_of_pairwise_cons hp hx))
+    · exact pairwise_total (List.Pairwise.of_cons hp) hx hy
+
+/-- **Read-only data**: in a well-formed linked program, every byte of a
+`.rodata` piece is read-only in its image. -/
+theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
+    (hp : p ∈ L.pieces) (hk : p.kind = .rodata) {a : Nat} (h1 : p.base ≤ a) (h2 : a < p.hi) :
+    (L.toImage st).ReadOnlyAt a := by
+  have hs : (L.ofKind .rodata).Pairwise PieceLe := (wf_sorted h).filter _
+  have hm : p ∈ L.ofKind .rodata := List.mem_filter.mpr ⟨hp, by simp [hk]⟩
+  have hne : L.ofKind .rodata ≠ [] := List.ne_nil_of_mem hm
+  refine ⟨L.hull .rodata, by simp [Link.Linked.toImage, hne], ?_, ?_⟩
+  · unfold Link.Linked.hull
+    revert hs hm
+    cases L.ofKind .rodata with
+    | nil => intro _ hm; cases hm
+    | cons q qs =>
+      intro hs hm
+      simp only [List.mem_cons] at hm
+      rcases hm with rfl | hm
+      · exact h1
+      · have h3 := (List.rel_of_pairwise_cons hs hm).1
+        have h4 : q.base ≤ q.hi := Nat.le_add_right _ _
+        simp only; omega
+  · unfold Link.Linked.hull
+    revert hs hm
+    cases L.ofKind .rodata with
+    | nil => intro _ hm; cases hm
+    | cons q qs =>
+      intro hs hm
+      have := hi_le_last (q :: qs) q hs p hm
+      have hl : (q :: qs).getLast?.getD q = qs.getLast?.getD q := by
+        cases qs <;> simp [List.getLast?_cons_cons]
+      rw [hl] at this
+      simp only; omega
+
+/-- **Writable data**: in a well-formed linked program, no byte of a
+`.data` or `.bss` piece is read-only in its image. -/
+theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
+    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a) :
+    ¬ (L.toImage st).ReadOnlyAt a := by
+  rintro ⟨r, hr, hr1, hr2⟩
+  have hs := wf_sorted h
+  by_cases hne : L.ofKind .rodata = []
+  · simp [Link.Linked.toImage, hne] at hr
+  · simp only [Link.Linked.toImage, hne, ite_false, List.mem_singleton] at hr
+    subst hr
+    unfold Link.Linked.hull at hr2
+    revert hr2
+    have hsub : ∀ q ∈ L.ofKind .rodata, q ∈ L.pieces ∧ q.kind = .rodata := by
+      intro q hq; have := List.mem_filter.mp hq; simpa using this
+    cases hof : L.ofKind .rodata with
+    | nil => exact absurd hof hne
+    | cons q qs =>
+      intro hr2
+      have hlast : qs.getLast?.getD q ∈ q :: qs := by
+        cases qs with
+        | nil => simp
+        | cons _ _ => simp only [List.getLast?_eq_some_getLast (List.cons_ne_nil _ _), Option.getD_some]; exact List.mem_cons_of_mem _ (List.getLast_mem _)
+      obtain ⟨hlp, hlk⟩ := hsub _ (hof ▸ hlast)
+      have hrank : ∀ x y : Link.Piece, x.kind = .rodata → (y.kind = .data ∨ y.kind = .bss) → ¬ y.kind.rank ≤ x.kind.rank := by
+        intro x y hx hy; rcases hy with hy | hy <;> simp [hx, hy, Link.SecKind.rank]
+      rcases pairwise_total hs hlp hp with heq | hle | hle
+      · rw [heq] at hlk; rcases hk with hk | hk <;> rw [hk] at hlk <;> cases hlk
+      · have := hle.1; simp only at hr2; omega
+      · exact absurd hle.2 (hrank _ _ hlk hk)
+
+
+/-! ## Resolving the address words -/
+
+/-- `globalBytes` is defined when every name the initialiser's address
+words refer to has an address. -/
+theorem globalBytes_isSome (sym : String → Option Nat) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
+    (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
+    (h : ∀ s off, LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → (sym (refLabel o u s)).isSome) :
+    (globalBytes sym o u g items).isSome := by
+  simp only [globalBytes, Option.isSome_map]
+  generalize items.toList = l at h
+  induction l with
+  | nil => rfl
+  | cons it its ih =>
+    simp only [List.mapM_cons, bind, Option.bind]
+    have hit : (itemBytesAt sym o u it).isSome := by
+      cases it with
+      | addr s off => simpa [itemBytesAt] using h s off (by simp)
+      | _ => rfl
+    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp hit
+    have hr := ih (fun s off hm => h s off (by simp [hm]))
+    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hr
+    simp [hb, hr, pure]
+
+/-! ## `Emit.data` -/
+
+/-- **Label placement** (owed by the link model, lane F: it follows from
+`L.wfErrors = []`, whose checks make the pieces sorted and disjoint,
+below `2 ^ 47`, with every label defined once): a label of a piece is at
+the piece's base plus the size of the directives before it. -/
+def LabelPlacement (L : Link.Linked) : Prop :=
+  ∀ p ∈ L.pieces, ∀ (pre : List Link.SDir) (l : Kraken.Label) (post : List Link.SDir),
+    p.dirs = pre ++ ⟨.label l, 0⟩ :: post → symNat L l = some (p.base + sizeOf pre)
+
+/-- The flat layout's symbol addresses are `symNat`. -/
+theorem layout_symAddr (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) :
+    (Emit.layout L objs st).symAddr = symNat L := rfl
+
+theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
+    (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
+    sizeOf (globalSds o u g items bss) = max (initLen items) g.size := by
+  have hi : sizeOf (items.toList.map (itemSd o u)) = initLen items := by
+    simp only [sizeOf, initLen, List.map_map]
+    congr 1; apply List.map_congr_left; intro it _; exact itemSd_size o u it
+  simp only [globalSds, sizeOf_append]
+  cases bss
+  · simp only [Bool.false_eq_true, ite_false, hi]
+    split <;> simp [sizeOf, Link.blank] <;> omega
+  · simp only [ite_true]
+    split <;> simp [sizeOf, Link.blank] <;> omega
+
+/-- **`Emit.data`** (COMPILER-ARCH.md, section 3.5; for lane C's
+`Bridge.init`). In a linked program `L` (`Link.link cs envRet = .ok L`)
+whose initial data memory is `mem` (`Link.InitMem`, part of
+`Link.LinkLoaded`), for a component `cs[i]` that is an emitted unit
+(`emit o u alloc = .ok obj`, its sections placed at `bases`) and a
+defined global `g` of the unit with initialiser `items`: `g`'s symbol is
+at some address `A` of the flat layout (`symNat L`, which is
+`(Emit.layout L objs st).symAddr`), and
+
+* in `.rodata` and `.data`, the bytes from `A` are `globalBytes`: each
+  item's encoding (integers and floating-point bit patterns
+  little-endian, zero fill, an address word `sym + off` as the 8
+  little-endian bytes of the symbol's address under the layout plus `off`,
+  modulo `2 ^ 64`), then zeros up to `g.size`;
+* in `.bss`, the `max (initLen items) g.size` bytes from `A` are zero.
+
+The hypotheses owed by other lanes: `LabelPlacement L` (lane F) and that
+`g`'s definition is not preempted by another component's (`Link.preempted`;
+it follows from the link's resolution, as `g`'s definition is strong, and
+is trivially true for an internal symbol whose label no other
+component defines). -/
+theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (hl : Link.link cs envRet = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Link.InitMem L mem)
+    (hplace : LabelPlacement L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
+    (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    (hnp : Link.preempted cs i (symLabel o g.name) = false) :
+    ∃ A, symNat L (symLabel o g.name) = some A ∧
+      (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
+        ∀ j (h : j < bs.length), mem (A + j) = some bs[j].toBitVec) ∧
+      (globalKind g items = .bss → ∀ j, j < max (initLen items) g.size → mem (A + j) = some 0) := by
+  obtain ⟨p, hp, hf, hk, pre, post, hd⟩ := linked_global hl hc hobj hcomp hlen hg hi hnp
+  have hA := hplace p hp pre _ _ hd
+  refine ⟨_, hA, ?_, ?_⟩
+  · intro hnb bs hbs j hj
+    have hk' : p.kind = .rodata ∨ p.kind = .data := by
+      rw [hk]; revert hnb; unfold globalKind; split
+      · simp
+      · split <;> simp
+    have hbss : (globalKind g items == .bss) = false := by simpa using hnb
+    rw [hbss] at hd
+    have hd' : p.dirs = (pre ++ [⟨.label (symLabel o g.name), 0⟩]) ++ globalSds o u g items false ++ post := by
+      rw [hd]; simp
+    have hrun := runBytes_global L o u g items bs hbs (p.base + sizeOf (pre ++ [⟨.label (symLabel o g.name), 0⟩]))
+    have := InitMem.run hI hp hf hk' hd' hrun j hj
+    rw [sizeOf_append, show sizeOf [(⟨.label (symLabel o g.name), 0⟩ : Link.SDir)] = 0 from rfl, Nat.add_zero] at this
+    exact this
+  · intro hb j hj
+    apply hI.zero p hp hf (hk.trans hb)
+    · omega
+    · have hsz : p.size = sizeOf p.dirs := rfl
+      simp only [Link.Piece.hi, hsz, hd, sizeOf_append, sizeOf_cons, sizeOf_globalSds]
+      show p.base + sizeOf pre + j < p.base + (sizeOf pre + (0 + (max (initLen items) g.size + sizeOf post)))
+      omega
 
 end VerifiedCC.Proof.Emit
