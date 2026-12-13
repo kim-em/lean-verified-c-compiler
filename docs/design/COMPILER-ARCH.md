@@ -303,8 +303,7 @@ the target of its simulation).
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
   (.wait [] m₀)`. `Bridge.correct` (`Bridge/Main.lean`) proves it given
   the open semantic gaps (`EnvAllocOwnedBad`, `IdleAllowed`,
-  `CallInNamesUnambiguous`, `TermStep.RetNoneVoid`) and
-  `WaitStep.LiveNotEnv`. `Bridge.init` (`Bridge/Start.lean`) proves
+  `CallInNamesUnambiguous`, `TermStep.RetNoneVoid`). `Bridge.init` (`Bridge/Start.lean`) proves
   `InitRel` from a start memory (`StartMem`) and a data image
   (`DataImage`: the loaded bytes are C's initial bytes), parametric in
   the image. Still to do: a loaded linked image
