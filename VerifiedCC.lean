@@ -73,3 +73,7 @@ import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Bridge.FlatMem
+import VerifiedCC.IR.Expr.Flat
+import VerifiedCC.IR.Cfg.Flat
+import VerifiedCC.Bridge.FlatTests
