@@ -139,6 +139,9 @@ import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.ExprDone
+import VerifiedCC.Proof.Lower.ExprStuck
+import VerifiedCC.Proof.Lower.ExprDoneCond
+import VerifiedCC.Proof.Lower.ExprIte
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprCall
 import VerifiedCC.Proof.Lower.SimStmt

@@ -513,7 +513,7 @@ theorem MR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, .callVoid .., hc, _, _
   | _, _, _, _, _, .callVal .., hc, _, _ => by simp at hc
-  | _, _, _, _, _, .ptrAdd _ _ _ hx, hc, _, _ => by cases hx <;> simp at hc
+  | _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, .ptrAddTail _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
