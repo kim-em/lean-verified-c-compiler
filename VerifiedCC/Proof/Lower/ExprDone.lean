@@ -31,7 +31,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Helpers -/
 
-theorem truth_memEq {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
+theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl
 
 theorem cstep_plus {L : C.Linked} {E : C.EnvSpec} {log : List C.Event} {s s' : C.State}
@@ -135,13 +135,13 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     cases hst with
     | ite he ht =>
       rw [hz] at he; cases he
-      rw [← truth_memEq hx.mem, htz] at ht; cases ht
+      rw [← truth_memEqC hx.mem, htz] at ht; cases ht
       exact .inr ⟨_, _, .inl (cstep_plus (.iteV hw)), .inl (.stmt hx.act hx.ctx
         (by cases b' <;> first | exact .run hse hk (cfg_eq hK hB) hx.mem | exact .run hst' hk (cfg_eq hK hB) hx.mem)
         (Nat.le_refl _) hx.stk hx.dst)⟩
     | iteUB hall =>
       have := hall _ hz
-      rw [← truth_memEq hx.mem, htz] at this; cases this
+      rw [← truth_memEqC hx.mem, htz] at this; cases this
   | @whileCond _ _ _ _ _ _ _ _ _ _ _ bb _ _ hl hc' hb hk =>
     cases hro
     obtain ⟨rfl, rfl⟩ := condR_det hc hc'
@@ -153,7 +153,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     cases hst with
     | ite he ht =>
       rw [hz] at he; cases he
-      rw [← truth_memEq hx.mem, htz] at ht; cases ht
+      rw [← truth_memEqC hx.mem, htz] at ht; cases ht
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
       refine .expr hx.act hx.ctx (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
@@ -164,7 +164,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       cases b' <;> exact hd
     | iteUB hall =>
       have := hall _ hz
-      rw [← truth_memEq hx.mem, htz] at this; cases this
+      rw [← truth_memEqC hx.mem, htz] at this; cases this
 
 /-! ### A decided loop condition -/
 

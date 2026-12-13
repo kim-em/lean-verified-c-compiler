@@ -95,7 +95,7 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
       cases hi with
       | @ptrTruth _ _ _ v₀ b₀ he htr =>
         rw [hv.1] at he; cases he
-        rw [← truth_memEq hx.mem] at htr
+        rw [← truth_memEqC hx.mem] at htr
         refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by simp only [meas, stSize] at hm₀ ⊢; omega⟩, .inl ?_⟩)
         refine .expr (hx.act.temps _) hx.ctx (.inl ⟨.inr (.inr ⟨v, fp, ⟨.ptr, p⟩, n', _, _, _, rfl,
           ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩, .ptr, hcond, ?_⟩), hx.mem⟩)
@@ -107,7 +107,7 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
       cases ht : C.truth m v with
       | none => exact .inl (reach_condUB hcond ht)
       | some b =>
-        rw [truth_memEq hx.mem] at ht
+        rw [truth_memEqC hx.mem] at ht
         exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
     | call hc => cases hc
     | callUB hcall => simp [Cfg.isCall] at hcall
