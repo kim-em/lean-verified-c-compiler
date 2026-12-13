@@ -1332,3 +1332,23 @@ contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
 | `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
 | `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |
+
+### Milestone 3, lane E5: emission's checks
+
+`emit` refuses, with an internal error, a unit that fails `unitChecks`
+(`Backend/X64/Emit.lean`): a function of more than six parameters, a
+return of another width than the result type's, a direct call of an
+internal function the unit does not define, or a model directive that
+is not placeable (an instruction of size zero, that is an encoding
+failure, or a non-inert directive of size zero). Emission's correctness
+assumes each (`Proof/Emit/EmitChecks.lean`); `Emit.total` owes them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-params-seven` | Backend/X64/Emit | unitChecks: seven parameters pass | Proof/Emit/Tests `seven_params_unchecked` | not measured |
+| `emit-ret-width` | Backend/X64/Emit | retWidthOk: a return's width is not checked | Proof/Emit/Tests `ret_width_unchecked` | not measured |
+| `emit-internal-call` | Backend/X64/Emit | callResolved: an undefined internal callee passes | Proof/Emit/Tests `undef_internal_unchecked` | not measured |
+| `emit-instr-size0` | Backend/X64/Emit | dirPlaceable: an instruction of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-bytes-size0` | Backend/X64/Emit | dirPlaceable: nonempty data of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-word-size0` | Backend/X64/Emit | dirPlaceable: a nonzero-width word of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-sections-unchecked` | Backend/X64/Emit | unitChecks: the model's directives are not checked | Proof/Emit/Tests `placeable_cases` | not measured |
