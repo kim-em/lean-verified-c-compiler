@@ -1,0 +1,120 @@
+# Copyright (c) 2026 Lean FRO, LLC.
+# Released under the Apache License 2.0; see LICENSE and NOTICE.
+"""A lexical check that a C file stays inside the first slice
+(docs/TESTING.md, *Slice restriction*): the only keywords are int, void,
+if, else, while, return, static and extern; there are no string,
+character or floating literals, no integer suffixes, no preprocessing
+directives, no casts, no `...`, no `.` or `->`, and (unless allowed) no
+`[`, `]`, `++`, `--` or compound assignments.
+
+What a lexical check cannot see (pointer subtraction, operand types) is
+excluded by construction in the generators.
+
+Usage: python3 -I check_slice1.py [--allow arrays,compound,incdec] FILE...
+Exit status 0 iff every file passes; each violation is printed.
+"""
+
+import re
+import sys
+
+ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "return", "static", "extern"}
+C_KEYWORDS = {
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
+    "union", "unsigned", "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Bool",
+    "_Complex", "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+    "asm", "typeof", "bool", "true", "false", "nullptr", "constexpr", "alignas", "alignof",
+    "static_assert", "thread_local", "typeof_unqual", "_BitInt", "_Decimal32", "_Decimal64",
+    "_Decimal128",
+}
+
+TOKEN = re.compile(r"""
+    (?P<ws>\s+)
+  | (?P<comment>/\*.*?\*/|//[^\n]*)
+  | (?P<str>"|')
+  | (?P<num>\.?[0-9][0-9a-zA-Z_.]*(?:[eEpP][+-][0-9a-zA-Z_.]*)*)
+  | (?P<id>[A-Za-z_][A-Za-z_0-9]*)
+  | (?P<punct>\.\.\.|<<=|>>=|->|\+\+|--|[-+*/%&|^]=|<<|>>|<=|>=|==|!=|&&|\|\||[][(){};,?:~!<>=+\-*/%&|^.#])
+""", re.X | re.S)
+
+INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
+
+
+def tokens(text):
+    pos = 0
+    line = 1
+    while pos < len(text):
+        m = TOKEN.match(text, pos)
+        if not m:
+            yield line, "bad", text[pos]
+            pos += 1
+            continue
+        kind = m.lastgroup
+        val = m.group()
+        if kind not in ("ws", "comment"):
+            yield line, kind, val
+        line += val.count("\n")
+        pos = m.end()
+
+
+def check(text, allow=()):
+    errs = []
+    toks = list(tokens(text))
+    for i, (ln, kind, val) in enumerate(toks):
+        if kind == "bad":
+            errs.append((ln, f"unexpected character {val!r}"))
+        elif kind == "str":
+            errs.append((ln, "string or character literal"))
+        elif kind == "num" and not INT_LIT.match(val):
+            errs.append((ln, f"not a plain int literal: {val}"))
+        elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in ALLOWED_KEYWORDS:
+            errs.append((ln, f"keyword or extension outside the slice: {val}"))
+        elif kind == "punct":
+            if val in ("...", "->", ".", "#"):
+                errs.append((ln, f"punctuator outside the slice: {val}"))
+            elif val in ("[", "]") and "arrays" not in allow:
+                errs.append((ln, f"array syntax: {val}"))
+            elif val in ("++", "--") and "incdec" not in allow:
+                errs.append((ln, f"increment/decrement: {val}"))
+            elif len(val) >= 2 and val.endswith("=") and val not in ("==", "!=", "<=", ">=") \
+                    and "compound" not in allow:
+                errs.append((ln, f"compound assignment: {val}"))
+            elif val == "(":
+                # A cast: "(" type-name ")" where an expression is expected,
+                # i.e. not after an identifier (a call or declarator) or ")"
+                # (a function-pointer declarator).
+                prev = toks[i - 1] if i else None
+                j = i + 1
+                if j < len(toks) and toks[j][2] in ("int", "void"):
+                    j += 1
+                    while j < len(toks) and toks[j][2] == "*":
+                        j += 1
+                    if j < len(toks) and toks[j][2] == ")" and not (
+                            prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")")):
+                        errs.append((ln, "cast"))
+    return errs
+
+
+def main(argv):
+    allow = ()
+    files = []
+    k = 0
+    while k < len(argv):
+        if argv[k] == "--allow":
+            allow = tuple(argv[k + 1].split(","))
+            k += 2
+        else:
+            files.append(argv[k])
+            k += 1
+    bad = 0
+    for f in files:
+        with open(f) as fh:
+            for ln, msg in check(fh.read(), allow):
+                print(f"{f}:{ln}: {msg}")
+                bad += 1
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

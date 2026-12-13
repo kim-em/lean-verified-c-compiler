@@ -1,0 +1,98 @@
+# Copyright (c) 2026 Lean FRO, LLC.
+# Released under the Apache License 2.0; see LICENSE and NOTICE.
+"""A deliberately wrong compiler, for the harnesses' self-tests
+(docs/TESTING.md, *Self-tests*): a gcc wrapper that miscompiles in one
+chosen way, so that the self-tests can check each harness notices.
+
+Usage: python3 -I fault_cc.py --fault=MODE -c FILE.c -o FILE.o [gcc flags]
+
+It runs `gcc -O0 -S`, rewrites the assembly, then assembles it. Modes:
+  none            no change (the wrapper itself must not be the fault)
+  sub-as-add      register/memory `subl` becomes `addl` (not `subl $imm`)
+  xor-as-or       `xorl` between distinct operands becomes `orl`
+  sar-as-shr      arithmetic right shifts become logical ones
+  lt-as-le        `setl` becomes `setle`, `jge` becomes `jg`
+  stack-arg-shift a function reads its first stack argument from the
+                  second one's slot (16(%rbp) becomes 24(%rbp))
+  clobber-rbx     every function overwrites the callee-saved %rbx on entry
+  misalign-stack  every function with a frame moves %rsp down 8 bytes, so
+                  the calls it makes see a misaligned stack
+The number of rewritten lines is printed on stderr.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+SUBST = {
+    "sub-as-add": [(re.compile(r"^(\t)subl(\t(?!\$)\S+, %e\w+)$"), r"\1addl\2")],
+    "xor-as-or": [(re.compile(r"^(\t)xorl(\t(\S+), (\S+))$"), None)],
+    "sar-as-shr": [(re.compile(r"^(\t)sarl(\t.*)$"), r"\1shrl\2")],
+    "lt-as-le": [(re.compile(r"^(\t)setl(\t.*)$"), r"\1setle\2"),
+                 (re.compile(r"^(\t)jge(\t.*)$"), r"\1jg\2")],
+    "stack-arg-shift": [(re.compile(r"^(\t\w+\t)16\(%rbp\)(.*)$"), r"\g<1>24(%rbp)\2"),
+                        (re.compile(r"^(\t\w+\t.*, )16\(%rbp\)$"), r"\g<1>24(%rbp)")],
+}
+
+
+def rewrite(mode, text):
+    n = 0
+    out = []
+    for line in text.splitlines():
+        new = line
+        if mode in SUBST:
+            for pat, rep in SUBST[mode]:
+                m = pat.match(line)
+                if not m:
+                    continue
+                if mode == "xor-as-or":
+                    if m.group(3) != m.group(4):
+                        new = "\torl" + m.group(2)
+                else:
+                    new = pat.sub(rep, line)
+                break
+        out.append(new)
+        if new != line:
+            n += 1
+        if mode == "clobber-rbx" and line.strip() == ".cfi_startproc":
+            out.append("\tmovabsq\t$0x5a5a5a5a5a5a5a5a, %rbx")
+            n += 1
+        if mode == "misalign-stack" and line.strip() == "movq\t%rsp, %rbp":
+            out.append("\tsubq\t$8, %rsp")
+            n += 1
+    return "\n".join(out) + "\n", n
+
+
+def main(argv):
+    mode = None
+    rest = []
+    for a in argv:
+        if a.startswith("--fault="):
+            mode = a.split("=", 1)[1]
+        else:
+            rest.append(a)
+    modes = ["none", "clobber-rbx", "misalign-stack"] + list(SUBST)
+    if mode not in modes:
+        print(f"fault_cc: --fault=MODE required, one of {', '.join(modes)}", file=sys.stderr)
+        return 2
+    if "-c" not in rest or "-o" not in rest:
+        print("fault_cc: only `-c FILE.c -o FILE.o` is supported", file=sys.stderr)
+        return 2
+    out = rest[rest.index("-o") + 1]
+    args = [a for k, a in enumerate(rest) if a != "-c" and a != "-o" and (k == 0 or rest[k - 1] != "-o")]
+    with tempfile.TemporaryDirectory(prefix="fault-cc-", dir=os.environ.get("TMPDIR")) as d:
+        s = os.path.join(d, "x.s")
+        if subprocess.run(["gcc", "-O0", "-S", "-w", "-o", s] + args).returncode:
+            return 1
+        with open(s) as f:
+            text, n = rewrite(mode, f.read())
+        with open(s, "w") as f:
+            f.write(text)
+        print(f"fault_cc: {mode}: {n} lines rewritten", file=sys.stderr)
+        return subprocess.run(["gcc", "-c", s, "-o", out]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

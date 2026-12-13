@@ -4,7 +4,8 @@ name: Nightly
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
 # (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
 # jobs run the full suite and a benchmark smoke check (`long`), the
-# mutation checks (`mutation`) and the Cerberus witness (`cerberus`).
+# mutation checks (`mutation`), the Cerberus witness (`cerberus`), and
+# the full differential and ABI harnesses (`difftest`, docs/TESTING.md).
 #
 # The pinned machine is a self-hosted runner (label `bench-pinned`) on a
 # host that must not run untrusted code. So this workflow has no
@@ -177,6 +178,72 @@ jobs:
         run: scripts/cerberus-witness.sh
       - name: Witness tooling self-test
         run: tests/cerberus/selftest.sh
+
+  # Differential testing and ABI interop at full size (docs/TESTING.md,
+  # *Nightly*). The compiler under test is lean-cc once it compiles C;
+  # until then (difftest.py probe exits 3 on lean-cc's documented refusal
+  # of C input) the same ranges run against gcc, as the harnesses'
+  # self-test. Fixed seed ranges, then an open-ended range that moves with
+  # the run number. Failing cases (with reduced reproducers) and the
+  # summaries are uploaded.
+  difftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      TMPDIR: ${{ runner.temp }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cache elan and Lake
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            .lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+      - name: Install elan (toolchain from lean-toolchain)
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+            bash elan-init.sh -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: lake build
+      - name: Choose the compiler under test
+        run: |
+          if python3 -I tests/difftest/difftest.py probe; then
+            echo "CC_UNDER_TEST=$PWD/.lake/build/bin/lean-cc" >> "$GITHUB_ENV"
+          else
+            rc=$?
+            [ "$rc" -eq 3 ] || { echo "lean-cc fails on a trivial C program" >&2; exit 1; }
+            echo "::notice::lean-cc does not compile C yet; the harnesses run against gcc (self-test)"
+            echo "CC_UNDER_TEST=gcc" >> "$GITHUB_ENV"
+          fi
+      - name: Differential testing, fixed range (seeds 0-9999, medium)
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 --reduce --out tests/out/nightly/difftest-medium
+      - name: Differential testing, fixed range (seeds 0-1999, large)
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 --reduce --out tests/out/nightly/difftest-large
+      - name: Differential testing, open-ended range (5000 seeds from the run number)
+        if: ${{ !cancelled() }}
+        run: |
+          start=$((1000000 + GITHUB_RUN_NUMBER * 5000))
+          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 --reduce --out tests/out/nightly/difftest-open
+      - name: ABI interop (seeds 0-1999, all four combinations)
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 --out tests/out/nightly/abi
+      - name: Upload summaries and failing cases
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: difftest-${{ github.run_id }}
+          path: tests/out/nightly
+          if-no-files-found: ignore
 
   # Protocol-grade gcc baselines on the pinned machine (docs/BENCHMARKS.md).
   pinned:

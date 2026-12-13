@@ -34,7 +34,10 @@ available. Preprocessing (`-E`, `-M`, `-MM`) uses the host preprocessor.
 ## Testing and auditing
 
 ```bash
-tests/run.sh               # end-to-end fixture (all lean-cc/gcc combinations) and driver tests
+tests/run.sh               # end-to-end fixture (all lean-cc/gcc combinations), driver tests,
+                           # and the quick modes of the differential and ABI harnesses
+python3 -I tests/difftest/difftest.py run --seeds 0:1000   # differential testing (docs/TESTING.md)
+python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all four combinations
 scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/check-axioms.sh    # #print axioms of the main theorems (none stated yet)

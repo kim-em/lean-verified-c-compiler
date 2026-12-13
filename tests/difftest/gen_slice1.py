@@ -1,0 +1,758 @@
+# Copyright (c) 2026 Lean FRO, LLC.
+# Released under the Apache License 2.0; see LICENSE and NOTICE.
+"""Seed-reproducible random generator of first-slice C programs.
+
+PLAN.md, *Testing* item 1, for milestone 3. The programs use only the
+first slice (PLAN.md, *Milestones*, 3): `int`, pointers to `int`,
+functions (and pointers to functions, for callbacks), `if`/`else`,
+`while`, globals and external calls. They never use `for`, `do`,
+`break`, `continue`, `switch`, `goto`, any type other than `int`, `int *`,
+`void` (as a return type) and `int (*)(int, int)`, casts, pointer
+subtraction, string, character or floating literals, or varargs.
+
+Every program is free of undefined behaviour and has a unique
+observation (its standard output and exit status), by construction:
+  - signed arithmetic that can overflow goes through guarded helpers
+    (`dt_add`, `dt_mul`, ...) defined in the program itself, or is applied
+    to operands masked to a range where it cannot overflow;
+  - division and shifts have guarded or constant operands;
+  - every variable is initialised at its declaration;
+  - pointers only ever point to live `int` objects: a pointer variable
+    never holds the address of an object whose lifetime is shorter than
+    its own scope, global pointers only hold addresses of globals, and
+    functions return only addresses of globals;
+  - array indices go through `dt_idx`, which is always in bounds;
+  - every call other than the pure helpers is a whole statement, so no
+    expression has two side effects whose order is unspecified;
+  - every `while` loop counts down a dedicated counter that nothing else
+    can write, and every generated function decrements a global budget
+    on entry and returns at once when it is exhausted, so recursion
+    (direct, mutual, or through callbacks from the runtime) terminates.
+
+The external functions (`dt_out`, `dt_mix`, ...) are defined by
+tests/difftest/rt.c, which is always compiled by gcc.
+
+The output is a function of (GENERATOR_VERSION, seed, features, size)
+only. Bump GENERATOR_VERSION whenever a change alters the output for
+some seed, so that recorded seed ranges stay meaningful.
+
+Usage: python3 -I gen_slice1.py --seed N [--features LIST] [--size S]
+  LIST is a comma-separated list of +name / -name changes to the
+  default feature set (see FEATURES); S is small, medium or large.
+"""
+
+import argparse
+import random
+import sys
+
+GENERATOR_VERSION = 1
+
+INT_MAX = 2147483647
+INT_MIN = -2147483648
+
+# Feature name -> (default on?, description).
+FEATURES = {
+    "fnptr": (True, "pointers to functions of type int (*)(int, int), callbacks"),
+    "ptrinit": (True, "global pointers initialised with addresses"),
+    "void": (True, "functions returning void"),
+    "ptrret": (True, "functions returning int * (always the address of a global)"),
+    "ternary": (True, "the conditional operator ?:"),
+    "bitwise": (True, "& | ^ ~ on int"),
+    "shift": (True, "<< and >> on int (guarded or masked operands)"),
+    "rawarith": (True, "+ - * / % applied directly to range-limited operands"),
+    "manyargs": (True, "functions and calls with more than six arguments"),
+    "static": (True, "static functions and globals (internal linkage)"),
+    "nested": (True, "declarations in nested blocks"),
+    "arrays": (False, "int arrays, indexing and pointer + int (not in the first slice's list)"),
+    "compound": (False, "compound assignment += -= ... (not in the first slice's list)"),
+    "incdec": (False, "++ and -- (not in the first slice's list)"),
+}
+
+SIZES = {
+    # functions, statements per block, max block depth, expression depth
+    "small": (3, 4, 2, 2),
+    "medium": (6, 6, 3, 3),
+    "large": (10, 8, 3, 4),
+}
+
+INT_MIN_SRC = "(-2147483647 - 1)"
+
+
+def parse_features(spec):
+    on = {k for k, (d, _) in FEATURES.items() if d}
+    if spec:
+        for item in spec.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            if item[0] not in "+-" or item[1:] not in FEATURES:
+                raise ValueError(f"bad feature change {item!r}; known: {', '.join(sorted(FEATURES))}")
+            (on.add if item[0] == "+" else on.discard)(item[1:])
+    return frozenset(on)
+
+
+def feature_string(feats):
+    """A canonical spelling of a feature set, relative to the default."""
+    out = []
+    for k in sorted(FEATURES):
+        d = FEATURES[k][0]
+        if (k in feats) != d:
+            out.append(("+" if k in feats else "-") + k)
+    return ",".join(out)
+
+
+# Lifetimes of pointees, for the pointer discipline. GLOBAL objects live
+# for the whole run; CALLER objects (pointees of pointer parameters) live
+# for the whole call; a local at block depth d lives while that block runs.
+GLOBAL = -2
+CALLER = -1
+
+
+class Var:
+    def __init__(self, name, kind, depth, lifetime=None, assignable=True, addressable=True):
+        self.name = name
+        self.kind = kind            # "int", "ptr", "fnptr", "arr"
+        self.depth = depth          # GLOBAL for globals, else block depth
+        # For "ptr": the longest pointee lifetime it may hold (an upper
+        # bound on the depth of the pointee's block).
+        self.lifetime = lifetime
+        self.assignable = assignable
+        self.addressable = addressable
+        self.size = 0               # for arrays
+
+
+class Func:
+    def __init__(self, name, params, ret, static):
+        self.name = name
+        self.params = params        # list of "int" / "ptr"
+        self.ret = ret              # "int", "void", "ptr"
+        self.static = static
+
+    def is_cb(self):
+        return self.ret == "int" and self.params == ["int", "int"]
+
+
+EXTERNALS = """\
+int dt_out(int v);
+int dt_mix(int a, int b);
+int dt_mix8(int a, int b, int c, int d, int e, int f, int g, int h);
+int dt_load(int *p);
+void dt_store(int *p, int v);
+void dt_touch(void);
+int dt_finish(void);
+extern int dt_shared;
+"""
+
+EXTERNALS_FNPTR = "int dt_apply(int (*f)(int, int), int a, int b);\n"
+
+HELPERS = f"""\
+static int dt_add(int a, int b) {{
+  if (b > 0) {{
+    if (a > {INT_MAX} - b) {{ return a; }}
+  }} else {{
+    if (a < {INT_MIN_SRC} - b) {{ return a; }}
+  }}
+  return a + b;
+}}
+static int dt_sub(int a, int b) {{
+  if (b < 0) {{
+    if (a > {INT_MAX} + b) {{ return a; }}
+  }} else {{
+    if (a < {INT_MIN_SRC} + b) {{ return a; }}
+  }}
+  return a - b;
+}}
+static int dt_mul(int a, int b) {{
+  if (a > 0) {{
+    if (b > 0) {{
+      if (a > {INT_MAX} / b) {{ return a; }}
+    }} else {{
+      if (b < {INT_MIN_SRC} / a) {{ return a; }}
+    }}
+  }} else {{
+    if (b > 0) {{
+      if (a < {INT_MIN_SRC} / b) {{ return a; }}
+    }} else {{
+      if (a != 0 && b < {INT_MAX} / a) {{ return a; }}
+    }}
+  }}
+  return a * b;
+}}
+static int dt_div(int a, int b) {{
+  if (b == 0 || (a == {INT_MIN_SRC} && b == -1)) {{ return a; }}
+  return a / b;
+}}
+static int dt_mod(int a, int b) {{
+  if (b == 0 || (a == {INT_MIN_SRC} && b == -1)) {{ return a; }}
+  return a % b;
+}}
+static int dt_neg(int a) {{
+  if (a == {INT_MIN_SRC}) {{ return a; }}
+  return -a;
+}}
+"""
+
+HELPERS_SHIFT = f"""\
+static int dt_shl(int a, int b) {{
+  if (b < 0 || b > 30 || a < 0 || a > ({INT_MAX} >> b)) {{ return a; }}
+  return a << b;
+}}
+static int dt_shr(int a, int b) {{
+  if (b < 0 || b > 31) {{ return a; }}
+  return a >> b;
+}}
+"""
+
+HELPERS_ARRAYS = """\
+static int dt_idx(int i, int n) {
+  if (i < 0) { i = -(i + 1); }
+  return i % n;
+}
+"""
+
+
+class Gen:
+    def __init__(self, seed, feats, size):
+        self.r = random.Random(seed)
+        self.seed = seed
+        self.f = feats
+        self.nfuncs, self.nstmts, self.maxdepth, self.edepth = SIZES[size]
+        self.size = size
+        self.globals = []
+        self.funcs = []
+        self.lines = []
+        self.counter = 0
+        self.cur = None             # current Func
+        self.scopes = []            # list of lists of Var
+        self.loopvars = set()
+
+    # ---- helpers ----
+    def fresh(self, prefix):
+        self.counter += 1
+        return f"{prefix}{self.counter}"
+
+    def p(self, prob):
+        return self.r.random() < prob
+
+    def has(self, feat):
+        return feat in self.f
+
+    def literal(self):
+        r = self.r
+        c = r.randrange(10)
+        if c < 4:
+            return str(r.randrange(0, 10))
+        if c < 6:
+            return str(r.randrange(10, 1000))
+        if c == 6:
+            return str(r.randrange(1000, INT_MAX))
+        if c == 7:
+            return "(-" + str(r.randrange(1, 1000)) + ")"
+        if c == 8:
+            return r.choice([str(INT_MAX), INT_MIN_SRC, "(-1)", "(-2147483647)", "0x7fff", "0xffff"])
+        return "(-" + str(r.randrange(1000, INT_MAX)) + ")"
+
+    def visible(self, kind):
+        out = [v for v in self.globals if v.kind == kind]
+        for sc in self.scopes:
+            out.extend(v for v in sc if v.kind == kind)
+        return out
+
+    # ---- expressions ----
+    def int_leaf(self):
+        vs = self.visible("int")
+        c = self.r.randrange(10)
+        if c < 4 or not vs:
+            if c >= 7 and self.visible("ptr"):
+                return "*" + self.r.choice(self.visible("ptr")).name
+            return self.literal()
+        if c < 9:
+            return self.r.choice(vs).name
+        ps = self.visible("ptr")
+        if ps:
+            return "(*" + self.r.choice(ps).name + ")"
+        return self.r.choice(vs).name
+
+    def int_expr(self, d=None):
+        if d is None:
+            d = self.edepth
+        r = self.r
+        if d <= 0 or self.p(0.25):
+            return self.int_leaf()
+        e = lambda: self.int_expr(d - 1)
+        choices = ["helper", "helper", "cmp", "logic", "not", "neg"]
+        if self.has("bitwise"):
+            choices += ["bit", "bnot"]
+        if self.has("shift"):
+            choices += ["shift"]
+        if self.has("rawarith"):
+            choices += ["raw", "raw"]
+        if self.has("ternary"):
+            choices += ["cond"]
+        if self.visible("ptr"):
+            choices += ["peq"]
+        if self.has("arrays") and self.visible("arr"):
+            choices += ["index", "index"]
+        k = r.choice(choices)
+        if k == "helper":
+            h = r.choice(["dt_add", "dt_sub", "dt_mul", "dt_div", "dt_mod"])
+            return f"{h}({e()}, {e()})"
+        if k == "cmp":
+            op = r.choice(["<", "<=", ">", ">=", "==", "!="])
+            return f"({e()} {op} {e()})"
+        if k == "logic":
+            op = r.choice(["&&", "||"])
+            return f"({e()} {op} {e()})"
+        if k == "not":
+            return f"(!{e()})"
+        if k == "neg":
+            return f"dt_neg({e()})"
+        if k == "bit":
+            op = r.choice(["&", "|", "^"])
+            return f"({e()} {op} {e()})"
+        if k == "bnot":
+            return f"(~{e()})"
+        if k == "shift":
+            c = r.randrange(4)
+            if c == 0:
+                return f"dt_shl({e()}, {e()})"
+            if c == 1:
+                return f"dt_shr({e()}, {e()})"
+            if c == 2:
+                return f"(({e()} & 1023) << {r.randrange(0, 21)})"
+            return f"({e()} >> {r.randrange(0, 32)})"
+        if k == "raw":
+            c = r.randrange(5)
+            if c == 0:
+                return f"(({e()} & 1023) + ({e()} & 1023))"
+            if c == 1:
+                return f"(({e()} & 65535) - ({e()} & 65535))"
+            if c == 2:
+                return f"(({e()} & 255) * ({e()} & 4095))"
+            dv = r.choice(["2", "3", "7", "10", "1000", "(-5)", "(-1000)", "65536"])
+            op = "/" if c == 3 else "%"
+            return f"({e()} {op} {dv})"
+        if k == "cond":
+            return f"({e()} ? {e()} : {e()})"
+        if k == "peq":
+            op = r.choice(["==", "!="])
+            return f"({self.ptr_expr(None)[0]} {op} {self.ptr_expr(None)[0]})"
+        if k == "index":
+            a = r.choice(self.visible("arr"))
+            return f"{a.name}[dt_idx({e()}, {a.size})]"
+        raise AssertionError(k)
+
+    def ptr_sources(self, maxlife):
+        """(expression, lifetime) pairs for valid pointers to int whose
+        pointee lifetime is acceptable (<= maxlife, or any if None)."""
+        out = []
+        for v in self.globals:
+            if v.kind == "int" and v.addressable:
+                out.append(("&" + v.name, GLOBAL))
+            elif v.kind == "ptr":
+                out.append((v.name, GLOBAL))
+            elif v.kind == "arr":
+                out.append((f"&{v.name}[{self.r.randrange(v.size)}]", GLOBAL))
+                out.append((f"({v.name} + {self.r.randrange(v.size)})", GLOBAL))
+        for sc in self.scopes:
+            for v in sc:
+                if v.kind == "int" and v.addressable:
+                    out.append(("&" + v.name, max(v.depth, 0)))
+                elif v.kind == "ptr":
+                    out.append((v.name, v.lifetime))
+                elif v.kind == "arr":
+                    out.append((f"&{v.name}[{self.r.randrange(v.size)}]", v.depth))
+                    out.append((f"({v.name} + {self.r.randrange(v.size)})", v.depth))
+        if maxlife is not None:
+            out = [(e, l) for (e, l) in out if l <= maxlife]
+        return out
+
+    def ptr_expr(self, maxlife):
+        srcs = self.ptr_sources(maxlife)
+        if not srcs:
+            return None
+        if self.has("ternary") and self.p(0.1) and len(srcs) > 1:
+            (a, la), (b, lb) = self.r.choice(srcs), self.r.choice(srcs)
+            return (f"({self.int_expr(1)} ? {a} : {b})", max(la, lb))
+        return self.r.choice(srcs)
+
+    # ---- statements ----
+    def int_lvalues(self):
+        out = [v.name for v in self.visible("int") if v.assignable]
+        out += ["*" + v.name for v in self.visible("ptr")]
+        if self.has("arrays"):
+            out += [f"{a.name}[dt_idx({self.int_expr(1)}, {a.size})]" for a in self.visible("arr")]
+        return out
+
+    def callable_funcs(self):
+        return [f for f in self.funcs if f is not self.cur or self.p(0.5)]
+
+    def call_args(self, params):
+        args = []
+        for t in params:
+            if t == "int":
+                args.append(self.int_expr(max(1, self.edepth - 1)))
+            else:
+                pe = self.ptr_expr(None)
+                if pe is None:
+                    return None
+                args.append(pe[0])
+        return args
+
+    def stmt_call(self, ind):
+        r = self.r
+        # The target of a call's result is a plain variable: the call may
+        # change a pointer or index variable, and the evaluation of `*p` or
+        # `a[i]` on the left is not sequenced with respect to the call.
+        lv = [v.name for v in self.visible("int") if v.assignable]
+        tgt = r.choice(lv) if lv else None
+        opts = ["fn", "fn", "fn", "out", "mix", "touch"]
+        if self.has("manyargs"):
+            opts.append("mix8")
+        if self.visible("ptr") or self.ptr_sources(None):
+            opts += ["load", "store"]
+        if self.has("fnptr"):
+            opts += ["apply", "fp"]
+        k = r.choice(opts)
+        if k == "fn":
+            fs = [f for f in self.callable_funcs()]
+            if not fs:
+                k = "out"
+            else:
+                f = r.choice(fs)
+                args = self.call_args(f.params)
+                if args is None:
+                    return self.stmt_call(ind)
+                call = f"{f.name}({', '.join(args)})"
+                if f.ret == "int" and tgt and self.p(0.8):
+                    return [f"{ind}{tgt} = {call};"]
+                if f.ret == "ptr":
+                    pvs = [v for v in self.visible("ptr")]
+                    if pvs and self.p(0.6):
+                        return [f"{ind}{r.choice(pvs).name} = {call};"]
+                    if tgt and self.p(0.6):
+                        return [f"{ind}{tgt} = *{call};"]
+                return [f"{ind}{call};"]
+        if k == "out":
+            return [f"{ind}{tgt + ' = ' if tgt and self.p(0.3) else ''}dt_out({self.int_expr()});"]
+        if k == "mix":
+            if tgt:
+                return [f"{ind}{tgt} = dt_mix({self.int_expr()}, {self.int_expr()});"]
+            return [f"{ind}dt_out(dt_mix(1, 2));"]
+        if k == "mix8":
+            args = ", ".join(self.int_expr(1) for _ in range(8))
+            return [f"{ind}{tgt + ' = ' if tgt else ''}dt_mix8({args});"]
+        if k == "touch":
+            return [f"{ind}dt_touch();"]
+        if k == "load":
+            pe = self.ptr_expr(None)
+            if pe and tgt:
+                return [f"{ind}{tgt} = dt_load({pe[0]});"]
+            return [f"{ind}dt_touch();"]
+        if k == "store":
+            pe = self.ptr_expr(None)
+            if pe:
+                return [f"{ind}dt_store({pe[0]}, {self.int_expr()});"]
+            return [f"{ind}dt_touch();"]
+        if k == "apply":
+            cbs = [f for f in self.funcs if f.is_cb()]
+            if cbs and tgt:
+                return [f"{ind}{tgt} = dt_apply({r.choice(cbs).name}, {self.int_expr()}, {self.int_expr()});"]
+            return [f"{ind}dt_touch();"]
+        if k == "fp":
+            fps = self.visible("fnptr")
+            if fps and tgt:
+                return [f"{ind}{tgt} = {r.choice(fps).name}({self.int_expr()}, {self.int_expr()});"]
+            cbs = [f for f in self.funcs if f.is_cb()]
+            if fps and cbs:
+                return [f"{ind}{r.choice(fps).name} = {r.choice(cbs).name};"]
+            return [f"{ind}dt_touch();"]
+        raise AssertionError(k)
+
+    def decl(self, ind, depth):
+        r = self.r
+        opts = ["int", "int", "int", "ptr"]
+        if self.has("fnptr") and any(f.is_cb() for f in self.funcs):
+            opts.append("fnptr")
+        if self.has("arrays"):
+            opts.append("arr")
+        k = r.choice(opts)
+        if k == "ptr":
+            pe = self.ptr_expr(depth)
+            if pe is None:
+                k = "int"
+            else:
+                name = self.fresh("p")
+                v = Var(name, "ptr", depth, lifetime=depth)
+                self.scopes[-1].append(v)
+                return [f"{ind}int *{name} = {pe[0]};"]
+        if k == "fnptr":
+            name = self.fresh("fp")
+            cb = r.choice([f for f in self.funcs if f.is_cb()])
+            self.scopes[-1].append(Var(name, "fnptr", depth))
+            return [f"{ind}int (*{name})(int, int) = {cb.name};"]
+        if k == "arr":
+            name = self.fresh("a")
+            n = r.randrange(1, 6)
+            v = Var(name, "arr", depth)
+            v.size = n
+            init = ", ".join(self.int_expr(1) for _ in range(r.randrange(1, n + 1)))
+            self.scopes[-1].append(v)
+            return [f"{ind}int {name}[{n}] = {{{init}}};"]
+        name = self.fresh("v")
+        line = f"{ind}int {name} = {self.int_expr()};"
+        self.scopes[-1].append(Var(name, "int", depth))
+        return [line]
+
+    def stmt(self, ind, depth):
+        r = self.r
+        opts = ["assign", "assign", "assign", "call", "call", "call", "decl"]
+        if depth < self.maxdepth:
+            opts += ["if", "if", "while"]
+            if self.has("nested"):
+                opts.append("block")
+        if self.visible("ptr"):
+            opts.append("passign")
+        if self.cur is not None and self.cur.name != "main" and depth > 0 and self.p(0.3):
+            opts.append("ret")
+        if self.has("compound") or self.has("incdec"):
+            opts.append("cassign")
+        k = r.choice(opts)
+        if k == "assign":
+            lv = self.int_lvalues()
+            if not lv:
+                return self.stmt_call(ind)
+            return [f"{ind}{r.choice(lv)} = {self.int_expr()};"]
+        if k == "cassign":
+            names = [v.name for v in self.visible("int") if v.assignable]
+            if not names:
+                return self.stmt_call(ind)
+            n = r.choice(names)
+            if self.has("incdec") and self.p(0.5):
+                # n is masked first, so the step cannot overflow.
+                return [f"{ind}{n} = {n} & 65535;", f"{ind}{r.choice(['++', '--'])}{n};" if self.p(0.5)
+                        else f"{ind}{n}{r.choice(['++', '--'])};"]
+            if self.has("compound"):
+                op = r.choice(["+=", "-=", "&=", "|=", "^="])
+                if op in ("+=", "-="):
+                    return [f"{ind}{n} = {n} & 65535;", f"{ind}{n} {op} ({self.int_expr()} & 65535);"]
+                return [f"{ind}{n} {op} {self.int_expr()};"]
+            return self.stmt_call(ind)
+        if k == "passign":
+            pv = r.choice(self.visible("ptr"))
+            pe = self.ptr_expr(pv.lifetime if pv.depth != GLOBAL else GLOBAL)
+            if pe is None:
+                return self.stmt_call(ind)
+            return [f"{ind}{pv.name} = {pe[0]};"]
+        if k == "call":
+            return self.stmt_call(ind)
+        if k == "decl":
+            if depth > 0 and not self.has("nested"):
+                return self.stmt_call(ind)
+            return self.decl(ind, depth)
+        if k == "ret":
+            if self.cur.ret == "void":
+                return [f"{ind}return;"]
+            return [f"{ind}return {self.ret_expr()};"]
+        if k == "if":
+            out = [f"{ind}if ({self.int_expr()}) {{"]
+            out += self.block(ind + "  ", depth + 1)
+            if self.p(0.5):
+                out.append(f"{ind}}} else {{")
+                out += self.block(ind + "  ", depth + 1)
+            out.append(f"{ind}}}")
+            return out
+        if k == "while":
+            lc = self.fresh("lc")
+            cnt = r.randrange(1, 9 if depth == 0 else 5)
+            out = [f"{ind}{{", f"{ind}  int {lc} = {cnt};"]
+            # The counter is readable but neither assignable nor addressable.
+            self.scopes.append([Var(lc, "int", depth + 1, assignable=False, addressable=False)])
+            cond = f"{lc} > 0"
+            if self.p(0.4):
+                cond += f" && {self.int_expr(1)}"
+            out.append(f"{ind}  while ({cond}) {{")
+            out.append(f"{ind}    {lc} = {lc} - 1;")
+            out += self.block(ind + "    ", depth + 2)
+            out.append(f"{ind}  }}")
+            out.append(f"{ind}}}")
+            self.scopes.pop()
+            return out
+        if k == "block":
+            return [f"{ind}{{"] + self.block(ind + "  ", depth + 1) + [f"{ind}}}"]
+        raise AssertionError(k)
+
+    def block(self, ind, depth):
+        self.scopes.append([])
+        out = []
+        n = self.r.randrange(1, self.nstmts + 1)
+        for _ in range(n):
+            out += self.stmt(ind, depth)
+            if out[-1].lstrip().startswith("return"):
+                break               # no dead code after a return
+        self.scopes.pop()
+        return out
+
+    def ret_expr(self):
+        if self.cur.ret == "int":
+            return self.int_expr()
+        pe = self.ptr_expr(GLOBAL)
+        return pe[0]
+
+    # ---- top level ----
+    def gen_globals(self):
+        r = self.r
+        out = []
+        ng = r.randrange(2, 6)
+        for _ in range(ng):
+            name = self.fresh("g")
+            st = "static " if self.has("static") and self.p(0.3) else ""
+            if self.p(0.3):
+                out.append(f"{st}int {name};")
+            else:
+                out.append(f"{st}int {name} = {self.literal()};")
+            self.globals.append(Var(name, "int", GLOBAL))
+        if self.has("arrays"):
+            for _ in range(r.randrange(1, 3)):
+                name = self.fresh("ga")
+                n = r.randrange(1, 7)
+                v = Var(name, "arr", GLOBAL)
+                v.size = n
+                init = ", ".join(self.literal() for _ in range(r.randrange(0, n + 1)))
+                out.append(f"int {name}[{n}]" + (f" = {{{init}}};" if init else ";"))
+                self.globals.append(v)
+        if self.has("ptrinit"):
+            for _ in range(r.randrange(0, 3)):
+                name = self.fresh("gp")
+                # An address constant: never another pointer variable.
+                pe = self.r.choice([s for s in self.ptr_sources(GLOBAL) if s[0].startswith(("&", "("))])
+                out.append(f"int *{name} = {pe[0]};")
+                self.globals.append(Var(name, "ptr", GLOBAL, lifetime=GLOBAL))
+        # rt.c's dt_touch reads and writes this exported global.
+        out.append(f"int dt_unit_global = {self.literal()};")
+        self.globals.append(Var("dt_unit_global", "int", GLOBAL))
+        self.globals.append(Var("dt_shared", "int", GLOBAL))
+        return out
+
+    def gen_signatures(self):
+        r = self.r
+        for i in range(self.nfuncs):
+            name = f"f{i}"
+            if self.has("fnptr") and i == 0:
+                params, ret = ["int", "int"], "int"
+            else:
+                maxp = 9 if self.has("manyargs") else 6
+                params = [r.choice(["int", "int", "int", "ptr"]) for _ in range(r.randrange(0, maxp))]
+                ret = "int"
+                if self.has("void") and self.p(0.15):
+                    ret = "void"
+                elif self.has("ptrret") and self.p(0.15):
+                    ret = "ptr"
+            st = self.has("static") and self.p(0.3)
+            self.funcs.append(Func(name, params, ret, st))
+
+    def sig(self, f):
+        ps = []
+        for j, t in enumerate(f.params):
+            ps.append(("int" if t == "int" else "int *") + f" x{j}")
+        plist = ", ".join(ps) if ps else "void"
+        rt = {"int": "int ", "void": "void ", "ptr": "int *"}[f.ret]
+        return f"{'static ' if f.static else ''}{rt}{f.name}({plist})"
+
+    def gen_func(self, f):
+        self.cur = f
+        self.scopes = [[]]
+        for j, t in enumerate(f.params):
+            if t == "int":
+                self.scopes[0].append(Var(f"x{j}", "int", 0))
+            else:
+                self.scopes[0].append(Var(f"x{j}", "ptr", 0, lifetime=CALLER, assignable=True))
+        out = [self.sig(f) + " {"]
+        early = "" if f.ret == "void" else " " + (self.literal() if f.ret == "int" else self.ptr_expr(GLOBAL)[0])
+        out.append(f"  if (dt_budget <= 0) {{ return{early}; }}")
+        out.append("  dt_budget = dt_budget - 1;")
+        out += self.block("  ", 0)
+        if f.ret != "void":
+            out.append(f"  return {self.ret_expr()};")
+        out.append("}")
+        self.scopes = []
+        self.cur = None
+        return out
+
+    def gen_main(self):
+        self.cur = Func("main", [], "int", False)
+        self.scopes = [[]]
+        out = ["int main(void) {"]
+        for _ in range(self.r.randrange(2, 5)):
+            out += self.decl("  ", 0)
+        # Call every function at least once, then some random statements.
+        for f in self.funcs:
+            args = self.call_args(f.params)
+            call = f"{f.name}({', '.join(args)})"
+            if f.ret == "int":
+                out.append(f"  dt_out({call});")
+            elif f.ret == "ptr":
+                out.append(f"  dt_out(*{call});")
+            else:
+                out.append(f"  {call};")
+        out += self.block("  ", 0)
+        for v in self.globals:
+            if v.kind == "int":
+                out.append(f"  dt_out({v.name});")
+            elif v.kind == "ptr":
+                out.append(f"  dt_out(*{v.name});")
+            elif v.kind == "arr":
+                for j in range(v.size):
+                    out.append(f"  dt_out({v.name}[{j}]);")
+        for sc in self.scopes:
+            for v in sc:
+                if v.kind == "int":
+                    out.append(f"  dt_out({v.name});")
+        out.append("  return dt_finish();")
+        out.append("}")
+        self.cur = None
+        return out
+
+    def generate(self):
+        head = [
+            f"/* Generated by tests/difftest/gen_slice1.py (original work, Apache-2.0):",
+            f"   generator version {GENERATOR_VERSION}, seed {self.seed}, size {self.size},"
+            f" features \"{feature_string(self.f)}\". */",
+        ]
+        ext = EXTERNALS + (EXTERNALS_FNPTR if self.has("fnptr") else "")
+        helpers = HELPERS + (HELPERS_SHIFT if self.has("shift") else "") + \
+            (HELPERS_ARRAYS if self.has("arrays") else "")
+        self.gen_signatures()
+        globs = self.gen_globals()
+        body = []
+        for f in self.funcs:
+            body += self.gen_func(f)
+        mainf = self.gen_main()
+        protos = [self.sig(f) + ";" for f in self.funcs]
+        lines = head + ext.splitlines() + ["static int dt_budget = 500;"] + globs + \
+            helpers.splitlines() + protos + body + mainf
+        return "\n".join(lines) + "\n"
+
+
+def generate(seed, features=None, size="medium"):
+    feats = features if isinstance(features, frozenset) else parse_features(features or "")
+    return Gen(seed, feats, size).generate()
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--features", default="")
+    ap.add_argument("--size", default="medium", choices=sorted(SIZES))
+    ap.add_argument("--list-features", action="store_true")
+    a = ap.parse_args(argv)
+    if a.list_features:
+        for k, (d, desc) in sorted(FEATURES.items()):
+            print(f"{'+' if d else '-'}{k}\t{desc}")
+        return 0
+    sys.stdout.write(generate(a.seed, a.features, a.size))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

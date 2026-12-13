@@ -140,5 +140,17 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
 if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
   fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
 
+# --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
+#     self-tests against gcc and injected faults, and the compiler under
+#     test once it compiles C.
+for h in difftest abi; do
+  "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/$h-quick.log"
+  passes=$((passes + $(grep -c '^PASS ' "$out/$h-quick.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/$h-quick.log")))
+  if [ "$hrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$h-quick.log"; then
+    fail "$h quick mode exited $hrc: $(tail -3 "$out/$h-quick.log")"; fi
+done
+
 echo "---"; echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

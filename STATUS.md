@@ -34,6 +34,12 @@ review in PR #6, which waits for the human (it adds the draft
   `bench/fetch.sh`, `bench/run.sh` and `bench/compare.py`; gcc baselines
   measurable now, by hand. `compare.py --targets` gives a verdict only for
   protocol-grade results (target mode, quiet pinned host).
+- *(milestone 3, harnesses)* Differential testing against gcc -O0
+  (`tests/difftest/`, with a seed-reproducible first-slice program
+  generator, sanitizer validation, a reducer and an interpreter hook) and
+  ABI interop in all four lean-cc/gcc combinations (`tests/abi/`); see
+  `docs/TESTING.md`. They run against gcc as a self-test until `lean-cc`
+  compiles C, then test `lean-cc` with no change.
 
 ## Waiting on
 
