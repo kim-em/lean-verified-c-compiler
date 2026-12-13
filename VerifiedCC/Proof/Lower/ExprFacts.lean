@@ -34,7 +34,7 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
 
 The fields take the setting of the theorem (`Setting`): the units
 lower, satisfy the first slice's facts (`Progress.Units`, `DefsOK`,
-`RetsOK`) and link. `Reach` does not ask for the invariants (`Inv`) of
+`RetsOK`, `ObjsPos`) and link. `Reach` does not ask for the invariants (`Inv`) of
 the C state reached: the assembly gets them from their preservation by
 every C step.
 
@@ -46,6 +46,14 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
+/-- **The objects of the units' definitions have positive sizes** (a fact
+of the first slice): the parameters and automatic objects of every
+definition. -/
+def ObjsPos (ps : List Program) : Prop :=
+  ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
+      C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n
+
 /-- The setting of `Lower.correct`: the units `ps` lower to `us`, are of
 the first slice with its facts, and link. -/
 structure Setting (ps : List Program) (us : List Lc.Unit) : Prop where
@@ -53,6 +61,7 @@ structure Setting (ps : List Program) (us : List Lc.Unit) : Prop where
   units : Progress.Units (srcL ps)
   defs : DefsOK ps
   rets : RetsOK ps
+  objs : ObjsPos ps
   wf : (srcL ps).WF
 
 /-- **The ways a statement starts a full expression**, with the code
