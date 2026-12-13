@@ -197,6 +197,19 @@ reject "stripped image" "no symbol table" check "$out/stripped"
 reject "undeclared foreign function" 'LinkError.noArity "helper"' "$cc" --check-image="$out/a.out" --unit=demo --unit=aux
 reject "call helper@PLT (a relocation modifier)" 'LinkError.modifier' "$cc" --check-image="$out/plt" --unit=demoPlt --unit=aux --foreign=helper:1
 reject "declared foreign function the image lacks" "declared foreign function nosuch" check "$out/a.out" --foreign=nosuch:0
+# A declared object `y` defined by foreign read-only data (lane E6's
+# LinkError.readOnlyObject, Integration A's read-only const declarations):
+# `extern const int y;` links, `extern int y;` does not.
+"$cc" --emit-unit=roMain -o "$out/roMain.s" && "$cc" --emit-unit=rwMain -o "$out/rwMain.s" \
+  && as "$out/roMain.s" -o "$out/roMain.o" && as "$out/rwMain.s" -o "$out/rwMain.o" && as "$src/yro.s" -o "$out/yro.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/roMain.o" "$out/yro.o" -o "$out/yro-const" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rwMain.o" "$out/yro.o" -o "$out/yro-mut" \
+  || fail "assemble and link the extern y fixtures"
+if "$cc" --check-image="$out/yro-const" --unit=roMain 2>"$out/err"; then
+  pass "extern const int y against a foreign .rodata y: passes"
+else fail "extern const int y against a foreign .rodata y must pass: $(head -3 "$out/err")"; fi
+reject "extern int y against a foreign .rodata y" 'LinkError.readOnlyObject "y"' \
+  "$cc" --check-image="$out/yro-mut" --unit=rwMain
 printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
 reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only

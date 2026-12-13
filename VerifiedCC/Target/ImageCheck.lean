@@ -106,6 +106,10 @@ structure CompiledUnit where
   pieces : List UnitPiece
   /-- Its global and weak symbols; every other label is local to it. -/
   defs : List SymDef
+  /-- The objects it defines or declares that its code may modify, with
+  their sizes (`Component.writable`, as `Obj.writable`): the link refuses
+  one that lies in the read-only data (`LinkError.readOnlyObject`). -/
+  writable : List (Label × Nat) := []
 
 /-- A declared foreign function: its name and its number of integer
 arguments (its contract). -/
@@ -244,7 +248,7 @@ def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) 
       | none => throw (.anchorSection u.name l)
     | [] => throw (.anchorMissing u.name l)
     | _ => throw (.anchorAmbiguous u.name l)
-  pure { foreign := false, pieces, defs := u.defs }
+  pure { foreign := false, pieces, defs := u.defs, writable := u.writable }
 
 /-- `[lo, hi)` minus the intervals `ours` (sorted by start). -/
 def subtract (lo hi : Nat) (ours : List (Nat × Nat)) : List (Nat × Nat) :=
@@ -869,7 +873,7 @@ def CompiledUnit.toProgram (u : CompiledUnit) : Program x86_64 :=
     | .label l => some l
     | _ => none
   let comp : Component :=
-    { foreign := false, defs := u.defs,
+    { foreign := false, defs := u.defs, writable := u.writable,
       pieces := u.pieces.map fun p => { foreign := false, kind := p.kind, base := 0, dirs := p.dirs } }
   let undefs := comp.refs.eraseDups
   let locals := labels.filter fun l => !Names.isLocalLabel l && !u.defs.any (·.name == l)

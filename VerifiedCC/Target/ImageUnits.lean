@@ -32,6 +32,10 @@ linked file against the model of the units (`ImageCheck.checkFile`).
   declared `helper`, but reaches the byte after its address, where the
   boundary intercepts nothing and the model fetches no instruction
   (`ImageCheck.callTargetProblems`, PR 18's fifth review).
+* `roMain`, `rwMain`: `main` reads the declared `y`, `const` in `roMain`
+  (no `writable` entry), not in `rwMain` (`writable` `y`): against a
+  foreign `.rodata` definition of `y` the first links, the second does
+  not (`LinkError.readOnlyObject`).
 
 Every instruction has one encoding `as` can choose (no branches within a
 section, which `as` may relax to a short form), so the layout's sizes are
@@ -100,8 +104,24 @@ def weakCall : CompiledUnit where
   defs := [{ name := "wcall", size := 6 }, { name := "walias", size := 6, weak := true },
     { name := "wfn", size := 1, weak := true }]
 
+/-- `main` reads the declared object `y` (`extern const int y; int
+main(void) { return y; }`, say): a declaration of a `const` object is
+read-only in the lowered unit (`Lower.global`, Integration A), so it is no
+`writable` entry, and a foreign `.rodata` definition of `y` links. -/
+def roMain : CompiledUnit where
+  name := "roMain"
+  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr (loadRip "y"), 7⟩, ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "main", size := 8 }]
+
+/-- `roMain` with `y` declared non-`const` (`extern int y;`): the unit may
+store to it, so a foreign `.rodata` definition does not link
+(`LinkError.readOnlyObject`, lane E6). -/
+def rwMain : CompiledUnit :=
+  { roMain with name := "rwMain", writable := [("y", 4)] }
+
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=
-  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff)]
+  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff),
+    ("roMain", roMain), ("rwMain", rwMain)]
 
 end VerifiedCC.Target.ImageUnits

@@ -1732,3 +1732,13 @@ unit defines the label (5fc22a0).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `emit-e7-symname-undefined` | Backend/X64/Emit | Emit.symName: an internal symbol is named `tag.name` whether or not its unit defines the label | Proof/Emit/Tests `symName_internal_defined` | not measured |
+
+## Milestone 3, integration J: the linked-image check passes `writable`
+
+`ImageCheck.place` (and `CompiledUnit.toProgram`) give each of our units'
+components its `writable` objects (`CompiledUnit.writable`), so the link
+model's `LinkError.readOnlyObject` (lane E6, mutation
+`link-e6-readonly-object`) applies to a checked file. That plumbing has
+no block: it is covered by `tests/link-image.sh` only (`roMain` against a
+foreign `.rodata` `y` passes, `rwMain` is rejected with
+`readOnlyObject "y"`), since no Lean test builds a linked file.
