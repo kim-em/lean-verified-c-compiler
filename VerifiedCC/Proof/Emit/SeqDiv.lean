@@ -223,4 +223,74 @@ theorem divPreU_ok (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64
     · simp only [dwOf]
       rw [get_low, get64_set64_other _ (by simp), v2, zext_trunc32 _ (by decide)]
 
+theorem trunc32_zext64 (y : BitVec 32) : (y.zeroExtend 64).truncate 32 = y := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth]
+  have := y.isLt
+  rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+
+theorem sext_toInt (w : IR.Bits) (x : BitVec 64) : (Val.sext w x).toInt = (x.truncate w.n).toInt :=
+  BitVec.toInt_signExtend_of_le (Bits.n_le w)
+
+theorem idivN32 (r : Reg64s) (hd : r.get64 .rdx = ((((r.get64 .rax).truncate 32).sshiftRight 31).zeroExtend 64)) :
+    idivN r .W32 = ((r.get64 .rax).truncate 32).toInt := by
+  rw [idivN, get_low, get_low, hd, trunc32_zext64]
+  exact cwd_id 32 (.inl rfl) _
+
+theorem divPreS_ok (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64)
+    (ha : s.regs.get64 .rax = a) (hb : s.regs.get64 .rcx = b) (hp : Spans I pc (sized (divPre true w))) :
+    SeqWp I F (DivPreS w a b s) pc (sized (divPre true w)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  cases w
+  case b64 =>
+    refine SeqWp.one (wp_cqo hp.head ⟨rfl, RegEffect.setReg (by simp), ?_, ?_⟩)
+    · simp only [dwOf]
+      rw [idivN, get_low64, get_low64, get64_set64_same, get64_set64_other _ (by simp), ha, sext_toInt]
+      simp only [IR.Bits.n, BitVec.truncate_eq_setWidth, BitVec.setWidth_eq]
+      exact cwd_id 64 (.inr rfl) a
+    · simp only [dwOf]
+      rw [get_low64, get64_set64_other _ (by simp), hb, sext_toInt]
+      simp only [IR.Bits.n, BitVec.truncate_eq_setWidth, BitVec.setWidth_eq]
+  case b32 =>
+    refine SeqWp.one (wp_cdq hp.head ⟨rfl, RegEffect.setReg (by simp), ?_, ?_⟩)
+    · simp only [dwOf]
+      rw [idivN32 _ (by rw [get64_set64_same, get64_set64_other _ (by simp)]),
+        get64_set64_other _ (by simp), ha, sext_toInt]
+      rfl
+    · simp only [dwOf]
+      rw [get_low, get64_set64_other _ (by simp), hb, sext_toInt]
+      rfl
+  case b8 =>
+    refine SeqWp.head (wp_movsx32_8 hp.head ⟨rfl, SeqWp.head (wp_movsx32_8 hp.tail.head ⟨rfl,
+      SeqWp.one (wp_cdq hp.tail.tail.head ⟨rfl, ?_, ?_, ?_⟩)⟩)⟩)
+    · exact RegEffect.comp (RegEffect.setReg (rs := [.rax]) (by simp))
+        (RegEffect.comp (rs := [.rcx, .rdx]) (RegEffect.setReg (rs := [.rcx]) (by simp))
+          (RegEffect.setReg (rs := [.rdx]) (by simp)) (by simp) (by simp)) (by simp) (by simp)
+    · simp only [dwOf]
+      rw [idivN32 _ (by simp only [get64_set64_same, get64_set64_other _ (by simp : Reg64.rax ≠ .rdx),
+          get64_set64_other _ (by simp : Reg64.rax ≠ .rcx)]),
+        get64_set64_other _ (by simp), get64_set64_other _ (by simp), get64_set64_same, ha, sext_toInt,
+        trunc32_zext64]
+      exact BitVec.toInt_signExtend_of_le (by decide)
+    · simp only [dwOf]
+      rw [get_low, get64_set64_other _ (by simp), get64_set64_same, get64_set64_other _ (by simp), hb,
+        sext_toInt, trunc32_zext64]
+      exact BitVec.toInt_signExtend_of_le (by decide)
+  case b16 =>
+    refine SeqWp.head (wp_movsx32_16 hp.head ⟨rfl, SeqWp.head (wp_movsx32_16 hp.tail.head ⟨rfl,
+      SeqWp.one (wp_cdq hp.tail.tail.head ⟨rfl, ?_, ?_, ?_⟩)⟩)⟩)
+    · exact RegEffect.comp (RegEffect.setReg (rs := [.rax]) (by simp))
+        (RegEffect.comp (rs := [.rcx, .rdx]) (RegEffect.setReg (rs := [.rcx]) (by simp))
+          (RegEffect.setReg (rs := [.rdx]) (by simp)) (by simp) (by simp)) (by simp) (by simp)
+    · simp only [dwOf]
+      rw [idivN32 _ (by simp only [get64_set64_same, get64_set64_other _ (by simp : Reg64.rax ≠ .rdx),
+          get64_set64_other _ (by simp : Reg64.rax ≠ .rcx)]),
+        get64_set64_other _ (by simp), get64_set64_other _ (by simp), get64_set64_same, ha, sext_toInt,
+        trunc32_zext64]
+      exact BitVec.toInt_signExtend_of_le (by decide)
+    · simp only [dwOf]
+      rw [get_low, get64_set64_other _ (by simp), get64_set64_same, get64_set64_other _ (by simp), hb,
+        sext_toInt, trunc32_zext64]
+      exact BitVec.toInt_signExtend_of_le (by decide)
+
 end VerifiedCC.Proof.Emit
