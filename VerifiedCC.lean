@@ -72,3 +72,6 @@ import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Backend.X64.Frame
+import VerifiedCC.Backend.X64.Seq
+import VerifiedCC.Proof.Emit.Tests

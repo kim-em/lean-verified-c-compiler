@@ -1,0 +1,132 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64
+import LeanX86Asm.Program.Print
+
+/-!
+# Emission tests
+
+Hand-built `Mx` units (selection is lane D's) emitted with `spillAll`:
+the asm library's checker accepts the program, every instruction
+encodes with a nonzero size, and the model's directives agree with the
+program's items. `tests/emit/` (the shell harness) assembles the printed
+programs, links them with a C driver and runs them.
+-/
+
+namespace VerifiedCC.Proof.Emit.Tests
+
+open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64
+
+def v (n : Nat) : Mx.VReg := ⟨n⟩
+
+/-- `int add3(int a, int b, int c) { return a + b * c; }` -/
+def add3 : Mx.Func where
+  name := { name := "add3" }
+  sig := { params := [.cint, .cint, .cint], ret := some .cint }
+  slots := []
+  params := [(.b32, v 0), (.b32, v 1), (.b32, v 2)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .imul .b32 (v 3) (v 1) (.reg (v 2)),
+    .alu .add .b32 (v 4) (v 0) (.reg (v 3))], term := .ret (some (.b32, v 4)) })]
+
+/-- A loop with block parameters, a slot, a global, a call and an internal
+function:
+```
+static int counter = 7;
+static int twice(int x) { return x + x; }
+int sumto(int n) {      // sum of twice(i) for i < n, plus counter, via a slot
+  int acc_slot;          // slot 0
+  i = 0; acc = 0;
+  loop(i, acc): if i < n { acc' = acc + twice(i); loop(i + 1, acc') }
+  acc_slot = acc; return acc_slot + counter;
+}
+``` -/
+def twice : Mx.Func where
+  name := { name := "twice", internal := true }
+  sig := { params := [.cint], ret := some .cint }
+  slots := []
+  params := [(.b32, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b32 (v 1) (v 0) (.reg (v 0))], term := .ret (some (.b32, v 1)) })]
+
+def sumto : Mx.Func where
+  name := { name := "sumto" }
+  sig := { params := [.cint], ret := some .cint }
+  slots := [{ id := 0, size := 4, align := 4 }]
+  params := [(.b32, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.mov .b32 (v 1) (.imm 0), .mov .b32 (v 2) (.imm 0)],
+          term := .jmp { target := 1, args := [v 1, v 2] } }),
+    (1, { params := [v 3, v 4], body := [],
+          term := .br .b32 .l (v 3) (.reg (v 0)) { target := 2, args := [] } { target := 3, args := [v 4] } }),
+    (2, { params := [], body := [.call { name := "twice", internal := true } [(.b32, v 3)] (some (.b32, v 5)),
+            .alu .add .b32 (v 6) (v 4) (.reg (v 5)), .alu .add .b32 (v 7) (v 3) (.imm 1)],
+          term := .jmp { target := 1, args := [v 7, v 6] } }),
+    (3, { params := [v 8], body := [.store .b32 { base := .slot 0 } (.reg (v 8)),
+            .mov .b32 (v 9) (.mem { base := .slot 0 }),
+            .mov .b32 (v 10) (.mem { base := .sym { name := "counter", internal := true } }),
+            .alu .add .b32 (v 11) (v 9) (.reg (v 10))],
+          term := .ret (some (.b32, v 11)) })]
+
+/-- Division, shifts, comparisons and extensions at every width, calling
+an external `ext_check(long, ...)`. -/
+def opsBody : List Mx.Instr :=
+  [.div true .b32 (some (v 2)) (some (v 3)) (v 0) (v 1),
+   .div false .b8 (some (v 4)) none (v 0) (v 1),
+   .shift .sar .b16 (v 5) (v 0) (.imm 17),
+   .shift .shl .b64 (v 6) (v 0) (.reg (v 1)),
+   .setcc .b64 .b (v 7) (v 0) (.reg (v 1)),
+   .movx .sign .b8 (v 8) (.reg (v 0)),
+   .neg .b16 (v 9) (v 0), .not .b64 (v 10) (v 0),
+   .lea (v 11) { base := .reg (v 0), index := some (v 1, .s8), disp := 5000000000 },
+   .call { name := "ext_check" } [(.b64, v 2), (.b64, v 3), (.b64, v 4), (.b64, v 5), (.b64, v 6), (.b64, v 7)] none,
+   .call { name := "ext_check" } [(.b64, v 8), (.b64, v 9), (.b64, v 10), (.b64, v 11), (.b64, v 0), (.b64, v 1)]
+     none]
+
+def ops : Mx.Func where
+  name := { name := "ops" }
+  sig := { params := [.int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0), (.b64, v 1)]
+  entry := 0
+  blocks := [(0, { params := [], body := opsBody, term := .ret (some (.b64, v 2)) })]
+
+def unit1 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "counter", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 7] },
+    { name := { name := "table" }, size := 24, align := 8, readOnly := true,
+      init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
+    { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
+  decls := [{ name := { name := "ext_check" }, sig := { params := [.int .b64 true], ret := none } }]
+  funcs := [add3, twice, sumto, ops]
+
+def opts1 : Opts := { unitTag := "unit-1" }
+
+def emitted1 := emitUnit opts1 unit1 spillAll
+
+-- The checker accepts the program.
+#guard emitted1.asm.check.isEmpty
+
+-- So `emit` succeeds.
+#guard (emit opts1 unit1 spillAll).toOption.isSome
+
+-- Every instruction of the model has a nonzero size (the encoder
+-- encodes it).
+#guard emitted1.sections.all fun s => s.dirs.all fun d =>
+  match d.directive with | .instr _ => d.size > 0 | _ => true
+
+-- The frame of `sumto`: one 4-byte slot below the return address, then
+-- the spill slots; a multiple of 16.
+#guard (Frame.ofFunc sumto (spillAll sumto)).size % 16 = 0
+#guard (Frame.ofFunc sumto (spillAll sumto)).slots = [(0, 12)]
+
+-- Internal names are qualified by the encoded tag.
+#guard symLabel opts1 { name := "twice", internal := true } = "twice.Lvunit_2d_1"
+#guard encTag "a_b" ≠ encTag "a.b"
+
+end VerifiedCC.Proof.Emit.Tests
