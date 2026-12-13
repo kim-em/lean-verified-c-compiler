@@ -114,6 +114,7 @@ import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic
 import VerifiedCC.Bridge.Rel
 import VerifiedCC.Bridge.Ops

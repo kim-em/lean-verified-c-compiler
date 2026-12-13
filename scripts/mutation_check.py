@@ -3524,6 +3524,26 @@ MUTATIONS += [
          test=(EMIT_TESTS, "undeclared_call_unchecked")),
 ]
 
+# The bridge's startup relation and invariant ask the loaded flat memory to
+# map the stack, not the 16 bytes below it, which in a loaded image are the
+# loader's unmapped guard (docs/design/MUTATIONS.md, *Milestone 3, the
+# bridge's startup*).
+BRIDGE_INIT_TESTS = "VerifiedCC/Bridge/InitTests.lean"
+MUTATIONS += [
+    dict(id="bridge-init-guard16",
+         what="InitInv.stackMapped: the 16 bytes below the stack must be mapped too",
+         file="VerifiedCC/Bridge/Init.lean",
+         hunks=[("stackMapped : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome",
+                 "stackMapped : ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f₀ x).isSome")],
+         test=(BRIDGE_INIT_TESTS, "guard_unmapped_init")),
+    dict(id="bridge-inv-guard16",
+         what="StackMapped: the 16 bytes below the stack must be mapped too",
+         file="VerifiedCC/Bridge/Inv.lean",
+         hunks=[("  ∀ x, FL.stackLo ≤ x → x < FL.top → (f x).isSome",
+                 "  ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f x).isSome")],
+         test=(BRIDGE_INIT_TESTS, "guard_unmapped_stackMapped")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

@@ -976,7 +976,7 @@ theorem resp_of_inv (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     hb | ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, hH, h10⟩
   · exact .inl hb
   · refine .inr ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, fun x hx1 hx2 => ?_, hH⟩
-    rw [h10 x hx1 hx2]; exact hI.mapped x hx1 hx2
+    rw [h10 x (by omega) hx2]; exact hI.mapped x hx1 hx2
 
 /-- Termination. -/
 theorem exit_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hhalt : HaltedMapped FL) {ta : TA} {fstk : List FFrame} {f : FMem}

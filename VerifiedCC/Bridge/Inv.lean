@@ -105,9 +105,12 @@ instances `L`. -/
 def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) : Prop :=
   ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L
 
-/-- The stack and the 16 bytes below it are mapped. -/
+/-- The stack is mapped. (Not the 16 bytes below it: in a loaded image
+they are the start of the unmapped guard, `X64.Loaded.guard` with
+`Open.Boundary.guard`; they are kept free of blocks and owned by the units,
+`Clear`, `Owned`, but no step of either semantics reads or writes them.) -/
 def StackMapped (FL : FlatLayout) (f : FMem) : Prop :=
-  ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f x).isSome
+  ∀ x, FL.stackLo ≤ x → x < FL.top → (f x).isSome
 
 /-! ### The environment's live allocations and private bytes -/
 

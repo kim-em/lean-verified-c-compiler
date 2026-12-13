@@ -198,7 +198,7 @@ theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage
 
 /-- **`Bridge.init`**: the startup memories are related. -/
 theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀)
-    (hstack : ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f₀ x).isSome) :
+    (hstack : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     InitRel (genvOf gs) gs FL m₀ f₀ := by
   have hI := startMem_inv hwf hm hd
   refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩

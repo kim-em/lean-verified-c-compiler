@@ -1775,3 +1775,18 @@ takes.
 |---|---|---|---|---|
 | `emit-call-declared` | Backend/X64/Emit | callDeclared: an undeclared external call is accepted | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
 | `emit-call-declared-widths` | Backend/X64/Emit | callDeclared: the parameters' widths are not compared | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
+
+### Milestone 3, the bridge's startup
+
+The bridge's startup relation (`Bridge.InitInv.stackMapped`) and its
+invariant (`Bridge.StackMapped`) ask the loaded flat memory to map the
+stack `[stackLo, top)`, not the 16 bytes below it: in a loaded image those
+are the start of the guard, which the loader leaves unmapped
+(`X64.Loaded.guard`, with `Open.Boundary.guard`), so with the bound
+`stackLo - 16` no loaded image would have a startup relation and
+`bridge_init` would be false.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bridge-init-guard16` | Bridge/Init | InitInv.stackMapped: from `stackLo - 16` | Bridge/InitTests `guard_unmapped_init` | not measured |
+| `bridge-inv-guard16` | Bridge/Inv | StackMapped: from `stackLo - 16` | Bridge/InitTests `guard_unmapped_stackMapped` | not measured |

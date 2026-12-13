@@ -13,7 +13,7 @@ import VerifiedCC.IR.Cfg.Flat
 *The memory bridge*, *Statement*): there is a target placement `ta`
 putting each symbol's block at the symbol's address in the layout, under
 which the memory invariant holds; no block meets the stack (or the 16
-bytes below it), which is mapped; the units' blocks lie in the memory the
+bytes below it), and the stack is mapped; the units' blocks lie in the memory the
 units own (`Owned`), and every block whose address the source has not
 revealed is the units'. `genv` is the block of each symbol in the block
 semantics of `Cfg` (the startup memory has one block per symbol,
@@ -58,9 +58,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   sym : ∀ s b, genv s = some b → (m₀.blocks b).isSome ∧ ta b = FL.symAddr s
   /-- Every block is a symbol's. -/
   onlySyms : ∀ b, (m₀.blocks b).isSome → ∃ s, genv s = some b
-  /-- The stack, and the 16 bytes below it, are free of blocks and mapped. -/
+  /-- The stack, and the 16 bytes below it, are free of blocks; the stack
+  is mapped (the 16 bytes below it are the loader's unmapped guard). -/
   stack : Clear ta m₀ (FL.stackLo - 16) FL.top
-  stackMapped : ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f₀ x).isSome
+  stackMapped : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome
   /-- The units' blocks are in the memory the units own. -/
   unitOwned : ∀ b blk a, m₀.blocks b = some blk → blk.owner = .unit → ta b = some a →
     ∀ i, i < blk.size → Owned gs FL (a + i)
