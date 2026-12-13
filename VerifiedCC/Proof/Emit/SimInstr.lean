@@ -493,4 +493,82 @@ theorem opVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} 
   | imm => rfl
   | mem => exact absurd ho id
 
+
+theorem stV_ne_nil (c : FCtx) (v : Mx.VReg) (R : Reg64) : c.stV v R ≠ [] := by
+  unfold FCtx.stV; split
+  · simp
+  · unfold stRsp; split <;> simp
+
+/-- **The straight-line instructions at a body position** (`Straight`:
+`mov`, `movx`, `alu`, `shift`, `setcc` with register or immediate
+operands, `neg`, `not`): the matched pair is `SimAt`. -/
+theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
+    (hi : Straight i) : SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ i.vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr i) :=
+    allI_instr _ i (fun f args ret he => by subst he; exact hi) (fun g args ret he => by subst he; exact hi)
+      (fun sg w q r x y he => by subst he; exact hi)
+  have hne : (ectxOf E a.unit (fidx E a) a.fn).instr i ≠ [] := by
+    cases i <;> first | exact absurd hi id | exact List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)
+  have hW := fun {v} (hv : v ∈ a.fn.vregs) => homeWritable_of_body hP hbody hin hv
+  have hV := fun {v} (hv : v ∈ a.fn.vregs) => homeVal_of_body hbody hv
+  have hO := fun w {o} (ho : NoMem o) (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) =>
+    opVal_of_body hbody (ectxOf E a.unit (fidx E a) a.fn) rfl w ho hv
+  have hR := fun w {o} (ho : NoMem o) =>
+    readOp_noMem E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m w (o := o) ho
+  cases i with
+  | mov w dst o =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.zext w (opv a o)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec, hR w hi]; rw [mov_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_mov hS hsafe hvs (hO w hi fun v hv => hvs v (by simp [Mx.Instr.vregs, hv]))
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | movx e w dst o =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := extVal e w (opv a o)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec, hR w hi]; rw [extVal_mx]; rfl
+    · exact instr_movx hS hsafe hvs (hO w hi fun v hv => hvs v (by simp [Mx.Instr.vregs, hv]))
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | alu op w dst x o =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.aluW op w (a.regs x) (opv a o)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec, hR w hi]; rw [alu_mx_of writeWZext op w (a.regs dst)]; rfl
+    · exact instr_alu hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
+        (hO w hi fun v hv => hvs v (by simp [Mx.Instr.vregs, hv]))
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | shift op w dst x o =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.shiftW op w (a.regs x) (opv a o)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec, hR .b8 hi]; rw [shift_mx_of writeWZext op w (a.regs dst)]; rfl
+    · exact instr_shift hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
+        (hO .b8 hi fun v hv => hvs v (by simp [Mx.Instr.vregs, hv]))
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | setcc w cc dst x o =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := if Val.cond cc w (a.regs x) (opv a o) then 1 else 0) (by simp [Mx.Instr.vregs]) ?_
+      fun Q hS hQ => ?_
+    · simp only [Mx.exec, hR w hi]; rw [setcc_mx cc w (a.regs dst)]; rfl
+    · exact instr_setcc hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
+        (hO w hi fun v hv => hvs v (by simp [Mx.Instr.vregs, hv]))
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | neg w dst x =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.negW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec]; rw [neg_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_neg hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | not w dst x =>
+    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.notW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec]; rw [not_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_not hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | _ => exact absurd hi id
+
 end VerifiedCC.Proof.Emit
