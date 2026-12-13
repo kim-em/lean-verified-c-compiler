@@ -202,6 +202,26 @@ theorem external_header_def_checked :
       mkFn "f" "t.c" .external [] #[] ret0])).2 = ["slice1.type"] := by
   decide +kernel
 
+/-! A function with internal linkage must be defined (`checkStaticDecl`,
+C17 6.9p3; integration round 3). -/
+
+#guard ids? "static int f(void); int g(void) { return 1; }" == some ["slice1.static"]
+#guard ids? "static int f(void); static int f(void) { return 0; } int g(void) { return f(); }" == some []
+#guard ids? "int f(void); int g(void) { return 1; }" == some []
+
+/-- A static prototype without its definition. -/
+private def staticProto : FunctionDecl :=
+  { mkFn "s" "t.c" .internal [] #[] ret0 with body := none, definition := .none }
+
+theorem static_undefined_rejected :
+    idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] ret0])) = ["slice1.static"] := by
+  decide +kernel
+
+theorem static_defined_accepted :
+    idsOf (check (unit #[mkFn "s" "t.c" .internal [] #[] ret0, mkFn "f" "t.c" .external [] #[] (retCall "s")])) =
+    [] := by
+  decide +kernel
+
 /-- The intake compiles what it checks: the unit it returns is the one
 `check` ran on. -/
 theorem intake_checks_its_unit (sys : String → Bool) (p : Program) :

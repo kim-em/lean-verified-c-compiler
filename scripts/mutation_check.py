@@ -2791,6 +2791,17 @@ MUTATIONS += [
          test=(MAIN_COMPOSE, "Chain.refines")),
 ]
 
+# Integration round 3: a function with internal linkage must be defined
+# (Slice1.checkStaticDecl, C17 6.9p3).
+MUTATIONS += [
+    dict(id="s1-static-decl",
+         what="Slice1.checkStaticDecl: a static function declared and never defined is accepted",
+         file=SLICE1,
+         hunks=[("  if f.linkage == .internal && f.body.isNone && f.definition == .none then",
+                 "  if false then")],
+         test=(SLICE1_TESTS, "static_undefined_rejected")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]
