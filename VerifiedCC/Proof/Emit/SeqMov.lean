@@ -466,13 +466,13 @@ theorem seq_lea {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : S
     fun m ⟨hm, hmv⟩ hS2 => seq_stV hS2 (by decide) (hd.keep hm (by simp)) fun e he =>
       hQ e ⟨m, hm, hmv, hmv ▸ he⟩
 
-/-- `store w a o`: the low `w` bits of the operand (read at 64 bits) to
+/-- `store w a o`: the low `w` bits of the operand (read at width `w`) to
 `a`'s address. The homes `a` reads must survive loading the operand
 (`AddrOut c a [rax, rcx, rdx]`). -/
 theorem seq_store {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
     {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64} {old : List (BitVec 8)}
     (hS : Spans I pc (sized (c.instr (.store w a o))))
-    (hx : OpVal c I s .b64 o x) (hok : OpOK c o) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
+    (hx : OpVal c I s w o x) (hok : OpOK c o) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
     (hr : readBytes (byte s.dmem) A.toNat (kw w).bytes = some old)
     (hW : ∀ y, A.toNat ≤ y → y < A.toNat + (kw w).bytes → ¬ I.ReadOnlyAt y)
     (hQ : ∀ e, (∃ m, RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x ∧ m.regs.get64 .rcx = A ∧

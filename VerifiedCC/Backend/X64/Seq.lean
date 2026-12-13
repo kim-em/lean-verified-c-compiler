@@ -263,7 +263,7 @@ def cmpCore (w : Bits) : Code := [i64 (w := kw w) (.cmp (.reg (rw (kw w) .rax)) 
 /-- The Kraken sequence of an `Mx` instruction. -/
 def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .mov w d s => c.ldOp w .rax s ++ zext w .rax ++ c.stV d .rax
-  | .store w a s => c.ldOp .b64 .rax s ++ c.addr a ++ storeAt w
+  | .store w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
   | .movx e w d s =>
       c.ldOp w .rax s ++ (match e with | .zero => zext w .rax | .sign => sextRax w) ++ c.stV d .rax
   | .lea d a => c.addr a ++ c.stV d .rcx
@@ -276,7 +276,7 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
       c.ldV .rax a ++ c.ldV .rcx b ++ divCore sg w ++
       (match q with | some q => c.stV q .rax | none => []) ++
       (match r with | some r => c.stV r .rdx | none => [])
-  | .shift op w d a n => c.ldOp w .rcx n ++ c.ldV .rax a ++ shiftCore op w ++ c.stV d .rax
+  | .shift op w d a n => c.ldOp .b8 .rcx n ++ c.ldV .rax a ++ shiftCore op w ++ c.stV d .rax
   | .setcc w cc d a b =>
       c.ldOp w .rcx b ++ c.ldV .rax a ++ cmpCore w ++
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
