@@ -60,10 +60,10 @@ inductive DecR : SCtx → C.ExprCont → C.Cont → Bool → List St → Lc.Cont
 def FullM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m : C.Mem)
     (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
   (∃ n code₀ r n' tail, MR X.E (a'.ctx us) a'.temps m e n code₀ r n' ∧ code = code₀ ++ tail ∧
-    FullR (a'.ctx us) X c k r n' tail B) ∨
+    FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail B) ∨
   (∃ v fp t, e = .val v fp ∧ C.truth m v = some t ∧ DecR X c k t code B) ∨
   ∃ v fp r n cc cv n₁, e = .val v fp ∧ Ready (a'.ctx us) a'.temps m v cv ∧ CondR r n cc cv n₁ ∧ IsCond c ∧
-    FullR (a'.ctx us) X c k (some r) n (cc ++ code) B
+    FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ code) B
 
 /-- **A combined redex between its lowered load and its lowered store**
 (`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`): the C
@@ -102,7 +102,7 @@ theorem flatS_condS {X : SCtx} {c n sc cv n₁} (h : CondS X c n sc cv n₁) :
   | mk hl hc => exact ⟨_, _, _, _, hl, hc, rfl, ((lowR_atoms hl).append (condR_atoms hc)).seqList⟩
 
 theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'} {n code₀ r n' tail}
-    (hl : LowR X.E e n code₀ r n') (hf : FullR (a'.ctx us) X c k r n' tail B) (hc : code = code₀ ++ tail) :
+    (hl : LowR X.E e n code₀ r n') (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail B) (hc : code = code₀ ++ tail) :
     FullM us X (.src e) c k m code B a' :=
   .inl ⟨n, code₀, r, n', tail, .src hl, hc, hf⟩
 

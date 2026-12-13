@@ -162,7 +162,7 @@ theorem TypedC.notSrc {Y : Typed1.Ctx} {ret : QualType} {e e' : C.RExpr} {c : C.
 theorem TInv.rstep {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStep L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
   obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := h
-  exact ⟨⟨P, hP, RStep.tr hs hr, hc.notSrc hs.notSrc, hk⟩, hf⟩
+  exact ⟨⟨P, hP, RStep.tr hs hr, hc.notSrc (RStep.notSrc hs), hk⟩, hf⟩
 
 theorem TInv.rstar {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInv ps (.expr e' c k a stk m') := by

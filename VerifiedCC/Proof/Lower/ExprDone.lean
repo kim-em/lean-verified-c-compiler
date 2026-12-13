@@ -114,7 +114,7 @@ branches and C waits, decided (`DecR`). -/
 theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondR r n cc cv n₁) (hcond : IsCond c)
-    (hf : FullR (a'.ctx us) X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
+    (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
   obtain ⟨z, b', hz, htz, hw⟩ := hr
