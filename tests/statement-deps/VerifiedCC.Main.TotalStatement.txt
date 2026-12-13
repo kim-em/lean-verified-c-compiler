@@ -2065,9 +2065,11 @@ USize.toNat def 047c5d285939b3eb Init.Data.UInt.BasicAux
 Unit def 23e908e2213e3e15 Init.Prelude
 Unit.unit def 4222b0cba88e5ef5 Init.Prelude
 VerifiedCC.Backend.X64.Obj inductive aafe1f3174038f87 VerifiedCC.Backend.X64.Obj
-VerifiedCC.Backend.X64.Obj.mk ctor 9ed5e3ef67c8090e VerifiedCC.Backend.X64.Obj
+VerifiedCC.Backend.X64.Obj.mk ctor 089768785184dc4f VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.ObjSection inductive 02fbb5e19b4b3443 VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.ObjSection.mk ctor 80c4373ce5c3d85c VerifiedCC.Backend.X64.Obj
+VerifiedCC.Bridge.FrameLayout inductive f93544f889cb2830 VerifiedCC.Bridge.Layout
+VerifiedCC.Bridge.FrameLayout.mk ctor 2be22cbce7d1ed3f VerifiedCC.Bridge.Layout
 VerifiedCC.Compile.CompileError inductive a39a56c32a8358f1 VerifiedCC.Compile.Error
 VerifiedCC.Compile.CompileError.internal ctor e0ab71ce61b883d9 VerifiedCC.Compile.Error
 VerifiedCC.Compile.CompileError.rejected ctor c31a1341a6c34011 VerifiedCC.Compile.Error
@@ -2076,6 +2078,7 @@ VerifiedCC.Compile.Opts.mk ctor 4c458a26fa1f4fb7 VerifiedCC.Compile.Error
 VerifiedCC.Compile.compileUnit elided 09d92f36f33dbb12 VerifiedCC.Compile.Pipeline
 VerifiedCC.Frontend.Slice1.Rejection inductive ba85df3d52bfb8ba VerifiedCC.Frontend.Slice1
 VerifiedCC.Frontend.Slice1.Rejection.mk ctor 6c8a6bc623633f03 VerifiedCC.Frontend.Slice1
+VerifiedCC.IR.SlotId def 3be1b1a7d699d63c VerifiedCC.IR.Types
 VerifiedCC.Target.Link.SDir def 5d2f0d49ea772553 VerifiedCC.Target.Link
 VerifiedCC.Target.Link.SecKind inductive 74d16cdbf2c3cf2c VerifiedCC.Target.Link
 VerifiedCC.Target.Link.SecKind.bss ctor bfd21db0a28875a6 VerifiedCC.Target.Link

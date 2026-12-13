@@ -3099,12 +3099,14 @@ VerifiedCC.Backend.X64.Obj inductive aafe1f3174038f87 VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.Obj.component def 1f2d5ad2de7b7831 VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.Obj.component.match_1 def e99ca0dfd12b84e6 VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.Obj.defs def 776bc218435ed15f VerifiedCC.Backend.X64.Obj
-VerifiedCC.Backend.X64.Obj.mk ctor 9ed5e3ef67c8090e VerifiedCC.Backend.X64.Obj
+VerifiedCC.Backend.X64.Obj.mk ctor 089768785184dc4f VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.Obj.sections def ce79dc02804bf39e VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.ObjSection inductive 02fbb5e19b4b3443 VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.ObjSection.dirs def cef9f5ec58876a5c VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.ObjSection.kind def 4276ede66dddf1df VerifiedCC.Backend.X64.Obj
 VerifiedCC.Backend.X64.ObjSection.mk ctor 80c4373ce5c3d85c VerifiedCC.Backend.X64.Obj
+VerifiedCC.Bridge.FrameLayout inductive f93544f889cb2830 VerifiedCC.Bridge.Layout
+VerifiedCC.Bridge.FrameLayout.mk ctor 2be22cbce7d1ed3f VerifiedCC.Bridge.Layout
 VerifiedCC.C.AbiVal inductive da39dc97e43ba97b VerifiedCC.C.Value
 VerifiedCC.C.AbiVal.mk ctor 5cdb7aecb0e1130c VerifiedCC.C.Value
 VerifiedCC.C.Act inductive 384d2e74791887dc VerifiedCC.C.Expr
@@ -3757,6 +3759,7 @@ VerifiedCC.Compile.Opts.unitTag def 16e7ce7eebfd628d VerifiedCC.Compile.Error
 VerifiedCC.Compile.compileUnit elided 09d92f36f33dbb12 VerifiedCC.Compile.Pipeline
 VerifiedCC.Frontend.Slice1.Rejection inductive ba85df3d52bfb8ba VerifiedCC.Frontend.Slice1
 VerifiedCC.Frontend.Slice1.Rejection.mk ctor 6c8a6bc623633f03 VerifiedCC.Frontend.Slice1
+VerifiedCC.IR.SlotId def 3be1b1a7d699d63c VerifiedCC.IR.Types
 VerifiedCC.Main.LinkedFrom def ebb27ab4d78db1a8 Main.Correctness
 VerifiedCC.Main.LinkedFrom.match_1 def bba382314f34b9bf Main.Correctness
 VerifiedCC.Main.ifaceOf def d1818555a8d0d7c8 Main.Correctness
