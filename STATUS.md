@@ -10,10 +10,14 @@
   is set up (`docs/BENCHMARKS.md`, *Nightly runs*). The human waived the
   parity recheck of the performance thresholds (ledger decision 5).
 
-Milestone 2 (the memory-bridge spike) is proved end to end down to Kraken
-x86-64 (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`) and is in
-review in PR #6, which waits for the human (it adds the draft
-`docs/TARGET-SEMANTICS.md` and the definitions it describes).
+- 2 (the memory-bridge spike): proved end to end down to Kraken x86-64
+  (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`, `spike_no_stuck`,
+  `tiny_spike_correct`); PR #6, merged at `2374811`.
+
+Milestone 3 (the first slice) is in progress: the dependencies, the
+first-slice intake, linked programs, the draft C semantics and the proof
+hygiene checks are in (below); code generation for C and its proof are
+not.
 
 ## Available
 
@@ -29,6 +33,21 @@ review in PR #6, which waits for the human (it adds the draft
 - *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
   first-slice predicate `InSlice1` over `LeanCFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice).
+- *(milestone 3, in progress)* Linked programs (`VerifiedCC/Target/Link.lean`,
+  `docs/design/LINKING.md`): static linking of our units with foreign
+  pieces, read-only data in the image (`Image.readOnly`,
+  `Loaded.readOnly`), the linked-image check `VerifiedCC/Target/LinkCheck.lean`,
+  and the spike theorems restated for the image of a one-unit linked
+  program (`VerifiedCC/Spike/LinkedSingle.lean`, `compile_correct_single`,
+  `spike_correct_single`).
+- *(milestone 3, draft for review)* The C source semantics of the first
+  slice over `LeanCFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
+  definitions and tests only; no theorem uses it yet.
+- *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
+  on the main theorems (`scripts/check-axioms.sh`, list in
+  `scripts/main-theorems.txt`), independent kernel checks
+  (`scripts/kernel-check.sh`) and golden statement dependencies
+  (`scripts/statement-deps.sh`, `tests/statement-deps/`).
 - *(pending)* The integration gates of `lean-c-frontend` and
   `lean-x86-64-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or

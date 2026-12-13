@@ -818,3 +818,10 @@ load; it is killed by `assign_clash_ub` alone and in the full run.)
 | `c-symof-linkage` | C/Program | symOf: every symbol is global, so two units' static objects are one | C/SemTests `resolve_static_distinct` | none |
 | `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
 | `c-subobject-offset` | C/Step | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
+
+With the milestone-3 branches together on `main`'s semantics (Kraken
+`b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh
+-j 4` on the whole list kills 126/126 mutants by their named tests (about
+230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
+in `CONT_WORDS` (identifiers that begin continuation lines of the new
+tests; none is a command).
