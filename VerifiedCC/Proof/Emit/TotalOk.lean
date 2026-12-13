@@ -154,29 +154,6 @@ def termSyms : Mx.Term → List SymRef
   | .br _ _ _ b _ _ => opndSyms b
   | _ => []
 
-/-- The 64-bit value Kraken's printer cannot render as an immediate. -/
-def minImm : BitVec 64 := BitVec.ofNat 64 (2 ^ 63)
-
-/-- An address's displacement, when emission moves it through a register,
-is not `minImm`. -/
-def addrImmOk (a : Mx.Addr) : Prop := fits32 a.disp = false → BitVec.ofInt 64 a.disp ≠ minImm
-
-def opndImmOk : Mx.Opnd → Prop
-  | .imm v => v ≠ minImm
-  | .mem a => addrImmOk a
-  | .reg _ => True
-
-def instrImmOk : Mx.Instr → Prop
-  | .mov _ _ src | .movx _ _ _ src => opndImmOk src
-  | .store _ a src => addrImmOk a ∧ opndImmOk src
-  | .lea _ a => addrImmOk a
-  | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => opndImmOk b
-  | _ => True
-
-def termImmOk : Mx.Term → Prop
-  | .br _ _ _ b _ _ => opndImmOk b
-  | _ => True
-
 /-- The label of every symbol a unit defines or refers to. -/
 def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   m.funcs.map (·.name) ++ m.globals.map (·.name) ++ m.decls.map (·.name)
@@ -192,15 +169,15 @@ def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   distinct labels, except that a declaration may repeat a definition;
 * `align`: every object's alignment is a power of two of at most
   `2 ^ 16` bytes, and its size and initialiser length are below `2 ^ 63`;
-* `frame`: every frame is smaller than `2 ^ 63` bytes;
 * `refs`: every symbol an instruction or terminator refers to is one of
   the unit's; `dataRefs`: no initialiser refers to a reserved name
-  (`_GLOBAL_OFFSET_TABLE_`);
-* `imm`: no immediate is `2 ^ 63` (`Int64.minValue`, which Kraken's
-  printer cannot render, `operandShape`), and no displacement that does
-  not fit 32 bits is `2 ^ 63` modulo `2 ^ 64` (emission lowers it through
-  the same `mov`). This clause is an emission gap, to be removed when
-  `movImm` gets a second form for that value. -/
+  (`_GLOBAL_OFFSET_TABLE_`).
+
+No frame or immediate is bounded: emission loads every large offset and
+every immediate through `ldImm`, which has a second form for `2 ^ 63`
+(`Int64.minValue`, which Kraken's printer cannot render), so frames of
+any size, `2 ^ 64` and above included (offsets taken modulo `2 ^ 64`),
+emit printable code. -/
 structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
   tag : LeanX86Asm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
@@ -210,10 +187,8 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
   distinct : ((m.funcs.map (·.name) ++ m.globals.map (·.name)).map (symLabel o)).Nodup
   align : ∀ g ∈ m.globals, (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧ g.size < 2 ^ 63 ∧
     ∀ items, g.init = some items → (items.toList.map DataItem.size).sum < 2 ^ 63
-  frame : ∀ f ∈ m.funcs, (Frame.ofFunc f (spillAll f)).size < 2 ^ 63
   refs : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks,
     (∀ i ∈ lb.2.body, ∀ g ∈ instrSyms i, g ∈ unitRefs o m) ∧ ∀ g ∈ termSyms lb.2.term, g ∈ unitRefs o m
-  imm : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, instrImmOk i) ∧ termImmOk lb.2.term
   dataRefs : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
     CFrontend.Ast.DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames
 

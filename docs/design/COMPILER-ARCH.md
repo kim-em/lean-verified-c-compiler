@@ -1088,10 +1088,16 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     the unit tag a plain label (`Opts.TagOk`, now a premise of
     `TotalStatement`: the driver must choose tags such as `u1`), plain
     symbol names without `.`, distinct symbol labels, alignments at most
-    `2 ^ 16`, frames and sizes below `2 ^ 63`, every referenced symbol
-    declared, valid data-initialiser names, and (an emission gap) no
-    immediate `2 ^ 63`. `total_of_passes` takes it as `names_ok`, owed
-    from the source predicates and the tag (lanes A and E).
+    `2 ^ 16`, object sizes below `2 ^ 63`, every referenced symbol
+    declared, and valid data-initialiser names. No frame size and no
+    immediate is bounded: emission loads every large frame offset and
+    every immediate through `ldImm`, whose second form prints `2 ^ 63`,
+    so frames of any size (`2 ^ 64` and above included, offsets modulo
+    `2 ^ 64`) emit printable code (`Proof/Emit/Tests.lean`
+    `large_offsets_printable`, `large_offsets_sweep`); that such a frame
+    runs is correctness's concern (the stack bound), not totality's.
+    `total_of_passes` takes it as `names_ok`, owed from the source
+    predicates and the tag (lanes A and E).
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do
