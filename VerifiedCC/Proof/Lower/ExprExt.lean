@@ -105,7 +105,7 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | set h1 => exact .set h1
   | load h1 h2 => exact .load h1 (h2.ext d)
   | store h1 h2 h3 => exact .store h1 h2 (h3.ext d)
-  | init h1 h2 h3 => exact .init h1 h2 (h3.ext d)
+  | init h1 h2 h3 h4 => exact .init h1 h2 (h3.ext d) h4
   | ptrAdd h1 h2 h3 => rw [commitAdd_ext]; exact .ptrAdd h1 h2 (h3.ext d)
   | ptrEq h1 h2 h3 h4 => rw [observe_ext]; exact .ptrEq h1 h2 h3 (h4.ext d)
   | ptrRel h1 h2 h3 h4 => exact .ptrRel h1 h2 h3 (h4.ext d)

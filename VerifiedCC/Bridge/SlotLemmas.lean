@@ -314,6 +314,14 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
     split at hst
     · cases hst
     · exact writeBytes_isSome hst hx
+  case init =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, f₁, hst, -, rfl⟩ := h
+    unfold storeBytes at hst
+    split at hst
+    · cases hst
+    · exact writeBytes_isSome hst hx
   case call => simp [FAct.instr] at h
   all_goals
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -504,7 +512,8 @@ open C IR Flat IR.Cfg Sem
 /-! ### Relations kept when the live slot instances' blocks are -/
 
 theorem ActRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
-    (h : ActRel FL ta m a fa) (he : MemExt ta ta' m m') (hs : ∀ b ∈ a.live, m'.blocks b = m.blocks b) :
+    (h : ActRel FL ta m a fa) (he : MemExt ta ta' m m') (hs : ∀ b ∈ a.live, m'.blocks b = m.blocks b)
+    (hd : NoRevive m m') :
     ActRel FL ta' m' a fa where
   unit := h.unit
   fn := h.fn
@@ -513,17 +522,22 @@ theorem ActRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} {a : Cfg.Ac
   slots := h.slots.ext he
   live b hb := by rw [hs b hb]; exact h.live b hb
   liveNodup := h.liveNodup
+  slotLive s b hsb := by
+    obtain ⟨blk, hb, hl⟩ := h.slotLive s b hsb
+    obtain ⟨blk', hb', hr⟩ := hd b blk hb
+    exact ⟨blk', hb', fun hal => hl (hr hal)⟩
 
-theorem StackRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') :
+theorem StackRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m')
+    (hd : NoRevive m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → (∀ b ∈ stkLive stk, m'.blocks b = m.blocks b) →
       StackRel FL ta' m' stk fstk
   | _, _, .nil, _ => .nil
   | _, _, .internal ha hs, h => .internal
-      (ha.preserve he fun b hb => h b (by simp [stkLive, frameAct, hb]))
-      (StackRel.preserve he hs fun b hb => h b (by simp only [stkLive, List.flatMap_cons, List.mem_append]; exact .inr hb))
+      (ha.preserve he (fun b hb => h b (by simp [stkLive, frameAct, hb])) hd)
+      (StackRel.preserve he hd hs fun b hb => h b (by simp only [stkLive, List.flatMap_cons, List.mem_append]; exact .inr hb))
   | _, _, .pending ha hs, h => .pending
-      (ha.preserve he fun b hb => h b (by simp [stkLive, frameAct, hb]))
-      (StackRel.preserve he hs fun b hb => h b (by simp only [stkLive, List.flatMap_cons, List.mem_append]; exact .inr hb))
+      (ha.preserve he (fun b hb => h b (by simp [stkLive, frameAct, hb])) hd)
+      (StackRel.preserve he hd hs fun b hb => h b (by simp only [stkLive, List.flatMap_cons, List.mem_append]; exact .inr hb))
 
 /-- The running activation's live instances are not a suspended one's. -/
 theorem live_disjoint {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame}
@@ -602,7 +616,7 @@ def SlotPlace (fn : Func) (fl : FrameLayout) (base : Nat) (f : FMem) (s : SlotId
 
 /-- The block `alloc` creates for a slot. -/
 def SlotBlock (d : SlotDecl) (blk : C.Block) : Prop :=
-  blk.size = d.size ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.owner = .unit ∧ blk.addr = none
+  blk.size = d.size ∧ blk.alive = true ∧ blk.kind = .object d.writable ∧ blk.owner = .unit ∧ blk.addr = none
 
 /-- **Placing the new instances** of distinct slots, each at its place in
 the frame, which no live block meets and no other's meets. -/
@@ -624,8 +638,8 @@ theorem allocSlots_sim {fn : Func} {fl : FrameLayout} {base : Nat} {f : FMem} :
     obtain ⟨d₀, o, ⟨hd₀, ho, hn, hal, hpos, hlt, hmap⟩, hclear⟩ := hpl s (List.mem_cons_self ..)
     rw [hd] at hd₀; cases hd₀
     have hs_ss : s ∉ ss := (List.nodup_cons.1 hnd).1
-    have hI₁ := hI.allocAt (kind := .object true) (owner := .unit) hn hal hpos hlt hclear hmap
-    have hext₁ := hI.memExt_alloc (base - o) d.size d.align (.object true) .unit
+    have hI₁ := hI.allocAt (kind := .object d.writable) (owner := .unit) hn hal hpos hlt hclear hmap
+    have hext₁ := hI.memExt_alloc (base - o) d.size d.align (.object d.writable) .unit
     obtain ⟨ta', hI', hext', hold, hnew, hge, hnd', hσ, hbs, hss⟩ := allocSlots_sim hrest hI₁
       (List.nodup_cons.1 hnd).2
       (by
@@ -636,17 +650,17 @@ theorem allocSlots_sim {fn : Func} {fl : FrameLayout} {base : Nat} {f : FMem} :
         have := hdisj s (List.mem_cons_self ..) s' (List.mem_cons_of_mem _ hs') hne d o d' o' hd ho hp'.1 hp'.2.1
         unfold Meets at this; omega)
       (fun s₁ h₁ s₂ h₂ => hdisj s₁ (List.mem_cons_of_mem _ h₁) s₂ (List.mem_cons_of_mem _ h₂))
-    have hnext : (m.alloc d.size d.align).1.next = m.next + 1 := rfl
-    have hnb : (m.alloc d.size d.align).1.blocks m.next = some (newBlock m d.size d.align (.object true) .unit) := by
+    have hnext : (m.alloc d.size d.align (.object d.writable)).1.next = m.next + 1 := rfl
+    have hnb : (m.alloc d.size d.align (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align (.object d.writable) .unit) := by
       rw [alloc_blocks]; simp
     refine ⟨ta', hI', hext₁.trans hext', fun b hb => ?_, fun b hb hs => ?_, fun b hb => ?_, ?_, fun s' hs' => ?_,
       fun b hb => ?_, fun s' hs' => ?_⟩
-    · have h1 : b < (m.alloc d.size d.align).1.next := by rw [hnext]; exact Nat.lt_succ_of_lt hb
+    · have h1 : b < (m.alloc d.size d.align (.object d.writable)).1.next := by rw [hnext]; exact Nat.lt_succ_of_lt hb
       have h2 : b ≠ m.next := Nat.ne_of_lt hb
       rw [hold b h1, alloc_blocks]; simp [h2]
     · by_cases e : b = m.next
       · subst e; exact List.mem_cons_self ..
-      · have h1 : (m.alloc d.size d.align).1.next ≤ b := by rw [hnext]; exact Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hb (Ne.symm e))
+      · have h1 : (m.alloc d.size d.align (.object d.writable)).1.next ≤ b := by rw [hnext]; exact Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hb (Ne.symm e))
         exact List.mem_cons_of_mem _ (hnew b h1 hs)
     · rcases List.mem_cons.1 hb with rfl | hb
       · exact Nat.le_refl _

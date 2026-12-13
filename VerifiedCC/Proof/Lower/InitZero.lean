@@ -140,13 +140,13 @@ block `b` at `o₀`) reach C's memory with the bytes zeroed. -/
 theorem zeroRun_stores {base : Expr .ptr} {es : Nat} :
     ∀ {o kk n cs n'}, ZeroR base es o kk n cs n' →
     ∀ {ρ : Cfg.Temps} {mC mL : C.Mem} {b : C.BlockId} {o₀ : Nat} {blk : C.Block},
-      ReadsBelow n base → base.eval G ρ = some (.ptr (.blk b o₀)) → MemEq mC mL → mC.blocks b = some blk →
+      (∃ s, G.slot s = some b) → ReadsBelow n base → base.eval G ρ = some (.ptr (.blk b o₀)) → MemEq mC mL → mC.blocks b = some blk →
       blk.alive = true → blk.isObject = true → blk.size ≤ C.Mem.addrBound → o₀ + o + kk * es ≤ blk.size →
       ZeroRun G ρ mL cs (mC.update b (C.Mem.setBytes blk (o₀ + o) (List.replicate (kk * es) (.int 0))))
-  | _, _, _, _, _, .nil, ρ, mC, mL, b, o₀, blk, _, _, hm, hb, _, _, _, _ => by
+  | _, _, _, _, _, .nil, ρ, mC, mL, b, o₀, blk, _, _, _, hm, hb, _, _, _, _ => by
     simp only [Nat.zero_mul, List.replicate_zero, setBytes_nil, update_same hb]
     exact .done hm
-  | o, _, n, _, _, @ZeroR.cons _ _ _ k _ w co a n₁ cs n₂ hw ho hz, ρ, mC, mL, b, o₀, blk, hr, hbase, hm, hb, hal,
+  | o, _, n, _, _, @ZeroR.cons _ _ _ k _ w co a n₁ cs n₂ hw ho hz, ρ, mC, mL, b, o₀, blk, ⟨s, hsb⟩, hr, hbase, hm, hb, hal,
       hob, hsz, hle => by
     obtain ⟨hch, henc⟩ := zero_chunk_encode hw
     have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
@@ -160,16 +160,16 @@ theorem zeroRun_stores {base : Expr .ptr} {es : Nat} :
         (.blk hbL hal hob (by rw [Nat.add_mul] at hle; simp [C.Chunk.size]; omega) (fun _ _ => Nat.mod_one _)) hbL henc
       exact this
     have hv : (constOf w false 0).eval G ρ' = some (.int (constVal false (BitVec.ofInt w.n 0))) := rfl
-    refine .step rfl ⟨_, _, .init ha hv hI⟩ fun ρ'' mL' hst => ?_
+    refine .step rfl ⟨_, _, .init ha hv hI hsb⟩ fun ρ'' mL' hst => ?_
     cases hst with
-    | init ha' hv' hI' =>
+    | init ha' hv' hI' _ =>
       rw [ha] at ha'; cases ha'
       rw [hv] at hv'; cases hv'
       obtain ⟨-, -, rfl⟩ := initialise_det hI hI'
       have hr' : ReadsBelow n₁ base := hr.mono (offR_le ho)
       have hbase' : base.eval G ρ' = some (.ptr (.blk b o₀)) := by rw [← eval_agree hag _ hr]; exact hbase
       have := zeroRun_stores hz (ρ := ρ') (mC := mC.update b (C.Mem.setBytes blk (o₀ + o) (List.replicate es (.int 0))))
-        (mL := mL.update b (C.Mem.setBytes blk (o₀ + o) (List.replicate es (.int 0)))) (o₀ := o₀) hr' hbase'
+        (mL := mL.update b (C.Mem.setBytes blk (o₀ + o) (List.replicate es (.int 0)))) (o₀ := o₀) ⟨s, hsb⟩ hr' hbase'
         (memEq_update hm _ _) (update_self _ _ _) (by simpa using hal) (by simpa using hob) (by simpa using hsz)
         (by simp; rw [Nat.add_mul] at hle; omega)
       rw [update_update, show o₀ + (o + es) = o₀ + o + (List.replicate es ((.int 0 : C.AByte))).length by simp; omega,
@@ -186,7 +186,7 @@ theorem zeroRun_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockI
   have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
   have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hs]
   refine zeroRun_off ho hslot hbL hal hob hsz (by omega) (fun ρ' _ ha hra => ?_) (by intro p hp; simp [Expr.temps] at hp)
-  have := zeroRun_stores hz hra ha hm hb hal hob hsz (by omega)
+  have := zeroRun_stores hz ⟨s, hs⟩ hra ha hm hb hal hob hsz (by omega)
   simpa using this
 
 end

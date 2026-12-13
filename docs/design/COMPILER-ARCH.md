@@ -335,8 +335,13 @@ the target of its simulation).
   (`FAct.instr`) and a store's tile (`selInstr`). This is sound because
   the lowering emits `init` only for automatic objects (locals and
   parameters, `const` ones included), and an automatic object is a
-  stack slot in the compiled image, writable in `Cfg.flatLTS` and `Mx`;
-  the block semantics tells `init` from `store` only on read-only
+  stack slot in the compiled image, writable in `Cfg.flatLTS` and `Mx`.
+  The shared rule `InstrStep.init` makes this explicit: the initialised
+  object must be the current instance of a slot of the activation
+  (`X.slot s = some b`), so an `init` of a read-only global, which the
+  flat machine would refuse, is undefined in `Lc` and `Cfg` too; the
+  bridge places such a slot in the frame (`ActRel.slotLive`,
+  `ActRel.slotAt`). Otherwise the block semantics tells `init` from `store` only on read-only
   objects, where `init` is defined (`Mem.Initialise`) and `store` is
   undefined, so the flat store semantics refines the block `init` on
   every target the lowering produces. A `ret

@@ -113,13 +113,14 @@ variable {G : Cfg.Ctx} {ρ : Cfg.Temps}
 /-- The initialising store, from the temporaries `ρ` and the lowered
 memory `mL`, reaches C's memory after its initialisation. -/
 theorem zeroRun_init {mL m m' : C.Mem} {t : Sty} {v : Expr t} {addr : Expr .ptr} {al : Nat} {x : C.Val}
-    {b : C.BlockId} {off : Nat} (hm : MemEq m mL) (ha : addr.eval G ρ = some (.ptr (.blk b off)))
+    {b : C.BlockId} {off : Nat} {s : SlotId} (hsb : G.slot s = some b) (hm : MemEq m mL)
+    (ha : addr.eval G ρ = some (.ptr (.blk b off)))
     (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
     ZeroRun G ρ mL [.instr (.init addr v al)] m' := by
   obtain ⟨hI', hm'⟩ := initialise_memEq hm hI
-  refine .step rfl ⟨_, _, .init ha hv hI'⟩ fun ρ' mL' hs => ?_
+  refine .step rfl ⟨_, _, .init ha hv hI' hsb⟩ fun ρ' mL' hs => ?_
   cases hs with
-  | init ha' hv' hI'' =>
+  | init ha' hv' hI'' _ =>
     rw [ha] at ha'; cases ha'
     rw [hv] at hv'; cases hv'
     obtain ⟨-, -, rfl⟩ := initialise_det hI' hI''
@@ -135,7 +136,7 @@ theorem zeroRun_offInit {mL m m' : C.Mem} (hw : MInv m) {s : SlotId} {off n : Na
     ZeroRun G ρ mL (co ++ [.instr (.init addr v al)]) m' := by
   have hs : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hb]
   cases ho with
-  | zero => exact zeroRun_init hm hs hv hI
+  | zero => exact zeroRun_init hb hm hs hv hI
   | pos hoff =>
     have hsm := off_small hw hI
     have hpa' : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
@@ -148,7 +149,7 @@ theorem zeroRun_offInit {mL m m' : C.Mem} (hw : MInv m) {s : SlotId} {off n : Na
       cases ptrAdd_det hpa' hpa''
       rw [commitAdd_blk]
       have hag : AgreeBelow n ρ (ρ.set ⟨.ptr, ⟨n⟩⟩ (.ptr (.blk b off))) := agree_set (Nat.le_refl _) _
-      exact zeroRun_init hm eval_temp_set (by rw [← eval_agree hag _ hr]; exact hv) hI
+      exact zeroRun_init hb hm eval_temp_set (by rw [← eval_agree hag _ hr]; exact hv) hI
 
 end
 

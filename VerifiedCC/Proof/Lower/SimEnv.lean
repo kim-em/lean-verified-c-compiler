@@ -112,13 +112,13 @@ theorem objPos_free {m : Mem} (hp : ObjPos m) {b blk} : ObjPos (m.free b blk) :=
   · exact hp _ _ hb' hal hob
 
 /-- **The environment's operations** keep live objects of positive size. -/
-theorem objPos_envOps {m m' : Mem} {ops} (h : EnvOps m ops m') (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
   | read h _ ih => exact ih (objPos_readOK h hp)
   | @write m _ _ _ _ b blk _ h1 _ _ ih =>
     exact ih (objPos_update hp fun hal hob => hp _ blk h1.1 hal hob)
-  | @alloc m _ _ n _ blk hn hb _ _ ih =>
+  | @alloc m _ _ n _ blk hn _ hb _ _ ih =>
     refine ih (objPos_update (objPos_alloc hp hn) fun _ _ => ?_)
     rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb; exact hn
   | free _ _ _ _ _ ih => exact ih (objPos_free hp)
@@ -200,11 +200,11 @@ def ResumesExt (EM : EMatch) : Prop :=
 
 variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
-theorem _root_.VerifiedCC.C.Mem.MemEq.envOps {mC mL mL₁ : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvOps ops mL₁) :
-    mC.EnvOps ops (mL₁.withExt mC.extDefs) := by
+theorem _root_.VerifiedCC.C.Mem.MemEq.envOps {A} {mC mL mL₁ : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvOps A ops mL₁) :
+    mC.EnvOps A ops (mL₁.withExt mC.extDefs) := by
   rw [hm.eq_withExt]; exact h.ext _
 
-theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {mC mL : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvBadOps ops) : mC.EnvBadOps ops := by
+theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {A} {mC mL : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvBadOps A ops) : mC.EnvBadOps A ops := by
   rw [hm.eq_withExt]; exact h.ext _
 
 theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
@@ -317,7 +317,7 @@ theorem envIdleBad_step {i stk m stk' m' f args hist rt dst K a'}
 allows. -/
 theorem envStep_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' f args hist rt dst K a' ops m₁}
     (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
-    (hinv : Inv ps (.wait stk m)) (ha : (E.contract f).allowed log args hist (.envStep ops)) (hops : m'.EnvOps ops m₁) :
+    (hinv : Inv ps (.wait stk m)) (ha : (E.contract f).allowed log args hist (.envStep ops)) (hops : m'.EnvOps E.imageArea ops m₁) :
     Matched EM ps us E log (.wait stk m) (some (.envStep ops))
       (.wait (.pending f args (hist ++ [.envStep ops]) rt dst K a' :: stk') m₁) := by
   cases hms with
@@ -332,7 +332,7 @@ theorem envStep_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' f args his
 /-- The environment terminates the process. -/
 theorem exit_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' st ops m₁}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
-    (hc : Lc.ContractOK E log stk' (.exit st ops)) (hops : m'.EnvOps ops m₁) :
+    (hc : Lc.ContractOK E log stk' (.exit st ops)) (hops : m'.EnvOps E.imageArea ops m₁) :
     Matched EM ps us E log (.wait stk m) (some (.exit st ops)) .halted := by
   cases hms with
   | wait hs hdc hm =>
@@ -341,7 +341,7 @@ theorem exit_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' st ops m₁}
 
 theorem abort_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' ops m₁}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
-    (hc : Lc.ContractOK E log stk' (.abort ops)) (hops : m'.EnvOps ops m₁) :
+    (hc : Lc.ContractOK E log stk' (.abort ops)) (hops : m'.EnvOps E.imageArea ops m₁) :
     Matched EM ps us E log (.wait stk m) (some (.abort ops)) .halted := by
   cases hms with
   | wait hs hdc hm =>
@@ -363,7 +363,7 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
     (hms : MS EM ps us i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
     (hinv : Inv ps (.wait stk m)) (ha : (E.contract f).allowed log args hist (.extRet r ops))
-    (hops : m'.EnvOps ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) :
+    (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) :
     Matched EM ps us E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
   cases hms with
   | wait hs hdc hm =>
@@ -411,7 +411,7 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
     {i stk m stk' m' f args ops u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
     (hc : Lc.ContractOK E log stk' (.callIn f args ops)) (ht : Lc.CallInTarget us m' f u fn)
-    (hops : m'.EnvOps ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+    (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
     (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
     Matched EM ps us E log (.wait stk m) (some (.callIn f args ops))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops)) m₃) := by
@@ -438,7 +438,7 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
     {i stk m stk' m' f args ops u fn m₁ m₂ vs}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m))
     (hc : Lc.ContractOK E log stk' (.callIn f args ops)) (ht : Lc.CallInTarget us m' f u fn)
-    (hops : m'.EnvOps ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+    (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
     (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
     Matched EM ps us E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   cases hms with

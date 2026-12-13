@@ -127,6 +127,9 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
   case store =>
     obtain ⟨_, _, _, _, m₁, hm, -, rfl⟩ := h
     exact storeBytes_dom hm
+  case init =>
+    obtain ⟨_, _, _, _, m₁, hm, -, rfl⟩ := h
+    exact storeBytes_dom hm
   case ptrDiff =>
     obtain ⟨_, _, _, _, h⟩ := h
     split at h

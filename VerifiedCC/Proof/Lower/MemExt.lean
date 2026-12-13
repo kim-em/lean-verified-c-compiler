@@ -124,24 +124,24 @@ theorem ReadOK.ext {m m' : Mem} {a v} (h : ReadOK m a v m') : ReadOK (m.withExt 
   obtain ⟨b, blk, base, m₁, h1, h2, h3, h4⟩ := h
   exact ⟨b, blk, base, m₁.withExt d, h1, h2.ext d, h3, h4.ext d⟩
 
-theorem EnvOps.ext {m m' : Mem} {ops} (h : EnvOps m ops m') : EnvOps (m.withExt d) ops (m'.withExt d) := by
+theorem EnvOps.ext {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : EnvOps A (m.withExt d) ops (m'.withExt d) := by
   induction h with
   | nil => exact .nil
   | read h1 _ ih => exact .read (h1.ext d) ih
   | write h1 h2 _ ih => exact .write h1 h2 ih
-  | alloc h1 h2 h3 _ ih => exact .alloc h1 h2 h3 ih
+  | alloc h1 h2 h3 h4 _ ih => exact .alloc h1 h2 h3 h4 ih
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
 
-theorem EnvBadOps.ext {m : Mem} {ops} (h : EnvBadOps m ops) : EnvBadOps (m.withExt d) ops := by
+theorem EnvBadOps.ext {A} {m : Mem} {ops} (h : EnvBadOps A m ops) : EnvBadOps A (m.withExt d) ops := by
   induction h with
   | readBad h1 => exact .readBad h1
   | read h1 _ ih => exact .read (h1.ext d) ih
   | writeBad h1 => exact .writeBad h1
   | write h1 h2 _ ih => exact .write h1 h2 ih
   | allocBad h1 => exact .allocBad h1
-  | alloc h1 h2 h3 _ ih => exact .alloc h1 h2 h3 ih
+  | alloc h1 h2 h3 h4 _ ih => exact .alloc h1 h2 h3 h4 ih
   | freeBad h1 => exact .freeBad h1
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih

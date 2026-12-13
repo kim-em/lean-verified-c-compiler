@@ -386,6 +386,43 @@ theorem store_write (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : N
     obtain ⟨x, hx, -⟩ := hI.contents b blk a (off + i) hb hal ho hta (by omega)
     rw [← Nat.add_assoc] at hx; rw [hx]; rfl
 
+/-- Initialisations, as stores (`Mem.Initialise` is `Mem.Store` without
+the writability check). -/
+theorem initialise (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {t : Nat} {v : Val}
+    {w : BitVec (8 * c.size)} {b : BlockId} {off : Nat} {m' : Mem} (hp : PtrTgt ta m p t)
+    (hv : ValRel ta m (8 * c.size) v w) (hS : Mem.Initialise m c al p v b off m') {f' : FMem}
+    (hw : writeBytes f t (bytesOf w c.size) = some f') :
+    MemInv ta m' f' ∧ MemExt ta ta m m' := by
+  cases hS with
+  | mk hR hb henc =>
+    rename_i blk bs
+    obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
+    rw [hb] at hb'; cases hb'
+    obtain ⟨hl, hrel⟩ := encode_rel hcb hv henc
+    have hIc : MemInv ta (m.commit p true) f := hI.commit p true
+    have hbc : (m.commit p true).blocks b = some blk := by simpa using hb
+    have hlec : MemExt ta ta m (m.commit p true) := MemExt.ofBlocks (by simp)
+    refine ⟨hIc.setBytes hbc hal ho hta (by rw [length_bytesOf, hl]) (by omega)
+      (fun i hi => hlec.byteRel (hrel i hi)) (writeBytes_eq hw), hlec.trans ⟨fun _ _ => rfl, fun b' blk' h => ?_⟩⟩
+    by_cases hbb : b' = b
+    · subst hbb; rw [hbc] at h; cases h; exact ⟨Mem.setBytes blk off bs, by simp, rfl, id⟩
+    · exact ⟨blk', by simp [hbb, h], rfl, id⟩
+
+theorem initialise_write (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {t : Nat}
+    {v : Val} {w : BitVec (8 * c.size)} {b : BlockId} {off : Nat} {m' : Mem} (hp : PtrTgt ta m p t)
+    (hv : ValRel ta m (8 * c.size) v w) (hS : Mem.Initialise m c al p v b off m') :
+    ∃ f', writeBytes f t (bytesOf w c.size) = some f' := by
+  cases hS with
+  | mk hR hb henc =>
+    rename_i blk bs
+    obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
+    rw [hb] at hb'; cases hb'
+    obtain ⟨hl, -⟩ := encode_rel hcb hv henc
+    refine writeBytes_some fun i hi => ?_
+    rw [length_bytesOf] at hi
+    obtain ⟨x, hx, -⟩ := hI.contents b blk a (off + i) hb hal ho hta (by omega)
+    rw [← Nat.add_assoc] at hx; rw [hx]; rfl
+
 end MemInv
 
 /-! ### The environment's operations -/

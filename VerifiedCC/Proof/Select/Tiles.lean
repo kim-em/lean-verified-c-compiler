@@ -510,6 +510,11 @@ theorem selInstr_flat {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, xv, hx, m₁, hm, rfl, rfl⟩ := hi
     exact selStore h p e al hv hx hm
+  | init p e al =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨v, hv, xv, hx, m₁, hm, rfl, rfl⟩ := hi
+    exact selStore h p e al hv hx hm
   | ptrAdd x p n scale =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi

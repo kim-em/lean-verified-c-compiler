@@ -453,6 +453,17 @@ theorem store_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} 
     cases hR
     exact ⟨rfl, blk, bs, hb, fun b'' => rfl⟩
 
+theorem init_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} {off : Nat} {m' : Mem}
+    (h : Mem.Initialise m c al (.blk b 0) v b' off m') :
+    b' = b ∧ ∃ blk bs, m.blocks b = some blk ∧
+      ∀ b'', m'.blocks b'' = if b'' = b then some (Mem.setBytes blk 0 bs) else m.blocks b'' := by
+  cases h with
+  | mk hR hb henc =>
+    rename_i blk bs
+    simp only [Mem.norm] at hR
+    cases hR
+    exact ⟨rfl, blk, bs, hb, fun b'' => rfl⟩
+
 theorem slot_off {fn : Func} {fl : FrameLayout} (hfl : fl.WF fn) {s : SlotId} {d : SlotDecl}
     (hd : fn.slotDecl s = some d) :
     ∃ o, fl.slotOff s = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
@@ -518,15 +529,16 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
       bs.Nodup ∧
       (∀ b ∈ bs, m.blocks b = none ∧ ∃ s d blk, σ' s = some b ∧ fn.slotDecl s = some d ∧
         m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size) ∧
-      (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ blk.kind = .object true ∧
+      (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
         blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧
-        ∃ x, ta' b = some x ∧ B - fl.size ≤ x ∧ x + blk.size ≤ B) := by
+        ∃ x, ta' b = some x ∧ B - fl.size ≤ x ∧ x + blk.size ≤ B) ∧
+      (∀ s b, σ' s = some b → σ s = some b ∨ b ∈ bs) := by
   induction hbp with
   | nil =>
     intro ta f fvs done hI _ _ _ hl haddr _
     cases hl
     refine ⟨f, ta, rfl, hI, MemExt.refl ta _, fun _ _ h => h, haddr, fun _ => rfl, fun _ _ => rfl, .nil,
-      by simp, fun b blk h h' => by rw [h'] at h; cases h⟩
+      by simp, fun b blk h h' => (by rw [h'] at h; cases h), fun _ _ h => .inl h⟩
   | @cons σ m s t ps v vs d m₂ σ' m' bs hd _ hst _ ih =>
     intro ta f fvs done hI hocc hfresh hnd hl haddr hmap
     simp only [List.map_cons, List.zip_cons_cons] at hl
@@ -538,19 +550,19 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
     obtain ⟨o, ho, h1, h2, hal0, h16, hoal⟩ := slot_off hfl hd
     have hdm := (slotDecl_mem hd).1
     have hclear := occ_clear hfl (by omega) hocc hd ho (hfresh s (.inl rfl))
-    have hIa := hI.allocAt (kind := .object true) (owner := .unit) (hpos d hdm)
+    have hIa := hI.allocAt (kind := .object d.writable) (owner := .unit) (hpos d hdm)
       (mod_sub hB h16 hoal) (by omega) (by omega) hclear
       (fun i hi => hmap _ (by omega) (by omega))
-    have hea := hI.memExt_alloc (B - o) d.size d.align (.object true) .unit
-    have hnb : (m.alloc d.size d.align).1.blocks m.next = some (newBlock m d.size d.align (.object true) .unit) := by
+    have hea := hI.memExt_alloc (B - o) d.size d.align (.object d.writable) .unit
+    have hnb : (m.alloc d.size d.align (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align (.object d.writable) .unit) := by
       simp [alloc_blocks]
-    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align).1 (.blk m.next 0) (B - o) :=
+    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align (.object d.writable)).1 (.blk m.next 0) (B - o) :=
       ⟨_, B - o, hnb, by simp [extTa], Nat.zero_le _, rfl⟩
-    have hst' : (m.alloc d.size d.align).1.Store (chunkOf t) d.align (.blk m.next 0) v m.next 0 m₂ := hst
-    obtain ⟨f₁, hw₁, hI₁, he₁⟩ := hIa.store_n (chunk_ne_bool t) (width_eq t) hp (hw.ext hea).1 hst'
-    obtain ⟨-, blk₀, bs₀, hb₀, hm₂⟩ := store_blk hst'
+    have hst' : (m.alloc d.size d.align (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk m.next 0) v m.next 0 m₂ := hst
+    obtain ⟨f₁, hw₁, hI₁, he₁⟩ := hIa.init_n (chunk_ne_bool t) (width_eq t) hp (hw.ext hea).1 hst'
+    obtain ⟨-, blk₀, bs₀, hb₀, hm₂⟩ := init_blk hst'
     rw [hnb] at hb₀; cases hb₀
-    have hm₂' : ∀ b, m₂.blocks b = if b = m.next then some (Mem.setBytes (newBlock m d.size d.align (.object true) .unit) 0 bs₀) else m.blocks b := by
+    have hm₂' : ∀ b, m₂.blocks b = if b = m.next then some (Mem.setBytes (newBlock m d.size d.align (.object d.writable) .unit) 0 bs₀) else m.blocks b := by
       intro b; rw [hm₂ b]
       by_cases hbn : b = m.next
       · simp [hbn]
@@ -559,7 +571,7 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
       intro b blk hb; rw [hm₂']; simp only [hI.ne_next hb, ↓reduceIte]; exact hb
     have hext := hea.trans he₁
     have hta_ne : ∀ b, b ≠ m.next → extTa ta m.next (B - o) b = ta b := fun b h => by simp [extTa, h]
-    obtain ⟨f', ta', hbind, hI', he', hold', haddr', hmapeq', hσ', hnd', hL, hN⟩ :=
+    obtain ⟨f', ta', hbind, hI', he', hold', haddr', hmapeq', hσ', hnd', hL, hN, hσo⟩ :=
       ih (ta := extTa ta m.next (B - o)) (f := f₁) (fvs := fvs') (done := done ++ [s]) hI₁
         (by
           intro b blk y hb hal hy
@@ -588,7 +600,7 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
           by_cases hgs : g = s
           · subst hgs
             simp only [↓reduceIte, alloc_id, Option.some.injEq] at hg; subst hg
-            exact ⟨Mem.setBytes (newBlock m d.size d.align (.object true) .unit) 0 bs₀, B - o, by rw [hm₂']; simp,
+            exact ⟨Mem.setBytes (newBlock m d.size d.align (.object d.writable) .unit) 0 bs₀, B - o, by rw [hm₂']; simp,
               by simp [extTa], by simp [slotAddrAt, ho]⟩
           · simp only [hgs, ↓reduceIte] at hg
             exact (haddr.ext hext) g b hg)
@@ -596,7 +608,7 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
     have hsσ : σ' s = some m.next := by
       rw [hσ' s hnd.1]; simp [setSlot]
     refine ⟨f', ta', ?_, hI', hext.trans he', fun b blk hb => hold' b blk (hold₂ b blk hb), haddr',
-      fun x => by rw [hmapeq' x, writeBytes_isSome hw₁ x], ?_, ?_, ?_, ?_⟩
+      fun x => by rw [hmapeq' x, writeBytes_isSome hw₁ x], ?_, ?_, ?_, ?_, ?_⟩
     · rw [chunk_size] at hw₁
       simp only [bindParams, ↓reduceIte, slotAddrAt, ho, Option.map_some, Option.bind_eq_bind,
         Option.bind_some, hw₁, hbind]
@@ -608,7 +620,7 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
       rw [hm₂'] at this; simp at this
     · intro b hb
       rcases List.mem_cons.1 hb with rfl | hb
-      · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align (.object true) .unit) 0 bs₀, hsσ, hd,
+      · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align (.object d.writable) .unit) 0 bs₀, hsσ, hd,
           hold' _ _ (by rw [hm₂']; simp), rfl, rfl, rfl⟩
       · obtain ⟨h0, h⟩ := hL b hb
         refine ⟨?_, h⟩
@@ -629,9 +641,17 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
         subst hbn
         rw [hold' _ _ hb₂] at hb; cases hb
         rw [hm₂'] at hb₂; simp only [↓reduceIte, Option.some.injEq] at hb₂; subst hb₂
-        refine ⟨List.mem_cons_self, rfl, rfl, rfl, rfl, B - o, ?_, by omega, ?_⟩
+        refine ⟨List.mem_cons_self, ⟨_, rfl⟩, rfl, rfl, rfl, B - o, ?_, by omega, ?_⟩
         · rw [he'.ta_eq _ (by rw [hm₂']; simp)]; simp [extTa]
         · show B - o + d.size ≤ B; omega
+    · intro s' b h
+      rcases hσo s' b h with h | h
+      · unfold setSlot at h
+        by_cases hgs : s' = s
+        · subst hgs; simp only [↓reduceIte, alloc_id, Option.some.injEq] at h; subst h
+          exact .inr List.mem_cons_self
+        · simp only [hgs, ↓reduceIte] at h; exact .inl h
+      · exact .inr (List.mem_cons_of_mem _ h)
 
 /-! ### Memories with more blocks -/
 
@@ -649,6 +669,9 @@ theorem actRel_adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} (h : ActRel
     obtain ⟨s, d, blk, hs, hd, hblk, hal, ho, hsz⟩ := h.live b hb
     exact ⟨s, d, blk, hs, hd, hk b blk hblk, hal, ho, hsz⟩
   liveNodup := h.liveNodup
+  slotLive s b hsb := by
+    obtain ⟨blk, hb, hl⟩ := h.slotLive s b hsb
+    exact ⟨blk, hk b blk hb, hl⟩
 
 theorem stackRel_adds {ta' : TA} {m' : Mem} (he : MemExt ta ta' m m') (hk : Adds m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta' m' stk fstk
@@ -657,11 +680,11 @@ theorem stackRel_adds {ta' : TA} {m' : Mem} (he : MemExt ta ta' m m') (hk : Adds
   | _, _, .pending ha hs => .pending (actRel_adds ha he hk) (stackRel_adds he hk hs)
 
 theorem funInv_adds {ta' : TA} {m' : Mem} (h : FunInv (genvOf gs) gs FL ta m) (he : MemExt ta ta' m m')
-    (hk : Adds m m') (hnew : ∀ b blk, m'.blocks b = some blk → m.blocks b = none → blk.kind = .object true) :
+    (hk : Adds m m') (hnew : ∀ b blk, m'.blocks b = some blk → m.blocks b = none → ∃ w, blk.kind = .object w) :
     FunInv (genvOf gs) gs FL ta' m' := by
   intro b blk uo x hb hkd
   cases hm : m.blocks b with
-  | none => rw [hnew b blk hb hm] at hkd; cases hkd
+  | none => obtain ⟨w, hw⟩ := hnew b blk hb hm; rw [hw] at hkd; cases hkd
   | some blk₀ =>
     have := hk b blk₀ hm
     rw [hb] at this; cases this

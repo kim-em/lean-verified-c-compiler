@@ -291,7 +291,8 @@ theorem live_not_stk {FL : FlatLayout} {ta : TA} {m : Mem} {f : FMem} {a : Cfg.A
   omega
 
 theorem ActRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
-    (h : ActRel FL ta m a fa) (he : MemExt ta ta m m') (hu : ∀ b ∈ a.live, m'.blocks b = m.blocks b) :
+    (h : ActRel FL ta m a fa) (he : MemExt ta ta m m') (hu : ∀ b ∈ a.live, m'.blocks b = m.blocks b)
+    (hd : NoRevive m m') :
     ActRel FL ta m' a fa where
   unit := h.unit
   fn := h.fn
@@ -302,17 +303,21 @@ theorem ActRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} 
     obtain ⟨s, d, blk, h1, h2, h3, h4, h5, h6⟩ := h.live b hb
     exact ⟨s, d, blk, h1, h2, by rw [hu b hb]; exact h3, h4, h5, h6⟩
   liveNodup := h.liveNodup
+  slotLive s b hsb := by
+    obtain ⟨blk, hb, hl⟩ := h.slotLive s b hsb
+    obtain ⟨blk', hb', hr⟩ := hd b blk hb
+    exact ⟨blk', hb', fun hal => hl (hr hal)⟩
 
-theorem StackRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') :
+theorem StackRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') (hd : NoRevive m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → (∀ b ∈ stkLive stk, m'.blocks b = m.blocks b) →
       StackRel FL ta m' stk fstk
   | _, _, .nil, _ => .nil
   | _, _, .internal ha hs, hu => by
-    refine .internal (ActRel.unchanged ha he fun b hb => hu b ?_) (StackRel.unchanged he hs fun b hb => hu b ?_)
+    refine .internal (ActRel.unchanged ha he (fun b hb => hu b ?_) hd) (StackRel.unchanged he hd hs fun b hb => hu b ?_)
     · rw [stkLive_cons]; exact List.mem_append_left _ hb
     · rw [stkLive_cons]; exact List.mem_append_right _ hb
   | _, _, .pending ha hs, hu => by
-    refine .pending (ActRel.unchanged ha he fun b hb => hu b ?_) (StackRel.unchanged he hs fun b hb => hu b ?_)
+    refine .pending (ActRel.unchanged ha he (fun b hb => hu b ?_) hd) (StackRel.unchanged he hd hs fun b hb => hu b ?_)
     · rw [stkLive_cons]; exact List.mem_append_left _ hb
     · rw [stkLive_cons]; exact List.mem_append_right _ hb
 
@@ -334,7 +339,7 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   have hsub : AliveIn m (m.freeAll a.live) := fun b blk h h' => (freeAll_alive h h').2
   have hunch : ∀ b ∈ stkLive stk, (m.freeAll a.live).blocks b = m.blocks b := fun b hb =>
     freeAll_not_mem _ (fun h => live_not_stk hI ha hf hst hn h hb)
-  refine ⟨hI'.fmem ?_, hsr.ext hext, StackRel.unchanged hext hst hunch,
+  refine ⟨hI'.fmem ?_, hsr.ext hext, StackRel.unchanged hext (NoRevive.freeAll _ _) hst hunch,
     ⟨Avoids.sub hfi.reserved hsub ?_, Avoids.sub hfi.readOnly hsub (fun _ h => h), Covered.sub hfi.covered hsub⟩,
     ?_, ?_, hext⟩
   · intro b blk x i hb hal' _ hta hi

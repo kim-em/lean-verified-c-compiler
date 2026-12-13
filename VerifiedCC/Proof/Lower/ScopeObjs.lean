@@ -241,12 +241,12 @@ theorem funBack_ofAbiRet {L : Linked} {m m' : Mem} {t r v} (h : OfAbiRet L m t r
 
 /-- **The environment's operations** make no new non-object block: it
 allocates objects. -/
-theorem funBack_envOps {m m' : Mem} {ops} (h : EnvOps m ops m') : FunBack m m' := by
+theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | read h _ ih => exact (funBack_readOK h).trans ih
   | write h1 _ _ ih => exact (funBack_update_of h1.1 (by rfl)).trans ih
-  | @alloc m _ _ n _ blk _ hb _ _ ih =>
+  | @alloc m _ _ n _ blk _ _ hb _ _ ih =>
     refine ((funBack_alloc m n 1 true .envHeap).trans (funBack_update_of hb (by rfl))).trans ih
   | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
   | output _ ih => exact ih

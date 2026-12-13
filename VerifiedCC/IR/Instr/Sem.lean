@@ -63,9 +63,17 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
   /-- The initialisation `*p := v` of an automatic object (C11 6.7.9;
   `Mem.Initialise`, as `Step.initV` and `BindParams`): a `const` object's
-  too. -/
-  | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
-      e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al) m ρ m'
+  too. The object must be the current instance of one of the
+  activation's slots (`X.slot s = some b`); an `init` of any other
+  object is undefined. The lowering emits `init` only for the
+  function's own automatic objects, so this costs nothing, and it is what
+  makes the compiled `init` sound: a slot is in the stack, writable in
+  `Cfg.flatLTS` and `Mx`, where `init` is a plain store (`FAct.instr`),
+  whereas an `init` of a read-only global would be defined here and
+  fault there. -/
+  | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} {s : SlotId} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →
+      InstrStep X ρ (.init p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
   point into the object or one past its end. -/
   | ptrAdd {x p k m q n q'} {scale : Nat} : p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) →

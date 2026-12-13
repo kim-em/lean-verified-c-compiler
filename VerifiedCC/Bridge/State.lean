@@ -52,6 +52,38 @@ open C IR Flat IR.Cfg
 def SymRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
   ∀ u, AddrRel ta m (Cfg.resolve gs u) fun g => FL.symAddr (Cfg.symOfRef u g)
 
+/-- No block disappears and no dead block comes back to life. -/
+def NoRevive (m m' : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ (blk'.alive = true → blk.alive = true)
+
+theorem NoRevive.refl (m : Mem) : NoRevive m m := fun _ blk h => ⟨blk, h, id⟩
+
+theorem NoRevive.trans {m₁ m₂ m₃ : Mem} (h₁ : NoRevive m₁ m₂) (h₂ : NoRevive m₂ m₃) : NoRevive m₁ m₃ := by
+  intro b blk hb
+  obtain ⟨blk₂, hb₂, r₂⟩ := h₁ b blk hb
+  obtain ⟨blk₃, hb₃, r₃⟩ := h₂ b blk₂ hb₂
+  exact ⟨blk₃, hb₃, fun h => r₂ (r₃ h)⟩
+
+theorem NoRevive.ofKeeps {m m' : Mem} (h : Keeps m m') : NoRevive m m' := by
+  intro b blk hb
+  obtain ⟨blk', hb', -, -, e3, -⟩ := h.kept b blk hb
+  exact ⟨blk', hb', fun hal => e3 ▸ hal⟩
+
+theorem NoRevive.free (m : Mem) (b : BlockId) (blk : C.Block) : NoRevive m (m.free b blk) := by
+  intro b' blk' hb'
+  rw [free_blocks]
+  by_cases e : b' = b
+  · simp only [e, ↓reduceIte]; exact ⟨_, rfl, fun h => by cases h⟩
+  · simp only [e, ↓reduceIte]; exact ⟨blk', hb', id⟩
+
+theorem NoRevive.freeAll : ∀ (m : Mem) (bs : List BlockId), NoRevive m (m.freeAll bs)
+  | m, [] => NoRevive.refl m
+  | m, b :: bs => by
+    simp only [Mem.freeAll]
+    split
+    · exact (NoRevive.free m b _).trans (NoRevive.freeAll _ bs)
+    · exact NoRevive.freeAll m bs
+
 /-- A source activation and a flat one. -/
 structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) : Prop where
   unit : fa.unit = a.unit
@@ -64,6 +96,9 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
   live : ∀ b ∈ a.live, ∃ s d blk, a.slots s = some b ∧ a.fn.slotDecl s = some d ∧ m.blocks b = some blk ∧
     blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size
   liveNodup : a.live.Nodup
+  /-- A live current instance of a slot is one of the live instances: an
+  instance leaves `a.live` only when it dies. -/
+  slotLive : ∀ s b, a.slots s = some b → ∃ blk, m.blocks b = some blk ∧ (blk.alive = true → b ∈ a.live)
 
 /-- Call stacks, frame by frame. -/
 inductive StackRel (FL : FlatLayout) (ta : TA) (m : Mem) : List Cfg.Frame → List FFrame → Prop
@@ -109,6 +144,10 @@ theorem ActRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa 
     refine ⟨s, d, blk', hs, hd, hb', e3 ▸ hal, ?_, e1.trans hsz⟩
     unfold Block.isObject at ho ⊢; rw [e4]; exact ho
   liveNodup := h.liveNodup
+  slotLive s b hs := by
+    obtain ⟨blk, hb, hl⟩ := h.slotLive s b hs
+    obtain ⟨blk₁, h₁, r⟩ := NoRevive.ofKeeps hk b blk hb
+    exact ⟨blk₁, h₁, fun hal => hl (r hal)⟩
 
 theorem StackRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') (hk : Keeps m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta m' stk fstk
@@ -146,6 +185,8 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     {m : Mem} {l : Option Event} {fs' : FState} {log : List Event}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
     (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
+    (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
     (hi : isCall i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
@@ -163,16 +204,16 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rename_i temps f'
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hs, rfl, rfl, hI', hsr.ext hext,
-        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup⟩, hst.keeps hext hk, hfi.keeps hk⟩
+        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ hf =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi

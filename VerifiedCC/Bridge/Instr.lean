@@ -187,6 +187,27 @@ theorem MemInv.store_n (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {n :
   obtain ⟨f', h⟩ := hI.store_write hcb hp hv hS
   exact ⟨f', h, hI.store hcb hp hv hS h⟩
 
+theorem MemInv.init_loc (hI : MemInv ta m f) {c : Chunk} {al : Nat} {p : Ptr} {t : Nat} {v : Val} {b : BlockId}
+    {off : Nat} {m' : Mem} (hp : PtrTgt ta m p t) (hS : Mem.Initialise m c al p v b off m') :
+    ∃ blk a, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧
+      ta b = some a ∧ off + c.size ≤ blk.size ∧ t = a + off ∧ Keeps m m' := by
+  cases hS with
+  | mk hR hb henc =>
+    rename_i blk bs
+    obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
+    rw [hb] at hb'; cases hb'
+    exact ⟨blk, a, hb, hal, ho, hta, hoff, rfl,
+      (Keeps.ofBlocks (by simp)).trans (Keeps.setBytes (m := m.commit p true) (by simpa using hb) off bs)⟩
+
+/-- Initialisations at a width equal to the chunk's. -/
+theorem MemInv.init_n (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {n : Nat} (hn : n = 8 * c.size)
+    {al : Nat} {p : Ptr} {t : Nat} {v : Val} {w : BitVec n} {b : BlockId} {off : Nat} {m' : Mem}
+    (hp : PtrTgt ta m p t) (hv : ValRel ta m n v w) (hS : Mem.Initialise m c al p v b off m') :
+    ∃ f', writeBytes f t (bytesOf w c.size) = some f' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' := by
+  subst hn
+  obtain ⟨f', h⟩ := hI.initialise_write hcb hp hv hS
+  exact ⟨f', h, hI.initialise hcb hp hv hS h⟩
+
 /-- Recording an outcome of pointer equality that the target addresses
 give. -/
 theorem MemInv.observe (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat} (hp : PtrTgt ta m p t₁)
@@ -240,6 +261,8 @@ a related step. -/
 theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R W : Nat → Bool}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
     (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hW : Avoids ta m W kindWritable)
+    (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → W (x + i) = false)
     {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL R W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -271,6 +294,24 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     have hR' := hR.touches hb hal ho rfl hta hoff
     have hW' := hW.touches hb hal ho (by rw [← isWritable_eq]; exact hwr) hta hoff
     refine ⟨ρ, _, a.temps, f', ?_, .store hp he hS, hI', hext, hk, hρ.ext hext⟩
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
+      ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hw]
+    rfl
+  | @init t p e al _ q v b off m' s hp he hS hsl =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨xv, hxv, hrv⟩ := ev e he
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl, hk⟩ := hI.init_loc htt hS
+    obtain ⟨f', hw, hI', hext⟩ := hI.init_n (chunk_ne_bool t) (width_eq t) htt hrv.1 hS
+    have hR' := hR.touches hb hal ho rfl hta hoff
+    have hW' : Flat.touches W (a₀ + off) (Cfg.chunkOf t).size = false := by
+      simp only [Flat.touches, List.any_eq_false, List.mem_range]
+      intro i hi
+      rw [Nat.add_assoc, hWs s b blk a₀ hsl hb hal hta (off + i) (by omega)]
+      simp
+    refine ⟨ρ, _, a.temps, f', ?_, .init hp he hS hsl, hI', hext, hk, hρ.ext hext⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
       ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]

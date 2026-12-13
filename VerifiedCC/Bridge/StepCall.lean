@@ -97,7 +97,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     rcases run_above hown ha hs hfits hnest b blk x hb hal hx with hout | hge
     · unfold OutStack at hout; omega
     · omega
-  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN⟩ :=
+  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo⟩ :=
     bind_sim hflwf (frameBase_mod _) (by omega) (by omega) (hok.slotPos u fn hmem) hbp hM hocc (by simp)
       hfok.paramsNodup hlr (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
   refine ⟨f', hbind, ta', ?_⟩
@@ -106,7 +106,12 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
       temps := fun t x => ⟨trivial, ⟨fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h,
         fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h⟩⟩,
-      slots := haddr', live := fun b hb => (hL b hb).2, liveNodup := hnd }
+      slots := haddr', live := fun b hb => (hL b hb).2, liveNodup := hnd
+      slotLive := fun s b hsb => by
+        rcases hσo s b hsb with h | hb
+        · cases h
+        · obtain ⟨-, -, -, blk, -, -, hblk, -⟩ := hL b hb
+          exact ⟨blk, hblk, fun _ => hb⟩ }
   have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal fa dst body term :: fstk) :=
     .internal (actRel_adds ha hext hold) (stackRel_adds hext hold hs)
   have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩

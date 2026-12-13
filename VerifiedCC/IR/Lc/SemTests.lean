@@ -18,7 +18,7 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`),
-  `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_slot_readonly` (`AllocSlots`),
+  `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_readonly` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
@@ -165,7 +165,8 @@ theorem lc_init_const :
     simp only [Mem.locOf]
     omega
   refine ⟨.init (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
-    (.mk (blk := arrRO) (.blk (blk := arrRO) (by simp [memRO]) rfl rfl (by decide) hal) (by simp [memRO]) rfl), ?_⟩
+    (.mk (blk := arrRO) (.blk (blk := arrRO) (by simp [memRO]) rfl rfl (by decide) hal) (by simp [memRO]) rfl)
+    (s := 0) rfl, ?_⟩
   rintro ⟨ρ', m', h⟩
   cases h with
   | store hp _ hs =>
@@ -181,6 +182,17 @@ theorem lc_init_const :
         subst hb'
         subst hb
         simp [arrRO, Block.isWritable] at hw
+
+/-- An initialisation of an object that is not the current instance of
+one of the activation's slots has no step (`InstrStep.init`: the
+compiled `init` is a plain store, sound only in the stack), even where
+the same `Mem.Initialise` succeeds with the object as a slot
+(`lc_init_const`). -/
+theorem lc_init_not_slot :
+    ¬ ∃ ρ' m', InstrStep ctx ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | init _ _ _ hs => simp [ctx] at hs
 
 /-- A slot declared read-only (`SlotDecl.writable`, from a `const`
 object) is allocated as a read-only object, as the C semantics'

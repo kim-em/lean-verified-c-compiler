@@ -198,7 +198,7 @@ theorem bindParams_ok {f : Cfg.Func} {σ : Slots} {m : Mem} {ps : List (SlotId �
   | @cons σ m s t ps v vs d m₂ σ₁ m₁ bs _ _ hS _ ih =>
     intro h1 h2
     have := slotsOK_set h1 h2 s
-    have hn := (Bridge.LiveOwner.OwnK.store hS).next
+    have hn := (Bridge.LiveOwner.OwnK.initialise hS).next
     exact ih (fun x b hx => Nat.lt_of_lt_of_le (this.1 x b hx) hn) this.2
 
 theorem start_ok {f : Cfg.Func} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
