@@ -61,11 +61,11 @@ theorem exitTail_shape {env : List Ctl} {n : Nat} {acc : List SlotId} :
 to `l`, then `Lc` reaches silently (without changing the activation or
 the memory) a statement that `l`'s block implements, by at least one
 step unless the jump is one that `KI.jump` adds. -/
-theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame) (m : Mem) :
+theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame) (m : Mem) (lg : List Event) :
     ∀ (n : Nat) {s : Lc.Stmt} {k : Lc.Cont} {env : List Ctl} {l : Label}, msize s k < n →
     SI F a.slots env s k ([], goto l) → ∀ {blk : Cfg.Block}, F.block l = some blk →
     ∃ s₂ k₂ env₂, SI F a.slots env₂ s₂ k₂ (blk.body, blk.term) ∧ k₂.scopes = k.scopes ∧
-      (Plus (Lc.lts us E) (.stmt s k a stk m) [] (.stmt s₂ k₂ a stk m) ∨ jidx (blk.body, blk.term) = 0 ∧ s₂ = s ∧ k₂ = k)
+      (Plus (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt s₂ k₂ a stk m, lg) ∨ jidx (blk.body, blk.term) = 0 ∧ s₂ = s ∧ k₂ = k)
   | 0, _, _, _, _, hn, _, _, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, s, k, env, l, hn, ⟨kt, st, hk, hs, hb, ht⟩, blk, hblk => by
     cases s with
@@ -74,28 +74,28 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       cases hk with
       | top => simp [goto] at ht
       | @seq env s' k₀ kt₀ st' hk' hs' hb' =>
-        obtain ⟨s₂, k₂, env₂, h1, h2, h3⟩ := catchup hl a stk m n (s := s') (k := k₀)
+        obtain ⟨s₂, k₂, env₂, h1, h2, h3⟩ := catchup hl a stk m lg n (s := s') (k := k₀)
           (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨kt₀, st', hk', hs', hb', ht⟩ hblk
         refine ⟨s₂, k₂, env₂, h1, by simpa [Lc.Cont.scopes] using h2, .inl ?_⟩
         rcases h3 with h3 | ⟨-, rfl, rfl⟩
-        · exact plus_cons .skipSeq h3.star
-        · exact plus_one (l := none) .skipSeq
+        · exact plus_cons (lcSilent .skipSeq) h3.star
+        · exact plus_one (l := none) (lcSilent .skipSeq)
       | @block env₀ k₀ kt₀ l₀ hk' hr =>
         have hl₀ := goto_inj ht; subst hl₀
         rcases hr with rfl | ⟨hb₀, hj⟩
-        · obtain ⟨s₂, k₂, env₂, h1, h2, h3⟩ := catchup hl a stk m n (s := .skip) (k := k₀)
+        · obtain ⟨s₂, k₂, env₂, h1, h2, h3⟩ := catchup hl a stk m lg n (s := .skip) (k := k₀)
             (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) (SI.skip hk') hblk
           refine ⟨s₂, k₂, env₂, h1, by simpa [Lc.Cont.scopes] using h2, .inl ?_⟩
           rcases h3 with h3 | ⟨-, rfl, rfl⟩
-          · exact plus_cons .skipBlock h3.star
-          · exact plus_one (l := none) .skipBlock
+          · exact plus_cons (lcSilent .skipBlock) h3.star
+          · exact plus_one (l := none) (lcSilent .skipBlock)
         · rw [hb₀] at hblk; cases hblk
-          exact ⟨.skip, k₀, env₀, SI.skip hk', rfl, .inl (plus_one (l := none) .skipBlock)⟩
+          exact ⟨.skip, k₀, env₀, SI.skip hk', rfl, .inl (plus_one (l := none) (lcSilent .skipBlock))⟩
       | @loop env₀ k₀ kt₀ l₀ body h st' hk' hr hs' hb' hh =>
         have hl₀ := goto_inj ht; subst hl₀
         rw [hh] at hblk; cases hblk
         refine ⟨body, .loop body k₀, .target l₀ :: env₀, ⟨_, st', .loop hk' hr hs' hb' hh, hs', hb', rfl⟩, rfl, .inl ?_⟩
-        exact plus_cons .skipLoop (Star.single (l := none) .loop)
+        exact plus_cons (lcSilent .skipLoop) (Star.single (l := none) (lcSilent .loop))
       | scope => simp [goto] at ht
       | @jump env₀ k₀ kt₀ l₀ hk' hb₀ hj =>
         have hl₀ := goto_inj ht; subst hl₀
@@ -104,22 +104,22 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
     | seq s₁ s₂ =>
       have ⟨hs₁, hs₂⟩ := hs.seq
       have hb₁ : Built F (go s₁ env (go s₂ env kt st).1 (go s₂ env kt st).2).2 := hb
-      obtain ⟨s₃, k₃, env₃, h1, h2, h3⟩ := catchup hl a stk m n (s := s₁) (k := .seq s₂ k)
+      obtain ⟨s₃, k₃, env₃, h1, h2, h3⟩ := catchup hl a stk m lg n (s := s₁) (k := .seq s₂ k)
         (by simp only [msize, csize, csize.ssize] at hn ⊢; omega)
         ⟨_, _, .seq hk hs₂ hb₁.go, hs₁, hb, ht⟩ hblk
       refine ⟨s₃, k₃, env₃, h1, by simpa [Lc.Cont.scopes] using h2, .inl ?_⟩
       rcases h3 with h3 | ⟨-, rfl, rfl⟩
-      · exact plus_cons .seq h3.star
-      · exact plus_one (l := none) .seq
+      · exact plus_cons (lcSilent .seq) h3.star
+      · exact plus_one (l := none) (lcSilent .seq)
     | block body =>
       have hb₁ : Built F (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 := hb
-      obtain ⟨s₃, k₃, env₃, h1, h2, h3⟩ := catchup hl a stk m n (s := body) (k := .block k)
+      obtain ⟨s₃, k₃, env₃, h1, h2, h3⟩ := catchup hl a stk m lg n (s := body) (k := .block k)
         (by simp only [msize, csize, csize.ssize] at hn ⊢; omega)
         ⟨_, _, .block hk (mat_runs hl hb₁.go), hs.block _, hb, ht⟩ hblk
       refine ⟨s₃, k₃, env₃, h1, by simpa [Lc.Cont.scopes] using h2, .inl ?_⟩
       rcases h3 with h3 | ⟨-, rfl, rfl⟩
-      · exact plus_cons .block h3.star
-      · exact plus_one (l := none) .block
+      · exact plus_cons (lcSilent .block) h3.star
+      · exact plus_one (l := none) (lcSilent .block)
     | loop body =>
       simp only [go] at ht hb
       have hl₀ := goto_inj ht.symm; subst hl₀
@@ -130,7 +130,7 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
         hl.block (hb _ (by simp [emit, blkOf]))
       rw [hh] at hblk; cases hblk
       refine ⟨body, .loop body k, _, ⟨_, _, .loop hk (mat_runs hl (hb'.go.of_prefix (new := []) (by simp [fresh])))
-        (hs.loop _) hb' hh, hs.loop _, hb', rfl⟩, rfl, .inl (plus_one (l := none) .loop)⟩
+        (hs.loop _) hb' hh, hs.loop _, hb', rfl⟩, rfl, .inl (plus_one (l := none) (lcSilent .loop))⟩
     | exit n' =>
       obtain ⟨SS, X, k', env', kt', l', h1, h2, h3, h4, h5⟩ := exit_spec hk hs.exit []
       simp only [go] at ht
@@ -140,10 +140,11 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       have hSS := freeOf_nil.1 hf.symm; subst hSS
       have hX : X = [] := by cases X <;> simp_all
       subst hX
-      obtain ⟨s₃, k₃, env₃, h1', h2', h3'⟩ := catchup hl a stk m n (s := .skip) (k := k')
+      obtain ⟨s₃, k₃, env₃, h1', h2', h3'⟩ := catchup hl a stk m lg n (s := .skip) (k := k')
         (by have := csize_exitOut h1; simp only [msize, csize.ssize] at hn ⊢; omega) (SI.skip (h4.of_runs h5)) hblk
       refine ⟨s₃, k₃, env₃, h1', by rw [h2', Lc.Cont.scopes_exitOut h1]; rfl, .inl ?_⟩
-      have hs₀ : (Lc.lts us E).step (.stmt (.exit n') k a stk m) none (.stmt .skip k' a stk m) := Lc.Step.exit h1
+      have hs₀ : (Lc.lts us E).step (.stmt (.exit n') k a stk m, lg) none (.stmt .skip k' a stk m, lg) :=
+        lcSilent (Lc.Step.exit h1)
       rcases h3' with h3' | ⟨-, rfl, rfl⟩
       · exact plus_cons hs₀ h3'.star
       · exact plus_one hs₀
@@ -155,11 +156,11 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
 /-- **Reaching a return**: if `s` followed by `k` compiles to a return,
 `Lc` reaches silently the `return`, or (falling off the end of the body)
 the end of the function. -/
-theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame) (m : Mem) :
+theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame) (m : Mem) (lg : List Event) :
     ∀ (n : Nat) {s : Lc.Stmt} {k : Lc.Cont} {env : List Ctl} {r : Option AExpr}, msize s k < n →
     SI F a.slots env s k ([], .ret r) →
-    (∃ k₂, k₂.scopes = k.scopes ∧ Star (Lc.lts us E) (.stmt s k a stk m) [] (.stmt (.ret r) k₂ a stk m)) ∨
-      (r = none ∧ ∃ bs, k.scopes = bs ++ [] ∧ Star (Lc.lts us E) (.stmt s k a stk m) [] (.stmt .skip (.scope bs .stop) a stk m))
+    (∃ k₂, k₂.scopes = k.scopes ∧ Star (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt (.ret r) k₂ a stk m, lg)) ∨
+      (r = none ∧ ∃ bs, k.scopes = bs ++ [] ∧ Star (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt .skip (.scope bs .stop) a stk m, lg))
   | 0, _, _, _, _, hn, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, s, k, env, r, hn, ⟨kt, st, hk, hs, hb, ht⟩ => by
     cases s with
@@ -170,11 +171,11 @@ theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
         simp only [Prod.mk.injEq, Cfg.Term.ret.injEq, true_and] at ht; subst ht
         exact .inr ⟨rfl, _, rfl, .refl _⟩
       | @seq env s' k₀ kt₀ st' hk' hs' hb' =>
-        rcases retnorm hl a stk m n (s := s') (k := k₀)
+        rcases retnorm hl a stk m lg n (s := s') (k := k₀)
           (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨kt₀, st', hk', hs', hb', ht⟩ with
           ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩
-        · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) .skipSeq h2⟩
-        · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) .skipSeq h2⟩
+        · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .skipSeq) h2⟩
+        · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .skipSeq) h2⟩
       | block => simp [goto] at ht
       | loop => simp [goto] at ht
       | scope => simp at ht
@@ -182,18 +183,18 @@ theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
     | seq s₁ s₂ =>
       have ⟨hs₁, hs₂⟩ := hs.seq
       have hb₁ : Built F (go s₁ env (go s₂ env kt st).1 (go s₂ env kt st).2).2 := hb
-      rcases retnorm hl a stk m n (s := s₁) (k := .seq s₂ k)
+      rcases retnorm hl a stk m lg n (s := s₁) (k := .seq s₂ k)
         (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨_, _, .seq hk hs₂ hb₁.go, hs₁, hb, ht⟩ with
         ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩
-      · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) .seq h2⟩
-      · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) .seq h2⟩
+      · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .seq) h2⟩
+      · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .seq) h2⟩
     | block body =>
       have hb₁ : Built F (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 := hb
-      rcases retnorm hl a stk m n (s := body) (k := .block k)
+      rcases retnorm hl a stk m lg n (s := body) (k := .block k)
         (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨_, _, .block hk (mat_runs hl hb₁.go), hs.block _, hb, ht⟩ with
         ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩
-      · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) .block h2⟩
-      · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) .block h2⟩
+      · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .block) h2⟩
+      · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .block) h2⟩
     | ret r' =>
       simp only [go, Prod.mk.injEq, Cfg.Term.ret.injEq, true_and] at ht; subst ht
       exact .inl ⟨k, rfl, .refl _⟩

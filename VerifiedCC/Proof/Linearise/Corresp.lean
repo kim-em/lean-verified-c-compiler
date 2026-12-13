@@ -183,13 +183,23 @@ theorem ctx_cact (us : List Lc.Unit) (a : Lc.Act) (live : List BlockId) :
     (cact a live).ctx (us.map linearise) = a.ctx us := by
   simp only [Cfg.Act.ctx, Lc.Act.ctx, cact, resolve_linearise]
 
+/-! ### Steps of the pair semantics -/
+
+/-- A step of `Lc` after the trace `lg`, as a step of `Lc.lts`. -/
+theorem lcStep {E : EnvSpec} {lg : List Event} {s s' : Lc.State} {l : Option Event} (h : Lc.Step us E lg s l s') :
+    (Lc.lts us E).step (s, lg) l (s', lg ++ l.toList) := ⟨h, rfl⟩
+
+/-- A silent step of `Lc` keeps the trace. -/
+theorem lcSilent {E : EnvSpec} {lg : List Event} {s s' : Lc.State} (h : Lc.Step us E lg s none s') :
+    (Lc.lts us E).step (s, lg) none (s', lg) := ⟨h, by simp⟩
+
 /-! ### Calls -/
 
-theorem callInTarget_iff {m : Mem} {f : String} {u : Nat} {fn : Cfg.Func} :
-    Cfg.CallInTarget (us.map linearise) m f u fn ↔ ∃ lf, fn = lineariseFunc lf ∧ Lc.CallInTarget us m f u lf := by
+theorem callInTarget_iff {m : Mem} {fa : Nat} {u : Nat} {fn : Cfg.Func} :
+    Cfg.CallInTarget (us.map linearise) m fa u fn ↔ ∃ lf, fn = lineariseFunc lf ∧ Lc.CallInTarget us m fa u lf := by
   simp only [Cfg.CallInTarget, Lc.CallInTarget, funcIn_linearise, Option.map_eq_some_iff]
   constructor
-  · rintro ⟨b, blk, h1, h2, h3, h4, lf, h5, rfl⟩; exact ⟨lf, rfl, b, blk, h1, h2, h3, h4, h5⟩
-  · rintro ⟨lf, rfl, b, blk, h1, h2, h3, h4, h5⟩; exact ⟨b, blk, h1, h2, h3, h4, lf, h5, rfl⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, lf, h6, rfl⟩; exact ⟨lf, rfl, b, blk, f, h1, h2, h3, h4, h5, h6⟩
+  · rintro ⟨lf, rfl, b, blk, f, h1, h2, h3, h4, h5, h6⟩; exact ⟨b, blk, f, h1, h2, h3, h4, h5, lf, h6, rfl⟩
 
 end VerifiedCC.Compile.Linearise
