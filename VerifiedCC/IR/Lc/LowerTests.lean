@@ -658,6 +658,22 @@ theorem typed1_funType_proto :
 -- A call through a type without a prototype is not `Typed1`.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
 
+/-! StartBlocksPiece: a used declaration has a function type of the slice
+(`Typed1.usedDeclsOk`), so that `Lower.unit` keeps it in `decls` (with
+`sigOf?` of its type) and the startup block of a function the
+environment defines is a declaration of the lowered units. -/
+
+/-- `declsProg` with the declaration `name` taking a `_Bool`, outside the
+lowering's types (`Lower.styOf?`). -/
+def declsBool (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk f.type.ret [.mk (.int .bool) {} none] false true } else f }
+
+theorem typed1_usedDecl_slice :
+    (Frontend.Typed1.usedDeclsOk declsProg, Frontend.Typed1.check (declsBool "used"),
+      Frontend.Typed1.check (declsBool "unused")) = (true, false, true) := by
+  decide +kernel
+
 /-! Lane A22: a call's function type is compatible with the callee's
 declaration in the unit (`Typed1.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's

@@ -236,7 +236,7 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
     (Proof.Lower.SliceCheck.check_function hS hf (by simp [hb]))
   have htf : Frontend.Typed1.func Target.x86_64_linux P f b = true := by
     simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, List.all_eq_true] at ht
-    have := ht.2 f hf
+    have := ht.1.2 f hf
     simpa [hb] using this
   have hpsl : ∀ p ∈ b.params.toList, (Frontend.Slice1.QualType.slice? p.var.type).isSome = true := by
     simp only [Frontend.Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
@@ -267,12 +267,12 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
 
 theorem typed1_nodup {P : Ast.Program} (ht : Frontend.Typed1 P) : (P.functions.toList.map (·.symbol)).Nodup := by
   simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, decide_eq_true_eq] at ht
-  exact ht.1.1.2
+  exact ht.1.1.1.2
 
 theorem typed1_decl {P : Ast.Program} (ht : Frontend.Typed1 P) {f : FunctionDecl} (hf : f ∈ P.functions.toList)
     (hb : f.body = none) (hu : (C.usedSyms P).contains f.symbol = true) : f.type.prototyped = true := by
   simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, List.all_eq_true] at ht
-  have := ht.2 f hf
+  have := ht.1.2 f hf
   rw [hb] at this
   simp only [Bool.or_eq_true, Bool.not_eq_true'] at this
   rcases this with h | h

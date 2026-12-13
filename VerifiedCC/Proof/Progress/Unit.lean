@@ -107,7 +107,7 @@ theorem defFacts {P : Program} (h₁ : Typed1 P) (h₂ : Scoped1 P) {d : Functio
   simp only [Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h₁
   simp only [Scoped1, Scoped1.check, List.all_eq_true] at h₂
   refine ⟨?_, ?_, fun r hr => ?_⟩
-  · have := h₁.2 d hd; rw [hb] at this; exact this
+  · have := h₁.1.2 d hd; rw [hb] at this; exact this
   · have := h₂ d hd; rw [hb] at this; exact this
   · unfold usedSyms
     refine List.mem_append_left _ (List.mem_flatMap.2 ⟨d, hd, ?_⟩)

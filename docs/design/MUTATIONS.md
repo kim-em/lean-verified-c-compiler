@@ -1802,3 +1802,15 @@ holds for every input AST.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `lower-readonly-nonconst` | Compile/Lower | Lower.global: the frontend's flag makes any object read-only | IR/Lc/LowerTests `lower_readonly_nonconst` | |
+
+### Milestone 3, StartBlocksPiece: used declarations are of the slice
+
+`Typed1.usedDeclsOk` (an intake rule) asks every function declaration a
+unit uses (`C.usedSyms`) and does not define to have a function type of
+the slice (`Typed1.funTypeOk`), so that `Lower.unit` keeps it in `decls`
+and the startup block of a function the environment defines is a
+declaration of the lowered units (`Bridge.StartBlock.size`, `func`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-used-decl-slice` | Frontend/Typed1 | usedDeclsOk: a used declaration need only be prototyped | IR/Lc/LowerTests `typed1_usedDecl_slice` | |

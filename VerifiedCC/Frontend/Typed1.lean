@@ -324,21 +324,35 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   stmt X f.type.ret b.body &&
   stmtScoped (b.params.toList.map (·.var.name)) b.body
 
+/-- Every function declaration the unit uses (`C.usedSyms`, as
+`Lower.unit` keeps it in the lowered unit's `decls`) and does not define
+has a function type of the slice (`funTypeOk`: prototyped, slice
+parameters and a slice or `void` result), so that the lowering gives it a
+signature (`Lower.sigOf?`) and keeps it: the startup memory's block of a
+function the environment defines is then a declaration of the lowered
+units (`Bridge.StartBlock.size`, `func`). `Slice1` checks the
+declarations its own references reach; this states it for the C
+semantics' notion of use. -/
+def usedDeclsOk (p : Program) : Bool :=
+  p.functions.toList.all fun f => f.body.isSome || !(C.usedSyms p).contains f.symbol || funTypeOk f.type
+
 /-- **`Typed1`**: the functions the unit defines have distinct symbols,
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
 declaration the unit uses is prototyped (as `Slice1` checks; the
-lowering's `decls`, `Lower.unit`, are those declarations), and every
+lowering's `decls`, `Lower.unit`, are those declarations), with a
+function type of the slice (`usedDeclsOk`), and every
 global object has a type of positive size (C17 6.7.6.2p1: an array's
 length is greater than zero, so `int a[0]` is a constraint violation). -/
 def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
   p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
-  p.functions.toList.all fun f => match f.body with
+  p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
-    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
+  usedDeclsOk p
 
 end VerifiedCC.Frontend.Typed1
 

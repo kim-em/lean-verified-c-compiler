@@ -309,7 +309,7 @@ theorem funDefIn_of_funcIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM 
     simp only at hf
     have ht := (lower_ok hl).2.1
     simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, decide_eq_true_eq] at ht
-    obtain ⟨f, b, h3, h4, h5⟩ := find_funcsOf' (unit_funcs (lower_ok hl).2.2) ht.1.1.2 hf
+    obtain ⟨f, b, h3, h4, h5⟩ := find_funcsOf' (unit_funcs (lower_ok hl).2.2) ht.1.1.1.2 hf
     refine ⟨P, f, b, h1, ?_, h5⟩
     unfold C.Linked.funDefIn
     simp only [h1, h3, h4, Option.map_some]
@@ -356,7 +356,7 @@ theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower =
       have hlk' : f.linkage = .external := by revert hlk; cases f.linkage <;> decide
       simp only [Bool.and_eq_true] at hc
       simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, List.all_eq_true] at ht
-      have hp := ht.2 f hf
+      have hp := ht.1.2 f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
       refine ⟨(i, f), ?_, by simpa using hp, hsig⟩

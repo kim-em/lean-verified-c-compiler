@@ -227,7 +227,7 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
   obtain ⟨hv, hps, hls⟩ := checkFunction_facts hb (check_function hc hd (by simp [hb]))
   have htf : Typed1.func Target.x86_64_linux P d body = true := by
     simp only [Frontend.Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at ht
-    have := ht.2 d hd; rw [hb] at this; exact this
+    have := ht.1.2 d hd; rw [hb] at this; exact this
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
   obtain ⟨⟨⟨⟨⟨⟨⟨hnames, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   refine ⟨hv, fun p hp => ?_, fun v hv' => ?_, hnames⟩
@@ -344,7 +344,7 @@ theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed1 p ∧
   have hP : P ∈ ps := unitsOf_mem hu
   have h := (ht P hP).1
   simp only [Frontend.Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨sz, hsz, hpos⟩ := option_any (h.1.2 g (List.mem_filter.1 hg').1)
+  obtain ⟨sz, hsz, hpos⟩ := option_any (h.1.1.2 g (List.mem_filter.1 hg').1)
   rw [hn] at hsz; cases hsz
   exact of_decide_eq_true hpos
 

@@ -107,7 +107,7 @@ theorem typed1_func {P : Program} (hP : Typed1 P) {sym : String} {f : FunctionDe
   have h := hP
   unfold Typed1 Typed1.check at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  have := h.2 f (find?_mem hf)
+  have := h.1.2 f (find?_mem hf)
   rw [hb] at this; exact this
 
 /-- **Entering a definition**: its body, and the end of the function's
