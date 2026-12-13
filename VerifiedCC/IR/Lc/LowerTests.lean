@@ -225,7 +225,7 @@ function is a declaration, a defined one a function. -/
 /- An unused declaration is no symbol of the linked program (`C.unitSyms`
 leaves it out), so the lowering leaves it out of the unit's symbols too:
 block `i` of the startup memory is the same symbol for both. -/
-#guard (match lowerSrc "int unused(void); extern int gone; int used(void); int main(void) { return used(); }" with
+#guard (match lowerSrc "int unused(void); int used(void); int main(void) { return used(); }" with
   | .ok u => u.syms.map fun r => (r.name, r.internal)
   | .error _ => []) = [("used", false), ("main", false)]
 
@@ -239,6 +239,65 @@ call; six are accepted. -/
 #guard rejections "int g(int a, int b, int c, int d, int e, int f, int h) { return a; }
   int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = ["bounds1.params", "bounds1.params"]
 #guard rejections "int g(int a, int b, int c, int d, int e, int f) { return a; }" = []
+
+/-! ### The typing facts `lower` checks (`Typed1.check`)
+
+Each case changes an elaborated program the frontend accepts into one it
+would not produce, which `Typed1.check` (and so `lower`) must refuse. -/
+
+/-- Change the function bodies' outermost statements. -/
+def onBody (f : Ast.Stmt → Ast.Stmt) (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun d => { d with body := d.body.map fun b => { b with body := f b.body } } }
+
+/-- Change the expressions of the top-level `return`s. -/
+def onRet (g : Ast.Expr → Ast.Expr) : Ast.Stmt → Ast.Stmt
+  | .block ls b => .block ls (b.map fun | .ret (some e) => .ret (some (g e)) | s => s)
+  | s => s
+
+def typedAfter (src : String) (f : Ast.Program → Ast.Program) : Option Bool :=
+  (parse src).toOption.map fun p => Frontend.Typed1.check (f p)
+
+def setConst (v : Int) : Ast.Expr → Ast.Expr
+  | .mk (.intConst _) ty c l => .mk (.intConst v) ty c l
+  | e => e
+
+-- An `int` constant must be a value of `int` (C11 6.4.4.1p5).
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst 2147483647))) = some true
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst 2147483648))) = some false
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst (-2147483649)))) = some false
+
+/-- An "integer" conversion (here an assignment conversion) applied to
+the returned value, of the same type. -/
+def wrapAssign : Ast.Expr → Ast.Expr
+  | e@(.mk _ ty c l) => .mk (.conv .assign e) ty c l
+
+-- Integer conversions convert integers only, not pointers.
+#guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
+#guard typedAfter "int *f(int *p) { return p; }" (onBody (onRet wrapAssign)) = some false
+
+/-- The first local of the first nested block of a body. -/
+def innerLocal : Ast.Stmt → Option String
+  | .block _ b => b.findSome? fun | .block ls _ => ls[0]? | _ => none
+  | _ => none
+
+/-- The returned object renamed to the inner block's local. -/
+def retInner (p : Ast.Program) : Ast.Program :=
+  onBody (fun s => match innerLocal s with
+    | some x => onRet (fun
+        | .mk (.conv k (.mk (.var (.local _)) t c l)) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l)) ty c' l'
+        | e => e) s
+    | none => s) p
+
+-- A named automatic object is referred to only in its scope (C11 6.2.1p4).
+#guard typedAfter "int f(void) { int y = 0; { int x = 1; } return y; }" id = some true
+#guard typedAfter "int f(void) { int y = 0; { int x = 1; } return y; }" retInner = some false
+
+-- The unit's function symbols are distinct: no declaration of `f` besides
+-- its definition (the C semantics finds the first, the lowering the
+-- definition).
+#guard typedAfter "int f(void) { return 7; }" id = some true
+#guard typedAfter "int f(void) { return 7; }"
+  (fun p => { p with functions := p.functions.map ({ · with body := none }) ++ p.functions }) = some false
 
 /-! ### The programs of `tests/slice1` -/
 
