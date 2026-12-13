@@ -941,6 +941,9 @@ static storage duration are initialised before program startup):
   `int x`). They are shared and exposed, so integer bytes of `p`
   decode, by `Mem.IntToPtr`, to a pointer into the block of `x`, and
   `*p` in `main` is defined before any call (`env_static_startup`).
+  Every object the environment owns at startup has a positive size, an
+  external one and its own static storage alike (C17 6.2.6.1p2, 6.7.6.2p1:
+  an object is one or more bytes; `env_static_zero_size`).
 
 Every address in a static initialiser must be within its object, one
 past the end included (`InitAddrsOK`: an address constant `&x + n`, 6.6p9,

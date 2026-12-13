@@ -36,7 +36,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     fn.name = refOf f.symbol f.linkage ∧ sigOf? T f.type = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
         let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.sizeOf T v.type.ty)
-        pure ({ id := i, size, align := v.align } : SlotDecl)) = .ok fn.slots ∧
+        pure ({ id := i, size, align := v.align, writable := !C.constObj v.type } : SlotDecl)) = .ok fn.slots ∧
       body.params.toList.zipIdx.mapM (fun (p, i) => do
         let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
         pure (i, t)) = .ok fn.params ∧
@@ -47,7 +47,10 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
   obtain ⟨sig, hsig, h⟩ := bind_ok h
   obtain ⟨b, hb, h⟩ := bind_ok h
   cases h
-  refine ⟨rfl, liftOpt_ok hsig, hs, hp, ?_⟩
+  have hsig' := liftOpt_ok hsig
+  split at hsig'
+  · cases hsig'
+  refine ⟨rfl, hsig', hs, hp, ?_⟩
   unfold run at hb
   cases hr : (stmt (funcCtx T P body) body.body).run {} with
   | error e => rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
@@ -55,5 +58,17 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     have hr' := hr
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
     exact ⟨_, (stmt_inv _ _ _ _ _ hr').1⟩
+
+/-- A function `func` lowers returns no pointer to a function. -/
+theorem func_retFnPtr {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    (h : func T P f body = .ok fn) : retFnPtr f.type.ret = false := by
+  unfold func at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hsig, -⟩ := bind_ok h
+  have hsig' := liftOpt_ok hsig
+  cases hr : retFnPtr f.type.ret
+  · rfl
+  · rw [hr] at hsig'; cases hsig'
 
 end VerifiedCC.Proof.Lower

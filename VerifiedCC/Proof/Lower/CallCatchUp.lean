@@ -1,0 +1,129 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprCall
+import VerifiedCC.Proof.Lower.ExprDecomp
+
+/-!
+# A call head, and C catching up on its operands
+
+* `Own.callHead`: the only head (`Own`) whose own code starts with a call
+  instruction is a call node whose operands' code has all run
+  (`Own.call`).
+* `MCallee.catchUp`, `MArgs.catchUp`: C evaluates the call's code-less
+  operands, in memory it leaves unchanged, to the values of the lowered
+  callee and arguments (or goes wrong); the operands then match as
+  values (`MCallee.val`, `MR.val`).
+* `abiTyR_of_valOk`: an argument of a slice type, lowered to its
+  type, has that type at the ABI boundary.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+
+section
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- **The head whose own code starts with a call is a call node.** -/
+theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}
+    {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
+    ∃ fn args fty ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty) ty (kf :: ks) ∧
+      i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCallee X G ρ m kf n₀ [] callee n₁ ∧
+      MArgs X G ρ m ks n₁ [] vs n₂ ∧ sigOf? X.T fty = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs := by
+  cases ho
+  case call =>
+    simp only [List.cons_append, List.nil_append, List.cons.injEq, Lc.Stmt.instr.injEq] at he
+    obtain ⟨rfl, -⟩ := he
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
+  case cond hc =>
+    exfalso
+    cases hc
+    all_goals first
+      | (obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
+         simp at h)
+      | simp at he
+  case ptrConv hp =>
+    exfalso
+    cases hp
+    case neg =>
+      simp at he; obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
+    case conv =>
+      cases ‹PtrAddR _ _ _ _ _ _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
+  case logRight =>
+    exfalso
+    cases ‹TruthR _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
+  case logNot =>
+    exfalso
+    obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
+    simp at h
+    obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
+  all_goals
+    exfalso
+    simp at he
+    obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
+
+/-- **C catches up on a code-less callee**, to its lowered value. -/
+theorem MCallee.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (h : MCallee X G ρ m₀ kf n [] callee n₁)
+    (hg : GR L a kf) (ht : TR Y kf) :
+    (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
+  cases h with
+  | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
+  | indirect h =>
+    rcases MR.catchUp hA h rfl hg ht with ⟨v, fp, hs, hv⟩ | hw
+    · exact .inl ⟨v, fp, hs, hv.1⟩
+    · exact .inr hw
+  | src h =>
+    cases h with
+    | indirect _ h =>
+      rcases LowR.catchUp hA h rfl (gr_src hg) (tr_src ht) with ⟨v, fp, hs, hv⟩ | hw
+      · exact .inl ⟨v, fp, hs, hv.1⟩
+      · exact .inr hw
+    | @direct fn f _ ln hd hl =>
+      obtain ⟨ty₁, c₁, l₁, ty, c, l, rfl⟩ := directOf_some hd
+      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁)) =
+          some [.mk (.var (.global f)) ty₁ c₁ l₁] := rfl
+      obtain ⟨-, hes, -⟩ := ge_node (gr_src hg) hk
+      have hgv := hes (.mk (.var (.global f)) ty₁ c₁ l₁) (by simp)
+      cases hgv with
+      | node hk' => simp [C.kidsOf] at hk'
+      | globalVar hb =>
+        obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
+        refine .inl ⟨_, _, (RStar.single (RStep.red (C.Red.unfold hk))).trans
+          ((RStar.single (RStep.red (C.Red.globalVar hb))).ctx (isCtx_one _ _) |>.trans
+            (RStar.single (RStep.red C.Red.funDecay))), ?_⟩
+        simp [Cfg.calleeVal, hA.sym _ _ hl, hb]
+
+/-- **C catches up on code-less arguments**, left to right, to their
+lowered values; they then match as values. -/
+theorem MArgs.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
+    ∀ {ks n code vs n'}, MArgs X G ρ m₀ ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) → (∀ k ∈ ks, TR Y k) →
+      ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
+      Wrongs L a (.op nd ty (pre ++ ks)) m ∨
+        ∃ ks' ws fps, RStar L a (.op nd ty (pre ++ ks)) m (.op nd ty (pre ++ ks')) m ∧
+          C.valsOf ks' = some (ws, fps) ∧ Pw (fun (v : AExpr) w => ValR G ρ w (some v)) vs ws ∧
+          ∀ ρ' m', AgreeBelow n' ρ ρ' → MArgs X G ρ' m' ks' n [] vs n'
+  | _, _, _, _, _, .nil, _, _, _, _, _, _ => .inr ⟨[], [], [], .refl, rfl, .nil, fun _ _ _ => .nil⟩
+  | _, _, _, _, _, .cons (k := k) (ks := ks) h hs _, hc, hg, ht, nd, ty, pre => by
+    obtain ⟨h1, h2⟩ := nil_of_append_nil hc
+    subst h1
+    obtain ⟨hn, -, hrb⟩ := MR.bounds h
+    have hn' := (MArgs.bounds hs).1
+    have hK := isCtx_mid nd ty pre ks
+    rcases MR.catchUp hA h rfl (hg k (by simp)) (ht k (by simp)) (m := m) with ⟨w, fp, hsw, hw⟩ | hw
+    · rcases MArgs.catchUp hA hs h2 (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) nd ty
+        (pre ++ [.val w fp]) with hw' | ⟨ks', ws, fps, hs', hv, hp, hm⟩
+      · exact .inl (Wrongs.pre (hsw.ctx hK) (by simpa using hw'))
+      · refine .inr ⟨.val w fp :: ks', w :: ws, fp :: fps, (hsw.ctx hK).trans (by simpa using hs'),
+          by simp [C.valsOf, hv], .cons hw hp, fun ρ' m' ha => ?_⟩
+        exact .cons (.val (hw.agree (ha.mono hn') hrb) hrb hn) (hm ρ' m' ha) (.inl rfl)
+    · exact .inl (hw.ctx hK)
+
+end
+
+end VerifiedCC.Proof.Lower

@@ -18,7 +18,8 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 |---|---|
 | `set` | the operators of `Expr.eval` (`C.intArith`, `C.intUnary`, `C.convInt`, comparisons) |
 | `load` | `Mem.Load` (`Red.load`) |
-| `store` | `Mem.Store` (`Red.assign`, `Step.initV`) |
+| `store` | `Mem.Store` (`Red.assign`) |
+| `init` | `Mem.Initialise` (`Step.initV`) |
 | `ptrAdd` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.ptrAdd`) |
 | `ptrCmp` | `Mem.PtrEq` and `Mem.observe` (`Red.ptrEq`), `Mem.SameObj` (`Red.ptrRel`) |
 | `ptrDiff` | `Mem.SameObj` (`Red.ptrDiff`) |
@@ -60,6 +61,11 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   read-only object (6.7.3p6). -/
   | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
       e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
+  /-- The initialisation `*p := v` of an automatic object (C11 6.7.9;
+  `Mem.Initialise`, as `Step.initV` and `BindParams`): a `const` object's
+  too. -/
+  | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
   point into the object or one past its end. -/
   | ptrAdd {x p k m q n q'} {scale : Nat} : p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) →
@@ -128,26 +134,27 @@ def slotDecl (decls : List SlotDecl) (s : SlotId) : Option SlotDecl := decls.fin
 
 /-- Allocate new instances of slots `ss`, in order (C11 6.2.4p6: each
 entry into a block creates new instances, indeterminate, 6.7.9p10): the
-C semantics' `AllocLocals`. An object no placement can hold is undefined
+C semantics' `AllocLocals`, with the kind of the slot's object (`SlotDecl.writable`,
+C's `localKind`). An object no placement can hold is undefined
 (explicit restriction, "object too large to place"). -/
 inductive AllocSlots (decls : List SlotDecl) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots decls σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
-      AllocSlots decls (σ.bind s (m.alloc d.size d.align).2) (m.alloc d.size d.align).1 ss σ' m' bs →
-      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
+      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) (m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →
+      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
 
-/-- Allocate the parameter slots and store the arguments in them, one
-parameter after the other (C11 6.9.1p10, 6.5.2.2p4): the C semantics'
-`BindParams`. -/
+/-- Allocate the parameter slots and initialise them with the arguments,
+one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
+also into a `const` parameter): the C semantics' `BindParams`. -/
 inductive BindParams (decls : List SlotDecl) : Slots → Mem → List (SlotId × Sty) → List Val → Slots → Mem →
     List BlockId → Prop
   | nil {σ m} : BindParams decls σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
-      (m.alloc d.size d.align).1.Store (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align).2 0) v
-        (m.alloc d.size d.align).2 0 m₂ →
-      BindParams decls (σ.bind s (m.alloc d.size d.align).2) m₂ ps vs σ' m' bs →
-      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
+      (m.alloc d.size d.align (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (.object d.writable)).2 0) v
+        (m.alloc d.size d.align (.object d.writable)).2 0 m₂ →
+      BindParams decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) m₂ ps vs σ' m' bs →
+      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
 
 end VerifiedCC.IR

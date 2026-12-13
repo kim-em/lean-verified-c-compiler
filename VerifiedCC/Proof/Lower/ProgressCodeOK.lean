@@ -1,0 +1,309 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprMatch
+
+/-!
+# The code of the expression match has a next step
+
+The lowered code of expressions is instructions and conditionals only
+(`Plain`: `lowR_plain`, `mr_plain`); the code after it (`FullR`,
+`DecR`, `LowK`, `LowS`) has its `exit`s leave enclosing constructs of the
+boundary and its `scope`s allocate declared slots (`AllOK`), so the
+first statement of the code the expression match runs has a step in
+`Lc` (`exprMatch_codeOK`, the `codeOK` of `ExprFacts`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.C.Mem
+
+/-! ### Code of instructions and conditionals -/
+
+/-- An instruction or a conditional. -/
+def PlainSt : St → Prop
+  | .instr _ | .ite .. => True
+  | _ => False
+
+/-- Code of instructions and conditionals. -/
+def Plain (code : List St) : Prop := ∀ st ∈ code, PlainSt st
+
+theorem Plain.nil : Plain [] := by simp [Plain]
+
+theorem Plain.append {a b : List St} (ha : Plain a) (hb : Plain b) : Plain (a ++ b) := by
+  intro st h; rcases List.mem_append.1 h with h | h
+  · exact ha st h
+  · exact hb st h
+
+theorem Plain.cons {st : St} {code : List St} (h : PlainSt st) (hc : Plain code) : Plain (st :: code) := by
+  intro st' h'; rcases List.mem_cons.1 h' with rfl | h'
+  · exact h
+  · exact hc st' h'
+
+theorem Plain.instr (i : Instr) : Plain [.instr i] := Plain.cons trivial Plain.nil
+
+theorem Plain.ite {w s} (c : Expr (.int w s)) (a b : St) : Plain [.ite c a b] := Plain.cons trivial Plain.nil
+
+theorem Plain.allOK {fn code B} (h : Plain code) : AllOK fn code B := by
+  intro st hs
+  have := h st hs
+  cases st <;> first | trivial | exact this.elim
+
+theorem Plain.flatMap {code : List St} (h : Plain code) : code.flatMap flatS = code := by
+  induction code with
+  | nil => rfl
+  | cons st code ih =>
+    have h₁ := h st (List.mem_cons_self ..)
+    have h₂ := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    rw [List.flatMap_cons, h₂]
+    cases st <;> first | rfl | exact h₁.elim
+
+theorem Plain.seqFlat {code : List St} (h : Plain code) : flatS (seqList code) = code := by
+  rw [flatS_seqList]; exact h.flatMap
+
+theorem Plain.seqPlain {code : List St} (h : Plain code) : Plain (flatS (seqList code)) := by
+  rw [h.seqFlat]; exact h
+
+theorem condR_plain {v n cc cv n'} (h : CondR v n cc cv n') : Plain cc := by
+  cases h
+  · exact Plain.nil
+  · exact Plain.instr _
+
+theorem truthR_plain {x v st} (h : TruthR x v st) : PlainSt st := by
+  cases h <;> trivial
+
+theorem ptrAddR_plain {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : Plain c := by
+  cases h <;> exact Plain.cons trivial (Plain.cons trivial (by first | exact Plain.instr _ | exact Plain.nil))
+
+theorem offR_plain {base off n c a n'} (h : OffR base off n c a n') : Plain c := by
+  cases h
+  · exact Plain.nil
+  · exact Plain.instr _
+
+theorem ptrTail_plain {G ρ vp sc i sub code x} (h : PtrTail G ρ vp sc i sub code x) : Plain code := by
+  cases h
+  · exact Plain.instr _
+  · exact Plain.cons trivial (Plain.instr _)
+
+/-- The tactic closing each case of the code of an expression. -/
+syntax "plain_tac" : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| plain_tac) => `(tactic| (intros; (try simp only [] at *); repeat (first
+      | assumption | exact Plain.nil | exact Plain.instr _ | exact Plain.ite _ _ _
+      | exact lowR_plain ‹_› | exact lowL_plain ‹_› | exact calleeR_plain ‹_› | exact lowArgs_plain ‹_› | exact zeroR_plain ‹_› | exact condR_plain ‹_› | exact ptrAddR_plain ‹_› | exact offR_plain ‹_› | exact ptrTail_plain ‹_›
+      | exact Plain.cons (truthR_plain ‹_›) Plain.nil
+      | apply Plain.append | refine Plain.cons (by trivial) ?_)))
+
+theorem lowR_plain {X : ECtx} {e n code r n'} (h : LowR X e n code r n') : Plain code := by
+  apply LowR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+  all_goals plain_tac
+
+theorem lowL_plain {X : ECtx} {e n code a n'} (h : LowL X e n code a n') : Plain code := by
+  apply LowL.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+  all_goals plain_tac
+
+theorem calleeR_plain {X : ECtx} {e n code c n'} (h : CalleeR X e n code c n') : Plain code := by
+  apply CalleeR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+  all_goals plain_tac
+
+theorem lowArgs_plain {X : ECtx} {es n code vs n'} (h : LowArgs X es n code vs n') : Plain code := by
+  apply LowArgs.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+  all_goals plain_tac
+
+
+section
+variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+theorem mr_plain {e n code r n'} (h : MR X G ρ m e n code r n') : Plain code := by
+  apply MR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+  all_goals plain_tac
+
+end
+
+theorem condS_plain {X : SCtx} {c n sc cv n'} (h : CondS X c n sc cv n') : Plain (flatS sc) := by
+  cases h with
+  | mk hl hc => exact Plain.seqPlain ((lowR_plain hl).append (condR_plain hc))
+
+theorem testS_plain {X : SCtx} {c n t n'} (h : TestS X c n t n') : Plain (flatS t) := by
+  cases h with
+  | mk hc => exact (condS_plain hc).append (Plain.ite _ _ _)
+
+theorem lowStep_plain {X : SCtx} {s n st n'} (h : LowStep X s n st n') : Plain (flatS st) := by
+  cases h with
+  | some hl => rw [(lowR_plain hl).seqFlat]; exact lowR_plain hl
+  | none => exact Plain.nil
+
+theorem zeroR_plain {base es off k n cs n'} (h : ZeroR base es off k n cs n') : Plain cs := by
+  induction h with
+  | nil => exact Plain.nil
+  | cons _ ho _ ih => exact ((offR_plain ho).append (Plain.instr _)).append ih
+
+theorem lowI_plain {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : Plain (flatS st) := by
+  cases h with
+  | store _ _ _ hl ho => exact Plain.seqPlain (((lowR_plain hl).append (offR_plain ho)).append (Plain.instr _))
+  | zero _ _ ho hz => exact Plain.seqPlain ((offR_plain ho).append (zeroR_plain hz))
+
+theorem lowIs_plain {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts n') :
+    Plain (sts.flatMap flatS) := by
+  induction h with
+  | nil => exact Plain.nil
+  | cons hi _ ih => rw [List.flatMap_cons]; exact (lowI_plain hi).append ih
+
+/-! ### Statements and continuations -/
+
+/-- The slots of the objects of a lowering context are declared in the
+function. -/
+def SlotsDecl (fn : Lc.Func) (E : ECtx) : Prop :=
+  ∀ x s, E.slotOf x = some s → (slotDecl fn.slots s).isSome
+
+/-- The `break` and `continue` depths of a context leave enclosing
+constructs of the boundary `B`, and its objects' slots are declared. -/
+structure CtxOK (fn : Lc.Func) (X : SCtx) (B : Lc.Cont) : Prop where
+  brk : ∀ d, X.brk = some d → (B.exitOut d).isSome
+  cont : ∀ d, X.cont = some d → (B.exitOut d).isSome
+  slots : SlotsDecl fn X.E
+
+theorem LowK.ctxOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : CtxOK fn X B where
+  brk d hd := by obtain ⟨_, _, _, _, _, h, _⟩ := lowK_break h hd; rw [h]; rfl
+  cont d hd := by obtain ⟨_, _, _, _, _, h, _⟩ := lowK_continue h hd; rw [h]; rfl
+  slots := hs
+
+theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
+  cases h with
+  | expr hl => rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
+  | init _ _ hi => rw [flatS_seqList]; exact (lowIs_plain hi).allOK
+  | @block _ xs _ _ ss _ _ hx _ =>
+    refine AllOK.cons (fun s hs => ?_) AllOK.nil
+    have : some s ∈ xs.toList.map X.E.slotOf := by rw [hx]; exact List.mem_map_of_mem hs
+    obtain ⟨x, -, hx'⟩ := List.mem_map.1 this
+    exact hc.slots x s hx'
+  | ite hc' _ _ => exact ((condS_plain hc').append (Plain.ite _ _ _)).allOK
+  | «while» | doWhile | forTest | forNone => exact AllOK.cons (by trivial) AllOK.nil
+  | brk hk => exact AllOK.cons (hc.brk _ hk) AllOK.nil
+  | cont hk => exact AllOK.cons (hc.cont _ hk) AllOK.nil
+  | retSome hl =>
+    show AllOK fn (flatS (seqList _) ++ [_]) B
+    rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK.append (AllOK.cons (by trivial) AllOK.nil)
+  | retNone => exact AllOK.cons (by trivial) AllOK.nil
+  | null => exact AllOK.nil
+
+theorem lowSL_allOK {fn X B} (hc : CtxOK fn X B) :
+    ∀ {ss n sts n'}, LowSL X ss n sts n' → AllOK fn (sts.flatMap flatS) B
+  | _, _, _, _, .nil => AllOK.nil
+  | _, _, _, _, .cons hs hss => by rw [List.flatMap_cons]; exact (lowS_allOK hs hc).append (lowSL_allOK hc hss)
+
+theorem lowK_allOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : AllOK fn L B := by
+  induction h with
+  | stop => exact AllOK.nil
+  | seq hsl hk ih => exact (lowSL_allOK ((LowK.seq hsl hk).ctxOK hs) hsl).append (ih hs)
+  | endBlock | loopWhile | loopDo | loopForTest | loopForNone => exact AllOK.nil
+
+/-- What the lowered code runs after C has ended a loop's body
+(`StR.ahead`). -/
+theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) :
+    L = [] → ∀ K₀, B = .block K₀ → AllOK fn (kflat K₀).1 (kflat K₀).2 := by
+  induction h with
+  | stop => intro _ _ h; cases h
+  | seq _ _ ih =>
+    intro hL K₀ hB
+    exact ih (List.append_eq_nil_iff.1 hL).2 K₀ hB
+  | endBlock => intro _ _ h; cases h
+  | loopWhile _ _ _ hK₀ => intro _ K₀ h; cases h; rw [hK₀]; exact AllOK.nil
+  | loopDo _ _ ht =>
+    intro _ K₀ h; cases h
+    simp only [kflat, List.append_nil]; exact (testS_plain ht).allOK
+  | loopForTest _ _ _ hst | loopForNone _ _ hst =>
+    intro _ K₀ h; cases h
+    simp only [kflat, List.append_nil]; exact (lowStep_plain hst).allOK
+
+/-! ### The expression match -/
+
+theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B) (hs : SlotsDecl fn X.E) :
+    AllOK fn tail B := by
+  cases h with
+  | discard hk => exact lowK_allOK hk hs
+  | ite hc _ _ hk => exact (((condR_plain hc).append (Plain.ite _ _ _)).allOK).append (lowK_allOK hk hs)
+  | whileCond _ hc =>
+    exact (condR_plain hc).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))
+  | doCond _ _ hc => exact (condR_plain hc).allOK.append (AllOK.cons (by trivial) AllOK.nil)
+  | forCond _ hc _ hst =>
+    exact ((condR_plain hc).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))).append
+      (lowStep_plain hst).allOK
+  | forStep => exact AllOK.nil
+  | ret _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
+  | init _ _ _ ho hi hk _ =>
+    exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_plain hi).allOK.append (lowK_allOK hk hs))
+
+theorem decR_allOK {fn X c k t code B} (h : DecR X c k t code B) : AllOK fn code B := by
+  have hx : ∀ {K : Lc.Cont} {b : St}, AllOK fn ((if t then [] else [.exit 0]) : List St) (.loop b K) := by
+    intro K b; cases t
+    · exact AllOK.cons rfl AllOK.nil
+    · exact AllOK.nil
+  cases h with
+  | whileCond => exact hx.append (AllOK.cons (by trivial) AllOK.nil)
+  | doCond => exact hx
+  | forCond _ _ _ hst => exact (hx.append (AllOK.cons (by trivial) AllOK.nil)).append (lowStep_plain hst).allOK
+
+theorem AllOK.of_append {fn a b B} (h : AllOK fn (a ++ b) B) : AllOK fn b B :=
+  fun st hs => h st (List.mem_append_right _ hs)
+
+theorem fullM_allOK {fn us X e c k m code B a'} (h : FullM us X e c k m code B a') (hs : SlotsDecl fn X.E) :
+    AllOK fn code B := by
+  rcases h with ⟨_, _, _, _, _, hm, rfl, hf⟩ | ⟨_, _, _, _, _, hd⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, hf⟩
+  · exact (mr_plain hm).allOK.append (fullR_allOK hf hs)
+  · exact decR_allOK hd
+  · exact (fullR_allOK hf hs).of_append
+
+/-- The slots of a related activation's objects are declared. -/
+theorem ActR.slotsDecl {ps us P a a'} (hA : ActR ps us P a a') {X : SCtx}
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : SlotsDecl a'.fn X.E := by
+  intro x s hx
+  rw [hX] at hx
+  obtain ⟨lv, hlv, hp⟩ := findIdx?_getElem hx
+  have hf : (funcVars a.body).find? (·.name == x) ≠ none := by
+    intro hn
+    rw [List.find?_eq_none] at hn
+    exact hn lv (List.mem_of_getElem? hlv) hp
+  obtain ⟨lv', hlv'⟩ := Option.ne_none_iff_exists'.1 hf
+  obtain ⟨d, hd, -⟩ := hA.ok.2 x s lv' hx hlv'
+  rw [hd]; rfl
+
+theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) : Plain rem := by
+  induction h with
+  | done => exact Plain.nil
+  | step _ _ _ ih =>
+    obtain ⟨ρ', mL', hst⟩ := ‹∃ ρ' mL', _›
+    exact Plain.cons trivial (ih ρ' mL' hst)
+
+/-- **The code a statement match runs** has its `exit`s and `scope`s
+`StOK`. -/
+theorem StR.allOK {fn G ρ X s k m S K m'} (h : StR G ρ X s k m S K m') (hs : SlotsDecl fn X.E) :
+    AllOK fn (cfg S K).1 (cfg S K).2 := by
+  cases h with
+  | run hS hk hc _ => rw [hc]; exact (lowS_allOK hS (hk.ctxOK hs)).append (lowK_allOK hk hs)
+  | ahead hk hc _ => rw [hc]; exact lowK_block_allOK hk rfl _ rfl
+  | init _ hi hk hc _ => rw [hc]; exact (lowIs_plain hi).allOK.append (lowK_allOK hk hs)
+  | zero _ hi hk hc hz =>
+    rw [hc]; exact ((zeroRun_plain hz).allOK.append (lowIs_plain hi).allOK).append (lowK_allOK hk hs)
+
+/-- **The expression match's code has a next step** (the `codeOK` of
+`ExprFacts`). -/
+theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActR ps us P a a')
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatch us).cur X e c k a m mL code B a') :
+    CodeOK a'.fn code B := by
+  rcases h with ⟨hf, -⟩ | hm
+  · exact (fullM_allOK hf (hA.slotsDecl hX)).codeOK
+  · obtain ⟨i, rest, rfl, -⟩ := hm.head
+    exact codeOK_instr
+
+end VerifiedCC.Proof.Lower

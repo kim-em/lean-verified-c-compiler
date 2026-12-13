@@ -1,0 +1,183 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprIte
+
+/-!
+# The offset conversion and negation of pointer arithmetic
+
+`StepParts.ptrConv : HeadSteps PtrConvHead`, as `ptrConv_heads`.
+
+* The conversion of the index to `ptrdiff_t` (`PtrConvHead.conv`): C
+  catches up on both operands. The index is an `int` (`Typed1`, the
+  index's `ValOk`), so it and its negation fit `ptrdiff_t`
+  (`offFits_of_intFits`), and the conversion keeps it: the node is at its
+  tail (`MR.ptrAddTail`), the negation or the `ptrAdd` next. With no
+  lowered step the index is no integer, and C's `Red.ptrAdd` has no rule.
+* The negation (`PtrConvHead.neg`) of an index whose negation fits: the
+  `ptrAdd` is next, C does not step.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+
+section
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- Pointer arithmetic on values other than a pointer and an integer has
+no rule. -/
+theorem ptrAdd_wrongs_of {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {pv yv : C.Val}
+    {f₁ f₂ : C.Footprint} (h : (∀ q, pv ≠ .ptr q) ∨ ∀ z, yv ≠ .int z) :
+    Wrongs L a (.op (.ptrAdd p i sz sub) ty [.val pv f₁, .val yv f₂]) m := by
+  refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
+  rintro ⟨r', m', hr⟩
+  cases hr with
+  | ptrAdd => rcases h with h | h <;> exact h _ rfl
+  | _ => simp_all
+
+/-- The value of the integer conversion of a value. -/
+theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
+    (h : (Expr.conv (w' := w') (s' := s') e).eval G ρ = some v) :
+    ∃ z, e.eval G ρ = some (.int z) ∧ v = .int (convTo w' s' z) := by
+  simp only [Expr.eval] at h
+  split at h
+  · rename_i z hz
+    cases h
+    cases he : e.eval G ρ with
+    | none => rw [he] at hz; cases hz
+    | some u =>
+      rw [he] at hz
+      cases u <;> simp [IR.asInt] at hz
+      subst hz; exact ⟨_, rfl, rfl⟩
+  · cases h
+
+/-- **The offset conversion.** -/
+theorem ptrConv_conv {Y : Typed1.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
+    {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
+    {s : St} {rest : List St}
+    (henv : NodeEnv X G L a m) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (ht : TR Y (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (hmp : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MR X G ρ m ki n₁ [] (some vi) n₂)
+    (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOk i.ty (some vi)) (hc : s :: rest = cx) :
+    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
+      Adv X L a G ρ' (.op (.ptrAdd p i sz sub) ty [kp, ki]) m m' n (flatS s' ++ rest) (some ⟨.ptr, x⟩) n₃) ∧
+    (CodeStuck G ρ m s → Wrongs L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m) := by
+  have hgp := (gr_op hg).2.2 kp (by simp)
+  have hgi := (gr_op hg).2.2 ki (by simp)
+  have htp := (tr_op ht).2 kp (by simp)
+  have hti := (tr_op ht).2 ki (by simp)
+  obtain ⟨c, l, hsrc⟩ := (tr_op ht).1
+  have hint := (ptrAdd_idx hsrc).2
+  have hcp : CU L a G ρ kp m (some ⟨.ptr, vp⟩) := MR.catchUp henv.atom hmp rfl hgp htp
+  have hci : CU L a G ρ ki m (some vi) := MR.catchUp henv.atom hmi rfl hgi hti
+  obtain ⟨hn₁, -, hrp⟩ := MR.bounds hmp
+  obtain ⟨hn₂, -, hri⟩ := MR.bounds hmi
+  have hrp' : ReadsBelow n₁ vp := hrp _ rfl
+  obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = ⟨.int w sg, ek⟩ := by cases hx <;> exact ⟨_, _, _, rfl⟩
+  have hri' : ReadsBelow n₂ ek := hri _ rfl
+  obtain ⟨rfl, rfl⟩ := valOk_int_of hint hvi
+  -- The conversion and its tail.
+  have hcode : cx = .instr (.set (⟨n₂⟩ : Temp .offset) (.conv ek)) :: rest ∧
+      (∀ j : Int, C.FitsSigned 64 j → C.FitsSigned 64 (-j) →
+        ∀ q, vp.eval G (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int j)) = some (.ptr q) →
+        PtrTail G (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int j)) vp sz j sub rest x ∧ n₂ ≤ n₃ ∧ WritesIn n₂ n₃ rest ∧
+          ReadsBelow n₃ x) := by
+    cases hx with
+    | add =>
+      simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
+      exact ⟨rfl, fun j _ _ q _ => ⟨.last (by simpa using eval_temp_set), by omega,
+        .instr (by simp [Instr.dst]), .temp (by omega)⟩⟩
+    | sub =>
+      simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
+      exact ⟨rfl, fun j _ hf q _ => ⟨.neg rfl eval_temp_set hf, by omega,
+        (WritesIn.instr (by simp [Instr.dst])).append (.instr (by simp [Instr.dst])), .temp (by omega)⟩⟩
+  obtain ⟨hcx, htail⟩ := hcode
+  rw [hcx] at hc
+  simp only [List.cons.injEq] at hc
+  obtain ⟨rfl, -⟩ := hc
+  refine ⟨fun ρ' m' s' h => ?_, fun h => ?_⟩
+  · cases h with
+    | instr hi =>
+      cases hi with
+      | @set _ _ _ v _ he =>
+        obtain ⟨z, hz, rfl⟩ := eval_conv_inv he
+        rcases hcp with ⟨pv, f₁, hs₁, hv₁⟩ | hw
+        rotate_left
+        · exact .inl (hw.ctx (isCtx_two_left _ _ ki))
+        rcases hci with ⟨yv, f₂, hs₂, hv₂⟩ | hw
+        rotate_left
+        · exact .inl (Wrongs.pre (hs₁.ctx (isCtx_two_left _ _ ki)) (hw.ctx (isCtx_two_right _ _ _)))
+        have hpre := (hs₁.ctx (isCtx_two_left (.ptrAdd p i sz sub) ty ki)).trans
+          (hs₂.ctx (isCtx_two_right (.ptrAdd p i sz sub) ty _))
+        obtain ⟨hyv, hty⟩ := hv₂
+        change ek.eval G ρ = some yv at hyv
+        rw [hz] at hyv
+        cases hyv
+        cases pv with
+        | ptr q =>
+          have hf : OffFits z := offFits_of_intFits (TyOK.fits hty) (by decide)
+          simp only [flatS, List.nil_append]
+          simp only [convTo_b64 hf.1]
+          have hag : AgreeBelow n₁ ρ (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int z)) := agree_set hn₂ _
+          have hvp : vp.eval G (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int z)) = some (.ptr q) := by
+            rw [← eval_agree hag _ hrp']; exact hv₁.1
+          obtain ⟨hpt, hn₃, hw, hxr⟩ := htail z hf.1 hf.2 q hvp
+          exact .inr ⟨_, hpre, .ptrAddTail hvp hn₁ hrp' hpt (by omega) (hw.mono hn₂ (Nat.le_refl _)) hxr⟩
+        | _ => exact .inl ((ptrAdd_wrongs_of (.inl fun _ h => by cases h)).pre hpre)
+  · obtain ⟨-, hno⟩ := h
+    refine Wrongs.op2 hcp hci fun pv f₁ yv f₂ _ hv₂ => ptrAdd_wrongs_of (.inr fun z hz => ?_)
+    subst hz
+    exact hno ⟨_, _, .set (v := .int (convTo .b64 true z)) (by simp [Expr.eval, hv₂.1, IR.asInt])⟩
+
+/-- **The negation of the offset.** -/
+theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q : C.Ptr} {f₁ f₂ : C.Footprint}
+    {j : Int} {n n₀ n₃ o x : Nat} {vp : Expr .ptr} {s : St} {rest : List St}
+    (hv : vp.eval G ρ = some (.ptr q)) (h₀ : n ≤ n₀) (hr : ReadsBelow n₀ vp) (hsub : sub = true)
+    (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j)) (hf : C.FitsSigned 64 (-j)) (hn : n₀ ≤ n₃)
+    (hw : WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)])
+    (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)))
+    (hc : s :: rest = [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]) :
+    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
+      Adv X L a G ρ' (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m m' n
+        (flatS s' ++ rest) (some ⟨.ptr, .temp ⟨x⟩⟩) n₃) ∧
+    (CodeStuck G ρ m s → Wrongs L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m) := by
+  simp only [List.cons.injEq] at hc
+  obtain ⟨rfl, rfl⟩ := hc
+  have hneg : (Expr.un .neg (.temp (⟨o⟩ : Temp .offset))).eval G ρ = some (.int (-j)) := by
+    have : C.FitsSigned Bits.b64.n (-j) := hf
+    simp only [Expr.eval] at ho ⊢
+    simp only [ho]
+    simp [IR.asInt, IntUn.op, C.intUnary, C.checkS, this]
+  have hwo := hw (.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩)))) (by simp) (o + 1)
+    (by simp [stWrites, Instr.dst])
+  refine ⟨fun ρ' m' s' h => ?_, fun h => ?_⟩
+  · cases h with
+    | instr hi =>
+      cases hi with
+      | set he =>
+        rw [hneg] at he; cases he
+        subst hsub
+        have hag : AgreeBelow n₀ ρ (ρ.set ⟨.offset, ⟨o + 1⟩⟩ (.int (-j))) := agree_set hwo.1 _
+        refine .inr ⟨_, .refl, .ptrAddTail (by rw [← eval_agree hag _ hr]; exact hv) h₀ hr
+          (.last (by simpa using eval_temp_set)) hn ?_ hxr⟩
+        exact fun c hc' => hw c (List.mem_cons_of_mem _ hc')
+  · exact absurd ⟨_, _, .set hneg⟩ h.2
+
+end
+
+/-- **The offset conversion and negation of pointer arithmetic.** -/
+theorem ptrConv_heads : HeadSteps PtrConvHead := by
+  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  generalize hc : s :: rest = code at hh
+  cases hh with
+  | conv hmp hmi hx hvi => exact ptrConv_conv henv hg ht hmp hmi hx hvi hc
+  | neg hv h₀ hr hsub ho hf hn hw hxr => exact ptrConv_neg hv h₀ hr hsub ho hf hn hw hxr hc
+
+end VerifiedCC.Proof.Lower

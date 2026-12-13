@@ -1,0 +1,193 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprDoneCond
+
+/-!
+# Full-expression steps: an initialiser
+
+Toward `StepParts.done`, for an initialiser (`FullR.init`) whose value's
+code has run: C catches up on the value and initialises the subobject
+(`C.Step.initV`), or the initialisation is undefined (`initUB`). The
+target has not stepped yet: the state is handed off to the statements
+(`Handoff`), matched by `StR.zero` with the address computation and the
+initialising store still to run (`ZeroRun`). Those reach C's memory: the
+subobject's address `ptrAdd` (when its offset is not `0`) has a result
+because C's initialisation does (`ptrAdd_of_initialise`) and keeps the
+memory (`commitAdd_blk`), and the lowered `init` is C's
+(`initialise_memEq`, `initialise_det`). The C access of the subobject is
+the lowered type's chunk, its type being a slice type (`accessOf_slice`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
+
+/-! ### Memory facts -/
+
+/-- Initialisation has one result. -/
+theorem initialise_det {m m₁ m₂ : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b b' : C.BlockId}
+    {off off' : Nat} (h : m.Initialise c al p v b off m₁) (h' : m.Initialise c al p v b' off' m₂) :
+    b' = b ∧ off' = off ∧ m₂ = m₁ := by
+  cases h with
+  | mk hr hb he =>
+    cases h' with
+    | mk hr' hb' he' =>
+      obtain ⟨rfl, rfl⟩ := resolve_det hr hr'
+      rw [hb] at hb'; cases hb'
+      rw [he] at he'; cases he'
+      exact ⟨rfl, rfl, rfl⟩
+
+/-- Initialisation in a memory equal but for `extDefs`. -/
+theorem initialise_memEq {m mL m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b : C.BlockId}
+    {off : Nat} (hm : MemEq m mL) (h : m.Initialise c al p v b off m') :
+    mL.Initialise c al p v b off (m'.withExt mL.extDefs) ∧ MemEq m' (m'.withExt mL.extDefs) := by
+  have := h.ext (d := mL.extDefs)
+  rw [hm] at this
+  exact ⟨this, MemEq.of_withExt m' m'.extDefs mL.extDefs⟩
+
+/-- The address of an initialised subobject is pointer arithmetic from
+its object's start. -/
+theorem ptrAdd_of_initialise {m m' : C.Mem} {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
+    (h : m.Initialise c al (.blk b off) v b off m') : m.PtrAdd (.blk b 0) off (.blk b off) := by
+  cases h with
+  | mk hr _ _ =>
+    cases hr with
+    | blk hb ha ho hs =>
+      have := C.Mem.PtrAdd.blk (k := off) hb ha ho (Nat.zero_le _) (by omega) (by omega)
+      simpa using this
+
+/-- Pointer arithmetic on a block pointer commits nothing. -/
+theorem commitAdd_blk (m : C.Mem) (b : C.BlockId) (o : Nat) (k : Int) : m.commitAdd (.blk b o) k = m := by
+  unfold C.Mem.commitAdd C.Mem.commit; split <;> rfl
+
+/-- The offset of an initialised subobject fits `ptrdiff_t`. -/
+theorem off_small {m m' : C.Mem} (hw : MInv m) {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
+    (h : m.Initialise c al (.blk b off) v b off m') : off < 2 ^ 63 := by
+  cases h with
+  | mk hr _ _ =>
+    cases hr with
+    | blk hb _ _ hs =>
+      have := block_size_le hw hb
+      have hb' : C.Mem.addrBound = 2 ^ 47 := rfl
+      omega
+
+theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2 ^ 63) :
+    (constOf .b64 true (off : Int)).eval G ρ = some (.int off) := by
+  simp only [constOf, Expr.eval, constVal, ite_true, Option.some.injEq, C.Val.int.injEq]
+  rw [BitVec.toInt_ofInt]
+  exact Int.bmod_eq_of_le (by simp [Bits.n] <;> omega) (by simp [Bits.n] <;> omega)
+
+/-- **The C access of a slice-typed subobject** is the chunk of its
+lowered type. -/
+theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice1.QualType.slice? ty).isSome = true)
+    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
+    C.accessOf Target.x86_64_linux ty = some (Cfg.chunkOf t, al) := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
+  obtain ⟨t', qs, w, rfl, -, ht'⟩ := slice_ty hτ
+  rcases ctype_slice ht' with ⟨rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
+  · change styOf? _ (.int .int) = some t at ht
+    cases ht
+    exact accessOf_int rfl rfl ha
+  · cases ht
+    have hq : ∀ f, q.ty ≠ .function f := by
+      intro f hf
+      obtain ⟨qt, qq, qw⟩ := q
+      simp only [QualType.ty] at hf; subst hf
+      simp [Slice1.CType.slice?, Slice1.QualType.slice?] at ht'
+    unfold C.accessOf
+    simp only [QualType.ty] at ha ⊢
+    rw [ha]
+    obtain ⟨qt, qq, qw⟩ := q
+    cases qt <;> first | (exact absurd rfl (hq _)) | rfl
+
+/-! ### The lowered address and store -/
+
+section
+variable {G : Cfg.Ctx} {ρ : Cfg.Temps}
+
+/-- The initialising store, from the temporaries `ρ` and the lowered
+memory `mL`, reaches C's memory after its initialisation. -/
+theorem zeroRun_init {mL m m' : C.Mem} {t : Sty} {v : Expr t} {addr : Expr .ptr} {al : Nat} {x : C.Val}
+    {b : C.BlockId} {off : Nat} (hm : MemEq m mL) (ha : addr.eval G ρ = some (.ptr (.blk b off)))
+    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
+    ZeroRun G ρ mL [.instr (.init addr v al)] m' := by
+  obtain ⟨hI', hm'⟩ := initialise_memEq hm hI
+  refine .step rfl ⟨_, _, .init ha hv hI'⟩ fun ρ' mL' hs => ?_
+  cases hs with
+  | init ha' hv' hI'' =>
+    rw [ha] at ha'; cases ha'
+    rw [hv] at hv'; cases hv'
+    obtain ⟨-, -, rfl⟩ := initialise_det hI' hI''
+    exact .done hm'
+
+/-- **The address and the initialising store of a subobject** reach C's
+memory after its initialisation, from the temporaries `ρ` (the value `v`
+reading below the address's temporaries) and the lowered memory `mL`. -/
+theorem zeroRun_offInit {mL m m' : C.Mem} (hw : MInv m) {s : SlotId} {off n : Nat} {co : List St}
+    {addr : Expr .ptr} {n₁ : Nat} (ho : OffR (.slot s) off n co addr n₁) {b : C.BlockId} (hb : G.slot s = some b)
+    {t : Sty} {v : Expr t} {al : Nat} {x : C.Val} (hm : MemEq m mL) (hr : ReadsBelow n v)
+    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
+    ZeroRun G ρ mL (co ++ [.instr (.init addr v al)]) m' := by
+  have hs : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hb]
+  cases ho with
+  | zero => exact zeroRun_init hm hs hv hI
+  | pos hoff =>
+    have hsm := off_small hw hI
+    have hpa' : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
+      simpa [C.Mem.norm] using ptrAdd_of_initialise (initialise_memEq hm hI).1
+    refine .step rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) hpa'⟩ fun ρ' mL' hst => ?_
+    cases hst with
+    | ptrAdd hs' hk' hpa'' =>
+      rw [hs] at hs'; cases hs'
+      rw [eval_constOf_off hsm] at hk'; cases hk'
+      cases ptrAdd_det hpa' hpa''
+      rw [commitAdd_blk]
+      have hag : AgreeBelow n ρ (ρ.set ⟨.ptr, ⟨n⟩⟩ (.ptr (.blk b off))) := agree_set (Nat.le_refl _) _
+      exact zeroRun_init hm eval_temp_set (by rw [← eval_agree hag _ hr]; exact hv) hI
+
+end
+
+/-! ### The initialiser's step -/
+
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+/-- **An initialiser whose value's code has run**: C initialises the
+subobject, and the target's address and store, still to run, follow
+(`StR.zero`); or the initialisation is undefined. -/
+theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+    {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
+    {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
+    {L : List St} {B : Lc.Cont}
+    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e (.init b off ty) k a stk m))
+    (hmr : MR X.E (a'.ctx us) a'.temps m e n [] (some ⟨t, v⟩) n')
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty = some t) (hal : C.alignOf X.E.T ty.ty = some al)
+    (ho : OffR (.slot s) off n' co addr n₁) (his : LowIs X s ty₀ rest n₂ sts n₃) (hk : LowK X k' L B)
+    (hsl : (Slice1.QualType.slice? ty).isSome = true) (hkk : k = .initRest b ty₀ rest k')
+    (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :
+    StepOut ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
+  subst hkk
+  have hA := hx.act.atomR hS.lower
+  rw [← hx.ctx] at hA
+  have hacc : C.accessOf (srcL ps).target ty = some (Cfg.chunkOf t, al) :=
+    accessOf_slice hsl (hA.T ▸ hst) (hA.T ▸ hal)
+  have hw : MInv m := hinv.sinv.1.1
+  have hrv : ReadsBelow n' v := (MR.bounds hmr).2.2 _ rfl
+  rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')
+    (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with ⟨x, fp, hv, hs⟩ | hbad
+  rotate_left
+  · exact .inl (.inl hbad)
+  by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m''
+  · obtain ⟨m'', hI⟩ := hI
+    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hI)).star,
+      .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI)) hx.meas
+        hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
+    · exact Prod.ext (by rw [hT]; simp) hB
+    · simp [CMeas, cMeas]
+  · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc hI)).star, .inl trivial⟩)
+
+end VerifiedCC.Proof.Lower

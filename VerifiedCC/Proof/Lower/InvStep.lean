@@ -1,0 +1,166 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprFacts
+
+/-!
+# The invariants of the overall relation, along every C step
+
+`Inv ps s` (`Rel.lean`) is the C semantics' progress invariant
+(`Progress.SInv`, preserved by every step: `SInv.step`) and the positive
+sizes of the live objects (`ObjPos`). Here `ObjPos` is preserved by every
+step of the C semantics, given that the objects a step allocates have
+positive sizes: the automatic objects of every definition of the units
+and its parameters (`ObjsPos`, a fact of the first slice, whose object
+types are scalars and arrays of a positive number of elements).
+
+* the memory operations: decoding, loads, stores, initialisation,
+  conversions, pointer comparisons, ABI conversions (`objPos_decode`,
+  `objPos_load`, `objPos_store`, `objPos_conv`, `objPos_sameObj`,
+  `objPos_toAbiList`), and the redex steps (`objPos_red`);
+* allocation of a block's objects (`objPos_allocLocals`);
+* `objPos_step`: every step; `Inv.cstep`, `Inv.star`: the invariants
+  along C steps and executions.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+section
+open VerifiedCC.C
+
+theorem objPos_of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hp : ObjPos m) : ObjPos m' := by
+  intro b blk hb; rw [h] at hb; exact hp b blk hb
+
+theorem objPos_commit {m : Mem} (hp : ObjPos m) (p : Ptr) (s : Bool) : ObjPos (m.commit p s) :=
+  objPos_of_blocks (commit_blocks m p s) hp
+
+theorem objPos_commitAdd {m : Mem} (hp : ObjPos m) (p : Ptr) (k : Int) : ObjPos (m.commitAdd p k) :=
+  objPos_of_blocks (commitAdd_blocks m p k) hp
+
+theorem objPos_bumpAmb {m : Mem} (hp : ObjPos m) : ObjPos m.bumpAmb := hp
+
+theorem objPos_bindExt {m : Mem} (hp : ObjPos m) (sym t knr) : ObjPos (m.bindExt sym t knr) := hp
+
+/-- Writing bytes into a block keeps its size, liveness and kind. -/
+theorem objPos_setBytes {m : Mem} (hp : ObjPos m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
+    (off : Nat) (bs : List AByte) : ObjPos (m.update b (setBytes blk off bs)) :=
+  objPos_update hp fun hal hob => hp b blk hb hal hob
+
+theorem objPos_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | ptrWhole => exact hp
+  | ptrInts _ h => exact objPos_bumpAmb (objPos_revealFrags h hp)
+  | int h => exact objPos_exposeFrags h hp
+  | bool h => exact objPos_exposeFrags h hp
+  | indet _ _ h => exact objPos_exposeFrags h hp
+  | ptrIndet _ h => exact objPos_revealFrags h hp
+  | fnWhole => exact hp
+  | fnInts _ h => exact objPos_revealFrags h hp
+  | fnIndet _ h => exact objPos_revealFrags h hp
+
+theorem objPos_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' v) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ _ hd => exact objPos_decode hd (objPos_commit hp _ _)
+
+theorem objPos_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ hb _ _ =>
+    exact objPos_setBytes (objPos_commit hp _ _) (by rw [commit_blocks]; exact hb) _ _
+
+theorem objPos_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) (hp : ObjPos m) : ObjPos m' := by
+  cases h <;> first | exact hp | exact objPos_commit hp _ _
+
+theorem objPos_conv {T : Target} {m m' : Mem} {k s d v v'} (h : Conv T m k s d v m' v') (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h <;> first | exact hp | (rename_i h; exact objPos_ptrToInt h hp)
+
+/-- **The redex steps** keep live objects of positive size. -/
+theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | load _ _ hl => exact objPos_load hl hp
+  | conv hc => exact objPos_conv hc hp
+  | ptrRel _ _ hs => exact objPos_sameObj hs hp
+  | ptrAdd => exact objPos_commitAdd hp _ _
+  | ptrDiff _ hs => exact objPos_sameObj hs hp
+  | assign _ _ _ hs _ => exact objPos_store hs hp
+  | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))
+  | ptrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
+  | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | _ => exact hp
+
+theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | nil => exact hp
+  | cons h _ ih => exact ih (objPos_toAbi h hp)
+
+/-- Allocating objects of positive sizes. -/
+theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
+    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, sizeOf L.target lv.type.ty = some n → 0 < n) (hp : ObjPos m) :
+    ObjPos m' := by
+  induction h with
+  | nil => exact hp
+  | cons hlv hsz _ _ ih => exact ih hpos (objPos_alloc hp (hpos _ _ hlv _ hsz))
+
+end
+
+theorem ObjsPos.locals {ps : List Program} (h : ObjsPos ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
+    ∀ x lv, a.localVar x = some lv → ∀ n, C.sizeOf Target.x86_64_linux lv.type.ty = some n → 0 < n := by
+  intro x lv hlv
+  obtain ⟨sym, hd⟩ := ha
+  exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
+
+theorem ObjsPos.params {ps : List Program} (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n :=
+  fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+
+variable {ps : List Program} {E : C.EnvSpec} {log : List C.Event}
+
+/-- **Every step of the C semantics keeps live objects of positive
+size**, given the objects of the units' definitions positive sizes. -/
+theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) :
+    ∀ m, memOf s' = some m → ObjPos m := by
+  have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
+  intro m' hm'
+  cases h with
+  | nullEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  | block hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
+  | initZero _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ hb =>
+      cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
+    | external _ _ _ _ _ _ _ _ _ ht _ hx =>
+      cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _
+  | initV _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
+  | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  | retOut _ hr hx => cases hm'; exact objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl)))
+  | extRet _ hops hv _ => cases hm'; exact objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl))
+  | callIn _ ht hops hv hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_ofAbiList hv (objPos_envOps hops (hp _ rfl)))
+  | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
+  | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
+
+/-- **The invariants along every C step.** -/
+theorem Inv.cstep (hU : Progress.Units (srcL ps)) (hO : ObjsPos ps) {s s' : C.State} {l}
+    (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) : Inv ps s' :=
+  Inv.step hU h hinv (objPos_step hO h hinv)
+
+/-- The invariants along executions of `C.openLTS`. -/
+theorem Inv.star (hU : Progress.Units (srcL ps)) (hO : ObjsPos ps) {s s' : C.State × List C.Event} {tr}
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : Inv ps s.1) : Inv ps s'.1 := by
+  induction h with
+  | refl => exact hinv
+  | step hs _ ih => exact ih (Inv.cstep hU hO hs.1 hinv)
+
+end VerifiedCC.Proof.Lower

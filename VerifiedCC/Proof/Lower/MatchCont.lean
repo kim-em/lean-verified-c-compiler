@@ -24,7 +24,9 @@ it, and decrease the measure `stSize S + kSize K` (`seq_cfg`,
 in the context `X` is run by the lowered code as the statements `L` then
 the boundary `B`: the rest of a compound statement (`seq`), the end of a
 block (`scope`), the end of one iteration of a loop (`block` inside the
-loop's `loop`), the remaining initialisation steps of an object. The
+loop's `loop`). The remaining initialisation steps of an object
+(`C.Cont.initRest`, only ever on top of a continuation) are related
+where the slot of the object is known (`StR.init`, `FullR.init`). The
 exit depths of `break` and `continue` (`SCtx.brk`, `SCtx.cont`) leave the
 same blocks as `C.Cont.breakOut` and `C.Cont.continueAt`
 (`lowK_break`, `lowK_continue`).
@@ -143,9 +145,9 @@ inductive LowK : SCtx → C.Cont → List St → Lc.Cont → Prop
   | endBlock {X bs k K} : LowK X k (kflat K).1 (kflat K).2 → LowK X (.endBlock bs k) [] (.scope bs K)
   /-- The end of the body of `while (c) body`: the `block` around it in
   the loop. -/
-  | loopWhile {X c body k n test n₁ b n₂ K} : LowK X k (kflat K).1 (kflat K).2 →
-      TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
-      LowK X.loopBody (.loopWhile c body k) [] (.block (.loop (.seq test (.block b)) K))
+  | loopWhile {X c body k n test n₁ b n₂ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
+      TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ → kflat K₀ = ([], .loop (.seq test (.block b)) K) →
+      LowK X.loopBody (.loopWhile c body k) [] (.block K₀)
   /-- The end of the body of `do body while (c)`. -/
   | loopDo {X body c k n b n₁ test n₂ K} : LowK X k (kflat K).1 (kflat K).2 →
       LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
@@ -160,10 +162,6 @@ inductive LowK : SCtx → C.Cont → List St → Lc.Cont → Prop
       LowS X.loopBody body n b n₂ → LowStep X step n₂ st n₃ →
       LowK X.loopBody (.loopFor none step body k) []
         (.block (.seq st (.loop (.seq .skip (.seq (.block b) st)) K)))
-  /-- The remaining initialisation steps of an automatic object, taken in
-  order. -/
-  | initRest {X b ty steps k s n sts n₁ L B} : LowIs X s ty steps n sts n₁ → LowK X k L B →
-      LowK X (.initRest b ty steps k) (sts.flatMap flatS ++ L) B
 
 theorem LowK.boundary {X k L B} (h : LowK X k L B) : Boundary B := by
   induction h <;> first | trivial | assumption
@@ -176,15 +174,16 @@ theorem lowK_break {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.brk = some d) 
   induction h generalizing d with
   | stop hb _ => simp [hb] at hd
   | seq _ _ ih => exact ih hd
-  | initRest _ _ ih => exact ih hd
   | @endBlock _ bs₀ _ K _ ih =>
     obtain ⟨bs, k', K', X', h₁, h₂, h₃⟩ := ih hd
     refine ⟨bs₀ ++ bs, k', K', X', by simp [C.Cont.breakOut, h₁], ?_, h₃⟩
     have := exitOut_kflat K d
     rw [Lc.Cont.exitOut.eq_3, this, h₂]; rfl
-  | loopWhile hk _ _ =>
+  | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, hk⟩
+    refine ⟨[], _, K, _, rfl, ?_, hk⟩
+    show K₀.exitOut 0 = _
+    rw [exitOut_kflat, hK₀]; rfl
   | loopDo hk _ _ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
     exact ⟨[], _, _, _, rfl, rfl, hk⟩
@@ -204,15 +203,14 @@ theorem lowK_continue {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.cont = some
   induction h generalizing d with
   | stop _ hc => simp [hc] at hd
   | seq _ _ ih => exact ih hd
-  | initRest _ _ ih => exact ih hd
   | @endBlock _ bs₀ _ K _ ih =>
     obtain ⟨bs, k', K', X', h₁, h₂, h₃⟩ := ih hd
     refine ⟨bs₀ ++ bs, k', K', X', by simp [C.Cont.continueAt, h₁], ?_, h₃⟩
     have := exitOut_kflat K d
     rw [Lc.Cont.exitOut.eq_3, this, h₂]; rfl
-  | loopWhile hk ht hb =>
+  | loopWhile hk ht hb hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, .loopWhile hk ht hb⟩
+    exact ⟨[], _, _, _, rfl, rfl, .loopWhile hk ht hb hK₀⟩
   | loopDo hk hb ht =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
     exact ⟨[], _, _, _, rfl, rfl, .loopDo hk hb ht⟩
@@ -228,11 +226,14 @@ enclosing blocks, the same in both. -/
 theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
   induction h with
   | stop => rfl
-  | seq _ _ ih | initRest _ _ ih => exact ih
+  | seq _ _ ih => exact ih
   | @endBlock _ bs _ K _ ih =>
     show bs ++ _ = bs ++ K.scopes
     rw [ih, ← scopes_kflat]
-  | @loopWhile _ _ _ _ _ _ _ _ _ K _ _ _ ih | @loopDo _ _ _ _ _ _ _ _ _ K _ _ _ ih
+  | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih =>
+    show _ = K₀.scopes
+    rw [scopes_kflat K₀, hK₀, ← scopes_kflat] at *; exact ih
+  | @loopDo _ _ _ _ _ _ _ _ _ K _ _ _ ih
   | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K _ _ _ _ ih | @loopForNone _ _ _ _ _ _ _ _ _ K _ _ _ ih =>
     show _ = K.scopes
     rw [← scopes_kflat] at ih; exact ih

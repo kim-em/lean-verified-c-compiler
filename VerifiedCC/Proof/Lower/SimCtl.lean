@@ -87,22 +87,23 @@ again, which is lowered to that `loop`. -/
 theorem loopWhile_skipBlock {X : SCtx} {c : Ast.Expr} {body : Stmt} {k : C.Cont} {B : Lc.Cont}
     (hk : LowK X (.loopWhile c body k) [] B) {a' : Lc.Act} {stk' : List Lc.Frame} {m : C.Mem} {l t}
     (h : Lc.Step us E log (.stmt .skip B a' stk' m) l t) :
-    l = none ∧ ∃ L' K, B = .block (.loop L' K) ∧ t = .stmt .skip (.loop L' K) a' stk' m ∧
-      meas .skip (.loop L' K) < meas .skip B := by
+    l = none ∧ ∃ K₀ L' K, B = .block K₀ ∧ kflat K₀ = ([], .loop L' K) ∧ t = .stmt .skip K₀ a' stk' m ∧
+      meas .skip K₀ < meas .skip B := by
   cases hk with
-  | loopWhile _ _ _ =>
+  | loopWhile _ _ _ hK₀ =>
     cases h
-    exact ⟨rfl, _, _, rfl, rfl, meas_skipBlock _⟩
+    exact ⟨rfl, _, _, _, rfl, hK₀, rfl, meas_skipBlock _⟩
 
 theorem loopWhile_step {X : SCtx} {c : Ast.Expr} {body : Stmt} {k : C.Cont} {L' : St} {K : Lc.Cont}
-    (hk : LowK X (.loopWhile c body k) [] (.block (.loop L' K))) {a : C.Act} {stk : List C.Frame}
+    {K₀ : Lc.Cont} (hk : LowK X (.loopWhile c body k) [] (.block K₀)) (hK₀ : kflat K₀ = ([], .loop L' K)) {a : C.Act} {stk : List C.Frame}
     {a' : Lc.Act} {stk' : List Lc.Frame} {m : C.Mem} {l t}
     (h : Lc.Step us E log (.stmt .skip (.loop L' K) a' stk' m) l t) :
     l = none ∧ t = .stmt (.loop L') K a' stk' m ∧
       C.Step L E log' (.stmt .null (.loopWhile c body k) a stk m) none (.stmt (.while c body) k a stk m) ∧
       ∃ X₀ n n', LowS X₀ (.while c body) n (.loop L') n' ∧ LowK X₀ k (kflat K).1 (kflat K).2 := by
   cases hk with
-  | loopWhile hk ht hb =>
+  | loopWhile hk ht hb hK₁ =>
+    rw [hK₀] at hK₁; cases hK₁
     cases h
     exact ⟨rfl, rfl, .nullWhile, _, _, _, .while ht hb, hk⟩
 

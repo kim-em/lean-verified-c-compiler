@@ -45,7 +45,10 @@ pointers; `QualType.slice?`):
 * each parameter and each local has an object type of the slice, and
   their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
-  once).
+  once);
+* every global object has a type of positive size (C17 6.7.6.2p1:
+  `int a[0]` is a constraint violation; the startup memory's blocks of
+  the units' objects then have positive sizes).
 
 Owner: lane A.
 -/
@@ -304,11 +307,12 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, and every
-global object has a type with a size. -/
+global object has a type of positive size (C17 6.7.6.2p1: an array's
+length is greater than zero, so `int a[0]` is a constraint violation). -/
 def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
-  p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).isSome) &&
+  p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
   p.functions.toList.all fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
     | none => true

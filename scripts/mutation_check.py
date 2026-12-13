@@ -1324,7 +1324,7 @@ MUTATIONS += [
     dict(id="cfg-alloc-noplace",
          what="AllocSlots: no placement condition, so an object of 2^64 bytes gets an instance",
          file=CFG_SEM,
-         hunks=[("(∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →\n      AllocSlots f",
+         hunks=[("(∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →\n      AllocSlots f",
                  "True →\n      AllocSlots f")],
          test=(CFG_TESTS, "alloc_unplaceable_ub")),
     dict(id="cfg-free-noop",
@@ -2273,8 +2273,8 @@ MUTATIONS += [
     dict(id="c-r4-extern-const",
          what="InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable",
          file=C_PROG,
-         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → InitBlock L s blk",
-                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → InitBlock L s blk")],
+         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk",
+                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → 0 < blk.size → InitBlock L s blk")],
          test=(C_TESTS_R4, "extern_const_readonly")),
     dict(id="c-r4-void-round-trip",
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
@@ -2611,6 +2611,36 @@ MUTATIONS += [
          test=(C_TESTS_R4, "env_alloc_area_violation")),
 ]
 
+# --- Milestone 3, lane A8: const objects (C11 6.7.3p6, 6.7.9; C.localKind, Mem.Initialise) ---
+LOWER = "VerifiedCC/Compile/Lower.lean"
+MUTATIONS += [
+    dict(id="lc-slot-kind",
+         what="AllocSlots: a slot is allocated writable whatever its declaration (C's localKind makes a const "
+              "object read-only)",
+         file=LC_INSTR,
+         hunks=[("      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) "
+                 "(m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →",
+                 "      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) "
+                 "(m.alloc d.size d.align).1 ss σ' m' bs →")],
+         test=(LC_TESTS, "lc_slot_readonly")),
+    dict(id="lc-init-store",
+         what="InstrStep.init: an initialisation is a store, undefined on a read-only (const) object",
+         file=LC_INSTR,
+         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al)",
+                 "m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al)")],
+         test=(LC_TESTS, "lc_init_const")),
+    dict(id="lower-slot-writable",
+         what="Lower.func: a const object's slot is declared writable",
+         file=LOWER,
+         hunks=[("writable := !C.constObj v.type } : SlotDecl)", "writable := true } : SlotDecl)")],
+         test=(LOWER_TESTS, "lower_const_local")),
+    dict(id="lower-init-as-store",
+         what="Lower.initStep: an initialiser is lowered to a store (undefined on a const object)",
+         file=LOWER,
+         hunks=[("      emitI (.init addr v al)\n    pure st", "      emitI (.store addr v al)\n    pure st")],
+         test=(LOWER_TESTS, "lower_const_local")),
+]
+
 # --- Milestone 3, lane A7: contracts do not see Mem.extDefs (Mem.envView) ---
 MUTATIONS += [
     dict(id="c-a7-pre-view-call",
@@ -2655,6 +2685,34 @@ MUTATIONS += [
 # are named from there.
 TESTS_SRC = "tests/lean/"
 
+
+# --- Milestone 3, lane A15: the facts of the first slice (RetsOK) ---
+MUTATIONS += [
+    dict(id="lower-ret-fnptr",
+         what="Lower.func: a function returning a function pointer is lowered (its C result type does not "
+              "lower to the lowered result type, RetsOK)",
+         file=LOWER,
+         hunks=[("    (if retFnPtr f.type.ret then none else sigOf? T f.type)", "    (sigOf? T f.type)")],
+         test=(LOWER_TESTS, "lower_fnptr_ret")),
+]
+
+# --- Milestone 3, lane A15: objects of the startup memory have positive sizes (C17 6.2.6.1p2) ---
+MUTATIONS += [
+    dict(id="c-env-static-size",
+         what="EnvStatic: the environment's own static storage may have size 0 (an object is one or more bytes)",
+         file=C_PROG,
+         hunks=[("blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size", "blk.born = 0 ∧ blk.died = none")],
+         test=(C_TESTS_R1, "env_static_zero_size")),
+]
+
+# --- Milestone 3, lane A15: globals of positive size (C17 6.7.6.2p1) ---
+MUTATIONS += [
+    dict(id="typed1-global-size",
+         what="Typed1.check: a global needs only a size, so int a[0] (size 0, a constraint violation) is accepted",
+         file=TYPED1,
+         hunks=[("(C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)", "(C.sizeOf Target.x86_64_linux g.type.ty).isSome")],
+         test=(LOWER_TESTS, "typed1_global_size")),
+]
 
 def module_of(path):
     if path.startswith(TESTS_SRC):
@@ -2708,6 +2766,7 @@ def make_copy(dest):
     lake = os.path.join(ROOT, ".lake")
     if os.path.isdir(lake):
         copy_private(lake, os.path.join(dest, ".lake"))
+
 
 
 # Declaration spans. Lean ignores indentation between commands, so a

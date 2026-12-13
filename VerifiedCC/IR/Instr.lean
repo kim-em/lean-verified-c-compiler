@@ -42,6 +42,10 @@ inductive Instr where
   | load {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat)
   /-- `*p := v`. -/
   | store {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
+  /-- `*p := v` as the initialisation of (a scalar subobject of) an
+  automatic object (C11 6.7.9): also into a `const` object, which only a
+  later modification may not change (6.7.3p6). -/
+  | init {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
   /-- `x := p + k * scale` (C11 6.5.6p8; `scale` is the element size). -/
   | ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (scale : Nat)
   /-- `x := (p op q)` on pointers (equality 6.5.9, relational 6.5.8). -/

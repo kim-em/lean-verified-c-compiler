@@ -1,0 +1,285 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprSteps
+import VerifiedCC.Proof.Lower.ExprPtr
+import VerifiedCC.Proof.Lower.CombinedPtr
+
+/-!
+# The parts of the expression-step theorem proved apart
+
+`exprMatch_step_of (h : StepParts)` (lane A11) proves `ExprFacts.step`
+for `exprMatch`. It finds the node of the expression that the target's
+next statement belongs to and rebuilds the match around it. What it takes
+as hypotheses, the fields of `StepParts`, are proved separately (lane
+A12):
+
+* the full-expression steps, once the expression's lowered code has run
+  (`done`: `FullM`'s first case with no code left for the operand
+  match), a decided loop condition (`dec`, `FullM`'s second case) and a
+  condition whose truth value is ready (`ready`, its third case). Each
+  is matched (`Reach`) or hands off to the statements (`Handoff`);
+* the own code of the nodes of `&&`, `||` and `?:` once their first
+  operand's code has run (`CondHead`: the pointer truth value of
+  `CondR` and the lowered `ite`), and the offset conversion and negation
+  of pointer arithmetic (`PtrConvHead`). One step of that code gives an
+  `Adv`; a statement with no step makes C go wrong (`HeadSteps`);
+* the forms with no lowered step of loads, `-`/`~`, comparisons,
+  integer to pointer conversions and assignments: C goes wrong
+  (`Wrongs`).
+
+The node-level statements are in one memory, C's. The lowered memory
+equals it but for `extDefs` (`MemEq`), which no instruction reads.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+
+/-! ### One statement of an operand's lowered code -/
+
+/-- One step of a statement of an operand's lowered code: an instruction
+other than a call (`Lc.Step.instr`), or an `ite` on the truth value of
+its condition (`Lc.Step.ite`). -/
+inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps → C.Mem → St → Prop
+  | instr {i ρ' m'} : InstrStep G ρ i m ρ' m' → CodeStep G ρ m (.instr i) ρ' m' .skip
+  | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
+      C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
+
+/-- A statement of an operand's lowered code with no step
+(`Lc.Step.instrUB`, `Lc.Step.iteUB`). -/
+def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
+  | .instr i => Cfg.isCall i = false ∧ ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m'
+  | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none
+  | _ => False
+
+/-- **What a node gives for one step of its own lowered code**: C goes
+wrong from it, or reaches by redex steps, from the memory before the
+step to the one after it, an expression that matches the code that
+follows (in the temporaries after the step). -/
+def Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ' : Cfg.Temps) (k : C.RExpr) (m m' : C.Mem)
+    (n : Nat) (code : List St) (r : Option AExpr) (n' : Nat) : Prop :=
+  Wrongs L a k m ∨ ∃ k', RStar L a k m k' m' ∧ MR X G ρ' m' k' n code r n'
+
+/-- The setting of a node-level step: the lowered activation's slots and
+symbols are C's (`AtomR`), the memory has the invariants, the target is
+the slice's. -/
+structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem) : Prop where
+  atom : AtomR X G L a
+  T : L.target = Target.x86_64_linux
+  minv : MInv m
+  pos : ObjPos m
+
+/-- **The steps of a node's own code**, for the node shapes `H`: every
+step of the first statement gives an `Adv`, and a first statement with
+no step makes C go wrong. The node has a rule everywhere (`GR`) and is
+typed (`TR`). -/
+def HeadSteps (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) :
+    Prop :=
+  ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
+    NodeEnv X G L a m → GR L a k → TR Y k → H X G ρ m k n (s :: rest) r n' →
+    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → Adv X L a G ρ' k m m' n (flatS s' ++ rest) r n') ∧
+      (CodeStuck G ρ m s → Wrongs L a k m)
+
+section
+variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
+
+/-- **`&&`, `||`, `?:` at their own code**: the first operand's code has
+run (in `MR.logAnd`, `MR.logOr`, `MR.condVoid`, `MR.condVal`: the
+truth value's `CondR` code, then the `ite`), or the node is ready for
+its `ite` (`MR.logAndReady`, …). -/
+inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | logAnd {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MR X G ρ m ka n [] (some va) n₁ → CondR va n₁ cc cv n₂ →
+      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
+      CondHead (.op (.logAnd a b) ty [ka]) n
+        (cc ++ [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))])
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
+  | logAndReady {a b ty w fp n cv n₂ cb vb n₃ sb} : Ready G ρ m w cv → n ≤ n₂ →
+      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
+      CondHead (.op (.logAnd a b) ty [.val w fp]) n
+        [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))]
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
+  | logOr {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MR X G ρ m ka n [] (some va) n₁ → CondR va n₁ cc cv n₂ →
+      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
+      CondHead (.op (.logOr a b) ty [ka]) n
+        (cc ++ [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))])
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
+  | logOrReady {a b ty w fp n cv n₂ cb vb n₃ sb} : Ready G ρ m w cv → n ≤ n₂ →
+      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
+      CondHead (.op (.logOr a b) ty [.val w fp]) n
+        [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))]
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
+  | condVoid {cnd a b ty kc n vc n₁ ct cv n₂ ca ra n₃ cb rb n₄} : ty.ty = .void →
+      MR X G ρ m kc n [] (some vc) n₁ → CondR vc n₁ ct cv n₂ → LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
+      CondHead (.op (.cond cnd a b) ty [kc]) n (ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)]) none n₄
+  | condVoidReady {cnd a b ty w fp n cv n₂ ca ra n₃ cb rb n₄} : ty.ty = .void → Ready G ρ m w cv → n ≤ n₂ →
+      LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
+      CondHead (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
+  | condVal {cnd a b ty kc n vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void →
+      MR X G ρ m kc n [] (some vc) n₁ → CondR vc n₁ ct cv n₂ → styOf? X.T ty.ty = some t →
+      LowR X a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowR X b n₃ cb (some ⟨t, eb⟩) n₄ →
+      CondHead (.op (.cond cnd a b) ty [kc]) n
+        (ct ++ [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
+          (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))])
+        (some ⟨t, .temp ⟨n₂⟩⟩) n₄
+  | condValReady {cnd a b ty w fp n cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void → Ready G ρ m w cv → n ≤ n₂ →
+      styOf? X.T ty.ty = some t → LowR X a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowR X b n₃ cb (some ⟨t, eb⟩) n₄ →
+      CondHead (.op (.cond cnd a b) ty [.val w fp]) n
+        [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
+          (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))]
+        (some ⟨t, .temp ⟨n₂⟩⟩) n₄
+
+/-- The index of typed pointer arithmetic is an `int` operand of `Typed1`. -/
+theorem ptrAdd_idx {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isInt i = true := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+    exact ⟨h.1.1.1.2, h.1.2⟩
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- The lowered index of typed pointer arithmetic has the lowered type of
+its slice type (`lowR_valOk`), for `MR.ptrAdd`. -/
+theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} {p i : Ast.Expr}
+    {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : ValOk i.ty (some vi) :=
+  lowR_valOk hT i hb (ptrAdd_idx h).1
+
+/-- **Pointer arithmetic at the conversion of its offset** (both
+operands' code has run, `MR.ptrAdd`; the conversion of the integer
+operand to `ptrdiff_t` is next) **or at its negation** (`MR.ptrAddTail`
+with `PtrTail.neg`). -/
+inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁ →
+      MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
+      PtrConvHead (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
+  | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
+      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
+      WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)] →
+      ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
+      PtrConvHead (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
+        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]
+        (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
+
+end
+
+/-! ### The full-expression steps -/
+
+/-- The target's statement is not a stuttering step (`exprStep_stutter`). -/
+def NoStutter (S : St) (K : Lc.Cont) : Prop :=
+  ¬ ((∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k'))
+
+/-- The parts of a matched expression state (`MS.expr` with
+`exprMatch`) other than the expression match itself, with the memories
+equal but for `extDefs`. -/
+structure ExprAt (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
+    (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx) :
+    Prop where
+  act : ActR ps us P a a'
+  ctx : X.E = (funcCtx Target.x86_64_linux P a.body).E
+  vars : X.vars = funcVars a.body
+  meas : meas S K ≤ i
+  stk : StkR (exprMatch us) ps us stk stk'
+  dst : DstChain a'.fn.sig.ret stk'
+  mem : MemEq m m'
+
+/-- The match of the state, from its parts and `FullM`. -/
+theorem ExprAt.ms {ps us i S K a' stk' m' a stk m P X} (h : ExprAt ps us i S K a' stk' m' a stk m P X)
+    {e c k} (hf : FullM us X e c k m (cfg S K).1 (cfg S K).2 a') :
+    MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) :=
+  .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
+
+/-- What a full-expression step concludes. -/
+abbrev StepOut (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
+    (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (log : List C.Event) (S : St) (K : Lc.Cont)
+    (a' : Lc.Act) (stk' : List Lc.Frame) (m' : C.Mem) (l : Option C.Event) (t' : Lc.State) : Prop :=
+  Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
+    Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
+
+/-! ### The parts -/
+
+/-- **The parts of the expression-step theorem proved apart** (lane A12). -/
+structure StepParts : Prop where
+  /-- The expression's lowered code has run: C catches up, then uses the
+  value (`FullR`). -/
+  done : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
+    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MR X.E (a'.ctx us) a'.temps m e n [] r n' → FullR (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+  /-- A decided loop condition (`DecR`). -/
+  dec : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
+    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    e = .val v fp → C.truth m v = some t → DecR X c k t (cfg S K).1 (cfg S K).2 →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+  /-- A condition whose truth value is ready (`FullM`'s third case). -/
+  ready : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
+    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondR r n cc cv n₁ → IsCond c →
+    FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+  /-- The own code of `&&`, `||`, `?:`. -/
+  cond : HeadSteps CondHead
+  /-- The offset conversion and negation of pointer arithmetic. -/
+  ptrConv : HeadSteps PtrConvHead
+  /-- A load with no lowered step. -/
+  loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}, e.ty.quals.volatile = false →
+    C.accessOf L.target e.ty = some (Cfg.chunkOf t, al) →
+    CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') →
+    Wrongs L a (.op (.conv .lvalue e) ty [k]) m
+  /-- `-e`, `~e` with no lowered step. -/
+  unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
+    {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
+    C.NodeInSlice L.target (.unary op ak e) ty → KindR ak (.int w s) → CU L a G ρ k m (some ⟨.int w s, v⟩) →
+    (¬ ∃ ρ' m', InstrStep G ρ
+      (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v)) m ρ' m') →
+    Wrongs L a (.op (.unary op ak e) ty [k]) m
+  /-- An integer comparison with no lowered step. -/
+  cmpIntStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp} {ck : CmpKind}
+    {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s} {ea eb : Expr (.int w s)} {n₂ : Nat},
+    ck ≠ .pointer → C.NodeInSlice L.target (.cmp op ck x y) ty →
+    CU L a G ρ ka m (some ⟨.int w s, ea⟩) → CU L a G ρ kb m (some ⟨.int w s, eb⟩) →
+    (¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') →
+    Wrongs L a (.op (.cmp op ck x y) ty [ka, kb]) m
+  /-- A pointer comparison with no lowered step. -/
+  cmpPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp}
+    {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat},
+    C.NodeInSlice L.target (.cmp op .pointer x y) ty →
+    CU L a G ρ ka m (some ⟨.ptr, pa⟩) → CU L a G ρ kb m (some ⟨.ptr, pb⟩) →
+    (¬ ∃ ρ' m', InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') →
+    Wrongs L a (.op (.cmp op .pointer x y) ty [ka, kb]) m
+  /-- An integer to pointer conversion with no lowered step. -/
+  intToPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr}
+    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType},
+    ty.ty = .pointer q → (∀ f, q.ty ≠ .function f) →
+    C.NodeInSlice L.target (.conv .intToPointer e) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
+    (¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') →
+    Wrongs L a (.op (.conv .intToPointer e) ty [k]) m
+  /-- An assignment with no lowered step. -/
+  assignStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
+    {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t} {al : Nat},
+    lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al) →
+    CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
+    (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
+    Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
+
+/-! ### The mid-stage of a combined redex -/
+
+/-- **The step of a combined redex between its lowered load and store**
+(`MidM`, lane A21): the parts of a matched expression state
+(`MS.expr`) but for `MemEq`, the expression match being `MidM`. -/
+def MidStep : Prop :=
+  ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+    ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+    meas S K ≤ i → StkR (exprMatch us) ps us stk stk' → DstChain a'.fn.sig.ret stk' →
+    Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MidM us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+
+end VerifiedCC.Proof.Lower

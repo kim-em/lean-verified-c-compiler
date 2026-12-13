@@ -1,0 +1,205 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.StepParts
+import VerifiedCC.Proof.Lower.InvStep
+
+/-!
+# Full-expression steps: conditions
+
+The steps of the target from a full expression whose operand code has
+run, toward `StepParts.ready` and `StepParts.dec`:
+
+* `ready_step`: a condition whose truth value is ready (`FullM`'s third
+  case). For `if`, the lowered `ite` is C's `iteV`. For `while`, the
+  lowered test's `ite` branches, and C waits with its value (`DecR`).
+* `dec_step`: a decided `while` condition. When true, entering the
+  body's `block` is C's `whileV` into the body. When false, the `exit 0`
+  out of the loop is C's `whileV` to the end of the loop.
+
+`do` and `for` conditions and the step of a `for` are outside the first
+slice's typing invariant (`TypedC`), so their cases are vacuous.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+/-! ### Helpers -/
+
+theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
+  rw [← h]; cases v <;> rfl
+
+theorem cstep_plusD {L : C.Linked} {E : C.EnvSpec} {log : List C.Event} {s s' : C.State}
+    (h : C.Step L E log s none s') : Plus (C.openLTS L E) (s, log) [] (s', log) := by
+  simpa using Plus.step (L := C.openLTS L E) (l := none) (s' := (s', log))
+    (show (C.openLTS L E).step (s, log) none (s', log) from ⟨h, by simp⟩) (.refl _)
+
+theorem condR_detD {r n cc cv n₁ cc' cv' n₁'} (h : CondR r n cc cv n₁) (h' : CondR r n cc' cv' n₁') :
+    cc = cc' ∧ cv = cv' := by
+  cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
+
+/-- The first statement of a non-stuttering state is the head of its
+code. -/
+theorem cfg_consD {S : St} {K : Lc.Cont} {x : St} {rest : List St} (h : (cfg S K).1 = x :: rest)
+    (hn : NoStutter S K) : S = x ∧ (kflat K).1 = rest := by
+  cases S with
+  | skip =>
+    cases K with
+    | seq s k' => exact absurd (.inr ⟨rfl, s, k', rfl⟩) hn
+    | _ => simp [cfg, kflat, flatS] at h
+  | seq a b => exact absurd (.inl ⟨a, b, rfl⟩) hn
+  | _ =>
+    simp only [cfg, flatS, List.singleton_append, List.cons.injEq] at h
+    exact ⟨h.1, h.2⟩
+
+theorem cfg_eqD {S : St} {K : Lc.Cont} {L : List St} {B : Lc.Cont} (h₁ : (kflat K).1 = L) (h₂ : (kflat K).2 = B) :
+    cfg S K = (flatS S ++ L, B) := by
+  simp only [cfg, h₁, h₂]
+
+/-- `do` and `for` conditions and the step of a `for` are not typed in
+the first slice. -/
+theorem typedC_doCond {ps : List Program} {e : C.RExpr} {body cnd k a stk m}
+    (h : Inv ps (.expr e (.doCond body cnd) k a stk m)) : False := by
+  obtain ⟨⟨_, _, _, hc, _⟩, _⟩ := h.typed
+  simp [TypedC] at hc
+
+theorem typedC_forCond {ps : List Program} {e : C.RExpr} {c st body k a stk m}
+    (h : Inv ps (.expr e (.forCond c st body) k a stk m)) : False := by
+  obtain ⟨⟨_, _, _, hc, _⟩, _⟩ := h.typed
+  simp [TypedC] at hc
+
+theorem typedC_forStep {ps : List Program} {e : C.RExpr} {c st body k a stk m}
+    (h : Inv ps (.expr e (.forStep c st body) k a stk m)) : False := by
+  obtain ⟨⟨_, _, _, hc, _⟩, _⟩ := h.typed
+  simp [TypedC] at hc
+
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+/-- A silent prefix keeps what a target step reaches. -/
+theorem reach_preD {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
+    (h : Star (C.openLTS (srcL ps) E) s [] s₁) (hr : Reach (exprMatch us) ps us E i s₁ l t') :
+    Reach (exprMatch us) ps us E i s l t' := by
+  rcases hr with ⟨s₂, h₂, hb⟩ | ⟨i', s', hp | ⟨hp, hi⟩, hr⟩
+  · exact .inl ⟨s₂, by simpa using h.trans h₂, hb⟩
+  · exact .inr ⟨i', s', .inl (by simpa using h.trans_plus hp), hr⟩
+  · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hp, hi⟩, hr⟩
+
+theorem stepOut_preD {i : Nat} {e₀ e c k a stk m S K a' stk' m' l t'}
+    (h : Star (C.openLTS (srcL ps) E) (.expr e₀ c k a stk m, log) [] (.expr e c k a stk m, log))
+    (hr : StepOut ps us E i e c k a stk m log S K a' stk' m' l t') :
+    StepOut ps us E i e₀ c k a stk m log S K a' stk' m' l t' := by
+  rcases hr with hr | ⟨s₁, h₁, hms, hst⟩
+  · exact .inl (reach_preD h hr)
+  · exact .inr ⟨s₁, by simpa using h.trans h₁, hms, hst⟩
+
+/-- C branches on a value of no truth value: undefined. -/
+theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c) (ht : C.truth m v = none) :
+    Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
+  refine .inl ⟨(.wrong, log), (cstep_plusD (.condUB ?_ ht)).star, .inl trivial⟩
+  cases c <;> simp only [IsCond] at hc
+  · exact .inl ⟨_, _, rfl⟩
+  · exact .inr (.inl ⟨_, _, rfl⟩)
+  · exact .inr (.inr (.inl ⟨_, _, rfl⟩))
+  · exact .inr (.inr (.inr ⟨_, _, _, rfl⟩))
+
+/-! ### A condition whose truth value is ready -/
+
+/-- **A ready condition**: `if` branches as C does; the test of `while`
+branches and C waits, decided (`DecR`). -/
+theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
+    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr (.val v fp) c k a stk m))
+    (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondR r n cc cv n₁) (hcond : IsCond c)
+    (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
+  obtain ⟨z, b', hz, htz, hw⟩ := hr
+  generalize hT : cc ++ (cfg S K).1 = tl at hf
+  generalize hB : (cfg S K).2 = B at hf
+  generalize hro : (some r : Option AExpr) = ro at hf
+  cases hf with
+  | discard | forStep | ret | init => simp [IsCond] at hcond
+  | doCond => exact (typedC_doCond hinv).elim
+  | forCond => exact (typedC_forCond hinv).elim
+  | ite hc' hst' hse hk =>
+    cases hro
+    obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
+    obtain ⟨w, sg, ce⟩ := cv
+    have h₁ := List.append_cancel_left (hT.trans (List.append_assoc _ _ _))
+    simp only [List.singleton_append] at h₁
+    obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+    cases hst with
+    | ite he ht =>
+      rw [hz] at he; cases he
+      rw [← truth_memEqC hx.mem, htz] at ht; cases ht
+      exact .inr ⟨_, _, .inl (cstep_plusD (.iteV hw)), .inl (.stmt hx.act hx.ctx hx.vars
+        (by cases b' <;> first | exact .run hse hk (cfg_eqD hK hB) hx.mem | exact .run hst' hk (cfg_eqD hK hB) hx.mem)
+        (Nat.le_refl _) hx.stk hx.dst)⟩
+    | iteUB hall =>
+      have := hall _ hz
+      rw [← truth_memEqC hx.mem, htz] at this; cases this
+  | @whileCond _ _ _ _ _ _ _ _ _ _ _ bb _ _ hl hc' hb hk =>
+    cases hro
+    obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
+    obtain ⟨w, sg, ce⟩ := cv
+    have h₁ := List.append_cancel_left hT
+    simp only [testIte] at h₁
+    obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+    have hm₀ := hx.meas
+    cases hst with
+    | ite he ht =>
+      rw [hz] at he; cases he
+      rw [← truth_memEqC hx.mem, htz] at ht; cases ht
+      refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
+      · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      have hd := DecR.whileCond (t := b') hl hc' hb hk
+      have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ [.block bb] := fun S' => by simp only [cfg, hK]
+      have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
+      rw [hc₁, hc₂, hB]
+      cases b' <;> exact hd
+    | iteUB hall =>
+      have := hall _ hz
+      rw [← truth_memEqC hx.mem, htz] at this; cases this
+
+/-! ### A decided loop condition -/
+
+/-- **A decided `while` condition**: into the body's `block` when true,
+out of the loop by `exit 0` when false; C takes its `whileV`. -/
+theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
+    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr (.val v fp) c k a stk m))
+    (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecR X c k t (cfg S K).1 (cfg S K).2)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
+  generalize hT : (cfg S K).1 = tl at hd
+  generalize hB : (cfg S K).2 = B at hd
+  cases hd with
+  | doCond => exact (typedC_doCond hinv).elim
+  | forCond => exact (typedC_forCond hinv).elim
+  | @whileCond X₀ cnd body _ _ code _ _ cc cv _ bb _ K₁ _ hl hcr hb hk =>
+    cases t
+    · -- false: `exit 0` leaves the loop
+      have h₁ : (cfg S K).1 = .exit 0 :: [.block bb] := by simpa using hT
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+      cases hst with
+      | @exit _ _ _ _ _ bs k' hout =>
+        have hB' : (kflat K).2 = _ := hB
+        rw [exitOut_kflat, hB'] at hout
+        simp only [Lc.Cont.exitOut, Option.some.injEq, Prod.mk.injEq] at hout
+        obtain ⟨rfl, rfl⟩ := hout
+        exact .inr ⟨_, _, .inl (cstep_plusD (.whileV ht)),
+          .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+    · -- true: into the body's `block`
+      have h₁ : (cfg S K).1 = [.block bb] := by simpa using hT
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+      cases hst with
+      | block =>
+        have hK₀ : kflat K = ([], _) := Prod.ext hK hB
+        exact .inr ⟨_, _, .inl (cstep_plusD (.whileV ht)), .inl (.stmt hx.act hx.ctx hx.vars
+          (.run hb (.loopWhile hk (.mk (.mk hl hcr)) hb hK₀) (by simp [cfg, kflat]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+
+end VerifiedCC.Proof.Lower

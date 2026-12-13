@@ -665,8 +665,8 @@ theorem env_static_startup : InitMem LE mE := by
       cases h
       refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
         (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
-        (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl,
-        rfl, rfl, rfl⟩
+        (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
+        (by decide), rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'
@@ -675,7 +675,7 @@ theorem env_static_startup : InitMem LE mE := by
     | _ + 2, h => cases h
   · rw [hs] at h₁
     match b, h₁, h₂ with
-    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide⟩
     | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE])
   · match b, h with
     | _ + 3, _ => rfl
@@ -697,5 +697,17 @@ theorem env_static_startup : InitMem LE mE := by
     rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rcases mE_cases b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       first | exact absurd rfl hne | decide
+
+/-- The environment's private static storage has a positive size (C17
+6.2.6.1p2): `mE` with the block of `x` empty is no startup memory. -/
+def mE0 : Mem := { mE with blocks := fun b => if b = 2 then some { bx with size := 0 } else mE.blocks b }
+
+theorem env_static_zero_size : ¬ InitMem LE mE0 := by
+  intro h
+  have hs : LE.syms.length = 2 := by decide
+  obtain ⟨blk, hb, hst⟩ := h.envStatic 2 (by rw [hs]; exact Nat.le_refl 2) (by decide)
+  simp only [mE0, ↓reduceIte] at hb
+  cases hb
+  exact absurd hst.2.2.2.2.2 (by decide)
 
 end VerifiedCC.C.SemTestsR1

@@ -272,7 +272,7 @@ theorem sInv_init {m₀ : Mem} (h : InitMem L m₀) : SInv L (.wait [] m₀) := 
     obtain ⟨blk', hb', -, -, -, hd⟩ := h.blocks b s hs'
     rw [hb] at hb'; cases hb'; exact hd
   · by_cases hn : b < m₀.next
-    · obtain ⟨blk', hb', -, -, -, -, hd⟩ := h.envStatic b (Nat.le_of_not_lt hs) hn
+    · obtain ⟨blk', hb', -, -, -, -, hd, -⟩ := h.envStatic b (Nat.le_of_not_lt hs) hn
       rw [hb] at hb'; cases hb'; exact hd
     · rw [h.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 

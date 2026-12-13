@@ -1,0 +1,248 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimCallFacts
+import VerifiedCC.Proof.Lower.Progress
+import VerifiedCC.Proof.Lower.Assemble
+import VerifiedCC.Proof.Lower.SliceFacts
+
+/-!
+# Step lemmas: calls
+
+The steps of `Lc` at a call instruction, once C has its operands ready
+(`CallReady`), in the terms of the overall relation (`Rel.lean`):
+
+* `cstep_at`: a call C can make from the ready expression is at the
+  call's node (`CallReady` says it is the only ready one), into a
+  definition of the units or to the environment;
+* `lc_of_c`: **whenever C can make the call, so can `Lc`**, the same
+  way (the converse of the step lemmas): the callee block is the same,
+  the definition's lowering `Lc` runs (`funcIn_of_funDefIn`) has the
+  call's signature (`call_sig`), the arguments are not indeterminate
+  (C passes them, `Passable`), and the parameters are bound alike
+  (`bindParams_c`); an external call has the same precondition (the
+  contracts see `Mem.envView`, without the `extDefs` only C's memory
+  records), ABI values (`toAbiList_c`) and sharing. So `Lc`'s
+  undefined call is C's (`C.Step.callUB`);
+* `call_reach`, the `call` of `StmtFacts`: an
+  internal call of `Lc` is C's, into the definition whose lowering it
+  runs; the activations, the callee's body and the suspended caller match
+  (`actR_entry`, `FrameR.internal`). An external call of `Lc` is C's,
+  with the same event; the pending call is related (`FrameR.pending`,
+  `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
+
+`stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
+`call_reach` and the target's progress (`rel_progress`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
+
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+/-- A call into a definition of the units, as C makes it at the call's
+node. -/
+def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : FunType) (vp : C.Val)
+    (vs : List C.Val) (fps : List C.Footprint) : Prop :=
+  ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+    L.CompatTy u a.unit (.function d.type) (.function fty) ∧
+    C.ArgsOK L.target (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs ∧
+    (∀ v ∈ vs, C.Passable m v) ∧ C.BindParams L (C.Act.start u d body) m body.params.toList vs a'' m'' bs
+
+/-- A call to the environment, as C makes it at the call's node. -/
+def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr)
+    (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
+  ∃ p b blk sym t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
+    C.ToAbiList L.target m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+    m₁.ExposeClosure vs m₂
+
+/-- **A call C can make is at the call's node.** -/
+theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids vp vs fps l s}
+    (huniq : ∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
+      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids)
+    (hv : C.valsOf kids = some (vp :: vs, fps)) (h : C.CallStep L E log e₁ c k a stk m l s) :
+    CInt L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
+  cases h with
+  | internal hp hv' hnc hn hb hal hk hdef hcomp hargs hpass hbind =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    rw [hv] at hv'
+    simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
+    exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
+  | external hp hv' hnc hn hb hal hk hext hpre hta hlen hx =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    rw [hv] at hv'
+    simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
+    exact .inr ⟨_, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hpre, hta, hlen, hx⟩
+
+/-- The definition C calls, and its lowering, with their facts. -/
+theorem def_facts (hS : Setting ps us) {u sym d body} (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body = .ok fn ∧
+      DefOK P d body fn ∧ Typed1.func Target.x86_64_linux P d body = true := by
+  obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefIn hS.lower hdef
+  obtain ⟨P', hP', ht⟩ := typed1_funDefIn hS.units.typed hdef
+  rw [hP] at hP'; cases hP'
+  exact ⟨P, fn, hP, hfi, hf, hS.defs u sym P d body fn hP hdef hf, ht⟩
+
+/-- The definition C calls passes the facts of `Slice1.check`
+(`DefSlice`). -/
+theorem defSlice_funDefIn (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    SF.DefSlice d body := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
+
+/-- The received parameter types of the definition C calls slice as the
+declared ones. -/
+theorem incoming_slice (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type := fun p hp => by
+  obtain ⟨τ, hτ, hinc, -⟩ := (defSlice_funDefIn hS hd).params p hp
+  rw [hτ, hinc]
+
+theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed1.func Target.x86_64_linux P d body = true) :
+    ∀ p ∈ body.params.toList, (Slice1.QualType.slice? p.var.type).isSome := by
+  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at ht
+  exact ht.1.1.1.1.1.2
+
+/-- **Whenever C can make the call, so can `Lc`.** -/
+theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
+    cargs fty vp vs fps Y} (hm₁ : MemEq m₁ m')
+    (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
+    (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
+    (habi : Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
+    (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty = some sig)
+    (hal : Typed1.argList Y cargs.toList fty.params = true) (hft : Typed1.funTypeOk fty = true)
+    (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
+    ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
+  rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
+    hbind⟩ | ⟨p, b, blk, sym, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, -, hpre, hta, hlen, hx⟩
+  · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
+    rw [hok.variadic] at hargs
+    have hpi := incoming_slice hS hdef
+    have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs
+    have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi
+    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
+    have hbl' := hbl.ext m'.extDefs
+    rw [hm₁] at hbl'
+    exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
+      hfi hsg (fun x hx => passable_not_indet (hpass x hx)) hbl'⟩
+  · have hpre' : (E.contract sym).pre log vs m'.envView := by
+      rw [hm₁.eq_withExt] at hpre; exact hpre
+    have hta' := (toAbiList_c habi hta).ext m'.extDefs
+    rw [hm₁] at hta'
+    exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
+      hpre' hta' hlen (hx.ext _)⟩
+
+theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (h₁ : Star L a [] b) (h₂ : L.step b l c) :
+    Plus L a l.toList c := by
+  simpa using h₁.trans_plus (Plus.step h₂ (.refl _))
+
+theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (hn : m₁.norm p = .blk b 0)
+    (hb : m₁.blocks b = some blk) (h : CalleeBlock m' (.ptr p) b' kind) : b' = b ∧ blk.kind = kind := by
+  obtain ⟨p', blk', hp, hn', hb', -, hk⟩ := h
+  injection hp with hp; subst hp
+  have hnn : ∀ q, m'.norm q = m₁.norm q := fun q => by rw [← hm]; rfl
+  rw [hnn, hn] at hn'; cases hn'
+  rw [hm.blocks, hb'] at hb; cases hb
+  exact ⟨rfl, hk⟩
+
+/-- **The calls of `Lc`, from a ready call of C** (`StmtFacts.call`). -/
+theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+    (hms : MS EM ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
+    (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
+    Reach EM ps us E i (.expr e c k a stk m, log) l t' := by
+  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hplug, hvals, huniq, hcv,
+    hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
+  · exact .inl hbad
+  cases hms with
+  | expr hA _ _ _ _ hstk hdc => ?_
+  obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
+  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := Inv.star hS.units hS.objs hst hinv
+  obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
+  have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
+  by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
+  case neg =>
+    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (valsOf_done_kids hvals) hC,
+      by simp⟩), .inl trivial⟩
+  obtain ⟨_, _, hcs⟩ := hC
+  have hinfo := cstep_at huniq hvals hcs
+  cases h with
+  | instr hi => cases hi
+  | instrUB hc _ => simp [Cfg.isCall] at hc
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hal hft hinfo) hno
+  | call hcall => ?_
+  cases hcall with
+  | internal hcv' hev' hcb hfi hsg _ hb =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [hev] at hev'; cases hev'
+    rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, hncf, hn, hbk, hal', hk, hdef, hcomp, hargs, hpass,
+      -⟩ | ⟨p, b, blk, sym, t, knr, -, -, -, rfl, -, hn, hbk, -, hk, -⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+      obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
+      rw [hfi] at hfi₀; cases hfi₀
+      rw [hok.variadic] at hargs
+      have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) (incoming_slice hS hdef)
+      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
+      rw [← hm₁.eq_withExt] at hbC
+      rw [← hok.variadic] at hargs
+      have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
+        hcomp hargs hpass hbC)
+      obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
+      exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
+        (.run hS' (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
+        (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+  | external hcv' hev' hcb _ hta hlen hx =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [hev] at hev'; cases hev'
+    rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
+      ⟨p, b, blk, sym, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, hpre, -, -, -⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+      have hta' := (toAbiList_lc habi hta).ext m₁.extDefs
+      rw [← hm₁.eq_withExt] at hta'
+      have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
+        hpre hta' hlen (hx.ext m₁.extDefs))
+      exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
+        ((memEq_withExt _ _).bindExt _ _ _)⟩
+
+/-- **`StmtFacts`, from the steps at statements**: the calls are
+`call_reach`, the progress `rel_progress`. -/
+theorem stmtFacts_of (F : ExprFacts)
+    (hstmt : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+      MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
+      Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t') :
+    StmtFacts F where
+  stmt := hstmt
+  call := by
+    intro ps us hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
+    exact call_reach hS hms hinv hR h
+  progress := by
+    intro ps us hS E i t s h hf
+    exact rel_progress F hS h hf
+
+end VerifiedCC.Proof.Lower

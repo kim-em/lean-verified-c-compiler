@@ -266,28 +266,29 @@ def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
 /-! ### Allocation -/
 
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
-`C.AllocLocals`): indeterminate contents, and some placement must hold
+`C.AllocLocals`, with the kind of the slot's object, `SlotDecl.writable`):
+indeterminate contents, and some placement must hold
 the memory with each new object (otherwise undefined, the C semantics'
 explicit restriction "object too large to place"). -/
 inductive AllocSlots (f : Func) : (SlotId → Option BlockId) → Mem → List SlotId →
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots f σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
-      AllocSlots f (setSlot σ s (m.alloc d.size d.align).2) (m.alloc d.size d.align).1 ss σ' m' bs →
-      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
+      AllocSlots f (setSlot σ s (m.alloc d.size d.align (.object d.writable)).2) (m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →
+      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
 
-/-- Allocate the parameter slots of `f` and store the arguments in them
+/-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
 inductive BindParams (f : Func) : (SlotId → Option BlockId) → Mem → List (SlotId × Sty) → List Val →
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : BindParams f σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
-      (m.alloc d.size d.align).1.Store (chunkOf t) d.align (.blk (m.alloc d.size d.align).2 0) v
-        (m.alloc d.size d.align).2 0 m₂ →
-      BindParams f (setSlot σ s (m.alloc d.size d.align).2) m₂ ps vs σ' m' bs →
-      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
+      (m.alloc d.size d.align (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (.object d.writable)).2 0) v
+        (m.alloc d.size d.align (.object d.writable)).2 0 m₂ →
+      BindParams f (setSlot σ s (m.alloc d.size d.align (.object d.writable)).2) m₂ ps vs σ' m' bs →
+      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
 
 /-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
 def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=

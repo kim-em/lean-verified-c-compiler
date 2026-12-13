@@ -1,0 +1,439 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprStep
+import VerifiedCC.Proof.Lower.SimVoid
+
+/-!
+# Step lemmas: a node's own instruction, continued
+
+The nodes whose instruction may change the memory (a load commits the
+read, a pointer comparison records its outcome, a conversion between
+pointers and integers exposes or bumps, a store writes): C catches up on
+the operands, with its memory unchanged, then takes the node's redex,
+from the memory before the instruction to the one after it (`CUm`). The
+lowered step supplies the facts that C's rule needs (the C rule is
+constructed, not inverted, so that a nondeterministic rule, as
+`Red.ptrEq`, takes the lowered outcome); a premise of the C rule the
+lowered step does not give (no conflict between the operands' accesses,
+no clash of a store with an unsettled write) is decided, and its failure
+makes the redex undefined.
+
+Here: loads (`step_load`), `-`/`~` (`step_unary`), integer comparisons
+(`step_cmpInt`), pointer comparisons (`step_ptrEq`, `step_ptrRel`),
+integer to pointer (`step_intToPtr`) and assignment (`step_assign`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.CStep VerifiedCC.Frontend
+
+section
+variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem}
+
+/-- C evaluates `k` from memory `m` to a value of the lowered result `r`
+in memory `m'`, or goes wrong on the way. -/
+def CUm (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (k : C.RExpr) (m m' : C.Mem) (r : Option AExpr) :
+    Prop :=
+  (∃ v fp, RStar L a k m (.val v fp) m' ∧ ValR G ρ v r) ∨ Wrongs L a k m
+
+theorem CUm.of_cu {k : C.RExpr} {r : Option AExpr} (h : CU L a G ρ k m r) : CUm L a G ρ k m m r := h
+
+/-- A redex step to a value of the result. -/
+theorem CUm.red {x : C.RExpr} {v : C.Val} {fp : C.Footprint} {r : Option AExpr}
+    (hs : C.Red ⟨L, a⟩ x m (.val v fp) m') (hv : ValR G ρ v r) : CUm L a G ρ x m m' r :=
+  .inl ⟨v, fp, .single (RStep.red hs), hv⟩
+
+theorem CUm.wrong {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target x)
+    (hn : ¬ ∃ r' m'', C.Red ⟨L, a⟩ x m r' m'') : CUm L a G ρ x m m' r :=
+  .inr (Wrongs.of_nored hs hn)
+
+theorem CUm.pre {k k₁ : C.RExpr} {r : Option AExpr} (h : RStar L a k m k₁ m) :
+    CUm L a G ρ k₁ m m' r → CUm L a G ρ k m m' r
+  | .inl ⟨v, fp, hs, hv⟩ => .inl ⟨v, fp, h.trans hs, hv⟩
+  | .inr hw => .inr (hw.pre h)
+
+/-- A node with one operand, once the operand is a value. -/
+theorem CUm.op1 {n ty k r₁ r} (hk : CU L a G ρ k m r₁)
+    (h : ∀ v fp, ValR G ρ v r₁ → CUm L a G ρ (.op n ty [.val v fp]) m m' r) : CUm L a G ρ (.op n ty [k]) m m' r := by
+  rcases hk with ⟨v, fp, hs, hv⟩ | hw
+  · exact CUm.pre (hs.ctx (isCtx_one n ty)) (h v fp hv)
+  · exact .inr (hw.ctx (isCtx_one n ty))
+
+/-- A node with one designator operand, once it is a location. -/
+theorem CUm.op1L {n ty k p r} (hk : CUL L a G ρ k m p)
+    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → CUm L a G ρ (.op n ty [.loc q fp]) m m' r) :
+    CUm L a G ρ (.op n ty [k]) m m' r := by
+  rcases hk with ⟨q, fp, hs, hq⟩ | hw
+  · exact CUm.pre (hs.ctx (isCtx_one n ty)) (h q fp hq)
+  · exact .inr (hw.ctx (isCtx_one n ty))
+
+/-- Two operands, once both are values. -/
+theorem CUm.op2 {n ty ka kb ra rb r} (ha : CU L a G ρ ka m ra) (hb : CU L a G ρ kb m rb)
+    (h : ∀ x fx y fy, ValR G ρ x ra → ValR G ρ y rb → CUm L a G ρ (.op n ty [.val x fx, .val y fy]) m m' r) :
+    CUm L a G ρ (.op n ty [ka, kb]) m m' r := by
+  rcases ha with ⟨x, fx, hsa, hx⟩ | hw
+  · rcases hb with ⟨y, fy, hsb, hy⟩ | hw
+    · exact CUm.pre ((hsa.ctx (isCtx_two_left n ty kb)).trans (hsb.ctx (isCtx_two_right n ty _))) (h x fx y fy hx hy)
+    · exact .inr (Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _)))
+  · exact .inr (hw.ctx (isCtx_two_left n ty kb))
+
+/-- A designator and a value. -/
+theorem CUm.op2L {n ty ka kb pa rb r} (ha : CUL L a G ρ ka m pa) (hb : CU L a G ρ kb m rb)
+    (h : ∀ q fx y fy, pa.eval G ρ = some (.ptr q) → ValR G ρ y rb →
+      CUm L a G ρ (.op n ty [.loc q fx, .val y fy]) m m' r) :
+    CUm L a G ρ (.op n ty [ka, kb]) m m' r := by
+  rcases ha with ⟨q, fx, hsa, hq⟩ | hw
+  · rcases hb with ⟨y, fy, hsb, hy⟩ | hw
+    · exact CUm.pre ((hsa.ctx (isCtx_two_left n ty kb)).trans (hsb.ctx (isCtx_two_right n ty _))) (h q fx y fy hq hy)
+    · exact .inr (Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _)))
+  · exact .inr (hw.ctx (isCtx_two_left n ty kb))
+
+theorem CUL.agree {k : C.RExpr} {p : Expr .ptr} {hi : Nat} (h : CUL L a G ρ k m p) (hr : ReadsBelow hi p)
+    (ha : AgreeBelow hi ρ ρ') : CUL L a G ρ' k m p := by
+  rcases h with ⟨q, fp, hs, hq⟩ | hw
+  · exact .inl ⟨q, fp, hs, by rw [← eval_agree ha _ hr]; exact hq⟩
+  · exact .inr hw
+
+theorem valR_set {t : Sty} {x : Nat} {v : C.Val} (ht : TyOK t v) :
+    ValR G (ρ.set ⟨t, ⟨x⟩⟩ v) v (some ⟨t, .temp ⟨x⟩⟩) := ⟨eval_temp_set, ht⟩
+
+/-! ### Loads -/
+
+/-- **A load**: the lowered `load` of the address is C's lvalue
+conversion. -/
+theorem step_load {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
+    (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
+    CUm L a G ρ' (.op (.conv .lvalue e) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
+  cases h with
+  | @load _ _ _ _ _ q b off _ v hp hl =>
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
+    refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
+    rw [← eval_agree hag _ hr, hp] at hq; cases hq
+    exact CUm.red (.load hv hacc hl) (valR_set (load_tyOK hl))
+
+/-! ### `-` and `~` -/
+
+/-- **`-e`, `~e`**: the lowered `set` is C's `Red.unary`. -/
+theorem step_unary {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+    {v : Expr (.int w s)} {n₁ : Nat} (hka : KindR ak (.int w s)) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (hr : ReadsBelow n₁ v)
+    (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v)) m ρ' m') :
+    m' = m ∧ CUm L a G ρ' (.op (.unary op ak e) ty [k]) m m (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
+  cases h with
+  | @set _ _ _ val _ he =>
+    refine ⟨rfl, ?_⟩
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int w s, ⟨n₁⟩⟩ val) := agree_set (Nat.le_refl _) _
+    refine CUm.op1 (hk.agree (.some hr) hag) fun x fp hx => ?_
+    have h₁ := hx.1
+    rw [← eval_agree hag _ hr] at h₁
+    simp only [Expr.eval, h₁] at he
+    cases x with
+    | int xi =>
+      simp only [IR.asInt, Option.map_eq_some_iff] at he
+      obtain ⟨z, hz, rfl⟩ := he
+      have hop : (match op with | .neg => IntUn.neg | .bitNot => .not).op = op := by cases op <;> rfl
+      rw [hop] at hz
+      exact CUm.red (.unary (kindR_arith hka) hz) (valR_set (TyOK.int (intFits_intUnary hz)))
+    | _ => simp [IR.asInt] at he
+
+/-! ### Comparisons -/
+
+/-- **An integer comparison**: the lowered `set` is C's `Red.cmpInt`,
+unless the operands' accesses conflict (undefined). -/
+theorem step_cmpInt {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
+    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (.cmp op ck x y) ty)
+    (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩))
+    (hra : ReadsBelow n₂ ea) (hrb : ReadsBelow n₂ eb)
+    (h : InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') :
+    m' = m ∧ CUm L a G ρ' (.op (.cmp op ck x y) ty [ka, kb]) m m (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
+  cases h with
+  | @set _ _ _ val _ he =>
+    refine ⟨rfl, ?_⟩
+    have hag : AgreeBelow n₂ ρ (ρ.set ⟨.cint, ⟨n₂⟩⟩ val) := agree_set (Nat.le_refl _) _
+    refine CUm.op2 (ha.agree (.some hra) hag) (hb.agree (.some hrb) hag) fun xv fx yv fy hx hy => ?_
+    have hx' := hx.1; have hy' := hy.1
+    rw [← eval_agree hag _ hra] at hx'
+    rw [← eval_agree hag _ hrb] at hy'
+    simp only [Expr.eval, hx', hy'] at he
+    cases xv with
+    | int xi =>
+      cases yv with
+      | int yi =>
+        simp only [IR.asInt, Option.some.injEq] at he
+        subst he
+        by_cases hnc : C.NoConflict [fx, fy]
+        · have hop : (cmpOf op).op = op := by cases op <;> rfl
+          rw [hop]
+          exact CUm.red (.cmpInt hck hnc) (valR_set (TyOK.int (intFits_ite _ _ _)))
+        · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
+          rintro ⟨r', m'', hr⟩
+          cases hr with
+          | cmpInt _ hnc' => exact hnc hnc'
+      | _ => simp [IR.asInt] at he
+    | _ => simp [IR.asInt] at he
+
+theorem cmpOf_op (op : CmpOp) : (cmpOf op).op = op := by cases op <;> rfl
+
+/-- **Pointer equality**: the lowered `ptrCmp` is C's `Red.ptrEq` with
+the lowered outcome, unless the operands' accesses conflict. -/
+theorem step_ptrEq {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
+    (hop : op = .eq ∨ op = .ne) (hn : C.NodeInSlice L.target (.cmp op .pointer x y) ty)
+    (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
+    (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
+    (h : InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
+    CUm L a G ρ' (.op (.cmp op .pointer x y) ty [ka, kb]) m m' (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
+  cases h with
+  | @ptrEq _ _ _ _ _ pv qv r _ hp hq he =>
+    have hag : AgreeBelow n₂ ρ (ρ.set ⟨.cint, ⟨n₂⟩⟩ (.int (if r = (cmpOf op == .eq) then 1 else 0))) :=
+      agree_set (Nat.le_refl _) _
+    refine CUm.op2 (ha.agree (.some hra) hag) (hb.agree (.some hrb) hag) fun xv fx yv fy hx hy => ?_
+    have hx' := hx.1; have hy' := hy.1
+    rw [← eval_agree hag _ hra, hp] at hx'; cases hx'
+    rw [← eval_agree hag _ hrb, hq] at hy'; cases hy'
+    have hb' : (cmpOf op == .eq) = (op == .eq) := by cases op <;> rfl
+    rw [hb']
+    by_cases hnc : C.NoConflict [fx, fy]
+    · exact CUm.red (.ptrEq hop hnc he) (valR_set (TyOK.int (intFits_ite _ _ _)))
+    · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
+      rintro ⟨r', m'', hr⟩
+      cases hr with
+      | ptrEq _ hnc' => exact hnc hnc'
+      | ptrRel _ hnc' => exact hnc hnc'
+  | ptrRel hop' =>
+    exfalso
+    rcases hop with rfl | rfl <;> simp [cmpOf] at hop'
+
+/-- **A relational pointer comparison**: the lowered `ptrCmp` is C's
+`Red.ptrRel`, unless the operands' accesses conflict. -/
+theorem step_ptrRel {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
+    (hop : op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) (hn : C.NodeInSlice L.target (.cmp op .pointer x y) ty)
+    (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
+    (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
+    (h : InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
+    CUm L a G ρ' (.op (.cmp op .pointer x y) ty [ka, kb]) m m' (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
+  cases h with
+  | ptrEq hop' =>
+    exfalso
+    rcases hop with rfl | rfl | rfl | rfl <;> simp [cmpOf] at hop'
+  | @ptrRel _ _ _ _ _ pv qv _ _ o₁ o₂ _ hp hq he =>
+    have hag : AgreeBelow n₂ ρ (ρ.set ⟨.cint, ⟨n₂⟩⟩
+        (.int (if C.cmpNum (cmpOf op).op (o₁ : Int) (o₂ : Int) then 1 else 0))) := agree_set (Nat.le_refl _) _
+    refine CUm.op2 (ha.agree (.some hra) hag) (hb.agree (.some hrb) hag) fun xv fx yv fy hx hy => ?_
+    have hx' := hx.1; have hy' := hy.1
+    rw [← eval_agree hag _ hra, hp] at hx'; cases hx'
+    rw [← eval_agree hag _ hrb, hq] at hy'; cases hy'
+    rw [cmpOf_op]
+    by_cases hnc : C.NoConflict [fx, fy]
+    · exact CUm.red (.ptrRel hop hnc he) (valR_set (TyOK.int (intFits_ite _ _ _)))
+    · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
+      rintro ⟨r', m'', hr⟩
+      cases hr with
+      | ptrEq _ hnc' => exact hnc hnc'
+      | ptrRel _ hnc' => exact hnc hnc'
+
+/-! ### Integer to pointer -/
+
+/-- **An integer to pointer conversion** to a pointer to an object type:
+the lowered `intToPtr` is C's `Conv.intToPtr`. -/
+theorem step_intToPtr {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
+    {q : QualType} (hty : ty.ty = .pointer q) (hq : ∀ f, q.ty ≠ .function f)
+    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
+    (h : InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') :
+    CUm L a G ρ' (.op (.conv .intToPointer e) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
+  cases h with
+  | @intToPtr _ _ _ _ _ z p he hp =>
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ (.ptr p)) := agree_set (Nat.le_refl _) _
+    refine CUm.op1 (hk.agree (.some hr) hag) fun x fp hx => ?_
+    have h₁ := hx.1
+    rw [← eval_agree hag _ hr, he] at h₁; cases h₁
+    exact CUm.red (.conv (.intToPtr hty hq hp)) (valR_set fun _ h => by cases h)
+
+/-! ### Assignment -/
+
+/-- **An assignment**: the lowered `store` is C's `Red.assign`, unless
+the operands' accesses conflict or the store clashes with an unsettled
+write (undefined). The value is the stored one. -/
+theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t}
+    {al : Nat} (hv : lv.ty.quals.volatile = false) (hacc : C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al))
+    (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
+    (h : InstrStep G ρ (.store pa v al) m ρ' m') :
+    ρ' = ρ ∧ CUm L a G ρ (.op (.assign lv rv) ty [kl, kr]) m m' (some ⟨t, v⟩) := by
+  cases h with
+  | @store _ _ _ _ _ q x b off _ hp he hst =>
+    refine ⟨rfl, CUm.op2L hkl hkr fun q' fx y fy hq hy => ?_⟩
+    rw [hp] at hq; cases hq
+    have hy' := hy.1
+    rw [he] at hy'; cases hy'
+    have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
+    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, (Cfg.chunkOf t).size, false⟩
+    · exact CUm.red (.assign hv hacc hc.1 hst hc.2) ⟨he, hy.2⟩
+    · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
+      rintro ⟨r', m'', hr⟩
+      cases hr with
+      | assign _ hacc' hnc' hst' hwc' =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
+        exact hc ⟨hnc', hwc'⟩
+
+/-! ### The lowered `ite` of `&&`, `||` and `?:`
+
+From a ready state (`MR.logAndReady`, `MR.logOrReady`,
+`MR.condVoidReady`, `MR.condValReady`), the lowered `ite` branches on the
+truth value `b` of the condition (`Lc.Step.ite`), and C takes the node's
+first rule (`Red.logAndL`, `Red.logOrL`, `Red.condL`) with the same `b`,
+in the same memory; the match continues with the chosen branch. -/
+
+theorem ready_truth {w : C.Val} {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {v : C.Val} {b : Bool}
+    (hr : Ready G ρ m w cv) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) : C.truth m w = some b := by
+  obtain ⟨z, b', hz, ht, hw⟩ := hr
+  rw [hz] at hv; cases hv
+  rw [ht] at hb; cases hb
+  exact hw
+
+section Ite
+variable {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} {fp : C.Footprint} {n n₂ n₃ : Nat}
+  {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {cb : List St} {vb : AExpr} {sb : St} {v : C.Val} {b : Bool}
+
+/-- **`a && b` from its ready state**: C's `Red.logAndL`; when true, the
+second operand runs (`MR.logRight`), when false the value 0 is set. -/
+theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val w fp]) m
+        (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) m ∧
+      MR X G ρ m₀ (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) n
+        (if b then cb ++ [sb] else [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))])
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
+  refine ⟨.logAndL (ready_truth hr hv hb), ?_⟩
+  have := (lowR_temps hy).1
+  cases b
+  · exact .valSet rfl (TyOK.int (intFits_zero _ _)) hn (by omega)
+  · exact .logRight (.inl ⟨_, _, rfl⟩) hn (.src hy) hsb
+
+/-- **`a || b` from its ready state**: C's `Red.logOrL`; when true the
+value 1 is set, when false the second operand runs. -/
+theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.logOr x y) ty [.val w fp]) m
+        (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) m ∧
+      MR X G ρ m₀ (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) n
+        (if b then [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))] else cb ++ [sb])
+        (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
+  refine ⟨.logOrL (ready_truth hr hv hb), ?_⟩
+  have := (lowR_temps hy).1
+  cases b
+  · exact .logRight (.inr ⟨_, _, rfl⟩) hn (.src hy) hsb
+  · exact .valSet rfl (TyOK.int (intFits_one _ _)) hn (by omega)
+
+/-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
+operand runs (`MR.condVoidRight`; it has no lowered result by `Typed1`,
+`condVoid_branch`). -/
+theorem ite_condVoid {Y : Typed1.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x n₂ ca ra n₃) (hy : LowR X y n₃ cb' rb n₄)
+    (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
+      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n (if b then ca else cb') none n₄ := by
+  refine ⟨.condL (ready_truth hr hv hb), ?_⟩
+  have h₃ := (lowR_temps hx).1
+  have h₄ := (lowR_temps hy).1
+  cases b
+  · have := condVoid_branch hsrc hvt false hy; subst this
+    exact .condVoidRight hvt (by omega) (Nat.le_refl _) (.src hy)
+  · have := condVoid_branch hsrc hvt true hx; subst this
+    exact .condVoidRight hvt hn (by omega) (.src hx)
+
+/-- **A `?:` with a value from its ready state**: C's `Red.condL`; the
+chosen operand runs and its result is copied into the node's temporary
+(`MR.condValRight`). -/
+theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
+    (hy : LowR X y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
+      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n
+        (if b then ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)] else cb' ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)])
+        (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
+  refine ⟨.condL (ready_truth hr hv hb), ?_⟩
+  have h₃ := (lowR_temps hx).1
+  have h₄ := (lowR_temps hy).1
+  cases b
+  · exact .condValRight hvt hn (by omega) (Nat.le_refl _) (.src hy)
+  · exact .condValRight hvt hn (by omega) h₄ (.src hx)
+
+end Ite
+
+/-! ### The typing facts of runtime expressions are kept by C's steps -/
+
+/-- A redex step keeps `TR`: the operands of an unfolded node are typed
+(`srcT_kids`), and so are the operands a sequenced operator evaluates
+later (`srcT_seqRest`). -/
+theorem red_TR {Y : Typed1.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TR Y r) : TR Y r' := by
+  cases h with
+  | @unfold n ty cat loc es _ hk =>
+    have hs := tr_src hr
+    exact .op ⟨cat, loc, hs⟩ fun k hk' => by
+      obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
+      exact .src (srcT_kids hs hk e he)
+  | logAndL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    split
+    · exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
+    · exact .val
+  | logOrL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    split
+    · exact .val
+    · exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
+  | @condL c t e _ _ _ _ b _ =>
+    obtain ⟨⟨c', l, hs⟩, -⟩ := tr_op hr
+    exact .seqd ⟨c', l, hs⟩ (.src (srcT_seqRest hs _ (by cases b <;> simp [Progress.seqRest])))
+  | commaL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
+  | localVar | globalVar | deref => exact .loc
+  | intConst | load | arrayDecay | funDecay | conv | unary | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
+
+/-- `TR` of an expression gives it of the redex at a position, and back
+for the expression with the redex replaced by one with `TR`. -/
+theorem plug_TR {Y : Typed1.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TR Y e) :
+    TR Y r ∧ (TR Y r' → TR Y e') := by
+  induction h with
+  | here => exact ⟨he, id⟩
+  | kid hk _ ih =>
+    cases he with
+    | op hn hkids =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' => .op hn fun x hx => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h'
+  | seqd _ ih =>
+    cases he with
+    | seqd hn hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
+
+/-- **C's redex steps keep `TR`.** -/
+theorem RStep.tr {Y : Typed1.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
+    TR Y k' := by
+  obtain ⟨r, r', hp, hr⟩ := h
+  obtain ⟨h₁, h₂⟩ := plug_TR hp hk
+  exact h₂ (red_TR hr h₁)
+
+theorem RStar.tr {Y : Typed1.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m') (hk : TR Y k) :
+    TR Y k' := by
+  induction h with
+  | refl => exact hk
+  | step hs _ ih => exact ih (RStep.tr hs hk)
+
+end
+
+end VerifiedCC.Proof.Lower

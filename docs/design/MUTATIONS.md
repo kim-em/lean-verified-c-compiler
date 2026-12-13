@@ -1317,6 +1317,25 @@ the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 | `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
 | `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |
 
+### Milestone 3, lane A8: `const` objects in `Lc`
+
+The C semantics allocates a `const` automatic object read-only
+(`localKind`) and writes its initial value by initialisation
+(`Mem.Initialise`, which a read-only object admits). `Lc` follows it: a
+slot declaration records whether its object may be modified
+(`SlotDecl.writable`, from `C.constObj`), `AllocSlots` allocates the
+block of that kind, parameters are initialised (`BindParams`), and the
+lowering emits an initialiser as an `init` instruction
+(`InstrStep.init`, `Mem.Initialise`), not a `store`. The memories of the
+two semantics therefore stay equal on `const` objects.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-slot-kind` | IR/Instr/Sem | AllocSlots: a slot is allocated writable whatever its declaration | IR/Lc/SemTests `lc_slot_readonly` | Proof/Lower/SimAlloc |
+| `lc-init-store` | IR/Instr/Sem | InstrStep.init: an initialisation is a store (undefined on a read-only object) | IR/Lc/SemTests `lc_init_const` | none |
+| `lower-slot-writable` | Compile/Lower | Lower.func: a `const` object's slot is declared writable | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeFunc, Proof/Lower/Total |
+| `lower-init-as-store` | Compile/Lower | Lower.initStep: an initialiser is lowered to a store | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeStmt |
+
 ### Milestone 3, lane A7: contracts do not see `Mem.extDefs`
 
 The precondition of a contract is given the memory with the definitions
@@ -1367,3 +1386,19 @@ cover (decision 12, `Target/Open.lean`).
 |---|---|---|---|---|
 | `open-footprint-red` | Target/Open | Open.footprint: the 16 bytes below the stack are not in the footprint | OpenTests `footprint_below_stack` | not measured |
 | `open-footprint-code` | Target/Open | Open.footprint: the `.text` hull is not in the footprint | OpenTests `footprint_code` | not measured |
+
+
+## Milestone 3, lane A15: the facts of the first slice
+
+`Lower.func` rejects a function returning a function pointer
+(`retFnPtr`), so that a lowered function's C result type lowers to its
+own (`RetsOK`). Every object of the startup memory has a positive size
+(C17 6.2.6.1p2): the environment's own static storage (`EnvStatic`) and
+its external objects (`InitBlock.objEnv`), and, by `Typed1`, the units'
+objects (C17 6.7.6.2p1: `int a[0]` is a constraint violation).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-ret-fnptr` | Compile/Lower | Lower.func: a function returning a function pointer is lowered | IR/Lc/LowerTests `lower_fnptr_ret` | Proof/Lower/Total, Proof/Lower/CodeFunc |
+| `c-env-static-size` | C/Program | EnvStatic: the environment's own static storage may have size 0 | C/SemTestsR1 `env_static_zero_size` | Proof/Lower/SliceFacts |
+| `typed1-global-size` | Frontend/Typed1 | Typed1.check: a global needs only a size, so `int a[0]` is accepted | IR/Lc/LowerTests `typed1_global_size` | Proof/Lower/SliceFacts |

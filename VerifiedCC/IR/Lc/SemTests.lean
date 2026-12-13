@@ -18,6 +18,7 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`),
+  `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_slot_readonly` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
@@ -144,6 +145,57 @@ theorem lc_store_load :
   · rfl
   · decide
 
+/-- A read-only (`const`) `int[4]`, block 0. -/
+def arrRO : Block := { arr with kind := .object false }
+
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1 }
+
+/-- The initialisation of a `const` object writes it (`InstrStep.init`,
+`Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
+has no step (`InstrStep.store`, `Mem.Store`: modifying a `const` object
+is undefined, C11 6.7.3p6). -/
+theorem lc_init_const :
+    InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ₁
+      (memRO.update 0 (Mem.setBytes arrRO 4 ((bytesOfInt 4 7).map .int))) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
+  have hal : Mem.Aligned memRO (.blk 0 4) 4 := by
+    intro pl hc
+    have := (hc.1 0 arrRO (by simp [memRO])).1
+    simp only [arrRO, arr] at this
+    simp only [Mem.locOf]
+    omega
+  refine ⟨.init (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
+    (.mk (blk := arrRO) (.blk (blk := arrRO) (by simp [memRO]) rfl rfl (by decide) hal) (by simp [memRO]) rfl), ?_⟩
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | store hp _ hs =>
+    simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+    cases hp
+    cases hs with
+    | mk hr hb hw _ =>
+      have : memRO.norm (.blk 0 4) = .blk 0 4 := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' =>
+        simp only [memRO, ite_true, Option.some.injEq] at hb' hb
+        subst hb'
+        subst hb
+        simp [arrRO, Block.isWritable] at hw
+
+/-- A slot declared read-only (`SlotDecl.writable`, from a `const`
+object) is allocated as a read-only object, as the C semantics'
+`localKind` allocates it. -/
+theorem lc_slot_readonly {σ' : Slots} {m' : Mem} {bs : List BlockId}
+    (h : AllocSlots [⟨0, 4, 4, false⟩] (fun _ => none) memArr [0] σ' m' bs) :
+    ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object false := by
+  cases h with
+  | cons hd _ h =>
+    cases h with
+    | nil =>
+      simp only [slotDecl, List.find?, beq_self_eq_true, Option.some.injEq] at hd
+      subst hd
+      exact ⟨_, _, rfl, rfl, rfl⟩
+
 /-! ### Control -/
 
 /-- Scope `[2]` inside a `block` inside scope `[1]` inside a `loop` inside
@@ -202,7 +254,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, true⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := ⟨params.map (·.2), none⟩, slots := [slot0], params,
