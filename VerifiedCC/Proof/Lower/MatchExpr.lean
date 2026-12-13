@@ -204,8 +204,8 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} : MR kp n cp (some ⟨.ptr, vp⟩) n₁ →
       MR ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
       MR (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (some ⟨.ptr, x⟩) n₃
-  | ptrAddTail {p i sz sub ty q f₁ j f₂ n vp code x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
-      PtrTail G ρ vp sz j sub code x → n ≤ n₃ → WritesIn n n₃ code → ReadsBelow n₃ x →
+  | ptrAddTail {p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
+      ReadsBelow n₀ vp → PtrTail G ρ vp sz j sub code x → n₀ ≤ n₃ → WritesIn n₀ n₃ code → ReadsBelow n₃ x →
       MR (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n code (some ⟨.ptr, x⟩) n₃
   | ptrDiff {a b sz ty ka kb n ca pa n₁ cb pb n₂} : MR ka n ca (some ⟨.ptr, pa⟩) n₁ →
       MR kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → styOf? X.T ty.ty = some .offset →
@@ -404,7 +404,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
   | _, _, _, _, _, .condValReady .., hc, _ => by cases hc
   | _, _, _, _, _, .logRight .., hc, _ | _, _, _, _, _, .condValRight .., hc, _ => by simp at hc
-  | _, _, _, _, _, .ptrAddTail _ _ ht _ _ _, hc, _ => by subst hc; cases ht
+  | _, _, _, _, _, .ptrAddTail _ _ _ ht _ _ _, hc, _ => by subst hc; cases ht
   | _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _ => by
     obtain ⟨-, h⟩ := nil_of_append_nil hc
     cases hx <;> cases h
@@ -462,7 +462,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     obtain ⟨h₆, h₇, h₈⟩ := ptrAddR_temps hx
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (h₇.mono (by omega) (by omega)), .some h₈⟩
-  | _, _, _, _, _, .ptrAddTail _ _ _ hn hw hx => ⟨hn, hw, .some hx⟩
+  | _, _, _, _, _, .ptrAddTail _ h₀ _ _ hn hw hx => ⟨by omega, hw.mono h₀ (Nat.le_refl _), .some hx⟩
   | _, _, _, _, _, .logAnd ha hc hb ht | _, _, _, _, _, .logOr ha hc hb ht => by
     obtain ⟨h₁, h₂, h₃⟩ := MR.bounds ha
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
