@@ -24,13 +24,15 @@ constrains the environment only where the back end needs it to:
   the units' objects stay where the layout put them whether or not their
   addresses were ever observed, so an environment object placed over one
   would be a second live object at its address;
-* every other access to mapped memory is allowed, and an access to
-  unmapped memory, or an allocation over unmapped memory, is impossible
-  (no step: the target lifting checks the mapping).
+* writing the units' read-only objects breaks it, as does reading or
+  writing unmapped memory;
+* every other access to mapped memory is allowed; an allocation over
+  unmapped memory is impossible (no step: the environment maps memory
+  before using it).
 
 Everything else the C semantics forbids the environment (touching
-unshared or dead objects, writing read-only ones, freeing what it did
-not allocate) is a contract violation on the block side only, which
+unshared or dead objects, writing read-only objects it owns, freeing
+what it did not allocate) is a contract violation on the block side only, which
 refinement permits (`Beh.Improves`).
 -/
 
@@ -77,30 +79,33 @@ def FrameMem (lo hi : Nat) (m m' : FMem) : Prop :=
   ∀ a, (lo ≤ a ∧ a < hi → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < hi) → m' a = m a)
 
 /-- The environment's operations, in order (`R`: reserved bytes; `O`:
-bytes the units own). A read sees the mapped byte, as left by the earlier
-writes; a write hits a mapped byte; an allocation covers mapped bytes;
-a free changes nothing in flat memory. -/
-inductive EnvOps (R O : Nat → Prop) : FMem → List C.EnvOp → FMem → Prop
-  | nil {m} : EnvOps R O m [] m
-  | read {m m' a v ops} : ¬ R a → m a = some v → EnvOps R O m ops m' → EnvOps R O m (.read a v :: ops) m'
-  | write {m m₁ m' a v ops} : ¬ R a → writeBytes m a [v] = some m₁ → EnvOps R O m₁ ops m' →
-      EnvOps R O m (.write a v :: ops) m'
-  | alloc {m m' a n ops} : (∀ i, i < n → ¬ O (a + i) ∧ (m (a + i)).isSome) → EnvOps R O m ops m' →
-      EnvOps R O m (.alloc a n :: ops) m'
-  | free {m m' a ops} : EnvOps R O m ops m' → EnvOps R O m (.free a :: ops) m'
+bytes the units own; `W`: bytes the environment may not write, the
+units' read-only objects). A read sees the mapped byte, as left by the
+earlier writes; a write hits a mapped, writable byte; an allocation
+covers mapped bytes; a free changes nothing in flat memory. -/
+inductive EnvOps (R O W : Nat → Prop) : FMem → List C.EnvOp → FMem → Prop
+  | nil {m} : EnvOps R O W m [] m
+  | read {m m' a v ops} : ¬ R a → m a = some v → EnvOps R O W m ops m' → EnvOps R O W m (.read a v :: ops) m'
+  | write {m m₁ m' a v ops} : ¬ R a → ¬ W a → writeBytes m a [v] = some m₁ → EnvOps R O W m₁ ops m' →
+      EnvOps R O W m (.write a v :: ops) m'
+  | alloc {m m' a n ops} : (∀ i, i < n → ¬ O (a + i) ∧ (m (a + i)).isSome) → EnvOps R O W m ops m' →
+      EnvOps R O W m (.alloc a n :: ops) m'
+  | free {m m' a ops} : EnvOps R O W m ops m' → EnvOps R O W m (.free a :: ops) m'
 
 /-- The environment's operations break its contract: the first
-operation that touches a reserved byte (a read or write), or allocates
-over the units' memory, comes after operations that were permitted. -/
-inductive EnvBadOps (R O : Nat → Prop) : FMem → List C.EnvOp → Prop
-  | readBad {m a v ops} : R a → EnvBadOps R O m (.read a v :: ops)
-  | read {m a v ops} : ¬ R a → m a = some v → EnvBadOps R O m ops → EnvBadOps R O m (.read a v :: ops)
-  | writeBad {m a v ops} : R a → EnvBadOps R O m (.write a v :: ops)
-  | write {m m₁ a v ops} : ¬ R a → writeBytes m a [v] = some m₁ → EnvBadOps R O m₁ ops →
-      EnvBadOps R O m (.write a v :: ops)
-  | allocBad {m a n ops} : (∃ i, i < n ∧ O (a + i)) → EnvBadOps R O m (.alloc a n :: ops)
-  | alloc {m a n ops} : (∀ i, i < n → ¬ O (a + i) ∧ (m (a + i)).isSome) → EnvBadOps R O m ops →
-      EnvBadOps R O m (.alloc a n :: ops)
-  | free {m a ops} : EnvBadOps R O m ops → EnvBadOps R O m (.free a :: ops)
+operation that reads a reserved or unmapped byte, writes a reserved,
+read-only or unmapped byte, or allocates over the units' memory, comes
+after operations that were permitted. (An allocation over unmapped
+memory is impossible: the environment maps memory before using it.) -/
+inductive EnvBadOps (R O W : Nat → Prop) : FMem → List C.EnvOp → Prop
+  | readBad {m a v ops} : R a ∨ m a = none → EnvBadOps R O W m (.read a v :: ops)
+  | read {m a v ops} : ¬ R a → m a = some v → EnvBadOps R O W m ops → EnvBadOps R O W m (.read a v :: ops)
+  | writeBad {m a v ops} : R a ∨ W a ∨ m a = none → EnvBadOps R O W m (.write a v :: ops)
+  | write {m m₁ a v ops} : ¬ R a → ¬ W a → writeBytes m a [v] = some m₁ → EnvBadOps R O W m₁ ops →
+      EnvBadOps R O W m (.write a v :: ops)
+  | allocBad {m a n ops} : (∃ i, i < n ∧ O (a + i)) → EnvBadOps R O W m (.alloc a n :: ops)
+  | alloc {m a n ops} : (∀ i, i < n → ¬ O (a + i) ∧ (m (a + i)).isSome) → EnvBadOps R O W m ops →
+      EnvBadOps R O W m (.alloc a n :: ops)
+  | free {m a ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.free a :: ops)
 
 end VerifiedCC.Bridge.Flat
