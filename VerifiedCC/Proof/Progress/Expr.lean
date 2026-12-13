@@ -1,0 +1,210 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Inv
+
+/-!
+# Progress and preservation for expressions
+
+* `Red` keeps the expression invariant (`red_GR`, `red_holes`,
+  `red_notLv`) and the memory invariant (`red_pres`);
+* `Plug` composes them (`plug_GR`, `plug_notLv`);
+* a full expression that is not yet a value has a redex with a `Red`
+  step, a redex of the slice (undefined if it has no step), or a call
+  with its operands evaluated (`decomp`), so its state has a step
+  (`expr_step`).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+
+variable {L : Linked} {a : Act}
+
+/-! ### `Red` keeps the invariant -/
+
+theorem holesL_map_src : ∀ es : List Ast.Expr, holesL (es.map RExpr.src) = 0
+  | [] => rfl
+  | e :: es => by simp only [List.map_cons, holesL, RExpr.holes, holesL_map_src es]
+
+theorem notLv_op_of_src {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {ks : List RExpr}
+    (h : NotLv (.src (.mk n ty c l))) : NotLv (.op n ty ks) := by
+  cases n <;> simp_all [NotLv]
+
+theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : GR L a r) : GR L a r' := by
+  cases h with
+  | unfold hk =>
+    cases hr with
+    | src he =>
+      cases he with
+      | localVar => simp [kidsOf] at hk
+      | globalVar => simp [kidsOf] at hk
+      | intConst => simp [kidsOf] at hk
+      | node hk' hn hes hseq =>
+        rw [hk] at hk'; cases hk'
+        exact .op hn hseq fun k hk => by
+          obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
+          exact .src (hes e he)
+  | logAndL =>
+    cases hr with
+    | op _ hseq _ =>
+      split
+      · exact .seqd (.src (hseq _ (by simp [seqRest])))
+      · exact .val
+  | logOrL =>
+    cases hr with
+    | op _ hseq _ =>
+      split
+      · exact .val
+      · exact .seqd (.src (hseq _ (by simp [seqRest])))
+  | @condL c t e _ _ _ _ b _ =>
+    cases hr with
+    | op _ hseq _ => exact .seqd (.src (hseq _ (by cases b <;> simp [seqRest])))
+  | commaL =>
+    cases hr with
+    | op _ hseq _ => exact .seqd (.src (hseq _ (by simp [seqRest])))
+  | localVar => exact .loc
+  | globalVar => exact .loc
+  | deref => exact .loc
+  | intConst | load | arrayDecay | funDecay | conv | unary | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
+
+theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
+  cases h with
+  | unfold => simp only [RExpr.holes, holesL_map_src]
+  | logAndL => split <;> rfl
+  | logOrL => split <;> rfl
+  | _ => rfl
+
+theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hr : NotLv r) : NotLv r' := by
+  cases h with
+  | localVar => simp [NotLv] at hr
+  | globalVar => simp [NotLv] at hr
+  | deref => simp [NotLv] at hr
+  | unfold => exact notLv_op_of_src hr
+  | logAndL => split <;> trivial
+  | logOrL => split <;> trivial
+  | _ => trivial
+
+theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : Pres m m' := by
+  cases h with
+  | load _ _ hl => exact load_pres hl
+  | conv hc => exact conv_pres hc
+  | ptrEq _ _ he => exact observe_pres he
+  | ptrRel _ _ hs => exact sameObj_pres hs
+  | ptrAdd => exact commitAdd_pres _ _ _
+  | ptrDiff _ hs => exact sameObj_pres hs
+  | assign _ _ _ hs => exact store_pres hs
+  | compound _ _ _ hl hc₁ _ _ hc₂ hs =>
+    exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
+  | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
+  | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | _ => exact Pres.refl _
+
+/-! ### `Plug` -/
+
+theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
+  induction h with
+  | here => exact ⟨he, id⟩
+  | kid hk _ ih =>
+    cases he with
+    | op hn hseq hkids =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' => .op hn hseq fun x hx => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h'
+  | seqd _ ih =>
+    cases he with
+    | seqd hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
+
+theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
+    NotLv e' := by
+  cases h with
+  | here => exact hr he
+  | @kid n => cases n <;> simp_all [NotLv]
+  | seqd => trivial
+
+/-! ### Progress -/
+
+/-- What a full expression that is not a value can do next. -/
+def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
+  (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
+    ∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ ∀ k ∈ kids, k.done.isSome
+
+theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
+  | [], _, _, hk => by cases hk
+  | k :: ks, h, x, hx => by
+    simp only [holesL] at h
+    rcases List.mem_cons.1 hx with rfl | hx
+    · omega
+    · exact holesL_zero (by omega) x hx
+
+theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a⟩ (.src e) m r'' m' := by
+  cases h with
+  | localVar hx => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hx; exact ⟨_, _, .localVar hb⟩
+  | globalVar hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .globalVar hb⟩
+  | intConst => exact ⟨_, _, .intConst⟩
+  | node hk => exact ⟨_, _, .unfold hk⟩
+
+/-- **Decomposition**: a full expression that is not a value has a
+position (`Plug`) with a redex that can step, is of the slice, or is a
+call with its operands evaluated. -/
+theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    ∃ r, (∀ r', ∃ e', Plug e r r' e') ∧ Next L a m r := by
+  induction he with
+  | src h => exact ⟨_, fun _ => ⟨_, .here⟩, .inl (ge_red h)⟩
+  | val => cases hd
+  | loc => cases hd
+  | hole => simp [RExpr.holes] at hh
+  | @op n ty kids hn _ _ ih =>
+    have hz := holesL_zero (by simpa [RExpr.holes] using hh)
+    by_cases hall : ∀ k ∈ kids, k.done.isSome
+    · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
+      rcases hn with hn | ⟨f, args, fty, rfl⟩
+      · exact .inr (.inl ⟨hall, hn⟩)
+      · exact .inr (.inr ⟨f, args, fty, ty, kids, rfl, hall⟩)
+    · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
+        apply Classical.byContradiction; intro hne; apply hall; intro k hk
+        obtain ⟨i, hi⟩ := List.getElem?_of_mem hk
+        cases hkd : k.done with
+        | none => exact absurd ⟨i, k, hi, hkd⟩ hne
+        | some _ => rfl
+      obtain ⟨i, k, hi, hkd⟩ := this
+      have hmem := List.mem_of_getElem? hi
+      obtain ⟨r, hr, hn'⟩ := ih k hmem (hz k hmem) hkd
+      exact ⟨r, fun r' => by obtain ⟨k', hk'⟩ := hr r'; exact ⟨_, .kid hi hk'⟩, hn'⟩
+  | @seqd n ty fp r _ ih =>
+    cases hrd : r.done with
+    | none =>
+      obtain ⟨r₀, hr, hn'⟩ := ih (by simpa [RExpr.holes] using hh) hrd
+      exact ⟨r₀, fun r' => by obtain ⟨e', h'⟩ := hr r'; exact ⟨_, .seqd h'⟩, hn'⟩
+    | some _ => exact ⟨_, fun _ => ⟨_, .here⟩, .inr (.inl (by simp [RedInSlice, hrd]))⟩
+
+/-- **Progress of a full expression**: one that is not a value steps. -/
+theorem expr_step (E : EnvSpec) {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem}
+    (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    ∃ l s', Step L E (.expr e c k a stk m) l s' := by
+  obtain ⟨r, hr, hn⟩ := decomp m he hh hd
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, hall⟩
+  · obtain ⟨e', hp⟩ := hr r''
+    exact ⟨_, _, .exprStep hp hred⟩
+  · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
+    · obtain ⟨r'', m', hred⟩ := hred
+      obtain ⟨e', hp⟩ := hr r''
+      exact ⟨_, _, .exprStep hp hred⟩
+    · obtain ⟨e', hp⟩ := hr r
+      exact ⟨_, _, .exprUB hp hin hred⟩
+  · by_cases hc : ∃ l s, CallStep L E e c k a stk m l s
+    · obtain ⟨l, s, hc⟩ := hc
+      exact ⟨_, _, .call hc⟩
+    · obtain ⟨e', hp⟩ := hr (.hole [])
+      exact ⟨_, _, .callUB hp hall hc⟩
+
+end VerifiedCC.Proof.Progress

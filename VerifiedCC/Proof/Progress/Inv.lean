@@ -121,9 +121,11 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
 
 /-! ### Activations, frames and scopes -/
 
-/-- Every local the activation binds has a block of its type's size. -/
-def ActOK (L : Linked) (a : Act) (m : Mem) : Prop :=
-  ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
+/-- The objects of the activation's function have sizes, and every local
+the activation binds has a block of its type's size. -/
+structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
+  sizes : ∀ v ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList, (sizeOf L.target v.type.ty).isSome
+  bound : ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
     sizeOf L.target lv.type.ty = some blk.size
 
 /-- A suspended full expression, with one call hole. -/
