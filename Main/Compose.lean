@@ -265,18 +265,12 @@ structure Chain where
   /-- `Linearise.ok` (lane B3, `Proof/Linearise/Corresp.lean` on
   m3-laneB3): a well-formed `Lc` unit linearises to a `Cfg.Ok` unit. -/
   cfg_ok : ∀ q, Lc.Ok q → CfgOk (linearise q)
-  /-- `Bridge.correct` (lane C, `Bridge.Correct`). Its premises are those
-  of `Bridge.Correct` only: the open semantic gaps lane C2's
-  `Bridge.correct` still takes are closed by the semantics (PR 10's fourth
-  review and lane D2), and go when lane C3 ports to it:
-  `CallInNamesUnambiguous` (a call in names an address,
-  `C.CallInTarget`), `IdleAllowed` (forbidden silent divergence is the
-  violation `C.Step.envIdleBad`), `EnvAllocOwnedBad` (an environment
-  allocation over a live revealed block of the units is a violation,
-  `C.Mem.ValidAddr`, C test `env_alloc_over_unit_bad`) and
-  `TermStep.RetNoneVoid` (lane D2: the flat and `Mx` semantics leave a
-  missing return value arbitrary). -/
-  bridge_correct : ∀ gs E FL m₀ f₀, WF FL gs → InitRel gs FL m₀ f₀ → Bridge.ProgOk gs → SymsUnique gs →
+  /-- `Bridge.correct` (lane C, `Bridge.Correct`, m3-laneC4 with no gap
+  premise): its premises are those of `Bridge.Correct`, among them
+  `Bridge.ImageAreaOK` (the environment's image area, `C.EnvSpec.imageArea`,
+  covers the memory the bridge owns under the layout: `image_area`). -/
+  bridge_correct : ∀ gs E FL m₀ f₀, WF FL gs → InitRel gs FL m₀ f₀ → Bridge.ImageAreaOK gs E FL →
+    Bridge.ProgOk gs → SymsUnique gs →
     FreshAllocs gs E m₀ → Refines (flatLts gs FL) (flatInit FL f₀) (cfgLts gs E) (cfgInit m₀)
   /-- The discharge of `FuncSymsUnique` (owed: from `C.Linked.WF` and
   `Typed1`'s distinct symbols, with the unit-qualified symbols of static
@@ -326,6 +320,20 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     WF (layout L objs st) (lcs.map linearise)
+  /-- **The image's area** (lane C4, named, not discharged): the area
+  `E.imageArea` of the environment's specification covers the memory the
+  bridge owns under the layout emission gives the linked image (its
+  stack and the 16 bytes below it, the units' symbols). `E` is any
+  environment in the statements, whose `imageArea` defaults to empty, so
+  this does not follow from the link: the statements are to restrict
+  `E` to environments that set the loaded image aside (a change of the
+  trusted statements, for the human), or the image's area is to be
+  named by the link model. -/
+  image_area : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ (E : C.EnvSpec),
+    Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+    (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    Bridge.ImageAreaOK (lcs.map linearise) E (layout L objs st)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -351,7 +359,8 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
       (emit_of_pipeline hp).2 hb hf hl hld
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
-      (c.bridge_correct _ E _ _ _ hWF hrel (progOk_of_pipeline hp) (c.syms_unique units lcs objs hp hwf)
+      (c.bridge_correct _ E _ _ _ hWF hrel
+        (c.image_area units lcs objs bases foreign envRet L st s₀ E hp hb hf hl hwf hld) (progOk_of_pipeline hp) (c.syms_unique units lcs objs hp hwf)
         (c.fresh_allocs lcs E m₀ hp.2.2.2.2.1)).trans <|
       (c.linearise_correct lcs E m₀ hp.2.2.2.2.1).trans
         (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
