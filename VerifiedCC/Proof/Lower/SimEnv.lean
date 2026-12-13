@@ -1,0 +1,477 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.Rel
+import VerifiedCC.Proof.CStep.Placed
+
+/-!
+# Step lemmas: the environment
+
+The steps of `Lc` while the environment has control (`Lc.State.wait`),
+against the C semantics' steps, in the terms of the overall relation
+(`Rel.lean`): for each, C takes the step with the same label, to a state
+that matches with the invariants, or to undefined behaviour or a
+contract violation (`Matched`).
+
+* `envIdle_step`, `envIdleBad_step`, `envStep_step`, `exit_step`,
+  `abort_step`: the same contract decisions (the stacks' pending calls
+  are related, `StkR.contractOK`), the same operations on memories equal
+  but for `extDefs` (`EnvOps.ext`);
+* `envBad_step`: every contract violation of the environment in `Lc` is
+  one in C (`envViolation_lc`);
+* `extRet_step`: the innermost external call returns; C reads the ABI
+  value at the call's C result type as `Lc` reads it at the lowered one
+  (`ofAbiRet_lc`), and fills the suspended expression's hole with it.
+  How the suspended expression then matches is the expression match's
+  (`ResumesExt`, a hypothesis on `EMatch`);
+* `callIn_step`, `callInUB_step`: the environment calls a function by
+  its address; the function block is the C definition's, whose lowering
+  `Lc` runs (`funDefIn_of_funcIn`); C reads the arguments as `Lc` does,
+  and binds the parameters as `Lc` does (`actR_entry`). What this needs of
+  each definition of the units (`DefOK`: not variadic, its parameters'
+  ABI types lowered alike, bound as the lowering binds them, of positive
+  sizes) are facts of the first slice, a hypothesis here (`DefsOK`).
+
+`wait_step` collects them: every step of a matching `Lc` state in which
+the environment has control is matched.
+
+The invariants of C's resulting state: `Progress.SInv` by its
+preservation (`SInv.step`); `ObjPos` by the operations' (`objPos_envOps`,
+`objPos_ofAbi`, `objPos_bindParams`, below).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+/-! ### Live objects keep positive sizes -/
+
+section
+open VerifiedCC.C
+
+theorem objPos_update {m : Mem} (hp : ObjPos m) {b : BlockId} {blk : Block}
+    (h : blk.alive = true → blk.isObject = true → 0 < blk.size) : ObjPos (m.update b blk) := by
+  intro b' blk' hb' hal hob
+  rw [update_blocks] at hb'
+  split at hb'
+  · cases hb'; exact h hal hob
+  · exact hp _ _ hb' hal hob
+
+theorem objPos_expose {m m' : Mem} {b a} (h : Expose m b m' a) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | @mk m₁ blk _ hr hb =>
+    have hp₁ := objPos_reveal hr hp
+    exact objPos_update hp₁ fun hal hob => hp₁ _ blk hb hal hob
+
+theorem objPos_share {m m' : Mem} {b a} (h : Share m b m' a) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | @mk m₁ blk _ hr hb =>
+    have hp₁ := objPos_reveal hr hp
+    exact objPos_update hp₁ fun hal hob => hp₁ _ blk hb hal hob
+
+theorem objPos_ptrToInt {m m' : Mem} {p v} (h : PtrToInt m p m' v) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | blk _ _ h => exact objPos_expose h hp
+  | addr => exact hp
+  | amb h => exact objPos_expose h hp
+
+theorem objPos_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | nil => exact hp
+  | fragLive _ h _ ih => exact ih (objPos_ptrToInt h hp)
+  | fragDead _ _ ih => exact ih hp
+  | other _ _ ih => exact ih hp
+
+theorem objPos_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | done => exact hp
+  | step h _ ih =>
+    cases h with
+    | mk _ _ _ h => exact ih (objPos_share h hp)
+
+theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) : ObjPos m' := by
+  obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
+  exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
+
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al k o} (hn : 0 < n) : ObjPos (m.alloc n al k o).1 := by
+  intro b blk hb hal hob
+  rw [alloc_blocks] at hb
+  split at hb
+  · cases hb; exact hn
+  · exact hp _ _ hb hal hob
+
+theorem objPos_free {m : Mem} (hp : ObjPos m) {b blk} : ObjPos (m.free b blk) := by
+  intro b' blk' hb' hal hob
+  rw [free_blocks] at hb'
+  split at hb'
+  · cases hb'; cases hal
+  · exact hp _ _ hb' hal hob
+
+/-- **The environment's operations** keep live objects of positive size. -/
+theorem objPos_envOps {m m' : Mem} {ops} (h : EnvOps m ops m') (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | nil => exact hp
+  | read h _ ih => exact ih (objPos_readOK h hp)
+  | @write m _ _ _ _ b blk _ h1 _ _ ih =>
+    exact ih (objPos_update hp fun hal hob => hp _ blk h1.1 hal hob)
+  | @alloc m _ _ n _ blk hn hb _ _ ih =>
+    refine ih (objPos_update (objPos_alloc hp hn) fun _ _ => ?_)
+    rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb; exact hn
+  | free _ _ _ _ _ ih => exact ih (objPos_free hp)
+  | output _ ih => exact ih hp
+  | input _ ih => exact ih hp
+
+theorem objPos_ofAbi {T : Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | int => exact hp
+  | bool => exact hp
+  | ptr => exact hp
+  | funPtr => exact hp
+
+theorem objPos_ofAbiList {T : Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) (hp : ObjPos m) :
+    ObjPos m' := by
+  induction h with
+  | nil => exact hp
+  | cons h _ ih => exact ih (objPos_ofAbi h hp)
+
+theorem objPos_ofAbiRet {L : Linked} {m m' : Mem} {t r v} (h : OfAbiRet L m t r m' v) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | void => exact hp
+  | val h => exact objPos_ofAbi h hp
+
+theorem objPos_initialise {m m' : Mem} {c al p v b off} (h : m.Initialise c al p v b off m') (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h with
+  | @mk blk _ _ hb _ =>
+    have hp₁ : ObjPos (m.commit p true) := fun b blk h => hp b blk (by rwa [commit_blocks] at h)
+    exact objPos_update hp₁ fun hal hob => hp _ blk hb hal hob
+
+/-- Binding parameters of positive sizes. -/
+theorem objPos_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
+    (h : BindParams L a m ps vs a' m' bs) (hpos : ∀ p ∈ ps, ∀ n, sizeOf L.target p.var.type.ty = some n → 0 < n)
+    (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | nil => exact hp
+  | cons hsz _ _ hin _ ih =>
+    exact ih (fun p hp' => hpos p (by simp [hp'])) (objPos_initialise hin (objPos_alloc hp (hpos _ (by simp) _ hsz)))
+
+end
+
+/-! ### Hypotheses -/
+
+/-- What the environment's calls need of a definition of the units and
+its lowering (facts of the first slice): it is not variadic, the ABI
+types of its parameters (as the caller passes them) lower to the lowered
+parameters' types, its parameters are bound as the lowering binds them,
+and have positive sizes. -/
+structure DefOK (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
+  variadic : d.type.variadic = false
+  abi : Pw (AbiTyR Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
+  entry : EntryOK Target.x86_64_linux P d body fn
+  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
+
+/-- Every definition of the units is `DefOK` with its lowering. -/
+def DefsOK (ps : List Program) : Prop :=
+  ∀ u sym P d body fn, ps[u]? = some P → (srcL ps).funDefIn u sym = some (d, body) →
+    Lower.func Target.x86_64_linux P d body = .ok fn → DefOK P d body fn
+
+/-- The value an external call returns, at the lowered result type: no
+value for a `void` call, a value of the type otherwise. -/
+def RetVal : Option Sty → C.Val → Prop
+  | none, v => v = .void
+  | some t, v => TyOK t v
+
+theorem retVal_ofAbiRet {m m' : C.Mem} {t r v} (h : Cfg.OfAbiRet m t r m' v) : RetVal t v := by
+  cases h with
+  | void => rfl
+  | val h =>
+    cases h with
+    | int => exact fun _ h => by cases h
+    | ptr => exact fun _ h => by cases h
+
+/-- What the overall relation needs of the expression match at the
+return of an external call: a suspended expression, its hole filled
+with a value of the call's lowered result type, matches the code still
+to run with that value in the call's destination. -/
+def ResumesExt (EM : EMatch) : Prop :=
+  ∀ X e c a dst code a' rt' fp e' v m, EM.susp X e c a dst code a' →
+    C.Plug e (.hole fp) (.val v fp.settle) e' → RetVal rt' v → EM.cur X e' c a m code (a'.setDst dst v)
+
+/-! ### The step lemmas -/
+
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+theorem _root_.VerifiedCC.C.Mem.MemEq.envOps {mC mL mL₁ : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvOps ops mL₁) :
+    mC.EnvOps ops (mL₁.withExt mC.extDefs) := by
+  rw [hm.eq_withExt]; exact h.ext _
+
+theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {mC mL : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvBadOps ops) : mC.EnvBadOps ops := by
+  rw [hm.eq_withExt]; exact h.ext _
+
+theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
+
+/-- The invariants after a C step, given the positive sizes of its
+memory's live objects. -/
+theorem Inv.step (hU : Progress.Units (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
+    (hinv : Inv ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) : Inv ps s' :=
+  ⟨Progress.SInv.step hU hst hinv.1, hpos⟩
+
+theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : Inv ps (.wait stk m)) :
+    Progress.MemOK (srcL ps) m [] stk := hinv.1
+
+theorem wait_objPos {stk : List C.Frame} {m : C.Mem} (hinv : Inv ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
+
+theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
+    (hf : SuspR EM ps us e c k a dst K a') (hr : RetTyR Target.x86_64_linux rt rt') (hs : StkR EM ps us stk stk')
+    (ev : C.Event) :
+    StkR EM ps us (.pending f args (hist ++ [ev]) rt e c k a :: stk) (.pending f args (hist ++ [ev]) rt' dst K a' :: stk') :=
+  .cons (.pending hf hr) hs
+
+/-! ### Contract violations -/
+
+theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyR Target.x86_64_linux rt rt')
+    {r v} (h : C.OfAbiRet (srcL ps) (m₁.withExt d) rt.ty r m₂ v) : Cfg.OfAbiRet m₁ rt' r (m₂.withExt m₁.extDefs) v := by
+  have := (ofAbiRet_c hr h).ext m₁.extDefs
+  simpa using this
+
+/-- **Contract violations.** Every contract violation of the environment
+in `Lc` is one in C. -/
+theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk' mC mL}
+    (hs : StkR EM ps us stk stk') (hm : MemEq mC mL) {ev}
+    (h : Lc.EnvViolation us E log stk' mL ev) : C.EnvViolation (srcL ps) E log stk mC ev := by
+  cases ev with
+  | extRet r ops =>
+    unfold C.EnvViolation
+    rcases h with hb | ⟨m₁, hops, hnp | hc | ⟨f, args, hist, rt', dst, K, a', stk₀, rfl, hno⟩⟩
+    · exact .inl (hm.envBadOps hb)
+    · exact .inr ⟨_, hm.envOps hops, .inl (hs.notPending hnp)⟩
+    · exact .inr ⟨_, hm.envOps hops, .inr (.inl fun h => hc ((hs.contractOK _).2 h))⟩
+    · obtain ⟨rt, e, c, k, a, stk₁, rfl, _, hr, _⟩ := hs.pending
+      refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨f, args, hist, rt, e, c, k, a, stk₁, rfl, ?_⟩)⟩
+      rintro ⟨m₂, v, hv⟩
+      exact hno ⟨_, v, lc_ofAbiRet_back hr hv⟩
+  | callIn f args ops =>
+    unfold C.EnvViolation
+    rcases h with hb | ⟨m₁, hops, hc | hno | ⟨u, fn, ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩, hno⟩⟩
+    · exact .inl (hm.envBadOps hb)
+    · exact .inr ⟨_, hm.envOps hops, .inl fun h => hc ((hs.contractOK _).2 h)⟩
+    · refine .inr ⟨_, hm.envOps hops, .inr (.inl ?_)⟩
+      rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, -⟩
+      obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefIn hl hdef
+      exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn⟩
+    · obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
+      have hok := hD u sym P d body fn hP hdef hf
+      refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨u, d, body,
+        ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, ?_⟩)⟩
+      rintro ⟨m₂, vs, hv⟩
+      exact hno ⟨_, vs, by simpa using (ofAbiList_c hok.abi hv).ext m₁.extDefs⟩
+  | exit st ops =>
+    unfold C.EnvViolation
+    rcases h with hb | ⟨m₁, hops, hc⟩
+    · exact .inl (hm.envBadOps hb)
+    · exact .inr ⟨_, hm.envOps hops, fun h => hc ((hs.contractOK _).2 h)⟩
+  | abort ops =>
+    unfold C.EnvViolation
+    rcases h with hb | ⟨m₁, hops, hc⟩
+    · exact .inl (hm.envBadOps hb)
+    · exact .inr ⟨_, hm.envOps hops, fun h => hc ((hs.contractOK _).2 h)⟩
+  | envStep ops =>
+    unfold C.EnvViolation
+    rcases h with hb | ⟨m₁, hops, hnp | hc⟩
+    · exact .inl (hm.envBadOps hb)
+    · exact .inr ⟨_, hm.envOps hops, .inl (hs.notPending hnp)⟩
+    · exact .inr ⟨_, hm.envOps hops, .inr fun h => hc ((hs.contractOK _).2 h)⟩
+  | extCall => cases h
+  | retOut => cases h
+
+/-! ### The steps -/
+
+/-- The environment broke its contract. -/
+theorem envBad_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {i stk m stk' m' ev}
+    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (h : Lc.EnvViolation us E log stk' m' ev) :
+    Matched EM ps us E log (.wait stk m) (some ev) .envWrong := by
+  cases hms with
+  | wait hs hm => exact ⟨_, .envBad (envViolation_lc hl hD hs hm h), .inr (.inl rfl)⟩
+
+/-- The environment computes silently, as the call's contract allows, or
+not. -/
+theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
+    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+    (hd : (E.contract f).diverge log args hist) :
+    Matched EM ps us E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
+  cases hms with
+  | wait hs hm =>
+    obtain ⟨rt₀, e, c, k, a, stk₀, rfl, -, -, -⟩ := hs.pending
+    exact ⟨_, .envIdle hd, .inr (.inr ⟨i, .wait hs hm, hinv⟩)⟩
+
+theorem envIdleBad_step {i stk m stk' m' f args hist rt dst K a'}
+    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
+    (hd : ¬ (E.contract f).diverge log args hist) :
+    Matched EM ps us E log (.wait stk m) none .envWrong := by
+  cases hms with
+  | wait hs hm =>
+    obtain ⟨rt₀, e, c, k, a, stk₀, rfl, -, -, -⟩ := hs.pending
+    exact ⟨_, .envIdleBad hd, .inr (.inl rfl)⟩
+
+/-- The environment makes operations during a call, as its contract
+allows. -/
+theorem envStep_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' f args hist rt dst K a' ops m₁}
+    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
+    (hinv : Inv ps (.wait stk m)) (ha : (E.contract f).allowed log args hist (.envStep ops)) (hops : m'.EnvOps ops m₁) :
+    Matched EM ps us E log (.wait stk m) (some (.envStep ops))
+      (.wait (.pending f args (hist ++ [.envStep ops]) rt dst K a' :: stk') m₁) := by
+  cases hms with
+  | wait hs hm =>
+    obtain ⟨rt₀, e, c, k, a, stk₀, rfl, hf, hr, hs₀⟩ := hs.pending
+    have hst := C.Step.envStep (L := srcL ps) (E := E) (log := log) (rt := rt₀) (e := e) (c := c) (k := k) (a := a)
+      (stk := stk₀) ha (hm.envOps hops)
+    refine ⟨_, hst, .inr (.inr ⟨0, .wait (.cons (.pending hf hr) hs₀) (memEq_withExt _ _), ?_⟩)⟩
+    exact Inv.step hU hst hinv fun m₂ h₂ => by
+      cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv)
+
+/-- The environment terminates the process. -/
+theorem exit_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' st ops m₁}
+    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+    (hc : Lc.ContractOK E log stk' (.exit st ops)) (hops : m'.EnvOps ops m₁) :
+    Matched EM ps us E log (.wait stk m) (some (.exit st ops)) .halted := by
+  cases hms with
+  | wait hs hm =>
+    have hst := C.Step.exit (L := srcL ps) ((hs.contractOK _).1 hc) (hm.envOps hops)
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, Inv.step hU hst hinv fun _ h => by cases h⟩)⟩
+
+theorem abort_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' ops m₁}
+    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+    (hc : Lc.ContractOK E log stk' (.abort ops)) (hops : m'.EnvOps ops m₁) :
+    Matched EM ps us E log (.wait stk m) (some (.abort ops)) .halted := by
+  cases hms with
+  | wait hs hm =>
+    have hst := C.Step.abort (L := srcL ps) ((hs.contractOK _).1 hc) (hm.envOps hops)
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, Inv.step hU hst hinv fun _ h => by cases h⟩)⟩
+
+/-- A suspended frame of the progress invariant has its call hole. -/
+theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
+    (h : Progress.MemOK L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+  obtain ⟨-, -, hf⟩ := h
+  obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
+  exact hole_plug e (by omega)
+
+/-- **The innermost external call returns.** C reads the result at the
+call's C type as `Lc` reads it at the lowered one, and fills the
+suspended expression's hole; the expression match resumes
+(`ResumesExt`). -/
+theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
+    {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
+    (hms : MS EM ps us i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
+    (hinv : Inv ps (.wait stk m)) (ha : (E.contract f).allowed log args hist (.extRet r ops))
+    (hops : m'.EnvOps ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) :
+    Matched EM ps us E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
+  cases hms with
+  | wait hs hm =>
+    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, code, L, B, hA, hX, hsusp, hk, hK⟩, hr, hs₀⟩ := hs.pending
+    obtain ⟨fp, hplug⟩ := pending_hole (wait_memOK hinv)
+    obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
+    have hops' := hm.envOps hops
+    have hv' : C.OfAbiRet (srcL ps) (m₁.withExt m.extDefs) rt.ty r (m₂.withExt m.extDefs) v :=
+      ofAbiRet_lc hr (hv.ext _)
+    have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' hv' hpl
+    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX
+      (hres X e c a dst code a' rt' fp e' v _ hsusp hpl (retVal_ofAbiRet hv)) hk ?_ (Nat.le_refl _) hs₀ (memEq_withExt _ _), ?_⟩)⟩
+    · simp [cfg, flatS, hK]
+    · exact Inv.step hU hst hinv fun m₃ h₃ => by
+        cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
+
+/-- The arguments of a call read from the ABI need no conversion at
+entry. -/
+theorem entryIds {T : Target} {slotOf decls} :
+    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T slotOf decls) params lps →
+      ∀ {m m' : C.Mem} {as vs}, C.OfAbiList T m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
+  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
+  | p :: _, _ :: _, .cons hp hps, _, _, _, _, h => by
+    cases h with
+    | cons h1 h2 =>
+      refine .cons ?_ (entryIds hps h2)
+      have := entryVal_ofAbi h1
+      unfold EntryId; rw [← hp.2.1]; exact this
+
+/-- The function the environment calls, by its address: the C
+definition of its block, whose lowering `Lc` runs. -/
+theorem callInTarget_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+    {f u fn} (h : Lc.CallInTarget us mL f u fn) :
+    ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
+      Lower.func Target.x86_64_linux P d body = .ok fn ∧ DefOK P d body fn := by
+  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩ := h
+  obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
+  have hok := hD u sym P d body fn hP hdef hf
+  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hf, hok⟩
+
+/-- **The environment calls a function.** C calls the same one, reads
+the arguments as `Lc` does and binds the parameters as `Lc` does; the
+activations, and the function bodies with their continuations, match. -/
+theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
+    {i stk m stk' m' f args ops u fn m₁ m₂ vs σ' m₃ bs}
+    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+    (hc : Lc.ContractOK E log stk' (.callIn f args ops)) (ht : Lc.CallInTarget us m' f u fn)
+    (hops : m'.EnvOps ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+    (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
+    Matched EM ps us E log (.wait stk m) (some (.callIn f args ops))
+      (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops)) m₃) := by
+  cases hms with
+  | wait hs hm =>
+    obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
+    have hops' := hm.envOps hops
+    have hv' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+        (m₂.withExt m.extDefs) vs := by
+      have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+    obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
+    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' hops' hv' hb'
+    obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
+    refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
+      (by rw [hbody]) (.run hS (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat])) (Nat.le_refl _)
+      (hs.recordEv _) (memEq_withExt _ _), ?_⟩)⟩
+    exact Inv.step hU hst hinv fun m₄ h₄ => by
+      cases h₄
+      exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))
+
+/-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
+C either. -/
+theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
+    {i stk m stk' m' f args ops u fn m₁ m₂ vs}
+    (hms : MS EM ps us i (.wait stk' m') (.wait stk m))
+    (hc : Lc.ContractOK E log stk' (.callIn f args ops)) (ht : Lc.CallInTarget us m' f u fn)
+    (hops : m'.EnvOps ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
+    Matched EM ps us E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+  cases hms with
+  | wait hs hm =>
+    obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
+    have hops' := hm.envOps hops
+    have hv' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+        (m₂.withExt m.extDefs) vs := by
+      have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv' ?_, .inl rfl⟩
+    rintro ⟨a', m₃, bs, hb⟩
+    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb hok.entry.params (entryIds hok.entry.params hv')
+    exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
+
+/-- **The environment's steps.** Every step of a matching `Lc` state in
+which the environment has control is matched. -/
+theorem wait_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
+    (hres : ResumesExt EM) {i stk m stk' m' l t'}
+    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+    (h : Lc.Step us E log (.wait stk' m') l t') : Matched EM ps us E log (.wait stk m) l t' := by
+  cases h with
+  | extRet ha hops hv => exact extRet_step hU hres hms hinv ha hops hv
+  | callIn hc ht hops hv hb => exact callIn_step hU hl hD hms hinv hc ht hops hv hb
+  | callInUB hc ht hops hv hno => exact callInUB_step hl hD hms hc ht hops hv hno
+  | exit_ hc hops => exact exit_step hU hms hinv hc hops
+  | abort hc hops => exact abort_step hU hms hinv hc hops
+  | envIdle hd => exact envIdle_step hms hinv hd
+  | envIdleBad hd => exact envIdleBad_step hms hd
+  | envStep ha hops => exact envStep_step hU hms hinv ha hops
+  | envBad hv => exact envBad_step hl hD hms hv
+
+end VerifiedCC.Proof.Lower

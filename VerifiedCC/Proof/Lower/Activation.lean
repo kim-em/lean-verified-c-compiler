@@ -194,10 +194,10 @@ theorem actR_entry {ps : List Program} {us : List Lc.Unit} {P : Program} {u : Na
     {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List Spike.BlockId} (h : BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
-      ActR ps us P a' { Lc.Act.start u fn with slots := σ' } := by
+      ActR ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   obtain ⟨a', hb, hr, hfn, hbd, hu⟩ := bindParams_lc (L := srcL ps) he.params hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
-    by rw [hbd]; exact he.slots a' hbd⟩⟩
+    by rw [hbd]; exact he.slots a' hbd⟩, hbd⟩
 
 end VerifiedCC.Proof.Lower
