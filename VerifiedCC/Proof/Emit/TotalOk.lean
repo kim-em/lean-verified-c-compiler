@@ -23,18 +23,21 @@ the asm library). This file
 * proves `Emit.total_of_spec`: given the checker's specification on the
   fragment (`CheckSpec`, the request), `CheckOk` of the emitted program
   gives a successful `emit`;
-* proves the parts of `CheckSpec` that are within reach of the
-  imperative code: no file errors without files, no location errors
-  without `.loc`, no section errors with standard sections only
-  (`fileErrors_nil`, `locErrors_nil`, `sectionErrors_nil`);
-* proves the clauses of `CheckOk (emitUnit o m spillAll).asm` that are
-  structural (`emitUnit_*`).
+* proves five of the checker's seven passes against its code, on
+  `CheckOk` programs (`sectionErrors_nil`, `itemErrors_nil`,
+  `fileErrors_nil`, `locErrors_nil`, `CheckOk.labelDefs`, the last also
+  giving the label table's keys), so that `CheckSpec` reduces to the
+  symbol and reference passes (`check_nil_of`);
+* proves the clauses of `CheckOk (emitUnit o m spillAll).asm` about
+  sections, files and data items (`emitUnit_items`), leaving the code's
+  items and the label and symbol tables as `EmitResidual`;
+* states `Emit.total` from `CheckSpec`, `NamesOk` and `EmitResidual`.
 -/
 
 namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Backend.X64 VerifiedCC.Compile VerifiedCC.IR
-open LeanX86Asm (Item Symbol Section SectionName Program x86_64)
+open LeanX86Asm (Item Symbol Section SectionName Program x86_64 Pos)
 
 /-! ## The checker's conditions on emission's fragment -/
 
@@ -320,13 +323,162 @@ theorem CheckOk.noLoc {p : Program x86_64} (h : CheckOk p) :
   subst he
   exact h.items s (List.fst_mem_of_mem_zipIdx hs) _ (List.fst_mem_of_mem_zipIdx hit)
 
+
+/-- An invariant of a loop in `Id` whose body always continues. -/
+theorem forIn_id_inv {α β : Type} (P : List α → β → Prop) :
+    ∀ (l pre : List α) (b : β) (f : α → β → Id (ForInStep β)), P pre b →
+      (∀ pre' a suf b, pre ++ l = pre' ++ a :: suf → P pre' b → ∃ b', f a b = .yield b' ∧ P (pre' ++ [a]) b') →
+      P (pre ++ l) (forIn l b f)
+  | [], pre, b, f, h, _ => by simp only [List.append_nil]; exact h
+  | a :: l, pre, b, f, h, hs => by
+    obtain ⟨b', hb', hP⟩ := hs pre a l b rfl h
+    rw [List.forIn_cons, hb']
+    have := forIn_id_inv P l (pre ++ [a]) b' f hP (fun pre' a' suf b hp => hs pre' a' suf b (by simpa using hp))
+    simp only [List.append_assoc, List.singleton_append] at this
+    exact this
+
+theorem forIn_id_inv' {α β : Type} (P : List α → β → Prop) (Q : β → Prop) {l : List α} {b : β}
+    {f : α → β → Id (ForInStep β)} (h0 : P [] b)
+    (hs : ∀ pre a suf b, l = pre ++ a :: suf → P pre b → ∃ b', f a b = .yield b' ∧ P (pre ++ [a]) b')
+    (hQ : ∀ b, P l b → Q b) : Q (forIn l b f) :=
+  hQ _ (by simpa using forIn_id_inv P l [] b f h0 (fun pre a suf b h => hs pre a suf b (by simpa using h)))
+
+/-- The label an item defines. -/
+def itemLabel : Item x86_64 → Option String
+  | .kraken (.label l) => some l
+  | _ => none
+
+/-- The labels the items of a list define. -/
+def labelsIn (xs : List ((LeanX86Asm.Pos × SectionName × Item x86_64) × Nat)) : List String :=
+  xs.filterMap fun x => itemLabel x.1.2.2
+
+/-- The label pass, on labels that are distinct, valid, not reserved and no
+section's name: no errors, and the table's keys are the labels. -/
+theorem labelDefs_of (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.items p).zipIdx).Nodup)
+    (hok : ∀ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx, LeanX86Asm.Names.validName l = true ∧ l ∉ LeanX86Asm.Check.reservedNames ∧
+      l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames) :
+    (LeanX86Asm.Check.labelDefs p).2 = [] ∧
+      ∀ l, (LeanX86Asm.Check.labelDefs p).1.contains l = true ↔ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx := by
+  unfold LeanX86Asm.Check.labelDefs
+  change (forIn (m := Id) (LeanX86Asm.Check.items p).zipIdx
+    (((∅ : Std.HashMap String LeanX86Asm.Check.LabelDef), (#[] : Array LeanX86Asm.CheckError), (0 : Nat), (none : Option Nat))) _).2.1.toList = [] ∧
+    ∀ l, (forIn (m := Id) (LeanX86Asm.Check.items p).zipIdx
+    (((∅ : Std.HashMap String LeanX86Asm.Check.LabelDef), (#[] : Array LeanX86Asm.CheckError), (0 : Nat), (none : Option Nat))) _).1.contains l = true ↔ _
+  refine forIn_id_inv' (fun pre (st : Std.HashMap String LeanX86Asm.Check.LabelDef × Array LeanX86Asm.CheckError × Nat × Option Nat) =>
+      st.2.1 = #[] ∧ ∀ l, st.1.contains l = true ↔ l ∈ labelsIn pre)
+    (fun r => r.2.1.toList = [] ∧ ∀ l, r.1.contains l = true ↔ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx)
+    ⟨rfl, by simp [labelsIn]⟩ ?_ ?_
+  · intro pre a suf b hsplit hP
+    obtain ⟨⟨pos, sec, it⟩, rank⟩ := a
+    obtain ⟨defs, errs, al, fr⟩ := b
+    obtain ⟨he, hc⟩ := hP
+    simp only at he hc
+    subst he
+    have hrest : ∀ l, l ∈ labelsIn (pre ++ [((pos, sec, it), rank)]) ↔ l ∈ labelsIn pre ∨ itemLabel it = some l := by
+      intro l; simp [labelsIn, List.filterMap_append]
+    by_cases hlab : ∃ l, it = .kraken (.label l)
+    · obtain ⟨l, rfl⟩ := hlab
+      have hmem : l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx := by
+        rw [hsplit]; simp [labelsIn, List.filterMap_append, itemLabel]
+      obtain ⟨hv, hr, hsn⟩ := hok l hmem
+      have hnd' := hnd
+      rw [hsplit] at hnd'
+      simp only [labelsIn, List.filterMap_append, List.filterMap_cons, itemLabel] at hnd'
+      have hfresh : l ∉ labelsIn pre := by
+        intro h
+        exact (List.nodup_append.mp hnd').2.2 l h l (by simp) rfl
+      have hcl : defs.contains l = false := by
+        cases h : defs.contains l
+        · rfl
+        · exact absurd ((hc l).mp h) hfresh
+      simp only [hv, hcl, Bool.not_true, Bool.false_eq_true, ite_false]
+      have hr' : LeanX86Asm.Check.reservedNames.contains l = false := by
+        cases h : LeanX86Asm.Check.reservedNames.contains l
+        · rfl
+        · exact absurd (List.contains_iff_mem.mp h) hr
+      have hsn' : (List.map (fun x => x.name.name) p.sections ++ SectionName.standardNames).contains l = false := by
+        cases h : (List.map (fun x => x.name.name) p.sections ++ SectionName.standardNames).contains l
+        · rfl
+        · exact absurd (List.contains_iff_mem.mp h) hsn
+      simp only [hr', hsn', Bool.false_eq_true, ite_false]
+      (repeat' split) <;> refine ⟨_, rfl, by exact rfl, fun l' => ?_⟩ <;>
+        simp only [Std.HashMap.contains_insert, Bool.or_eq_true, beq_iff_eq, hc, hrest, itemLabel,
+          Option.some.injEq] <;> exact Or.comm
+    · have hnone : itemLabel it = none := by
+        cases it with
+        | kraken d => cases d with
+          | label l => exact absurd ⟨l, rfl⟩ hlab
+          | _ => rfl
+        | _ => rfl
+      have hc' : ∀ l, defs.contains l = true ↔ l ∈ labelsIn (pre ++ [((pos, sec, it), rank)]) := by
+        intro l; rw [hrest, hnone, hc]; simp
+      cases it with
+      | kraken d =>
+        cases d with
+        | label l => exact absurd ⟨l, rfl⟩ hlab
+        | _ => (dsimp only; repeat' split) <;> exact ⟨_, rfl, by exact rfl, by exact hc'⟩
+      | zero n => cases n <;> (dsimp only; repeat' split) <;> exact ⟨_, rfl, by exact rfl, by exact hc'⟩
+      | _ => (dsimp only; repeat' split) <;> exact ⟨_, rfl, by exact rfl, by exact hc'⟩
+  · intro b hb
+    exact ⟨by rw [hb.1], hb.2⟩
+theorem filterMap_zipIdx_fst {α γ : Type} (l : List α) (g : α → Option γ) :
+    l.zipIdx.filterMap (fun x => g x.1) = l.filterMap g := by
+  have := List.filterMap_map (f := Prod.fst) (g := g) (l := l.zipIdx)
+  rw [List.zipIdx_map_fst] at this
+  exact this.symm
+
+theorem filterMap_label_map (s : Section x86_64) (si : Nat) :
+    (s.items.zipIdx.map (fun (x : Item x86_64 × Nat) => (LeanX86Asm.Pos.item si x.2, s.name, x.1))).filterMap
+      (fun x => itemLabel x.2.2) = s.items.filterMap itemLabel := by
+  rw [List.filterMap_map]
+  exact filterMap_zipIdx_fst s.items itemLabel
+
+theorem labelsOf_sec (s : Section x86_64) :
+    (s.items.filterMap fun
+      | .kraken (.label l) => some (l, s.name)
+      | _ => none).map (·.1) = s.items.filterMap itemLabel := by
+  induction s.items with
+  | nil => rfl
+  | cons it its ih =>
+    cases it with
+    | kraken d => cases d <;> simp [List.filterMap_cons, itemLabel, ih]
+    | _ => simp [List.filterMap_cons, itemLabel, ih]
+
+theorem flatMap_zipIdx_fst {α γ : Type} (l : List α) (k : Nat) (F : α × Nat → List γ) (g : α → List γ)
+    (h : ∀ a i, F (a, i) = g a) : (l.zipIdx k).flatMap F = l.flatMap g := by
+  induction l generalizing k with
+  | nil => rfl
+  | cons s l ih => simp only [List.zipIdx_cons, List.flatMap_cons, h, ih]
+
+theorem labelsIn_items (p : Program x86_64) : labelsIn (LeanX86Asm.Check.items p).zipIdx = (labelsOf p).map (·.1) := by
+  have h1 : labelsIn (LeanX86Asm.Check.items p).zipIdx = (LeanX86Asm.Check.items p).filterMap (fun x => itemLabel x.2.2) := by
+    unfold labelsIn
+    exact filterMap_zipIdx_fst _ (fun (x : Pos × SectionName × Item x86_64) => itemLabel x.2.2)
+  rw [h1]
+  unfold LeanX86Asm.Check.items labelsOf
+  rw [List.filterMap_flatMap, List.map_flatMap]
+  exact flatMap_zipIdx_fst _ _ _ _ (fun s si => (filterMap_label_map s si).trans (labelsOf_sec s).symm)
+
+/-- On a `CheckOk` program the label pass reports nothing, and the label
+table's keys are the program's labels. -/
+theorem CheckOk.labelDefs {p : Program x86_64} (h : CheckOk p) :
+    (LeanX86Asm.Check.labelDefs p).2 = [] ∧
+      ∀ l, (LeanX86Asm.Check.labelDefs p).1.contains l = true ↔ l ∈ (labelsOf p).map (·.1) := by
+  have := labelDefs_of p (by rw [labelsIn_items]; exact h.labelsNodup)
+    (fun l hl => by
+      rw [labelsIn_items] at hl
+      obtain ⟨h1, h2, h3, -⟩ := h.labels l hl
+      exact ⟨h1, h2, h3⟩)
+  rw [labelsIn_items] at this
+  exact this
+
 /-- **What is left of `CheckSpec`**: on a `CheckOk` program, the checker
-accepts once its label, symbol and reference passes report nothing (the
-three passes over the label table, a hash map). -/
+accepts once its symbol and reference passes report nothing (the two
+passes that read the label table's entries: sections, ranks, alignments). -/
 theorem check_nil_of {p : Program x86_64} (h : CheckOk p)
-    (hl : (LeanX86Asm.Check.labelDefs p).2 = [])
     (hs : LeanX86Asm.Check.symbolErrors p (LeanX86Asm.Check.labelDefs p).1 = [])
     (hr : LeanX86Asm.Check.referenceErrors p (LeanX86Asm.Check.labelDefs p).1 = []) : p.check = [] := by
+  have hl := h.labelDefs.1
   unfold LeanX86Asm.Program.check
   generalize hd : LeanX86Asm.Check.labelDefs p = d at hl hs hr
   obtain ⟨defs, errs⟩ := d
