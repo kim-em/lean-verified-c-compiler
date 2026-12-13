@@ -110,14 +110,14 @@ def stem (p : String) : String :=
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO Unit := do
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO Unit := do
   match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
   | .ok _ => pure ()
   | .error e => die e
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs. -/
-def compileToAsm (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO String := do
+def compileToAsm (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO String := do
   match i.lang with
   | .fixture =>
     let some tu := Fixture.registry.lookup i.path

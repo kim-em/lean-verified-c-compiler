@@ -180,7 +180,7 @@ structure Contract where
   definition, give the prototype of its promoted parameter types,
   6.7.6.3p15, and set `knr`); a type without one makes every call
   undefined. -/
-  type : Option LeanCFrontend.Ast.FunType := none
+  type : Option CFrontend.Ast.FunType := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or

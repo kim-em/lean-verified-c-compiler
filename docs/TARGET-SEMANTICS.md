@@ -696,7 +696,7 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 ## Known gaps
 
 - No scalar SSE in Kraken, so no floating point at the target yet
-  (decision 4 in the ledger; `lean-x86-64-asm` milestone 3).
+  (decision 4 in the ledger; `lean-verified-asm` milestone 3).
 - At most six integer arguments; no stack-passed arguments, no struct
   returns.
 - Linked programs: no GOT, PLT, TLS, common symbols, undefined weak

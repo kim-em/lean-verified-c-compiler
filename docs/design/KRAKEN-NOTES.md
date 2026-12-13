@@ -12,7 +12,7 @@ lifting (`docs/TARGET-SEMANTICS.md`, milestone 2/3) must account for.
   layouts. `Executable.addrOf`, `directivesAtAddress` (`Layout.lean:190,210`).
 - Labels resolve through `class Labels`; unresolved labels map to an opaque
   `unresolvedLabel`. There is no link step, no sections, relocations,
-  GOT/PLT, visibility or preemption: these come from `lean-x86-64-asm`'s link
+  GOT/PLT, visibility or preemption: these come from `lean-verified-asm`'s link
   model.
 - Immediates/displacements are `ConstExpr` (label, int64, current-instruction
   bounds, add, sub); `sym(%rip)` resolves to `label! sym`.
@@ -61,7 +61,7 @@ lifting (`docs/TARGET-SEMANTICS.md`, milestone 2/3) must account for.
 ## Coverage gaps relevant to a C compiler
 Scalar SSE floating point (`addsd`, `movsd`, `cvt*`, `ucomisd`), `cqo`/`cdq`,
 `bt*`, `leave`, `cmps`/`scas`/`lods`, `lock` and atomics, `fs:`/`gs:`,
-`ud2`, `syscall`. These are `lean-x86-64-asm` fork work (its milestones 3, 10).
+`ud2`, `syscall`. These are `lean-verified-asm` fork work (its milestones 3, 10).
 The placeholder backend's `cltd` and `leave` are among them.
 
 ## Build
