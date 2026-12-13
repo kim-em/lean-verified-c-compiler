@@ -1731,8 +1731,8 @@ MUTATIONS += [
     dict(id="c-r4-extern-const",
          what="InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable",
          file=C_PROG,
-         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → InitBlock L s blk",
-                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → InitBlock L s blk")],
+         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk",
+                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → 0 < blk.size → InitBlock L s blk")],
          test=(C_TESTS_R4, "extern_const_readonly")),
     dict(id="c-r4-void-round-trip",
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
