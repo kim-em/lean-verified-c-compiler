@@ -620,4 +620,53 @@ theorem pfault_match {E : ECtx} {d : MachineData} {ctl : List Open.Ctl} {a : Mx.
   · show ((pushed d RA).regs.get64 .rsp).toNat + 8 < _
     rw [pushed_rsp d RA hsp8]; omega
 
+/-! ## The call instruction's cases -/
+
+/-- A silent step to `wrong`. -/
+theorem simAt_wrong_step {E : ECtx} {t : Open.OState} {s : Mx.State} (hs : E.src.step s none .wrong) :
+    SimAt E t s := by
+  have := Star.step hs (Star.refl (L := E.src) .wrong)
+  exact .inl ⟨.wrong, by simpa using this, .inl trivial⟩
+
+/-- The call instruction (any target) at index `jc`, with `rsp` the
+caller's `a.sp` just above the stack's bottom: its push faults in the
+guard. -/
+theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : GuardBig E)
+    {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
+    {ctl : List Open.Ctl} {h : Open.Heap} {t : MachineState} {jc : Nat} {c : Kraken.Sized Directive}
+    {tg : RelRegOrMem} {nt : Bool} {sp : Nat}
+    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call tg nt) false)) (hc : E.I.base.exe.program[jc]? = some c)
+    (hi : c.directive = .instr (.regular .W64 .W64 (.call tg nt) false)) (hpc : t.pc = E.I.base.exe.addrOf jc)
+    (hshape : MemShape E.I t.data.dmem) (hsp : (t.data.regs.get64 .rsp).toNat = sp)
+    (hlo : E.I.base.stackLo ≤ sp) (hhi : sp < E.I.base.stackLo + 8) (htopsp : sp ≤ E.I.base.top)
+    (hw : ∀ (F : Fault → Prop), F (.noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) →
+      JumpWp E.I.base F (E.I.base.exe.addrOf jc) c (fun _ => False) t.data) :
+    Ev (Open.lts E.I) S M s₀ 1 (.run t ctl h) := by
+  have hg : E.I.base.guardLo + 4096 ≤ E.I.base.stackLo := hGB
+  have hlt : (t.data.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
+  have h8 : 8 ≤ sp := by omega
+  have hsp8 : (t.data.regs.get64 .rsp).toNat = (sp - 8) + 8 := by omega
+  have hA : (t.data.regs.get64 .rsp - 8).toNat = sp - 8 := by
+    rw [rsp_sub8 hsp8, BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hnone : byte t.data.dmem (sp - 8) = none := hshape.1 _ (by omega) (by omega)
+  refine ev_jumpAt (k := 0) (F := fun f => f = .noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) hP.good hk hc hi hpc
+    ?_ (hw _ rfl) (fun _ h => h.elim)
+  rintro f rfl
+  have hl : (accSpan (t.data.regs.get64 .rsp - 8) 8).lower.val = sp - 8 := by rw [accSpan_lower, hA]
+  have hu : (accSpan (t.data.regs.get64 .rsp - 8) 8).upper.val = sp := by
+    rw [accSpan_upper, hA, Nat.min_eq_left (by omega)]; exact Nat.sub_add_cancel h8
+  refine ⟨⟨⟨sp - 8, by rw [hl]; exact Nat.le_refl _, by rw [hu]; omega, hnone, fun b h1 h2 => by rw [hl] at h1; omega, by omega, by omega⟩,
+    ?_⟩, ?_⟩
+  · intro x h1 h2
+    rw [hl] at h1; rw [hu] at h2
+    by_cases hx : x < E.I.base.stackLo
+    · exact hC.guardRW x (by omega) hx
+    · exact hP.stackRW x (by omega) (by omega)
+  · intro d hd i' hi'
+    obtain ⟨c', hc', hic, hz, -⟩ := hk.at_.at_
+    rw [hc] at hc'; cases hc'
+    rw [hpc] at hd
+    rw [instrs_at hP.good hc hic hz hd hi']
+    exact .inr (by show (accSpan _ 8).lower.val = _; rw [accSpan_lower]; rfl)
+
 end VerifiedCC.Proof.Emit
