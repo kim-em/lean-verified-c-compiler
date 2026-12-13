@@ -68,7 +68,8 @@ if "$cc" -c "$fx/a.c" -o "$out/x.o" 2>"$out/err.txt"; then fail "driver: C input
 else grep -q "lean-c-frontend" "$out/err.txt" && pass "driver: C input rejected explicitly" || fail "driver: C rejection message"; fi
 if "$cc" -ffast-math --fixture=two-unit/a -S -o "$out/y.s" 2>/dev/null; then fail "driver: -ffast-math must be rejected"
 else pass "driver: semantics-changing flag rejected"; fi
-"$cc" -E -DFOO=3 -x c - <<<"" >/dev/null 2>&1 && fail "driver: stdin must be rejected" || pass "driver: stdin rejected"
+"$cc" -E -DFOO=3 -x c - <<<"int y = FOO;" | grep -q "int y = 3;" && pass "driver: -E reads standard input" || fail "driver: -E from stdin"
+"$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
 "$cc" -E -I"$out" "$out/p.c" | grep -q "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
 "$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | grep -Eq "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
@@ -123,6 +124,18 @@ cp "$out/k.S" "$out/alias.S"
   && pass "driver: -E -o with an object input" || fail "driver: -E with object"
 # -S -o - writes to standard output.
 "$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
+
+# --- The driver against the host gcc, flag family by flag family
+#     (tests/driver/flags.sh), and the configure-time compiler detection of
+#     Autoconf, CMake and Meson (tests/driver/probes.sh).
+for t in flags probes; do
+  "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
+  passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/driver-$t.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/driver-$t.log"; then
+    fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
+done
 
 # --- The mutation harness's helpers (test spans, private scratch copies).
 python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?

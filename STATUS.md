@@ -17,9 +17,12 @@ review in PR #6, which waits for the human (it adds the draft
 
 ## Available
 
-- *(milestone 1)* `lean-cc`: a GCC-compatible driver
-  (`-c`, `-S`, `-E`, `-o`, `-x`, `-I/-D/-U/-include`, `-M` family, link
-  arguments in order, response files, `--version`, `-dumpmachine`, …).
+- *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:
+  a GCC-compatible driver for real builds (`docs/DRIVER.md`): the GCC flag
+  families accepted and recorded, or rejected with the reason; `-Wl,`,
+  `-Xlinker`, `-Wa,`, dependency files, `-save-temps`, `-v`, `-###`,
+  `-print-*`, standard input, response files, mixed inputs in link order;
+  the configure-time probes of Autoconf, CMake and Meson.
   It compiles the hand-built two-translation-unit fixture
   and the two integration-gate fixtures (`--fixture=two-unit/a`, `frontend-gate/a`, `asm-gate/a`, …, sources in `tests/fixtures/`) through an unverified
   placeholder backend that prints GAS text; `.c` input is rejected until

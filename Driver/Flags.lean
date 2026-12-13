@@ -1,0 +1,348 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+
+/-!
+# The catalogue of code-generation, warning and machine flags
+
+`lean-cc` accepts the GCC flags that real builds pass, under one rule
+(PLAN.md, *The compiler*, *Driver*): a flag that does not affect the
+semantics of the generated code is accepted; a flag that would change
+semantics is rejected, with the reason. This file is the single place that
+decides, for the single-word flag families: `-O…`, `-g…`, `-f…`, `-m…`,
+`-W…` (warnings), `-w`, `-pedantic…` and `--param`.
+
+An accepted flag is *recorded*: its effect on code generation is kept in
+`Codegen`, which the backend reads, and the flag itself is forwarded to
+the host steps that handle the user's own preprocessing and assembly
+(so that, for example, `-O2` defines `__OPTIMIZE__` and `-g` gives
+debug information for a `.S` input, as with GCC). Nothing is silently
+dropped: a flag that the backend does not act on yet is recorded too,
+and `docs/DRIVER.md` lists what each recorded field promises.
+
+A rejected flag is rejected for one of these reasons, each with its own
+message:
+* it changes the meaning of the program (`-fwrapv`, `-ffast-math`,
+  `-funsigned-char`, `-fcommon`, …);
+* it changes the ABI or the target (`-m32`, `-march=haswell`,
+  `-fshort-enums`, `-mno-red-zone`, …);
+* it asks for a guarantee that a later milestone provides (`-fPIC`:
+  milestone 6; the hardening options: milestone 11; `-ftls-model=`:
+  milestone 9);
+* it asks for instrumentation the compiler does not provide
+  (`-fsanitize=`, `-fprofile-arcs`, `-pg`, …);
+* it is unknown. Unknown flags are rejected because they may change
+  semantics.
+-/
+
+namespace Driver
+
+/-- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations. -/
+inductive OptLevel where
+  | O0 | O1 | O2 | O3 | Os | Og
+  deriving Repr, BEq, Inhabited
+
+/-- `-fvisibility=`. -/
+inductive Visibility where
+  | default | hidden | internal | «protected»
+  deriving Repr, BEq, Inhabited
+
+/-- Code-generation settings recorded from the command line, for the
+backend. `none` means "the compiler's default". -/
+structure Codegen where
+  optLevel : OptLevel := .O0
+  /-- `-g` level: 0 (none) to 3; `-g` is 2. -/
+  debugLevel : Nat := 0
+  /-- `-gdwarf-N`. -/
+  dwarfVersion : Option Nat := none
+  /-- `-fpie`/`-fPIE` (true) or `-fno-pie`/`-fno-pic` (false). -/
+  pie : Option Bool := none
+  visibility : Visibility := .default
+  functionSections : Bool := false
+  dataSections : Bool := false
+  /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
+  omitFramePointer : Option Bool := none
+  /-- `-f[no-]asynchronous-unwind-tables`, `-f[no-]unwind-tables`. -/
+  unwindTables : Option Bool := none
+  /-- `-fexceptions`: unwinding through C frames (cleanup handlers). -/
+  exceptions : Bool := false
+  /-- `-fno-builtin` (or `-ffreestanding`): no library function is given
+  its library semantics beyond the generic external-call contract. -/
+  noBuiltin : Bool := false
+  /-- `-fno-builtin-NAME`, per function. -/
+  noBuiltinFns : Array String := #[]
+  /-- `-ffreestanding`. -/
+  freestanding : Bool := false
+  /-- `-fno-plt`: call external functions through the GOT. -/
+  plt : Bool := true
+  /-- `-fno-semantic-interposition`. -/
+  semanticInterposition : Bool := true
+  /-- `-ffile-prefix-map=`, `-fdebug-prefix-map=` and `-fmacro-prefix-map=`,
+  as given (PLAN.md, *Reproducibility*). -/
+  prefixMaps : Array String := #[]
+  /-- `-fno-ident`. -/
+  ident : Bool := true
+  /-- Flags that tune GCC's own optimiser (`-funroll-loops`,
+  `-fno-tree-vectorize`, `--param`, …). They cannot change the meaning of
+  a program, and this compiler's optimiser does not read them; they are
+  recorded so that nothing is dropped unseen. -/
+  tuning : Array String := #[]
+  deriving Repr, BEq, Inhabited
+
+/-- How the driver treats one flag. -/
+inductive Verdict where
+  /-- Accepted: record its effect and forward it to the host steps for the
+  user's own preprocessing and assembly. -/
+  | accept (update : Codegen → Codegen)
+  /-- Rejected, with the complete diagnostic. -/
+  | reject (msg : String)
+  /-- Not one of this catalogue's families. -/
+  | other
+  deriving Inhabited
+
+/-- `String.drop`, as a `String`. -/
+private def drop' (s : String) (n : Nat) : String := (s.drop n).toString
+
+def rejectMsg (flag why : String) : String := s!"lean-cc: '{flag}' is not supported: {why}"
+
+/-- Reasons, shared by many flags. -/
+def whySemantics : String := "it changes the meaning of programs (PLAN.md: flags that would change semantics are rejected)"
+def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow Annex F with the default MXCSR"
+def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
+def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
+def whyPic : String := "position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
+def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"
+def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage) is not provided by this compiler"
+def whyTls : String := "TLS arrives in milestone 9"
+
+/-- Optimiser-tuning flags of GCC, by base name (without `no-` and without
+`=VALUE`). They change how GCC optimises, never what a program means. -/
+def tuningNames : List String :=
+  ["inline", "inline-functions", "inline-small-functions", "inline-functions-called-once",
+   "early-inlining", "partial-inlining", "inline-limit", "unroll-loops", "unroll-all-loops",
+   "peel-loops", "optimize-sibling-calls", "optimize-strlen", "gcse", "gcse-lm", "gcse-sm",
+   "gcse-las", "gcse-after-reload", "cse-follow-jumps", "cse-skip-blocks",
+   "rerun-cse-after-loop", "crossjumping", "thread-jumps", "if-conversion", "if-conversion2",
+   "defer-pop", "guess-branch-probability", "expensive-optimizations", "caller-saves",
+   "peephole", "peephole2", "schedule-insns", "schedule-insns2", "rename-registers", "web",
+   "ivopts", "dce", "dse", "forward-propagate", "code-hoisting", "hoist-adjacent-loads",
+   "predictive-commoning", "prefetch-loop-arrays", "tracer", "shrink-wrap",
+   "shrink-wrap-separate", "ree", "cprop-registers", "auto-inc-dec", "branch-count-reg",
+   "combine-stack-adjustments", "compare-elim", "move-loop-invariants", "jump-tables",
+   "bit-tests", "zero-initialized-in-bss", "keep-inline-functions", "keep-static-functions",
+   "keep-static-consts", "merge-constants", "toplevel-reorder", "lra-remat", "ipa-ra",
+   "devirtualize", "devirtualize-speculatively", "store-merging", "modulo-sched",
+   "modulo-sched-allow-regmoves", "selective-scheduling", "selective-scheduling2",
+   "live-range-shrinkage", "isolate-erroneous-paths-dereference",
+   "isolate-erroneous-paths-attribute", "ssa-phiopt", "ssa-backprop", "stdarg-opt",
+   "strict-enums", "unswitch-loops", "version-loops-for-strides", "vect-cost-model",
+   "simd-cost-model", "stack-reuse", "align-functions", "align-jumps", "align-labels",
+   "align-loops", "reorder-blocks", "reorder-blocks-and-partition", "reorder-functions",
+   "var-tracking", "var-tracking-assignments", "var-tracking-uninit",
+   "eliminate-unused-debug-types", "eliminate-unused-debug-symbols", "opt-info",
+   "time-report", "time-report-details", "mem-report", "stack-protector-guard"]
+
+/-- Prefixes of further tuning families (`-ftree-…`, `-fipa-…`, …). -/
+def tuningPrefixes : List String :=
+  ["tree-", "ipa-", "sched-", "sched2-", "ira-", "loop-", "graphite", "reorder-", "align-",
+   "opt-info-", "inline-", "split-loops", "split-paths", "split-wide-types", "split-ivs-in-unroller"]
+
+/-- Is `-fBODY` (or `-fno-BODY`) an optimiser-tuning flag? `BODY` may carry
+`=VALUE`. -/
+def isTuning (body : String) : Bool :=
+  let b := if body.startsWith "no-" then drop' body 3 else body
+  let base := (b.splitOn "=").head!
+  tuningNames.contains base || tuningPrefixes.any (b.startsWith ·)
+
+/-- Diagnostics-only `-f` flags (GCC manual, *Diagnostic Message Formatting
+Options*), and preprocessor-output tuning. -/
+def isDiagnosticF (body : String) : Bool :=
+  body.startsWith "diagnostics-" || body.startsWith "no-diagnostics-"
+  || body.startsWith "message-length=" || body.startsWith "max-errors="
+  || body == "show-column" || body == "no-show-column"
+  || body.startsWith "track-macro-expansion" || body.startsWith "tabstop="
+  || body == "working-directory" || body == "no-working-directory"
+  || body == "directives-only" || body == "no-directives-only"
+  || body == "no-diagnostics-color" || body.startsWith "diagnostics-color"
+  || body == "verbose-asm" || body == "no-verbose-asm"
+  || body == "record-gcc-switches" || body == "no-record-gcc-switches"
+  || body.startsWith "random-seed="
+
+/-- The verdict on an `-f` flag; `body` is the flag without `-f`. -/
+def classifyF (a body : String) : Verdict :=
+  let acc := Verdict.accept
+  let rej (why : String) := Verdict.reject (rejectMsg a why)
+  match body with
+  -- Code model.
+  | "pie" | "PIE" => acc fun c => { c with pie := some true }
+  | "no-pie" | "no-PIE" | "no-pic" | "no-PIC" => acc fun c => { c with pie := some false }
+  | "pic" | "PIC" => rej whyPic
+  | "function-sections" => acc fun c => { c with functionSections := true }
+  | "no-function-sections" => acc fun c => { c with functionSections := false }
+  | "data-sections" => acc fun c => { c with dataSections := true }
+  | "no-data-sections" => acc fun c => { c with dataSections := false }
+  | "omit-frame-pointer" => acc fun c => { c with omitFramePointer := some true }
+  | "no-omit-frame-pointer" => acc fun c => { c with omitFramePointer := some false }
+  | "asynchronous-unwind-tables" | "unwind-tables" => acc fun c => { c with unwindTables := some true }
+  | "no-asynchronous-unwind-tables" | "no-unwind-tables" => acc fun c => { c with unwindTables := some false }
+  | "exceptions" => acc fun c => { c with exceptions := true }
+  | "no-exceptions" => acc fun c => { c with exceptions := false }
+  | "plt" => acc fun c => { c with plt := true }
+  | "no-plt" => acc fun c => { c with plt := false }
+  | "semantic-interposition" => acc fun c => { c with semanticInterposition := true }
+  | "no-semantic-interposition" => acc fun c => { c with semanticInterposition := false }
+  | "ident" => acc fun c => { c with ident := true }
+  | "no-ident" => acc fun c => { c with ident := false }
+  -- Library semantics.
+  | "builtin" => acc fun c => { c with noBuiltin := false }
+  | "no-builtin" => acc fun c => { c with noBuiltin := true }
+  | "freestanding" => acc fun c => { c with freestanding := true, noBuiltin := true }
+  | "hosted" => acc fun c => { c with freestanding := false }
+  -- Defaults of this compiler, accepted because they state what it does.
+  | "no-common" | "strict-aliasing" | "no-strict-aliasing" | "strict-overflow" | "no-wrapv"
+  | "no-wrapv-pointer" | "no-trapv" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
+  | "no-unsigned-bitfields" | "math-errno" | "trapping-math" | "no-rounding-math"
+  | "no-signaling-nans" | "no-fast-math" | "no-unsafe-math-optimizations"
+  | "no-finite-math-only" | "signed-zeros" | "no-associative-math" | "no-reciprocal-math"
+  | "no-cx-limited-range" | "no-cx-fortran-rules" | "fp-contract=off" | "fp-contract=on"
+  | "excess-precision=standard" | "excess-precision=fast" | "no-allow-store-data-races"
+  | "delete-null-pointer-checks" | "aggressive-loop-optimizations" | "no-gnu89-inline"
+  | "no-merge-all-constants" | "no-stack-protector" | "cf-protection=none"
+  | "no-stack-clash-protection" | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
+  | "no-profile-arcs" | "no-test-coverage" | "no-instrument-functions" | "no-openmp"
+  | "extended-identifiers" | "dollars-in-identifiers" | "input-charset=UTF-8"
+  | "input-charset=utf-8" | "exec-charset=UTF-8" | "exec-charset=utf-8" | "no-lto"
+  | "no-ms-extensions" | "no-plan9-extensions" | "no-short-enums" | "no-short-wchar"
+  | "no-pack-struct" | "no-leading-underscore" | "no-fast-math-only" => acc id
+  | "visibility=default" => acc fun c => { c with visibility := .default }
+  | "visibility=hidden" => acc fun c => { c with visibility := .hidden }
+  | "visibility=internal" => acc fun c => { c with visibility := .internal }
+  | "visibility=protected" => acc fun c => { c with visibility := .«protected» }
+  -- Changes the meaning of programs.
+  | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
+  | "wrapv" | "wrapv-pointer" | "trapv" | "no-strict-overflow" => rej "it defines signed or pointer overflow, which the C semantics leaves undefined"
+  | "no-delete-null-pointer-checks" | "no-aggressive-loop-optimizations" => rej whySemantics
+  | "allow-store-data-races" => rej "it permits data races the C11 memory model forbids"
+  | "merge-all-constants" => rej "distinct objects could share an address"
+  | "gnu89-inline" => rej "it changes the linkage of inline functions"
+  | "ms-extensions" | "plan9-extensions" | "no-asm" | "permissive" | "cond-mismatch"
+  | "openmp" | "openacc" | "openmp-simd" | "trigraphs" => rej whySemantics
+  | "fast-math" | "unsafe-math-optimizations" | "finite-math-only" | "no-signed-zeros"
+  | "associative-math" | "reciprocal-math" | "cx-limited-range" | "cx-fortran-rules"
+  | "no-trapping-math" | "rounding-math" | "signaling-nans" | "single-precision-constant"
+  | "no-math-errno" | "fp-contract=fast" => rej whyFloat
+  | "unsigned-char" | "no-signed-char" | "unsigned-bitfields" | "no-signed-bitfields"
+  | "short-enums" | "short-wchar" | "pcc-struct-return" | "reg-struct-return"
+  | "leading-underscore" | "strict-volatile-bitfields" | "no-strict-volatile-bitfields" => rej whyAbi
+  | "stack-protector" | "stack-protector-strong" | "stack-protector-all"
+  | "stack-protector-explicit" | "stack-clash-protection" | "stack-check" | "cf-protection"
+  | "cf-protection=full" | "cf-protection=branch" | "cf-protection=return"
+  | "split-stack" => rej whyHardening
+  | "profile-arcs" | "test-coverage" | "instrument-functions" | "branch-probabilities"
+  | "auto-profile" | "profile-generate" | "profile-use" | "profile-update=atomic"
+  | "profile-update=single" | "stack-usage" | "callgraph-info" => rej whyInstrument
+  | _ =>
+    if body.startsWith "builtin-" then acc id
+    else if body.startsWith "no-builtin-" then
+      acc fun c => { c with noBuiltinFns := c.noBuiltinFns.push (drop' body "no-builtin-".length) }
+    else if body.startsWith "file-prefix-map=" || body.startsWith "debug-prefix-map="
+        || body.startsWith "macro-prefix-map=" then
+      acc fun c => { c with prefixMaps := c.prefixMaps.push a }
+    else if body.startsWith "sanitize" || body.startsWith "profile-" || body.startsWith "instrument-"
+        || body.startsWith "no-sanitize" || body.startsWith "dump-" || body.startsWith "patchable-function-entry"
+        || body.startsWith "zero-call-used-regs" || body.startsWith "stack-limit" then
+      rej whyInstrument
+    else if body.startsWith "stack-protector" || body.startsWith "cf-protection=" then rej whyHardening
+    else if body.startsWith "tls-model=" then rej whyTls
+    else if body.startsWith "visibility=" then
+      rej "unknown visibility (default, hidden, internal and protected are accepted)"
+    else if body.startsWith "input-charset=" || body.startsWith "exec-charset="
+        || body.startsWith "wide-exec-charset=" then
+      rej "only UTF-8 source and execution character sets are supported"
+    else if body.startsWith "lto" || body.startsWith "use-ld=" || body.startsWith "use-linker-plugin"
+        || body == "no-use-linker-plugin" then
+      Verdict.other  -- link-line flags, handled by the parser
+    else if isDiagnosticF body then acc id
+    else if isTuning body then acc fun c => { c with tuning := c.tuning.push a }
+    else Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"
+
+/-- CPU features beyond the baseline, which `-mno-FEATURE` may turn off
+(a no-op for this compiler, which never uses them). -/
+def extraFeatures : List String :=
+  ["sse3", "ssse3", "sse4", "sse4.1", "sse4.2", "sse4a", "popcnt", "lzcnt", "abm", "bmi",
+   "bmi2", "avx", "avx2", "avx512f", "avx512bw", "avx512dq", "avx512vl", "avx512cd", "fma",
+   "fma4", "f16c", "aes", "pclmul", "sha", "rdrnd", "rdseed", "movbe", "xsave", "xsaveopt",
+   "cx16", "sahf", "adx", "tbm", "vaes", "vpclmulqdq", "gfni", "3dnow", "3dnowa", "xop"]
+
+/-- The verdict on an `-m` flag; `body` is the flag without `-m`. -/
+def classifyM (a body : String) : Verdict :=
+  let acc := Verdict.accept id
+  let rej (why : String) := Verdict.reject (rejectMsg a why)
+  match body with
+  | "64" | "arch=x86-64" | "fpmath=sse" | "sse" | "sse2" | "mmx" | "fxsr" | "80387"
+  | "ieee-fp" | "red-zone" | "abi=sysv" | "cmodel=small" | "preferred-stack-boundary=4"
+  | "omit-leaf-frame-pointer" | "no-omit-leaf-frame-pointer" | "indirect-branch=keep"
+  | "function-return=keep" | "no-shstk" | "no-ibt" | "tls-dialect=gnu" | "no-fentry"
+  | "no-stackrealign" => acc
+  | "32" | "x32" | "16" | "abi=ms" | "no-red-zone" | "no-sse" | "no-sse2" | "no-mmx"
+  | "no-80387" | "soft-float" | "general-regs-only" | "long-double-64" | "long-double-80"
+  | "long-double-128" | "stackrealign" | "ms-bitfields" | "rtd" | "regparm" | "align-double"
+  | "no-align-double" | "pc32" | "pc64" | "pc80" | "large-data-threshold" => rej whyAbi
+  | "shstk" | "ibt" | "fentry" | "record-mcount" | "nop-mcount" => rej whyHardening
+  | _ =>
+    if body.startsWith "tune=" then acc
+    else if body.startsWith "no-" && extraFeatures.contains (drop' body 3) then acc
+    else if body.startsWith "arch=" || extraFeatures.contains body then rej whyTarget
+    else if body.startsWith "cmodel=" || body.startsWith "preferred-stack-boundary="
+        || body.startsWith "incoming-stack-boundary=" || body.startsWith "regparm="
+        || body.startsWith "abi=" || body.startsWith "fpmath=" || body.startsWith "tls-dialect="
+        || body.startsWith "stack-protector-guard" then rej whyAbi
+    else if body.startsWith "indirect-branch" || body.startsWith "function-return" then rej whyHardening
+    else Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"
+
+/-- The verdict on a `-g` flag. -/
+def classifyG (a : String) : Verdict :=
+  let lvl (n : Nat) := Verdict.accept fun c => { c with debugLevel := n }
+  match a with
+  | "-g" | "-ggdb" | "-g2" | "-ggdb2" => lvl 2
+  | "-g0" | "-ggdb0" => lvl 0
+  | "-g1" | "-ggdb1" => lvl 1
+  | "-g3" | "-ggdb3" => lvl 3
+  | "-gdwarf" => Verdict.accept fun c => { c with debugLevel := max c.debugLevel 2 }
+  | "-gdwarf-2" | "-gdwarf-3" | "-gdwarf-4" | "-gdwarf-5" =>
+    Verdict.accept fun c => { c with debugLevel := max c.debugLevel 2,
+                                     dwarfVersion := (drop' a 8).toNat? }
+  | "-gstrict-dwarf" | "-gno-strict-dwarf" | "-gcolumn-info" | "-gno-column-info"
+  | "-grecord-gcc-switches" | "-gno-record-gcc-switches" | "-gno-statement-frontiers"
+  | "-gstatement-frontiers" | "-gno-variable-location-views" | "-gvariable-location-views"
+  | "-gno-inline-points" | "-ginline-points" | "-gno-as-locview-support"
+  | "-gas-locview-support" | "-gno-pubnames" | "-gno-gnu-pubnames" | "-gz" | "-gz=none"
+  | "-gz=zlib" | "-gno-split-dwarf" => Verdict.accept id
+  | "-gsplit-dwarf" =>
+    Verdict.reject (rejectMsg a "split DWARF (.dwo files) is not produced; debug information is milestone 11")
+  | _ => Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"
+
+/-- The verdict on a single-word flag, or `.other` if it is not in one of
+this catalogue's families. -/
+def classify (a : String) : Verdict :=
+  if a == "-O" || a == "-O1" then .accept fun c => { c with optLevel := .O1 }
+  else if a == "-O0" then .accept fun c => { c with optLevel := .O0 }
+  else if a == "-O2" then .accept fun c => { c with optLevel := .O2 }
+  else if a == "-O3" then .accept fun c => { c with optLevel := .O3 }
+  else if a == "-Os" then .accept fun c => { c with optLevel := .Os }
+  else if a == "-Og" then .accept fun c => { c with optLevel := .Og }
+  else if a == "-Ofast" then .reject (rejectMsg a "it enables -ffast-math, which changes floating-point semantics")
+  else if a.startsWith "-O" then .reject s!"lean-cc: unsupported optimisation level '{a}'"
+  else if a.startsWith "-g" then classifyG a
+  else if a.startsWith "-f" then classifyF a (drop' a 2)
+  else if a.startsWith "-m" then classifyM a (drop' a 2)
+  -- Warnings: diagnostics only. `-Wl,`, `-Wp,` and `-Wa,` are not warnings.
+  else if a.startsWith "-W" && !a.startsWith "-Wl," && !a.startsWith "-Wp," && !a.startsWith "-Wa," then
+    .accept id
+  else if a == "-w" || a == "-pedantic" || a == "-pedantic-errors" || a == "--pedantic"
+      || a == "--pedantic-errors" then .accept id
+  else if a.startsWith "--param=" then .accept fun c => { c with tuning := c.tuning.push a }
+  else .other
+
+end Driver

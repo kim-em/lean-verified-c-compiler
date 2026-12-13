@@ -1,0 +1,169 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.Build
+
+/-! Unit tests for the flag catalogue and the build planner of `lean-cc`,
+checked at build time. The planner decides names that cannot be compared
+against gcc until the backend compiles C (the dependency files and
+`-save-temps` names of compiled C), so they are fixed here, from the
+behaviour of gcc 11 on the same command lines with assembly inputs
+(tests/driver/flags.sh compares those against gcc directly). -/
+
+open Driver
+
+private def ok (args : List String) : Option Options :=
+  match parse args with | .ok o => some o | .error _ => none
+
+private def rejected (args : List String) : Bool := (ok args).isNone
+
+private def msg (args : List String) : String :=
+  match parse args with | .ok _ => "" | .error e => e
+
+private def steps (args : List String) : Option (Array Step) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => match planBuild o hostCpp "/T" with
+    | .ok p => some p.steps
+    | .error _ => none
+
+private def planErr (args : List String) : String :=
+  match parse args with
+  | .error e => e
+  | .ok o => match planBuild o hostCpp "/T" with
+    | .ok _ => ""
+    | .error e => e
+
+private def cg (args : List String) : Option Codegen := (ok args).map (·.codegen)
+
+/-- The compile steps of a plan, as (input, assembly file). -/
+private def compiles (args : List String) : Option (Array (String × String)) :=
+  (steps args).map fun ss => ss.filterMap fun | .compile i o => some (i.path, o) | _ => none
+
+/-- The arguments of the host steps of one stage. -/
+private def hostArgs (stage : String) (args : List String) : Option (Array (Array String)) :=
+  (steps args).map fun ss => ss.filterMap fun | .host s _ a => if s == stage then some a else none | _ => none
+
+private def has (xs : Array String) (w : List String) : Bool :=
+  (List.range (xs.size + 1)).any fun k => (xs.toList.drop k).take w.length == w
+
+-- The flag catalogue: accepted flags are recorded.
+#guard (cg ["-O2", "x.c"]).map (·.optLevel) == some .O2
+#guard (cg ["-O", "x.c"]).map (·.optLevel) == some .O1
+#guard (cg ["-O3", "-O0", "x.c"]).map (·.optLevel) == some .O0
+#guard (cg ["-g", "x.c"]).map (·.debugLevel) == some 2
+#guard (cg ["-g3", "-g0", "x.c"]).map (·.debugLevel) == some 0
+#guard (cg ["-gdwarf-4", "x.c"]).map (·.dwarfVersion) == some (some 4)
+#guard (cg ["-fPIE", "x.c"]).map (·.pie) == some (some true)
+#guard (cg ["-fno-pie", "x.c"]).map (·.pie) == some (some false)
+#guard (cg ["-fvisibility=hidden", "x.c"]).map (·.visibility) == some .hidden
+#guard (cg ["-ffunction-sections", "-fdata-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+#guard (cg ["-fno-omit-frame-pointer", "x.c"]).map (·.omitFramePointer) == some (some false)
+#guard (cg ["-ffreestanding", "x.c"]).map (fun c => (c.freestanding, c.noBuiltin)) == some (true, true)
+#guard (cg ["-fno-builtin-memcpy", "x.c"]).map (·.noBuiltinFns) == some #["memcpy"]
+#guard (cg ["-fno-plt", "-fno-semantic-interposition", "x.c"]).map (fun c => (c.plt, c.semanticInterposition)) == some (false, false)
+#guard (cg ["-ffile-prefix-map=/a=/b", "x.c"]).map (·.prefixMaps) == some #["-ffile-prefix-map=/a=/b"]
+#guard (cg ["-funroll-loops", "-fno-tree-vectorize", "--param", "max-unroll-times=4", "x.c"]).map (·.tuning) ==
+  some #["-funroll-loops", "-fno-tree-vectorize", "--param=max-unroll-times=4"]
+-- ... and forwarded to the host steps of the user's own preprocessing and assembly.
+#guard (ok ["-O2", "-g", "-Wall", "-fno-plt", "-mtune=native", "x.c"]).map (·.cppFlags) ==
+  some #["-O2", "-g", "-Wall", "-fno-plt", "-mtune=native"]
+
+-- Rejected flags, with the reason.
+#guard rejected ["-fwrapv", "x.c"]
+#guard rejected ["-fno-strict-overflow", "x.c"]
+#guard rejected ["-ffast-math", "x.c"]
+#guard rejected ["-Ofast", "x.c"]
+#guard rejected ["-ffp-contract=fast", "x.c"]
+#guard rejected ["-funsigned-char", "x.c"]
+#guard rejected ["-fcommon", "x.c"]
+#guard rejected ["-m32", "x.c"]
+#guard rejected ["-march=native", "x.c"]
+#guard rejected ["-mavx2", "x.c"]
+#guard rejected ["-mno-red-zone", "x.c"]
+#guard rejected ["-fsanitize=address", "x.c"]
+#guard rejected ["-fstack-protector-strong", "x.c"]
+#guard rejected ["-ftls-model=initial-exec", "x.c"]
+#guard rejected ["-gsplit-dwarf", "x.c"]
+#guard rejected ["-fbogus", "x.c"]
+#guard rejected ["-ansi", "x.c"]
+#guard (msg ["-fPIC", "x.c"]).startsWith "lean-cc: '-fPIC' is not supported: position-independent code"
+#guard (msg ["-shared", "x.o"]).startsWith "lean-cc: '-shared' is not supported: position-independent code"
+#guard (msg ["-Wl,-soname,x,-shared", "x.o"]).startsWith "lean-cc: '-Wl,-soname,x,-shared' is not supported"
+#guard (msg ["-Xlinker", "--shared", "x.o"]).startsWith "lean-cc: '-Xlinker --shared' is not supported"
+#guard (msg ["-fstack-protector", "x.c"]).endsWith "silently drop the protection"
+#guard (msg ["-fbogus", "x.c"]) == "lean-cc: unsupported option '-fbogus' (rejected because it may change semantics)"
+-- Accepted: requests for what the compiler already does.
+#guard (ok ["-fno-stack-protector", "-fcf-protection=none", "-mno-avx", "-march=x86-64", "x.c"]).isSome
+
+-- Preprocessor, dependency and `-E`-output options go to their own lists.
+#guard (ok ["-dM", "-P", "-E", "x.c"]).map (·.cppOutArgs) == some #["-dM", "-P"]
+#guard (ok ["-nostdinc", "-undef", "-isysroot", "/s", "x.c"]).map (·.cppArgs) == some #["-nostdinc", "-undef", "-isysroot", "/s"]
+#guard (ok ["--sysroot=/s", "x.o"]).map (fun o => (o.cppArgs, o.items)) ==
+  some (#["--sysroot=/s"], #[.arg "--sysroot=/s", .input ⟨"x.o", .object⟩])
+#guard (ok ["-Wa,--noexecstack", "-Xassembler", "-g", "x.s"]).map (·.asmArgs) ==
+  some #["-Wa,--noexecstack", "-Xassembler", "-g"]
+#guard (ok ["-T", "s.ld", "-u", "f", "-z", "now", "x.o"]).map (·.items) ==
+  some #[.arg "-T", .arg "s.ld", .arg "-u", .arg "f", .arg "-z", .arg "now", .input ⟨"x.o", .object⟩]
+
+-- Standard input.
+#guard (ok ["-E", "-"]).map (·.inputs) == some #[⟨"-", .c⟩]
+#guard (ok ["-x", "assembler", "-"]).map (fun o => (o.inputs, o.stdinNoLang)) == some (#[⟨"-", .asm⟩], false)
+#guard planErr ["-c", "-"] == "lean-cc: -E or -x required when input is from standard input"
+
+-- Plans: -c of C writes assembly to the temporary directory, assembles it
+-- to the output, and writes no dependency file unless asked.
+#guard compiles ["-c", "x.c"] == some #[("x.c", "/T/0-x.s")]
+#guard hostArgs "assemble" ["-c", "x.c", "-o", "sub/y.o"] == some #[#["-c", "-x", "assembler", "/T/0-x.s", "-o", "sub/y.o"]]
+#guard hostArgs "deps" ["-c", "x.c"] == some #[]
+-- -S of C to the named output, or `STEM.s`.
+#guard compiles ["-S", "d/x.c"] == some #[("d/x.c", "x.s")]
+#guard compiles ["-S", "x.c", "-o", "-"] == some #[("x.c", "-")]
+
+-- Dependency files of compiled C, named as gcc names them.
+#guard (hostArgs "deps" ["-c", "-MD", "x.c"]).map (·.map (has · ["-MF", "x.d", "-MQ", "x.o"])) == some #[true]
+#guard (hostArgs "deps" ["-c", "-MMD", "x.c", "-o", "sub/z.o"]).map (·.map (has · ["-MF", "sub/z.d", "-MQ", "sub/z.o"])) == some #[true]
+#guard (hostArgs "deps" ["-S", "-MD", "x.c", "-o", "q.s"]).map (·.map (has · ["-MF", "q.d", "-MQ", "q.s"])) == some #[true]
+#guard (hostArgs "deps" ["-S", "-MD", "x.c"]).map (·.map (has · ["-MF", "x.d", "-MQ", "x.o"])) == some #[true]
+#guard (hostArgs "deps" ["-MD", "x.c", "-o", "prog"]).map (·.map (has · ["-MF", "prog.d", "-MQ", "prog"])) == some #[true]
+#guard (hostArgs "deps" ["-MD", "x.c"]).map (·.map (has · ["-MF", "a-x.d", "-MQ", "x.o"])) == some #[true]
+-- A user's -MF and -MT are kept, and no default is added.
+#guard (hostArgs "deps" ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"]).map
+  (·.map fun a => has a ["-MF", "f.d", "-MT", "t"] && !has a ["-MQ"] && a.toList.count "-MF" == 1) == some #[true]
+-- The dependency step comes after the compilation (none is left if it fails).
+#guard (steps ["-c", "-MD", "x.c"]).map (fun ss => ss.map fun | .compile .. => "compile" | .host s .. => s) ==
+  some #["compile", "assemble", "deps"]
+-- -E -MD of C, through the C preprocessor command.
+#guard (match parse ["-E", "-MD", "x.c", "-o", "out.i"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "out.d", "-MQ", "x.o", "-o", "out.i"] | _ => false)
+  | .error _ => none) == some #[true]
+
+-- -save-temps names for compiled C.
+#guard compiles ["-c", "-save-temps", "x.c"] == some #[("x.c", "x.s")]
+#guard compiles ["-c", "-save-temps", "x.c", "-o", "sub/y.o"] == some #[("x.c", "sub/y.s")]
+#guard compiles ["-save-temps", "x.c", "-o", "sub/prog"] == some #[("x.c", "sub/prog-x.s")]
+#guard compiles ["-save-temps", "x.c"] == some #[("x.c", "a-x.s")]
+#guard (hostArgs "link" ["-save-temps", "x.c", "-o", "p"]) == some #[#["p-x.o", "-o", "p"]]
+
+-- Link order: compiled objects, assembled objects and libraries in command-line order.
+#guard hostArgs "link" ["a.c", "-lm", "b.s", "c.o", "-Wl,--as-needed", "d.a", "-o", "p"] ==
+  some #[#["/T/0-a.o", "-lm", "/T/1-b.o", "c.o", "-Wl,--as-needed", "d.a", "-o", "p"]]
+
+-- Assembler options: passed to the user's assembly; with C input only
+-- those true of the generated code are accepted.
+#guard (hostArgs "assemble" ["-c", "-Wa,-al", "x.s"]).map (·.map (has · ["-Wa,-al"])) == some #[true]
+#guard (hostArgs "assemble" ["-c", "-Wa,--noexecstack", "x.c"]).map (·.map (has · ["-Wa,--noexecstack"])) == some #[true]
+#guard (planErr ["-c", "-Wa,-al", "x.c"]).startsWith "lean-cc: assembler option '-al' applies only to assembly inputs"
+
+-- Output conflicts, as gcc.
+#guard planErr ["-c", "a.c", "b.c", "-o", "x.o"] == "lean-cc: cannot specify -o with -c and multiple files"
+#guard planErr ["-S", "a.c", "b.c", "-o", "x.s"] == "lean-cc: cannot specify -o with -S and multiple files"
+
+-- Helpers.
+#guard withExt "sub/x.o" "d" == "sub/x.d"
+#guard withExt "prog" "d" == "prog.d"
+#guard withExt "a.b/prog" "d" == "a.b/prog.d"
+#guard dropExt "sub/y.o" == "sub/y"
+#guard dropExt "a.b/y" == "a.b/y"
+#guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""

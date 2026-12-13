@@ -35,7 +35,9 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 
 -- Preprocessor arguments, joined and separate.
 #guard (ok ["-DX=1", "-I", "inc", "-include", "h.h", "-MF", "d.d", "-MD", "x.c"]).map (·.cppArgs) ==
-  some #["-DX=1", "-I", "inc", "-include", "h.h", "-MF", "d.d", "-MD"]
+  some #["-DX=1", "-I", "inc", "-include", "h.h"]
+#guard (ok ["-DX=1", "-I", "inc", "-include", "h.h", "-MF", "d.d", "-MD", "x.c"]).map (·.depArgs) ==
+  some #["-MF", "d.d", "-MD"]
 
 -- Ignored flags do not change semantics.
 #guard (ok ["-Wall", "-Wextra", "-pipe", "-m64", "-w", "x.c"]).map (·.cppArgs) == some #[]
@@ -58,7 +60,7 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 #guard (ok ["-S", "-c", "x.c"]).map (·.mode) == some .assemble
 
 -- Joined dependency operands.
-#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.cppArgs) == some #["-MM", "-MF", "deps.d", "-MT", "tgt"]
+#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.depArgs) == some #["-MM", "-MF", "deps.d", "-MT", "tgt"]
 
 -- Flags that change the host preprocessor's macros or diagnostics are forwarded.
 #guard (ok ["-O2", "-fno-pie", "-Werror", "x.c"]).map (·.cppFlags) == some #["-O2", "-fno-pie", "-Werror"]
