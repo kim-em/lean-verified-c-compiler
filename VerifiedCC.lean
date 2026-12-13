@@ -100,6 +100,7 @@ import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Frontend.Typed1Facts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.IR.Cfg.Sem

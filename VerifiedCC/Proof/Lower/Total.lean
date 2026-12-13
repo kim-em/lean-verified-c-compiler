@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.Frontend.Typed1Facts
 
 /-!
 # The lowering succeeds on the source domain

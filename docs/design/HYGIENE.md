@@ -129,8 +129,17 @@ now on, with golden files like the theorems' (self-tested: a statement
 definition's changed dependency is reported). Each mentions the compiler
 only in the success hypothesis, through `LinkedFrom compileUnit …` (the
 compiler a parameter of `LinkedFrom`) or `compileUnit o p = .ok obj`, so
-`compileUnit` is elided for each. When a statement is proved, the theorem
-moves to `main-theorems.txt` and its statement leaves this list.
+`compileUnit` is elided for each. When a statement is proved, the
+theorem is listed in `scripts/main-proved.txt` (`MODULE NAME STATEMENT`),
+which `check-axioms.sh` and `kernel-check.sh` read, and its statement
+stays in `main-statements.txt`: `statement-deps.sh` cannot start from
+the theorem, whose type is the statement constant, which mentions the
+elided `compileUnit`. `check-axioms.sh` checks that each listed
+theorem's type is its statement constant itself
+(`scripts/CheckStatementType.lean`), so the statement tracked is the one
+proved; its self-test refuses a listed theorem with a non-standard
+axiom, one whose type is the statement unfolded, one of another
+statement, and a statement that is not a `Prop`.
 
 ### Elided bodies
 

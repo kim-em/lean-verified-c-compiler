@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCC.IR.Lc.Sem
+import VerifiedCC.Frontend.Typed1Facts
 
 /-!
 # Symbols of lowered units

@@ -961,11 +961,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (`Main/DataImage.lean`, `dataImagePiece`), so `Main/Theorems.lean`
   proves `compile_refines : RefinesStatement`, `compile_no_stuck :
   NoStuckStatement` (with `C.progress1_units`) and `compile_safe :
-  SafeStatement` with no hypothesis, from `Chain.ofPieces`. They are not
-  yet in `scripts/main-theorems.txt`: `statement-deps.sh` refuses a
-  theorem whose type is a statement definition that mentions the elided
-  `compileUnit`, so their statements stay tracked through
-  `scripts/main-statements.txt`.
+  SafeStatement` with no hypothesis, from `Chain.ofPieces`. They are
+  listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
+  their statements stay tracked through `scripts/main-statements.txt`
+  (docs/design/HYGIENE.md).
   - `Bridge.Correct` (lane C) takes `FL.WF gs`, `InitRel`, `ProgOk gs`,
     `FuncSymsUnique gs` and `FreshAllocs' gs E m₀` of the linearised
     units `gs`: `layout_wf`, `bridge_init`, `progOk_of_pipeline`,

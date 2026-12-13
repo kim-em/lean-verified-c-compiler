@@ -267,6 +267,13 @@ else fail "main-theorems: an unterminated last line is read"; fi
 printf 'M.A a.one\nM.B' > "$out/mt/scripts/main-theorems.txt"
 (cd "$out/mt" && . "$root/scripts/main-theorems.sh") 2>/dev/null && fail "main-theorems: a malformed unterminated last line must be refused" \
   || pass "main-theorems: a malformed unterminated last line is refused"
+printf 'M.A a.one S.one\nM.B b.two S.two' > "$out/mt/scripts/main-proved.txt"
+if (cd "$out/mt" && mt_list=scripts/main-proved.txt mt_stmt=1 && . "$root/scripts/main-theorems.sh" && [ "${mt_names[*]}" == "a.one b.two" ] && [ "${mt_stmts[*]}" == "S.one S.two" ]); then
+  pass "main-proved: theorems and their statements are read"
+else fail "main-proved: theorems and their statements are read"; fi
+printf 'M.A a.one\n' > "$out/mt/scripts/main-proved.txt"
+(cd "$out/mt" && mt_list=scripts/main-proved.txt mt_stmt=1 && . "$root/scripts/main-theorems.sh") 2>/dev/null && fail "main-proved: a line without a statement must be refused" \
+  || pass "main-proved: a line without a statement is refused"
 
 # --- The mutation harness's helpers (test spans, private scratch copies).
 python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?

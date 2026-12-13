@@ -52,8 +52,20 @@ the same semantics.
   no `sorry`, no declared axiom, transitive axioms only the standard
   three, so no `Lean.ofReduceBool` from `native_decide`, and no native
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
-  main theorems listed in `scripts/main-theorems.txt`, and nanoda refuses
-  any other axiom in their exported closure.
+  main theorems listed in `scripts/main-theorems.txt` and
+  `scripts/main-proved.txt`, and nanoda refuses any other axiom in their
+  exported closure.
+- **Which list each check reads.** `scripts/main-theorems.txt` (the
+  spike's theorems) is read by `check-axioms.sh`, `kernel-check.sh` and
+  `statement-deps.sh`. `scripts/main-proved.txt` (the proved milestone-3
+  theorems `compile_refines`, `compile_no_stuck`, `compile_safe`, each
+  with its statement definition) is read by `check-axioms.sh` and
+  `kernel-check.sh` only; `check-axioms.sh` also checks that each one's
+  type is, syntactically, its statement constant
+  (`scripts/CheckStatementType.lean`; `compile_refines : RefinesStatement`),
+  so that a weaker type cannot be swapped in. `scripts/main-statements.txt`
+  (the statement definitions, `RefinesStatement` and the others) is read
+  by `statement-deps.sh` only, which tracks what the statements mean.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
   the theorem's own type (never its proof), followed by the
