@@ -712,11 +712,18 @@ lifting and its theorems are unchanged, as the spike's evidence.
 units call, by label, each with a signature (`AbiSig`: the width in bits
 of each argument and of the result, `none` for `void`); `entries`: the
 functions of our units the environment may call, each with the label of
-its entry, the C name its `callIn` events carry, and its signature. For
+its entry, its C name (which relates it to its source function; the
+`callIn` event carries the entry's address), and its signature; `objs`:
+the objects our units declare and no unit defines, with their declared
+sizes. For
 linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
 the foreign functions are those declared with external linkage that no
 unit defines (as `C.InitBlock.fnEnv`), with the signature of their
-declaration; the entries are every function a unit defines, at its name
+prototyped declarations (an old-style `int f();` gives no widths; for
+well-formed units every prototype gives the same signature,
+`Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those
+declared with external linkage that no unit defines (as
+`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines, at its name
 for external linkage and at `localLabel tag name` (`tag.name`; a C
 identifier has no `.`) for internal linkage, with the widths of
 `Param.incoming` (as `C.Step.callIn` reads the arguments) and of the
@@ -762,9 +769,12 @@ theorems compare the traces (`Sem.Refines`).
   end of the pending call's return slot, or `top`); an `rsp` of the
   environment's choice with `rsp + 8 ≡ 0 (mod 16)` and `[rsp, rsp + 8)`
   inside the free stack; the return slot holding an address `ra` **in
-  foreign code** (`ForeignRet`); the arguments in the argument registers;
+  foreign code that is no foreign function's address** (`ForeignRet`);
+  the arguments in the argument registers;
   the direction flag clear; every other register any value. Emit
-  `callIn e.name (argVals e.sig.args regs) ops`, run from `pc`, and
+  `callIn pc (argVals e.sig.args regs) ops` (the entry's address, as
+  `C.Event.callIn`: the ABI calls an address, so two units' static
+  functions of one name are two callees), run from `pc`, and
   record `env sv ra e.sig.ret`. The return address is the environment's
   choice for each call in, so a callback from inside an external call
   returns into the caller's code (this resolves the open point of
@@ -789,7 +799,10 @@ theorems compare the traces (`Sem.Refines`).
   in its trace).
 - **envIdle.** While an external call is pending, the environment may
   step silently, leaving the state as it is; so a call that never
-  returns diverges, as in the C semantics (`C.Step.envIdle`).
+  returns diverges. The target checks no contract, so the step has no
+  premise; in the C semantics it is `C.Step.envIdle` when the call's
+  contract allows divergence and the contract violation
+  `C.Step.envIdleBad` when it does not (PR 10's fourth review).
 
 **The environment's memory** (`EnvMem`). Unlisted changes, then the
 listed operations in order, then unlisted changes again:
@@ -821,12 +834,20 @@ program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
 function in `ext` has an address, holding no instruction, in foreign
 code, and no other such function's; every signature takes at most six
 arguments of at most 64 bits, and returns at most 64 bits; every entry's
-label is at an address whose directives may be fetched; and the foreign
-code lies inside the code range.
+label is at an address whose directives may be fetched; the foreign
+code lies inside the code range; and the guard below the stack is at
+least `guardMin` (4096) bytes, a page, the stride of the compiled code's
+stack probes (the spike's `hguard`; a Linux loader's stack guard gap is
+larger). Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
+object in `objs` whose name the symbol table defines as an object is
+defined at least as large as its declarations (the C semantics gives an
+environment object a block of the declared size, `C.InitBlock.objEnv`;
+a smaller foreign definition makes the declarations incompatible, C11
+6.2.7p2). `objsFit` is decidable, for a link check to establish.
 
 **The closed program** (`closedLTS`, the target side of `C.closedLTS`):
 `start s₀` steps silently to the state after the open semantics'
-`callIn "main" [] []` from `wait s₀ [] []` (the startup code calls
+`callIn` at `main`'s address from `wait s₀ [] []` (the startup code calls
 `main`, with no listed memory operation), starting at the address of
 the label `main` with the entry `mainEntry` (`main`, no arguments, an
 `int` result) among the entries, and recording an `int` result width:
@@ -859,9 +880,13 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
   units only at the entries of their functions, and our units call
   foreign code only at the labels of the foreign functions in `ext` (the
   slice has no function pointers; a call through a pointer to a foreign
-  function the environment gave us is stuck until a later slice). A
-  callback is named by its C name (the C semantics' imprecision,
-  docs/C-SEMANTICS.md, *Known imprecisions*). The environment's changes to
+  function the environment gave us is stuck until a later slice). The
+  environment's return address of a call in is assumed to be no foreign
+  function's address (`ForeignRet`): there `retOut` and `extCall` would
+  both apply, and neither priority is right for both directions (a
+  return address equal to a function's entry needs the environment's call
+  to be the last instruction before that function, which compilers emit
+  only for calls that do not return). The environment's changes to
   memory that is not private to it, outside the free stack, are listed
   operations (so its writes to its own objects our units can see, and to
   the frames of its functions above the free stack, are in the trace).

@@ -40,8 +40,10 @@ Units `units` (each with its options, among them the unit tag) compile
 components `foreign` (GCC output, the C library, the startup files) into
 `L` (`Link.link`, which checks symbol resolution and the unit tags'
 distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
-and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded` and
-the boundary's addresses). Then some initial state `c₀` of the open
+and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
+the boundary's addresses and a guard of at least a page, and every object
+our units declare and the foreign components define at least as large as
+their declarations, `Open.objsFit`). Then some initial state `c₀` of the open
 semantics of the source units exists (`C.openInit`: a startup memory
 `m₀`, `C.InitMem`, with the environment in control and the empty trace,
 or undefined behaviour from startup if a static initialiser is undefined,
@@ -80,9 +82,11 @@ def srcOf (units : List (Opts × Ast.Program)) : C.Linked :=
   { target := Target.x86_64_linux, units := units.map (·.2) }
 
 /-- The interface of the units with the environment, at the target: the
-foreign functions they call, and their functions' entries at the labels
-emission gives them (unit-qualified for internal linkage,
-`Open.localLabel`). -/
+foreign functions they call (with the signature of their prototyped
+declarations, `Open.extOf_lookup`), their functions' entries at the
+labels emission gives them (unit-qualified for internal linkage,
+`Open.localLabel`), and the objects they declare that no unit defines,
+with their declared sizes. -/
 def ifaceOf (units : List (Opts × Ast.Program)) : Open.Iface :=
   Open.ifaceOf (srcOf units) (units.map (·.1.unitTag))
 

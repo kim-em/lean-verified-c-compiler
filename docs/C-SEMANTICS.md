@@ -1016,13 +1016,15 @@ checked for compatibility (*Type compatibility*).
   C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
   aligned: the semantics does not record the type a pointer value came
   from.
-* The target lifting (`docs/TARGET-SEMANTICS.md`) must carry the new
-  `EnvOp.alloc`/`EnvOp.free` annotations and the silent environment step,
-  the callee address of `Event.callIn` (PR 10's fourth review),
-  the environment's operations with a call pending (`Event.envStep`),
-  the ABI-width events, the I/O operations (`EnvOp.output`,
-  `EnvOp.input`), the operations of `exit` and `abort`, and the event of
-  a callback whose parameters cannot be placed.
+* The target lifting (`Target/Open.lean`, docs/TARGET-SEMANTICS.md)
+  carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
+  annotations and the silent environment step, the callee address of
+  `Event.callIn`, the environment's operations with a call pending
+  (`Event.envStep`), the ABI-width events, the I/O operations, and the
+  operations of `exit` and `abort`. A callback whose parameters cannot
+  be placed (`Step.callInUB`) has the ordinary `callIn` event at the
+  target. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
+  they are the environment's listed operations, unconstrained there.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
   the compiler; the semantics does not depend on it.
 * No proofs about the semantics yet (progress, the interpreter soundness

@@ -994,7 +994,7 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 | `open-scribble-none` | Target/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
 | `open-exit-toplevel` | Target/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
 | `open-idle-any` | Target/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
-| `open-boot-name` | Target/Open | CStep.boot: the startup calls `_start` | OpenTests `boot_calls_main` |
+| `open-boot-name` | Target/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_calls_main` |
 | `open-mainret` | Target/Open | CStep.mainRet: the return of `main` is not a call of `exit` | OpenTests `mainRet_exits` |
 | `open-exit-returns` | Target/Open | CStep.step: a call of `exit` may return | OpenTests `exit_never_returns` |
 | `open-foreign-code` | Target/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
@@ -1047,3 +1047,22 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
 | `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
 | `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |
+
+### Milestone 3, lane G3
+
+The open target semantics after PR 10's fourth review (call-ins by
+address) and lane E's findings (the environment's return addresses, the
+guard size, the fit of foreign objects, old-style declarations) has the
+last block of the list, each killed by a definitions-only test in
+`VerifiedCC/Target/OpenTests.lean`. The hunk of `open-boot-name` follows
+the new boot event (the address of `main`).
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `open-callin-addr` | Target/Open | Step.callIn: the event carries address 0, not the entry's address | OpenTests `callIn_by_address` |
+| `open-ra-ext` | Target/Open | ForeignRet: the environment's return address may be a foreign function's address | OpenTests `callIn_ra_not_ext` |
+| `open-guard-min` | Target/Open | guardMin: no guard below the stack is required | OpenTests `boundary_guard` |
+| `open-objs-fit` | Target/Open | objsFit: a foreign object smaller than the declaration fits | OpenTests `objs_too_small` |
+| `open-loaded-objs` | Target/Open | LinkLoaded: the fit of the declared objects is not assumed | OpenTests `linkLoaded_objsFit` |
+| `open-ext-proto` | Target/Open | extOf: an old-style declaration gives a signature with no arguments | OpenTests `iface_old_decl` |
+| `open-objs-none` | Target/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_old_decl` |

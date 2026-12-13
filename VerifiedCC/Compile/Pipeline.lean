@@ -63,8 +63,12 @@ def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Excep
   let lc ← lower p
   checkLowered p lc
   let g := linearise lc
-  -- HOOK (lane D, m3-laneD2): check `ShapeExtra g` here, failing with an
-  -- internal error, once lane D delivers it.
+  -- HOOK (lane D): check `ShapeExtra g` here (`ShapeExtra.check`,
+  -- `Proof/Select/Ok.lean`), failing with an internal error. Not merged
+  -- from m3-laneD2 (2cdb811): that branch predates PR 10's third and
+  -- fourth reviews, and its `Mx` semantics finds call-ins by name
+  -- (`findByName`), which `C.Event.callIn` by address breaks; lane D3
+  -- ports it. Lane G merges the check once D3 lands.
   B.emit o (B.select g)
 
 /-- Compile one translation unit for x86-64: the asm library's checked

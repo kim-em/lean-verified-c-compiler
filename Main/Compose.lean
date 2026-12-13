@@ -14,7 +14,7 @@ objects `objs` and the layout `FL` emission gives the linked image:
 ```
 Open.lts (image L st F)  ⊑  Mx.lts ms FL         Emit.correct      (lane E)
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs FL    Select.correct    (lane D)
-Cfg.flatLTS gs FL        ⊑  Cfg.lts gs E         Bridge.correct    (lane C), FL.WF from Emit.correct,
+Cfg.flatLTS gs FL        ⊑  Cfg.lts gs E         Bridge.correct    (lane C), FL.WF from layout_wf,
                                                  InitRel and m₀ from Bridge.init
 Cfg.lts gs E             ⊑  Lc.lts lcs E         Linearise.correct (lane B)
 Lc.lts lcs E             ⊑  C.openLTS (srcOf units) E  Lower.correct (lane A)
@@ -28,12 +28,17 @@ startup otherwise, which permits every behaviour (`refines_of_ub`).
 The compiler's checks between passes (`Compile.checkLowered`) give the
 premises the lanes' lemmas take: `Typed1` and `Scoped1` of each unit
 (`Lower.correct`, `C.progress1`), `Lc.Ok` of each lowered unit
-(`Linearise.correct`). The bridge's premises (`Bridge.Correct`, lane C2)
-are fields of the chain, each with the lemma that discharges it in the
-composition (`prog_ok`, `names_unique`, `fresh_allocs`); see
-COMPILER-ARCH.md, *Open points*. Selection's premise `ShapeExtra` (lane
-D) is a field (`sel_ok`) until the pipeline checks it (**HOOK**,
-`Compile.compileWith`).
+(`Linearise.correct`, `Linearise.ok`, `Linearise.freshAllocs`). The
+bridge's premises (`Bridge.Correct`, lane C) are fields of the chain,
+each with the lemma that discharges it in the composition (`prog_ok`,
+`syms_unique`, `fresh_allocs`); see COMPILER-ARCH.md, *Open points*.
+Selection's premises (`Select.correct`, lane D2) are `Cfg.Ok` of each
+linearised unit (`cfg_ok`, `Linearise.ok`), `ShapeExtra` (`sel_ok`, a
+field until the pipeline checks it: **HOOK**, `Compile.compileWith`),
+`FL.WF` (`layout_wf`) and the stack mapped in the initial flat memory
+(`stack_mapped`, `InitRel.stackMapped`); emission's (lane E,
+`EmitCorrectStatement`) is `Mx.Ok` of each selected unit (`mx_ok`,
+`Select.ok_of_cfgOk`).
 
 The intermediate semantics do not exist yet, so this file states the
 chain as a structure (`Chain`) whose fields are the intermediate
@@ -161,19 +166,27 @@ structure Chain where
   /-- `FlatLayout.WF` and the bridge's initial relation (lane C). -/
   WF : Bridge.FlatLayout → List Cfg.Unit → Prop
   InitRel : List Cfg.Unit → Bridge.FlatLayout → C.Mem → Flat → Prop
-  /-- The premises of `Bridge.Correct` on the linearised units (lane C2):
-  `ProgOk` (the bridge's checks beyond `Cfg.Ok`), `FuncNamesUnique` (the
-  environment calls in by name) and `FreshAllocs'` (an `alloc` names
+  /-- The premises of `Bridge.Correct` on the linearised units (lane C):
+  `ProgOk` (the bridge's checks beyond `Cfg.Ok`), `FuncSymsUnique` (the
+  functions' symbols are distinct) and `FreshAllocs'` (an `alloc` names
   slots with no live instance, in every execution from `m₀`). -/
   ProgOk : List Cfg.Unit → Prop
-  NamesUnique : List Cfg.Unit → Prop
+  SymsUnique : List Cfg.Unit → Prop
   FreshAllocs : List Cfg.Unit → C.EnvSpec → C.Mem → Prop
+  /-- `Cfg.Ok` (lane B's `Linearise.ok` gives it). -/
+  CfgOk : Cfg.Unit → Prop
+  /-- The flat memory maps the stack (`Bridge.InitRel`'s `stackMapped`,
+  in the form `Select.correct` takes: `∀ x, FL.stackLo ≤ x → x < FL.top →
+  (f₀ x).isSome`). -/
+  StackMapped : Bridge.FlatLayout → Flat → Prop
   /-- `Mx` (lane D). -/
   σMx : Type
   mxLts : List X64.Mx.Unit → Bridge.FlatLayout → LTS σMx C.Event
   mxInit : Bridge.FlatLayout → Flat → σMx
   /-- Selection's premise on a linearised unit (lane D's `ShapeExtra`). -/
   SelOk : Cfg.Unit → Prop
+  /-- `Mx.Ok` (lane D's `Select.ok_of_cfgOk` gives it). -/
+  MxOk : X64.Mx.Unit → Prop
   /-- The layout emission gives a linked image (lane E, `Emit.layout`). -/
   layout : Link.Linked → List X64.Obj → Link.Linked.Stack → Bridge.FlatLayout
   /-- `Lower.correct` (lane A), from a startup memory whose static
@@ -185,39 +198,63 @@ structure Chain where
   /-- `Linearise.correct` (lane B), for well-formed units. -/
   linearise_correct : ∀ lcs E m₀, (∀ U ∈ lcs, Lc.Ok U) →
     Refines (cfgLts (lcs.map linearise) E) (cfgInit m₀) (lcLts lcs E) (lcInit m₀)
-  /-- `Bridge.correct` (lane C, `Bridge.Correct`). -/
-  bridge_correct : ∀ gs E FL m₀ f₀, WF FL gs → InitRel gs FL m₀ f₀ → ProgOk gs → NamesUnique gs →
+  /-- `Linearise.ok` (lane B3, `Proof/Linearise/Corresp.lean` on
+  m3-laneB3): a well-formed `Lc` unit linearises to a `Cfg.Ok` unit. -/
+  cfg_ok : ∀ q, Lc.Ok q → CfgOk (linearise q)
+  /-- `Bridge.correct` (lane C, `Bridge.Correct`). Its premises are those
+  of `Bridge.Correct` only: the open semantic gaps lane C2's
+  `Bridge.correct` still takes are closed by the semantics (PR 10's fourth
+  review and lane D2), and go when lane C3 ports to it:
+  `CallInNamesUnambiguous` (a call in names an address,
+  `C.CallInTarget`), `IdleAllowed` (forbidden silent divergence is the
+  violation `C.Step.envIdleBad`), `EnvAllocOwnedBad` (an environment
+  allocation over a live revealed block of the units is a violation,
+  `C.Mem.ValidAddr`, C test `env_alloc_over_unit_bad`) and
+  `TermStep.RetNoneVoid` (lane D2: the flat and `Mx` semantics leave a
+  missing return value arbitrary). -/
+  bridge_correct : ∀ gs E FL m₀ f₀, WF FL gs → InitRel gs FL m₀ f₀ → ProgOk gs → SymsUnique gs →
     FreshAllocs gs E m₀ → Refines (flatLts gs FL) (flatInit FL f₀) (cfgLts gs E) (cfgInit m₀)
   /-- The discharge of `ProgOk` (owed: from `Lc.Ok` and the lowering's
   types, through `Linearise.ok`). -/
   prog_ok : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → ProgOk (lcs.map linearise)
-  /-- The discharge of `FuncNamesUnique` (owed: from `C.Linked.WF` and
-  `Typed1`'s distinct symbols, with the unit-qualified names of static
+  /-- The discharge of `FuncSymsUnique` (owed: from `C.Linked.WF` and
+  `Typed1`'s distinct symbols, with the unit-qualified symbols of static
   functions). -/
-  names_unique : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
-    NamesUnique (lcs.map linearise)
-  /-- The discharge of `FreshAllocs'` (owed: an invariant of linearised
-  programs, lane B). -/
-  fresh_allocs : ∀ (units : List (Opts × Ast.Program)) lcs objs E m₀, Pipeline units lcs objs →
-    C.InitMem (srcOf units) m₀ → FreshAllocs (lcs.map linearise) E m₀
-  /-- `Select.correct` (lane D). -/
-  select_correct : ∀ gs FL f₀, (∀ g ∈ gs, SelOk g) →
+  syms_unique : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
+    SymsUnique (lcs.map linearise)
+  /-- The discharge of `FreshAllocs'`: lane B3's `Linearise.freshAllocs`
+  (`Proof/Linearise/Fresh.lean` on m3-laneB3), for `Lc.Ok` units. -/
+  fresh_allocs : ∀ (lcs : List Lc.Unit) E m₀, (∀ U ∈ lcs, Lc.Ok U) → FreshAllocs (lcs.map linearise) E m₀
+  /-- `InitRel.stackMapped` (lane C2, `Bridge/Start.lean`). -/
+  stack_mapped : ∀ gs FL m₀ f₀, InitRel gs FL m₀ f₀ → StackMapped FL f₀
+  /-- `Select.correct` (lane D2, `Proof/Select/Correct.lean` on
+  m3-laneD2). -/
+  select_correct : ∀ gs FL f₀, (∀ g ∈ gs, CfgOk g ∧ SelOk g) → WF FL gs → StackMapped FL f₀ →
     Refines (mxLts (gs.map X64.select) FL) (mxInit FL f₀) (flatLts gs FL) (flatInit FL f₀)
   /-- **HOOK (lane D)**: `ShapeExtra` of the linearised units, by the
   pipeline's check once `Compile.compileWith` makes it. -/
   sel_ok : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → ∀ g ∈ lcs.map linearise, SelOk g
+  /-- `Select.ok_of_cfgOk` (lane D): selection of a `Cfg.Ok` unit with
+  `ShapeExtra` is `Mx.Ok`. -/
+  mx_ok : ∀ g, CfgOk g → SelOk g → MxOk (X64.select g)
   /-- `Emit.correct` (lane E, `EmitCorrectStatement` of
-  `Proof/Emit/Correct.lean` on m3-laneE, with `F := ifaceOf units`): the
+  `Proof/Emit/Correct.lean` on m3-laneE3, with `F := ifaceOf units` and
+  the premise `Mx.Ok` of the selected units): the
   loaded linked image of the emitted units refines `Mx` under the layout
-  emission gives it. Instantiated by `correct_of_sims`, with
+  emission gives it. Instantiated by `emitCorrect_of_hyps`
+  (`Proof/Emit/Assemble.lean`), with
   `mxLts := Mx.lts`, `mxInit := Mx.init`, `flatOf := Emit.flatOf`,
   `layout := Emit.layout` (the premise `FL.top = I.base.top` holds by
-  `rfl`, `ctx_top`). Lane E's obligations also need `RetW` at each call in
-  (the return width of `entriesOf` against the selected function's
-  returns), owed by lane G (COMPILER-ARCH.md, *Open points*). -/
+  `rfl`, `ctx_top`). Of lane E's `EmitHyps`, `RetNotExt` is
+  `Open.ForeignRet`'s second half (OpenTests `callIn_ra_not_ext`), and
+  the guard of at least a page is `Open.Boundary.guard`; `RetW` at each
+  call in (the return width of `entriesOf` against the selected
+  function's returns) is owed by lane G (COMPILER-ARCH.md, *Open
+  points*). -/
   emit_correct : ∀ (os : List Opts) (ms : List X64.Mx.Unit) (objs : List X64.Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
+    (∀ m ∈ ms, MxOk m) →
     (os.zip ms).mapM (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs →
     os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
@@ -246,12 +283,18 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
   · have hWF := c.layout_wf units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
-    have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1
+    have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ c.SelOk g := fun g hg =>
+      ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2 q hq),
+        c.sel_ok units lcs objs hp g hg⟩
+    have hmx : ∀ m ∈ (lcs.map linearise).map X64.select, c.MxOk m := fun m hm => by
+      obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
+      exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
+    have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ hmx (emit_of_pipeline hp).1
       (emit_of_pipeline hp).2 hb hf hl hld
     refine ⟨_, hinit, ?_⟩
-    exact hE.trans <| (c.select_correct _ _ _ (c.sel_ok units lcs objs hp)).trans <|
-      (c.bridge_correct _ E _ _ _ hWF hrel (c.prog_ok units lcs objs hp) (c.names_unique units lcs objs hp hwf)
-        (c.fresh_allocs units lcs objs E m₀ hp hm₀)).trans <|
+    exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
+      (c.bridge_correct _ E _ _ _ hWF hrel (c.prog_ok units lcs objs hp) (c.syms_unique units lcs objs hp hwf)
+        (c.fresh_allocs lcs E m₀ hp.2.2.2.2)).trans <|
       (c.linearise_correct lcs E m₀ hp.2.2.2.2).trans
         (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
   · exact ⟨_, hinit, refines_of_ub (S := C.openLTS (srcOf units) E) trivial⟩

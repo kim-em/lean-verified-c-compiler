@@ -677,10 +677,32 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   reaches it. Calls in are by address, at the entries of `Open.ifaceOf`;
   a static function's entry is at `Open.localLabel unitTag name`, which
   lane E must use for its label.
-* The C semantics identifies callbacks by symbol name (C-SEMANTICS.md,
-  *Known imprecisions*); the bridge needs at least that escaped static
-  functions of different units have different names, which the unit tag
-  gives on the target side.
+* ~~The C semantics identifies callbacks by symbol name~~. Resolved (PR
+  10's fourth review, lane G3): `C.Event.callIn` carries the callee's
+  address (`C.CallInTarget`), and so does `Open.Step.callIn` (the address
+  of the entry's label). Two units' escaped static functions of one name
+  are two callees on both sides.
+* The environment's return address of a call in is no foreign function's
+  address (`Open.ForeignRet`, lane G3, found by lane E): otherwise
+  `retOut` and `extCall` both apply at it. Chosen over a priority between
+  the two steps, which would mislabel either a return or a call
+  (TARGET-SEMANTICS.md, *Known gaps*). Lane E's `RetNotExt` is
+  `ForeignRet`'s second half.
+* The target's interface ties `Image.ext` to the units' declarations
+  (lane G3): `Open.extOf` takes the prototyped declarations, and
+  `Open.extOf_lookup` proves that for well-formed units the signature
+  intercepted is every prototyped declaration's. That a compiled call's
+  argument widths are its callee's declared parameter widths is the
+  lowering's and selection's (lanes A, D, E: the chain from the C call
+  through `Mx.callExt`'s `abiArgs`).
+* `Open.LinkLoaded` now asks a guard of at least a page
+  (`Boundary.guard`, `Open.guardMin`; lane E's prologue probe) and
+  `Open.objsFit` (foreign definitions of the objects our units declare
+  are at least as large as the declarations; lane E's `Open.Private ⊆
+  FlatLayout.Private`). Both are loader/link facts the driver must
+  establish: the loader chooses the stack (`Link.Linked.Stack`), and
+  `objsFit` is a Boolean of the linked program and the units, which the
+  driver's link check is to run (lane F, not yet wired in).
 * The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
   does not follow from Theorem 2 as sketched in section 4: the closed C
   semantics has no `envBad` (its environment keeps every contract), while
@@ -701,49 +723,54 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (`Open.CStep.boot` boots only `Open.mainEntry`, at the label `main`).
 * **Premises of the composition still open** (`Main/Compose.lean`,
   fields of `Chain` besides the lanes' lemmas):
-  - `Bridge.Correct` (lane C2, `Bridge/Correct.lean` at fcebfd6) takes
-    `ProgOk gs`, `FuncNamesUnique gs` and `FreshAllocs' gs E m₀` of the
-    linearised units `gs`. `ProgOk` (`Cfg.Ok`, positive slot sizes, typed
-    calls and returns) is owed from `Lc.Ok` and the lowering's types
-    through `Linearise.ok` (field `prog_ok`). `FuncNamesUnique` is owed
-    from `C.Linked.WF` and `Typed1`'s distinct symbols (field
-    `names_unique`; lane C or G): note that it asks for distinct C names
-    across units, which two static functions of the same name in two
-    units break, so either the lemma assumes that or the bridge must use
-    the unit-qualified names. `FreshAllocs'` is an invariant of
-    linearised programs (field `fresh_allocs`; a lane B follow-up).
-    `PtrToIntSafe` is no longer a premise: the pointer-to-integer rule
-    (`InstrStep.ptrToInt`) asks that every address the conversion may
-    give be representable.
-  - Lane C2's step obligation also has two semantic gaps as premises
-    (`Bridge/Inv.lean`, *Open semantic gaps*): `EnvAllocOwnedBad` (the C
-    semantics allows an environment allocation over the units' memory
-    when some placement avoids it) and `IdleAllowed E` (every contract
-    lets the environment diverge). The second is about the target
-    lifting too: `Open.Step.envIdle` lets the environment idle during
-    every external call, while `C.Step.envIdle` needs the contract's
-    `diverge`. A target that idles where the contract forbids it has no
-    source counterpart, and the C semantics has no `envBad` for it, so
-    Theorem 2 is false for such `E` as stated. To decide: an `envBad`
-    for forbidden divergence in the C semantics, or the premise
-    `IdleAllowed E` in the statements.
-  - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE 4d3430a):
-    the chain's field `emit_correct` has its shape (options and selected
-    units zipped, interface `F`), and `Chain.refines` instantiates it with
-    `F := ifaceOf units` from the pipeline (`Main.emit_of_pipeline`);
-    `correct_of_sims` gives it with `FL.top = I.base.top` by `rfl`
-    (`ctx_top`). The `FlatLayout.WF` conjunct is a separate field
-    (`layout_wf`, owed by lane C with lane E's layout facts). Lane E's
-    obligations need `RetW` at each call in: every return of the function
-    the environment calls has the width `entriesOf` gives the entry. Owed
-    by lane G, from the lowering's signature (`Lower.sigOf` of the C
-    return type, whose width is `C.abiWidth`, as `Open.abiSig` takes it),
-    `Lc.Ok`'s return check (`Stmt.check`), and linearisation and
-    selection keeping the terminators' types (lane C2's `ProgOk.rets`);
-    not provable on this branch until `Mx` and the lowering are merged.
-    m3-laneE is not merged: its simulation is against `Open.Step` before
-    this branch (no operations on `exit`/`abort`, no `envStep`), and
-    against lane D's `Mx` semantics on the pre-trace C semantics.
+  - `Bridge.Correct` (lane C, `Bridge/Correct.lean` on m3-laneC3) takes
+    `FL.WF gs`, `InitRel`, `ProgOk gs`, `FuncSymsUnique gs` and
+    `FreshAllocs' gs E m₀` of the linearised units `gs` (chain field
+    `bridge_correct`). Discharges: `FL.WF` is `layout_wf` (owed by lane C
+    with lane E's layout facts); `InitRel` and `m₀` are `bridge_init`
+    (lane C's `Bridge.init`, owing `StartMem`/`DataImage` from the loaded
+    image; `C.InitMem.envBytes` now lets the environment's static data
+    hold whole pointers, so foreign data with relocated addresses has a
+    startup memory); `ProgOk` is owed from `Lc.Ok` and the lowering's
+    types through `Linearise.ok` (`prog_ok`); `FuncSymsUnique` is owed
+    from `C.Linked.WF` and `Typed1`'s distinct symbols (`syms_unique`);
+    `FreshAllocs'` is lane B3's `Linearise.freshAllocs` for `Lc.Ok` units
+    (`fresh_allocs`, m3-laneB3 5a2bada, `Proof/Linearise/Fresh.lean`).
+  - The semantic gaps lane C2's `Bridge.correct` (d9413b4) still takes as
+    premises are closed by the semantics and drop when lane C3 ports to
+    main: `CallInNamesUnambiguous` (call-ins by address),
+    `IdleAllowed E` (forbidden silent divergence is the violation
+    `C.Step.envIdleBad`, so `Open.Step.envIdle` during any external call
+    has a source counterpart: the `envBad` behaviour), `EnvAllocOwnedBad`
+    (`C.Mem.ValidAddr` makes an environment allocation over a live
+    revealed block of the units a violation, C test
+    `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the
+    flat and `Mx` semantics leave a missing return value arbitrary).
+  - `Select.correct` (lane D2, 2cdb811) takes `∀ g ∈ gs, Cfg.Ok g ∧
+    ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀` (chain field
+    `select_correct`). `Cfg.Ok` is `Linearise.ok` (`cfg_ok`, lane B3),
+    `FL.WF` is `layout_wf`, the stack is `InitRel.stackMapped`
+    (`stack_mapped`, lane C2's `Bridge/Start.lean`), and `ShapeExtra` is
+    the **hook** `sel_ok` in `Compile.compileWith`: m3-laneD2 is not
+    merged into lane G3, because it predates PR 10's third and fourth
+    reviews and its `Mx` semantics finds call-ins by name
+    (`findByName`), which `C.Event.callIn` by address breaks; lane D3
+    ports it, and lane G then adds `ShapeExtra.check` to the pipeline.
+  - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
+    the chain's field `emit_correct` has its shape plus the premise
+    `Mx.Ok` of the selected units, which the chain derives from
+    `Select.ok_of_cfgOk` (`mx_ok`: `Cfg.Ok ∧ ShapeExtra`). Lane E's
+    `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` is now
+    `Open.ForeignRet`'s second half and the guard size is
+    `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
+    (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
+    return of the function the environment calls has the width
+    `entriesOf` gives the entry. Owed by lane G, from the lowering's
+    signature (`Lower.sigOf` of the C return type, whose width is
+    `C.abiWidth`, as `Open.abiSig` takes it), `Lc.Ok`'s return check
+    (`Stmt.check`), and linearisation and selection keeping the
+    terminators' types (lane C2's `ProgOk.rets`); not provable on this
+    branch until `Mx` and the lowering are merged.
   - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
     asm library's checker accepts emission's fragment; owed upstream,
     kim-em/lean-verified-asm#14) and `NamesOk'` of the selected unit:
@@ -754,9 +781,6 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     declared, valid data-initialiser names, and (an emission gap) no
     immediate `2 ^ 63`. `total_of_passes` takes it as `names_ok`, owed
     from the source predicates and the tag (lanes A and E).
-  - `Select.correct` (lane D) needs `ShapeExtra` of the linearised units
-    (field `sel_ok`): **hook** in `Compile.compileWith`, until lane D's
-    check (m3-laneD2) is available.
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do
