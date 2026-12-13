@@ -328,10 +328,10 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
 
 /-- An allocation by the environment creates a shared, exposed object it
 owns, at the address it gives. -/
-theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps Mem.empty [.alloc 16 8] m') :
+theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps EnvSpec.any.imageArea Mem.empty [.alloc 16 8] m') :
     ∃ blk, m'.blocks 0 = some blk ∧ blk.shared ∧ blk.exposed ∧ blk.owner = .envHeap ∧ blk.addr = some 16 := by
   cases h with
-  | alloc _ hb _ hn =>
+  | alloc _ _ hb _ hn =>
     cases hn
     simp only [Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb ⊢
     subst hb
@@ -342,8 +342,8 @@ def sharedUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 16) true)
 
 /-- The environment may not free the units' objects: no `EnvOps`, and a
 contract violation. -/
-theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps sharedUnitObj [.free 16] m') ∧
-    Mem.EnvBadOps sharedUnitObj [.free 16] := by
+theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea sharedUnitObj [.free 16] m') ∧
+    Mem.EnvBadOps EnvSpec.any.imageArea sharedUnitObj [.free 16] := by
   refine ⟨fun ⟨m', h⟩ => ?_, .freeBad fun b blk hb _ ho => ?_⟩
   · cases h with
     | free hb _ ho _ _ =>

@@ -14,8 +14,8 @@ every new block is an object the environment allocated outside the
 units' memory (`NewIn`). And the other direction (`wEnvBadOps`): an
 operation the flat machine rejects is rejected by the source, given
 that no live object meets the reserved bytes and no writable one the
-read-only bytes, and given `EnvAllocOwnedBad` for allocations over the
-units' memory.
+read-only bytes, and that the image's area (`EnvSpec.imageArea`) covers
+the units' memory.
 
 Owner: lane C.
 -/
@@ -75,13 +75,13 @@ theorem NewIn.trans {ta₁ ta' : TA} {m m₁ m' : Mem} {O : Nat → Prop} (h₁ 
 variable {ta : TA} {m : Mem} {f : FMem}
 
 /-- **The environment's operations, in full.** -/
-theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
+theorem wEnvOps {A R O W : Nat → Prop} (hI : MemInv ta m f)
     (hc : Covered ta m O) {ops : List EnvOp}
     {f' : FMem} (hops : Flat.EnvOps R O W f ops f') :
-    Mem.EnvBadOps m ops ∨
-      ∃ ta' m', Mem.EnvOps m ops m' ∧ MemInv ta' m' f' ∧ MemExt ta ta' m m' ∧ Covered ta' m' O ∧
+    Mem.EnvBadOps A m ops ∨
+      ∃ ta' m', Mem.EnvOps A m ops m' ∧ MemInv ta' m' f' ∧ MemExt ta ta' m m' ∧ Covered ta' m' O ∧
         Persist m m' ∧ NewIn ta' m m' O ∧
-        ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), EnvAllocOwnedBad gs FL → HeapInv gs FL ta m H →
+        ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), (∀ y, InSym gs FL y → A y) → HeapInv gs FL ta m H →
           HeapInv gs FL ta' m' (heapAfter H ops) := by
   induction hops generalizing ta m with
   | nil => exact Or.inr ⟨ta, m, .nil, hI, MemExt.refl ta m, hc, Persist.refl m, NewIn.none_of fun _ h => h,
@@ -120,8 +120,9 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
     let m₀ := (m.alloc n 1 (.object true) .envHeap).1
     have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 (.object true) .envHeap) := by
       simp [m₀, alloc_blocks]
-    by_cases hok : 0 < n ∧ Mem.ValidAddr m₀ m.next (newBlock m n 1 (.object true) .envHeap) x
-    · obtain ⟨hn, hva⟩ := hok
+    by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 (.object true) .envHeap) x
+    · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       have hclear : Clear ta m x (x + n) := by
         intro b blk a hb hal hta
@@ -169,7 +170,7 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
         · simp [exposeM, m₀, alloc_blocks, hbb, hnb] at h'
       have hext₁ := hext₀.trans (memExt_update (x := (newBlock m n 1 (.object true) .envHeap).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))
-      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), EnvAllocOwnedBad gs FL → HeapInv gs FL ta m H →
+      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), (∀ y, InSym gs FL y → A y) → HeapInv gs FL ta m H →
           HeapInv gs FL (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 (.object true) .envHeap) x true)
           ((x, x + n) :: H) := by
         intro gs FL H hg hH
@@ -198,19 +199,21 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
           · subst hbb; simp [exposeM] at hb; subst hb
             simp [extTa] at hta; subst hta
             intro hs
-            exact hg m x n ⟨i, by simpa [newBlock] using hi, .inr hs⟩ _ hblk₀ hva
+            exact hnA i (by simpa [newBlock] using hi) (hg _ hs)
           · simp [exposeM, m₀, alloc_blocks, hbb] at hb
             simp [extTa, hbb] at hta
             exact hH.apart b blk' x' hb hal hown hta i hi
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc', hp, hn', hH'⟩
-      · exact Or.inl (.alloc hn hblk₀ hva h)
-      · exact Or.inr ⟨ta', m', .alloc hn hblk₀ hva haw, hI', hext₁.trans hle, hc', hp₁.trans hp,
+      · exact Or.inl (.alloc hn hnA hblk₀ hva h)
+      · exact Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva haw, hI', hext₁.trans hle, hc', hp₁.trans hp,
           NewIn.trans hn₁ hp hle hn', fun gs FL H hg hH => hH' gs FL _ hg (hH₁ gs FL H hg hH)⟩
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0
       · exact Or.inl hn
-      · refine Or.inr fun blk h hva => hok ⟨by omega, ?_⟩
-        rw [hblk₀] at h; cases h; exact hva
+      · by_cases hnA : ∀ i, i < n → ¬ A (x + i)
+        · refine Or.inr (Or.inr fun blk h hva => hok ⟨by omega, hnA, ?_⟩)
+          rw [hblk₀] at h; cases h; exact hva
+        · refine Or.inr (Or.inl (Classical.byContradiction fun hno => hnA fun i hi hAi => hno ⟨i, hi, hAi⟩))
   | @free f₀ f₁ x ops _ ih =>
     by_cases hex : ∃ b blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some x
     · obtain ⟨b, blk, hb, hal, hown, hadd⟩ := hex
@@ -230,7 +233,7 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
         rw [free_blocks]; by_cases hbb : b' = b
         · subst hbb; rw [hb] at h; cases h
         · simp [hbb, h]
-      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), EnvAllocOwnedBad gs FL → HeapInv gs FL ta m H →
+      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), (∀ y, InSym gs FL y → A y) → HeapInv gs FL ta m H →
           HeapInv gs FL ta (m.free b blk) (unrecord x H) := by
         intro gs FL H _ hH
         have htab := hI.revealed b blk x hb hadd

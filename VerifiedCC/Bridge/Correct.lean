@@ -225,21 +225,23 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb)⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
-semantics refines the block semantics from related startup states, for
-units the bridge applies to (`ProgOk`), whose function symbols are
-distinct (`FuncSymsUnique`) and whose
-allocations are fresh (`FreshAllocs'`). -/
+semantics refines the block semantics from related startup states, in
+an environment whose image area covers the layout's memory of the units
+and symbols (`ImageAreaOK`: the environment allocates outside the loaded
+program), for units the bridge applies to (`ProgOk`), whose function
+symbols are distinct (`FuncSymsUnique`) and whose allocations are fresh
+(`FreshAllocs'`). -/
 def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
   ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
-    ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
+    ImageAreaOK gs E FL → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
     Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀, [])
 
 /-- `Bridge.correct` from the step obligation. -/
 theorem correct_of_stepSim
-    (hstep : ∀ FL m₀, FL.WF gs → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
+    (hstep : ∀ FL m₀, FL.WF gs → ImageAreaOK gs E FL → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
       StepSim gs E FL m₀) :
     Correct gs E := by
-  intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hok hnames hfresh
-  exact refines_of_inv (hstep FL m₀ hwf hok hnames hfresh) (init_inv hwf hinit)
+  intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hA hok hnames hfresh
+  exact refines_of_inv (hstep FL m₀ hwf hA hok hnames hfresh) (init_inv hwf hinit)
 
 end VerifiedCC.Bridge

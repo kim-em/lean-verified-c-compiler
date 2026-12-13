@@ -479,13 +479,13 @@ theorem readOK_pres {m m' : Mem} {a : Nat} {v : BitVec 8} (h : ReadOK m a v m') 
 
 /-- The environment's operations keep the invariant; they free only
 blocks the environment allocated. -/
-theorem envOps_pres {m m' : Mem} {ops : List EnvOp} (h : EnvOps m ops m') : Pres m m' := by
+theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvOps A m ops m') : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | read hr _ ih => exact (readOK_pres hr).trans ih
   | write hs _ _ ih =>
     exact (pres_update (blk' := setBytes _ _ _) hs.1 ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
-  | @alloc m _ a n _ blk _ hb hv _ ih =>
+  | @alloc m _ a n _ blk _ _ hb hv _ ih =>
     refine Pres.trans ?_ ih
     intro hw
     obtain ⟨-, -, -, -, pl, hc, hpl⟩ := hv

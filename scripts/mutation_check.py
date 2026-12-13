@@ -957,8 +957,8 @@ MUTATIONS += [
     dict(id="c-env-alloc-unshared",
          what="EnvOps.alloc: an object the environment allocates is not shared with it",
          file=C_ENV,
-         hunks=[("{ blk with addr := some a, exposed := true, shared := true }) ops m' →\n      EnvOps m (.alloc a n :: ops) m'",
-                 "{ blk with addr := some a, exposed := true, shared := false }) ops m' →\n      EnvOps m (.alloc a n :: ops) m'")],
+         hunks=[("{ blk with addr := some a, exposed := true, shared := true }) ops m' →\n      EnvOps A m (.alloc a n :: ops) m'",
+                 "{ blk with addr := some a, exposed := true, shared := false }) ops m' →\n      EnvOps A m (.alloc a n :: ops) m'")],
          test=(C_TESTS, "env_alloc_shared")),
     dict(id="c-env-free-owner",
          what="EnvOps.free: the environment may free the units' objects",
@@ -969,8 +969,8 @@ MUTATIONS += [
     dict(id="c-contract-extret",
          what="Step.extRet: the pending call's contract does not restrict its return",
          file=C_STEP,
-         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ →",
-                 "      True → m.EnvOps ops m₁ →")],
+         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →",
+                 "      True → m.EnvOps E.imageArea ops m₁ →")],
          test=(C_TESTS, "contract_rejects_ret")),
     dict(id="c-callin-shared",
          what="CallInTarget: the environment may call functions not shared with it",
@@ -1274,8 +1274,8 @@ MUTATIONS += [
          what="EnvViolation: a return the contract forbids is a violation even if a read in it disagrees "
               "with memory",
          file=C_STEP,
-         hunks=[("  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧",
-                 "  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, True ∧")],
+         hunks=[("  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧",
+                 "  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, True ∧")],
          test=(C_TESTS_R2, "impossible_read_not_envbad")),
     dict(id="c-r2-idle-contract",
          what="Step.envIdle: the environment may compute forever whatever the contract says, so exit may "
@@ -1288,8 +1288,8 @@ MUTATIONS += [
          what="EnvOps.output: an output operation is not a valid environment operation, so no I/O can be "
               "observed",
          file=C_ENV,
-         hunks=[("  | output {m m' fd v ops} : EnvOps m ops m' → EnvOps m (.output fd v :: ops) m'",
-                 "  | output {m m' fd v ops} : False → EnvOps m ops m' → EnvOps m (.output fd v :: ops) m'")],
+         hunks=[("  | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'",
+                 "  | output {m m' fd v ops} : False → EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'")],
          test=(C_TESTS_R2, "putchar_output_checked")),
 ]
 
@@ -2186,8 +2186,8 @@ MUTATIONS += [
     dict(id="lc-extret-no-log",
          what="Step.extRet: the contract sees an empty trace, not the execution's",
          file=LC_SEM,
-         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ →",
-                 "      (E.contract f).allowed [] args hist (.extRet r ops) → m.EnvOps ops m₁ →")],
+         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →",
+                 "      (E.contract f).allowed [] args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →")],
          test=(LC_TESTS, "lc_contract_sees_log")),
 ]
 
@@ -2536,6 +2536,28 @@ MUTATIONS += [
          hunks=[("      qIsInt ct && qIsInt ty && compoundConv c₁ c₂",
                  "      qIsInt ct && qIsInt ty")],
          test=(LOWER_TESTS, "typed1_compound_conv")),
+]
+
+# --- Milestone 3, lane C4: the image's area (EnvSpec.imageArea) ---
+MUTATIONS += [
+    dict(id="c-c4-area-allocbad",
+         what="EnvBadOps.allocBad: an allocation meeting the image's area is no contract violation",
+         file=C_ENV,
+         hunks=[("  | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨",
+                 "  | allocBad {m a n ops} : (n = 0 ∨ False ∨")],
+         test=(C_TESTS_R4, "env_alloc_over_unrevealed_bad")),
+    dict(id="c-c4-area-envops",
+         what="EnvOps.alloc: the environment may allocate over the image's area (the stack, say)",
+         file=C_ENV,
+         hunks=[("  | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →",
+                 "  | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → True) →")],
+         test=(C_TESTS_R4, "env_alloc_over_stack_bad")),
+    dict(id="c-c4-area-step",
+         what="EnvViolation: the environment's operations are checked without the image's area",
+         file=C_STEP,
+         hunks=[("  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨",
+                 "  | .extRet r ops => m.EnvBadOps EnvSpec.any.imageArea ops ∨")],
+         test=(C_TESTS_R4, "env_alloc_area_violation")),
 ]
 
 def module_of(path):

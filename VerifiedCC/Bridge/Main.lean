@@ -20,10 +20,14 @@ instructions (`Bridge/StepSlot.lean`), calls (`Bridge/StepCall.lean`),
 terminators (`Bridge/StepTerm.lean`, with `Bridge/RetTyped.lean`) and the
 environment's steps (`Bridge/StepWait.lean`).
 
-The premise besides `Correct`'s own is the one open semantic gap, a
-place where the flat semantics, as specified, has behaviours the block
-semantics lacks: `EnvAllocOwnedBad` (`Bridge/Inv.lean`). The facts of the
-block semantics the step cases use are proved: `RetTyped.retDstTyped`,
+There is no premise besides `Correct`'s own. The former gap
+`EnvAllocOwnedBad` (an environment allocation over the units' memory,
+which the flat machine rejects and the C semantics, knowing no layout
+and no stack, allowed) is closed by the block semantics: an allocation
+meeting the image's area (`EnvSpec.imageArea`) is a contract violation
+(`Mem.EnvBadOps.allocBad`), and `Correct` asks the area to cover the
+layout's memory of the units and their symbols (`ImageAreaOK`). The
+facts of the block semantics the step cases use are proved: `RetTyped.retDstTyped`,
 `LiveOwner.liveNotEnv`. Two former gaps are closed by the block
 semantics: a divergence the contract forbids is the environment's
 violation (`Step.envIdleBad`, once `IdleAllowed`), and the environment
@@ -44,11 +48,10 @@ namespace VerifiedCC.Bridge
 
 open C IR Flat IR.Cfg Sem
 
-/-- **The memory bridge**, given the open semantic gap. -/
-theorem correct {gs : List Cfg.Unit} {E : EnvSpec} (hgap : ∀ FL, EnvAllocOwnedBad gs FL) :
-    Correct gs E :=
-  correct_of_stepSim fun FL _ hwf hok hs hfresh =>
-    stepSim_of_cases (waitSim hwf hok hs (hgap FL) LiveOwner.liveNotEnv) (slotSim hwf hok hfresh) opSim
+/-- **The memory bridge.** -/
+theorem correct {gs : List Cfg.Unit} {E : EnvSpec} : Correct gs E :=
+  correct_of_stepSim fun _ _ hwf hA hok hs hfresh =>
+    stepSim_of_cases (waitSim hwf hok hs hA LiveOwner.liveNotEnv) (slotSim hwf hok hfresh) opSim
       (callSim hwf hok) (TermStep.termSim hok (RetTyped.retDstTyped hok))
 
 end VerifiedCC.Bridge

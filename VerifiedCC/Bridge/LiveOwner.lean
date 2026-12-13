@@ -149,12 +149,12 @@ theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
   exact ofGrow ((exposeFrags_grow he).trans (exposeClosure_grow hc))
 
-theorem envOps {m : Mem} {ops : List EnvOp} {m' : Mem} (h : Mem.EnvOps m ops m') : OwnK m m' := by
+theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : Mem.EnvOps A m ops m') : OwnK m m' := by
   induction h with
   | nil => exact refl _
   | read hr _ ih => exact (readOK hr).trans ih
   | write hs _ _ ih => exact (update hs.1 (by rfl)).trans ih
-  | alloc _ hb _ _ ih =>
+  | alloc _ _ hb _ _ ih =>
     refine OwnK.trans ?_ ih
     exact (alloc _ _ _ _ _).trans (update hb (by rfl))
   | free hb _ _ _ _ ih => exact (free hb).trans ih

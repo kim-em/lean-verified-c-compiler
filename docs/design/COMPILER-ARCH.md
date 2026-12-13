@@ -358,15 +358,25 @@ the target of its simulation).
   event values.
 * **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
   every `FL` with `FL.WF gs` and initial memories with
-  `Bridge.InitRel gs FL m₀ f₀`, for units with `ProgOk gs`,
-  `FuncSymsUnique gs` and `FreshAllocs' gs E m₀`,
+  `Bridge.InitRel gs FL m₀ f₀`, in an environment whose image area
+  covers the layout's memory of the units and every symbol's extent
+  (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
+  environment never allocates, contains the stack, the 16 bytes below
+  it, the units' objects and functions and the symbols they declare),
+  for units with `ProgOk gs`, `FuncSymsUnique gs` and
+  `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
   (.wait [] m₀, [])` (`Cfg.lts` carries the trace so far, which the
-  contracts read). `Bridge.correct` (`Bridge/Main.lean`) proves it given
-  the one open semantic gap, `EnvAllocOwnedBad` (an environment
+  contracts read). `Bridge.correct` (`Bridge/Main.lean`) proves it with
+  no further premise. The former gap `EnvAllocOwnedBad` (an environment
   allocation over the units' memory or a symbol's extent, which the
   flat machine rejects or treats as not writable by the program, and
-  which the C semantics allows since it knows no layout). The former
+  which the C semantics allowed since it knows no layout and no stack) is
+  closed by the block semantics: such an allocation meets the image's
+  area, a contract violation (`Mem.EnvBadOps.allocBad`). Theorem 2
+  takes `E` with `E.imageArea` the loaded image's memory and its stack
+  (or any superset), so `ImageAreaOK` is discharged from the link
+  layout. The former
   gaps `IdleAllowed` and `CallInNamesUnambiguous` are closed by the
   block semantics (`Step.envIdleBad`; the call in at an address,
   `CallInTarget`, which the layout gives one function, `findByAddr`).
@@ -597,6 +607,11 @@ internal calls in `srcOf units`: neither trace has them. The link
 premise `hl` contains the unit-tag distinctness (`duplicateLabel`) and
 symbol resolution; `hwf` is the source's linking condition (one
 definition, identical types), a premise on the link configuration.
+`E.imageArea` must contain the loaded image's memory and its stack
+(`st`), a premise on `E` (TODO: state it as `harea` once the image's
+occupied addresses have a name in the link model): the environment
+allocates outside the loaded program (`EnvSpec.imageArea`), and an
+allocation inside it is the environment's violation.
 
 **Theorem 2' (no unexpected stuck states).** Under the premises of
 Theorem 2 and `∀ p ∈ units, Slice1.InSlice1 p`: the same `m₀`, and every
