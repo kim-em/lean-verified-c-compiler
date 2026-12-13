@@ -12,17 +12,15 @@ import VerifiedCC.Proof.Lower.SliceFacts
 # `Lower.correct`, from its open pieces
 
 The assembly of `Lower.correct`'s statement (`CorrectStatement`) from the
-facts of the lanes, with the pieces still open as explicit hypotheses:
-
-* `ExprStepH`: the expression-step theorem for the expression match
-  (`ExprFacts.step` of `exprMatch`);
-* `ScopeObjsH`: the blocks of the scopes at the start of a zero
-  initialisation are objects (what `zeroH_of_obj` takes for `ZeroH`).
+facts of the lanes, with the piece still open as an explicit hypothesis:
+`ExprStepH`, the expression-step theorem for the expression match
+(`ExprFacts.step` of `exprMatch`).
 
 The rest is proved: the expression match's resumptions, start and
 `CodeOK` (`exprMatch_resumesExt`, `exprMatch_resumesInt`,
 `exprMatch_start`, `exprMatch_codeOK`), its calls (`exprMatch_call`, from
-`callSearch`), the statements' steps (`stmtFacts_stmt`), the calls'
+`callSearch`), the statements' steps (`stmtFacts_stmt`, with the zero initialisations'
+`zeroH`), the calls'
 (`call_reach`), the target's progress (`rel_progress`, in
 `stmtFacts_of`) and the first slice's facts (`sliceFacts`).
 
@@ -43,13 +41,6 @@ def ExprStepH : Prop :=
     Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
       Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
 
-/-- **Open: the blocks of the scopes at the start of a zero
-initialisation are objects** (`zeroH_of_obj`). -/
-def ScopeObjsH : Prop :=
-  ∀ {ps us}, Setting ps us → ∀ {b ty path rest k a stk m},
-    Inv ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
-      ∀ b' ∈ k.scopes, ∀ blk, m.blocks b' = some blk → blk.isObject = true
-
 /-- The facts of the expression match, given its step theorem. -/
 def exprFacts_of (hstep : ExprStepH) : ExprFacts where
   EM _ us := exprMatch us
@@ -67,7 +58,7 @@ def exprFacts_of (hstep : ExprStepH) : ExprFacts where
     exact exprMatch_call hS hms hinv
 
 /-- **`Lower.correct`, from its open pieces.** -/
-theorem correct_of_open (hstep : ExprStepH) (hobj : ScopeObjsH) : CorrectStatement :=
+theorem correct_of_open (hstep : ExprStepH) : CorrectStatement :=
   correct_of_facts (exprFacts_of hstep)
     (stmtFacts_of _ (stmtFacts_stmt _
       (by
@@ -75,7 +66,7 @@ theorem correct_of_open (hstep : ExprStepH) (hobj : ScopeObjsH) : CorrectStateme
         unfold CallH
         intro log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
         exact call_reach hS hms hinv hR h)
-      (fun hS => zeroH_of_obj hS (hobj hS))))
+      (fun hS => zeroH hS)))
     sliceFacts
 
 end VerifiedCC.Proof.Lower
