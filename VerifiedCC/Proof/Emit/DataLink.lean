@@ -1,0 +1,272 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.Data
+
+/-!
+# Emission: the data of a linked image (`Emit.data`)
+
+DOCPLACEHOLDER
+-/
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Backend.X64 VerifiedCC.Target
+
+/-! ## Address words -/
+
+theorem leBytes8_congr {x y : Int} (h : x % 2^64 = y % 2^64) :
+    LeanX86Asm.Encode.leBytes 8 x = LeanX86Asm.Encode.leBytes 8 y := by
+  simp only [LeanX86Asm.Encode.leBytes]
+  rw [show (2:Int) ^ (8 * 8) = 2^64 from rfl, h]
+
+theorem signed64_emod (x : Int) : LeanX86Asm.Encode.signed 64 x % 2^64 = x % 2^64 := by
+  simp only [LeanX86Asm.Encode.signed]
+  have := Int.bmod_emod (x := x) (m := 2^64)
+  simpa using this
+
+theorem toInt_emod (a : Int64) : a.toInt % 2^64 = (a.toBitVec.toNat : Int) % 2^64 := by
+  simp [Int64.toInt, BitVec.toInt]
+  split <;> omega
+
+theorem ofInt_toInt_emod (i : Int) : (Int64.ofInt i).toInt % 2^64 = i % 2^64 := by
+  rw [Eq.symm ((Int64.ofInt_eq_iff_bmod_eq_toInt i (Int64.ofInt i)).mp rfl)]
+  have := Int.bmod_emod (x := i) (m := 2^64)
+  simpa using this
+
+theorem symValue_eq (L : Link.Linked) (l : Kraken.Label) : L.symValue l = (L.addr l).map Int64.toInt := by
+  simp [Link.Linked.symValue, LeanX86Asm.Link.LinkModel.symValue, LeanX86Asm.Link.LinkModel.bind,
+    Link.Linked.model, Option.map_map]
+  rfl
+
+def symNat (L : Link.Linked) (n : String) : Option Nat := (L.addr n).map (·.toBitVec.toNat)
+
+theorem wordBytes_abs (L : Link.Linked) (l : Kraken.Label) (c : Int) (A : Int64) (hA : L.addr l = some A)
+    (a : Nat) (e : ConstExpr) (he : LeanX86Asm.X86.wordShape 8 e = some (.abs l c))
+    (hf : LeanX86Asm.X86.wordFixup 8 e = some { offset := 0, kind := .abs64, symbol := l, addend := c }) :
+    L.wordBytes 8 e a = some (LeanX86Asm.Encode.leBytes 8 (A.toInt + c)) := by
+  simp only [Link.Linked.wordBytes, he, hf, bind, Option.bind, LeanX86Asm.Encode.Fixup.value, symValue_eq, hA]
+  simp [Except.bind, pure, Except.pure, LeanX86Asm.Encode.RelocKind.modifier?, LeanX86Asm.Encode.RelocKind.range,
+    LeanX86Asm.Encode.RelocKind.pcrel]
+  apply leBytes8_congr
+  rw [signed64_emod, signed64_emod]
+
+def itemBytesAt (sym : String → Option Nat) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
+    LeanCFrontend.Ast.DataItem → Option (List UInt8)
+  | .addr s off => (sym (refLabel o u s)).map fun (S : Nat) => LeanX86Asm.Encode.leBytes 8 ((S : Int) + off)
+  | it => itemBytes it
+
+theorem dirBytes_addr (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (s : String) (off : Int)
+    (S : Nat) (hS : symNat L (refLabel o u s) = some S) (a : Nat) :
+    L.dirBytes ⟨(match dataItem o u (.addr s off) with | .dir d => d | _ => .label ""), 8⟩ a =
+      some (LeanX86Asm.Encode.leBytes 8 (S + off)) := by
+  obtain ⟨A, hA, rfl⟩ : ∃ A, L.addr (refLabel o u s) = some A ∧ A.toBitVec.toNat = S := by
+    simp only [symNat, Option.map_eq_some_iff] at hS; exact hS
+  have hA' := toInt_emod A
+  by_cases h : off < 0
+  · simp only [dataItem, Link.Linked.dirBytes, h, ite_true]
+    rw [wordBytes_abs L _ (-(Int64.ofInt (-off)).toInt) A hA a _ rfl rfl]
+    have := ofInt_toInt_emod (-off)
+    simp only [Option.some.injEq]
+    apply leBytes8_congr
+    omega
+  · simp only [dataItem, Link.Linked.dirBytes, h, ite_true, ite_false]
+    rw [wordBytes_abs L _ ((Int64.ofInt off).toInt) A hA a _ rfl rfl]
+    have := ofInt_toInt_emod off
+    simp only [Option.some.injEq]
+    apply leBytes8_congr
+    omega
+
+/-! ## Items -/
+
+/-- The model directive emission gives an item. -/
+def itemSd (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : LeanCFrontend.Ast.DataItem) : Link.SDir :=
+  match dataItem o u it with
+  | .dir d => ⟨d, dirSize d⟩
+  | .zero n => Link.blank n
+  | .align _ => Link.blank 0
+
+theorem lower_items (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
+    ∀ (items : List LeanCFrontend.Ast.DataItem) (pos : Nat),
+      (EItem.lower pos (items.map (dataItem o u))).2 = items.map (itemSd o u)
+  | [], _ => rfl
+  | it :: its, pos => by
+    simp only [List.map_cons, EItem.lower]
+    cases it <;> simp [dataItem, itemSd, lower_items]
+
+theorem itemSd_size (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : LeanCFrontend.Ast.DataItem) :
+    (itemSd o u it).size = DataItem.size it := by
+  cases it <;> simp [itemSd, dataItem, dirSize, DataItem.size, Link.blank, LeanX86Asm.Item.leBytes, ByteArray.size]
+
+theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
+    (it : LeanCFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytesAt (symNat L) o u it = some bs) (a : Nat) :
+    L.dirBytes (itemSd o u it) a = some bs := by
+  cases it with
+  | addr s off =>
+    simp only [itemBytesAt, Option.map_eq_some_iff] at h
+    obtain ⟨S, hS, rfl⟩ := h
+    exact dirBytes_addr L o u s off S hS a
+  | zeros n =>
+    simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
+    by_cases hn : n = 0
+    · subst hn; simp [itemSd, dataItem, Link.Linked.dirBytes, Link.blank]
+    · simp [itemSd, dataItem, Link.Linked.dirBytes, Link.blank, ByteArray.size_empty, Ne.symm hn]
+  | int w v | float32 v | float64 v =>
+    simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
+    simp [itemSd, dataItem, Link.Linked.dirBytes, dirSize]
+
+/-! ## Runs of directives in a piece -/
+
+/-- The total size of directives. -/
+def sizeOf (ds : List Link.SDir) : Nat := (ds.map (·.size)).sum
+
+theorem sizeOf_append (a b : List Link.SDir) : sizeOf (a ++ b) = sizeOf a + sizeOf b := by
+  simp [sizeOf, List.sum_append]
+
+theorem sizeOf_cons (d : Link.SDir) (b : List Link.SDir) : sizeOf (d :: b) = d.size + sizeOf b := by
+  simp [sizeOf]
+
+/-- Each directive with its address, from `a`. -/
+def addrsFrom : Nat → List Link.SDir → List (Nat × Link.SDir)
+  | _, [] => []
+  | a, d :: ds => (a, d) :: addrsFrom (a + d.size) ds
+
+theorem withAddrs_fold : ∀ (ds : List Link.SDir) (acc : List (Nat × Link.SDir)) (a : Nat),
+    (ds.foldl (fun (acc : List (Nat × Link.SDir) × Nat) d => (acc.1 ++ [(acc.2, d)], acc.2 + d.size)) (acc, a)).1 =
+      acc ++ addrsFrom a ds
+  | [], acc, a => by simp [addrsFrom]
+  | d :: ds, acc, a => by
+    simp only [List.foldl_cons, addrsFrom]
+    rw [withAddrs_fold ds]; simp
+
+theorem withAddrs_eq (p : Link.Piece) : p.withAddrs = addrsFrom p.base p.dirs := by
+  simp only [Link.Piece.withAddrs]; rw [withAddrs_fold]; simp
+
+theorem addrsFrom_append : ∀ (a : Nat) (xs ys : List Link.SDir),
+    addrsFrom a (xs ++ ys) = addrsFrom a xs ++ addrsFrom (a + sizeOf xs) ys
+  | a, [], ys => by simp [addrsFrom, sizeOf]
+  | a, x :: xs, ys => by
+    simp only [List.cons_append, addrsFrom, addrsFrom_append (a + x.size) xs ys, sizeOf_cons, List.cons_append,
+      Nat.add_assoc]
+
+theorem leBytesNat_length : ∀ (n x : Nat), (LeanX86Asm.Encode.leBytesNat n x).length = n
+  | 0, _ => rfl
+  | n + 1, x => by simp [LeanX86Asm.Encode.leBytesNat, leBytesNat_length n]
+
+theorem leBytes_length' (n : Nat) (v : Int) : (LeanX86Asm.Encode.leBytes n v).length = n :=
+  leBytesNat_length _ _
+
+theorem toList_loop_length (bs : ByteArray) : ∀ (n i : Nat) (r : List UInt8), bs.size - i = n →
+    (ByteArray.toList.loop bs i r).length = r.length + (bs.size - i)
+  | 0, i, r, h => by
+    rw [ByteArray.toList.loop]; simp [show ¬ i < bs.size by omega]; omega
+  | n + 1, i, r, h => by
+    rw [ByteArray.toList.loop]; simp [show i < bs.size by omega]
+    rw [toList_loop_length bs n (i+1) _ (by omega)]; simp; omega
+
+theorem ByteArray.length_toList' (bs : ByteArray) : bs.toList.length = bs.size := by
+  simp only [ByteArray.toList]; rw [toList_loop_length bs _ 0 [] rfl]; simp
+
+theorem wordBytes_length (L : Link.Linked) {n : Nat} {e : ConstExpr} {a : Nat} {bs : List UInt8}
+    (h : L.wordBytes n e a = some bs) : bs.length = n := by
+  unfold Link.Linked.wordBytes at h
+  split at h
+  · simp only [Option.some.injEq] at h; subst h; exact leBytes_length' _ _
+  · next x y _ =>
+    cases hx : L.symValue x <;> cases hy : L.symValue y <;> simp [hx, hy, bind, Option.bind] at h
+    subst h; exact leBytes_length' _ _
+  all_goals first
+    | cases h
+    | (cases hf : LeanX86Asm.X86.wordFixup n e <;> simp only [hf, bind, Option.bind] at h
+       · cases h
+       · next f =>
+         cases hv : LeanX86Asm.Encode.Fixup.value L.symValue a f L.modValue <;> simp only [hv] at h
+         · cases h
+         · simp only [Option.some.injEq] at h; subst h; exact leBytes_length' _ _)
+
+theorem dirBytes_length (L : Link.Linked) {d : Link.SDir} {a : Nat} {bs : List UInt8}
+    (h : L.dirBytes d a = some bs) : bs.length = d.size := by
+  unfold Link.Linked.dirBytes at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h; simp [*]
+    · cases h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h; rw [ByteArray.length_toList']; assumption
+    · split at h
+      · simp only [Option.some.injEq] at h; subst h; simp
+      · cases h
+  · split at h
+    · rw [wordBytes_length L h]; assumption
+    · cases h
+  · cases h
+
+/-- The bytes of a run of directives placed from `a`. -/
+def runBytes (L : Link.Linked) : Nat → List Link.SDir → Option (List UInt8)
+  | _, [] => some []
+  | a, d :: ds => do
+    let bs ← L.dirBytes d a
+    let rest ← runBytes L (a + d.size) ds
+    some (bs ++ rest)
+
+theorem runBytes_cons (L : Link.Linked) {a : Nat} {d : Link.SDir} {ds : List Link.SDir} {bss : List UInt8}
+    (h : runBytes L a (d :: ds) = some bss) :
+    ∃ b r, L.dirBytes d a = some b ∧ runBytes L (a + d.size) ds = some r ∧ bss = b ++ r := by
+  simp only [runBytes] at h
+  cases hb : L.dirBytes d a with
+  | none => simp [hb] at h
+  | some b =>
+    cases hr : runBytes L (a + d.size) ds with
+    | none => simp [hb, hr] at h
+    | some r => simp [hb, hr] at h; exact ⟨b, r, rfl, rfl, h.symm⟩
+
+theorem runBytes_append (L : Link.Linked) : ∀ (a : Nat) (xs ys : List Link.SDir) (bx by' : List UInt8),
+    runBytes L a xs = some bx → runBytes L (a + sizeOf xs) ys = some by' →
+      runBytes L a (xs ++ ys) = some (bx ++ by')
+  | a, [], ys, bx, by', hx, hy => by
+    simp only [runBytes, Option.some.injEq] at hx; subst hx; simpa [sizeOf] using hy
+  | a, x :: xs, ys, bx, by', hx, hy => by
+    obtain ⟨b, r, hb, hr, rfl⟩ := runBytes_cons L hx
+    rw [sizeOf_cons, ← Nat.add_assoc] at hy
+    simp only [List.cons_append, runBytes, hb, runBytes_append L (a + x.size) xs ys r by' hr hy]
+    simp
+
+/-- Memory holds a run's bytes when it holds each directive's. -/
+theorem mem_of_run (L : Link.Linked) (mem : Nat → Option (BitVec 8)) :
+    ∀ (ds : List Link.SDir) (a : Nat) (bss : List UInt8),
+      (∀ x ∈ addrsFrom a ds, ∃ bs, L.dirBytes x.2 x.1 = some bs ∧
+        ∀ i (h : i < bs.length), mem (x.1 + i) = some bs[i].toBitVec) →
+      runBytes L a ds = some bss → ∀ i (h : i < bss.length), mem (a + i) = some bss[i].toBitVec
+  | [], a, bss, _, hr, i, hi => by
+    simp only [runBytes, Option.some.injEq] at hr; subst hr; simp at hi
+  | d :: ds, a, bss, hm, hr, i, hi => by
+    obtain ⟨b, r, hb, hr', rfl⟩ := runBytes_cons L hr
+    obtain ⟨b', hb', hmem⟩ := hm (a, d) (by simp [addrsFrom])
+    rw [hb] at hb'; cases hb'
+    have hlen := dirBytes_length L hb
+    by_cases hlt : i < b.length
+    · rw [List.getElem_append_left hlt]; exact hmem i hlt
+    · have hi' : i - b.length < r.length := by simp at hi; omega
+      have := mem_of_run L mem ds (a + d.size) r (fun x hx => hm x (by simp [addrsFrom, hx])) hr'
+        (i - b.length) hi'
+      rw [List.getElem_append_right (by omega)]
+      rw [← hlen, show a + b.length + (i - b.length) = a + i by omega] at this
+      exact this
+
+/-- **Memory of a run in a piece**: in a linked program whose initial data
+memory is `mem` (`Link.InitMem`), a run `mid` of the directives of one of
+our units' `.rodata` or `.data` pieces, at offset `sizeOf pre`, has its
+bytes in memory. -/
+theorem InitMem.run {L : Link.Linked} {mem : Nat → Option (BitVec 8)} (hI : Link.InitMem L mem)
+    {p : Link.Piece} (hp : p ∈ L.pieces) (hf : p.foreign = false) (hk : p.kind = .rodata ∨ p.kind = .data)
+    {pre mid post : List Link.SDir} (hd : p.dirs = pre ++ mid ++ post) {bss : List UInt8}
+    (hr : runBytes L (p.base + sizeOf pre) mid = some bss) :
+    ∀ i (h : i < bss.length), mem (p.base + sizeOf pre + i) = some bss[i].toBitVec := by
+  apply mem_of_run L mem mid _ bss _ hr
+  intro x hx
+  apply hI.bytes p hp hf hk x
+  rw [withAddrs_eq, hd, addrsFrom_append, addrsFrom_append]
+  simp [hx]
+
+end VerifiedCC.Proof.Emit
