@@ -962,7 +962,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     the interface `F` against the units (`ExtIntercepted.direct`,
     `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to
-    `ms` in the chain's `emit_correct`; one base per section (`cover`)
+    `ms` in the chain's `emit_correct` (integration round 3: the premise
+    `Proof.Emit.IfaceMx`, which the chain's `iface_lower` owes from the
+    lowering, lane A; `EntryIface.entry` is `entry_of_iface` under
+    `FindByAddr`); one base per section (`cover`)
     is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
     `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
     (the environment's allocations may name read-only data, and a
