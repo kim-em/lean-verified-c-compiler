@@ -559,6 +559,25 @@ theorem lower_unused_decl :
       | .error _ => ["error"]) = ["used"] := by
   decide
 
+/-! ### `const` declarations
+
+A declaration of a `const` object is read-only in the lowered unit (so
+that a foreign definition in `.rodata` satisfies it), as a `const`
+definition the frontend places read-only is; a declaration that is not
+`const`, and a tentative `const` definition the frontend does not flag,
+keep the frontend's flag. -/
+
+def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
+  { name := "y", symbol := "y", type := ty, linkage := .external, status, threadLocal := false, align := 4,
+    loc := pos0 }
+
+theorem lower_const_decl :
+    ((Lower.global Target.x86_64_linux (constDecl .declaration cintTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux (constDecl .declaration intTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
+      (some true, some false, some false) := by
+  decide
+
 /-! ### Globals of positive size
 
 `Typed1` asks every global object to have a positive size (C17

@@ -2724,6 +2724,17 @@ MUTATIONS += [
          test=(LOWER_TESTS, "lower_unused_decl")),
 ]
 
+# --- Milestone 3, integration A: a const declaration is read-only in the lowered unit ---
+MUTATIONS += [
+    dict(id="lower-const-decl",
+         what="Lower.global: a declaration of a const object keeps the frontend's placement flag (not read-only), "
+              "so a store to it is defined in Mx where C's is undefined",
+         file=LOWER,
+         hunks=[("  let readOnly := g.readOnly || (g.status == .declaration && C.constObj g.type)\n",
+                 "  let readOnly := g.readOnly\n")],
+         test=(LOWER_TESTS, "lower_const_decl")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

@@ -1018,16 +1018,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
   bytes: the stack, the units' objects that are not read-only (also the
   objects they only declare, writable as the declaration says), and the
-  environment's live allocations outside the units' symbols. Two gaps
-  remain. The environment's own static objects (`C.EnvStatic`, reached
+  environment's live allocations outside the units' symbols. One gap
+  remains. The environment's own static objects (`C.EnvStatic`, reached
   through external objects at startup) have no place in the layout, so a
   defined store to one would be `wrong` on the flat side: the bridge
   excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
-  layout to know the foreign writable data. And a declaration's
-  `readOnly` (the frontend's `GlobalVar.readOnly`) is false for a `const
-  volatile` object, so a store to a declared (not defined) `const volatile`
-  object is defined in `Mx` (undefined in the C semantics, whose
-  writability is the type's); if the foreign definition is in read-only
-  memory the machine faults where `Mx` is defined, which emission's
-  simulation must rule out (by the declaration's type, once `Lc.Global`
-  records it).
+  layout to know the foreign writable data. A declaration (not a
+  definition) of a `const` object, `const volatile` included, is
+  read-only in `Lc.Global` (`Lower.global`: the frontend's
+  `GlobalVar.readOnly`, or a `const` type, `C.constObj`, for a
+  declaration), as its C block is (`C.objKind`): a store to it is
+  undefined in C and refused by `Mx`, and a foreign definition in
+  read-only memory satisfies it.

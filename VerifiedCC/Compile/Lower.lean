@@ -671,12 +671,18 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : E
   pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
 
 /-- Lower a global object. A tentative definition is zero-initialised
-(C11 6.9.2p2), a declaration has no initialiser. -/
+(C11 6.9.2p2), a declaration has no initialiser. A declaration of a
+`const` object (`extern const int y;`) is read-only, whatever the
+frontend's placement flag (`GlobalVar.readOnly` is only for initialised
+definitions): its definition may be in a foreign read-only section, and
+in C a store to it is undefined (its startup block's kind is
+`C.objKind`, not writable, and `Mem.Store` refuses it). -/
 def global (T : Target) (g : GlobalVar) : Except CompileError Lc.Global := do
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.sizeOf T g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
-  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly := g.readOnly, init }
+  let readOnly := g.readOnly || (g.status == .declaration && C.constObj g.type)
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
 
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses

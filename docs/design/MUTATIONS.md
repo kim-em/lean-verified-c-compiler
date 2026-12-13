@@ -1412,3 +1412,12 @@ prototype from a header does not reach the unit's interface.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `lower-unused-decl` | Compile/Lower | Lower.unit: an unused function declaration is kept in `decls` | IR/Lc/LowerTests `lower_unused_decl` | |
+
+## Milestone 3, integration A: `const` declarations
+
+`Lower.global` makes a declaration of a `const` object read-only
+(`C.constObj`), as its C block is (`C.objKind`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-const-decl` | Compile/Lower | Lower.global: a `const` declaration keeps the frontend's flag (writable) | IR/Lc/LowerTests `lower_const_decl` | |
