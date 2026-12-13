@@ -25,7 +25,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 }
 
 # --- Entry points are executable (in the checkout and in git's index).
-for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh \
+for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \
          scripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh; do
   mode=$(git ls-files -s -- "$f" 2>/dev/null | cut -d' ' -f1)
   if [ -x "$f" ] && { [ -z "$mode" ] || [ "$mode" == 100755 ]; }; then pass "$f is executable"
