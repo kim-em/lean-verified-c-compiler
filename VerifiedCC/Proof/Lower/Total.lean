@@ -256,6 +256,11 @@ theorem ex_bind_prop {ε α β : Type} {x : Except ε α} {g : α → Except ε 
   obtain ⟨a, rfl, ha⟩ := hx
   exact hg a ha
 
+theorem option_any {α : Type} {o : Option α} {p : α → Bool} (h : o.any p = true) : ∃ a, o = some a ∧ p a = true := by
+  cases o with
+  | none => cases h
+  | some a => exact ⟨a, rfl, h⟩
+
 /-- **`Lower.total` on units**: lowering a `Typed1` unit succeeds, with
 a well-formed result. -/
 theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
@@ -265,7 +270,7 @@ theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
   unfold Lower.unit
   dsimp only
   obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux) (l := p.globals.toList) fun g hg' => by
-    obtain ⟨sz, hsz⟩ := Option.isSome_iff_exists.mp (hg g hg')
+    obtain ⟨sz, hsz, -⟩ := option_any (hg g hg')
     exact ⟨_, by unfold Lower.global; rw [hsz]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)

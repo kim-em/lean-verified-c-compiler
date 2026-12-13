@@ -1889,6 +1889,15 @@ MUTATIONS += [
          test=(C_TESTS_R1, "env_static_zero_size")),
 ]
 
+# --- Milestone 3, lane A15: globals of positive size (C17 6.7.6.2p1) ---
+MUTATIONS += [
+    dict(id="typed1-global-size",
+         what="Typed1.check: a global needs only a size, so int a[0] (size 0, a constraint violation) is accepted",
+         file=TYPED1,
+         hunks=[("(C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)", "(C.sizeOf Target.x86_64_linux g.type.ty).isSome")],
+         test=(LOWER_TESTS, "typed1_global_size")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

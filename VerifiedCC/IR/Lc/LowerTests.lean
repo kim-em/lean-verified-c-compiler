@@ -520,4 +520,34 @@ theorem lower_fnptr_ret :
       (false, true) := by
   decide
 
+/-! ### Globals of positive size
+
+`Typed1` asks every global object to have a positive size (C17
+6.7.6.2p1: an array's length is greater than zero, so `int a[0]` is a
+constraint violation): the startup memory's blocks of the units' objects
+then have positive sizes (`SliceFacts.init`). -/
+
+def arrTy (n : Nat) : Ast.QualType := .mk (.array intTy (.fixed n)) {} none
+
+/-- A unit whose only declaration is `int a[n];`. -/
+def arrGlobal (n : Nat) : Ast.GlobalVar where
+  name := "a"
+  symbol := "a"
+  type := arrTy n
+  linkage := .external
+  status := .tentative
+  threadLocal := false
+  align := 4
+  loc := pos0
+
+def arrUnit (n : Nat) : Ast.Program := { (default : Ast.Program) with globals := #[arrGlobal n] }
+
+theorem typed1_global_size :
+    (Frontend.Typed1.check (arrUnit 0), Frontend.Typed1.check (arrUnit 1)) = (false, true) := by
+  decide
+
+-- From the frontend: `int a[0]` (if it elaborates) is not `Typed1`, `int a[1]` is.
+#guard (typedAfter "int a[0]; int f(void) { return 0; }" id).getD false = false
+#guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true
+
 end VerifiedCC.IR.Lc.LowerTests
