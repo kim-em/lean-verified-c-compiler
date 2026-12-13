@@ -1130,4 +1130,25 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   show L.exe.labels.label? _ = some (L.exe.addrOf _)
   rw [L.addr_eq]; exact hlab
 
+/-! ## `placed_ctxOf` -/
+
+/-- **The link places the emitted code**: under the premises of
+`Emit.correct` and `LinkGaps`, the placement `placementOf L os ms` meets
+`Placed`, `TermInv.labels` (`LabelsPlaced`), `TrampPlaced`, the layout's
+frames (`FramesPlaced`), the functions' labels (`FuncLabels`) and
+`EnvAgree`. -/
+theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
+    (hl : os.length = ms.length) (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) :
+    ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ LabelsPlaced (ctxOf os ms objs L st F pl) ∧
+      TrampPlaced (ctxOf os ms objs L st F pl) ∧ FramesPlaced (ctxOf os ms objs L st F pl) ∧
+      FuncLabels (ctxOf os ms objs L st F pl) ∧ EnvAgree (ctxOf os ms objs L st F pl) :=
+  ⟨placementOf L os ms, placed_link he hl hb hL hld hg, labelsPlaced he hl hb hL hld.link.wf hg.cover,
+    trampPlaced he hl hb hL hld hg, framesPlaced he hl hg.funcLabels,
+    funcLabels he hl hb hL hld.link.wf hg.cover, envAgree_link hg⟩
+
 end VerifiedCC.Proof.Emit
