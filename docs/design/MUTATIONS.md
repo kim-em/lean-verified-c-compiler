@@ -1924,3 +1924,4 @@ field says.
 | `bounds1-init` | Frontend/Bounds1 | checkGlobal: initialiser length not bounded | Slice1Tests `bounds1_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds1 | checkGlobal: unused declarations bounded | Slice1Tests `bounds1_unused_decl_accepted` | not measured |
 | `bounds1-used-decl` | Frontend/Bounds1 | check: a used declaration never called is not bounded | Slice1Tests `bounds1_used_decl_rejected` | not measured |
+| `s1-nolink-bodyless` | Frontend/Slice1 | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | Slice1Tests `nolink_bodyless_rejected` | not measured |

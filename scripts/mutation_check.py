@@ -3407,7 +3407,7 @@ MUTATIONS += [
     dict(id="s1-static-decl",
          what="Slice1.checkStaticDecl: a static function declared and never defined is accepted",
          file=SLICE1,
-         hunks=[("  if f.linkage == .internal && f.body.isNone then",
+         hunks=[("  if f.linkage != .external && f.body.isNone then",
                  "  if false then")],
          test=(SLICE1_TESTS, "static_undefined_rejected")),
 ]
@@ -3663,8 +3663,8 @@ MUTATIONS += [
     dict(id="s1-static-bodyless",
          what="Slice1.checkStaticDecl: a static function without a body whose definition field claims one is accepted",
          file=SLICE1,
-         hunks=[("  if f.linkage == .internal && f.body.isNone then",
-                 "  if f.linkage == .internal && f.body.isNone && f.definition == .none then")],
+         hunks=[("  if f.linkage != .external && f.body.isNone then",
+                 "  if f.linkage != .external && f.body.isNone && f.definition == .none then")],
          test=(SLICE1_TESTS, "static_bodyless_rejected")),
 ]
 
@@ -3751,6 +3751,17 @@ MUTATIONS += [
          file=BOUNDS1,
          hunks=[("      if (VerifiedCC.C.usedSyms p).contains f.symbol then\n", "      if false then\n")],
          test=(SLICE1_TESTS, "bounds1_used_decl_rejected")),
+]
+
+# Lane T (totality): a function without a body and with no linkage (an
+# AST the frontend never gives, C17 6.2.2) is rejected like a static one.
+MUTATIONS += [
+    dict(id="s1-nolink-bodyless",
+         what="Slice1.checkStaticDecl: a bodyless function with no linkage is accepted (its internal symbol has no definition)",
+         file=SLICE1,
+         hunks=[("  if f.linkage != .external && f.body.isNone then",
+                 "  if f.linkage == .internal && f.body.isNone then")],
+         test=(SLICE1_TESTS, "nolink_bodyless_rejected")),
 ]
 
 

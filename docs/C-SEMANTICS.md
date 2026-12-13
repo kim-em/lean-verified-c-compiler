@@ -89,7 +89,9 @@ whose definition was pruned goes with it.
 
 The intake rejects every static function without a body, whatever its
 `definition` field says (the frontend gives none such; the AST admits
-one). A static forward declaration followed by its definition is one
+one), and so every function without a body whose linkage is not
+external: a function has internal or external linkage (C17 6.2.2p3,
+p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
 entity with a body (`tests/slice1/accept/staticfwd.c`).
 
 **Implementation limits of totality.** The totality theorem

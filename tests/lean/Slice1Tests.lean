@@ -319,3 +319,16 @@ theorem bounds1_used_decl_rejected :
 -- An unused one is no function of the unit.
 theorem bounds1_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
   decide +kernel
+
+-- A function has internal or external linkage (C17 6.2.2): one without a
+-- body and with no linkage (an AST the frontend never gives) is rejected
+-- like a static prototype, since its symbol would be internal with no
+-- definition; a defined one is accepted (lane T, totality: `callResolved`).
+theorem nolink_bodyless_rejected :
+    idsOf (check (unit #[{ staticProto with linkage := .none },
+      mkFn "f" "t.c" .external [] #[] (retCall "s")])) = ["slice1.static"] := by
+  decide +kernel
+theorem nolink_defined_accepted :
+    idsOf (check (unit #[{ mkFn "s" "t.c" .internal [] #[] ret0 with linkage := .none },
+      mkFn "f" "t.c" .external [] #[] (retCall "s")])) = [] := by
+  decide +kernel

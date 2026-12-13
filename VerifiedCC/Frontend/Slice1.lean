@@ -532,9 +532,13 @@ declaration of the lowered unit that no unit can define, which the back
 end's placement of symbols has no case for. The frontend gives one
 declaration per symbol, with the body of its definition if any, so a
 prototype followed by its definition is one defined function; a header
-definition `prune` removes takes its prototype with it. -/
+definition `prune` removes takes its prototype with it. A function
+without a body whose linkage is not external is rejected the same way: a
+function has internal or external linkage (C17 6.2.2p3, p5), so the
+frontend never gives one with no linkage, but the AST admits it, and its
+symbol would be internal (`Lower.refOf`) with no definition to call. -/
 def checkStaticDecl (f : FunctionDecl) : Result :=
-  if f.linkage == .internal && f.body.isNone then
+  if f.linkage != .external && f.body.isNone then
     reject "slice1.static" f.loc
       s!"the function '{f.name}' is declared static and never defined (C17 6.9p3), outside the first slice"
   else ok
