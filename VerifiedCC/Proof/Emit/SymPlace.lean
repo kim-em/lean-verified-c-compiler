@@ -296,10 +296,10 @@ theorem findByAddr_at {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
     (ha : (Emit.layout L objs st).symAddr (Cfg.symOfRef u fn.name) = some a) :
     Mx.findByAddr ms (Emit.layout L objs st) a = some (u, fn) := by
   have hD := funcLabelsDistinct_of he hl hb hL hwf (fun i o b ho hb' => Nat.le_of_eq (hbs i o b ho hb').symm)
-  have hsym : ∀ {u : Nat} {un : Mx.Unit}, ms[u]? = some un → ∀ (x : SymRef),
-      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x) = symNat L (symLabel (optsOf os u) x) := by
-    intro u un hu x
-    rw [layout_symAddr, symName_of he hl hu x, Option.bind_some]
+  have hsym : ∀ {u : Nat} {un : Mx.Unit}, ms[u]? = some un → ∀ x ∈ un.funcs,
+      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = symNat L (symLabel (optsOf os u) x.name) := by
+    intro u un hu x hx
+    rw [layout_symAddr, symName_func he hl hu hx, Option.bind_some]
   have hmem : (u, fn) ∈ Mx.funcsOf ms := mx_funcsOf_mem hu hfn
   unfold Mx.findByAddr
   cases hfind : (Mx.funcsOf ms).find? (fun (x : Nat × Mx.Func) =>
@@ -313,8 +313,8 @@ theorem findByAddr_at {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
     have hwa : (Emit.layout L objs st).symAddr (Cfg.symOfRef u' fn'.name) = some a := by
       simpa using List.find?_some hfind
     obtain ⟨un', hu', hfn'⟩ := mx_mem_funcsOf hw
-    rw [hsym hu'] at hwa
-    rw [hsym hu] at ha
+    rw [hsym hu' fn' hfn'] at hwa
+    rw [hsym hu fn hfn] at ha
     have hidx := getElem?_idxOf hfn
     have hidx' := getElem?_idxOf hfn'
     have heq := funcAddr_inj he hl hb hbs hf hL hwf hu hu' hidx hidx' ha hwa

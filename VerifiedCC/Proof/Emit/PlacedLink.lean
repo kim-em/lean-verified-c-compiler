@@ -412,7 +412,10 @@ theorem sym_of {s₀ : MachineState} (he : (os.zip ms).mapM (fun p => emit p.1 p
         · rw [List.getElem?_eq_none h'] at ho; cases ho
       obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u ms[u] (List.getElem?_eq_getElem hu)
       rw [ho] at ho'; cases ho'
-      exact haddr _ h (by simp [symLabel, hg, emit_tag heo])
+      simp only [Option.bind_some] at h
+      split at h
+      · exact haddr _ h (by simp [symLabel, hg, emit_tag heo])
+      · simp at h
 
 end Fields
 

@@ -42,7 +42,7 @@ theorem entry_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
   refine ⟨u, un, fn, fun pc hpc => ?_, hu, hf, hl', hargs, hret⟩
   apply hU u un fn _ hu hf
   change ((Emit.symName objs (Cfg.symOfRef u fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _
-  rw [symName_of he hl hu, Option.bind_some]
+  rw [symName_func he hl hu hf, Option.bind_some]
   have : E.I.base.addr (symLabel (optsOf os u) fn.name) = some pc := hlab ▸ hpc
   change L.exe.labels.label? _ = _ at this
   rw [L.addr_eq] at this

@@ -76,42 +76,22 @@ theorem mx_symAt_addr {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {s :
   simp only [Bool.and_eq_true, beq_iff_eq] at this
   exact this.2
 
-/-- The linked name of a symbol of unit `u` is its label. -/
+/-- The linked name of a symbol of unit `u` is its label, if the unit
+defines the label when the symbol is internal. -/
 theorem symName_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
-    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (g : SymRef) :
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (g : SymRef)
+    (hdef : g.internal = true → ∀ o, objs[u]? = some o → symLabel (optsOf os u) g ∈ o.labels) :
     Emit.symName objs (Cfg.symOfRef u g) = some (symLabel (optsOf os u) g) := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
-  unfold Cfg.symOfRef symLabel
+  have hd := hdef
+  unfold Cfg.symOfRef symLabel at *
   cases hg : g.internal
   · rfl
-  · simp only [ite_true, Emit.symName, ho, Option.map_some, emit_tag heo]
-
-/-- **`CallPlaced.indirect`** of a link's context, from the functions'
-labels. -/
-theorem callIndirect_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
-    (hFL : FuncLabels (ctxOf os ms objs L st F pl)) :
-    let E := ctxOf os ms objs L st F pl
-    ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
-      Mx.findDef E.P sym = some (u', fn) →
-      ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)) := by
-  intro E x sym u' fn hsym hdef
-  obtain ⟨⟨un, hu, hf⟩, rfl⟩ := mx_findDef_spec hdef
-  refine ⟨un, hu, hf, ?_⟩
-  have ha := mx_symAt_addr hsym
-  have hlab := hFL u' un _ fn hu (getElem?_idxOf hf)
-  have hu' : ms[u']? = some un := hu
-  change ((Emit.symName objs (Cfg.symOfRef u' fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _ at ha
-  rw [symName_of he hl hu', Option.bind_some] at ha
-  change L.exe.labels.label? _ = _ at hlab
-  rw [L.addr_eq] at hlab
-  change L.addr (symLabel (optsOf os u') fn.name) = _ at hlab
-  rw [hlab, Option.map_some, Option.some.injEq] at ha
-  apply Int64.toBitVec_inj.mp
-  apply BitVec.eq_of_toNat_eq
-  exact ha.symm
+  · have hm := hd hg o ho
+    simp only [hg, ite_true] at hm
+    simp only [ite_true, Emit.symName, ho, Option.bind_some, emit_tag heo]
+    simp [hm]
 
 /-! ## The functions' labels are distinct (`FuncLabelsDistinct`) -/
 
@@ -190,6 +170,53 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
     rw [List.map_map]; rfl
   rw [hm]
   exact sublist_map_flatMap _ _ _
+
+/-- A function's label is a label of its unit's object. -/
+theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u spillAll = .ok obj) {fn : Mx.Func}
+    (hf : fn ∈ u.funcs) : symLabel o fn.name ∈ obj.labels := by
+  obtain ⟨s, hs, hsub⟩ := text_labels o u spillAll (List.ne_nil_of_mem hf)
+  have hsec := (emit_ok_eq h).2.1
+  unfold Obj.labels
+  rw [hsec, List.mem_flatMap]
+  exact ⟨s, hs, hsub.subset (List.mem_map_of_mem hf)⟩
+
+/-- The linked name of a function of unit `u` is its label. -/
+theorem symName_func {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fn : Mx.Func} (hf : fn ∈ un.funcs) :
+    Emit.symName objs (Cfg.symOfRef u fn.name) = some (symLabel (optsOf os u) fn.name) :=
+  symName_of he hl hu _ fun _ o ho => by
+    obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
+    rw [ho] at ho'; cases ho'; exact func_label_mem heo hf
+
+/-- **`CallPlaced.indirect`** of a link's context, from the functions'
+labels. -/
+theorem callIndirect_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hFL : FuncLabels (ctxOf os ms objs L st F pl)) :
+    let E := ctxOf os ms objs L st F pl
+    ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
+      Mx.findDef E.P sym = some (u', fn) →
+      ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)) := by
+  intro E x sym u' fn hsym hdef
+  obtain ⟨⟨un, hu, hf⟩, rfl⟩ := mx_findDef_spec hdef
+  refine ⟨un, hu, hf, ?_⟩
+  have ha := mx_symAt_addr hsym
+  have hlab := hFL u' un _ fn hu (getElem?_idxOf hf)
+  have hu' : ms[u']? = some un := hu
+  change ((Emit.symName objs (Cfg.symOfRef u' fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _ at ha
+  rw [symName_of he hl hu' _ (fun _ o ho => by
+    obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u' un hu'
+    rw [ho] at ho'; cases ho'; exact func_label_mem heo hf), Option.bind_some] at ha
+  change L.exe.labels.label? _ = _ at hlab
+  rw [L.addr_eq] at hlab
+  change L.addr (symLabel (optsOf os u') fn.name) = _ at hlab
+  rw [hlab, Option.map_some, Option.some.injEq] at ha
+  apply Int64.toBitVec_inj.mp
+  apply BitVec.eq_of_toNat_eq
+  exact ha.symm
+
 
 theorem sublist_flatMap_of_mem {α β : Type} {f : α → List β} {x : α} :
     ∀ {l : List α}, x ∈ l → (f x).Sublist (l.flatMap f)

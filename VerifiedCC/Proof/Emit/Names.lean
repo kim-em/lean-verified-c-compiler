@@ -50,13 +50,15 @@ theorem symLabel_eq_linkName (o : Opts) (tag : Nat → String) (u : Nat) (hu : t
   cases i <;> simp [symLabel, Cfg.symOfRef, linkName, Open.localLabel, hu]
 
 /-- `Emit.symName` is `linkName` with the objects' tags. -/
-theorem symName_eq_linkName (objs : List Obj) (s : C.Sym) (h : ∀ u ∈ s.unit, u < objs.length) :
+theorem symName_eq_linkName (objs : List Obj) (s : C.Sym) (h : ∀ u ∈ s.unit, u < objs.length)
+    (hdef : ∀ u ∈ s.unit, ∀ o, objs[u]? = some o → (o.tag ++ "." ++ s.name) ∈ o.labels) :
     Emit.symName objs s = some (linkName (fun u => (objs[u]?.map (·.tag)).getD "") s) := by
   obtain ⟨u, n⟩ := s
   cases u with
   | none => rfl
   | some u =>
     have hu := h u rfl
-    simp [Emit.symName, linkName, Open.localLabel, List.getElem?_eq_getElem hu]
+    have hd := hdef u rfl _ (List.getElem?_eq_getElem hu)
+    simp [Emit.symName, linkName, Open.localLabel, List.getElem?_eq_getElem hu, hd]
 
 end VerifiedCC.Proof.Emit

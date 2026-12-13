@@ -245,13 +245,23 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
+/-- The labels an emitted unit's sections define. -/
+def Obj.labels (o : Obj) : List String :=
+  o.sections.flatMap fun s => s.dirs.filterMap fun d => match d.directive with
+    | .label l => some l
+    | _ => none
+
 /-- The linked name of the symbol `s` of the units `objs` (in order): its
 name for external linkage, `tag.name` for a symbol of unit `u` with tag
-`tag` (`Open.localLabel`, Proof/Emit/Names.lean). -/
+`tag` (`Open.localLabel`, Proof/Emit/Names.lean) if the unit defines that
+label. A symbol of internal linkage the unit declares and does not define
+(`static int f(void);`, unused: C11 6.9p3) has no name, so no address,
+even if a foreign object happens to define a label of that spelling. -/
 def Emit.symName (objs : List Obj) (s : C.Sym) : Option String :=
   match s.unit with
   | none => some s.name
-  | some u => objs[u]?.map fun o => o.tag ++ "." ++ s.name
+  | some u => objs[u]?.bind fun o =>
+    if (o.tag ++ "." ++ s.name) ∈ o.labels then some (o.tag ++ "." ++ s.name) else none
 
 /-- The frame of the function `s`: from its unit's frames for a symbol of
 a unit, from the first unit defining it for external linkage. -/
