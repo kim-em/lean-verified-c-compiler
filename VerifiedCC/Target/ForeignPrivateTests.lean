@@ -2,8 +2,9 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.SemTestsR4
-import VerifiedCC.Target.OpenTests
+import VerifiedCC.C.SemTests
+import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.Open
 
 /-!
 # A foreign function's own global is private to the environment (PR 21's sixth review)
@@ -105,16 +106,16 @@ theorem next_writes_count (s : MachineState) (ra : BitVec 64) (w : Option Nat) (
       (.run ⟨nextRet s v, Int64.ofBitVec ra⟩ ctl []) := by
   have hp := count_private 0 (by decide)
   refine Open.Step.extRet (d' := nextRet s v)
-    ⟨_, _, fun a => ⟨fun _ => ?_, fun _ hnp => ?_⟩, .nil, OpenTests.scribble_refl _ _ _ _⟩ rfl
+    ⟨_, _, fun a => ⟨fun _ => ?_, fun _ hnp => ?_⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩ rfl
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl
   · show (byte (s.data.dmem.insert (BitVec.ofNat 64 0x403000) (UInt8.ofBitVec (v + 1))) a).isSome = _
     by_cases ha : a = 0x403000
-    · subst ha; rw [OpenTests.byte_insert_self _ (a := 0x403000) (by decide), hv]; rfl
-    · rw [OpenTests.byte_insert_ne _ (a := 0x403000) (by decide) ha]
+    · subst ha; rw [LinkTests.byte_ins _ (a := 0x403000) (by decide), if_pos rfl, hv]; rfl
+    · rw [LinkTests.byte_ins _ (a := 0x403000) (by decide), if_neg ha]
   · show byte (s.data.dmem.insert (BitVec.ofNat 64 0x403000) (UInt8.ofBitVec (v + 1))) a = _
     by_cases ha : a = 0x403000
     · subst ha; exact absurd hp hnp
-    · exact OpenTests.byte_insert_ne _ (a := 0x403000) (by decide) ha _
+    · rw [LinkTests.byte_ins _ (a := 0x403000) (by decide), if_neg ha]
 
 /-! ### The source side -/
 

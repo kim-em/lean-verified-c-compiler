@@ -995,7 +995,12 @@ from a pending call of `exit`. The return of `main` with its value `r` is
 the event `extCall "exit" [r]` (as in `C.closedLTS`, where the C runtime
 passes `main`'s result to `exit`), leaving an `exit` frame (`exitCtl`)
 pending; the environment then ends the process (`exit`/`abort`, to
-`halted`) or computes idly, but never returns from it.
+`halted`) or computes idly, but never returns from it. The frame records
+the stack pointer at the synthetic call's entry, `rsp - 8` (`rsp` after
+`main` returned), as every call out's frame does, so the free stack
+during exit processing ends at `rsp` and the startup code's live stack
+at and above it is unchanged (PR 21's sixth review; tests `exit_bound`,
+`exit_keeps_caller_stack`).
 Final: `halted`; the permitted fault is `fault`.
 
 Tests: `Target/OpenTests.lean` (definitions only), with mutations in

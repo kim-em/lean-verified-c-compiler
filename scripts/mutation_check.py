@@ -4267,6 +4267,12 @@ MUTATIONS += [
          hunks=[("    InRanges (ourRanges L ++ objRanges L fun _ => true) x\n",
                  "    InRanges (image L st _F).visible x\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
+    dict(id="r6-exit-frame-rsp",
+         what="exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[('def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none',
+                 'def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none')],
+         test=(OPEN_TESTS, "exit_bound")),
 ]
 
 

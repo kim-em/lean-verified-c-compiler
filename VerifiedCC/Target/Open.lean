@@ -645,9 +645,15 @@ inductive CState where
 /-- The pending call of `exit` that returning from `main` is (C11
 5.1.2.2.3; `C.exitFrame`): the environment does its exit processing
 (`atexit` handlers, which may call back, flushing) and ends the process;
-the call never returns. `sv` is as at the return of `main`, so the free
-stack during `exit` lies below the startup code's `rsp`. -/
-def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none
+the call never returns. `sv` is as at the return of `main`, but for its
+`rsp`: the stack pointer at the entry of the synthetic call, `rsp - 8`
+(where a `call exit` would have pushed its return address), as the
+pending frame of every call out records it (`Step.extCall`), so the free
+stack during `exit` (`bound`: `sv.rsp + 8`) ends at the startup code's
+`rsp`, and exit processing cannot change the startup code's live stack
+at and above it (PR 21's sixth review). The startup code's `rsp` is at
+least `stackLo + 8` (`Step.callIn`), so `rsp - 8` does not wrap. -/
+def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none
 
 /-- The entry of `int main(void)`, the only `main` the closed C
 semantics boots (`C.MainDef`): at the label `main` (external linkage),
