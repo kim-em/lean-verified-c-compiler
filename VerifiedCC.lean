@@ -100,6 +100,7 @@ import VerifiedCC.Proof.Lower.CodeInv
 import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.CStep.SimPlug
+import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.Progress.Scope
