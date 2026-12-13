@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimRet
+import VerifiedCC.Proof.Lower.ProgressCode
 
 /-!
 # What the assembly of `Lower.correct` takes of the expression match
@@ -30,7 +31,9 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
 * `call`: at a call instruction, C catches up on the call's operands
   (`CallReady`): it goes wrong, or reaches the call node with its
   operands' values those the instruction evaluates, and the expression
-  suspended at the call matches the code after the instruction.
+  suspended at the call matches the code after the instruction;
+* `codeOK`: the first statement of the code the match runs has a step
+  in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
 The fields take the setting of the theorem (`Setting`): the units
 lower, satisfy the first slice's facts (`Progress.Units`, `DefsOK`,
@@ -173,6 +176,11 @@ structure ExprFacts where
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
+  /-- The first statement of the code an expression match runs has a
+  step in `Lc` (`CodeOK`: an `exit` leaves an enclosing construct, a
+  `scope`'s slots are declared), for the target's progress. -/
+  codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C. -/
   call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
