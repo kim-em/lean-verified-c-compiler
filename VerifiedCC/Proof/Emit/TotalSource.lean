@@ -41,14 +41,14 @@ theorem MxSyms.one {i : Mx.Instr} (h : ∀ g ∈ instrSyms i, G g) : MxSyms G [i
   intro i' h'; rw [List.mem_singleton] at h'; subst h'; exact h
 
 /-- A register or an immediate: no symbol. -/
-def NoMem : Mx.Opnd → Prop
+def SelNoMem : Mx.Opnd → Prop
   | .mem _ => False
   | _ => True
 
-theorem opndSyms_noMem {o : Mx.Opnd} (h : NoMem o) : opndSyms o = [] := by
-  cases o <;> simp_all [NoMem, opndSyms]
+theorem opndSyms_selNoMem {o : Mx.Opnd} (h : SelNoMem o) : opndSyms o = [] := by
+  cases o <;> simp_all [SelNoMem, opndSyms]
 
-theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : NoMem t.2.1) : MxSyms G (toReg t).1 := by
+theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : SelNoMem t.2.1) : MxSyms G (toReg t).1 := by
   obtain ⟨is, o, k⟩ := t
   cases o with
   | reg r => exact h
@@ -56,7 +56,7 @@ theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : NoMem t.2.1) : MxSyms G (
   | mem a => exact ho.elim
 
 theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G e →
-    MxSyms G (selExpr e k).1 ∧ NoMem (selExpr e k).2.1
+    MxSyms G (selExpr e k).1 ∧ SelNoMem (selExpr e k).2.1
   | _, .temp _, _, _ => ⟨MxSyms.nil, trivial⟩
   | _, .const _, _, _ => ⟨MxSyms.nil, trivial⟩
   | _, .slot _, _, _ => ⟨MxSyms.one (by simp [instrSyms, addrSyms]), trivial⟩
@@ -70,7 +70,7 @@ theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G
     | some alu =>
       have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
       refine ⟨(ha'.append hb.1).append (MxSyms.one ?_), trivial⟩
-      simp [instrSyms, opndSyms_noMem hb.2]
+      simp [instrSyms, opndSyms_selNoMem hb.2]
     | none =>
       have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
       exact ⟨(ha'.append (toReg_syms hb.1 hb.2)).append (MxSyms.one (by simp [instrSyms])), trivial⟩
@@ -78,13 +78,13 @@ theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G
     have ha := selExpr_syms a k h.1
     have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
     simp only [selExpr]
-    exact ⟨((toReg_syms ha.1 ha.2).append hb.1).append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hb.2])),
+    exact ⟨((toReg_syms ha.1 ha.2).append hb.1).append (MxSyms.one (by simp [instrSyms, opndSyms_selNoMem hb.2])),
       trivial⟩
   | _, .cmp op a b, k, h => by
     have ha := selExpr_syms a k h.1
     have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
     simp only [selExpr]
-    exact ⟨((toReg_syms ha.1 ha.2).append hb.1).append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hb.2])),
+    exact ⟨((toReg_syms ha.1 ha.2).append hb.1).append (MxSyms.one (by simp [instrSyms, opndSyms_selNoMem hb.2])),
       trivial⟩
   | _, .un op a, k, h => by
     have ha := selExpr_syms a k h
@@ -100,7 +100,7 @@ theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G
     simp only [selExpr]
     split
     · exact ha
-    · exact ⟨ha.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem ha.2])), trivial⟩
+    · exact ⟨ha.1.append (MxSyms.one (by simp [instrSyms, opndSyms_selNoMem ha.2])), trivial⟩
 
 theorem selAddr_syms (p : Expr .ptr) (k : Nat) (h : Proof.Lower.ESyms G p) :
     MxSyms G (selAddr p k).1 ∧ ∀ g ∈ addrSyms (selAddr p k).2.1, G g := by
@@ -130,7 +130,7 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
   cases i with
   | set x e =>
     have he := selExpr_syms e 0 h
-    exact he.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem he.2]))
+    exact he.1.append (MxSyms.one (by simp [instrSyms, opndSyms_selNoMem he.2]))
   | load x p _ =>
     have hp := selAddr_syms p 0 h
     show MxSyms G ((selAddr p 0).1 ++ [.mov (Mx.width _) (tempReg x) (.mem (selAddr p 0).2.1)])
@@ -141,14 +141,14 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
     show MxSyms G ((selAddr p 0).1 ++ (selExpr v (selAddr p 0).2.2).1 ++
       [.store (Mx.width _) (selAddr p 0).2.1 (selExpr v (selAddr p 0).2.2).2.1])
     refine (hp.1.append hv.1).append (MxSyms.one fun g hg => hp.2 g ?_)
-    rwa [instrSyms, opndSyms_noMem hv.2, List.append_nil] at hg
+    rwa [instrSyms, opndSyms_selNoMem hv.2, List.append_nil] at hg
   | init p v _ =>
     have hp := selAddr_syms p 0 h.1
     have hv := selExpr_syms v (selAddr p 0).2.2 h.2
     show MxSyms G ((selAddr p 0).1 ++ (selExpr v (selAddr p 0).2.2).1 ++
       [.store (Mx.width _) (selAddr p 0).2.1 (selExpr v (selAddr p 0).2.2).2.1])
     refine (hp.1.append hv.1).append (MxSyms.one fun g hg => hp.2 g ?_)
-    rwa [instrSyms, opndSyms_noMem hv.2, List.append_nil] at hg
+    rwa [instrSyms, opndSyms_selNoMem hv.2, List.append_nil] at hg
   | ptrAdd x p n _ =>
     have hp := selExpr_syms p 0 h.1
     have hn := selExpr_syms n (toReg (selExpr p 0)).2.2 h.2
@@ -161,7 +161,7 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
     show MxSyms G ((toReg (selExpr p 0)).1 ++ (selExpr q (toReg (selExpr p 0)).2.2).1 ++
       [.setcc .b64 (cmpCond false _) (tempReg x) (toReg (selExpr p 0)).2.1 (selExpr q (toReg (selExpr p 0)).2.2).2.1])
     refine ((toReg_syms hp.1 hp.2).append hq.1).append (MxSyms.one fun g hg => ?_)
-    rw [instrSyms, opndSyms_noMem hq.2] at hg; exact absurd hg List.not_mem_nil
+    rw [instrSyms, opndSyms_selNoMem hq.2] at hg; exact absurd hg List.not_mem_nil
   | ptrDiff x p q _ =>
     have hp := selExpr_syms p 0 h.1
     have hq := selExpr_syms q (toReg (selExpr p 0)).2.2 h.2
@@ -171,11 +171,11 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
     rcases hi with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [instrSyms, opndSyms]
   | ptrToInt x p =>
     have hp := selExpr_syms p 0 h
-    exact hp.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hp.2]))
+    exact hp.1.append (MxSyms.one (by simp [instrSyms, opndSyms_selNoMem hp.2]))
   | intToPtr x e =>
     have he := selExpr_syms e 0 h
     refine he.1.append (MxSyms.one ?_)
-    split <;> simp [instrSyms, opndSyms_noMem he.2]
+    split <;> simp [instrSyms, opndSyms_selNoMem he.2]
   | ptrTruth x p =>
     have hp := selExpr_syms p 0 h
     exact (toReg_syms hp.1 hp.2).append (MxSyms.one (by simp [instrSyms, opndSyms]))
