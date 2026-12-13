@@ -130,14 +130,17 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
     have := sp_le_ra hok; have := hok.size8; have := hin.2.2.1; have := hin.2.2.2; omega
   -- the result
   have hfits : Mx.resultFits ret (Open.retVal w d'.regs.rax) = true := by
-    subst hw; cases ret with
-    | none => rfl
-    | some p => obtain ⟨w0, r⟩ := p; simp [Open.retVal, Open.abiOf, Mx.resultFits]
-  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) ret) ret (Open.retVal w d'.regs.rax) := by
-    subst hw; cases ret with
+    cases ret with
     | none => rfl
     | some p =>
       obtain ⟨w0, r⟩ := p
+      rw [hw _ rfl]; simp [Open.retVal, Open.abiOf, Mx.resultFits]
+  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) ret) ret (Open.retVal w d'.regs.rax) := by
+    cases ret with
+    | none => rfl
+    | some p =>
+      obtain ⟨w0, r⟩ := p
+      rw [hw _ rfl]
       refine ⟨Val.zext w0 (d'.regs.get64 .rax), rfl, fun x hx => ?_⟩
       simp only [Option.map_some, Open.retVal, Open.abiOf, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
         true_and] at hx

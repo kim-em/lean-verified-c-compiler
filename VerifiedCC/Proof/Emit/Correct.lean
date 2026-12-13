@@ -379,7 +379,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k g sv ra w} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
-      w = ret.map (·.1.n) →
+      (∀ p ∈ ret, w = some p.1.n) →
       ActHomes c (savedView sv) M → Rest E M c (callerView c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
 end

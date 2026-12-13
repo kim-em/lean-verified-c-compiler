@@ -2666,6 +2666,15 @@ MUTATIONS += [
          test=(CFG_TESTS, "ext_sig_mismatch")),
 ]
 
+# --- Milestone 3, lane E6: Mx's indirect external call fits its declarations ---
+MUTATIONS += [
+    dict(id="mx-e6-declfits-args",
+         what="Mx.declFits: the arguments' widths are not compared with the declaration's",
+         file=MX_SEM,
+         hunks=[("    (d.sig.params.map (fun t => (width t).n) == args.map (·.w.n) &&", "    (true &&")],
+         test=(MX_TESTS, "declFits_cases")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

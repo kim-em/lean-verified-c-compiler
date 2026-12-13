@@ -59,15 +59,16 @@ of `EmitCorrectStatement`:
   read-only foreign definitions of the units' writable declarations to
   be excluded (trusted), or `Mx.writable` to exclude the image's
   read-only data;
-* `ExtIntercepted.direct` and `.indirect` and `EntryIface.entry` (the
+* `ExtIntercepted.direct`, `ExtDecl` and `EntryIface.entry` (the
   interface `F` against the units' functions and calls): `F` is any
   interface in `EmitCorrectStatement`, so these need a premise relating
   `F` to `ms` (the chain's `emit_correct` field, with `F := ifaceOf
-  units`). The indirect case needs more: the call's widths are those of
-  the pointer's type, which may differ from the declaration's; such a
-  call is undefined (C17 6.5.2.2p9), but the C semantics makes it so only
-  through a contract's `type` and `Mx`'s `callIndExt` does not go wrong
-  on it;
+  units`). `ExtIntercepted.indirect` follows from `ExtDecl`
+  (`extIndirect_of`, lane E6): an indirect call's widths are its
+  pointer type's, and `Mx.callIndExt` now asks them to fit the
+  declarations (`Mx.declFits`; undefined otherwise, C17 6.5.2.2p9 with
+  6.2.7p2, which the C semantics has through `ExtDefOK`, see
+  `ExtIntercepted`);
 * `ShapeStep` (`OInv` is an invariant of `Open`): for Kraken's
   instructions this is that every store is preceded by its span's write
   check (a property of Kraken's semantics); the environment's steps keep
@@ -215,6 +216,82 @@ theorem emitCorrect_of_hyps
     let ⟨pl, hP, H⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
     ⟨pl, emitSim_of_hyps hP H⟩
 
+/-! ## The units' foreign functions -/
+
+/-- **The units' declared foreign functions are the boundary's**: a
+function a unit declares with external linkage and no unit defines is a
+foreign function of the interface, at its declared widths, with at most
+six parameters. One fact of the interface `F` against the units, which
+`ExtIntercepted.indirect` follows from (`extIndirect_of`); `F :=
+ifaceOf units` gives it (`Open.extOf`). -/
+def ExtDecl (E : ECtx) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), E.P[u]? = some un → d ∈ un.decls → d.name.internal = false →
+    Mx.findDef E.P ⟨none, d.name.name⟩ = none →
+    E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => (Mx.width t).n), d.sig.ret.map (fun t => (Mx.width t).n)⟩ ∧
+      d.sig.params.length ≤ 6
+
+theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
+    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
+  intro u un f hu hf heq
+  have hmem : (u, f) ∈ Mx.funcsOf P := by
+    simp only [Mx.funcsOf, List.mem_flatMap, List.mem_map]
+    exact ⟨(un, u), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hu), f, hf, rfl⟩
+  have := List.find?_eq_none.mp h _ hmem
+  simp [heq] at this
+
+/-- The function symbol at an address is declared by a unit when no unit
+defines it. -/
+theorem decl_of_symAt {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {sym : C.Sym}
+    (hsym : Mx.symAt P FL x = some sym) (hfd : Mx.findDef P sym = none) :
+    FL.symAddr sym = some x ∧ ∃ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), P[u]? = some un ∧ d ∈ un.decls ∧
+      Cfg.symOfRef u d.name = sym := by
+  unfold Mx.symAt at hsym
+  rw [Option.map_eq_some_iff] at hsym
+  obtain ⟨⟨s', n⟩, hfind, rfl⟩ := hsym
+  have hp := List.find?_some hfind
+  simp only [Bool.and_eq_true, beq_iff_eq] at hp
+  obtain ⟨hfs, hadr⟩ := hp
+  refine ⟨hadr, ?_⟩
+  unfold Mx.isFuncSym at hfs
+  simp only [List.any_eq_true, Bool.or_eq_true, beq_iff_eq] at hfs
+  obtain ⟨⟨un, u⟩, hz, hd | hf⟩ := hfs
+  · obtain ⟨d, hd, he⟩ := hd
+    exact ⟨u, un, d, by simpa using List.mem_zipIdx_iff_getElem?.mp hz, hd, he⟩
+  · obtain ⟨f, hf, he⟩ := hf
+    exact absurd he (findDef_none hfd u un f (by simpa using List.mem_zipIdx_iff_getElem?.mp hz) hf)
+
+/-- **`ExtIntercepted.indirect` from `ExtDecl`**, where the layout's
+external symbols are at their labels (`hAddr`). -/
+theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
+    (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
+      E.I.base.addr n = some (Int64.ofBitVec x)) :
+    ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
+      Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
+      Mx.declFits E.P sym.name args ret = true →
+      ∃ r, E.I.ext sym.name = some ⟨args.map (·.w.n), r⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧ args.length ≤ 6 ∧
+        E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
+  intro u g args ret x sym _ hsym hfd hun hfits
+  obtain ⟨hadr, u', un, d, hu, hd, hs⟩ := decl_of_symAt hsym hfd
+  obtain ⟨un0, nm⟩ := sym
+  simp only at hun; subst hun
+  obtain ⟨dn, di⟩ := d.name
+  have hdn : d.name = { name := nm, internal := false } := by
+    revert hs; unfold Cfg.symOfRef; obtain ⟨⟨dn, di⟩, _⟩ := d; cases di <;> simp
+  have hnm : d.name.name = nm := by rw [hdn]
+  have hint : d.name.internal = false := by rw [hdn]
+  obtain ⟨hext, hlen⟩ := hD u' un d hu hd hint (by rw [hnm]; exact hfd)
+  rw [hnm] at hext
+  -- the declaration's widths are the call's
+  unfold Mx.declFits at hfits
+  simp only [List.all_eq_true] at hfits
+  have hd' := hfits un (List.mem_of_getElem? hu) d hd
+  simp only [hdn, bne_self_eq_false, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hd'
+  obtain ⟨hps, hrs⟩ := hd'
+  refine ⟨_, by rw [hext, hps], fun p hp => ?_, ?_, hAddr nm x hadr⟩
+  · rw [Option.mem_def] at hp; subst hp
+    simpa using hrs
+  · have := congrArg List.length hps; simp at this; omega
+
 /-! ## From the link -/
 
 /-- **What `Emit.correct` assumes beyond the link's placement**
@@ -227,12 +304,10 @@ structure EmitGaps (E : ECtx) : Prop where
   extDirect : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
     E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
       ∃ pc, E.I.base.addr f.name = some pc
-  /-- `ExtIntercepted.indirect`: so is an indirect call to the address of
-  such a function. -/
-  extIndirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
-    Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
-    E.I.ext sym.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
-      E.I.base.addr sym.name = some (Int64.ofBitVec x)
+  /-- The units' declared foreign functions are the interface's, at their
+  declared widths (`ExtDecl`); `ExtIntercepted.indirect` follows
+  (`extIndirect_of`). -/
+  extDecl : ExtDecl E
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
   functions, by name. -/
@@ -298,6 +373,8 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x)
     (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x)
     (hB : Open.Boundary E.I) (hFL : FuncLabels E)
+    (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
+      E.I.base.addr n = some (Int64.ofBitVec x))
     (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
@@ -320,7 +397,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := hRW }
-    ⟨G.extDirect, G.extIndirect, hB.extInj⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
+    ⟨G.extDirect, extIndirect_of G.extDecl hAddr, hB.extInj⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
   entryIface :=
@@ -331,6 +408,20 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       retW := hRet }
   guardBig := hGB
   shape := G.shape
+
+/-- The layout puts an external symbol at its label's address. -/
+theorem extAddr_ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) :
+    ∀ (n : String) (x : BitVec 64), (ctxOf os ms objs L st F pl).FL.symAddr ⟨none, n⟩ = some x.toNat →
+      (ctxOf os ms objs L st F pl).I.base.addr n = some (Int64.ofBitVec x) := by
+  intro n x h
+  simp only [ctxOf, Emit.layout, Emit.symName, Option.bind_some, Option.map_eq_some_iff] at h
+  obtain ⟨a, ha, hax⟩ := h
+  show (L.toImage st).exe.labels.label? n = _
+  rw [show (L.toImage st).exe = L.exe from rfl, Link.Linked.addr_eq, ha]
+  congr 1
+  apply Int64.toBitVec_inj.mp
+  exact BitVec.eq_of_toNat_eq (by simpa using hax)
 
 /-- **`Emit.correct` from the link's gaps** (`LinkGaps`) and `EmitGaps`,
 for every placement meeting `Placed`. -/
@@ -352,7 +443,8 @@ theorem emitCorrect_of_gaps
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs))
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
+      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms objs L st F pl)
+      (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

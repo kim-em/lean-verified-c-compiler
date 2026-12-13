@@ -436,4 +436,22 @@ theorem U_ok : U.check = true := by
   simp only [Unit.check, Func.check, U, incF, deepF, incB, List.all_cons, List.all_nil]
   decide
 
+/-! ### An indirect external call fits its declarations (`declFits`, lane E6) -/
+
+/-- A unit declaring `int h(int)`. -/
+def UH : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩⟩], funcs := [] }
+
+/-- Through a pointer of `h`'s type the call fits, with the result taken
+or discarded; through `long (*)(long)` it does not, so `callIndWrong`
+applies (C17 6.5.2.2p9 with 6.2.7p2). A function the units do not
+declare is not constrained. -/
+theorem declFits_cases :
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = true ∧
+    declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
+    declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
+  decide
+
 end VerifiedCC.Backend.X64.Mx.SemTests

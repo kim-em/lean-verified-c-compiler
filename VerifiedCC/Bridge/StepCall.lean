@@ -293,12 +293,12 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           | fault h1 h2 =>
             rw [hres] at h1; cases h1
             rw [hfd] at h2; cases h2
-          | external h1 h2 h3 h4 =>
+          | external h1 h2 h3 h4 h5 =>
             rw [hres] at h1; cases h1
-            rw [hfev'] at h4; cases h4
+            rw [hfev'] at h5; cases h5
             rw [hname]
             exact .inr (ext_sim hwf hI hc hev hn hb hal hk hx hpre hT hfev')
-        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu hfev'⟩ hno
+        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
     · exact .inl ⟨_, Star.single (l := none) (cstep (Step.callUB (R := instrSem) hex)), Or.inl trivial⟩

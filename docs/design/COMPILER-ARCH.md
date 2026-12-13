@@ -957,10 +957,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (the environment's allocations may name read-only data, and a
     declared non-`const` object may be defined in foreign read-only
     data); `ShapeStep` needs Kraken's stores to be preceded by their
-    spans' write checks; an indirect external call at widths other than
-    the declaration's (undefined, C17 6.5.2.2p9) needs a C-side rule
-    independent of the contract's `type`, and `Mx`'s `callIndExt` to go
-    wrong on it.
+    spans' write checks. An indirect external call at widths other than
+    the declaration's is undefined in C already (lane E6 corrects E5's
+    note): `C.ExtDefOK` checks every declaration against the definition
+    type `t` whether or not a contract gives `t` (6.2.7p2), and
+    `ExtTypeOK` the call's type against `t` (6.5.2.2p9); compatible
+    prototyped types lower to one signature
+    (`Proof.Common.sigOf?_compat`). The intermediate languages now go
+    wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
+    (block and flat) external call (`extSigOK_of_extCallOK` gives it
+    from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
+    `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
+    declared foreign functions are `F`'s at their declared widths), the
+    one gap it shares with `.direct`, owed with `F := ifaceOf units`.
   - Where the owed chain fields can be proved: `prog_ok`, `syms_unique`,
     `layout_wf` and `RetW` are about predicates that lanes C and E
     define (`Bridge.ProgOk`, `Bridge.FuncSymsUnique`, `FlatLayout.WF`,
