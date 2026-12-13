@@ -558,4 +558,36 @@ theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
     exact simAt_jmp_body hP hI hdf hMA hb hterm.symm hbody
   · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hec
 
+/-! ## `br` -/
+
+/-- A branch whose operand reads `wrong` goes wrong silently (`brWrong`). -/
+theorem simAt_br_wrong {E : ECtx} {t : Open.OState} {a : Mx.Act} {w : Bits} {c : Mx.Cond} {x : Mx.VReg}
+    {y : Mx.Opnd} {e₁ e₂ : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem}
+    (hw : Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y = .wrong) :
+    SimAt E t (.run a [] (.br w c x y e₁ e₂) stk m) := by
+  have hs : E.src.step (.run a [] (.br w c x y e₁ e₂) stk m) none .wrong := Mx.Step.brWrong hw
+  have := Star.step hs (Star.refl (L := E.src) .wrong)
+  exact .inl ⟨.wrong, by simpa using this, .inl trivial⟩
+
+/-- **The `br` field of `EmitSim`**, from its case with the operand
+readable (`hok`: the branch sequence, the selected edge's trampoline when
+it has arguments, to the target block); the operand reading `wrong` is
+`brWrong`. The operand never reads `stuck` (`hnst`). -/
+theorem emitSim_br {E : ECtx}
+    (hnst : ∀ s ctl h a w c x y e₁ e₂ stk m,
+      Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
+      Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y ≠ .stuck)
+    (hok : ∀ s ctl h a w c x y e₁ e₂ stk m v,
+      Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
+      Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y = .ok v →
+      SimAt E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m)) :
+    ∀ s ctl h a w c x y e₁ e₂ stk m,
+      Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
+      SimAt E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) := by
+  intro s ctl h a w c x y e₁ e₂ stk m hm
+  cases hr : Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y with
+  | ok v => exact hok s ctl h a w c x y e₁ e₂ stk m v hm hr
+  | wrong => exact simAt_br_wrong hr
+  | stuck => exact absurd hr (hnst s ctl h a w c x y e₁ e₂ stk m hm)
+
 end VerifiedCC.Proof.Emit
