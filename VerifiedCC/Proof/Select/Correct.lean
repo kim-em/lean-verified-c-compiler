@@ -34,7 +34,7 @@ Owner: lane D.
 namespace VerifiedCC.Backend.X64.Select
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
-open VerifiedCC.Bridge.Flat (frameBase FrameMem EnvMem EnvOps EnvBadOps)
+open VerifiedCC.Bridge.Flat (frameBase FrameMem EnvMem EnvOps EnvBadOps heapAfter)
 
 section
 
@@ -124,25 +124,36 @@ theorem entry_cases {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : 
 theorem width_n (t : Sty) : (width t).n = t.width := by cases t <;> rfl
 
 theorem resp_widen {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (hs : StkRel gs FL stk fstk) {sp : Nat}
-    {m m' : FMem} {ops : List C.EnvOp} (h : Mx.EnvResp (gs.map select) FL stk sp m ops m') :
-    Cfg.EnvResp gs FL fstk sp m ops m' ∨ Cfg.EnvRespBad gs FL fstk sp m ops := by
-  obtain ⟨mh, hm, hops⟩ := h
+    {m m' : FMem} {h : Flat.Heap} {ops : List C.EnvOp} (hr : Mx.EnvResp (gs.map select) FL stk sp m h ops m') :
+    Cfg.EnvResp gs FL fstk sp m h ops m' ∨ Cfg.EnvRespBad gs FL fstk sp m h ops := by
+  obtain ⟨m₁, m₂, h1, hops, h2⟩ := hr
   rw [hs.reserved, readOnly_select] at hops
+  rw [symsOf_select] at h1 h2
   rcases envOps_widen hops with h | h
-  · exact .inl ⟨mh, hm, h⟩
-  · exact .inr ⟨mh, hm, h⟩
+  · exact .inl ⟨m₁, m₂, h1, h, h2⟩
+  · exact .inr ⟨m₁, h1, h⟩
 
 theorem respBad_widen {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (hs : StkRel gs FL stk fstk) {sp : Nat}
-    {m : FMem} {ops : List C.EnvOp} (h : Mx.EnvRespBad (gs.map select) FL stk sp m ops) :
-    Cfg.EnvRespBad gs FL fstk sp m ops := by
-  obtain ⟨mh, hm, hops⟩ := h
+    {m : FMem} {h : Flat.Heap} {ops : List C.EnvOp} (hr : Mx.EnvRespBad (gs.map select) FL stk sp m h ops) :
+    Cfg.EnvRespBad gs FL fstk sp m h ops := by
+  obtain ⟨m₁, h1, hops⟩ := hr
   rw [hs.reserved, readOnly_select] at hops
-  exact ⟨mh, hm, envBadOps_widen hops⟩
+  rw [symsOf_select] at h1
+  exact ⟨m₁, h1, envBadOps_widen hops⟩
 
-theorem resp_dom {stk : List Mx.Frame} {sp : Nat} {m m' : FMem} {ops : List C.EnvOp}
-    (h : Mx.EnvResp (gs.map select) FL stk sp m ops m') : SameDom m m' := by
-  obtain ⟨mh, hm, hops⟩ := h
-  exact (envMem_dom hm).trans (envOps_dom hops)
+/-- The environment's scribbles keep the stack mapped: below `sp` they
+keep each byte's mapping, and the rest of the stack is not private. -/
+theorem Mapped.scribble {syms : List (C.Sym × Nat)} {h : Flat.Heap} {sp : Nat} {m m' : FMem}
+    (hm : Mapped FL m) (hs : Flat.Scribble (FL.Private syms h) FL.stackLo sp m m') : Mapped FL m' := by
+  intro x h1 h2
+  by_cases hx : FL.stackLo ≤ x ∧ x < sp
+  · rw [(hs x).1 hx]; exact hm x h1 h2
+  · rw [(hs x).2 hx (fun hp => hp.2.1 ⟨by omega, h2⟩)]; exact hm x h1 h2
+
+theorem resp_mapped {stk : List Mx.Frame} {sp : Nat} {m m' : FMem} {h : Flat.Heap} {ops : List C.EnvOp}
+    (hm : Mapped FL m) (hr : Mx.EnvResp (gs.map select) FL stk sp m h ops m') : Mapped FL m' := by
+  obtain ⟨m₁, m₂, h1, hops, h2⟩ := hr
+  exact ((hm.scribble h1).dom (envOps_dom hops)).scribble h2
 
 /-- The result of an external call, delivered. -/
 theorem ext_set {S : List (Nat × Sty)} {env : FTemps} {ρ0 : Regs} {dst : Option ATemp} {fret : Option Sty}
@@ -201,12 +212,12 @@ theorem envTop_le (stk : List Mx.Frame) (sp : Nat) : Mx.envTop stk sp ≤ sp := 
 
 /-- The steps of `Mx` at a wait state. -/
 theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {stk : List Mx.Frame}
-    {fstk : List Cfg.FFrame} {m : FMem} {sp : Nat} (hs : StkRel gs FL stk fstk) (hi : StkInv FL stk)
+    {fstk : List Cfg.FFrame} {m : FMem} {sp : Nat} {h : Flat.Heap} (hs : StkRel gs FL stk fstk) (hi : StkInv FL stk)
     (hn : Cfg.NotInternal fstk) (hnest : Nested (Mx.envTop stk sp) stk) (htop : sp ≤ FL.top) (hmap : Mapped FL m)
-    {l : Option C.Event} {t' : Mx.State} (hst : Step (gs.map select) FL (.wait stk m sp) l t') :
-    ∃ i' s', R gs FL i' t' s' ∧ Plus (Cfg.flatLTS gs FL) (.wait fstk m sp) l.toList s' := by
+    {l : Option C.Event} {t' : Mx.State} (hst : Step (gs.map select) FL (.wait stk m sp h) l t') :
+    ∃ i' s', R gs FL i' t' s' ∧ Plus (Cfg.flatLTS gs FL) (.wait fstk m sp h) l.toList s' := by
   cases hst with
-  | @extRet a ret is t stk' m' sp' v ops m'' ρ hfits hresp hρ =>
+  | @extRet a ret is t stk' m' sp' h v ops m'' ρ hfits hresp hρ =>
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
@@ -218,13 +229,13 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
               (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inr ⟨_, hr, hres⟩⟩)⟩
           | some res =>
             obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hres
-            refine ⟨_, _, R.bnd (a := { a with regs := ρ }) ?_,
+            refine ⟨_, _, R.bnd (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
               Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
-            exact { code := rfl, term := rfl, act := hA.update (hreg ρ hρ hA.on.regs), body := hbody,
-                    srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := hmap.dom (resp_dom hresp) }
+            exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
+                    srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
         · exact ⟨0, _, R.envWrong, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inl hr⟩)⟩
-  | @callIn _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
+  | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByName_sel hfind
     have hb := entry_eq hblk; subst hb
     rw [selFunc_params] at hfit
@@ -234,14 +245,14 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
     · have htop' : sp' ≤ FL.top := Nat.le_trans hsp.2.2 (Nat.le_trans (envTop_le _ _) htop)
-      have hainv : ActInv FL (enter u (selFunc fn) fr sp' sp ρ) stk :=
+      have hainv : ActInv FL (enter u (selFunc fn) fr sp' sp ρ (heapAfter h ops)) stk :=
         ⟨hnest.mono hsp.2.2, fun _ => ⟨hnest, htop⟩⟩
       obtain ⟨m₂, blk, hbp, hblk', hR⟩ := entry_R (csp := sp) hgs hwf (findByName_mem hfind') hfr hlo htop' hs hi
-        hainv (hmap.dom (resp_dom hresp)) htypes hin (fun _ => rfl)
+        hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl
       exact ⟨_, _, hR _ rfl, Plus.single' (l := some _)
         (Cfg.FStep.callIn hn hfind' hr hvs hsp' hfr hlo hbp hblk')⟩
     · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
-  | @callInFault _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
+  | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByName_sel hfind
     rw [selFunc_params] at hfit
     obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hfit
@@ -257,9 +268,9 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     | cons hfr hrest hout =>
       cases hfr with
       | pending hA hbody hdst =>
-        exact ⟨0, _, R.wait (.cons (.pending hA hbody hdst) hrest hout) hi hn hnest htop hmap,
+        exact ⟨0, _, R.wait (.cons (.pending hA hbody hdst) hrest hout) hi hn hnest htop hmap rfl,
           Plus.single' (l := none) Cfg.FStep.envIdle⟩
-  | @envBad _ _ _ ev hw =>
+  | @envBad _ _ _ _ ev hw =>
     refine ⟨0, _, R.envWrong, Plus.single' (l := some ev) (Cfg.FStep.envWrong ?_)⟩
     match ev, hw with
     | .extRet v ops, ⟨a, r, rest, t, stk', hstk, hw⟩ =>
@@ -313,7 +324,7 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | fault => exact hf.elim
     | halted => exact .inr ⟨_, .refl _, trivial⟩
-    | wait hs _ _ _ _ _ =>
+    | wait hs _ _ _ _ _ _ =>
       cases hs with
       | nil => exact .inr ⟨_, .refl _, trivial⟩
       | cons => exact hf.elim
@@ -353,7 +364,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | fault => cases hst
     | halted => cases hst
-    | wait hs hi hn hnest htop hmap =>
+    | wait hs hi hn hnest htop hmap hh =>
+      subst hh
       obtain ⟨i', s', hR', hp⟩ := wait_step hgs hwf hs hi hn hnest htop hmap hst
       exact .inr ⟨i', s', hR', .inl hp⟩
     | run hB hc hp hex =>
@@ -374,6 +386,6 @@ theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ 
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
   (bsim hgs hwf).refines (i := 0)
-    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap)
+    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl)
 
 end VerifiedCC.Backend.X64.Select

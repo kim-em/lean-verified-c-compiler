@@ -313,17 +313,17 @@ theorem item_ret {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List M
           obtain ⟨temps, htemps⟩ := Option.isSome_iff_exists.mp hs'
           have hregs := ret_regs hret htemps hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternal hr hsig (hfm hfm') htemps),
-            R.bnd (a := { cc with regs := _ }) ?_⟩
-          exact { code := rfl, term := rfl, act := hc.update hregs, body := hbody, srel := hrest,
+            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+          exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | @retOut _ _ _ _ m2 hni hfm' =>
       have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
       have hcs : a.outSP = fa.callerSp := hB.out hnot
       obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
-      refine ⟨0, .wait fstk m2 fa.callerSp, ?_, ?_⟩
+      refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
       · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm'))
       · rw [← hcs]
-        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm'))
+        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
 
 end
 

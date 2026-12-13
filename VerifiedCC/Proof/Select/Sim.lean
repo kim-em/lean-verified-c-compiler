@@ -16,7 +16,8 @@ import VerifiedCC.Proof.Select.Rel
   and the index is the number of `Mx` instructions left in the block;
 * inside the selected entry block (`R.entry`), the flat state already at
   the function's `Cfg` entry block;
-* at a wait state, with related stacks;
+* at a wait state, with related stacks and the same live allocations of
+  the environment;
 * any `Mx` state to the flat `wrong` and `envWrong` (after a flat
   environment step that `Mx` permits but the flat semantics does not:
   an allocation over the units' memory).
@@ -53,9 +54,9 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
   | envWrong {i : Nat} {t : Mx.State} : R i t .envWrong
   | fault : R 0 .fault .fault
   | halted : R 0 .halted .halted
-  | wait {stk : List Mx.Frame} {fstk : List Cfg.FFrame} {m : Mx.FMem} {sp : Nat} :
+  | wait {stk : List Mx.Frame} {fstk : List Cfg.FFrame} {m : Mx.FMem} {sp : Nat} {h h' : Flat.Heap} :
       StkRel gs FL stk fstk → StkInv FL stk → Cfg.NotInternal fstk → Nested (Mx.envTop stk sp) stk →
-      sp ≤ FL.top → Mapped FL m → R 0 (.wait stk m sp) (.wait fstk m sp)
+      sp ≤ FL.top → Mapped FL m → h = h' → R 0 (.wait stk m sp h) (.wait fstk m sp h')
   | run {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct}
       {body : List Cfg.Inst} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} {done rest : List Mx.Instr}
       {ρ : Regs} {m' : Mx.FMem} :
@@ -143,7 +144,12 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
 theorem ARel.update {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) :
     ARel gs FL { fa with temps } { a with regs := ρ } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap⟩
+
+theorem ARel.updateH {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a)
+    {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) {hm hf : Flat.Heap}
+    (hh : hm = hf) : ARel gs FL { fa with temps, heap := hf } { a with regs := ρ, heap := hm } :=
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh⟩
 
 theorem ARel.withRegs {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a)
     {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs FL fa { a with regs := ρ } :=

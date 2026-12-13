@@ -103,16 +103,16 @@ theorem findByName_mem {f : String} {u : Nat} {fn : Cfg.Func} (h : Cfg.findByNam
 selected entry block, relates to the flat activation at the start of the
 entry block, after the parameters are bound. -/
 theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {u : Nat} {fn : Cfg.Func}
-    {fr : FrameLayout} {B outSP csp : Nat} {ρ : Regs} {stk : List Mx.Frame} {fstk : List Cfg.FFrame} {m : FMem}
+    {fr : FrameLayout} {B outSP csp : Nat} {ρ : Regs} {hp hp' : Flat.Heap} {stk : List Mx.Frame} {fstk : List Cfg.FFrame} {m : FMem}
     {vs : List FVal} (hmem : (u, fn) ∈ funcsOf gs) (hfr : FL.frame (Cfg.symOfRef u fn.name) = some fr)
     (hlo : FL.stackLo + fr.size ≤ B) (htop : B ≤ FL.top) (hsrel : StkRel gs FL stk fstk) (hsinv : StkInv FL stk)
-    (hainv : ActInv FL (enter u (selFunc fn) fr B outSP ρ) stk) (hmap : Mapped FL m)
+    (hainv : ActInv FL (enter u (selFunc fn) fr B outSP ρ hp) stk) (hmap : Mapped FL m)
     (htypes : vs.map (·.1) = fn.params.map (·.2)) (hin : ArgsIn (selFunc fn).params (vs.map Cfg.FVal.abi) ρ)
-    (hout : Cfg.NotInternal fstk → outSP = csp) :
+    (hout : Cfg.NotInternal fstk → outSP = csp) (hh : hp = hp') :
     ∃ m' blk, Cfg.bindParams (Cfg.slotAddrAt fr B) m fn.params vs = some m' ∧ fn.blocks.lookup fn.entry = some blk ∧
-      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero⟩ →
+      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero, hp'⟩ →
       R gs FL ((entryBlock fn).body.length + 1 + (selBlock blk).body.length)
-        (.run (enter u (selFunc fn) fr B outSP ρ) (entryBlock fn).body (.jmp ⟨fn.entry, []⟩) stk m)
+        (.run (enter u (selFunc fn) fr B outSP ρ hp) (entryBlock fn).body (.jmp ⟨fn.entry, []⟩) stk m)
         (.run fa blk.body blk.term fstk m') := by
   obtain ⟨hok, hx⟩ := fn_facts hgs hmem
   have hfl := frame_wf hwf hmem hfr
@@ -124,15 +124,15 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     rw [readOnly_select] at hx
     rcases readOnly_outside hwf hx with h | h <;> omega
   have hB : B < 2 ^ 64 := Nat.lt_of_le_of_lt htop hwf.top.2.2
-  obtain ⟨ρ', he, hon⟩ := entry_ok (P := gs.map select) (FL := FL) (a := enter u (selFunc fn) fr B outSP ρ)
+  obtain ⟨ρ', he, hon⟩ := entry_ok (P := gs.map select) (FL := FL) (a := enter u (selFunc fn) fr B outSP ρ hp)
     (stkR := stkReserved stk) rfl rfl hfl hB (show fr.size ≤ B by omega) hstk hro hx.params hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
   subst hfa
-  refine R.entry (fa := ⟨u, fn, fr, B, csp, FTemps.zero⟩) he rfl hblk hpar ?_
+  refine R.entry (fa := ⟨u, fn, fr, B, csp, FTemps.zero, hp'⟩) he rfl hblk hpar ?_
   exact {
     code := by simp only [selBlock, selRest]
     term := by simp only [selBlock]
-    act := ⟨⟨rfl, rfl, rfl, hon⟩, rfl, hmem, hfr, htop, hlo⟩
+    act := ⟨⟨rfl, rfl, rfl, hon⟩, rfl, hmem, hfr, htop, hlo, hh⟩
     body := ⟨fn.entry, blk, [], lookup_pair hblk, rfl, rfl⟩
     srel := hsrel
     sinv := hsinv
@@ -184,21 +184,21 @@ theorem call_int (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs
     (hfr : FL.frame (Cfg.symOfRef u fn.name) = some fr) (hlo : FL.stackLo + fr.size ≤ frameBase fa.sp)
     (hin : ArgsIn (selFunc fn).params (vs.map Cfg.FVal.abi) ρ) :
     ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m) [] s' ∧
-      R gs FL i (.run (enter u (selFunc fn) fr (frameBase fa.sp) 0 ρ) (entryBlock fn).body (entryBlock fn).term
+      R gs FL i (.run (enter u (selFunc fn) fr (frameBase fa.sp) 0 ρ a.heap) (entryBlock fn).body (entryBlock fn).term
         (.internal { a with regs := ρs } (selDst dst) (selRest b fterm) term :: stk) m) s' := by
   have hmem := findDef_mem hfd
   have htypes := call_types hgs hmem hsig hok (evalList_types hvs)
   have htop : frameBase fa.sp ≤ FL.top :=
     Nat.le_trans (frameBase_le _) (Nat.le_trans (Nat.sub_le _ _) hA.top)
   have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
-  have hainv : ActInv FL (enter u (selFunc fn) fr (frameBase fa.sp) 0 ρ)
+  have hainv : ActInv FL (enter u (selFunc fn) fr (frameBase fa.sp) 0 ρ a.heap)
       (.internal { a with regs := ρs } (selDst dst) (selRest b fterm) term :: stk) :=
     ⟨⟨hsp ▸ frameBase_le _, hB.ainv.1⟩, fun h => absurd rfl (h _ _ _ _ _)⟩
   have hsrel : StkRel gs FL (.internal { a with regs := ρs } (selDst dst) (selRest b fterm) term :: stk)
       (.internal fa dst b fterm :: fstk) := by
     rw [hB.term]; exact .cons (.internal hA hB.body.tail) hB.srel hB.out
   obtain ⟨m', blk, hb, hblk, hR⟩ := entry_R (csp := fa.sp) hgs hwf hmem hfr hlo htop hsrel
-    ⟨hB.ainv, hB.sinv⟩ hainv hB.mem htypes hin (fun h => absurd rfl (h _ _ _ _ _))
+    ⟨hB.ainv, hB.sinv⟩ hainv hB.mem htypes hin (fun h => absurd rfl (h _ _ _ _ _)) hA.heap
   exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.call (Cfg.FCallStep.internal hres hfd hsig hvs hfr hlo hb hblk)), hR _ rfl⟩
 
 /-- An external call. -/
@@ -210,13 +210,16 @@ theorem call_ext {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List M
     (hres : Cfg.resolveCallee gs FL fa f = some s) (hvs : fa.evalList FL args = some vs)
     (hnone : Cfg.findDef gs s = none) (hunit : s.unit = none) (hfd : ∀ d, dst = some d → sig.ret = some d.1) :
     Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m)
-        [.extCall s.name (vs.map Cfg.FVal.abi)] (.wait (.pending fa dst sig.ret s.name b fterm :: fstk) m fa.sp) ∧
+        [.extCall s.name (vs.map Cfg.FVal.abi)]
+        (.wait (.pending fa dst sig.ret s.name b fterm :: fstk) m fa.sp fa.heap) ∧
       R gs FL 0 (.wait (.pending { a with regs := ρs } (selDst dst) (selRest b fterm) term :: stk) m
-        ({ a with regs := ρs } : Act).sp) (.wait (.pending fa dst sig.ret s.name b fterm :: fstk) m fa.sp) := by
+        ({ a with regs := ρs } : Act).sp a.heap)
+        (.wait (.pending fa dst sig.ret s.name b fterm :: fstk) m fa.sp fa.heap) := by
   have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
+  have hh : a.heap = fa.heap := hA.heap
   refine ⟨Plus.single' (l := some _) (Cfg.FStep.call (Cfg.FCallStep.external hres hnone hunit hvs)), ?_⟩
   rw [hsp]
-  refine R.wait ?_ ⟨hB.ainv, hB.sinv⟩ notInternal_pending ?_ ?_ hB.mem
+  refine R.wait ?_ ⟨hB.ainv, hB.sinv⟩ notInternal_pending ?_ ?_ hB.mem hh
   · rw [hB.term]; exact .cons (.pending hA hB.body.tail hfd) hB.srel hB.out
   · simp only [Mx.envTop]; rw [← hsp]; exact ⟨Nat.le_refl _, hB.ainv.1⟩
   · exact Nat.le_trans (Nat.sub_le _ _) hA.top
@@ -254,7 +257,7 @@ theorem call_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF 
       FL.frame (Cfg.symOfRef u fn'.name) = some fr → FL.stackLo + fr.size ≤ frameBase ({ a with regs := ρs } : Act).sp →
       ∀ b', fn'.block fn'.entry = some b' → ArgsIn fn'.params (abiArgs ρs rs) ρ →
       ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m) [] s' ∧
-        R gs FL i (.run (enter u fn' fr (frameBase ({ a with regs := ρs } : Act).sp) 0 ρ) b'.body b'.term
+        R gs FL i (.run (enter u fn' fr (frameBase ({ a with regs := ρs } : Act).sp) 0 ρ a.heap) b'.body b'.term
           (.internal { a with regs := ρs } (selDst dst) (selRest b fterm) term :: stk) m) s') ∧
     (∀ u fn' fr, Mx.findDef (gs.map select) s = some (u, fn') →
       FL.frame (Cfg.symOfRef u fn'.name) = some fr → frameBase ({ a with regs := ρs } : Act).sp < FL.stackLo + fr.size →
@@ -265,7 +268,7 @@ theorem call_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF 
       ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m)
           [.extCall s.name (abiArgs ρs rs)] s' ∧
         R gs FL i (.wait (.pending { a with regs := ρs } (selDst dst) (selRest b fterm) term :: stk) m
-          ({ a with regs := ρs } : Act).sp) s') := by
+          ({ a with regs := ρs } : Act).sp a.heap) s') := by
   have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro u fn' fr ρ hmx hfr hlo b' hb' hin
