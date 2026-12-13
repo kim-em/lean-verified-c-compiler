@@ -1002,6 +1002,85 @@ MUTATIONS += [
          test=(C_TESTS, "table_layout")),
 ]
 
+# --- Milestone 3, lane B ---
+CFG_SEM = "VerifiedCC/IR/Cfg/Sem.lean"
+CFG_TESTS = "VerifiedCC/IR/Cfg/SemTests.lean"
+MUTATIONS += [
+    dict(id="cfg-branch-swap",
+         what="Step.branch: a nonzero condition takes the second edge",
+         file=CFG_SEM,
+         hunks=[("Take R gs a (if b then t else f) blk a'", "Take R gs a (if b then f else t) blk a'")],
+         test=(CFG_TESTS, "branch_takes_true")),
+    dict(id="cfg-branch-indet",
+         what="Step.branchUB: only a false condition is undefined, so a branch on an indeterminate value is not",
+         file=CFG_SEM,
+         hunks=[("R.eval (a.ctx gs) a.temps c = some v → C.truth m v = none) →",
+                 "R.eval (a.ctx gs) a.temps c = some v → C.truth m v = some false) →")],
+         test=(CFG_TESTS, "branch_undef_ub")),
+    dict(id="cfg-edge-noargs",
+         what="Act.enter: an edge's arguments are not passed to the target block's parameters",
+         file=CFG_SEM,
+         hunks=[("{ a with temps := a.temps.setAll (blk.params.zip vs) }", "{ a with temps := a.temps }")],
+         test=(CFG_TESTS, "edge_simultaneous")),
+    dict(id="cfg-alloc-order",
+         what="Step.alloc: a new scope's instances go after the older live instances, so a return frees "
+              "the outer scopes first, unlike the C semantics",
+         file=CFG_SEM,
+         hunks=[("live := bs ++ a.live }", "live := a.live ++ bs }")],
+         test=(CFG_TESTS, "alloc_scope_first")),
+    dict(id="cfg-alloc-noplace",
+         what="AllocSlots: no placement condition, so an object of 2^64 bytes gets an instance",
+         file=CFG_SEM,
+         hunks=[("(∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →\n      AllocSlots f",
+                 "True →\n      AllocSlots f")],
+         test=(CFG_TESTS, "alloc_unplaceable_ub")),
+    dict(id="cfg-free-noop",
+         what="Step.free: the instances stay alive in memory",
+         file=CFG_SEM,
+         hunks=[("stk (m.freeAll (a.instances ss)))", "stk m)")],
+         test=(CFG_TESTS, "free_kills")),
+    dict(id="cfg-ret-nofree",
+         what="Step.retInternal: returning into a caller does not end the callee's slot instances",
+         file=CFG_SEM,
+         hunks=[("(.run body term (a'.setDst dst v) stk (m.freeAll a.live))", "(.run body term (a'.setDst dst v) stk m)")],
+         test=(CFG_TESTS, "ret_frees_live")),
+    dict(id="cfg-retval-void",
+         what="retVal: ret none returns no value even from a function with a result (falling off the end "
+              "of a non-void function is not indeterminate)",
+         file=CFG_SEM,
+         hunks=[("  | none => some (if a.fn.sig.ret = none then .void else .undef)", "  | none => some .void")],
+         test=(CFG_TESTS, "ret_none_nonvoid_ub")),
+    dict(id="cfg-retout-free-first",
+         what="Step.retOut: the activation's objects die before the value is converted, so returning the "
+              "address of a local to the environment is undefined",
+         file=CFG_SEM,
+         hunks=[("ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃",
+                 "ToAbiRet (m.freeAll a.live) a.fn.sig.ret v m₁ x → m₁.ExposeClosure [v] m₃")],
+         test=(CFG_TESTS, "retOut_local_exposed")),
+    dict(id="cfg-call-noframe",
+         what="CallStep.internal: the caller is not suspended (no frame), so the callee's return does not "
+              "come back to it",
+         file=CFG_SEM,
+         hunks=[("(Act.start u fn σ bs) (.internal dst body term a :: stk) m')", "(Act.start u fn σ bs) stk m')")],
+         test=(CFG_TESTS, "call_internal_silent")),
+    dict(id="cfg-extcall-silent",
+         what="CallStep.external: a call to the environment makes no event",
+         file=CFG_SEM,
+         hunks=[("CallStep a dst f sig args body term stk m (some (.extCall sym abis))",
+                 "CallStep a dst f sig args body term stk m none")],
+         test=(CFG_TESTS, "call_external_event")),
+    dict(id="cfg-extret-nodst",
+         what="Step.extRet: an external call's result is not stored in its destination",
+         file=CFG_SEM,
+         hunks=[("(.run body term (a.setDst dst v) stk m₂)", "(.run body term a stk m₂)")],
+         test=(CFG_TESTS, "extRet_sets_dst")),
+    dict(id="cfg-sym-static",
+         what="symOfRef: an internal-linkage symbol is shared across the units",
+         file=CFG_SEM,
+         hunks=[("if r.internal then ⟨some u, r.name⟩ else ⟨none, r.name⟩", "⟨none, r.name⟩")],
+         test=(CFG_TESTS, "syms_shared_and_static")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
@@ -1137,6 +1216,7 @@ CONT_WORDS = frozenset("""
     change conv injection left right exists use skip done and_intros bv_decide grind
     norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
     truth subobject check c m
+    resolve
     """.split())
 
 
