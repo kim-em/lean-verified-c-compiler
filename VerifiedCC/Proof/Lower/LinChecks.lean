@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Lower.SliceFacts
+import VerifiedCC.Proof.Iface.Lower
 
 /-!
 # The checks after linearisation pass on a lowered unit
@@ -530,5 +531,305 @@ theorem lowArgs_ok : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ qs
 end
 
 end exprs
+
+/-! ## Lowered statements -/
+
+section stmts
+variable {N : Nat} {Y : Typed1.Ctx}
+
+theorem condS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc cv n'} (h : CondS X c n sc cv n')
+    (ht : Typed1.expr Y c = true) : sc.Every (IOk N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
+  cases h with
+  | mk hl hc =>
+    have h1 := lowR_ok hN hl ht
+    have h2 := condR_ok (N := N) hc (by simp_all)
+    exact ⟨every_seqList' (by simp_all), h2.2⟩
+
+theorem testS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc n'} (h : TestS X c n sc n')
+    (ht : Typed1.expr Y c = true) : sc.Every (IOk N) (COk N) (ROk N) := by
+  cases h with
+  | mk hc =>
+    have := condS_ok hN hc ht
+    simp_all
+
+theorem initStep_store_expr {ty path e} (h : Typed1.initStep Y ty (.store path e) = true) : Typed1.expr Y e = true := by
+  revert h; simp only [Typed1.initStep]; split <;> simp_all
+
+theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
+    ∀ {steps n sts n'}, LowIs X sl ty steps n sts n' → (∀ st ∈ steps, ∀ path e, st = .store path e → Typed1.expr Y e = true) →
+      CodeOk N sts
+  | _, _, _, _, .nil, _ => by simp
+  | _, _, _, _, .cons hi his, ht => by
+    have h2 := lowIs_ok hN hs his fun st hst => ht st (List.mem_cons_of_mem _ hst)
+    refine codeOk_cons.2 ⟨?_, h2⟩
+    cases hi with
+    | store _ _ _ hl ho =>
+      have h1 := lowR_ok hN hl (ht _ (List.mem_cons_self ..) _ _ rfl)
+      have h3 := offR_ok (N := N) ho (by simpa using hs)
+      exact every_seqList' (by simp_all)
+    | zero _ _ ho hz =>
+      have h3 := offR_ok (N := N) ho (by simpa using hs)
+      have h4 := zeroR_ok hz h3.2
+      exact every_seqList' (by simp_all)
+
+theorem stmts_toList {X : Typed1.Ctx} {ret : QualType} (b : Array Ast.Stmt) :
+    Typed1.stmts X ret b = Typed1.stmtList X ret b.toList := by
+  cases b; rfl
+
+mutual
+theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' → (∀ x s, X.E.slotOf x = some s → s < N) →
+    Typed1.stmt Y ret st = true → s.Every (IOk N) (COk N) (ROk N)
+  | _, _, _, _, _, .expr hl, hN, ht => by
+    have := lowR_ok hN hl (by simpa [Typed1.stmt] using ht)
+    exact every_seqList' this.1
+  | _, _, _, _, _, .init hsl _ his, hN, ht => by
+    simp only [Typed1.stmt] at ht
+    split at ht
+    · exact every_seqList' (lowIs_ok hN (hN _ _ hsl) his fun st hst path e he => by
+        subst he; simp only [List.all_eq_true] at ht; exact initStep_store_expr (ht _ hst))
+    · cases ht
+  | _, _, _, _, _, .block _ hl, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true, stmts_toList] at ht
+    exact every_seqList' (lowSL_ok hl hN ht.2)
+  | _, _, _, _, _, .ite hc ht' he, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    have h1 := condS_ok hN hc ht.1.1.1
+    exact ⟨h1.1, h1.2, lowS_ok ht' hN ht.1.2, lowS_ok he hN ht.2⟩
+  | _, _, _, _, _, .while hc hb, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    have hb' := lowS_ok hb hN ht.2
+    exact ⟨testS_ok hN hc ht.1.1, hb'⟩
+  | _, _, _, _, _, .doWhile .., _, ht => by simp [Typed1.stmt] at ht
+  | _, _, _, _, _, .forTest .., _, ht => by simp [Typed1.stmt] at ht
+  | _, _, _, _, _, .forNone .., _, ht => by simp [Typed1.stmt] at ht
+  | _, _, _, _, _, .brk _, _, _ => trivial
+  | _, _, _, _, _, .cont _, _, _ => trivial
+  | _, _, _, _, _, .retSome hl, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    have := lowR_ok hN hl ht.1.1
+    exact ⟨every_seqList' this.1, this.2⟩
+  | _, _, _, _, _, .retNone, _, _ => by simp
+  | _, _, _, _, _, .null, _, _ => trivial
+
+theorem lowSL_ok {ret : QualType} : ∀ {X : SCtx} {ss n sts n'}, LowSL X ss n sts n' →
+    (∀ x s, X.E.slotOf x = some s → s < N) → Typed1.stmtList Y ret ss = true → CodeOk N sts
+  | _, _, _, _, _, .nil, _, _ => by simp
+  | _, _, _, _, _, .cons h hs, hN, ht => by
+    simp only [Typed1.stmtList, Bool.and_eq_true] at ht
+    exact codeOk_cons.2 ⟨lowS_ok h hN ht.1, lowSL_ok hs hN ht.2⟩
+end
+
+end stmts
+
+/-! ## Lowered functions -/
+
+section funcs
+open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
+open SliceCheck (check_local checkFunction_facts check_function slice_size)
+open SF (local_pos func_slot some_of_length slots_length params_length func_param funcVars_param)
+open Frontend.Slice1 (Ty)
+
+variable {p : Ast.Program} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
+
+/-- The predicate every lowered function body has, as `every_blocks` takes
+it: declared slots, no `ptrDiff`, calls of their signature, returns of
+the result type. -/
+def BodyI (N : Nat) (i : IR.Instr) : Prop := IOk N i ∧ i.sigOk = true
+def BodyC (N : Nat) {w : Bits} {s : Bool} (c : Expr (.int w s)) : Prop := COk N c ∧ True
+def BodyR (N : Nat) (ret : Option Sty) (v : Option AExpr) : Prop := ROk N v ∧ ∀ e, v = some e → some e.1 = ret
+
+theorem slotOf_lt {vars : List LocalVar} {x : String} {s : SlotId} (h : vars.findIdx? (·.name == x) = some s) :
+    s < vars.length := (List.findIdx?_eq_some_iff_getElem.1 h).1
+
+theorem typed1_func' (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
+    Typed1.func Target.x86_64_linux p f b = true := by
+  have := ht.funcs f hf; rw [hb] at this; exact this
+
+/-- **The body of a lowered `Typed1` function**, for `every_blocks`. -/
+theorem body_every (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
+    (hfn : func Target.x86_64_linux p f b = .ok fn) (hck : fn.check = true) :
+    fn.body.Every (BodyI (funcVars b).length) (BodyC (funcVars b).length) (BodyR (funcVars b).length fn.sig.ret) := by
+  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
+  have htf := typed1_func' ht hf hb
+  simp only [Typed1.func, Bool.and_eq_true] at htf
+  have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
+    hl (fun x s hs => slotOf_lt hs) htf.1.2
+  have h2 : fn.body.check fn.sig.ret 0 = true := by
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.2
+  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
+
+/-- A slot number below the number of objects is declared. -/
+theorem slot_declared (hfn : func Target.x86_64_linux p f b = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
+    s ∈ fn.slots.map (·.id) := by
+  obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hs)
+  exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
+
+/-- A slot declaration of a lowered function is that of one of its objects. -/
+theorem slot_of_mem (hfn : func Target.x86_64_linux p f b = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
+    ∃ v ∈ funcVars b, C.sizeOf Target.x86_64_linux v.type.ty = some d.size ∧ d.align = v.align := by
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
+  obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
+  obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
+  rw [hi] at hd'; cases hd'
+  exact ⟨v, List.mem_of_getElem? hv, hsz, hal⟩
+
+theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by cases t <;> simp [Ty.size]
+
+/-- The objects of a definition of an `InSlice1` unit are of positive size
+and of an alignment dividing 16. -/
+theorem var_facts (hs : Slice1.InSlice1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
+    (hv : v ∈ funcVars b) : (∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n) ∧
+      0 < v.align ∧ 16 % v.align = 0 := by
+  have hc : (Slice1.check p).isEmpty = true := hs
+  obtain ⟨-, hps, hls⟩ := checkFunction_facts hb (check_function hc hf (by simp [hb]))
+  have hl : (Slice1.checkLocal f.name v).rejections.isEmpty = true := by
+    rcases List.mem_append.1 hv with h | h
+    · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 h; exact (hps q hq).1
+    · exact hls v h
+  refine ⟨local_pos hl, ?_⟩
+  obtain ⟨t, n, -, hal⟩ := check_local hl
+  rcases hal with h | ⟨-, h⟩ <;> rw [h]
+  · exact ⟨SliceCheck.ty_size_pos t, ty_size_dvd t⟩
+  · decide
+
+theorem width_sty (τ : Ty) : (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
+  cases τ <;> simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes] <;> rfl
+
+/-- The parameters of a lowered `Typed1` function have declared slots as
+large as their types. -/
+theorem param_ok (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
+    (hfn : func Target.x86_64_linux p f b = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+    paramOkB (lineariseFunc fn) q = true := by
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
+  obtain ⟨prm, hprm⟩ := some_of_length (params_length hfn) hi
+  obtain ⟨t, ht', hst⟩ := func_param hfn hprm
+  rw [hi] at ht'; cases ht'
+  obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn (funcVars_param hprm)
+  have htf := typed1_func' ht hf hb
+  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (htf.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm))
+  rw [styOf?_slice hτ] at hst; cases hst
+  rw [slice_size hτ] at hsz
+  have hsz' := Option.some.inj hsz
+  simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+  exact ⟨d, List.mem_of_getElem? hd, hid, by rw [width_sty, hsz']; exact Nat.le_refl _⟩
+
+end funcs
+
+/-! ## The unit -/
+
+section unit
+open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
+open SF (func_slot)
+open Linearise (BlockEvery InstEvery TermEvery every_blocks)
+
+/-- The functions of a lowered unit, with their sources. -/
+theorem lowered_func {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
+    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p f b = .ok fn :=
+  Iface.funcsOf_mem_right (unit_funcs (lower_ok hq).2.2) fn h
+
+/-- The blocks of the linearisation of a lowered function. -/
+theorem lin_blocks {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) (hok : Lc.Ok q)
+    {fn : Lc.Func} (h : fn ∈ q.funcs) :
+    ∃ N, (∀ s < N, s ∈ fn.slots.map (·.id)) ∧
+      ∀ lb ∈ (lineariseFunc fn).blocks, BlockEvery (BodyI N) (BodyC N) (BodyR N fn.sig.ret) lb.2 := by
+  obtain ⟨f, hf, b, hb, hfn⟩ := lowered_func hq h
+  have hck : fn.check = true := by
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn h
+  have ht := (lower_ok hq).2.1
+  exact ⟨_, fun s hs' => slot_declared hfn hs',
+    every_blocks (by simp [BodyR]) (body_every ht hf hb hfn hck)⟩
+
+theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEvery (BodyI N) (BodyC N) (BodyR N ret) b) :
+    ∀ s ∈ blockSlots b, s < N := by
+  obtain ⟨-, hi, ht⟩ := h
+  intro s hs
+  simp only [blockSlots, List.mem_append, List.mem_flatMap] at hs
+  rcases hs with ⟨i, hi', hs⟩ | hs
+  · have := hi i hi'
+    cases i with
+    | op i => exact this.1.2 s hs
+    | alloc _ | free _ => simp [instSlots] at hs
+  · cases hb : b.term with
+    | jump e =>
+      rw [hb] at ht hs; simp only [TermEvery] at ht
+      simp [termSlots, ht, argsSlots] at hs
+    | branch c t f =>
+      rw [hb] at ht hs; simp only [TermEvery] at ht
+      obtain ⟨⟨hc, -⟩, ht1, hf1⟩ := ht
+      simp only [termSlots, ht1, hf1, argsSlots, List.append_nil] at hs
+      exact hc s hs
+    | ret v =>
+      rw [hb] at ht hs; simp only [TermEvery] at ht
+      cases v with
+      | none => simp [termSlots] at hs
+      | some e => exact ht.1 e rfl s (by simpa [termSlots] using hs)
+
+/-- A lowered unit is `Lc.Ok`. -/
+theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.Ok q := by
+  obtain ⟨-, ht, hu⟩ := lower_ok hq
+  obtain ⟨q', hq', hok⟩ := unit_ok ht
+  rw [hu] at hq'; cases hq'; exact hok
+
+/-- **The checks after linearisation pass on a lowered unit**
+(`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
+bridge's `progExtra` of its linearisation. -/
+theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice1.InSlice1 p) (hq : lower p = .ok q) :
+    ShapeExtra (linearise q) ∧ progExtra (linearise q) = true := by
+  have hok := lower_lcOk hq
+  have ht := (lower_ok hq).2.1
+  have hmem : ∀ g ∈ (linearise q).funcs, ∃ fn ∈ q.funcs, g = lineariseFunc fn := fun g hg => by
+    simpa [linearise, eq_comm] using hg
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_⟩
+  · intro g hg lb hlb
+    obtain ⟨fn, hfn, rfl⟩ := hmem g hg
+    obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
+    rw [(hb lb hlb).1]; exact List.nodup_nil
+  · intro g hg lb hlb s hs
+    obtain ⟨fn, hfn, rfl⟩ := hmem g hg
+    obtain ⟨N, hN, hb⟩ := lin_blocks hq hok hfn
+    exact hN s (blockSlots_of (hb lb hlb) s hs)
+  · have : (q.funcs.map (·.name)).Nodup := by
+      simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, decide_eq_true_eq] at hok; exact hok.1
+    simpa [linearise, List.map_map, Function.comp_def, lineariseFunc] using this
+  · intro g hg
+    obtain ⟨fn, hfn, rfl⟩ := hmem g hg
+    obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
+    obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
+    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq'⟩
+    · have := (hb lb hlb).2.1 i hi
+      cases i with
+      | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
+      | alloc _ | free _ => rfl
+    · have := (hb lb hlb).2.2
+      cases hterm : lb.2.term with
+      | branch c t f =>
+        rw [hterm] at this; simp only [TermEvery] at this
+        simp [termExtra, this.2.1, this.2.2]
+      | jump _ | ret _ => rfl
+  · simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+    intro g hg
+    obtain ⟨fn, hfn, rfl⟩ := hmem g hg
+    obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
+    obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
+    refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
+    · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
+      obtain ⟨hpos, ha1, ha2⟩ := var_facts h1 hf hfb hv
+      exact ⟨hpos _ hsz, by rw [hal]; exact ha1, by rw [hal]; exact ha2⟩
+    · have := (hb lb hlb).2.1 i hi
+      cases i with
+      | op i => exact this.2
+      | alloc _ | free _ => rfl
+    · have := (hb lb hlb).2.2
+      cases hterm : lb.2.term with
+      | ret v =>
+        rw [hterm] at this; simp only [TermEvery] at this
+        cases v with
+        | none => rfl
+        | some e => exact decide_eq_true (this.2 e rfl)
+      | jump _ => rfl
+      | branch _ _ _ => rfl
+
+end unit
 
 end VerifiedCC.Proof.Lower
