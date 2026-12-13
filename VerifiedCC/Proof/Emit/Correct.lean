@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Emit.Home
+import VerifiedCC.Proof.Emit.SeqInstr
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
@@ -54,8 +54,8 @@ This file reduces it to per-step obligations, and proves the reduction.
   matched pair; the cases with nothing to run (fault, halted, wrong) are
   proved here (`sim_of`).
 * **The statement** (`EmitCorrectStatement`), in the shape of
-  `Chain.emit_correct` without its `WF` conjunct (lane C's, which does
-  not exist yet), and its reduction to `EmitSim` (`correct_of_sims`).
+  `Chain.emit_correct` without its `FlatLayout.WF` conjunct (stated of the
+  `Cfg` units, which this statement does not mention), and its reduction to `EmitSim` (`correct_of_sims`).
   The initial states match (`init_match`).
 -/
 
@@ -189,15 +189,11 @@ structure ECtx where
   FL : Bridge.FlatLayout
   pl : Placement
 
-/-- The names of the units' symbols in the linked image (`Mx.lts`'s
-`nm`): emission's labels (`symLabel`, `Proof/Emit/Names.lean`). -/
-def nmOf (opts : Nat → Opts) (u : Nat) (g : SymRef) : String := symLabel (opts u) g
-
 /-- The options of the `u`-th unit. -/
 def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
 
 /-- The source semantics. -/
-def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts (nmOf E.opts) E.P E.FL
+def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL
 
 /-- The target semantics. -/
 def ECtx.tgt (E : ECtx) : LTS Open.OState C.Event := Open.lts E.I
@@ -277,7 +273,7 @@ inductive Rest (E : ECtx) (M : DataMem) :
     Mx.Act → (Reg64 → BitVec 64) → List Mx.Frame → List Open.Ctl → Prop
   | internal {a ρc c ret is t stk ctl l k ra} :
       FrameOK E a → load64 M (a.base - 8) = some ra →
-      CallSite c l k ret is t → ra = contAddr E c l k → a.base = Mx.frameBase c.sp →
+      CallSite c l k ret is t → ra = contAddr E c l k → a.base = Bridge.Flat.frameBase c.sp →
       ActHomes c ρc M → Rest E M c (callerView c ρc M) stk ctl →
       Rest E M a ρc (.internal c ret is t :: stk) ctl
   | env {a ρc stk ctl sv ra w} :
@@ -480,28 +476,33 @@ def flatOf (s : MachineState) : Mx.FMem := byte s.data.dmem
 
 /-- The initial states match: the environment in control, nothing
 pending, the same memory, the top of the stack. -/
-theorem init_match (E : ECtx) (s₀ : MachineState) :
-    Match E (Open.init s₀) (Mx.init E.I.base.top (flatOf s₀)) :=
-  ⟨.nil, fun _ _ _ => rfl, rfl⟩
-
-/-- **`Emit.correct` from its obligations**, for one context. -/
-theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (s₀ : MachineState) :
-    Refines (Open.lts E.I) (Open.init s₀) (Mx.lts (nmOf E.opts) E.P E.FL) (Mx.init E.I.base.top (flatOf s₀)) :=
-  refines_of_sim (open_clean E.I) (sim_of hs) (init_match E s₀)
-
-/-! ## The statement -/
+theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
+    Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
+  ⟨.nil, fun _ _ _ => rfl, htop⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (pl : Placement) : ECtx :=
   { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl }
 
+/-- **`Emit.correct` from its obligations**, for one context. -/
+theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
+    Refines (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
+  refines_of_sim (open_clean E.I) (sim_of hs) (init_match E htop s₀)
+
+/-- The top of the stack of `Emit.layout` is the image's. -/
+theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
+    (F : Open.Iface) (pl : Placement) : (ctxOf os ms objs L st F pl).FL.top = (ctxOf os ms objs L st F pl).I.base.top :=
+  rfl
+
+/-! ## The statement -/
+
 /-- **`Emit.correct`, its statement** (`Chain.emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units
 emit to `objs` (with `spillAll`), which, placed at `bases`, link with
 foreign components into `L`, loaded with interface `F`; then the open
 process of `L` refines `Mx.lts` of the units under `Emit.layout`, from
-the loaded machine's memory and the top of its stack. -/
+the loaded machine's memory and the layout's top of the stack. -/
 def EmitCorrectStatement : Prop :=
   ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
@@ -511,12 +512,15 @@ def EmitCorrectStatement : Prop :=
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     Open.LinkLoaded L st F s₀ →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀)
-      (Mx.lts (nmOf (optsOf os)) ms (Emit.layout L objs st)) (Mx.init (L.toImage st).top (flatOf s₀))
+      (Mx.lts ms (Emit.layout L objs st)) (Mx.init (Emit.layout L objs st) (flatOf s₀))
 
 /-- **The reduction**: `Emit.correct` follows from a placement with the
-obligations for every link of emitted units. -/
-theorem correct_of_sims
-    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+obligations for every link of emitted units. The obligations may assume
+`WriteWZext` (`Proof/Emit/SeqInstr.lean`: `Mx.writeW` zero-extends, lane
+D's pending change), which is then a hypothesis of the statement until
+lane D's change discharges it. -/
+theorem correct_of_sims (hw : WriteWZext)
+    (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
       (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
       (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs →
@@ -525,7 +529,7 @@ theorem correct_of_sims
       Open.LinkLoaded L st F s₀ → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement := by
   intro os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
-  obtain ⟨pl, hs⟩ := h os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
-  exact correct_of_sim hs s₀
+  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
+  exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀
 
 end VerifiedCC.Proof.Emit
