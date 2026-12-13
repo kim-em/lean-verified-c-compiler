@@ -412,7 +412,7 @@ theorem foldl_blocks (c : SCtx) (F : Code × Code × Nat → IR.Label × Mx.Bloc
     simp only [blocksOf, List.append_assoc, List.length_cons, Prod.mk.injEq, true_and]
     omega
 
-theorem emitFunc_eq (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+theorem emitFunc_eq_text (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     emitFunc o fi f a = [.label (symLabel o f.name)] ++ prologue (emitCtx o fi f a).toFCtx f.params ++
       jumpTo (blockLabel o fi f.entry) ++ (blocksOf (emitCtx o fi f a) 0 f.blocks).1 ++
       (blocksOf (emitCtx o fi f a) 0 f.blocks).2 ++ [.label (endLabel o fi)] := by
@@ -488,7 +488,7 @@ theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assig
   have hblk : ∀ l ∈ f.blocks.map (·.1), R (blockLabel o fi l) := by
     intro l hl
     apply hR
-    rw [emitFunc_eq]
+    rw [emitFunc_eq_text]
     simp only [List.mem_append]
     exact .inl (.inl (.inr (mem_blocksOf_label (c := emitCtx o fi f a) (n := 0) hl)))
   have h : (emitCtx o fi f a).fr.size < 2 ^ 63 := hsz
@@ -496,8 +496,8 @@ theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assig
     (fun lb hlb i hi g hg => hsym g ((hn.refs f hf lb hlb).1 i hi g hg))
     (fun lb hlb g hg => hsym g ((hn.refs f hf lb hlb).2 g hg))
     (fun lb hlb e he => hblk _ (block_target (hok.edges lb hlb e he)))
-    (fun l hl => hR l (by rw [emitFunc_eq]; simp only [List.mem_append]; exact .inl (.inr hl)))
-  rw [emitFunc_eq]
+    (fun l hl => hR l (by rw [emitFunc_eq_text]; simp only [List.mem_append]; exact .inl (.inr hl)))
+  rw [emitFunc_eq_text]
   simp only [CodeOk_append, CodeOk_cons, CodeOk_nil, and_true]
   exact ⟨⟨⟨⟨⟨trivial, (prologue_ok (c := (emitCtx o fi f a).toFCtx) h _).codeOk⟩,
     (jumpTo_ok (hblk _ (block_entry hok))).codeOk⟩, hb.1⟩, hb.2⟩, trivial⟩
@@ -984,7 +984,7 @@ theorem emitFunc_labs (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) (h : 
   have hj := (jumpTo_ok (R := fun _ => True) (l := blockLabel o fi f.entry) trivial).labs_nil
   refine ⟨(f.blocks.map (·.1)).map (.blk fi) ++ T.map (.tramp fi) ++ [.fin fi],
     ((List.Sublist.refl _).append (hT.map _)).append (.refl _), ?_⟩
-  rw [emitFunc_eq]
+  rw [emitFunc_eq_text]
   simp only [labs_append, labs_label, labs_nil, hp, hj, hb1, hb2, List.map_append, List.map_map, List.map_cons,
     List.map_nil, List.nil_append, List.cons_append, List.append_nil]
   rfl
@@ -1650,7 +1650,7 @@ theorem text_section {p : Mx.Func × Nat}
       ((prologue (emitCtx o p.2 p.1 (a p.1)).toFCtx p.1.params ++ jumpTo (blockLabel o p.2 p.1.entry) ++
         (blocksOf (emitCtx o p.2 p.1 (a p.1)) 0 p.1.blocks).1 ++ (blocksOf (emitCtx o p.2 p.1 (a p.1)) 0 p.1.blocks).2)
         ++ [.label (endLabel o p.2)]) := by
-    rw [emitFunc_eq]; simp
+    rw [emitFunc_eq_text]; simp
   generalize (prologue (emitCtx o p.2 p.1 (a p.1)).toFCtx p.1.params ++ jumpTo (blockLabel o p.2 p.1.entry) ++
         (blocksOf (emitCtx o p.2 p.1 (a p.1)) 0 p.1.blocks).1 ++
         (blocksOf (emitCtx o p.2 p.1 (a p.1)) 0 p.1.blocks).2) = M at hE
