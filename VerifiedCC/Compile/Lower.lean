@@ -672,7 +672,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : E
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
-`const` object (`extern const int y;`) is read-only, whatever the
+`const` object (`const int y;` declared, not defined) is read-only, whatever the
 frontend's placement flag (`GlobalVar.readOnly` is only for initialised
 definitions): its definition may be in a foreign read-only section, and
 in C a store to it is undefined (its startup block's kind is
