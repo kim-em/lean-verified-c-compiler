@@ -130,3 +130,36 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard encTag "a_b" ≠ encTag "a.b"
 
 end VerifiedCC.Proof.Emit.Tests
+
+namespace VerifiedCC.Proof.Emit.Tests
+
+open VerifiedCC.Backend.X64
+
+-- The general lowerings of large frame offsets and displacements encode.
+#guard ((ldRsp .rax (2 ^ 33)) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++ stRsp 8 .rdx).all
+  fun d => match d with | .instr i => instrSize i > 0 | _ => false
+#guard (grow (3 * 4096 + 5)).length = 8
+#guard (shrink (2 ^ 31 + 7)).length = 3
+
+-- Data words with negative and positive offsets, symbols defined elsewhere,
+-- and a function name the checker rejects (not plain: `$`), so `emit`
+-- fails with its one internal error rather than producing a bad program:
+-- a call to a name that is not plain (Kraken's printer does not quote names
+-- in instructions; `emit_check` needs a predicate on names, see the report).
+def callBlock (fname : String) : Mx.Block :=
+  { params := [], body := [.call { name := fname } [] none], term := .ret none }
+
+def unit2 (fname : String) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [{ name := { name := "p" }, size := 16, align := 8, readOnly := false,
+                init := some #[.addr "q" (-4), .addr "q" 12] },
+              { name := { name := "q" }, size := 8, align := 8, readOnly := false, init := none }]
+  decls := [{ name := { name := fname }, sig := { params := [], ret := none } }]
+  funcs := [{ name := { name := "f" }, sig := { params := [], ret := none }, slots := [], params := [],
+              entry := 0, blocks := [(0, callBlock fname)] }]
+
+#guard (emitUnit opts1 (unit2 "g") spillAll).asm.check.isEmpty
+#guard !(emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g$x") spillAll).toOption.isNone
+
+end VerifiedCC.Proof.Emit.Tests
