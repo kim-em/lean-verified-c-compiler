@@ -4,15 +4,10 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 status=0
-list=scripts/main-theorems.txt
-[ -r "$list" ] || { echo "check-axioms: cannot read $list" >&2; exit 2; }
-names=$(grep -v '^\s*#' "$list" | grep -v '^\s*$' || true)
-if [ -z "$names" ]; then
-  echo "check-axioms: no main theorems stated yet (they arrive in milestone 3)"
-else
-  # shellcheck disable=SC2086
-  lake env lean --run scripts/CheckAxioms.lean Main $names || status=1
-fi
+. scripts/main-theorems.sh
+[ "${#mt_names[@]}" -gt 0 ] || { echo "check-axioms: scripts/main-theorems.txt lists no theorem" >&2; exit 2; }
+lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; exit 2; }
+lake env lean --run scripts/CheckAxioms.lean "$mt_modules" "${mt_names[@]}" || status=1
 # Self-test.
 probe=VerifiedCC/AxiomProbe.lean
 trap 'rm -f "$probe"; rm -rf .lake/build/lib/lean/VerifiedCC/AxiomProbe.* .lake/build/ir/VerifiedCC/AxiomProbe.*' EXIT

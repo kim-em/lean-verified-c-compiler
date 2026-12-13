@@ -1,0 +1,15 @@
+# Sourced by the proof-hygiene scripts: reads scripts/main-theorems.txt
+# into `mt_modules` (comma-separated, distinct, in order) and `mt_names`
+# (an array of fully qualified theorem names). Exits 2 on a malformed line.
+mt_list=scripts/main-theorems.txt
+[ -r "$mt_list" ] || { echo "cannot read $mt_list" >&2; exit 2; }
+mt_names=(); mt_mods=()
+while read -r mt_m mt_n mt_rest; do
+  case "$mt_m" in ''|'#'*) continue ;; esac
+  if [ -z "$mt_n" ] || [ -n "$mt_rest" ]; then
+    echo "$mt_list: malformed line: $mt_m $mt_n $mt_rest" >&2; exit 2
+  fi
+  mt_names+=("$mt_n")
+  case " ${mt_mods[*]} " in *" $mt_m "*) ;; *) mt_mods+=("$mt_m") ;; esac
+done < "$mt_list"
+mt_modules=$(IFS=,; echo "${mt_mods[*]}")

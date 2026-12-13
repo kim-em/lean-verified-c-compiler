@@ -32,6 +32,30 @@ Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
 
 No Mathlib.
 
+## Proof checkers
+
+The proof-hygiene checks (PLAN.md, *Proofs* and *Testing* item 11;
+`docs/design/HYGIENE.md`) use only binaries that ship in the
+`v4.37.0-rc2` release toolchain itself (`$(lean --print-prefix)/bin`), so
+they are pinned by `lean-toolchain` and nothing is fetched separately. The
+toolchain's `src/CMakeLists.txt` at tag `v4.37.0-rc2` (Lean commit
+`97c12b4b3a30da846df0acb6ea9bedffa21428ea`) records where each was built
+from:
+
+| Tool | Built from | Version check | Used by |
+|---|---|---|---|
+| `leanexport` | Lean core (`src/LeanExport`), NDJSON export format 3.1.0 | the format version in the export's first line | `scripts/kernel-check.sh` |
+| `nanoda_bin` | `github.com/ammkrn/nanoda_lib`, commit `8de7e0c4ed3052745a7f8725164efd9e76d84c56` (crate version 0.4.31, Apache-2.0) | first line of `nanoda_bin --help`: `nanoda_bin 0.4.31` | `scripts/kernel-check.sh` |
+| `lean4lean` | `github.com/Kha/lean4lean`, tag `lean4-bundle-4.35` (commit `456abe5015fc8f54ea595561fc39523d7733c93f` on 2026-12-13) | toolchain pin only (no version flag) | `scripts/kernel-check.sh` |
+| `leanchecker`, `leanchecker-paranoid` | Lean core (`src/LeanChecker`) | toolchain pin | `scripts/kernel-check.sh` (`--paranoid` for the second) |
+
+`scripts/kernel-check.sh` refuses to run if the nanoda version or the
+export format differs, so a toolchain bump that changes them must update
+this table. The Lean-hosted checkers (`lake check --paranoid`, which runs
+the same tools under a `bwrap` sandbox) are not used: the code being
+checked is this repository's own, so the sandbox buys nothing, and `bwrap`
+is not available on every runner.
+
 ## Host tools
 
 The milestone-1 driver delegates preprocessing, assembly and linking to the

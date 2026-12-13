@@ -9,7 +9,8 @@ import Lean
 theorem must exist and depend on no axioms beyond `propext`,
 `Classical.choice` and `Quot.sound`.
 
-Usage: `lake env lean --run scripts/CheckAxioms.lean MODULE NAME...`.
+Usage: `lake env lean --run scripts/CheckAxioms.lean MODULES NAME...`, where
+`MODULES` is a comma-separated list of modules to import.
 -/
 
 open Lean
@@ -17,10 +18,11 @@ open Lean
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 unsafe def main (args : List String) : IO UInt32 := do
-  let mod :: names := args | IO.eprintln "usage: CheckAxioms MODULE NAME..."; return 2
+  let mod :: names := args | IO.eprintln "usage: CheckAxioms MODULES NAME..."; return 2
   enableInitializersExecution
   initSearchPath (← findSysroot)
-  let env ← importModules #[{ module := mod.toName }] {} (loadExts := true)
+  let imports := (mod.splitOn ",").toArray.map fun m => { module := m.toName }
+  let env ← importModules imports {} (loadExts := true)
   let mut ok := true
   for s in names do
     let n := s.toName

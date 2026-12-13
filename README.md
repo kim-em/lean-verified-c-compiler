@@ -40,8 +40,12 @@ implemented yet. Preprocessing (`-E`, `-M`, `-MM`) uses the host preprocessor.
 tests/run.sh               # end-to-end fixture (all lean-cc/gcc combinations) and driver tests
 scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
-scripts/check-axioms.sh    # #print axioms of the main theorems (none stated yet)
+scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
+scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
+scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, lean4lean and Lean
 ```
+
+See `docs/design/HYGIENE.md` for what each proof-hygiene check does.
 
 ## Licence
 

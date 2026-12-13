@@ -7,8 +7,11 @@ Changes to this file go through a `needs-human-review` PR (PLAN.md,
 This file lists what a reader must trust to believe the compiler's
 theorems (PLAN.md, *The correctness theorems*, *Finite stack*). So far
 the only end-to-end theorem is the spike's, `spike_correct`
-(`VerifiedCC/Spike/EndToEnd.lean:130`). It is not yet a main theorem:
-`scripts/main-theorems.txt` stays empty until milestone 3. Each entry
+(`VerifiedCC/Spike/EndToEnd.lean:130`). Until milestone 3 states the
+refinement and totality theorems in `Main/Correctness.lean`, it stands in
+for them: `scripts/main-theorems.txt` lists `spike_correct`,
+`spike_no_stuck` and `tiny_spike_correct`, and the proof-hygiene checks
+(section 1) run on these. Each entry
 says what is trusted, where it is stated, and whether the proof checks
 it or something outside the proof (the loader, the OS, the environment)
 must establish it. Line numbers are those of the commit that last
@@ -29,16 +32,44 @@ the same semantics.
 ## 1. Lean
 
 - **The Lean kernel**, at the toolchain in `lean-toolchain`
-  (`docs/TOOLCHAIN.md`). Lean's own kernel checks every proof. No
-  independent kernel (`nanoda`, `lean4lean`) is run yet; PLAN.md
-  (*Proofs*) requires one in CI for the main theorems.
+  (`docs/TOOLCHAIN.md`). Lean's own kernel checks every proof as it is
+  elaborated.
+- **Independent kernels.** `scripts/kernel-check.sh` (nightly) exports
+  the full declaration closure of the main theorems (definitions,
+  inductives, axioms and the statements themselves) with the toolchain's
+  `leanexport`, and checks the export with nanoda (an independent kernel
+  in Rust), lean4lean (an independent kernel in Lean) and Lean's own kernel
+  replaying it into a fresh environment. So a proof is trusted if *any one*
+  of these kernels is sound and the exporter is faithful; a bug in the
+  elaborator-side kernel alone cannot admit a false theorem. The exporter
+  itself is trusted (a faithful export is what is checked); nanoda reads
+  the statements back from the export and the script checks they are
+  present. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
+  checkers*; design in `docs/design/HYGIENE.md`.
 - **Axioms.** Only the standard three: `propext`, `Classical.choice`
   and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
   lists exactly these. `scripts/audit.sh` checks every tracked module:
   no `sorry`, no declared axiom, transitive axioms only the standard
   three, so no `Lean.ofReduceBool` from `native_decide`, and no native
-  implementation attributes. `scripts/check-axioms.sh` checks the main
-  theorems once they exist.
+  implementation attributes. `scripts/check-axioms.sh` (CI) checks the
+  main theorems listed in `scripts/main-theorems.txt`, and nanoda refuses
+  any other axiom in their exported closure.
+- **What the statements mean.** The constants each main theorem's
+  statement depends on (its type's transitive closure through definitions
+  and inductive types; proofs are not followed) are committed, with a
+  structural fingerprint of each one's type and body, in
+  `tests/statement-deps/<theorem>.txt`. `scripts/statement-deps.sh`
+  (CI) fails when the set or any fingerprint changes, so a change to what
+  a main theorem means cannot land unnoticed: it needs human review, a
+  matching change to this file or to `docs/TARGET-SEMANTICS.md` (and
+  `docs/C-SEMANTICS.md` once it exists), and regenerated golden files.
+  For `spike_correct` and `spike_no_stuck`, the code generator's entry
+  point `Codegen.compile`, which they mention only in the hypothesis
+  `compile ... = .ok out`, is listed by name and type only
+  (`tests/statement-deps/elided.txt`): they hold of whatever it computes.
+  The listing fails if any listed definition uses an elided constant.
+  That list is itself under review, since eliding a semantic definition
+  would hide it from the check.
 - **Native code.** The theorem is about Lean definitions, which the
   kernel evaluates (`decide +kernel`). The compiler executable does not
   run the spike's code generator yet: the driver calls the placeholder
