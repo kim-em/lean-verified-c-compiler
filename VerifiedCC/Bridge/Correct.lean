@@ -200,7 +200,8 @@ def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
 
 /-- `Bridge.correct` from the step obligation. -/
 theorem correct_of_stepSim
-    (hstep : ∀ FL m₀, FL.WF gs → ProgOk gs → FuncNamesUnique gs → FreshAllocs' gs E m₀ → StepSim gs E FL m₀) :
+    (hstep : ∀ FL m₀, FL.WF gs → ProgOk gs → FuncNamesUnique gs → FreshAllocs' gs E m₀ →
+      StepSim gs E FL m₀) :
     Correct gs E := by
   intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hok hnames hfresh
   exact refines_of_inv (hstep FL m₀ hwf hok hnames hfresh) (init_inv hwf hinit)
