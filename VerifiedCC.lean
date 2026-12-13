@@ -99,3 +99,5 @@ import VerifiedCC.Bridge.Basic
 import VerifiedCC.Bridge.Rel
 import VerifiedCC.Bridge.Ops
 import VerifiedCC.Bridge.Lemmas
+import VerifiedCC.Bridge.Ptr
+import VerifiedCC.Bridge.Access
