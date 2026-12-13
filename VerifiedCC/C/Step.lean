@@ -168,19 +168,18 @@ def valsOf : List RExpr → Option (List Val × List Footprint)
   | .val v fp :: ks => (valsOf ks).map fun (vs, fps) => (v :: vs, fp :: fps)
   | _ => none
 
-/-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array (of the slice: one-dimensional), its element type is (C11
-6.7.3p9: the qualifiers of an array type are those of its elements). -/
-def constObj : QualType → Bool
-  | .mk (.array (.mk _ q' _) _) q _ => q.const || q'.const
-  | .mk _ q _ => q.const
-
 /-- The kind of the block of an automatic object of type `t`: an object,
 writable unless it is `const` (C11 6.7.3p6: modifying an object defined
 with a `const`-qualified type is undefined, through any lvalue, so
 `*(int *)&x = 2` for `const int x` is, `Mem.Store`). Its initial value is
 written by initialisation (`Mem.Initialise`), which is no modification. -/
 def localKind (t : QualType) : BlockKind := .object (!constObj t)
+
+/-- Some node at an evaluable position of `e` has unsequenced operands
+that have made conflicting accesses (C11 6.5p2, `KidsConflict`): the
+evaluation is undefined (`Step.exprConflictUB`), and makes no other step. -/
+def ExprConflict (e : RExpr) : Prop :=
+  ∃ n ty kids r' e', Plug e (.op n ty kids) r' e' ∧ KidsConflict kids
 
 section Semantics
 
@@ -275,17 +274,34 @@ K&R definition, that of its promoted parameter types, which is what
 6.7.6.3p15 compares a declaration with (`Contract.type`). A call
 without a prototype to an old-style definition keeps the exceptions of
 6.5.2.2p6: `f(1u)` for `int f(x) int x; { ... }` defined by the
-environment. -/
-def ExtCallOK (L : Linked) (E : EnvSpec) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
-    (vs : List Val) : Prop :=
-  ∃ t knr, t.prototyped = true ∧ (∀ t', (E.contract sym).type = some t' → t = t' ∧ knr = (E.contract sym).knr) ∧
-    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t)) ∧
-    ExtTypeOK L u u fty argTys vs t knr
+environment. The definition is the environment's, fixed for the whole
+execution: the first call finds one (`ExtDefOK`), and every later call
+of `sym` is checked against the same one (`ExtDefAgrees`, `Mem.extDefs`,
+recorded by `CallStep.external`). -/
+def ExtDefOK (L : Linked) (E : EnvSpec) (sym : String) (t : FunType) (knr : Bool) : Prop :=
+  t.prototyped = true ∧ (∀ t', (E.contract sym).type = some t' → t = t' ∧ knr = (E.contract sym).knr) ∧
+    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t))
+
+/-- The definition `(t, knr)` of `sym` agrees with the one an earlier
+call of the execution fixed, if any (`Mem.extDefs`): the environment
+defines each function once, so with only `int f();` declared, `f()` and
+then `f(1)` cannot both be defined (C11 6.5.2.2p6), whichever definition
+the first call found. -/
+def ExtDefAgrees (m : Mem) (sym : String) (t : FunType) (knr : Bool) : Prop :=
+  ∀ d, m.extDefs sym = some d → d = (t, knr)
+
+/-- Record the definition of `sym` a call found (`ExtDefAgrees`). -/
+def Mem.bindExt (m : Mem) (sym : String) (t : FunType) (knr : Bool) : Mem :=
+  { m with extDefs := fun g => if g = sym then some (t, knr) else m.extDefs g }
+
+def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
+    (vs : List Val) (t : FunType) (knr : Bool) : Prop :=
+  ExtDefOK L E sym t knr ∧ ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
 or an external call. -/
-inductive CallStep : RExpr → ExprCont → Cont → Act → List Frame → Mem → Option Event → State → Prop
+inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → List Frame → Mem → Option Event → State → Prop
   /-- A call to a function defined by one of the units (C11 6.5.2.2p4–10):
   the arguments are already converted to the parameter types (or, for a
   call without a prototype, promoted); the call's function type must be
@@ -304,35 +320,42 @@ inductive CallStep : RExpr → ExprCont → Cont → Act → List Frame → Mem 
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
-      CallStep e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
+      CallStep log e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
-  `ExtCallOK`: the type its contract gives, if any); the
-  precondition of its contract must hold (otherwise undefined); the
+  `ExtCallOK`: the type its contract gives, if any, and the one an
+  earlier call found, which this call records); the
+  precondition of its contract, given the trace so far, must hold
+  (otherwise undefined); the
   arguments become ABI values (exposing the blocks of pointers),
   everything reachable from them is shared (`ExposeClosure`), and the
   environment has control. -/
-  | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym m₁ abis m₂} :
+  | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym t knr m₁ abis m₂} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      ExtCallOK L E a.unit sym fty (args.toList.map (·.ty.ty)) vs →
-      (E.contract sym).pre vs m →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr →
+      (E.contract sym).pre log vs m →
       ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
-      CallStep e c k a stk m (some (.extCall sym abis)) (.wait (.pending sym abis [] fty.ret e' c k a :: stk) m₂)
+      CallStep log e c k a stk m (some (.extCall sym abis))
+        (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym t knr))
 
-/-- The function `f` that the environment may call: a live function
-block of the units, shared with the environment (exported, or its
-address escaped), with a non-variadic definition. A K&R definition may be
+/-- The function at address `fa` that the environment may call: a live
+function block of the units revealed at `fa`, shared with the
+environment (exported, or its address escaped), with a non-variadic
+definition. The environment calls an address, not a name: two units'
+`static int f(void)` whose addresses both escape are two functions, told
+apart by their addresses (a shared block is revealed, and live blocks are
+disjoint in every consistent placement, so at most one is at `fa`). A K&R definition may be
 called too: its arguments are read with the types it receives
 (`Param.incoming`, the promoted ones; C11 6.5.2.2p6), which is how a
 caller with a matching prototype, `int f(void);` for `int f() { ... }`,
 passes them. -/
-def CallInTarget (m : Mem) (f : String) (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Prop :=
-  ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.kind = .function (some u) f ∧
-    L.funDefIn u f = some (d, body) ∧ d.type.variadic = false
+def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Prop :=
+  ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
+    blk.kind = .function (some u) f ∧ L.funDefIn u f = some (d, body) ∧ d.type.variadic = false
 
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
@@ -431,7 +454,7 @@ inductive Step : State → Option Event → State → Prop
   | retSome {e k a stk m} : Step (.stmt (.ret (some e)) k a stk m) none (.expr (.src e) .ret k a stk m)
   -- Expressions.
   /-- One redex step, at any evaluable position. -/
-  | exprStep {e r r' e' c k a stk m m'} : Plug e r r' e' → Red ⟨L, a⟩ r m r' m' →
+  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → Plug e r r' e' → Red ⟨L, a⟩ r m r' m' →
       Step (.expr e c k a stk m) none (.expr e' c k a stk m')
   /-- A redex of the slice with no step is undefined (see each `Red` rule). -/
   | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target r →
@@ -444,10 +467,14 @@ inductive Step : State → Option Event → State → Prop
   made conflicting accesses (C11 6.5p2, `KidsConflict`): undefined as soon
   as they are made, before the operands are values, so before any later
   call in them (`(i++, f()) + (i++, g())` is undefined before `f` or `g`
-  is called, after both increments). -/
+  is called, after both increments). Once a conflict is there, nothing
+  else happens in the expression: no redex steps and no call is made
+  (`exprStep` and `call` need `¬ ExprConflict`), so `(i++, stop()) +
+  (i++, 0)` cannot call `stop` after both increments; the only step is
+  to undefined behaviour. -/
   | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
       Step (.expr e c k a stk m) none .wrong
-  | call {e c k a stk m l s} : CallStep L E e c k a stk m l s → Step (.expr e c k a stk m) l s
+  | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → Step (.expr e c k a stk m) l s
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
   its type is not compatible with the function's or the arguments do not
@@ -456,7 +483,7 @@ inductive Step : State → Option Event → State → Prop
   precondition fails (the library's clause), or the parameters cannot be
   placed (explicit restriction). -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
-      (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E e c k a stk m l s) →
+      (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)
@@ -555,6 +582,13 @@ inductive Step : State → Option Event → State → Prop
   contract of the call allows it at this point (`Contract.diverge`). -/
   | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge log args hist →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)
+  /-- Computing silently for ever when the contract of the call forbids
+  it (`Contract.diverge` is false: `exit` must terminate, `putchar` must
+  return) is the environment's contract violation, like a response the
+  contract does not allow (`envBad`), not a step the units' semantics
+  lacks. -/
+  | envIdleBad {f args hist rt e c k a stk m} : ¬ (E.contract f).diverge log args hist →
+      Step (.wait (.pending f args hist rt e c k a :: stk) m) none .envWrong
   /-- During an external call, the environment makes operations (on
   memory, and observable I/O) and keeps control, as the contract of the
   call allows: the call stays pending, so a function that writes a byte

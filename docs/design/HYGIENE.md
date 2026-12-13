@@ -171,7 +171,9 @@ documentation of the trusted base to match, run
 `scripts/statement-deps.sh --update`, commit the golden files with the
 change, and label the PR `needs-human-review`. `--update` writes each
 golden file at its exact path and fails if that path is a directory (PR
-10's third review: `cp` into it used to succeed). A toolchain or Kraken bump
+10's third review: `cp` into it used to succeed) or a symlink, or if the
+golden directory itself is a symlink (PR 10's fourth review: `cp -T`
+followed the link and wrote outside the golden directory). A toolchain or Kraken bump
 that changes a definition in the closure fails the check too, which is
 intended: the reviewer sees exactly which trusted definitions changed.
 The self-test runs the listing on probe modules and checks that a changed

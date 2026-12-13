@@ -260,6 +260,14 @@ def libcNoHelper : Component :=
 theorem undefined_ref : errors (link [unitA, libcNoHelper] envRetL) = [.undefinedRef 0 "helper"] := by
   decide +kernel
 
+/-- A foreign function our unit calls, whose definition gives no ABI
+arity, would be no external of the image: the call would get stuck, so
+the components do not link (PR 10's fourth review). -/
+def libcNoArity : Component := { libc with defs := [{ name := "helper", size := 8 }, { name := envRetL }] }
+
+theorem no_arity_rejected : errors (link [unitA, libcNoArity] envRetL) = [.noArity "helper"] := by
+  decide +kernel
+
 theorem pieces_overlap : errors (link [unitA, { libc with pieces := [opaquePiece .text 0x401008 16 [("helper", 0), (envRetL, 8)]] }] envRetL) =
     [.layout 0x401008] := by
   decide +kernel

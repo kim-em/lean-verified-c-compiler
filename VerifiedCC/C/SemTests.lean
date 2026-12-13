@@ -230,7 +230,7 @@ theorem bool_two_ub (m m' : Mem) (v : Val) : ¬ Mem.Decode m .bool [.int 2] m' v
   refine ⟨fun h => ?_, .bool (v := 1) (.other (by intro p i h; cases h) .nil) rfl (by decide)⟩
   cases h with
   | bool _ hb hle => simp [Mem.intBytes, Mem.intByte] at hb; subst hb; simp at hle
-  | indet _ _ hb => simp [Mem.intBytes, Mem.intByte] at hb
+  | indet _ _ _ hb => simp [Mem.intBytes, Mem.intByte] at hb
 
 /-- An `int` object revealed at `2 ^ 32`. -/
 def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
@@ -376,9 +376,9 @@ def addUnshared : Mem :=
     next := 5, clock := 1 }
 
 /-- The environment can call only functions shared with it. -/
-theorem callIn_unshared_rejected (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
-    ¬ CallInTarget L2 addUnshared "add" u d body := by
-  rintro ⟨b, blk, hb, -, hsh, -⟩
+theorem callIn_unshared_rejected (fa u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ¬ CallInTarget L2 addUnshared fa u d body := by
+  rintro ⟨b, blk, -, hb, -, hsh, -⟩
   by_cases h2 : b = 2
   · subst h2; simp only [addUnshared, ↓reduceIte, Option.some.injEq] at hb; subst hb; cases hsh
   · simp [addUnshared, h2] at hb

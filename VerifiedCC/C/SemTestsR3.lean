@@ -123,7 +123,7 @@ theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
     Step L2 E log (.expr (.op plusNode intTy [.seqd commaNode intTy [wI] (.src callE),
       .seqd commaNode intTy [wI] (.src callE)]) c k actA stk m) none .wrong :=
   .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], ⟨rfl, rfl, rfl⟩, .inl rfl⟩⟩
+    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩
 
 /-! ### Observable operations before a call diverges -/
 
@@ -175,9 +175,12 @@ def knrSpec : EnvSpec :=
 type without a prototype: both types represent 1 (C11 6.5.2.2p6), so the
 call matches. -/
 theorem ext_knr_arg_exception :
-    ExtCallOK LNP knrSpec 0 "f" noProtoTy [uintTy.ty] [.int 1] := by
-  refine ⟨.mk intTy [intTy] false true, true, rfl, fun t' ht => ?_, fun d hd => ?_, by unfold Linked.CompatTy; decide,
-    fun _ => .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inr ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil⟩
+    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] (.mk intTy [intTy] false true) true := by
+  refine ⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+    fun _ => ?_⟩
+  rotate_left 2
+  · unfold Linked.CompatTy; decide
+  · exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inr ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
   · simp [knrSpec] at ht; exact ⟨ht, by simp [knrSpec]⟩
   · have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
     rw [this, List.mem_singleton] at hd; subst hd; unfold Linked.CompatTy; decide
@@ -418,7 +421,7 @@ theorem compound_placement_ub :
               have hov : intArith .add true 32 (convInt ctxA.L.target .int (intOfBytes true [252, 255, 255, 127])) 4 =
                   none := by decide
               rw [hov] at har; cases har
-          | indet _ he hi =>
+          | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)
 

@@ -43,13 +43,20 @@ status=0
 if [ $update -eq 1 ]; then
   # Any failure to write or remove a golden file fails the update.
   mkdir -p "$golden" || { echo "statement-deps: cannot create $golden" >&2; exit 2; }
+  [ -L "$golden" ] && { echo "statement-deps: $golden is a symlink, not the golden directory" >&2; exit 2; }
   for n in "${mt_names[@]}"; do
     # The destination is an exact file path: `cp` into a directory there
     # would succeed by writing inside it (PR 10's third review).
+    # A symlink would be followed by `cp`, writing outside the golden
+    # directory and leaving the checked-in entry unchanged (PR 10's fourth
+    # review).
+    if [ -L "$golden/$n.txt" ]; then
+      echo "FAIL statement-deps: $golden/$n.txt is a symlink, not a golden file" >&2; status=1; continue
+    fi
     if [ -d "$golden/$n.txt" ]; then
       echo "FAIL statement-deps: $golden/$n.txt is a directory, not a golden file" >&2; status=1; continue
     fi
-    cp -T -- "$scratch/now/$n.txt" "$golden/$n.txt" && [ -f "$golden/$n.txt" ] \
+    cp -T -- "$scratch/now/$n.txt" "$golden/$n.txt" && [ -f "$golden/$n.txt" ] && [ ! -L "$golden/$n.txt" ] \
       || { echo "FAIL statement-deps: could not write $golden/$n.txt" >&2; status=1; }
   done
   # Golden files of theorems no longer listed.

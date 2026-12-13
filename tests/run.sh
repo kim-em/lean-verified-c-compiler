@@ -147,6 +147,18 @@ printf 'int f(void) { return 1 +; }\n' > "$out/bad.c"
 if "$cc" -fsyntax-only "$out/bad.c" 2>"$out/s1.err"; then fail "slice1: a syntax error must fail"
 else grep -q "rejected by lean-c-frontend" "$out/s1.err" && grep -q "^$out/bad.c:1:" "$out/s1.err" \
   && pass "slice1: frontend diagnostics are reported" || fail "slice1: frontend diagnostics: $(head -3 "$out/s1.err")"; fi
+# A static initialiser whose constant folding overflowed (C11 6.6p4) is
+# rejected, also under -w (PR 10's fourth review); one that does not
+# overflow is accepted.
+printf 'int x = 2147483647 + 1;\nint main(void) { return x; }\n' > "$out/ovf.c"
+for w in "" "-w"; do
+  if "$cc" -fsyntax-only $w "$out/ovf.c" 2>"$out/s1.err"; then fail "slice1: overflowing static initialiser must fail ${w:-(no -w)}"
+  else grep -q "a constant expression overflows (C11 6.6p4)" "$out/s1.err" \
+    && pass "slice1: overflowing static initialiser rejected ${w:-(no -w)}" || fail "slice1: overflow message: $(head -3 "$out/s1.err")"; fi
+done
+printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
+"$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
+  && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
 # Every input is checked, and the run fails if one is rejected.
 if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/for.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
 else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "slice1: every input is checked" || fail "slice1: mixed inputs: $(tail -1 "$out/s1.err")"; fi

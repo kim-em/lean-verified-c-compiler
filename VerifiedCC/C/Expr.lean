@@ -68,11 +68,16 @@ abbrev Footprint := List Touch
 sequenced before what follows. -/
 def Footprint.settle (fp : Footprint) : Footprint := fp.map fun t => { t with settled := true }
 
-/-- Two accesses are to the same scalar object: the same bytes of the
-same object, accessed with the same size (C11 6.5p2 speaks of one scalar
-object; accesses to different, overlapping objects, such as an `int` and
-one of its bytes through a character type, are not covered). -/
-def Touch.Same (x y : Touch) : Prop := x.blk = y.blk ∧ x.off = y.off ∧ x.size = y.size
+/-- Two accesses are to the same scalar object (C11 6.5p2): the same
+bytes of the same object, accessed with the same size, or one of them a
+byte access (through a character type, 6.5p7, or `_Bool`) to a byte of
+the scalar the other accesses: `(x = 1) + (*(unsigned char *)&x = 2)`
+modifies the representation of `x` twice, unsequenced. Accesses to
+different bytes, and to distinct elements of an array, which do not
+overlap, are to different objects. -/
+def Touch.Same (x y : Touch) : Prop :=
+  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
+    (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))
 
 /-- A side effect in one footprint and an access to the same scalar
 object in the other (C11 6.5p2). Settled or not: a sequence point inside

@@ -14,6 +14,15 @@ A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
 preprocessor), and the elaborated program is then checked against the
 first slice (`VerifiedCC.Frontend.Slice1.check`).
 
+A constant expression whose signed arithmetic overflows (the frontend's
+warning `const.overflow`) violates the constraint of C11 6.6p4. The
+frontend folds it modulo `2 ^ width`, so the elaborated program, an
+`int x = 2147483647 + 1;` holding `intConst (-2147483648)`, no longer
+shows the overflow to the semantics (`InitExprsOK`): `lean-cc` rejects
+the file instead, with or without `-w`. (A warning inside a system header
+is dropped by the frontend, so an overflow there is not seen: a known
+restriction, docs/C-SEMANTICS.md.)
+
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
 warnings. `-Werror` (and `-Werror=…`, `-pedantic-errors`), which would
@@ -84,10 +93,14 @@ def frontendSlice1 (fo : LeanCFrontend.Options) (path : String) :
   let checked ← match ExternalCpp.checkTarget env fo.target with
     | .error e => return .error s!"lean-cc: {path}: {e}"
     | .ok c => pure c
-  let (ds, p?) ← elaborateFile checked fo path
+  -- The frontend always reports its warnings to us (it drops them under
+  -- its `noWarnings`); `-w` only hides them from the output.
+  let (ds, p?) ← elaborateFile checked { fo with noWarnings := false } path
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
+  if ds.any (·.id == "const.overflow") then
+    return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
   let rs := VerifiedCC.Frontend.Slice1.check p
   if rs.isEmpty then return .ok p
   for r in rs do IO.eprintln r.render

@@ -66,6 +66,17 @@ theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
   | _ + 2, _, hf, _ => cases hf
   | _, _ + 2, _, hf' => cases hf'
 
+/-- A node whose operands are all values that touched nothing has no
+conflict at any evaluable position. -/
+theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
+    (h : ∀ k ∈ kids, ∃ v, k = .val v []) : ¬ ExprConflict (.op n ty kids) := by
+  rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, hc⟩
+  cases hp with
+  | here =>
+    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? hi)
+    first | exact hc.elim | (obtain ⟨x, hx, -⟩ := hc; simp [RExpr.touched] at hx)
+  | kid hk hp' => obtain ⟨v, rfl⟩ := h _ (List.mem_of_getElem? hk); cases hp'
+
 /-- A pointer into a block, at an offset that the access alignment
 divides, when that alignment divides the block's, is aligned in every
 consistent placement. -/
@@ -201,7 +212,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
   have hod : LU.objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : LU.funDecls ⟨none, "main"⟩ = [(0, mainFd mainRet0)] := rfl
   have hfd : LU.funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -265,7 +276,7 @@ def fMem : Mem := mem1 (blk0 1 1 (.function none "f") .env (some 16) true)
 /-- The call's type is not compatible with the declared one (C11
 6.5.2.2p9): no call, internal or external, is made. -/
 theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
-    (s' : State) : ¬ CallStep LF E (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+    (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
   | internal hp _ _ _ hb _ hk =>
@@ -290,10 +301,14 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       subst hb
       cases hk
       have hd : LF.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := fTy })] := rfl
-      obtain ⟨⟨r, ps, v, pr⟩, _, hpr, -, hdecl, hcall⟩ := hdecl
+      obtain ⟨⟨hpr, -, hdecl⟩, -, hcall⟩ := hdecl
       have h₁ := hdecl _ (by rw [hd]; exact List.mem_singleton_self _)
-      have h₂ : LF.CompatTy 0 0 (.function (.mk r ps v pr)) (.function voidFty) := by
-        first | exact hcall.1 | exact hcall.1.1
+      have h₂ := hcall.1
+      try replace h₂ := h₂.1
+      revert hpr h₁ h₂
+      cases ‹FunType› with
+      | mk r ps v pr =>
+      intro hpr h₁ h₂
       cases hpr
       simp only [Linked.CompatTy, tyCompat, fTy, voidFty, funCompat, Bool.and_eq_true, ↓reduceIte, Bool.and_true] at h₁ h₂
       cases ps with
@@ -383,6 +398,8 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   cases h with
   | ptrToPtr hdst hal =>
     cases hdst
+    rcases hal with hv | hal
+    · cases hv
     have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     exact absurd this (by decide)
 
@@ -414,7 +431,7 @@ def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex
 `add` ignores its argument. -/
 theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
     (s' : State) :
-    ¬ CallStep L2 E (.op callP intTy [.val (.ptr (.blk 2 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 1) []]) c k a
+    ¬ CallStep L2 E log (.op callP intTy [.val (.ptr (.blk 2 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 1) []]) c k a
       stk dangMem l s' := by
   intro h
   cases h with
@@ -466,12 +483,13 @@ theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : L
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) :
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre log [.int 0] Mem.empty) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) ∧
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
   ⟨.mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)), fun h => h⟩
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)) (by first | exact hpre | trivial),
+    fun h => h⟩
 
 /-- `exit` never returns to its caller (C11 7.22.4.4p6), whatever its
 contract says. -/
@@ -570,7 +588,7 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
   have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
   have hs₂ : Mem.Initialise (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨_, _, _, .call (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
+  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
     (show tyCompat (.function addTy) (.function addTyI) = true by decide)
     (.cons (.inl rfl) (.cons (.inl rfl) .nil)) (by simp [Passable, Val.Indet])
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
@@ -638,15 +656,17 @@ load of `*p` finds it. -/
 theorem env_static_startup : InitMem LE mE := by
   have hs : LE.syms = [⟨none, "p"⟩, ⟨none, "main"⟩] := by decide
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
-  refine ⟨by rw [hs]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, ⟨plE, ?_, ?_, by simp [mE]⟩⟩
+  refine ⟨by rw [hs]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    ⟨plE, ?_, ?_, by simp [mE]⟩⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
       cases h
       refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
-        (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl rfl rfl
-        fun i _ => ⟨_, rfl⟩, rfl, rfl, rfl⟩
+        (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
+        (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl,
+        rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'
@@ -655,10 +675,15 @@ theorem env_static_startup : InitMem LE mE := by
     | _ + 2, h => cases h
   · rw [hs] at h₁
     match b, h₁, h₂ with
-    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => ⟨_, rfl⟩⟩
+    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl⟩
     | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE])
   · match b, h with
     | _ + 3, _ => rfl
+  · intro i _
+    rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact .inl ⟨_, rfl⟩
+    · cases ‹bm.isObject = true›
+    · exact .inl ⟨_, rfl⟩
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl, fun _ => rfl⟩
     · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl, fun _ => rfl⟩
