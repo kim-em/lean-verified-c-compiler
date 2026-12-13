@@ -25,7 +25,7 @@ static storage duration are initialised before program startup).
 
 namespace VerifiedCC.C
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 
 /-- A linked set of translation units for one target. -/
 structure Linked where

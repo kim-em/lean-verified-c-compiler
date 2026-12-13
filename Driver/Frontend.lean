@@ -3,16 +3,19 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
-import LeanCFrontend.Frontend
+import CFrontend.Frontend
+import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
 
 /-!
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`LeanCFrontend.elaborateFile`, with the host `gcc` as its external
+(`CFrontend.elaborateFile`, with the host `gcc` as its external
 preprocessor), and the elaborated program is then checked against the
-first slice (`VerifiedCC.Frontend.Slice1.check`).
+first slice (`VerifiedCC.Frontend.Slice1.check`). Before that, the
+frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
+judgement that `lean-cfront` runs on every output) must accept it.
 
 A constant expression whose signed arithmetic overflows (the frontend's
 warning `const.overflow`) violates the constraint of C11 6.6p4. The
@@ -37,10 +40,10 @@ not reach the frontend, whose predefined macros are its own
 
 namespace Driver
 
-open LeanCFrontend
+open CFrontend
 
 /-- The frontend's options for the C inputs of `o`. -/
-def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
+def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
@@ -51,7 +54,7 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   -- that would, rather than report success where GCC fails.
   if let some a := o.cppFlags.find? fun a => a == "-Werror" || a.startsWith "-Werror=" || a == "-pedantic-errors" then
     throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
-  let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
+  let rec go : List String → CFrontend.Options → Except String CFrontend.Options
     | [], f => pure f
     | a :: rest, f =>
       if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
@@ -85,13 +88,10 @@ def shownDiagnostics (noWarnings : Bool) (ds : Array Diagnostic) : Array Diagnos
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. -/
-def frontendSlice1 (fo : LeanCFrontend.Options) (path : String) :
+def frontendSlice1 (fo : CFrontend.Options) (path : String) :
     IO (Except String Ast.Program) := do
-  let env ← match ← ExternalCpp.probe fo with
-    | .error e => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {e}"
-    | .ok env => pure env
-  let checked ← match ExternalCpp.checkTarget env fo.target with
-    | .error e => return .error s!"lean-cc: {path}: {e}"
+  let checked ← match ← ExternalCpp.probeChecked fo with
+    | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
@@ -99,6 +99,14 @@ def frontendSlice1 (fo : LeanCFrontend.Options) (path : String) :
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
+  -- The frontend's independent checker (its `WellTyped` judgement, which
+  -- `lean-cfront` runs on every output): a failure is a bug in the
+  -- elaborator, so the program is refused rather than trusted.
+  if let .error e := Check.checkWellTyped fo.target p then
+    let at_ := match e.loc with
+      | some l => toString l ++ ": "
+      | none => ""
+    return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
   let rs := VerifiedCC.Frontend.Slice1.check p

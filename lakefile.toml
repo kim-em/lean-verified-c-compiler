@@ -8,13 +8,13 @@ git = "https://github.com/kim-em/kraken"
 rev = "b20d11486cdf6d99aa35d95b69d41e90d2d63a5f"
 
 [[require]]
-name = "lean-c-frontend"
+name = "CFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "d66eb89e08112ea4818d175e4995a206a7cadceb"
+rev = "16f7e47fa58359fba654218f4d0b6c52bb685c57"
 
 [[require]]
 name = "lean-x86-64-asm"
-git = "https://github.com/kim-em/lean-x86-64-asm"
+git = "https://github.com/kim-em/lean-verified-asm"
 rev = "49b9461f08014fa88b5c657edb57d7acb6ca33f7"
 
 [leanOptions]
@@ -40,4 +40,4 @@ name = "Driver"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests"]
+roots = ["DriverTests", "Slice1Tests"]

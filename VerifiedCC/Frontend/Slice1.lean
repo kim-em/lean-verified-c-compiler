@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import LeanCFrontend.Ast.Program
+import CFrontend.Ast.Program
 
 /-!
 # Frontend intake: the first slice
@@ -10,7 +10,7 @@ import LeanCFrontend.Ast.Program
 The first language slice (PLAN.md, milestone 3) is `int`, pointers,
 functions, `if`/`while`, globals and calls to external functions. This
 module decides whether an elaborated translation unit of
-`lean-c-frontend` (`LeanCFrontend.Ast.Program`, `docs/AST.md` of that
+`lean-c-frontend` (`CFrontend.Ast.Program`, `docs/AST.md` of that
 repository) lies in the slice, and otherwise says precisely why not.
 
 The adapter is kept thin on purpose: the frontend's AST is not yet stable,
@@ -27,7 +27,8 @@ and it can be checked independently of the compiler.
   one-dimensional arrays of a fixed, positive number of elements of a
   slice type, as in the shared two-unit fixture's `int table[4]`.
   Function types are prototyped, not variadic, take slice types and
-  return a slice type or `void`. Nothing else: no other integer type, no
+  return a slice type or `void`. Nothing else: no other integer type
+  (`__int128` and `unsigned __int128` included), no
   `void *`, no multidimensional arrays or pointers to arrays, no
   structures, unions, enums, floating types or function pointers, and no
   `const`, `volatile` or `restrict`.
@@ -35,7 +36,11 @@ and it can be checked independently of the compiler.
   linkage and definition status, without thread storage and without symbol
   attributes (`section`, `alias`, `weak`, `visibility`, `used`). Their
   flattened initialisers consist of zero runs, 4- and 8-byte integers and
-  addresses.
+  addresses. These object types have no padding, so every byte of an
+  initialised global is defined (the frontend's defined-bit mask, which
+  `--emit=data` gives, is all ones) and the flattened items alone are its
+  initial bytes. A 16-byte integer flattens to two 8-byte items; it is
+  rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
   symbol attributes and not `_Noreturn`. A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
@@ -66,7 +71,7 @@ slice: an unused declaration from a header (`printf`, say) is ignored.
 
 namespace VerifiedCC.Frontend.Slice1
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 
 /-! ## Diagnostics -/
 
@@ -117,7 +122,7 @@ def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
   | .short => "short" | .ushort => "unsigned short" | .int => "int" | .uint => "unsigned int"
   | .long => "long" | .ulong => "unsigned long" | .llong => "long long"
-  | .ullong => "unsigned long long"
+  | .ullong => "unsigned long long" | .int128 => "__int128" | .uint128 => "unsigned __int128"
 
 def Quals.show (q : Quals) : String :=
   (if q.const then "const " else "") ++ (if q.volatile then "volatile " else "") ++
