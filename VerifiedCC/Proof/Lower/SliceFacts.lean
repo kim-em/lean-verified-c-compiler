@@ -22,7 +22,11 @@ of the first slice the step lemmas take:
 * `RetsOK`: a lowered function returns no function pointer
   (`Lower.func` rejects one, `retFnPtr`);
 * `ObjsPos`: every definition's parameters and locals are objects of
-  the slice (`Slice1.checkLocal`), of positive sizes (`object_size`).
+  the slice (`Slice1.checkLocal`), of positive sizes (`object_size`);
+* `SliceFacts.init` (`objPos_init`): the startup memory's objects have
+  positive sizes: the units' (`Typed1`), the environment's (`InitMem`).
+
+`sliceFacts` is the full `SliceFacts`.
 
 The facts of a definition come from `Slice1.check` (which `lower`
 decides, `SliceFactsCheck.lean`), `Typed1` (which `lower` checks), and
@@ -313,11 +317,59 @@ theorem sliceFacts_setting {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     exact (defSlice hl hP hmem hb).objs
 
-/-- `SliceFacts`, given the positive sizes of the startup memory's
-objects (see `docs/` and lane A15's report: not implied by `InitMem`). -/
-theorem sliceFacts_of_init
-    (hi : ∀ {ps m₀}, (∀ p ∈ ps, Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p) → C.InitMem (srcL ps) m₀ →
-      CStep.ObjPos m₀) : SliceFacts :=
-  ⟨fun hl _ => sliceFacts_setting hl, hi⟩
+/-! ### The startup memory -/
+
+theorem unitsOf_mem {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, P) ∈ L.unitsOf s) : P ∈ L.units := by
+  unfold C.Linked.unitsOf at h
+  split at h
+  · split at h
+    · rename_i hP
+      rw [List.mem_singleton] at h; cases h
+      exact List.mem_of_getElem? hP
+    · cases h
+  · obtain ⟨⟨P', u'⟩, hm, he⟩ := List.mem_map.1 h
+    cases he
+    exact fst_mem_of_mem_zipIdx hm
+
+/-- A global object a unit defines has a positive size (`Typed1`). -/
+theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p) {s : C.Sym}
+    {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
+    (hn : C.sizeOf Target.x86_64_linux g.type.ty = some n) : 0 < n := by
+  unfold C.Linked.objDefs at hd
+  have hd := (List.mem_filter.1 hd).1
+  unfold C.Linked.objDecls at hd
+  obtain ⟨⟨u', P⟩, hu, hg⟩ := List.mem_flatMap.1 hd
+  obtain ⟨g', hg', he⟩ := List.mem_map.1 hg
+  cases he
+  have hP : P ∈ ps := unitsOf_mem hu
+  have h := (ht P hP).1
+  simp only [Frontend.Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨sz, hsz, hpos⟩ := option_any (h.1.2 g (List.mem_filter.1 hg').1)
+  rw [hn] at hsz; cases hsz
+  exact of_decide_eq_true hpos
+
+/-- **The objects of a startup memory have positive sizes**: the units'
+(`Typed1`), the environment's external objects and its own static
+storage (`InitMem`, C17 6.2.6.1p2). -/
+theorem objPos_init {ps : List Program} {m₀ : C.Mem} (ht : ∀ p ∈ ps, Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p)
+    (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
+  intro b blk hb _ hob
+  by_cases hs : b < (srcL ps).syms.length
+  · obtain ⟨blk', hb', hib, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem hs)
+    rw [hb] at hb'; cases hb'
+    cases hib with
+    | fnUnit _ hk => simp [C.Block.isObject, hk] at hob
+    | fnEnv _ _ hk => simp [C.Block.isObject, hk] at hob
+    | objUnit hd hsz _ hsize => rw [hsize]; exact objDef_pos ht (by rw [hd]; exact List.mem_singleton_self _) hsz
+    | objEnv _ _ _ _ _ _ _ _ hpos => exact hpos
+  · by_cases hn : b < m₀.next
+    · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hs) hn
+      rw [hb] at hb'; cases hb'
+      exact hst.2.2.2.2.2
+    · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+
+/-- **The facts of the first slice.** -/
+theorem sliceFacts : SliceFacts :=
+  ⟨fun hl _ => sliceFacts_setting hl, fun ht hm => objPos_init ht hm⟩
 
 end VerifiedCC.Proof.Lower
