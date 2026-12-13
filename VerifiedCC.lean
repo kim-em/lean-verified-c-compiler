@@ -122,9 +122,12 @@ import VerifiedCC.Proof.Lower.Rel
 import VerifiedCC.Proof.Lower.SimEnv
 import VerifiedCC.Proof.Lower.SimRet
 import VerifiedCC.Proof.Lower.ExprFacts
+import VerifiedCC.Proof.Lower.TInv
+import VerifiedCC.Proof.Lower.ExprMatch
+import VerifiedCC.Proof.Lower.ExprSteps
+import VerifiedCC.Proof.Lower.ExprPtr
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
-import VerifiedCC.Proof.Lower.TInv
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
