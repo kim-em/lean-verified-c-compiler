@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MatchCont
+import VerifiedCC.Proof.Lower.CodeFunc
+import VerifiedCC.Proof.Lower.Syms
 
 /-!
 # The match relation, slots; step lemma: entering a block
@@ -146,5 +148,82 @@ theorem block_step {us : List Lc.Unit} {E : C.EnvSpec} {log log' : List C.Event}
     rintro ⟨a₁, m', bs, hal⟩
     obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal hok hxs
     exact hno ⟨σ', m', bs, h'⟩
+
+/-! ### The slot declarations of a lowered function -/
+
+theorem findIdx?_find? {α : Type} {p : α → Bool} :
+    ∀ {l : List α} {i : Nat} {a : α}, l.findIdx? p = some i → l.find? p = some a → l[i]? = some a
+  | [], _, _, h, _ => by simp at h
+  | b :: l, i, a, h₁, h₂ => by
+    rw [List.findIdx?_cons] at h₁
+    rw [List.find?_cons] at h₂
+    by_cases hb : p b
+    · simp [hb] at h₁ h₂; subst h₁; subst h₂; rfl
+    · simp only [hb] at h₁ h₂
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at h₁ h₂
+      obtain ⟨j, hj, rfl⟩ := h₁
+      simpa using findIdx?_find? hj h₂
+
+theorem findIdx?_getElem {α : Type} {p : α → Bool} :
+    ∀ {l : List α} {i : Nat}, l.findIdx? p = some i → ∃ a, l[i]? = some a ∧ p a = true
+  | [], _, h => by simp at h
+  | b :: l, i, h => by
+    rw [List.findIdx?_cons] at h
+    by_cases hb : p b
+    · simp [hb] at h; subst h; exact ⟨b, rfl, hb⟩
+    · simp only [hb, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at h
+      obtain ⟨j, hj, rfl⟩ := h
+      simpa using findIdx?_getElem hj
+
+theorem zipIdx_slotDecl {T : Target} {g : LocalVar × Nat → Except CompileError SlotDecl}
+    (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.sizeOf T v.type.ty = some d.size ∧ d.align = v.align) :
+    ∀ {l : List LocalVar} {j : Nat} {ds : List SlotDecl}, Pw (fun p d => g p = .ok d) (l.zipIdx j) ds →
+    ∀ {i : Nat} {lv : LocalVar}, l[i]? = some lv →
+      ∃ d, slotDecl ds (j + i) = some d ∧ C.sizeOf T lv.type.ty = some d.size ∧ d.align = lv.align
+  | [], _, _, _, _, _, h => by simp at h
+  | v :: l, j, ds, hp, i, lv, h => by
+    rw [List.zipIdx_cons] at hp
+    cases hp with
+    | @cons _ d _ ds' hd hp =>
+      obtain ⟨hid, hsz, hal⟩ := hg _ _ _ hd
+      cases i with
+      | zero =>
+        simp at h; subst h
+        exact ⟨d, by simp [slotDecl, hid], hsz, hal⟩
+      | succ i =>
+        simp at h
+        obtain ⟨d', hd', h₁, h₂⟩ := zipIdx_slotDecl hg hp h
+        refine ⟨d', ?_, h₁, h₂⟩
+        have : ¬ (d.id == j + (i + 1)) = true := by simp [hid]
+        simp only [slotDecl, List.find?_cons, this] at hd' ⊢
+        rw [show j + (i + 1) = j + 1 + i by omega]; exact hd'
+
+/-- **The slot declarations of a lowered function** describe the C
+function's objects, when none is `const` (the slice). -/
+theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    (h : func T P f body = .ok fn) (hc : ∀ lv ∈ funcVars body, C.constObj lv.type = false)
+    {a : C.Act} (ha : a.body = body) :
+    SlotsOK T (funcCtx T P body).E.slotOf fn.slots a := by
+  obtain ⟨-, -, hs, -⟩ := func_inv h
+  have hp := forall₂_of_mapM hs
+  refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩
+  · obtain ⟨u, hu, hux⟩ := findIdx?_getElem hx
+    obtain ⟨u', hu', huy⟩ := findIdx?_getElem hy
+    rw [hu] at hu'; cases hu'
+    simp only [beq_iff_eq] at hux huy
+    rw [← hux, ← huy]
+  · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
+      rw [← ha]; exact hlv
+    have hi := findIdx?_find? hx hlv'
+    obtain ⟨d, hd, hsz, hal⟩ := zipIdx_slotDecl (T := T) (fun v i d hd => by
+      simp only [bind, Except.bind] at hd
+      split at hd
+      · cases hd
+      · rename_i size hsize
+        cases hd
+        exact ⟨rfl, liftOpt_ok hsize, rfl⟩) hp hi
+    rw [Nat.zero_add] at hd
+    refine ⟨d, hd, hsz, hal, ?_⟩
+    simp [C.localKind, hc lv (List.mem_of_find?_eq_some hlv')]
 
 end VerifiedCC.Proof.Lower
