@@ -142,6 +142,7 @@ import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
 import VerifiedCC.Proof.Emit.SimBr
+import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Select.Temps
 import VerifiedCC.Proof.Select.Args
