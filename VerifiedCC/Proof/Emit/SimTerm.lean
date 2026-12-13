@@ -185,4 +185,346 @@ theorem ev_of_seqJump {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ �
 
 end Runs
 
+/-! ## Facts about functions, frames and the frames below -/
+
+/-- `Func.block` (`find?`) and the parameter lookup of emission
+(`List.lookup`) agree. -/
+theorem block_lookup : ∀ (bl : List (IR.Label × Mx.Block)) (l : IR.Label) (b : Mx.Block),
+    (bl.find? (·.1 == l)).map (·.2) = some b → bl.lookup l = some b
+  | [], _, _, h => by simp at h
+  | (l', b') :: bl, l, b, h => by
+    by_cases hl : l' = l
+    · subst hl
+      simp only [List.find?_cons, beq_self_eq_true, Option.map_some, Option.some.injEq] at h
+      subst h; simp
+    · have hl' : (l' == l) = false := by simp [hl]
+      have hl'' : (l == l') = false := by simp [Ne.symm hl]
+      simp only [List.find?_cons, hl'] at h
+      simp only [List.lookup, hl'']
+      exact block_lookup bl l b h
+
+theorem block_mem : ∀ {bl : List (IR.Label × Mx.Block)} {l : IR.Label} {b : Mx.Block},
+    (bl.find? (·.1 == l)).map (·.2) = some b → (l, b) ∈ bl
+  | [], _, _, h => by simp at h
+  | (l', b') :: bl, l, b, h => by
+    by_cases hl : l' = l
+    · subst hl
+      simp only [List.find?_cons, beq_self_eq_true, Option.map_some, Option.some.injEq] at h
+      subst h; simp
+    · have hl' : (l' == l) = false := by simp [hl]
+      simp only [List.find?_cons, hl'] at h
+      exact List.mem_cons_of_mem _ (block_mem h)
+
+theorem vreg_of_term {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : (l, b) ∈ f.blocks) {v : Mx.VReg}
+    (hv : v ∈ b.term.vregs) : v ∈ f.vregs := by
+  simp only [Mx.Func.vregs, List.mem_append, List.mem_flatMap]
+  exact .inr ⟨(l, b), hb, by simp [Mx.Block.vregs, hv]⟩
+
+theorem vreg_of_param {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : (l, b) ∈ f.blocks) {v : Mx.VReg}
+    (hv : v ∈ b.params) : v ∈ f.vregs := by
+  simp only [Mx.Func.vregs, List.mem_append, List.mem_flatMap]
+  exact .inr ⟨(l, b), hb, by simp [Mx.Block.vregs, hv]⟩
+
+/-- The function number of an activation of a function of its unit. -/
+theorem fidx_at {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = some un) (hf : a.fn ∈ un.funcs) :
+    un.funcs[fidx E a]? = some a.fn := by
+  have hlt := List.idxOf_lt_length_of_mem hf
+  have : fidx E a = un.funcs.idxOf a.fn := by simp [fidx, hu]
+  rw [this, List.getElem?_eq_getElem hlt, List.getElem_idxOf hlt]
+
+/-- The bytes of the frame below its spill area's top are reserved: they
+are no slot's (the slots lie above, `spill_disjoint_slot`). -/
+theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h1 : a.sp ≤ x)
+    (h2 : x + (fctx a).fr.spillBase < a.base) : a.reserved x = true := by
+  unfold Mx.Act.reserved
+  have hx : x < a.base := by omega
+  simp only [decide_eq_true h1, decide_eq_true hx, Bool.true_and, Bool.not_eq_true']
+  unfold Mx.Act.inSlot
+  rw [List.any_eq_false]
+  intro d _
+  rw [hok.2.1]
+  simp only [frameOf]
+  split
+  · next o ho =>
+    have := spill_disjoint_slot (k := 0) ho
+    simp only [fctx] at h2
+    simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Bool.not_eq_true, decide_eq_false_iff_not]
+    intro h3; omega
+  · simp
+
+/-- `Rest` does not read the activation's registers. -/
+theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρc : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (ρ : Mx.Regs) (h : Rest E M a ρc stk ctl) : Rest E M { a with regs := ρ } ρc stk ctl := by
+  cases h with
+  | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
+  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+
+/-- The innermost call in below a running activation returns to foreign
+code. -/
+theorem Rest.envForeign {E : ECtx} {M : DataMem} :
+    ∀ {a : Mx.Act} {ρc : Reg64 → BitVec 64} {stk : List Mx.Frame} {ctl : List Open.Ctl},
+      Rest E M a ρc stk ctl → EnvForeign E.I ctl
+  | _, _, _, _, .internal _ _ _ _ _ _ hr => Rest.envForeign hr
+  | _, _, _, _, .env _ _ _ _ _ _ _ hfr _ _ => fun _ _ _ _ he => by cases he; exact hfr
+
+/-- Every directive is an instruction. -/
+def AllI (c : Code) : Prop := ∀ d ∈ c, ∃ i, d = Kraken.Directive.instr i
+
+theorem AllI.append {a b : Code} (ha : AllI a) (hb : AllI b) : AllI (a ++ b) := by
+  unfold AllI; intro d hd; rcases List.mem_append.mp hd with h | h
+  · exact ha d h
+  · exact hb d h
+
+theorem allI_ldRsp (R : Reg64) (n : Nat) : AllI (ldRsp R n) := by
+  unfold AllI; intro d hd; unfold ldRsp at hd
+  split at hd
+  · simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
+  · simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
+
+theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
+  unfold AllI; intro d hd; unfold stRsp at hd
+  split at hd
+  · simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
+  · simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
+
+theorem allI_ldV (c : FCtx) (R : Reg64) (v : Mx.VReg) : AllI (c.ldV R v) := by
+  unfold FCtx.ldV; split
+  · unfold AllI; intro d hd; simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
+  · exact allI_ldRsp _ _
+
+theorem allI_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : AllI (c.stV v R) := by
+  unfold FCtx.stV; split
+  · unfold AllI; intro d hd; simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
+  · exact allI_stRsp _ _
+
+theorem allI_flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ l, AllI (f x)) : AllI (l.flatMap f) := by
+  unfold AllI; intro d hd
+  obtain ⟨x, hx, hd⟩ := List.mem_flatMap.mp hd
+  exact h x hx d hd
+
+theorem allI_edgeMoves (c : SCtx) (e : Mx.Edge) : AllI (c.edgeMoves e) := by
+  unfold SCtx.edgeMoves
+  exact (allI_flatMap fun _ _ => (allI_ldV _ _ _).append (allI_stRsp _ _)).append
+    (allI_flatMap fun _ _ => (allI_ldRsp _ _).append (allI_stV _ _ _))
+
+theorem allI_edgePre (c : SCtx) (e : Mx.Edge) (l : Kraken.Label) :
+    AllI (c.edgeMoves e ++ [leaLabel .r11 l]) :=
+  (allI_edgeMoves c e).append (by unfold AllI; intro d hd; simp only [List.mem_singleton] at hd; subst hd
+                                  exact ⟨_, rfl⟩)
+
+/-- Placed runnable code of instructions spans executable memory. -/
+theorem spans_of_allI {I : Open.Image} {ctl : List Open.Ctl} (hG : ExeGood I.base) {c : Code} (hc : AllI c)
+    {j : Nat} (hP : PlacedAt I.base j (sized c)) (hR : ORunnable I ctl j (sized c)) :
+    Spans I.base (I.base.exe.addrOf j) (sized c) := by
+  refine spans_of_placed (sized c) j hP hR fun x hx => ?_
+  obtain ⟨m, hm⟩ := List.mem_iff_getElem?.mp hx
+  have hml : m < (sized c).length := by
+    rcases Nat.lt_or_ge m (sized c).length with h | h
+    · exact h
+    · rw [List.getElem?_eq_none h] at hm; cases hm
+  have hpr : I.base.exe.program[j + m]? = some x := by rw [hP m hml, hm]
+  obtain ⟨d, hd, rfl⟩ : ∃ d ∈ c, x = ⟨d, dirSize d⟩ := by
+    simp only [sized, List.mem_map] at hx; obtain ⟨d, hd, e⟩ := hx; exact ⟨d, hd, e.symm⟩
+  obtain ⟨i, hi⟩ := hc d hd
+  exact hG.instrSized _ (List.mem_of_getElem? hpr) i hi
+
+/-! ## The invariants the terminators' obligations assume -/
+
+/-- What the `jmp` obligation assumes beyond `Placed`: the edges of every
+block reach a block of the function with as many distinct parameters as
+the edge has arguments (`Mx.Ok`'s); every block's label resolves to its
+first body position (the link's label placement); and every running
+matched activation's frame is mapped and writable from its stack pointer,
+below its base (the frames lie in the stack). -/
+structure TermInv (E : ECtx) : Prop where
+  edges : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (e : Mx.Edge),
+    E.P[u]? = some un → f ∈ un.funcs → f.block l = some b → e ∈ b.term.edges →
+    ∃ b', f.block e.target = some b' ∧ b'.params.length = e.args.length ∧ b'.params.Nodup
+  labels : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block),
+    E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
+    E.I.base.exe.labels.label? (blockLabel (E.opts u) fi l) = some (E.addr (E.pl.body u fi l 0))
+  frame : ∀ (s : MachineState) (ctl : List Open.Ctl) (h : Open.Heap) (a : Mx.Act) (code : List Mx.Instr)
+    (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem),
+    Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
+    FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
+
+/-! ## `jmp` -/
+
+/-- **`jmp` at the terminator's body position**: the edge's moves and the
+jump run to the target block's first body position, matching the
+source's `jmp` step. -/
+theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState} {ctl : List Open.Ctl}
+    {h : Open.Heap} {a : Mx.Act} {e : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label}
+    {b : Mx.Block} (hdf : s.data.df = false)
+    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hterm : b.term = .jmp e)
+    (hbody : BodyAt E s a l b.body.length stk ctl) :
+    SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
+  have hmatch : Match E (.run s ctl h) (.run a [] (.jmp e) stk m) :=
+    ⟨hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
+  obtain ⟨hpc, hsp, hhomes, hrest⟩ := hbody
+  have hok := hrest.frameOK
+  obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
+  have hf := fidx_at hu hfm
+  have henv := hrest.envForeign
+  obtain ⟨hFr, hbase⟩ := hI.frame s ctl h a [] (.jmp e) stk m hmatch hsp
+  have he : e ∈ b.term.edges := by rw [hterm]; simp [Mx.Term.edges]
+  obtain ⟨b', hb', hlen, hnd⟩ := hI.edges a.unit un a.fn l b e hu hfm hb he
+  have hbm := block_mem hb
+  have hbm' := block_mem hb'
+  -- the code at the terminator's body position
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv b.body.length
+  generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
+  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
+  have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
+  have hcpar : c.params e.target = b'.params := by
+    rw [← hcdef]; simp only [ectxOf, sctxOf, block_lookup _ _ _ hb']; rfl
+  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm] at hpl hrun
+  have hterm' : (c.term (2 * (blocksBefore l a.fn.blocks).length) (.jmp e)).1 =
+      (c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)]) ++ [jmpR .r11] := by
+    rw [← edge_eq]; rfl
+  rw [hterm', sized_append, sized_append] at hpl hrun
+  have hplj := hpl.append.1
+  have hrunj := hrun.append.1
+  generalize hXdef : c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)] = X at hplj hrunj
+  have hXI : AllI X := hXdef ▸ allI_edgePre c e _
+  generalize hj : E.pl.body a.unit (fidx E a) l b.body.length = j at hpc hplj hrunj
+  have hS : Spans E.I.base (E.I.base.exe.addrOf j) (sized X) :=
+    spans_of_allI hP.good hXI hplj.append.1 hrunj.append.1
+  obtain ⟨c0, rest, hX⟩ : ∃ c0 rest, sized X = c0 :: rest := by
+    cases hx : sized X with
+    | nil => rw [← hXdef] at hx; simp [sized] at hx
+    | cons c0 rest => exact ⟨c0, rest, rfl⟩
+  have hi0 : ∃ i0, c0.directive = .instr i0 := by
+    have : c0 ∈ sized X := by rw [hX]; exact List.mem_cons_self ..
+    simp only [sized, List.mem_map] at this
+    obtain ⟨d, hd, rfl⟩ := this
+    obtain ⟨i0, hi0⟩ := hXI d hd
+    exact ⟨i0, hi0⟩
+  obtain ⟨i0, hi0⟩ := hi0
+  have hjmp : (sized [jmpR .r11]) = [⟨jmpR .r11, dirSize (jmpR .r11)⟩] := rfl
+  rw [hjmp] at hplj hrunj
+  obtain ⟨hkj, hcj⟩ := jump_at (i := _) hP.good rfl hplj hrunj
+  rw [hX] at hplj hrunj hS hkj hcj
+  have hlenX : j + (c0 :: rest).length = j + 1 + rest.length := by simp; omega
+  rw [hlenX] at hkj hcj
+  have hjex : E.I.base.canExec ⟨E.I.base.exe.addrOf (j + 1 + rest.length),
+      E.I.base.exe.addrOf (j + 1 + rest.length) + .ofNat (dirSize (jmpR .r11))⟩ := by
+    have := hkj.at_.exec
+    rwa [← addrOf_succ_eq hcj] at this
+  -- the source's step
+  let xs := e.args.map a.regs
+  let ρ := Mx.assignParams a.regs b'.params.reverse xs.reverse
+  have htake : Mx.takeEdge a e = some (ρ, b') := by
+    unfold Mx.takeEdge; rw [hb']; simp [hlen, ρ, xs]
+  have hstep : Plus E.src (.run a [] (.jmp e) stk m) [] (.run { a with regs := ρ } b'.body b'.term stk m) := by
+    have := Plus.step (L := E.src) (l := none) (show E.src.step _ none _ from Mx.Step.jmp (stk := stk) (m := m) htake) (Star.refl _)
+    simpa using this
+  -- the edge's sequence
+  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hlenz : ((c.params e.target).zip e.args).length = e.args.length := by
+    rw [hcpar, List.length_zip, hlen, Nat.min_self]
+  have hmemz : ∀ q ∈ (c.params e.target).zip e.args, q.1 ∈ b'.params ∧ q.2 ∈ e.args := by
+    intro q hq; obtain ⟨q1, q2⟩ := q; rw [hcpar] at hq; exact List.of_mem_zip hq
+  have hargv : ∀ v ∈ e.args, v ∈ a.fn.vregs := fun v hv =>
+    vreg_of_term hbm (by rw [hterm]; exact hv)
+  have hparv : ∀ v ∈ b'.params, v ∈ a.fn.vregs := fun v hv => vreg_of_param hbm' hv
+  have hw := seq_edge (I := E.I.base) (F := fun _ => False) (c := c) (e := e) (xs := xs)
+    (P0 := E.I.base.exe.addrOf (j + 1 + rest.length))
+    (J := fun t => ∃ d, EdgePost c.toFCtx s.data d ((c.params e.target).zip e.args) xs ∧
+      t = ⟨{ d with regs := d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target)).toBitVec },
+        @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target)⟩)
+    (by rw [← hXdef] at hX; rw [hX]; exact hS) hjex
+    (by simp [xs, hlenz])
+    (fun i hi hi' => by
+      rw [List.getElem_zip]
+      simp only [xs, List.getElem_map]
+      rw [hcfr, homeVal_iff, hsp]
+      exact hhomes _ (hargv _ (List.getElem_mem _)))
+    (fun q hq => ⟨homeAbove_of_safe (c := c.toFCtx) (f := a.fn) (by rw [hcfr]; rfl) (by rw [hcfr]; exact hsafe)
+        (hparv _ (hmemz q hq).1),
+      homeAbove_of_safe (c := c.toFCtx) (f := a.fn) (by rw [hcfr]; rfl) (by rw [hcfr]; exact hsafe)
+        (hargv _ (hmemz q hq).2)⟩)
+    (by
+      have := locs_nodup (spillAll_valid a.fn) ((c.params e.target).zip e.args)
+        (by rw [hcpar, List.map_fst_zip (by omega)]; exact hnd) (fun q hq => hparv _ (hmemz q hq).1)
+      rw [hcfr]; exact this)
+    (by rw [hcfr]; exact edge_fits (c := fctx a) (f := a.fn) rfl hbm he (c.params e.target))
+    (by rw [hcfr]; exact hFr)
+    (fun d hd => ⟨d, hd, rfl⟩)
+  rw [← hXdef] at hX
+  rw [hX] at hw
+  refine Or.inr (ev_of_seqJump hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
+    (by rw [hpc]; rfl) hw ?_)
+  rintro t ⟨d, hd, rfl⟩
+  refine ⟨_, hstep, ?_⟩
+  rw [hcfr] at hd
+  obtain ⟨hd1, hd2, hd3, hd4, hd5, hd6⟩ := hd
+  have hfrr : (fctx a).fr = Frame.ofFunc a.fn (spillAll a.fn) := rfl
+  have L := ofFunc_layout a.fn (spillAll a.fn)
+  have hsz : a.frame.size = (fctx a).fr.size := by rw [hfr, frameOf_size]; rfl
+  have hspd : a.sp = a.base - a.frame.size := rfl
+  have hfits := edge_fits (c := fctx a) (f := a.fn) rfl hbm he (c.params e.target)
+  rw [hlenz] at hfits
+  have hsb8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) 0
+  rw [hsp] at hd4
+  have hkeep : ∀ x, ¬ (a.sp ≤ x ∧ x + (fctx a).fr.spillBase < a.base) → byte d.dmem x = byte s.data.dmem x := by
+    intro x hx
+    apply hd4
+    · rw [hlenz]; rw [hfrr] at hx hfits hsz ⊢; rw [L.edgeBase] at hfits ⊢; omega
+    · intro q hq k hk
+      have hq1 := hparv _ (hmemz q hq).1
+      have hk' := spill_lt (a := spillAll a.fn) hq1 hk
+      have := spill_in hk'
+      rw [hfrr] at hx hsz ⊢; rw [spillOff_eq]; omega
+  have hMA' : MemAgree E h (fun x => ({ a with regs := ρ } : Mx.Act).reserved x || Mx.stkReserved stk x)
+      d.dmem m := by
+    intro x hx hpriv
+    have hr : a.reserved x = false := by
+      simp only [Bool.or_eq_false_iff] at hx; exact hx.1
+    rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
+    exact hMA x hx hpriv
+  have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
+  refine ⟨hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
+  · show @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target) = _
+    rw [hco, hcfi]
+    exact Kraken.Labels.label!_of_label? (hI.labels _ _ _ _ _ _ hu hf hb')
+  · show ((d.regs.set64 .r11 _).get64 .rsp).toNat = a.sp
+    rw [get64_set64_other _ (show Reg64.rsp ≠ Reg64.r11 by decide), hd2]; exact hsp
+  · intro v hv
+    apply homeIn_regs (ρ := d.regs.get64)
+    show HomeIn (fctx a) d.regs.get64 d.dmem a.sp v (ρ v)
+    have key : HomeVal (fctx a) d v (ρ v) := by
+      by_cases hvp : v ∈ b'.params
+      · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hvp
+        have hxi : i < xs.length := by simp [xs]; omega
+        show HomeVal _ _ _ (Mx.assignParams a.regs b'.params.reverse xs.reverse _)
+        rw [hpr.1 i hi hxi]
+        have := hd6 i (by rw [hlenz]; omega) hxi
+        simpa [List.getElem_zip, hcpar] using this
+      · show HomeVal _ _ _ (Mx.assignParams a.regs b'.params.reverse xs.reverse _)
+        rw [hpr.2 v hvp]
+        refine hd5 v (a.regs v)
+          (homeAbove_of_safe (c := fctx a) (f := a.fn) rfl hsafe hv) (fun q hq heq => ?_)
+          (by rw [homeVal_iff, hsp]; exact hhomes v hv)
+        have hq1 := (hmemz q hq).1
+        rcases v with ⟨vid⟩
+        rcases q with ⟨⟨qid⟩, q2⟩
+        simp [fctx, spillAll] at heq
+        subst heq
+        exact hvp hq1
+    rw [homeVal_iff, hd2, hsp] at key; exact key
+  · rw [callerView_eq]
+    apply Rest.withRegs ρ
+    rw [callerView_eq] at hrest
+    refine hrest.congr (fun y hy => hkeep y (by rw [hfrr]; omega)) (fun r hr => ?_)
+    have hns := allocatable_not_scratch hr
+    simp only [scratch, List.mem_cons, List.not_mem_nil, or_false, not_or] at hns
+    show (d.regs.set64 .r11 _).get64 r = _
+    rw [get64_set64_other _ hns.2.2.2.2.1]
+    exact hd3 r hns.1 hns.2.2.2.2.1 (fun q _ => by simp [fctx, spillAll])
+
 end VerifiedCC.Proof.Emit
