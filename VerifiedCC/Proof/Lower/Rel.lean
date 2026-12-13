@@ -26,9 +26,9 @@ target's stuttering steps decrease):
 
 * statements (`StR`): the C statement is lowered (`LowS`) to code that
   the `Lc` state runs (`cfg`), then the lowered C continuation (`LowK`);
-  or the `Lc` code has already left the `block` around a loop's body
-  that C has just ended (`StR.ahead`, after `loopWhile_skipBlock` and
-  `continue_step`); or C runs the remaining initialisation steps of an
+  or the `Lc` code has already left the `block` around the body of a
+  `while` that C has just ended (`StR.ahead`, after
+  `loopWhile_skipBlock`); or C runs the remaining initialisation steps of an
   object, in the slot whose instance is its block (`StR.init`), possibly
   with the lowered stores of a zero initialisation C has already made
   still to run (`StR.zero`, `ZeroRun`: the memories differ until they
@@ -88,10 +88,10 @@ inductive StR (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Ast.Stmt → C.Cont �
   /-- `S` in `K` runs the lowering of `s`, then the lowered `k`. -/
   | run {s k m n S₀ n' L B S K m'} : LowS X s n S₀ n' → LowK X k L B → cfg S K = (flatS S₀ ++ L, B) →
       MemEq m m' → StR G ρ X s k m S K m'
-  /-- C has ended a loop's body; `Lc` has left the `block` around it
-  (`K₀`, `loopWhile_skipBlock`, `continue_step`). -/
-  | ahead {k m K₀ S K m'} : LowK X k [] (.block K₀) → cfg S K = kflat K₀ → MemEq m m' →
-      StR G ρ X .null k m S K m'
+  /-- C has ended a `while` loop's body; `Lc` has left the `block` around
+  it (`K₀`, `loopWhile_skipBlock`). -/
+  | ahead {c body k m K₀ S K m'} : LowK X (.loopWhile c body k) [] (.block K₀) → cfg S K = kflat K₀ →
+      MemEq m m' → StR G ρ X .null (.loopWhile c body k) m S K m'
   /-- The remaining initialisation steps of the object of slot `s`, whose
   current instance is `b`, then the continuation. -/
   | init {b ty steps k m s n sts n₁ L B S K m'} : G.slot s = some b → LowIs X s ty steps n sts n₁ →
