@@ -839,4 +839,68 @@ theorem funcAt_dir {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi 
     show _ ≤ p.base + sizeOf p.dirs
     omega
 
+/-! ## What the link does not give (yet) -/
+
+/-- **The facts about the link `placed_ctxOf` assumes**, each true of the
+real link (lanes F and G3 to discharge them). -/
+structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+    (L : Link.Linked) : Prop where
+  /-- Every section of each object is placed (`Obj.component` drops
+  sections without a base): the driver gives one base per section. -/
+  cover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length
+  /-- The functions of the units have distinct labels (`FuncLabelsDistinct`:
+  from the link's `duplicateLabel` check). -/
+  funcLabels : FuncLabelsDistinct os ms
+  /-- Every instruction of the linked program has a size (the encoder
+  encodes every emitted instruction; `instrSize` is `0` on failure). -/
+  instrSized : ∀ p ∈ L.pieces, ∀ d ∈ p.dirs, ∀ i, d.directive = .instr i → 0 < d.size
+  /-- Every directive of size zero is inert: a label, empty data or a
+  zero-width word (foreign pieces: `wfErrors`' opacity; ours: `dirSize`). -/
+  zeroInert : ∀ p ∈ L.pieces, ∀ d ∈ p.dirs, d.size = 0 →
+    (∃ l, d.directive = .label l) ∨ (∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true) ∨
+      ∃ e, d.directive = .word 0 e
+
+theorem mem_layoutFrom : ∀ (ps : List Link.Piece) (pos : Nat) (c : Link.SDir), c ∈ Link.Linked.layoutFrom pos ps →
+    (∃ p ∈ ps, c ∈ p.dirs) ∨ 0 < c.size ∧ ∃ n, c = Link.blank n
+  | [], _, _, h => by simp [Link.Linked.layoutFrom] at h
+  | q :: qs, pos, c, h => by
+    simp only [Link.Linked.layoutFrom, List.mem_append] at h
+    rcases h with (h | h) | h
+    · split at h
+      · simp only [List.mem_singleton] at h; subst h
+        exact .inr ⟨by simp [Link.blank]; omega, _, rfl⟩
+      · cases h
+    · exact .inl ⟨q, List.mem_cons_self .., h⟩
+    · rcases mem_layoutFrom qs q.hi c h with ⟨p, hp, hc⟩ | h
+      · exact .inl ⟨p, List.mem_cons_of_mem _ hp, hc⟩
+      · exact .inr h
+
+theorem mem_exe {L : Link.Linked} {c : Link.SDir} (h : c ∈ L.exe.program) :
+    (∃ p ∈ L.pieces, c ∈ p.dirs) ∨ 0 < c.size ∧ ∃ n, c = Link.blank n := by
+  unfold Link.Linked.exe at h
+  split at h
+  · cases h
+  · next p ps hps => rw [hps]; exact mem_layoutFrom _ _ c h
+
+/-- **`ExeGood` of the linked image.** -/
+theorem exeGood {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)} {L : Link.Linked}
+    {st : Link.Linked.Stack} {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) (hg : LinkGaps os ms objs bases L) :
+    ExeGood (L.toImage st) where
+  ov := by
+    have := hld.loaded.extent
+    show (L.exe.program.map (·.size)).sum < 2 ^ 64
+    have : ((L.toImage st).exe.program.map (·.size)).sum ≤ 2 ^ 47 := by omega
+    exact Nat.lt_of_le_of_lt this (by decide)
+  inert := by
+    intro c hc hz
+    rcases mem_exe hc with ⟨p, hp, hcp⟩ | ⟨hpos, -⟩
+    · rcases hg.zeroInert p hp c hcp hz with ⟨l, hl⟩ | ⟨b, hb, he⟩ | ⟨e, he⟩ <;>
+        intro s pp next jmp <;> rw [‹c.directive = _›] <;> simp [Directive.interp, *]
+    · omega
+  instrSized := by
+    intro c hc i hi
+    rcases mem_exe hc with ⟨p, hp, hcp⟩ | ⟨hpos, -⟩
+    · exact hg.instrSized p hp c hcp i hi
+    · exact hpos
+
 end VerifiedCC.Proof.Emit
