@@ -809,11 +809,27 @@ def stagingPath (out : String) : IO String := do
   let staged := s!".{name}.lean-cc-{pid}.tmp"
   return if dir.isEmpty then staged else (System.FilePath.mk dir / staged).toString
 
+/-- `p` is a symbolic link itself (not followed). -/
+def isSymlink (p : String) : IO Bool := do
+  match ← (System.FilePath.symlinkMetadata p).toBaseIO with
+  | .ok m => pure (m.type == .symlink)
+  | .error _ => pure false
+
 /-- The path `p` stands for, for comparing two names of one file: its
-real path if it exists, else its directory's real path with its file
-name (a file not yet created). -/
+real path if it exists; for a dangling symbolic link (PR 21's seventh
+review), the file a write through it creates, every link of the chain
+followed (`readlink -m`), and a link whose chain cannot be resolved (a
+loop) is refused; else its directory's real path with its file name (a
+file not yet created). -/
 def canonicalPath (p : String) : IO String := do
   if ← System.FilePath.pathExists p then return (← IO.FS.realPath p).toString
+  if ← isSymlink p then
+    let out ← IO.Process.output { cmd := "readlink", args := #["-m", "--", p] }
+    let r := out.stdout.trimAscii.toString
+    -- A loop resolves to a link of it (`readlink -m` stops there).
+    if out.exitCode != 0 || r.isEmpty || (← isSymlink r) then
+      die s!"lean-cc: {p}: a symbolic link whose target cannot be resolved; refused, as it may name the output"
+    return r
   let fp := System.FilePath.mk p
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
@@ -821,10 +837,25 @@ def canonicalPath (p : String) : IO String := do
     return ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString
   return p
 
-/-- `a` and `b` name one file: the same canonical path
-(`canonicalPath`), or, both existing, the same device and inode. -/
+/-- The names `p` may stand for: `canonicalPath`, and, for a symbolic
+link, the link's own place too (its directory's real path with its file
+name), which a rename replaces (PR 21's seventh review). -/
+def pathNames (p : String) : IO (List String) := do
+  let c ← canonicalPath p
+  unless ← isSymlink p do return [c]
+  let fp := System.FilePath.mk p
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  if ← System.FilePath.pathExists dir then
+    return [c, ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString]
+  return [c, p]
+
+/-- `a` and `b` may name one file: a name in common (`pathNames`: a
+dangling symbolic link stands for the file a write through it creates;
+PR 21's seventh review), or, both existing, the same device and inode. -/
 def samePath (a b : String) : IO Bool := do
-  if (← canonicalPath a) == (← canonicalPath b) then return true
+  let nb ← pathNames b
+  if (← pathNames a).any nb.contains then return true
   if (← System.FilePath.pathExists a) && (← System.FilePath.pathExists b) then
     let ids ← fileIds #[a, b]
     return ids[0]? == ids[1]?

@@ -245,6 +245,18 @@ gcc -c -O1 -fno-pie "$r6/fmain.c" -o "$r6/fmain.o"
   || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$r6/err" && [ ! -e "$r6/fm" ] \
        && pass "freestanding: a main defined only by a foreign object is refused" \
        || fail "freestanding: foreign main: $(head -3 "$r6/err")"; }
+#     PR 21's seventh review: the startup's call must reach the checked
+#     main, not a foreign wrapper (-Wl,--wrap=main with __wrap_main).
+printf 'int main(void) { return 3; }\n' > "$r6/wm.c"
+printf '\t.text\n\t.globl __wrap_main\n\t.type __wrap_main, @function\n__wrap_main:\n\tmovl $42, %%eax\n\tret\n\t.size __wrap_main, .-__wrap_main\n\t.section .note.GNU-stack,"",@progbits\n' > "$r6/wrap.s"
+gcc -c "$r6/wrap.s" -o "$r6/wrap.o"
+"$cc" -nostdlib -fvcc-require-image-check "$r6/wm.c" "$r6/wrap.o" -Wl,--wrap=main -o "$r6/wm" 2>"$r6/err" \
+  && fail "freestanding: a startup calling __wrap_main (-Wl,--wrap=main) must be refused" \
+  || { grep -q "not the compiled main" "$r6/err" && [ ! -e "$r6/wm" ] && pass "freestanding: -Wl,--wrap=main (the startup calls a wrapper) is refused" \
+       || fail "freestanding: --wrap=main: $(head -3 "$r6/err")"; }
+"$cc" -nostdlib -fvcc-require-image-check "$r6/wm.c" "$r6/wrap.o" -o "$r6/wm" 2>"$r6/err" \
+  && { "$r6/wm"; [ $? -eq 3 ]; } && pass "freestanding: the startup calls the checked main (exit 3)" \
+  || fail "freestanding: wm.c with an unused wrapper: $(head -3 "$r6/err")"
 #     Every write of a staged build is compared with the output before
 #     anything runs: a dependency file or the time report at the output is
 #     refused, and the existing output is kept byte for byte.
@@ -255,6 +267,20 @@ for flags in "-MD -MF $r6/keep" "--time-report=$r6/keep"; do
   elif grep -q "aliasing the output" "$r6/err" && [ "$(cat "$r6/keep")" == old ]; then pass "delivery: '${flags%% *}' aliasing the output is refused, the output kept"
   else fail "delivery: '$flags' at the output: $(head -3 "$r6/err"); output now $(head -c 40 "$r6/keep")"; fi
 done
+#     PR 21's seventh review: an auxiliary output through a dangling
+#     symbolic link to the output (not yet created) is refused, and
+#     nothing is written at the output, even when the check fails.
+r7="$out/r7"; mkdir -p "$r7"
+for flags in "--time-report=$r7/timing" "-MD -MF $r7/timing"; do
+  rm -f "$r7/app" "$r7/timing"; ln -s app "$r7/timing"
+  # shellcheck disable=SC2086
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r7/app" 2>"$r7/err"; then fail "delivery: '$flags' through a dangling link to the output must be refused"
+  elif grep -q "aliasing the output" "$r7/err" && [ ! -e "$r7/app" ]; then pass "delivery: '${flags%%=*}' through a dangling symlink to the output is refused, nothing written there"
+  else fail "delivery: '$flags' through a dangling link: $(head -3 "$r7/err"); output $(ls -l "$r7/app" 2>&1)"; fi
+done
+rm -f "$r7/app" "$r7/timing"; ln -s other "$r7/timing"
+"$cc" "$fx/a.c" "$fx/b.c" -o "$r7/app" --time-report="$r7/timing" 2>"$r7/err" && [ -x "$r7/app" ] && [ -s "$r7/other" ] \
+  && pass "delivery: a time report through a dangling link elsewhere is written there" || fail "delivery: dangling time report elsewhere: $(head -3 "$r7/err")"
 #     The linker's outputs derived from its -o (the staging name) are
 #     refused for a checked link: a map in a directory, --dependency-file.
 mkdir -p "$r6/maps"

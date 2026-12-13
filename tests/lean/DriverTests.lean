@@ -9,6 +9,7 @@ import Driver.Build
 import Driver.CheckImage
 import Driver.CLinkCheck
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.Target.ImageTests
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -497,4 +498,61 @@ theorem staged_writes_named : True := by
   run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
     ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
     ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
+  trivial
+
+/-! PR 21's seventh review: the alias check of every auxiliary write
+resolves symbolic links, dangling ones included (`samePath`). -/
+
+/-- In a scratch directory, with no `app` yet: `t → app`, a chain
+`u → v → app`, `w → other`, a loop `l1 → l2 → l1`; whether each names
+`app` (`none`: refused). -/
+def danglingAliases : IO (List (Option Bool)) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    for (l, t) in [("t", "app"), ("u", "v"), ("v", "app"), ("w", "other"), ("l1", "l2"), ("l2", "l1")] do
+      discard <| IO.Process.output { cmd := "ln", args := #["-s", t, d ++ "/" ++ l] }
+    let app := d ++ "/app"
+    let q (p : String) : IO (Option Bool) := do
+      try some <$> samePath (d ++ "/" ++ p) app catch _ => pure none
+    return [← q "t", ← q "u", ← q "w", ← q "l1", ← (try some <$> samePath app (d ++ "/t") catch _ => pure none)]
+  finally
+    IO.FS.removeDirAll d
+
+theorem aliases_dangling : True := by
+  run_tac do expectEq (← danglingAliases) [some true, some true, some false, none, some true]
+  trivial
+
+/-! PR 21's seventh review: the freestanding startup's call reaches the
+checked `main` (`CheckImage.startCallProblemOf`), in the linking
+fixture's model (`LinkTests.fixtureL`, `main` at `0x401000`). -/
+
+/-- The driver's startup code at `0x405000`, its call's displacement
+`d` (to `main`: `0x401000 - 0x405005`), its tail `tail`, and the return
+label `__vcc_env_ret` at `ret`. -/
+def startFile (d : Nat := 2 ^ 32 - 0x4005) (tail : List Nat := CheckImage.startTail) (ret : Nat := 0x405005) :
+    VerifiedCC.Target.Elf.File :=
+  let bytes := [0xe8] ++ (List.range 4).map (fun i => (d / 256 ^ i % 256).toUInt8) ++ tail.map (·.toUInt8)
+  let sym (i : Nat) (n : String) (v : Nat) : VerifiedCC.Target.Elf.Symbol :=
+    { index := i, name := n, value := v, size := 0, bind := 1, type := 2, shndx := 1 }
+  { bytes := ⟨bytes.toArray⟩
+    header := { type := 2, entry := 0x405000, phoff := 0, shoff := 0, phnum := 0, shnum := 2, shstrndx := 0 }
+    segments := []
+    sections := [VerifiedCC.Target.ImageTests.sec0,
+      { VerifiedCC.Target.ImageTests.sec0 with index := 1, name := ".start", type := 1, flags := 6, addr := 0x405000, size := 15 }]
+    symbols := [{ sym 0 "" 0 with shndx := 0 }, sym 1 "_start" 0x405000, sym 2 "__vcc_env_ret" ret]
+    hasSymtab := true
+    relocs := [] }
+
+def startProblemOf (f : VerifiedCC.Target.Elf.File) : Option String :=
+  CheckImage.startCallProblemOf f VerifiedCC.Target.LinkTests.fixtureL "__vcc_env_ret"
+
+/-- The startup calling `main` passes; calling `0x401010` instead (a
+`--wrap=main` wrapper), with another tail, or with the return label
+elsewhere, is refused. -/
+theorem start_calls_main : True := by
+  run_tac expectEq (startProblemOf (startFile)) none
+  run_tac expectEq ((startProblemOf (startFile (d := 2 ^ 32 - 0x4005 + 0x10))).map (·.startsWith "the startup code calls 0x401010")) (some true)
+  run_tac expectEq ((startProblemOf (startFile (tail := [0x89, 0xc7, 0xc3]))).isSome) true
+  run_tac expectEq ((startProblemOf (startFile (ret := 0x405006))).isSome) true
   trivial

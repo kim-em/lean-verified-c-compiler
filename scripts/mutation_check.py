@@ -4407,6 +4407,39 @@ MUTATIONS += [
 ]
 
 
+# PR 21's seventh review (lane R7, driver): the alias check resolves
+# dangling symbolic links (and refuses a looping one).
+MUTATIONS += [
+    dict(id="r7-drv-dangling",
+         what="canonicalPath: a dangling symlink stands for its own name, not its target (a time report through it may write the output)",
+         file="Driver/Build.lean",
+         hunks=[('  if ← isSymlink p then\n    let out ← IO.Process.output { cmd := "readlink"',
+                 '  if false then\n    let out ← IO.Process.output { cmd := "readlink"')],
+         test=(DTESTS, "aliases_dangling")),
+    dict(id="r7-drv-symlink-loop",
+         what="canonicalPath: a looping symlink chain resolves to a link of it instead of being refused",
+         file="Driver/Build.lean",
+         hunks=[("    if out.exitCode != 0 || r.isEmpty || (← isSymlink r) then", "    if out.exitCode != 0 || r.isEmpty then")],
+         test=(DTESTS, "aliases_dangling")),
+]
+
+
+# PR 21's seventh review (lane R7, driver): the freestanding startup's
+# call reaches the compiled main.
+MUTATIONS += [
+    dict(id="r7-drv-start-dest",
+         what="startCallProblemOf: the startup's call may reach another address than the compiled main (--wrap=main)",
+         file="Driver/CheckImage.lean",
+         hunks=[("        if dest != m then\n", "        if false then\n")],
+         test=(DTESTS, "start_calls_main")),
+    dict(id="r7-drv-start-ret",
+         what="startCallProblemOf: the environment's return label need not be the startup call's return site",
+         file="Driver/CheckImage.lean",
+         hunks=[("    else if er.value != a + 5 then\n", "    else if false then\n")],
+         test=(DTESTS, "start_calls_main")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

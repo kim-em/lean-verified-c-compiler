@@ -368,7 +368,12 @@ a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
 `-save-temps` file, and the time report `--time-report=OUT`, which is
 written after the build whatever its outcome), which would change it
 outside the check: such a build is refused before anything runs, and an
-existing output is left as it was (PR 21's sixth review). The linker is
+existing output is left as it was (PR 21's sixth review). Two names are
+compared with their symbolic links resolved (`samePath`): a dangling
+link stands for the file a write through it would create, every link
+of its chain followed (`readlink -m`), and a link whose chain loops is
+refused; a link's own place counts too (PR 21's seventh review: a time
+report `timing -> app` before `app` exists is refused). The linker is
 run with the staging name as its `-o`, so the auxiliary outputs it
 derives from that name are refused for a checked link
 (`stagedLinkProblem`): a map named by a directory (`-Wl,-Map=DIR`, which
@@ -384,7 +389,13 @@ main()`) is accepted there, and it must be defined, with external
 linkage, by a C unit compiled in this invocation (`CLinkCheck.mainProblem`):
 a `main` only a foreign object defines (GCC's `int main(int argc, char
 **argv)`, or an object compiled earlier) is refused, as its signature is
-not checked (PR 21's sixth review); with the C
+not checked (PR 21's sixth review). After the image check, the startup
+code at `_start` must be the driver's (`call main`, then the exit), with
+`__vcc_env_ret` its return site, and its call must reach the compiled
+`main` of the image's model (`CheckImage.startCallProblemOf`): a
+`-Wl,--wrap=main` with a foreign `__wrap_main` is refused (PR 21's
+seventh review; a `-Wl,--defsym=main=...` already fails the image
+check); with the C
 library, glibc passes the arguments, but the theorems boot only `int
 main(void)` (`C.MainDef`) (PR 21's fifth review). `--check-image
 --c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the

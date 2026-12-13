@@ -766,7 +766,13 @@ not known to be ours there, so that link is not checked either;
 `lean-cc --check-image=FILE --c-unit=FILE.c...` checks such an image
 (tests/run.sh does, for the fixtures linked by `ld`). The startup code of
 a link is foreign (the environment's) and trusted to call `main` and end
-the process as the open semantics' environment does.
+the process as the open semantics' environment does. For a freestanding
+link the driver checks that much of its own startup in the linked image
+(PR 21's seventh review, `CheckImage.startCallProblemOf`): the code at
+`_start` is `Driver.startupAsm`'s, `__vcc_env_ret` is its return site,
+and its call reaches the compiled `main` of the checked model, so a
+`-Wl,--wrap=main` cannot make it call a foreign wrapper. glibc's startup
+(a link with the C library) is not checked this way.
 
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)

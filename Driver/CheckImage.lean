@@ -139,6 +139,65 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
     | .error e => ("", [s!"independent disassembler: {e}"])
   return err ++ (checkFile b lst units foreign envRet start iface).map toString
 
+/-- The bytes of the driver's startup code (`Driver.startupAsm`) after
+its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
+`movl $231, %eax` (`exit_group`), `syscall`, `hlt`. -/
+def startTail : List Nat := [0x89, 0xc7, 0xb8, 0xe7, 0, 0, 0, 0x0f, 0x05, 0xf4]
+
+/-- **The freestanding startup calls the checked `main`** (PR 21's seventh
+review): the image check treats the startup code as the environment's,
+so it does not see where its call resolves; a link with
+`-Wl,--wrap=main` and a foreign `__wrap_main` (or a `--defsym`) would
+make it call other code. In the image `b`, the startup symbol `start`'s
+code must be the driver's startup (`call`, then `startTail`), the
+environment's return label `envRet` its return site, and the call's
+destination the address of `main` in the model of the image with our
+`units` (`ImageCheck.model`, here `L`), inside a piece of ours. The
+reason it is not, if any. -/
+def startCallProblemOf (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Target.Link.Linked) (envRet : String)
+    (start : String := defaultStart) : Option String :=
+  open VerifiedCC.Target in
+  let globals (n : String) := f.definedSymbols.filter fun s => s.name == n && s.isGlobal
+  match globals start, f.definedSymbols.filter (·.name == envRet) with
+  | [st], [er] =>
+    let a := st.value
+    let tail := (List.range startTail.length).map fun i => f.readAddr (a + 5 + i) 1
+    if f.readAddr a 1 != some 0xe8 || tail != startTail.map some then
+      some s!"the startup symbol {start} is not the driver's startup code (call main, then exit with its result)"
+    else if er.value != a + 5 then
+      some s!"the environment's return label {envRet} is not the return site of {start}'s call"
+    else
+      let d := (f.readAddr (a + 1) 4).getD 0
+      let dest := (a + 5 + d + (if d < 2 ^ 31 then 0 else 2 ^ 64 - 2 ^ 32)) % 2 ^ 64
+      match L.addr "main" with
+      | some m =>
+        let m := m.toBitVec.toNat
+        if dest != m then
+          some s!"the startup code calls {Elf.hex dest}, not the compiled main at {Elf.hex m} (a --wrap=main or --defsym?)"
+        else if !(L.pieces.any fun p => !p.foreign && p.base ≤ m && m < p.hi) then
+          some "the startup code's main is not in a unit compiled here"
+        else none
+      | none => some "the model has no main"
+  | _, _ => some s!"the startup symbol {start} or the return label {envRet} is not one symbol of the image"
+
+/-- `startCallProblemOf` in the model of the image `b` with our `units`. -/
+def startCallProblem (b : ByteArray) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
+    (start : String := defaultStart) : Option String :=
+  open VerifiedCC.Target in
+  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => some s!"the image cannot be read: {e}"
+  | .ok (f, R) =>
+    match model f R units foreign envRet with
+    | .error _ => some "the image has no model of our units"
+    | .ok (_, L) => startCallProblemOf f L envRet start
+
+/-- `startCallProblem` of the linked file `path`. -/
+def checkStartCall (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (display : String) :
+    IO Unit := do
+  let b ← IO.FS.readBinFile path
+  if let some e := startCallProblem b units foreign (envRetFor b none (some defaultStart)) then
+    throw (IO.userError s!"lean-cc: {display}: {e}")
+
 /-- **The post-link step**: check the linked image `out` against the units
 the verified backend compiled for it (and, given their source interface
 `iface`, the fit of the foreign definitions of their declarations,
