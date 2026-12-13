@@ -63,6 +63,11 @@ inductive Event where
   `ops` (whether streams are flushed is implementation-defined,
   7.22.4.1p2: the contract says). -/
   | abort (ops : List EnvOp)
+  /-- During the innermost pending external call, the environment makes
+  the operations `ops` and keeps control: the call is still pending. So
+  a function that writes a byte and then computes for ever has the
+  byte in its trace (`Step.envStep`, then `Step.envIdle`). -/
+  | envStep (ops : List EnvOp)
   deriving DecidableEq, Repr
 
 namespace Mem
@@ -132,24 +137,29 @@ source semantics. It has two parts:
   (the library clause that makes it undefined is cited where the contract
   is defined, for example C11 7.22.3.3p2 for `free`);
 * `allowed`, the environment's obligation: which response it may give,
-  given the call's arguments and everything that has happened during the
-  call so far (`hist`: the earlier responses, `callIn` events, and the
-  units' `retOut` events of the callbacks). A response that is not allowed
-  is a contract violation of the environment (`Beh.envBad`), not undefined
-  behaviour.
+  given the trace of the whole execution so far (`log`: every event
+  before the response, so the earlier calls and their responses too: an
+  `exit` can see the handlers that `atexit` calls registered, and in
+  which order), the call's arguments, and everything that has happened
+  during the call so far (`hist`: the earlier responses, `callIn` events,
+  and the units' `retOut` events of the callbacks; a suffix of `log`). A
+  response that is not allowed is a contract violation of the environment
+  (`Beh.envBad`), not undefined behaviour.
 
 A response is an `extRet` (the call returns, with its operations), a
 `callIn` (a callback), `exit` or `abort` (non-return, with the operations
-of the termination). Besides responding, the environment may compute
+of the termination), or an `envStep` (operations, after which the call is
+still pending). Besides responding, the environment may compute
 silently forever (`Step.envIdle`), if `diverge` allows it at that point
 of the call: a contract can so tell a function that never returns but
 computes forever from one that must respond (`exit`, which terminates).
-A function that never returns is one whose contract allows no `extRet`.
-Memory effects, including on exported objects the function was never
-given a pointer to, allocation and deallocation (`EnvOp.alloc`,
-`EnvOp.free`) and observable I/O (`EnvOp.output`, `EnvOp.input`, in the
-operations of the response, so in the trace) are all constraints on the
-responses.
+A function that never returns is one whose contract allows no `extRet`;
+one that makes operations and then computes for ever makes them in
+`envStep` responses. Memory effects, including on exported objects the
+function was never given a pointer to, allocation and deallocation
+(`EnvOp.alloc`, `EnvOp.free`) and observable I/O (`EnvOp.output`,
+`EnvOp.input`, in the operations of the responses, so in the trace) are
+all constraints on the responses.
 
 TODO (cross-repo, PLAN.md *External functions*): the format is to be
 shared with lean-c-frontend's interpreter libc model, which does not
@@ -163,16 +173,25 @@ structure Contract where
   declaration in the units not compatible with it (6.2.7p2). It has a
   prototype (a definition has a definite parameter list; for a K&R
   definition, give the prototype of its promoted parameter types,
-  6.7.6.3p15); a type without one makes every call undefined. -/
+  6.7.6.3p15, and set `knr`); a type without one makes every call
+  undefined. -/
   type : Option LeanCFrontend.Ast.FunType := none
+  /-- The definition is old-style (K&R), and `type` is the prototype of
+  its promoted parameter types: a call through a type without a
+  prototype may then pass an argument of the corresponding signed or
+  unsigned type, or a `char *` for a `void *`, with a value both types
+  represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
+  units. Meaningful only with `type`. -/
+  knr : Bool := false
   /-- The units' precondition on a call: the arguments, as unit values
   with their provenance, and the memory at the call. -/
   pre : List Val → Mem → Prop := fun _ _ => True
-  /-- The environment's permitted responses: `allowed args hist e`. -/
-  allowed : List AbiVal → List Event → Event → Prop := fun _ _ _ => True
-  /-- Whether the environment may, after `hist`, compute silently for ever
-  instead of responding (`diverge args hist`; `Step.envIdle`). -/
-  diverge : List AbiVal → List Event → Prop := fun _ _ => True
+  /-- The environment's permitted responses: `allowed log args hist e`. -/
+  allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
+  /-- Whether the environment may, after `log` and `hist`, compute
+  silently for ever instead of responding (`diverge log args hist`;
+  `Step.envIdle`). -/
+  diverge : List Event → List AbiVal → List Event → Prop := fun _ _ _ => True
 
 /-- The contract of a function about which nothing is known: any
 response, or none (divergence), and no precondition. -/

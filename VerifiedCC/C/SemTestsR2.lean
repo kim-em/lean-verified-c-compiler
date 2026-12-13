@@ -50,6 +50,9 @@ namespace VerifiedCC.C.SemTestsR2
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
+-- The trace before a step: the tests hold after any.
+variable (log : List Event)
+
 /-! ### Short-circuit sequence points: `x = (x++ && 1)` with `x` 0 -/
 
 def andNode : ExprNode := .logAnd (ex (.intConst 0)) (ex (.intConst 1))
@@ -117,7 +120,7 @@ is a callback that was made: it has the callback's event (PLAN.md, *The
 correctness theorems*: undefined behaviour after the trace prefix that
 includes it). -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
-    (h : Step L E (.wait stk m) l .wrong) : ∃ f args ops, l = some (.callIn f args ops) := by
+    (h : Step L E log (.wait stk m) l .wrong) : ∃ f args ops, l = some (.callIn f args ops) := by
   cases h with
   | callInUB => exact ⟨_, _, _, rfl⟩
 
@@ -217,7 +220,7 @@ theorem knr_bool_entry (a a' : Act) (m m' : Mem) (bs : List BlockId)
     rw [this] at hacc; cases hacc
     cases hn
     cases hs with
-    | @mk blk _ hr hb _ henc =>
+    | @mk blk _ hr hb henc =>
       cases hr with
       | blk =>
         cases henc
@@ -265,7 +268,8 @@ theorem knr_proto_unlinkable : funCompat protoF.type knrF.type = true ∧ ¬ LK.
   refine ⟨by decide, fun hwf => ?_⟩
   have hdef : LK.funDefs ⟨none, "f"⟩ = [(1, knrF, knrBody)] := rfl
   have hdecl : LK.funDecls ⟨none, "f"⟩ = [(0, protoF), (1, knrF)] := rfl
-  have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _) rfl (0, protoF)
+  have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _)
+    (by first | exact .inl rfl | rfl) (0, protoF)
     (by rw [hdecl]; simp) rfl
   exact absurd this.2 (by decide)
 
@@ -297,16 +301,19 @@ not with each other (C11 6.2.7p2, 6.5.2.2p9), so the call matches. -/
 theorem ext_call_def_type_ok (p : Ptr) :
     ExtCallOK LG gSpec 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] ∧
       funCompat (.mk intTy [pa2] false true) (.mk intTy [pa3] false true) = false := by
-  refine ⟨⟨.mk intTy [paInc] false true, rfl, fun t' ht => ?_, fun d hd => ?_, by unfold Linked.CompatTy; decide,
+  refine ⟨⟨.mk intTy [paInc] false true, false, rfl, fun t' ht => ?_, fun d hd => ?_, by unfold Linked.CompatTy; decide,
     fun _ => .cons (.inl (by decide)) .nil⟩, by decide⟩
-  · simp [gSpec] at ht; exact ht
+  · simp [gSpec] at ht; exact ⟨ht, by simp [gSpec]⟩
   · have : LG.funDecls ⟨none, "g"⟩ = [(0, { fd "g" .external .none none with type := .mk intTy [pa2] false true })] :=
       rfl
     rw [this, List.mem_singleton] at hd; subst hd; unfold Linked.CompatTy; decide
 
 /-! ### Callbacks into K&R definitions: `int h() { return 7; }` -/
 
-def hBody : FunctionBody := { params := #[], locals := #[], knr := true, body := .ret (some (ex (.intConst 7))) }
+/-- As the frontend elaborates `int h() { ... }`: no prototype, no
+parameters, and `knr = false` (an empty identifier list is not a K&R
+parameter list). -/
+def hBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .ret (some (ex (.intConst 7))) }
 
 def hF : FunctionDecl := { fd "h" .external .external (some hBody) with type := .mk intTy [] false false }
 
@@ -335,7 +342,7 @@ def ptrToIntNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rva
 consistent, and gives an address `int` cannot represent (C11 6.3.2.3p6),
 so the conversion may be undefined. -/
 theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step L2 E (.expr (.op ptrToIntNode intTy [.val (.ptr (.blk 0 0)) []]) c k actA stk intObj) none .wrong := by
+    Step L2 E log (.expr (.op ptrToIntNode intTy [.val (.ptr (.blk 0 0)) []]) c k actA stk intObj) none .wrong := by
   refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl ⟨_, rfl, rfl⟩
     (.blk (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, fun b' _ _ hne hb _ _ => ?_,
@@ -343,7 +350,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
     (by decide))
   simp [intObj, mem1, hne] at hb
 
-/-! ### External incomplete arrays: `extern int a[];` -/
+/-! ### External incomplete arrays: an external incomplete array `int a[]` no unit defines -/
 
 def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
 
@@ -396,13 +403,13 @@ theorem static_fn_undefined_unlinkable : ¬ LSF.WF := by
 /-! ### Impossible reads are no violation -/
 
 /-- A contract that allows nothing. -/
-def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ => False } }
+def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
 
 /-- The environment returns from `f` after reading 5 at 16, where the
 units' shared object holds 0: the response is impossible, so it is not a
 contract violation, although the contract forbids every response. -/
 theorem impossible_read_not_envbad :
-    ¬ EnvViolation L2 noneSpec [.pending "f" [] [] intTy (.hole []) .discard .stop actA] sharedUnitObj
+    ¬ EnvViolation L2 noneSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] sharedUnitObj
       (.extRet none [.read 16 5]) := by
   have hread : ∀ m₁, ¬ Mem.ReadOK sharedUnitObj 16 5 m₁ := by
     rintro m₁ ⟨b, blk, base, m₂, ⟨hb, -⟩, -, hv, -⟩
@@ -423,14 +430,14 @@ theorem impossible_read_not_envbad :
 
 /-- `exit` terminates with status 0, and may not compute forever. -/
 def exitSpec : EnvSpec :=
-  { contract := fun f => if f = "exit" then { allowed := fun _ _ ev => ev = .exit 0 [], diverge := fun _ _ => False }
+  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ => False }
       else Contract.any }
 
 /-- During the `exit` that returning from `main` is, the environment has
 no silent step: it must respond, and the closing environment can tell a
 terminating `exit` from a function that computes forever. -/
 theorem exit_contract_no_idle (r : AbiVal) (a : Act) (m : Mem) (s' : State) :
-    ¬ Step L2 exitSpec (.wait [exitFrame r a] m) none s' := by
+    ¬ Step L2 exitSpec log (.wait [exitFrame r a] m) none s' := by
   intro h
   cases h with
   | envIdle hd => simp [exitSpec] at hd
@@ -440,16 +447,16 @@ theorem exit_contract_no_idle (r : AbiVal) (a : Act) (m : Mem) (s' : State) :
 /-- `putchar('A')` writes `A` to standard output and returns it. -/
 def putcharSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
+      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
 
 def putcharFrame (k : Cont) : Frame := .pending "putchar" [.mk 32 65] [] intTy (.hole []) .discard k actA
 
 /-- A response that returns the right value but writes another byte is a
 contract violation; the response that writes `A` is accepted. -/
 theorem putchar_output_checked (k : Cont) (m : Mem) :
-    (∀ s', Step L2 putcharSpec (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 66])) s' →
+    (∀ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 66])) s' →
       s' = .envWrong) ∧
-    ∃ s', Step L2 putcharSpec (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
+    ∃ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
       s' ≠ .envWrong := by
   refine ⟨fun s' h => ?_, ⟨_, .extRet (by simp [putcharSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
     (by decide) rfl)) .here, fun h => by cases h⟩⟩

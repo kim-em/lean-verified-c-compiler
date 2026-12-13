@@ -240,24 +240,36 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
   | .addr a => a.toNat
   | .amb _ b₂ _ => pl b₂
 
+/-- The bound of the address space every block lies in: the lower
+canonical half `[0, 2 ^ 47)` of x86-64, which is the only memory a loaded
+image maps (`Target.X64.Canonical`). A placement beyond it is no
+placement of any execution, so it cannot make a conversion undefined
+(`RedUB.ptrToIntRange`: `(long)&x` is defined for every object `x`, as
+`2 ^ 47 ≤ 2 ^ 63 - 1`). One past the end of a block is at most the
+bound. -/
+def addrBound : Nat := 2 ^ 47
+
 /-- `pl` is a placement of all the blocks of `m` consistent with
 everything observed: each block at a nonzero multiple of its own
-alignment, not wrapping, at its revealed address if it has one; blocks
-whose lifetimes overlap disjoint; every recorded comparison with its
-outcome. (The spike's `Consistent`, with per-block alignment.) -/
+alignment, below the bound of the address space (`addrBound`, one past
+its end included), at its revealed address if it has one; blocks whose
+lifetimes overlap disjoint; every recorded comparison with its outcome.
+(The spike's `Consistent`, with per-block alignment and the target's
+address space.) -/
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
-  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ pl b + blk.size < 2 ^ 64 ∧
+  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ pl b + blk.size ≤ addrBound ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
   (∀ b b' blk blk', b ≠ b' → m.blocks b = some blk → m.blocks b' = some blk' →
     lifetimesOverlap blk blk' → lifetimesOverlap blk' blk →
     pl b + blk.size ≤ pl b' ∨ pl b' + blk'.size ≤ pl b) ∧
   ∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq
 
-/-- A valid address for block `b`: a nonzero multiple of its alignment, no
-wrap, disjoint from every revealed block whose lifetime overlaps, and its
-address in some consistent placement. -/
+/-- A valid address for block `b`: a nonzero multiple of its alignment,
+below the bound of the address space (`addrBound`), disjoint from every
+revealed block whose lifetime overlaps, and its address in some
+consistent placement. -/
 def ValidAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
-  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size < 2 ^ 64 ∧
+  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧
   (∀ b' blk' a', b' ≠ b → m.blocks b' = some blk' → blk'.addr = some a' →
     lifetimesOverlap blk blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a) ∧
   ∃ pl, Consistent m pl ∧ pl b = a
@@ -267,6 +279,16 @@ inductive Reveal (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | known {blk a} : m.blocks b = some blk → blk.alive → blk.addr = some a → Reveal m b m a
   | fresh {blk a} : m.blocks b = some blk → blk.alive → blk.addr = none →
       ValidAddr m b blk a → Reveal m b (m.update b { blk with addr := some a }) a
+
+/-- `m'` is `m` with the addresses of some more live blocks revealed, each
+at an address valid for it (`Reveal.fresh`): a refinement of the
+placement, fixing part of a placement consistent with `m` in advance.
+The implementation chooses the placement (TS 6010, PNVI-ae-udi), so what
+a step would do in `m'` is what it may do in `m` in the executions with
+that placement (`RedUB.placed`). -/
+inductive RevealMore : Mem → Mem → Prop
+  | refl {m} : RevealMore m m
+  | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealMore m₁ m₂ → RevealMore m m₂
 
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
@@ -523,6 +545,14 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 inductive Store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
   | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable →
       encode c v = some bs → Store m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
+
+/-- The initialisation of (a scalar subobject of) an object with its
+initial value (C11 6.7.9, 6.9.1p10): a store, also into an object
+defined with a `const`-qualified type, which only a later modification
+may not change (6.7.3p6). -/
+inductive Initialise (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
+  | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk →
+      encode c v = some bs → Initialise m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- The truth value of a pointer: whether it compares unequal to a null
 pointer (C11 6.8.4.1p2, 6.8.5p4, 6.3.2.3p3); the spike's
