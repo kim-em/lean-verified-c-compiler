@@ -986,8 +986,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
     `Main.layout_wf` proves the stack's bounds and the frames, and the
     chain's `layout_gaps` field, `Proof.Emit.LayoutGaps`, names the
-    rest: the loader's stack alignment, which `X64.Loaded` does not
-    state, `FuncLabelsDistinct`, and the symbols' fields `globalAlign`,
+    rest: one base per section (`cover`, from which
+    `funcLabelsDistinct_of` gives `FuncLabelsDistinct`; the stack's
+    alignment is `X64.Loaded.stackAlign` since integration round 3), and
+    the symbols' fields `globalAlign`,
     `sym`, `oneSize`, `disjoint`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from

@@ -203,11 +203,14 @@ theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs obj
 /-- **`layout_wf`**: the layout emission gives the linked image is well
 formed for the linearised units, under `Proof.Emit.LayoutGaps`
 (`Proof.Emit.layout_wf_of_gaps`). -/
-theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {L : Link.Linked} {st : Link.Linked.Stack}
-    {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hld : Open.LinkLoaded L st F s₀)
-    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st) :
+theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
+    (hld : Open.LinkLoaded L st F s₀)
+    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs bases L st) :
     (X64.Emit.layout L objs st).WF (lcs.map linearise) :=
-  Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hld
+  Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hL hld
     (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq))
     (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact (hp.2.2.2.2.2 q hq).2) G
 
@@ -348,14 +351,14 @@ structure Chain where
     Open.LinkLoaded L st F s₀ →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (X64.Emit.layout L objs st)) (mxInit (X64.Emit.layout L objs st) (flatOf s₀))
   /-- What `layout_wf` does not derive yet of `FlatLayout.WF` of the
-  layout emission gives the linked image (`Proof.Emit.LayoutGaps`: the
-  loader's stack alignment, distinct function labels, and the symbols'
+  layout emission gives the linked image (`Proof.Emit.LayoutGaps`: one
+  base per section, for the distinct function labels, and the symbols'
   fields; `Proof/Emit/LayoutWF.lean`). -/
   layout_gaps : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st
+    Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs bases L st
   /-- **The units' symbols lie in the loaded image's footprint** (lane E,
   owed: `Open.footprint`; the stack part of `Owned` is proved,
   `imageAreaOK_of_footprint`). The units' functions lie in the `.text`
@@ -382,7 +385,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · have hWF := layout_wf hp hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)
+  · have hWF := layout_wf hp hb hl hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)
     have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩
