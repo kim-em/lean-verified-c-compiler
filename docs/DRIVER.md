@@ -1,0 +1,452 @@
+# The `lean-cc` driver
+
+`lean-cc` is a GCC-compatible driver, meant to be used as `CC=lean-cc` in
+ordinary Make, Autoconf, CMake and Meson builds (PLAN.md, *The compiler*,
+*Driver*; milestone 5). This document lists what it accepts, what it
+rejects and why, how each step of a build is carried out, and how it is
+tested.
+
+The driver is part of the trusted base (`docs/TRUST.md`).
+
+## The rule
+
+A flag that does not affect the semantics of the generated code is
+accepted. A flag that would change semantics is rejected, with a
+diagnostic that names it and gives the reason. Nothing is silently
+dropped: an accepted flag is *recorded*, either in the code-generation
+settings the backend reads (`Driver.Codegen`) or by forwarding it to the
+host steps it concerns, and usually both.
+
+Rejections have one of these reasons, each with its own message:
+
+| Reason | Examples |
+|---|---|
+| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fcommon`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants` |
+| changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-ffp-contract=fast`, `-frounding-math`, `-fsignaling-nans` |
+| changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
+| beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
+| arrives in a later milestone | `-fpic`, `-fPIC`, `-shared`, `-static-pie`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6); `-fstack-protector*`, `-fstack-clash-protection`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
+| instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
+| dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
+| unknown | any other option: *rejected because it may change semantics* |
+
+The requests for what the compiler already does are accepted: for
+example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
+type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
+`-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
+
+The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
+the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
+
+## Accepted flags
+
+**Modes and outputs.** `-c`, `-S`, `-E` (precedence `-E` over `-S` over
+`-c`, whatever the order), `-o FILE`/`-oFILE` (the last wins), `-x LANG`
+(`c`, `cpp-output`, `assembler`, `assembler-with-cpp`, `none`; it applies
+to later inputs), `-` for standard input (with `-E`, or with `-x`, as in
+GCC), `-pipe` (no effect), `-save-temps`, `-save-temps=cwd|obj|object`
+(the saved files are named as GCC 11 names them: `OUT` without its suffix
+with `-c`/`-S`; when linking, `OUT-STEM`, where `OUT` is the output
+without a final `.exe` (`a` without `-o`), except that a single input whose
+stem is `OUT`'s file name gets `OUT` alone: `main.S -o sub/main` and `-o
+sub/main.exe` save `sub/main.s`, but `x.S -o sub/x.o` saves
+`sub/x.o-x.s`. An explicit `-save-temps=cwd` gives the same names in the
+current directory (`-c -save-temps=cwd x.S -o sub/z.o` saves `z.s`), and
+the host steps get the form given; a bare `-save-temps` does not override
+an earlier `=cwd` or `=obj`, as in GCC).
+
+**Inputs.** `.c`, `.i`, `.s`, `.S`, objects, archives and shared objects,
+any number, in link order. An input that does not exist is an error before
+anything runs; an output that is also an input is refused, and so is a
+build that would write any file over one of its inputs, as in `-c
+-save-temps a.c a.s` or `-c -save-temps a.S a.s`, which GCC carries out by
+overwriting `a.s`. Every file every step can write counts: the outputs the
+plan names, and, for each step handed to the host gcc, every file gcc
+itself plans to write, read from `gcc -###` with the step's arguments
+(`-save-temps` files, default dependency files, dependency outputs
+forwarded with `-Wp,`/`-Xpreprocessor`, assembler listings and `--MD`
+files, linker maps), so in gcc's own effective order. Each command there
+is read as the program gcc selected runs it: the programs are identified
+by the names gcc gives for `cc1`, `as`, `collect2` and `ld` under the
+step's own options (`-print-prog-name=`, which follows `-B` prefixes and
+directories, `--sysroot` and `-fuse-ld=`), so an assembler selected as
+`tools/customas` by `-B tools/custom` is read as the assembler; a command
+of any other program is refused. Only effective destinations count: of
+the options that set one destination (`-MD FILE`, `-MMD FILE` and `-MF
+FILE` for `cc1`; `--MD`; a listing's `=FILE`; `-o`; ld's `-Map` and
+`--dependency-file`), the last one wins, so `-M -MF t.c -Wp,-MF,dep.d t.c`
+writes only `dep.d`, as in GCC. A link map goes where GNU ld 2.41 puts
+it: inside a directory named by `-Map` (`DIR/OUTPUT.map`, after the
+effective output's file name), with `%` replaced by the output; and
+`--force-exe-suffix` also writes `OUTPUT.exe`. A file is an
+input's if it has the same real path or the same device and inode (a hard
+link). This is checked before any step runs, in every mode (`-c`, `-S`,
+`-E`, `-M`, `-MM`, linking).
+
+What a build *reads* is protected the same way, not only its positional
+inputs: the files named by the words forwarded to the assembler and the
+linker (an assembler source given with `-Xassembler`, a version script,
+a linker script given with `-T`), `-include` and `-imacros` files, and,
+when some file the build writes exists already (as in a rebuild), the
+files the host tools read for each input, found by running the reading
+part of each step on its own in a private directory: a `-M` pass of the
+host preprocessor (with the build's preprocessor arguments, without any
+dependency output) lists the headers a C or `.S` input includes, and a
+pass of the assembler with `--MD` lists what an assembly input reads with
+`.include` and `.incbin`. So `-c -save-temps a.c`, where `a.c` includes
+`a.i`, and `-c x.s -Wa,--MD=inc.s`, where `x.s` includes `inc.s`, are
+refused before anything runs. A listed file that does not exist (a name
+the dependency syntax cannot spell back) refuses the build, but a missing
+header that `-MG` accepts. Known restrictions: standard input can be
+read only once, so the headers it includes are not listed; nor are the
+libraries `-l` finds by searching, or gcc's own start files and
+libraries. `-` is standard output where the tool reads it
+so (the preprocessor's `-o -` and `-MF -`, ld's `-Map -`), and a file
+named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
+`--dependency-file -`). When `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` is set, the dependency file it names counts as a
+write of every host step that runs the preprocessor; the host
+preprocessing of compiled C runs without them, and C input is refused
+while either is set, because `lean-c-frontend`'s host preprocessor would
+write that file outside any plan. An argument containing a newline is
+refused: `gcc -###` prints it across lines, so the plan could not be read
+back. A link map with `%` is read with GNU ld's (BFD's) substitution
+only: with another linker (`-fuse-ld=gold`, which takes `%` literally,
+or any program whose `--version` is not GNU ld's) such a map is refused.
+
+**Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
+`-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
+`-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
+`-nostdinc`, `-undef`, `-trigraphs`, `-Wp,…`, `-Xpreprocessor` (read as
+described under *Forwarded options*); the output options `-dM`, `-dD`,
+`-dN`, `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`, with `-E`, and, as with GCC,
+wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
+writes no line markers, `gcc -c -H x.S` reports the include tree); for
+compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
+preprocessing pass, while the dumps (`-d…`), which GCC ignores when
+compiling, do not.
+
+**Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
+`-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
+GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (suffix
+replaced), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
+`-MM`, which select dependency output whatever else is asked
+(`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
+linking without `-o` (also with `-M`/`-MM`, as GCC 11 and 13 name it:
+`-M -MD t.c` writes `a-t.d`), a single input whose stem is `a` gets `a`
+alone, as `a.out`'s auxiliary files do: `-MD a.c` writes `a.d` and
+`-save-temps a.c` keeps `a.i`, while `-MD a.c b.c` writes `a-a.d`. All of
+these read the options with their operands (`-MT -MFx` is the target
+`-MFx`, not a file). A `-MF`,
+`-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
+user's own, so no default is added beside it. Under `-E`, standard
+input's default target is `-`, as GCC's. For compiled C with a dependency
+file or `-save-temps`, the input is read once: one preprocessing pass
+writes the preprocessed source (kept as `AUX.i` under `-save-temps`, as
+GCC keeps it) and, if asked for, the dependency file, and the backend
+compiles that preprocessed source, so the dependencies are those of what
+is compiled, also for standard input. The dependency file is written
+privately and copied to its place after a successful compilation only, as
+GCC leaves none after a failure. When compiling C, a dependency-output
+option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
+`-MMD`, `-MF`) is refused: the preprocessor reads those words after the
+driver's own, so the write could not be kept private; given directly, the
+same options work. When the dependency file has
+the name of the output, the result is GCC's: with `-c` the object, with
+`-S` the dependency file. The names are compared as paths (`./out.o` is
+`out.o`) when planning, and as files (device and inode) when the copy
+would be made. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+`.S` input writes the preprocessed text to standard output, as GCC does,
+while `-o` still names the dependency file and its target (`-S -MD x.S -o
+sub/e.s` writes `sub/e.d`, for `sub/e.s`).
+
+**Link.** `-l`, `-L` (joined or separate), `-Wl,…`, `-Xlinker`, `-static`,
+`-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
+`-nodefaultlibs`, `-nolibc`, `-static-libgcc`, `-shared-libgcc`, `-T`,
+`-u`, `-z`, `-pthread` (also during preprocessing), `-flto…`,
+`-fuse-ld=`, `-fuse-linker-plugin`. Inputs and these arguments keep their
+relative order exactly. The tool selectors `--sysroot`, `-B` and
+`-fuse-ld=` are recorded as options when parsed (an operand of another
+option, as in `-include -Bx`, is never taken for one); `--sysroot` and
+`-B` reach the preprocessor, every assembly (also of generated code) and
+the link, and all three reach the `-print-…` queries. Each keeps its
+words: `-B ''` (an empty prefix) stays two words, so that the host does
+not take the next option for the prefix.
+The linker's arguments are read as GCC passes them and with GNU ld's
+operand boundaries. GCC passes the inputs, `-l`, the words of `-Wl,…` and
+the operands of `-Xlinker` in command-line order, and its other link flags
+(`-L`, `-u`, `-z`, `-T`, …) elsewhere; so in `-Wl,-Map,-shared` and in
+`-Wl,-Map -L. -Wl,-shared` the word `-shared` is the map's file name, and
+is accepted. A request for a shared object in any spelling GNU ld reads as
+one is refused: ld takes long options with one dash or two and any
+unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
+on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
+numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
+reads it; `-G 0x10` is a size).
+
+**Forwarded options.** The words given to the host preprocessor
+(`-Wp,…`, `-Xpreprocessor`), assembler (`-Wa,…`, `-Xassembler`) and linker
+(`-Wl,…`, `-Xlinker`) are read with one operand-aware model of each tool
+(`Driver/ToolArgs.lean`): a table of the tool's options and their arity
+(none, the next word, joined, after `=`), and one parser that consumes
+an option's operand with it. The assembler's and linker's tables have every
+option `as --help` and `ld --help` list for x86-64 ELF (GNU binutils
+2.41), with the spellings each reads (one dash or two; GNU ld reads its
+options beginning with `o` with two dashes only, `-omagic` being `-o
+magic`, and a few others, such as `--library` and `--undefined-version`,
+the same way, and `-format`, which ld 2.41 reads as `--format` but ld
+2.42 as `-f ormat`, so only `--format` is accepted) and, for the assembler, the old spellings builds still pass
+(`-gdwarf2`, `-Qy`). `tests/driver/tooltables.sh` runs every entry
+through gcc against the host's tools. Not in the tables, and so refused:
+the target switches and requests for shared objects (below); the options
+of the PE emulations (`--kill-at`, `--subsystem`, …); options this linker
+refuses in every link lean-cc allows, or ignores (`-EB`, a change of
+target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
+`-F`/`--filter` and `--no-define-common`, which need `-shared`;
+`--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
+`-K`, which this assembler does not take; and abbreviations of long
+options, which both tools accept (`--noexec` for `--noexecstack`) but the
+tables do not list. A forwarded word the model cannot classify is
+refused, not guessed; so is a forwarded response file (`-Wa,@file`,
+`-Wl,@file`, `-Xpreprocessor @file`, …), which the tool would expand after
+lean-cc's checks. Words forwarded to the preprocessor are also judged as on
+the command line, so `-Xpreprocessor -m32` and `-Wp,-funsigned-char` are
+refused like `-m32` and `-funsigned-char`. The same tables, with the
+options gcc itself passes, read the command lines of `gcc -###` for the
+overwrite check, so joined spellings (`-MFfile`, `--MD=file`,
+`-Map=file`) count and operands that look like options do not.
+
+**Assembler.** `-Wa,…` and `-Xassembler` are passed when assembling the
+user's `.s` and `.S` inputs. Generated code is not assembled with user
+assembler options (the asm library will produce objects itself); with C
+input only the options that already hold of generated code are accepted
+(`--noexecstack`), and any other is refused. Every word GNU `as` could read
+as a target switch is refused, whatever the input, because the target is
+fixed: `as` takes long options with one dash or two and any unambiguous
+abbreviation, so any non-empty prefix of `32`, `x32` or `64` after one or
+two dashes (`-32`, `-3`, `-x32`, `--x3`, `--x`, `-64`, and `--64` too)
+is refused. The check is made where `as` reads an option, not in an
+operand: `-Wa,-I,--32` names the include directory `--32` and is
+accepted, as GCC assembles it (to ELF64).
+
+**Code generation, recorded in `Codegen`.** `-O0`, `-O`/`-O1`, `-O2`,
+`-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
+`-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]` and the debug-tuning `-g` options;
+`-fpie`/`-fPIE`/`-fno-pie`/`-fno-pic`; `-fvisibility=`;
+`-ffunction-sections`, `-fdata-sections`; `-f[no-]omit-frame-pointer`;
+`-f[no-]asynchronous-unwind-tables` and `-f[no-]unwind-tables` (recorded
+separately, as GCC keeps them: turning one off leaves the other),
+`-f[no-]exceptions`; `-fno-builtin`, `-fno-builtin-NAME`,
+`-ffreestanding` (implies `-fno-builtin`), `-fhosted` (as in GCC, it undoes
+a global `-fno-builtin` but keeps `-fno-builtin-NAME`); `-f[no-]plt`;
+`-f[no-]semantic-interposition`; `-ffile-prefix-map=`,
+`-fdebug-prefix-map=`, `-fmacro-prefix-map=`; `-fno-ident`. What each field
+asks of the backend:
+
+| Field | The backend must |
+|---|---|
+| `optLevel` | run no optional pass at `O0` |
+| `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
+| `pie` | produce PIE-compatible code when `some true` (milestone 6) |
+| `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
+| `functionSections`, `dataSections` | place each function / object in its own section |
+| `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
+| `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
+| `plt`, `semanticInterposition` | call through the GOT when `plt` is false; never assume a non-interposable definition while `semanticInterposition` holds |
+| `prefixMaps` | apply the maps to paths in debug information and `__FILE__` |
+| `ident` | omit the `.ident` note when false |
+| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) cannot change a program's meaning and are recorded only so that nothing is dropped unseen |
+
+## Code-generation settings
+
+The effective settings (`Driver.Codegen`) are passed to the backend with
+every input it compiles (`build`'s `compile` function). A backend also
+states which settings it cannot carry out yet (`build`'s `refusal`
+function); a request for one of them is refused, naming the flag, before
+anything runs, so that no setting is accepted without being carried out.
+The settings that no backend has to act on are `optLevel` (no backend
+runs an optional pass) and `tuning`.
+
+The placeholder backend, which compiles the fixture inputs, keeps the
+frame pointer, calls through the PLT, addresses data PC-relatively (so
+its code is PIE-compatible and also links without PIE), gives every
+definition default visibility in `.text`, `.data` or `.bss`, emits no debug
+information, no CFI and no `.ident`, names no path but the fixture's own
+file name, and gives no library function its library semantics. So:
+
+| Honoured by the placeholder backend | Refused for fixture inputs |
+|---|---|
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fno-omit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-ffreestanding`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps; `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fomit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+
+C input is refused by the compilation itself until `lean-c-frontend` is
+available, whatever the settings; the C backend states its own refusals
+when it lands.
+
+**Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
+error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),
+`-w`, `-pedantic`, `-pedantic-errors` (and their `--` spellings, recorded
+as these), and the diagnostic-format `-f` options (`-fdiagnostics-*`,
+`-fmax-errors=`, `-fmessage-length=`, …), but the formats that write a
+file named after the input (`-fdiagnostics-format=json-file`,
+`=sarif-file`, any `=…-file`, and GCC 15's `-fdiagnostics-add-output=`
+and `-fdiagnostics-set-output=`), which are refused: that file is not in
+gcc's plan, so the overwrite check could not see it. With C input,
+`-Werror`, `-Werror=…` and `-pedantic-errors` are refused
+(`lean-c-frontend` cannot make warnings errors).
+
+**C input and predefined macros.** C input is preprocessed by
+`lean-c-frontend`, with its own predefined macros, which describe this
+compiler, not the host gcc's under the same flags. `-ffreestanding`
+changes a standard macro (`__STDC_HOSTED__`, C17 6.10.8.1) that the
+frontend predefines as `1`, so it is refused with C input wherever the
+slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
+assembly inputs keep it, through the host preprocessor. The GCC-specific
+macros that reflect the host compiler's own code-generation state
+(`__OPTIMIZE__`, `__OPTIMIZE_SIZE__` and `__NO_INLINE__` under `-O…`,
+`__pie__`/`__PIE__` under `-fpie`, `__EXCEPTIONS` under `-fexceptions`,
+the `__tune_…__` macros of `-mtune=`) are, in the checked translation
+unit, the frontend's own (`__NO_INLINE__` defined, the others not), the
+macros of what this compiler compiles: a known restriction, kept so that
+common build flags stay accepted.
+
+**Machine.** `-m64`, `-mtune=` (any), `-march=x86-64`, `-mfpmath=sse`,
+`-msse`, `-msse2`, `-mmmx`, `-mno-FEATURE` for features beyond the
+baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other
+defaults.
+
+**Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
+forms (the frontend decides which it accepts).
+
+**Queries**, answered without compiling (as in GCC, inputs are then
+ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
+`--help`, `-print-file-name=`, `-print-prog-name=`, `-print-search-dirs`,
+`-print-libgcc-file-name`, `-print-multi-directory`, `-print-multi-lib`,
+`-print-multi-os-directory`, `-print-multiarch`, `-print-sysroot`,
+`-print-sysroot-headers-suffix`.
+
+**Driver behaviour.** `-v` (alone: the version, exit 0; with inputs: the
+version, each step before it runs, and `-v` for every host step, so that
+the host reports its include search list and link line, which CMake
+parses for implicit directories), `-###` (print the steps, quoted, and run
+none, and writes no `--time-report` line; as with GCC, the inputs need not exist, and no scratch directory is
+made: the plan shows `/tmp/lean-cc.XXXXXX` in its place; with
+`-fsyntax-only` it shows the check, `lean-cc -cc1 -fsyntax-only FILE`,
+without running the frontend), `@file` response files (quotes and backslashes as GCC; nested; a
+cycle is an error; a missing file is an ordinary argument).
+`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md).
+
+## Honest answers
+
+- `--version` names `lean-cc`, then the host toolchain that preprocesses,
+  assembles and links, with that toolchain's own version text (for GCC,
+  including its *Free Software Foundation* copyright line, which is how
+  Meson recognises a GCC-compatible driver).
+- `-dumpversion` is `lean-cc`'s version, not GCC's.
+- `-dumpmachine` is the target, `x86_64-pc-linux-gnu`.
+- The `-print-…` queries concern files and programs of the installation
+  that performs the link, which is the host gcc's, so the host gcc answers
+  them (with the user's `-B`, `--sysroot` and `-fuse-ld=`, so that
+  `-fuse-ld=gold -print-prog-name=ld` names `ld.gold`). Its diagnostics and its
+  failure are passed on: a query it cannot answer (such as
+  `-print-sysroot-headers-suffix` on a gcc configured without one) fails,
+  rather than answering with nothing.
+- `-E -dM` lists the macros of the preprocessor that the step uses (below).
+
+## How each step is carried out
+
+`Driver/Build.lean` turns the options into a plan of steps (`planPreprocess`,
+`planBuild`, pure and unit-tested in `tests/lean/DriverPlanTests.lean`),
+then runs it (`execute`), or prints it for `-###`.
+
+| Step | Carried out by |
+|---|---|
+| compile a C, `.i` or fixture input to assembly | the backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
+| publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
+| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
+| preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
+| preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
+| link | the host `gcc` (and so the system linker), with the link items in order |
+| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`); with no unit from the verified backend yet it has no model and does nothing. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
+
+Every host preprocessing and assembly step gets `-march=x86-64
+-mtune=generic` first, so that the predefined feature macros describe the
+baseline target whatever the host gcc's own default `-march` is.
+
+**Where the backend slots in.** The verified backend replaces the
+`compile` function; nothing else in the driver changes. When C goes
+through `lean-c-frontend`, its preprocessor command (which has its own
+predefined macros, `docs/PREPROCESSING.md` there) should become the
+`CppCommand`, so that `-E`, `-E -dM` and the dependency files of compiled
+C describe exactly what is compiled. Until then `hostCpp` is used, and the
+`.c` compilation itself is refused with an explicit diagnostic.
+
+## Configure-time probes
+
+These behaviours are what Autoconf, CMake and Meson rely on during
+compiler detection, and each is tested:
+
+- `--version`, `-v`, `-dumpversion`, `-dumpmachine`, and the rejection of
+  other vendors' identification flags (`-V`, `-qversion`, `-Aa`,
+  `--target=…`), all of which gcc rejects too;
+- `-E` of test programs, failing for a missing header (`AC_PROG_CPP`);
+- `-E -dM -` from standard input (Meson);
+- `-Wl,--version` with no input (Meson's linker probe), which runs exactly
+  gcc's link line;
+- `-Werror` making a warning fatal;
+- `-c -o NAME` with names Automake probes (`conftest2.o`, odd characters,
+  subdirectories, no suffix).
+
+## Tests
+
+- `tests/lean/DriverTests.lean` and `tests/lean/DriverPlanTests.lean`:
+  build-time unit tests of the parser, the flag catalogue and the planner
+  (names of outputs, `-save-temps` files and dependency files for compiled
+  C, link order, step order).
+- `tests/driver/flags.sh`, run by `tests/run.sh`: lean-cc against the host
+  gcc, family by family. Wherever lean-cc hands a step to the host, both are
+  run with the same arguments in the same directory, and the exit status,
+  standard output and every file left behind must be identical (macros under
+  each accepted flag, dependency files, `-save-temps` files, objects and
+  linked executables). Each rejected flag must be rejected with a diagnostic
+  naming it while gcc accepts it. A self-check makes sure that a wrapper which
+  drops one flag is caught, for that reason only: the same wrapper without
+  that flag must agree with gcc, and the outputs must differ exactly in the
+  rules the flag adds. The wrapper is fixed text; the compiler's path reaches
+  it in an environment variable.
+- Each rejection in `tests/driver/flags.sh` is controlled by gcc at the
+  stage the flag is for (an assembly for `-Wa`/`-Xassembler`, a link for
+  `-Wl`/`-Xlinker`, `-shared` and `-static-pie`), and, where the flag
+  selects an output kind (an ELF32 object, a shared object, a static PIE),
+  gcc's output is checked to be of that kind.
+- `tests/driver/tooltables.sh`, run by `tests/run.sh`: every entry of the
+  assembler and linker tables, in each spelling and operand form it
+  gives, through gcc on a real assembly or link: the option must be
+  accepted, take exactly the operand the table says (the word after it
+  must still be read as an input), write the file the table says it
+  writes, and, spelled with one dash, do exactly what its two-dash
+  spelling does (so `-undefined-version`, which ld reads as `-u
+  ndefined-version`, is caught). Each entry needs a sample operand in the
+  script, so a new entry cannot go unchecked. The links are made with
+  `-no-pie`, so the result does not depend on the host gcc's default
+  (Ubuntu's gcc links PIE by default, which refuses `-r` and
+  `--omagic`); an entry the host's tool does not know at all (it reports
+  the option's `--` spelling as unrecognized, as ld 2.42 does
+  `--section-ordering-file`, new in 2.43) is reported as skipped.
+- `tests/driver/probes.sh`, run by `tests/run.sh`: the compiler-detection
+  phase of Autoconf (`AC_PROG_CC`, `AC_PROG_CPP`, `AC_PROG_CC_C_O`, a header
+  check), CMake (`project(… C)`, `check_c_source_compiles`) and Meson
+  (`project(…, 'c')`, `has_argument`), with `CC=lean-cc`, each skipped if
+  the tool is not installed. A one-line C program decides what is expected:
+  if it builds, detection must succeed; if it fails with the diagnostic that
+  C needs `lean-c-frontend`, detection must fail, and the check that decided
+  the failure (Autoconf's last check before its error in `config.log`,
+  CMake's "simple test program" output, Meson's sanity check) must show that
+  same diagnostic; any other failure of the one-line program is a failure of
+  the suite. Where a tool runs
+  `--version`, its log must contain lean-cc's version banner. The probe
+  projects fail when their feature checks fail (the header check,
+  `check_c_source_compiles`, `has_argument`), and each is first configured
+  with gcc as a control. In both cases every option lean-cc refused
+  during detection must be one gcc refuses too. CI installs the three
+  tools.

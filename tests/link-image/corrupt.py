@@ -1,0 +1,183 @@
+"""Corrupt one thing in a linked ELF64 executable (tests of the linked-image check).
+
+usage: corrupt.py IN OUT KIND ARG...
+  code SYM OFF      flip the bits of the byte at SYM + OFF
+  symval SYM DELTA  add DELTA to the value of the symbol SYM
+  segw SECTION      make the loadable segment holding SECTION writable (PF_W)
+  secw SECTION      set SHF_WRITE on SECTION
+  overlap A B       move the segment holding section B onto the last page of
+                    the segment holding section A
+  truncate N        keep the first N bytes
+  entry SYM         set the entry point e_entry to the value of SYM
+  symtype SYM T     set the ELF type of the symbol SYM to T
+  symshndx SYM N    set the section index of the symbol SYM to N
+  segflags SECTION F  set the flags of the loadable segment holding SECTION to F
+  segvaddr SECTION D  add D to p_vaddr of the loadable segment holding SECTION
+  segalign SECTION A  set p_align of the loadable segment holding SECTION to A
+  relinfo RELA SECTION  make the relocation section RELA apply to SECTION (sh_info)
+  segmemsz SECTION D  add D to p_memsz of the loadable segment holding SECTION
+  secname A B       give section A the name of section B (sh_name)
+  symsec SYM SECTION  set the section index of the symbol SYM to SECTION's
+  phnum N           move the program-header table to the end of the file,
+                    padded with PT_NULL entries to N entries
+  stackload VADDR MEMSZ FLAGS  turn PT_GNU_STACK into a PT_LOAD with no file
+                    contents at VADDR, MEMSZ bytes, with FLAGS
+  segoffset SECTION OFF  set p_offset of the loadable segment holding SECTION
+  reltype RELA I T  set the type of relocation I of the relocation section RELA
+  allocdup A B      make section A allocated, with B's address, offset and size
+  xnum              set e_phnum to PN_XNUM (0xffff), the real count in section 0's sh_info
+  reldup A B        give the relocation section A the file range (sh_offset, sh_size) of B
+"""
+import struct
+import sys
+
+
+def sections(b):
+    shoff, = struct.unpack_from("<Q", b, 40)
+    shnum, shstrndx = struct.unpack_from("<HH", b, 60)
+    hdrs = []
+    for i in range(shnum):
+        o = shoff + 64 * i
+        name, typ, flags, addr, off, size, link = struct.unpack_from("<IIQQQQI", b, o)
+        hdrs.append(dict(o=o, name=name, type=typ, flags=flags, addr=addr, off=off, size=size, link=link))
+    st = hdrs[shstrndx]
+    for h in hdrs:
+        n = st["off"] + h["name"]
+        h["name"] = b[n:b.index(b"\0", n)].decode()
+    return hdrs
+
+
+def section(b, name):
+    return next(h for h in sections(b) if h["name"] == name)
+
+
+def section_index(b, name):
+    return next(i for i, h in enumerate(sections(b)) if h["name"] == name)
+
+
+def symbol(b, name):
+    ss = sections(b)
+    symtab = next(h for h in ss if h["type"] == 2)
+    strtab = ss[symtab["link"]]
+    for i in range(symtab["size"] // 24):
+        o = symtab["off"] + 24 * i
+        n, = struct.unpack_from("<I", b, o)
+        n += strtab["off"]
+        if b[n:b.index(b"\0", n)].decode() == name:
+            return o
+    raise SystemExit(f"no symbol {name}")
+
+
+def segment_of(b, addr):
+    phoff, = struct.unpack_from("<Q", b, 32)
+    phnum, = struct.unpack_from("<H", b, 56)
+    for i in range(phnum):
+        o = phoff + 56 * i
+        typ, flags, off, vaddr, paddr, filesz, memsz = struct.unpack_from("<IIQQQQQ", b, o)
+        if typ == 1 and vaddr <= addr < vaddr + memsz:
+            return o, flags, off, vaddr, memsz
+    raise SystemExit(f"no segment at {addr:#x}")
+
+
+def main():
+    src, dst, kind, *args = sys.argv[1:]
+    b = bytearray(open(src, "rb").read())
+    if kind == "code":
+        o = symbol(b, args[0])
+        value, = struct.unpack_from("<Q", b, o + 8)
+        addr = value + int(args[1], 0)
+        h = next(h for h in sections(b) if h["addr"] <= addr < h["addr"] + h["size"] and h["type"] != 8)
+        b[h["off"] + addr - h["addr"]] ^= 0xFF
+    elif kind == "symval":
+        o = symbol(b, args[0])
+        value, = struct.unpack_from("<Q", b, o + 8)
+        struct.pack_into("<Q", b, o + 8, value + int(args[1], 0))
+    elif kind == "segw":
+        o, flags, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<I", b, o + 4, flags | 2)
+    elif kind == "secw":
+        h = section(b, args[0])
+        struct.pack_into("<Q", b, h["o"] + 8, h["flags"] | 1)
+    elif kind == "overlap":
+        _, _, _, va, ma = segment_of(b, section(b, args[0])["addr"])
+        o, _, off, vb, _ = segment_of(b, section(b, args[1])["addr"])
+        last = (va + ma - 1) // 4096 * 4096
+        new = last + off % 4096
+        struct.pack_into("<QQ", b, o + 16, new, new)
+    elif kind == "truncate":
+        del b[int(args[0]):]
+    elif kind == "entry":
+        o = symbol(b, args[0])
+        value, = struct.unpack_from("<Q", b, o + 8)
+        struct.pack_into("<Q", b, 24, value)
+    elif kind == "symtype":
+        o = symbol(b, args[0])
+        b[o + 4] = (b[o + 4] & 0xF0) | int(args[1], 0)
+    elif kind == "symshndx":
+        o = symbol(b, args[0])
+        struct.pack_into("<H", b, o + 6, int(args[1], 0))
+    elif kind == "segflags":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<I", b, o + 4, int(args[1], 0))
+    elif kind == "segvaddr":
+        o, _, _, vaddr, _ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<QQ", b, o + 16, vaddr + int(args[1], 0), vaddr + int(args[1], 0))
+    elif kind == "segalign":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<Q", b, o + 48, int(args[1], 0))
+    elif kind == "segmemsz":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        memsz, = struct.unpack_from("<Q", b, o + 40)
+        struct.pack_into("<Q", b, o + 40, memsz + int(args[1], 0))
+    elif kind == "secname":
+        o = section(b, args[0])["o"]
+        shoff, = struct.unpack_from("<Q", b, 40)
+        name, = struct.unpack_from("<I", b, shoff + 64 * section_index(b, args[1]))
+        struct.pack_into("<I", b, o, name)
+    elif kind == "symsec":
+        o = symbol(b, args[0])
+        struct.pack_into("<H", b, o + 6, section_index(b, args[1]))
+    elif kind == "relinfo":
+        h = section(b, args[0])
+        struct.pack_into("<I", b, h["o"] + 44, section_index(b, args[1]))
+    elif kind == "phnum":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        table = bytes(b[phoff:phoff + 56 * phnum]) + bytes(56 * (int(args[0], 0) - phnum))
+        while len(b) % 8:
+            b.append(0)
+        struct.pack_into("<Q", b, 32, len(b))
+        struct.pack_into("<H", b, 56, int(args[0], 0))
+        b += table
+    elif kind == "stackload":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        o = next(phoff + 56 * i for i in range(phnum)
+                 if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E551)
+        vaddr, memsz, flags = (int(a, 0) for a in args)
+        struct.pack_into("<IIQQQQQQ", b, o, 1, flags, vaddr % 4096, vaddr, vaddr, 0, memsz, 0x1000)
+    elif kind == "segoffset":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        struct.pack_into("<Q", b, o + 8, int(args[1], 0))
+    elif kind == "reltype":
+        h = section(b, args[0])
+        o = h["off"] + 24 * int(args[1], 0) + 8
+        info, = struct.unpack_from("<Q", b, o)
+        struct.pack_into("<Q", b, o, info // 2 ** 32 * 2 ** 32 + int(args[2], 0))
+    elif kind == "allocdup":
+        a, t = section(b, args[0]), section(b, args[1])
+        struct.pack_into("<QQQQ", b, a["o"] + 8, a["flags"] | 2, t["addr"], t["off"], t["size"])
+    elif kind == "xnum":
+        phnum, = struct.unpack_from("<H", b, 56)
+        shoff, = struct.unpack_from("<Q", b, 40)
+        struct.pack_into("<H", b, 56, 0xFFFF)
+        struct.pack_into("<I", b, shoff + 44, phnum)
+    elif kind == "reldup":
+        a, t = section(b, args[0]), section(b, args[1])
+        struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
+    else:
+        raise SystemExit(f"unknown corruption {kind}")
+    open(dst, "wb").write(b)
+
+
+main()

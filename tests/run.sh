@@ -73,7 +73,8 @@ else grep -q "code generation for C is not implemented yet" "$out/err.txt" && [ 
   && pass "driver: C input in the slice stops explicitly before code generation" || fail "driver: C stop message"; fi
 if "$cc" -ffast-math --fixture=two-unit/a -S -o "$out/y.s" 2>/dev/null; then fail "driver: -ffast-math must be rejected"
 else pass "driver: semantics-changing flag rejected"; fi
-"$cc" -E -DFOO=3 -x c - <<<"" >/dev/null 2>&1 && fail "driver: stdin must be rejected" || pass "driver: stdin rejected"
+"$cc" -E -DFOO=3 -x c - <<<"int y = FOO;" | grep -q "int y = 3;" && pass "driver: -E reads standard input" || fail "driver: -E from stdin"
+"$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
 "$cc" -E -I"$out" "$out/p.c" | grep -q "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
 "$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | grep -Eq "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
@@ -128,6 +129,19 @@ cp "$out/k.S" "$out/alias.S"
   && pass "driver: -E -o with an object input" || fail "driver: -E with object"
 # -S -o - writes to standard output.
 "$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
+
+# --- The driver against the host gcc, flag family by flag family
+#     (tests/driver/flags.sh), the assembler and linker tables against the
+#     host tools (tests/driver/tooltables.sh), and the configure-time compiler detection of
+#     Autoconf, CMake and Meson (tests/driver/probes.sh).
+for t in flags tooltables probes; do
+  "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
+  passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/driver-$t.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/driver-$t.log"; then
+    fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
+done
 
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
@@ -199,6 +213,31 @@ printf '#warning w\nint x;\n' > "$out/warn.c"
        || fail "slice1: -Werror message: $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -Werror=unused "$s1/accept/control.c" 2>/dev/null && fail "slice1: -Werror= must be refused" \
   || pass "slice1: -Werror= refused with C input"
+# Where the driver host-preprocesses C (a dependency file, -save-temps),
+# the frontend still checks the C source itself: a rejected program is
+# reported as such, and no dependency file is published.
+mkdir -p "$out/mdc"; cp "$s1/reject/for.c" "$out/mdc/"
+if (cd "$out/mdc" && "$cc" -c -MD for.c 2>"$out/s1.err"); then fail "slice1: -c -MD on a rejected program must fail"
+else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ ! -e "$out/mdc/for.d" ] && [ ! -e "$out/mdc/for.o" ] \
+  && pass "slice1: -c -MD reports the slice rejection, publishes nothing" || fail "slice1: -c -MD: $(head -3 "$out/s1.err")"; fi
+if (cd "$out/mdc" && "$cc" -c -save-temps for.c 2>"$out/s1.err"); then fail "slice1: -c -save-temps on a rejected program must fail"
+else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ -s "$out/mdc/for.i" ] \
+  && pass "slice1: -c -save-temps keeps the .i and reports the slice rejection" || fail "slice1: -c -save-temps: $(head -3 "$out/s1.err")"; fi
+cp "$s1/accept/control.c" "$out/mdc/"
+if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err"); then fail "slice1: -c -MD of C must stop before code generation"
+else grep -q "code generation for C is not implemented yet" "$out/s1.err" && [ ! -e "$out/mdc/control.d" ] \
+  && pass "slice1: -c -MD of an in-slice program stops before code generation" || fail "slice1: -c -MD in slice: $(head -3 "$out/s1.err")"; fi
+# An option the frontend does not take is refused with -c too.
+"$cc" -c -isystem "$out" "$s1/accept/control.c" -o "$out/is.o" 2>"$out/s1.err" && fail "slice1: -c -isystem must be refused" \
+  || { grep -q "not supported with C input" "$out/s1.err" && [ ! -e "$out/is.o" ] && pass "slice1: -c with an unsupported preprocessor option refused" \
+       || fail "slice1: -c -isystem message: $(head -3 "$out/s1.err")"; }
+# -fsyntax-only writes nothing, so outputs it would owe are refused.
+"$cc" -fsyntax-only -MD "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -fsyntax-only -MD must be refused" \
+  || { grep -q "'-MD' is not supported with -fsyntax-only" "$out/s1.err" && pass "slice1: -fsyntax-only -MD refused" \
+       || fail "slice1: -fsyntax-only -MD message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -save-temps "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -fsyntax-only -save-temps must be refused" \
+  || { grep -q "'-save-temps' is not supported with -fsyntax-only" "$out/s1.err" && pass "slice1: -fsyntax-only -save-temps refused" \
+       || fail "slice1: -fsyntax-only -save-temps message: $(head -3 "$out/s1.err")"; }
 # Codex review of PR 15, round 1: the frontend's force-included feature
 # header redefines __has_builtin and the like after the command line, so a
 # -D or -U of them is refused rather than silently overridden.
@@ -236,6 +275,14 @@ passes=$((passes + $(grep -c '^PASS ' "$out/mutation-check-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
 if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
   fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
+
+# --- The linked-image check end to end (tests/link-image.sh).
+"$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
+grep -E '^(PASS|FAIL) ' "$out/link-image.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/link-image.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
+if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
+  fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
 
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?

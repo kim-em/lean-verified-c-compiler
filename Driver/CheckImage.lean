@@ -1,0 +1,174 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Target.ImageUnits
+
+/-!
+# The linked-image check in the driver (PLAN.md, *Testing*, item 6)
+
+The check is part of the delivery path: `postLink` runs after every link
+the driver performs, on the linked file, with the units the verified
+backend compiled for it and the foreign functions their contracts
+declare, and fails the build when the image does not match
+(`ImageCheck.checkFile`, which reads the file's code back with the asm
+library's decoder and with `objdump`, the independent disassembler,
+whose listing `listing` gets). Today no unit comes from the verified backend
+(C code generation is not there yet, and the placeholder backend emits
+text, with no model), so the list is empty and the step does nothing;
+once the backend returns `CompiledUnit`s, the driver passes them here and
+links them statically without PIE (`-static -no-pie`), keeping the
+relocations (`-Wl,--emit-relocs`) and the symbol table.
+
+The check also runs on its own, on a file linked by hand, against
+registered units (`ImageUnits.registry`):
+
+```
+lean-cc --check-image=FILE (--unit=NAME... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+        [--start=SYMBOL] [--objdump=CMD]
+lean-cc --emit-unit=NAME [-o FILE]
+```
+
+The mode option comes first (`Driver/Main.lean` looks only there, so a
+value of another option, such as `-o --emit-unit=x`, never selects a
+mode). `--check-image` exits with status 0 when the image passes and 1
+with every problem listed otherwise; `--emit-unit` prints a registered
+unit as GNU `as` source. Without a `--unit` every allocated byte would be
+foreign, so the comparisons with the model would be vacuous: the check
+then refuses to run unless `--loader-only` asks for the loader's view
+alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
+model and runs no disassembler, so it needs neither `objdump` nor an
+environment return label; PR 18's third review). `--start` names the
+startup symbol the entry point must be (default `_start`; `--start=` for
+no startup contract). `--objdump` names the disassembler (default `objdump`, or
+`$VCC_OBJDUMP`); the tests use it to substitute a wrong one.
+-/
+
+namespace Driver.CheckImage
+
+open VerifiedCC.Target.ImageCheck
+
+/-- The label of the return address the startup code's call to `main`
+leaves (the environment's return, `Image.envRet`) unless `--env-ret`
+names another. -/
+def defaultEnvRet : String := "__vcc_env_ret"
+
+/-- The startup symbol, where the loader enters the program (`e_entry`),
+unless `--start` names another. -/
+def defaultStart : String := "_start"
+
+/-- The independent disassembler: `$VCC_OBJDUMP`, else `objdump`. -/
+def defaultObjdump : IO String := do
+  return (← IO.getEnv "VCC_OBJDUMP").getD "objdump"
+
+/-- `objdump`'s listing of the file (`Disasm.listingArgs`), or why there
+is none. -/
+def listing (objdump path : String) : IO (Except String String) := do
+  try
+    -- The C locale: `Disasm.parseListing` reads objdump's English headings
+    -- (PR 18's second review).
+    let r ← IO.Process.output
+      { cmd := objdump, args := VerifiedCC.Target.Disasm.listingArgs path,
+        env := #[("LC_ALL", some "C"), ("LANG", some "C"), ("LANGUAGE", none)] }
+    if r.exitCode == 0 then return .ok r.stdout
+    return .error s!"{objdump} exited with status {r.exitCode}: {r.stderr.trimAscii}"
+  catch e => return .error s!"cannot run {objdump}: {e}"
+
+/-- Check the linked file `path`; the problems, as lines. Without a
+listing the independent comparison cannot run, and that is a problem. -/
+def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
+    (start : Option String) (objdump : String) : IO (List String) := do
+  let b ← IO.FS.readBinFile path
+  let (lst, err) := match ← listing objdump path with
+    | .ok s => (s, [])
+    | .error e => ("", [s!"independent disassembler: {e}"])
+  return err ++ (checkFile b lst units foreign envRet start).map toString
+
+/-- **The post-link step**: check the linked image `out` against the units
+the verified backend compiled for it, and fail if it does not match. With
+no verified units there is no model to check, and nothing is done. -/
+def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (envRet : String := defaultEnvRet) (start : String := defaultStart) : IO Unit := do
+  if units.isEmpty then return
+  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump)
+  unless ps.isEmpty do
+    throw (IO.userError (String.intercalate "\n"
+      (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+
+def lookupUnit (n : String) : Except String CompiledUnit :=
+  match VerifiedCC.Target.ImageUnits.registry.lookup n with
+  | some u => .ok u
+  | none => .error s!"lean-cc: unknown unit '{n}' (known: {VerifiedCC.Target.ImageUnits.registry.map (·.1)})"
+
+/-- `NAME:ARITY`. -/
+def parseForeign (s : String) : Except String ForeignFn :=
+  match s.splitOn ":" with
+  | [n, a] => match a.toNat? with
+    | some k => if n.isEmpty then .error s!"lean-cc: --foreign={s}: empty name" else .ok { name := n, arity := k }
+    | none => .error s!"lean-cc: --foreign={s}: the arity is not a number"
+  | _ => .error s!"lean-cc: --foreign={s}: expected NAME:ARITY"
+
+/-- Whether the arguments ask for one of this file's modes: the first
+argument is the mode option (only there, so that an option's value is
+never taken for a mode). -/
+def wants (args : List String) : Bool :=
+  match args with
+  | a :: _ => a.startsWith "--check-image=" || a.startsWith "--emit-unit="
+  | [] => false
+
+def valueOf (pre a : String) : Option String :=
+  if a.startsWith pre then some (a.drop pre.length).toString else none
+
+/-- Run `--check-image` or `--emit-unit`; the exit status. -/
+def main (args : List String) : IO UInt32 := do
+  let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
+  let mut image : Option String := none
+  let mut emit : Option String := none
+  let mut out : Option String := none
+  let mut units : Array CompiledUnit := #[]
+  let mut foreign : Array ForeignFn := #[]
+  let mut envRet := defaultEnvRet
+  let mut start : Option String := some defaultStart
+  let mut loaderOnly := false
+  let mut objdump ← defaultObjdump
+  let mut rest := args
+  while !rest.isEmpty do
+    let a := rest.head!
+    rest := rest.tail
+    if let some v := valueOf "--check-image=" a then image := some v
+    else if let some v := valueOf "--emit-unit=" a then emit := some v
+    else if let some v := valueOf "--unit=" a then
+      match lookupUnit v with
+      | .ok u => units := units.push u
+      | .error e => return ← fail e
+    else if let some v := valueOf "--foreign=" a then
+      match parseForeign v with
+      | .ok g => foreign := foreign.push g
+      | .error e => return ← fail e
+    else if let some v := valueOf "--env-ret=" a then envRet := v
+    else if let some v := valueOf "--start=" a then start := if v.isEmpty then none else some v
+    else if a == "--loader-only" then loaderOnly := true
+    else if let some v := valueOf "--objdump=" a then objdump := v
+    else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
+    else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
+  match image, emit with
+  | some path, none =>
+    if units.isEmpty && !loaderOnly then
+      return ← fail "lean-cc: --check-image needs a --unit (without one nothing is compared with a model), or --loader-only"
+    if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
+    -- The loader's view alone needs no model (so no environment return
+    -- label) and no objdump (PR 18's third review).
+    let ps ← if loaderOnly then
+        pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
+      else checkPath path units.toList foreign.toList envRet start objdump
+    if ps.isEmpty then return 0
+    IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
+    for p in ps do IO.eprintln s!"  {p}"
+    return 1
+  | none, some n =>
+    match lookupUnit n >>= CompiledUnit.asm with
+    | .ok s => (match out with | some f => IO.FS.writeFile f s | none => IO.print s); return 0
+    | .error e => fail e
+  | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
+
+end Driver.CheckImage

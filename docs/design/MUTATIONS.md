@@ -1352,6 +1352,186 @@ contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
 | `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |
 
+### Milestone 3, the linked file
+
+The ELF reader (`Target/Elf.lean`), the model of a linked file
+(`Target/ImageCheck.lean`) and the read-back of our code by the asm
+library's decoder and by `objdump` (`Target/Disasm.lean`) have their own
+block at the very end of the list, killed by `Target/ElfTests.lean` and
+`Target/ImageTests.lean`. Most of those tests compare strings or parse
+bytes with functions the kernel does not reduce, so they are proofs of
+`True` whose `run_tac expectEq a b` fails the elaboration unless `a == b`;
+`run_tac` (a tactic; the command is `run_cmd`) is in `CONT_WORDS`.
+`img-subtract` changes two hunks: with only one, the mutant is
+equivalent (the guard `b ≤ cur` makes `max cur b` equal to `b`).
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+224/224 killed, 405 s).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-seg-write` | Elf | File.rawSection: a section is writable only by its own flags, not its segment's PF_W | ElfTests `elf_seg_write` | none |
+| `elf-seg-exec` | Elf | File.rawSection: a section is executable only by its own flags, not its segment's PF_X | ElfTests `elf_seg_exec` | none |
+| `elf-pages` | Elf | Segment.pages: segments are compared by bytes, not pages, so two sharing a page load | ElfTests `elf_page_overlap` | none |
+| `elf-offset` | Elf | File.rawSection: a section's file offset is not checked against its segment's mapping | ElfTests `elf_offset` | none |
+| `elf-nobits` | Elf | File.rawSection: a SHT_NOBITS section may lie in its segment's file part | ElfTests `elf_nobits_in_file` | none |
+| `elf-interp` | Elf | File.staticErrors: a program interpreter (a dynamic executable) is accepted | ElfTests `elf_interp` | none |
+| `elf-locals` | Elf | File.rawSymbols: local symbols are taken as the image's global symbols | ElfTests `elf_ok_syms` | none |
+| `img-reloc-got` | ImageCheck | staticRelocTypes: R_X86_64_GOTPCREL is taken as a static relocation | ImageTests `reloc_gotpcrel` | none |
+| `img-subtract` | ImageCheck | subtract: a piece inside an earlier one moves the cursor back, so foreign pieces overlap ours | ImageTests `subtract_nested` | none |
+| `img-place-ambiguous` | ImageCheck | place: an anchor naming several symbols of the image is placed at the first | ImageTests `place_ambiguous` | none |
+| `dis-decode-cmp` | Disasm | decodeErrors: the decoder's instruction is not compared with the model's | ImageTests `decode_wrong_reg` | none |
+| `dis-decode-len` | Disasm | decodeErrors: the decoder's length is not compared with the layout's | ImageTests `decode_short` | none |
+| `dis-objdump-missing` | Disasm | disasmErrors: an instruction objdump does not start is accepted | ImageTests `disasm_missing` | none |
+| `dis-objdump-text` | Disasm | disasmErrors: objdump's text is not compared with the model's instruction | ImageTests `disasm_wrong_mnem` | none |
+
+PR 18's first review adds the blocks below (a second list at the very
+end) and updates five hunks of the block above to the changed code:
+`elf-seg-write` and `elf-seg-exec` now replace the segment's permission
+by the section's (the view is the segment's), and `dis-objdump-missing`
+and `dis-objdump-text` follow the rows that keep their bytes and section.
+`dis-objdump-len` is removed: comparing the row's bytes with the image's
+`n` bytes compares its length too, so a separate length check is
+redundant and its mutant equivalent (`disasm_long` is now killed by the
+bytes comparison, `dis-objdump-bytes`). Mutants of `boundaryProblems`,
+`segmentProblems` and `entryProblems` are not listed: the theorems
+`boundaryProblems_nil`, `segmentProblems_nil` and `entryProblems_nil` in
+the same file reject each of them (a dropped condition makes the stated
+fact false), before the regression tests `boundary_*`,
+`segment_in_code` and `entry_*` run.
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+237/237 killed, about 460 s). `chk-cover` drops the coverage of the interval form of
+`pieceOk`; the coverage and per-section conditions of `pieceMapped` and
+`bssOk` are not listed, as `check_initMem` (through `pieceMapped_spec`
+and `bssOk_spec`) rejects their mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-perm-exec` | Elf | File.rawSection: an SHF_EXECINSTR section may lie in a segment without PF_X | ElfTests `elf_seg_perm` | none |
+| `elf-perm-write` | Elf | File.rawSection: an SHF_WRITE section may lie in a segment without PF_W | ElfTests `elf_seg_perm` | none |
+| `elf-perm-read` | Elf | File.rawSection: a section may lie in a segment without PF_R | ElfTests `elf_seg_perm` | none |
+| `elf-entry` | Elf | File.toRawImage: the entry point need not be in an executable section | ElfTests `elf_entry` | none |
+| `elf-page` | Elf | parseSegment: p_vaddr and p_offset need be congruent only modulo p_align, not the page | ElfTests `seg_page` | none |
+| `elf-align-pow2` | Elf | parseSegment: p_align need not be a power of two | ElfTests `seg_align_pow2` | none |
+| `elf-shndx` | Elf | parseSymbols: a symbol's ordinary section index may be past the section table | ElfTests `elf_shndx` | none |
+| `elf-reloc-section` | Elf | parseRelocs: a relocation's address need not be in the section sh_info names | ElfTests `reloc_in_section` | none |
+| `chk-cover` | LinkCheck | pieceOk: a piece need not be covered by sections, only every section meeting it of its kind | LinkTests `check_uncovered_code` | none |
+| `img-anchor-weak` | ImageCheck | place: a weak symbol of the unit may be an anchor | ImageTests `place_weak_anchor` | none |
+| `img-anchor-binding` | ImageCheck | place: a local anchor may match a global symbol of its name | ImageTests `place_local` | none |
+| `img-symtype-object` | ImageCheck | symTypeProblems: an object of ours may have any ELF type (STT_NOTYPE) | ImageTests `symtype_object` | none |
+| `dis-objdump-section` | Disasm | disasmErrors: objdump's rows of every section at the address are read, not the image's section's | ImageTests `disasm_other_section` | none |
+| `dis-objdump-bytes` | Disasm | disasmErrors: objdump's bytes are not compared with the image's | ImageTests `disasm_wrong_bytes` | none |
+
+PR 18's second review adds the blocks below, and `img-anchor-binding`
+follows the exact binding test (`s.bind == bind`). Mutants of
+`exportProblems`, `fetchOk` and of the writable-segment condition of
+`segmentProblems` are not listed: `exportProblems_nil`, `fetchOk_spec`
+and `segmentProblems_nil` reject them (the regression tests
+`export_fetch` and `segment_wx_in_code` stay). The driver's `LC_ALL=C`
+for `objdump` is checked by `tests/link-image.sh` only (a French locale).
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+247/247 killed, about 470 s).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-ro-tail` | Elf | File.staticErrors: a segment that is not writable may have a zero-filled tail | ElfTests `elf_ro_tail` | none |
+| `elf-canonical` | Elf | parseSegment: a loadable segment may end above 2^47 | ElfTests `seg_canonical` | none |
+| `elf-dup-section` | Elf | File.rawSections: a checked section may share its name with another section | ElfTests `elf_dup_section` | none |
+| `elf-str-end` | Elf | str: a string may run past the end of its table | ElfTests `str_unterminated` | none |
+| `elf-reloc-compressed` | Elf | parseRelocs: a relocation of a section that is not allocated (compressed, or at an address) is checked against the section's address range (third review's hunk) | ElfTests `reloc_compressed` | none |
+| `img-anchor-section` | ImageCheck | place: an anchor's piece need not be inside the allocated section its symbol indexes | ImageTests `place_section_binding` | none |
+| `img-anchor-bind-exact` | ImageCheck | place: a local anchor may match any binding but STB_GLOBAL (weak, GNU unique) | ImageTests `place_section_binding` | none |
+| `img-foreign-conflict` | ImageCheck | foreignConflicts: two arities for one foreign function are accepted | ImageTests `foreign_conflict` | none |
+| `img-contract` | ImageCheck | contractProblems: our units may refer to a foreign code label without a contract | ImageTests `contract_needed` | none |
+| `dis-dashdash` | Disasm | listingArgs: no -- before the file, so a name starting with - is an option | ImageTests `listing_dashdash` | none |
+
+PR 18's third review adds the blocks below. `elf-reloc-compressed`
+follows the changed relocation check (a section that is not allocated is
+not checked at all), and `dis-objdump-text` the read-back that now also
+reads `objdump`'s prefixes. Mutants of `roSegmentProblems`, like those of
+`segmentProblems`, are not listed: `roSegmentProblems_nil` (part of
+`checkFile_nil`) rejects them before the regression test
+`segment_in_rodata` runs; likewise `fetchOk_spec` for the erased-label
+case of `fetchOk`, except the mutant `img-fetch-erased`, which keeps the
+proof valid (a stricter `fetchOk`) and fails the test.
+
+Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
+258/258 killed, about 460 s). The page-granularity case of the read-only
+range moved to `ElfTests.ro_segment_page`, so that `elf-pages` still
+fails in `ElfTests` (`elf_page_overlap`) and not first in `ImageTests`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-r5-mentions` | Link | link: noArity looks only at the names a unit leaves undefined, not a call of its own weak function | LinkTests `weak_self_call_no_arity` | none |
+| `img-contract-mentions` | ImageCheck | contractProblems: only the names a unit leaves undefined need a contract | ImageTests `contract_weak_self` | none |
+| `elf-phnum-cap` | Elf | File.staticErrors: a program-header table of up to 64 KiB (more than the page Linux loads) is accepted | ElfTests `elf_phnum` | none |
+| `elf-phnum-zero` | Elf | File.staticErrors: an executable with no program headers is accepted | ElfTests `elf_phnum` | none |
+| `img-reloc-by-address` | ImageCheck | relocProblems: only relocations whose section is allocated are read, so one naming another is lost | ImageTests `reloc_by_address` | none |
+| `elf-bss-offset` | Elf | parseSegment: a segment with no file contents must have its offset inside the file | ElfTests `seg_bss_offset` | none |
+| `elf-section-overlap` | Elf | File.sectionOverlapErrors: overlapping allocated sections are copied before the overlap is found | ElfTests `elf_section_overlap` | none |
+| `dis-prefixes` | Disasm | prefixesOk: objdump may print a prefix the model's instruction does not have | ImageTests `disasm_prefix` | none |
+| `dis-prefixes-twice` | Disasm | prefixesOk: objdump may print an allowed prefix twice | ImageTests `prefixes_flags` | none |
+| `img-fetch-erased` | ImageCheck | fetchOk: the empty data of an erased weak label at an export's address makes it unfetchable | ImageTests `export_erased_alias` | none |
+| `img-loader-start` | ImageCheck | loaderProblems: the loader-only check does not check the startup symbol | ElfTests `loader_only` | none |
+
+PR 18's fourth review adds the blocks below, and `dis-dashdash` follows
+the changed argument (the `./` for a name starting with `@`). The
+string-table name cache of `parseSymbols` has no block: it changes no
+result, only the memory used. The weak-tie and callee checks inside
+`model` (the calls of `weakTies` and `foreignCodeLabels`) are covered by
+`tests/link-image.sh` only (`wfn-weak.s` linked first, `wfn-data.s`),
+since no Lean test builds a model from a file.
+
+Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
+269/269 killed, about 530 s).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-call-target` | ImageCheck | callTargetProblems: a branch to any address with a value passes, a foreign data object's included | ImageTests `call_target` | none |
+| `img-call-target-ext` | ImageCheck | callTargetProblems: a branch to a declared foreign function is refused | ImageTests `call_target` | none |
+| `img-branch-targets` | ImageCheck | branchTargets: a call's or jmp's .rel operand is not a branch target | ImageTests `call_target` | none |
+| `img-callee-contract` | ImageCheck | foreignCodeLabels: a foreign callee outside code needs no contract | ImageTests `contract_callee_data` | none |
+| `img-weak-tie` | ImageCheck | weakTies: a weak definition of ours losing to a weak foreign one passes | ImageTests `weak_tie` | none |
+| `img-weak-tie-strong` | ImageCheck | weakTies: a weak definition of ours losing to a strong foreign one is refused too | ImageTests `weak_tie` | none |
+| `elf-xnum` | Elf | File.staticErrors: e_phnum = PN_XNUM, with the count in section 0, is accepted | ElfTests `elf_xnum` | none |
+| `elf-xnum-flag` | Elf | parseHeader: PN_XNUM is not recorded once the count is read from section 0 | ElfTests `elf_xnum` | none |
+| `dis-nop-xchg` | Disasm | nopXchgOk: objdump's xchg of two different registers passes as the model's two-byte nop | ImageTests `nop_xchg` | none |
+| `img-symtype-winner` | ImageCheck | symTypeProblems: the first definition of a name is compared, not the link model's winner | ImageTests `symtype_shared_addr` | none |
+| `dis-at-path` | Disasm | listingArgs: an image name starting with @ is passed as is (objdump reads a response file) | ImageTests `listing_at` | none |
+
+PR 18's fifth review adds the blocks below. `img-call-target`,
+`img-call-target-ext`, `dis-nop-xchg` and `img-reloc-by-address` follow the changed definitions
+(the resolved destinations; the one `xchg %ax,%ax` rendering), and
+`img-symtype-winner` now replaces the link model's winner by the first
+definition of the name, killed by `symtype_shared_addr`. The call of
+`relocOverlapErrors` in `Elf.parse` has no block: it is covered by
+`tests/link-image.sh` only (`reldup`, also with `--loader-only`), since
+no Lean test builds a file with relocation tables.
+
+Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
+285/285 killed, about 580 s; `img-reloc-by-address`, which first did not apply, was updated and rerun alone, killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-call-dest-label` | ImageCheck | branchDests: a call's or jmp's destination is its operand's label's address, not the operand's value | ImageTests `call_dest` | none |
+| `img-const-add` | ImageCheck | constValue: the right operand of an addition (helper+1's addend) is dropped | ImageTests `call_dest` | none |
+| `img-call-dest-none` | ImageCheck | callTargetProblems: a branch whose destination has no value passes | ImageTests `call_dest` | none |
+| `img-jcc-dest` | ImageCheck | branchDests: a jcc's or jrcxz's destination is not checked | ImageTests `call_dest` | none |
+| `dis-nop-xchg-self` | Disasm | nopXchgOk: any self-exchange (xchg %ecx,%ecx, no nop) passes as the model's two-byte nop | ImageTests `nop_xchg_self` | none |
+| `dis-nop-xchg-len` | Disasm | nopXchgOk: xchg %ax,%ax passes for a nop of any length | ImageTests `nop_xchg_self` | none |
+| `elf-reloc-overlap` | Elf | relocOverlapErrors: overlapping relocation tables are accepted | ElfTests `reloc_overlap` | none |
+| `elf-reloc-overlap-empty` | Elf | relocOverlapErrors: an empty relocation table inside another is refused | ElfTests `reloc_overlap` | none |
+| `img-unloaded-relocs` | ImageCheck | relocProblems: a debug section's relocations at our addresses are read as ours | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-name` | ImageCheck | unloadedRelocs: a relocation section of another name naming a debug section is left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-alloc` | ImageCheck | unloadedRelocs: the relocations of an allocated section of the right name are left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-null` | ImageCheck | unloadedRelocs: a relocation section naming an SHT_NULL section is left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-range` | ImageCheck | unloadedRelocs: a relocation outside its debug section's addresses is left out | ImageTests `reloc_unloaded` | none |
+| `img-unloaded-compressed` | ImageCheck | unloadedRelocs: a compressed debug section's relocations are checked against its compressed size | ImageTests `reloc_unloaded` | none |
+| `img-symtype-foreign-winner` | ImageCheck | symTypeProblems: a name a foreign definition wins is checked against our losing declaration | ImageTests `symtype_object` | none |
+| `elf-dup-seen` | Elf | File.rawSymbols: the names seen are not recorded, so a duplicate global symbol passes | ElfTests `elf_dup_global` | none |
+
 ### PR 15 review 1, first-slice intake
 
 The first mutations of the intake (`VerifiedCC/Frontend/Slice1.lean`),
