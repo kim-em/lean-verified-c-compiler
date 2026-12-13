@@ -705,4 +705,47 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : Mac
     apply hRX ra' hfr g sig hg
     rw [haddr, ← hpc, Int64.ofBitVec_toBitVec]
 
+theorem abi_zip (ρ : Mx.Regs) (r : Reg64s) : ∀ (args : List Mx.Arg) (rs : List Reg64), args.length ≤ rs.length →
+    (∀ q ∈ args.zip rs, Mx.low q.1.w (r.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) →
+    ((args.map (·.w.n)).zip (rs.map r.get64)).map (fun p => Open.abiOf p.1 p.2) = Mx.abiArgs ρ args
+  | [], _, _, _ => rfl
+  | x :: args, [], hl, _ => by simp at hl
+  | x :: args, R :: rs, hl, hq => by
+    simp only [List.map_cons, List.zip_cons_cons, Mx.abiArgs] at hq ⊢
+    rw [show List.map (fun x => C.AbiVal.mk x.w.n (Mx.low x.w (ρ x.reg))) args = Mx.abiArgs ρ args from rfl,
+      ← abi_zip ρ r args rs (by simp at hl; omega) fun q hq' => hq q (List.mem_cons_of_mem _ hq')]
+    congr 1
+    have := hq (x, R) (List.mem_cons_self ..)
+    simp only [Open.abiOf]
+    exact congrArg _ this
+
+/-- The arguments the boundary reads are the source's. -/
+theorem argVals_eq (ρ : Mx.Regs) (r : Reg64s) (args : List Mx.Arg) (hl : args.length ≤ 6)
+    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (r.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
+    Open.argVals (args.map (·.w.n)) r = Mx.abiArgs ρ args :=
+  abi_zip ρ r args Backend.X64.argRegs hl hq
+
+/-- **Straight-line code, then a call instruction**: if every state at the
+call instruction (after `pre`, in `Q`) runs the source step in two more
+steps, the start state does. -/
+theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {s₀ : Mx.State} {j : Nat} {pre : Code} {c1 : Directive} {i1 : _root_.Instr}
+    {X : List (Kraken.Sized Directive)} (hi1 : c1 = .instr i1)
+    (hpl : PlacedAt E.I.base j (sized pre ++ ⟨c1, dirSize c1⟩ :: X))
+    (hrun : ORunnable E.I ctl j (sized pre ++ ⟨c1, dirSize c1⟩ :: X)) (hpc : s.pc = E.I.base.exe.addrOf j)
+    {Q : MachineData → Prop} (hw : SeqWp E.I.base (fun _ => False) Q (E.I.base.exe.addrOf j) (sized pre) s.data)
+    (hfin : ∀ t : MachineState, OInstrAt E.I ctl (j + (sized pre).length) i1 →
+      E.I.base.exe.program[j + (sized pre).length]? = some ⟨c1, dirSize c1⟩ →
+      t.pc = E.I.base.exe.addrOf (j + (sized pre).length) → Q t.data →
+      Ev (Open.lts E.I) E.src (Match E) s₀ 2 (.run t ctl h)) :
+    SimAt E (.run s ctl h) s₀ := by
+  obtain ⟨hc, -⟩ := hpl.append.2.cons
+  obtain ⟨hk0, -⟩ := hrun.append.2.cons
+  have hk : OInstrAt E.I ctl (j + (sized pre).length) i1 := by
+    rcases hk0 with ⟨i', hi', hk⟩ | hz
+    · rw [hi1] at hi'; cases hi'; exact hk
+    · have := hP.good.instrSized _ (List.mem_of_getElem? hc) i1 hi1; omega
+  exact .inr ⟨_, ev_of_oreach' (k := 2) (fun t ht => hfin t hk hc ht.1 ht.2)
+    (oreach_of_seqWp hP.good _ j s hpl.append.1 hrun.append.1 hpc hw)⟩
+
 end VerifiedCC.Proof.Emit
