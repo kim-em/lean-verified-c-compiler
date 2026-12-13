@@ -36,7 +36,9 @@ The values relate to `Mx.exec` (Backend/X64/Mx/Sem.lean) as follows
 (`*_mx` lemmas): emission zero-extends every result from its width, while
 `Mx.Regs.setW` keeps the upper bits of 8- and 16-bit writes; so at 32 and
 64 bits the home holds exactly `Mx.exec`'s new register value, and at 8
-and 16 bits their low `w` bits agree (`low_zext`, `low_writeW`).
+and 16 bits their low `w` bits agree (`low_zext`, `low_writeW`). Under
+the hypothesis `WriteWZext` (lane D's pending change: `setW` zero-extends
+at every width) they agree at every width (`*_mx_of`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -175,7 +177,7 @@ kept. -/
 theorem instr_store {w : Bits} {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64} {old : List (BitVec 8)}
     (hS : Spans I pc (sized (c.instr (.store w a o))))
     (hsafe : HomesSafe c.a vs) (hvs : ∀ v ∈ (Mx.Instr.store w a o).vregs, v ∈ vs)
-    (hx : OpVal c I s .b64 o x) (ha : AddrVal c I s a A)
+    (hx : OpVal c I s w o x) (ha : AddrVal c I s a A)
     (hr : readBytes (byte s.dmem) A.toNat (kw w).bytes = some old)
     (hW : ∀ y, A.toNat ≤ y → y < A.toNat + (kw w).bytes → ¬ I.ReadOnlyAt y)
     (hQ : ∀ e, RegsKeep s e scratchRegs → e.df = s.df →
@@ -245,11 +247,11 @@ theorem instr_not {w : Bits} {dst a : Mx.VReg} {x : BitVec 64}
 theorem instr_shift {op : Mx.ShiftOp} {w : Bits} {dst a : Mx.VReg} {n : Mx.Opnd} {x y : BitVec 64}
     (hS : Spans I pc (sized (c.instr (.shift op w dst a n))))
     (hsafe : HomesSafe c.a vs) (hvs : ∀ v ∈ (Mx.Instr.shift op w dst a n).vregs, v ∈ vs)
-    (hx : HomeVal c.toFCtx s a x) (hy : OpVal c I s w n y) (hd : HomeWritable c.toFCtx I s dst)
+    (hx : HomeVal c.toFCtx s a x) (hy : OpVal c I s .b8 n y) (hd : HomeWritable c.toFCtx I s dst)
     (hQ : ∀ e, InstrPost c.toFCtx s e dst (Val.shiftW op w x y) → Q e) :
     SeqWp I F Q pc (sized (c.instr (.shift op w dst a n))) s := by
   have heq : c.instr (.shift op w dst a n) =
-      c.ldOp w .rcx n ++ c.ldV .rax a ++ shiftCore op w ++ c.stV dst .rax := rfl
+      c.ldOp .b8 .rcx n ++ c.ldV .rax a ++ shiftCore op w ++ c.stV dst .rax := rfl
   rw [heq] at hS ⊢
   have hok : OpOK c n := by
     cases n with
@@ -439,14 +441,14 @@ theorem extVal_mx (ext : Mx.Ext) (w : Bits) (x : BitVec 64) :
   cases ext <;> rfl
 
 theorem shiftW_eval (op : Mx.ShiftOp) (w : Bits) (a n : BitVec 64) :
-    Val.shiftW op w a n = (op.eval (Mx.low w a) (n.toNat % w.n)).setWidth 64 := by
+    Val.shiftW op w a n = (op.eval (Mx.low w a) (n.toNat % (if w = .b64 then 64 else 32))).setWidth 64 := by
   rw [← shV_val]; cases op <;> rfl
 
-theorem shiftMask_eq (w : Bits) (n : BitVec 64) (h : n.toNat % 32 < w.n) :
-    Mx.shiftMask w n = n.toNat % w.n := by
+theorem shiftMask_eq (w : Bits) (n : BitVec 64) :
+    Mx.shiftMask w n = n.toNat % (if w = .b64 then 64 else 32) := by
   unfold Mx.shiftMask
   rw [BitVec.toNat_setWidth]
-  cases w <;> simp only [Bits.n] at h ⊢ <;> simp <;> omega
+  cases w <;> simp only [reduceCtorEq, if_true, if_false] <;> exact Nat.mod_mod_of_dvd _ (by decide)
 
 /-- A wide width: 32 or 64 bits, where `Mx.Regs.setW` writes the whole
 zero-extended register. -/
@@ -481,18 +483,61 @@ theorem not_mx {w : Bits} (hw : Wide w) (old a : BitVec 64) :
 /-- Shifts agree with `Mx.exec`'s at 32 and 64 bits (any count). -/
 theorem shift_mx (op : Mx.ShiftOp) {w : Bits} (hw : Wide w) (old a n : BitVec 64) :
     Val.shiftW op w a n = Mx.writeW w old (op.eval (Mx.low w a) (Mx.shiftMask w n)) := by
-  rw [shiftW_eval, shiftMask_eq w n (by rcases hw with rfl | rfl <;> simp [Bits.n] <;> omega)]
+  rw [shiftW_eval, shiftMask_eq w n]
   rcases hw with rfl | rfl <;> rfl
 
-/-- At 8 and 16 bits the low bits of a shift agree with `Mx.exec`'s
-only when the count modulo 32 is below the width (emission masks the
-count to the width, `Mx.shiftMask` and the hardware to 5 bits). -/
-theorem low_shift_mx (op : Mx.ShiftOp) (w : Bits) (a n : BitVec 64) (h : n.toNat % 32 < w.n) :
+/-- The low bits of a shift agree with `Mx.exec`'s at every width (the
+count modulo 32, 64 at 64 bits, in both). -/
+theorem low_shift_mx (op : Mx.ShiftOp) (w : Bits) (a n : BitVec 64) :
     Mx.low w (Val.shiftW op w a n) = op.eval (Mx.low w a) (Mx.shiftMask w n) := by
-  rw [shiftW_eval, shiftMask_eq w n h]
+  rw [shiftW_eval, shiftMask_eq w n]
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   have := Bits.n_le w
   simp only [Mx.low, BitVec.getLsbD_setWidth]
   simp [hi]; omega
+
+/-! ### Under zero-extending 8- and 16-bit writes
+
+Lane D has been asked to make `Mx.writeW` zero-extend at every width, as
+emission does (its results are `Val.zext` of their width). Until then
+that is the named hypothesis `WriteWZext`; under it the agreements above
+hold at every width. -/
+
+/-- `Mx.writeW` zero-extends at every width (lane D's pending change). -/
+def WriteWZext : Prop := ∀ (w : Bits) (old : BitVec 64) (v : BitVec w.n), Mx.writeW w old v = v.setWidth 64
+
+theorem zext_eq_writeW_of (hz : WriteWZext) (w : Bits) (old x : BitVec 64) :
+    Val.zext w x = Mx.writeW w old (Mx.low w x) := by
+  rw [hz]; rfl
+
+theorem zext_mx_of (hz : WriteWZext) {w : Bits} {y : BitVec 64} (hy : Val.zext w y = y) (old : BitVec 64) :
+    y = Mx.writeW w old (Mx.low w y) := by
+  conv => lhs; rw [← hy]
+  exact zext_eq_writeW_of hz w old y
+
+theorem mov_mx_of (hz : WriteWZext) (w : Bits) (old x : BitVec 64) :
+    Val.zext w x = Mx.writeW w old (Mx.low w x) := zext_eq_writeW_of hz w old x
+
+theorem alu_mx_of (hz : WriteWZext) (op : Mx.Alu) (w : Bits) (old a b : BitVec 64) :
+    Val.aluW op w a b = Mx.writeW w old (op.eval (Mx.low w a) (Mx.low w b)) := by
+  rw [← low_aluW]; exact zext_mx_of hz (zext_zext _ _) old
+
+theorem neg_mx_of (hz : WriteWZext) (w : Bits) (old a : BitVec 64) :
+    Val.negW w a = Mx.writeW w old (- Mx.low w a) := by
+  rw [← low_negW]; exact zext_mx_of hz (zext_zext _ _) old
+
+theorem not_mx_of (hz : WriteWZext) (w : Bits) (old a : BitVec 64) :
+    Val.notW w a = Mx.writeW w old (~~~ Mx.low w a) := by
+  rw [← low_notW]; exact zext_mx_of hz (zext_zext _ _) old
+
+theorem shift_mx_of (hz : WriteWZext) (op : Mx.ShiftOp) (w : Bits) (old a n : BitVec 64) :
+    Val.shiftW op w a n = Mx.writeW w old (op.eval (Mx.low w a) (Mx.shiftMask w n)) := by
+  rw [← low_shift_mx]
+  refine zext_mx_of hz ?_ old
+  rw [shiftW_eval]
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have := Bits.n_le w
+  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.getLsbD_setWidth]
+  cases h : decide (i < w.n) <;> simp_all
 
 end VerifiedCC.Proof.Emit

@@ -129,3 +129,4 @@ import VerifiedCC.Target.OpenTests
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Proof.Select.Flat
+import VerifiedCC.Proof.Emit.SeqInstr
