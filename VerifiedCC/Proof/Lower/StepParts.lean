@@ -158,9 +158,9 @@ inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat →
   | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁ →
       MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
-  | neg {p i sz sub ty q f₁ j f₂ n vp o x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
-      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n ≤ n₃ →
-      WritesIn n n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
+  | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
+      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
+      WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
         .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)] →
       ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
