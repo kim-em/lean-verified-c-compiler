@@ -853,7 +853,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   FlatLayout.Private`). Both are loader/link facts the driver must
   establish: the loader chooses the stack (`Link.Linked.Stack`), and
   `objsFit` is a Boolean of the linked program and the units, which the
-  driver's link check is to run (lane F, not yet wired in).
+  driver's link check is to run (lane F, not yet wired in). Since
+  integration round 3 it also asks `Open.declsFit` (the declared
+  objects' foreign definitions aligned, inside one foreign data piece,
+  disjoint, and the externals inside foreign code; `Iface.objs` carries
+  the declarations' alignment), another such Boolean, for the layout's
+  symbol fields and `symsCovered` of the declared symbols.
 * The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
   does not follow from Theorem 2 as sketched in section 4: the closed C
   semantics has no `envBad` (its environment keeps every contract), while

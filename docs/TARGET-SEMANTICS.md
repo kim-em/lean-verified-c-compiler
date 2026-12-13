@@ -855,6 +855,24 @@ defined at least as large as its declarations (the C semantics gives an
 environment object a block of the declared size, `C.InitBlock.objEnv`;
 a smaller foreign definition makes the declarations incompatible, C11
 6.2.7p2). `objsFit` is decidable, for a link check to establish.
+Each entry of `objs` carries the declarations' size and alignment (the
+frontend's `GlobalVar.align`, `_Alignas` included, as the lowering
+aligns the object). It also asks `declsFit` (integration round 3),
+since the link model does not determine where a foreign symbol lies,
+how it is aligned or of what kind it is: (a) every object in `objs` has
+an address, a multiple of its alignment (which is positive), with its
+declared extent inside one foreign piece that is not `.text`, and its
+symbol is an object; (b) the extents of two different objects in `objs`
+are disjoint; (c) every external (`L.externs`) has an address inside a
+foreign `.text` piece. Every foreign function our units refer to is an
+external: `link` fails with `LinkError.noArity` on a foreign function
+our units refer to that has no arity, and `externs` holds every winning
+foreign function with one. Rejecting an image that fails it is sound:
+such a foreign definition is incompatible with the declarations, which
+is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
+between units). `declsFit` is decidable too. OpenTests `decls_fit`,
+`decls_misaligned`, `decls_too_large`, `decls_in_text`,
+`decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`.
 
 **The loaded image's footprint** (`Open.footprint L st F`): the
 addresses the loaded program occupies, from the link and the loader

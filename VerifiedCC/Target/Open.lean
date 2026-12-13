@@ -127,8 +127,9 @@ structure Iface where
   entries : List Entry
   /-- The objects our units declare and no unit defines (the
   environment's objects, `C.InitBlock.objEnv`), by label, with the size
-  their declarations give them (`LinkLoaded.objsFit`). -/
-  objs : List (Label × Nat) := []
+  and the alignment their declarations give them (`LinkLoaded.objsFit`,
+  `LinkLoaded.declsFit`). -/
+  objs : List (Label × Nat × Nat) := []
 
 /-- The open process: the linked program's `X64.Image` (its executable,
 code range, read-only data and stack; its `extArity`, `exported` and
@@ -417,16 +418,62 @@ owns (C11 6.2.7p2: the declarations of one object must have compatible
 types, so such a program is undefined). Decidable, so a link check can
 establish it. -/
 def objsFit (L : Link.Linked) (F : Iface) : Bool :=
-  F.objs.all fun (l, n) => L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size)
+  F.objs.all fun (l, n, _) => L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size)
+
+/-- The address of the label `l` in the linked program, as a natural
+number. -/
+def addrNat (L : Link.Linked) (l : Label) : Option Nat := (L.addr l).map (·.toBitVec.toNat)
+
+/-- **The foreign definitions of what our units declare lie where the
+declarations say** (`declsFit`, milestone 3, integration round 3). The
+link model does not determine where a foreign symbol lies, how it is
+aligned or what kind it is: its label is anywhere in a foreign piece, and
+its size is the symbol table's. The check asks:
+
+* (a) every object our units declare and no unit defines (`F.objs`, with
+  the declarations' size `n` and alignment `al`) has an address `a`, a
+  multiple of `al > 0`, with `[a, a + n)` inside one foreign piece that
+  is not `.text`, and its symbol is an object (`SymDef.func = false`);
+* (b) the extents `[a, a + n)` of two different such objects are
+  disjoint;
+* (c) every external (`L.externs`: every foreign function the units may
+  call; every foreign function our units refer to is one, since `link`
+  fails with `LinkError.noArity` otherwise) has an address `a` inside a
+  foreign `.text` piece (`a` before the piece's end).
+
+An image failing it is rejected, which is sound: a foreign definition
+incompatible with the units' declarations (of the other kind, smaller,
+less aligned, or overlapping another declared object) makes the program
+undefined (C17 6.2.7p2: all declarations of an object or function shall
+have compatible types; 6.7.5p7: declarations of an object in different
+units with different alignment specifiers). Decidable, so a link check
+can establish it. -/
+def declsFit (L : Link.Linked) (F : Iface) : Bool :=
+  (F.objs.all fun (l, n, al) => decide (0 < al) &&
+    match addrNat L l with
+    | some a => decide (a % al = 0) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
+        L.symbols.any (fun d => d.name == l && !d.func)
+    | none => false) &&
+  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+    match addrNat L l, addrNat L l' with
+    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+    | _, _ => true) &&
+  (L.externs.all fun (g, _) =>
+    match addrNat L g with
+    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
+    | none => false)
 
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
 `X64.Loaded` of its image, its initial data), the boundary's, and the
-fit of the foreign objects (`objsFit`). -/
+fit of the foreign objects (`objsFit`) and the placement of the foreign
+definitions of the units' declarations (`declsFit`). -/
 structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
   link : Link.LinkLoaded L st s₀
   boundary : Boundary (image L st F)
   objsFit : Open.objsFit L F = true
+  declsFit : Open.declsFit L F = true
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. The stack with the
@@ -486,11 +533,13 @@ def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
 
 /-- The objects linked C units declare with external linkage and no unit
 defines (the environment's objects, `C.InitBlock.objEnv`), with the size
-of each declaration of a complete type (`C.sizeOf`). -/
-def objsOf (S : C.Linked) : List (Label × Nat) :=
+of each declaration of a complete type (`C.sizeOf`) and its alignment as
+the frontend gives it (`GlobalVar.align`, `_Alignas` included: the
+alignment the lowering gives the object, `Lower.global`). -/
+def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty then
-      (C.sizeOf S.target g.type.ty).map (g.symbol, ·)
+      (C.sizeOf S.target g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
 /-- The interface of linked C units with unit tags `tags`. -/
