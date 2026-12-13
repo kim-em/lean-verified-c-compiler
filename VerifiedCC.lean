@@ -105,3 +105,4 @@ import VerifiedCC.Proof.Progress.Frames
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
+import VerifiedCC.Proof.Progress.ScopeTests
