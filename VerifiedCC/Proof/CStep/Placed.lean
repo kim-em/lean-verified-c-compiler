@@ -44,7 +44,8 @@ theorem fillAddr_blocks (m m' : Mem) (b : BlockId) :
     (fillAddr m m').blocks b = (m.blocks b).map fun blk => { blk with addr := addrAt m' b } := rfl
 
 theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next) (h₃ : m.clock = n.clock)
-    (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints) : m = n := by
+    (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
+    (h₇ : m.extDefs = n.extDefs) : m = n := by
   cases m; cases n; simp_all
 
 
@@ -129,12 +130,12 @@ theorem fillAddr_commit (m X : Mem) (p : Ptr) (s : Bool) : (fillAddr m X).commit
 theorem fillAddr_bumpAmb (m X : Mem) : fillAddr m X.bumpAmb = fillAddr m X := rfl
 
 theorem fillAddr_self (m : Mem) : fillAddr m m = m := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases m.blocks b <;> rfl
 
 theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases hn : n.blocks b with
   | none => rfl
@@ -146,7 +147,7 @@ theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n :
 /-- Changing one block's address does not change `fillAddr`. -/
 theorem fillAddr_update_addr (m X : Mem) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (a : Option Nat) :
     fillAddr (m.update b { blk with addr := a }) X = fillAddr m X := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rw [hb]; rfl
@@ -307,14 +308,17 @@ theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : 
   | ptrInts _ hr _ _ => exact fun N hp => revealFrags_more hr N hp
   | int he _ => exact exposeFrags_more he
   | bool he _ _ => exact exposeFrags_more he
-  | indet _ he _ => exact exposeFrags_more he
+  | indet _ _ he _ => exact exposeFrags_more he
   | ptrIndet _ hr _ => exact revealFrags_more hr
+  | fnWhole => intro N hp; rw [hp.fillAddr_self]; exact .refl
+  | fnInts _ hr _ _ => exact fun N hp => revealFrags_more hr N hp
+  | fnIndet _ hr _ => exact revealFrags_more hr
 
 /-! ### With the addresses fixed, a load has one result -/
 
 theorem fillAddr_update (M X : Mem) (b : BlockId) (B : Block) :
     fillAddr (M.update b B) X = (fillAddr M X).update b { B with addr := addrAt X b } := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rfl
@@ -499,6 +503,19 @@ theorem intToPtr_det {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
         · rcases cand_disjoint hc hd c₁ c₁' hn with h | h <;> omega
       subst h₁ h₂; rfl
 
+/-- `IntToFunPtr` has one result. -/
+theorem intToFunPtr_det {m : Mem} {v : BitVec 64} {p p' : Ptr} (h : IntToFunPtr m v p) (h' : IntToFunPtr m v p') :
+    p = p' := by
+  cases h with
+  | none hn =>
+    cases h' with
+    | none => rfl
+    | one hc => exact absurd hc (hn _)
+  | one hc hu =>
+    cases h' with
+    | none hn => exact absurd hc (hn _)
+    | one hc' => rw [hu _ hc']
+
 /-! ### The invariants along the reveals -/
 
 theorem objPos_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) (hp : ObjPos m) : ObjPos m' := by
@@ -551,12 +568,41 @@ theorem decode_fill {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hw :
       obtain rfl := revealFrags_fill hr _ hr'
       rw [hi] at hi'; cases hi'
     | indet hne => exact absurd rfl hne
+  | fnWhole hwp =>
+    rw [fillAddr_self] at h'
+    cases h' with
+    | fnWhole hwp' => rw [hwp] at hwp'; cases hwp'; exact ⟨rfl, rfl⟩
+    | fnInts hwn => rw [hwp] at hwn; cases hwn
+    | fnIndet hwn => rw [hwp] at hwn; cases hwn
+    | indet _ hne => exact absurd rfl hne
+  | @fnInts _ M' ints p hwn hr hi hip =>
+    cases h' with
+    | fnWhole hwp => rw [hwn] at hwp; cases hwp
+    | fnInts _ hr' hi' hip' =>
+      obtain rfl := revealFrags_fill hr _ hr'
+      rw [hi] at hi'; cases hi'
+      obtain rfl := intToFunPtr_det hip hip'
+      exact ⟨rfl, rfl⟩
+    | fnIndet _ hr' hi' =>
+      obtain rfl := revealFrags_fill hr _ hr'
+      rw [hi] at hi'; cases hi'
+    | indet _ hne => exact absurd rfl hne
+  | fnIndet hwn hr hi =>
+    cases h' with
+    | fnWhole hwp => rw [hwn] at hwp; cases hwp
+    | fnInts _ hr' hi' =>
+      obtain rfl := revealFrags_fill hr _ hr'
+      rw [hi] at hi'; cases hi'
+    | indet _ hne => exact absurd rfl hne
+    | fnIndet _ hr' _ =>
+      obtain rfl := revealFrags_fill hr _ hr'
+      exact ⟨rfl, rfl⟩
   | int he hi =>
     cases h' with
     | int he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'; exact ⟨rfl, rfl⟩
-    | indet _ he' hi' =>
+    | indet _ _ he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'
   | bool he hi _ =>
@@ -564,10 +610,10 @@ theorem decode_fill {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hw :
     | bool he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'; exact ⟨rfl, rfl⟩
-    | indet _ he' hi' =>
+    | indet _ _ he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'
-  | indet hne he hi =>
+  | indet hne hne' he hi =>
     cases h' with
     | int he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
@@ -575,12 +621,15 @@ theorem decode_fill {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hw :
     | bool he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'
-    | indet _ he' _ =>
+    | indet _ _ he' _ =>
       obtain rfl := exposeFrags_fill he _ he'
       exact ⟨rfl, rfl⟩
     | ptrWhole => exact absurd rfl hne
     | ptrInts => exact absurd rfl hne
     | ptrIndet => exact absurd rfl hne
+    | fnWhole => exact absurd rfl hne'
+    | fnInts => exact absurd rfl hne'
+    | fnIndet => exact absurd rfl hne'
   | ptrIndet hwn hr hi =>
     cases h' with
     | ptrWhole hwp => rw [hwn] at hwp; cases hwp

@@ -1358,8 +1358,8 @@ MUTATIONS += [
     dict(id="cfg-extcall-silent",
          what="CallStep.external: a call to the environment makes no event",
          file=CFG_SEM,
-         hunks=[("CallStep a dst f sig args body term stk m (some (.extCall sym abis))",
-                 "CallStep a dst f sig args body term stk m none")],
+         hunks=[("CallStep log a dst f sig args body term stk m (some (.extCall sym abis))",
+                 "CallStep log a dst f sig args body term stk m none")],
          test=(CFG_TESTS, "call_external_event")),
     dict(id="cfg-extret-nodst",
          what="Step.extRet: an external call's result is not stored in its destination",
@@ -1778,6 +1778,30 @@ MUTATIONS += [
          hunks=[("  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env",
                  "  let errs := multi ++ undef ++ notLabel ++ L.wfErrors ++ env")],
          test=(LINKTESTS, "no_arity_rejected")),
+]
+
+# --- Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review ---
+MUTATIONS += [
+    dict(id="lc-r4-idle-bad",
+         what="Lc Step.envIdleBad: silent divergence the contract forbids is no contract violation",
+         file=LC_SEM,
+         hunks=[("  | envIdleBad {f args hist rt dst k a stk m} : ¬ (E.contract f).diverge log args hist →",
+                 "  | envIdleBad {f args hist rt dst k a stk m} : False →")],
+         test=(LC_TESTS, "lc_idle_forbidden_envBad")),
+    dict(id="lc-r4-callin-addr",
+         what="Lc CallInTarget: the callee is not identified by its address",
+         file=LC_SEM,
+         hunks=[("  ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧\n"
+                 "    blk.kind = .function (some u) f ∧ funcIn us u f = some fn",
+                 "  ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ True ∧\n"
+                 "    blk.kind = .function (some u) f ∧ funcIn us u f = some fn")],
+         test=(LC_TESTS, "lc_callIn_by_address")),
+    dict(id="cfg-r4-idle-bad",
+         what="Cfg Step.envIdleBad: silent divergence the contract forbids is no contract violation",
+         file=CFG_SEM,
+         hunks=[("  | envIdleBad {f args hist rt dst body term a stk m} : ¬ (E.contract f).diverge log args hist →",
+                 "  | envIdleBad {f args hist rt dst body term a stk m} : False →")],
+         test=(CFG_TESTS, "idle_forbidden_envBad")),
 ]
 
 def module_of(path):

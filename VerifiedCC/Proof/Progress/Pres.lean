@@ -155,7 +155,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.ret
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, trivial, hk⟩
   -- Expressions.
-  | exprStep hp hred =>
+  | exprStep _ hp hred =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr, hr'⟩ := plug_GR hp he
@@ -168,7 +168,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | exprUBSome => trivial
   | exprConflictUB => trivial
   | callUB => trivial
-  | call hc =>
+  | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
     | internal hp _ _ _ _ _ _ hdef _ _ _ hbind =>
@@ -182,7 +182,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
       exact enter_fun hU hdef hm₁ hbind
     | external hp _ _ _ _ _ _ _ _ hto _ hcl =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
-      obtain ⟨hm', hkp⟩ := hm.pres ((toAbiList_pres hto).trans (exposeClosure_pres hcl))
+      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf
@@ -242,13 +242,14 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, rest⟩
   | callIn _ ht hops hof hbind =>
-    obtain ⟨-, -, -, -, -, -, hdef, -⟩ := ht
+    obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
     exact enter_fun hU hdef (hm'.recordEv _) hbind
   | callInUB => trivial
   | exit => trivial
   | abort => trivial
   | envIdle => exact hs
+  | envIdleBad => trivial
   | envStep _ hops =>
     obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
     exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)
@@ -271,7 +272,7 @@ theorem sInv_init {m₀ : Mem} (h : InitMem L m₀) : SInv L (.wait [] m₀) := 
     obtain ⟨blk', hb', -, -, -, hd⟩ := h.blocks b s hs'
     rw [hb] at hb'; cases hb'; exact hd
   · by_cases hn : b < m₀.next
-    · obtain ⟨blk', hb', -, -, -, -, hd, -⟩ := h.envStatic b (Nat.le_of_not_lt hs) hn
+    · obtain ⟨blk', hb', -, -, -, -, hd⟩ := h.envStatic b (Nat.le_of_not_lt hs) hn
       rw [hb] at hb'; cases hb'; exact hd
     · rw [h.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 

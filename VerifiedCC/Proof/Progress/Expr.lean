@@ -191,19 +191,22 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
+  by_cases hx : ExprConflict e
+  · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
+    exact ⟨_, _, .exprConflictUB hp hk⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
   rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, hall⟩
   · obtain ⟨e', hp⟩ := hr r''
-    exact ⟨_, _, .exprStep hp hred⟩
+    exact ⟨_, _, .exprStep hx hp hred⟩
   · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
     · obtain ⟨r'', m', hred⟩ := hred
       obtain ⟨e', hp⟩ := hr r''
-      exact ⟨_, _, .exprStep hp hred⟩
+      exact ⟨_, _, .exprStep hx hp hred⟩
     · obtain ⟨e', hp⟩ := hr r
       exact ⟨_, _, .exprUB hp hin hred⟩
-  · by_cases hc : ∃ l s, CallStep L E e c k a stk m l s
+  · by_cases hc : ∃ l s, CallStep L E log e c k a stk m l s
     · obtain ⟨l, s, hc⟩ := hc
-      exact ⟨_, _, .call hc⟩
+      exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp hall hc⟩
 

@@ -225,6 +225,9 @@ theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) 
 
 theorem bumpAmb_pres (m : Mem) : Pres m m.bumpAmb := pres_of_blocks rfl rfl rfl
 
+theorem bindExt_pres (m : Mem) (sym : String) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
+    Pres m (m.bindExt sym t knr) := pres_of_blocks rfl rfl rfl
+
 /-! ### Revealing, exposing and sharing -/
 
 /-- Revealing an address keeps the invariant: it is the block's address
@@ -302,8 +305,11 @@ theorem decode_pres {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : De
   | ptrInts _ he _ _ => exact (revealFrags_pres he).trans (bumpAmb_pres _)
   | int he _ => exact exposeFrags_pres he
   | bool he _ _ => exact exposeFrags_pres he
-  | indet _ he _ => exact exposeFrags_pres he
+  | indet _ _ he _ => exact exposeFrags_pres he
   | ptrIndet _ he _ => exact revealFrags_pres he
+  | fnWhole _ => exact Pres.refl m
+  | fnInts _ he _ _ => exact revealFrags_pres he
+  | fnIndet _ he _ => exact revealFrags_pres he
 
 theorem load_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {v : Val}
     (h : Load m c al p b off m' v) : Pres m m' := by

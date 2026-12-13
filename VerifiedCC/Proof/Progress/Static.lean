@@ -46,7 +46,10 @@ theorem scalar_access {q : QualType} (h : (Slice1.QualType.slice? q).isSome = tr
   refine ⟨?_, ?_⟩
   · simp only [Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
     exact hn.1.2
-  · rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+  · rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+    · rfl
+    · obtain ⟨t', _, _⟩ := q'
+      cases t' <;> rfl
 
 theorem int_ty {q : QualType} (h : Typed1.qIsInt q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed1.qIsInt, beq_iff_eq] at h

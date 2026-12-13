@@ -28,7 +28,8 @@ the rules this file tests, all of them `Cfg`'s own:
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
-* the environment: `idle_needs_contract` (`Step.envIdle`).
+* the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
+  (`Step.envIdleBad`).
 -/
 
 namespace VerifiedCC.IR.Cfg.SemTests
@@ -289,5 +290,12 @@ theorem idle_needs_contract (m : Mem) :
     Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none
       (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) :=
   ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+
+/-- Silent divergence the call's contract forbids is the environment's
+contract violation (`C.Step.envIdleBad`), not a step `Cfg` lacks. -/
+theorem idle_forbidden_envBad (m : Mem) :
+    Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong ∧
+    ¬ Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong :=
+  ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
 
 end VerifiedCC.IR.Cfg.SemTests

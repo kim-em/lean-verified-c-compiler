@@ -1082,3 +1082,20 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
 | `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
 | `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |
+
+### Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the fourth review of the C semantics: the precondition of a
+contract sees the trace (`pre log`, so `CallStep` takes it); the
+environment calls an address (`Event.callIn fa`, `CallInTarget` matches
+the block revealed at `fa`); silent divergence the contract forbids is a
+contract violation (`Step.envIdleBad`). Neither records the environment's
+definition of an external function (`Mem.extDefs`): they have no C types
+to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
+| `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
+| `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Cfg/SemTests `idle_forbidden_envBad` | none |

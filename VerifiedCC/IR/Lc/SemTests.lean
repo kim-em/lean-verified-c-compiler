@@ -21,7 +21,8 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
-  (`Step.envIdle`);
+  (`Step.envIdle`), `lc_idle_forbidden_envBad` (`Step.envIdleBad`);
+* the environment's calls: `lc_callIn_by_address` (`CallInTarget`);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
 * well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
   `lc_ok_accepts` (`Stmt.check`, `Func.check`).
@@ -317,5 +318,36 @@ theorem lc_ptrToInt_placed :
       cases hr with
       | known hb' _ ha => simp [memObj, obj] at hb'; subst hb'; simp at ha; subst ha; decide
       | fresh hb' _ ha => simp [memObj, obj] at hb'; subst hb'; simp at ha
+
+/-! ### After the C semantics' fourth review -/
+
+/-- Silent divergence the call's contract forbids is the environment's
+contract violation (`C.Step.envIdleBad`), not a step `Lc` lacks. -/
+theorem lc_idle_forbidden_envBad (m : Mem) (a : Act) :
+    Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong ∧
+    ¬ Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong :=
+  ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
+
+/-- A function `f` with no parameters that returns. -/
+def fnF : Func := { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], body := .ret none }
+
+def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], globals := [], decls := [], funcs := [fnF] }
+
+/-- `f`'s function block, shared, revealed at address 100. -/
+def blkF : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
+    born := 0, died := none, shared := true, kind := .function (some 0) "f" }
+
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1 }
+
+/-- The environment calls a function by its address (`C.CallInTarget`):
+a call-in at 100 runs `f`, one at 200 runs nothing. -/
+theorem lc_callIn_by_address :
+    CallInTarget [unitF] memF 100 0 fnF ∧ ¬ ∃ u fn, CallInTarget [unitF] memF 200 u fn := by
+  refine ⟨⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+  rintro ⟨u, fn, b, blk, f, hb, -, -, ha, -⟩
+  by_cases h : b = 0
+  · subst h; simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkF] at ha
+  · simp [memF, h] at hb
 
 end VerifiedCC.IR.Lc.SemTests

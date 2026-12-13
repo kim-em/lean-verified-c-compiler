@@ -160,7 +160,7 @@ variable (us : List Unit) (E : EnvSpec)
 
 /-- A call instruction whose callee and arguments are evaluated: into a
 function of the units (no event), or to the environment (`C.CallStep`). -/
-inductive CallStep : Act → Cont → List Frame → Mem → Instr → Option Event → State → Prop
+inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → Instr → Option Event → State → Prop
   /-- A call of a function defined by one of the units (C11 6.5.2.2p4–10):
   the call's signature must be the definition's (6.5.2.2p9; the slice asks
   for identical types); no argument may be indeterminate (an explicit
@@ -170,25 +170,32 @@ inductive CallStep : Act → Cont → List Frame → Mem → Instr → Option Ev
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.sig = sig →
       (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs →
-      CallStep a k stk m (.call dst f sig args) none
+      CallStep log a k stk m (.call dst f sig args) none
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (.internal dst k a :: stk) m')
   /-- A call of a function of the environment: its contract's
-  precondition holds (otherwise undefined), the arguments become ABI
-  values, what they reach is shared, and the environment has control. -/
+  precondition, given the trace so far, holds (otherwise undefined), the
+  arguments become ABI values, what they reach is shared, and the
+  environment has control. The C semantics also checks the call against
+  the environment's definition of `sym`, fixed for the execution by the
+  first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
+  types to check it with, so it neither checks nor records it (its
+  memories keep the startup `extDefs`), and `Lower.correct` relates
+  memories equal but for `extDefs`. -/
   | external {a k stk m dst f sig args v vs b sym m₁ abis m₂} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
-      CalleeBlock m v b (.function none sym) → (E.contract sym).pre vs m →
+      CalleeBlock m v b (.function none sym) → (E.contract sym).pre log vs m →
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
-      CallStep a k stk m (.call dst f sig args) (some (.extCall sym abis))
+      CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis))
         (.wait (.pending sym abis [] sig.ret dst k a :: stk) m₂)
 
-/-- A function the environment may call (`C.CallInTarget`): a live
-function block of the units, shared with the environment. -/
-def CallInTarget (m : Mem) (f : String) (u : Nat) (fn : Func) : Prop :=
-  ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.kind = .function (some u) f ∧
-    funcIn us u f = some fn
+/-- The function at address `fa` the environment may call
+(`C.CallInTarget`): a live function block of the units revealed at `fa`,
+shared with the environment. -/
+def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
+  ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
+    blk.kind = .function (some u) f ∧ funcIn us u f = some fn
 
 /-- The environment broke its contract with `ev`, after the trace `log`
 (`C.EnvViolation`). An `envStep` needs a pending call. -/
@@ -231,12 +238,12 @@ inductive Step : State → Option Event → State → Prop
   each `InstrStep` rule). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
-  | call {i k a stk m l s} : CallStep us E a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
+  | call {i k a stk m l s} : CallStep us E log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
   /-- A call that cannot be made is undefined (`C.Step.callUB`): the
   callee is not a live function, its signature differs, an argument has
   no value or is indeterminate, the contract's precondition fails, or the
   parameters cannot be placed. -/
-  | callUB {i k a stk m} : Cfg.isCall i = true → (¬ ∃ l s, CallStep us E a k stk m i l s) →
+  | callUB {i k a stk m} : Cfg.isCall i = true → (¬ ∃ l s, CallStep us E log a k stk m i l s) →
       Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A conditional branches on its condition's truth value (C11
   6.8.4.1p2, `C.truth`). -/
@@ -274,8 +281,8 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
-  -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envStep`,
-  -- `envBad`).
+  -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envIdleBad`,
+  -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v →
@@ -295,6 +302,10 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait stk m) (some (.abort ops)) .halted
   | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
+  /-- Computing silently for ever when the call's contract forbids it is
+  the environment's contract violation (`C.Step.envIdleBad`). -/
+  | envIdleBad {f args hist rt dst k a stk m} : ¬ (E.contract f).diverge log args hist →
+      Step (.wait (.pending f args hist rt dst k a :: stk) m) none .envWrong
   /-- During an external call, the environment makes operations and keeps
   control, as the call's contract allows; the call stays pending
   (`C.Step.envStep`). -/
