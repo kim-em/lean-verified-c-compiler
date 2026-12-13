@@ -1118,3 +1118,19 @@ two semantics therefore stay equal on `const` objects.
 | `lc-init-store` | IR/Instr/Sem | InstrStep.init: an initialisation is a store (undefined on a read-only object) | IR/Lc/SemTests `lc_init_const` | none |
 | `lower-slot-writable` | Compile/Lower | Lower.func: a `const` object's slot is declared writable | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeFunc, Proof/Lower/Total |
 | `lower-init-as-store` | Compile/Lower | Lower.initStep: an initialiser is lowered to a store | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeStmt |
+
+### Milestone 3, lane A7: contracts do not see `Mem.extDefs`
+
+The precondition of a contract is given the memory with the definitions
+the execution's calls bound erased (`Mem.envView`), in C (`CallStep.external`,
+`CStep.mainRet`, `CStep.mainRetUB`), `Lc` and `Cfg`: the bookkeeping is
+the semantics', which the IRs do not keep (docs/C-SEMANTICS.md, *External
+contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
+`c-r4-mainret-ub` follow the new argument.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-a7-pre-view-call` | C/Step | CallStep.external: the precondition sees the definitions earlier calls bound | C/SemTestsR4 `ext_pre_blind` | not measured |
+| `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
+| `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
+| `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |

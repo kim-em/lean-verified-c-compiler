@@ -316,11 +316,12 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   arguments become ABI values at their types (exposing the blocks of
   pointers), everything reachable from them is shared, and the
   environment has control. As in `Lc`, the environment's definition of
-  `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked nor recorded. -/
+  `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked nor recorded,
+  and the precondition sees the memory without it (`C.Mem.envView`). -/
   | external {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      (E.contract sym).pre log vs m →
+      (E.contract sym).pre log vs m.envView →
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis))

@@ -23,7 +23,8 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (`Step.envIdleBad`);
-* the environment's calls: `lc_callIn_by_address` (`CallInTarget`);
+* the environment's calls: `lc_callIn_by_address` (`CallInTarget`),
+  `lc_ext_pre_blind` (`CallStep.external`, `Mem.envView`);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
 * well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
   `lc_ok_accepts` (`Stmt.check`, `Func.check`).
@@ -401,5 +402,20 @@ theorem lc_callIn_by_address :
   by_cases h : b = 0
   · subst h; simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkF] at ha
   · simp [memF, h] at hb
+
+
+/-- A precondition that would read the bookkeeping of the C semantics'
+external definitions (`Mem.extDefs`): it holds only once one is bound. -/
+def lcBoundSpec : EnvSpec := { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+
+/-- Contracts see the memory without that bookkeeping (`Mem.envView`), as
+in C (`C.CallStep.external`): `lcBoundSpec`'s precondition never holds,
+whatever the memory, so no call to the environment is made. -/
+theorem lc_ext_pre_blind (us : List Lc.Unit) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
+    (i : Instr) (abis : List AbiVal) (s' : State) :
+    ¬ CallStep us lcBoundSpec log a k stk m i (some (.extCall "f" abis)) s' := by
+  intro h
+  cases h with
+  | external _ _ _ hpre => exact hpre rfl
 
 end VerifiedCC.IR.Lc.SemTests

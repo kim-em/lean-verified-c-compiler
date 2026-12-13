@@ -35,7 +35,10 @@ semantics*):
   (`Step.envIdleBad`);
 * call-ins by address: `callIn_by_address` (`CallInTarget`);
 * the environment's allocations over the units' objects:
-  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`).
+  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`);
+* contracts do not see the definitions calls bound (lane A7):
+  `env_view_ignores_extDefs` (`Mem.envView`), `ext_pre_blind`
+  (`CallStep.external`), `main_ret_pre_blind` (`CStep.mainRet`).
 -/
 
 namespace VerifiedCC.C.SemTestsR4
@@ -401,5 +404,49 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
   have hb' : (m.alloc n 1 (.object true) .envHeap).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
   rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
+
+/-! ### The environment does not see the definitions calls bound (lane A7)
+
+`Mem.extDefs` is the semantics' bookkeeping of the definitions of the
+external functions (`ExtDefAgrees`); the compiled IRs do not keep it. A
+contract that reads it would tell C and `Lc` apart, so the contracts see
+the memory without it (`Mem.envView`). -/
+
+/-- A precondition that would distinguish the bookkeeping: it holds only
+once a call has bound a definition of `f`. -/
+def boundSpec : EnvSpec :=
+  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+
+/-- A precondition that holds only while no call has bound one. -/
+def unboundSpec : EnvSpec :=
+  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" = none } }
+
+/-- The view forgets the bookkeeping: changing `extDefs` does not change
+what any precondition sees. -/
+theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
+    (d : String → Option (FunType × Bool)) :
+    c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
+
+/-- ... and has none: `boundSpec`'s precondition never holds, so no call
+to the environment is made, whatever the memory, also one in which an
+earlier call bound `f` (`CallStep.external`). -/
+theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (abis : List AbiVal) (s' : State) :
+    ¬ CallStep L boundSpec log e c k a stk m (some (.extCall "f" abis)) s' := by
+  intro h
+  cases h with
+  | external _ _ _ _ _ _ _ _ hpre => exact hpre rfl
+
+/-- The memory after a call bound `int f(void)`. -/
+def boundMem : Mem := Mem.empty.bindExt "f" voidFty false
+
+/-- Returning 0 from `main` after a call bound `f` calls `exit` under
+`unboundSpec`: its precondition sees no binding (`CStep.mainRet`). -/
+theorem main_ret_pre_blind :
+    ∃ s', CStep L2 unboundSpec (.run (.ret (.int 0) .stop actA [] boundMem) log)
+      (some (.extCall "exit" [.mk 32 0])) s' :=
+  ⟨_, .mainRet (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb))
+    (by simp [unboundSpec, Mem.envView])⟩
 
 end VerifiedCC.C.SemTestsR4
