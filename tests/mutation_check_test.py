@@ -57,7 +57,7 @@ try:
               "noncomputable def r := 0", "partial def f : Nat → Nat", "unsafe def g := 0",
               "nonrec def h := 0", "macro \"m\" : term => `(0)", "syntax \"s\" : term",
               "notation \"n\" => 0", "elab \"e\" : term => pure default", "variable (x : Nat)",
-              "mutual", "initialization pure ()", "attribute [simp] foo", "universe u",
+              "mutual", "initialize pure ()", "attribute [simp] foo", "universe u",
               "deriving instance Repr for Nat", "someFutureCommand x"]
     bad = [c for c in starts if span(body + c + "\n") != (1, 3)]
     check("every column-0 command ends the span", bad == [])
@@ -83,7 +83,7 @@ try:
                "variable (x : Nat)", "attribute [simp] foo", "@[simp] theorem s : True := trivial",
                "private def p := 0", "noncomputable def r := 0", "@[simp] private def q := 0",
                "macro \"m\" : term => `(0)", "syntax \"s\" : term", "notation \"n\" => 0",
-               "elab \"e\" : term => pure default", "initialization pure ()",
+               "elab \"e\" : term => pure default", "initialize pure ()",
                "deriving instance Repr for Nat", "local notation \"x\" => 0"]
     bad = [c for c in istarts for ind in ("  ", "    ", "\t")
            if span(body + ind + c + "\n") != (1, 3)]
@@ -115,6 +115,45 @@ try:
                                       dict(test=("T/X.lean", "missing"))])
     check("test_span_errors reports the ambiguous and the missing test only",
           len(errs) == 2 and "T/A.lean" in errs[0] and "missing" in errs[1])
+
+    # --- Indented commands no list names (review 24): a command-shaped
+    #     word not known as a term or tactic word is refused, so an error
+    #     in such a command is never credited to the named test.
+    uncommon = ["register_option foo : Bool := { defValue := false }", "declare_syntax_cat cat",
+                "add_decl_doc foo", "initialize pure ()", "builtin_initialize pure ()",
+                "run_cmd pure ()", "#check Nat", "register_simp_attr my_simp",
+                "init_quot", "gen_injective_theorems% Nat", "someFutureCommand x".lower()]
+    bad = [c for c in uncommon for ind in ("  ", "    ")
+           if not refused(body + ind + c + "\n  trivial\n")
+           and span(body + ind + c + "\n  trivial\n") != (1, 3)]
+    check("an indented uncommon command inside the span is refused or ends it", bad == [])
+    bad = [c for c in ["register_option foo : Bool := {}", "add_decl_doc foo", "run_cmd pure ()",
+                       "register_simp_attr my_simp", "init_quot"]
+           if not refused(body + "  " + c + "\n")]
+    check("an indented unknown command-shaped word is refused", bad == [])
+    with open(os.path.join(work, "T", "R.lean"), "w", encoding="utf-8") as f:
+        f.write(body + "  register_option foo : Bool := { defValue := false }\n")
+    st, _ = mc.classify(work, dict(test=("T/R.lean", "t")), 1, "error: T/R.lean:3:2: failed\n")
+    check("an error in an indented register_option is not KILLED (NOSPAN)", st == "NOSPAN")
+    check("no known continuation word is a command keyword",
+          not mc.CONT_WORDS & {"register_option", "declare_syntax_cat", "add_decl_doc", "initialize",
+                               "builtin_initialize", "run_cmd", "init_quot", "theorem", "def", "open",
+                               "set_option", "end", "section", "namespace", "variable", "universe",
+                               "omit", "include", "export", "attribute", "macro", "syntax",
+                               "notation", "elab", "example", "instance", "mutual", "deriving"})
+    tcont = ("theorem t : P := by\n"
+             "  simp only [foo,\n"
+             "    forall_eq]\n"
+             "  exact h\n"
+             "  s = x ∧\n"
+             "    ctl ?_ e\n"
+             "  ret_plain ▸ rfl\n"
+             "  firstUnmapped_base h\n"
+             "  letI := 0\n"
+             "  X64.Step s\n"
+             "  s₁.data\n"
+             "opaque o : Nat\n")
+    check("tactics, term continuations and identifiers continue the span", span(tcont) == (1, 12))
 
     # Continuations in column 0, blank lines and comments do not end it.
     cont = ("def t : Nat → Nat\n"

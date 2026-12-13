@@ -58,6 +58,24 @@ commands, so two kinds of line end a span:
   named theorem used to stay in its span, so an error there was
   `KILLED` instead of `ELSEWHERE`).
 
+No list of commands is complete (twenty-fourth review: an indented
+`register_option` was not in it, so an error there was credited to the
+named test). So an indented line inside the span whose first token is
+shaped like a command keyword (ASCII lowercase letters and `_`, possibly
+ending in `!`, `?` or `%`, as every command of Lean, its standard library
+and this project begins, if it does not begin with one of the ambiguous
+tokens below; the project declares no command syntax) is refused unless
+the word is a known term or tactic word (`CONT_WORDS`: `have`, `simp`,
+`exact`, `fun`, ..., none a command keyword) or is followed on the line
+by an operator, a closing bracket or `:=` (`s = ...`, `h ▸ ...`,
+`forall_eq]`, `aux := 0`), which no command keyword is followed by.
+Identifiers with an uppercase letter, a digit, a dot or a subscript
+(`X64.Step`, `letI`, `ret32_plain`) are never command keywords. A word not
+known is not guessed at: the span is refused (setup error, `NOSPAN`) and,
+if the word is not a command, it is added to `CONT_WORDS` by hand. A
+command beginning in the middle of a line, after another token, is not
+detected; the test files begin every command on its own line.
+
 A line is judged by its first token after any leading plain block
 comments (nested, possibly several, possibly closing on a later line),
 as if that token began the line: in column 0 if the line where the
@@ -84,7 +102,10 @@ classifier (an `opaque` after the named theorem, in column 0 and
 indented; every kind of command, in column 0 and indented; the
 continuations, comments and strings; commands, continuations and
 ambiguous tokens after leading block comments; the refused ambiguous
-lines, duplicate names and unterminated comments) and the private copies (a symlinked `.lake/build`, a
+lines, duplicate names and unterminated comments; indented uncommon
+commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
+`initialize`, `builtin_initialize`, `run_cmd` and `#check`, and the
+tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module

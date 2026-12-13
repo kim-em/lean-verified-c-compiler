@@ -304,18 +304,30 @@ it exists there, else from the compile's directory), and is never split at
 `=`, since a filename may contain one (twenty-first review); only an
 option (starting with `-`) is read as `OPTION=VALUE`, and its value is
 checked as a path from the caller's directory and from the compile's
-directory. Either is checked under every name the kernel passes through
-when it opens it, each component as named before a symlink there is
-followed, and as finally resolved; and a file inside the resolved target
-of a record directory that is itself a symlink (e.g. `$BENCH_CACHE/sqlite`
-pointing to another disk) belongs to that record, however it is named
-(twenty-second review: such a file, named through the record's symlink,
-was resolved outside the cache first and so went unverified). Since
-`fetch.sh` refuses every symlinked record directory (twenty-third review:
-its unlisted-file scan did not follow the link, so a stray C file in the
-target beside a verified one was compiled), such an input is always
-refused: the one rule for both scripts is that record directories are
-real directories. A GCC
+directory. Either is checked as named (nothing resolved) and as the
+argument the compiler receives, under every name the kernel passes
+through when it opens it, each component as named before a symlink there
+is followed, and as finally resolved. Two conservative rules then refuse
+an input outright, without trying to resolve which record it might
+belong to (twenty-fourth review): (1) any name inside the cache that is a
+symlink (a symlinked subdirectory or file inside a real record directory,
+or a symlinked record directory) refuses the input, since `fetch.sh`
+never creates one (archives hold no symlinks, and record directories
+must be real directories), so nothing reached through one is a verified
+file; previously the parents were resolved first, so a file named through
+a symlinked subdirectory pointing outside the cache went unverified; and
+(2) a name inside the resolved target of a manifest record directory that
+is a symlink (e.g. `$BENCH_CACHE/sqlite` pointing to another disk) refuses
+the input however it is named (twenty-second review), consistent with
+`fetch.sh` refusing every symlinked record directory (twenty-third
+review: its unlisted-file scan did not follow the link). Only manifest
+record names count for (2): another symlinked directory of the cache,
+such as `$BENCH_CACHE/results`, is no record and confers no ownership, so
+a file in its target named from outside the cache is an ordinary outside
+input. Otherwise a name inside the cache belongs to the record of its
+first component, which must verify; one the manifest does not have (e.g.
+`build/`) is refused, so a file in the cache that is not a listed,
+verified file of a record is never compiled. A GCC
 response file (`@FILE`, or an option whose value starts with `@`) is
 refused (a usage error, exit 2), since the arguments it holds would not
 be checked (twenty-second review). An

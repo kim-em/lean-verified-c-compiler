@@ -306,12 +306,37 @@ for v in "$sq" "$t/sqext/unpacked/sqlite-amalgamation-3550000/sqlite3.c" \
          "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"; do
   n=ci-bad-$((++ci_n))
   if ci_run "$v" "$n"; then fail "--compile-input=$v: a file of a symlinked record directory must be refused"
-  elif grep -q "inputs missing or corrupt" "$t/$n.log" && grep -q "is a symlink" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+  elif grep -q "refused: .*symlink" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
     pass "--compile-input=${v#"$root/"}: file of a symlinked record directory refused"
   else fail "--compile-input=$v, symlinked record: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
 done
 rm -f "$t/sqext/unpacked/sqlite-amalgamation-3550000/stray.c"
 rm "$t/cache/sqlite"; mv "$t/sqext" "$t/cache/sqlite"
+# A symlink inside a real record directory (twenty-fourth review): the
+# compiler's argument resolves outside the cache, so a check of the
+# resolved path alone found no record. Any name inside the cache that is
+# a symlink is refused, a subdirectory or the file itself.
+sqd="$rel/cache/sqlite/unpacked/sqlite-amalgamation-3550000"
+mkdir -p "$t/subext"; printf 'int subext;\n' > "$t/subext/x.c"
+ln -s "$t/subext" "$root/$sqd/ext"; ln -s "$t/subext/x.c" "$root/$sqd/x.c"
+for v in "$sqd/ext/x.c" "$root/$sqd/ext/x.c" "--src=$sqd/ext/x.c" "$sqd/x.c"; do
+  n=ci-bad-$((++ci_n))
+  if ci_run "$v" "$n"; then fail "--compile-input=$v: a name through a symlink inside the cache must be refused"
+  elif grep -q "refused: .*a symlink inside the bench cache" "$t/$n.log" && [ ! -e "$t/$n.json" ]; then
+    pass "--compile-input=${v#"$root/"}: name through a symlink inside a record directory refused"
+  else fail "--compile-input=$v, symlink in record: wrong diagnostic: $(tail -2 "$t/$n.log")"; fi
+done
+rm -f "$root/$sqd/ext" "$root/$sqd/x.c"; rm -rf "$t/subext"
+# Only manifest record directories confer ownership (twenty-fourth
+# review): a symlinked $BENCH_CACHE/results is no record, so a file in its
+# target, named from outside the cache, is an ordinary outside input.
+mv "$t/cache/results" "$t/resext" 2>/dev/null || mkdir -p "$t/resext"
+ln -s "$t/resext" "$t/cache/results"; printf 'int resext;\n' > "$t/resext/r.c"
+ci_run "$rel/resext/r.c" ci-resext \
+  && json_has "$t/ci-resext.json" "\"$rel/resext/r.c\" in d[\"compile_time\"]" \
+  && pass "--compile-input in the target of a symlinked non-record cache directory is an outside input" \
+  || fail "--compile-input, symlinked results/: $(tail -3 "$t/ci-resext.log")"
+rm -f "$t/resext/r.c" "$t/cache/results"; mv "$t/resext" "$t/cache/results"
 # BENCH_CACHE through a directory symlink followed by `..` (twenty-third
 # review): the kernel follows the link first, so "$t/cl/../cache" is
 # "$t/deep/cache", not the lexical "$t/cache". run.py must check

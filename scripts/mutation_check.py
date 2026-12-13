@@ -757,6 +757,25 @@ def make_copy(dest):
 #   modifiers, is a keyword that only starts a command (COMMAND): no term,
 #   tactic or declaration clause begins with one.
 #
+# * (twenty-fourth review) no list of commands can be complete (e.g.
+#   `register_option`, `add_decl_doc`, `run_cmd` were missing), so an
+#   indented line inside the span whose first token is shaped like a
+#   command keyword (WORD_SHAPED: ASCII lowercase letters and `_`,
+#   possibly ending in `!`, `?` or `%`; every command of Lean, its
+#   standard library and this project starts with such a word or with an
+#   AMBIGUOUS token, and the project declares no command syntax) is
+#   refused unless that word is a known term or tactic word (CONT_WORDS,
+#   none of which starts a command), or is followed on the line by an
+#   operator or closing bracket (FOLLOW_INFIX: `x = ...`, `h ▸ ...`,
+#   `lemma_name]`) or by `:=` (a `where` or structure-instance field),
+#   which no command keyword is followed by, so the line continues a term. A word not known is never assumed to continue the
+#   declaration: the span is refused (SpanError, NOSPAN) and the word must
+#   be added to CONT_WORDS (if it is not a command) by hand.
+#
+# A command starting in the middle of a line (after another token on the
+# same line) is not detected; the test files start every command on its
+# own line.
+#
 # A line is judged by its first token after any leading plain block
 # comments (first_token), as if that token began the line (review 23).
 #
@@ -778,11 +797,30 @@ COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|p
                      r"local|scoped)\s+)*"
                      r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
                      r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialization|builtin_initialization|deriving\s+instance|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
                      r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
                      r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
 AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
                        r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
+
+
+# The first token of an indented line and what follows it on the line.
+FIRST_WORD = re.compile(r"^\s+([^\s()\[\]{}⟨⟩,;]+)\s*(.?)")
+WORD_SHAPED = re.compile(r"#?[a-z_]+[!?%]?")
+FOLLOW_INFIX = set("=≠∧∨→↔≤≥<>∈∉▸+*∘])}⟩,?")
+# Words that start a term, a tactic or a clause, never a command. Keep
+# command keywords out (tests/mutation_check_test.py checks some).
+CONT_WORDS = frozenset("""
+    fun let have show suffices if then else match with do by at from calc return for
+    in unless where some none true false and or not nofun nomatch
+    simp simp_all simpa dsimp simp_arith cases rcases obtain refine refine' rw rwa
+    rewrite erw intro intros rintro exact exacts apply constructor decide native_decide
+    omega rfl subst subst_vars revert unfold induction case next all_goals any_goals
+    first try repeat iterate focus rotate_left rotate_right exfalso split by_cases
+    by_contra contradiction trivial assumption congr ext funext specialize generalize
+    change conv injection left right exists use skip done and_intros bv_decide grind
+    norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
+    """.split())
 
 
 class SpanError(Exception):
@@ -853,6 +891,20 @@ def first_token(line, depth):
     return None, depth
 
 
+def unknown_word(eff):
+    """The first token of the indented line EFF if it is shaped like a
+    command keyword, is not a known term or tactic word and is not
+    followed by an operator or closing bracket; otherwise None."""
+    m = FIRST_WORD.match(eff)
+    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
+        return None
+    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
+        return None
+    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
+        return None
+    return m.group(1)
+
+
 def decl_span_lines(lines, name):
     """The 1-based line range [start, end) of top-level declaration `name`
     in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
@@ -897,6 +949,11 @@ def decl_span_lines(lines, name):
             elif AMBIGUOUS.match(eff):
                 raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
                                 f"command; cannot determine where {name} ends")
+            elif unknown_word(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
+                                f"{unknown_word(eff)!r}, which may start a command and is not a "
+                                f"known term or tactic word (CONT_WORDS); cannot determine "
+                                f"where {name} ends")
         depth, in_str = lex_state(l, depth, in_str)
     if start is not None:
         if depth > 0 or in_str:

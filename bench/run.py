@@ -295,46 +295,62 @@ def compile_input_arg(arg):
     return arg
 
 
+def manifest_records(manifest=None):
+    """The record names of the manifest (its `[name]` lines)."""
+    with open(manifest or manifest_path()) as f:
+        return [m.group(1) for m in (re.match(r"^\[([a-z0-9-]+)\]\s*$", l) for l in f) if m]
+
+
+class InputRefused(Exception):
+    pass
+
+
 def compile_input_records(arg, bdir):
     """The manifest records owning the cached files that the compiler
-    argument --compile-input=ARG names. The actual compiler argument is
-    resolved first (compile_input_arg). An argument that is not an option
-    names one path: the file itself (absolute if it exists relative to the
-    caller's directory, otherwise relative to the build directory bdir,
-    where the compiler runs). It is never split at "=": a filename may
-    contain one. Only an option (starting with "-") with a "=" is read as
-    OPTION=VALUE, and VALUE is read as a path relative to the caller's
-    directory and to bdir. Paths are resolved as the kernel resolves them
-    (fs_path: no lexical collapsing of `..`); a candidate that exists and
-    lies in the bench cache, as named or after resolving its last symlink
-    too, belongs to the record named by its first path component below
-    the cache (fetch.sh keeps record R in $BENCH_CACHE/R). Such a record
-    must verify like any other used record; one the manifest does not have
-    (e.g. build/) is refused by fetch.sh. Every name the kernel passes
-    through (kernel_names) counts, not only the resolved file, so a file
-    reached through a record directory that is a symlink out of the cache
-    belongs to that record; so does a file inside the resolved target of
-    such a record directory, however named. fetch.sh refuses every record
-    directory that is a symlink, so such a file is always refused (one
-    rule for both scripts: record directories are real directories).
-    Paths outside the cache (fixture overrides, repository files) need no
-    cache at all."""
+    argument --compile-input=ARG names; raises InputRefused for an input
+    the rules below refuse. An argument that is not an option names one
+    path: the file itself (from the caller's directory if it exists there,
+    otherwise from the build directory bdir, where the compiler runs). It
+    is never split at "=": a filename may contain one. Only an option
+    (starting with "-") with a "=" is read as OPTION=VALUE, and VALUE is
+    read as a path from the caller's directory and from bdir.
+
+    Each candidate is checked as named (joined to its base, nothing
+    resolved) and, for the argument the compiler receives, as resolved by
+    compile_input_arg; under every name the kernel passes through when it
+    opens it (kernel_names) and the path it ends at. Two conservative
+    rules (twenty-fourth review), no attempt at resolution:
+    - a name inside the bench cache (below $BENCH_CACHE) that is a
+      symlink is refused: fetch.sh never creates one (archives hold no
+      symlinks, and record directories must be real directories), so a
+      file reached through one is not a verified file;
+    - a name inside the resolved target of a manifest record directory
+      that is a symlink is refused (fetch.sh refuses such a record too).
+      Only manifest record names count: another symlink below the cache
+      (e.g. $BENCH_CACHE/results) confers no ownership.
+    Otherwise a name or end inside the cache belongs to the record named
+    by its first component below the cache (fetch.sh keeps record R in
+    $BENCH_CACHE/R) and must verify like any other used record; one the
+    manifest does not have (e.g. build/) is refused by fetch.sh, so a
+    file in the cache that is not a listed, verified file of a record is
+    never compiled. Paths outside the cache (fixture overrides,
+    repository files) need no cache at all."""
     cache_real = CACHE  # already resolved
     if not arg:
         return []
     if arg.startswith("-"):
         value = arg.split("=", 1)[1] if "=" in arg else ""
-        paths = [fs_path(value, base) for base in (os.getcwd(), bdir)] if value else []
+        paths = [os.path.join(base, value) for base in (os.getcwd(), bdir)] if value else []
     else:
-        paths = [fs_path(compile_input_arg(arg), bdir)]
-    # Each record directory of the cache, as named and as resolved (a
-    # record directory may be a symlink to elsewhere).
-    roots = [(cache_real, None)]
+        named = os.path.join(os.getcwd() if os.path.exists(arg) else bdir, arg)
+        paths = [named, fs_path(compile_input_arg(arg), bdir)]
+    # Manifest record directories that are symlinks, with their targets.
+    linked = []
     if os.path.isdir(cache_real):
-        for r in sorted(os.listdir(cache_real)):
+        for r in manifest_records():
             rp = os.path.join(cache_real, r)
-            if os.path.islink(rp) and os.path.isdir(rp):
-                roots.append((os.path.realpath(rp), r))
+            if os.path.islink(rp):
+                linked.append((os.path.realpath(rp), r))
     recs = []
     for p in paths:
         if not os.path.lexists(p):
@@ -343,18 +359,24 @@ def compile_input_records(arg, bdir):
             names, end = kernel_names(p)
         except OSError:
             names, end = [p], os.path.realpath(p)
+        for n in names:
+            if n != cache_real and within(n, cache_real) and os.path.islink(n):
+                raise InputRefused(f"{p} passes through {n}, a symlink inside the bench cache "
+                                   "(no verified file is reached through one)")
         for k, path in enumerate(names + [end]):
-            for root, rec in roots:
+            for root, rec in linked:
                 if within(path, root):
-                    rel = os.path.relpath(path, root)
-                    if rec:
-                        recs.append(rec)
-                    elif rel != ".":
-                        recs.append(rel.split(os.sep)[0])
-                    elif k == len(names) or (names and path == names[-1]):
-                        # The cache directory itself (passed through on
-                        # the way to a file is fine) is no record's file.
-                        recs.append(".")
+                    raise InputRefused(f"{p} lies in {root}, the target of record directory "
+                                       f"{os.path.join(cache_real, rec)}, which is a symlink "
+                                       "(record directories must be real directories)")
+            if within(path, cache_real):
+                rel = os.path.relpath(path, cache_real)
+                if rel != ".":
+                    recs.append(rel.split(os.sep)[0])
+                elif k == len(names) or (names and path == names[-1]):
+                    # The cache directory itself (passed through on
+                    # the way to a file is fine) is no record's file.
+                    recs.append(".")
     return list(dict.fromkeys(recs))
 
 
@@ -839,8 +861,12 @@ def main():
             and a.compile_input.split("=", 1)[1].startswith("@"))):
         ap.error(f"--compile-input {a.compile_input!r}: response files (@FILE) are not accepted")
     if do_compile_time and a.compile_input:
-        ci_records = compile_input_records(
-            a.compile_input, os.path.join(CACHE, "build", a.tag, "compile-time"))
+        try:
+            ci_records = compile_input_records(
+                a.compile_input, os.path.join(CACHE, "build", a.tag, "compile-time"))
+        except InputRefused as e:
+            print(f"run.sh: --compile-input {a.compile_input!r} refused: {e}", file=sys.stderr)
+            return 1
         if "." in ci_records:
             print(f"run.sh: --compile-input {a.compile_input!r} names the bench cache "
                   "directory itself, not a file of a manifest record", file=sys.stderr)

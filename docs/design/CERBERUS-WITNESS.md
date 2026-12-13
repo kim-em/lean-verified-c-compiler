@@ -80,6 +80,15 @@ afterwards) and gives only that snapshot to Cerberus and to the host `cc`
 check. A probe replaced after it is read therefore cannot be the program
 run (twenty-third review: the helper read the verdict, hashed the file,
 then gave Cerberus the original pathname, three separate reads).
+Since only the probe file is snapshotted, a probe must be
+self-contained: every directive that reads another file (`#include`,
+`#include_next`, `#import`, `#embed`, with `#` also spelled `%:` or
+`??=`, after backslash-newlines are removed, anywhere in the source,
+comments included) must name a system header (`<...>`). A quoted include
+of a file beside the probe (`#include "local.h"`), or one through a
+macro, is refused before Cerberus runs, as a runner error naming the
+line (exit 2; twenty-fourth review: such a probe failed in the snapshot,
+whose directory holds no `local.h`).
 
 * **Dialect:** `--std=c11` (the default, stated explicitly).
 * **Implementation choices:** `--impl=gcc_4.9.0_x86_64-apple-darwin10.8.0`.
@@ -435,7 +444,11 @@ with a malformed WitnessCheck.lean that would not parse, imported by the
 scratch root, with `--lean-check` and by default (setup error, exit 2,
 `lake` never invoked); a JSON line
 nested 100000 deep (runner error); an EXPECTED file that is not UTF-8
-(setup error, exit 2); and the Lean check (a line with the recorded verdict, the
+(setup error, exit 2); a probe with a sibling `local.h` that it includes
+as `#include "local.h"`, with spaces, as `%:include` and `??=include`,
+split by a backslash-newline, through a macro, and as `#include_next`
+after a comment (each refused as not self-contained, exit 2), and one
+that includes only `<stdint.h>` (run); and the Lean check (a line with the recorded verdict, the
 probe's source unchanged; a same-named probe with other contents, refused
 as `STALE` (exit 1), both for a scratch probe and for a replacement of
 p01 against the repository's WitnessCheck.lean; with

@@ -654,6 +654,30 @@ def snapshot(path, scratch, i):
     return data, snap
 
 
+# A preprocessing directive that reads another file (`#include`,
+# `#include_next`, `#import`, `#embed`), with `#` also spelled `%:` or
+# `??=`, after backslash-newlines are removed. Matched anywhere in the
+# source, comments and strings included (refusing too much is harmless).
+READS_FILE = re.compile(r'(?:#|%:|\?\?=)\s*(include_next|include|import|embed)(?![A-Za-z0-9_])\s*(.?)')
+
+
+def check_self_contained(data):
+    """Raise RunnerError unless the probe source DATA is self-contained:
+    every directive that reads another file names a system header
+    (`<...>`). Only the probe file is snapshotted (snapshot), so a quoted
+    `#include "local.h"` (or a macro, which may expand to one) would name
+    a file beside the probe that the snapshot lacks; the probes must not
+    use one (twenty-fourth review)."""
+    text = data.decode('utf-8').replace('\\\n', '')
+    for m in READS_FILE.finditer(text):
+        if m.group(2) != '<':
+            line = text.count('\n', 0, m.start()) + 1
+            raise RunnerError('probe is not self-contained: line %d has %r; only the probe file '
+                              'is given to Cerberus and the host cc, so a probe may include only '
+                              'system headers (<...>), not a file beside it'
+                              % (line, text[m.start():m.end() + 20].split('\n')[0]))
+
+
 def lean_status(verdicts, hashes, name, ours, outside, sha):
     """('ok' or '-', None) or (status, problem). SHA: the sha256 of the
     probe's C source, which must be the one recorded for its translation."""
@@ -732,6 +756,7 @@ def probe_rows(a, probes, bound, scratch, exp, thms, hashes, lean_on,
         names.append(n)
         try:
             data, snap = snapshot(f, scratch, i)
+            check_self_contained(data)
             ours, outside = probe_verdict(data.decode('utf-8'))
             sha = hashlib.sha256(data).hexdigest()
             run = run_cerberus([a.cerberus] + FLAGS + [snap], bound)

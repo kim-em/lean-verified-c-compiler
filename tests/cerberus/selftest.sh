@@ -284,6 +284,21 @@ expect "deeply nested JSON record: runner error" 2 $rc 'non-JSON output line'
 printf '\xff\xfe\n' > "$t/BADEXP"
 helper "$t/defined" 5 "$t/BADEXP" /nonexistent off "$probe"; rc=$?
 expect "EXPECTED not UTF-8: setup error" 2 $rc '^error: '
+# A probe must be self-contained (twenty-fourth review): only the probe
+# file is snapshotted, so a quoted include of a file beside it (in any
+# spelling, or through a macro) is a setup error naming the directive; a
+# system header is fine.
+mkdir "$t/inc"; printf 'int local_x;\n' > "$t/inc/local.h"
+for d in '#include "local.h"' '  #  include"local.h"' '%:include "local.h"' '??=include "local.h"' \
+         '#inc\\\nlude "local.h"' '#define H "local.h"\n#include H' '/* c */ #include_next "local.h"'; do
+  printf '// spike-verdict: none\n%b\nint main(void) { return 0; }\n' "$d" > "$t/inc/p94_local.c"
+  helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$t/inc/p94_local.c"; rc=$?
+  expect "probe with ${d//\\n/ }: not self-contained, setup error" 2 $rc 'p94_local.c .*not self-contained: line [23] has .*(include|H)'
+done
+printf '// spike-verdict: none\n#include <stdint.h>\nint main(void) { return 0; }\n' > "$t/inc/p94_local.c"
+helper "$t/defined" 5 "$st/EXPECTED" /nonexistent off "$t/inc/p94_local.c"; rc=$?
+expect "probe including only a system header: run (NEW)" 1 $rc '^p94_local +none +none +agree +NEW '
+rm -rf "$t/inc"
 
 # The Lean check, on a probe Cerberus (faked) finds defined. The check
 # file must have the fixed format, list exactly EXPECTED's in-overlap
