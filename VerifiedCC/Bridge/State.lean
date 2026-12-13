@@ -86,7 +86,7 @@ def StateRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) : FState → Cfg.S
   | .run fa body term fstk f, .run body' term' a stk m =>
       body = body' ∧ term = term' ∧ MemInv ta m f ∧ SymRel gs FL ta m ∧ ActRel FL ta m a fa ∧
         StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (runReserved fa fstk)
-  | .wait fstk f _, .wait stk m =>
+  | .wait fstk f _ _, .wait stk m =>
       MemInv ta m f ∧ SymRel gs FL ta m ∧ StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (stackReserved fstk)
   | .halted, .halted => True
   | _, _ => False
