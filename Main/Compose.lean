@@ -453,11 +453,14 @@ theorem safe_of_refines (h : RefinesStatement) : SafeStatement := by
 
 /-! ## Totality -/
 
+
 /-- **Theorem 1 from the lanes' totality lemmas**: `Lower.total` (lane A,
 with the lowering's invariant `Lc.Ok`), the facts the pipeline checks
 after lowering (`Typed1`, `Scoped1`: the frontend's `WellTyped` is to
-imply them), `Linearise.ok` (lane B, `Cfg.Ok`), `Select.ok` (lane D,
-`Mx.Ok`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
+imply them), `Linearise.ok` (lane B, `Cfg.Ok`), `Select.ok_of_cfgOk` (lane D,
+`Mx.Ok` from `Cfg.Ok` and `ShapeExtra`, which `lin_checks` gives: `Cfg.Ok`
+alone does not give it, a function returning the address of an
+undeclared slot passes `Lc.check` but not `ShapeExtra.check`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
 library's `CheckSpec`, owed upstream, kim-em/lean-verified-asm#14, and
 `NamesOk'` of the selected unit under the unit's options, here `NamesOk`,
 which the source and the tag give: `names_ok`, owed). The checks after
@@ -470,14 +473,29 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
     (linearise_ok : ∀ q, Lc.Ok q → CfgOk (linearise q))
     (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
-    (select_ok : ∀ g, CfgOk g → MxOk (X64.select g))
+    (select_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g))
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
     (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
     TotalStatement Accepted := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
-  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (linearise_ok q hok)) (names_ok o p q ho hp hq)
+  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (linearise_ok q hok) (lin_checks p q hp hq).1)
+    (names_ok o p q ho hp hq)
   exact ⟨obj, compileUnit_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok, (lin_checks p q hp hq).1,
     (lin_checks p q hp hq).2, hobj⟩⟩
+
+/-- `total_of_passes`'s selection premise is discharged by lane D's
+theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
+`MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones. -/
+example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Prop}
+    (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
+    (intake : ∀ p, Accepted p → Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p)
+    (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
+      X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
+    (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
+    (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
+    TotalStatement Accepted :=
+  total_of_passes lower_total intake (fun _ h => Linearise.ok h) lin_checks
+    (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
 
 end VerifiedCC.Main
