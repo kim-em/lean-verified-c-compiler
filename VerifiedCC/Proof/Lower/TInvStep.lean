@@ -109,8 +109,8 @@ theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : �
 
 /-- Filling a typed expression's hole keeps it typed. -/
 theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.Plug e r r' e') 
-    (hr : ∀ Y, TR Y r') : ExprT ps e' c k a :=
-  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _), hc, hk⟩
+    (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
+  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _), hc.notSrc (plug_notSrc hp hn), hk⟩
 
 theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed1.stmt Y ret (.ite c t e) = true) :
     Typed1.expr Y c = true ∧ Typed1.stmt Y ret t = true ∧ Typed1.stmt Y ret e = true := by
@@ -173,7 +173,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
   | retNone => exact hs.2
   | retSome =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => by
-      simp only [Typed1.stmt, Bool.and_eq_true] at h₁; exact ⟨.src (.inl h₁.1.1), trivial, h⟩, hs.2⟩
+      have h₂ := h₁
+      simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+      exact ⟨.src (.inl h₁.1.1), fun _ he => by cases he; exact h₂, h⟩, hs.2⟩
   | exprStep _ hp hr => exact TInv.rstep hs ⟨_, _, hp, hr⟩
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
@@ -181,9 +183,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     | internal hp _ _ _ _ _ _ hdef _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
-      exact ExprT.plug hs.1 hp (hr := fun _ => .hole)
+      exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | external hp =>
-      exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole)) hs.2
+      exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
   | discardV | discardL => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | @iteV v fp t e =>
     exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨by split <;> first | exact hc.1 | exact hc.2, h⟩, hs.2⟩
@@ -198,12 +200,12 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | retInternal _ hp =>
-    exact ⟨ExprT.plug (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val),
+    exact ⟨ExprT.plug (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | retIndetUB | retOutUB => trivial
   | retOut => exact typedF_recordEv hs _
   | extRet _ _ _ hp =>
-    exact ⟨ExprT.plug (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val),
+    exact ⟨ExprT.plug (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callIn _ ht _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
