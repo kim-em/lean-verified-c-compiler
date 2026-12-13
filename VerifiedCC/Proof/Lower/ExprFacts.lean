@@ -31,7 +31,11 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
 * `call`: at a call instruction, C catches up on the call's operands
   (`CallReady`): it goes wrong, or reaches the call node with its
   operands' values those the instruction evaluates, and the expression
-  suspended at the call matches the code after the instruction;
+  suspended at the call matches the code after the instruction. Or the
+  call is not the expression's but the continuation's (an expression
+  statement whose code has all run, followed by a statement starting
+  with a call): C hands the same target state off to the statements
+  (`Handoff`);
 * `codeOK`: the first statement of the code the match runs has a step
   in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
@@ -224,9 +228,11 @@ structure ExprFacts where
   `scope`'s slots are declared), for the target's progress. -/
   codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
-  /-- A call instruction's operands are ready in C. -/
+  /-- A call instruction's operands are ready in C, or the call is the
+  continuation's and C hands off to the statements. -/
   call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    Inv ps (.expr e c k a stk m) → CallReady (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m
+    Inv ps (.expr e c k a stk m) → CallReady (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+      Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
 
 end VerifiedCC.Proof.Lower
