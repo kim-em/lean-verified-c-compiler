@@ -125,6 +125,7 @@ import VerifiedCC.Proof.Lower.ExprFacts
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInv
+import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
