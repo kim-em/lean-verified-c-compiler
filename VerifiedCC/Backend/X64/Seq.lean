@@ -104,9 +104,11 @@ def aluW (op : Mx.Alu) (w : Bits) (a b : BitVec 64) : BitVec 64 := zext w (alu o
 def negW (w : Bits) (a : BitVec 64) : BitVec 64 := zext w (-a)
 def notW (w : Bits) (a : BitVec 64) : BitVec 64 := zext w (~~~a)
 
-/-- A shift at width `w`, the count taken modulo the width. -/
+/-- A shift at width `w`, the count taken modulo 64 at 64 bits and modulo
+32 otherwise (the hardware's count, and `Mx.shiftMask`): an 8- or 16-bit
+shift by a count from the width to 31 shifts every bit out. -/
 def shiftW (op : Mx.ShiftOp) (w : Bits) (a n : BitVec 64) : BitVec 64 :=
-  let k := n.toNat % w.n
+  let k := n.toNat % (if w = .b64 then 64 else 32)
   match op with
   | .shl => zext w (a <<< k)
   | .shr => zext w ((zext w a) >>> k)
@@ -247,15 +249,13 @@ def divCore (signed : Bool) (w : Bits) : Code :=
 
 /-- `rax := rax op cl` at width `w`, the count modulo the width. -/
 def shiftCore (op : Mx.ShiftOp) (w : Bits) : Code :=
-  -- 8- and 16-bit shifts mask the count to 5 bits, not to the width.
-  let mask : Code := match w with
-    | .b8 | .b16 => [i64 (w := .W32) (.and (.reg (r32 .rcx)) (.imm (.int64 (Int64.ofNat (w.n - 1)))))]
-    | _ => []
+  -- The count is `cl` modulo 32 (64 at 64 bits), also for 8- and 16-bit
+  -- shifts, as `Mx.shiftMask`.
   let sh : Code := match op with
     | .shl => [i64 (w := kw w) (.shl (.reg (rw (kw w) .rax)) .cl)]
     | .shr => [i64 (w := kw w) (.shr (.reg (rw (kw w) .rax)) .cl)]
     | .sar => [i64 (w := kw w) (.sar (.reg (rw (kw w) .rax)) .cl)]
-  mask ++ sh ++ aluCore.zextSmall w
+  sh ++ aluCore.zextSmall w
 
 /-- `cmp rax, rcx` at width `w`. -/
 def cmpCore (w : Bits) : Code := [i64 (w := kw w) (.cmp (.reg (rw (kw w) .rax)) (.reg (rw (kw w) .rcx)))]
