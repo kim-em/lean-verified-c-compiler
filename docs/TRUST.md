@@ -65,7 +65,13 @@ the same semantics.
   (`scripts/CheckStatementType.lean`; `compile_refines : RefinesStatement`),
   so that a weaker type cannot be swapped in. `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
-  by `statement-deps.sh` only, which tracks what the statements mean.
+  by `statement-deps.sh`, which tracks what the statements mean, and by
+  `check-axioms.sh`, which cross-checks the lists (PR 21's second review):
+  the proved list is not empty, every proved row's statement is in
+  `main-statements.txt` (so the statement proved is the one tracked), and
+  every statement there is proved or listed in `scripts/main-unproved.txt`
+  (intentionally unproved: `TotalStatement` for now), and then not
+  proved; self-tested.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
   the theorem's own type (never its proof), followed by the
