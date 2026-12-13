@@ -11,25 +11,39 @@ import VerifiedCC
 /-!
 # `lean-cc`, the compiler driver
 
-Milestone-3 state: a `.c` input goes through `lean-c-frontend` and the
-first-slice check (`Driver.Frontend`), which reports whether the program
-is in the slice. Code generation for C is not there yet, so after a
-successful check the driver stops with an explicit error, except under
-`-fsyntax-only`, which asks for the check alone. Preprocessed (`.i`) input
-is rejected. The hand-built fixture ASTs (`--fixture=NAME`) still go
-through the placeholder backend. Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor
-(`gcc -E`), which the trusted base lists. Assembly, objects and the link
-step are handed to `gcc`, preserving argument order.
+A `.c` input goes through `lean-c-frontend` and the first-slice intake
+(`Driver.Frontend`), then through the verified pipeline
+(`Compile.compileUnit`, the function both main theorems are about:
+lower, linearise, select, emit), whose program the asm library prints
+as GNU `as` source (`Driver/CUnit.lean`). A unit outside the slice, or one
+the compiler rejects (`CompileError.rejected`), gets its reasons and a
+non-zero exit; an internal error (`CompileError.internal`, unreachable on
+units in the slice) is reported as a bug of lean-cc. `-fsyntax-only` asks
+for the intake alone. Preprocessed (`.i`) input is rejected.
+Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor (`gcc
+-E`), which the trusted base lists. Assembly, objects and the link step
+are handed to `gcc`, preserving argument order.
+
+After a link that includes C compiled in this invocation, the
+linked-image check (`Driver/CheckImage.lean`) runs on the linked file
+when it can read it: a freestanding link (`-nostdlib`), which the driver
+makes static and non-PIE with its own startup code
+(`Driver.freestandingLink`), where the check is mandatory and lean-cc
+fails if the image does not match. A link with the host C library is
+dynamic, outside the check's scope: the driver says so on standard error
+(`uncheckedNote`), or, under `-fvcc-require-image-check`, refuses the
+link (`linkRefusal`). This is a temporary deviation from PLAN.md (Testing,
+item 6), recorded in `docs/TRUST.md`.
 -/
 
-open Driver VerifiedCC.Skeleton
+open Driver VerifiedCC
 
 def versionString : String := "0.1.0"
 
 def versionBanner : String :=
   s!"lean-cc {versionString} (lean-verified-c-compiler)\n" ++
-  "Milestone-3 intake: C input is elaborated by lean-c-frontend and checked against the first slice;\n" ++
-  "code generation for C is not implemented yet (only the unverified placeholder backend for fixtures).\n" ++
+  "Milestone 3: C input in the first slice is compiled by the verified pipeline (lean-c-frontend, compileUnit);\n" ++
+  "the linked-image check runs on freestanding (-nostdlib) links.\n" ++
   "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
@@ -51,26 +65,28 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO Unit := do
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO CFrontend.Ast.Program := do
   match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
-  | .ok _ => pure ()
+  | .ok p => pure p
   | .error e => die e
+
+/-- A C unit compiled in this invocation: its source, its program and the
+compiled unit, for the linked-image check after the link. -/
+structure Compiled where
+  path : String
+  prog : CFrontend.Ast.Program
+  obj : Backend.X64.Obj
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
 unsupported preprocessor flag), for a C input only; that reason is
-reported before any step runs (`cPreflight`), after the refusals made
-while planning (`Driver/Build.lean`). The settings this backend cannot honour
-were refused before anything ran (`placeholderRefusal`); it honours all
-the others as it is. -/
-def compileToAsm (ref : IO.Ref Timing) (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
+reported before any step runs (`cPreflight`). The settings the verified
+backend cannot honour were refused before anything ran (`verifiedRefusal`);
+it honours all the others as it is. Each compiled unit is recorded in
+`units`, for the linked-image check. -/
+def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled))
+    (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
   match i.lang with
-  | .fixture =>
-    let some tu := Fixture.registry.lookup i.path
-      | die s!"lean-cc: unknown fixture '{i.path}' (known: {Fixture.registry.map (·.1)})"
-    match ← timed ref s!"placeholder-backend:{i.path}" (IO.lazyPure fun _ => Backend.compileUnit tu) with
-    | .ok s => return s
-    | .error e => die s!"lean-cc: {i.path}: {e}"
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
     -- preprocessor where a dependency file, -save-temps or -H asked for it.
@@ -79,8 +95,13 @@ def compileToAsm (ref : IO.Ref Timing) (fo : Except String CFrontend.Options) (_
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    checkC ref fo i
-    die s!"lean-cc: {i.path}: in the first slice, but code generation for C is not implemented yet (use -fsyntax-only to check only)"
+    let p ← checkC ref fo i
+    let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) i.path
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.compileProgram i.path tag p) with
+    | .ok obj =>
+      units.modify (·.push { path := i.path, prog := p, obj })
+      timed ref s!"print:{i.path}" (IO.lazyPure fun _ => obj.asm.print)
+    | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
   | _ => die s!"lean-cc: {i.path}: not a compilable input"
@@ -154,11 +175,33 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
     return
-  -- `-S`, `-c` and linking (`Driver/Build.lean`), with this backend. After
-  -- a link, the linked-image check (`Driver/CheckImage.lean`): no unit comes
-  -- from the verified backend yet, so there is no model and it does nothing.
-  build ref o (compileToAsm ref fo) placeholderRefusal (preflight := cPreflight o fo)
-    (postLink := fun out => timed ref "check-image" (CheckImage.postLink out [] []))
+  -- `-S`, `-c` and linking (`Driver/Build.lean`), with the verified
+  -- backend, then the linked-image check of a link of C compiled here.
+  if let some e := linkRefusal o then die e
+  let units ← IO.mkRef (#[] : Array Compiled)
+  let free := o.mode == .link && isFreestanding o && o.inputs.any (·.lang == .c)
+  -- A freestanding link gets the driver's startup object, assembled in a
+  -- private directory (shown, not made, under `-###`).
+  let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
+  try
+    let o ← if free then do
+        let start := (startDir.getD dryRunScratch) ++ "/vcc-start.o"
+        if let some d := startDir then
+          IO.FS.writeFile (d ++ "/vcc-start.s") startupAsm
+          timed ref "host:assemble-startup" (runOrDie "gcc" #["-c", "-x", "assembler", d ++ "/vcc-start.s", "-o", start])
+        pure (freestandingLink o start)
+      else if o.mode == .link && o.inputs.any (·.lang == .c) then pure (hostLink o)
+      else pure o
+    build ref o (compileToAsm ref units fo) verifiedRefusal (preflight := cPreflight o fo)
+      (postLink := fun out => do
+        let us := (← units.get).toList
+        if us.isEmpty then return
+        if free then
+          timed ref "check-image" (CheckImage.postLink out
+            (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog))))
+        else IO.eprintln (uncheckedNote out))
+  finally
+    if let some d := startDir then IO.FS.removeDirAll d
 
 def main (args : List String) : IO UInt32 := do
   try

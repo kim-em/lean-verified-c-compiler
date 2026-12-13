@@ -52,7 +52,7 @@ import argparse
 import random
 import sys
 
-GENERATOR_VERSION = 2
+GENERATOR_VERSION = 3
 
 INT_MAX = 2147483647
 INT_MIN = -2147483648
@@ -68,7 +68,7 @@ FEATURES = {
     "bitwise": (True, "& | ^ ~ on int"),
     "shift": (True, "<< and >> on int (guarded or masked operands)"),
     "rawarith": (True, "+ - * / % applied directly to range-limited operands"),
-    "manyargs": (True, "functions and calls with more than six arguments"),
+    "manyargs": (False, "functions and calls with more than six arguments (outside the first slice's Bounds1, [bounds1.params])"),
     "static": (True, "static functions and globals (internal linkage)"),
     "nested": (True, "declarations in nested blocks"),
     "arrays": (True, "one-dimensional int arrays, indexing and pointer + int"),

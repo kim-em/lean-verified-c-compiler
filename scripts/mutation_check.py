@@ -3659,6 +3659,62 @@ MUTATIONS += [
 ]
 
 
+# --- Milestone 3, lane F: C input through the verified pipeline in the
+#     driver (Driver/CUnit.lean, Driver/Build.lean) ---
+DTESTS = "tests/lean/DriverTests.lean"
+MUTATIONS += [
+    dict(id="cunit-tag-chars",
+         what="CUnit.sanitizeTag: characters outside letters, digits and _ are kept (d-x stays d-x)",
+         file="Driver/CUnit.lean",
+         hunks=[("c.toNat < 128 || c == '_' then c else '_'", "c.toNat < 128 || c == '_' then c else c")],
+         test=(DTESTS, "tag_sanitized")),
+    dict(id="cunit-tag-prefix",
+         what="CUnit.sanitizeTag: a tag starting with a digit or __vcc_ gets no u_ prefix",
+         file="Driver/CUnit.lean",
+         hunks=[('!t.startsWith "__vcc_" then t else "u_" ++ t', '!t.startsWith "__vcc_" then t else t')],
+         test=(DTESTS, "tag_sanitized")),
+    dict(id="cunit-unique-tag",
+         what="CUnit.uniqueTag: a second unit of one stem gets the same tag",
+         file="Driver/CUnit.lean",
+         hunks=[("if !used.contains t then t else", "if true then t else")],
+         test=(DTESTS, "unique_tag")),
+    dict(id="cunit-foreign-arity",
+         what="CUnit.foreignOf: every foreign function's contract has arity 0",
+         file="Driver/CUnit.lean",
+         hunks=[("arity := sig.args.length", "arity := 0")],
+         test=(DTESTS, "foreign_arities")),
+    dict(id="cunit-reject-reasons",
+         what="CUnit.errorMessage: compileUnit's rejection reasons are not reported",
+         file="Driver/CUnit.lean",
+         hunks=[("(rs.toList.map (·.render) ++", "((rs.toList.map (·.render)).take 0 ++")],
+         test=(DTESTS, "rejection_reported")),
+    dict(id="build-frame-pointer",
+         what="verifiedUnhonoured: -fomit-frame-pointer refused, -fno-omit-frame-pointer accepted (the backend keeps none)",
+         file="Driver/Build.lean",
+         hunks=[("c.omitFramePointer == some false then", "c.omitFramePointer == some true then")],
+         test=(DTESTS, "verified_refusals")),
+    dict(id="build-require-check",
+         what="linkRefusal: -fvcc-require-image-check does not refuse a link with the C library",
+         file="Driver/Build.lean",
+         hunks=[("else if o.requireImageCheck && !isFreestanding o then", "else if false then")],
+         test=(DTESTS, "link_refusals")),
+    dict(id="build-free-pie",
+         what="linkRefusal: -nostdlib -pie (a PIE the check does not read) is not refused",
+         file="Driver/Build.lean",
+         hunks=[('isFreestanding o && o.items.contains (.arg "-pie")', 'false && o.items.contains (.arg "-pie")')],
+         test=(DTESTS, "link_refusals")),
+    dict(id="build-freestanding",
+         what="isFreestanding: a -nostdlib link is not taken for freestanding (so not checked)",
+         file="Driver/Build.lean",
+         hunks=[('o.items.contains (.arg "-nostdlib")', 'o.items.contains (.arg "-nostdlib-x")')],
+         test=(DTESTS, "link_refusals")),
+    dict(id="build-host-eager",
+         what="hostLinkArgs: a link with the host C library binds lazily (no -z now), outside the dynamic image check's scope",
+         file="Driver/Build.lean",
+         hunks=[('#["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]', '#["-no-pie", "-Wl,--emit-relocs"]')],
+         test=(DTESTS, "host_link_args")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

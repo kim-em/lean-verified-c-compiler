@@ -20,8 +20,8 @@ Every error of `compileUnit` is a `CompileError`
 
 * `rejected reasons`: the unit is outside the supported source domain,
   each reason from a named source predicate;
-* `internal pass msg`: proved unreachable on accepted units (or a
-  placeholder of a pass not yet written, below).
+* `internal pass msg`: proved unreachable on accepted units (or owed,
+  below).
 
 No other failure is representable (COMPILER-ARCH.md, decision D5):
 `linearise` and `select` are total functions with no error type, and the
@@ -36,8 +36,8 @@ and totality owes it.
 |---|---|---|---|---|
 | 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice1.check p)` when the check finds a reason | documented rejection | the premise `Slice1.InSlice1 p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice1.lean` documents every reason) |
 | 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (lane A, `Frontend/Bounds1.lean`; the check in `lower` comes with lane A's lowering) |
-| 3 | `Compile/Lower.lean`, `lower` | `.internal "lower"` | **placeholder** (lane A) | removed when the lowering lands; `Lower.total` then shows the success of `lower` on accepted units |
-| 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` | **placeholder** (lane E) | removed when emission lands |
+| 3 | `Compile/Lower.lean`, `lower` | `.internal "lower"` when the unit lacks `Frontend.Typed1` | proved unreachable | the totality premise: `WellTyped` is to imply `Typed1` (as row 6) |
+| 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | to be proved unreachable | emission's totality (lane E's `Emit.total'`, from `NamesOk'` of the selected unit and the tag, COMPILER-ARCH.md section 8) |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise: `WellTyped` is to imply both (`total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed1`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
@@ -46,9 +46,12 @@ and totality owes it.
 
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
-with a letter or `_`, not `__vcc_…`); the driver chooses them (`u1`,
-`u2`, …). A tag that is not is a driver error, not a branch of the
-compiler's census.
+with a letter or `_`, not `__vcc_…`); the driver chooses them from the
+file's stem, sanitized to such a label (`Driver.CUnit.tagOf`: `d-x.c`
+gets `d_x`, `9x.c` gets `u_9x`; distinct within one invocation,
+`CUnit.uniqueTag`). A tag that is not is a driver error, not a branch of
+the compiler's census (an unsanitized `d-x` makes the asm library's
+checker reject the program, row 5's branch).
 
 The source predicates of the totality premise (`Accepted`) are the
 frontend's `WellTyped` (lean-c-frontend milestones 5 and 6), `InSlice1`
@@ -72,8 +75,9 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
 
 ## Current behaviour
 
-Until rows 3 and 4 are replaced, `compileUnit` fails with an internal
-error on every unit in the slice; the driver still reports that code
-generation for C is not implemented, and the milestone-1 placeholder
-backend (`Skeleton/Backend.lean`) builds the fixtures. No theorem
-mentions the placeholders.
+The driver compiles every C input with `compileUnit`
+(`Driver/Main.lean`; the milestone-1 placeholder backend is removed).
+A rejection (rows 1 and 2) is reported with its reasons and exit status
+1; an internal error is reported as a bug of lean-cc, also with exit
+status 1. Every unit of `tests/slice1/accept` and of the fixtures
+compiles; no internal error occurs across the test suite.

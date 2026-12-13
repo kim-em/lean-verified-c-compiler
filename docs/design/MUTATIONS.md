@@ -1884,3 +1884,28 @@ needing 64, printed without an alignment, after `odd.s`'s byte) with
 |---|---|---|---|---|
 | `imagecheck-no-align` | Target/ImageCheck | model: no `alignErrors` of `placements` | Target/ImageTests `model_piece_align` | tests/link-image.sh (not measured) |
 | `cunit-drop-align` | Driver/CUnit | unitOfObj: the sections' alignment is dropped | tests/lean/DriverTests `unitOfObj_align` | not measured |
+
+## Milestone 3, lane F: C input through the verified pipeline in the driver
+
+The driver compiles C with `compileUnit` (`Driver/CUnit.lean`): unit tags
+from the file's stem, sanitized to the plain labels `Opts.TagOk` asks
+and distinct within an invocation; the foreign functions' contracts for
+the linked-image check from the units' prototyped declarations
+(`Open.extOf`); `compileUnit`'s rejections reported with their reasons.
+`Driver/Build.lean` states what the verified backend does not carry out
+(`verifiedUnhonoured`) and which links of C it refuses (`linkRefusal`:
+`-nostdlib -pie`, and a link with the C library under
+`-fvcc-require-image-check`). `tests/run.sh` covers the same behaviours
+end to end (not measured).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cunit-tag-chars` | Driver/CUnit | sanitizeTag keeps every character | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (unit tags; not measured) |
+| `cunit-tag-prefix` | Driver/CUnit | sanitizeTag adds no `u_` prefix | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (not measured) |
+| `cunit-unique-tag` | Driver/CUnit | uniqueTag keeps a used tag | tests/lean/DriverTests `unique_tag` | tests/run.sh (not measured) |
+| `cunit-foreign-arity` | Driver/CUnit | foreignOf: every arity 0 | tests/lean/DriverTests `foreign_arities` | tests/run.sh (freestanding links; not measured) |
+| `cunit-reject-reasons` | Driver/CUnit | errorMessage drops the reasons | tests/lean/DriverTests `rejection_reported` | tests/run.sh (bounds1.params; not measured) |
+| `build-frame-pointer` | Driver/Build | refuse `-fomit-frame-pointer` instead of `-fno-omit-frame-pointer` | tests/lean/DriverTests `verified_refusals` | tests/driver/flags.sh (not measured) |
+| `build-require-check` | Driver/Build | `-fvcc-require-image-check` refuses nothing | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+| `build-free-pie` | Driver/Build | `-nostdlib -pie` not refused | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+| `build-freestanding` | Driver/Build | `-nostdlib` not recognised as a freestanding link | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |

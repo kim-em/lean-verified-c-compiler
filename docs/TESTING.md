@@ -80,9 +80,13 @@ message: a crash, a timeout or another status after either message is
 exit 1, so a broken compiler is never skipped.
 
 The quick modes and the nightly job skip running the compiler under
-test's code *only* on exit 3 or 4. Once `lean-cc` accepts C, any failure
-to compile a generated program counts as a failure. A changed refusal
-message also fails rather than skips.
+test's code *only* on exit 3 or 4. Since milestone 3, `lean-cc` compiles
+C through the verified pipeline (`compileUnit`) and gives neither
+refusal, so its probe exits 0 and the compiler under test runs on every
+seed and corpus: any failure to compile a generated program counts as a
+failure. (The two refusals stay recognised, so that an older `lean-cc`
+given as `--cc` is still skipped, never passed; a changed refusal
+message fails rather than skips.)
 
 ### The slice check
 
@@ -147,9 +151,12 @@ The operators covered are `+ - * / %`, the comparisons, `&& || !`,
 indexing, pointer + int, compound assignment (`+= -= &= |= ^=`) and
 `++`/`--`. The calls covered are direct calls, recursion (direct, mutual,
 and through calls back from the environment into the unit's named
-function `dt_unit_cb`), and calls with up to eight arguments, some on
-the stack. All of these are on by default, and the unit tests check that
-each occurs in the default output. The opt-in feature `+fnptr` adds
+function `dt_unit_cb`), and calls with up to six arguments. All of
+these are on by default, and the unit tests check that each occurs in the
+default output. The opt-in feature `+manyargs` adds functions and calls
+with up to eight arguments, some on the stack, which are outside the first
+slice's parameter bound (`Bounds1`, `[bounds1.params]`): it was on by
+default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
 `dt_apply`), which are outside the first slice; it is kept for later
 slices, and both slice checks reject its output (the lexical fallback
@@ -186,8 +193,14 @@ Each item below makes this hold:
     function) and before its random statements, so an early recursive
     call cannot use up the budget of the later ones: every function
     called from `main` runs its body;
-  - so every run terminates, recursion is shallow enough for any stack,
-    and no run does more than a few million operations.
+  - so every run terminates, recursion is at most 500 calls deep, and
+    no run does more than a few million operations. 500 frames of the
+    verified backend (unoptimised: a slot for every temporary, up to
+    about 16 KiB a frame) can exhaust the default 8 MiB stack, which is
+    a permitted outcome (PLAN.md, "Finite stack") that compares nothing,
+    so every program observed -- the reference, the sanitizer builds and
+    the compiler under test -- runs with a 1 GiB stack limit
+    (`harness.STACK_LIMIT`).
 
 The checks below confirm this for every program tested.
 
@@ -549,7 +562,20 @@ Every check has a numbered site. A failing run prints its sites, and
 (stack) int value`.
 
 `abi.py run --seeds A:B` first checks that `caller.c` and `callee.c` are
-in the first slice (*The slice check*; a pair outside it is `invalid`).
+in the first slice but for its parameter bound (*The slice check*; a
+pair outside it is `invalid`): every pair has stack arguments, which
+`Bounds1` excludes (`[bounds1.params]`; they come with the ABI slice), so
+the real slice check's rejection of a pair for that reason alone counts
+as in (`harness.slice_check`'s `exempt`). For the same reason a compile
+by the compiler under test that fails with exit 1 and `[bounds1.params]`
+reasons alone is an **expected rejection**: the combinations needing that
+object are reported as such, not run and not failed, and the run says
+how many seeds were rejected so (`abi: N of M seeds rejected by the
+compiler under test as expected`). Any other compile failure fails.
+`lean-cc` at milestone 3 rejects every pair so, so the ABI interop of
+PLAN.md's item 2 starts with the slice that lifts the bound; until then
+the quick mode shows only that gcc–gcc passes and that the rejections are
+exactly the expected ones.
 It compiles them once with the compiler under test and once with gcc. It
 links all four combinations with `probe.c` (gcc -O2), `abi_rt.c` and
 `abi_asm.S`, and runs each. It also has the compiler under test compile
@@ -749,7 +775,9 @@ class.
   and the interpreter coverage is reported as pending; once it is, report
   the three-way and `interp-inconclusive` counts as well.
 - **ABI:** seeds 0–1999, all four combinations and the delivery path, 0
-  failures.
+  failures. At milestone 3 every pair is an expected rejection of
+  `lean-cc` (stack arguments, `[bounds1.params]`): the criterion applies
+  from the slice that lifts `Bounds1`.
 
 The quick ranges in `tests/run.sh` are part of CI from the first day that
 `lean-cc` compiles C.

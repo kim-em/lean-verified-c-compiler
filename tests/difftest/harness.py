@@ -7,6 +7,7 @@ used to validate generated programs. See docs/TESTING.md."""
 
 import os
 import re
+import resource
 import shlex
 import subprocess
 import tempfile
@@ -59,15 +60,37 @@ def cut_argv(arg=None):
     return shlex.split(spec)
 
 
-def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False):
+# The stack limit of a program under observation: 1 GiB (or the hard
+# limit, if lower). The verified backend's frames are unoptimised, with a
+# slot for every temporary (a generated function's frame can be 16 KiB),
+# so a generated recursion 500 deep exhausts the default 8 MiB stack.
+# Stack exhaustion is a permitted outcome (PLAN.md, "Finite stack"), but
+# it compares nothing, so every program -- the reference, the
+# sanitizer builds and the compiler under test alike -- runs with
+# the same larger stack.
+STACK_LIMIT = 1 << 30
+
+
+def stack_limit():
+    """Set RLIMIT_STACK to STACK_LIMIT (capped at the hard limit) in the
+    child before exec, so the program's main thread may grow that far."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    want = STACK_LIMIT if hard == resource.RLIM_INFINITY else min(STACK_LIMIT, hard)
+    if soft == resource.RLIM_INFINITY or soft < want:
+        resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
+
+
+def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False, stack=False):
     """Run argv; return (status, stdout, stderr). status is the exit code,
     -N for death by signal N, "timeout", or LAUNCH_ERROR if the command
     could not be started (stderr then holds the reason). Output is bytes.
     With merge, stderr goes into the same stream as stdout (as a shell's
-    `> out 2>&1`), and the returned stderr is empty."""
+    `> out 2>&1`), and the returned stderr is empty. With stack, the
+    command runs with the stack limit STACK_LIMIT (stack_limit)."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=timeout, env=env)
+                           stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=timeout, env=env,
+                           preexec_fn=stack_limit if stack else None)
     except subprocess.TimeoutExpired as e:
         return "timeout", e.stdout or b"", e.stderr or b""
     except OSError as e:
@@ -190,19 +213,41 @@ def is_rejection(st, err):
     return st == 1 and bool(DIAG.search(err.decode(errors="replace") if isinstance(err, bytes) else err))
 
 
-def slice_check(argv, path, timeout=120):
+def rejection_ids(text):
+    """The reason ids (`[id]` at the end of each `file:line:col: error:`
+    diagnostic line) of a rejection, and whether every error line has one:
+    (ids, all_tagged)."""
+    ids, tagged = set(), True
+    for line in text.splitlines():
+        if DIAG.search(line):
+            m = re.search(r"\[([a-z0-9]+\.[a-z0-9._-]+)\]\s*$", line)
+            if m:
+                ids.add(m.group(1))
+            else:
+                tagged = False
+    return ids, tagged
+
+
+def slice_check(argv, path, timeout=120, exempt=()):
     """(verdict, diagnostics) of one file under the real slice check.
     verdict is "in" (exit 0), "out" (exit 1 with at least one
     `file:line:col: error:` diagnostic: the frontend or the slice check
     rejects the source), or "error" for anything else: a launch failure,
     a timeout, a death by signal, another status, or a failure without a
     diagnostic. A checker error is never a rejection, so it cannot
-    silently remove a program from a run."""
+    silently remove a program from a run. A rejection whose every reason
+    is in `exempt` is "in" (see below)."""
     st, _, err = run(argv + ["-fsyntax-only", path], timeout=timeout)
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg
     if is_rejection(st, err):
+        # With `exempt` (reason ids a harness tests on purpose beyond the
+        # slice, such as the ABI harness's stack arguments, Bounds1's
+        # `bounds1.params`), a rejection for exempt reasons alone is "in".
+        ids, tagged = rejection_ids(err.decode(errors="replace"))
+        if exempt and tagged and ids and ids <= set(exempt):
+            return "in", msg
         return "out", msg
     return "error", f"slice checker failed (status {st}): {msg}"
 

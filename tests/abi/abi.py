@@ -69,13 +69,31 @@ def run_exe(exe, timeout, meta):
     return c
 
 
+# Every generated pair passes arguments on the stack (more than six
+# parameters), which the first slice's parameter bound excludes (Bounds1,
+# `[bounds1.params]`): stack arguments come with the ABI slice. A pair is
+# valid for this harness when it is in the first slice but for that bound
+# (`harness.slice_check`'s `exempt`), and lean-cc's compile of it fails
+# with that rejection alone (`expected_rejection`), which `run` reports
+# as an expected rejection, not a failure.
+BOUND_EXEMPT = ("bounds1.params",)
+
+
+def expected_rejection(err):
+    """Is `err` a compile failure of the first slice's parameter bound
+    alone (exit 1 is checked by the caller)?"""
+    ids, tagged = harness.rejection_ids(harness.decode(err, 10 ** 9))
+    return tagged and bool(ids) and ids <= set(BOUND_EXEMPT)
+
+
 def membership(work, slice_argv):
-    """None if caller.c and callee.c are in the slice, else why not."""
+    """None if caller.c and callee.c are in the slice (but for Bounds1,
+    BOUND_EXEMPT), else why not."""
     whys = []
     for unit in ("caller.c", "callee.c"):
         p = os.path.join(work, unit)
         if slice_argv:
-            v, diag = harness.slice_check(slice_argv, p)
+            v, diag = harness.slice_check(slice_argv, p, exempt=BOUND_EXEMPT)
             if v != "in":
                 whys.append(f"{unit}: {'slice checker error' if v == 'error' else 'rejected'}: {diag[:600]}")
         else:
@@ -107,7 +125,9 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
         for who, argv in (("cut", cut), ("gcc", ["gcc"] + gflags)):
             o = os.path.join(work, f"{unit}-{who}.o")
             st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
-            if st != 0 or not os.path.exists(o):
+            if who == "cut" and st == 1 and expected_rejection(err):
+                res.setdefault("expected_rejections", {})[f"{unit}-{who}"] = harness.decode(err, 2000)
+            elif st != 0 or not os.path.exists(o):
                 res.setdefault("compile_failures", {})[f"{unit}-{who}"] = harness.decode(err, 2000)
                 failed = True
             else:
@@ -121,8 +141,14 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
     for cr, ce in COMBOS:
         key = f"caller-{cr}+callee-{ce}"
         if (("caller", cr) not in objs) or (("callee", ce) not in objs) or "invalid" in res:
-            res["combos"][key] = {"status": "not built"}
-            failed = True
+            rejected = [u for u, w in (("caller", cr), ("callee", ce))
+                        if f"{u}-{w}" in res.get("expected_rejections", {})]
+            if rejected and "invalid" not in res and not any(f"{u}-{w}" in res.get("compile_failures", {})
+                                                             for u, w in (("caller", cr), ("callee", ce))):
+                res["combos"][key] = {"status": "expected rejection", "of": rejected}
+            else:
+                res["combos"][key] = {"status": "not built"}
+                failed = True
             continue
         exe = os.path.join(work, key)
         st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [objs[("caller", cr)], objs[("callee", ce)], probe_o] + support
@@ -141,7 +167,9 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
         st, _, err = harness.run(cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD
                                  + [os.path.join(work, "caller.c"), os.path.join(work, "callee.c"), probe_o]
                                  + support + ["-o", exe], timeout=300)
-        if st != 0 or not os.path.exists(exe):
+        if st == 1 and expected_rejection(err):
+            res["combos"][DELIVERED] = {"status": "expected rejection", "stderr": harness.decode(err, 2000)}
+        elif st != 0 or not os.path.exists(exe):
             res["combos"][DELIVERED] = {"status": "delivery failure", "stderr": harness.decode(err, 2000)}
             failed = True
         else:
@@ -203,7 +231,7 @@ def cmd_run(a):
               f"{', and its own link' if deliver else ''}); gcc side -O0 (even seeds) / -O2 (odd seeds); "
               f"generator gen_abi v{gen_abi.GENERATOR_VERSION}, seeds {seeds.start}:{seeds.stop}")
         t0 = time.time()
-        n_ok = n_fail = n_invalid = combos = sites = 0
+        n_ok = n_fail = n_invalid = n_rejected = combos = sites = 0
         failed_seeds = []
         with ThreadPoolExecutor(max_workers=a.jobs) as ex:
             for res, case in ex.map(lambda s: run_seed(s, cut, scratch, out_dir, a.timeout, support, sl, deliver),
@@ -212,6 +240,8 @@ def cmd_run(a):
                 sites += res["sites"]
                 if res["ok"]:
                     n_ok += 1
+                    if res.get("expected_rejections"):
+                        n_rejected += 1
                     continue
                 failed_seeds.append(res["seed"])
                 if "invalid" in res:
@@ -229,7 +259,7 @@ def cmd_run(a):
         n = len(seeds)
         summary = {"harness": "abi", "generator": "gen_abi", "generator_version": gen_abi.GENERATOR_VERSION,
                    "seeds": [seeds.start, seeds.stop], "cut": cut, "passed": n_ok, "failed": n_fail,
-                   "invalid": n_invalid, "combinations_run": combos, "check_sites": sites,
+                   "invalid": n_invalid, "expected_rejections": n_rejected, "combinations_run": combos, "check_sites": sites,
                    "slice_check": "frontend" if sl else "lexical", "delivery_path": deliver,
                    "code_model": harness.CODE_MODEL,
                    "failed_seeds": failed_seeds, "seconds": round(time.time() - t0, 1)}
@@ -237,6 +267,9 @@ def cmd_run(a):
             json.dump(summary, f, indent=1)
         print(f"abi: {n} seeds, {n_fail + n_invalid} failing ({n_invalid} invalid), {combos} combinations "
               f"run, {sites} check sites, in {summary['seconds']}s")
+        if n_rejected:
+            print(f"abi: {n_rejected} of {n} seeds rejected by the compiler under test as expected: "
+                  f"stack arguments are outside the first slice ({', '.join(BOUND_EXEMPT)})")
         return 0 if n_fail + n_invalid == 0 else 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

@@ -3,21 +3,21 @@
 # CC=lean-cc, each if the tool is installed (SKIP otherwise). The test
 # projects are written here; nothing is fetched.
 #
-# What is expected depends on what lean-cc can do at this commit, which
-# the script finds out first by compiling and linking a one-line C
-# program:
-#  * if that works, each tool's detection must succeed;
-#  * if it does not, the failure must be the explicit diagnostic that the
-#    program is in the first slice but code generation for C is not
-#    implemented yet (any other failure of the one-line program is a FAIL,
-#    and the tools are not run); then each tool's detection must fail, and
-#    the check that decided the failure (Autoconf's last check before its
-#    error, CMake's "simple test program", Meson's sanity check) must show
-#    that diagnostic, or the first slice's explicit rejection of the
-#    tool's test program, about a C input file, and not a driver
-#    deficiency.
-# In both cases, every option lean-cc refused during detection must be one
-# that gcc refuses too: the tools probe compilers with options of other
+# lean-cc compiles C through the verified pipeline, so the script first
+# compiles, links and runs a one-line C program; any failure is a FAIL,
+# and the tools are not run. Then each tool's detection must succeed, or
+# fail as an expected rejection: the check that decided the failure
+# (Autoconf's last check before its error, CMake's "simple test program",
+# Meson's sanity check) must show the first slice's explicit rejection of
+# the tool's own test program, about a C input file, and not a driver
+# deficiency. (At milestone 3, Autoconf's test program declares
+# `int main ()` without a prototype, `[slice1.function]`, and CMake's
+# `int main(int argc, char* argv[])` has `char **`, `[slice1.type]`:
+# both are outside the first slice, so their detection fails, for that
+# reason.)
+# In every case, every option lean-cc refused during detection must be one
+# that gcc refuses too (or a code-generation setting the verified backend
+# states it does not carry out yet, which is listed): the tools probe compilers with options of other
 # vendors (`-V`, `-qversion`, `-Aa`, `--target=…`), and a GCC-compatible
 # driver may reject only those. The version probe (`--version`) must
 # have been answered, where the tool asks it: its log must contain
@@ -32,20 +32,16 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 skip() { echo "SKIP $1"; }
 
-# The diagnostic for which the one-line program is expected to fail, and
-# those for which detection is (a tool's test program may be outside the
-# first slice).
-nocodegen='in the first slice, but code generation for C is not implemented yet'
-nocompile="($nocodegen|outside the first slice)"
+# The diagnostic of an expected rejection: a tool's test program outside
+# the first slice.
+nocompile="outside the first slice"
 
 banner=$("$cc" --version | head -1)
 printf 'int main(void) { return 0; }\n' > "$out/hello.c"
 if (cd "$out" && "$cc" hello.c -o hello 2>"$out/hello.err") && "$out/hello"; then
-  c_ok=1; echo "# lean-cc compiles and links C: detection must succeed"
-elif grep -qF -- "lean-cc: hello.c: $nocodegen" "$out/hello.err"; then
-  c_ok=0; echo "# lean-cc does not compile C yet: detection must fail for that reason"
+  echo "# lean-cc compiles and links C: detection must succeed, or fail on a test program outside the first slice"
 else
-  fail "a one-line C program fails to build, but not for want of C code generation: $(head -1 "$out/hello.err")"
+  fail "a one-line C program fails to build: $(head -1 "$out/hello.err")"
   echo "---"; echo "$passes passed, $fails failed"; exit 1
 fi
 
@@ -66,16 +62,13 @@ check() {
   local tool=$1 rc=$2 vp=$3 dlog=$4; shift 4
   local logs=("$@") all="$out/$tool-all.log"
   cat "${logs[@]}" > "$all" 2>/dev/null
-  if [ "$c_ok" -eq 1 ]; then
-    [ "$rc" -eq 0 ] && pass "$tool: compiler detection succeeds" || fail "$tool: compiler detection failed (exit $rc)"
+  if [ "$rc" -eq 0 ]; then pass "$tool: compiler detection succeeds"
   else
-    [ "$rc" -ne 0 ] && pass "$tool: compiler detection fails while C is not compiled" \
-      || fail "$tool: detection succeeded although lean-cc cannot compile C"
     decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
-    if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: the check that stopped it is not found in $dlog"
+    if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: detection failed (exit $rc), and the check that stopped it is not found in $dlog"
     elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log"; then
-      pass "$tool: the check that stopped it failed on lean-cc's diagnostic that C is not compiled yet"
-    else fail "$tool: the check that stopped it did not fail on lean-cc's diagnostic that C is not compiled yet"; fi
+      pass "$tool: detection fails as an expected rejection: its test program is outside the first slice ($(grep -o '\[slice1\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" | sort -u | tr '\n' ' '))"
+    else fail "$tool: detection failed (exit $rc), not on the first slice's rejection of its test program"; fi
   fi
   if [ "$vp" -eq 1 ]; then
     grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \
@@ -87,9 +80,15 @@ check() {
     if gcc "$f" -c -x c /dev/null -o /dev/null 2>/dev/null; then
       bad=1; fail "$tool: lean-cc refused '$f', which gcc accepts"
     fi
-  done < <(grep -o "lean-cc: unsupported option '[^']*'\|lean-cc: '[^']*' is not supported" "$all" \
+  done < <(grep -o "lean-cc: unsupported option '[^']*'\|lean-cc: '[^']*' is not supported: [a-z]*" "$all" \
+             | grep -v "is not supported: the$" \
              | sed -e "s/^lean-cc: unsupported option '//" -e "s/^lean-cc: '//" -e "s/'.*//" | sort -u)
   [ "$bad" -eq 0 ] && pass "$tool: every option lean-cc refused ($n) is one gcc refuses too"
+  # Code-generation settings the verified backend does not carry out yet
+  # (docs/DRIVER.md) are refused too; they are listed, not failed.
+  local cg
+  cg=$(grep -o "lean-cc: '[^']*' is not supported: the verified backend" "$all" | sed -e "s/^lean-cc: '//" -e "s/'.*//" | sort -u | tr '\n' ' ')
+  [ -z "$cg" ] || echo "# $tool: code-generation settings the verified backend refused: $cg"
 }
 
 # --- Autoconf: AC_PROG_CC (with its -g and C-standard probes), AC_PROG_CPP,

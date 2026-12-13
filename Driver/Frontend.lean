@@ -6,6 +6,7 @@ import Driver.Args
 import CFrontend.Frontend
 import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
+import VerifiedCC.Compile.Lower
 
 /-!
 # C input through `lean-c-frontend`
@@ -13,7 +14,10 @@ import VerifiedCC.Frontend.Slice1
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
 (`CFrontend.elaborateFile`, with the host `gcc` as its external
 preprocessor), and the elaborated program is then checked against the
-first slice (`VerifiedCC.Frontend.Slice1.check`). Before that, the
+source domain: the decidable source predicates that `lower` itself
+decides (`Compile.sourceRejections`: the first slice, `Slice1.check`, and
+its parameter bound, `Bounds1.check`), so that `-fsyntax-only` accepts
+exactly what compilation does not reject. Before that, the
 frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
 judgement that `lean-cfront` runs on every output) must accept it.
 
@@ -179,7 +183,13 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
-  let (q, rs) := VerifiedCC.Frontend.Slice1.intake r.systemFiles.contains p
+  -- The rejections are those `lower` decides (`Compile.sourceRejections`,
+  -- the one function both call, so the two cannot drift apart).
+  -- TODO (lane T's merge): Names1, lane T's symbol-name predicate, joins
+  -- `sourceRejections` there, completing the accepted set of
+  -- `TotalIntakeStatement` (Intake ∧ Bounds1 ∧ Names1).
+  let q := VerifiedCC.Frontend.Slice1.prune r.systemFiles.contains p
+  let rs := VerifiedCC.Compile.sourceRejections q
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then

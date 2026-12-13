@@ -27,12 +27,17 @@ not.
   `-Xlinker`, `-Wa,`, dependency files, `-save-temps`, `-v`, `-###`,
   `-print-*`, standard input, response files, mixed inputs in link order;
   the configure-time probes of Autoconf, CMake and Meson.
-  It compiles the hand-built two-translation-unit fixture
-  and the two integration-gate fixtures (`--fixture=two-unit/a`, `frontend-gate/a`, `asm-gate/a`, …, sources in `tests/fixtures/`) through an unverified
-  placeholder backend that prints GAS text. `.c` input is elaborated by
-  `lean-c-frontend` and checked against the first slice; `-fsyntax-only`
-  reports acceptance or the precise rejections, and code generation for C
-  is not there yet.
+  Since milestone 3 it compiles C in the first slice through
+  `Compile.compileUnit` (lean-c-frontend, the intake, lower, linearise,
+  select, emit, the asm library's printer); a program outside the slice
+  is rejected with the precise reasons (`-fsyntax-only` checks only). The
+  two-translation-unit fixture, the two integration-gate fixtures
+  (`tests/fixtures/`) and `tests/slice1/accept` build and run as gcc's,
+  linked with the C library and freestanding. The milestone-1 placeholder
+  backend and the hand-built fixture ASTs are removed. The linked-image
+  check runs on freestanding (`-nostdlib`) links, where it is mandatory;
+  links with the host C library are not checked yet (a note, or a refusal
+  under `-fvcc-require-image-check`; docs/TRUST.md).
 - *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
   first-slice predicate `InSlice1` over `CFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`

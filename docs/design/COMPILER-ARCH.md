@@ -137,9 +137,9 @@ matching arity and types, slots declared, entry without parameters;
 milestone 7 adds `Cfg.Ssa`), `Mx.Ok` likewise, `FlatLayout.WF`,
 `Assignment.Valid`.
 
-The placeholders are total and unreachable in the pipeline (`lower`'s
-placeholder fails first), so the driver still reports that code
-generation for C is not implemented; no theorem mentions them.
+The passes now have their lanes' real bodies, and the driver compiles
+every C input through `compileUnit` (section 3.6); the milestone-1
+placeholder backend is removed.
 
 ## 3. The passes
 
@@ -517,10 +517,14 @@ the target of its simulation).
 
 ### 3.6 Output, linking and the linked-image check (lane F)
 
-The driver compiles each `.c` input (`frontend → compileUnit`), prints
-`Obj.asm` with the asm library's printer (trusted), assembles with `as`
-and links with the host linker, in link order. Then, on the linked
-executable: an ELF reader (`Target/Elf.lean`) produces a `RawImage`; the
+The driver compiles each `.c` input (`frontend → compileUnit`,
+`Driver/Main.lean` and `Driver/CUnit.lean`, with a unit tag from the
+file's stem, `CUnit.tagOf`), prints `Obj.asm` with the asm library's
+printer (trusted), assembles with `as` and links with the host linker,
+in link order. A unit outside the slice (the intake, or
+`CompileError.rejected`) gets its reasons and exit status 1. Then, on
+the linked executable of a freestanding link (`-nostdlib`, which the
+driver links statically without PIE, with its own startup code): an ELF reader (`Target/Elf.lean`) produces a `RawImage`; the
 placement of each of our sections is read from its start label
 (`ObjSection.start`, a local symbol kept in the symbol table); the
 foreign components are the image's other sections and symbols, opaque
@@ -531,9 +535,17 @@ item 6). An independent disassembler (`objdump`) is compared with the
 asm library's decoder on our code. `check_initMem` and the code checks
 discharge the parts of `LinkLoaded` that are about the image's bytes;
 what remains (the loader maps the sections as `RawImage.dataByte` says,
-the stack and guard) is in `docs/TRUST.md`. The placeholder backend
-(`Skeleton/Backend.lean`) is removed when the fixtures compile from their
-`.c` sources.
+the stack and guard) is in `docs/TRUST.md`. A link with the host C
+library is dynamically linked, which the ELF reader does not read: the
+driver notes on standard error that the check was not run, or refuses
+the link under `-fvcc-require-image-check` (a temporary deviation from
+PLAN.md, *Testing* item 6, recorded in `docs/TRUST.md`; reading dynamic
+non-PIE executables with eager binding is a follow-up lane, and the
+driver already links that way: `-no-pie -Wl,-z,now -Wl,--emit-relocs`,
+`Driver.hostLinkArgs`). The placeholder backend
+(`Skeleton/Backend.lean`) and the hand-built fixture ASTs
+(`Skeleton/Fixture.lean`, `Skeleton/Ast.lean`, `--fixture=`) are removed:
+the fixtures compile from their `.c` sources.
 
 ## 4. The main theorems (milestone 3)
 

@@ -196,7 +196,7 @@ def run(d):
       difftest.classify(p, cfgi, os.path.join(d, "w-inc"))["class"] == "interp-inconclusive")
     cfgg = difftest.Config(fault, gen_slice1.parse_features(""), "small", 10, [], unsup, d, deliver=False)
     with open(src, "w") as f:
-        f.write(gen_slice1.generate(0, size="small"))
+        f.write(gen_slice1.generate(4, size="small"))  # sub-as-add disagrees on seed 4
     t("generated: a difference from gcc is a disagreement even under an inconclusive verdict",
       difftest.classify(src, cfgg, os.path.join(d, "w-gen"))["class"] == "disagree")
 
