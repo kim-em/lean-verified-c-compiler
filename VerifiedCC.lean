@@ -180,6 +180,7 @@ import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Emit.TotalSource
+import VerifiedCC.Proof.Emit.Placeable
 import VerifiedCC.Proof.Asm.CheckSpec
 import VerifiedCC.Proof.Select.Temps
 import VerifiedCC.Proof.Select.Args
