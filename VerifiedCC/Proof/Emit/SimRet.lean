@@ -18,9 +18,9 @@ import VerifiedCC.Proof.Emit.SimBr
   (`Rest.env`), where the boundary intercepts it and the open process
   returns with the same value (`RetW`).
 
-Hypotheses: `RetMapped` (the source's memory is mapped on a running
-activation's frame where the machine's is; the relation is to carry it)
-and `RetNotExt` (the environment's return addresses are no foreign
+The source's memory is mapped on a running activation's frame where the
+machine's is (`retMapped`: both map the whole stack). Hypothesis:
+`RetNotExt` (the environment's return addresses are no foreign
 function's address, where `Open` would also let the `ret` be a call out).
 -/
 

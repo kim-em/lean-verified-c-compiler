@@ -15,18 +15,20 @@ The obligations proved so far (`simAt_instr_bodyM`, `simAt_jmp_body`,
 stated as the fields of `EmitHyps`, give `EmitSim` (`emitSim_of_hyps`),
 and so `EmitCorrectStatement` (`emitCorrect_of_hyps`).
 
+`RetMapped` (`retMapped`) and `WaitFrames` (`waitFrames`, from
+`GuardBig`) are proved: `Match` carries `StackMapped`, in `MemAgree` and
+`WaitAgree`.
+
 What `EmitHyps` still assumes:
 
 * invariants of the link and of `Mx.Ok` (`TermInv`, `TrampPlaced`,
-  `SlotsNodup`), and of the relation (`RetMapped`);
+  `SlotsNodup`);
 * `StoreWritable` (foreign read-only data, lane D2's change (1)) and
   `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
 * the code at the positions after a call in or a call (`EntryCont`: the
   prologue, the result's store), before an instruction or a terminator;
 * `EnvAgree` (the layout's private bytes contain the open process's,
-  `Proof/Emit/EnvMirror.lean`) and `WaitFrames` (a waiting source's
-  reserved bytes lie above the free stack and are mapped: `Match` is to
-  carry it);
+  `Proof/Emit/EnvMirror.lean`);
 * the `call`, `callInd` and `callIn` fields.
 -/
 
@@ -113,7 +115,6 @@ structure EmitHyps (E : ECtx) : Prop where
   callBody : CallBodySim E
   paramsFit : ParamsFit E
   envAgree : EnvAgree E
-  waitFrames : WaitFrames E
   entryIface : EntryIface E
   guardBig : GuardBig E
   shape : ShapeStep E.I
@@ -134,7 +135,12 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
+/-- `WaitFrames` from `GuardBig` (the guard lies below the stack). -/
+theorem EmitHyps.waitFrames {E : ECtx} (H : EmitHyps E) : WaitFrames E :=
+  Emit.waitFrames (by have := H.guardBig; unfold GuardBig at this; omega)
+
 /-- **The obligations from the hypotheses.** -/
+
 theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E where
   instr := fun s ctl h a i is term stk m _ _ => simAt_match hP H s ctl h a _ term stk m
   call := fun s ctl h a f args ret is term stk m => simAt_match hP H s ctl h a _ term stk m
@@ -193,7 +199,6 @@ structure EmitGaps (E : ECtx) : Prop where
   /-- `CallPlaced.guardRW`. -/
   guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
   ext : ExtIntercepted E
-  waitFrames : WaitFrames E
   guardBig : GuardBig E
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
@@ -226,7 +231,6 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     G.ext G.retNotExt (slotsNodup_of_ok hOk) G.guardBig
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
   envAgree := hEA
-  waitFrames := G.waitFrames
   entryIface :=
     { entry := G.entry
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
