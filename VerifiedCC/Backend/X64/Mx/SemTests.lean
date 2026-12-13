@@ -285,6 +285,12 @@ theorem retOut_heap :
       (some (.retOut (some (.mk 32 7)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
   Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
 
+/-- The same with a value. -/
+theorem retOut_value_heap :
+    L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret (some (.b32, r 1))) [] mem0)
+      (some (.retOut (some (.mk 32 0)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+
 /-- ... and never returns no value for a non-`void` function. -/
 theorem retOut_missing_some (s : State) :
     ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none)) s := by
