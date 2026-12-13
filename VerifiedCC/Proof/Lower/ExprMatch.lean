@@ -1,0 +1,115 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprFacts
+import VerifiedCC.Proof.Lower.MatchFull
+
+/-!
+# The expression match, as the overall relation takes it
+
+`exprMatch us : EMatch` (`Frame.lean`), the `EM` of `ExprFacts`:
+
+* `cur X e c k a m code B a'` (`FullM`): the code still to run is that of
+  the operand match (`MR`, in the lowered activation's evaluation context
+  and temporaries, and the C memory), then the code of the full
+  expression's use and of the continuation (`FullR`). Or a condition of a
+  loop has been decided (`DecR`): C has its value, of truth value `t`
+  in `m`, and the lowered code has branched on it, `skip` when true and
+  `exit 0` when false, and runs the body's `block` (and the `for` step)
+  in the loop's `loop` before C takes its loop step.
+* `susp X e c k a dst code B a'`: whatever value fits the destination
+  (`DstOK`) fills the call's hole, the expression matches the code after
+  the call, with the value in the destination. So both resumes hold by
+  definition (`resumesExt`, `resumesInt`); the call's step lemma proves
+  `susp`.
+* `start` (`exprMatch_start`): every way a statement starts a full
+  expression matches, its source not yet evaluated (`MR.src`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+/-- **A decided loop condition**, of truth value `t`: the code after the
+lowered test's branch (`skip` when true, `exit 0` when false) in the
+loop's `loop`. -/
+inductive DecR : SCtx → C.ExprCont → C.Cont → Bool → List St → Lc.Cont → Prop
+  | whileCond {X c body k n₀ code v n cc cv n₁ b n₂ K t} : LowR X.E c n₀ code (some v) n → CondR v n cc cv n₁ →
+      LowS X.loopBody body n₁ b n₂ → LowK X k (kflat K).1 (kflat K).2 →
+      DecR X.loopBody (.whileCond c body) k t ((if t then [] else [.exit 0]) ++ [.block b])
+        (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.block b)) K)
+  | doCond {X body c k n₀ b n code v n₁ cc cv n₂ K t} : LowS X.loopBody body n₀ b n →
+      LowR X.E c n code (some v) n₁ → CondR v n₁ cc cv n₂ → LowK X k (kflat K).1 (kflat K).2 →
+      DecR X.loopBody (.doCond body c) k t (if t then [] else [.exit 0])
+        (.loop (.seq (.block b) (.seq (seqList (code ++ cc)) (testIte cv))) K)
+  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K t} : LowR X.E c n₀ code (some v) n →
+      CondR v n cc cv n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
+      LowK X k (kflat K).1 (kflat K).2 →
+      DecR X.loopBody (.forCond (some c) step body) k t ((if t then [] else [.exit 0]) ++ [.block b] ++ flatS st)
+        (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
+
+/-- **The match of a full expression in mid-evaluation.** -/
+def FullM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m : C.Mem)
+    (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
+  (∃ n code₀ r n' tail, MR X.E (a'.ctx us) a'.temps m e n code₀ r n' ∧ code = code₀ ++ tail ∧
+    FullR (a'.ctx us) X c k r n' tail B) ∨
+  ∃ v fp t, e = .val v fp ∧ C.truth m v = some t ∧ DecR X c k t code B
+
+/-- **The expression match.** -/
+def exprMatch (us : List Lc.Unit) : EMatch where
+  cur X e c k _ m code B a' := FullM us X e c k m code B a'
+  susp X e c k _ dst code B a' := ∀ fp e' v m, C.Plug e (.hole fp) (.val v fp.settle) e' → DstOK dst v →
+    FullM us X e' c k m code B (a'.setDst dst v)
+
+theorem exprMatch_resumesExt (us : List Lc.Unit) : ResumesExt (exprMatch us) :=
+  fun _ _ _ _ _ _ _ _ _ _ fp e' v m hs hp hv hd => hs fp e' v m hp (dstOK_of hd hv)
+
+theorem exprMatch_resumesInt (us : List Lc.Unit) : ResumesInt (exprMatch us) :=
+  fun _ _ _ _ _ _ _ _ _ fp e' v m hs hp _ hd => hs fp e' v m hp hd
+
+/-! ### Starting a full expression -/
+
+theorem flatS_condS {X : SCtx} {c n sc cv n₁} (h : CondS X c n sc cv n₁) :
+    ∃ n' code v cc, LowR X.E c n code (some v) n' ∧ CondR v n' cc cv n₁ ∧ sc = seqList (code ++ cc) ∧
+      flatS sc = code ++ cc := by
+  cases h with
+  | mk hl hc => exact ⟨_, _, _, _, hl, hc, rfl, ((lowR_atoms hl).append (condR_atoms hc)).seqList⟩
+
+theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'} {n code₀ r n' tail}
+    (hl : LowR X.E e n code₀ r n') (hf : FullR (a'.ctx us) X c k r n' tail B) (hc : code = code₀ ++ tail) :
+    FullM us X (.src e) c k m code B a' :=
+  .inl ⟨n, code₀, r, n', tail, .src hl, hc, hf⟩
+
+/-- **Every way a statement starts a full expression matches.** -/
+theorem exprMatch_start {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'}
+    (h : Start (a'.ctx us) X e c k code B) : FullM us X (.src e) c k m code B a' := by
+  cases h with
+  | discard hl hk => exact start_mr hl (.discard hk) rfl
+  | ite hc ht he hk =>
+    obtain ⟨_, _, _, _, hl, hcr, -, hf⟩ := flatS_condS hc
+    exact start_mr hl (.ite hcr ht he hk) (by rw [hf]; simp)
+  | whileCond ht hb hk =>
+    cases ht with
+    | mk hc =>
+      obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
+      exact start_mr hl (.whileCond hl hcr hb hk) (by simp [flatS, hf, testIte])
+  | doCond hb ht hk =>
+    cases ht with
+    | mk hc =>
+      obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
+      exact start_mr hl (.doCond hb hl hcr hk) (by simp [flatS, hf, testIte])
+  | forCond ht hb hs hk =>
+    cases ht with
+    | mk hc =>
+      obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
+      exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
+  | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
+  | ret hl hk => exact start_mr hl (.ret hk) rfl
+  | init hb _ ht hal hl ho his hk =>
+    exact start_mr hl (.init hb ht hal ho (.initRest his hk)) (by simp)
+
+end VerifiedCC.Proof.Lower
