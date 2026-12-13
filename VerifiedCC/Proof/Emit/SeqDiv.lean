@@ -293,4 +293,46 @@ theorem divPreS_ok (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64
         sext_toInt, trunc32_zext64]
       exact BitVec.toInt_signExtend_of_le (by decide)
 
+/-! ### Arithmetic of the results -/
+
+theorem zext_b64 (x : BitVec 64) : Val.zext .b64 x = x := by
+  simp [Val.zext, IR.Bits.n]
+
+theorem zext_ofNat_small (w : IR.Bits) (X : Nat) (h : X < 2 ^ w.n) :
+    Val.zext w (BitVec.ofNat 64 X) = BitVec.ofNat 64 X := by
+  have : 2 ^ w.n ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (Bits.n_le w)
+  have e1 : X % 2 ^ 64 = X := Nat.mod_eq_of_lt (by omega)
+  have e2 : X % 2 ^ w.n = X := Nat.mod_eq_of_lt h
+  apply BitVec.eq_of_toNat_eq
+  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth,
+    BitVec.toNat_ofNat, e1, e2]
+
+theorem zext64_ofNat32 (X : Nat) (h : X < 2 ^ 32) :
+    (BitVec.ofNat 32 X).zeroExtend 64 = BitVec.ofNat 64 X := by
+  have e1 : X % 2 ^ 64 = X := Nat.mod_eq_of_lt (by omega)
+  have e2 : X % 2 ^ 32 = X := Nat.mod_eq_of_lt h
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth, BitVec.toNat_ofNat, e1, e2]
+
+theorem setWidth_ofInt {k m : Nat} (h : k ≤ m) (z : Int) :
+    (BitVec.ofInt m z).setWidth k = BitVec.ofInt k z := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_setWidth, BitVec.toNat_ofInt, BitVec.toNat_ofInt]
+  have hk : (0 : Int) < ((2 ^ k : Nat) : Int) := by have := Nat.two_pow_pos k; omega
+  have hm : (0 : Int) < ((2 ^ m : Nat) : Int) := by have := Nat.two_pow_pos m; omega
+  have h1 : 0 ≤ z % ((2 ^ m : Nat) : Int) := Int.emod_nonneg _ (by omega)
+  have hd : ((2 ^ k : Nat) : Int) ∣ ((2 ^ m : Nat) : Int) := Int.natCast_dvd_natCast.mpr (Nat.pow_dvd_pow 2 h)
+  rw [← Int.emod_emod_of_dvd z hd, Int.toNat_emod h1 (by omega), Int.toNat_natCast]
+
+theorem zext_ofInt32 (w : IR.Bits) (hw : w.n ≤ 32) (z : Int) :
+    Val.zext w ((BitVec.ofInt 32 z).zeroExtend 64) = Val.zext w (BitVec.ofInt 64 z) := by
+  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth]
+  rw [BitVec.setWidth_setWidth_of_le (k := w.n) (l := 64) (BitVec.ofInt 32 z) (by have := Bits.n_le w; omega),
+    setWidth_ofInt hw, setWidth_ofInt (Bits.n_le w)]
+
+theorem ofInt32_eq_zext (z : Int) :
+    (BitVec.ofInt 32 z).zeroExtend 64 = Val.zext .b32 (BitVec.ofInt 64 z) := by
+  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, IR.Bits.n]
+  rw [setWidth_ofInt (k := 32) (m := 64) (by decide)]
+
 end VerifiedCC.Proof.Emit
