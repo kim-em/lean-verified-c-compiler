@@ -191,7 +191,18 @@ theorem emitCorrect_of_hyps
 (`placed_ctxOf`) and `Mx.Ok`. -/
 structure EmitGaps (E : ECtx) : Prop where
   store : StoreWritable E
-  ext : ExtIntercepted E
+  /-- `ExtIntercepted.direct`: a direct call of a function no unit
+  defines is a call of the interface's foreign function, at the call's
+  widths. -/
+  extDirect : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
+    E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+      ∃ pc, E.I.base.addr f.name = some pc
+  /-- `ExtIntercepted.indirect`: so is an indirect call to the address of
+  such a function. -/
+  extIndirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
+    Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
+    E.I.ext sym.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+      E.I.base.addr sym.name = some (Int64.ofBitVec x)
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
   functions, by name. -/
@@ -256,7 +267,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
     (hRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x)
     (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x)
-    (hFL : FuncLabels E)
+    (hB : Open.Boundary E.I) (hFL : FuncLabels E)
     (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
@@ -279,7 +290,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := hRW }
-    G.ext (retNotExt E) (slotsNodup_of_ok hOk) hGB
+    ⟨G.extDirect, G.extIndirect, hB.extInj⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
   entryIface :=
@@ -309,7 +320,7 @@ theorem emitCorrect_of_gaps
       placed_ctxOf he hok hl hb hf hL hld hLG (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf hLG.cover)
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
+      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit
