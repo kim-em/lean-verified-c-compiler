@@ -414,4 +414,141 @@ theorem sym_of {s₀ : MachineState} (he : (os.zip ms).mapM (fun p => emit p.1 p
 
 end Fields
 
+/-! ## Labels and frames -/
+
+/-- **A label's address** in a well-formed linked program. -/
+theorem label_addr {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp : p ∈ L.pieces)
+    {pre post : List Link.SDir} {l : Kraken.Label} (hd : p.dirs = pre ++ ⟨.label l, 0⟩ :: post) :
+    L.addr l = some (Int64.ofNat (p.base + sizeOf pre)) := by
+  have := labelPlacement h p hp pre l post hd
+  unfold symNat at this
+  obtain ⟨a, ha, he⟩ := Option.map_eq_some_iff.mp this
+  rw [ha, ← he, Link.int64_ofNat_toNat]
+
+/-- The function's label in the `FuncAt` piece. -/
+theorem funcAt_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
+    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
+    L.addr (symLabel (optsOf os u) f.name) = some (L.exe.addrOf j) := by
+  obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
+  have hcode : sized (emitFunc (optsOf os u) fi f (spillAll f)) =
+      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: sized ((emitFunc (optsOf os u) fi f (spillAll f)).drop 1) := by
+    unfold emitFunc; simp [sized, dirSize]
+  have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
+      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: (sized ((emitFunc (optsOf os u) fi f (spillAll f)).drop 1) ++ post) := by
+    rw [hd, hcode]; simp
+  rw [label_addr hwf hp hd', haddr (1 + pre.length) (by rw [hd']; simp; omega), hd']
+  congr 3
+  rw [List.take_append_of_le_length (by simp; omega), List.take_of_length_le (by simp; omega)]
+
+/-- The frames of a unit, by label. -/
+theorem lookup_frames (o : Opts) (alloc : Mx.Func → Assignment) :
+    ∀ (fs : List Mx.Func) (l : String) (fr : Bridge.FrameLayout),
+      (fs.map fun f => (symLabel o f.name, frameOf f (alloc f))).lookup l = some fr →
+      ∃ (fi : Nat) (f : Mx.Func), fs[fi]? = some f ∧ symLabel o f.name = l ∧ fr = frameOf f (alloc f)
+  | [], _, _, h => by simp at h
+  | f :: fs, l, fr, h => by
+    simp only [List.map_cons, List.lookup] at h
+    split at h
+    · next hb =>
+      cases h
+      exact ⟨0, f, rfl, by simp at hb; exact hb.symm, rfl⟩
+    · obtain ⟨fi, f', h1, h2, h3⟩ := lookup_frames o alloc fs l fr h
+      exact ⟨fi + 1, f', by simpa using h1, h2, h3⟩
+
+theorem lookup_frames_some (o : Opts) (alloc : Mx.Func → Assignment) :
+    ∀ (fs : List Mx.Func) {fi : Nat} {f : Mx.Func}, fs[fi]? = some f →
+      ((fs.map fun f => (symLabel o f.name, frameOf f (alloc f))).lookup (symLabel o f.name)).isSome
+  | [], _, _, h => by simp at h
+  | g :: fs, fi, f, h => by
+    simp only [List.map_cons, List.lookup]
+    split
+    · rfl
+    · cases fi with
+      | zero => simp at h; subst h; simp_all
+      | succ fi => exact lookup_frames_some o alloc fs (by simpa using h)
+
+theorem findSome?_unique {α β : Type _} (g : α → Option β) :
+    ∀ (l : List α) (u : Nat) (x0 : α) (v : β), l[u]? = some x0 → g x0 = some v →
+      (∀ j x, l[j]? = some x → (g x).isSome → j = u) → l.findSome? g = some v
+  | [], _, _, _, h, _, _ => by simp at h
+  | a :: l, u, x0, v, h, hg, huniq => by
+    rw [List.findSome?_cons]
+    cases u with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      subst h; rw [hg]
+    | succ u =>
+      have ha : g a = none := by
+        cases hga : g a with
+        | none => rfl
+        | some _ => exact absurd (huniq 0 a rfl (by simp [hga])) (by omega)
+      rw [ha]
+      exact findSome?_unique g l u x0 v (by simpa using h) hg fun j x hx hs => by
+        have := huniq (j + 1) x (by simpa using hx) hs; omega
+
+/-- **The functions of the units have distinct labels** (a gap: the
+link's `duplicateLabel` check gives it, as every function's label is in
+its unit's linked `.text` piece; lane F/G3 to derive it from
+`L.wfErrors = []`). -/
+def FuncLabelsDistinct (os : List Opts) (ms : List Mx.Unit) : Prop :=
+  ∀ (u u' : Nat) (un un' : Mx.Unit) (fi fi' : Nat) (f f' : Mx.Func), ms[u]? = some un → ms[u']? = some un' →
+    un.funcs[fi]? = some f → un'.funcs[fi']? = some f' →
+    symLabel (optsOf os u) f.name = symLabel (optsOf os u') f'.name → u = u' ∧ fi = fi'
+
+/-- The layout's frame of each function of the units is emission's. -/
+def FramesPlaced (E : ECtx) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (fn : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some fn →
+    E.FL.frame (IR.Cfg.symOfRef u fn.name) = some (frameOf fn (spillAll fn))
+
+/-- Each function's label is at its entry (`Image.addr` is Kraken's label
+resolution, `Image.exe.labels.label?`). -/
+def FuncLabels (E : ECtx) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (fn : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some fn →
+    E.I.base.addr (symLabel (E.opts u) fn.name) = some (E.addr (E.pl.entry u fi))
+
+theorem frame_of_label {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hD : FuncLabelsDistinct os ms) {u : Nat} {un : Mx.Unit} {fi : Nat} {fn : Mx.Func} {o : Obj}
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some fn) (ho : objs[u]? = some o) :
+    o.frames.lookup (symLabel (optsOf os u) fn.name) = some (frameOf fn (spillAll fn)) := by
+  obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
+  rw [ho] at ho'; cases ho'
+  rw [(emit_ok_eq heo).2.2.2]
+  simp only [emitUnit]
+  obtain ⟨fr, hfr⟩ := Option.isSome_iff_exists.mp (lookup_frames_some (optsOf os u) spillAll un.funcs hf)
+  obtain ⟨fi', f', h1, h2, h3⟩ := lookup_frames (optsOf os u) spillAll un.funcs _ fr hfr
+  obtain ⟨-, rfl⟩ := hD u u un un fi' fi f' fn hu hu h1 hf h2
+  rw [hf] at h1; cases h1
+  rw [hfr, h3]
+
+/-- **`FramesPlaced`.** -/
+theorem framesPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hD : FuncLabelsDistinct os ms) : FramesPlaced (ctxOf os ms objs L st F pl) := by
+  intro u un fi fn hu hf
+  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
+  show Emit.frameOfSym objs (IR.Cfg.symOfRef u fn.name) = _
+  have hlab := frame_of_label he hl hD hu hf ho
+  cases hint : fn.name.internal
+  · simp only [IR.Cfg.symOfRef, hint, Bool.false_eq_true, ite_false, Emit.frameOfSym]
+    have hname : fn.name.name = symLabel (optsOf os u) fn.name := by simp [symLabel, hint]
+    refine findSome?_unique _ objs u o _ ho (by rw [hname]; exact hlab) fun j x hx hs => ?_
+    have hj : j < ms.length := by
+      rw [← objs_length os ms objs he hl]
+      rcases Nat.lt_or_ge j objs.length with h' | h'
+      · exact h'
+      · rw [List.getElem?_eq_none h'] at hx; cases hx
+    obtain ⟨x', hx', hex⟩ := objs_get os ms objs he hl j ms[j] (List.getElem?_eq_getElem hj)
+    rw [hx] at hx'; cases hx'
+    obtain ⟨fr, hfr⟩ := Option.isSome_iff_exists.mp hs
+    rw [(emit_ok_eq hex).2.2.2] at hfr
+    obtain ⟨fi', f', h1, h2, -⟩ := lookup_frames (optsOf os j) spillAll ms[j].funcs _ fr hfr
+    exact (hD j u ms[j] un fi' fi f' fn (List.getElem?_eq_getElem hj) hu h1 hf (h2.trans hname)).1
+  · simp only [IR.Cfg.symOfRef, hint, ite_true, Emit.frameOfSym, ho, Option.bind_some]
+    rw [emit_tag heo]
+    have : (optsOf os u).unitTag ++ "." ++ fn.name.name = symLabel (optsOf os u) fn.name := by simp [symLabel, hint]
+    rw [this, hlab]
+
 end VerifiedCC.Proof.Emit
