@@ -125,11 +125,17 @@ structure Iface where
   ext : List (Label × AbiSig)
   /-- The functions of our units the environment may call. -/
   entries : List Entry
-  /-- The objects our units declare and no unit defines (the
-  environment's objects, `C.InitBlock.objEnv`), by label, with the size
+  /-- The objects our units declare, no unit defines and some unit uses
+  (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`). -/
   objs : List (Label × Nat × Nat) := []
+  /-- The alignments of the declarations of those objects that have no
+  size (an array of unknown length, C17 6.7.6.2p4), by label: the
+  environment's block is aligned to every declaration's alignment
+  (`C.InitBlock.objEnv`), the incomplete ones included
+  (`LinkLoaded.declsFit`). -/
+  objAligns : List (Label × Nat) := []
 
 /-- The open process: the linked program's `X64.Image` (its executable,
 code range, read-only data and stack; its `extArity`, `exported` and
@@ -432,7 +438,8 @@ link model does not determine where a foreign symbol lies, how it is
 aligned or what kind it is: its label is anywhere in a foreign piece, and
 its size is the symbol table's. The check asks:
 
-* (a) every object our units declare and no unit defines (`F.objs`, with
+* (a) every object our units declare, no unit defines and some unit
+  uses (`F.objs`, with
   the declarations' size `n` and alignment `al`) has an address `a`, a
   multiple of `al > 0`, with `[a, a + n)` inside one foreign piece that
   is not `.text`, and its symbol is an object (`SymDef.func = false`);
@@ -446,6 +453,9 @@ its size is the symbol table's. The check asks:
   fails with `LinkError.noArity` otherwise) lies, if it has an address
   `a`, inside a foreign `.text` piece (`a` before the piece's end; a
   label of `F.ext` has an address by `Boundary.extAddr`).
+* (d) every object of `F.objAligns` (a declaration without a size, of an
+  object `F.objs` lists from its other declarations, with alignment
+  `al`) has an address that is a multiple of `al > 0`.
 
 An image failing it is rejected, which is sound: a foreign definition
 incompatible with the units' declarations (of the other kind, smaller,
@@ -468,7 +478,11 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
   ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>
     match addrNat L g with
     | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
-    | none => true)
+    | none => true) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
+    match addrNat L l with
+    | some a => decide (a % al = 0)
+    | none => false)
 
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
@@ -546,20 +560,38 @@ def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
       (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).map fun sig =>
         { label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }
 
-/-- The objects linked C units declare with external linkage and no unit
-defines (the environment's objects, `C.InitBlock.objEnv`), with the size
-of each declaration of a complete type (`C.sizeOf`) and its alignment as
-the frontend gives it (`GlobalVar.align`, `_Alignas` included: the
+/-- The objects linked C units declare with external linkage, no unit
+defines and some unit uses (the environment's objects, `C.InitBlock.objEnv`:
+a symbol of the linked program, `C.Linked.syms`, which has an object
+declared and used by some unit, as `C.unitSyms`, the lowering's globals
+and `extOf`'s filter: an object only declared, by every unit that
+declares it, takes no part in the program), with the size of each of
+its declarations of a complete type (`C.sizeOf`; every declaration, used
+or not in its own unit, as `objEnv` asks of the block) and its alignment
+as the frontend gives it (`GlobalVar.align`, `_Alignas` included: the
 alignment the lowering gives the object, `Lower.global`). -/
 def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
-    if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty then
+    if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ then
       (C.sizeOf S.target g.type.ty).map fun n => (g.symbol, n, g.align)
+    else none
+
+/-- The alignments of the declarations without a size (an array of
+unknown length) of the objects of `objsOf`: of every such declaration,
+under the same filter (external linkage, no definition, a symbol some
+unit uses). An unused `_Alignas(32)` declaration `int a[];` beside a
+used `int a[4];` still asks the environment's `a` to be 32-aligned
+(`C.InitBlock.objEnv`). -/
+def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
+  (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
+    if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
+        (C.sizeOf S.target g.type.ty).isNone then
+      some (g.symbol, g.align)
     else none
 
 /-- The interface of linked C units with unit tags `tags`. -/
 def ifaceOf (S : C.Linked) (tags : List String) : Iface :=
-  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S }
+  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S, objAligns := objAlignsOf S }
 
 /-! ## The closed program -/
 

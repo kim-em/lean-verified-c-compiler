@@ -1788,3 +1788,22 @@ compilation (`tests/slice1/accept/unused-double.c`,
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `typed1-size-all-globals` | Frontend/Typed1 | Typed1.check: every global needs a positive size | IR/Lc/LowerTests `typed1_unused_decl_unsized` | Compile/PipelineTests (the `unused-*.c` sources; not measured) |
+
+## PR 21, round 1: the environment's objects are the live symbols'
+
+`Open.objsOf` lists the declarations (external linkage, no definition)
+of a symbol of the linked program (`C.Linked.syms`: some unit declares
+it and uses it), every declaration of it, used in its own unit or not,
+as `C.InitBlock.objEnv` asks of the environment's block; an object only
+declared, used by no unit, is not listed, so a normal link does not
+fail `declsFit` on it (as `extOf` intercepts used declarations only).
+The declarations of such an object that have no size (an array of
+unknown length) give their alignments (`Iface.objAligns`,
+`Open.objAlignsOf`), which `declsFit` checks against the object's
+address: `objEnv` aligns the block to every declaration's alignment.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `objsof-unused-decl` | Target/Open | objsOf: an unused declaration is listed | Target/OpenTests `iface_old_decl` | not measured |
+| `declsfit-objaligns` | Target/Open | declsFit: `objAligns` is not checked against the address | Target/OpenTests `decls_incomplete_misaligned` | not measured |
+| `ifaceof-objaligns` | Target/Open | ifaceOf: `objAligns := []` | Target/OpenTests `iface_incomplete_align` | not measured |

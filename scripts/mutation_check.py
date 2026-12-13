@@ -3536,6 +3536,31 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_unused_decl_unsized")),
 ]
 
+# --- PR 21, round 1: the environment's objects are the live symbols'
+#     declarations, incomplete ones' alignments included (trusted,
+#     Target/Open.lean) ---
+MUTATIONS += [
+    dict(id="objsof-unused-decl",
+         what="Open.objsOf: an object only declared, and used by no unit, is listed (declsFit then asks a "
+              "foreign definition of it, and a normal link fails)",
+         file=OPEN,
+         hunks=[("S.syms.contains ⟨none, g.symbol⟩ then\n      (C.sizeOf S.target g.type.ty).map",
+                 "true then\n      (C.sizeOf S.target g.type.ty).map")],
+         test=(OPEN_TESTS, "iface_old_decl")),
+    dict(id="declsfit-objaligns",
+         what="Open.declsFit: the address of an object is not checked against the alignment of its "
+              "incomplete declarations (objAligns)",
+         file=OPEN,
+         hunks=[("    | some a => decide (a % al = 0)\n    | none => false)",
+                 "    | some _ => true\n    | none => false)")],
+         test=(OPEN_TESTS, "decls_incomplete_misaligned")),
+    dict(id="ifaceof-objaligns",
+         what="Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := [])",
+         file=OPEN,
+         hunks=[("objs := objsOf S, objAligns := objAlignsOf S }", "objs := objsOf S, objAligns := [] }")],
+         test=(OPEN_TESTS, "iface_incomplete_align")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):
