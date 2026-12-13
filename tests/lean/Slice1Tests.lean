@@ -202,10 +202,14 @@ theorem external_header_def_checked :
       mkFn "f" "t.c" .external [] #[] ret0])).2 = ["slice1.type"] := by
   decide +kernel
 
-/-! A function with internal linkage must be defined (`checkStaticDecl`,
-C17 6.9p3; integration round 3). -/
+/-! A function with internal linkage that the unit uses must be defined
+(`checkStaticDecl`, C17 6.9p3; integration round 3); an unused static
+prototype is accepted (PR 21's third review: `C.usedSyms`, as
+`Lower.unit`). -/
 
-#guard ids? "static int f(void); int g(void) { return 1; }" == some ["slice1.static"]
+#guard ids? "static int f(void); int g(void) { return f(); }" == some ["slice1.static"]
+#guard ids? "static int f(void); int g(void) { return 1; }" == some []
+#guard ids? "static int unused(void); int main(void) { return 0; }" == some []
 #guard ids? "static int f(void); static int f(void) { return 0; } int g(void) { return f(); }" == some []
 #guard ids? "int f(void); int g(void) { return 1; }" == some []
 
@@ -214,7 +218,12 @@ private def staticProto : FunctionDecl :=
   { mkFn "s" "t.c" .internal [] #[] ret0 with body := none, definition := .none }
 
 theorem static_undefined_rejected :
-    idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] ret0])) = ["slice1.static"] := by
+    idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] (retCall "s")])) = ["slice1.static"] := by
+  decide +kernel
+
+/-- Unused, it is accepted. -/
+theorem static_unused_accepted :
+    idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] ret0])) = [] := by
   decide +kernel
 
 theorem static_defined_accepted :
