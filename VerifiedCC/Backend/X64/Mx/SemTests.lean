@@ -12,8 +12,9 @@ definition is checked here even when it also breaks a proof downstream.
 `scripts/mutation-check.sh` checks that each rejects its mutation
 (docs/design/MUTATIONS.md, *Milestone 3, lane D*):
 
-* widths (`writeW`): `add32_zero_extends` (a 32-bit write clears the upper
-  half), `mov8_keeps_upper` (an 8-bit write keeps the other bits);
+* widths (`Regs.setW`): `add32_zero_extends` (a 32-bit write clears the
+  upper half), `mov8_zero_extends` (so does an 8-bit write, without
+  sign extension);
 * division (`exec`, `.div`): `div_zero_wrong`, `sdiv_overflow_wrong` (the
   hardware faults: undefined), `udiv_same_defined` (the same bits,
   unsigned, are defined), `sdiv_truncates` (towards zero), `srem_sign`;
@@ -96,8 +97,8 @@ theorem add32_zero_extends :
     regAfter (regs2 0xFFFFFFFF00000005 0xFFFFFFFFFFFFFFFF) (.alu .add .b32 (r 1) (r 0) (.imm 1)) (r 1) = some 6 := by
   decide
 
-theorem mov8_keeps_upper :
-    regAfter (regs2 0x1234 0xFFFFFFFFFFFFFFFF) (.mov .b8 (r 1) (.reg (r 0))) (r 1) = some 0xFFFFFFFFFFFFFF34 := by
+theorem mov8_zero_extends :
+    regAfter (regs2 0x12F4 0xFFFFFFFFFFFFFFFF) (.mov .b8 (r 1) (.reg (r 0))) (r 1) = some 0xF4 := by
   decide
 
 /-! ### Division -/
@@ -129,7 +130,7 @@ theorem shl64_masks : regAfter (regs2 1 65) (.shift .shl .b64 (r 2) (r 0) (.reg 
   decide
 
 theorem shl8_wide :
-    regAfter (regs2 1 9) (.shift .shl .b8 (r 2) (r 0) (.reg (r 1))) (r 2) = some 0xAAAAAAAAAAAAAA00 := by decide
+    regAfter (regs2 1 9) (.shift .shl .b8 (r 2) (r 0) (.reg (r 1))) (r 2) = some 0 := by decide
 
 theorem sar_fills :
     regAfter (regs2 0x80000000 4) (.shift .sar .b32 (r 2) (r 0) (.reg (r 1))) (r 2) = some 0xF8000000 := by decide

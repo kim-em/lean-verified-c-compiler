@@ -516,9 +516,8 @@ def EmitCorrectStatement : Prop :=
 
 /-- **The reduction**: `Emit.correct` follows from a placement with the
 obligations for every link of emitted units. The obligations may assume
-`WriteWZext` (`Proof/Emit/SeqInstr.lean`: `Mx.writeW` zero-extends, lane
-D's pending change), which is then a hypothesis of the statement until
-lane D's change discharges it. -/
+`WriteWZext` (`Proof/Emit/SeqInstr.lean`: `setW` zero-extends), which
+`writeWZext` proves (lane D's 6a8cbd8). -/
 theorem correct_of_sims (hw : WriteWZext)
     (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
       (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)

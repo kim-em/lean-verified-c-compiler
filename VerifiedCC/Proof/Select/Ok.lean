@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Select
+import VerifiedCC.IR.Cfg.Check
 
 /-!
 # Selection keeps slots and signatures, and produces well-formed `Mx`
@@ -12,10 +13,13 @@ docs/design/COMPILER-ARCH.md, *Instruction selection*:
 * `Select.slots`: selection keeps every function's name, signature and
   slots (and the unit's globals and declarations);
 * `Select.ok`: selection produces a unit satisfying `Mx.Unit.Ok`, from
-  `Select.Shape`, the part of `Cfg.Ok` that selection relies on. `Cfg.Ok`
-  is lane B's (`IR/Cfg/Check.lean`), not yet on this branch; once it is,
-  `Cfg.Ok g → Select.Shape g` closes `Cfg.Ok g → Mx.Ok (select g)`
-  (owed). `Shape` is stated over `Cfg`'s syntax only.
+  `Select.Shape`, what selection relies on, stated over `Cfg`'s syntax
+  only;
+* `Shape.of_ok`: lane B's `Cfg.Ok` (`IR/Cfg/Check.lean`) gives `Shape`
+  together with `ShapeExtra`, three facts `Cfg.Ok` does not state:
+  distinct block parameters, slot references in expressions declared, and
+  distinct function names (the last a premise of the memory bridge too).
+  `Select.ok_of_cfgOk` combines the two.
 
 Owner: lane D.
 -/
@@ -409,5 +413,49 @@ theorem Select.ok {g : Cfg.Unit} (h : Shape g) : (select g).Ok where
     exact selFunc_ok (h.funcs f hf)
   names := by
     simpa [select, List.map_map, Function.comp_def, selFunc] using h.names
+
+/-! ### From `Cfg.Ok` -/
+
+/-- What `Shape` needs beyond `Cfg.Ok`. -/
+structure ShapeExtra (g : Cfg.Unit) : Prop where
+  blockParams : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
+  slotRefs : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
+  names : (g.funcs.map (·.name)).Nodup
+
+theorem lookup_eq_block (f : Cfg.Func) (l : Label) : lookup f l = f.block l := by
+  simp only [lookup, Cfg.Func.block]
+  induction f.blocks with
+  | nil => rfl
+  | cons lb bs ih =>
+    obtain ⟨l', b⟩ := lb
+    by_cases h : l' = l
+    · subst h; simp [List.lookup]
+    · have h' : (l == l') = false := beq_false_of_ne (Ne.symm h)
+      have h'' : (l' == l) = false := beq_false_of_ne h
+      simp only [List.find?_cons, h'', List.lookup, h']
+      exact ih
+
+theorem termEdges_eq (t : Cfg.Term) : termEdges t = t.edges := by cases t <;> rfl
+
+theorem Shape.of_ok {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : Shape g where
+  funcs f hf :=
+    have ok := h f hf
+    { labels := ok.labels
+      entry := by rw [lookup_eq_block]; exact ok.entry
+      edges := by
+        intro lb hlb e he
+        rw [termEdges_eq] at he
+        obtain ⟨b, hb, hp⟩ := ok.edges lb.1 lb.2 hlb e he
+        exact ⟨b, by rw [lookup_eq_block]; exact hb, by simpa using congrArg List.length hp⟩
+      blockParams := hx.blockParams f hf
+      sig := ok.sig
+      slots := ok.slotIds
+      paramSlots := ok.params
+      slotRefs := hx.slotRefs f hf }
+  names := hx.names
+
+/-- `Cfg.Ok`, with `ShapeExtra`, gives well-formed `Mx`. -/
+theorem Select.ok_of_cfgOk {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : (select g).Ok :=
+  Select.ok (Shape.of_ok h hx)
 
 end VerifiedCC.Backend.X64.Select
