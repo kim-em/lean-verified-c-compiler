@@ -497,4 +497,143 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
     have := spill_reserved hok' hin (param_vreg (List.of_mem_zip hq).1) hxin.1 hxin.2
     rw [hRa x hx] at this; exact Bool.false_ne_true this
 
+/-! ## The result's store after a call -/
+
+theorem callRet_allI (c : FCtx) (ret : Option (Bits × Mx.VReg)) : AllI (callRet c ret) := by
+  cases ret with
+  | none => exact AllI.nil
+  | some p => obtain ⟨w, v⟩ := p; exact (allI_zext _ _).append (allI_stV _ _ _)
+
+theorem ret_vreg {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : f.block l = some b) {k : Nat}
+    {i : Mx.Instr} (hi : b.body[k]? = some i) {w : Bits} {r : Mx.VReg}
+    (hc : (∃ g args, i = .call g args (some (w, r))) ∨ ∃ g args, i = .callInd g args (some (w, r))) :
+    r ∈ f.vregs := by
+  refine vregs_of_block hb (List.mem_of_getElem? hi) ?_
+  rcases hc with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩ <;> simp [Mx.Instr.vregs]
+
+/-- **The result's store runs to the next body position** (`ContAt` to
+`BodyAt`): memory changes only on the result's spill slot, which is
+reserved. -/
+theorem cont_reach {E : ECtx} (hP : Placed E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame}
+    {m : Mx.FMem} {R : Nat → Bool} {l : IR.Label} {k : Nat}
+    (hRa : ∀ x, R x = false → a.reserved x = false)
+    (hMA : MemAgree E h R s.data.dmem m) (hsh : MemShape E.I s.data.dmem)
+    (hcont : ContAt E s a l k stk ctl) :
+    ∃ n, OReach E.I ctl h (fun t => BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
+      MemAgree E h R t.data.dmem m) n s := by
+  obtain ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, hpc0, hsp, hretv, hhom, hrest⟩ := hcont
+  have hok := hrest.frameOK
+  have hin := hok.frameIn
+  obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
+  have hf := fidx_at hu hfm
+  have henv := hrest.envForeign
+  obtain ⟨i, hi, hci⟩ : ∃ i, bb.body[k']? = some i ∧
+      ((∃ g args, i = .call g args ret) ∨ ∃ g args, i = .callInd g args ret) := by
+    rcases hcall with ⟨g, args, h'⟩ | ⟨g, args, h'⟩
+    · exact ⟨_, h', .inl ⟨g, args, rfl⟩⟩
+    · exact ⟨_, h', .inr ⟨g, args, rfl⟩⟩
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hfr]; rfl
+  have hspS : a.sp + (fctx a).fr.size = a.base := by
+    show a.sp + (Frame.ofFunc a.fn (spillAll a.fn)).size = a.base
+    unfold Mx.Act.sp; have := hin.2.1; omega
+  have hbase : a.base ≤ 2 ^ 64 := Nat.le_trans hin.2.2.1 hin.2.2.2
+  -- the code after the call
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hbb henv k'
+  generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
+  have hcf : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hdrop : bb.body.drop k' = i :: bb.body.drop (k' + 1) := by
+    rw [List.drop_eq_getElem_cons (by
+      rcases Nat.lt_or_ge k' bb.body.length with h' | h'
+      · exact h'
+      · rw [List.getElem?_eq_none h'] at hi; cases hi)]
+    rw [List.getElem?_eq_some_iff.mp hi |>.2]
+  have hinstr : c.instr i = callPre c i ++ callRet c.toFCtx ret := by
+    rcases hci with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩
+    · exact instr_call c g args ret
+    · exact instr_callInd c g args ret
+  rw [hdrop, List.flatMap_cons, hinstr, hcf] at hpl hrun
+  rw [show (callPre c i ++ callRet (fctx a) ret ++ (bb.body.drop (k' + 1)).flatMap c.instr) ++
+      (c.term (2 * (blocksBefore l a.fn.blocks).length) bb.term).1 ++ post =
+      callPre c i ++ (callRet (fctx a) ret ++ ((bb.body.drop (k' + 1)).flatMap c.instr ++
+      (c.term (2 * (blocksBefore l a.fn.blocks).length) bb.term).1 ++ post)) by simp only [List.append_assoc],
+    sized_append] at hpl hrun
+  have hpl2 := hpl.append.2
+  have hrun2 := hrun.append.2
+  rw [sized_append] at hpl2 hrun2
+  have hplX := hpl2.append.1
+  have hrunX := hrun2.append.1
+  generalize hjc : E.pl.body a.unit (fidx E a) l k' + (sized (callPre c i)).length = jc at hplX hrunX
+  have hcont : E.pl.cont a.unit (fidx E a) l k' = jc := by
+    rw [hP.cont _ _ _ _ _ _ _ _ hu hf hbb hi, ← hjc, sized_length, hcdef]
+  have hpc : s.pc = E.I.base.exe.addrOf jc := by
+    apply Int64.toBitVec_inj.mp; rw [hpc0]; unfold contAddr; rw [hcont]; rfl
+  have hnext : E.pl.body a.unit (fidx E a) l (k' + 1) = jc + (sized (callRet (fctx a) ret)).length := by
+    have hb1 := hP.body _ _ _ _ _ _ (k' + 1) hu hf hbb
+    have hb0 := hP.body _ _ _ _ _ _ k' hu hf hbb
+    have : (sctxOf (E.opts a.unit) (fidx E a) a.fn (spillAll a.fn)).instr i = c.instr i := by rw [← hcdef]; rfl
+    rw [hb1, instrOff_succ _ _ _ _ _ _ hi, ← hjc, hb0, sized_length, sized_length, this, hinstr, hcf,
+      List.length_append]; omega
+  cases ret with
+  | none =>
+    refine ⟨0, .done ⟨⟨?_, hsp, fun v hv => hhom v hv (fun p hp => by cases hp), hrest⟩, rfl, hMA⟩⟩
+    rw [hpc, hnext]; rfl
+  | some p =>
+    obtain ⟨w, r⟩ := p
+    have hr : r ∈ a.fn.vregs := ret_vreg hbb hi hci
+    have hfit : HomesFit (fctx a) (s.data.regs.get64 .rsp) a.fn.vregs := by
+      refine homesFit_of_valid (spillAll_valid a.fn) ?_
+      rw [hsp]; have : (fctx a).fr.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := rfl; omega
+    have hall := callRet_allI (fctx a) (some (w, r))
+    have hS := spans_of_allI hP.good hall hplX hrunX
+    have hhw : HomeWritable (fctx a) E.I.base s.data r := by
+      intro j hj
+      have : j = r.id := by simp [fctx, spillAll] at hj; exact hj.symm
+      subst this
+      have hsf := slot_facts hr
+      rw [hsp]
+      refine ⟨readBytes_isSome fun i hi => hsh.2.1 _ (by have := hin.1; omega) (by have := hin.2.2.1; omega),
+        fun x h1 h2 => hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)⟩
+    have hw : SeqWp E.I.base (fun _ => False)
+        (fun e => InstrPost (fctx a) s.data e r (Val.zext w (s.data.regs.get64 .rax)))
+        (E.I.base.exe.addrOf jc) (sized (callRet (fctx a) (some (w, r)))) s.data :=
+      seq_then_stV hS (fun hS1 hK => seq_zext hS1 fun d hd hdv =>
+        hK d (hd.widen (by simp [scratchRegs])) hdv) hhw fun e he => he
+    refine ⟨_, (oreach_of_seqWp (ctl := ctl) (h := h) hP.good _ jc s hplX hrunX hpc hw).mono ?_ (Nat.le_refl _)⟩
+    rintro t ⟨htpc, hpost⟩
+    have hX : a.regs r = Val.zext w (s.data.regs.get64 .rax) := hretv w r rfl
+    have hrsp : t.data.regs.get64 .rsp = s.data.regs.get64 .rsp := hpost.rsp hfit.safe hr
+    have hout : ∀ x, ¬ (a.sp + (fctx a).fr.spillOff r.id ≤ x ∧ x < a.sp + (fctx a).fr.spillOff r.id + 8) →
+        byte t.data.dmem x = byte s.data.dmem x := by
+      intro x hx
+      refine hpost.byte_out hfit hr x fun k hk => ?_
+      have : k = r.id := by simp [fctx, spillAll] at hk; exact hk.symm
+      subst this; rw [hsp]; exact hx
+    have hsp' : (t.data.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hsp]
+    have hok' := hrest.frameOK
+    refine ⟨⟨?_, hsp', fun v hv => ?_, ?_⟩, hpost.df, fun x hx => ?_⟩
+    · rw [htpc, hnext]; rfl
+    · show HomeIn (fctx a) t.data.regs.get64 t.data.dmem a.sp v (a.regs v)
+      by_cases hvd : v = r
+      · subst hvd
+        have := hpost.homeVal hfit hv
+        rw [homeVal_iff, hsp', ← hX] at this
+        exact this
+      · have hy : HomeVal (fctx a) s.data v (a.regs v) := by
+          rw [homeVal_iff, hsp]
+          exact hhom v hv fun p hp => by cases hp; exact fun e => hvd e.symm
+        have := hpost.homeVal_other hfit hr hv hvd hy
+        rw [homeVal_iff, hsp'] at this
+        exact this
+    · rw [callerView_eq] at hrest ⊢
+      refine hrest.congr (fun y hy => hout y ?_) (fun r' hr' => ?_)
+      · have hsf := slot_facts hr
+        have hy' : a.base - 8 ≤ y := hy
+        omega
+      · exact hpost.regs_keep r' (not_mem_scratchRegs_of_allocatable hr') (fun S hS => by simp [fctx, spillAll] at hS)
+    · rw [← hMA x hx, hout x]
+      intro hxs
+      have := spill_reserved hok' hin hr hxs.1 hxs.2
+      rw [hRa x hx] at this; exact Bool.false_ne_true this
+
 end VerifiedCC.Proof.Emit
