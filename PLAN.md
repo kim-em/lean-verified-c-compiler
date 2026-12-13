@@ -570,7 +570,11 @@ The compiler accepts everything the frontend accepts, in slices (see
 - the frontend's GNU extensions and builtins, including
   `__builtin_object_size`, `__builtin_dynamic_object_size` and the `__*_chk`
   builtins that `_FORTIFY_SOURCE` uses. Each must give correct object
-  sizes, including the specified unknown-size results.
+  sizes, including the specified unknown-size results;
+- `float _Complex` and `double _Complex` (from the frontend's milestone
+  14): values are two consecutive parts aligned as the part, with
+  multiplication and division following Annex G as GCC applies it by
+  default.
 
 Each builtin has a semantics and is covered by the theorem, including the
 overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
@@ -587,8 +591,8 @@ overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
   satisfied together, and whether the template parses after
   substitution, not only the constraint spellings.
 
-**Not supported** (rejected by the frontend): `long double` values,
-`_Complex`, `_BitInt` and decimal floating point. `setjmp`/`longjmp` and
+**Not supported** (rejected by the frontend): `long double` values
+(including `long double _Complex`), `_BitInt` and decimal floating point. `setjmp`/`longjmp` and
 signals compile as external calls outside the theorem; document this.
 
 ## The compiler
@@ -925,6 +929,7 @@ requests.
 | `lean-c-frontend` 2 (integration gate) | `lean-verified-c-compiler` 1 |
 | `lean-c-frontend` 4 | `lean-x86-float` 6 and 7 (literals, C view). A temporary stand-in is allowed until then |
 | `lean-c-frontend` 9, 10 (tests through the core) | `lean-x86-64-asm` 10, 11, and the matching `lean-verified-c-compiler` slices |
+| `lean-c-frontend` 14 (complex, tests through the core) | the `lean-verified-c-compiler` complex slice |
 | `lean-x86-64-asm` 1 | the Kraken branch |
 | `lean-x86-64-asm` 2 (integration gate) | `lean-verified-c-compiler` 1 |
 | `lean-x86-64-asm` 3 (SSE instructions) | `lean-x86-float` 3, and 7 for the C view |
@@ -932,6 +937,7 @@ requests.
 | `lean-verified-c-compiler` 2 | the Kraken branch |
 | `lean-verified-c-compiler` 3 | `lean-c-frontend` 5 and 6, and `lean-x86-64-asm` 3–5 |
 | `lean-verified-c-compiler` floats slice | `lean-x86-float` 7 |
+| `lean-verified-c-compiler` complex slice | `lean-c-frontend` 14, the floats slice, and `lean-x86-64-asm` 5 (the shared SysV classifier) |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-x86-64-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-x86-64-asm` 10 and 11 |
 
@@ -1000,7 +1006,11 @@ Csmith seeds with zero disagreements.
    - VLAs and `alloca`, with the stack-bound certificate;
    - TLS;
    - atomics under the sequential semantics;
-   - inline assembly.
+   - inline assembly;
+   - complex numbers (`float _Complex`, `double _Complex`): their
+     lowering to two parts and their operations, and the SysV calling
+     convention (`float _Complex` packed in one SSE register,
+     `double _Complex` in two, as arguments and as return values).
 10. **Concurrency:** the C11-fragment memory model, the x86-TSO lifting,
     and the concurrency theorem, including its preservation by every
     optimisation.
@@ -1012,8 +1022,9 @@ Csmith seeds with zero disagreements.
 13. **AArch64**, as a separately scoped target. It is built on:
     - Kraken's AArch64 semantics;
     - the companions' AArch64 instances;
-    - AAPCS64 aggregate and varargs rules, relocations, FP/SIMD register
-      preservation, and an Arm floating-point environment.
+    - AAPCS64 aggregate and varargs rules (complex values pass as
+      homogeneous floating-point aggregates), relocations, FP/SIMD
+      register preservation, and an Arm floating-point environment.
 
     The intermediate languages stay target-neutral above instruction
     selection, with the target as an explicit parameter from milestone 3,
