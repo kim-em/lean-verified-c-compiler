@@ -2,47 +2,87 @@
 
 PLAN.md, *Testing*, items 1 (differential testing) and 2 (ABI interop),
 for milestone 3 (the first slice: `int`, pointers, functions, `if`/`while`,
-globals and external calls). The harnesses are ready before `lean-cc`
-compiles C. Until it does, they run against gcc as a self-test and must
-detect deliberately injected faults. Once `lean-cc` compiles C they test
-it automatically: `tests/run.sh` and the nightly job switch over on their
-own, with no change to the scripts.
+globals and external calls, as `VerifiedCC/Frontend/Slice1.lean` decides
+it). The harnesses are ready before `lean-cc` compiles C. Until it does,
+they run against gcc as a self-test and must detect deliberately injected
+faults. As soon as `lean-cc` has the frontend and the slice check, every
+generated program and every corpus file is checked with it. Once
+`lean-cc` compiles C they test it automatically: `tests/run.sh` and the
+nightly job switch over on their own, with no change to the scripts.
 
 | Script | Does |
 |---|---|
 | `tests/difftest/gen_slice1.py` | seed-reproducible generator of first-slice programs |
 | `tests/difftest/rt.c` | the environment of those programs: their external functions (always built by gcc) |
-| `tests/difftest/difftest.py` | `run` a seed range against the reference; `check` (the interestingness test); `reduce`; `probe` |
+| `tests/difftest/difftest.py` | `run` a seed range against the reference; `corpus` (in-slice corpus files); `slice` (the real slice check of generated programs); `check` (the interestingness test); `reduce`; `probe`; `sanitizers` |
 | `tests/difftest/reduce.py` | test-case reduction: cvise or C-Reduce if installed, else a built-in line-based reducer |
-| `tests/difftest/check_slice1.py` | lexical check that a file stays in the first slice |
+| `tests/difftest/check_slice1.py` | lexical approximation of the slice check, used only when the real one is unavailable |
 | `tests/difftest/fault_cc.py` | a deliberately wrong compiler (a gcc wrapper with one injected fault), for the self-tests |
-| `tests/difftest/harness.py` | shared helpers: the compiler under test, running commands, sanitizer detection |
+| `tests/difftest/fake_interp.py` | a stand-in for the interpreter hook, for the self-tests |
+| `tests/difftest/harness.py` | shared helpers: the compiler under test, the slice check, running commands, seed ranges, sanitizer detection |
+| `tests/difftest/harness_test.py` | unit tests of the harnesses' pieces, run by the quick mode |
 | `tests/difftest/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 | `tests/abi/gen_abi.py` | seed-reproducible generator of caller/callee pairs and their probes |
-| `tests/abi/abi.py` | `run` a seed range in all four combinations |
+| `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests) |
 | `tests/abi/abi_rt.c`, `tests/abi/abi_asm.S` | the ABI tests' driver and hand-written assembly helpers |
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
-generator, test or tool is fetched (see *Third-party generators*). Python
-is always run as `python3 -I`.
+generator or tool is fetched (see *Third-party generators*); the only
+third-party input is the c-testsuite corpus (see *Corpora*). Python is
+always run as `python3 -I`.
 
 ## The compiler under test
 
 Both harnesses take the compiler under test from `--cc`, else
 `$CC_UNDER_TEST`, else `.lake/build/bin/lean-cc`. The value is split as a
 shell command line, so it may carry flags (`CC_UNDER_TEST="gcc -O2"`). The
-harness only ever invokes it as `CC -c FILE.c -o FILE.o`. Linking is always
-done by gcc, together with the gcc-built runtime.
+harness invokes it in two ways:
+- `CC -c FILE.c -o FILE.o`, the object then linked by gcc with the
+  gcc-built runtime;
+- `CC FILE.c... RUNTIME.o... -o EXE`, the compiler's own link: the
+  *delivery path*. PLAN.md, *Testing* item 6, makes the linked-image check
+  part of it (`lean-cc` fails if the linked image does not match), so
+  every program is also delivered this way and the delivered executable
+  is run and checked too. This exercises the check on every compiled
+  program; the check's own ability to reject a bad image is tested with
+  the check itself.
 
-`difftest.py probe` compiles a one-line program. It exits 0 if that
-works, and 3 if the compiler is `lean-cc` refusing C input with its
-documented milestone-1 diagnostic ("compiling C requires lean-c-frontend,
-which is not yet available", `Driver/Main.lean`). It exits 1 on anything
-else. The quick modes and the nightly job skip the compiler under test
-*only* on exit 3. Once `lean-cc` accepts C, any failure to compile a
-generated program counts as a failure. A changed refusal message also
-fails rather than skips.
+`difftest.py probe` compiles a one-line program. It exits:
+- 0 if that works;
+- 3 if the compiler is `lean-cc` refusing C input with its milestone-1
+  diagnostic ("compiling C requires lean-c-frontend, which is not yet
+  available");
+- 4 if it is `lean-cc` with the frontend and slice check but no code
+  generation: the program is accepted by the slice check, and then
+  refused with "in the first slice, but code generation for C is not
+  implemented yet" (`Driver/Main.lean`, milestone-3 intake);
+- 1 on anything else.
+
+The quick modes and the nightly job skip running the compiler under
+test's code *only* on exit 3 or 4. Once `lean-cc` accepts C, any failure
+to compile a generated program counts as a failure. A changed refusal
+message also fails rather than skips.
+
+### The slice check
+
+The authority on whether a program is in the first slice is the slice
+check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
+and `VerifiedCC/Frontend/Slice1.lean` and nothing else. The slice checker
+is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
+`harness.probe_slice` requires it to accept an in-slice probe and to
+reject an out-of-slice one (a `long` function) with a `[slice1.*]`
+diagnostic. `--slice auto` (the default) uses it when it is available and
+otherwise falls back to `check_slice1.py`, a lexical approximation
+(keywords, literals, punctuators, casts, function-pointer declarators);
+`--slice on` requires it. The quick modes and the nightly job use
+`--slice on` as soon as `lean-cc` has the frontend (probe exit 0 or 4), so
+from then on:
+- every generated program (`run`, `slice`), every ABI caller/callee pair,
+  and every candidate of a reduction is checked with it. A generated
+  program outside the slice is `out-of-slice`, a failure (a generator
+  bug), and never a compile failure of the compiler under test;
+- corpus files are selected with it.
 
 ## Differential testing (PLAN.md, *Testing* item 1)
 
@@ -57,26 +97,31 @@ the output for some seed, so recorded seed ranges keep their meaning. Every
 summary and every case records the version.
 
 **Slice restriction.** The programs use only `int`, `int *`, `void` (as a
-return type), function pointers of type `int (*)(int, int)`, functions
-(up to eight parameters), `if`/`else`, `while`, `return`, globals
-(`static` and external, initialised or not, and global pointers
-initialised with addresses), and calls to external functions. There is no
+return type), one-dimensional `int` arrays (global and local, with
+initialisers), functions (up to eight parameters), `if`/`else`, `while`,
+`return`, globals (`static` and external, initialised or not, and global
+pointers initialised with addresses), and direct calls of named
+functions, including external ones. There is no function pointer, no
 `for`, `do`, `break`, `continue`, `switch` or `goto`, no other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
-none). `check_slice1.py` checks this lexically: the keywords, literals,
-punctuators and casts. The quick mode applies it to 120 generated
-programs. Pointer subtraction is excluded by construction: every `-` the
+none). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
+decides it, and the real slice check confirms it (*The slice check*); the
+quick mode applies it to 360 generated programs, and the lexical check to
+120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
 The operators covered are `+ - * / %`, the comparisons, `&& || !`,
-`& | ^ ~ << >>`, unary `-`, `?:`, `&`, `*`, and `==`/`!=` on pointers.
-The calls covered are direct calls, calls through function pointers,
-recursion (direct, mutual, and through callbacks from the environment),
-and calls with up to eight arguments, some on the stack. The generator
-also has three features that are off by default because the first slice
-does not list them: `+arrays` (arrays, indexing and pointer + int),
-`+compound` and `+incdec`. `--features` turns them on. `gen_slice1.py
+`& | ^ ~ << >>`, unary `-`, `?:`, `&`, `*`, `==`/`!=` on pointers, array
+indexing, pointer + int, compound assignment (`+= -= &= |= ^=`) and
+`++`/`--`. The calls covered are direct calls, recursion (direct, mutual,
+and through calls back from the environment into the unit's named
+function `dt_unit_cb`), and calls with up to eight arguments, some on
+the stack. All of these are on by default, and the unit tests check that
+each occurs in the default output. The opt-in feature `+fnptr` adds
+function pointers (`int (*)(int, int)` locals, indirect calls,
+`dt_apply`), which are outside the first slice; it is kept for later
+slices, and both slice checks reject its output. `gen_slice1.py
 --list-features` lists all features.
 
 **No undefined behaviour, and a unique observation, by construction.**
@@ -105,6 +150,10 @@ Each item below makes this hold:
     else can write or take the address of;
   - each generated function decrements a global budget (500 calls) on
     entry, and returns at once when the budget is exhausted;
+  - `main` resets the budget before each of its top-level calls (one per
+    function) and before its random statements, so an early recursive
+    call cannot use up the budget of the later ones: every function
+    called from `main` runs its body;
   - so every run terminates, recursion is shallow enough for any stack,
     and no run does more than a few million operations.
 
@@ -120,7 +169,10 @@ The checks below confirm this for every program tested.
 - `dt_touch`: changes the environment's global `dt_shared` and the
   unit's exported `dt_unit_global` behind the unit's back, so caching a
   global across an external call is caught;
-- `dt_apply`: calls back into the unit through a function pointer;
+- `dt_call_unit`: calls back into the unit, twice, through the unit's
+  named function `dt_unit_cb` (every generated unit defines it; with the
+  default features it calls `f0`, whose signature is `int (int, int)`);
+- `dt_apply`: calls back through a function pointer (only for `+fnptr`);
 - `dt_finish`: prints the checksum and returns the exit status.
 
 ### One seed
@@ -128,64 +180,141 @@ The checks below confirm this for every program tested.
 `difftest.py run` does the following for each seed:
 1. It generates `prog.c`.
 2. It compiles `prog.c` with the compiler under test, then links it with
-   gcc and `rt.c`. If this fails, the class is `cut-compile-fail` or
-   `cut-link-fail`.
-3. It builds the reference: `gcc -O0`, with `-Werror` on the warnings
+   gcc and `rt.c`; and it has the compiler under test deliver the
+   program itself (`CC prog.c rt.o -o prog`, *The compiler under test*).
+   If this fails, the class is `cut-compile-fail`, `cut-link-fail` or
+   `cut-deliver-fail`.
+3. It checks that `prog.c` is in the first slice (*The slice check*),
+   independently of whether the compiler under test compiled it. If not,
+   the class is `out-of-slice`.
+4. It builds the reference: `gcc -O0`, with `-Werror` on the warnings
    that mark a broken program (implicit declarations, missing returns,
    pointer/int conversions).
-4. It runs both, with a 10 s timeout, and compares their standard output
-   and exit status. A difference, a crash or a timeout of the compiled
-   program is a `disagree`.
-5. It builds the program with every sanitizer that works on the host,
-   and runs each build. Each must exit cleanly with exactly the
-   reference's observation. Otherwise the program is `invalid`. The
-   builds are, in order of preference:
+5. It runs the reference and both compiled programs, with a 10 s
+   timeout. A program that cannot be started at all (a launch failure,
+   for instance an executable on a `noexec` file system) is
+   `launch-fail`: it is never turned into an exit status and compared.
+6. If an interpreter is given, it gets the interpreter's verdict, and
+   validates it (see *Interpreter hook*).
+7. It decides which observations (exit status and standard output) are
+   *permitted*: those of a conclusive interpreter verdict (`unique` or
+   `set`), else exactly the reference's (the generated programs have a
+   unique observation by construction, so without an interpreter, or
+   with an inconclusive verdict, exact equality with gcc is required).
+8. It builds the program with every sanitizer that works on the host,
+   and runs each build. A build whose run shows any sanitizer report is
+   `invalid`, whatever it printed and however it exited: the runtimes
+   are run with `exitcode=223` (a status no generated program has), and
+   stderr is searched for their diagnostics (`runtime error:`,
+   `AddressSanitizer`, `MemorySanitizer`, `SUMMARY:` ...). A clean run
+   must also have a permitted observation. The builds are, in order of
+   preference:
    - gcc ASan+UBSan, or clang ASan+UBSan if gcc's runtime is missing;
    - clang MSan, which catches uninitialised reads.
 
-   `harness.detect_sanitizers` only keeps a sanitizer that reports a
-   deliberate error. A reference that fails, times out or crashes is
-   also `invalid`. An invalid program is a generator bug, and counts as a
-   failure.
-6. If an interpreter is given, it compares the interpreter's verdict
-   (see *Interpreter hook*).
+   `harness.detect_sanitizers` only keeps a sanitizer whose deliberately
+   wrong probe program reports the expected diagnostic (`runtime error:
+   signed integer overflow` for UBSan, `use-of-uninitialized-value` for
+   MSan) with the sanitizer exit status. A timeout, a launch failure, a
+   crash or a trap without that diagnostic is not detection, and the
+   build is not used. A reference that fails, times out or crashes is
+   also `invalid`. An invalid program is a generator bug, and counts as
+   a failure.
+9. It classifies: a compiled or delivered program with an observation
+   that is not permitted is a `disagree`, or an `interp-disagree` if it
+   agrees with the reference and the interpreter's verdict excludes
+   both. A reference outside a conclusive verdict is `interp-disagree`.
 
 At the end, `run` prints the counters, writes `summary.json`, and exits 0
 only if there was no failure:
 
 ```
-difftest: 10000 seeds, 0 disagreements, 0 compile failures, 0 link failures, 0 invalid programs, 0 inconclusive (10000 agree) in 172.7s
+difftest: 60 seeds, 0 disagreements, 0 compile failures, 0 link failures, 0 delivery failures, 0 invalid programs, 0 out of slice, 0 interpreter errors, 0 launch failures, 0 inconclusive (60 agree; interpreter: pending) in 4.3s
 ```
 
 The failure classes are `disagree`, `cut-compile-fail`, `cut-link-fail`,
-`invalid` and `interp-disagree`. `interp-inconclusive` is reported, and
-is neither a pass nor a failure.
+`cut-deliver-fail`, `invalid`, `out-of-slice`, `interp-disagree`,
+`interp-error` and `launch-fail`. `interp-inconclusive` (and, for
+corpora, `reference-rejects`) is reported, and is neither a pass nor a
+failure.
+
+**Interpreter coverage.** PLAN.md asks for a three-way comparison with
+the frontend's interpreter. Until the interpreter is connected
+(`--interp`, `$INTERP_UNDER_TEST`), an `agree` is a two-way agreement
+with gcc only: the summary records `"three_way": 0` and
+`"interp_coverage": "pending"`, the counters say `interpreter: pending`,
+and the nightly job prints a notice. With an interpreter, `three_way`
+counts the programs whose agreement was decided by a conclusive verdict.
 
 Each failing seed is kept in `OUT/cases/seed-N/`:
 - `prog.c`;
-- `meta.json`: the seed, generator version, configuration, class, both
-  observations and diagnostics.
+- `meta.json`: the seed, generator version, configuration (including
+  the slice check used), class, the observations and diagnostics.
 
 `--keep` keeps passing cases too. The default `OUT` is
 `tests/out/difftest`, which git ignores.
+
+### Corpora
+
+`difftest.py corpus` tests the in-slice files of corpora, each a
+program complete on its own (no `rt.c`):
+- `--dir D`: every `.c` file under `D`;
+- `--frontend`: the frontend corpus, lean-c-frontend's `tests/` (from
+  `.lake/packages/lean-c-frontend`, present once lean-c-frontend is a
+  dependency), without its `fail/` directories of rejection tests;
+- `--c-testsuite`: c-testsuite's `tests/single-exec`, fetched by
+  `bench/fetch.sh c-testsuite` at the revision, checksum and licence
+  evidence recorded in `tests/MANIFEST` (`kind: tool`).
+
+Each candidate is selected with the slice check (the real one whenever
+available); the others are counted, not tested. A selected file goes
+through the same steps as a generated program, with these differences:
+- if the suite records an expected output (c-testsuite's
+  `CASE.c.expected`), the reference must print it, else the case is
+  `invalid`;
+- a file without `main` (a translation unit, not a program) is
+  `compile-only`: it passes if the compiler under test compiles it;
+- a file the reference compiler rejects (for instance a GNU extension
+  newer than the host gcc) is `reference-rejects`: there is no reference
+  observation, so it is reported, neither a pass nor a failure. Files are
+  compiled in the default dialect; the frontend corpus's per-file dialect
+  annotations are not used.
+
+The summary records, per corpus, how many candidates there were and how
+many are in the slice, and lists every selected file with its path,
+sha256 and origin (c-testsuite's `.otags`: the upstream project,
+revision and file each case came from, as `tests/MANIFEST` requires).
+A failing case's `meta.json` records the file by path and checksum and
+never copies it, so nothing third-party is redistributed. At the
+milestone-3 slice the real check selects 5 of c-testsuite's 220 cases
+(most use old-style `main()` definitions or library headers, which are
+outside the slice), and 8 of the frontend corpus's 34 files: 7
+compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
+(`reference-rejects`).
 
 ### Interpreter hook
 
 PLAN.md requires comparison with the frontend's reference interpreter.
 Exact equality is required only where the interpreter shows the
 observation is unique; elsewhere the result must be in the permitted set.
-Until the interpreter exists, the hook is unused. `--interp CMD` (or
-`$INTERP_UNDER_TEST`) names a command run as `CMD prog.c rt.c`. It must
-print one JSON object:
+Until the interpreter exists, the hook is unused and the coverage is
+reported as pending (*One seed*). `--interp CMD` (or
+`$INTERP_UNDER_TEST`) names a command run as `CMD prog.c rt.c` (`CMD
+FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
 | `status` | other fields | the harness requires |
 |---|---|---|
-| `unique` | `exit`, `stdout` | the compiled program's (exit, stdout) equals them (else `interp-disagree`) |
-| `set` | `outcomes`: list of {`exit`, `stdout`} | the compiled program's observation is a member (else `interp-disagree`) |
+| `unique` | `exit` (integer), `stdout` (string) | every observation (reference, compiled, delivered, sanitizer builds) equals it |
+| `set` | `outcomes`: non-empty list of {`exit`, `stdout`} | every observation is a member; members may differ from each other, so a compiled program need not equal gcc |
 | `ub` | | nothing: the program is `invalid` (a generator bug, since programs are UB-free by construction) |
 | `unsupported`, `out-of-fuel` | | nothing: counted `interp-inconclusive`, never as a pass |
 
-Any other output counts as `unsupported`. The interpreter has to model
+A compiled program outside the verdict is `disagree` (or
+`interp-disagree` if it equals gcc's observation); a reference outside it
+is `interp-disagree`. A reply from a command that exits non-zero, that is
+not JSON, or whose fields are missing or of the wrong type
+(`harness_test.py` lists the cases) is `interp-error`, a failure blamed
+on the interpreter, never a verdict about the program. The interpreter has to model
 `rt.c`'s functions. `rt.c` is plain C, so an interpreter that takes
 several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
@@ -200,16 +329,24 @@ logging to `CASE/reduce.log`. The interestingness test is `difftest.py
 check --meta CASE/meta.json FILE`. A file is interesting iff all of these
 hold:
 - it shows the case's failure class;
+- it is still in the first slice, under the case's slice check (the real
+  one whenever the run had it), checked independently of the compiler
+  under test: so the reduction of a `cut-compile-fail` cannot drift to a
+  program the compiler rightly rejects for being outside the slice;
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
-- every sanitizer build agrees with the reference.
+- every sanitizer build runs without a report and with a permitted
+  observation.
 
-So a reduction cannot drift into a program with undefined behaviour.
+So a reduction cannot drift into a program with undefined behaviour, or
+out of the slice.
 The reducer is:
 - **cvise** or **C-Reduce**, if one is on `PATH` (`--reducer auto`).
   These are optional host tools. They are not fetched, and CI does not
   install them. If CI ever installs one, it gets a `kind: tool` record
-  in `tests/MANIFEST` first.
+  in `tests/MANIFEST` first. Their interestingness script
+  (`reduce.interestingness_script`) shell-quotes every path, so a
+  checkout or case directory with spaces in its path works.
 - **The built-in reducer** otherwise, or with `--reducer builtin`. It
   works on lines, using the generator's one-statement-per-line layout. In
   each round it:
@@ -225,7 +362,7 @@ The reducer is:
   that would loop or overflow.
 
 The quick mode checks reduction end to end. It reduces a disagreement
-under the `sub-as-add` fault, typically from 126 lines to 24. It then
+under the `sub-as-add` fault, typically from about 165 lines to 20. It then
 checks that the reproducer still fails with the faulty compiler and
 passes with gcc.
 
@@ -240,15 +377,19 @@ only if it was derived from a third-party program.
 - **`callee.c`**: 3 to 7 functions. Parameters:
   - up to 14 of them, so some always go on the stack;
   - each one is an `int`, an `int *` to a value the callee checks and
-    overwrites, an `int *` to a global whose address the callee checks,
-    or a callback `int (*)(int, ...)` with up to 9 parameters.
+    overwrites, or an `int *` to a global whose address the callee
+    checks.
 
   Results are `int`, `void` or `int *`. Each function:
   - checks on entry that the stack was 16-byte aligned at the call
     (`abi_align`);
   - checks every argument at the boundary;
   - writes through its value pointers;
-  - calls each callback with known arguments, and checks its result.
+  - calls back into the other unit: it calls each of its callbacks,
+    named functions `cb_K_I` with up to 9 `int` parameters defined in
+    `caller.c`, with known arguments, and checks the result. The first
+    slice has no function pointers, so these are direct calls of
+    external functions, across the two units.
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.
@@ -256,57 +397,89 @@ only if it was derived from a third-party program.
   The arguments are literals, or variables. The caller then checks:
   - the result;
   - every write through a value pointer;
-  - that its own live values survived the call.
+  - that its own live values survived the call. These values come from
+    `abi_val` (`abi_rt.c`), which computes them from a salt read at run
+    time, and the check calls `abi_val` again: no compiler can fold the
+    check away, so gcc -O2 keeps the values in callee-saved registers
+    across the call, where a callee that clobbers one is caught.
 
   It also defines the callbacks, which check their own alignment and
   arguments. `abi_clobber` (assembly) returns an `int` with garbage in
   the upper half of `%rax`, and garbage in every other caller-saved
   register. The caller must still see the right value, and its live
   values must survive.
-- **`probe.c`** (gcc only): calls every callee and every callback again
-  through `abi_probe_call` (assembly). Before each call it:
+- **`probe.c`** (gcc only): calls `abi_run` itself, and then every callee
+  and every callback again, through `abi_probe_call` (assembly). Before
+  each call it:
   - loads sentinels into `%rbx`, `%rbp` and `%r12`–`%r15`;
   - puts garbage in the upper 32 bits of every `int` argument, in
     registers and on the stack;
   - aligns `%rsp`.
 
   After the call it checks the sentinels and `%rsp`. This catches a
-  compiled callee that relies on the upper halves of `int` arguments, or
-  does not preserve callee-saved registers. It does so deterministically,
-  whatever gcc's register allocation.
+  compiled function (including the caller unit's `abi_run`) that relies
+  on the upper halves of `int` arguments, or does not preserve
+  callee-saved registers. It does so deterministically, whatever gcc's
+  register allocation. The probe forms a pointer to the stack arguments
+  (`a + 6`) only when there are more than six arguments, so it never
+  forms a pointer beyond one past the end of its argument array.
 
 Every check has a numbered site. A failing run prints its sites, and
 `meta.json` maps them to descriptions, for example `callee_2: parameter 9
 (stack) int value`.
 
-`abi.py run --seeds A:B` compiles `caller.c` and `callee.c` once with the
-compiler under test and once with gcc. It links all four combinations
-with `probe.c` (gcc -O2), `abi_rt.c` and `abi_asm.S`, and runs each. A
-combination passes iff it exits 0 and reports `abi: 0 failures`. The gcc
-side uses `-O0` for even seeds and `-O2` for odd ones, so gcc keeps values
-in callee-saved registers across calls into the compiler under test. The
-gcc–gcc combination is a control. If it fails, the test itself is wrong
-and the seed counts as `invalid`. A failure keeps `OUT/cases/seed-N/`,
-with the three sources and `meta.json`.
+`abi.py run --seeds A:B` first checks that `caller.c` and `callee.c` are
+in the first slice (*The slice check*; a pair outside it is `invalid`).
+It compiles them once with the compiler under test and once with gcc. It
+links all four combinations with `probe.c` (gcc -O2), `abi_rt.c` and
+`abi_asm.S`, and runs each. It also has the compiler under test compile
+both units and link them itself with those objects (`delivered-by-cut`,
+the delivery path). A combination passes iff it exits 0 and reports
+`abi: 0 failures`. The gcc side uses `-O0` for even seeds and `-O2` for
+odd ones, so gcc keeps values in callee-saved registers across calls into
+the compiler under test. The gcc–gcc combination is a control. If it
+fails, the test itself is wrong and the seed counts as `invalid`. A
+failure keeps `OUT/cases/seed-N/`, with the three sources and
+`meta.json`. An empty or reversed seed range is an error (exit 2).
 
 ```
-abi: 2000 seeds, 0 failing (0 invalid), 8000 combinations run, 323495 check sites, in 18.3s
+abi: 100 seeds, 0 failing (0 invalid), 500 combinations run, 14793 check sites, in 4.0s
 ```
 
-Floats, aggregates, unions, packed types and varargs (the rest of PLAN.md's
-item 2) belong to their own language slices. `gen_abi.py` gains those
-parameter kinds with them, and bumps `GENERATOR_VERSION`.
+`abi.py one --seed N --caller CC --callee CC [--skip-probes]` builds and
+runs a single combination; the self-tests use it to put a fault in one
+unit only. `--skip-probes` (`ABI_SKIP_PROBES`) skips the probes of the
+callees and callbacks, so that the caller's own checks are shown to work
+alone; `abi_run` is still probed.
+
+Floats, aggregates, unions, packed types, varargs and function pointers
+(the rest of PLAN.md's item 2) belong to their own language slices.
+`gen_abi.py` gains those parameter kinds with them, and bumps
+`GENERATOR_VERSION`.
 
 ## Self-tests
 
 Until `lean-cc` compiles C, the harnesses have to be shown able to fail.
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
-- the generators are seed-reproducible, and their output passes
-  `check_slice1.py`;
-- gcc against gcc agrees on every seed. For the differential harness the
-  quick mode also checks gcc -O2, and clang -O1 when it is installed, so
-  the programs are not sensitive to the optimisation level;
+- the unit tests of `harness_test.py`, each a regression for a way the
+  harnesses could pass without testing: empty seed ranges, launch
+  failures, the two lean-cc refusals and the slice-check probe, sanitizer
+  reports and the sanitizer probe (a timeout, a launch failure, a crash,
+  a trap or a failing status without the expected diagnostic is not
+  detection), interpreter replies, the reducer script's quoting, the
+  generators' slice features (arrays, pointer arithmetic, compound
+  assignment, `++`/`--`, calls back from the environment, no function
+  pointers), the fresh budget of every top-level call, and the ABI
+  probes;
+- the generators are seed-reproducible, and their output passes the
+  lexical check and, whenever `lean-cc` has the frontend, the real slice
+  check (360 differential programs, 200 ABI pairs); the opt-in function
+  pointers are rejected by both;
+- gcc against gcc agrees on every seed, through both links. For the
+  differential harness the quick mode also checks gcc -O2, and clang -O1
+  when it is installed, so the programs are not sensitive to the
+  optimisation level;
 - the fault wrapper with no fault (`fault_cc.py --fault=none`) passes;
 - the harnesses detect each fault injected by `fault_cc.py`. It compiles
   with `gcc -O0 -S`, rewrites the assembly, and assembles it. The
@@ -322,32 +495,63 @@ by `tests/run.sh`) check:
 
   The ABI harness must find at least one failing seed for each of
   `clobber-rbx`, `stack-arg-shift` and `misalign-stack`. In practice it
-  finds one on every seed.
-- reduction works end to end (*Reproducers*);
-- a program with signed overflow is classified `invalid`, not as a pass
-  (only when a sanitizer is available);
-- the compiler under test passes the quick range: differential seeds
-  0–59, ABI seeds 0–99. Before `lean-cc` compiles C, this is skipped as
-  described under *The compiler under test*.
+  finds one on every seed. It must also catch a callee clobbering `%rbx`
+  with the caller's liveness checks alone (gcc -O2 caller, probes
+  skipped), and a caller unit clobbering `%rbx` in `abi_run` with the
+  probe around `abi_run`;
+- the delivery path: `--fault-in=link` puts the fault only in the
+  compiler's own link (`-c` stays right). Both harnesses must catch
+  `sub-as-add`/`clobber-rbx` there, the ABI harness in exactly the
+  `delivered-by-cut` combination, and a failing link
+  (`--fault=refuse --fault-in=link`) is `cut-deliver-fail`;
+- the interpreter hook, with `fake_interp.py`: unique verdicts give
+  three-way agreements; a `set` verdict containing gcc's observation and
+  that of the `sub-as-add` compiler accepts the faulty compiler's
+  different, permitted outputs; a wrong unique verdict is
+  `interp-disagree`; a reply followed by a failing exit status, and a
+  malformed reply, are `interp-error`; `unsupported` is inconclusive,
+  never a pass; and without an interpreter the coverage is `pending`;
+- reduction works end to end (*Reproducers*), and an out-of-slice
+  candidate is not interesting for the reduction of a compile failure;
+- a program with signed overflow is classified `invalid` by its
+  sanitizer report, also one that prints nothing and exits with the
+  sanitizers' own status, so that only the report on stderr tells it
+  apart. This runs only when a UBSan build is available (an MSan-only
+  configuration is recognised and skips it);
+- the corpus mode, on a local corpus (in-slice programs, one checked
+  against an expected output, a compile-only file, an out-of-slice file
+  skipped; a fault detected; a wrong expected output `invalid`), on
+  c-testsuite when it has been fetched (CI fetches it), and on the
+  frontend corpus when lean-c-frontend is a dependency;
+- the compiler under test passes the quick range (differential seeds
+  0–59, ABI seeds 0–99) and the corpora. Before `lean-cc` compiles C,
+  this is skipped as described under *The compiler under test*.
 
 `DIFFTEST_QUICK_SEEDS` and `ABI_QUICK_SEEDS` (`A:B`) change the quick
-ranges.
+ranges. `DIFFTEST_SANITIZERS` (names, comma-separated) restricts the
+sanitizer builds.
 
 ## Nightly
 
 The `difftest` job of `.github/workflows/nightly.yml` runs these steps:
-1. It probes `lean-cc`. If `lean-cc` does not compile C yet, it sets
-   `CC_UNDER_TEST=gcc` and records a notice.
-2. It runs the differential harness on:
+1. It probes `lean-cc`. If `lean-cc` does not compile C yet (probe exit
+   3 or 4), it sets `CC_UNDER_TEST=gcc` and records a notice. From probe
+   exit 4 on, it requires the real slice check (`--slice on`). Without
+   an interpreter it records that interpreter coverage is pending.
+2. With the real slice check, it checks generated programs with it:
+   seeds 0–9999 (medium), 0–1999 (large) and ABI seeds 0–1999.
+3. It runs the differential harness on:
    - seeds 0–9999 at size medium;
    - seeds 0–1999 at size large;
    - an open-ended range of 5000 seeds starting at
      1000000 + 5000 × the run number, so each night tests new programs.
 
    All three use `--reduce`.
-3. It runs the ABI harness on seeds 0–1999.
-4. It uploads `tests/out/nightly`: the summaries, and the cases with
-   their reproducers.
+4. It fetches c-testsuite (`bench/fetch.sh c-testsuite`) and runs the
+   corpus mode on it and on the frontend corpus.
+5. It runs the ABI harness on seeds 0–1999.
+6. It uploads `tests/out/nightly`: the summaries, and the cases with
+   their reproducers (corpus cases by path and checksum only).
 
 ## Exit criteria for milestone 3
 
@@ -356,12 +560,17 @@ These are the proposed numbers for milestone 3, with `CC_UNDER_TEST` =
 class.
 - **Differential:**
   - seeds 0–9999 (medium) and 0–1999 (large), with 0 disagreements, 0
-    compile or link failures and 0 invalid programs;
+    compile, link or delivery failures, 0 invalid or out-of-slice
+    programs;
+  - the in-slice cases of c-testsuite and the frontend corpus, with 0
+    failures;
   - the open-ended nightly range clean on 7 consecutive nights.
 
-  Once the frontend interpreter is connected, report the
-  `interp-inconclusive` count as well.
-- **ABI:** seeds 0–1999, all four combinations, 0 failures.
+  Until the frontend interpreter is connected these are two-way results,
+  and the interpreter coverage is reported as pending; once it is, report
+  the three-way and `interp-inconclusive` counts as well.
+- **ABI:** seeds 0–1999, all four combinations and the delivery path, 0
+  failures.
 
 The quick ranges in `tests/run.sh` are part of CI from the first day that
 `lean-cc` compiles C.

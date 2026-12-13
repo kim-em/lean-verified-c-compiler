@@ -5,8 +5,8 @@
 
 reduce_case(CASE_DIR) minimises CASE_DIR/prog.c while
 `difftest.py check --meta CASE_DIR/meta.json` still accepts it (the same
-failure class, and the program still a valid, sanitizer-clean, terminating
-program), and writes CASE_DIR/reduced.c and CASE_DIR/reduce.log.
+failure class, and the program still a valid, in-slice, sanitizer-clean,
+terminating program), and writes CASE_DIR/reduced.c and CASE_DIR/reduce.log.
 
 The reducer is C-Reduce's successor cvise or C-Reduce itself when one is
 on PATH (--reducer auto), else the built-in line-based reducer below:
@@ -24,6 +24,7 @@ undefined behaviour are never built.
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -177,6 +178,16 @@ class Reducer:
                 return lines
 
 
+def interestingness_script(meta):
+    """The shell script cvise / C-Reduce run as their interestingness test,
+    in their work directory. Every path is shell-quoted, so a checkout or
+    case directory whose path contains spaces or shell metacharacters
+    still passes the right arguments."""
+    argv = [sys.executable, "-I", DIFFTEST, "check", "--meta", meta, "prog.c"]
+    return ("#!/bin/sh\n# Copyright (c) 2026 Lean FRO, LLC.\n"
+            "exec " + " ".join(shlex.quote(a) for a in argv) + "\n")
+
+
 def reduce_case(case, tool="auto", log=print, checker=None):
     """Minimise case/prog.c; return the path of case/reduced.c, or None
     if the original does not reproduce. `checker`, if given, is an
@@ -212,8 +223,7 @@ def reduce_case(case, tool="auto", log=print, checker=None):
             shutil.copy(src, os.path.join(d, "prog.c"))
             script = os.path.join(d, "interesting.sh")
             with open(script, "w") as f:
-                f.write("#!/bin/sh\n# Copyright (c) 2026 Lean FRO, LLC.\n"
-                        f"exec {sys.executable} -I {DIFFTEST} check --meta {meta} prog.c\n")
+                f.write(interestingness_script(meta))
             os.chmod(script, 0o755)
             p = subprocess.run([tool, script, "prog.c"], cwd=d, stdout=logf, stderr=logf)
             if p.returncode != 0:

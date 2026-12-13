@@ -12,7 +12,12 @@
      - dt_touch changes globals behind the unit's back: dt_shared (defined
        here) and dt_unit_global (exported by the unit), so a compiler that
        caches a global across an external call is caught;
-     - dt_apply calls back into the unit through a function pointer;
+     - dt_call_unit calls back into the unit through its named function
+       dt_unit_cb (every generated unit defines it), so recursion can pass
+       through the environment without function pointers, which the
+       first slice excludes;
+     - dt_apply calls back into the unit through a function pointer (only
+       for the opt-in feature fnptr, outside the first slice);
      - dt_finish prints the checksum, and its result is the exit status.
    Only the first DT_PRINT_LIMIT values are printed, so that a long run
    does not produce megabytes of output; every value reaches the
@@ -62,6 +67,14 @@ void dt_store(int *p, int v) {
 void dt_touch(void) {
   dt_shared = (int)((unsigned)dt_shared * 5u + 7u);
   dt_unit_global = (int)((unsigned)dt_unit_global * 7u + (unsigned)dt_shared);
+}
+
+int dt_unit_cb(int a, int b);
+
+int dt_call_unit(int a, int b) {
+  int r = dt_unit_cb(a, b);
+  dt_absorb(r);
+  return (int)((unsigned)r + (unsigned)dt_unit_cb(b, r));
 }
 
 int dt_apply(int (*f)(int, int), int a, int b) {

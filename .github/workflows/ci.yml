@@ -38,6 +38,12 @@ jobs:
       - name: Build the witness check module
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
 
+      # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
+      # checksum, so that the differential harness's quick mode runs its
+      # in-slice cases (docs/TESTING.md, *Corpora*).
+      - name: Fetch c-testsuite
+        run: bench/fetch.sh c-testsuite
+
       - name: Test suite
         run: tests/run.sh
 

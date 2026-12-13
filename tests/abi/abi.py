@@ -3,15 +3,23 @@
 """ABI interoperability tests (PLAN.md, *Testing* item 2; docs/TESTING.md,
 *ABI interop*), on signatures from gen_abi.py.
 
-For each seed: generate caller.c, callee.c and probe.c; compile caller.c
-and callee.c with the compiler under test and with gcc; link all four
-combinations (caller by X, callee by Y) with probe.c (gcc -O2),
-abi_rt.c and abi_asm.S (gcc); run each. A combination passes iff it
-exits 0 and reports no failed check. The gcc side is compiled with -O0
-for even seeds and -O2 for odd ones, so that gcc keeps values in
-callee-saved registers across calls into the compiler under test.
+For each seed: generate caller.c, callee.c and probe.c; check caller.c and
+callee.c are in the first slice (lean-cc -fsyntax-only when available,
+else the lexical check); compile them with the compiler under test and
+with gcc; link all four combinations (caller by X, callee by Y) with
+probe.c (gcc -O2), abi_rt.c and abi_asm.S (gcc); also let the compiler
+under test compile both units and link the program itself (the delivery
+path, which carries lean-cc's linked-image check); run each. A combination
+passes iff it exits 0 and reports no failed check. The gcc side is
+compiled with -O0 for even seeds and -O2 for odd ones, so that gcc keeps
+values in callee-saved registers across calls into the compiler under
+test.
 
 Usage: python3 -I abi.py run --seeds A:B [--cc CC] [-j N] [--out DIR]
+       python3 -I abi.py slice --seeds A:B   (the real slice check only)
+       python3 -I abi.py one --seed N --caller CC --callee CC [--skip-probes]
+         one combination, built by the given compilers (the self-tests
+         use it with a fault in one unit only); prints the failed sites
 The compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc.
 """
 
@@ -28,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "difftest"))
+import check_slice1  # noqa: E402
 import gen_abi  # noqa: E402
 import harness  # noqa: E402
 
@@ -35,9 +44,40 @@ ABI_RT = os.path.join(HERE, "abi_rt.c")
 ABI_ASM = os.path.join(HERE, "abi_asm.S")
 GCC_FLAGS = (["-O0"], ["-O2"])
 COMBOS = (("cut", "cut"), ("cut", "gcc"), ("gcc", "cut"), ("gcc", "gcc"))
+DELIVERED = "delivered-by-cut"
 
 
-def run_seed(seed, cut, scratch, out_dir, timeout, support):
+def run_exe(exe, timeout, meta):
+    st, out, err = harness.run([exe], timeout=timeout)
+    text = out.decode(errors="replace")
+    ok = st == 0 and text.rstrip().endswith("abi: 0 failures")
+    c = {"status": st, "ok": ok}
+    if not ok:
+        c["stdout"] = harness.decode(out, 4000)
+        c["stderr"] = harness.decode(err, 2000)
+        c["failed_sites"] = [f"{s}: {meta['sites'][s]}" for s in
+                             (int(x) for x in re.findall(r"site (-?\d+)", text)) if 0 <= s < len(meta["sites"])]
+    return c
+
+
+def membership(work, slice_argv):
+    """None if caller.c and callee.c are in the slice, else why not."""
+    whys = []
+    for unit in ("caller.c", "callee.c"):
+        p = os.path.join(work, unit)
+        if slice_argv:
+            ok, diag = harness.slice_check(slice_argv, p)
+            if not ok:
+                whys.append(f"{unit}: {diag[:600]}")
+        else:
+            with open(p) as f:
+                errs = check_slice1.check(f.read())
+            if errs:
+                whys.append(f"{unit}: " + "; ".join(f"line {ln}: {m}" for ln, m in errs[:3]))
+    return "; ".join(whys) or None
+
+
+def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver):
     files, meta = gen_abi.generate(seed)
     work = os.path.join(scratch, f"seed-{seed}")
     os.makedirs(work, exist_ok=True)
@@ -49,6 +89,10 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support):
            "max_params": meta["max_params"], "sites": len(meta["sites"])}
     objs = {}
     failed = False
+    why = membership(work, slice_argv)
+    if why:
+        res["invalid"] = "outside the first slice: " + why
+        failed = True
     for unit in ("caller", "callee"):
         src = os.path.join(work, unit + ".c")
         for who, argv in (("cut", cut), ("gcc", ["gcc"] + gflags)):
@@ -77,17 +121,22 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support):
             res["combos"][key] = {"status": "link failure", "stderr": harness.decode(err, 2000)}
             failed = True
             continue
-        st, out, err = harness.run([exe], timeout=timeout)
-        text = out.decode(errors="replace")
-        ok = st == 0 and text.rstrip().endswith("abi: 0 failures")
-        c = {"status": st, "ok": ok}
-        if not ok:
-            failed = True
-            c["stdout"] = harness.decode(out, 4000)
-            c["stderr"] = harness.decode(err, 2000)
-            c["failed_sites"] = [f"{s}: {meta['sites'][s]}" for s in
-                                 (int(x) for x in re.findall(r"site (-?\d+)", text)) if 0 <= s < len(meta["sites"])]
+        c = run_exe(exe, timeout, meta)
+        failed = failed or not c["ok"]
         res["combos"][key] = c
+    # The delivery path: the compiler under test compiles both units and
+    # links them itself, with the gcc-built probe and support objects.
+    if deliver and "invalid" not in res:
+        exe = os.path.join(work, DELIVERED)
+        st, _, err = harness.run(cut + [os.path.join(work, "caller.c"), os.path.join(work, "callee.c"), probe_o]
+                                 + support + ["-o", exe], timeout=300)
+        if st != 0 or not os.path.exists(exe):
+            res["combos"][DELIVERED] = {"status": "delivery failure", "stderr": harness.decode(err, 2000)}
+            failed = True
+        else:
+            c = run_exe(exe, timeout, meta)
+            failed = failed or not c["ok"]
+            res["combos"][DELIVERED] = c
     # The gcc-gcc combination is a control: if it fails, the test itself
     # is wrong, whatever the compiler under test does.
     gg = res["combos"].get("caller-gcc+callee-gcc", {})
@@ -98,7 +147,7 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support):
     if failed:
         case = os.path.join(out_dir, "cases", f"seed-{seed}")
         os.makedirs(case, exist_ok=True)
-        for name in list(files) + []:
+        for name in files:
             shutil.copy(os.path.join(work, name), os.path.join(case, name))
         with open(os.path.join(case, "meta.json"), "w") as f:
             json.dump({"result": res, "generator": meta, "cut": cut}, f, indent=1)
@@ -106,9 +155,24 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support):
     return res, case
 
 
+def resolve_slice(a, scratch):
+    if a.slice == "off":
+        print("abi: slice check: lexical only (--slice off)")
+        return None
+    argv = harness.slice_argv(a.slice_check)
+    st, why = harness.probe_slice(argv, scratch)
+    if st == "ready":
+        print(f"abi: slice check: {' '.join(argv)} -fsyntax-only")
+        return argv
+    if a.slice == "on":
+        print(f"abi: --slice on, but the slice check is {st}: {why}", file=sys.stderr)
+        raise SystemExit(2)
+    print(f"abi: slice check: lexical only (lean-cc -fsyntax-only is {st}: {why[:200]})")
+    return None
+
+
 def cmd_run(a):
-    a0, _, b0 = a.seeds.partition(":")
-    seeds = range(int(a0), int(b0) if b0 else int(a0) + 1)
+    seeds = harness.parse_seeds(a.seeds)
     cut = harness.cut_argv(a.cc)
     out_dir = os.path.abspath(a.out)
     os.makedirs(out_dir, exist_ok=True)
@@ -122,13 +186,17 @@ def cmd_run(a):
                 print("abi: cannot build " + src + ": " + harness.decode(err), file=sys.stderr)
                 return 2
             support.append(o)
-        print(f"abi: compiler under test: {' '.join(cut)}; gcc side -O0 (even seeds) / -O2 (odd seeds); "
+        sl = resolve_slice(a, scratch)
+        deliver = not a.no_deliver
+        print(f"abi: compiler under test: {' '.join(cut)} (four combinations"
+              f"{', and its own link' if deliver else ''}); gcc side -O0 (even seeds) / -O2 (odd seeds); "
               f"generator gen_abi v{gen_abi.GENERATOR_VERSION}, seeds {seeds.start}:{seeds.stop}")
         t0 = time.time()
         n_ok = n_fail = n_invalid = combos = sites = 0
         failed_seeds = []
         with ThreadPoolExecutor(max_workers=a.jobs) as ex:
-            for res, case in ex.map(lambda s: run_seed(s, cut, scratch, out_dir, a.timeout, support), seeds):
+            for res, case in ex.map(lambda s: run_seed(s, cut, scratch, out_dir, a.timeout, support, sl, deliver),
+                                    seeds):
                 combos += sum(1 for c in res["combos"].values() if "ok" in c)
                 sites += res["sites"]
                 if res["ok"]:
@@ -143,7 +211,7 @@ def cmd_run(a):
                 why = res.get("invalid") or ", ".join(bad)
                 if res.get("compile_failures"):
                     why += "; compile failures: " + ", ".join(res["compile_failures"])
-                print(f"FAIL seed {res['seed']}: {why} (case {case})")
+                print(f"FAIL seed {res['seed']}: {why[:600]} (case {case})")
                 for k in bad:
                     for s in res["combos"][k].get("failed_sites", [])[:3]:
                         print(f"     {k}: {s}")
@@ -151,12 +219,77 @@ def cmd_run(a):
         summary = {"harness": "abi", "generator": "gen_abi", "generator_version": gen_abi.GENERATOR_VERSION,
                    "seeds": [seeds.start, seeds.stop], "cut": cut, "passed": n_ok, "failed": n_fail,
                    "invalid": n_invalid, "combinations_run": combos, "check_sites": sites,
+                   "slice_check": "frontend" if sl else "lexical", "delivery_path": deliver,
                    "failed_seeds": failed_seeds, "seconds": round(time.time() - t0, 1)}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
         print(f"abi: {n} seeds, {n_fail + n_invalid} failing ({n_invalid} invalid), {combos} combinations "
               f"run, {sites} check sites, in {summary['seconds']}s")
         return 0 if n_fail + n_invalid == 0 else 1
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def cmd_slice(a):
+    seeds = harness.parse_seeds(a.seeds)
+    scratch = tempfile.mkdtemp(prefix="abi-slice-", dir=os.environ.get("TMPDIR"))
+    try:
+        argv = harness.slice_argv(a.slice_check)
+        st, why = harness.probe_slice(argv, scratch)
+        if st != "ready":
+            print(f"abi: slice check is {st}: {why}", file=sys.stderr)
+            return 2
+
+        def one(seed):
+            work = os.path.join(scratch, f"s{seed}")
+            os.makedirs(work)
+            files, _ = gen_abi.generate(seed)
+            for name, text in files.items():
+                with open(os.path.join(work, name), "w") as f:
+                    f.write(text)
+            return seed, membership(work, argv)
+        with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+            res = list(ex.map(one, seeds))
+        bad = [(s, w) for s, w in res if w]
+        for s, w in bad[:10]:
+            print(f"FAIL seed {s}: {w[:400]}")
+        print(f"abi: slice: {len(seeds)} caller/callee pairs, {len(bad)} outside the first slice")
+        return 1 if bad else 0
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def cmd_one(a):
+    scratch = tempfile.mkdtemp(prefix="abi-one-", dir=os.environ.get("TMPDIR"))
+    try:
+        files, meta = gen_abi.generate(a.seed)
+        for name, text in files.items():
+            with open(os.path.join(scratch, name), "w") as f:
+                f.write(text)
+        objs = []
+        for unit, cc in (("caller", a.caller), ("callee", a.callee)):
+            o = os.path.join(scratch, unit + ".o")
+            st, _, err = harness.run(harness.shlex.split(cc) + ["-c", os.path.join(scratch, unit + ".c"), "-o", o],
+                                     timeout=300)
+            if st != 0:
+                print(f"abi: {unit}.c does not compile with {cc}: " + harness.decode(err), file=sys.stderr)
+                return 2
+            objs.append(o)
+        exe = os.path.join(scratch, "x")
+        st, _, err = harness.run(["gcc", "-O2", os.path.join(scratch, "probe.c"), ABI_RT, ABI_ASM] + objs
+                                 + ["-o", exe], timeout=300)
+        if st != 0:
+            print("abi: link failure: " + harness.decode(err), file=sys.stderr)
+            return 2
+        env = dict(os.environ)
+        if a.skip_probes:
+            env["ABI_SKIP_PROBES"] = "1"
+        st, out, _ = harness.run([exe], timeout=60, env=env)
+        text = out.decode(errors="replace")
+        for d in sorted({meta["sites"][int(x)] for x in re.findall(r"site (\d+)", text)
+                         if int(x) < len(meta["sites"])}):
+            print(d)
+        return 0 if st == 0 and text.rstrip().endswith("abi: 0 failures") else 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -168,10 +301,26 @@ def main(argv):
     r.add_argument("--seeds", required=True, help="A:B, the half-open range [A, B)")
     r.add_argument("--cc", help="compiler under test (default $CC_UNDER_TEST, else lean-cc)")
     r.add_argument("--timeout", type=float, default=20.0)
+    r.add_argument("--slice", default="auto", choices=["auto", "on", "off"])
+    r.add_argument("--slice-check", help="slice checker command (default $SLICE_CHECK, else lean-cc)")
+    r.add_argument("--no-deliver", action="store_true", help="skip the delivery path")
     r.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     r.add_argument("--out", default=os.path.join(harness.REPO, "tests", "out", "abi"))
+    s = sub.add_parser("slice")
+    s.add_argument("--seeds", required=True)
+    s.add_argument("--slice-check")
+    s.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    o = sub.add_parser("one")
+    o.add_argument("--seed", type=int, required=True)
+    o.add_argument("--caller", required=True)
+    o.add_argument("--callee", required=True)
+    o.add_argument("--skip-probes", action="store_true", help="skip abi_probes (abi_run is still probed)")
     a = ap.parse_args(argv)
-    return cmd_run(a)
+    try:
+        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one}[a.cmd](a)
+    except ValueError as e:
+        print(f"abi: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

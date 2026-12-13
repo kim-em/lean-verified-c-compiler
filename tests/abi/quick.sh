@@ -5,13 +5,18 @@
 # tests/abi/quick.sh: the quick mode of the ABI interop harness and its
 # self-tests (docs/TESTING.md), run by tests/run.sh. Prints one
 # PASS/FAIL/SKIP line per test; exits non-zero if any test fails.
-#   - the generator is seed-reproducible, stays in the first slice, and
-#     always passes arguments on the stack and through callbacks;
-#   - gcc against gcc passes in all four combinations;
-#   - each injected ABI fault (tests/difftest/fault_cc.py) is detected;
+#   - the generator is seed-reproducible, stays in the first slice
+#     (lexically, and under the real slice check whenever lean-cc has it),
+#     and always passes arguments on the stack and calls back into the
+#     other unit;
+#   - empty seed ranges are rejected;
+#   - gcc against gcc passes in all four combinations and the delivery path;
+#   - each injected ABI fault (tests/difftest/fault_cc.py) is detected,
+#     including by the caller's own liveness checks alone, a fault confined
+#     to the caller unit's abi_run, and a fault only in the delivered program;
 #   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the
-#     quick seed range, or is skipped only while lean-cc gives its
-#     documented refusal of C input.
+#     quick seed range, or is skipped only while lean-cc gives one of its
+#     two documented refusals of C input.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here="$root/tests/abi"
@@ -26,6 +31,13 @@ py() { python3 -I "$@"; }
 abi() { py "$here/abi.py" "$@"; }
 SEEDS=${ABI_QUICK_SEEDS:-0:100}
 nseeds=$(( ${SEEDS#*:} - ${SEEDS%:*} ))
+fcc="python3 -I $root/tests/difftest/fault_cc.py"
+
+cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}
+probe=$(py "$root/tests/difftest/difftest.py" probe --cc "$cut" 2>&1); prc=$?
+py "$root/tests/difftest/difftest.py" probe --cc "$root/.lake/build/bin/lean-cc" > /dev/null 2>&1; lrc=$?
+if [ "$lrc" -eq 0 ] || [ "$lrc" -eq 4 ] || [ -n "${SLICE_CHECK:-}" ]; then SL="--slice on"; real_slice=1
+else SL="--slice auto"; real_slice=0; fi
 
 # --- The generator.
 py "$here/gen_abi.py" --seed 5 --out "$out/g1"; py "$here/gen_abi.py" --seed 5 --out "$out/g2"
@@ -36,34 +48,64 @@ ok=1
 for s in $(seq 0 49); do
   py "$here/gen_abi.py" --seed "$s" --out "$out/s$s"
   py "$root/tests/difftest/check_slice1.py" "$out/s$s/caller.c" "$out/s$s/callee.c" >> "$out/slice.log" || ok=0
-  py -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if m["max_params"] > 6 and m["callbacks"] >= 1 else 1)' \
+  py -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if m["max_params"] > 6 and m["callbacks"] >= 1 and m["max_callback_params"] > 6 else 1)' \
     "$out/s$s/sites.json" || ok=0
 done
-[ "$ok" -eq 1 ] && pass "50 generated caller/callee pairs stay in the first slice, with stack arguments and callbacks" \
+[ "$ok" -eq 1 ] && pass "50 generated caller/callee pairs stay in the first slice (lexical check), with stack arguments and callbacks with stack arguments" \
   || fail "generated pairs: $(head -3 "$out/slice.log")"
+if [ "$real_slice" -eq 1 ]; then
+  if abi slice --seeds 0:200 > "$out/real-slice.log" 2>&1; then pass "200 generated caller/callee pairs pass the real slice check (lean-cc -fsyntax-only)"
+  else fail "generated pairs fail the real slice check: $(grep -E '^(FAIL|abi)' "$out/real-slice.log" | head -3)"; fi
+else skip "real slice check of generated pairs (lean-cc has no frontend yet: lexical check only)"; fi
+for r in 2:2 5:2; do
+  if abi run --seeds "$r" --cc gcc --out "$out/empty" > "$out/empty.log" 2>&1; then fail "seed range $r accepted"
+  elif grep -q "empty seed range" "$out/empty.log"; then pass "empty seed range $r rejected"
+  else fail "seed range $r: wrong diagnostic: $(tail -1 "$out/empty.log")"; fi
+done
 
 # --- gcc against gcc.
-if abi run --seeds "$SEEDS" --cc gcc --out "$out/gcc" > "$out/gcc.log" 2>&1; then pass "gcc vs gcc: $nseeds seeds, all four combinations"
+if abi run --seeds "$SEEDS" --cc gcc --out "$out/gcc" $SL > "$out/gcc.log" 2>&1; then pass "gcc vs gcc: $nseeds seeds, all four combinations and the delivery path"
 else fail "gcc vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/gcc.log" | head -3)"; fi
 
 # --- Injected faults are detected.
-fcc="python3 -I $root/tests/difftest/fault_cc.py"
 if abi run --seeds "$SEEDS" --cc "$fcc --fault=none" --out "$out/none" > "$out/none.log" 2>&1; then pass "fault wrapper without a fault passes"
 else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$out/none.log" | head -2)"; fi
+nfailing() { py -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["failed"] if d["invalid"] == 0 else -1)' "$1/summary.json" 2>/dev/null || echo -1; }
 for m in clobber-rbx stack-arg-shift misalign-stack; do
   abi run --seeds "$SEEDS" --cc "$fcc --fault=$m" --out "$out/$m" > "$out/$m.log" 2>&1; rc=$?
-  n=$(py -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["failed"] if d["invalid"] == 0 else -1)' "$out/$m/summary.json" 2>/dev/null || echo -1)
+  n=$(nfailing "$out/$m")
   if [ "$rc" -eq 1 ] && [ "$n" -ge 1 ]; then pass "fault $m detected ($n of $nseeds seeds fail)"
   else fail "fault $m not detected (exit $rc, $n failing seeds)"; fi
 done
+# The caller's checks of its live values work on their own: with the
+# probes of the callees skipped, gcc -O2 keeps those values in callee-saved
+# registers, and a callee that clobbers %rbx is caught by the caller.
+if abi one --seed 5 --caller "gcc -O2" --callee "$fcc --fault=clobber-rbx" --skip-probes > "$out/live.log" 2>&1; then
+  fail "a callee clobbering %rbx passes the caller's liveness checks (gcc -O2 caller)"
+elif grep -q "caller value live across the call" "$out/live.log"; then pass "the caller's liveness checks alone catch a callee clobbering %rbx (gcc -O2 caller)"
+else fail "callee clobbering %rbx: $(head -3 "$out/live.log")"; fi
+# A violation confined to the caller unit's abi_run is caught by the probe
+# around abi_run.
+if abi one --seed 5 --caller "$fcc --fault=clobber-rbx" --callee "gcc -O2" --skip-probes > "$out/run.log" 2>&1; then
+  fail "a caller unit clobbering %rbx in abi_run passes"
+elif grep -q "abi_run: callee-saved registers" "$out/run.log"; then pass "a caller unit clobbering %rbx in abi_run is caught by the probe around abi_run"
+else fail "caller clobbering %rbx: $(head -3 "$out/run.log")"; fi
+# The delivery path: objects right, the compiler's own link wrong.
+abi run --seeds 0:20 --cc "$fcc --fault=clobber-rbx --fault-in=link" --out "$out/deliver" > "$out/deliver.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/deliver")" -eq 20 ] \
+   && py -c 'import json,sys,glob
+ms = [json.load(open(p))["result"]["combos"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+sys.exit(0 if ms and all(not m["delivered-by-cut"]["ok"] and all(v.get("ok") for k, v in m.items() if k != "delivered-by-cut") for m in ms) else 1)' "$out/deliver"
+then pass "a fault only in the delivered program fails exactly the delivery path"
+else fail "a fault only in the delivered program (exit $rc)"; fi
 
 # --- The compiler under test.
-cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}
-probe=$(py "$root/tests/difftest/difftest.py" probe --cc "$cut" 2>&1); prc=$?
 if [ "$prc" -eq 3 ]; then skip "lean-cc does not compile C yet ($probe)"
+elif [ "$prc" -eq 4 ]; then
+  skip "lean-cc has the frontend and slice check but no code generation yet (generated pairs checked with the real slice check above)"
 elif [ "$prc" -ne 0 ]; then fail "compiler under test cannot compile a trivial program: $probe"
 else
-  if abi run --seeds "$SEEDS" --cc "$cut" --out "$out/cut" > "$out/cut.log" 2>&1; then pass "$cut vs gcc: $nseeds seeds, all four combinations"
+  if abi run --seeds "$SEEDS" --cc "$cut" --out "$out/cut" $SL > "$out/cut.log" 2>&1; then pass "$cut vs gcc: $nseeds seeds, all four combinations and the delivery path"
   else fail "$cut vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/cut.log" | head -5) (cases in $out/cut/cases)"; fi
 fi
 [ "$fails" -eq 0 ]

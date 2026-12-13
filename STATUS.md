@@ -36,10 +36,14 @@ review in PR #6, which waits for the human (it adds the draft
   protocol-grade results (target mode, quiet pinned host).
 - *(milestone 3, harnesses)* Differential testing against gcc -O0
   (`tests/difftest/`, with a seed-reproducible first-slice program
-  generator, sanitizer validation, a reducer and an interpreter hook) and
-  ABI interop in all four lean-cc/gcc combinations (`tests/abi/`); see
-  `docs/TESTING.md`. They run against gcc as a self-test until `lean-cc`
-  compiles C, then test `lean-cc` with no change.
+  generator, sanitizer validation, a reducer, an interpreter hook, the
+  delivery path through lean-cc's own link, and a corpus mode for
+  c-testsuite and the frontend corpus) and ABI interop in all four
+  lean-cc/gcc combinations (`tests/abi/`); see `docs/TESTING.md`. Slice
+  membership is checked with `lean-cc -fsyntax-only` once lean-cc has the
+  frontend. They run against gcc as a self-test until `lean-cc` compiles
+  C, then test `lean-cc` with no change. Interpreter coverage is pending
+  until the frontend's interpreter is connected.
 
 ## Waiting on
 

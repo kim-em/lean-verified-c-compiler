@@ -5,12 +5,16 @@
 if, else, while, return, static and extern; there are no string,
 character or floating literals, no integer suffixes, no preprocessing
 directives, no casts, no `...`, no `.` or `->`, and (unless allowed) no
-`[`, `]`, `++`, `--` or compound assignments.
+function-pointer declarators `( * name ) (`.
 
-What a lexical check cannot see (pointer subtraction, operand types) is
-excluded by construction in the generators.
+This is only an approximation: the authority on slice membership is the
+first-slice check itself, `lean-cc -fsyntax-only` (docs/TESTING.md, *The
+slice check*), which the harnesses use whenever it is available. What a
+lexical check cannot see (pointer subtraction, operand types, calls
+through function-typed values) is excluded by construction in the
+generators.
 
-Usage: python3 -I check_slice1.py [--allow arrays,compound,incdec] FILE...
+Usage: python3 -I check_slice1.py [--allow fnptr] FILE...
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -73,13 +77,10 @@ def check(text, allow=()):
         elif kind == "punct":
             if val in ("...", "->", ".", "#"):
                 errs.append((ln, f"punctuator outside the slice: {val}"))
-            elif val in ("[", "]") and "arrays" not in allow:
-                errs.append((ln, f"array syntax: {val}"))
-            elif val in ("++", "--") and "incdec" not in allow:
-                errs.append((ln, f"increment/decrement: {val}"))
-            elif len(val) >= 2 and val.endswith("=") and val not in ("==", "!=", "<=", ">=") \
-                    and "compound" not in allow:
-                errs.append((ln, f"compound assignment: {val}"))
+            elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
+                    and [t[1] for t in toks[i + 2:i + 3]] == ["id"] \
+                    and [t[2] for t in toks[i + 3:i + 5]] == [")", "("]:
+                errs.append((ln, "function-pointer declarator"))
             elif val == "(":
                 # A cast: "(" type-name ")" where an expression is expected,
                 # i.e. not after an identifier (a call or declarator) or ")"

@@ -1,9 +1,9 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """Shared helpers of the differential (tests/difftest) and ABI (tests/abi)
-harnesses: finding the compiler under test, running commands with a
-timeout, and detecting the sanitizer builds used to validate generated
-programs. See docs/TESTING.md."""
+harnesses: finding the compiler under test and the slice checker, running
+commands with a timeout, seed ranges, and detecting the sanitizer builds
+used to validate generated programs. See docs/TESTING.md."""
 
 import os
 import shlex
@@ -13,10 +13,19 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LEAN_CC = os.path.join(REPO, ".lake", "build", "bin", "lean-cc")
 
-# The diagnostic lean-cc gives for C input until it can compile C
-# (Driver/Main.lean). Only this exact refusal makes the harnesses skip
-# lean-cc; any other failure to compile is a failure.
+# The diagnostic lean-cc gives for C input before it has a C frontend
+# (milestone 1, Driver/Main.lean).
 NOT_YET_C = "compiling C requires lean-c-frontend, which is not yet available"
+# The diagnostic lean-cc gives for an in-slice C input once the frontend
+# and the slice check are there but code generation is not (milestone-3
+# intake, Driver/Main.lean). Only these two exact refusals make the
+# harnesses skip running lean-cc's code; any other failure to compile is a
+# failure.
+INTAKE_ONLY = "code generation for C is not implemented yet"
+
+# The status of a command that could not be started at all (OSError):
+# never an exit status of the program, so it is never compared as one.
+LAUNCH_ERROR = "launch-error"
 
 # The reference compiler of PLAN.md, Testing item 1.
 REFERENCE = ["gcc", "-O0"]
@@ -37,31 +46,97 @@ def cut_argv(arg=None):
 
 def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None):
     """Run argv; return (status, stdout, stderr). status is the exit code,
-    -N for death by signal N, or "timeout". Output is bytes."""
+    -N for death by signal N, "timeout", or LAUNCH_ERROR if the command
+    could not be started (stderr then holds the reason). Output is bytes."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=timeout, env=env)
     except subprocess.TimeoutExpired as e:
         return "timeout", e.stdout or b"", e.stderr or b""
     except OSError as e:
-        return 127, b"", str(e).encode()
+        return LAUNCH_ERROR, b"", str(e).encode()
     return p.returncode, p.stdout, p.stderr
+
+
+def parse_seeds(spec):
+    """A:B, the half-open range [A, B), or A alone for [A, A+1). An empty
+    or reversed range is an error, so a mistyped range cannot make a gate
+    green without testing anything."""
+    a, _, b = spec.partition(":")
+    a = int(a)
+    b = int(b) if b else a + 1
+    if b <= a:
+        raise ValueError(f"empty seed range {spec!r}")
+    return range(a, b)
+
+
+PROBE_SRC = "int probe(int x) { return x + 1; }\n"
 
 
 def probe_cut(cut, scratch):
     """Can the compiler under test compile C yet? Returns ("ready", ""),
-    ("not-yet", message) for lean-cc's documented refusal of C input, or
+    ("not-yet", message) for lean-cc's milestone-1 refusal of C input,
+    ("intake-only", message) for its milestone-3 refusal (the frontend and
+    slice check accept the program, code generation is missing), or
     ("broken", message) for anything else."""
     src = os.path.join(scratch, "probe.c")
     with open(src, "w") as f:
-        f.write("int probe(int x) { return x + 1; }\n")
+        f.write(PROBE_SRC)
     st, out, err = run(cut + ["-c", src, "-o", os.path.join(scratch, "probe.o")], timeout=120)
     if st == 0 and os.path.exists(os.path.join(scratch, "probe.o")):
         return "ready", ""
     msg = err.decode(errors="replace").strip()
-    if NOT_YET_C in msg:
+    if st != LAUNCH_ERROR and NOT_YET_C in msg:
         return "not-yet", msg
+    if st != LAUNCH_ERROR and INTAKE_ONLY in msg:
+        return "intake-only", msg
     return "broken", f"status {st}: {msg[:400]}"
+
+
+# The slice checker: lean-cc's `-fsyntax-only`, which runs lean-c-frontend
+# and the first-slice check (VerifiedCC/Frontend/Slice1.lean) and nothing
+# else. It is the authority on slice membership; check_slice1.py is only a
+# lexical approximation, used when the real check is unavailable.
+OUT_OF_SLICE_SRC = "long probe(long x) { return x + 1; }\n"
+
+
+def slice_argv(arg=None):
+    """The slice checker: --slice-check, else $SLICE_CHECK, else lean-cc."""
+    spec = arg or os.environ.get("SLICE_CHECK") or LEAN_CC
+    return shlex.split(spec)
+
+
+def probe_slice(argv, scratch):
+    """Is the real slice check available? It must accept an in-slice
+    program and reject an out-of-slice one with a `[slice1.*]`
+    diagnostic. Returns ("ready", ""), ("unavailable", why) when the
+    command does not offer the check (lean-cc before the frontend refuses
+    -fsyntax-only, or is not built), or ("broken", why)."""
+    good = os.path.join(scratch, "slice-good.c")
+    bad = os.path.join(scratch, "slice-bad.c")
+    with open(good, "w") as f:
+        f.write(PROBE_SRC)
+    with open(bad, "w") as f:
+        f.write(OUT_OF_SLICE_SRC)
+    st, _, err = run(argv + ["-fsyntax-only", good], timeout=120)
+    msg = err.decode(errors="replace").strip()
+    if st == LAUNCH_ERROR:
+        return "unavailable", msg
+    if st != 0:
+        if "-fsyntax-only" in msg or NOT_YET_C in msg:
+            return "unavailable", msg[:400]
+        return "broken", f"in-slice probe rejected (status {st}): {msg[:400]}"
+    st, _, err = run(argv + ["-fsyntax-only", bad], timeout=120)
+    msg = err.decode(errors="replace")
+    if st == 0 or "[slice1." not in msg:
+        return "broken", f"out-of-slice probe not rejected with a slice diagnostic (status {st}): {msg[:400]}"
+    return "ready", ""
+
+
+def slice_check(argv, path, timeout=120):
+    """(in_slice, diagnostics) of one file under the real slice check."""
+    st, _, err = run(argv + ["-fsyntax-only", path], timeout=timeout)
+    return st == 0, decode(err, 2000)
 
 
 # Sanitizer builds of the reference program, tried in order; every one
@@ -77,12 +152,67 @@ SANITIZER_CANDIDATES = [
     ("clang-msan", ["clang", "-O0", "-g", "-fsanitize=memory", "-fno-sanitize-recover=all"]),
 ]
 
+# A sanitizer that reports an error exits with this status (set through
+# the runtimes' options), which no generated program uses: the exit
+# statuses of generated programs are 0..127, from dt_finish.
+SANITIZER_EXIT = 223
+SANITIZER_ENV = {
+    "ASAN_OPTIONS": f"exitcode={SANITIZER_EXIT}:detect_leaks=0",
+    "UBSAN_OPTIONS": f"exitcode={SANITIZER_EXIT}:halt_on_error=1:print_stacktrace=0",
+    "MSAN_OPTIONS": f"exitcode={SANITIZER_EXIT}",
+}
 
-def detect_sanitizers():
+# Text that only a sanitizer runtime writes, whatever the exit status.
+SANITIZER_MARKERS = ("runtime error:", "AddressSanitizer", "MemorySanitizer",
+                     "UndefinedBehaviorSanitizer", "LeakSanitizer", "SUMMARY: ")
+
+# The diagnostic each sanitizer must print for its deliberate error.
+EXPECTED_REPORT = {"ubsan": "runtime error: signed integer overflow",
+                   "msan": "use-of-uninitialized-value"}
+
+
+def sanitizer_env():
+    env = dict(os.environ)
+    env.update(SANITIZER_ENV)
+    return env
+
+
+def sanitizer_report(status, stderr):
+    """Did a sanitizer report an error? stderr is bytes or str. Independent
+    of whatever the program printed on stdout or how it exited otherwise."""
+    s = stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr
+    return status == SANITIZER_EXIT or any(m in s for m in SANITIZER_MARKERS)
+
+
+def reports_expected(name, status, stderr):
+    """Did the run of a sanitizer's deliberately bad probe report exactly
+    the expected error? A timeout, a launch failure, a crash or a failing
+    status without the diagnostic does not count: those show only that
+    the sanitizer build is unusable."""
+    if status in ("timeout", LAUNCH_ERROR) or not isinstance(status, int):
+        return False
+    s = stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr
+    want = EXPECTED_REPORT["msan" if "msan" in name else "ubsan"]
+    return status == SANITIZER_EXIT and want in s
+
+
+def has_ubsan(sanitizers):
+    """Does the sanitizer configuration catch signed overflow?"""
+    return any("ubsan" in (s[0] if isinstance(s, (tuple, list)) else s) for s in sanitizers)
+
+
+def detect_sanitizers(candidates=None):
     """The sanitizer builds that compile, link and run a small program
-    (with one deliberate error, which each must report) on this host. At
-    most one ASan+UBSan build is kept."""
+    cleanly, and report the expected diagnostic for one with a deliberate
+    error, on this host. At most one ASan+UBSan build is kept.
+    $DIFFTEST_SANITIZERS (comma-separated names) restricts the candidates."""
+    cands = SANITIZER_CANDIDATES if candidates is None else candidates
+    only = os.environ.get("DIFFTEST_SANITIZERS")
+    if only is not None:
+        keep = {n.strip() for n in only.split(",") if n.strip()}
+        cands = [c for c in cands if c[0] in keep]
     found = []
+    env = sanitizer_env()
     with tempfile.TemporaryDirectory(prefix="dt-san-", dir=os.environ.get("TMPDIR")) as d:
         good = os.path.join(d, "good.c")
         with open(good, "w") as f:
@@ -96,24 +226,27 @@ def detect_sanitizers():
         with open(bad_msan, "w") as f:
             f.write("int h(int *p) { return *p; }\n"
                     "int main(int c, char **a) { (void)a; int x; if (c > 5) x = 1; return h(&x) ? 3 : 0; }\n")
-        for name, argv in SANITIZER_CANDIDATES:
+        for name, argv in cands:
             if name.endswith("asan-ubsan") and any(n.endswith("asan-ubsan") for n, _ in found):
                 continue
             exe = os.path.join(d, name)
             st, _, _ = run(argv + [good, "-o", exe], timeout=120)
             if st != 0:
                 continue
-            st, _, _ = run([exe], timeout=60)
-            if st != 0:
+            st, _, err = run([exe], timeout=60, env=env)
+            if st != 0 or sanitizer_report(st, err):
                 continue
             bad = bad_msan if "msan" in name else bad_ub
             st, _, _ = run(argv + [bad, "-o", exe + "-bad"], timeout=120)
-            if st != 0 or run([exe + "-bad"], timeout=60)[0] in (0, 3):
+            if st != 0:
+                continue
+            st, _, err = run([exe + "-bad"], timeout=60, env=env)
+            if not reports_expected(name, st, err):
                 continue
             found.append((name, argv))
     return found
 
 
 def decode(b, limit=4000):
-    s = b.decode(errors="replace")
+    s = b.decode(errors="replace") if isinstance(b, bytes) else str(b)
     return s if len(s) <= limit else s[:limit] + "\n...[truncated]"

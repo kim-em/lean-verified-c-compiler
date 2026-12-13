@@ -16,8 +16,10 @@
 #     also the record's cache directory: .cache/bench/<name>/.
 #   - Every other line is "key: value". Keys marked (*) may repeat.
 #       kind:              "bench" (an input of the benchmarks) or "tool"
-#                          (a tool run by another job, whose licence files
-#                          only are fetched); exactly one per record.
+#                          (an input of another job: a tool it runs, whose
+#                          licence files only are fetched, or a test
+#                          suite such as c-testsuite); exactly one per
+#                          record.
 #                          bench/fetch.sh with no record names processes
 #                          only the "bench" records; bench/run.sh verifies
 #                          the records its workloads use and refuses any
@@ -165,6 +167,22 @@ note: Not a benchmark input (kind: tool), so bench/fetch.sh with no record names
 note: Provenance: Cerberus is run as a black-box binary only. No other file of its source is read, by people or by this repository's scripts.
 fetch: 34bd71b8bf0195d11c52441ce31ba288e42772ad8ccbd5aa629d69239bab3cbb LICENSE https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/LICENSE
 fetch: 4a0627e2790a72c0f749453b426253125ee09230131860fd1c3b61a3dfe67c09 THIRD_PARTY_FILES.md https://raw.githubusercontent.com/rems-project/cerberus/956cec5c9318f38c2b077f7552e6ccec99838fa6/THIRD_PARTY_FILES.md
+
+[c-testsuite]
+kind: tool
+upstream: https://github.com/c-testsuite/c-testsuite
+revision: git 5c7275656d751de0e68b2d340a95b5681858ed07 (master; the revision lean-c-frontend's tests/realcode/run.sh pins)
+licence: MIT AND ISC AND LGPL-2.1 (per test case, see below)
+licence-evidence: LICENSE at the revision (MIT, "Copyright (c) 2018 Andrew Chambers"), which states it covers the testing software "but not for individual test cases. see tests/LICENSE"; tests/LICENSE at the revision says the licence of each test case is given by its .otags file. At this revision tests/single-exec has 220 cases: 69 with .otags "org=https://bellard.org/tcc/" (from TinyCC 61ba9f22, tests/tests2; TinyCC's COPYING at that commit, read at repo.or.cz/tinycc.git, is the LGPL 2.1 text), 150 with .otags "org=www.simple-cc.org" (from scc 355356a9, tests/scc/execute; scc's LICENSE, read at git.simple-cc.org/scc/file/LICENSE.html on its current master, is the ISC permission notice), and 00001.c without .otags (c-testsuite's own, MIT). Read by hand; the archive's checksum equals the one lean-c-frontend pins.
+redistributed: nothing; fetched at test time by "bench/fetch.sh c-testsuite" (the nightly job, and tests/run.sh when the cache is present); the difftest corpus mode records, for each case it selects, the path, sha256 and .otags origin in its summary, and never copies a case into its output
+used-by: tests/difftest/difftest.py corpus --c-testsuite (differential testing of the in-slice cases, docs/TESTING.md, *Corpora*)
+note: kind tool, not bench: bench/fetch.sh with no record names and bench/run.sh skip it. It is test input, not a benchmark.
+note: Cases are selected at run time by the first-slice check (lean-cc -fsyntax-only), so the selection grows with the slices; each run's summary.json lists the cases selected with their origin. At the milestone-3 slice 5 cases are selected (00107, 00114, 00139, 00141, 00142, all from scc).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 010008bf4b5671f947ae7e8d693a1c959a4a4d795fa7227c0abb1f95de45f7e7 c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07.tar.gz https://github.com/c-testsuite/c-testsuite/archive/5c7275656d751de0e68b2d340a95b5681858ed07.tar.gz
+unpack: c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07.tar.gz
+select: 6d54349911a6735bfb4e8063659c99fb3bf8f14602218b423c77259d1473b99b c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07/LICENSE
+select: 724cbc4ed35a170680c54283fff9f91a3d4bae8fa72ecfe0c65e1c675208e8f8 c-testsuite-5c7275656d751de0e68b2d340a95b5681858ed07/tests/LICENSE
 
 # RETAINED TEST CASES
 #

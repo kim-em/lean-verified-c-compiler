@@ -7,24 +7,27 @@ For a seed it writes three C files:
   caller.c  first-slice C: abi_run() calls every function of callee.c
             with known arguments and checks the results, the writes
             through pointer arguments, and that its own live values
-            survive each call; it also defines the callbacks;
+            (obtained at run time from abi_val, so no compiler can fold
+            them) survive each call; it also defines the callbacks;
   callee.c  first-slice C: each function checks every argument at the
             boundary (values, pointer identities, values behind
             pointers), writes through its value pointers, calls its
-            callbacks with known arguments and checks their results;
-  probe.c   gcc-only C: calls every callee and callback again through
-            abi_probe_call (tests/abi/abi_asm.S), which puts sentinels in
-            every callee-saved register, garbage in the upper halves of
-            int arguments, and checks the registers and %rsp afterwards.
+            callbacks (named functions of caller.c: calls back into the
+            other unit, without function pointers, which the first slice
+            excludes) with known arguments and checks their results;
+  probe.c   gcc-only C: calls abi_run, and every callee and callback
+            again, through abi_probe_call (tests/abi/abi_asm.S), which
+            puts sentinels in every callee-saved register, garbage in the
+            upper halves of int arguments, and checks the registers and
+            %rsp afterwards.
 caller.c and callee.c are each compiled by the compiler under test or by
 gcc, in all four combinations (tests/abi/abi.py).
 
 Signatures: up to 14 parameters (so some are always on the stack), each
-`int`, `int *` (to a value the callee checks and overwrites), `int *` (to
-a global whose address the callee checks), or a callback
-`int (*)(int, ...)` with up to 9 parameters; results `int`, `void` or
-`int *`. Every check has a numbered site, described in the returned
-metadata.
+`int`, `int *` (to a value the callee checks and overwrites) or `int *`
+(to a global whose address the callee checks); results `int`, `void` or
+`int *`. Callbacks take up to 9 `int` parameters. Every check has a
+numbered site, described in the returned metadata.
 
 Usage: python3 -I gen_abi.py --seed N --out DIR
 """
@@ -35,7 +38,7 @@ import os
 import random
 import sys
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 
 INT_MAX = 2147483647
 
@@ -78,27 +81,28 @@ class Gen:
         for k in range(r.randrange(3, 8)):
             params = []
             # callee_0 always has stack arguments, among them a value
-            # pointer and a callback that itself takes stack arguments.
+            # pointer, and calls back a callback that itself takes stack
+            # arguments.
             n = r.randrange(8, 15) if k == 0 else self.nparams(14)
             for j in range(n):
-                t = r.choice(["int", "int", "int", "ptr", "gptr", "cb"])
+                t = r.choice(["int", "int", "int", "ptr", "gptr"])
+                if k == 0 and j == 7:
+                    t = "ptr"
                 p = {"type": t}
-                if k == 0 and j in (6, 7):
-                    t = "cb" if j == 6 else "ptr"
-                    p = {"type": t}
                 if t == "int":
                     p["v"] = self.value()
                     p["via_var"] = r.random() < 0.5
                 elif t == "ptr":
                     p["v"], p["w"] = self.value(), self.value()
-                elif t == "cb":
-                    nargs = r.randrange(7, 10) if k == 0 and j == 6 else self.nparams(9)
-                    p["args"] = [self.value() for _ in range(nargs)]
-                    p["ret"] = self.value()
                 params.append(p)
+            cbs = []
+            ncb = r.randrange(1, 3) if k == 0 else r.randrange(0, 3)
+            for i in range(ncb):
+                nargs = r.randrange(7, 10) if k == 0 and i == 0 else self.nparams(9)
+                cbs.append({"args": [self.value() for _ in range(nargs)], "ret": self.value()})
             ret = r.choice(["int", "int", "void", "gptr"])
-            funcs.append({"name": f"callee_{k}", "params": params, "ret": ret,
-                          "rv": self.value(), "keep": [self.value() for _ in range(r.randrange(1, 4))]})
+            funcs.append({"name": f"callee_{k}", "params": params, "ret": ret, "callbacks": cbs,
+                          "rv": self.value(), "keep": r.randrange(1, 4)})
         self.funcs = funcs
         return {
             "caller.c": self.caller(),
@@ -107,29 +111,19 @@ class Gen:
         }
 
     # -- shared pieces --
-    def cb_type(self, p, name):
-        ps = ", ".join(f"int y{i}" for i in range(len(p["args"]))) or "void"
-        return f"int (*{name})({ps})"
-
     def proto(self, f):
         ps = []
         for j, p in enumerate(f["params"]):
-            t = p["type"]
-            if t == "int":
-                ps.append(f"int x{j}")
-            elif t in ("ptr", "gptr"):
-                ps.append(f"int *x{j}")
-            else:
-                ps.append(self.cb_type(p, f"x{j}"))
+            ps.append(f"int x{j}" if p["type"] == "int" else f"int *x{j}")
         rt = {"int": "int ", "void": "void ", "gptr": "int *"}[f["ret"]]
         return f"{rt}{f['name']}({', '.join(ps) or 'void'})"
 
-    def cb_name(self, k, j):
-        return f"cb_{k}_{j}"
+    def cb_name(self, k, i):
+        return f"cb_{k}_{i}"
 
-    def cb_proto(self, k, j, p):
-        ps = ", ".join(f"int y{i}" for i in range(len(p["args"]))) or "void"
-        return f"int {self.cb_name(k, j)}({ps})"
+    def cb_proto(self, k, i, cb):
+        ps = ", ".join(f"int y{a}" for a in range(len(cb["args"]))) or "void"
+        return f"int {self.cb_name(k, i)}({ps})"
 
     def header(self, what):
         return [f"/* Generated by tests/abi/gen_abi.py (original work, Apache-2.0): {what},",
@@ -145,6 +139,9 @@ class Gen:
                     out.append(f"extern int abi_g_{k}_{j};")
             if f["ret"] == "gptr":
                 out.append(f"int abi_r_{k};")
+            # The callbacks are named functions of the caller unit.
+            for i, cb in enumerate(f["callbacks"]):
+                out.append(self.cb_proto(k, i, cb) + ";")
         for k, f in enumerate(self.funcs):
             n = f["name"]
             out.append(self.proto(f) + " {")
@@ -158,12 +155,12 @@ class Gen:
                 elif t == "ptr":
                     out.append(f"  if (*x{j} != {lit(p['v'])}) {{ abi_fail({self.site(where + ' value behind pointer')}); }}")
                     writes.append(f"  *x{j} = {lit(p['w'])};")
-                elif t == "gptr":
-                    out.append(f"  if (x{j} != &abi_g_{k}_{j}) {{ abi_fail({self.site(where + ' pointer identity')}); }}")
                 else:
-                    args = ", ".join(lit(a) for a in p["args"])
-                    calls.append(f"  if (x{j}({args}) != {lit(p['ret'])}) "
-                                 f"{{ abi_fail({self.site(where + ' callback result')}); }}")
+                    out.append(f"  if (x{j} != &abi_g_{k}_{j}) {{ abi_fail({self.site(where + ' pointer identity')}); }}")
+            for i, cb in enumerate(f["callbacks"]):
+                args = ", ".join(lit(a) for a in cb["args"])
+                calls.append(f"  if ({self.cb_name(k, i)}({args}) != {lit(cb['ret'])}) "
+                             f"{{ abi_fail({self.site(f'{n}: result of callback {self.cb_name(k, i)}')}); }}")
             out += writes + calls
             if f["ret"] == "int":
                 out.append(f"  return {lit(f['rv'])};")
@@ -174,7 +171,10 @@ class Gen:
 
     def caller(self):
         out = self.header("caller unit")
-        out += ["void abi_fail(int site);", "void abi_align(int site);", "int abi_clobber(int v);"]
+        out += ["void abi_fail(int site);", "void abi_align(int site);", "int abi_clobber(int v);",
+                # Values known only at run time (abi_rt.c), so that the
+                # checks of live values cannot be folded away.
+                "int abi_val(int i);"]
         for k, f in enumerate(self.funcs):
             out.append(self.proto(f) + ";")
             for j, p in enumerate(f["params"]):
@@ -182,25 +182,27 @@ class Gen:
                     out.append(f"int abi_g_{k}_{j};")
             if f["ret"] == "gptr":
                 out.append(f"extern int abi_r_{k};")
-        # Callbacks: each checks its own arguments.
+        # Callbacks: each checks its own alignment and arguments.
         for k, f in enumerate(self.funcs):
-            for j, p in enumerate(f["params"]):
-                if p["type"] != "cb":
-                    continue
-                nm = self.cb_name(k, j)
-                out.append(self.cb_proto(k, j, p) + " {")
+            for i, cb in enumerate(f["callbacks"]):
+                nm = self.cb_name(k, i)
+                out.append(self.cb_proto(k, i, cb) + " {")
                 out.append(f"  abi_align({self.site(f'{nm}: stack alignment on entry')});")
-                for i, a in enumerate(p["args"]):
-                    where = f"{nm}: parameter {i} ({'register' if i < 6 else 'stack'})"
-                    out.append(f"  if (y{i} != {lit(a)}) {{ abi_fail({self.site(where)}); }}")
-                out.append(f"  return {lit(p['ret'])};")
+                for a, v in enumerate(cb["args"]):
+                    where = f"{nm}: parameter {a} ({'register' if a < 6 else 'stack'})"
+                    out.append(f"  if (y{a} != {lit(v)}) {{ abi_fail({self.site(where)}); }}")
+                out.append(f"  return {lit(cb['ret'])};")
                 out.append("}")
         out.append("int abi_run(void) {")
+        nval = 0
         for k, f in enumerate(self.funcs):
             n = f["name"]
             out.append(f"  /* {n} */")
-            for i, kv in enumerate(f["keep"]):
-                out.append(f"  int keep_{k}_{i} = {lit(kv)};")
+            keeps = []
+            for i in range(f["keep"]):
+                out.append(f"  int keep_{k}_{i} = abi_val({nval});")
+                keeps.append(nval)
+                nval += 1
             args = []
             for j, p in enumerate(f["params"]):
                 t = p["type"]
@@ -213,10 +215,8 @@ class Gen:
                 elif t == "ptr":
                     out.append(f"  int s_{k}_{j} = {lit(p['v'])};")
                     args.append(f"&s_{k}_{j}")
-                elif t == "gptr":
-                    args.append(f"&abi_g_{k}_{j}")
                 else:
-                    args.append(self.cb_name(k, j))
+                    args.append(f"&abi_g_{k}_{j}")
             call = f"{n}({', '.join(args)})"
             if f["ret"] == "int":
                 out.append(f"  int r_{k} = {call};")
@@ -230,19 +230,21 @@ class Gen:
                 if p["type"] == "ptr":
                     out.append(f"  if (s_{k}_{j} != {lit(p['w'])}) "
                                f"{{ abi_fail({self.site(f'{n}: write through parameter {j} (caller side)')}); }}")
-            for i, kv in enumerate(f["keep"]):
-                out.append(f"  if (keep_{k}_{i} != {lit(kv)}) "
+            for i, v in enumerate(keeps):
+                out.append(f"  if (keep_{k}_{i} != abi_val({v})) "
                            f"{{ abi_fail({self.site(f'{n}: caller value live across the call')}); }}")
         # Caller-saved registers and the upper half of an int result are
         # garbage after abi_clobber.
-        vs = [self.value() for _ in range(4)]
-        for i, v in enumerate(vs):
-            out.append(f"  int c_{i} = {lit(v)};")
+        cs = []
+        for i in range(4):
+            out.append(f"  int c_{i} = abi_val({nval});")
+            cs.append(nval)
+            nval += 1
         cv = self.value()
         out.append(f"  int t = abi_clobber({lit(cv)});")
         out.append(f"  if (t != {lit(cv)}) {{ abi_fail({self.site('abi_clobber: int result with dirty upper half')}); }}")
-        for i, v in enumerate(vs):
-            out.append(f"  if (c_{i} != {lit(v)}) {{ abi_fail({self.site('caller value live across abi_clobber')}); }}")
+        for i, v in enumerate(cs):
+            out.append(f"  if (c_{i} != abi_val({v})) {{ abi_fail({self.site('caller value live across abi_clobber')}); }}")
         out.append("  return 0;")
         out.append("}")
         return "\n".join(out) + "\n"
@@ -253,22 +255,36 @@ class Gen:
                 "void abi_fail(int site);",
                 "extern int abi_probe_bad;",
                 "long abi_probe_call(void *fn, const long *regs, const long *stack, long nstack);",
+                "int abi_run(void);",
                 "#define DIRTY(v) ((long)(0x5bd1e99500000000ul | (uint32_t)(v)))"]
         for k, f in enumerate(self.funcs):
             out.append(self.proto(f) + ";")
             for j, p in enumerate(f["params"]):
                 if p["type"] == "gptr":
                     out.append(f"extern int abi_g_{k}_{j};")
-                if p["type"] == "cb":
-                    out.append(self.cb_proto(k, j, p) + ";")
+            for i, cb in enumerate(f["callbacks"]):
+                out.append(self.cb_proto(k, i, cb) + ";")
             if f["ret"] == "gptr":
                 out.append(f"extern int abi_r_{k};")
         out.append("static void probe(void *fn, long *a, long n, int site, long *ret) {")
         out.append("  long regs[6] = {0, 0, 0, 0, 0, 0};")
         out.append("  for (long i = 0; i < n && i < 6; i++) regs[i] = a[i];")
         out.append("  int before = abi_probe_bad;")
-        out.append("  *ret = abi_probe_call(fn, regs, a + 6, n > 6 ? n - 6 : 0);")
+        # The stack arguments start at a + 6 only when there are some: for
+        # fewer than six arguments, a + 6 would point beyond one past the
+        # end of a, which is undefined even though nothing reads it.
+        out.append("  *ret = abi_probe_call(fn, regs, n > 6 ? a + 6 : a, n > 6 ? n - 6 : 0);")
         out.append("  if (abi_probe_bad != before) abi_fail(site);")
+        out.append("}")
+        # abi_run itself, as abi_rt.c's main calls it: a violation of the
+        # callee-saved registers confined to the caller unit's abi_run is
+        # caught here.
+        out.append("void abi_run_probed(void) {")
+        out.append("  long ret;")
+        out.append("  long a[1] = {0};")
+        s = self.site("abi_run: callee-saved registers and %rsp preserved (via abi_probe_call)")
+        out.append(f"  probe((void *)abi_run, a, 0, {s}, &ret);")
+        out.append(f"  if ((int)ret != 0) abi_fail({self.site('abi_run: int result (probe)')});")
         out.append("}")
         out.append("void abi_probes(void) {")
         out.append("  long ret;")
@@ -283,10 +299,8 @@ class Gen:
                 elif t == "ptr":
                     out.append(f"    int s_{j} = {lit(p['v'])};")
                     vals.append(f"(long)&s_{j}")
-                elif t == "gptr":
-                    vals.append(f"(long)&abi_g_{k}_{j}")
                 else:
-                    vals.append(f"(long){self.cb_name(k, j)}")
+                    vals.append(f"(long)&abi_g_{k}_{j}")
             out.append(f"    long a[{max(1, len(vals))}] = {{{', '.join(vals) or '0'}}};")
             s = self.site(f"{n}: callee-saved registers and %rsp preserved (via abi_probe_call)")
             out.append(f"    probe((void *){n}, a, {len(vals)}, {s}, &ret);")
@@ -298,16 +312,14 @@ class Gen:
                 if p["type"] == "ptr":
                     out.append(f"    if (s_{j} != {lit(p['w'])}) abi_fail({self.site(f'{n}: write through parameter {j} (probe)')});")
             out.append("  }")
-            for j, p in enumerate(f["params"]):
-                if p["type"] != "cb":
-                    continue
-                nm = self.cb_name(k, j)
-                vals = [f"DIRTY({lit(a)})" for a in p["args"]]
+            for i, cb in enumerate(f["callbacks"]):
+                nm = self.cb_name(k, i)
+                vals = [f"DIRTY({lit(a)})" for a in cb["args"]]
                 out.append("  {")
                 out.append(f"    long a[{max(1, len(vals))}] = {{{', '.join(vals) or '0'}}};")
                 s = self.site(f"{nm}: callee-saved registers and %rsp preserved (via abi_probe_call)")
                 out.append(f"    probe((void *){nm}, a, {len(vals)}, {s}, &ret);")
-                out.append(f"    if ((int)ret != {lit(p['ret'])}) abi_fail({self.site(f'{nm}: int result (probe)')});")
+                out.append(f"    if ((int)ret != {lit(cb['ret'])}) abi_fail({self.site(f'{nm}: int result (probe)')});")
                 out.append("  }")
         out.append("}")
         return "\n".join(out) + "\n"
@@ -319,7 +331,8 @@ def generate(seed):
     nparams = [len(f["params"]) for f in g.funcs]
     meta = {"generator": "gen_abi", "generator_version": GENERATOR_VERSION, "seed": seed,
             "functions": len(g.funcs), "max_params": max(nparams), "sites": g.sites,
-            "callbacks": sum(1 for f in g.funcs for p in f["params"] if p["type"] == "cb")}
+            "callbacks": sum(len(f["callbacks"]) for f in g.funcs),
+            "max_callback_params": max([len(c["args"]) for f in g.funcs for c in f["callbacks"]] or [0])}
     return files, meta
 
 

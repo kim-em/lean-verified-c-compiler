@@ -2,13 +2,18 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """Seed-reproducible random generator of first-slice C programs.
 
-PLAN.md, *Testing* item 1, for milestone 3. The programs use only the
-first slice (PLAN.md, *Milestones*, 3): `int`, pointers to `int`,
-functions (and pointers to functions, for callbacks), `if`/`else`,
-`while`, globals and external calls. They never use `for`, `do`,
-`break`, `continue`, `switch`, `goto`, any type other than `int`, `int *`,
-`void` (as a return type) and `int (*)(int, int)`, casts, pointer
-subtraction, string, character or floating literals, or varargs.
+PLAN.md, *Testing* item 1, for milestone 3. With the default features
+the programs use only the first slice (PLAN.md, *Milestones*, 3, as
+VerifiedCC/Frontend/Slice1.lean decides it): `int`, pointers to `int`,
+one-dimensional `int` arrays, functions, `if`/`else`, `while`, globals,
+compound assignment, `++`/`--`, pointer arithmetic and comparison, and
+direct calls of named functions, including calls into the environment
+and calls back from it into named functions of the unit. They never use
+`for`, `do`, `break`, `continue`, `switch`, `goto`, any type other than
+`int`, `int *`, `int [N]` and `void` (as a return type), function
+pointers, casts, pointer subtraction, string, character or floating
+literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
+which are outside the first slice, for later slices.)
 
 Every program is free of undefined behaviour and has a unique
 observation (its standard output and exit status), by construction:
@@ -27,7 +32,9 @@ observation (its standard output and exit status), by construction:
   - every `while` loop counts down a dedicated counter that nothing else
     can write, and every generated function decrements a global budget
     on entry and returns at once when it is exhausted, so recursion
-    (direct, mutual, or through callbacks from the runtime) terminates.
+    (direct, mutual, or through callbacks from the runtime) terminates;
+    main gives every top-level call a fresh budget, so each called
+    function runs its body, not only its exhaustion return.
 
 The external functions (`dt_out`, `dt_mix`, ...) are defined by
 tests/difftest/rt.c, which is always compiled by gcc.
@@ -45,14 +52,15 @@ import argparse
 import random
 import sys
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 
 INT_MAX = 2147483647
 INT_MIN = -2147483648
 
 # Feature name -> (default on?, description).
 FEATURES = {
-    "fnptr": (True, "pointers to functions of type int (*)(int, int), callbacks"),
+    "fnptr": (False, "pointers to functions of type int (*)(int, int) (outside the first slice)"),
+    "callback": (True, "calls from the environment back into the unit's named dt_unit_cb"),
     "ptrinit": (True, "global pointers initialised with addresses"),
     "void": (True, "functions returning void"),
     "ptrret": (True, "functions returning int * (always the address of a global)"),
@@ -63,9 +71,9 @@ FEATURES = {
     "manyargs": (True, "functions and calls with more than six arguments"),
     "static": (True, "static functions and globals (internal linkage)"),
     "nested": (True, "declarations in nested blocks"),
-    "arrays": (False, "int arrays, indexing and pointer + int (not in the first slice's list)"),
-    "compound": (False, "compound assignment += -= ... (not in the first slice's list)"),
-    "incdec": (False, "++ and -- (not in the first slice's list)"),
+    "arrays": (True, "one-dimensional int arrays, indexing and pointer + int"),
+    "compound": (True, "compound assignment += -= &= |= ^="),
+    "incdec": (True, "++ and -- on int"),
 }
 
 SIZES = {
@@ -140,6 +148,7 @@ int dt_load(int *p);
 void dt_store(int *p, int v);
 void dt_touch(void);
 int dt_finish(void);
+int dt_call_unit(int a, int b);
 extern int dt_shared;
 """
 
@@ -413,6 +422,8 @@ class Gen:
             opts += ["load", "store"]
         if self.has("fnptr"):
             opts += ["apply", "fp"]
+        if self.has("callback"):
+            opts += ["callback"]
         k = r.choice(opts)
         if k == "fn":
             fs = [f for f in self.callable_funcs()]
@@ -453,6 +464,12 @@ class Gen:
             pe = self.ptr_expr(None)
             if pe:
                 return [f"{ind}dt_store({pe[0]}, {self.int_expr()});"]
+            return [f"{ind}dt_touch();"]
+        if k == "callback":
+            # rt.c's dt_call_unit calls the unit's dt_unit_cb (a named
+            # function, no function pointer) twice.
+            if tgt:
+                return [f"{ind}{tgt} = dt_call_unit({self.int_expr()}, {self.int_expr()});"]
             return [f"{ind}dt_touch();"]
         if k == "apply":
             cbs = [f for f in self.funcs if f.is_cb()]
@@ -638,7 +655,7 @@ class Gen:
         r = self.r
         for i in range(self.nfuncs):
             name = f"f{i}"
-            if self.has("fnptr") and i == 0:
+            if (self.has("fnptr") or self.has("callback")) and i == 0:
                 params, ret = ["int", "int"], "int"
             else:
                 maxp = 9 if self.has("manyargs") else 6
@@ -685,8 +702,10 @@ class Gen:
         out = ["int main(void) {"]
         for _ in range(self.r.randrange(2, 5)):
             out += self.decl("  ", 0)
-        # Call every function at least once, then some random statements.
+        # Call every function at least once, each with a fresh budget,
+        # then some random statements (with a fresh budget too).
         for f in self.funcs:
+            out.append("  dt_budget = 500;")
             args = self.call_args(f.params)
             call = f"{f.name}({', '.join(args)})"
             if f.ret == "int":
@@ -695,6 +714,7 @@ class Gen:
                 out.append(f"  dt_out(*{call});")
             else:
                 out.append(f"  {call};")
+        out.append("  dt_budget = 500;")
         out += self.block("  ", 0)
         for v in self.globals:
             if v.kind == "int":
@@ -727,8 +747,16 @@ class Gen:
         body = []
         for f in self.funcs:
             body += self.gen_func(f)
+        # rt.c's dt_call_unit calls back into the unit through this named
+        # function, which every unit defines.
+        cb = ["int dt_unit_cb(int a, int b) {"]
+        if self.funcs and self.funcs[0].is_cb():
+            cb += ["  int r = 0;", f"  r = {self.funcs[0].name}(a, b);", "  return r;"]
+        else:
+            cb += ["  return dt_mix(a, b);"]
+        body += cb + ["}"]
         mainf = self.gen_main()
-        protos = [self.sig(f) + ";" for f in self.funcs]
+        protos = [self.sig(f) + ";" for f in self.funcs] + ["int dt_unit_cb(int a, int b);"]
         lines = head + ext.splitlines() + ["static int dt_budget = 500;"] + globs + \
             helpers.splitlines() + protos + body + mainf
         return "\n".join(lines) + "\n"

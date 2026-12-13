@@ -180,15 +180,21 @@ jobs:
         run: tests/cerberus/selftest.sh
 
   # Differential testing and ABI interop at full size (docs/TESTING.md,
-  # *Nightly*). The compiler under test is lean-cc once it compiles C;
-  # until then (difftest.py probe exits 3 on lean-cc's documented refusal
-  # of C input) the same ranges run against gcc, as the harnesses'
-  # self-test. Fixed seed ranges, then an open-ended range that moves with
-  # the run number. Failing cases (with reduced reproducers) and the
-  # summaries are uploaded.
+  # *Nightly*). The compiler under test is lean-cc once it compiles C.
+  # Until then (difftest.py probe exits 3 for lean-cc before the frontend,
+  # 4 for lean-cc with the frontend and slice check but no code
+  # generation) the same ranges run against gcc, as the harnesses'
+  # self-test; from exit 4 on, every generated program is also checked
+  # with the real slice check (lean-cc -fsyntax-only). Fixed seed ranges,
+  # then an open-ended range that moves with the run number, then the
+  # corpora (c-testsuite, fetched at the revision pinned in tests/MANIFEST,
+  # and the frontend corpus). Until the frontend's interpreter is
+  # connected (INTERP_UNDER_TEST), interpreter coverage is reported as
+  # pending. Failing cases (with reduced reproducers) and the summaries
+  # are uploaded; corpus cases are recorded by path and checksum only.
   difftest:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     permissions:
       contents: read
     env:
@@ -214,29 +220,48 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
-      - name: Choose the compiler under test
+      - name: Choose the compiler under test and the slice check
         run: |
-          if python3 -I tests/difftest/difftest.py probe; then
-            echo "CC_UNDER_TEST=$PWD/.lake/build/bin/lean-cc" >> "$GITHUB_ENV"
-          else
-            rc=$?
-            [ "$rc" -eq 3 ] || { echo "lean-cc fails on a trivial C program" >&2; exit 1; }
-            echo "::notice::lean-cc does not compile C yet; the harnesses run against gcc (self-test)"
-            echo "CC_UNDER_TEST=gcc" >> "$GITHUB_ENV"
+          rc=0; python3 -I tests/difftest/difftest.py probe || rc=$?
+          case $rc in
+            0) echo "CC_UNDER_TEST=$PWD/.lake/build/bin/lean-cc" >> "$GITHUB_ENV"
+               echo "DT_SLICE=--slice on" >> "$GITHUB_ENV" ;;
+            3) echo "::notice::lean-cc does not compile C yet; the harnesses run against gcc (self-test)"
+               echo "CC_UNDER_TEST=gcc" >> "$GITHUB_ENV"
+               echo "DT_SLICE=--slice auto" >> "$GITHUB_ENV" ;;
+            4) echo "::notice::lean-cc checks the first slice but has no code generation yet; the harnesses run against gcc, with the real slice check"
+               echo "CC_UNDER_TEST=gcc" >> "$GITHUB_ENV"
+               echo "DT_SLICE=--slice on" >> "$GITHUB_ENV" ;;
+            *) echo "lean-cc fails on a trivial C program" >&2; exit 1 ;;
+          esac
+          if [ -z "${INTERP_UNDER_TEST:-}" ]; then
+            echo "::notice::the frontend interpreter is not connected; interpreter coverage is pending (no run counts as three-way)"
           fi
+      - name: Real slice check of the generated programs
+        if: ${{ env.DT_SLICE == '--slice on' }}
+        run: |
+          python3 -I tests/difftest/difftest.py slice --seeds 0:10000 -j 4
+          python3 -I tests/difftest/difftest.py slice --seeds 0:2000 --size large -j 4
+          python3 -I tests/abi/abi.py slice --seeds 0:2000 -j 4
       - name: Differential testing, fixed range (seeds 0-9999, medium)
-        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 --reduce --out tests/out/nightly/difftest-medium
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 $DT_SLICE --reduce --out tests/out/nightly/difftest-medium
       - name: Differential testing, fixed range (seeds 0-1999, large)
         if: ${{ !cancelled() }}
-        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 --reduce --out tests/out/nightly/difftest-large
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 $DT_SLICE --reduce --out tests/out/nightly/difftest-large
       - name: Differential testing, open-ended range (5000 seeds from the run number)
         if: ${{ !cancelled() }}
         run: |
           start=$((1000000 + GITHUB_RUN_NUMBER * 5000))
-          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 --reduce --out tests/out/nightly/difftest-open
-      - name: ABI interop (seeds 0-1999, all four combinations)
+          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 $DT_SLICE --reduce --out tests/out/nightly/difftest-open
+      - name: Differential testing, corpora (c-testsuite and the frontend corpus, in-slice cases)
         if: ${{ !cancelled() }}
-        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 --out tests/out/nightly/abi
+        run: |
+          bench/fetch.sh c-testsuite
+          fe=; [ -d .lake/packages/lean-c-frontend/tests ] && fe=--frontend
+          python3 -I tests/difftest/difftest.py corpus --c-testsuite $fe -j 4 $DT_SLICE --out tests/out/nightly/difftest-corpus
+      - name: ABI interop (seeds 0-1999, all four combinations and the delivery path)
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 $DT_SLICE --out tests/out/nightly/abi
       - name: Upload summaries and failing cases
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

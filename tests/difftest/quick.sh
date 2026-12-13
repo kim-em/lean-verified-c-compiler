@@ -5,15 +5,26 @@
 # tests/difftest/quick.sh: the quick mode of the differential harness and
 # its self-tests (docs/TESTING.md), run by tests/run.sh. Prints one
 # PASS/FAIL/SKIP line per test; exits non-zero if any test fails.
-#   - the generator is seed-reproducible and stays in the first slice;
+#   - unit tests of the harness's pieces (harness_test.py);
+#   - the generator is seed-reproducible and stays in the first slice
+#     (lexically, and under the real slice check whenever lean-cc has it);
 #   - gcc-vs-gcc (and gcc -O2, clang when present) agree on every seed;
-#   - each injected fault (tests/difftest/fault_cc.py) is detected;
+#   - each injected fault (tests/difftest/fault_cc.py) is detected, also
+#     when only the compiler's own link (the delivery path) is faulty;
+#   - the interpreter hook: set membership, unique verdicts, malformed
+#     replies, inconclusive verdicts, and coverage reported as pending
+#     when no interpreter is connected;
 #   - a disagreement is reduced to a smaller reproducer that still
-#     fails with the faulty compiler and passes with gcc;
-#   - a program with undefined behaviour is rejected as invalid;
+#     fails with the faulty compiler and passes with gcc, and a reduction
+#     cannot leave the slice;
+#   - a program with undefined behaviour is rejected as invalid, even when
+#     its sanitizer run exits like the reference;
+#   - the corpus mode, on a local corpus, on c-testsuite (when fetched)
+#     and on the frontend corpus (when lean-c-frontend is a dependency);
 #   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the
-#     quick seed range, or is skipped only while lean-cc gives its
-#     documented refusal of C input.
+#     quick seed range and the corpora; it is skipped only while lean-cc
+#     gives one of its two documented refusals of C input (before the
+#     frontend; frontend and slice check but no code generation).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here="$root/tests/difftest"
@@ -31,8 +42,26 @@ summary() { # dir python-expression-over-d
 d = json.load(open(sys.argv[1] + "/summary.json"))
 sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 }
+field() { py -c 'import json,sys; print(eval(sys.argv[2], {"d": json.load(open(sys.argv[1] + "/summary.json"))}))' "$1" "$2"; }
 SEEDS=${DIFFTEST_QUICK_SEEDS:-0:60}
 nseeds=$(( ${SEEDS#*:} - ${SEEDS%:*} ))
+fcc="python3 -I $here/fault_cc.py"
+icc="python3 -I $here/fake_interp.py"
+
+# --- Unit tests.
+py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
+grep -E '^(PASS|FAIL) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\) difftest unit: /\1 difftest: unit: /'
+fails=$((fails + $(grep -c '^FAIL ' "$out/unit.log")))
+[ "$urc" -ne 0 ] && ! grep -q '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
+
+# --- The compiler under test, and the slice check. The real slice check
+#     (lean-cc -fsyntax-only) is required as soon as lean-cc has a
+#     frontend: from then on every generated program is checked with it.
+cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}
+probe=$(dt probe --cc "$cut" 2>&1); prc=$?
+lean_probe=$(dt probe --cc "$root/.lake/build/bin/lean-cc" 2>&1); lrc=$?
+if [ "$lrc" -eq 0 ] || [ "$lrc" -eq 4 ] || [ -n "${SLICE_CHECK:-}" ]; then SL="--slice on"; real_slice=1
+else SL="--slice auto"; real_slice=0; fi
 
 # --- The generator.
 py "$here/gen_slice1.py" --seed 7 > "$out/g1.c"; py "$here/gen_slice1.py" --seed 7 > "$out/g2.c"
@@ -43,31 +72,45 @@ mkdir -p "$out/slice"
 for s in $(seq 0 39); do
   for size in small medium large; do py "$here/gen_slice1.py" --seed "$s" --size $size > "$out/slice/$s-$size.c"; done
 done
-if py "$here/check_slice1.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120 generated programs stay in the first slice"
+if py "$here/check_slice1.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120 generated programs stay in the first slice (lexical check)"
 else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")"; fi
-py "$here/gen_slice1.py" --seed 3 --features +arrays,+compound,+incdec > "$out/ext.c"
-if ! py "$here/check_slice1.py" "$out/ext.c" >/dev/null && py "$here/check_slice1.py" --allow arrays,compound,incdec "$out/ext.c" >/dev/null
-then pass "slice checker rejects, and the feature flags allow, the extensions"; else fail "slice checker on extensions"; fi
+py "$here/gen_slice1.py" --seed 3 --features +fnptr > "$out/fnptr.c"
+if ! py "$here/check_slice1.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice1.py" --allow fnptr "$out/fnptr.c" >/dev/null
+then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
+if [ "$real_slice" -eq 1 ]; then
+  ok=1
+  for size in small medium large; do
+    dt slice --seeds 0:120 --size $size > "$out/real-slice-$size.log" 2>&1 || ok=0
+  done
+  if [ "$ok" -eq 1 ]; then pass "360 generated programs (seeds 0-119, three sizes) pass the real slice check (lean-cc -fsyntax-only)"
+  else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
+  if dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; then
+    fail "the real slice check accepts function pointers"
+  else pass "the real slice check rejects the opt-in function pointers"; fi
+else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program
 #     with the sanitizers; later runs on the same seeds skip that.
 san=
 for cc in "gcc" "gcc -O2"; do
   d="$out/self-${cc// /}"
-  if dt run --seeds "$SEEDS" --cc "$cc" --out "$d" $san > "$d.log" 2>&1 && summary "$d" "d['counts'].get('agree') == $nseeds"
-  then pass "$cc vs gcc -O0: $nseeds seeds, zero disagreements"
+  if dt run --seeds "$SEEDS" --cc "$cc" --out "$d" $san $SL > "$d.log" 2>&1 && summary "$d" "d['counts'].get('agree') == $nseeds"
+  then pass "$cc vs gcc -O0: $nseeds seeds, zero disagreements (separate and delivery links)"
   else fail "$cc vs gcc -O0: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -3)"; fi
   san="--sanitize off"
 done
 if command -v clang >/dev/null 2>&1; then
   d="$out/self-clang"
-  if dt run --seeds "$SEEDS" --cc "clang -O1" --out "$d" $san > "$d.log" 2>&1; then pass "clang -O1 vs gcc -O0: zero disagreements"
+  if dt run --seeds "$SEEDS" --cc "clang -O1" --out "$d" $san $SL > "$d.log" 2>&1; then pass "clang -O1 vs gcc -O0: zero disagreements"
   else fail "clang -O1 vs gcc -O0: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -3)"; fi
 fi
-grep -q "sanitizers: none" "$out/self-gcc.log" && skip "no sanitizer build works on this host; generated programs are not sanitizer-checked"
+sans=$(dt sanitizers 2>/dev/null | tr '\n' ' ')
+[ -z "$sans" ] && skip "no sanitizer build works on this host; generated programs are not sanitizer-checked"
+if summary "$out/self-gcc" "d['interp_coverage'] == 'pending' and d['three_way'] == 0"; then
+  pass "without an interpreter, coverage is reported as pending and nothing counts as three-way"
+else fail "interpreter coverage not reported as pending"; fi
 
 # --- Injected faults are detected.
-fcc="python3 -I $here/fault_cc.py"
 d="$out/fault-none"
 if dt run --seeds "$SEEDS" --cc "$fcc --fault=none" --out "$d" $san > "$d.log" 2>&1; then pass "fault wrapper without a fault passes"
 else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$d.log" | head -2)"; fi
@@ -75,13 +118,51 @@ for m in sub-as-add xor-as-or sar-as-shr lt-as-le stack-arg-shift clobber-rbx mi
   d="$out/fault-$m"
   dt run --seeds "$SEEDS" --cc "$fcc --fault=$m" --out "$d" $san > "$d.log" 2>&1; rc=$?
   if [ "$rc" -eq 1 ] && summary "$d" "d['disagreements'] >= 1"; then
-    pass "fault $m detected ($(py -c 'import json,sys; print(json.load(open(sys.argv[1]))["disagreements"])' "$d/summary.json") of $nseeds seeds disagree)"
+    pass "fault $m detected ($(field "$d" 'd["disagreements"]') of $nseeds seeds disagree)"
   else fail "fault $m not detected (exit $rc)"; fi
 done
+# The delivery path: a compiler whose objects are right but whose own
+# link is wrong (or fails) is caught only by running what it delivers.
+d="$out/fault-deliver"
+dt run --seeds "$SEEDS" --cc "$fcc --fault=sub-as-add --fault-in=link" --out "$d" $san > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['disagreements'] >= 1"; then
+  pass "a fault only in the delivered (self-linked) program is detected ($(field "$d" 'd["disagreements"]') seeds)"
+else fail "a fault only in the delivered program is not detected (exit $rc)"; fi
+d="$out/fault-deliver-refuse"
+dt run --seeds 0:5 --cc "$fcc --fault=refuse --fault-in=link" --out "$d" $san > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('cut-deliver-fail') == 5"; then pass "a failing delivery link is cut-deliver-fail"
+else fail "a failing delivery link is not reported (exit $rc)"; fi
+
+# --- The interpreter hook (with a stand-in interpreter).
+d="$out/interp-unique"
+if dt run --seeds 0:10 --size small --cc gcc --interp "$icc --mode=unique" --out "$d" $san > "$d.log" 2>&1 \
+   && summary "$d" "d['three_way'] == 10"; then pass "interpreter: unique verdicts, 10 three-way agreements"
+else fail "interpreter: unique verdicts: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -2)"; fi
+d="$out/interp-set"
+dt run --seeds 0:10 --size small --cc "$fcc --fault=sub-as-add" --out "$d-two" $san > "$d-two.log" 2>&1
+if summary "$d-two" "d['disagreements'] >= 1" \
+   && dt run --seeds 0:10 --size small --cc "$fcc --fault=sub-as-add" --interp "$icc --mode=set-fault=sub-as-add" \
+        --out "$d" $san > "$d.log" 2>&1 && summary "$d" "d['three_way'] == 10"; then
+  pass "interpreter: a different member of a permitted set is accepted ($(field "$d-two" 'd["disagreements"]') pairwise disagreements, all permitted)"
+else fail "interpreter: set membership: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -2)"; fi
+d="$out/interp-wrong"
+dt run --seeds 0:5 --size small --cc gcc --interp "$icc --mode=wrong-unique" --out "$d" $san > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('interp-disagree') == 5"; then pass "interpreter: an observation outside a unique verdict is interp-disagree"
+else fail "interpreter: wrong unique verdict not caught (exit $rc)"; fi
+for m in bad-exit malformed; do
+  d="$out/interp-$m"
+  dt run --seeds 0:5 --size small --cc gcc --interp "$icc --mode=$m" --out "$d" $san > "$d.log" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('interp-error') == 5"; then pass "interpreter: a $m reply is an interpreter error, not a verdict"
+  else fail "interpreter: $m reply (exit $rc): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -2)"; fi
+done
+d="$out/interp-unsupported"
+dt run --seeds 0:5 --size small --cc gcc --interp "$icc --mode=unsupported" --out "$d" $san > "$d.log" 2>&1
+if summary "$d" "d['inconclusive'] == 5 and d['counts'].get('agree', 0) == 0"; then pass "interpreter: inconclusive verdicts are reported, never passes"
+else fail "interpreter: inconclusive verdicts"; fi
 
 # --- Reduction of a disagreement.
 d="$out/reduce"
-dt run --seeds 0:1 --size small --cc "$fcc --fault=sub-as-add" --out "$d" --reduce --reducer builtin > "$d.log" 2>&1
+dt run --seeds 0:1 --size small --cc "$fcc --fault=sub-as-add" --out "$d" --reduce --reducer builtin $SL > "$d.log" 2>&1
 case_dir="$d/cases/seed-0"
 if [ -f "$case_dir/reduced.c" ] && [ "$(wc -l < "$case_dir/reduced.c")" -lt "$(wc -l < "$case_dir/prog.c")" ] \
    && dt check --meta "$case_dir/meta.json" "$case_dir/reduced.c"; then
@@ -90,32 +171,117 @@ if [ -f "$case_dir/reduced.c" ] && [ "$(wc -l < "$case_dir/reduced.c")" -lt "$(w
   if dt check --meta "$out/meta-gcc.json" "$case_dir/reduced.c"; then fail "reduced reproducer also 'fails' with gcc"
   else pass "disagreement reduced ($(wc -l < "$case_dir/prog.c") -> $(wc -l < "$case_dir/reduced.c") lines), still reproduces, passes with gcc"; fi
 else fail "reduction: $(tail -3 "$d.log")"; fi
+# A reduction of a compile failure must stay in the slice: a compiler that
+# rejects a program outside the slice is right, so such a candidate is not
+# interesting, however the compiler fails on it.
+py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["false"]; m["result"]["class"]="cut-compile-fail"; json.dump(m, open(sys.argv[2],"w"))' \
+  "$case_dir/meta.json" "$out/meta-ccf.json"
+sed 's/^int dt_unit_global = /long dt_unit_global_l = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
+if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && ! dt check --meta "$out/meta-ccf.json" "$out/outside.c"; then
+  pass "reduction of a compile failure: an out-of-slice candidate is not interesting"
+else fail "reduction of a compile failure can leave the slice"; fi
 
-# --- A program with undefined behaviour is invalid, not a pass.
-if grep -q "sanitizers: none" "$out/self-gcc.log"; then skip "undefined-behaviour rejection (no sanitizer)"
-else
+# --- Programs with undefined behaviour are invalid, not passes. Only a
+#     configuration with UBSan catches signed overflow.
+ub_test() { # sanitizer-config-description
   cat > "$out/ub.c" <<'C'
 int dt_out(int v);
 int dt_finish(void);
 int dt_unit_global = 1;
+int dt_unit_cb(int a, int b) { return a; }
 int f(int a) { return a + 2147483647; }
 int main(void) { dt_out(f(dt_unit_global)); return dt_finish(); }
 C
-  py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["gcc"]; m["result"]["class"]="agree"; json.dump(m, open(sys.argv[2],"w"))' \
-    "$case_dir/meta.json" "$out/meta-agree.json"
-  dt check -v --meta "$out/meta-agree.json" "$out/ub.c" > "$out/ub.log" 2>&1
-  grep -q '"class": "invalid"' "$out/ub.log" && pass "program with signed overflow classified invalid" \
-    || fail "program with signed overflow not classified invalid: $(head -5 "$out/ub.log")"
+  # Exits with the sanitizers' own status and prints nothing, so only the
+  # sanitizer's report on stderr tells its run from the reference's.
+  cat > "$out/ub-quiet.c" <<'C'
+int dt_unit_global = 1;
+int dt_unit_cb(int a, int b) { return a; }
+int f(int a) { return a + 2147483647; }
+int main(void) { int x = f(dt_unit_global); return 223 + (x & 0); }
+C
+  py -c 'import json,sys; sys.path.insert(0, sys.argv[3]); import harness
+m=json.load(open(sys.argv[1])); m["config"]["cut"]=["gcc"]; m["result"]["class"]="agree"
+m["config"]["sanitizers"]=harness.detect_sanitizers(); json.dump(m, open(sys.argv[2],"w"))' \
+    "$case_dir/meta.json" "$out/meta-agree.json" "$here"
+  for f in ub ub-quiet; do
+    dt check -v --meta "$out/meta-agree.json" "$out/$f.c" > "$out/$f.log" 2>&1
+    grep -q '"class": "invalid"' "$out/$f.log" && grep -q 'reports an error' "$out/$f.log" \
+      && pass "program with signed overflow ($f) classified invalid by its sanitizer report ($1)" \
+      || fail "program with signed overflow ($f) not classified invalid ($1): $(head -5 "$out/$f.log")"
+  done
+}
+if [ -z "$sans" ]; then skip "undefined-behaviour rejection (no sanitizer)"
+elif ! echo "$sans" | grep -q ubsan; then skip "undefined-behaviour rejection (no UBSan build here: $sans)"
+else ub_test "$sans"; fi
+# On a host with only MSan the test must be skipped, not fail.
+if echo "$sans" | grep -q msan; then
+  only=$(DIFFTEST_SANITIZERS=clang-msan dt sanitizers | tr '\n' ' ')
+  if [ "$only" = "clang-msan " ] && ! echo "$only" | grep -q ubsan; then pass "an MSan-only configuration is recognised as having no UBSan (the signed-overflow test is skipped there)"
+  else fail "DIFFTEST_SANITIZERS=clang-msan gives '$only'"; fi
 fi
 
+# --- Corpora. A local corpus: two in-slice programs (one with its suite's
+#     expected output), one in-slice file with no main (compile-only), one
+#     outside the slice; and a corpus whose expected output is wrong.
+lc="$out/corpus"; mkdir -p "$lc/ok" "$lc/bad"
+cat > "$lc/ok/sub.c" <<'C'
+int g = 50;
+int sub(int a, int b) { return a - b; }
+int main(void) { int x = sub(g, 8); return x - 42; }
+C
+cat > "$lc/ok/print.c" <<'C'
+int putchar(int c);
+int t[3] = {72, 105, 10};
+int main(void) { int i = 0; while (i < 3) { putchar(t[i]); i = i + 1; } return 0; }
+C
+printf 'Hi\n' > "$lc/ok/print.c.expected"
+cat > "$lc/ok/lib.c" <<'C'
+int twice(int x) { return x + x; }
+C
+cat > "$lc/ok/wide.c" <<'C'
+long w(long x) { return x * 2; }
+int main(void) { return (int)w(0); }
+C
+cp "$lc/ok/print.c" "$lc/bad/print.c"; printf 'Ho\n' > "$lc/bad/print.c.expected"
+d="$out/corpus-gcc"
+if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
+   && summary "$d" "d['corpora']['dir'] == {'candidates': 4, 'in_slice': 3} and d['counts'] == {'agree': 2, 'compile-only': 1}"; then
+  pass "corpus mode: 3 of 4 local files in the slice, 2 run and agree, 1 compile-only"
+else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
+d="$out/corpus-fault"
+dt corpus --dir "$lc/ok" --cc "$fcc --fault=sub-as-add" --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('disagree') == 1"; then pass "corpus mode detects a fault (sub-as-add)"
+else fail "corpus mode misses a fault (exit $rc)"; fi
+d="$out/corpus-expected"
+dt corpus --dir "$lc/bad" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('invalid') == 1"; then pass "corpus mode checks the suite's expected output"
+else fail "corpus mode ignores the suite's expected output (exit $rc)"; fi
+corpora=(--dir "$lc/ok")
+if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
+  corpora+=(--c-testsuite)
+  d="$out/c-testsuite-gcc"
+  if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
+  else fail "c-testsuite with gcc: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
+else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
+if [ -d "$root/.lake/packages/lean-c-frontend/tests" ]; then
+  corpora+=(--frontend)
+  d="$out/frontend-gcc"
+  if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
+  else fail "frontend corpus with gcc: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
+else skip "frontend corpus (lean-c-frontend is not a dependency of this checkout)"; fi
+
 # --- The compiler under test.
-cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}
-probe=$(dt probe --cc "$cut" 2>&1); prc=$?
 if [ "$prc" -eq 3 ]; then skip "lean-cc does not compile C yet ($probe)"
+elif [ "$prc" -eq 4 ]; then
+  skip "lean-cc has the frontend and slice check but no code generation yet (generated programs checked with the real slice check above)"
 elif [ "$prc" -ne 0 ]; then fail "compiler under test cannot compile a trivial program: $probe"
 else
   d="$out/cut"
-  if dt run --seeds "$SEEDS" --cc "$cut" --out "$d" --reduce --reduce-max 1 > "$d.log" 2>&1; then pass "$cut vs gcc -O0: $nseeds seeds, zero disagreements"
+  if dt run --seeds "$SEEDS" --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1; then pass "$cut vs gcc -O0: $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-corpus"
+  if dt corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
+  else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
 fi
 [ "$fails" -eq 0 ]
