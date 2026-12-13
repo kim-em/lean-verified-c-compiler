@@ -14,9 +14,9 @@ symbol addresses `A`; `none` exactly where `Cfg`'s expression is
 undefined for a reason the machine can see (division by zero, a signed
 quotient that overflows, a shift count out of range) or an address is
 missing. Signed overflow wraps here: wherever the flat `Cfg` evaluation
-(lane C, `IR/Expr/Flat.lean`, not yet on this branch) is defined it must
-agree with `flatVal` (owed, `Expr.flat_eq_flatVal`; `flatVal` is the
-specification of the tiles, stated without `Mx`).
+(lane C's `Expr.feval`, `IR/Expr/Flat.lean`) is defined it agrees with
+`flatVal` (`Expr.flat_eq_flatVal`, `Proof/Select/Flat.lean`; `flatVal`
+is the specification of the tiles, stated without `Mx`).
 
 `selExpr_correct`: if the registers of the temporaries hold `θ` in their
 low bits (`RegsHold`) and `flatVal` is `some v`, the tile runs (`execs`)
