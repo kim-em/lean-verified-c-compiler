@@ -180,11 +180,13 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
   types to check it with, so it neither checks nor records it (its
   memories keep the startup `extDefs`), and `Lower.correct` relates
-  memories equal but for `extDefs`. -/
+  memories equal but for `extDefs`. The precondition sees the memory
+  without them (`C.Mem.envView`), as in C, so it cannot tell the two
+  apart. -/
   | external {a k stk m dst f sig args v vs b sym m₁ abis m₂} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
-      CalleeBlock m v b (.function none sym) → (E.contract sym).pre log vs m →
+      CalleeBlock m v b (.function none sym) → (E.contract sym).pre log vs m.envView →
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis))

@@ -326,7 +326,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
   `ExtCallOK`: the type its contract gives, if any, and the one an
   earlier call found, which this call records); the
-  precondition of its contract, given the trace so far, must hold
+  precondition of its contract, given the trace so far and the memory
+  as the environment sees it (`Mem.envView`, without that record), must hold
   (otherwise undefined); the
   arguments become ABI values (exposing the blocks of pointers),
   everything reachable from them is shared (`ExposeClosure`), and the
@@ -336,7 +337,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr →
-      (E.contract sym).pre log vs m →
+      (E.contract sym).pre log vs m.envView →
       ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log e c k a stk m (some (.extCall sym abis))
