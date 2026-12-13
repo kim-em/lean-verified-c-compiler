@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.SeqInstr
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Proof.Emit.WfSim
 
 /-!
 # The shape of `Emit.correct`
@@ -79,9 +80,66 @@ def Ev (s : σ) : Nat → τ → Prop
       (∀ l t', T.step t l t' →
         (∃ s', Plus S s l.toList s' ∧ M t' s') ∨ (l = none ∧ (T.fault t' ∨ Ev s n t')))
 
-/-- Every related pair runs a source step, unless the source silently
-goes wrong. -/
-def Sim : Prop := ∀ t s, M t s → SilentBad S s ∨ ∃ n, Ev T S M s n t
+/-- The target, from `t`, runs one source step from `s`, in finitely many
+steps on every path (`Ev` without a bound: an inductive, so every run of
+silent target steps that do not complete the source step is finite, but
+the runs need not have a common bound). -/
+inductive EvI (s : σ) : τ → Prop
+  | intro {t : τ} : (T.final t → ∃ s', Star S s [] s' ∧ S.final s') →
+      (¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t) →
+      (∀ l t', T.step t l t' → ¬ (∃ s', Plus S s l.toList s' ∧ M t' s') → ¬ (l = none ∧ T.fault t') →
+        l = none) →
+      (∀ l t', T.step t l t' → ¬ (∃ s', Plus S s l.toList s' ∧ M t' s') → ¬ (l = none ∧ T.fault t') →
+        EvI s t') →
+      EvI s t
+
+variable {T S M}
+
+theorem EvI.mk {s : σ} {t : τ} (h1 : T.final t → ∃ s', Star S s [] s' ∧ S.final s')
+    (h2 : ¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t)
+    (h3 : ∀ l t', T.step t l t' →
+      (∃ s', Plus S s l.toList s' ∧ M t' s') ∨ (l = none ∧ (T.fault t' ∨ EvI T S M s t'))) :
+    EvI T S M s t := by
+  refine .intro h1 h2 (fun l t' hs ha hb => ?_) (fun l t' hs ha hb => ?_)
+  · rcases h3 l t' hs with h | ⟨hl, -⟩
+    · exact absurd h ha
+    · exact hl
+  · rcases h3 l t' hs with h | ⟨hl, h | h⟩
+    · exact absurd h ha
+    · exact absurd ⟨hl, h⟩ hb
+    · exact h
+
+theorem EvI.final {s : σ} {t : τ} (h : EvI T S M s t) : T.final t → ∃ s', Star S s [] s' ∧ S.final s' := by
+  cases h with | intro h1 _ _ _ => exact h1
+
+theorem EvI.progress {s : σ} {t : τ} (h : EvI T S M s t) : ¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t := by
+  cases h with | intro _ h2 _ _ => exact h2
+
+theorem EvI.step {s : σ} {t : τ} (h : EvI T S M s t) : ∀ l t', T.step t l t' →
+    (∃ s', Plus S s l.toList s' ∧ M t' s') ∨ (l = none ∧ (T.fault t' ∨ EvI T S M s t')) := by
+  cases h with
+  | intro _ _ h3 h4 =>
+    intro l t' hs
+    by_cases ha : ∃ s', Plus S s l.toList s' ∧ M t' s'
+    · exact .inl ha
+    · by_cases hb : l = none ∧ T.fault t'
+      · exact .inr ⟨hb.1, .inl hb.2⟩
+      · exact .inr ⟨h3 l t' hs ha hb, .inr (h4 l t' hs ha hb)⟩
+
+/-- A bounded big step is one. -/
+theorem Ev.evI {s : σ} : ∀ {n : Nat} {t : τ}, Ev T S M s n t → EvI T S M s t
+  | 0, _, h => h.elim
+  | n + 1, _, ⟨h1, h2, h3⟩ => EvI.mk h1 h2 fun l t' hs => by
+    rcases h3 l t' hs with h | ⟨hl, h | h⟩
+    · exact .inl h
+    · exact .inr ⟨hl, .inl h⟩
+    · exact .inr ⟨hl, .inr (Ev.evI h)⟩
+
+variable (T S M)
+
+/-- Every related pair whose target meets the invariant `Inv` runs a
+source step, unless the source silently goes wrong. -/
+def Sim (Inv : τ → Prop) : Prop := ∀ t s, Inv t → M t s → SilentBad S s ∨ EvI T S M s t
 
 /-- What `refines_of_sim` needs of the target: no undefined behaviour or
 contract violation of its own, and faults that are final in the sense of
@@ -94,17 +152,40 @@ structure Clean : Prop where
 
 variable {T S M}
 
-/-- The backward simulation of a `Sim`. -/
-def simOf (hc : Clean T) (hs : Sim T S M) : BSim T S where
-  R i t s := SilentBad S s ∨ T.fault t ∨ Ev T S M s i t
+/-- The order of the backward simulation's index (a pair of states): a
+silent step of the target inside a source step's run that does not
+complete it. -/
+def evLt (p q : τ × σ) : Prop :=
+  p.2 = q.2 ∧ EvI T S M q.2 q.1 ∧ T.step q.1 none p.1 ∧ ¬ (∃ s', Plus S q.2 [] s' ∧ M p.1 s')
+
+theorem evLt_wf (hfs : ∀ t, T.fault t → ∀ l t', ¬ T.step t l t') :
+    WellFounded (evLt (T := T) (S := S) (M := M)) := by
+  have hno : ∀ t s, ¬ EvI T S M s t → Acc (evLt (T := T) (S := S) (M := M)) (t, s) :=
+    fun t s h => ⟨_, fun q hq => absurd hq.2.1 h⟩
+  refine ⟨fun ⟨t, s⟩ => ?_⟩
+  by_cases h : EvI T S M s t
+  · induction h with
+    | @intro t _ _ _ _ ih =>
+      refine ⟨_, fun ⟨t', s'⟩ hlt => ?_⟩
+      obtain ⟨rfl, -, hst, hna⟩ := hlt
+      by_cases hb : T.fault t'
+      · exact ⟨_, fun q hq => absurd hq.2.2.1 (hfs t' hb _ _)⟩
+      · exact ih none t' hst hna (fun h => hb h.2)
+  · exact hno t s h
+
+/-- The backward simulation of a `Sim` (with a target invariant `Inv`
+kept by every step). -/
+def simOf {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.step t l t' → Inv t')
+    (hs : Sim T S M Inv) : BSimW T S (τ × σ) where
+  lt := evLt (T := T) (S := S) (M := M)
+  wf := evLt_wf hc.faultStep
+  R i t s := i = (t, s) ∧ Inv t ∧ (SilentBad S s ∨ T.fault t ∨ EvI T S M s t)
   final := by
     intro i t s h hf
-    rcases h with h | h | h
-    · exact .inl h
-    · exact absurd hf (hc.faultFinal _ h)
-    · cases i with
-      | zero => exact h.elim
-      | succ n => exact .inr (h.1 hf)
+    rcases h.2.2 with h' | h' | h'
+    · exact .inl h'
+    · exact absurd hf (hc.faultFinal _ h')
+    · exact .inr (h'.final hf)
   ub := by
     intro i t s _ hu
     exact absurd hu (hc.noUb _)
@@ -113,29 +194,31 @@ def simOf (hc : Clean T) (hs : Sim T S M) : BSim T S where
     exact absurd he (hc.noEnvBad _)
   progress := by
     intro i t s h hnf
-    rcases h with h | h | h
-    · exact .inl h
-    · exact .inr (.inr (.inl h))
-    · cases i with
-      | zero => exact h.elim
-      | succ n =>
-        rcases h.2.1 hnf with ⟨l, t', h⟩ | h
-        · exact .inr (.inr (.inr ⟨l, t', h⟩))
-        · exact .inr (.inr (.inl h))
+    rcases h.2.2 with h' | h' | h'
+    · exact .inl h'
+    · exact .inr (.inr (.inl h'))
+    · rcases h'.progress hnf with ⟨l, t', h''⟩ | h''
+      · exact .inr (.inr (.inr ⟨l, t', h''⟩))
+      · exact .inr (.inr (.inl h''))
   step := by
     intro i t s l t' h hst
+    obtain ⟨rfl, hi, h⟩ := h
+    have hi' := hInv t l t' hi hst
     rcases h with h | h | h
     · exact .inl h
     · exact absurd hst (hc.faultStep _ h l t')
-    · cases i with
-      | zero => exact h.elim
-      | succ n =>
-        rcases h.2.2 l t' hst with ⟨s', hp, hm⟩ | ⟨rfl, h'⟩
-        · refine .inr ?_
-          rcases hs t' s' hm with hb | ⟨n', he⟩
-          · exact ⟨0, s', .inl hb, .inl hp⟩
-          · exact ⟨n', s', .inr (.inr he), .inl hp⟩
-        · refine .inr ⟨n, s, ?_, .inr ⟨Star.refl s, by omega⟩⟩
+    · rcases h.step l t' hst with ⟨s', hp, hm⟩ | ⟨rfl, h'⟩
+      · refine .inr ⟨(t', s'), s', ⟨rfl, hi', ?_⟩, .inl hp⟩
+        rcases hs t' s' hi' hm with hb | he
+        · exact .inl hb
+        · exact .inr (.inr he)
+      · by_cases ha : ∃ s', Plus S s [] s' ∧ M t' s'
+        · obtain ⟨s', hp, hm⟩ := ha
+          refine .inr ⟨(t', s'), s', ⟨rfl, hi', ?_⟩, .inl hp⟩
+          rcases hs t' s' hi' hm with hb | he
+          · exact .inl hb
+          · exact .inr (.inr he)
+        · refine .inr ⟨(t', s), s, ⟨rfl, hi', ?_⟩, .inr ⟨Star.refl s, rfl, h, hst, ha⟩⟩
           rcases h' with h' | h'
           · exact .inr (.inl h')
           · exact .inr (.inr h')
@@ -144,11 +227,11 @@ theorem plus_one {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) :
   simpa using Plus.step h (Star.refl b)
 
 /-- **Refinement from big steps.** -/
-theorem refines_of_sim (hc : Clean T) (hs : Sim T S M) {t : τ} {s : σ} (h : M t s) :
-    Refines T t S s := by
-  rcases hs t s h with hb | ⟨n, he⟩
-  · exact (simOf hc hs).refines (i := 0) (Or.inl hb)
-  · exact (simOf hc hs).refines (i := n) (Or.inr (Or.inr he))
+theorem refines_of_sim {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.step t l t' → Inv t')
+    (hs : Sim T S M Inv) {t : τ} {s : σ} (hi : Inv t) (h : M t s) : Refines T t S s := by
+  rcases hs t s hi h with hb | he
+  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inl hb⟩
+  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inr (Or.inr he)⟩
 
 end Generic
 
@@ -340,6 +423,37 @@ def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (
       HomeIn (fctx a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl
 
+/-- The machine's stack, as the loader left it: the guard unmapped, the
+stack mapped, the last byte unmapped (`X64.Loaded`'s `guard`, `stack`,
+`last`). Every step of the open process keeps it (`ShapeStep`). -/
+def MemShape (I : Open.Image) (M : DataMem) : Prop :=
+  (∀ x, I.base.guardLo ≤ x → x < I.base.stackLo → byte M x = none) ∧
+    (∀ x, I.base.stackLo ≤ x → x < I.base.top → (byte M x).isSome) ∧ byte M (2 ^ 64 - 1) = none
+
+/-- The invariant of the open process's states (`MemShape`). -/
+def OInv (I : Open.Image) : Open.OState → Prop
+  | .run s _ _ => MemShape I s.data.dmem
+  | .wait s _ _ => MemShape I s.data.dmem
+  | _ => True
+
+/-- Every step of the open process keeps `OInv`: our code and the
+foreign code map and unmap nothing (a store needs a writable byte), and
+the environment's unlisted changes keep the guard and the stack mapped as
+they were (`Open.Scribble`: they are not private). A property of the
+open semantics (a hypothesis). -/
+def ShapeStep (I : Open.Image) : Prop := ∀ t l t', OInv I t → Open.Step I t l t' → OInv I t'
+
+/-- A running state that is to fault: at the label of a function whose
+frame does not fit above the stack's bottom, with `rsp` (its return
+address's slot) in the stack. The prologue's probes then fault in the
+guard. The source took its step to `fault` already (`callFault`,
+`callInFault`). -/
+def PFault (E : ECtx) (s : MachineState) (ctl : List Open.Ctl) : Prop :=
+  ∃ u un fi f, E.P[u]? = some un ∧ un.funcs[fi]? = some f ∧ s.pc = E.addr (E.pl.entry u fi) ∧
+    (∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet E.I ra) ∧
+    E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧
+    (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (spillAll f)).size
+
 /-- **The simulation relation** of emission. -/
 def Match (E : ECtx) : Open.OState → Mx.State → Prop
   | _, .wrong => True
@@ -351,6 +465,7 @@ def Match (E : ECtx) : Open.OState → Mx.State → Prop
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
   | .wait s ctl h, .wait stk m sp =>
       Pend E s.data.dmem stk ctl ∧ MemAgree E h (Mx.stkReserved stk) s.data.dmem m ∧ sp = Open.bound E.I ctl
+  | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
   | .halted, .halted => True
   | _, _ => False
@@ -360,6 +475,15 @@ wrong. -/
 def SimAt (E : ECtx) (t : Open.OState) (s : Mx.State) : Prop :=
   SilentBad E.src s ∨ ∃ n, Ev E.tgt E.src (Match E) s n t
 
+/-- As `SimAt`, without a bound on the target's steps. -/
+def SimAtI (E : ECtx) (t : Open.OState) (s : Mx.State) : Prop :=
+  SilentBad E.src s ∨ EvI E.tgt E.src (Match E) s t
+
+theorem SimAt.toI {E : ECtx} {t : Open.OState} {s : Mx.State} (h : SimAt E t s) : SimAtI E t s := by
+  rcases h with h | ⟨n, h⟩
+  · exact .inl h
+  · exact .inr h.evI
+
 /-! ## The obligations -/
 
 /-- **The per-step obligations of `Emit.correct`**, one per kind of
@@ -368,28 +492,28 @@ structure EmitSim (E : ECtx) : Prop where
   /-- An instruction other than a call (forks E: `SeqInstr.lean`). -/
   instr : ∀ s ctl h a i is term stk m, (∀ f args ret, i ≠ .call f args ret) →
     (∀ g args ret, i ≠ .callInd g args ret) →
-    Match E (.run s ctl h) (.run a (i :: is) term stk m) → SimAt E (.run s ctl h) (.run a (i :: is) term stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (i :: is) term stk m) → SimAtI E (.run s ctl h) (.run a (i :: is) term stk m)
   /-- A direct call: internal (the callee's prologue, to its entry block),
   faulting in the guard, of the wrong widths, or external (to the
   foreign function's address, intercepted). -/
   call : ∀ s ctl h a f args ret is term stk m,
-    Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
-    SimAt E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
   /-- An indirect call. -/
   callInd : ∀ s ctl h a g args ret is term stk m,
-    Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
-    SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
   /-- `jmp` (fork F: `SeqTerm.lean`): the edge's moves and the jump. -/
   jmp : ∀ s ctl h a e stk m,
-    Match E (.run s ctl h) (.run a [] (.jmp e) stk m) → SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.jmp e) stk m) → SimAtI E (.run s ctl h) (.run a [] (.jmp e) stk m)
   /-- `br` (fork F). -/
   br : ∀ s ctl h a w c x y e₁ e₂ stk m,
-    Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
-    SimAt E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
+    SimAtI E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m)
   /-- `ret`: the epilogue, then the caller's code after its call
   (`retInt`) or the environment's return address (`retOut`). -/
   ret : ∀ s ctl h a v stk m,
-    Match E (.run s ctl h) (.run a [] (.ret v) stk m) → SimAt E (.run s ctl h) (.run a [] (.ret v) stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) → SimAtI E (.run s ctl h) (.run a [] (.ret v) stk m)
   /-- The environment returns from the pending external call: the
 source's `extRet` (its result's upper bits as the code after the call
 will zero-extend them), to the continuation (`ContAt`). -/
@@ -400,9 +524,14 @@ will zero-extend them), to the continuation (`ContAt`). -/
   /-- The environment calls in: the source's `callIn` (or its contract
   violation `envBad`), to the function's label (`EntryAt`). -/
   callIn : ∀ s ctl h stk m sp f args ops t',
-    Match E (.wait s ctl h) (.wait stk m sp) →
+    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp) →
     E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
     ∃ s', Plus E.src (.wait stk m sp) [.callIn f args ops] s' ∧ Match E t' s'
+  /-- A running state that is to fault (`PFault`): the prologue faults in
+  the guard. -/
+  pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
+  /-- The open process keeps its invariant. -/
+  shape : ShapeStep E.I
 
 /-! ## The cases with nothing to run -/
 
@@ -427,7 +556,7 @@ theorem pend_ext {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {g sv ra w ctl}
 
 /-- **The environment's turn**, from `extRet` and `callIn`: `exit`,
 `abort` and `envIdle` are the source's own. -/
-theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp}
+theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp} (hi : OInv E.I (.wait s ctl h))
     (hm : Match E (.wait s ctl h) (.wait stk m sp)) : SimAt E (.wait s ctl h) (.wait stk m sp) := by
   refine Or.inr ⟨1, ?_, ?_, ?_⟩
   · intro hf
@@ -440,7 +569,7 @@ theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp}
     have hst' := hst
     cases hst with
     | extRet => exact .inl (hs.extRet _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
-    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ hm hst')
+    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ hi hm hst')
     | exit => exact .inl ⟨.halted, plus_one (L := E.src) Mx.Step.exit, trivial⟩
     | abort => exact .inl ⟨.halted, plus_one (L := E.src) Mx.Step.abort, trivial⟩
     | envIdle =>
@@ -448,20 +577,22 @@ theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp}
       exact .inl ⟨_, plus_one (L := E.src) Mx.Step.envIdle, hm⟩
 
 /-- **The obligations give the big steps.** -/
-theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) := by
-  intro t s h
+theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) (OInv E.I) := by
+  intro t s hi h
   cases s with
   | wrong => exact .inl (silentBad_wrong E)
   | envWrong => exact .inl (silentBad_envWrong E)
   | fault =>
-    cases t <;> simp only [Match] at h
-    exact simAt_fault E
+    cases t with
+    | fault => exact (simAt_fault E).toI
+    | run st ctl hp => exact hs.pfault st ctl hp hi h
+    | _ => simp only [Match] at h
   | halted =>
     cases t <;> simp only [Match] at h
-    exact simAt_halted E
+    exact (simAt_halted E).toI
   | wait stk m sp =>
     cases t with
-    | wait st ctl hp => exact simAt_wait hs h
+    | wait st ctl hp => exact (simAt_wait hs hi h).toI
     | _ => simp only [Match] at h
   | run a code term stk m =>
     cases t with
@@ -469,14 +600,14 @@ theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) := by
       cases code with
       | nil =>
         cases term with
-        | jmp e => exact hs.jmp st ctl hp a e stk m h
-        | br w c x y e₁ e₂ => exact hs.br st ctl hp a w c x y e₁ e₂ stk m h
-        | ret v => exact hs.ret st ctl hp a v stk m h
+        | jmp e => exact hs.jmp st ctl hp a e stk m hi h
+        | br w c x y e₁ e₂ => exact hs.br st ctl hp a w c x y e₁ e₂ stk m hi h
+        | ret v => exact hs.ret st ctl hp a v stk m hi h
       | cons i is =>
         cases i with
-        | call f args ret => exact hs.call st ctl hp a f args ret is term stk m h
-        | callInd g args ret => exact hs.callInd st ctl hp a g args ret is term stk m h
-        | _ => exact hs.instr _ _ _ _ _ _ _ _ _ (by simp) (by simp) h
+        | call f args ret => exact hs.call st ctl hp a f args ret is term stk m hi h
+        | callInd g args ret => exact hs.callInd st ctl hp a g args ret is term stk m hi h
+        | _ => exact hs.instr _ _ _ _ _ _ _ _ _ (by simp) (by simp) hi h
     | _ => simp only [Match] at h
 
 /-! ## The initial states -/
@@ -496,9 +627,15 @@ def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linke
   { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl }
 
 /-- **`Emit.correct` from its obligations**, for one context. -/
-theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
+theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
+    (hi : MemShape E.I s₀.data.dmem) :
     Refines (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
-  refines_of_sim (open_clean E.I) (sim_of hs) (init_match E htop s₀)
+  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) hi (init_match E htop s₀)
+
+/-- The loaded machine's stack has the invariant's shape. -/
+theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
+    (h : Open.LinkLoaded L st F s₀) : MemShape (Open.image L st F) s₀.data.dmem :=
+  ⟨h.link.loaded.guard, h.link.loaded.stack, h.link.loaded.last⟩
 
 /-- The top of the stack of `Emit.layout` is the image's. -/
 theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
@@ -539,6 +676,6 @@ theorem correct_of_sims (hw : WriteWZext)
     EmitCorrectStatement := by
   intro os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
   obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hl hb hf hL hld
-  exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀
+  exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

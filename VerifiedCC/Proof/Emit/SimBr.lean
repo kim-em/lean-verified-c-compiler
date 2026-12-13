@@ -413,14 +413,14 @@ or a call (`EntryContSim`) as for `jmp`. -/
 theorem emitSim_br' {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E)
     (hEC : ∀ w c x y e₁ e₂, EntryContSim E (.br w c x y e₁ e₂)) :
     ∀ s ctl h a w c x y e₁ e₂ stk m,
-      Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
-      SimAt E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) := by
-  intro s ctl h a w c x y e₁ e₂ stk m hm
+      OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
+      SimAtI E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) := by
+  intro s ctl h a w c x y e₁ e₂ stk m hi hm
   obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact simAt_br_body hP hI hT hdf hMA hb hterm.symm hbody
-  · exact hEC w c x y e₁ e₂ s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hec
+    exact (simAt_br_body hP hI hT hdf hMA hb hterm.symm hbody).toI
+  · exact hEC w c x y e₁ e₂ s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

@@ -499,8 +499,8 @@ def EntryContSim (E : ECtx) (term : Mx.Term) : Prop :=
   ∀ s ctl h a stk m l b k, a.fn.block l = some b → b.term = term → b.body.drop k = [] →
     k ≤ b.body.length → s.data.df = false →
     MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
-    (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
-    SimAt E (.run s ctl h) (.run a [] term stk m)
+    OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
+    SimAtI E (.run s ctl h) (.run a [] term stk m)
 
 theorem drop_eq_nil_len {α} {xs : List α} {k : Nat} (h : xs.drop k = []) (hk : k ≤ xs.length) :
     k = xs.length := by
@@ -510,14 +510,15 @@ theorem drop_eq_nil_len {α} {xs : List α} {k : Nat} (h : xs.drop k = []) (hk :
 theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
     (hEC : ∀ e, EntryContSim E (.jmp e)) :
     ∀ s ctl h a e stk m,
-      Match E (.run s ctl h) (.run a [] (.jmp e) stk m) → SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
-  intro s ctl h a e stk m hm
+      OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.jmp e) stk m) →
+      SimAtI E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
+  intro s ctl h a e stk m hi hm
   obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact simAt_jmp_body hP hI hdf hMA hb hterm.symm hbody
-  · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hec
+    exact (simAt_jmp_body hP hI hdf hMA hb hterm.symm hbody).toI
+  · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hi hec
 
 /-! ## `br` -/
 

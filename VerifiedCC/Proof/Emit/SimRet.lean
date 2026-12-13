@@ -406,13 +406,14 @@ or a call (`EntryContSim`) as for `jmp`. -/
 theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : RetNotExt E)
     (hEC : ∀ v, EntryContSim E (.ret v)) :
     ∀ s ctl h a v stk m,
-      Match E (.run s ctl h) (.run a [] (.ret v) stk m) → SimAt E (.run s ctl h) (.run a [] (.ret v) stk m) := by
-  intro s ctl h a v stk m hm
+      OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) →
+      SimAtI E (.run s ctl h) (.run a [] (.ret v) stk m) := by
+  intro s ctl h a v stk m hi hm
   obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact simAt_ret_body hP hRM hRX hdf hMA hb hterm.symm hbody
-  · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hec
+    exact (simAt_ret_body hP hRM hRX hdf hMA hb hterm.symm hbody).toI
+  · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

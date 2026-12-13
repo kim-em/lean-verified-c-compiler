@@ -39,11 +39,12 @@ def EntryCont (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
     k ≤ b.body.length → s.data.df = false →
     MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
-    (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
-    SimAt E (.run s ctl h) (.run a code term stk m)
+    OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
+    SimAtI E (.run s ctl h) (.run a code term stk m)
 
 theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim E t :=
-  fun s ctl hp a stk m l b k hb ht hd hk hdf hMA hpos => h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hdf hMA hpos
+  fun s ctl hp a stk m l b k hb ht hd hk hdf hMA hi hpos =>
+    h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hdf hMA hi hpos
 
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
@@ -55,27 +56,30 @@ structure EmitHyps (E : ECtx) : Prop where
   retNotExt : RetNotExt E
   entryCont : EntryCont E
   call : ∀ s ctl h a f args ret is term stk m,
-    Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
-    SimAt E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
   callInd : ∀ s ctl h a g args ret is term stk m,
-    Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
-    SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
   envMirror : EnvMirror E
   callIn : ∀ s ctl h stk m sp f args ops t',
-    Match E (.wait s ctl h) (.wait stk m sp) →
+    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp) →
     E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
     ∃ s', Plus E.src (.wait stk m sp) [.callIn f args ops] s' ∧ Match E t' s'
+  pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
+  shape : ShapeStep E.I
 
 /-- **The `instr` field**: body positions, and `EntryCont`. -/
 theorem emitSim_instr {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
     ∀ s ctl h a i is term stk m, (∀ f args ret, i ≠ .call f args ret) →
     (∀ g args ret, i ≠ .callInd g args ret) →
-    Match E (.run s ctl h) (.run a (i :: is) term stk m) → SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
-  intro s ctl h a i is term stk m hc hci hm
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (i :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  intro s ctl h a i is term stk m hc hci hi hm
   obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact simAt_instr_bodyM hP H.slots H.store hc hci hdf hMA hb hcode.symm hterm hbody
-  · exact H.entryCont s ctl h a _ term stk m l b k hb hterm hcode hk hdf hMA hec
+  · exact (simAt_instr_bodyM hP H.slots H.store hc hci hdf hMA hb hcode.symm hterm hbody).toI
+  · exact H.entryCont s ctl h a _ term stk m l b k hb hterm hcode hk hdf hMA hi hec
 
 /-- **The obligations from the hypotheses.** -/
 theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E where
@@ -87,6 +91,8 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   ret := emitSim_ret hP H.retMapped H.retNotExt fun _ => H.entryCont.term _
   extRet := emitSim_extRet H.slots H.envMirror
   callIn := H.callIn
+  pfault := H.pfault
+  shape := H.shape
 
 /-- **`Emit.correct` from the hypotheses**: a placement of every link of
 emitted units meeting `Placed` and `EmitHyps`. -/
