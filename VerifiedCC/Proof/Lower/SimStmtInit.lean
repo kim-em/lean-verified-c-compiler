@@ -1,0 +1,134 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimStmtExpr
+
+/-!
+# Step lemmas: the initialisation of an automatic object
+
+* `init_run`: the declaration `T x = …;` (C's `initS`, the target stays):
+  the remaining steps are those of `x`'s slot, whose instance is `x`'s
+  block (`StR.init`);
+* `initNil_init`, `initStore_init`: the end of the steps (`initNil`), an
+  initialiser (`initStore`, which starts its full expression);
+* `zero_instr`: a lowered zero store still to run after C's `initZero`
+  (`StR.zero`): it has a step, and every step keeps the run
+  (`ZeroRun`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+
+theorem two_len_le : ∀ l : List InitStep, 2 * l.length ≤ sizeOf l
+  | [] => by simp
+  | a :: l => by
+    have := two_len_le l
+    have : 0 < sizeOf a := by cases a <;> simp <;> omega
+    simp; omega
+
+theorem cmeas_initS (x : String) (steps : Array InitStep) b ty k a stk m :
+    CMeas (.stmt .null (.initRest b ty steps.toList k) a stk m) < CMeas (.stmt (.init x steps) k a stk m) := by
+  rcases steps with ⟨l⟩
+  have := two_len_le l
+  simp [CMeas, kMeas]; omega
+
+theorem offR_atoms {base : Expr .ptr} {off n co a n'} (h : OffR base off n co a n') : Atoms co := by
+  cases h <;> rfl
+
+theorem target_eq (hS : Setting ps us) {P : Program} {X : SCtx} {body : FunctionBody}
+    (hX : X.E = (funcCtx Target.x86_64_linux P body).E) : (srcL ps).target = X.E.T := by
+  rw [hS.units.target, hX]; rfl
+
+/-- **The declaration of an initialised object**: C finds its block, the
+target runs the steps lowered for its slot. -/
+theorem init_run {EM : EMatch} (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
+    {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv)
+    (his : LowIs X s lv.type steps.toList n₀ sts n₁) (hk : LowK X k L B)
+    (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : Inv ps (.stmt (.init x steps) k a stk m))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
+  obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
+  obtain ⟨hx, ty, hty, -⟩ := hg.init
+  obtain ⟨lv₀, hlv₀, -⟩ := Progress.varTy_localVar hty
+  obtain ⟨b, -, hb⟩ := hgk.bound x hx
+  have hlv' : a.localVar x = some lv := by rw [← hlv, hV]; rfl
+  rw [hlv₀] at hlv'; cases hlv'
+  have hslot : (a'.ctx us).slot s = some b := by
+    show a'.slots s = some b
+    rw [hA.slots x s (by rw [← hX]; exact hsl), hb]
+  rw [flatS_seqList] at hc
+  exact IH.via hS (.initS hb hlv₀) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
+    (.stmt hA hX hV (.init hslot his hk hc hm) hi hstk hd) hinv h
+
+/-- **The end of the initialisation steps.** -/
+theorem initNil_init {EM : EMatch} (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
+    {log i S K a' stk' m' b ty k a stk m l t' P X L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hk : LowK X k L B) (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : Inv ps (.stmt .null (.initRest b ty [] k) a stk m))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt .null (.initRest b ty [] k) a stk m, log) l t' :=
+  IH.via hS .initNil (by simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega)
+    (.stmt hA hX hV (.run (LowS.null (n := 0)) hk (by simpa [flatS] using hc) hm) hi hstk hd) hinv h
+
+/-- **An initialiser**: C starts its full expression, of the first
+remaining step. -/
+theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIH (F.EM ps us) ps us E n)
+    {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T ty path.toList = some (off, sty))
+    (ht : styOf? X.E.T sty.ty = some t) (hal : C.alignOf X.E.T sty.ty = some al)
+    (hl : LowR X.E ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
+    (his : LowIs X s ty rest n₂ sts n₃) (hk : LowK X k L B)
+    (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
+    (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkR (F.EM ps us) ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
+    (hinv : Inv ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
+  have hat : Atoms (code ++ co ++ [.instr (.init addr v al)]) :=
+    ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
+  simp only [List.flatMap_cons, hat.seqList] at hc
+  obtain ⟨h1, h2⟩ := cfg_eq hc
+  have hsub' : C.subobject (srcL ps).target ty path.toList = some (off, sty) := by rw [target_eq hS hX]; exact hsub
+  refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub') hA hX hV
+    (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk) hm hi hstk hd ?_ hinv h
+  simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
+
+/-- **A lowered zero store still to run** after C's zero
+initialisation: it has a step, which keeps the run; C does not step. -/
+theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t' P X s n₀ sts n₁ L B ins rest}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hb : (a'.ctx us).slot s = some b) (his : LowIs X s ty steps n₀ sts n₁) (hk : LowK X k L B)
+    (hc : cfg S K = ((.instr ins :: rest) ++ sts.flatMap flatS ++ L, B))
+    (hz : ZeroRun (a'.ctx us) a'.temps m' (.instr ins :: rest) m) (hi : meas S K ≤ i)
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn (by simpa using hc)
+  cases hz with
+  | step hnc hex hall =>
+    cases h with
+    | instr hst =>
+      refine reach_stay (.stmt (i := meas .skip K) (hA.temps _) hX hV
+        (.zero hb his hk (by rw [cfg_skip, hK]; simp) (hall _ _ hst)) (Nat.le_refl _) hstk hd) ?_
+      have : meas .skip K < meas (.instr ins) K := by simp [meas, stSize]
+      omega
+    | instrUB _ hno => exact absurd hex hno
+    | call hc' => cases hc' <;> simp [Cfg.isCall] at hnc
+    | callUB hc' => rw [hnc] at hc'; cases hc'
+
+end VerifiedCC.Proof.Lower
