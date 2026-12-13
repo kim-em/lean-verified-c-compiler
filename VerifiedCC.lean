@@ -139,3 +139,4 @@ import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
 import VerifiedCC.Proof.Emit.SimInstr
 import VerifiedCC.Proof.Emit.SeqDiv
+import VerifiedCC.Proof.Emit.SimTerm

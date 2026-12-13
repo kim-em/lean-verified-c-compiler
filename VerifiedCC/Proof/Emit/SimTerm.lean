@@ -252,13 +252,6 @@ theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h1 :
     intro h3; omega
   · simp
 
-/-- `Rest` does not read the activation's registers. -/
-theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρc : Reg64 → BitVec 64} {stk : List Mx.Frame}
-    {ctl : List Open.Ctl} (ρ : Mx.Regs) (h : Rest E M a ρc stk ctl) : Rest E M { a with regs := ρ } ρc stk ctl := by
-  cases h with
-  | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
-  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
-
 /-- The innermost call in below a running activation returns to foreign
 code. -/
 theorem Rest.envForeign {E : ECtx} {M : DataMem} :
@@ -266,38 +259,6 @@ theorem Rest.envForeign {E : ECtx} {M : DataMem} :
       Rest E M a ρc stk ctl → EnvForeign E.I ctl
   | _, _, _, _, .internal _ _ _ _ _ _ hr => Rest.envForeign hr
   | _, _, _, _, .env _ _ _ _ _ _ _ hfr _ _ => fun _ _ _ _ he => by cases he; exact hfr
-
-/-- Every directive is an instruction. -/
-def AllI (c : Code) : Prop := ∀ d ∈ c, ∃ i, d = Kraken.Directive.instr i
-
-theorem AllI.append {a b : Code} (ha : AllI a) (hb : AllI b) : AllI (a ++ b) := by
-  unfold AllI; intro d hd; rcases List.mem_append.mp hd with h | h
-  · exact ha d h
-  · exact hb d h
-
-theorem allI_ldRsp (R : Reg64) (n : Nat) : AllI (ldRsp R n) := by
-  unfold AllI; intro d hd; unfold ldRsp at hd
-  split at hd
-  · simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
-  · simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hd
-    rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
-
-theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
-  unfold AllI; intro d hd; unfold stRsp at hd
-  split at hd
-  · simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
-  · simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hd
-    rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
-
-theorem allI_ldV (c : FCtx) (R : Reg64) (v : Mx.VReg) : AllI (c.ldV R v) := by
-  unfold FCtx.ldV; split
-  · unfold AllI; intro d hd; simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
-  · exact allI_ldRsp _ _
-
-theorem allI_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : AllI (c.stV v R) := by
-  unfold FCtx.stV; split
-  · unfold AllI; intro d hd; simp only [List.mem_singleton] at hd; subst hd; exact ⟨_, rfl⟩
-  · exact allI_stRsp _ _
 
 theorem allI_flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ l, AllI (f x)) : AllI (l.flatMap f) := by
   unfold AllI; intro d hd
