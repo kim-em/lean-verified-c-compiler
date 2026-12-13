@@ -43,6 +43,12 @@ and totality owes it.
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `compileWith` | **hook**: `ShapeExtra` (lane D) of the linearised unit, not checked yet | to be proved unreachable | linearisation's and selection's totality (lane B, lane D) once the check is added |
 
+Totality is stated for unit tags the asm library accepts
+(`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
+with a letter or `_`, not `__vcc_…`); the driver chooses them (`u1`,
+`u2`, …). A tag that is not is a driver error, not a branch of the
+compiler's census.
+
 The source predicates of the totality premise (`Accepted`) are the
 frontend's `WellTyped` (lean-c-frontend milestones 5 and 6), `InSlice1`
 (row 1) and `Bounds1` (row 2). None is equivalent to "the compiler

@@ -97,6 +97,27 @@ theorem pipeline_of_compile :
           · exact hok
           · exact h₅ V hV
 
+/-- The emission of a pipeline in the form of lane E's
+`EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
+options, zipped with the selected linearisations. -/
+theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) :
+    ((units.map (·.1)).zip ((lcs.map linearise).map X64.select)).mapM
+        (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs ∧
+      (units.map (·.1)).length = ((lcs.map linearise).map X64.select).length := by
+  obtain ⟨-, he, hl, -⟩ := hp
+  refine ⟨?_, by simp [hl]⟩
+  have key : ∀ (us : List (Opts × Ast.Program)) (ls : List Lc.Unit),
+      (us.map (·.1)).zip ((ls.map linearise).map X64.select) =
+        (us.zip ls).map (fun p => (p.1.1, X64.select (linearise p.2))) := by
+    intro us; induction us with
+    | nil => intro ls; rfl
+    | cons u us ih => intro ls; cases ls with
+      | nil => rfl
+      | cons l ls => simp only [List.map_cons, List.zip_cons_cons, ih]
+  rw [key, List.mapM_map]
+  exact he
+
 /-! ## Initial states -/
 
 /-- A refinement into a state that is undefined behaviour holds: every
@@ -185,16 +206,31 @@ structure Chain where
   /-- **HOOK (lane D)**: `ShapeExtra` of the linearised units, by the
   pipeline's check once `Compile.compileWith` makes it. -/
   sel_ok : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → ∀ g ∈ lcs.map linearise, SelOk g
-  /-- `Emit.correct` (lane E): the loaded linked image of the emitted
-  units refines `Mx` under the layout emission gives it, which is well
-  formed. -/
-  emit_correct : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+  /-- `Emit.correct` (lane E, `EmitCorrectStatement` of
+  `Proof/Emit/Correct.lean` on m3-laneE, with `F := ifaceOf units`): the
+  loaded linked image of the emitted units refines `Mx` under the layout
+  emission gives it. Instantiated by `correct_of_sims`, with
+  `mxLts := Mx.lts`, `mxInit := Mx.init`, `flatOf := Emit.flatOf`,
+  `layout := Emit.layout` (the premise `FL.top = I.base.top` holds by
+  `rfl`, `ctx_top`). Lane E's obligations also need `RetW` at each call in
+  (the return width of `entriesOf` against the selected function's
+  returns), owed by lane G (COMPILER-ARCH.md, *Open points*). -/
+  emit_correct : ∀ (os : List Opts) (ms : List X64.Mx.Unit) (objs : List X64.Obj) (bases : List (List Nat))
+    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+    (F : Open.Iface) (s₀ : MachineState),
+    (os.zip ms).mapM (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs →
+    os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+    Open.LinkLoaded L st F s₀ →
+    Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (layout L objs st)) (mxInit (layout L objs st) (flatOf s₀))
+  /-- The layout emission gives the linked image is well formed for the
+  linearised units (`FlatLayout.WF`; owed by lane C with lane E's
+  layout facts). -/
+  layout_wf : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    WF (layout L objs st) (lcs.map linearise) ∧
-      Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀)
-        (mxLts ((lcs.map linearise).map X64.select) (layout L objs st)) (mxInit (layout L objs st) (flatOf s₀))
+    WF (layout L objs st) (lcs.map linearise)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -209,7 +245,9 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · obtain ⟨hWF, hE⟩ := c.emit_correct units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
+  · have hWF := c.layout_wf units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
+    have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1
+      (emit_of_pipeline hp).2 hb hf hl hld
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ (c.sel_ok units lcs objs hp)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel (c.prog_ok units lcs objs hp) (c.names_unique units lcs objs hp hwf)
@@ -293,18 +331,24 @@ theorem safe_of_refines (h : RefinesStatement) : SafeStatement := by
 with the lowering's invariant `Lc.Ok`), the facts the pipeline checks
 after lowering (`Typed1`, `Scoped1`: the frontend's `WellTyped` is to
 imply them), `Linearise.ok` (lane B, `Cfg.Ok`), `Select.ok` (lane D,
-`Mx.Ok`) and `Emit.total` (lane E). When the pipeline checks `ShapeExtra`
-(**HOOK**, lane D), linearisation's totality owes it too. -/
+`Mx.Ok`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
+library's `CheckSpec`, owed upstream, kim-em/lean-verified-asm#14, and
+`NamesOk'` of the selected unit under the unit's options, here `NamesOk`,
+which the source and the tag give: `names_ok`, owed). When the pipeline
+checks `ShapeExtra` (**HOOK**, lane D), linearisation's totality owes it
+too. -/
 theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → Prop} {MxOk : X64.Mx.Unit → Prop}
+    {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
     (intake : ∀ p, Accepted p → Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p)
     (linearise_ok : ∀ q, Lc.Ok q → CfgOk (linearise q))
     (select_ok : ∀ g, CfgOk g → MxOk (X64.select g))
-    (emit_total : ∀ o m, MxOk m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
+    (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
+    (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
     TotalStatement Accepted := by
-  intro o p hp
+  intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
-  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (linearise_ok q hok))
+  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (linearise_ok q hok)) (names_ok o p q ho hp hq)
   exact ⟨obj, compileUnit_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok, hobj⟩⟩
 
 end VerifiedCC.Main

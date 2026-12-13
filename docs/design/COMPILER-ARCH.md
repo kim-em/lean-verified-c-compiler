@@ -727,6 +727,33 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     Theorem 2 is false for such `E` as stated. To decide: an `envBad`
     for forbidden divergence in the C semantics, or the premise
     `IdleAllowed E` in the statements.
+  - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE 4d3430a):
+    the chain's field `emit_correct` has its shape (options and selected
+    units zipped, interface `F`), and `Chain.refines` instantiates it with
+    `F := ifaceOf units` from the pipeline (`Main.emit_of_pipeline`);
+    `correct_of_sims` gives it with `FL.top = I.base.top` by `rfl`
+    (`ctx_top`). The `FlatLayout.WF` conjunct is a separate field
+    (`layout_wf`, owed by lane C with lane E's layout facts). Lane E's
+    obligations need `RetW` at each call in: every return of the function
+    the environment calls has the width `entriesOf` gives the entry. Owed
+    by lane G, from the lowering's signature (`Lower.sigOf` of the C
+    return type, whose width is `C.abiWidth`, as `Open.abiSig` takes it),
+    `Lc.Ok`'s return check (`Stmt.check`), and linearisation and
+    selection keeping the terminators' types (lane C2's `ProgOk.rets`);
+    not provable on this branch until `Mx` and the lowering are merged.
+    m3-laneE is not merged: its simulation is against `Open.Step` before
+    this branch (no operations on `exit`/`abort`, no `envStep`), and
+    against lane D's `Mx` semantics on the pre-trace C semantics.
+  - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
+    asm library's checker accepts emission's fragment; owed upstream,
+    kim-em/lean-verified-asm#14) and `NamesOk'` of the selected unit:
+    the unit tag a plain label (`Opts.TagOk`, now a premise of
+    `TotalStatement`: the driver must choose tags such as `u1`), plain
+    symbol names without `.`, distinct symbol labels, alignments at most
+    `2 ^ 16`, frames and sizes below `2 ^ 63`, every referenced symbol
+    declared, valid data-initialiser names, and (an emission gap) no
+    immediate `2 ^ 63`. `total_of_passes` takes it as `names_ok`, owed
+    from the source predicates and the tag (lanes A and E).
   - `Select.correct` (lane D) needs `ShapeExtra` of the linearised units
     (field `sel_ok`): **hook** in `Compile.compileWith`, until lane D's
     check (m3-laneD2) is available.

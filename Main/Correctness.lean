@@ -7,6 +7,7 @@ import VerifiedCC.Target.Open
 import VerifiedCC.C.Closed
 import VerifiedCC.Frontend.Typed1
 import VerifiedCC.Proof.Progress.Scope
+import LeanX86Asm.Program.Names
 
 /-!
 # The main theorems: their statements
@@ -104,7 +105,17 @@ def LinkedFrom (compile : Opts → Ast.Program → Except CompileError Backend.X
     (∀ c ∈ foreign, c.foreign = true) ∧
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
 
-/-- **Theorem 1 (totality), its statement.** Every unit that satisfies the
+/-- A unit tag the asm library accepts as the prefix of the labels
+`tag.name` of internal symbols: a plain name (`LeanX86Asm.Names.isPlain`)
+starting with a letter or `_`, not with the compiler's reserved prefix
+`__vcc_` (lane E's `NamesOk.tag`). The driver chooses such tags (`u1`,
+`u2`, …). -/
+def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
+  LeanX86Asm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
+    ¬ o.unitTag.startsWith "__vcc_"
+
+/-- **Theorem 1 (totality), its statement.** For a unit tag the asm
+library accepts (`Opts.TagOk`), every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
 program (`X64.Obj`, whose `checked` field is the checker's acceptance).
 The premises are the frontend's `WellTyped` and the named source
@@ -116,7 +127,7 @@ stated for the conjunction. The pipeline's checks between passes
 errors, so totality owes them: `WellTyped` is to imply `Typed1` and
 `Scoped1` (`Main.total_of_passes`). -/
 def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
-  ∀ (o : Opts) (p : Ast.Program), Accepted p → ∃ obj, compileUnit o p = .ok obj
+  ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileUnit o p = .ok obj
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), its statement.** See the module
