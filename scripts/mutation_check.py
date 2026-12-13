@@ -3524,6 +3524,19 @@ MUTATIONS += [
          test=(EMIT_TESTS, "undeclared_call_unchecked")),
 ]
 
+# --- PR 21, round 1: Typed1's size requirement is on the defined or used
+#     objects only (trusted, Frontend/Typed1.lean) ---
+MUTATIONS += [
+    dict(id="typed1-size-all-globals",
+         what="Typed1.check: every global, an unused declaration included, needs a type of positive size "
+              "(an unused double or int[] declaration stops compilation)",
+         file=TYPED1,
+         hunks=[("  (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all",
+                 "  (p.globals.toList.filter fun g => true || (C.usedSyms p).contains g.symbol).all")],
+         test=(LOWER_TESTS, "typed1_unused_decl_unsized")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

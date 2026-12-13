@@ -604,6 +604,28 @@ theorem typed1_global_size :
     (Frontend.Typed1.check (arrUnit 0), Frontend.Typed1.check (arrUnit 1)) = (false, true) := by
   decide
 
+/-- A unit whose only declaration is the object `a`, declared (not
+defined) with type `t`, and unused. -/
+def declUnit (t : Ast.QualType) : Ast.Program :=
+  { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := t, status := .declaration }] }
+
+def doubleTy : Ast.QualType := .mk (.float .double) {} none
+
+/-- PR 21's first review: the size requirement is on the objects the unit
+defines or uses (as `Lower.unit` keeps them), not on an unused
+declaration, which gets no startup block and is not lowered: an unused
+declaration of type `double` or `int[]` (no `C.sizeOf`), or even
+`int[0]`, is `Typed1`; a definition of type `double` is not. (The C
+sources, through the frontend and `compileUnit`, are
+`tests/slice1/accept/unused-double.c` and `unused-incomplete.c`, which
+`Compile.PipelineTests` compiles.) -/
+theorem typed1_unused_decl_unsized :
+    (Frontend.Typed1.check (declUnit doubleTy), Frontend.Typed1.check (declUnit (.mk (.array intTy .incomplete) {} none)),
+      Frontend.Typed1.check (declUnit (arrTy 0)),
+      Frontend.Typed1.check { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := doubleTy }] }) =
+      (true, true, true, false) := by
+  decide
+
 -- From the frontend: `int a[0]` (if it elaborates) is not `Typed1`, `int a[1]` is.
 #guard (typedAfter "int a[0]; int f(void) { return 0; }" id).getD false = false
 #guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true

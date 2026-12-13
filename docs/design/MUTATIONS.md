@@ -1775,3 +1775,16 @@ takes.
 |---|---|---|---|---|
 | `emit-call-declared` | Backend/X64/Emit | callDeclared: an undeclared external call is accepted | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
 | `emit-call-declared-widths` | Backend/X64/Emit | callDeclared: the parameters' widths are not compared | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
+
+## PR 21, round 1: `Typed1`'s sizes are those of the kept objects
+
+`Typed1.check` asks a type of positive size only of the objects a unit
+defines, or declares and uses (`C.usedSyms`, as `Lower.unit` keeps
+them): an unused declaration gets no startup block and is not lowered, so
+`double unused;` or `int unused[];` declared and never used does not stop
+compilation (`tests/slice1/accept/unused-double.c`,
+`unused-incomplete.c`, compiled by `Compile.PipelineTests`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-size-all-globals` | Frontend/Typed1 | Typed1.check: every global needs a positive size | IR/Lc/LowerTests `typed1_unused_decl_unsized` | Compile/PipelineTests (the `unused-*.c` sources; not measured) |

@@ -336,7 +336,7 @@ theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed1 p ∧
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
     (hn : C.sizeOf Target.x86_64_linux g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
-  have hd := (List.mem_filter.1 hd).1
+  obtain ⟨hd, hdef⟩ := List.mem_filter.1 hd
   unfold C.Linked.objDecls at hd
   obtain ⟨⟨u', P⟩, hu, hg⟩ := List.mem_flatMap.1 hd
   obtain ⟨g', hg', he⟩ := List.mem_map.1 hg
@@ -344,7 +344,7 @@ theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed1 p ∧
   have hP : P ∈ ps := unitsOf_mem hu
   have h := (ht P hP).1
   simp only [Frontend.Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨sz, hsz, hpos⟩ := option_any (h.1.2 g (List.mem_filter.1 hg').1)
+  obtain ⟨sz, hsz, hpos⟩ := option_any (h.1.2 g (List.mem_filter.2 ⟨(List.mem_filter.1 hg').1, by simp [hdef]⟩))
   rw [hn] at hsz; cases hsz
   exact of_decide_eq_true hpos
 

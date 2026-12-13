@@ -330,12 +330,17 @@ semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
 declaration the unit uses is prototyped (as `Slice1` checks; the
 lowering's `decls`, `Lower.unit`, are those declarations), and every
-global object has a type of positive size (C17 6.7.6.2p1: an array's
-length is greater than zero, so `int a[0]` is a constraint violation). -/
+global object the unit defines, or declares and uses (`C.usedSyms`, as
+`Lower.unit` keeps them: the objects that get a startup block or reach
+the lowering), has a type of positive size (C17 6.7.6.2p1: an array's
+length is greater than zero, so `int a[0]` is a constraint violation).
+An unused declaration takes no part in the program, so it may have a
+type without a size here (a `double`, or an array of unknown length). -/
 def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
-  p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
+  (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
+    (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
   p.functions.toList.all fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped
