@@ -30,11 +30,15 @@ target's stuttering steps decrease):
 * full expressions: the expression match (`EMatch.cur`, a parameter: see
   `Frame.lean`) of the code still to run for the expression, its use and
   the C continuation;
-* returns: the same value, the same blocks to free;
+* returns: the same value, of the function's lowered result type
+  (`RetVal`), the same blocks to free;
 * the environment in control; termination.
 
-In each, the activations are related (`ActR`), the stacks (`StkR`), and
-the memories are equal but for `extDefs` (`MemEq`). The trace logs are
+In each, the activations are related (`ActR`), the stacks (`StkR`), the
+destinations of the `Lc` stack's calls fit their results (`DstChain`:
+an internal caller's that of the activation above it; in the
+environment's states, whatever that is, as no internal caller is on
+top), and the memories are equal but for `extDefs` (`MemEq`). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
 includes `MInv`), live objects of positive size (`ObjPos`), and the slot
@@ -81,14 +85,15 @@ variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
 inductive MS : Nat → Lc.State → C.State → Prop
   | stmt {i s k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → StR X s k S K → meas S K ≤ i →
-      StkR EM ps us stk stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
+      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
   | expr {i e c k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m (cfg S K).1 (cfg S K).2 a' →
       meas S K ≤ i →
-      StkR EM ps us stk stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.expr e c k a stk m)
-  | ret {i v k a stk m K a' stk' m' P} : ActR ps us P a a' → k.scopes = K.scopes →
-      StkR EM ps us stk stk' → MemEq m m' → MS i (.ret v K a' stk' m') (.ret v k a stk m)
-  | wait {i stk m stk' m'} : StkR EM ps us stk stk' → MemEq m m' → MS i (.wait stk' m') (.wait stk m)
+      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MS i (.stmt S K a' stk' m') (.expr e c k a stk m)
+  | ret {i v k a stk m K a' stk' m' P} : ActR ps us P a a' → k.scopes = K.scopes → RetVal a'.fn.sig.ret v →
+      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MS i (.ret v K a' stk' m') (.ret v k a stk m)
+  | wait {i stk m stk' m'} : StkR EM ps us stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
+      MS i (.wait stk' m') (.wait stk m)
   | halted {i} : MS i .halted .halted
 
 /-- **The overall relation.** The trace logs are equal, and C has gone

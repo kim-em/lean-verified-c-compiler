@@ -296,6 +296,56 @@ structure EMatch where
   cur : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → C.Mem → List St → Lc.Cont → Lc.Act → Prop
   susp : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → Option ATemp → List St → Lc.Cont → Lc.Act → Prop
 
+/-- A value of a lowered result type: none (`.void`) for a `void`
+result, a value of the type otherwise (a call's result, a function's
+returned value). -/
+def RetVal : Option Sty → C.Val → Prop
+  | none, v => v = .void
+  | some t, v => TyOK t v
+
+/-- The destination `dst` of a call's result has the type `rt` of the
+result (as the lowering makes it). -/
+def DstTy (dst : Option ATemp) (rt : Option Sty) : Prop := ∀ t x, dst = some ⟨t, x⟩ → rt = some t
+
+/-- The value `v` fits the destination `dst`. -/
+def DstOK (dst : Option ATemp) (v : C.Val) : Prop := ∀ t x, dst = some ⟨t, x⟩ → TyOK t v
+
+theorem dstOK_of {dst : Option ATemp} {rt : Option Sty} {v : C.Val} (hd : DstTy dst rt) (hv : RetVal rt v) :
+    DstOK dst v := by
+  intro t x h
+  have := hd t x h; subst this; exact hv
+
+/-- The destinations of the `Lc` call stack fit the results they wait
+for: an internal caller's that of the activation above it (whose
+result type is `rt`), a pending external call's that of the call's
+result type. -/
+def DstChain : Option Sty → List Lc.Frame → Prop
+  | rt, .internal dst _ a :: stk => DstTy dst rt ∧ DstChain a.fn.sig.ret stk
+  | _, .pending _ _ _ rt' dst _ a :: stk => DstTy dst rt' ∧ DstChain a.fn.sig.ret stk
+  | _, [] => True
+
+@[simp] theorem setDst_fn (a : Lc.Act) (dst : Option ATemp) (v : C.Val) : (a.setDst dst v).fn = a.fn := by
+  cases dst <;> rfl
+
+theorem DstChain.setDst {stk : List Lc.Frame} {a : Lc.Act} (h : DstChain a.fn.sig.ret stk) (dst : Option ATemp)
+    (v : C.Val) : DstChain (a.setDst dst v).fn.sig.ret stk := by rw [setDst_fn]; exact h
+
+/-- With no internal caller on top, the chain holds whatever the
+result type above. -/
+theorem DstChain.any {rt : Option Sty} {stk : List Lc.Frame} (h : DstChain rt stk)
+    (hn : ∀ dst k a stk₀, stk ≠ .internal dst k a :: stk₀) (rt' : Option Sty) : DstChain rt' stk := by
+  match stk, h with
+  | [], h => exact h
+  | .internal .. :: _, _ => exact absurd rfl (hn _ _ _ _)
+  | .pending .. :: _, h => exact h
+
+theorem DstChain.recordEv {rt : Option Sty} {stk : List Lc.Frame} (h : DstChain rt stk) (ev : C.Event) :
+    DstChain rt (Lc.recordEv stk ev) := by
+  match stk, h with
+  | [], h => exact h
+  | .internal .. :: _, h => exact h
+  | .pending .. :: _, h => exact h
+
 section
 variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
 

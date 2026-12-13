@@ -126,7 +126,8 @@ full expression `e`, silently goes wrong, or catches up, to a memory
 equal to the target's but for `extDefs`, to `e₁` whose redex is the call's node: its operands are
 values, the callee's that of `f`, the arguments' those of `args` (of
 their lowered types: `AbiTyR`, `ArgFits`); the call's type lowers to
-`sig` (`sigOf?`, so its result type to `sig.ret`); and the expression
+`sig` (`sigOf?`, so its result type to `sig.ret`), which the result's
+destination has (`DstTy`); and the expression
 suspended at the call matches the code after the instruction. -/
 def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (K : Lc.Cont) (a' : Lc.Act) (m' : C.Mem)
@@ -139,7 +140,7 @@ def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSp
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
     Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
-    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty = some sig ∧
+    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty = some sig ∧ DstTy dst sig.ret ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧
     ∀ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'

@@ -73,7 +73,7 @@ matches the code still to run with that value in the call's
 destination. -/
 def ResumesInt (EM : EMatch) : Prop :=
   ∀ X e c k a dst code B a' fp e' v m, EM.susp X e c k a dst code B a' →
-    C.Plug e (.hole fp) (.val v fp.settle) e' → ¬ v.Indet → EM.cur X e' c k a m code B (a'.setDst dst v)
+    C.Plug e (.hole fp) (.val v fp.settle) e' → ¬ v.Indet → DstOK dst v → EM.cur X e' c k a m code B (a'.setDst dst v)
 
 theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
   cases v <;> simp_all [C.Passable, C.Val.Indet]
@@ -106,7 +106,7 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
     (hinv : Inv ps (.ret v k a stk m)) :
     Matched EM ps us E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
-  | ret hA hk hs hm =>
+  | ret hA hk hrv hs hdc hm =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hsusp⟩, hs₀⟩ := hs.internal
     by_cases hp : C.Passable m v
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1
@@ -114,7 +114,8 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
       have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX
-        (hres X e c k' a₀ dst _ _ a'' fp e' v _ hsusp hpl (passable_not_indet hp)) (Nat.le_refl _) hs₀ hfm, ?_⟩)⟩
+        (hres X e c k' a₀ dst _ _ a'' fp e' v _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv))
+        (Nat.le_refl _) hs₀ (hdc.2.setDst dst v) hfm, ?_⟩)⟩
       exact Inv.step hU hst hinv fun m₃ h₃ => by
           cases h₃; exact objPos_freeAll _ (ret_objPos hinv)
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
@@ -124,7 +125,7 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MS EM ps us i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m)) (hv : v.Indet) :
     Matched EM ps us E log (.ret v k a stk m) none .wrong := by
   cases hms with
-  | ret _ _ hs _ =>
+  | ret _ _ _ hs _ _ =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, -, -⟩ := hs.internal
     refine ⟨_, .retIndetUB ?_, .inl rfl⟩
     cases v <;> simp_all [C.Passable, C.Val.Indet]
@@ -136,14 +137,14 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃) :
     Matched EM ps us E log (.ret v k a stk m) (some (.retOut r)) (.wait (Lc.recordEv stk' (.retOut r)) m₃) := by
   cases hms with
-  | ret hA hk hs hm =>
+  | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
     have hr' : C.ToAbiRet (srcL ps) m a.fn.type.ret.ty v (m₁.withExt m.extDefs) r := by
       rw [hm.eq_withExt]; exact toAbiRet_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
-    refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (memEq_withExt _ _), ?_⟩)⟩
+    refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _) (memEq_withExt _ _), ?_⟩)⟩
     exact Inv.step hU hst hinv fun m₄ h₄ => by
       cases h₄
       exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
@@ -155,7 +156,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
     Matched EM ps us E log (.ret v k a stk m) none .wrong := by
   cases hms with
-  | ret hA hk hs hm =>
+  | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
     refine ⟨_, .retOutUB (hs.notInternal hn) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
