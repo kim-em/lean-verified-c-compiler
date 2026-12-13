@@ -1,0 +1,198 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimCallSig
+import VerifiedCC.Proof.Lower.InvStep
+
+/-!
+# Calls: what the step lemmas take of both sides
+
+* `valsOf_done`: evaluated operands are done (for `C.Step.callUB`);
+* `call_typed`: a call node of a C state with the invariants has the
+  typing facts of `Typed1` (`argList`, `funTypeOk`);
+* `typed1_funDefIn`: a definition of the units has those of
+  `Typed1.func`;
+* `entryIds_call`: the arguments of a call C can make are their own
+  values at the callee's entry (`EntryId`): they agree with the
+  parameters (`ArgsOK`) and fit their lowered types (`ArgFits`);
+* `toAbiList_lc`, `toAbiList_c`: the arguments of an external call
+  become the same ABI values in both;
+* `retTyR_of_sig`: the call's C result type lowers to its signature's;
+* `PreBlind`: an external contract's precondition does not see the
+  memory's `extDefs` (C's memory records the environment's definitions,
+  `Lc`'s does not). It holds by `rfl` once the contracts see the
+  environment's view of memory (`envView`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Frontend VerifiedCC.C.Mem
+
+theorem valsOf_done : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = some (vs, fps) → ∀ k ∈ kids, k.done.isSome
+  | [], _, _, _ => by simp
+  | .val v fp :: ks, vs, fps, h => by
+    simp only [C.valsOf, Option.map_eq_some_iff] at h
+    obtain ⟨⟨vs', fps'⟩, h', -⟩ := h
+    intro k hk
+    rcases List.mem_cons.1 hk with rfl | hk
+    · rfl
+    · exact valsOf_done h' k hk
+  | .src _ :: _, _, _, h | .loc _ _ :: _, _, _, h | .op .. :: _, _, _, h | .seqd .. :: _, _, _, h
+  | .hole _ :: _, _, _, h => by simp [C.valsOf] at h
+
+/-- A call node of a C state with the invariants has the typing facts of
+`Typed1`. -/
+theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids x e'}
+    (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') :
+    ∃ Y, Typed1.argList Y cargs.toList fty.params = true ∧ Typed1.funTypeOk fty = true := by
+  obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
+  obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
+  refine ⟨actY P a, ?_⟩
+  rcases hs with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+    exact ⟨h.2, h.1.1.1.2⟩
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- A definition of the units has the typing facts of `Typed1.func`. -/
+theorem typed1_funDefIn {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {sym : String} {d : FunctionDecl}
+    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P, ps[u]? = some P ∧ Typed1.func Target.x86_64_linux P d body = true := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact ⟨P, rfl, typed1_func (hT P (List.mem_of_getElem? hP)) hf hfb⟩
+
+theorem wrapS_fits {n : Nat} (hn : 1 ≤ n) {z : Int} (h : C.FitsSigned n z) : C.wrapS n z = z := by
+  unfold C.wrapS
+  rw [BitVec.toInt_ofInt]
+  obtain ⟨h1, h2⟩ := h
+  have := two_pow_pred hn
+  apply Int.bmod_eq_of_le <;> push_cast <;> omega
+
+/-- An `int` argument that fits is its own value at entry. -/
+theorem entryVal_int {z : Int} (h : C.FitsSigned 32 z) :
+    C.entryVal Target.x86_64_linux (.int .int) (.int .int) (.int z) = .int z := by
+  show C.Val.int (C.convInt _ .int z) = _
+  unfold C.convInt
+  rw [ite_eq_right (by decide : ¬ (IntKind.int = IntKind.bool)), ite_eq_left (show Target.x86_64_linux.isSigned .int = true from rfl), show Target.x86_64_linux.intWidth .int = 32 from rfl, wrapS_fits (by decide) h]
+
+/-- **The arguments of a call C can make** are their own values at the
+callee's entry. -/
+theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} :
+    ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
+      Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
+      Pw (ParamOK Target.x86_64_linux slotOf decls) params lps →
+      C.ArgsOK Target.x86_64_linux exc false cs (params.map (·.incoming.ty)) vs →
+      (∀ p ∈ params, (Slice1.QualType.slice? p.var.type).isSome) → Pw (EntryId Target.x86_64_linux) params vs
+  | [], _, _, _, _, _, _, _, hargs, _ => by
+    cases hargs with
+    | nil => exact .nil
+    | extra h => cases h
+  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps => by
+    simp only [List.map_cons] at hargs
+    cases hargs with
+    | @cons c cs _ _ v vs hc hargs' =>
+      cases hab with
+      | @cons _ t _ ts hab₁ hab' =>
+        cases hfit with
+        | cons hf hf' =>
+          cases hpar with
+          | cons hp hp' =>
+            refine .cons ?_ (entryIds_call hab' hf' hp' hargs' fun q hq => hps q (List.mem_cons_of_mem _ hq))
+            unfold EntryId
+            rw [hp.2.1]
+            obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p (List.mem_cons_self ..))
+            have hct := slice_ctype hτ
+            rcases ctype_slice hct with ⟨hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
+            · rw [hpi]
+              cases v with
+              | int z =>
+                apply entryVal_int
+                rw [hp.2.1, hpi] at hc
+                rcases hc with hc | ⟨-, hx | ⟨-, hx⟩⟩
+                · -- `c` is `int`, of lowered type `int 32`.
+                  have hcint : c = .int .int := by
+                    cases c with
+                    | int k => simp only [C.tyCompat] at hc; cases k <;> first | rfl | exact absurd hc (by decide)
+                    | _ => simp [C.tyCompat] at hc
+                  subst hcint
+                  have : t = .int .b32 true := by
+                    have := hab₁.1
+                    have h' : styOf? Target.x86_64_linux (.int .int) = some (.int .b32 true) := rfl
+                    rw [h'] at this; cases this; rfl
+                  subst this
+                  exact hf
+                · obtain ⟨k, k', x, hk, hu, hx, hr, hr'⟩ := hx
+                  cases hx
+                  rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩
+                  · cases hk; cases k <;> simp [C.corrUnsigned] at hu
+                  · cases hk
+                    obtain ⟨h1, h2⟩ := hr
+                    refine ⟨?_, ?_⟩
+                    · have : Target.x86_64_linux.intMin .int = -(2 ^ 31) := by decide
+                      simp only [this] at h1; simpa using h1
+                    · have : (Target.x86_64_linux.intMax .int : Int) = 2 ^ 31 - 1 := by decide
+                      simp only [this] at h2; simp; omega
+                · simp [C.charOrVoidPtr] at hx
+              | _ => rfl
+            · rw [hpi]; rfl
+
+theorem toAbiList_lc {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+      Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T m (cs.zip vs) m' as
+  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
+  | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
+  | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by
+    cases h with
+    | cons h1 h2 => exact .cons (toAbi_lc ht h1) (toAbiList_lc hts h2)
+
+theorem toAbiList_c {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+      C.ToAbiList T m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
+  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
+  | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
+  | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by
+    cases h with
+    | cons h1 h2 => exact .cons (toAbi_c ht h1) (toAbiList_c hts h2)
+
+/-- A slice type crosses the ABI boundary at its lowered type. -/
+theorem abiTyR_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
+    AbiTyR Target.x86_64_linux q.ty (sty τ) := by
+  refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
+  have := slice_ctype h
+  rw [hq] at this
+  simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at this
+  obtain ⟨σ, hσ, -⟩ := this
+  have := slice_ctype hσ
+  rw [hf] at this
+  simp [Slice1.CType.slice?] at this
+
+/-- The call's C result type lowers to its signature's. -/
+theorem retTyR_of_sig {fty : FunType} {sig : Sig} (hft : Typed1.funTypeOk fty = true)
+    (hsig : sigOf? Target.x86_64_linux fty = some sig) : RetTyR Target.x86_64_linux fty.ret sig.ret := by
+  obtain ⟨sig', h, hret⟩ := sigOf?_ok hft
+  rw [hsig] at h; cases h
+  have hr : (Slice1.QualType.slice? fty.ret).isSome ∨ Slice1.isVoidTy fty.ret = true := by
+    simp only [Typed1.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft; exact hft.2
+  rcases hr with hr | hr
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
+    exact .inr ⟨_, hret τ hτ, abiTyR_slice hτ⟩
+  · exact .inl ⟨void_of_isVoidTy hr, sigOf?_voidTy hsig (void_of_isVoidTy hr)⟩
+
+/-- **An external contract's precondition does not see `extDefs`.** -/
+def PreBlind (E : C.EnvSpec) : Prop :=
+  ∀ sym log vs (m : C.Mem) d, (E.contract sym).pre log vs (m.withExt d) ↔ (E.contract sym).pre log vs m
+
+end VerifiedCC.Proof.Lower
