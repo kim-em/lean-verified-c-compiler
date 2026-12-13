@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # bench/run.sh --cc <compiler> [compiler flags...] [options]
 #   Build, run and check every benchmark workload with one compiler and one

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Copyright (c) the lean-verified-c-compiler contributors
+-- Copyright (c) 2026 Lean FRO, LLC.
 --
 -- bench/lua/objects.lua: a Lua workload for bench/run.py, exercising
 -- metatables, method calls, closures, coroutines, floating point and a

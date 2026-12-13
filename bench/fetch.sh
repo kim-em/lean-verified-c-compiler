@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # bench/fetch.sh: fetch the third-party benchmark inputs recorded in
 # tests/MANIFEST into the ignored cache directory, at their pinned

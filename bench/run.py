@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # bench/run.py: build and run the benchmark suite with one compiler and one
 # set of flags, check every output, and write a machine-readable results

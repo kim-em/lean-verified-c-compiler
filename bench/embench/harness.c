@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) the lean-verified-c-compiler contributors
+ * Copyright (c) 2026 Lean FRO, LLC.
  *
  * bench/embench/harness.c: a hosted main program and support functions for
  * the selected Embench-IoT workloads. Original work; see support.h.

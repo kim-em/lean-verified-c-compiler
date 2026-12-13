@@ -448,7 +448,7 @@ def relation(ours, outside, cat):
 
 CHECK_MODULE = 'VerifiedCC.Spike.WitnessCheck'
 CHECK_HEAD = [r'/-',
-              r'Copyright \(c\) [0-9]{4} the lean-verified-c-compiler contributors\.',
+              r'Copyright \(c\) [0-9]{4} Lean FRO, LLC\.',
               r'Released under the Apache License 2\.0; see LICENSE and NOTICE\.',
               r'-/',
               r'import VerifiedCC\.Spike\.WitnessProbes']

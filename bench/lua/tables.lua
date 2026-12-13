@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Copyright (c) the lean-verified-c-compiler contributors
+-- Copyright (c) 2026 Lean FRO, LLC.
 --
 -- bench/lua/tables.lua: a Lua workload for bench/run.py, exercising the
 -- interpreter's table, integer, string and sort paths. Original work.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) the lean-verified-c-compiler contributors
+# Copyright (c) 2026 Lean FRO, LLC.
 #
 # tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).
 # Invoked by tests/run.sh; needs no network and no fetched input. The

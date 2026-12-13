@@ -292,7 +292,7 @@ cp "$probe" "$t/p91_def.c"
 echo 'p91_def  none  none  agree  1 | Specified(0)' > "$t/EXPECTED"
 echo 'import VerifiedCC.Spike.WitnessCheck' > "$t/Root.lean"
 head='/-
-Copyright (c) 2026 the lean-verified-c-compiler contributors.
+Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.WitnessProbes
