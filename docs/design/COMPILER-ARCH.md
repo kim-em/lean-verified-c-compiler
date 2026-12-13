@@ -771,6 +771,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (`Stmt.check`), and linearisation and selection keeping the
     terminators' types (lane C2's `ProgOk.rets`); not provable on this
     branch until `Mx` and the lowering are merged.
+  - Where the owed chain fields can be proved: `prog_ok`, `syms_unique`,
+    `layout_wf` and `RetW` are about predicates that lanes C and E
+    define (`Bridge.ProgOk`, `Bridge.FuncSymsUnique`, `FlatLayout.WF`,
+    `Emit.layout`, lane E's `RetW`), applied to lanes A and B's `lower`
+    and `linearise`. On lane G's branch these are placeholders (`lower`
+    always fails, `linearise` drops the functions), so the fields could
+    only be "proved" vacuously, which proves nothing about the real
+    passes. They are proved at integration, once those branches are
+    merged and ported to main: `prog_ok` from `Lc.Ok` through
+    `Linearise.ok` and the lowering's types; `syms_unique` from
+    `C.Linked.WF.oneDef` and `Typed1`, with `localLabel` keeping static
+    symbols apart; `layout_wf` from lane E's layout facts; `RetW` from
+    `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets`.
   - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
     asm library's checker accepts emission's fragment; owed upstream,
     kim-em/lean-verified-asm#14) and `NamesOk'` of the selected unit:
