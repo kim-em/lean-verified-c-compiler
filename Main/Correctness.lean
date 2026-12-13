@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.Open
 import VerifiedCC.C.Closed
+import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Proof.Progress.Scope
 
 /-!
 # The main theorems: their statements
@@ -38,11 +40,16 @@ components `foreign` (GCC output, the C library, the startup files) into
 `L` (`Link.link`, which checks symbol resolution and the unit tags'
 distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded` and
-the boundary's addresses). Then some startup memory `m₀` of the source
-units exists (`C.InitMem`) from which every behaviour of the machine
-(`Open.lts`, the C semantics' events) is permitted by a behaviour of the
-linked C units (`C.openLTS`) in every environment that keeps the
-contracts `E` (`Sem.Refines`, `Sem.Beh.Improves`): it is one of them, or
+the boundary's addresses). Then some initial state `c₀` of the open
+semantics of the source units exists (`C.openInit`: a startup memory
+`m₀`, `C.InitMem`, with the environment in control and the empty trace,
+or undefined behaviour from startup if a static initialiser is undefined,
+`C.StartupOK`) from which every behaviour of the machine (`Open.lts`, the
+C semantics' events) is permitted by a behaviour of the linked C units
+(`C.openLTS`, whose states carry the trace so far, which the contracts
+see; the target checks no contract and has none) in every environment
+that keeps the contracts `E` (`Sem.Refines`, `Sem.Beh.Improves`): it is
+one of them, or
 it extends a trace prefix after which some source execution reaches
 undefined behaviour or the environment breaks its contract, or it is a
 stack-exhaustion fault after a prefix of a source trace. Calls between
@@ -51,6 +58,16 @@ components are the environment: their conformance to the calling
 convention is the target lifting's (trusted), their behaviour is `E`.
 If some source execution reaches undefined behaviour with an empty trace,
 the guarantee is vacuous for that environment (PLAN.md).
+
+## The intake predicate
+
+Theorem 2' is stated for units that pass the intake check (`Intake`): the
+first slice (`Slice1.InSlice1`, which `lower` decides, rejecting the unit
+otherwise) and the facts `Frontend.Typed1` and `Proof.Progress.Scoped1`,
+which the frontend's elaboration guarantees and the pipeline checks after
+lowering (`Compile.checkLowered`, an internal error if they fail). Lane A
+proves progress of the source (`C.progress1_units`) under `Typed1` and
+`Scoped1`.
 -/
 
 namespace VerifiedCC.Main
@@ -67,6 +84,11 @@ emission gives them (unit-qualified for internal linkage,
 `Open.localLabel`). -/
 def ifaceOf (units : List (Opts × Ast.Program)) : Open.Iface :=
   Open.ifaceOf (srcOf units) (units.map (·.1.unitTag))
+
+/-- **The intake predicate** of a unit: the first slice, with the typing
+and scoping facts `Typed1` and `Scoped1` (see the module documentation). -/
+def Intake (p : Ast.Program) : Prop :=
+  Frontend.Slice1.InSlice1 p ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p
 
 /-- **The link of compiled units.** Every unit compiles by `compile`
 (the statements below pass `compileUnit`); the objects, the `i`-th
@@ -87,9 +109,12 @@ totality premises `Accepted` compiles to the asm library's checked
 program (`X64.Obj`, whose `checked` field is the checker's acceptance).
 The premises are the frontend's `WellTyped` and the named source
 predicates `Slice1.InSlice1` and `Bounds1` (COMPILER-ARCH.md, section 4);
-`WellTyped` (lean-c-frontend milestones 5 and 6) and `Bounds1` (lane A)
-do not exist yet, so the statement takes the predicate as a parameter,
-and the theorem will be stated for their conjunction. -/
+`WellTyped` (lean-c-frontend milestones 5 and 6) does not exist yet, so
+the statement takes the predicate as a parameter, and the theorem will be
+stated for the conjunction. The pipeline's checks between passes
+(`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`) are internal
+errors, so totality owes them: `WellTyped` is to imply `Typed1` and
+`Scoped1` (`Main.total_of_passes`). -/
 def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
   ∀ (o : Opts) (p : Ast.Program), Accepted p → ∃ obj, compileUnit o p = .ok obj
 
@@ -100,11 +125,11 @@ def RefinesStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
-      Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) (.wait [] m₀)
+    ∃ c₀, C.openInit (srcOf units) c₀ ∧
+      Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) c₀
 
 /-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
-premises of Theorem 2, for units of the first slice, every machine
+premises of Theorem 2, for units that pass the intake check (`Intake`), every machine
 behaviour is permitted by a source behaviour that is not stuck: a stuck
 machine (a failed state `failHw` or `unsupported`, or no step) is
 possible only after a trace prefix at which the source reaches undefined
@@ -113,13 +138,13 @@ def NoStuckStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    (∀ u ∈ units, Frontend.Slice1.InSlice1 u.2) →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+    (∀ u ∈ units, Intake u.2) →
+    ∃ c₀, C.openInit (srcOf units) c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf units) E) (.wait [] m₀) bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+        ∃ bs, Behaves (C.openLTS (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The safe-program corollary, its statement.** Under the premises of
-Theorem 2, if no source execution from any startup memory reaches
+Theorem 2, if no source execution from any initial state reaches
 undefined behaviour (`Sem.Safe`), every machine behaviour is a source
 behaviour, or extends a trace prefix after which the environment broke
 its contract, or is a stack-exhaustion fault after a source trace
@@ -128,10 +153,10 @@ def SafeStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    (∀ m₀, C.InitMem (srcOf units) m₀ → Safe (C.openLTS (srcOf units) E) (.wait [] m₀)) →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+    (∀ c₀, C.openInit (srcOf units) c₀ → Safe (C.openLTS (srcOf units) E) c₀) →
+    ∃ c₀, C.openInit (srcOf units) c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf units) E) (.wait [] m₀) bs ∧
+        ∃ bs, Behaves (C.openLTS (srcOf units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
 
 end VerifiedCC.Main

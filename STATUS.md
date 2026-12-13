@@ -47,14 +47,18 @@ not.
   semantics' events (`VerifiedCC/Target/Open.lean`, `Open.lts`,
   `Open.closedLTS`; docs/TARGET-SEMANTICS.md, *The open semantics with
   the C events*): ABI-width values, `void` results, the environment's
-  allocations and frees, `exit`/`abort`, calls in by address with a
-  return address per call; definitions and tests only.
+  allocations and frees and observable I/O, `exit`/`abort` with their
+  operations, `envStep`, calls in by address with a return address per
+  call, the boot of `int main(void)`; definitions and tests only.
 - *(milestone 3, in progress)* The statements of the main theorems
   (`Main/Correctness.lean`: `TotalStatement`, `RefinesStatement`,
   `NoStuckStatement`, `SafeStatement`) and their composition from the
   lanes' lemmas (`Main/Compose.lean`: `Chain.refines`, `Chain.noStuck`,
-  `total_of_passes`, `safe_of_refines`); the failure census
-  `docs/COMPLETENESS.md`. Not proved: the per-pass lemmas are the lanes'.
+  `total_of_passes`, `safe_of_refines`, `ProgressStatement.of_units`);
+  the pipeline's checks between passes (`Compile.checkLowered`); the
+  failure census `docs/COMPLETENESS.md`. Not proved: the per-pass lemmas
+  are the lanes', and the open premises of the composition are in
+  COMPILER-ARCH.md, *Open points*.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
   on the main theorems (`scripts/check-axioms.sh`, list in
   `scripts/main-theorems.txt`), independent kernel checks

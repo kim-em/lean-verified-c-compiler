@@ -26,17 +26,22 @@ Every error of `compileUnit` is a `CompileError`
 No other failure is representable (COMPILER-ARCH.md, decision D5):
 `linearise` and `select` are total functions with no error type, and the
 `Backend` interface (`Backend/Target.lean`) gives only `emit` an error
-branch.
+branch; between the passes, the pipeline's decidable checks (rows 6 to
+8) are internal errors, so that correctness may assume what they check
+and totality owes it.
 
 ## Branches
 
 | # | Where | Branch | Kind | Discharged by |
 |---|---|---|---|---|
 | 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice1.check p)` when the check finds a reason | documented rejection | the premise `Slice1.InSlice1 p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice1.lean` documents every reason) |
-| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (lane A, `Frontend/Bounds1.lean`, not written yet) |
+| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (lane A, `Frontend/Bounds1.lean`; the check in `lower` comes with lane A's lowering) |
 | 3 | `Compile/Lower.lean`, `lower` | `.internal "lower"` | **placeholder** (lane A) | removed when the lowering lands; `Lower.total` then shows the success of `lower` on accepted units |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` | **placeholder** (lane E) | removed when emission lands |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
+| 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise: `WellTyped` is to imply both (`total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed1`) |
+| 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
+| 8 | `Compile/Pipeline.lean`, `compileWith` | **hook**: `ShapeExtra` (lane D) of the linearised unit, not checked yet | to be proved unreachable | linearisation's and selection's totality (lane B, lane D) once the check is added |
 
 The source predicates of the totality premise (`Accepted`) are the
 frontend's `WellTyped` (lean-c-frontend milestones 5 and 6), `InSlice1`

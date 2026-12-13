@@ -383,7 +383,19 @@ under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
 addresses); `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
-parameter of `TotalStatement` until `WellTyped` and `Bounds1` exist. The
+parameter of `TotalStatement` until `WellTyped` exists. The source's
+initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf units) c₀ ∧
+…`): the open C semantics' states carry the trace so far (`State × List
+Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
+whose static initialisers are undefined (`¬ C.StartupOK`) starts in
+undefined behaviour; the target keeps no trace. Theorem 2' assumes the
+intake predicate `Main.Intake` of each unit (`Slice1.InSlice1 ∧
+Frontend.Typed1 ∧ Proof.Progress.Scoped1`), under which lane A proves
+progress (`C.progress1_units`); the safe-program corollary assumes `Safe`
+from every initial state of `C.openInit`. The pipeline checks between
+passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`; a hook for
+lane D's `ShapeExtra`), internal errors that correctness assumes and
+totality owes (`total_of_passes`, docs/COMPLETENESS.md rows 6 to 8). The
 whole-program corollary is not stated yet: see *Open points*.
 
 In `Main/Correctness.lean` (lane G), stated over the trusted definitions
@@ -680,4 +692,50 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   closed source that keeps `envBad`; lane G states it once that is
   decided.
 * `Bounds1` is the only new source predicate; any further one needs a
-  stated reason here and in `docs/COMPLETENESS.md`.
+  stated reason here and in `docs/COMPLETENESS.md`. (`Typed1` and
+  `Scoped1` are not totality premises: they are facts of the frontend's
+  output, checked by the pipeline, which `WellTyped` is to imply.)
+* The closed corollary must assume that the units define `int main(void)`
+  with external linkage (the closed C semantics boots only that form,
+  `C.MainDef`; otherwise it has no boot step), as the closed target does
+  (`Open.CStep.boot` boots only `Open.mainEntry`, at the label `main`).
+* **Premises of the composition still open** (`Main/Compose.lean`,
+  fields of `Chain` besides the lanes' lemmas):
+  - `Bridge.Correct` (lane C2, `Bridge/Correct.lean` at fcebfd6) takes
+    `ProgOk gs`, `FuncNamesUnique gs` and `FreshAllocs' gs E m₀` of the
+    linearised units `gs`. `ProgOk` (`Cfg.Ok`, positive slot sizes, typed
+    calls and returns) is owed from `Lc.Ok` and the lowering's types
+    through `Linearise.ok` (field `prog_ok`). `FuncNamesUnique` is owed
+    from `C.Linked.WF` and `Typed1`'s distinct symbols (field
+    `names_unique`; lane C or G): note that it asks for distinct C names
+    across units, which two static functions of the same name in two
+    units break, so either the lemma assumes that or the bridge must use
+    the unit-qualified names. `FreshAllocs'` is an invariant of
+    linearised programs (field `fresh_allocs`; a lane B follow-up).
+    `PtrToIntSafe` is no longer a premise: the pointer-to-integer rule
+    (`InstrStep.ptrToInt`) asks that every address the conversion may
+    give be representable.
+  - Lane C2's step obligation also has two semantic gaps as premises
+    (`Bridge/Inv.lean`, *Open semantic gaps*): `EnvAllocOwnedBad` (the C
+    semantics allows an environment allocation over the units' memory
+    when some placement avoids it) and `IdleAllowed E` (every contract
+    lets the environment diverge). The second is about the target
+    lifting too: `Open.Step.envIdle` lets the environment idle during
+    every external call, while `C.Step.envIdle` needs the contract's
+    `diverge`. A target that idles where the contract forbids it has no
+    source counterpart, and the C semantics has no `envBad` for it, so
+    Theorem 2 is false for such `E` as stated. To decide: an `envBad`
+    for forbidden divergence in the C semantics, or the premise
+    `IdleAllowed E` in the statements.
+  - `Select.correct` (lane D) needs `ShapeExtra` of the linearised units
+    (field `sel_ok`): **hook** in `Compile.compileWith`, until lane D's
+    check (m3-laneD2) is available.
+* The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
+  m3-laneC2) are against the C semantics before PR 10's third review:
+  the open state without the trace, contracts without the log. They do
+  not build on m3-slice c38c71f (`IR/Cfg/Sem.lean`: `Contract.allowed`
+  now takes the log), so lane G2 has not merged them; it carries lane
+  A's definitions that the statements and the pipeline use (`Typed1`,
+  `Bounds1`, `Scoped1`, `Lc.Ok`) verbatim. Each lane's lemma is to be
+  restated with the trace (for example `Main.Progress1Units`, the shape
+  of `C.progress1_units` from `(.wait [] m₀, [])`).
