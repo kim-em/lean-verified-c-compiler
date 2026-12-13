@@ -144,6 +144,21 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   checks that such an image is not loaded (and that `offStack` held
   there, and `retOut` stepped). For a compiled unit the stubs are in the
   code, so `boundary_of_compile` no longer takes `hsep`.
+- **Executable extent** (`extent`): the executable's start address is at
+  least `codeLo`, and the start address plus the sum of its directives'
+  sizes is at most `codeHi` (so, with `codeHi < 2^64`, no directive's
+  address wraps). Twenty-fourth review: without it an oversized
+  directive could wrap a later instruction round the address space onto
+  an external's stub; Kraken's `directivesAtAddress` returns only the
+  first group of directives at an address (the label and the stub), so
+  `Boundary.stub` held and the wrapped instruction was invisible to it.
+  `wrapStub_not_loaded` (`Spike/TargetTests.lean`) checks that such an
+  image is not loaded (while its boundary holds), and `wrapNop_not_loaded`
+  that the eleventh review's `wrapImage`, whose one directive claims
+  `2^64` bytes, is no longer loaded either (`Fetch` still refuses that
+  directive, `wrapNop_no_step`). For a compiled unit the extent is the
+  code range `compile_correct` takes (`extent_of_compile`,
+  `Spike/CodegenProof/Compile.lean`).
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -210,7 +225,8 @@ Steps:
   `compile_correct`). (Eleventh spike review: `exec` and `guard` required
   only a sized directive, and the wrapped NOP satisfied `Loaded` and
   stepped to itself; `wrapNop_no_step` in `Spike/TargetTests.lean` checks
-  that it now has no step. Twelfth review: `Fetch` asked for some sized
+  that it now has no step; since the twenty-fourth review `Loaded.extent`
+  also excludes the image, `wrapNop_not_loaded`. Twelfth review: `Fetch` asked for some sized
   directive at `pc`, not that the instructions there be sized, and a
   zero-size jump before a one-byte NOP satisfied `Loaded` and stepped to
   itself; `jmp0_no_step` checks that it now has no step. Compiled images
@@ -350,11 +366,24 @@ Steps:
 - **hwFault.** At a `pc` as for **exec**, a fault outcome `f` that is not
   a permitted guard fault (not `GuardFault I m f ∧ StackFaultAt I pc r f`)
   steps silently to `failHw s f`: a divide error, a general-protection or
-  alignment fault, a refused fetch, a refused access outside the guard or
-  not by a stack access. The step is silent, so the trace is the one at
+  alignment fault, a refused access outside the guard or not by a stack
+  access. The step is silent, so the trace is the one at
   `run s ctl`, and `failHw` has no step and is not final: the execution is
   `stuck`, as it was when the machine had no step here, but the reason is
   recorded in the state, and it is never `fault` (`divZero_failHw`).
+  A refused fetch is not among these outcomes (twenty-fourth review).
+  `hwFault`, like **exec**, requires `Fetch`, which puts every directive
+  at `pc` inside the code `[codeLo, codeHi)` without wrapping, so
+  `Image.canExec` grants each of their fetches and Kraken's step never
+  yields the `noExec` fault there. At a `pc` that is not intercepted and
+  whose directives are not all inside the code (a jump to mapped data,
+  say), `Fetch` fails and no rule applies: the machine is stuck where it
+  is, with no `failHw` step and no reason recorded. The `noExec` outcome
+  belongs to the standalone lifting `Out` alone: under a permission that
+  refuses a fetch, an execute check has only that outcome
+  (`exec_refused`), as a read or write permission denial has only
+  `noRead` or `noWrite`; those two do reach `hwFault` (or `guard`),
+  since `Fetch` constrains only the fetch.
 - **unimpl.** At a `pc` as for **exec**, an `unimplemented msg` outcome
   steps silently to `unsupported s msg`, a failed state apart from
   `failHw` (`unimpl_unsupported`). By inspection of Kraken, no

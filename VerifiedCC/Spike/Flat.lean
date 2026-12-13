@@ -203,11 +203,15 @@ variable (fm : FloatModel) (P : Prog) (L : Layout)
 
 /-- The environment breaks its contract at a wait state with call stack
 `stk`, memory `m` and stack pointer `sp`. Its use of the free stack comes
-first (`EnvMem`), then its accesses. -/
+first (`EnvMem`), then its accesses. As in the source (`EnvViolation`;
+twenty-fourth review), a return is a violation only from a pending
+external call, and a call in only outside an internal call. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : Event → Prop
-  | .extRet _ acc => ∃ mh, EnvMem L.stackLo sp m mh ∧ EnvBadAccess (StackReserved stk sp) mh acc
-  | .callIn f args acc => (∃ mh, EnvMem L.stackLo sp m mh ∧ EnvBadAccess (StackReserved stk sp) mh acc) ∨
-      ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
+  | .extRet _ acc => (∃ x k env stk', stk = .pending x k env :: stk') ∧
+      ∃ mh, EnvMem L.stackLo sp m mh ∧ EnvBadAccess (StackReserved stk sp) mh acc
+  | .callIn f args acc => (∀ x k env stk', stk ≠ .internal x k env :: stk') ∧
+      ((∃ mh, EnvMem L.stackLo sp m mh ∧ EnvBadAccess (StackReserved stk sp) mh acc) ∨
+        ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length))
   | _ => False
 
 inductive Step : FState → Option Event → FState → Prop

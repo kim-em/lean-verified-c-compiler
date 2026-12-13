@@ -265,10 +265,16 @@ impossible for the source: there is no step for it, neither `extRet` nor
 an object whose pointer the environment has just read cannot use the
 violation to excuse the rest of the target's trace. Calling a non-exported
 function, or with the wrong arity, depends on the event alone and is a
-violation whatever the response read. The flat machine's reserved-byte
+violation whatever the response read. An event is a violation only
+where the environment may make it at all (twenty-fourth review): a
+return (`extRet`) only to a pending external call, as `Step.extRet`
+requires, and a call in (`callIn`) only when the unit is not inside an
+internal call, as `Step.callIn` requires; so an unsolicited return, from
+the quiescent state say, has no step whatever its accesses
+(`unsolicited_extRet_no_step`). The flat machine's reserved-byte
 violations (`Flat.EnvBadAccess`) are ordered the same way: the first
 access to a reserved byte, after reads that saw the mapped bytes and
-writes to mapped bytes.
+writes to mapped bytes; `Flat.EnvWrong` has the same prerequisites.
 
 *Reads choose addresses* (`Mem.ReadOK`). The environment reads a byte as
 the unit's character reads do (`ExposeFrags`): a fragment of a live
@@ -573,7 +579,11 @@ recursion on the number of unshared blocks). Every other rule has a UB
 counterpart that holds when it does not apply (`progress`). States where
 the environment has control always have a step: the environment may break
 its contract (a call of an unexported function, or with the wrong arity,
-is `Step.envBad`), and a pending external call may return. The only stuck
+is `Step.envBad`), and a pending external call may return. Since the
+twenty-fourth review a call in is a violation only outside an internal
+call, so the invariant `SInv` of a `wait` state also says the unit is not
+inside one (every `wait` state is reached by `ext`, which pushes a
+pending frame, or by `retOut`, which requires it). The only stuck
 source construct found was a `scope` of size zero, now UB.
 
 ### Finite stack
@@ -1183,3 +1193,46 @@ Twenty-third review of the spike, semantics:
   first disjunct `frameBase sp ≤ a ∧ a < sp`, was `sp - 16 ≤ a ∧ a < sp`);
   `Flat.envTop` (`.pending .. :: _, sp => frameBase sp`, was `sp - 16`);
   `Flat.frameBase` moved before `StackReserved`, unchanged.
+
+Twenty-fourth review of the spike, semantics:
+
+* `Loaded` checked the declared code range but not that the
+  executable's directives, laid out from its start address, fit inside
+  it: an oversized directive could wrap a later instruction round the
+  address space onto an external's stub, and Kraken's
+  `directivesAtAddress` returns only the first group of directives at an
+  address, so `Boundary.stub` did not see it. Decision: `Loaded.extent`,
+  the start address plus the sum of the directives' sizes is at most
+  `codeHi` (and the start at least `codeLo`; with `codeHi < 2 ^ 64` it
+  does not wrap). For a compiled image it follows from the code range
+  `compile_correct` already takes (`extent_of_compile`,
+  `Spike/CodegenProof/Compile.lean`). `wrapImage` (eleventh review) is no
+  longer loaded (`wrapNop_not_loaded`); `Fetch` still refuses its
+  directive. Test `wrapStub_not_loaded`; mutation `tgt-loaded-extent`.
+* `EnvViolation` ignored the call stack, so `Step.envBad` could take an
+  `extRet` with an access outside shared memory from the quiescent state,
+  where the same return without accesses has no step. Decision: an
+  `extRet` violation requires a pending external call (as `Step.extRet`),
+  and a `callIn` violation requires that the unit not be inside an
+  internal call (as `Step.callIn`); `Flat.EnvWrong` likewise. `retOut`
+  and `extCall` are the unit's events and are never violations. The
+  bridge (`step_wait`), the constant-propagation proof
+  (`envViolation_transf`, now given the related stacks) and the codegen
+  proof carry the prerequisites over; `progress` uses the strengthened
+  `SInv`. No verdict changed (`scripts/cerberus-witness.sh`). Tests
+  `unsolicited_extRet_no_step`, `pending_extRet_bad`,
+  `callIn_internal_no_step`; mutations `src-envbad-extret`,
+  `src-envbad-callin`.
+* `docs/TARGET-SEMANTICS.md` listed a refused fetch among the `failHw`
+  outcomes; `hwFault` requires `Fetch`, under which every fetch at `pc` is
+  granted, and at a non-intercepted `pc` outside the code the machine is
+  stuck with no `failHw` step. Fixed there and in `docs/TRUST.md`.
+* Definition changes (human review): `Loaded` gains `extent :
+  I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
+  I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤
+  I.codeHi`; `EnvViolation` (`.extRet _ acc => (∃ x k env stk', stk =
+  .pending x k env :: stk') ∧ Mem.EnvBadAccess m acc`, was
+  `Mem.EnvBadAccess m acc`; `.callIn f args acc => (∀ x k env stk', stk ≠
+  .internal x k env :: stk') ∧ (…)`, was `…`); `Flat.EnvWrong` the same
+  prerequisites on `FFrame`; `SInv` of `.wait stk m` gains `∀ x k env
+  stk', stk ≠ .internal x k env :: stk'`.

@@ -257,6 +257,18 @@ theorem StackRel.noInt' {stk' stk} (h : StackRel fm stk' stk) :
     · intro h; exact (h _ _ _ _ rfl).elim
     · simp
 
+theorem StackRel.pend {stk' stk} (h : StackRel fm stk' stk) :
+    (∃ x k env s, stk' = .pending x k env :: s) → (∃ x k env s, stk = .pending x k env :: s) := by
+  rintro ⟨x, k, env, s, rfl⟩
+  cases h with
+  | cons hf _ => cases hf; exact ⟨_, _, _, _, rfl⟩
+
+theorem StackRel.pend' {stk' stk} (h : StackRel fm stk' stk) :
+    (∃ x k env s, stk = .pending x k env :: s) → (∃ x k env s, stk' = .pending x k env :: s) := by
+  rintro ⟨x, k, env, s, rfl⟩
+  cases h with
+  | cons hf _ => cases hf; exact ⟨_, _, _, _, rfl⟩
+
 theorem StackRel.isInt {stk' stk} (h : StackRel fm stk' stk) :
     (∃ x k env s, stk' = .internal x k env :: s) → (∃ x k env s, stk = .internal x k env :: s) := by
   rintro ⟨x, k, env, s, rfl⟩
@@ -293,22 +305,26 @@ theorem findFunc_transf (fm : FloatModel) (P : Prog) (f : String) :
     cases h : f == n <;> simp [List.lookup, h, ih]
 
 theorem envViolation_transf {fm : FloatModel} {P : Prog} {stk' stk : List Frame} {m : Mem} {e : Event}
-    (h : EnvViolation (transfProg fm P) stk' m e) : EnvViolation P stk m e := by
+    (hS : StackRel fm stk' stk) (h : EnvViolation (transfProg fm P) stk' m e) : EnvViolation P stk m e := by
   cases e with
   | extCall | retOut => exact h.elim
-  | extRet => exact h
+  | extRet => exact ⟨hS.pend h.1, h.2⟩
   | callIn f args acc =>
+    obtain ⟨hni, h⟩ := h
+    refine ⟨hS.noInt hni, ?_⟩
     rcases h with h | h
     · exact Or.inl h
     · refine Or.inr fun fn hfn => h (transfFunc fm fn) ?_
       rw [findFunc_transf, hfn]; rfl
 
 theorem envViolation_transf' {fm : FloatModel} {P : Prog} {stk' stk : List Frame} {m : Mem} {e : Event}
-    (h : EnvViolation P stk m e) : EnvViolation (transfProg fm P) stk' m e := by
+    (hS : StackRel fm stk' stk) (h : EnvViolation P stk m e) : EnvViolation (transfProg fm P) stk' m e := by
   cases e with
   | extCall | retOut => exact h.elim
-  | extRet => exact h
+  | extRet => exact ⟨hS.pend' h.1, h.2⟩
   | callIn f args acc =>
+    obtain ⟨hni, h⟩ := h
+    refine ⟨hS.noInt' hni, ?_⟩
     rcases h with h | h
     · exact Or.inl h
     · refine Or.inr fun fn hfn => ?_
@@ -345,7 +361,7 @@ theorem step_sim {t s : State} {l : Option Event} {t' : State} (hR : StateRel fm
       obtain ⟨fn, hfn, rfl⟩ := Option.map_eq_some_iff.1 hf
       exact ⟨_, .run (ae := AEnv.top) (s := fn.body) (Agree.top _) .stop hS,
         .callIn (hS.noInt hni) hfn hexp hlen hr⟩
-    | envBad hv => exact ⟨_, .envWrong, .envBad (envViolation_transf hv)⟩
+    | envBad hv => exact ⟨_, .envWrong, .envBad (envViolation_transf hS hv)⟩
   | ret hS =>
     cases hst with
     | retInternal =>
@@ -553,7 +569,7 @@ theorem fwd_step {t s : State} {l : Option Event} {s' : State} (hR : StateRel fm
     | @callIn _ _ f _ _ fn _ hni hf hexp hlen hr =>
       refine ⟨_, _, Step.callIn (f := f) (fn := transfFunc fm fn) (hS.noInt' hni) ?_ hexp hlen hr⟩
       rw [findFunc_transf, hf]; rfl
-    | envBad hv => exact ⟨_, _, .envBad (envViolation_transf' hv)⟩
+    | envBad hv => exact ⟨_, _, .envBad (envViolation_transf' hS hv)⟩
   | ret hS =>
     cases hst with
     | retInternal =>

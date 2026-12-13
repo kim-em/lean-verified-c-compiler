@@ -297,7 +297,7 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   by_cases hT : Flat.EnvTouches (Flat.StackReserved (.pending x k env :: stk') sp) acc
   · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
       plus_ev (Flat.Step.envWrong (e := .extRet v acc)
-        (by show ∃ _, _; rw [hS.stackLo]; exact env_flat_bad hmem hEnv (by omega) waitRes_sub hT))⟩
+        ⟨⟨_, _, _, _, rfl⟩, by show ∃ _, _; rw [hS.stackLo]; exact env_flat_bad hmem hEnv (by omega) waitRes_sub hT⟩)⟩
   have hR : ∀ a, (Flat.StackReserved (.pending x k env :: stk') sp a ∨ WaitSlot I (.pending x k env :: stk') sp a) →
       ¬ Flat.RunReserved k stk' a → ¬ (I.stackLo ≤ a ∧ a < sp) → byte m.data.dmem a = none := by
     intro a hRa hR'a hout
@@ -375,11 +375,11 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
   by_cases hT : Flat.EnvTouches (Flat.StackReserved stk sp) acc
   · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
       plus_ev (Flat.Step.envWrong (e := .callIn f args acc)
-        (Or.inl (by rw [hS.stackLo]; exact env_flat_bad hmem hEnv hbsp waitRes_sub hT)))⟩
+        ⟨hni, Or.inl (by rw [hS.stackLo]; exact env_flat_bad hmem hEnv hbsp waitRes_sub hT)⟩)⟩
   obtain ⟨fn, hfn, hfex⟩ := (hS.exported f).mp hexp
   by_cases hlen' : args.length ≠ fn.params.length
   · refine ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
-      plus_ev (Flat.Step.envWrong (e := .callIn f args acc) (Or.inr fun fn' hf' ⟨_, hl⟩ => hlen' ?_))⟩
+      plus_ev (Flat.Step.envWrong (e := .callIn f args acc) ⟨hni, Or.inr fun fn' hf' ⟨_, hl⟩ => hlen' ?_⟩)⟩
     have : some fn = some fn' := hfn.symm.trans hf'
     cases this; exact hl
   have hlen : args.length = fn.params.length := by omega
@@ -696,6 +696,11 @@ theorem tiny_exp : ∀ f, tinyImage.exported f ↔ ∃ fn, tinyProg.funcs.lookup
     have : (f == "main") = false := by simpa using hf
     rw [this] at h; cases h
 
+theorem tiny_code : tinyImage.codeLo ≤ tinyLayout.start.toBitVec.toNat ∧
+    tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ tinyImage.codeHi := by
+  have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
+  rw [tinyLayout_start]; simp only [tinyImage]; omega
+
 /-- The loader assumption holds for `tinyState`. -/
 theorem tiny_loaded : Loaded tinyImage tinyState := by
   have hb := byte_stackMem (lo := 0x11000) (n := 0xF000) (by decide)
@@ -709,18 +714,14 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
     boundary_of_compile (l := tinyLayout) tiny_ok rfl tiny_ext tiny_exp rfl
       ⟨by rw [tinyLayout_start]; simp only [tinyImage]; omega, by
         have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩⟩
+        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩,
+    extent_of_compile (l := tinyLayout) rfl tiny_code⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega
   · omega
   · have := hb a; rw [decide_eq_true (by omega)] at this; exact this
   · omega
-
-theorem tiny_code : tinyImage.codeLo ≤ tinyLayout.start.toBitVec.toNat ∧
-    tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ tinyImage.codeHi := by
-  have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-  rw [tinyLayout_start]; simp only [tinyImage]; omega
 
 theorem tiny_guard : tinyImage.guardLo + guardSize ≤ tinyImage.stackLo := by
   simp only [tinyImage, guardSize]; omega

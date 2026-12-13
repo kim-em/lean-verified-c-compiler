@@ -423,11 +423,16 @@ def MemOpUndefined : Stmt → Locals → Mem → Prop
 /-- The environment broke its contract: its accesses do (`Mem.EnvBadAccess`),
 or it calls a function that is not exported, or with the wrong arity (this
 depends on the event alone, so it is a violation whatever the response
-read). -/
+read). An event is a violation only where the environment may make it at
+all, as for the steps that accept it (twenty-fourth review): a return
+(`extRet`) only from a pending external call, as `Step.extRet`, and a call
+in (`callIn`) only where the unit is not inside an internal call, as
+`Step.callIn`. So an unsolicited return, from the quiescent state say, has
+no step whatever its accesses. -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet _ acc => Mem.EnvBadAccess m acc
-  | .callIn f args acc => Mem.EnvBadAccess m acc ∨
-      ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length)
+  | .extRet _ acc => (∃ x k env stk', stk = .pending x k env :: stk') ∧ Mem.EnvBadAccess m acc
+  | .callIn f args acc => (∀ x k env stk', stk ≠ .internal x k env :: stk') ∧ (Mem.EnvBadAccess m acc ∨
+      ∀ fn, findFunc P f = some fn → ¬ (fn.exported ∧ args.length = fn.params.length))
   | _ => False
 
 

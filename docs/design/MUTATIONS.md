@@ -642,3 +642,26 @@ by `extGuard_not_boundary`.
 |---|---|---|---|---|
 | `tgt-callin-slot` | X64 | `bound`: inside an external call the environment's stack stops below the call's return slot, so a callback whose return address is pushed into the slot the callee popped has no `callIn` step (the semantics before review 23) | TargetTests `callIn_vacated_slot` | CodegenProof (`step_callIn`) |
 | `tgt-bnd-incode` | X64 | `Boundary.inCode`: an intercepted address need only lie outside the guard and the stack, so an image whose `envRet` is at `0x30000`, in data outside the code, is loaded and `retOut` returns from data (the semantics before review 23) | TargetTests `envData_not_boundary` | CodegenProof/Compile |
+
+Twenty-fourth review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 80/80 killed, about 150 s; `--full` on the new ones: 3/3, 52 s). The
+review found that `Loaded` did not require the executable's directives
+to fit inside the code without wrapping, so a later instruction could
+wrap onto an external's stub unseen by `Boundary.stub`, and that
+`EnvViolation` ignored the call stack, so an unsolicited `extRet` with a
+bad access stepped to `envWrong` from the quiescent state. Each mutation
+keeps the arity: `tgt-loaded-extent` weakens `Loaded.extent` to the start
+address alone (`start < codeHi`), and `src-envbad-extret` and
+`src-envbad-callin` make the new prerequisite `True`. In the `--keep`
+logs each named test fails on its meaning: `wrapStub_not_loaded` (and
+`wrapNop_not_loaded`) is left with the goal `False` (what it obtains from
+`Loaded` is true), `unsolicited_extRet_no_step` with `¬
+oneByte.EnvBadAccess [.read 100 0]` (the access is bad, so the
+violation now holds), and `callIn_internal_no_step` with the violation
+`True ∧ (…)` unrefuted.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address need lie in the code, so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (the semantics before review 24) | TargetTests `wrapStub_not_loaded` | CodegenProof |
+| `src-envbad-extret` | Lang | `EnvViolation`: a return with a bad access is a violation with no external call pending, so an unsolicited return from the quiescent state steps to `envWrong` (the semantics before review 24) | SemTests `unsolicited_extRet_no_step` | Bridge/Proof, ConstPropProof |
+| `src-envbad-callin` | Lang | `EnvViolation`: a call in with a bad access is a violation inside an internal call, where `Step.callIn` has no step (the semantics before review 24) | SemTests `callIn_internal_no_step` | Bridge/Proof, ConstPropProof, Progress |

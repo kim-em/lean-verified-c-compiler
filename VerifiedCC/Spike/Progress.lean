@@ -595,11 +595,13 @@ def ScopesOK (m : Mem) (L : List BlockId) : Prop := L.Nodup ∧ ∀ b ∈ L, m.i
 
 /-- The progress invariant: the memory is well formed, and the scopes of
 the current activation and of the suspended ones hold distinct live
-blocks. -/
+blocks; and where the environment has control, the unit is not inside an
+internal call (so the environment may call in, or break its contract
+doing so: `EnvViolation` asks for this since the twenty-fourth review). -/
 def SInv : State → Prop
   | .run _ k _ stk m => m.WF ∧ ScopesOK m (k.scopes ++ stkScopes stk)
   | .ret _ stk m => m.WF ∧ ScopesOK m (stkScopes stk)
-  | .wait stk m => m.WF ∧ ScopesOK m (stkScopes stk)
+  | .wait stk m => m.WF ∧ ScopesOK m (stkScopes stk) ∧ ∀ x k env stk', stk ≠ .internal x k env :: stk'
   | .wrong | .envWrong => True
 
 theorem pres_inv {m m' : Mem} (h : Mem.Pres m m') {L : List BlockId} (hs : m.WF ∧ ScopesOK m L) :
@@ -653,10 +655,14 @@ theorem SInv.step {s : State} {l : Option Event} {s' : State} (h : Step fm P gen
   | retTop _ _ ht =>
     obtain ⟨hw₁, hsc₁⟩ := pres_inv (Mem.toAbi_pres ht) hs
     exact freeAll_pres _ _ hw₁ hsc₁
-  | ext _ ht hc => exact pres_inv ((Mem.toAbi_pres ht).trans (Mem.exposeClosure_pres hc)) hs
-  | extRet ha => exact pres_inv (Mem.envAccesses_pres ha) hs
-  | callIn _ _ _ _ ha => exact pres_inv (Mem.envAccesses_pres ha) hs
-  | retOut _ ht hc => exact pres_inv ((Mem.toAbi_pres ht).trans (Mem.exposeClosure_pres hc)) hs
+  | ext _ ht hc =>
+    have h' := pres_inv ((Mem.toAbi_pres ht).trans (Mem.exposeClosure_pres hc)) hs
+    exact ⟨h'.1, h'.2, fun _ _ _ _ h => nomatch h⟩
+  | extRet ha => exact pres_inv (Mem.envAccesses_pres ha) ⟨hs.1, hs.2.1⟩
+  | callIn _ _ _ _ ha => exact pres_inv (Mem.envAccesses_pres ha) ⟨hs.1, hs.2.1⟩
+  | retOut hni ht hc =>
+    have h' := pres_inv ((Mem.toAbi_pres ht).trans (Mem.exposeClosure_pres hc)) hs
+    exact ⟨h'.1, h'.2, hni⟩
   | _ => first | trivial | exact hs
 
 theorem SInv.star {s : State} {tr : List Event} {s' : State} (h : Star (lts fm P genv) s tr s')
@@ -675,19 +681,19 @@ theorem progress {s : State} (hs : SInv s) :
     (lts fm P genv).final s ∨ (lts fm P genv).ub s ∨ (lts fm P genv).envBad s ∨
       ∃ l s', Step fm P genv s l s' := by
   -- The environment can always break its contract.
-  have envBad : ∀ stk m, ∃ e, EnvViolation P stk m e := by
-    intro stk m
+  have envBad : ∀ stk m, (∀ x k env stk', stk ≠ .internal x k env :: stk') → ∃ e, EnvViolation P stk m e := by
+    intro stk m hni
     cases hf : findFunc P "" with
-    | none => exact ⟨.callIn "" [] [], .inr fun fn h => by rw [hf] at h; cases h⟩
+    | none => exact ⟨.callIn "" [] [], hni, .inr fun fn h => by rw [hf] at h; cases h⟩
     | some fn =>
-      refine ⟨.callIn "" (List.replicate (fn.params.length + 1) 0) [], .inr fun fn' h ⟨_, hl⟩ => ?_⟩
+      refine ⟨.callIn "" (List.replicate (fn.params.length + 1) 0) [], hni, .inr fun fn' h ⟨_, hl⟩ => ?_⟩
       rw [hf] at h; cases h
       simp at hl
   match s, hs with
   | .wrong, _ => exact Or.inr (Or.inl trivial)
   | .envWrong, _ => exact Or.inr (Or.inr (Or.inl trivial))
-  | .wait stk m, _ =>
-    obtain ⟨e, he⟩ := envBad stk m
+  | .wait stk m, ⟨_, _, hni⟩ =>
+    obtain ⟨e, he⟩ := envBad stk m hni
     exact Or.inr (Or.inr (Or.inr ⟨_, _, .envBad he⟩))
   | .ret v stk m, ⟨hw, _⟩ =>
     have hret : (∀ x k env stk', stk ≠ .internal x k env :: stk') →
@@ -831,7 +837,7 @@ theorem no_stuck {m₀ : Mem} (hw : m₀.WF) (tr : List Event) :
     ¬ Behaves (lts fm P genv) (.wait [] m₀) (.stuck tr) := by
   intro h
   cases h with
-  | stuck hst hstk => exact not_stuck fm P genv (SInv.star hst ⟨hw, List.nodup_nil, nofun⟩) hstk
+  | stuck hst hstk => exact not_stuck fm P genv (SInv.star hst ⟨hw, ⟨List.nodup_nil, nofun⟩, fun _ _ _ _ h => nomatch h⟩) hstk
 
 end Semantics
 
