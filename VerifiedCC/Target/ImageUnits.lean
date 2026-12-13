@@ -104,8 +104,8 @@ def weakCall : CompiledUnit where
   defs := [{ name := "wcall", size := 6 }, { name := "walias", size := 6, weak := true },
     { name := "wfn", size := 1, weak := true }]
 
-/-- `main` reads the declared object `y` (declared `const int y;`
-with no definition in the unit, and `int main(void) { return y; }`): a declaration of a `const` object is
+/-- `main` reads the declared object `y` (the C is
+`tests/link-image/ro-main.c`): a declaration of a `const` object is
 read-only in the lowered unit (`Lower.global`, Integration A), so it is no
 `writable` entry, and a foreign `.rodata` definition of `y` links. -/
 def roMain : CompiledUnit where
@@ -113,7 +113,7 @@ def roMain : CompiledUnit where
   pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr (loadRip "y"), 7⟩, ⟨.instr retI, 1⟩] }]
   defs := [{ name := "main", size := 8 }]
 
-/-- `roMain` with `y` declared non-`const` (`int y;` declared only): the unit may
+/-- `roMain` with `y` declared non-`const` (`tests/link-image/rw-main.c`): the unit may
 store to it, so a foreign `.rodata` definition does not link
 (`LinkError.readOnlyObject`, lane E6). -/
 def rwMain : CompiledUnit :=

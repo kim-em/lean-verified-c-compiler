@@ -201,10 +201,18 @@ reject "declared foreign function the image lacks" "declared foreign function no
 # LinkError.readOnlyObject, Integration A's read-only const declarations):
 # `extern const int y;` links, `extern int y;` does not.
 "$cc" --emit-unit=roMain -o "$out/roMain.s" && "$cc" --emit-unit=rwMain -o "$out/rwMain.s" \
-  && as "$out/roMain.s" -o "$out/roMain.o" && as "$out/rwMain.s" -o "$out/rwMain.o" && as "$src/yro.s" -o "$out/yro.o" \
+  && as "$out/roMain.s" -o "$out/roMain.o" && as "$out/rwMain.s" -o "$out/rwMain.o" && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/yro.c" -o "$out/yro.o" \
   && ld -static --emit-relocs "$out/start.o" "$out/roMain.o" "$out/yro.o" -o "$out/yro-const" \
   && ld -static --emit-relocs "$out/start.o" "$out/rwMain.o" "$out/yro.o" -o "$out/yro-mut" \
   || fail "assemble and link the extern y fixtures"
+# The C the units stand for (tests/link-image/ro-main.c, rw-main.c): gcc's
+# yro.o puts y in .rodata, and gcc compiles and links both declarations.
+if readelf -sW "$out/yro.o" | grep -q " y$" && objdump -h "$out/yro.o" | grep -q "\.rodata" \
+  && gcc -c -O2 -fno-pic "$src/ro-main.c" -o "$out/ro-main.o" && gcc -c -O2 -fno-pic "$src/rw-main.c" -o "$out/rw-main.o" \
+  && gcc "$out/ro-main.o" "$out/yro.o" -o "$out/ro-main-gcc" && gcc "$out/rw-main.o" "$out/yro.o" -o "$out/rw-main-gcc" \
+  && { "$out/ro-main-gcc"; [ $? -eq 5 ]; } && { "$out/rw-main-gcc"; [ $? -eq 5 ]; }; then
+  pass "the extern y fixtures' C sources compile and link with gcc (y in .rodata)"
+else fail "the extern y fixtures' C sources"; fi
 if "$cc" --check-image="$out/yro-const" --unit=roMain 2>"$out/err"; then
   pass "extern const int y against a foreign .rodata y: passes"
 else fail "extern const int y against a foreign .rodata y must pass: $(head -3 "$out/err")"; fi
