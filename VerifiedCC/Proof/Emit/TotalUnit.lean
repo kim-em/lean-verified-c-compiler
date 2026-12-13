@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Frontend.Names1
+import VerifiedCC.Proof.Lower.SliceRefs
 
 /-!
 # Emission's premises, of the selected unit
@@ -99,5 +100,104 @@ theorem names1_sound {p : Ast.Program} (h : Names1 p) :
     · cases h2
 
 end names
+
+/-! ### The source facts of a lowered unit -/
+
+section src
+open Proof.Lower.SliceCheck (isEmpty_append)
+variable {p : Ast.Program} {q : Lc.Unit}
+
+/-- A lowered unit is in the slice, within its bounds and names, and
+`Typed1`, and is `Lower.unit`'s. -/
+theorem src_of_lower (hq : lower p = .ok q) : Slice1.InSlice1 p ∧ Bounds1 p ∧ Names1 p ∧ Typed1 p ∧
+    Lower.unit Target.x86_64_linux p = .ok q := by
+  obtain ⟨hs, ht, hu⟩ := Proof.Lower.lower_ok hq
+  unfold sourceRejections at hs
+  rw [isEmpty_append, isEmpty_append] at hs
+  exact ⟨hs.1.1, hs.1.2, hs.2, ht, hu⟩
+
+theorem arr_foldl_empty {α β : Type} (r : α → Array β) :
+    ∀ (l : List α) (init : Array β), (l.foldl (fun acc x => acc ++ r x) init).isEmpty = true →
+      init.isEmpty = true ∧ ∀ x ∈ l, (r x).isEmpty = true
+  | [], _, h => ⟨h, by simp⟩
+  | x :: l, init, h => by
+    obtain ⟨h1, h2⟩ := arr_foldl_empty r l (init ++ r x) h
+    rw [isEmpty_append] at h1
+    refine ⟨h1.1, fun y hy => ?_⟩
+    rcases List.mem_cons.1 hy with rfl | hy
+    · exact h1.2
+    · exact h2 y hy
+
+theorem arr_foldl_empty_st {α β : Type} (st : Array β → α → Array β) (r : α → Array β)
+    (hst : ∀ acc x, st acc x = acc ++ r x) :
+    ∀ (l : List α) (init : Array β), (l.foldl st init).isEmpty = true →
+      init.isEmpty = true ∧ ∀ x ∈ l, (r x).isEmpty = true := by
+  have : st = fun acc x => acc ++ r x := by funext acc x; exact hst acc x
+  subst this; exact arr_foldl_empty r
+
+/-- What `Bounds1` checks of a function. -/
+def funRej (p : Ast.Program) (f : FunctionDecl) : Array Slice1.Rejection :=
+  match f.body with
+  | some b => Bounds1.tooMany f.loc s!"the function '{f.name}'" f.type ++ Bounds1.checkStmt b.body
+  | none => if (C.usedSyms p).contains f.symbol then Bounds1.tooMany f.loc s!"the function '{f.name}'" f.type else #[]
+
+theorem bounds_parts (h : Bounds1 p) : (∀ f ∈ p.functions.toList, (funRej p f).isEmpty = true) ∧
+    ∀ g ∈ p.globals.toList, (Bounds1.checkGlobal p g).isEmpty = true := by
+  unfold Bounds1 Bounds1.check at h
+  rw [isEmpty_append] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun f hf => ?_, fun g hg => (arr_foldl_empty _ _ _ h2).2 g hg⟩
+  rw [← Array.foldl_toList] at h1
+  exact (arr_foldl_empty_st _ (funRej p) (fun acc f => by
+    unfold funRej
+    cases hb : f.body with
+    | some b => simp only [hb]; rw [Array.append_assoc]
+    | none => simp only [hb]; split <;> simp) _ _ h1).2 f hf
+
+theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} (h : (Bounds1.tooMany loc w f).isEmpty = true) :
+    f.params.length ≤ 6 := by
+  unfold Bounds1.tooMany at h
+  split at h
+  · assumption
+  · exact nomatch h
+
+/-- **`Bounds1` bounds the parameters of every function the unit keeps.** -/
+theorem bounds_fun (h : Bounds1 p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) : f.type.params.length ≤ 6 := by
+  have := (bounds_parts h).1 f hf
+  unfold funRej at this
+  cases hb : f.body with
+  | some b =>
+    rw [hb] at this; simp only at this
+    exact tooMany_ok (isEmpty_append.1 this).1
+  | none =>
+    rw [hb] at this; simp only at this
+    have hu : f.symbol ∈ C.usedSyms p := by
+      rcases hk with hk | hk
+      · rw [hb] at hk; cases hk
+      · exact hk
+    rw [if_pos (List.contains_iff_mem.2 hu)] at this
+    exact tooMany_ok this
+
+/-- **`Bounds1` bounds the size of every object the unit keeps.** -/
+theorem bounds_glob (h : Bounds1 p) {g : GlobalVar} (hg : g ∈ p.globals.toList) (hk : Proof.Iface.kept p g = true) :
+    (∀ n, C.sizeOf Target.x86_64_linux g.type.ty = some n → n < 2 ^ 62) ∧
+      ∀ i, g.init = some i → (i.flat.toList.map Bounds1.itemLen).sum < 2 ^ 62 := by
+  have := (bounds_parts h).2 g hg
+  unfold Bounds1.checkGlobal at this
+  simp only [Proof.Iface.kept] at hk
+  rw [if_pos hk, isEmpty_append] at this
+  obtain ⟨h1, h2⟩ := this
+  refine ⟨fun n hn => ?_, fun i hi => ?_⟩
+  · rw [hn] at h1
+    split at h1
+    · next hc => simp only [Option.all, Bounds1.maxObjSize] at hc; exact of_decide_eq_true hc
+    · exact nomatch h1
+  · rw [hi] at h2; simp only at h2
+    split at h2
+    · next hc => simpa [Bounds1.maxObjSize] using hc
+    · exact nomatch h2
+
+end src
 
 end VerifiedCC.Proof.Emit
