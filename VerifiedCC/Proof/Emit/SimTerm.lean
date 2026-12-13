@@ -308,7 +308,7 @@ structure TermInv (E : ECtx) : Prop where
     E.I.base.exe.labels.label? (blockLabel (E.opts u) fi l) = some (E.addr (E.pl.body u fi l 0))
   frame : ∀ (s : MachineState) (ctl : List Open.Ctl) (h : Open.Heap) (a : Mx.Act) (code : List Mx.Instr)
     (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem),
-    Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
+    Match E (.run s ctl h) (.run a code term stk m) → MemShape E.I s.data.dmem → (s.data.regs.get64 .rsp).toNat = a.sp →
     FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
 
 /-! ## `jmp` -/
@@ -321,7 +321,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
     {b : Mx.Block} (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .jmp e)
-    (hbody : BodyAt E s a l b.body.length stk ctl) :
+    (hbody : BodyAt E s a l b.body.length stk ctl) (hms : MemShape E.I s.data.dmem) :
     SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
   have hmatch : Match E (.run s ctl h) (.run a [] (.jmp e) stk m) :=
     ⟨hhp, hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
@@ -330,7 +330,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
-  obtain ⟨hFr, hbase⟩ := hI.frame s ctl h a [] (.jmp e) stk m hmatch hsp
+  obtain ⟨hFr, hbase⟩ := hI.frame s ctl h a [] (.jmp e) stk m hmatch hms hsp
   have he : e ∈ b.term.edges := by rw [hterm]; simp [Mx.Term.edges]
   obtain ⟨b', hb', hlen, hnd⟩ := hI.edges a.unit un a.fn l b e hu hfm hb he
   have hbm := block_mem hb
@@ -517,7 +517,7 @@ theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_jmp_body hP hI hhp hdf hMA hb hterm.symm hbody).toI
+    exact (simAt_jmp_body hP hI hhp hdf hMA hb hterm.symm hbody hi).toI
   · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 /-! ## `br` -/

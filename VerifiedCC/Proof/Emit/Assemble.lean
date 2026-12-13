@@ -101,8 +101,8 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
     have hkl := drop_eq_nil_len hd hk
     subst hkl
     cases ht : b.term with
-    | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody).toI
-    | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody).toI
+    | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody hi).toI
+    | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody hi).toI
     | ret v => exact (simAt_ret_body hP hRX hhp hdf hMA hi hb ht hbody).toI
   | cons i is =>
     by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
@@ -190,11 +190,6 @@ theorem emitCorrect_of_hyps
 /-- **What `Emit.correct` assumes beyond the link's placement**
 (`placed_ctxOf`) and `Mx.Ok`. -/
 structure EmitGaps (E : ECtx) : Prop where
-  /-- `TermInv.frame`: a running state's frame is placed. -/
-  frame : ∀ (s : MachineState) (ctl : List Open.Ctl) (h : Open.Heap) (a : Mx.Act) (code : List Mx.Instr)
-    (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem),
-    Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
-    FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
   store : StoreWritable E
   ext : ExtIntercepted E
   shape : ShapeStep E.I
@@ -221,10 +216,46 @@ theorem guardRW_of {I : X64.Image} {s₀ : MachineState} (hld : X64.Loaded I s�
   have := hld.order
   omega
 
+/-- The stack of a loaded image holds no read-only byte
+(`X64.Loaded.readOnly`). -/
+theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loaded I s₀) :
+    ∀ x, I.stackLo ≤ x → x < I.top → ¬ I.ReadOnlyAt x := by
+  rintro x h1 h2 ⟨r, hr, hr1, hr2⟩
+  have := hld.readOnly r hr
+  have := hld.order
+  omega
+
+/-- A matched running activation is of a function of its unit, with
+emission's frame, in the stack (`FrameOK`, from `Rest`). -/
+theorem match_frameOK {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
+    {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    (hm : Match E (.run s ctl h) (.run a code term stk m)) : FrameOK E a := by
+  obtain ⟨-, -, -, l, b, k, -, -, -, -, hpos⟩ := hm
+  rcases hpos with hb | he | hc
+  · exact hb.2.2.2.frameOK
+  · exact he.2.2.2.2.2.2.frameOK
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hc
+    exact hr.frameOK
+
+/-- **`TermInv.frame`**: a matched running activation's frame lies in the
+stack (`FrameOK`), which the machine has mapped (`MemShape`) and which
+holds no read-only byte. -/
+theorem termFrame_of {E : ECtx} (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x) :
+    ∀ (s : MachineState) (ctl : List Open.Ctl) (h : Open.Heap) (a : Mx.Act) (code : List Mx.Instr)
+      (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem),
+      Match E (.run s ctl h) (.run a code term stk m) → MemShape E.I s.data.dmem →
+      (s.data.regs.get64 .rsp).toNat = a.sp → FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base := by
+  intro s ctl h a code term stk m hm hms hsp
+  obtain ⟨-, hfr, -, h1, h2, h3, h4⟩ := match_frameOK hm
+  have hsz : (fctx a).fr.size = a.frame.size := by rw [hfr]; rfl
+  have hspd : a.sp = a.base - a.frame.size := rfl
+  refine ⟨⟨by omega, fun x hx1 hx2 => ⟨hms.2.1 x (by omega) (by omega), hRO x (by omega) (by omega)⟩⟩, h2⟩
+
 /-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
 theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
     (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
     (hRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x)
+    (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x)
     (hFL : FuncLabels E)
     (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
@@ -237,7 +268,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       f.params.length ≤ Backend.X64.argRegs.length)
     (G : EmitGaps E) :
     EmitHyps E where
-  term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
+  term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
   tramp := hT
   slots := slotsNodup_of_ok hOk
   store := G.store
@@ -278,7 +309,7 @@ theorem emitCorrect_of_gaps
       placed_ctxOf he hok hl hb hf hL hld hLG (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf hLG.cover)
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
+      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hFL (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit
