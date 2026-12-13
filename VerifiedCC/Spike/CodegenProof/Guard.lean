@@ -442,8 +442,8 @@ theorem callMem_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dmem)
   · subst hf
     refine ⟨?_, .inr ?_⟩
     · simp only [GuardFault]
-      exact firstUnmapped_base (I := callMemImage) (by decide) (by rw [hs']; exact hb)
-        (by rw [hs']; simp [callMemImage, guardImage])
+      exact ⟨firstUnmapped_base (I := callMemImage) (by decide) (by rw [hs']; exact hb)
+        (by rw [hs']; simp [callMemImage, guardImage]), Image.spanWritable_of_nil rfl _⟩
     · simp only [ImplicitStackFault]; rfl
   · letI := callMemCode.toExecutable.labels
     exact wp_callMem_push_none callMem_perm hbs
@@ -642,8 +642,8 @@ theorem callMem32_push_guard (d : MachineData) (hm : d.dmem = tinyState.data.dme
   · subst hf
     refine ⟨?_, .inr ?_⟩
     · simp only [GuardFault]
-      exact firstUnmapped_base (I := callMem32Image) (by decide) (by rw [hs']; exact hb)
-        (by rw [hs']; simp [callMem32Image, guardImage])
+      exact ⟨firstUnmapped_base (I := callMem32Image) (by decide) (by rw [hs']; exact hb)
+        (by rw [hs']; simp [callMem32Image, guardImage]), Image.spanWritable_of_nil rfl _⟩
     · simp only [ImplicitStackFault]; rfl
   · letI := callMem32Code.toExecutable.labels
     exact wp_callMem32_push_none callMem32_perm hA hbs
