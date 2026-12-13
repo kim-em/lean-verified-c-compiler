@@ -2722,7 +2722,7 @@ MUTATIONS += [
     dict(id="main-e6-bases-per-section",
          what="LinkedFrom: a unit's base list may be shorter than its sections (Obj.component drops the rest)",
          file=MAIN_CORR,
-         hunks=[("      b.length = o.sections.length) ∧", "      b.length ≤ o.sections.length) ∧")],
+         hunks=[("      b.length = o.sections.length ∧\n", "      b.length ≤ o.sections.length ∧\n")],
          test=(MAIN_COMPOSE, "Chain.refines")),
 ]
 
@@ -2740,6 +2740,23 @@ MUTATIONS += [
          hunks=[("  g.init.isNone || (decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align)",
                  "  g.init.isNone || true")],
          test=(EMIT_TESTS, "global_align_cases")),
+]
+
+# Integration round 3: the statements place each section at a multiple of
+# its alignment (`LinkedFrom`), which the linked-image check checks
+# (`LinkCheck.alignErrors`).
+MUTATIONS += [
+    dict(id="main-bases-aligned",
+         what="LinkedFrom: a section may be placed off its alignment",
+         file=MAIN_CORR,
+         hunks=[("        base % s.align = 0) ∧", "        True) ∧")],
+         test=(MAIN_COMPOSE, "Chain.refines")),
+    dict(id="linkcheck-align-unchecked",
+         what="alignErrors: a misaligned section passes",
+         file=LINKCHECK,
+         hunks=[("  placed.filterMap fun (al, base) => if base % al == 0 then none else some (.misaligned base)",
+                 "  placed.filterMap fun (_, base) => if true then none else some (.misaligned base)")],
+         test=(LINKTESTS, "misaligned_section_rejected")),
 ]
 
 def module_of(path):

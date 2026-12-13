@@ -7,6 +7,7 @@ import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Emit.LayoutWF
+import VerifiedCC.Target.LinkCheck
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -254,6 +255,24 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, .inr ⟨h, rfl⟩⟩
 
+/-- Each section of each object is placed at a multiple of its alignment
+(`LinkedFrom`'s second half of one base per section). -/
+def BasesAligned (objs : List X64.Obj) (bases : List (List Nat)) : Prop :=
+  ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+    ∀ (k : Nat) (s : X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0
+
+/-- **`BasesAligned` from the linked-image check of the alignment**
+(`Target.LinkCheck.alignErrors` of the sections' placements). -/
+theorem basesAligned_of_alignErrors {objs : List X64.Obj} {bases : List (List Nat)}
+    (h : Target.LinkCheck.alignErrors (X64.Obj.placements objs bases) = []) : BasesAligned objs bases := by
+  intro i o b ho hb k s base hs hbase
+  have hmem : (s.align, base) ∈ X64.Obj.placements objs bases := by
+    simp only [X64.Obj.placements, List.mem_flatMap, List.mem_map]
+    refine ⟨(o, b), ?_, (s, base), ?_, rfl⟩
+    · rw [List.mem_iff_getElem?]; exact ⟨i, by rw [List.getElem?_zip_eq_some]; exact ⟨ho, hb⟩⟩
+    · rw [List.mem_iff_getElem?]; exact ⟨k, by rw [List.getElem?_zip_eq_some]; exact ⟨hs, hbase⟩⟩
+  exact Target.LinkCheck.alignErrors_nil h _ hmem
+
 /-! ## The chain of per-pass lemmas -/
 
 /-- **The milestone-3 chain**: the intermediate semantics, and each
@@ -357,7 +376,7 @@ structure Chain where
   layout emission gives the linked image (`Proof.Emit.LayoutGaps`: the
   symbols' fields; `Proof/Emit/LayoutWF.lean`). -/
   layout_gaps : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    Pipeline units lcs objs → bases.length = objs.length → BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st
@@ -383,11 +402,13 @@ structure Chain where
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
-  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hbs, hf, hl⟩ hwf hld hA
+  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hbsa, hf, hl⟩ hwf hld hA
+  have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
+  have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · have hWF := layout_wf hp hb hbs hl hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)
+  · have hWF := layout_wf hp hb hbs hl hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hal hf hl hwf hld)
     have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩

@@ -1401,3 +1401,10 @@ section placed at a multiple of its alignment aligns its objects
 |---|---|---|---|---|
 | `emit-secalign-one` | Backend/X64/Emit | secAlign: every section has alignment 1 | Proof/Emit/Tests `secAlign_cases` | not measured |
 | `emit-global-align-unchecked` | Backend/X64/Emit | globalAlignOk: a defined object of any alignment passes | Proof/Emit/Tests `global_align_cases` | not measured |
+
+### Integration round 3: aligned sections in the link premise
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `main-bases-aligned` | Main/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `Chain.refines` | not measured |
+| `linkcheck-align-unchecked` | Target/LinkCheck | alignErrors: a misaligned section passes | Target/LinkTests `misaligned_section_rejected` | not measured |

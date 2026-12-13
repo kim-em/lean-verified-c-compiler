@@ -65,4 +65,9 @@ def Obj.component (o : Obj) (bases : List Nat) : Link.Component where
     { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
   defs := o.defs
 
+/-- The placements of the objects' sections at `bases`: each section's
+alignment with its base (`LinkCheck.alignErrors` checks them). -/
+def Obj.placements (objs : List Obj) (bases : List (List Nat)) : List (Nat × Nat) :=
+  (objs.zip bases).flatMap fun (o, b) => (o.sections.zip b).map fun (s, base) => (s.align, base)
+
 end VerifiedCC.Backend.X64

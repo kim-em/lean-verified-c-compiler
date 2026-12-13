@@ -677,4 +677,13 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
 
+/-! ### The sections' alignment (integration round 3) -/
+
+/-- **A section placed off its alignment is rejected**: a 16-aligned
+section at `0x1008` fails `alignErrors`; at `0x1010`, with a section of
+alignment 1 anywhere, it passes. -/
+theorem misaligned_section_rejected :
+    alignErrors [(16, 0x1008)] = [.misaligned 0x1008] ∧ alignErrors [(16, 0x1010), (1, 0x2003)] = [] := by
+  decide
+
 end VerifiedCC.Target.LinkTests

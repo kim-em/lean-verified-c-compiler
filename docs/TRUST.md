@@ -415,7 +415,12 @@ a produced image by the linked-image check (`LinkCheck.check_initMem`,
 non-executable sections as they are in the file (`RawImage.dataByte`):
 that, and that the image the check reads is the one the OS loads, stay
 trusted. The ELF reader that builds a `RawImage` from a file is not
-written yet (docs/design/LINKING.md). Foreign code is opaque: the
+written yet (docs/design/LINKING.md). The statements' link premise
+places each of our sections at a multiple of its alignment
+(`LinkedFrom`, integration round 3); it is decidable and checked on a
+produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`),
+given that the bases the driver reads are where the image places the
+sections, which the code, data and symbol checks compare. Foreign code is opaque: the
 model never executes it, and intercepts every call to it at its labels
 (`Boundary`), so its bytes are trusted to follow the SysV contract of
 `docs/TARGET-SEMANTICS.md`. The model enforces the opacity: a foreign
