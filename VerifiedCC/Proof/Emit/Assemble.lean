@@ -200,7 +200,7 @@ structure EmitGaps (E : ECtx) : Prop where
   shape : ShapeStep E.I
   /-- `EntryIface.entry`: the open image's entries are the units'
   functions, by name. -/
-  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), Mx.findByName E.P e.name = some (u, fn) ∧
+  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
     E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
     e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
   /-- `EntryIface.retW`: a return's width is the result's. -/

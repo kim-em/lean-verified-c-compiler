@@ -208,7 +208,7 @@ theorem wf_labels_nodup {L : Link.Linked} (h : L.wfErrors = []) : (L.pieces.flat
   simp only [List.append_eq_nil_iff] at h
   apply nodup_of_dups
   intro x hx hc
-  have := h.1.1.1.2
+  have := h.1.1.1.1.2
   simp only [List.map_eq_nil_iff, List.filter_eq_nil_iff] at this
   exact this x hx hc
 
@@ -775,7 +775,7 @@ theorem wf_high {L : Link.Linked} (h : L.wfErrors = []) : ∀ p ∈ L.pieces, p.
   unfold Link.Linked.wfErrors at h
   simp only [List.append_eq_nil_iff] at h
   have hhigh : L.pieces.all (·.hi ≤ 2 ^ 47) = true := by
-    have := h.1.1.1.1.2; revert this; split <;> simp_all
+    have := h.1.1.1.1.1.2; revert this; split <;> simp_all
   intro p hp; simpa using List.all_eq_true.mp hhigh p hp
 
 theorem text_hull {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp : p ∈ L.pieces)

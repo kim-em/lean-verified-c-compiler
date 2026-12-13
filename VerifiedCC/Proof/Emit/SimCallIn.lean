@@ -366,12 +366,10 @@ theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argReg
 open interface `Open.ifaceOf` against the units' functions; lane G3 owns
 the interface). -/
 structure EntryIface (E : ECtx) : Prop where
-  /-- Every entry of the open image is a function of the units, found by
-  its name, at the placed label, with the parameters' widths and the
-  result's width. (Two functions of internal linkage with the same C name
-  in two units break this: `Mx.findByName` finds the first. A gap between
-  `Open`'s calls in by address and `Mx`'s by name.) -/
-  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), Mx.findByName E.P e.name = some (u, fn) ∧ E.P[u]? = some un ∧
+  /-- Every entry of the open image is a function of the units, found at
+  its label's address (`Mx.findByAddr`), placed there, with the
+  parameters' widths and the result's width. -/
+  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧ E.P[u]? = some un ∧
     fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
     e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
   /-- The flat layout's frame of a function is emission's (`Emit.layout`). -/
@@ -434,6 +432,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   obtain ⟨u, un, fn, hfind, hu, hfm, haddr, hargs, hret⟩ := hEI.entry e he
   have hpcE : pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := Option.some.inj (hpc.symm.trans haddr)
+  have hfind := hfind pc hpc
   have hfrm := hEI.frame u un fn hu hfm
   have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'
   have hbt := pend_bound_le hpend

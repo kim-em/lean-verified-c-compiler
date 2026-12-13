@@ -273,13 +273,13 @@ theorem opVal_of_read {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act}
 
 /-! ## `store` -/
 
-/-- **Every read-only byte of the image is one of the units' read-only
-globals' bytes** (`Mx.readOnly`), so a store the source permits does not
-fault. A hypothesis: `Mx` does not know the foreign read-only data (it is
-mapped in the flat memory, and outside the units' objects, so the
-environment's private bytes; lane D2's change (1), the environment's
-private bytes in `Mx`, is to discharge it). -/
-def StoreWritable (E : ECtx) : Prop := ∀ y, E.I.base.ReadOnlyAt y → Mx.readOnly E.P E.FL y = true
+/-- **No read-only byte of the image is writable in `Mx`**
+(`Mx.writable`: the stack, the units' objects that are not read-only,
+the environment's live allocations outside the units' symbols), so a
+store the source permits does not fault. A hypothesis on the link and
+the environment's allocations (which `Open` places in mapped writable
+bytes). -/
+def StoreWritable (E : ECtx) : Prop := ∀ h y, E.I.base.ReadOnlyAt y → Mx.writable E.P E.FL h y = false
 
 theorem storeBytes_ok {R ro : Nat → Bool} {m m' : Mx.FMem} {p : Nat} {bs : List (BitVec 8)}
     (h : Mx.storeBytes R ro m p bs = .ok m') :
@@ -307,7 +307,7 @@ theorem exec_store_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → B
     {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {ρ : Mx.Regs} {m' : Mx.FMem}
     (h : Mx.exec P FL R a m (.store w x o) = .ok (ρ, m')) :
     ∃ v p, Mx.readOp FL R a m w o = .ok v ∧ Mx.addrOf FL a x = some p ∧
-      Mx.storeBytes R (Mx.readOnly P FL) m p (Mx.bytesOf w v) = .ok m' ∧ ρ = a.regs := by
+      Mx.storeBytes R (fun x => !Mx.writable P FL a.heap x) m p (Mx.bytesOf w v) = .ok m' ∧ ρ = a.regs := by
   cases hv : Mx.readOp FL R a m w o with
   | wrong => simp [Mx.exec, hv, bind] at h
   | stuck => simp [Mx.exec, hv, bind] at h
@@ -315,7 +315,7 @@ theorem exec_store_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → B
     cases hp : Mx.addrOf FL a x with
     | none => simp [Mx.exec, hv, hp, bind, Mx.Res.ofOption] at h
     | some p =>
-      cases hs : Mx.storeBytes R (Mx.readOnly P FL) m p (Mx.bytesOf w v) with
+      cases hs : Mx.storeBytes R (fun x => !Mx.writable P FL a.heap x) m p (Mx.bytesOf w v) with
       | ok m'' =>
         simp [Mx.exec, hv, hp, hs, bind, Mx.Res.ofOption, pure] at h
         obtain ⟨rfl, rfl⟩ := h
@@ -348,7 +348,7 @@ theorem exec_store_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat �
     cases hp : Mx.addrOf FL a x with
     | none => left; simp [Mx.exec, hv, hp, bind, Mx.Res.ofOption]
     | some p =>
-      cases hs : Mx.storeBytes R (Mx.readOnly P FL) m p (Mx.bytesOf w v) with
+      cases hs : Mx.storeBytes R (fun x => !Mx.writable P FL a.heap x) m p (Mx.bytesOf w v) with
       | ok m'' => right; exact ⟨a.regs, m'', by simp [Mx.exec, hv, hp, hs, bind, Mx.Res.ofOption, pure]⟩
       | wrong => left; simp [Mx.exec, hv, hp, hs, bind, Mx.Res.ofOption]
       | stuck =>
@@ -405,7 +405,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     intro y h1 h2 hro
     rw [hpA, kw_bytes] at *
     have := (hRro (y - p) (by omega)).2
-    rw [show p + (y - p) = y by omega, hSW y hro] at this; cases this
+    rw [show p + (y - p) = y by omega, hSW _ y hro] at this; cases this
   have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr (.store w x o)) :=
     allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k

@@ -600,7 +600,7 @@ theorem wf_sorted {L : Link.Linked} (h : L.wfErrors = []) : L.pieces.Pairwise Pi
   simp only [List.append_eq_nil_iff] at h
   apply pairwise_of_adj
   intro x hx
-  have := List.filterMap_eq_nil_iff.mp h.1.1.1.1.1 x hx
+  have := List.filterMap_eq_nil_iff.mp h.1.1.1.1.1.1 x hx
   split at this
   · assumption
   · cases this
@@ -910,11 +910,11 @@ theorem labelPlacement {L : Link.Linked} (h : L.wfErrors = []) : LabelPlacement 
   unfold Link.Linked.wfErrors at h
   simp only [List.append_eq_nil_iff] at h
   have hhigh : L.pieces.all (·.hi ≤ 2 ^ 47) = true := by
-    have := h.1.1.1.1.2; revert this; split <;> simp_all
+    have := h.1.1.1.1.1.2; revert this; split <;> simp_all
   have hnd : (L.pieces.flatMap Link.Piece.labels).Nodup := by
     apply nodup_of_dups
     intro x hx hc
-    have := h.1.1.1.2
+    have := h.1.1.1.1.2
     simp only [List.map_eq_nil_iff, List.filter_eq_nil_iff] at this
     exact this x hx hc
   have hl : l ∈ p.labels := by rw [piece_labels, hd, dirLabels_append, dirLabels_label]; simp
@@ -960,7 +960,7 @@ theorem link_multi {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.
   unfold Link.link at h
   have he := key _ _ _ h
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  have hm := he.1.1.1.1
+  have hm := he.1.1.1.1.1
   rw [List.filterMap_eq_nil_iff] at hm
   have := hm l (List.mem_eraseDups.mpr hl)
   revert this; split
