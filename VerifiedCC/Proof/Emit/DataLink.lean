@@ -12,7 +12,7 @@ DOCPLACEHOLDER
 
 namespace VerifiedCC.Proof.Emit
 
-open VerifiedCC.Backend.X64 VerifiedCC.Target
+open VerifiedCC.Backend.X64 VerifiedCC.Target VerifiedCC.IR
 
 /-! ## Address words -/
 
@@ -268,5 +268,96 @@ theorem InitMem.run {L : Link.Linked} {mem : Nat → Option (BitVec 8)} (hI : Li
   apply hI.bytes p hp hf hk x
   rw [withAddrs_eq, hd, addrsFrom_append, addrsFrom_append]
   simp [hx]
+
+/-! ## Lowering -/
+
+theorem lower_append : ∀ (pos : Nat) (xs ys : List EItem),
+    (EItem.lower pos (xs ++ ys)).2 = (EItem.lower pos xs).2 ++ (EItem.lower (pos + sizeOf (EItem.lower pos xs).2) ys).2
+  | pos, [], ys => by simp [EItem.lower, sizeOf]
+  | pos, x :: xs, ys => by
+    cases x with
+    | dir d =>
+      simp only [List.cons_append, EItem.lower, sizeOf_cons]
+      rw [lower_append (pos + dirSize d) xs ys, Nat.add_assoc]
+    | zero n =>
+      simp only [List.cons_append, EItem.lower, sizeOf_cons]
+      rw [lower_append (pos + n) xs ys, Nat.add_assoc]; rfl
+    | align k =>
+      simp only [List.cons_append, EItem.lower, sizeOf_cons]
+      rw [lower_append (pos + (2 ^ k - pos % 2 ^ k) % 2 ^ k) xs ys, Nat.add_assoc]; rfl
+
+/-- The length of a global's initialiser. -/
+def initLen (items : Array LeanCFrontend.Ast.DataItem) : Nat := (items.toList.map DataItem.size).sum
+
+/-- The directives of a defined global after its label: its data (zero
+fill for `.bss`) and the padding to its size. -/
+def globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
+    (bss : Bool) : List Link.SDir :=
+  (if bss then [Link.blank (initLen items)] else items.toList.map (itemSd o u)) ++
+    (if initLen items < g.size then [Link.blank (g.size - initLen items)] else [])
+
+theorem lower_emitGlobal (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
+    (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) (pos : Nat) :
+    ∃ pad, (EItem.lower pos (emitGlobal o u g items bss)).2 =
+      Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: globalSds o u g items bss := by
+  refine ⟨(2 ^ Nat.log2 g.align - pos % 2 ^ Nat.log2 g.align) % 2 ^ Nat.log2 g.align, ?_⟩
+  simp only [emitGlobal, List.cons_append, List.nil_append, EItem.lower]
+  rw [lower_append]
+  simp only [List.cons.injEq, true_and]
+  constructor
+  · rfl
+  · simp only [globalSds]
+    congr 1
+    · cases bss
+      · simp [lower_items]
+      · rfl
+    · unfold initLen
+      by_cases h : (items.toList.map DataItem.size).sum < g.size <;>
+        simp only [h, ite_true, ite_false, EItem.lower] <;> rfl
+
+/-- The initial bytes of a defined global, its address words resolved by
+`sym`: the encodings of its items, then zeros to its size. -/
+def globalBytes (sym : String → Option Nat) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
+    (items : Array LeanCFrontend.Ast.DataItem) : Option (List UInt8) :=
+  (items.toList.mapM (itemBytesAt sym o u)).map fun bs => bs.flatten ++ List.replicate (g.size - initLen items) 0
+
+theorem runBytes_blank (L : Link.Linked) (a n : Nat) : runBytes L a [Link.blank n] = some (List.replicate n 0) := by
+  by_cases hn : n = 0
+  · subst hn; simp [runBytes, Link.Linked.dirBytes, Link.blank, bind, Option.bind]
+  · simp [runBytes, Link.Linked.dirBytes, Link.blank, ByteArray.size_empty, Ne.symm hn, bind, Option.bind]
+
+theorem runBytes_items (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
+    ∀ (items : List LeanCFrontend.Ast.DataItem) (bss : List (List UInt8)) (a : Nat),
+      items.mapM (itemBytesAt (symNat L) o u) = some bss →
+      runBytes L a (items.map (itemSd o u)) = some bss.flatten
+  | [], bss, a, h => by simp at h; subst h; rfl
+  | it :: its, bss, a, h => by
+    simp only [List.mapM_cons, bind, Option.bind] at h
+    cases hb : itemBytesAt (symNat L) o u it with
+    | none => simp [hb] at h
+    | some b =>
+      cases hr : its.mapM (itemBytesAt (symNat L) o u) with
+      | none => simp [hb, hr] at h
+      | some r =>
+        simp [hb, hr, pure] at h; subst h
+        have := runBytes_append L a [itemSd o u it] (its.map (itemSd o u)) b r.flatten
+          (by simp [runBytes, dirBytes_itemSd L o u it b hb, bind, Option.bind])
+          (runBytes_items L o u its r _ hr)
+        simpa using this
+
+/-- **A global's bytes**: the directives after a defined global's label in
+`.rodata` or `.data` have as bytes `globalBytes`. -/
+theorem runBytes_global (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
+    (items : Array LeanCFrontend.Ast.DataItem) (bs : List UInt8)
+    (h : globalBytes (symNat L) o u g items = some bs) (a : Nat) :
+    runBytes L a (globalSds o u g items false) = some bs := by
+  simp only [globalBytes, Option.map_eq_some_iff] at h
+  obtain ⟨bss, hm, rfl⟩ := h
+  simp only [globalSds, Bool.false_eq_true, ite_false]
+  split
+  · exact runBytes_append L _ _ _ _ _ (runBytes_items L o u _ bss a hm) (runBytes_blank L _ _)
+  · next hlt =>
+    rw [show g.size - initLen items = 0 by omega]
+    simpa using runBytes_items L o u _ bss a hm
 
 end VerifiedCC.Proof.Emit
