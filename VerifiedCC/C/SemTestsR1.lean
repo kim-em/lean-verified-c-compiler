@@ -70,9 +70,11 @@ theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
 conflict at any evaluable position. -/
 theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
     (h : ∀ k ∈ kids, ∃ v, k = .val v []) : ¬ ExprConflict (.op n ty kids) := by
-  rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, ⟨x, hx, -⟩⟩
+  rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, hc⟩
   cases hp with
-  | here => obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? hi); simp [RExpr.touched] at hx
+  | here =>
+    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? hi)
+    first | exact hc.elim | (obtain ⟨x, hx, -⟩ := hc; simp [RExpr.touched] at hx)
   | kid hk hp' => obtain ⟨v, rfl⟩ := h _ (List.mem_of_getElem? hk); cases hp'
 
 /-- A pointer into a block, at an offset that the access alignment
@@ -301,7 +303,8 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       have hd : LF.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := fTy })] := rfl
       obtain ⟨⟨hpr, -, hdecl⟩, -, hcall⟩ := hdecl
       have h₁ := hdecl _ (by rw [hd]; exact List.mem_singleton_self _)
-      have h₂ := (show ExtTypeOK LF 0 0 voidFty [] [] _ _ from by first | exact hcall | exact hcall.1).1
+      have h₂ := hcall.1
+      try replace h₂ := h₂.1
       revert hpr h₁ h₂
       cases ‹FunType› with
       | mk r ps v pr =>
