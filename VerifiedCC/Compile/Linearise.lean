@@ -61,29 +61,24 @@ structure St where
   blocks : List (Label × Cfg.Block)
   deriving Repr
 
-abbrev M := StateM St
-
 /-- The code that follows: the rest of the current block. -/
 abbrev Tail := List Cfg.Inst × Cfg.Term
 
 /-- A new label. -/
-def fresh : M Label := modifyGet fun s => (s.next, { s with next := s.next + 1 })
+def fresh (s : St) : Label × St := (s.next, { s with next := s.next + 1 })
 
 /-- Add the block `l` running `t`. -/
-def emit (l : Label) (t : Tail) : M PUnit :=
-  modify fun s => { s with blocks := s.blocks ++ [(l, { params := [], body := t.1, term := t.2 })] }
+def emit (l : Label) (t : Tail) (s : St) : St :=
+  { s with blocks := s.blocks ++ [(l, { params := [], body := t.1, term := t.2 })] }
 
 /-- The jump to `l`. -/
 def goto (l : Label) : Cfg.Term := .jump ⟨l, []⟩
 
 /-- A label at which `t` runs: the target of `t` if `t` is only a jump,
 otherwise a new block. -/
-def mat : Tail → M Label
-  | ([], .jump ⟨l, []⟩) => pure l
-  | t => do
-    let l ← fresh
-    emit l t
-    pure l
+def mat : Tail → St → Label × St
+  | ([], .jump ⟨l, []⟩), s => (l, s)
+  | t, s => (s.next, emit s.next t (fresh s).2)
 
 /-- `exit n` with the enclosing constructs `env`: free every scope left
 (innermost first), then jump. -/
@@ -94,49 +89,46 @@ def exitTail : List Ctl → Nat → List Cfg.Inst → Tail
   | .target _ :: env, n + 1, acc => exitTail env n acc
 
 /-- Compile `s`, in the enclosing constructs `env`, in front of the code
-`k` that follows it. -/
-def go : Lc.Stmt → List Ctl → Tail → M Tail
-  | .skip, _, k => pure k
-  | .instr i, _, k => pure (.op i :: k.1, k.2)
-  | .seq a b, env, k => do
-    let k' ← go b env k
-    go a env k'
-  | .ite c a b, env, k => do
-    let l ← mat k
-    let ta ← go a env ([], goto l)
-    let la ← mat ta
-    let tb ← go b env ([], goto l)
-    let lb ← mat tb
-    pure ([], .branch c ⟨la, []⟩ ⟨lb, []⟩)
-  | .block body, env, k => do
-    let l ← mat k
-    go body (.target l :: env) ([], goto l)
-  | .loop body, env, k => do
-    let l ← mat k
-    let h ← fresh
-    let tb ← go body (.target l :: env) ([], goto h)
-    emit h tb
-    pure ([], goto h)
-  | .exit n, env, _ => pure (exitTail env n [])
-  | .scope ss body, env, k => do
-    let tb ← go body (.scope ss :: env) (.free ss :: k.1, k.2)
-    pure (.alloc ss :: tb.1, tb.2)
-  | .ret v, _, _ => pure ([], .ret v)
+`k` that follows it, from the blocks built so far. -/
+def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
+  | .skip, _, k, s => (k, s)
+  | .instr i, _, k, s => ((.op i :: k.1, k.2), s)
+  | .seq a b, env, k, s =>
+    let r := go b env k s
+    go a env r.1 r.2
+  | .ite c a b, env, k, s =>
+    let l := mat k s
+    let ta := go a env ([], goto l.1) l.2
+    let la := mat ta.1 ta.2
+    let tb := go b env ([], goto l.1) la.2
+    let lb := mat tb.1 tb.2
+    (([], .branch c ⟨la.1, []⟩ ⟨lb.1, []⟩), lb.2)
+  | .block body, env, k, s =>
+    let l := mat k s
+    go body (.target l.1 :: env) ([], goto l.1) l.2
+  | .loop body, env, k, s =>
+    let l := mat k s
+    let h := fresh l.2
+    let tb := go body (.target l.1 :: env) ([], goto h.1) h.2
+    (([], goto h.1), emit h.1 tb.1 tb.2)
+  | .exit n, env, _, s => (exitTail env n [], s)
+  | .scope ss body, env, k, s =>
+    let tb := go body (.scope ss :: env) (.free ss :: k.1, k.2) s
+    ((.alloc ss :: tb.1.1, tb.1.2), tb.2)
+  | .ret v, _, _, s => (([], .ret v), s)
 
 /-- The function body's blocks and entry label. -/
-def body (s : Lc.Stmt) : M Label := do
-  let t ← go s [] ([], .ret none)
-  let e ← fresh
-  emit e t
-  pure e
+def body (b : Lc.Stmt) : Label × St :=
+  let t := go b [] ([], .ret none) ⟨0, []⟩
+  (t.2.next, emit t.2.next t.1 (fresh t.2).2)
 
 end Linearise
 
 open Linearise in
 /-- Linearise one function. -/
 def lineariseFunc (f : Lc.Func) : Cfg.Func :=
-  let (entry, st) := (body f.body).run ⟨0, []⟩
-  { name := f.name, sig := f.sig, slots := f.slots, params := f.params, entry, blocks := st.blocks }
+  let r := body f.body
+  { name := f.name, sig := f.sig, slots := f.slots, params := f.params, entry := r.1, blocks := r.2.blocks }
 
 /-- Linearise one unit. -/
 def linearise (u : Lc.Unit) : Cfg.Unit :=
