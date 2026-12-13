@@ -2408,8 +2408,8 @@ MUTATIONS += [
     dict(id="open-objs-none",
          what="ifaceOf: the declared objects are not listed, so objsFit asks nothing",
          file=OPEN,
-         hunks=[("objs := objsOf S }", "objs := [] }")],
-         test=(OPEN_TESTS, "iface_old_decl")),
+         hunks=[("objs := objsOf S, objAligns", "objs := [], objAligns")],
+         test=(OPEN_TESTS, "iface_used_decl")),
 ]
 
 # --- Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review ---
