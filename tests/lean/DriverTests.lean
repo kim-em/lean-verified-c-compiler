@@ -344,14 +344,16 @@ theorem link_operands : True := by
 
 /-- The freestanding startup calls `main` with no arguments
 (`CLinkCheck.mainProblem`, PR 21's fifth review): `int main(void)` and
-`int main()` pass, a `main` with parameters does not. -/
+`int main()` pass, a `main` with parameters does not; nor do units that
+define no `main` of external linkage (the startup would call a foreign
+object's `main`, unchecked; PR 21's sixth review). -/
 def mainProblems : Option (List Bool) :=
   ["int main(void) { return 0; }", "int main() { return 0; }", "int main(int argc, int **argv) { return argc; }",
-   "int f(int x) { return x; }"].mapM fun src =>
+   "int f(int x) { return x; }", "static int main(void) { return 0; }"].mapM fun src =>
     (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p => (CLinkCheck.mainProblem [p]).isSome
 
 theorem freestanding_main : True := by
-  run_tac expectEq mainProblems (some [false, false, true, false])
+  run_tac expectEq mainProblems (some [false, false, true, true, true])
   trivial
 
 /-- The link of C compiled here with the host C library (`hostLink`): a
@@ -460,4 +462,39 @@ def bigInitProblems : Option (Bool × Bool × Bool) := do
 
 theorem init_lengths_linear : True := by
   run_tac expectEq bigInitProblems (some (false, false, true))
+  trivial
+
+/-! PR 21's sixth review (lane R6): a staged link's other writes. -/
+
+/-- Whether the linker would derive an auxiliary output from the staging
+name (`stagedLinkProblem`), with `maps` a directory: a map named by a
+directory or with `%`, the linker's dependency file and
+`--force-exe-suffix` are refused; a map named by a file, or written to
+standard output, is not. -/
+def stagedProblems : List Bool :=
+  [["-Wl,-Map=maps", "a.c", "-o", "app"], ["-Xlinker", "-Map", "-Xlinker", "maps", "a.c"],
+   ["-Wl,-Map,%.map", "a.c"], ["-Wl,--dependency-file=app.d", "a.c", "-o", "app"],
+   ["-Wl,--force-exe-suffix", "a.c"],
+   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"]].map fun args =>
+    match ok args with
+    | some o => (stagedLinkProblem o (· == "maps")).isSome
+    | none => false
+
+theorem staged_link_derived : True := by
+  run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
+  trivial
+
+/-- The writes of a staged link's plan that are compared with the final
+output (`namedWrites`, before gcc's own plan is added): the dependency
+file of `-MD -MF app` (its copy to its place) and the time report of
+`--time-report=app` are among them. -/
+def namedFor (args : List String) : Option (List String) := do
+  let o ← ok args
+  let p ← (planBuild o hostCpp "/scratch" (some ".app.lean-cc-1.tmp")).toOption
+  pure (namedWrites o p)
+
+theorem staged_writes_named : True := by
+  run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
+    ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
+    ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
   trivial

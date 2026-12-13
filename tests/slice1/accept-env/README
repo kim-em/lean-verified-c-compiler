@@ -4,4 +4,7 @@ NAME.c from this directory (compiled by gcc, when it exists) and runs it:
 lean-cc's program must print and exit as gcc's does. A file here defines
 what NAME.c declares but does not define (and main, for a unit without
 one), using no C library function, so that it also links freestanding
-(-nostdlib, with tests/freestanding/putchar.c).
+(-nostdlib, with tests/freestanding/putchar.c). A freestanding link whose
+main is defined here, not by the unit, is refused (the driver's startup
+would call a main whose signature is not checked; PR 21's sixth review),
+and run.sh checks that it is.

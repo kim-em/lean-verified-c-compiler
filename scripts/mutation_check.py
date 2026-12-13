@@ -4315,6 +4315,41 @@ MUTATIONS += [
 ]
 
 
+
+# PR 21's sixth review (lane R6, driver): the freestanding startup's main
+# must be a unit's checked int main(void); every write of a staged build
+# is compared with the output (the time report included); the linker's
+# outputs derived from the staging name are refused.
+MUTATIONS += [
+    dict(id="r6-drv-main-foreign",
+         what="CLinkCheck.mainProblem: units that define no main pass (the startup calls a foreign object's main)",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  if mains.isEmpty then\n    some \"a freestanding link", "  if false then\n    some \"a freestanding link")],
+         test=(DTESTS, "freestanding_main")),
+    dict(id="r6-drv-main-static",
+         what="CLinkCheck.mainProblem: a static main counts as the one the startup calls",
+         file="Driver/CLinkCheck.lean",
+         hunks=[('if f.symbol == "main" && f.linkage == .external then', 'if f.symbol == "main" then')],
+         test=(DTESTS, "freestanding_main")),
+    dict(id="r6-drv-timereport",
+         what="unplannedWrites: the time report is not compared with the staged link's output",
+         file="Driver/Build.lean",
+         hunks=[("def unplannedWrites (o : Options) : List String := o.timeReport.toList",
+                 "def unplannedWrites (o : Options) : List String := []")],
+         test=(DTESTS, "staged_writes_named")),
+    dict(id="r6-drv-map-dir",
+         what="stagedLinkProblem: a link map named by a directory (named after the staging name) is accepted",
+         file="Driver/Build.lean",
+         hunks=[("(v.contains '%' || isDir v)", "(v.contains '%')")],
+         test=(DTESTS, "staged_link_derived")),
+    dict(id="r6-drv-depfile",
+         what="stagedLinkProblem: the linker's --dependency-file (its target the staging name) is accepted",
+         file="Driver/Build.lean",
+         hunks=[('      else if s.slotName == "deps" then\n', '      else if false then\n')],
+         test=(DTESTS, "staged_link_derived")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

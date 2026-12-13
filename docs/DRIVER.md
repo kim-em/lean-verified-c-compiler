@@ -362,14 +362,29 @@ link, and is checked. A partial link asked of the linker (`-Wl,-r`,
 
 The output is a file the build writes, so it may not be an input, a
 header an input includes among them (`-o defs.h` is refused when a
-compiled source includes `defs.h`); nor may an auxiliary output of the
-link (`-Wl,-Map,OUT`) be the output, which it would overwrite before the
-check. A checked link to `/dev/null` is staged in the private scratch
+compiled source includes `defs.h`); nor may any other write of the
+build be the output (`checkAuxNotFinal`, every step's planned writes:
+a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
+`-save-temps` file, and the time report `--time-report=OUT`, which is
+written after the build whatever its outcome), which would change it
+outside the check: such a build is refused before anything runs, and an
+existing output is left as it was (PR 21's sixth review). The linker is
+run with the staging name as its `-o`, so the auxiliary outputs it
+derives from that name are refused for a checked link
+(`stagedLinkProblem`): a map named by a directory (`-Wl,-Map=DIR`, which
+would be `DIR/.OUT.lean-cc-PID.tmp.map`) or with `%`, the linker's
+dependency file (`-Wl,--dependency-file=F`, whose rule would name the
+staged file) and `--force-exe-suffix`. A map named by a file
+(`-Wl,-Map=app.map`) is written as usual. A checked link to `/dev/null` is staged in the private scratch
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
 arguments (`Driver.startupAsm`), so only `int main(void)` (or `int
-main()`) is accepted there (`CLinkCheck.mainProblem`); with the C
+main()`) is accepted there, and it must be defined, with external
+linkage, by a C unit compiled in this invocation (`CLinkCheck.mainProblem`):
+a `main` only a foreign object defines (GCC's `int main(int argc, char
+**argv)`, or an object compiled earlier) is refused, as its signature is
+not checked (PR 21's sixth review); with the C
 library, glibc passes the arguments, but the theorems boot only `int
 main(void)` (`C.MainDef`) (PR 21's fifth review). `--check-image
 --c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the

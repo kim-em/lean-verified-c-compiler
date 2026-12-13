@@ -197,15 +197,22 @@ def problem (progs : List Program) : Option String :=
     | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none => some "C.Linked.WF fails"
 
-/-- Why the units' `main` is not `int main(void)` (or `int main()`), the
-form `C.MainDef` boots and `Open.mainEntry` calls, if a unit defines a
-`main` of another form: the freestanding startup (`Driver.startupAsm`)
-calls `main` with no arguments, so a `main(int argc, char **argv)` would
-read whatever the argument registers hold (PR 21's fifth review). -/
+/-- Why the `main` the freestanding startup calls is not a checked `int
+main(void)` (or `int main()`), the form `C.MainDef` boots and
+`Open.mainEntry` calls: the freestanding startup (`Driver.startupAsm`)
+calls the global `main` with no arguments, so a `main(int argc, char
+**argv)` would read whatever the argument registers hold (PR 21's fifth
+review). The definition must be one of the units compiled here, with
+external linkage (PR 21's sixth review): with none, the startup would
+call a `main` that a foreign object defines, of whatever signature,
+outside the theorems (a GCC object's `int main(int argc, char **argv)`
+returned 0, not its argument count). -/
 def mainProblem (progs : List Program) : Option String :=
   let mains := progs.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.symbol == "main" then f.body.map (f, ·) else none
-  match mains.find? fun (d, body) => !(body.params.isEmpty && d.type.ret.ty == .int .int && !d.type.variadic) with
+    if f.symbol == "main" && f.linkage == .external then f.body.map (f, ·) else none
+  if mains.isEmpty then
+    some "a freestanding link (-nostdlib) must define 'int main(void)' in a C unit compiled by lean-cc in this invocation; a 'main' of a foreign object or an earlier compilation is not checked"
+  else match mains.find? fun (d, body) => !(body.params.isEmpty && d.type.ret.ty == .int .int && !d.type.variadic) with
   | some _ => some "a freestanding link (-nostdlib) calls 'main' with no arguments (the driver's startup code), so only 'int main(void)' is supported there"
   | none => none
 

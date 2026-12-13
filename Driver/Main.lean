@@ -240,6 +240,13 @@ def main (args : List String) : IO UInt32 := do
     | .ok o =>
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
+      -- The time report is written after the build, whatever its outcome:
+      -- at the output, it would change the output after a failed check
+      -- (PR 21's sixth review), so it is refused before anything runs.
+      if let some f := o.timeReport then
+        if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
+          IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
+          return 1
       try driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.

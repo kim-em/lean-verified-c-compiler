@@ -218,7 +218,7 @@ else fail "delivery: -o defs.h: $(head -3 "$r5/err")"; fi
 #     before the link, leaving the existing output as it was.
 echo old > "$r5/keep"
 if "$cc" -Wl,-Map,"$r5/keep" "$fx/a.c" "$fx/b.c" -o "$r5/keep" 2>"$r5/err"; then fail "delivery: a map at the output path must be refused"
-elif grep -q "auxiliary linker output" "$r5/err" && [ "$(cat "$r5/keep")" == old ]; then pass "delivery: a linker map aliasing the output is refused, the output kept"
+elif grep -q "aliasing the output" "$r5/err" && [ "$(cat "$r5/keep")" == old ]; then pass "delivery: a linker map aliasing the output is refused, the output kept"
 else fail "delivery: map at the output: $(head -3 "$r5/err")"; fi
 #     /dev/null: the image is checked in a private file and discarded;
 #     another non-regular destination is refused.
@@ -235,6 +235,38 @@ printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 "$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
   || { grep -q "only 'int main(void)' is supported" "$r5/err" && [ ! -e "$r5/argm" ] && pass "freestanding: a main with parameters is refused" \
        || fail "freestanding: main(int, int **): $(head -3 "$r5/err")"; }
+#     PR 21's sixth review: the startup's main must be a checked int
+#     main(void) of a unit compiled here, not a foreign object's.
+r6="$out/r6"; mkdir -p "$r6"
+printf 'int helper(int x) { return x + 1; }\n' > "$r6/helper.c"
+printf 'int main(int argc, char **argv) { (void)argv; return argc; }\n' > "$r6/fmain.c"
+gcc -c -O1 -fno-pie "$r6/fmain.c" -o "$r6/fmain.o"
+"$cc" -nostdlib "$r6/helper.c" "$r6/fmain.o" -o "$r6/fm" 2>"$r6/err" && fail "freestanding: a foreign main must be refused" \
+  || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$r6/err" && [ ! -e "$r6/fm" ] \
+       && pass "freestanding: a main defined only by a foreign object is refused" \
+       || fail "freestanding: foreign main: $(head -3 "$r6/err")"; }
+#     Every write of a staged build is compared with the output before
+#     anything runs: a dependency file or the time report at the output is
+#     refused, and the existing output is kept byte for byte.
+for flags in "-MD -MF $r6/keep" "--time-report=$r6/keep"; do
+  echo old > "$r6/keep"
+  # shellcheck disable=SC2086
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r6/keep" 2>"$r6/err"; then fail "delivery: '$flags' at the output must be refused"
+  elif grep -q "aliasing the output" "$r6/err" && [ "$(cat "$r6/keep")" == old ]; then pass "delivery: '${flags%% *}' aliasing the output is refused, the output kept"
+  else fail "delivery: '$flags' at the output: $(head -3 "$r6/err"); output now $(head -c 40 "$r6/keep")"; fi
+done
+#     The linker's outputs derived from its -o (the staging name) are
+#     refused for a checked link: a map in a directory, --dependency-file.
+mkdir -p "$r6/maps"
+for flags in "-Wl,-Map=$r6/maps" "-Wl,--dependency-file=$r6/app.d"; do
+  # shellcheck disable=SC2086
+  if "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: '$flags' must be refused for a staged link"
+  elif grep -q "under a temporary name" "$r6/err" && [ ! -e "$r6/app" ] && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/app.d" ]; then
+    pass "delivery: '${flags%%=*}' naming its output after the staging name is refused, nothing written"
+  else fail "delivery: '$flags': $(head -3 "$r6/err")"; fi
+done
+"$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
+  && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
 #     The standalone check replays the driver's unit tags: a static-only
 #     unit given twice.
 printf 'static int k(void) { return 1; }\n' > "$r5/st.c"
@@ -273,9 +305,18 @@ for f in "$root"/tests/slice1/accept/*.c; do
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
-  "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
-    && check_run "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
-    || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"
+  if nm "$o/gcc.o" | grep -q " T main$"; then
+    "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
+      && check_run "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
+      || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"
+  else
+    # The freestanding startup calls main unchecked if a foreign component
+    # defines it, so that link is refused (PR 21's sixth review).
+    "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
+      && fail "accept $n: a freestanding link with main in its foreign component must be refused" \
+      || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$o/free.err" && [ ! -e "$o/free" ] \
+           && pass "accept $n: freestanding link with a foreign main refused" || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"; }
+  fi
 done
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 

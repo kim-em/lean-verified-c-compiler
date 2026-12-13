@@ -830,22 +830,76 @@ def samePath (a b : String) : IO Bool := do
     return ids[0]? == ids[1]?
   return false
 
-/-- A staged link writes nothing at its final destination but by the
-rename after the check (PR 21's fifth review): an auxiliary output of the
-link (a linker map, `-Wl,-Map,OUT`, a dependency file) that is the final
-output `final` would be written before the check, over an existing
-output, and left there when the check fails. The link step's writes are
-those gcc plans (`gccWrites`), the staged image `staged` excepted. -/
-def checkAuxNotFinal (p : Plan) (staged final : String) : IO Unit := do
+/-- The files a staged build writes that no step of the plan names: the
+time report (`--time-report=FILE`, written after the build, whether it
+succeeded or not; PR 21's sixth review). -/
+def unplannedWrites (o : Options) : List String := o.timeReport.toList
+
+/-- The files the steps of `p` name as their outputs (`Step.writes`), and
+`unplannedWrites`: the writes known without running gcc's plan
+(`checkAuxNotFinal` adds those gcc plans for each host step). -/
+def namedWrites (o : Options) (p : Plan) : List String :=
+  p.steps.toList.flatMap Step.writes ++ unplannedWrites o
+
+/-- A staged build writes nothing at its final destination but by the
+rename after the check (PR 21's fifth and sixth reviews): any other write
+at the final output `final` would happen before the check (or, for the
+time report, after it, whatever its outcome), over an existing output,
+and stay there when the check fails. So every planned write is compared
+with `final`: of each host `gcc` step those gcc plans (`gccWrites`: a
+linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, `-save-temps`
+files), of the other steps those they name (a dependency file's copy to
+its place), and the time report (`unplannedWrites`); the staged image
+`staged` excepted. Checked before any step runs. -/
+def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) : IO Unit := do
+  let mut writes : List String := unplannedWrites o
   for s in p.steps do
-    let .host "link" "gcc" args _ := s | continue
-    let writes ← match ← gccWrites args with
-      | some (fs, _) => pure fs
-      | none => pure s.writes
-    for w in writes do
-      unless ← samePath w staged do
-        if ← samePath w final then
-          die s!"lean-cc: {final}: the link also writes '{w}' there (an auxiliary linker output aliasing the output); it would be written before the linked-image check, so it is refused"
+    let ws ← match s with
+      | .host _ "gcc" args _ => do
+        match ← gccWrites args with
+        | some (fs, _) => pure fs
+        | none => pure s.writes
+      | _ => pure s.writes
+    writes := writes ++ ws
+  for w in writes do
+    unless ← samePath w staged do
+      if ← samePath w final then
+        die s!"lean-cc: {final}: the build also writes '{w}' there (an auxiliary output aliasing the output: a linker map, a dependency file, the time report); it would be written outside the linked-image check, so it is refused"
+
+/-- Why a link staged under a temporary name (`stagingPath`) cannot be
+carried out as asked (PR 21's sixth review), given which names are
+directories (`isDir`): the linker derives some of its auxiliary outputs
+from its `-o`, which is then the staging name, not the published one. A
+link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
+`DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
+(`--dependency-file`, whose make rule names `OUT` as its target) and
+`--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
+explicitly by a file is not affected. The forwarded words are those the
+linker reads (`linkerWords`, with their operands). -/
+def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
+  let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  as.findSome? fun
+    | .opt s (some v) ws =>
+      let src := " ".intercalate ws
+      if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
+        some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
+      else if s.slotName == "deps" then
+        some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
+      else none
+    | .opt s none ws =>
+      if s.name == "--force-exe-suffix" || s.name == "-force-exe-suffix" then
+        some s!"lean-cc: '{" ".intercalate ws}': the linker would also write its output with .exe appended, under the temporary name a checked link uses; not supported for a checked link"
+      else none
+    | _ => none
+
+/-- `stagedLinkProblem`, with the file system's directories. -/
+def checkStagedLink (o : Options) : IO Unit := do
+  let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let mut dirs : List String := []
+  for a in as do
+    if let .opt s (some v) _ := a then
+      if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
+  if let some e := stagedLinkProblem o (dirs.contains ·) then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth
 review): renamed over a regular file or a new name (`.file`), discarded
@@ -882,8 +936,10 @@ it renamed to the output: an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
 cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
 link to the output itself. The output is a write of the build, checked
-against its inputs (`checkWritesNotInputs`), and no auxiliary output of
-the link may be it (`checkAuxNotFinal`); a link to `/dev/null` is staged
+against its inputs (`checkWritesNotInputs`), and no other write of the
+build may be it (`checkAuxNotFinal`: a linker map, a dependency file, the
+time report), nor may the linker derive an auxiliary output from the
+staging name (`checkStagedLink`; PR 21's sixth review); a link to `/dev/null` is staged
 privately, checked and discarded, and one to another non-regular file is
 refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
@@ -920,7 +976,8 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       -- The final output is written too, by the rename (PR 21's fifth review).
       checkWritesNotInputs o p (if staging then [final] else [])
       if let some s := staged then
-        unless publish == .discard do checkAuxNotFinal p s final
+        checkStagedLink o
+        unless publish == .discard do checkAuxNotFinal o p s final
       let run : IO Unit := do
         execute ref o (compile o.codegen) p
         if o.mode == .link then
