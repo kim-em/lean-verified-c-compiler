@@ -102,4 +102,98 @@ theorem jumpWp_callReg_none {J : MachineState → Prop} {pc : Int64} {s : Machin
 
 end KrakenCall
 
+/-! ## The argument moves -/
+
+section ArgMoves
+
+variable {I : Image} {F : Fault → Prop} {p : Std.Rco Int64} {next : MachineData → Effects}
+  {jmp : Int64 → MachineData → Effects} {Q : MachineState → Prop} {s : MachineData}
+  [Kraken.Labels] [SymbolResolver]
+
+/-- `movsx R32, S8`. -/
+theorem wp_movsx8r32 {R S : Reg64} (hp : I.canExec p)
+    (hn : WpF I s.dmem F Q (next { s with regs := s.regs.set64 R ((((s.regs.get64 S).truncate 8).signExtend 32).zeroExtend 64) })) :
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W32) (.movsx (w' := .W8) (.reg (r32 R)) (.reg (.low S .W8)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, RegOrMem.interp,
+    MachineData.set, MachineData.setReg, r32, set_low32, get_low]
+  exact ⟨hp, hn⟩
+
+/-- `movsx R32, S16`. -/
+theorem wp_movsx16r32 {R S : Reg64} (hp : I.canExec p)
+    (hn : WpF I s.dmem F Q (next { s with regs := s.regs.set64 R ((((s.regs.get64 S).truncate 16).signExtend 32).zeroExtend 64) })) :
+    WpF I s.dmem F Q (Directive.interp (i64 (w := .W32) (.movsx (w' := .W16) (.reg (r32 R)) (.reg (.low S .W16)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, RegOrMem.interp,
+    MachineData.set, MachineData.setReg, r32, set_low32, get_low]
+  exact ⟨hp, hn⟩
+
+end ArgMoves
+
+section ArgSeq
+
+variable {I : Image} {F : Fault → Prop}
+
+theorem low8_sext32 (x : BitVec 64) : Mx.low .b8 (((x.truncate 8).signExtend 32).zeroExtend 64) = Mx.low .b8 x := by
+  simp only [Mx.low, Bits.n]; bv_decide
+
+theorem low16_sext32 (x : BitVec 64) : Mx.low .b16 (((x.truncate 16).signExtend 32).zeroExtend 64) = Mx.low .b16 x := by
+  simp only [Mx.low, Bits.n]; bv_decide
+
+/-- `argExt a R` keeps the low `a.w` bits of `R`. -/
+theorem seq_argExt {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {a : Mx.Arg} {R : Reg64}
+    (hS : Spans I pc (sized (argExt a R)))
+    (hQ : ∀ d, RegEffect s d [R] → Mx.low a.w (d.regs.get64 R) = Mx.low a.w (s.regs.get64 R) → Q d) :
+    SeqWp I F Q pc (sized (argExt a R)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  obtain ⟨w, sg, v⟩ := a
+  cases w <;> cases sg <;> simp only [argExt] at hS ⊢
+  · exact seq_zext hS fun d h1 h2 => hQ d h1 (by rw [h2, low_zext])
+  · exact SeqWp.one (wp_movsx8r32 hS.head ⟨rfl, hQ _ (RegEffect.setReg (by simp))
+      (by rw [get64_set64_same]; exact low8_sext32 _)⟩)
+  · exact seq_zext hS fun d h1 h2 => hQ d h1 (by rw [h2, low_zext])
+  · exact SeqWp.one (wp_movsx16r32 hS.head ⟨rfl, hQ _ (RegEffect.setReg (by simp))
+      (by rw [get64_set64_same]; exact low16_sext32 _)⟩)
+  · exact SeqWp.nil (hQ _ RegEffect.rfl' rfl)
+  · exact SeqWp.nil (hQ _ RegEffect.rfl' rfl)
+  · exact SeqWp.nil (hQ _ RegEffect.rfl' rfl)
+  · exact SeqWp.nil (hQ _ RegEffect.rfl' rfl)
+
+/-- The moves of the argument/register pairs `ps`. -/
+def argMovesOf (c : FCtx) (ps : List (Mx.Arg × Reg64)) : Code :=
+  ps.flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
+
+theorem argMoves_eq (c : FCtx) (args : List Mx.Arg) : argMoves c args = argMovesOf c (args.zip argRegs) := rfl
+
+/-- **The argument moves**: each argument register holds, in its low
+bits, its argument's value. -/
+theorem seq_argMovesOf {Q : MachineData → Prop} {c : FCtx} (val : Mx.VReg → BitVec 64) :
+    ∀ (ps : List (Mx.Arg × Reg64)) {pc : Int64} {s : MachineData},
+      Spans I pc (sized (argMovesOf c ps)) → (ps.map (·.2)).Nodup → (∀ q ∈ ps, q.2 ≠ .rsp) →
+      (∀ q ∈ ps, HomeVal c s q.1.reg (val q.1.reg) ∧ HomeOut c q.1.reg (ps.map (·.2))) →
+      (∀ d, RegEffect s d (ps.map (·.2)) →
+        (∀ q ∈ ps, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (val q.1.reg)) → Q d) →
+      SeqWp I F Q pc (sized (argMovesOf c ps)) s
+  | [], _, s, _, _, _, _, hQ => SeqWp.nil (hQ s RegEffect.rfl' (fun _ h => absurd h List.not_mem_nil))
+  | (a, r) :: ps, pc, s, hS, hnd, hrsp, hv, hQ => by
+    simp only [argMovesOf, List.flatMap_cons] at hS ⊢
+    rw [List.map_cons, List.nodup_cons] at hnd
+    have hr : r ≠ .rsp := hrsp (a, r) (List.mem_cons_self ..)
+    refine seq_then (P := fun d => RegEffect s d [r] ∧ Mx.low a.w (d.regs.get64 r) = Mx.low a.w (val a.reg)) hS
+      (fun {Q'} hS1 hQ' => ?_) (fun d ⟨hd1, hd2⟩ hS2 => ?_)
+    · refine seq_then (P := fun d => RegEffect s d [r] ∧ d.regs.get64 r = val a.reg) hS1
+        (fun {Q''} hS1' hQ'' => seq_ldV' hS1' hr (hv (a, r) (List.mem_cons_self ..)).1
+          (fun d h1 h2 => hQ'' d ⟨h1, h2⟩)) ?_
+      · rintro d ⟨he, hd⟩ hS2
+        refine seq_argExt hS2 fun d' he' hd' => hQ' d' ⟨he.comp he' (by simp) (by simp), by rw [hd', hd]⟩
+    · refine seq_argMovesOf val ps hS2 hnd.2 (fun q hq => hrsp q (List.mem_cons_of_mem _ hq)) (fun q hq => ?_) ?_
+      · obtain ⟨h1, h2⟩ := hv q (List.mem_cons_of_mem _ hq)
+        refine ⟨h1.keep hd1 (h2.mono fun x hx => by simp at hx ⊢; exact .inl hx), h2.mono fun x hx => by simp [hx]⟩
+      · intro e he hall
+        refine hQ e (hd1.comp he (by simp) (fun x hx => by rw [List.map_cons]; exact List.mem_cons_of_mem _ hx))
+          fun q hq => ?_
+        rcases List.mem_cons.mp hq with rfl | hq
+        · rw [he.regs r hnd.1, hd2]
+        · exact hall q hq
+
+end ArgSeq
+
 end VerifiedCC.Proof.Emit
