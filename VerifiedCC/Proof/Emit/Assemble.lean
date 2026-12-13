@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimEnv
-import VerifiedCC.Proof.Emit.SimCallIn
+import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Proof.Emit.SimEntry
 import VerifiedCC.Proof.Emit.PlacedLink
 
@@ -94,6 +94,15 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
     · refine (simAt_instr_bodyM hP hN hSW (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
         (fun g args ret he => hcall (.inr ⟨g, args, ret, he⟩)) hhp hdf hMA hb hd rfl hbody).toI
 
+/-- **`CallBodySim` from the calls' lemmas** (`simAt_call_body`,
+`simAt_callInd_body`). -/
+theorem callBodySim_of {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
+    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E) : CallBodySim E := by
+  intro s ctl h a i is term stk m l b k hcall hb hd hterm hhp hdf hMA hi hbody
+  rcases hcall with ⟨f, args, ret, rfl⟩ | ⟨g, args, ret, rfl⟩
+  · exact (simAt_call_body hP hC hX hRX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+  · exact (simAt_callInd_body hP hC hX hRX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
   term : TermInv E
@@ -169,7 +178,23 @@ structure EmitGaps (E : ECtx) : Prop where
   store : StoreWritable E
   retMapped : RetMapped E
   retNotExt : RetNotExt E
-  callBody : CallBodySim E
+  /-- `CallPlaced.direct`: a direct call's callee of the units at its
+  label. -/
+  callDirect : ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
+    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧
+      E.I.base.exe.labels.label? (symLabel (E.opts u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
+  /-- `CallPlaced.indirect`: an indirect call's callee of the units at
+  its address. -/
+  callIndirect : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
+    Mx.findDef E.P sym = some (u', fn) →
+    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn))
+  /-- `CallPlaced.noUndefInternal`. -/
+  noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
+  /-- `CallPlaced.stackLo`. -/
+  stackLo : E.FL.stackLo = E.I.base.stackLo
+  /-- `CallPlaced.guardRW`. -/
+  guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
+  ext : ExtIntercepted E
   waitFrames : WaitFrames E
   guardBig : GuardBig E
   shape : ShapeStep E.I
@@ -187,7 +212,7 @@ structure EmitGaps (E : ECtx) : Prop where
     f.params.length ≤ Backend.X64.argRegs.length
 
 /-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
-theorem emitHyps_of {E : ECtx} (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
+theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
     (hF : FramesPlaced E) (hEA : EnvAgree E) (G : EmitGaps E) : EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
   tramp := hT
@@ -195,7 +220,13 @@ theorem emitHyps_of {E : ECtx} (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : Tra
   store := G.store
   retMapped := G.retMapped
   retNotExt := G.retNotExt
-  callBody := G.callBody
+  callBody := callBodySim_of hP
+    { direct := G.callDirect, indirect := G.callIndirect, noUndefInternal := G.noUndefInternal
+      frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
+      entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
+      paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
+      stackLo := G.stackLo, guardRW := G.guardRW }
+    G.ext G.retNotExt (slotsNodup_of_ok hOk) G.guardBig
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, G.paramsLe u un f hu hf⟩
   envAgree := hEA
   waitFrames := G.waitFrames
@@ -223,6 +254,6 @@ theorem emitCorrect_of_gaps
   emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
     let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
-    ⟨pl, hP, emitHyps_of hok hLP hT hFP hEA (hG pl hP)⟩
+    ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit
