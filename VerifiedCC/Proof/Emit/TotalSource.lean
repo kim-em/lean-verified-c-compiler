@@ -27,8 +27,14 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
-/-- The symbols of the instructions of `is` satisfy `G`. -/
-def MxSyms (G : SymRef → Prop) (is : List Mx.Instr) : Prop := ∀ i ∈ is, ∀ g ∈ instrSyms i, G g
+/-- Not a call. -/
+def NotCall : Mx.Instr → Prop
+  | .call .. | .callInd .. => False
+  | _ => True
+
+/-- The instructions of `is` are no calls, and their symbols satisfy `G`. -/
+def MxSyms (G : SymRef → Prop) (is : List Mx.Instr) : Prop :=
+  ∀ i ∈ is, (∀ g ∈ instrSyms i, G g) ∧ NotCall i
 
 theorem MxSyms.nil : MxSyms G [] := fun _ h => nomatch h
 
@@ -37,8 +43,8 @@ theorem MxSyms.append {a b : List Mx.Instr} (ha : MxSyms G a) (hb : MxSyms G b) 
   · exact ha i h
   · exact hb i h
 
-theorem MxSyms.one {i : Mx.Instr} (h : ∀ g ∈ instrSyms i, G g) : MxSyms G [i] := by
-  intro i' h'; rw [List.mem_singleton] at h'; subst h'; exact h
+theorem MxSyms.one {i : Mx.Instr} (h : ∀ g ∈ instrSyms i, G g) (hc : NotCall i := by trivial) : MxSyms G [i] := by
+  intro i' h'; rw [List.mem_singleton] at h'; subst h'; exact ⟨h, hc⟩
 
 /-- A register or an immediate: no symbol. -/
 def NoMem : Mx.Opnd → Prop
@@ -89,8 +95,8 @@ theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G
   | _, .un op a, k, h => by
     have ha := selExpr_syms a k h
     simp only [selExpr]
-    refine ⟨(toReg_syms ha.1 ha.2).append (MxSyms.one ?_), trivial⟩
-    cases op <;> simp [instrSyms]
+    refine ⟨(toReg_syms ha.1 ha.2).append (MxSyms.one ?_ ?_), trivial⟩
+    all_goals cases op <;> simp [instrSyms, NotCall]
   | _, .lnot a, k, h => by
     have ha := selExpr_syms a k h
     simp only [selExpr]
@@ -126,7 +132,12 @@ theorem selArgs_w : ∀ (args : List AExpr) (k : Nat), (selArgs args k).2.1.map 
 theorem selArgs_length (args : List AExpr) (k : Nat) : (selArgs args k).2.1.length = args.length := by
   have := congrArg List.length (selArgs_w args k); simpa using this
 
-theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (selInstr i) := by
+/-- The instruction is no call. -/
+def IRNotCall : IR.Instr → Prop
+  | .call .. => False
+  | _ => True
+
+theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) : MxSyms G (selInstr i) := by
   cases i with
   | set x e =>
     have he := selExpr_syms e 0 h
@@ -154,7 +165,7 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
     have hn := selExpr_syms n (toReg (selExpr p 0)).2.2 h.2
     exact ((toReg_syms hp.1 hp.2).append (toReg_syms hn.1 hn.2)).append
       (by intro i hi; simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
-          rcases hi with rfl | rfl <;> simp [instrSyms, opndSyms])
+          rcases hi with rfl | rfl <;> exact ⟨by simp [instrSyms, opndSyms], trivial⟩)
   | ptrCmp x _ p q =>
     have hp := selExpr_syms p 0 h.1
     have hq := selExpr_syms q (toReg (selExpr p 0)).2.2 h.2
@@ -168,24 +179,18 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) : MxSyms G (sel
     refine ((toReg_syms hp.1 hp.2).append (toReg_syms hq.1 hq.2)).append ?_
     intro i hi
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
-    rcases hi with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [instrSyms, opndSyms]
+    rcases hi with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨by simp [instrSyms, opndSyms], trivial⟩
   | ptrToInt x p =>
     have hp := selExpr_syms p 0 h
     exact hp.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hp.2]))
   | intToPtr x e =>
     have he := selExpr_syms e 0 h
-    refine he.1.append (MxSyms.one ?_)
-    split <;> simp [instrSyms, opndSyms_noMem he.2]
+    refine he.1.append (MxSyms.one ?_ ?_)
+    all_goals split <;> simp [instrSyms, opndSyms_noMem he.2, NotCall]
   | ptrTruth x p =>
     have hp := selExpr_syms p 0 h
     exact (toReg_syms hp.1 hp.2).append (MxSyms.one (by simp [instrSyms, opndSyms]))
-  | call dst f sig args =>
-    cases f with
-    | direct g =>
-      exact (selArgs_syms args 0 h.2).append (MxSyms.one (by simpa [instrSyms] using h.1))
-    | indirect p =>
-      have hp := selExpr_syms p 0 h.1
-      exact ((toReg_syms hp.1 hp.2).append (selArgs_syms args _ h.2)).append (MxSyms.one (by simp [instrSyms]))
+  | call _ _ _ _ => exact hc.elim
 
 end
 
@@ -209,5 +214,178 @@ open Proof.Lower (SymGood) in
 used by its definitions, and a call is an `MCall`. -/
 def MGood (P : CFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
   (∀ g ∈ instrSyms i, SymGood P S g) ∧ MCall P S i
+
+theorem mCall_of_notCall {P : CFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : NotCall i) :
+    MCall P S i := by
+  cases i <;> first | trivial | exact h.elim
+
+theorem mGood_of_syms {P : CFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}
+    (h : MxSyms (Proof.Lower.SymGood P S) is) : ∀ i ∈ is, MGood P S i :=
+  fun i hi => ⟨(h i hi).1, mCall_of_notCall (h i hi).2⟩
+
+/-! ### The lowered bodies -/
+
+section
+open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
+variable {p : Ast.Program} {q : Lc.Unit}
+
+/-- What every instruction of a lowered body satisfies. -/
+def BI (p : Ast.Program) (i : IR.Instr) : Prop := IGood p (C.usedSyms p) i ∧ i.sigOk = true
+/-- What every condition satisfies. -/
+def BC (p : Ast.Program) {w : Bits} {s : Bool} (c : IR.Expr (.int w s)) : Prop := CGood p (C.usedSyms p) c
+/-- What every returned value satisfies. -/
+def BR (p : Ast.Program) (ret : Option Sty) (v : Option AExpr) : Prop :=
+  RGood p (C.usedSyms p) v ∧ ∀ e, v = some e → some e.1 = ret
+
+theorem stmtRefs_used {f : FunctionDecl} {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
+    ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := by
+  intro x hx
+  unfold C.usedSyms
+  exact List.mem_append.2 (.inl (List.mem_flatMap.2 ⟨f, hf, by rw [hb]; exact hx⟩))
+
+/-- **The body of a lowered `Typed1` function** names only the unit's
+symbols, used by it, calls declared functions at their signature, and
+returns values of its result type. -/
+theorem body_good (ht : Frontend.Typed1 p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
+    (hf : f ∈ p.functions.toList) (hb : f.body = some b)
+    (hfn : func Target.x86_64_linux p f b = .ok fn) (hck : fn.check = true) :
+    fn.body.Every (BI p) (BC p) (BR p fn.sig.ret) := by
+  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
+  have htf := typed1_func' ht hf hb
+  simp only [Frontend.Typed1.func, Bool.and_eq_true] at htf
+  have h1 := lowS_good (E := (funcCtx Target.x86_64_linux p b).E)
+    (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
+    rfl rfl hl rfl rfl htf.1.2 (stmtRefs_used hf hb)
+  have h2 : fn.body.check fn.sig.ret 0 = true := by
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.2
+  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)).mono (fun _ h => h) (fun _ h => h.1) (fun _ h => h)
+
+/-- The blocks of the linearisation of a lowered function. -/
+theorem lin_good (hq : lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
+    ∀ lb ∈ (Compile.lineariseFunc fn).blocks, Linearise.BlockEvery (BI p) (BC p) (BR p fn.sig.ret) lb.2 := by
+  obtain ⟨f, hf, b, hb, hfn⟩ := lowered_func hq h
+  have hck : fn.check = true := by
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn h
+  exact Linearise.every_blocks ⟨RGood.none, fun _ h => nomatch h⟩ (body_good (lower_ok hq).2.1 hf hb hfn hck)
+
+end
+
+/-! ### Selection keeps what the lowered bodies satisfy -/
+
+section
+open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
+variable {p : Ast.Program}
+
+theorem selInstr_good {i : IR.Instr} (h : BI p i) : ∀ x ∈ selInstr i, MGood p (C.usedSyms p) x := by
+  cases i with
+  | call dst f sig args =>
+    obtain ⟨⟨hs, s, ln, d, fty, hf, hl, hu, hd, hc, hpr, hsig, hdst⟩, hok⟩ := h
+    subst hf
+    have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) args 0 hs.2)
+    show ∀ x ∈ (selArgs args 0).1 ++ [.call (refOf s ln) (selArgs args 0).2.1 (selDst dst)], _
+    intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · exact hpre x hx
+    · rw [List.mem_singleton] at hx; subst hx
+      simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, ?_, ?_⟩
+      · rw [selArgs_w, ← hok.1, List.map_map]; rfl
+      · rw [← hdst]; cases dst <;> rfl
+  | _ =>
+    exact mGood_of_syms (selInstr_syms _ h.1.1 trivial)
+
+theorem selInst_good {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
+    ∀ x ∈ selInst i, MGood p (C.usedSyms p) x := by
+  cases i with
+  | op i => exact selInstr_good h
+  | alloc _ | free _ => intro x hx; exact nomatch hx
+
+/-- An edge without arguments: no code. -/
+theorem selEdge_nil {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge e k).1 = [] := by
+  simp [selEdge, h, selArgs]
+
+theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : Linearise.TermEvery (BC p) (BR p ret) t) :
+    (∀ x ∈ (selTerm t).1, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selTerm t).2, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selTerm t).2 = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+  cases t with
+  | jump e =>
+    refine ⟨?_, by simp [selTerm, termSyms], by simp [selTerm]⟩
+    show ∀ x ∈ (selEdge e 0).1, _
+    rw [selEdge_nil h]; intro x hx; exact nomatch hx
+  | branch c t f =>
+    obtain ⟨hc, ht, hf⟩ := h
+    have he := selExpr_syms (G := SymGood p (C.usedSyms p)) c 0 hc
+    refine ⟨?_, by simp [selTerm, termSyms, opndSyms], by simp [selTerm]⟩
+    show ∀ x ∈ (toReg (selExpr c 0)).1 ++ (selEdge t _).1 ++ (selEdge f _).1, _
+    rw [selEdge_nil ht, selEdge_nil hf, List.append_nil, List.append_nil]
+    exact mGood_of_syms (toReg_syms he.1 he.2)
+  | ret v =>
+    cases v with
+    | none => exact ⟨by simp [selTerm], by simp [selTerm, termSyms], by simp [selTerm]⟩
+    | some v =>
+      obtain ⟨t, e⟩ := v
+      have he := selExpr_syms (G := SymGood p (C.usedSyms p)) e 0 (h.1 _ rfl)
+      refine ⟨mGood_of_syms (toReg_syms he.1 he.2), by simp [selTerm, termSyms], ?_⟩
+      intro w r hr
+      simp only [selTerm, Mx.Term.ret.injEq, Option.some.injEq, Prod.mk.injEq] at hr
+      rw [← h.2 _ rfl, ← hr.1]; rfl
+
+end
+
+/-! ### The selected unit -/
+
+section
+open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
+variable {p : Ast.Program} {q : Lc.Unit}
+
+theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
+  intro x hx
+  simp only [entryBlock, zeroTemps, paramStores, List.mem_append, List.mem_map] at hx
+  rcases hx with ⟨_, -, rfl⟩ | ⟨_, -, rfl⟩
+  · exact ⟨by simp [instrSyms, opndSyms], trivial⟩
+  · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
+
+theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : Linearise.BlockEvery (BI p) (BC p) (BR p ret) b) :
+    (∀ x ∈ (selBlock b).body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selBlock b).term, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selBlock b).term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+  obtain ⟨-, hi, ht⟩ := h
+  have := selTerm_good ht
+  refine ⟨?_, this.2.1, this.2.2⟩
+  show ∀ x ∈ b.body.flatMap selInst ++ (selTerm b.term).1, _
+  intro x hx
+  rcases List.mem_append.1 hx with hx | hx
+  · obtain ⟨i, hi', hx⟩ := List.mem_flatMap.1 hx
+    exact selInst_good (hi i hi') x hx
+  · exact this.1 x hx
+
+/-- **The blocks of the selected unit of a lowered unit**: their
+instructions are `MGood`, their terminators name the unit's symbols, and
+return values of their function's result width. -/
+theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.select (Compile.linearise q)).funcs) :
+    ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
+  have hok := lower_lcOk hq
+  simp only [Backend.X64.select, Compile.linearise, List.map_map, List.mem_map, Function.comp_def] at hf
+  obtain ⟨fn, hfn, rfl⟩ := hf
+  have hb := lin_good hq hok hfn
+  intro lb hlb
+  simp only [selFunc, List.mem_cons, List.mem_map] at hlb
+  rcases hlb with rfl | ⟨lb', hlb', rfl⟩
+  · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
+  · have := selBlock_good (hb lb' hlb')
+    refine ⟨this.1, this.2.1, ?_⟩
+    cases hterm : (selBlock lb'.2).term with
+    | ret v =>
+      cases v with
+      | some v =>
+        obtain ⟨w, r⟩ := v
+        simp only [Backend.X64.retWidthOk, beq_iff_eq]
+        exact this.2.2 w r hterm
+      | none => rfl
+    | _ => rfl
+
+end
 
 end VerifiedCC.Proof.Emit
