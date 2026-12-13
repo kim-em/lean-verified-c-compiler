@@ -30,6 +30,28 @@ namespace VerifiedCC.Bridge
 
 open C Flat IR.Cfg
 
+/-- The block of each symbol: its index among the units' symbols (the
+blocks `Cfg.resolve` names). -/
+def genvOf (gs : List IR.Cfg.Unit) (s : C.Sym) : Option BlockId :=
+  if s ∈ IR.Cfg.syms gs then some ((IR.Cfg.syms gs).idxOf s) else none
+
+theorem resolve_eq_genvOf (gs : List IR.Cfg.Unit) (u : Nat) (r : IR.SymRef) :
+    IR.Cfg.resolve gs u r = genvOf gs (IR.Cfg.symOfRef u r) := rfl
+
+/-- What a function block says about its symbol: defined by unit `u` as
+`fn` (`some u`), or the environment's (`none`). -/
+def FunKindOK (gs : List IR.Cfg.Unit) (s : C.Sym) : Option Nat → String → Prop
+  | some u, x => ∃ fn, findDef gs s = some (u, fn) ∧ funcIn gs u x = some fn
+  | none, x => findDef gs s = none ∧ s.unit = none ∧ s.name = x
+
+/-- Function blocks are the blocks (`genv`) of the units' function
+symbols, alive, not the environment's allocations, at their symbols'
+addresses, and say whether a unit defines the function. -/
+def FunInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
+  ∀ b blk uo x, m.blocks b = some blk → blk.kind = .function uo x →
+    blk.alive = true ∧ blk.owner ≠ .envHeap ∧ ∃ s, genv s = some b ∧ ta b = FL.symAddr s ∧
+      isFuncSym gs s = true ∧ FunKindOK gs s uo x
+
 /-- The relation between startup memories, for a given target placement. -/
 structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA)
     (m₀ : Mem) (f₀ : FMem) : Prop where
@@ -50,6 +72,8 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   blocks are not writable). -/
   readOnly : ∀ b blk a i, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
     blk.isWritable = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
+  /-- Function blocks are the units' function symbols' blocks. -/
+  funcs : FunInv genv gs FL ta m₀
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)
