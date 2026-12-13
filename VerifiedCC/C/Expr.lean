@@ -174,6 +174,15 @@ def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
   | some c, some al => some (c, al)
   | _, _ => none
 
+/-- The size and alignment that an array designator must have for its
+decay (`Red.arrayDecay`): those of the array type, or for an array of
+unknown length, size 0 (no bound is known) and the element's alignment;
+nothing is asked (size 0, alignment 1) for a type outside the slice. -/
+def arrayExtent (T : Target) : CType → Nat × Nat
+  | .array (.mk t _ _) (.fixed n) => (n * (scalarSize T t).getD 0, (scalarAlign T t).getD 1)
+  | .array (.mk t _ _) _ => (0, (scalarAlign T t).getD 1)
+  | _ => (0, 1)
+
 /-! ### Redexes -/
 
 /-- One step of a redex. Silent; it may change memory. -/
@@ -196,8 +205,16 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       m.Load c al p b off m' v →
       Red X (.op (.conv .lvalue e) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
-  element, which has the array's address. -/
-  | arrayDecay {e ty p fp m} : Red X (.op (.conv .arrayDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  element, which has the array's address. The array must be an object:
+  the designator of an evaluated `*e` of array type (as in `*p` for
+  `int (*p)[2]`) is not checked by any access, so the decay checks it
+  (`arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
+  misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
+  pointer one past the end is not the operand of an evaluated `*`).
+  `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
+  | arrayDecay {e ty p fp m n al b off} : arrayExtent X.L.target e.ty.ty = (n, al) →
+      m.Resolve (m.norm p) n al b off →
+      Red X (.op (.conv .arrayDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
   | funDecay {e ty p fp m} : Red X (.op (.conv .functionDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- A value conversion (`Conv`). Undefined if it has no result: an
@@ -249,14 +266,16 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       Red X (.op (.ptrDiff a b sz) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
         (.val (.int (((o₁ : Int) - o₂) / sz)) (f₁ ++ f₂)) m'
   /-- `a && b`: if `a` is 0 the result is 0 and `b` is not evaluated
-  (C11 6.5.13p4); otherwise `b` is evaluated after `a`. -/
+  (C11 6.5.13p4); otherwise `b` is evaluated after `a`. Either way there
+  is a sequence point after `a` (6.5.13p4), so its accesses are settled,
+  also when `b` is skipped (`x = (x++ && 1)` is defined). -/
   | logAndL {a b ty v fp m t} : truth m v = some t →
       Red X (.op (.logAnd a b) ty [.val v fp]) m
-        (if t then .seqd (.logAnd a b) ty fp.settle (.src b) else .val (.int 0) fp) m
-  /-- `a || b` (C11 6.5.14p4). -/
+        (if t then .seqd (.logAnd a b) ty fp.settle (.src b) else .val (.int 0) fp.settle) m
+  /-- `a || b` (C11 6.5.14p4), with the same sequence point after `a`. -/
   | logOrL {a b ty v fp m t} : truth m v = some t →
       Red X (.op (.logOr a b) ty [.val v fp]) m
-        (if t then .val (.int 1) fp else .seqd (.logOr a b) ty fp.settle (.src b)) m
+        (if t then .val (.int 1) fp.settle else .seqd (.logOr a b) ty fp.settle (.src b)) m
   /-- `c ? t : e`: exactly one of `t` and `e` is evaluated (C11 6.5.15p4). -/
   | condL {c t e ty v fp m b} : truth m v = some b →
       Red X (.op (.cond c t e) ty [.val v fp]) m (.seqd (.cond c t e) ty fp.settle (.src (if b then t else e))) m
@@ -271,7 +290,8 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   | valR {n ty fp v fp' m} : ((∃ c t e, n = .cond c t e) ∨ ∃ a b, n = .comma a b) →
       Red X (.seqd n ty fp (.val v fp')) m (.val v (fp ++ fp')) m
   /-- `*e` designates the object (or function) `e` points to (C11
-  6.5.3.2p4). Whether it may be accessed is decided by the access. -/
+  6.5.3.2p4). Whether it may be accessed is decided by the access, or for
+  an array by its decay (`arrayDecay`). -/
   | deref {e ty p fp m} : Red X (.op (.deref e) ty [.val (.ptr p) fp]) m (.loc p fp) m
   /-- `&e` (C11 6.5.3.2p3). -/
   | addrOf {e ty p fp m} : Red X (.op (.addrOf e) ty [.loc p fp]) m (.val (.ptr p) fp) m
@@ -285,17 +305,21 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
-  and stored. -/
+  and stored. The read of `l` is a value computation of the left operand,
+  unsequenced with the right operand's side effects (6.5p2, 6.5.16.2p3),
+  so it takes part in the conflict check (`x += (x = 3, 4)` is
+  undefined: the comma orders the write only within the right operand). -/
   | compound {o k l r ct tc fc ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
-      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] →
-      m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
+      NoConflict [f₁ ++ [⟨false, b, off, c.size, false⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
       m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]) m
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₄
-  /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8). -/
+  /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
+  read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁, f₂] →
+      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂] →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false⟩ →
@@ -345,5 +369,69 @@ def RedInSlice (T : Target) : RExpr → Prop
   | .op n ty kids => (∀ k ∈ kids, k.done.isSome) ∧ NodeInSlice T n ty
   | .seqd _ _ _ k => k.done.isSome
   | _ => False
+
+/-- A redex that has a step, and is nevertheless undefined in some
+execution (`Step.exprUBSome`): converting a pointer to an integer type
+when some placement consistent with what has been observed puts the
+address out of the type's range (C11 6.3.2.3p6). The placement is
+unspecified, so the execution in which it is out of range is undefined,
+even though `Conv.ptrToInt` gives a result in the others (an unrevealed
+`x` in `(int)&x`). -/
+inductive RedUB (X : Ctx) : RExpr → Mem → Prop
+  | ptrToIntRange {e ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
+      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e) ty [.val (.ptr p) fp]) m
+
+/-- The redex `r` is undefined in memory `m`: one of the slice with no
+step (`RedInSlice`), or one that may be (`RedUB`). -/
+def RedWrong (X : Ctx) (r : RExpr) (m : Mem) : Prop :=
+  (RedInSlice X.L.target r ∧ ¬ ∃ r' m', Red X r m r' m') ∨ RedUB X r m
+
+/-! ### Static initialisers -/
+
+/-- Evaluation of an expression by `Red` steps alone, at any evaluable
+position (no calls). -/
+inductive RedStar (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
+  | refl {e m} : RedStar X e m e m
+  | step {e r r' e₁ m m₁ e₂ m₂} : Plug e r r' e₁ → Red X r m r' m₁ → RedStar X e₁ m₁ e₂ m₂ → RedStar X e m e₂ m₂
+
+mutual
+/-- The scalar expressions of a typed static initialiser. -/
+def staticScalars : StaticInit → List Ast.Expr
+  | .scalar e => [e]
+  | .array es | .struct es => staticArrScalars es
+  | .union _ i => staticScalars i
+  | .string _ | .zero => []
+
+def staticArrScalars : Array StaticInit → List Ast.Expr
+  | ⟨is⟩ => staticListScalars is
+
+def staticListScalars : List StaticInit → List Ast.Expr
+  | [] => []
+  | i :: is => staticScalars i ++ staticListScalars is
+end
+
+/-- The context in which unit `u`'s static initialisers are evaluated:
+no activation (no automatic objects). -/
+def staticCtx (L : Linked) (u : Nat) : Ctx := ⟨L, { unit := u, fn := default, body := default, locals := fun _ => none }⟩
+
+/-- Some evaluation of the constant expression `e` of unit `u`, from the
+startup memory `m`, reaches undefined behaviour. -/
+def StaticExprUB (L : Linked) (u : Nat) (m : Mem) (e : Ast.Expr) : Prop :=
+  ∃ e₁ m₁ r r' e₂, RedStar (staticCtx L u) (.src e) m e₁ m₁ ∧ Plug e₁ r r' e₂ ∧ RedWrong (staticCtx L u) r m₁
+
+/-- The operations retained in the units' typed static initialisers are
+defined (C11 6.6p9, p11: an address constant is evaluated with the
+semantic rules of the nonconstant expression it is, so `(a + 3) - 2`
+for `int a[2]` and `(int *)(a + 1)` for an `_Alignas(16) char a[16]` are
+undefined, although their flattened relocation, `a + 4` or `a + 1`, is
+within its object). The flattened items alone cannot tell
+(`InitAddrsOK`). -/
+def InitExprsOK (L : Linked) (m : Mem) : Prop :=
+  ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ i, d.2.init = some i → ∀ e ∈ staticScalars i.typed, ¬ StaticExprUB L d.1 m e
+
+/-- The static initialisers are defined, as flattened (`InitAddrsOK`) and
+as typed (`InitExprsOK`); otherwise the program is undefined from startup
+(`openInit`, `CStep.bootUB`). -/
+def StartupOK (L : Linked) (m : Mem) : Prop := InitAddrsOK L m ∧ InitExprsOK L m
 
 end VerifiedCC.C

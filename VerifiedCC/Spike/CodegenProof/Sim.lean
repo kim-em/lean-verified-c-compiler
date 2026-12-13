@@ -409,7 +409,7 @@ theorem reach_call_guard {lb : String} (hG : Good I prog)
   rw [hpc]; letI := prog.toExecutable.labels
   refine wp_call_none (hG.perm hk) (mapM_none_of (k := 0) (by decide) (by simpa using hr)) htop ?_
   simp only [GuardFault]
-  exact firstUnmapped_base (by decide) hr hg
+  exact ⟨firstUnmapped_base (by decide) hr hg, Image.spanWritable_of_nil hG.ro _⟩
 
 theorem reach_ret {bs : List (BitVec 8)} (hG : Good I prog)
     (hk : prog[k]? = some (i64 (w := .W64) .ret)) (hpc : s.pc = prog.toExecutable.addrOf k)

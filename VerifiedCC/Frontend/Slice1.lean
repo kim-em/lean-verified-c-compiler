@@ -431,6 +431,26 @@ def DataItem.refs : DataItem → Result
   | .addr s _ => refer s
   | _ => ok
 
+mutual
+/-- The typed static initialiser the frontend keeps beside the flattened
+bytes (PR 10, second review): its scalar expressions are checked like an
+automatic initialiser's (`checkExpr`), so a conversion or form outside the
+slice is rejected even when its value flattens to allowed bytes (`int *p =
+(int *)1;` is an eight-byte integer). Strings, structures and unions are
+outside the slice. -/
+def checkStaticInit (loc : SrcPos) : StaticInit → Result
+  | .scalar e => checkExpr e
+  | .array ⟨is⟩ => checkStaticInits loc is
+  | .zero => ok
+  | .string _ => reject "slice1.init" loc "string initialisers are outside the first slice"
+  | .struct _ | .union _ _ =>
+    reject "slice1.init" loc "structure and union initialisers are outside the first slice"
+
+def checkStaticInits (loc : SrcPos) : List StaticInit → Result
+  | [] => ok
+  | i :: is => checkStaticInit loc i ++ checkStaticInits loc is
+end
+
 def checkGlobal (g : GlobalVar) : Result :=
   let what := s!"the global '{g.name}'"
   checkObjTy g.loc what g.type ++ checkAlign g.loc what g.type g.align ++ checkAttrs g.loc what g.attrs ++
@@ -439,7 +459,9 @@ def checkGlobal (g : GlobalVar) : Result :=
   (match g.init with
     | none => ok
     | some i =>
-      (if i.flat.all DataItem.inSlice then ok else
+      let typed := checkStaticInit g.loc i.typed
+      typed ++
+      (if !typed.rejections.isEmpty || i.flat.all DataItem.inSlice then ok else
         reject "slice1.init" g.loc s!"the initialiser of {what} is outside the first slice") ++
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
 

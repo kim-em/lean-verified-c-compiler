@@ -354,7 +354,8 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
 call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
 whose values do not have the types' widths; or a call in of a function
-the units do not define. -/
+the units do not define; or an `exit` or `abort` whose operations are
+impermissible. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
       (EnvRespBad gs FL stk sp m ops ∨ (∃ m', EnvResp gs FL stk sp m ops m' ∧ ofAbiRet ret r = none))
@@ -362,6 +363,7 @@ def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : C.Event → Prop
       (EnvRespBad gs FL stk sp m ops ∨ findByName gs f = none ∨
         ∃ u fn m', findByName gs f = some (u, fn) ∧ EnvResp gs FL stk sp m ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
+  | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m ops
   | _ => False
 
 inductive FStep : FState → Option C.Event → FState → Prop
@@ -428,8 +430,9 @@ inductive FStep : FState → Option C.Event → FState → Prop
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
       FStep (.wait stk m sp) (some (.callIn f args ops)) .fault
-  | exit {stk m sp s} : FStep (.wait stk m sp) (some (.exit s)) .halted
-  | abort {stk m sp} : FStep (.wait stk m sp) (some .abort) .halted
+  /-- The environment terminates the process, after its operations. -/
+  | exit {stk m sp s ops m'} : EnvResp gs FL stk sp m ops m' → FStep (.wait stk m sp) (some (.exit s ops)) .halted
+  | abort {stk m sp ops m'} : EnvResp gs FL stk sp m ops m' → FStep (.wait stk m sp) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute silently. -/
   | envIdle {a dst ret f rest term stk m sp} :
       FStep (.wait (.pending a dst ret f rest term :: stk) m sp) none (.wait (.pending a dst ret f rest term :: stk) m sp)

@@ -65,11 +65,12 @@ def MainDef (L : Linked) (m : Mem) (u : Nat) (d : FunctionDecl) (body : Function
 inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState → Prop
   /-- Program startup: the runtime calls `main` (C11 5.1.2.2.1), once the
   static objects are initialised (5.1.2p1). -/
-  | boot {m u d body} : InitAddrsOK L m → MainDef L m u d body →
+  | boot {m u d body} : StartupOK L m → MainDef L m u d body →
       CStep L E (.start m) none (.run (.stmt body.body (.endBlock [] .stop) (Act.start u d body) [] m))
-  /-- An address in a static initialiser outside its object (C11
-  6.5.6p8): undefined from startup. -/
-  | bootUB {m} : ¬ InitAddrsOK L m → CStep L E (.start m) none (.run .wrong)
+  /-- A static initialiser that is undefined (`StartupOK`: an address
+  outside its object, C11 6.5.6p8, or an undefined operation in the
+  typed initialiser, 6.6p9): undefined from startup. -/
+  | bootUB {m} : ¬ StartupOK L m → CStep L E (.start m) none (.run .wrong)
   /-- A step of the open semantics that the closing environment makes or
   allows: anything but a contract violation, a call into the units when
   no external call is pending, a return from `exit` (C11 7.22.4.4p6), or

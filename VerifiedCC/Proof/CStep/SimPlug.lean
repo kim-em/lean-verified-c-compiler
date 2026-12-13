@@ -1,0 +1,137 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.Step
+
+/-!
+# Evaluation contexts of the C semantics
+
+Lemmas about `C.Plug` and `C.Step` for the lowering's simulation
+(`Lower.correct`): evaluation contexts (`IsCtx`, functions `K` such that
+`K x` has `x` at an evaluable position), their composition, the contexts
+of a node's operands, and the lifting of redex steps, of sequences of
+them, and of undefined redexes through a context into steps of the
+state.
+
+Owner: lane A (`Lower.correct`). Shared with lane A2 (`C.progress1`) by
+convention: lane A3's files here are prefixed `Sim`.
+-/
+
+namespace VerifiedCC.Proof.CStep
+
+open VerifiedCC.C VerifiedCC.Sem LeanCFrontend LeanCFrontend.Ast
+
+/-! ### `Plug` -/
+
+/-- Plugging is transitive: a position inside the subexpression at a
+position. -/
+theorem Plug.trans {e x y e' r r' : RExpr} (h₁ : Plug e x y e') (h₂ : Plug x r r' y) : Plug e r r' e' := by
+  induction h₁ with
+  | here => exact h₂
+  | kid hk _ ih => exact .kid hk (ih h₂)
+  | seqd _ ih => exact .seqd (ih h₂)
+
+/-! ### Contexts -/
+
+/-- `K` is an evaluation context: `K x` has `x` at an evaluable position,
+and replacing it gives `K y`. -/
+def IsCtx (K : RExpr → RExpr) : Prop := ∀ x y, Plug (K x) x y (K y)
+
+theorem IsCtx.id : IsCtx (fun x => x) := fun _ _ => .here
+
+theorem IsCtx.comp {K K' : RExpr → RExpr} (h : IsCtx K) (h' : IsCtx K') : IsCtx (fun x => K (K' x)) :=
+  fun x y => Plug.trans (h (K' x) (K' y)) (h' x y)
+
+/-- The `i`-th operand of a node. -/
+theorem IsCtx.kid (n : ExprNode) (ty : QualType) {kids : List RExpr} {i : Nat} (hi : i < kids.length) :
+    IsCtx (fun x => .op n ty (kids.set i x)) := by
+  intro x y
+  have h := Plug.kid (n := n) (ty := ty) (kids := kids.set i x) (i := i) (k := x) (r := x) (r' := y) (k' := y)
+    (by simp [hi]) .here
+  simpa [List.set_set] using h
+
+/-- The operand being evaluated by a sequenced operator. -/
+theorem IsCtx.seqd (n : ExprNode) (ty : QualType) (fp : Footprint) : IsCtx (fun x => .seqd n ty fp x) :=
+  fun _ _ => .seqd .here
+
+/-! ### Redex steps in a context -/
+
+section Steps
+
+variable {L : Linked} {E : EnvSpec}
+
+/-- One redex step somewhere in `x`, in activation `a`. -/
+def RStep (L : Linked) (a : Act) (x : RExpr) (m : Mem) (x' : RExpr) (m' : Mem) : Prop :=
+  ∃ r r', Plug x r r' x' ∧ Red ⟨L, a⟩ r m r' m'
+
+/-- Redex steps, in sequence. -/
+inductive RStar (L : Linked) (a : Act) : RExpr → Mem → RExpr → Mem → Prop
+  | refl {x m} : RStar L a x m x m
+  | step {x m x₁ m₁ x₂ m₂} : RStep L a x m x₁ m₁ → RStar L a x₁ m₁ x₂ m₂ → RStar L a x m x₂ m₂
+
+theorem RStep.red {a : Act} {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') : RStep L a r m r' m' :=
+  ⟨r, r', .here, h⟩
+
+theorem RStep.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} {m m' : Mem}
+    (h : RStep L a x m x' m') : RStep L a (K x) m (K x') m' := by
+  obtain ⟨r, r', hp, hr⟩ := h
+  exact ⟨r, r', Plug.trans (hK x x') hp, hr⟩
+
+theorem RStar.single {a : Act} {x x' : RExpr} {m m' : Mem} (h : RStep L a x m x' m') : RStar L a x m x' m' :=
+  .step h .refl
+
+theorem RStar.trans {a : Act} {x x₁ x₂ : RExpr} {m m₁ m₂ : Mem} (h₁ : RStar L a x m x₁ m₁)
+    (h₂ : RStar L a x₁ m₁ x₂ m₂) : RStar L a x m x₂ m₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step h _ ih => exact .step h (ih h₂)
+
+theorem RStar.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} {m m' : Mem}
+    (h : RStar L a x m x' m') : RStar L a (K x) m (K x') m' := by
+  induction h with
+  | refl => exact .refl
+  | step h _ ih => exact .step (h.ctx hK) ih
+
+/-- Redex steps are silent steps of an expression state. -/
+theorem RStar.star {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
+    (h : RStar L a x m x' m') : Star (openLTS L E) (.expr x c k a stk m) [] (.expr x' c k a stk m') := by
+  induction h with
+  | refl => exact .refl _
+  | step h _ ih =>
+    obtain ⟨r, r', hp, hr⟩ := h
+    exact Star.step (l := none) (Step.exprStep hp hr) ih
+
+theorem RStep.plus {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
+    (h : RStep L a x m x' m') : Plus (openLTS L E) (.expr x c k a stk m) [] (.expr x' c k a stk m') := by
+  obtain ⟨r, r', hp, hr⟩ := h
+  exact Plus.step (l := none) (Step.exprStep hp hr) (.refl _)
+
+/-- A sequence of redex steps followed by one more is `Plus`. -/
+theorem RStar.plus_of_step {a : Act} {x x₁ x' : RExpr} {m m₁ m' : Mem} {c : ExprCont} {k : Cont}
+    {stk : List Frame} (h : RStar L a x m x₁ m₁) (h' : RStep L a x₁ m₁ x' m') :
+    Plus (openLTS L E) (.expr x c k a stk m) [] (.expr x' c k a stk m') := by
+  cases h with
+  | refl => exact h'.plus
+  | step h₀ hr =>
+    obtain ⟨r, r', hp, hred⟩ := h₀
+    exact Plus.step (l := none) (Step.exprStep hp hred) ((hr.trans (.single h')).star)
+
+/-- An undefined redex of the slice at an evaluable position: the state
+goes wrong. -/
+theorem wrong_of_redWrong {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : RExpr} {m : Mem} {c : ExprCont}
+    {k : Cont} {stk : List Frame} (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m') :
+    Step L E (.expr (K r) c k a stk m) none .wrong :=
+  Step.exprUB (r' := r) (hK r r) hs hn
+
+/-- The source silently reaches undefined behaviour after redex steps and
+an undefined redex. -/
+theorem silentBad_of_rstar {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : RExpr} {r : RExpr} {m m₁ : Mem}
+    {c : ExprCont} {k : Cont} {stk : List Frame} (h : RStar L a x m (K r) m₁) (hs : RedInSlice L.target r)
+    (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m₁ r' m') : SilentBad (openLTS L E) (.expr x c k a stk m) :=
+  ⟨.wrong, (h.star (E := E) (c := c) (k := k) (stk := stk)).trans (Star.single (l := none) (wrong_of_redWrong hK hs hn)),
+    .inl trivial⟩
+
+end Steps
+
+end VerifiedCC.Proof.CStep

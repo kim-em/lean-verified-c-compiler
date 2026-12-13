@@ -16,13 +16,9 @@ blocks' shapes unchanged (`Keeps`), provided no live object meets the
 bytes the flat machine reserves and no writable object meets the bytes
 it treats as read-only (`Avoids`).
 
-There is one exception, `PtrToIntMisfit`: the source checks that a
-pointer-to-integer conversion's result is representable after choosing
-the address of a block it reveals, angelically; the flat machine has
-placed every block, and its address may not fit a type narrower than 64
-bits (or `intptr_t`, above `2^63`) even where some other placement
-would. Then the source has a step and the flat machine has none of its
-results: the source rule must check every placement instead.
+A pointer-to-integer conversion is defined only if every address the
+conversion may give is representable (`InstrStep.ptrToInt`), so the flat
+placement's address is too.
 
 Owner: lane C.
 -/
@@ -227,26 +223,20 @@ theorem Cfg.ptrCmpB_rel {a o₁ o₂ : Nat} (h₁ : a + o₁ < 2 ^ 64) (h₂ : a
 
 /-! ### Instructions -/
 
-/-- The exception: a pointer-to-integer conversion whose result, at the
-flat placement, is not representable. -/
-def PtrToIntMisfit (ta : TA) (m : Mem) (X : Cfg.Ctx) (ρ : Cfg.Temps) (i : Instr) : Prop :=
-  ∃ (w : Bits) (s : Bool) (x : Temp (.int w s)) (p : Expr .ptr) (pv : Ptr) (t : Nat), i = .ptrToInt x p ∧ p.eval X ρ = some (.ptr pv) ∧
-    PtrTgt ta m pv t ∧ ¬ Sty.IntFits w s t
-
 /-- **Instructions.** Whenever the source can execute an instruction
 other than a call, the flat machine executes it, and the source can make
-a related step (or the instruction is a `PtrToIntMisfit`). -/
+a related step. -/
 theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R W : Nat → Bool}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
     (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hW : Avoids ta m W kindWritable)
     {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) :
-    PtrToIntMisfit ta m X ρ i ∨ ∃ ρ' m' temps f', a.instr FL R W f i = some (temps, f') ∧
+    ∃ ρ' m' temps f', a.instr FL R W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
   have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
   cases hs with
   | @set t x e v _ he =>
     obtain ⟨xv, hx, hr⟩ := ev e he
-    exact .inr ⟨_, m, a.temps.set x xv, f, by simp [Cfg.FAct.instr, Cfg.FAct.eval, hx], .set he, hI,
+    exact ⟨_, m, a.temps.set x xv, f, by simp [Cfg.FAct.instr, Cfg.FAct.eval, hx], .set he, hI,
       MemExt.refl _ _, Keeps.refl _, hρ.set x hr⟩
   | @load t x p al _ q b off m' v hp hL =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
@@ -255,7 +245,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.load_loc htt hL
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool t) htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
-    refine .inr ⟨_, m'', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL', hI', hext, hk,
+    refine ⟨_, m'', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL', hI', hext, hk,
       (hρ.ext hext).set x (load_trel hL' hv)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
       Cfg.loadBytes, ← chunk_size, htouch, Bool.false_eq_true, ↓reduceIte, hread]
@@ -269,7 +259,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨f', hw, hI', hext⟩ := hI.store_n (chunk_ne_bool t) (width_eq t) htt hrv.1 hS
     have hR' := hR.touches hb hal ho rfl hta hoff
     have hW' := hW.touches hb hal ho (by rw [← isWritable_eq]; exact hwr) hta hoff
-    refine .inr ⟨ρ, _, a.temps, f', ?_, .store hp he hS, hI', hext, hk, hρ.ext hext⟩
+    refine ⟨ρ, _, a.temps, f', ?_, .store hp he hS, hI', hext, hk, hρ.ext hext⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
       ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
@@ -281,7 +271,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     have hxk' : xk = BitVec.ofInt 64 n := hrk.1
     obtain ⟨t', ht', he⟩ := hI.ptrAdd_tgt htt.norm hA
     have hm : (m.commitAdd q (n * scale)).blocks = m.blocks := by simp
-    refine .inr ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hA, hI.commitAdd _ _,
+    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hA, hI.commitAdd _ _,
       MemExt.ofBlocks hm, Keeps.ofBlocks hm,
       (hρ.ext (MemExt.ofBlocks hm)).set x (trel_ptr (PtrTgt.congr hm ht'))⟩
     have e2 : BitVec.ofNat 64 tt + (show BitVec 64 from xk) * BitVec.ofNat 64 scale = BitVec.ofNat 64 t' := by
@@ -303,7 +293,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       rw [Cfg.ptrCmpB_eq l₁ l₂ hop]; cases decide (t₁ = t₂) <;> cases (op == .eq) <;> rfl
     have hst := InstrStep.ptrEq (x := x) hop hp hq hE'
     rw [hc] at hst
-    refine .inr ⟨_, _, a.temps.set x (boolBits (Cfg.ptrCmpB op (BitVec.ofNat 64 t₁) (BitVec.ofNat 64 t₂))), f,
+    refine ⟨_, _, a.temps.set x (boolBits (Cfg.ptrCmpB op (BitVec.ofNat 64 t₁) (BitVec.ofNat 64 t₂))), f,
       ?_, hst, hI', MemExt.ofBlocks hm, Keeps.ofBlocks hm, (hρ.ext (MemExt.ofBlocks hm)).set x (trel_bool _)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb, Option.bind_eq_bind, Option.bind_some]
     rfl
@@ -316,7 +306,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨hI', hm⟩ := hI.sameObj_mem hO
     have hst := InstrStep.ptrRel (x := x) hop hp hq hO
     rw [← Cfg.ptrCmpB_rel l₁ l₂ hop] at hst
-    refine .inr ⟨_, _, a.temps.set x (boolBits (Cfg.ptrCmpB op (BitVec.ofNat 64 (a₀ + o₁)) (BitVec.ofNat 64 (a₀ + o₂)))),
+    refine ⟨_, _, a.temps.set x (boolBits (Cfg.ptrCmpB op (BitVec.ofNat 64 (a₀ + o₁)) (BitVec.ofNat 64 (a₀ + o₂)))),
       f, ?_, hst, hI', MemExt.ofBlocks hm, Keeps.ofBlocks hm, (hρ.ext (MemExt.ofBlocks hm)).set x (trel_bool _)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb, Option.bind_eq_bind, Option.bind_some]
     rfl
@@ -328,7 +318,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨a₀, -, rfl, rfl, l₁, l₂⟩ := hI.sameObj_tgt ht₁.norm ht₂.norm hO
     obtain ⟨hI', hm⟩ := hI.sameObj_mem hO
     have hd : (((a₀ + o₁ : Nat) : Int) - ((a₀ + o₂ : Nat) : Int)) = (o₁ : Int) - o₂ := by omega
-    refine .inr ⟨_, _, a.temps.set x (BitVec.ofInt 64 (((o₁ : Int) - o₂) / scale)), f, ?_,
+    refine ⟨_, _, a.temps.set x (BitVec.ofInt 64 (((o₁ : Int) - o₂) / scale)), f, ?_,
       .ptrDiff hp hq hO hsc hdv hfit, hI', MemExt.ofBlocks hm, Keeps.ofBlocks hm,
       (hρ.ext (MemExt.ofBlocks hm)).set x (trel_int (w := .b64) (s := true) hfit)⟩
     have hs0 : scale ≠ 0 := by omega
@@ -339,20 +329,18 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     have hlt := hI.lt_of_ptrTgt htt
-    by_cases hf : Sty.IntFits w s tt
-    · obtain ⟨m'', hP', hI', hg, -⟩ := hI.ptrToInt_exists htt.norm hl
-      have hf' : Sty.IntFits w s ((BitVec.ofNat 64 tt).toNat : Int) := by rw [ofNat_toNat hlt]; exact hf
-      have hst := InstrStep.ptrToInt (x := x) hp hl hP' hf'
-      rw [ofNat_toNat hlt] at hst
-      have hw64 : w.n ≤ 64 := by cases w <;> decide
-      have hv : TRel ta m'' (.int w s) (.int tt) ((BitVec.ofNat 64 tt).setWidth w.n) := by
-        rw [BitVec.setWidth_ofNat_of_le hw64, ← BitVec.ofInt_natCast]
-        exact trel_int hf
-      refine .inr ⟨_, _, a.temps.set x ((BitVec.ofNat 64 tt).setWidth w.n), f, ?_, hst, hI',
-        hg.memExt ta, Keeps.ofGrow hg, (hρ.ext (hg.memExt ta)).set x hv⟩
-      simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some]
-      rfl
-    · exact .inl ⟨w, s, x, p, pv, tt, rfl, hp, htt, hf⟩
+    obtain ⟨m'', hP', hI', hg, -⟩ := hI.ptrToInt_exists htt.norm hl
+    have hf : Sty.IntFits w s tt := by have := hfit _ _ hP'; rwa [ofNat_toNat hlt] at this
+    have hst := InstrStep.ptrToInt (x := x) hp hl hP' hfit
+    rw [ofNat_toNat hlt] at hst
+    have hw64 : w.n ≤ 64 := by cases w <;> decide
+    have hv : TRel ta m'' (.int w s) (.int tt) ((BitVec.ofNat 64 tt).setWidth w.n) := by
+      rw [BitVec.setWidth_ofNat_of_le hw64, ← BitVec.ofInt_natCast]
+      exact trel_int hf
+    refine ⟨_, _, a.temps.set x ((BitVec.ofNat 64 tt).setWidth w.n), f, ?_, hst, hI',
+      hg.memExt ta, Keeps.ofGrow hg, (hρ.ext (hg.memExt ta)).set x hv⟩
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some]
+    rfl
   | @intToPtr w s x e _ v q he hq =>
     obtain ⟨xe, hxe, hre⟩ := ev e he
     have hiv : ival s xe = v := hre.2 v rfl
@@ -360,7 +348,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     have hm : m.bumpAmb.blocks = m.blocks := rfl
     have e2 : BitVec.ofInt 64 v = BitVec.ofNat 64 (BitVec.ofInt 64 v).toNat := by
       rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]
-    refine .inr ⟨_, _, a.temps.set x (BitVec.ofInt 64 v), f, ?_, .intToPtr he hq, hI.bumpAmb,
+    refine ⟨_, _, a.temps.set x (BitVec.ofInt 64 v), f, ?_, .intToPtr he hq, hI.bumpAmb,
       MemExt.ofBlocks hm, Keeps.ofBlocks hm, (hρ.ext (MemExt.ofBlocks hm)).set x ?_⟩
     · simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxe, Option.bind_eq_bind, Option.bind_some, hiv]
       rfl
@@ -383,7 +371,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       | undef => simp [truth] at ht
       | mixed => simp [truth] at ht
       | void => simp [truth] at ht
-    refine .inr ⟨_, m, a.temps.set x (boolBits b), f, ?_, .ptrTruth hp ht, hI, MemExt.refl _ _,
+    refine ⟨_, m, a.temps.set x (boolBits b), f, ?_, .ptrTruth hp ht, hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_bool b)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, key]
     rfl

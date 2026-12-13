@@ -21,6 +21,7 @@ pointers; `QualType.slice?`):
 
 * every variable a function uses is one of its parameters or locals
   (`local`), or a symbol the unit declares (`global`);
+* an integer constant is a value of `int`;
 * every operator's operands and result have the types its node
   prescribes (`docs/AST.md` of the frontend): `int` for the `int`
   operators in `int` arithmetic, pointers for pointer arithmetic and
@@ -36,6 +37,8 @@ pointers; `QualType.slice?`):
   names objects of the function;
 * `return e` returns a value of the function's result type, `return;`
   occurs in a `void` function;
+* every automatic object a statement names is in scope there: a
+  parameter, or a local of an enclosing block (`stmtScoped`);
 * each parameter and each local has an object type of the slice, and
   their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
@@ -107,14 +110,13 @@ def expr (X : Ctx) : Expr → Bool
   | .mk node ty _ _ => node' X ty node
 
 def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
-  | .intConst _ => qIsInt ty
+  | .intConst v => qIsInt ty && decide (-2147483648 ≤ v ∧ v < 2147483648)
   | .conv .lvalue e => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
   | .conv .arrayDecay e => lvalue X e && qIsPtr ty
   | .conv .toVoid e => expr X e && isVoidTy ty
   | .conv .nullToPointer e => expr X e && qIsPtr ty
   | .conv .pointerToPointer e => expr X e && isPtr e && qIsPtr ty
-  | .conv k e => intConv k && expr X e &&
-      ((isInt e && qIsInt ty) || (isPtr e && qIsPtr ty && QualType.slice? ty == tyOf e))
+  | .conv k e => intConv k && expr X e && isInt e && qIsInt ty
   | .unary _ k e => intArith k && expr X e && isInt e && qIsInt ty
   | .logNot e => expr X e && isScalar e && qIsInt ty
   | .arith _ k a b => intArith k && expr X a && expr X b && isInt a && isInt b && qIsInt ty
@@ -208,6 +210,62 @@ def blockVarsList : List Stmt → List String
   | s :: ss => blockVars s ++ blockVarsList ss
 end
 
+mutual
+/-- The automatic objects an expression names (`var (.local x)`), in
+every form the frontend has. -/
+def exprLocals : Expr → List String
+  | .mk n _ _ _ => nodeLocals n
+
+def nodeLocals : ExprNode → List String
+  | .var (.local x) => [x]
+  | .var (.global _) | .intConst _ | .floatConst _ | .stringLit _ => []
+  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
+  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprLocals e
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+      exprLocals a ++ exprLocals b
+  | .cond c t e => exprLocals c ++ exprLocals t ++ exprLocals e
+  | .call f args _ => exprLocals f ++ exprArrLocals args
+  | .builtin _ args => exprArrLocals args
+  | .compoundLit _ _ | .stmtExpr _ _ _ => []
+
+def exprArrLocals : Array Expr → List String
+  | ⟨es⟩ => exprListLocals es
+
+def exprListLocals : List Expr → List String
+  | [] => []
+  | e :: es => exprLocals e ++ exprListLocals es
+end
+
+/-- The objects an expression names are in scope. -/
+def exprScoped (inScope : List String) (e : Expr) : Bool := (exprLocals e).all (· ∈ inScope)
+
+mutual
+/-- Every automatic object a statement names is in scope: a parameter,
+or a local of an enclosing block (`inScope`), so that it has an instance
+whenever the statement runs (the C semantics binds a block's objects on
+entry, `AllocLocals`, and has no rule for a variable without one; the
+lowering names its slot). -/
+def stmtScoped (inScope : List String) : Stmt → Bool
+  | .expr e => exprScoped inScope e
+  | .init x steps => x ∈ inScope && steps.toList.all fun
+      | .store _ e => exprScoped inScope e
+      | _ => true
+  | .block xs body => stmtArrScoped (inScope ++ xs.toList) body
+  | .ite c t e => exprScoped inScope c && stmtScoped inScope t && stmtScoped inScope e
+  | .while c b => exprScoped inScope c && stmtScoped inScope b
+  | .ret (some e) => exprScoped inScope e
+  | .ret none | .null => true
+  | _ => false
+
+def stmtArrScoped (inScope : List String) : Array Stmt → Bool
+  | ⟨ss⟩ => stmtListScoped inScope ss
+
+def stmtListScoped (inScope : List String) : List Stmt → Bool
+  | [] => true
+  | s :: ss => stmtScoped inScope s && stmtListScoped inScope ss
+end
+
 /-- The typing facts of a function definition. -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool :=
   let vars := b.params.toList.map (·.var) ++ b.locals.toList
@@ -218,12 +276,17 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
   funTypeOk f.type &&
   (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
-  stmt X f.type.ret b.body
+  stmt X f.type.ret b.body &&
+  stmtScoped (b.params.toList.map (·.var.name)) b.body
 
-/-- **`Typed1`**: the typing facts the lowering uses hold for every
-function the unit defines, and every global object has a type with a
-size. -/
+/-- **`Typed1`**: the functions the unit defines have distinct symbols,
+and so do all its functions (one entry per function, so that the C
+semantics' `Linked.funDefIn` finds its definition),
+the typing facts the lowering uses hold for each of them, and every
+global object has a type with a size. -/
 def check (p : Program) : Bool :=
+  (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
+  (p.functions.toList.map (·.symbol)).Nodup &&
   p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).isSome) &&
   p.functions.toList.all fun f => match f.body with
     | some b => func Target.x86_64_linux p f b

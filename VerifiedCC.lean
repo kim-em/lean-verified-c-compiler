@@ -12,6 +12,7 @@ import VerifiedCC.C.Step
 import VerifiedCC.C.Closed
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsR2
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -112,3 +113,7 @@ import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.IR.Cfg.LtsTests
+import VerifiedCC.Proof.Lower.Syms
+import VerifiedCC.Proof.Lower.Statement
+import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.CStep.SimPlug

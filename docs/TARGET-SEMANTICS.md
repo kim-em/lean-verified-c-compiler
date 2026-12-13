@@ -61,9 +61,14 @@ exactly when every byte is mapped and none is read-only
 Execute permission is `Image.canExec`, the code range above. A single
 unit has no read-only data (`readOnly = []`, the default; the spike's
 theorems take `hro : I.readOnly = []`), so there every mapped byte is
-readable and writable. A refused write to read-only data is a hardware
-fault (`hwFault`, so `failHw`), never a guard fault: read-only data lies
-outside the guard and the stack (`Loaded.readOnly`). Code is not in data memory (the loader assumption below), so
+readable and writable. A refused write that touches read-only data is a
+hardware fault (`hwFault`, so `failHw`), never a guard fault, even when
+its span also runs into the guard: `GuardFault` admits a refused write
+only if no byte of its span is read-only (`Image.SpanWritable`). Read-only
+data lies outside the guard and the stack (`Loaded.readOnly`), but that
+disjointness alone does not settle it, since one span can cover read-only
+bytes just below `guardLo` and then guard bytes (PR 10, second review;
+TargetTests `readOnly_write_not_guard`). Code is not in data memory (the loader assumption below), so
 every read or write of a byte of the code is refused, as is every access
 that touches the guard or any other unmapped byte. No step maps or unmaps a
 byte (`Target/Loaded.lean`), so the mapping is the same throughout a step
@@ -305,7 +310,10 @@ Steps:
   the least `a` with `lower ≤ a < upper` not mapped in `m`
   (`FirstUnmappedInGuard`); so an access that starts in mapped memory just
   below `guardLo` and runs into the guard is a guard fault, and one whose
-  first unmapped byte lies outside the guard is not. This is the only permitted fault.
+  first unmapped byte lies outside the guard is not. A refused write
+  qualifies only if no byte of its span is read-only
+  (`Image.SpanWritable`): one that touches read-only data is forbidden
+  before it reaches the guard, so it is a hardware fault. This is the only permitted fault.
   Stack exhaustion must be witnessed by an actual stack access or probe
   (PLAN.md, *Finite stack*), so `StackFaultAt I pc r f` (`r` the
   registers at the start of the step) requires, of every instruction at

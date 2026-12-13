@@ -928,7 +928,7 @@ tests (`IR/Lc/SemTests.lean`).
 | `lc-exit-nofree` | IR/Lc/Sem | Cont.exitOut: an exit does not free the scopes it leaves | IR/Lc/SemTests `lc_exit_frees` | none |
 | `lc-exit-depth` | IR/Lc/Sem | Cont.exitOut: an exit passes through blocks | IR/Lc/SemTests `lc_exit_frees` | none |
 | `lc-scopes-order` | IR/Lc/Sem | Cont.scopes: a return frees the outer scopes first | IR/Lc/SemTests `lc_scopes_order` | none |
-| `lc-falloff-void` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns nothing | IR/Lc/SemTests `lc_fall_off_undef` | none |
+| `lc-falloff-undef` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns an indeterminate value (undefined in its caller) | IR/Lc/SemTests `lc_fall_off_void` | none |
 | `lc-symref-global` | IR/Lc/Sem | symOfRef: every reference is global | IR/Lc/SemTests `lc_resolve` | none |
 | `lc-ok-exit` | IR/Lc | Stmt.check: an exit may leave one construct too many | IR/Lc/SemTests `lc_ok_exit_depth` | none |
 | `lc-ok-bound-once` | IR/Lc | Func.check: a slot may be bound twice | IR/Lc/SemTests `lc_ok_slot_once` | none |
@@ -936,3 +936,80 @@ tests (`IR/Lc/SemTests.lean`).
 
 All 15 are killed by their named tests. The span rules needed `resolve`
 in `CONT_WORDS`.
+
+PR 10, second review, target side. `GuardFault` now admits a refused
+write only if no byte of its span is read-only, so the hunk of
+`x64-fault-kind` follows its new text. `scripts/mutation-check.sh -j 4` on
+the 61 blocks of `X64`, `TargetTests` and `Guard` kills 61/61.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-r2-guard-readonly` | X64 | `GuardFault`: a refused write touching read-only data counts as stack exhaustion when its first unmapped byte is in the guard | TargetTests `readOnly_write_not_guard` | none |
+
+### PR 10 review 2, C semantics
+
+The fixes of the second review of the C semantics (PR 10, round 2) have
+their own block at the very end of the list, each killed by a
+definitions-only test in `VerifiedCC/C/SemTestsR2.lean`. Three earlier
+hunks follow the new text: `c-callext-defined` (`CallStep.external` now
+checks `ExtCallOK`), `c-r1-openinit-wf` (`openInit` checks `StartupOK`)
+and `c-r1-ext-type`, which now drops the check of the declarations
+against the definition's type in `ExtCallOK` (the call is checked against
+that type, not against each declaration). `scripts/mutation-check.sh -j 4`
+on the whole list kills 171/171 mutants by their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r2-and-settle` | C/Expr | Red.logAndL: a short-circuited && does not settle its left operand's accesses (x = (x++ && 1) is undefined) | C/SemTestsR2 `and_short_circuit_settles` | none |
+| `c-r2-or-settle` | C/Expr | Red.logOrL: a short-circuited \|\| does not settle its left operand's accesses | C/SemTestsR2 `or_short_circuit_settles` | none |
+| `c-r2-compound-read` | C/Expr | Red.compound: the read of the left operand is not in the conflict check (x += (x = 3, 4) is defined) | C/SemTestsR2 `compound_read_conflict_ub` | none |
+| `c-r2-ptrcompound-read` | C/Expr | Red.ptrCompound: the read of the left operand is not in the conflict check | C/SemTestsR2 `ptr_compound_read_conflict_ub` | none |
+| `c-r2-callin-ub-event` | C/Step | Step.callInUB: a callback whose parameters cannot be placed is undefined before its event | C/SemTestsR2 `callIn_ub_has_event` | none |
+| `c-r2-static-typed` | C/Expr | InitExprsOK: the typed static initialisers are not evaluated, so (a + 3) - 2 for int a[2] is defined | C/SemTestsR2 `static_init_ops_ub` | none |
+| `c-r2-decay-check` | C/Expr | Red.arrayDecay: the designator is not checked, so the decay of *p for a null p is defined | C/SemTestsR2 `null_array_decay_ub` | none |
+| `c-r2-knr-entry` | C/Step | BindParams: a K&R parameter holds its promoted argument unconverted (_Bool b holds 2) | C/SemTestsR2 `knr_bool_entry` | none |
+| `c-r2-knr-proto` | C/Program | Linked.WF.knrProto: a prototype need not agree with a K&R definition's parameters | C/SemTestsR2 `knr_proto_unlinkable` | none |
+| `c-r2-ext-def-type` | C/Step | ExtCallOK: the call is checked against every declaration too, so a call compatible with the definition but not with a declaration is undefined | C/SemTestsR2 `ext_call_def_type_ok` | none |
+| `c-r2-callin-knr` | C/Step | CallInTarget: the environment may call only prototyped definitions, not K&R ones | C/SemTestsR2 `callIn_knr_ok` | none |
+| `c-r2-ptrtoint-placement` | C/Expr | RedUB.ptrToIntRange: a placement putting the address out of range is not undefined when another placement fits ((int)&x for an unrevealed x) | C/SemTestsR2 `ptrToInt_high_placement_ub` | none |
+| `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
+| `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
+| `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
+| `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
+| `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |
+
+### Milestone 3, lane A3: Lc and Cfg after the C semantics' second review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the second review of the C semantics: `exit` and `abort` carry
+the environment's operations, `envIdle` needs the call's contract
+(`Contract.diverge`), `callInUB` has its event, `EnvViolation` has C's
+shape, and a function that returns no value (falling off its end, or
+`return;`) returns `.void`, as C's `nullStop` does, which the
+environment receives as any bits of the result's width
+(`Cfg.ToAbiRet.missing`). Two earlier blocks were inverted:
+`lc-falloff-void` is now `lc-falloff-undef` and `cfg-retval-void` is
+now `cfg-retval-undef` (each mutates the semantics back to the old,
+indeterminate value). `scripts/mutation_check.py -j 4` on the four
+blocks kills 4/4.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cfg-retval-undef` | IR/Cfg/Sem | retVal: `ret none` returns an indeterminate value from a function with a result | IR/Cfg/SemTests `ret_none_nonvoid_defined` | none |
+| `lc-idle-free` | IR/Lc/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Lc/SemTests `lc_idle_needs_contract` | none |
+| `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle: the environment may compute silently whatever the contract says | IR/Cfg/SemTests `idle_needs_contract` | none |
+
+### Milestone 3, lane A3: pointer-to-integer conversion in every placement
+
+`InstrStep.ptrToInt` (`IR/Instr/Sem.lean`, shared by `Lc` and by `Cfg`
+through `instrSem`) is undefined when *some* consistent placement of a
+block the conversion reveals gives an address the integer type cannot
+represent, even when another placement fits, as the C semantics'
+`RedUB.ptrToIntRange`. Before, it was defined when the placement it chose
+fitted. `Cfg`'s own tests use their own instruction rules, so the shared
+rule is tested in `IR/Lc/SemTests`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-ptrtoint-some-placement` | IR/Instr/Sem | InstrStep.ptrToInt: only the chosen placement must fit (the old rule) | IR/Lc/SemTests `lc_ptrToInt_high_placement_ub` | none |
+| `lc-ptrtoint-never` | IR/Instr/Sem | InstrStep.ptrToInt: never defined | IR/Lc/SemTests `lc_ptrToInt_placed` | none |

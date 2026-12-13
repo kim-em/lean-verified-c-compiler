@@ -191,8 +191,8 @@ MUTATIONS = [
     dict(id="x64-fault-kind",
          what="GuardFault: every fault kind is permitted (not only refused reads and writes)",
          file=X64,
-         hunks=[("FirstUnmappedInGuard I m span\n  | _ => False",
-                 "FirstUnmappedInGuard I m span\n  | _ => True")],
+         hunks=[("FirstUnmappedInGuard I m span ∧ I.SpanWritable span\n  | _ => False",
+                 "FirstUnmappedInGuard I m span ∧ I.SpanWritable span\n  | _ => True")],
          test=(TGTTESTS, "only_unmapped_faults")),
     dict(id="x64-exec-hi",
          what="Image.canExec: no upper bound on executable spans",
@@ -982,8 +982,8 @@ MUTATIONS += [
          what="CallStep.external: a call to a function another unit defines is an external call (linking "
               "does not make it internal)",
          file=C_STEP,
-         hunks=[("blk.kind = .function none sym →\n      (∀ d ∈ L.funDecls",
-                 "blk.kind = .function (some 1) sym →\n      (∀ d ∈ L.funDecls")],
+         hunks=[("blk.kind = .function none sym →\n      ExtCallOK",
+                 "blk.kind = .function (some 1) sym →\n      ExtCallOK")],
          test=(C_TESTS, "call_add_silent")),
     dict(id="c-symof-linkage",
          what="symOf: every symbol is global, so two units' static objects are one",
@@ -1102,14 +1102,14 @@ MUTATIONS += [
     dict(id="c-r1-openinit-wf",
          what="openInit: the units need not link (Linked.WF)",
          file=C_STEP,
-         hunks=[("  L.WF ∧ ∃ m, InitMem L m ∧ ((InitAddrsOK", "  True ∧ ∃ m, InitMem L m ∧ ((InitAddrsOK")],
+         hunks=[("  L.WF ∧ ∃ m, InitMem L m ∧ ((StartupOK", "  True ∧ ∃ m, InitMem L m ∧ ((StartupOK")],
          test=(C_TESTS_R1, "openInit_requires_WF")),
     dict(id="c-r1-ext-type",
-         what="CallStep.external: the call's type is not checked against the declarations of the "
-              "environment's function",
+         what="ExtCallOK: the declarations of the environment's function are not checked against its "
+              "definition's type, so int f(int); called through int (*)(void) is defined",
          file=C_STEP,
-         hunks=[("      (∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L a.unit d.1 fty (args.toList.map (·.ty.ty)) vs d.2.type) →\n",
-                 "      True →\n")],
+         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t)) ∧\n",
+                 "    True ∧\n")],
          test=(C_TESTS_R1, "ext_call_type_ub")),
     dict(id="c-r1-ofabi-funptr",
          what="OfAbi.funPtr: a function pointer from the environment gets its provenance from the exposed "
@@ -1173,6 +1173,122 @@ MUTATIONS += [
                  "        s ≠ .wait (.pending \"exit\" args hist rt e c k a :: stk) m) →\n",
                  "      True →\n")],
          test=(C_TESTS_R1, "exit_never_returns")),
+    dict(id="x64-r2-guard-readonly",
+         what="GuardFault: a refused write touching read-only data counts as stack exhaustion when its first "
+              "unmapped byte is in the guard",
+         file=X64,
+         hunks=[("  | .noWrite span => FirstUnmappedInGuard I m span ∧ I.SpanWritable span\n",
+                 "  | .noWrite span => FirstUnmappedInGuard I m span ∧ True\n")],
+         test=(TGTTESTS, "readOnly_write_not_guard")),
+]
+
+# --- PR 10 review 2, C semantics ---
+C_TESTS_R2 = "VerifiedCC/C/SemTestsR2.lean"
+MUTATIONS += [
+    dict(id="c-r2-and-settle",
+         what="Red.logAndL: a short-circuited && does not settle its left operand's accesses "
+              "(x = (x++ && 1) is undefined)",
+         file=C_EXPR,
+         hunks=[("else .val (.int 0) fp.settle) m", "else .val (.int 0) fp) m")],
+         test=(C_TESTS_R2, "and_short_circuit_settles")),
+    dict(id="c-r2-or-settle",
+         what="Red.logOrL: a short-circuited || does not settle its left operand's accesses",
+         file=C_EXPR,
+         hunks=[("(if t then .val (.int 1) fp.settle else", "(if t then .val (.int 1) fp else")],
+         test=(C_TESTS_R2, "or_short_circuit_settles")),
+    dict(id="c-r2-compound-read",
+         what="Red.compound: the read of the left operand is not in the conflict check "
+              "(x += (x = 3, 4) is defined)",
+         file=C_EXPR,
+         hunks=[("      NoConflict [f₁ ++ [⟨false, b, off, c.size, false⟩], f₂] → m.Load c al p b off m₁ x →",
+                 "      NoConflict [f₁, f₂] → m.Load c al p b off m₁ x →")],
+         test=(C_TESTS_R2, "compound_read_conflict_ub")),
+    dict(id="c-r2-ptrcompound-read",
+         what="Red.ptrCompound: the read of the left operand is not in the conflict check",
+         file=C_EXPR,
+         hunks=[("NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂] →", "NoConflict [f₁, f₂] →")],
+         test=(C_TESTS_R2, "ptr_compound_read_conflict_ub")),
+    dict(id="c-r2-callin-ub-event",
+         what="Step.callInUB: a callback whose parameters cannot be placed is undefined before its event",
+         file=C_STEP,
+         hunks=[("      Step (.wait stk m) (some (.callIn f args ops)) .wrong", "      Step (.wait stk m) none .wrong")],
+         test=(C_TESTS_R2, "callIn_ub_has_event")),
+    dict(id="c-r2-static-typed",
+         what="InitExprsOK: the typed static initialisers are not evaluated, so (a + 3) - 2 for int a[2] "
+              "is defined",
+         file=C_EXPR,
+         hunks=[("∀ e ∈ staticScalars i.typed, ¬ StaticExprUB L d.1 m e", "∀ e ∈ staticScalars i.typed, True")],
+         test=(C_TESTS_R2, "static_init_ops_ub")),
+    dict(id="c-r2-decay-check",
+         what="Red.arrayDecay: the designator is not checked, so the decay of *p for a null p is defined",
+         file=C_EXPR,
+         hunks=[("      m.Resolve (m.norm p) n al b off →\n      Red X (.op (.conv .arrayDecay e)",
+                 "      (m.Resolve (m.norm p) n al b off ∨ True) →\n      Red X (.op (.conv .arrayDecay e)")],
+         test=(C_TESTS_R2, "null_array_decay_ub")),
+    dict(id="c-r2-knr-entry",
+         what="BindParams: a K&R parameter holds its promoted argument unconverted (_Bool b holds 2)",
+         file=C_STEP,
+         hunks=[("        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align).2 0 m₂ →",
+                 "        v (m.alloc n p.var.align).2 0 m₂ →")],
+         test=(C_TESTS_R2, "knr_bool_entry")),
+    dict(id="c-r2-knr-proto",
+         what="Linked.WF.knrProto: a prototype need not agree with a K&R definition's parameters",
+         file=C_PROG,
+         hunks=[("d'.2.type.variadic = false ∧ paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)) = true",
+                 "d'.2.type.variadic = false ∧ True")],
+         test=(C_TESTS_R2, "knr_proto_unlinkable")),
+    dict(id="c-r2-ext-def-type",
+         what="ExtCallOK: the call is checked against every declaration too, so a call compatible with the "
+              "definition but not with a declaration is undefined",
+         file=C_STEP,
+         hunks=[("    ExtTypeOK L u u fty argTys vs t\n",
+                 "    ExtTypeOK L u u fty argTys vs t ∧\n"
+                 "    ∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L u d.1 fty argTys vs d.2.type\n")],
+         test=(C_TESTS_R2, "ext_call_def_type_ok")),
+    dict(id="c-r2-callin-knr",
+         what="CallInTarget: the environment may call only prototyped definitions, not K&R ones",
+         file=C_STEP,
+         hunks=[("L.funDefIn u f = some (d, body) ∧ d.type.variadic = false",
+                 "L.funDefIn u f = some (d, body) ∧ d.type.prototyped ∧ d.type.variadic = false")],
+         test=(C_TESTS_R2, "callIn_knr_ok")),
+    dict(id="c-r2-ptrtoint-placement",
+         what="RedUB.ptrToIntRange: a placement putting the address out of range is not undefined when "
+              "another placement fits ((int)&x for an unrevealed x)",
+         file=C_EXPR,
+         hunks=[("      ¬ InRange X.L.target k a.toNat → RedUB X", "      False → RedUB X")],
+         test=(C_TESTS_R2, "ptrToInt_high_placement_ub")),
+    dict(id="c-r2-extern-array-size",
+         what="InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[])",
+         file=C_PROG,
+         hunks=[("        0 < blk.size ∧ blk.size % n = 0) →", "        True) →")],
+         test=(C_TESTS_R2, "extern_array_size")),
+    dict(id="c-r2-local-def",
+         what="Linked.WF.localDef: a used internal-linkage function need not be defined in its unit",
+         file=C_PROG,
+         hunks=[("  localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1",
+                 "  localDef : ∀ s ∈ L.syms, s.unit.isSome → True")],
+         test=(C_TESTS_R2, "static_fn_undefined_unlinkable")),
+    dict(id="c-r2-impossible-read",
+         what="EnvViolation: a return the contract forbids is a violation even if a read in it disagrees "
+              "with memory",
+         file=C_STEP,
+         hunks=[("  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧",
+                 "  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, True ∧")],
+         test=(C_TESTS_R2, "impossible_read_not_envbad")),
+    dict(id="c-r2-idle-contract",
+         what="Step.envIdle: the environment may compute forever whatever the contract says, so exit may "
+              "never terminate",
+         file=C_STEP,
+         hunks=[("  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge args hist →",
+                 "  | envIdle {f args hist rt e c k a stk m} : True →")],
+         test=(C_TESTS_R2, "exit_contract_no_idle")),
+    dict(id="c-r2-io-output",
+         what="EnvOps.output: an output operation is not a valid environment operation, so no I/O can be "
+              "observed",
+         file=C_ENV,
+         hunks=[("  | output {m m' fd v ops} : EnvOps m ops m' → EnvOps m (.output fd v :: ops) m'",
+                 "  | output {m m' fd v ops} : False → EnvOps m ops m' → EnvOps m (.output fd v :: ops) m'")],
+         test=(C_TESTS_R2, "putchar_output_checked")),
 ]
 
 # --- Milestone 3, lane B ---
@@ -1217,12 +1333,13 @@ MUTATIONS += [
          file=CFG_SEM,
          hunks=[("(.run body term (a'.setDst dst v) stk (m.freeAll a.live))", "(.run body term (a'.setDst dst v) stk m)")],
          test=(CFG_TESTS, "ret_frees_live")),
-    dict(id="cfg-retval-void",
-         what="retVal: ret none returns no value even from a function with a result (falling off the end "
-              "of a non-void function is not indeterminate)",
+    dict(id="cfg-retval-undef",
+         what="retVal: ret none returns an indeterminate value from a function with a result, so falling "
+              "off the end of a non-void function is undefined in its caller (C11 6.9.1p12 makes only a use "
+              "of the value undefined)",
          file=CFG_SEM,
-         hunks=[("  | none => some (if a.fn.sig.ret = none then .void else .undef)", "  | none => some .void")],
-         test=(CFG_TESTS, "ret_none_nonvoid_ub")),
+         hunks=[("  | none => some .void", "  | none => some (if a.fn.sig.ret = none then .void else .undef)")],
+         test=(CFG_TESTS, "ret_none_nonvoid_defined")),
     dict(id="cfg-retout-free-first",
          what="Step.retOut: the activation's objects die before the value is converted, so returning the "
               "address of a local to the environment is undefined",
@@ -1349,12 +1466,12 @@ MUTATIONS += [
          file=LC_SEM,
          hunks=[("  | .scope bs k => bs ++ k.scopes", "  | .scope bs k => k.scopes ++ bs")],
          test=(LC_TESTS, "lc_scopes_order")),
-    dict(id="lc-falloff-void",
-         what="Step.skipStop: falling off the end of a non-void function returns nothing (not an indeterminate value)",
+    dict(id="lc-falloff-undef",
+         what="Step.skipStop: falling off the end of a non-void function returns an indeterminate value, "
+              "so the call is undefined in its caller (C11 6.9.1p12 makes only a use of the value undefined)",
          file=LC_SEM,
-         hunks=[("(.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)",
-                 "(.ret .void .stop a stk m)")],
-         test=(LC_TESTS, "lc_fall_off_undef")),
+         hunks=[("(.ret .void .stop a stk m)", "(.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)")],
+         test=(LC_TESTS, "lc_fall_off_void")),
     dict(id="lc-symref-global",
          what="symOfRef: every reference is global, so two units' static objects are one",
          file=LC_SEM,
@@ -1476,6 +1593,48 @@ MUTATIONS += [
          hunks=[("  | readBad {m a v ops} : R a ∨ m a = none →", "  | readBad {m a v ops} : R a →")],
          test=(FLAT_TESTS, "env_read_unmapped_bad")),
 ]
+
+# --- Milestone 3, lane A3: Lc and Cfg follow the C semantics' second review ---
+MUTATIONS += [
+    dict(id="lc-idle-free",
+         what="Step.envIdle: the environment may compute silently whatever the call's contract says",
+         file=LC_SEM,
+         hunks=[("  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge args hist →",
+                 "  | envIdle {f args hist rt dst k a stk m} : True →")],
+         test=(LC_TESTS, "lc_idle_needs_contract")),
+    dict(id="cfg-idle-free",
+         what="Step.envIdle: the environment may compute silently whatever the call's contract says",
+         file=CFG_SEM,
+         hunks=[("  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge args hist →",
+                 "  | envIdle {f args hist rt dst body term a stk m} : True →")],
+         test=(CFG_TESTS, "idle_needs_contract")),
+]
+
+# --- Milestone 3, lane A3: pointer-to-integer conversion, every placement (RedUB.ptrToIntRange) ---
+MUTATIONS += [
+    dict(id="lc-ptrtoint-some-placement",
+         what="InstrStep.ptrToInt: defined when the placement chosen fits, though another placement does not",
+         file=LC_INSTR,
+         hunks=[("      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →",
+                 "      Sty.IntFits w s a.toNat →")],
+         test=(LC_TESTS, "lc_ptrToInt_high_placement_ub")),
+    dict(id="lc-ptrtoint-never",
+         what="InstrStep.ptrToInt: never defined",
+         file=LC_INSTR,
+         hunks=[("      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →",
+                 "      False →")],
+         test=(LC_TESTS, "lc_ptrToInt_placed")),
+]
+
+# --- Milestone 3, lane C2: exit and abort carry the environment's operations ---
+MUTATIONS += [
+    dict(id="flat-exit-ops-unchecked",
+         what="Flat.EnvWrong: an exit or abort with impermissible operations is not a violation",
+         file="VerifiedCC/IR/Cfg/Flat.lean",
+         hunks=[("  | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m ops\n", "")],
+         test=("VerifiedCC/Bridge/FlatTests.lean", "exit_read_reserved_bad")),
+]
+
 
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")

@@ -31,7 +31,7 @@ theorem scopesIn_of_binders {S : List SlotId} :
 
 theorem funcPre_of_check {f : Lc.Func} (h : f.check = true) : Linearise.FuncPre f := by
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hids, -⟩, hnd⟩, hbound⟩, -⟩, hsig⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨hids, -⟩, hnd⟩, hbound⟩, hsig⟩, -⟩ := h
   refine ⟨hids, fun p hp => hbound _ (by simp; exact .inl ⟨p.2, hp⟩), ?_, hsig,
     scopesIn_of_binders _ fun x hx => hbound _ (by simp [hx])⟩
   exact (List.nodup_append.mp hnd).1

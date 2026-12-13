@@ -199,6 +199,19 @@ theorem env_read_reserved_bad :
     simp only [EnvWrong, EnvRespBad]
     exact ⟨_, _, _, _, _, _, _, rfl, Or.inl ⟨m1, envMem_refl _ _ _, .readBad (by decide)⟩⟩)
 
+/-- `exit` carries the environment's operations: an `exit` that reads a
+reserved byte is a contract violation, and one with permitted operations
+halts. -/
+theorem exit_read_reserved_bad :
+    (flatLTS [unit1] FL1).step (.wait [.pending gAct none none "e" [] (.ret none)] m1 gAct.sp)
+      (some (.exit 0 [.read (0x20000 - 8) 0])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨m1, envMem_refl _ _ _, .readBad (by decide)⟩)
+
+theorem exit_halts : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.exit 0 [])) .halted :=
+  .exit (envResp_nil _ _ _)
+
 /-- An allocation by the environment over the stack is a violation. -/
 theorem env_alloc_stack_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn "f" [] [.alloc 0x18000 16])) .envWrong :=
