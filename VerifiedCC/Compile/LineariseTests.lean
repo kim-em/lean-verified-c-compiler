@@ -64,12 +64,12 @@ theorem lin_loop :
                  (5, blk [.alloc [0]] (.jump ⟨1, []⟩))] } := rfl
 
 /-- `{ slot 0: block { { slots 1, 2: { slot 3: exit 0; } } } }`: the
-`exit` frees slot 3, then slots 1 and 2, then jumps to the continuation
-of the `block`, which frees slot 0. -/
+`exit` frees slot 3, then slots 1 and 2 (in one `free`), then jumps to
+the continuation of the `block`, which frees slot 0. -/
 theorem lin_exit_frees :
     (lineariseFunc (fnOf (.scope [0] (.block (.scope [1, 2] (.scope [3] (.exit 0))))))).blocks =
       [(0, blk [.free [0]] (.ret none)),
-       (1, blk [.alloc [0], .alloc [1, 2], .alloc [3], .free [3], .free [1, 2]] (.jump ⟨0, []⟩))] := rfl
+       (1, blk [.alloc [0], .alloc [1, 2], .alloc [3], .free [3, 1, 2]] (.jump ⟨0, []⟩))] := rfl
 
 /-- `loop { block { if (x0) exit 0; else exit 1; } x1 := 2; }`:
 `exit 0` leaves the `block` (a `continue`: to block 2, then the back

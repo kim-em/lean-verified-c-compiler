@@ -134,20 +134,28 @@ theorem mat_spec {S P st t} (hi : Inv S P st) (ht : TailOK S st.next t) :
     exact ⟨hi, (ht.1 ⟨l, []⟩ (List.mem_singleton_self _)).2, Nat.le_refl _⟩
   · refine ⟨inv_emit (inv_fresh hi) (ht.mono (Nat.le_succ _)), Nat.lt_succ_self _, Nat.le_succ _⟩
 
-theorem exitTail_ok {S n} : ∀ (env : List Ctl) (k : Nat) (acc : List Cfg.Inst), EnvOK S n env →
-    (∀ i ∈ acc, ∀ s ∈ i.slots, s ∈ S) → TailOK S n (exitTail env k acc)
-  | [], _, acc, _, ha => ⟨by simp [exitTail, Cfg.Term.edges], ha⟩
+theorem freeOf_slots {S : List SlotId} {acc : List SlotId} (ha : ∀ s ∈ acc, s ∈ S) :
+    ∀ i ∈ freeOf acc, ∀ s ∈ i.slots, s ∈ S := by
+  intro i hi s hs
+  unfold freeOf at hi
+  split at hi
+  · simp at hi
+  · simp only [List.mem_singleton] at hi; subst hi; exact ha s hs
+
+theorem exitTail_ok {S n} : ∀ (env : List Ctl) (k : Nat) (acc : List SlotId), EnvOK S n env →
+    (∀ s ∈ acc, s ∈ S) → TailOK S n (exitTail env k acc)
+  | [], _, acc, _, ha => ⟨by simp [exitTail, Cfg.Term.edges], by simp [exitTail]⟩
   | .scope ss :: env, k, acc, he, ha => by
     simp only [exitTail]
     refine exitTail_ok env k _ ⟨fun l hl => he.1 l (List.mem_cons_of_mem _ hl),
       fun ss' hs => he.2 ss' (List.mem_cons_of_mem _ hs)⟩ ?_
-    intro i hi s hs
-    rcases List.mem_append.1 hi with hi | hi
-    · exact ha i hi s hs
-    · simp only [List.mem_singleton] at hi; subst hi; exact he.2 ss (List.mem_cons_self ..) s hs
+    intro s hs
+    rcases List.mem_append.1 hs with hs | hs
+    · exact ha s hs
+    · exact he.2 ss (List.mem_cons_self ..) s hs
   | .target l :: _, 0, acc, he, ha =>
     ⟨by simp only [exitTail, goto, Cfg.Term.edges, List.mem_singleton]; rintro e rfl
-        exact ⟨rfl, he.1 l (List.mem_cons_self ..)⟩, ha⟩
+        exact ⟨rfl, he.1 l (List.mem_cons_self ..)⟩, freeOf_slots ha⟩
   | .target _ :: env, k + 1, acc, he, ha => by
     simp only [exitTail]
     exact exitTail_ok env k acc ⟨fun l hl => he.1 l (List.mem_cons_of_mem _ hl),

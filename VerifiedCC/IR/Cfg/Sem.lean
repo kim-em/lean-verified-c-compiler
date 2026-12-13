@@ -45,20 +45,20 @@ parameters, which is the C semantics' order (`Cont.scopes`).
 **The instruction rules are a parameter** (`InstrSem`): the evaluation
 of pure expressions and the step of every instruction other than a call.
 They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
-`IR/Instr/Sem.lean`, not yet written); `Cfg.ltsWith R gs E` is this
-semantics for rules `R`, and `Cfg.lts gs E` is to be `Cfg.ltsWith` at
-lane A's rules once they exist. Linearisation does not change
-instructions, so its proof is for every `R`. A non-call instruction with
+`IR/Instr/Sem.lean`); `Cfg.ltsWith R gs E` is this semantics for rules
+`R`, and `Cfg.lts gs E` (`IR/Cfg/Lts.lean`) is `Cfg.ltsWith` at lane A's
+rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
+is proved (`Linearise.correct`). A non-call instruction with
 no step under `R` is undefined (as the C semantics' `exprUB`), as is an
 expression that does not evaluate.
 
 Symbols resolve as in the C semantics (`C.Linked.resolve`): one with
 external linkage is one block across the units, one with internal
 linkage its unit's own; block `i` of the startup memory is symbol `i` of
-`Cfg.syms gs`. The order is the units' globals, then declared
-functions, then defined functions; it must agree with the source's
-`C.Linked.syms` order where the chain needs equal memories (an interface
-point with lane A, recorded in COMPILER-ARCH.md's lane B report).
+`Cfg.syms gs`, in the order of the units' own symbol lists
+(`Unit.syms`, copied from `Lc` by linearisation), which are the C
+semantics' order, so the startup memory is the same `C.InitMem` for C,
+`Lc` and `Cfg`.
 
 Owner: lane B.
 -/
@@ -161,16 +161,20 @@ def calleeVal (R : InstrSem) (c : Ctx) (ρ : Temps) : Callee → Option Val
 
 /-! ### Symbols and functions of the units -/
 
-/-- The symbol a reference of unit `u` denotes (as `C.symOf`). -/
+/-- **The symbol a reference of unit `u` denotes** (as `C.symOf`): one
+with external linkage (`internal = false`) is the program's symbol
+`⟨none, name⟩`, one across all units; one with internal linkage is unit
+`u`'s own, `⟨some u, name⟩`, where `u` is the unit's index in the list of
+linked units. This is the key of the flat semantics' layout too (lane
+C), so it must stay as it is. -/
 def symOfRef (u : Nat) (r : SymRef) : C.Sym := if r.internal then ⟨some u, r.name⟩ else ⟨none, r.name⟩
 
-/-- The symbols unit `u` names: its globals, declared functions, defined
-functions. -/
-def unitSyms (u : Nat) (g : Unit) : List C.Sym :=
-  g.globals.map (symOfRef u ·.name) ++ g.decls.map (symOfRef u ·.name) ++ g.funcs.map (symOfRef u ·.name)
-
-/-- Every symbol of the units, once each, in order of first mention. -/
-def syms (gs : List Unit) : List C.Sym := C.dedup (gs.zipIdx.flatMap fun (g, u) => unitSyms u g)
+/-- Every symbol of the units, once each, in order of first mention: each
+unit's own order (`Unit.syms`, the C semantics' `C.unitSyms`: globals,
+then functions, in source order), deduplicated across units as
+`C.Linked.syms` is, so that `Cfg.syms (us.map linearise) = Lc.syms us`
+(`Linearise.syms_linearise`). -/
+def syms (gs : List Unit) : List C.Sym := C.dedup (gs.zipIdx.flatMap fun (g, u) => g.syms.map (symOfRef u))
 
 /-- The block of a symbol named by unit `u`. -/
 def resolve (gs : List Unit) (u : Nat) (r : SymRef) : Option BlockId :=

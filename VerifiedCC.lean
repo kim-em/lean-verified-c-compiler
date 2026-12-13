@@ -91,3 +91,4 @@ import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
+import VerifiedCC.IR.Cfg.Lts

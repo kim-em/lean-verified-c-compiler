@@ -1285,7 +1285,7 @@ MUTATIONS += [
     dict(id="lin-exit-order",
          what="exitTail: an exit frees the outer scopes before the inner ones",
          file=LIN,
-         hunks=[("exitTail env n (acc ++ [.free ss])", "exitTail env n ([.free ss] ++ acc)")],
+         hunks=[("exitTail env n (acc ++ ss)", "exitTail env n (ss ++ acc)")],
          test=(LIN_TESTS, "lin_exit_frees")),
 ]
 
