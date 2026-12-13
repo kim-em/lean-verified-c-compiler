@@ -1191,3 +1191,23 @@ to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
 | `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
 | `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
 | `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
+
+### Milestone 3, lane D3: flat and Mx after the C semantics' fourth review
+
+The flat `Cfg` semantics (`IR/Cfg/Flat.lean`) and `Mx`
+(`Backend/X64/Mx/Sem.lean`) follow lane A5's port: the environment calls
+an address (`Event.callIn fa`; `findByAddr`, the function whose symbol
+the layout puts at `fa`), and during a pending external call it may make
+operations and keep control (`Event.envStep`). Neither has an `EnvSpec`,
+so neither checks `pre` or `diverge`: their environment is the more
+permissive side, and a divergence the contract forbids is the block
+side's `envIdleBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `flat-callin-any-addr` | IR/Cfg/Flat | findByAddr: the call in ignores the address | Bridge/FlatTests `callIn_decl_addr_bad` | not measured |
+| `mx-callin-any-addr` | Backend/X64/Mx/Sem | findByAddr: the call in ignores the address | Backend/X64/Mx/SemTests `callIn_object_addr_envBad` | not measured |
+| `flat-envstep-heap` | IR/Cfg/Flat | FStep.envStep: the operations' allocations are not recorded | Bridge/FlatTests `envStep_alloc_heap` | not measured |
+| `mx-envstep-heap` | Backend/X64/Mx/Sem | Step.envStep: the operations' allocations are not recorded | Backend/X64/Mx/SemTests `envStep_alloc_heap` | not measured |
+| `flat-envstep-bad-unchecked` | IR/Cfg/Flat | EnvWrong: impermissible operations of an envStep are no violation | Bridge/FlatTests `envStep_read_reserved_bad` | not measured |
+| `mx-envstep-bad-unchecked` | Backend/X64/Mx/Sem | EnvWrong: impermissible operations of an envStep are no violation | Backend/X64/Mx/SemTests `envStep_retaddr_envBad` | not measured |

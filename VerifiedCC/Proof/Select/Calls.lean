@@ -96,7 +96,7 @@ theorem findDef_name {s : C.Sym} {u : Nat} {fn : Cfg.Func} (h : Cfg.findDef gs s
     Cfg.symOfRef u fn.name = s := by
   have := List.find?_some h; simpa using this
 
-theorem findByName_mem {f : String} {u : Nat} {fn : Cfg.Func} (h : Cfg.findByName gs f = some (u, fn)) :
+theorem findByAddr_mem {f : Nat} {u : Nat} {fn : Cfg.Func} (h : Cfg.findByAddr gs FL f = some (u, fn)) :
     (u, fn) ∈ funcsOf gs := List.mem_of_find?_eq_some h
 
 /-- A new activation of a function of the units, at the start of the

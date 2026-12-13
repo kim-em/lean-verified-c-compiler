@@ -56,11 +56,12 @@ records: `Act.heap`, the heap of a wait state; as `Target.Open`), its
 operations (`C.EnvOp`) read and
 write mapped bytes outside the reserved ones (writes not to read-only
 bytes; allocations cover mapped bytes; allocation and free have no
-effect on bytes), it may call any function of the units by its name with
-arguments of the parameters' widths, return from a pending external call
-with a value of the result's width, terminate the process (`exit`,
-`abort`), or compute silently during an external call (`envIdle`, as
-`C.Step.envIdle`). `Mx` does not know which memory the units own, so an
+effect on bytes), it may call any function of the units at its address (`findByAddr`)
+with arguments of the parameters' widths, return from a pending external
+call with a value of the result's width, terminate the process (`exit`,
+`abort`), or, during an external call, make operations and keep control
+(`envStep`, as `C.Step.envStep`) or compute silently (`envIdle`, as
+`C.Step.envIdle`, for ever: no contract is checked here). `Mx` does not know which memory the units own, so an
 allocation over it is permitted here (the flat semantics makes it a
 contract violation, which refinement permits).
 
@@ -394,8 +395,11 @@ def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (Cfg.s
 def symAt (x : Nat) : Option C.Sym :=
   ((symsOf P).find? fun (s, _) => isFuncSym P s && FL.symAddr s == some x).map (·.1)
 
-/-- The function the environment calls by its name. -/
-def findByName (f : String) : Option (Nat × Func) := (funcsOf P).find? fun (_, fn) => fn.name.name == f
+/-- The function the environment calls at address `fa`: the function the
+units define whose symbol the layout puts at `fa` (as
+`Cfg.findByAddr`). -/
+def findByAddr (fa : Nat) : Option (Nat × Func) :=
+  (funcsOf P).find? fun (u, fn) => FL.symAddr (Cfg.symOfRef u fn.name) == some fa
 
 /-- A new activation of `fn` of unit `u` with frame base `B`, entering
 its entry block. -/
@@ -421,16 +425,18 @@ def EnvRespBad (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C
 with call stack `stk`, memory `m` and stack pointer `sp`: a return to a
 pending external call or a call in whose first impermissible operation
 touches reserved, read-only or unmapped bytes, or whose values do not
-have the expected widths; or a call in of a function the units do not
-define, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. -/
+have the expected widths, or operations during a pending external call
+(`envStep`) whose first impermissible operation does; or a call in at an
+address where the units define no function, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧
       (EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ resultFits r v = false))
-  | .callIn f args ops =>
-      EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ findByName P f = none) ∨
-        ∃ u fn m', findByName P f = some (u, fn) ∧ EnvResp P FL stk sp m h ops m' ∧
+  | .callIn fa args ops =>
+      EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
+        ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL stk sp m h ops m' ∧
           argsFit fn.params args = false
   | .exit _ ops | .abort ops => EnvRespBad P FL stk sp m h ops
+  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL stk sp m h ops
   | _ => False
 
 /-- The step relation. -/
@@ -534,7 +540,7 @@ inductive Step : State → Option C.Event → State → Prop
   a return address, at or below `envTop`. -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL stk sp m h ops m' →
-      findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL stk sp sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp h) (some (.callIn f args ops))
@@ -542,7 +548,7 @@ inductive Step : State → Option C.Event → State → Prop
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h f args ops m' u fn fr sp'} :
       EnvResp P FL stk sp m h ops m' →
-      findByName P f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL stk sp sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp h) (some (.callIn f args ops)) .fault
   /-- The environment terminates the process, after its operations. -/
@@ -550,9 +556,15 @@ inductive Step : State → Option C.Event → State → Prop
       Step (.wait stk m sp h) (some (.exit s ops)) .halted
   | abort {stk m sp h ops m'} : EnvResp P FL stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.abort ops)) .halted
-  /-- During an external call the environment may compute silently. -/
+  /-- During an external call the environment may compute silently (for
+  ever: no contract is checked here, as in the flat semantics). -/
   | envIdle {a ret is t stk m sp h} :
       Step (.wait (.pending a ret is t :: stk) m sp h) none (.wait (.pending a ret is t :: stk) m sp h)
+  /-- During an external call the environment makes operations and keeps
+  control; the call stays pending (as `Cfg.FStep.envStep`). -/
+  | envStep {a ret is t stk m sp h ops m'} : EnvResp P FL (.pending a ret is t :: stk) sp m h ops m' →
+      Step (.wait (.pending a ret is t :: stk) m sp h) (some (.envStep ops))
+        (.wait (.pending a ret is t :: stk) m' sp (heapAfter h ops))
   | envBad {stk m sp h ev} : EnvWrong P FL stk m sp h ev → Step (.wait stk m sp h) (some ev) .envWrong
 
 end Semantics

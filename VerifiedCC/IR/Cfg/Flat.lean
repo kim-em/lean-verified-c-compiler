@@ -48,8 +48,10 @@ promoted:
   `EnvSpec` here: contracts are checked on the block side only, and a
   violation there is permitted by refinement). It may return from the
   innermost pending external call, call any function the units define
-  (with a stack pointer of its choice, below the current one), exit,
-  abort, or compute silently during an external call; and whenever it
+  at its address (with a stack pointer of its choice, below the current
+  one), exit, abort, or, during an external call, make operations and
+  keep control (`envStep`) or compute silently (for ever: the contracts'
+  `diverge` is checked on the block side only, `Cfg.Step.envIdleBad`); and whenever it
   has control it may use the free stack below the stack pointer, as a
   System V process does, and change its private bytes
   (`FlatLayout.Private`: outside the stack, the units' symbols and its
@@ -64,9 +66,8 @@ Events are the C semantics' (`C.Event`): an argument or result of type
 `IR/Cfg/Sem.lean`): a symbol reference of unit `u` denotes
 `Cfg.symOfRef u g`; a call is internal exactly when the callee symbol is
 defined by a unit (`findDef`), with the definition's signature equal to
-the call's; the environment calls a function by its name
-(`C.Event.callIn`), so function names are unique across the units (a
-premise of the bridge); `alloc` and `free` change no byte, and `ret`
+the call's; the environment calls a function at its address
+(`C.Event.callIn`), the layout's address of its symbol; `alloc` and `free` change no byte, and `ret`
 frees nothing on the flat side (the slots' bytes are the frame's).
 
 Owner: lane C.
@@ -153,9 +154,13 @@ def readOnlyB (gs : List Unit) (FL : FlatLayout) (x : Nat) : Bool :=
 def findDef (gs : List Unit) (s : C.Sym) : Option (Nat × Func) :=
   (funcsOf gs).find? fun (u, f) => symOfRef u f.name == s
 
-/-- A function the environment calls by name. -/
-def findByName (gs : List Unit) (f : String) : Option (Nat × Func) :=
-  (funcsOf gs).find? fun (_, fn) => fn.name.name == f
+/-- The function the environment calls at address `fa` (the ABI calls an
+address, `C.Event.callIn`): the function the units define whose symbol
+the layout puts at `fa` (as `Cfg.CallInTarget`, the function block
+revealed at `fa`; the layout puts distinct symbols at distinct
+addresses, `FlatLayout.WF.disjoint`). -/
+def findByAddr (gs : List Unit) (FL : FlatLayout) (fa : Nat) : Option (Nat × Func) :=
+  (funcsOf gs).find? fun (u, fn) => FL.symAddr (symOfRef u fn.name) == some fa
 
 /-- `s` is a function symbol of the units (declared or defined). -/
 def isFuncSym (gs : List Unit) (s : C.Sym) : Bool :=
@@ -368,19 +373,22 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
 /-- The environment breaks its contract: a return to a pending external
 call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
-whose values do not have the types' widths; or a call in of a function
-the units do not define, after permitted operations (operations that are
+whose values do not have the types' widths, or operations during a
+pending external call (`envStep`) whose first impermissible operation
+does; or a call in at an address where the units define no function, after permitted operations (operations that are
 neither permitted nor impermissible, such as a read that disagrees with
 memory, make the response impossible, as in the block semantics); or an `exit` or `abort` whose operations are
 impermissible. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))
-  | .callIn f args ops => NotInternal stk ∧
-      (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByName gs f = none) ∨
-        ∃ u fn m', findByName gs f = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
+  | .callIn fa args ops => NotInternal stk ∧
+      (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨
+        ∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
   | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m h ops
+  | .envStep ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
+      EnvRespBad gs FL stk sp m h ops
   | _ => False
 
 inductive FStep : FState → Option C.Event → FState → Prop
@@ -451,7 +459,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- The environment calls a function of the units, with a stack pointer
   of its choice; returning gives control back at `sp`. -/
   | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
-      findByName gs f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
+      findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
@@ -459,7 +467,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
         (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter h ops⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
-      findByName gs f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
+      findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
       FStep (.wait stk m sp h) (some (.callIn f args ops)) .fault
@@ -468,10 +476,18 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FStep (.wait stk m sp h) (some (.exit s ops)) .halted
   | abort {stk m sp h ops m'} : EnvResp gs FL stk sp m h ops m' →
       FStep (.wait stk m sp h) (some (.abort ops)) .halted
-  /-- During an external call, the environment may compute silently. -/
+  /-- During an external call, the environment may compute silently
+  (for ever: no contract is checked here, `Cfg.Step.envIdleBad` makes a
+  forbidden divergence the block side's contract violation). -/
   | envIdle {a dst ret f rest term stk m sp h} :
       FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) none
         (.wait (.pending a dst ret f rest term :: stk) m sp h)
+  /-- During an external call, the environment makes operations and keeps
+  control; the call stays pending (`Cfg.Step.envStep`). -/
+  | envStep {a dst ret f rest term stk m sp h ops m'} :
+      EnvResp gs FL (.pending a dst ret f rest term :: stk) sp m h ops m' →
+      FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) (some (.envStep ops))
+        (.wait (.pending a dst ret f rest term :: stk) m' sp (heapAfter h ops))
   | envWrong {stk m sp h e} : EnvWrong gs FL stk m sp h e → FStep (.wait stk m sp h) (some e) .envWrong
 
 end Semantics

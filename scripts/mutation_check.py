@@ -1641,9 +1641,9 @@ MUTATIONS += [
 # --- Milestone 3, lane C2: a call into an unknown name checks the operations first ---
 MUTATIONS += [
     dict(id="flat-callin-unknown-ops-unchecked",
-         what="Flat.EnvWrong: a call into an unknown name is a violation whatever the operations",
+         what="Flat.EnvWrong: a call in at an unknown address is a violation whatever the operations",
          file="VerifiedCC/IR/Cfg/Flat.lean",
-         hunks=[("(∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByName gs f = none) ∨", "findByName gs f = none ∨")],
+         hunks=[("(∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨", "findByAddr gs FL fa = none ∨")],
          test=("VerifiedCC/Bridge/FlatTests.lean", "callIn_unknown_impossible")),
 ]
 
@@ -1898,9 +1898,9 @@ MUTATIONS += [
 # --- Milestone 3, lane C3: Mx's call into an unknown name checks the operations first (as Flat) ---
 MUTATIONS += [
     dict(id="mx-callin-unknown-ops-unchecked",
-         what="Mx.EnvWrong: a call into an unknown name is a violation whatever the operations",
+         what="Mx.EnvWrong: a call in at an unknown address is a violation whatever the operations",
          file=MX_SEM,
-         hunks=[("(∃ m', EnvResp P FL stk sp m h ops m' ∧ findByName P f = none) ∨", "findByName P f = none ∨")],
+         hunks=[("(∃ m', EnvResp P FL stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨", "findByAddr P FL fa = none ∨")],
          test=(MX_TESTS, "callIn_unknown_impossible")),
 ]
 
@@ -2178,6 +2178,46 @@ MUTATIONS += [
          hunks=[("  | envIdleBad {f args hist rt dst body term a stk m} : ¬ (E.contract f).diverge log args hist →",
                  "  | envIdleBad {f args hist rt dst body term a stk m} : False →")],
          test=(CFG_TESTS, "idle_forbidden_envBad")),
+]
+
+# --- Milestone 3, lane D3: flat and Mx on the fourth C semantics (call in by address, envStep) ---
+MUTATIONS += [
+    dict(id="flat-callin-any-addr",
+         what="Cfg.findByAddr: the call in ignores the address (the first function the units define)",
+         file=FLAT_CFG,
+         hunks=[("(funcsOf gs).find? fun (u, fn) => FL.symAddr (symOfRef u fn.name) == some fa",
+                 "(funcsOf gs).find? fun (_, _) => true")],
+         test=(FLAT_TESTS, "callIn_decl_addr_bad")),
+    dict(id="mx-callin-any-addr",
+         what="Mx.findByAddr: the call in ignores the address (the first function the units define)",
+         file=MX_SEM,
+         hunks=[("(funcsOf P).find? fun (u, fn) => FL.symAddr (Cfg.symOfRef u fn.name) == some fa",
+                 "(funcsOf P).find? fun (u, fn) => FL.symAddr (Cfg.symOfRef u fn.name) == some fa || true")],
+         test=(MX_TESTS, "callIn_object_addr_envBad")),
+    dict(id="flat-envstep-heap",
+         what="Cfg.FStep.envStep: the operations' allocations are not recorded",
+         file=FLAT_CFG,
+         hunks=[("(.wait (.pending a dst ret f rest term :: stk) m' sp (heapAfter h ops))",
+                 "(.wait (.pending a dst ret f rest term :: stk) m' sp h)")],
+         test=(FLAT_TESTS, "envStep_alloc_heap")),
+    dict(id="mx-envstep-heap",
+         what="Mx.Step.envStep: the operations' allocations are not recorded",
+         file=MX_SEM,
+         hunks=[("(.wait (.pending a ret is t :: stk) m' sp (heapAfter h ops))",
+                 "(.wait (.pending a ret is t :: stk) m' sp h)")],
+         test=(MX_TESTS, "envStep_alloc_heap")),
+    dict(id="flat-envstep-bad-unchecked",
+         what="Cfg.EnvWrong: impermissible operations of an envStep are no violation",
+         file=FLAT_CFG,
+         hunks=[("""  | .envStep ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
+      EnvRespBad gs FL stk sp m h ops""", "  | .envStep _ => False")],
+         test=(FLAT_TESTS, "envStep_read_reserved_bad")),
+    dict(id="mx-envstep-bad-unchecked",
+         what="Mx.EnvWrong: impermissible operations of an envStep are no violation",
+         file=MX_SEM,
+         hunks=[("  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL stk sp m h ops",
+                 "  | .envStep _ => False")],
+         test=(MX_TESTS, "envStep_retaddr_envBad")),
 ]
 
 def module_of(path):

@@ -302,7 +302,14 @@ the target of its simulation).
   canonical bytes outside the stack and the 16 bytes below it, outside
   every symbol's extent and outside the environment's live allocations,
   which every state records, `FAct.heap` and the heap of a wait state,
-  `Flat.heapAfter`); its output and input do not touch memory. A `ret
+  `Flat.heapAfter`); its output and input do not touch memory. It calls
+  a function at its address (`C.Event.callIn fa`: `Cfg.findByAddr`, the
+  function whose symbol `FL.symAddr` puts at `fa`, as `Cfg.CallInTarget`
+  is the function block revealed at `fa`), and during a pending
+  external call it may make operations and keep control
+  (`FStep.envStep`, as `Cfg.Step.envStep`) or compute silently for ever
+  (`FStep.envIdle`, whatever the contract's `diverge`: a forbidden
+  divergence is the block side's `Cfg.Step.envIdleBad`). A `ret
   none` of a non-`void` function returns any bits of the type (the
   source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract
@@ -370,7 +377,8 @@ the target of its simulation).
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
-  (including the private bytes and the record of live allocations).
+  (including the private bytes, the record of live allocations, the call
+  in by address, `Mx.findByAddr`, and `envStep`).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
