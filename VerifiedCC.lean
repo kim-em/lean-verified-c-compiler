@@ -121,3 +121,5 @@ import VerifiedCC.Bridge.Inv
 import VerifiedCC.Bridge.Correct
 import VerifiedCC.Bridge.StepCases
 import VerifiedCC.Bridge.Start
+import VerifiedCC.Bridge.TermLemmas
+import VerifiedCC.Bridge.StepTerm
