@@ -552,4 +552,68 @@ theorem divCore_ok (signed : Bool) (w : IR.Bits) (a b : BitVec 64) (s : MachineD
   · exact divCoreU_ok w a b s pc ha hb h0 hp
   · exact divCoreS_ok w a b s pc ha hb h0 (hov rfl) hp
 
+/-! ### Division by zero -/
+
+section zero
+variable [Kraken.Labels] [SymbolResolver] {s : MachineData} {p : Std.Rco Int64}
+  {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+theorem div_zero (w : Width) (hw : w ≠ .W8) (hb : s.regs.get (.low .rcx w) = 0) :
+    Operation.interp (address_size := ⟨.W64⟩) (Operation.div (w := w) (.reg (.low .rcx w))) p s next jmp =
+      .divide_error := by
+  cases w
+  · exact absurd rfl hw
+  all_goals
+    simp only [Operation.interp, RegOrMem.interp]
+    generalize s.regs.get (.low .rcx _) = B at hb ⊢
+    subst hb
+    simp
+
+theorem idiv_zero (w : Width) (hw : w ≠ .W8) (hb : s.regs.get (.low .rcx w) = 0) :
+    Operation.interp (address_size := ⟨.W64⟩) (Operation.idiv (w := w) (.reg (.low .rcx w))) p s next jmp =
+      .divide_error := by
+  cases w
+  · exact absurd rfl hw
+  all_goals
+    simp only [Operation.interp, RegOrMem.interp]
+    generalize s.regs.get (.low .rcx _) = B at hb ⊢
+    subst hb
+    simp
+
+theorem divOp_zero (signed : Bool) (w : IR.Bits) (hb : s.regs.get (.low .rcx (dwOf w)) = 0) :
+    Directive.interp (divOp signed w) s p next jmp = .require_exec_access p (fun _ => .divide_error) := by
+  cases signed <;> cases w <;>
+  simp only [divOp, i64, Directive.interp, Instr.interp, rw] <;>
+  first
+  | exact congrArg (require_exec_access p) (funext fun _ => div_zero _ (by decide) hb)
+  | exact congrArg (require_exec_access p) (funext fun _ => idiv_zero _ (by decide) hb)
+
+end zero
+
+/-- **Division by zero**: with a zero `w`-bit divisor, `divCore` runs its
+set-up and reaches its division instruction in a state where that
+instruction raises the divide error (`#DE`; `Out.divide`, the fault
+`.divide`), whatever the instruction's span and continuations. -/
+theorem divCore_zero (signed : Bool) (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64)
+    (ha : s.regs.get64 .rax = a) (hb : s.regs.get64 .rcx = b) (h0 : b.truncate w.n = 0)
+    (hp : Spans I pc (sized (divPre signed w))) :
+    SeqWp I F (fun d => letI := I.exe.labels; letI := I.exe.resolver
+      ∀ p next jmp, Directive.interp (divOp signed w) d p next jmp = .require_exec_access p (fun _ => .divide_error))
+      pc (sized (divPre signed w)) s := by
+  cases signed
+  · refine SeqWp.mono (fun d hd => ?_) (divPreU_ok w a b s pc ha hb hp)
+    have hz : d.regs.get (.low .rcx (dwOf w)) = 0 := by
+      apply BitVec.eq_of_toNat_eq
+      rw [hd.b, zext_toNat, h0]
+      simp
+    intro _ _ _
+    exact @divOp_zero I.exe.labels I.exe.resolver _ _ _ _ _ _ hz
+  · refine SeqWp.mono (fun d hd => ?_) (divPreS_ok w a b s pc ha hb hp)
+    have hz : d.regs.get (.low .rcx (dwOf w)) = 0 := by
+      apply BitVec.eq_of_toInt_eq
+      rw [hd.b, sext_toInt, h0]
+      simp
+    intro _ _ _
+    exact @divOp_zero I.exe.labels I.exe.resolver _ _ _ _ _ _ hz
+
 end VerifiedCC.Proof.Emit
