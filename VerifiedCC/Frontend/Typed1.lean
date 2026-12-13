@@ -220,10 +220,11 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
   stmt X f.type.ret b.body
 
-/-- **`Typed1`**: the typing facts the lowering uses hold for every
-function the unit defines, and every global object has a type with a
-size. -/
+/-- **`Typed1`**: the functions the unit defines have distinct symbols,
+the typing facts the lowering uses hold for each of them, and every
+global object has a type with a size. -/
 def check (p : Program) : Bool :=
+  (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).isSome) &&
   p.functions.toList.all fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
