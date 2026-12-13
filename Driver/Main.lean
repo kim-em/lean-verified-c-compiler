@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.Build
 import Driver.Frontend
+import Driver.CheckImage
 import VerifiedCC
 
 /-!
@@ -153,12 +154,18 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
     return
-  -- `-S`, `-c` and linking (`Driver/Build.lean`), with this backend.
+  -- `-S`, `-c` and linking (`Driver/Build.lean`), with this backend. After
+  -- a link, the linked-image check (`Driver/CheckImage.lean`): no unit comes
+  -- from the verified backend yet, so there is no model and it does nothing.
   build ref o (compileToAsm ref fo) placeholderRefusal (preflight := cPreflight o fo)
+    (postLink := fun out => timed ref "check-image" (CheckImage.postLink out [] []))
 
 def main (args : List String) : IO UInt32 := do
   try
     let args ← expandResponse args
+    -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
+    -- by the first argument only (so no option's value selects them).
+    if CheckImage.wants args then return ← CheckImage.main args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>

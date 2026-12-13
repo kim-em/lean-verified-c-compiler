@@ -58,4 +58,10 @@ import VerifiedCC.Frontend.Slice1
 import VerifiedCC.Target.Link
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.Elf
+import VerifiedCC.Target.Disasm
+import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.ImageUnits
+import VerifiedCC.Target.ImageTests
+import VerifiedCC.Target.ElfTests
 import VerifiedCC.Spike.LinkedSingle

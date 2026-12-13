@@ -49,10 +49,11 @@ part of the loader assumption `Link.LinkLoaded` about bytes;
 image's part of `X64.Loaded.code`). `check_code` and `check_symbols`
 restate the code and symbol checks.
 
-The independent comparison PLAN.md asks for (an independent disassembler
-against the asm library's decoder) and the ELF reader that produces a
-`RawImage` from `ld`'s output are the driver's, and come with the
-milestone-3 compiler (docs/design/LINKING.md).
+`Target/Elf.lean` reads a `RawImage` from `ld`'s output, and
+`Target/ImageCheck.lean` builds the model of a linked file and runs the
+check; `Target/Disasm.lean` reads our code back with the asm library's
+decoder and with an independent disassembler (`objdump`), the
+independent comparison PLAN.md asks for (docs/design/LINKING.md).
 -/
 
 namespace VerifiedCC.Target.LinkCheck
@@ -178,17 +179,39 @@ def sectionErrors : List ImageError :=
       else some (ImageError.outside s.name)
   overlap ++ wx ++ outside ++ if codeUnmappedOk L R then [] else [ImageError.codeMapped]
 
-/-! ## Pieces -/
+/-! ## Pieces
 
-/-- Every byte of the piece lies in a section of its kind. -/
+The checks of a piece's bytes go by interval, not byte by byte: a
+`SHT_NOBITS` section takes no space in the file, so a tiny file can
+describe a large `.bss`, and enumerating its bytes would make the check's
+cost the image's virtual size (PR 18's first review). -/
+
+/-- The end of the run from `c` that the intervals `ivs` cover when swept
+in order: an interval starting at or before the current end extends it. -/
+def coverEnd (ivs : List (Nat × Nat)) (c : Nat) : Nat :=
+  ivs.foldl (fun c (iv : Nat × Nat) => if iv.1 ≤ c then max c iv.2 else c) c
+
+/-- Every address of `[lo, hi)` is in a section of the image. -/
+def RawImage.covers (lo hi : Nat) : Bool :=
+  hi ≤ coverEnd ((sortBy (·.addr) R.sections).map fun s => (s.addr, s.addr + s.size)) lo
+
+/-- The section has an address in `[lo, hi)`. -/
+def RawSection.meets (s : RawSection) (lo hi : Nat) : Bool := s.addr < hi && lo < s.addr + s.size
+
+/-- Every byte of the piece lies in a section of its kind: the sections
+cover the piece, and every section meeting it is of its kind. -/
 def pieceOk (p : Piece) : Bool :=
-  (List.range p.size).all fun i => match R.sectionAt (p.base + i) with
-    | some s => s.kind == some p.kind
-    | none => false
+  R.covers p.base p.hi && R.sections.all fun s => !s.meets p.base p.hi || s.kind == some p.kind
+
+/-- The section `s`, not executable, maps data at every address of
+`[lo, hi)` it contains: it is `@nobits`, or its bytes reach that far
+(to `hi`, or to its end). -/
+def RawSection.mapsData (s : RawSection) (hi : Nat) : Bool :=
+  !s.exec && (s.nobits || min hi (s.addr + s.size) ≤ s.addr + s.bytes.size)
 
 /-- The bytes of a piece outside `.text` are mapped data. -/
 def pieceMapped (p : Piece) : Bool :=
-  (List.range p.size).all fun i => (R.dataByte (p.base + i)).isSome
+  R.covers p.base p.hi && R.sections.all fun s => !s.meets p.base p.hi || s.mapsData p.hi
 
 def pieceErrors : List ImageError :=
   L.pieces.filterMap fun p =>
@@ -236,9 +259,17 @@ def dataDirOk (a : Nat) (d : SDir) : Bool :=
   | some bs => bytesOf R.dataByte a bs.length == some (bs.map (·.toBitVec))
   | none => false
 
+/-- The section `s`, not executable, holds zero at every address of
+`[lo, hi)` it contains: it is `@nobits` (zero-filled, checked without
+enumerating its bytes), or its file bytes there are zero. -/
+def RawSection.zeroData (s : RawSection) (lo hi : Nat) : Bool :=
+  !s.exec && (s.nobits ||
+    let a := max lo s.addr
+    (List.range (min hi (s.addr + s.size) - a)).all fun i => s.bytes[a - s.addr + i]? == some 0)
+
 /-- Our units' `.bss` piece is zero in the image. -/
 def bssOk (p : Piece) : Bool :=
-  (List.range p.size).all fun i => R.dataByte (p.base + i) == some 0
+  R.covers p.base p.hi && R.sections.all fun s => !s.meets p.base p.hi || s.zeroData p.base p.hi
 
 def contentErrors : List ImageError :=
   L.pieces.flatMap fun p =>
@@ -306,6 +337,102 @@ theorem bytesOf_get {α : Type} {f : Nat → Option α} {a n : Nat} {l : List α
 theorem range_all {n : Nat} {p : Nat → Bool} (h : (List.range n).all p = true) : ∀ i, i < n → p i = true :=
   fun i hi => List.all_eq_true.mp h i (List.mem_range.mpr hi)
 
+theorem mem_insertBy {α : Type} (key : α → Nat) (x : α) :
+    ∀ (l : List α) {y : α}, y ∈ insertBy key x l → y = x ∨ y ∈ l
+  | [], y, h => by simp only [insertBy, List.mem_singleton] at h; exact .inl h
+  | z :: zs, y, h => by
+    unfold insertBy at h
+    split at h
+    · simpa using h
+    · rcases List.mem_cons.mp h with h | h
+      · exact .inr (by simp [h])
+      · rcases mem_insertBy key x zs h with h | h
+        · exact .inl h
+        · exact .inr (List.mem_cons_of_mem _ h)
+
+theorem mem_sortBy {α : Type} (key : α → Nat) : ∀ (l : List α) {y : α}, y ∈ sortBy key l → y ∈ l
+  | [], y, h => by simp [sortBy] at h
+  | x :: xs, y, h => by
+    simp only [sortBy, List.foldr_cons] at h
+    rcases mem_insertBy key x _ h with h | h
+    · simp [h]
+    · exact List.mem_cons_of_mem _ (mem_sortBy key xs h)
+
+/-- The sweep is sound: every address it covers is in one of the
+intervals. -/
+theorem coverEnd_sound : ∀ (ivs : List (Nat × Nat)) (c a : Nat), c ≤ a → a < coverEnd ivs c →
+    ∃ iv ∈ ivs, iv.1 ≤ a ∧ a < iv.2
+  | [], c, a, h1, h2 => by simp only [coverEnd, List.foldl_nil] at h2; omega
+  | iv :: ivs, c, a, h1, h2 => by
+    by_cases hc : a < (if iv.1 ≤ c then max c iv.2 else c)
+    · split at hc
+      · exact ⟨iv, List.mem_cons_self, by omega, by omega⟩
+      · omega
+    · obtain ⟨j, hj, hj'⟩ := coverEnd_sound ivs (if iv.1 ≤ c then max c iv.2 else c) a (by omega) h2
+      exact ⟨j, List.mem_cons_of_mem _ hj, hj'⟩
+
+/-- An address the sections cover has a section (`sectionAt`). -/
+theorem covers_sectionAt {lo hi : Nat} (h : R.covers lo hi = true) {a : Nat} (h1 : lo ≤ a) (h2 : a < hi) :
+    ∃ s, R.sectionAt a = some s ∧ s ∈ R.sections ∧ s.Contains a := by
+  unfold RawImage.covers at h
+  have h := of_decide_eq_true h
+  obtain ⟨iv, hiv, c1, c2⟩ :=
+    coverEnd_sound ((sortBy (·.addr) R.sections).map fun s => (s.addr, s.addr + s.size)) lo a h1 (by omega)
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hiv
+  have hs := mem_sortBy _ _ hs
+  cases hf : R.sections.find? (fun s => decide (s.Contains a)) with
+  | none =>
+    have := List.find?_eq_none.mp hf s hs
+    exact absurd (decide_eq_true (show s.Contains a from ⟨c1, c2⟩)) this
+  | some t =>
+    have ht := List.find?_some hf
+    exact ⟨t, hf, List.mem_of_find?_eq_some hf, of_decide_eq_true ht⟩
+
+theorem all_meets {q : RawSection → Bool} {lo hi a : Nat} {s : RawSection}
+    (h : R.sections.all (fun s => !s.meets lo hi || q s) = true) (hs : s ∈ R.sections) (hc : s.Contains a)
+    (h1 : lo ≤ a) (h2 : a < hi) : q s = true := by
+  have := List.all_eq_true.mp h s hs
+  have hm : s.meets lo hi = true := by
+    obtain ⟨c1, c2⟩ := hc
+    simp only [RawSection.meets, Bool.and_eq_true, decide_eq_true_eq]; omega
+  simpa [hm] using this
+
+/-- `pieceMapped`: every byte of the piece is mapped data. -/
+theorem pieceMapped_spec {p : Piece} (h : pieceMapped R p = true) :
+    ∀ a, p.base ≤ a → a < p.hi → (R.dataByte a).isSome := by
+  intro a h1 h2
+  simp only [pieceMapped, Bool.and_eq_true] at h
+  obtain ⟨s, hsa, hs, hc⟩ := covers_sectionAt R h.1 h1 h2
+  have hd := all_meets R h.2 hs hc h1 h2
+  simp only [RawSection.mapsData, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+    Bool.or_eq_true, decide_eq_true_eq] at hd
+  obtain ⟨he, hn | hb⟩ := hd
+  · simp [RawImage.dataByte, hsa, he, RawSection.byteAt, hn]
+  · obtain ⟨c1, c2⟩ := hc
+    have hlt : a - s.addr < s.bytes.size := by omega
+    simp [RawImage.dataByte, hsa, he, RawSection.byteAt, hlt]
+    split <;> rfl
+
+/-- `bssOk`: every byte of the piece is mapped data holding zero. -/
+theorem bssOk_spec {p : Piece} (h : bssOk R p = true) :
+    ∀ a, p.base ≤ a → a < p.hi → R.dataByte a = some 0 := by
+  intro a h1 h2
+  simp only [bssOk, Bool.and_eq_true] at h
+  obtain ⟨s, hsa, hs, hc⟩ := covers_sectionAt R h.1 h1 h2
+  have hd := all_meets R h.2 hs hc h1 h2
+  simp only [RawSection.zeroData, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+    Bool.or_eq_true] at hd
+  obtain ⟨he, hn | hb⟩ := hd
+  · simp [RawImage.dataByte, hsa, he, RawSection.byteAt, hn]
+  · obtain ⟨c1, c2⟩ := hc
+    have hz := range_all hb (a - max p.base s.addr) (by omega)
+    have ha : max p.base s.addr - s.addr + (a - max p.base s.addr) = a - s.addr := by omega
+    rw [ha] at hz
+    have hz : s.bytes[a - s.addr]? = some 0 := by simpa using hz
+    by_cases hnb : s.nobits = true
+    · simp [RawImage.dataByte, hsa, he, RawSection.byteAt, hnb]
+    · simp [RawImage.dataByte, hsa, he, RawSection.byteAt, hnb, hz]
+
 theorem pieceErrors_nil (h : pieceErrors L R = []) :
     ∀ p ∈ L.pieces, pieceOk R p = true ∧ (p.kind = .text ∨ pieceMapped R p = true) := by
   intro p hp
@@ -332,9 +459,7 @@ theorem check_initMem (h : check L R = []) : InitMem L R.dataByte := by
   obtain ⟨⟨⟨-, hp⟩, hc⟩, -⟩ := h
   refine ⟨fun p hp' hk a h1 h2 => ?_, fun p hp' hf hk x hx => ?_, fun p hp' hf hk a h1 h2 => ?_⟩
   · obtain ⟨-, hm⟩ := pieceErrors_nil L R hp p hp'
-    have hm : pieceMapped R p = true := hm.resolve_left hk
-    have := range_all hm (a - p.base) (by simp only [Piece.hi] at h2; omega)
-    rw [Nat.add_sub_cancel' h1] at this; exact this
+    exact pieceMapped_spec R (hm.resolve_left hk) a h1 h2
   · have hd := (contentErrors_nil L R hc p hp' hf).2.1 hk x hx
     unfold dataDirOk at hd
     revert hd
@@ -347,9 +472,8 @@ theorem check_initMem (h : check L R = []) : InitMem L R.dataByte := by
       refine ⟨bs, rfl, fun i hi => ?_⟩
       have := hb i (by simp [hi])
       simpa using this
-  · have hz := range_all ((contentErrors_nil L R hc p hp' hf).2.2 hk) (a - p.base) (by simp only [Piece.hi] at h2; omega)
-    rw [Nat.add_sub_cancel' h1] at hz
-    simpa using hz
+  · have hz := bssOk_spec R ((contentErrors_nil L R hc p hp' hf).2.2 hk) a h1 h2
+    simp [hz]
 
 /-- **A passing check leaves the code unmapped as data**: no byte of the
 model's code range is in the data the loader maps from the image (the

@@ -605,7 +605,9 @@ resolves to the winner everywhere. Every definition names a label of its
 component (`defNotLabel`); the environment's return label is a label of
 a foreign `.text` piece (`envRet`); every foreign function one of our
 units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
-is otherwise no external of the image, and a call of it gets stuck). The result is a `Linked` program: the
+is otherwise no external of the image, and a call of it gets stuck;
+every name a unit mentions counts, its own weak functions included,
+since a foreign definition may win: PR 18's third review). The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
@@ -693,6 +695,27 @@ its label's address in the image's symbol table. A passing check gives
 allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
+**The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
+a static non-PIC x86-64 `ET_EXEC` (no interpreter, dynamic section, TLS
+or indirect functions), its `PT_LOAD` segments disjoint at page
+granularity; each allocated section in one segment, its bytes the file
+bytes that segment loads at its address (`SHT_NOBITS` in the zero-filled
+part); with its segment's permissions, which grant what its flags ask
+for; the entry point executable;
+read-only notes left out (loader metadata); the defined global and weak
+symbols. **The model** (`Target/ImageCheck.lean`, `model`): our units'
+pieces placed at their anchor labels' addresses in the symbol table, every
+other part of an allocated section an opaque foreign piece labelled with
+the image's global and weak symbols in it, the declared foreign functions'
+arities, linked by `link` (well formed: no relocation modifier, an arity
+for every foreign function our units refer to); plus every retained
+relocation in our pieces a static kind, and every one of our instructions
+read back from the image by the asm library's decoder and by `objdump`
+as the model's instruction (`Target/Disasm.lean`). A passing file gives
+the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
+facts, for exactly the `model` of the units (`checkFile_nil`). The driver
+runs it after each link (`Driver/CheckImage.lean`).
+
 ## Known gaps
 
 - No scalar SSE in Kraken, so no floating point at the target yet
@@ -704,6 +727,7 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
-- The ELF reader that produces a `RawImage` from the linker's output, the
-  driver's use of the check, and the independent disassembler come with
-  the milestone-3 compiler.
+- The driver's post-link check has no units to check until the verified
+  backend produces them (`Driver/CheckImage.lean`). The reader refuses a
+  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects and PIE (the
+  check covers static executables only).

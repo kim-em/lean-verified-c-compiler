@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# The linked-image check end to end (PLAN.md, *Testing*, item 6):
+# registered units (VerifiedCC/Target/ImageUnits.lean) printed by
+# `lean-cc --emit-unit`, assembled with `as`, linked with `ld` together with
+# foreign components (a gcc-compiled C function and a startup file), read
+# back and checked by `lean-cc --check-image` (with the asm library's
+# decoder and objdump, the independent disassembler, reading the code
+# back); then corrupted images, and wrong disassemblers, must be rejected,
+# each for its reason. Assumes `lake build` has been run.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cc="$root/.lake/build/bin/lean-cc"
+src="$root/tests/link-image"
+out="$root/tests/out/link-image"
+rm -rf "$out"; mkdir -p "$out"
+nfail=0
+pass() { echo "PASS link-image: $1"; }
+fail() { echo "FAIL link-image: $1"; nfail=$((nfail + 1)); }
+check() { "$cc" --check-image="$1" --unit=demo --unit=aux --foreign=helper:1 "${@:2}"; }
+
+"$cc" --emit-unit=demo -o "$out/demo.s" && "$cc" --emit-unit=aux -o "$out/aux.s" \
+  && "$cc" --emit-unit=demoPlt -o "$out/demoPlt.s" && "$cc" --emit-unit=weakCall -o "$out/weakCall.s" \
+  && "$cc" --emit-unit=demoOff -o "$out/demoOff.s" \
+  && pass "units print as assembly the asm library's checker accepts" || fail "--emit-unit"
+as "$src/start.s" -o "$out/start.o" && as "$out/demo.s" -o "$out/demo.o" && as "$out/aux.s" -o "$out/aux.o" \
+  && as "$out/demoPlt.s" -o "$out/demoPlt.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/helper.c" -o "$out/helper.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/tally.c" -o "$out/tally.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/alias.c" -o "$out/alias.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/big.c" -o "$out/big.o" \
+  && gcc -c -g -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/helper.c" -o "$out/helper-g.o" \
+  && as "$src/helper-notype.s" -o "$out/helper-notype.o" \
+  && as "$out/weakCall.s" -o "$out/weakCall.o" && as "$src/wfn.s" -o "$out/wfn.o" \
+  && as "$src/rofar.s" -o "$out/rofar.o" && as "$src/min.s" -o "$out/min.o" \
+  && as "$src/wfn-data.s" -o "$out/wfn-data.o" && as "$src/wfn-weak.s" -o "$out/wfn-weak.o" \
+  && as "$out/demoOff.s" -o "$out/demoOff.o" && as "$src/dbgvcc.s" -o "$out/dbgvcc.o" \
+  || fail "assemble and compile"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/a.out" \
+  || fail "ld --emit-relocs"
+ld -static "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/norelocs" || fail "ld"
+ld -static -s "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/stripped" || fail "ld -s"
+ld -static --emit-relocs "$out/start.o" "$out/demoPlt.o" "$out/aux.o" "$out/helper.o" -o "$out/plt" || fail "ld (plt)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" "$out/tally.o" -o "$out/tally" \
+  || fail "ld (tally)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/alias.o" -o "$out/alias" || fail "ld (alias)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" "$out/big.o" -o "$out/big" \
+  || fail "ld (big)"
+ld -static --emit-relocs --compress-debug-sections=zlib "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper-g.o" \
+  -o "$out/zdebug" || fail "ld (compressed debug sections)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper-notype.o" -o "$out/notype" \
+  || fail "ld (untyped helper)"
+base=("$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o")
+ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" -o "$out/wcall" || fail "ld (weakCall)"
+ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn.o" -o "$out/wcall-foreign" || fail "ld (weakCall, wfn.s)"
+ld -static --emit-relocs -Tdata=0x40c000 --section-start=.farro=0x40a000 "${base[@]}" "$out/rofar.o" -o "$out/rofar" \
+  || fail "ld (far read-only section)"
+ld -static --emit-relocs -Tbss=0x600000 "${base[@]}" -o "$out/bssfar" || fail "ld (.bss-only segment)"
+ld -static --emit-relocs --section-start=.debug_info=0x10000000 "$out/start.o" "$out/demo.o" "$out/aux.o" \
+  "$out/helper-g.o" -o "$out/dbgaddr" || fail "ld (.debug_info at an address)"
+ld -static "$out/min.o" -o "$out/min" || fail "ld (minimal)"
+ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data.o" -o "$out/wcall-data" \
+  || fail "ld (weakCall, wfn-data.s)"
+ld -static --emit-relocs "${base[@]}" "$out/wfn-weak.o" "$out/weakCall.o" -o "$out/wcall-weakfirst" \
+  || fail "ld (wfn-weak.s before weakCall)"
+ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-weak.o" -o "$out/wcall-weaklast" \
+  || fail "ld (weakCall before wfn-weak.s)"
+ld -static --emit-relocs "$out/start.o" "$out/demoOff.o" "$out/aux.o" "$out/helper.o" -o "$out/off" || fail "ld (demoOff)"
+# dbgvcc.s's .debug_vcc placed at main's address (read from a first link;
+# a section that is not allocated moves nothing else).
+ld -static --emit-relocs "${base[@]}" "$out/dbgvcc.o" -o "$out/dbgvcc0" || fail "ld (dbgvcc.s)"
+mainaddr=$(nm "$out/dbgvcc0" | awk '$3 == "main" { print $1 }')
+ld -static --emit-relocs --section-start=.debug_vcc="0x$mainaddr" "${base[@]}" "$out/dbgvcc.o" -o "$out/dbgvcc" \
+  || fail "ld (dbgvcc.s at main's address)"
+
+if check "$out/a.out" 2>"$out/err"; then pass "the linked image (relocations kept) passes"
+else fail "the linked image must pass: $(head -5 "$out/err")"; fi
+if check "$out/norelocs" 2>"$out/err"; then pass "the linked image without relocations passes"
+else fail "the image without relocations must pass: $(head -5 "$out/err")"; fi
+"$out/a.out"; rc=$?
+[ "$rc" -lt 128 ] && pass "the linked image runs (exit $rc)" || fail "the linked image crashed ($rc)"
+# The weak `tally` of `aux` loses to tally.c's strong one; the piece is
+# placed by its local anchor, so the image still matches (PR 18's first review).
+if check "$out/tally" 2>"$out/err"; then pass "a weak definition of ours that loses to a foreign one passes"
+else fail "the image with a foreign tally must pass: $(head -5 "$out/err")"; fi
+# A 4 GiB foreign .bss: checked by interval, not byte by byte.
+if timeout 120 "$cc" --check-image="$out/big" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
+  pass "a large foreign .bss passes (checked by interval)"
+else fail "the image with a large .bss must pass quickly: $(head -5 "$out/err")"; fi
+# PR 18's second review: compressed debug sections (their relocations'
+# offsets address the uncompressed contents); objdump under another
+# locale (the driver runs it with LC_ALL=C); an image file named `-image`
+# (objdump gets `--`); an untyped assembly `helper` with its contract.
+if check "$out/zdebug" 2>"$out/err"; then pass "an image with compressed debug sections passes"
+else fail "the image with compressed debug sections must pass: $(head -5 "$out/err")"; fi
+if LC_ALL=fr_FR.UTF-8 LANG=fr_FR.UTF-8 check "$out/a.out" 2>"$out/err"; then pass "the check under a French locale passes"
+else fail "the check under LC_ALL=fr_FR.UTF-8 must pass: $(head -5 "$out/err")"; fi
+cp "$out/a.out" "$out/-image"
+if (cd "$out" && "$cc" --check-image=-image --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"); then
+  pass "an image file named -image passes"
+else fail "the image named -image must pass: $(head -5 "$out/err")"; fi
+if check "$out/notype" 2>"$out/err"; then pass "an untyped assembly helper with its contract passes"
+else fail "the untyped helper with --foreign=helper:1 must pass: $(head -5 "$out/err")"; fi
+
+# PR 18's third review: the weak `wfn` and `walias` of `weakCall` win
+# (no foreign ones), or lose to wfn.s's: `wcall`'s address then holds
+# `walias`'s erased label and stays fetchable, and the call of `wfn`
+# needs its contract; a non-allocated section at an address (its
+# relocations' offsets are addresses); a .bss-only segment whose file
+# offset is past the end of the file; a far read-only section.
+checkw() { check "$@" --unit=weakCall; }
+if checkw "$out/wcall" 2>"$out/err"; then pass "a unit calling its own weak function (which wins) passes"
+else fail "the image with weakCall must pass: $(head -5 "$out/err")"; fi
+if checkw "$out/wcall-foreign" --foreign=wfn:0 2>"$out/err"; then
+  pass "a weak alias of an export erased at its address; a call to the foreign winner with its contract: passes"
+else fail "the image with weakCall and wfn.s must pass with --foreign=wfn:0: $(head -5 "$out/err")"; fi
+if check "$out/dbgaddr" 2>"$out/err"; then pass "a .debug_info at a nonzero address (relocations at addresses) passes"
+else fail "the image with .debug_info at 0x10000000 must pass: $(head -5 "$out/err")"; fi
+if check "$out/rofar" 2>"$out/err"; then pass "a far read-only section (two read-only segments) passes"
+else fail "the image with .farro must pass: $(head -5 "$out/err")"; fi
+if python3 -I "$src/corrupt.py" "$out/bssfar" "$out/bssoff" segoffset .bss 0x100000 2>"$out/err" \
+  && chmod +x "$out/bssoff" && check "$out/bssoff" 2>"$out/err" && "$out/bssoff"; then
+  pass "a .bss-only segment with its file offset past the end passes (and runs)"
+else fail "the image with a .bss-only segment's offset past the end must pass and run: $(head -5 "$out/err")"; fi
+if "$cc" --check-image="$out/min" --loader-only --objdump=/nonexistent/objdump 2>"$out/err"; then
+  pass "--loader-only needs neither objdump nor the environment's return label"
+else fail "--loader-only on a minimal executable without objdump must pass: $(head -3 "$out/err")"; fi
+if python3 -I "$src/corrupt.py" "$out/a.out" "$out/ph73" phnum 73 2>"$out/err" && chmod +x "$out/ph73" \
+  && check "$out/ph73" 2>"$out/err" && "$out/ph73"; then pass "73 program headers (4088 bytes) pass (and run)"
+else fail "the image with 73 program headers must pass and run: $(head -5 "$out/err")"; fi
+
+# PR 18's fourth review: weakCall linked before a weak foreign wfn (ours
+# wins, as with our units first); an image file named `@image` next to a
+# file `image` that objdump would read as a response file.
+if checkw "$out/wcall-weaklast" 2>"$out/err"; then pass "our weak wfn winning over a later weak foreign one passes"
+else fail "the image with weakCall before wfn-weak.s must pass: $(head -5 "$out/err")"; fi
+cp "$out/a.out" "$out/@image"; printf '%s\n' "$out/helper.o" > "$out/image"
+if (cd "$out" && "$cc" --check-image=@image --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"); then
+  pass "an image file named @image passes (objdump reads no response file)"
+else fail "the image named @image must pass: $(head -5 "$out/err")"; fi
+
+# PR 18's fifth review: a debug section's relocation at our main's
+# address is not ours.
+if [ -n "$mainaddr" ] && check "$out/dbgvcc" 2>"$out/err"; then
+  pass "a debug section's unsupported relocation at our code's address passes (it patches no loaded byte)"
+else fail "the image with .debug_vcc at main's address must pass: $(head -5 "$out/err")"; fi
+
+# Must be rejected: name, the problem's text, then the lean-cc arguments.
+reject() {
+  local name=$1 want=$2; shift 2
+  if "$@" 2>"$out/err" >/dev/null; then fail "$name: accepted"
+  elif grep -qF -- "$want" "$out/err"; then pass "$name: rejected ($want)"
+  else fail "$name: wrong reason: $(head -3 "$out/err")"; fi
+}
+# A fixture that cannot be generated is a failure, not a skipped case.
+corrupt_from() {
+  python3 -I "$src/corrupt.py" "$out/$1" "$out/$2" "${@:3}" 2>"$out/corrupt-err" \
+    || { fail "fixture $2 ($3): corrupt.py failed: $(head -3 "$out/corrupt-err")"; return 1; }
+}
+corrupt() { corrupt_from a.out "$@"; }
+
+corrupt code1 code main 6 && reject "flipped byte in our call" "image: VerifiedCC.Target.LinkCheck.ImageError.code" check "$out/code1"
+reject "flipped byte in our call (the decoder)" "decoder at 0x" check "$out/code1"
+reject "flipped byte in our call (objdump)" "independent disassembler at 0x" check "$out/code1"
+corrupt code2 code main 15 && reject "flipped byte in our load's displacement" "ImageError.code" check "$out/code2"
+corrupt data2 code limit 2 && reject "flipped byte in our .long word" "ImageError.data" check "$out/data2"
+corrupt data1 code counter 1 && reject "flipped byte in our .data word" "ImageError.data" check "$out/data1"
+corrupt ro1 code msg 0 && reject "flipped byte in our .rodata" "ImageError.data" check "$out/ro1"
+corrupt sym1 symval limit 4 && reject "wrong value of our symbol limit" 'ImageError.symbol "limit"' check "$out/sym1"
+corrupt sym4 symval buf 8 && reject "wrong value of the anchor buf" "is not inside the section its symbol names" check "$out/sym4"
+corrupt sym2 symval helper 1 && reject "wrong value of the foreign symbol helper" "ImageError.code" check "$out/sym2"
+corrupt sym3 symval main 4 && reject "wrong value of the anchor main" "LinkError.layout" check "$out/sym3"
+corrupt ovl overlap .rodata .data && reject "overlapping segments" "overlap" check "$out/ovl"
+corrupt segw segw .rodata && reject "writable .rodata (segment)" 'ImageError.outside ".rodata"' check "$out/segw"
+corrupt secw secw .rodata && reject "writable .rodata (section flag) in a read-only segment" "SHF_WRITE, but its segment" check "$out/secw"
+corrupt segnx segflags .text 4 && reject ".text in a segment without PF_X" "SHF_EXECINSTR, but its segment" check "$out/segnx"
+corrupt segnr segflags .rodata 0 && reject ".rodata in a segment without PF_R" "is not readable (PF_R)" check "$out/segnr"
+corrupt segpg segvaddr .rodata 16 && reject "segment address and offset in different page offsets" "modulo the page size" check "$out/segpg"
+corrupt segal segalign .data 3 && reject "p_align not a power of two" "is not a power of two" check "$out/segal"
+corrupt ent1 entry counter && reject "entry point in .data" "is not in an executable section" check "$out/ent1"
+corrupt ent2 entry main && reject "entry point in our code" "is in our units' pieces" check "$out/ent2"
+corrupt ent3 entry helper && reject "entry point not the startup symbol" "is not the startup symbol _start" check "$out/ent3"
+corrupt styp symtype counter 0 && reject "our object counter as STT_NOTYPE" "our symbol counter has ELF type 0" check "$out/styp"
+corrupt shx symshndx limit 999 && reject "a symbol's section index past the table" "names no section" check "$out/shx"
+corrupt rotail segmemsz .rodata 16 && reject "a read-only segment with a zero-filled tail" "zero-filled tail" check "$out/rotail"
+corrupt dupname secname .rodata .text && reject "two sections named .text" "two sections named .text" check "$out/dupname"
+corrupt ancsec symsec aux_data .strtab && reject "an anchor indexing a section that is not allocated" "is not inside the section its symbol names" check "$out/ancsec"
+# A relocation section naming a section that is not allocated: its
+# relocations are read by their addresses all the same (PR 18's third
+# review), so one of an unsupported type at our call is still caught.
+corrupt rinfo relinfo .rela.text .comment && corrupt_from rinfo rinfo9 reltype .rela.text 1 9 \
+  && reject "a GOT relocation at our call, its section naming .comment" "relocation of type 9" check "$out/rinfo9"
+if check "$out/rinfo" 2>"$out/err"; then pass "a relocation section naming another section: read by address, passes"
+else fail "the image whose .rela.text names .comment must pass: $(head -5 "$out/err")"; fi
+corrupt textw segw .text && reject "writable .text" 'ImageError.writeExec ".text"' check "$out/textw"
+corrupt trunc truncate 1000 && reject "truncated file" "end beyond the file" check "$out/trunc"
+reject "stripped image" "no symbol table" check "$out/stripped"
+reject "undeclared foreign function" 'LinkError.noArity "helper"' "$cc" --check-image="$out/a.out" --unit=demo --unit=aux
+reject "call helper@PLT (a relocation modifier)" 'LinkError.modifier' "$cc" --check-image="$out/plt" --unit=demoPlt --unit=aux --foreign=helper:1
+reject "declared foreign function the image lacks" "declared foreign function nosuch" check "$out/a.out" --foreign=nosuch:0
+printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
+reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
+reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
+reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
+  "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1
+# Without a --unit the comparisons would be vacuous: refused unless
+# --loader-only asks for the loader's view alone (PR 18's first review).
+reject "an untyped assembly helper without a contract" "has no declared contract" \
+  "$cc" --check-image="$out/notype" --unit=demo --unit=aux
+reject "conflicting arities for one foreign function" "declared with different arities" check "$out/a.out" --foreign=helper:2
+# PR 18's third review.
+reject "a call of our weak function whose foreign winner has no contract" "foreign code label wfn, which has no declared contract" \
+  checkw "$out/wcall-foreign"
+corrupt_from rofar rogap stackload 0x405000 0x1000 6 \
+  && reject "a writable segment between two read-only ones" "maps memory in the read-only data range" check "$out/rogap"
+corrupt ph74 phnum 74 && reject "74 program headers" "Linux loads a table of at most 4096 bytes" check "$out/ph74"
+reject "74 program headers (--loader-only)" "Linux loads a table of at most 4096 bytes" "$cc" --check-image="$out/ph74" --loader-only
+corrupt adup allocdup .comment .text && reject "two allocated sections at one range" "allocated sections .text and .comment overlap" check "$out/adup"
+reject "--loader-only: the startup symbol missing" "the startup symbol nosuch" "$cc" --check-image="$out/min" --loader-only --start=nosuch
+# PR 18's fourth review.
+reject "a call of our weak wfn won by a foreign data object" "foreign code label wfn, which has no declared contract" \
+  checkw "$out/wcall-data"
+reject "a call of our weak wfn won by a foreign data object (the branch)" "our code branches to wfn" \
+  checkw "$out/wcall-data"
+reject "a call of our weak wfn won by a foreign data object, with a contract" \
+  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data" --foreign=wfn:0
+reject "our weak wfn losing to a weak foreign one linked first" "lost to a weak foreign one" \
+  checkw "$out/wcall-weakfirst" --foreign=wfn:0
+corrupt xnum xnum && reject "e_phnum PN_XNUM, the count in section 0" "e_phnum is PN_XNUM" check "$out/xnum"
+reject "e_phnum PN_XNUM (--loader-only)" "e_phnum is PN_XNUM" "$cc" --check-image="$out/xnum" --loader-only
+# PR 18's fifth review.
+reject "call helper+1: a declared name, but inside its function" "our code branches to helper" \
+  "$cc" --check-image="$out/off" --unit=demoOff --unit=aux --foreign=helper:1
+corrupt_from dbgvcc dbgvcc-info relinfo .rela.debug_vcc .comment \
+  && reject "a debug relocation section naming another section: read by address" "relocation of type 12" check "$out/dbgvcc-info"
+corrupt reldup reldup .rela.data .rela.text \
+  && reject "two relocation sections with one table" "its relocation table overlaps that of section" check "$out/reldup"
+reject "two relocation sections with one table (--loader-only)" "its relocation table overlaps that of section" \
+  "$cc" --check-image="$out/reldup" --loader-only
+reject "no --unit, no --loader-only" "needs a --unit" "$cc" --check-image="$out/code1"
+if "$cc" --check-image="$out/code1" --loader-only 2>"$out/err"; then pass "--loader-only checks the loader's view alone"
+else fail "--loader-only on a well-formed image must pass: $(head -3 "$out/err")"; fi
+# The modes are selected by the first argument only: an option's value
+# that looks like a mode is a value (PR 18's first review).
+printf '\t.text\n' > "$out/empty.s"
+rm -f "$out/--emit-unit=demo"
+if (cd "$out" && "$cc" -c empty.s -o --emit-unit=demo 2>"$out/err") && [ -f "$out/--emit-unit=demo" ]; then
+  pass "-o --emit-unit=demo names an output file, not a mode"
+else fail "-c empty.s -o --emit-unit=demo must compile: $(head -3 "$out/err")"; fi
+
+# The independent disassembler must agree with the model: a wrong listing
+# (one instruction's mnemonic, an operand, a branch target, an instruction
+# missing, a boundary moved) or no disassembler at all fails the check.
+fake() { FAKE_OBJDUMP_SED=$1 check "$out/a.out" --objdump="$src/fake-objdump.sh"; }
+reject "objdump: wrong mnemonic" "independent disassembler at" fake 's/\tret *$/\tleave/'
+reject "objdump: wrong register" "independent disassembler at" fake 's/,%rax  /,%rcx  /'
+reject "objdump: wrong branch target" "independent disassembler at" fake 's/call   \([0-9a-f]*\) <aux>/call   401021 <aux>/'
+reject "objdump: an instruction missing" "objdump starts no instruction here" fake '/<aux>$/d'
+reject "objdump: a boundary moved" "objdump reads" fake 's/^\(  [0-9a-f]*:\)\tc3 \( *\tret\)/\1\tc3 00\2/'
+reject "objdump: other bytes than the image's" "not the image's" fake 's/^\(  [0-9a-f]*:\)\tc3 \( *\tret\)/\1\tc2\2/'
+reject "objdump: none" "cannot run" check "$out/a.out" --objdump=/nonexistent/objdump
+reject "objdump: a data16 prefix on ret" "which the model's instruction does not have" fake 's/\tret *$/\tdata16 ret/'
+reject "objdump: a repnz prefix on ret" "which the model's instruction does not have" fake 's/\tret *$/\trepnz ret/'
+if FAKE_OBJDUMP_SED='s/x/x/' check "$out/a.out" --objdump="$src/fake-objdump.sh" 2>"$out/err"; then
+  pass "objdump through the wrapper unchanged: passes"
+else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
+
+[ "$nfail" -eq 0 ]

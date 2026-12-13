@@ -796,10 +796,13 @@ before anything runs, which settings it cannot honour for an input (see
 `placeholderRefusal`), so that none is accepted without being carried
 out. `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
-known to refuse (an option its frontend does not take). -/
+known to refuse (an option its frontend does not take). `postLink` runs
+after a link has succeeded (not under `-###`), on the linked file: the
+linked-image check (`Driver/CheckImage.lean`). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
-    (preflight : IO Unit := pure ()) : IO Unit := do
+    (preflight : IO Unit := pure ()) (postLink : String → IO Unit := fun _ => pure ()) :
+    IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
   -- In link mode, `-l` arguments alone are inputs too.
@@ -821,6 +824,8 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       preflight
       checkWritesNotInputs o p
       execute ref o (compile o.codegen) p
+      -- Without `-o`, gcc links to `a.out`.
+      if o.mode == .link then postLink (o.output.getD "a.out")
   finally
     IO.FS.removeDirAll tmp
 

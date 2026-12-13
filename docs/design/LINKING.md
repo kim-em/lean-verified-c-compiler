@@ -17,6 +17,11 @@ components. This note explains the design; the definitions are in
 | `VerifiedCC/Target/LinkCheck.lean` | `RawImage`, `check`, `check_initMem`, `check_code_unmapped`, `check_code`, `check_symbols` |
 | `VerifiedCC/Target/LinkTests.lean` | regression tests (definitions only), the targets of the milestone-3 mutations |
 | `VerifiedCC/Spike/LinkedSingle.lean` | the milestone-2 theorems restated for `Linked.single` |
+| `VerifiedCC/Target/Elf.lean` | the ELF64 reader: `Elf.parse`, `File.toRawImage` (the loader's view) |
+| `VerifiedCC/Target/ImageCheck.lean` | `CompiledUnit`, `ForeignFn`, the model of a linked file (`model`), `checkFile`, `CompiledUnit.toProgram`/`asm` |
+| `VerifiedCC/Target/ImageUnits.lean` | hand-written units standing for the code generator's output in the end-to-end tests |
+| `Driver/CheckImage.lean` | the driver's post-link step (`postLink`), `lean-cc --check-image` and `--emit-unit` |
+| `tests/link-image.sh`, `tests/link-image/`, `tests/lean/ElfTests.lean` | the end-to-end tests with `as`, `gcc` and `ld`, and the reader's unit tests |
 
 ## The idea
 
@@ -208,19 +213,416 @@ gives them) with the model:
 * **symbols**: each symbol of the model is in the image's symbol table at
   its label's address, with the model's size, type and binding for ours.
 
-What the check does not do yet, and where it goes:
+### Reading the linked file (`Target/Elf.lean`)
 
-* **The ELF reader** producing `RawImage` from `ld`'s output, and the
-  driver step that runs the check and fails the compilation when it does
-  not pass (the check is part of the delivery path): with the milestone-3
-  compiler, which produces our units as Kraken directives with the
-  encoder's sizes. The placeholder backend emits text, so there is no
-  model of its output to check against.
-* **The independent comparison**: an independent disassembler on the
-  image against the asm library's decoder, so that matching bugs in the
-  encoder and decoder cannot both pass. The check above compares with the
-  encoder's output; the encoder is proved against the decoder in the asm
-  library.
+`Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file as
+the gABI lays it out: the file header (with extended numbering), the
+program headers, the section headers and their names, the symbol table
+and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
+Every read is bounds-checked and every field it relies on validated
+(entry sizes, counts against the file's size, string tables
+NUL-terminated and UTF-8, segment file contents inside the file when the
+segment has any, `p_filesz > 0`: a `.bss`-only segment reads nothing at
+its `p_offset`, which may be past the end of the file;
+`p_vaddr ≡ p_offset` modulo the 4 KiB page, as the loader maps the file,
+and modulo `p_align`, a power of two; symbol section indexes naming a
+section, or `SHN_ABS`; relocation symbols inside the table, and the
+address of each relocation of an allocated section inside that section,
+`sh_info`. A relocation of a section that is not allocated is not
+checked against it: `ld` writes its `r_offset` as an address from the
+section's `sh_addr`, which need not be 0, and a compressed section's
+`sh_size` is not the size its relocations address; PR 18's second and
+third reviews; the relocation tables' file ranges disjoint, checked
+before any is decoded, so headers describing one table again and again
+cannot make the reader decode it again and again, PR 18's fifth review);
+a failure is an `Elf.Error` naming the header, section, symbol or
+relocation. It recurses only over `List.range` of checked counts. Symbol
+names are decoded once per string-table offset and reused, so many
+entries sharing one long name cost no more memory than the name (PR 18's
+fourth review); the duplicate-name check of the global and weak symbols
+keeps the names seen in a hash set, not a linear scan (PR 18's fifth
+review).
+
+`File.toRawImage` is the loader's view, which is what the check must see:
+
+* static and non-PIC only: no `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`,
+  dynamic symbol table, TLS section or symbol, or `STT_GNU_IFUNC`;
+* a program-header table Linux loads: one to 73 entries. Linux reads the
+  table into one buffer of at most 64 KiB and at most a page (4 KiB on
+  x86-64, so 73 entries of 56 bytes); with 74 it refuses the file
+  (`ENOEXEC`, checked on Linux 6.12; PR 18's third review). Linux counts
+  `e_phnum` itself and does not read the gABI's extended numbering, so
+  `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
+  refused whatever section 0 says (`Header.phXnum`; Linux gives
+  `ENOEXEC`; PR 18's fourth review);
+* the allocated sections do not overlap, checked on the section headers
+  before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
+  sections claiming one large range cannot make the reader copy it again
+  and again;
+* the `PT_LOAD` segments are disjoint at 4 KiB page granularity (the
+  loader maps pages, so a shared page would share permissions);
+* each allocated section lies in one `PT_LOAD`; a section with contents
+  lies in its file part at the offset the segment maps to its address, so
+  `RawSection.bytes` are the bytes loaded there; a `SHT_NOBITS` section
+  lies in the zero-filled part;
+* a section's permissions are its segment's (`PF_W`, `PF_X`), which is
+  what the loader grants, and the segment must grant what the section's
+  flags ask for (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for
+  `SHF_EXECINSTR`; `Elf.Error.permission`): an `SHF_EXECINSTR` section in a
+  segment without `PF_X` is refused (its bytes would not execute), and a
+  segment more permissive than its sections (a writable `.rodata`) makes
+  them so, which `check` refuses;
+* the entry point `e_entry` is in an executable section
+  (`Elf.Error.entry`);
+* every `PT_LOAD` ends, page-rounded, at most at `2 ^ 47` (the canonical
+  user half; sectionless segments included), and one that is not
+  writable has no zero-filled tail (`p_memsz = p_filesz`): Linux does
+  not ensure the zero fill of a read-only segment's last file page, and
+  maps its further tail pages anonymously, which the reader does not
+  model, so it refuses the case (`ld` puts `.bss` in the writable data
+  segment, so ordinary output passes);
+* a section the check reads is the only section of the file with its
+  name (`Elf.Error.duplicateSection`), so the rows `objdump` lists under
+  that name are this section's;
+* read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
+  are loader metadata, like the ELF and program headers the first segment
+  maps below `.text`, and are not part of the program. Mapped bytes
+  outside every section are environment memory: the model never reads,
+  writes or executes them (`X64.Fetch` and the permissions refuse);
+* the symbols are the defined global and weak ones, each name once.
+
+### The model of a linked file (`Target/ImageCheck.lean`)
+
+The check compares the file with the model built from **our compiled
+units** and **the declared foreign components**:
+
+* a `CompiledUnit` is what the code generator produces: pieces of Kraken
+  directives with their layout sizes, and the unit's global and weak
+  symbols. Each piece starts with a label that `as` keeps in the symbol
+  table (its anchor; not a `.L` label); the piece's base is the address of
+  the one image symbol of that name (`place`). An anchor is not
+  preemptible: a local label of the unit, matched with a local symbol, or
+  one of its strong symbols, matched with a global one, in a section; a
+  weak symbol is no anchor (`anchorWeak`), since when it loses
+  resolution the image's symbol of its name is the winner's (so `aux`'s
+  weak `tally` piece is placed by the local label `aux_data`). The
+  anchor's symbol has exactly the binding asked for (`STB_LOCAL` or
+  `STB_GLOBAL`), and the piece lies inside the allocated section its
+  section index names (`anchorSection`). Where the linker put each
+  input section is its choice; everything else about our pieces is
+  checked, not read. `CompiledUnit.asm` prints the unit through the asm
+  library's `Program` (checked by `Program.check`) as the `as` source the
+  driver assembles;
+* the foreign components are the rest of the image: every part of an
+  allocated section outside our pieces is an opaque foreign piece of the
+  section's kind, labelled with the image's global and weak symbols in it
+  (linker-defined symbols past a section's end, such as `_end`, label no
+  byte and are left out; a symbol our units define strongly is never
+  taken as foreign, so a wrong value of it is a symbol error). A
+  `ForeignFn` declares a foreign function's arity (its contract); a
+  declared function the image lacks is an error (`foreignMissing`), and
+  a foreign function our units refer to without a declaration has no
+  arity, which `link` rejects (`LinkError.noArity`). The environment's return
+  label (`__vcc_env_ret`, `--env-ret`) is an image symbol in foreign code;
+* the components are linked by `link` (foreign first, so that between
+  weak definitions the image's choice wins; a tie the image cannot
+  settle is refused, see *Weak ties* below), which includes the linked
+  program's well-formedness (`Linked.wfErrors`: layout, opaque foreign
+  pieces, arities, no relocation modifier `sym@MOD`, so a unit calling
+  `helper@PLT` is refused even though `ld -static` resolves it to a
+  direct call), and `check` runs; every retained relocation in our
+  pieces must be `R_X86_64_64`, `_PC32`, `_PLT32`, `_32` or `_32S`. A
+  relocation is in our pieces by its address, unless its relocation
+  section is that of a section that is not loaded (`unloadedRelocs`:
+  `sh_info` names a section that is not allocated, the relocation
+  section's name is `.rela` and that section's, and every relocation's
+  address is in that section's addresses unless it is compressed): `ld`
+  may place a debug section at the address of our code, and its
+  relocations patch no loaded byte; a relocation section that fails
+  this, say `.rela.text` naming `.comment`, is read by address (PR 18's
+  fifth review);
+* the rest of the loader's view is checked against the model
+  (`imageProblems`): every external (`Linked.externs`) has an address in
+  an executable section, distinct from every other external's and from
+  the environment's return label's (`boundaryProblems`, giving
+  `X64.Boundary`'s `extAddr`, `extInj` and `extRet`: a C alias of a
+  declared function declared too is refused); no loadable segment that is
+  not executable meets the model's code range at page granularity
+  (`segmentProblems`: a data segment holding no section, absent from
+  `RawImage`, is mapped all the same); the entry point is in an
+  executable section, outside our pieces, and, with a startup contract
+  (`--start`, by default `_start`), the startup symbol's value
+  (`entryProblems`); no
+  writable segment, and none that is not executable, meets the code
+  range; no writable or executable segment meets the read-only data range
+  the model maps (`Linked.hull .rodata`, the image's `readOnly`) at page
+  granularity (`roSegmentProblems`: a writable segment with no section
+  between two read-only sections is refused; PR 18's third review);
+  every exported function's address is one the model can fetch an
+  instruction at (`exportProblems`, `fetchOk`, which implies `X64.Fetch`:
+  `Boundary.entryFetch`; the empty data a losing weak alias's label is
+  erased to, `Link.erase`, is inert there);
+* every foreign label in code that our units refer to (a call's or
+  jump's target, or an address taken), weak definitions of ours that
+  lost included, needs a declared contract (`noContract`), whatever its
+  ELF type: a declared foreign function is a function with its
+  contract's arity even as an untyped assembly label; a function
+  declared with two arities is refused (`foreignConflict`). The names
+  counted are all those our units mention (`Component.mentions`), not
+  only those they leave undefined (`Component.refs`): a unit's call of a
+  weak function it defines itself binds, after resolution, to the
+  foreign winner when that one wins, and needs its contract; `link`'s
+  `noArity` counts them the same way (PR 18's third review). A foreign
+  label our code branches to (a `call`'s, `jmp`'s or `jcc`'s target)
+  needs a contract wherever it is, not only in code
+  (`foreignCodeLabels`): a foreign data object that preempts a weak
+  function of ours that we call is not exempt (PR 18's fourth review);
+* every direct branch of our code (`call`, `jmp`, `jcc`, `jrcxz`),
+  resolved at its own address as Kraken's semantics computes it
+  (`branchDests`, `constValue`: a `.rel c` operand reaches the
+  instruction's end plus `c`, a `jcc` its label's address), reaches
+  exactly the address of a declared foreign function (an external, whose
+  address `boundaryProblems` checks is executable, and where the
+  boundary intercepts the call) or the start of an instruction of ours
+  (`fetchOk`; `callTargetProblems`, `callTarget`): a call of a name a
+  foreign data object won is refused, with or without a contract (with
+  one, `boundaryProblems` also refuses its non-executable address; PR 18's
+  fourth review), and so is `call helper+1`, which names the declared
+  `helper` but reaches inside it, as is a branch whose destination has
+  no value (PR 18's fifth review);
+* our symbols' ELF types (`symTypeProblems`, in `model`): for every name
+  our units define whose winner in the link model (`Link.winner` over
+  `fc :: ours`) is ours, the image's symbol has the winner's type,
+  `STT_FUNC` or `STT_OBJECT`. The winner is the model's, not found by
+  address: a weak object label at the end of one unit's piece may share
+  its address with a strong function of the next (PR 18's fourth and
+  fifth reviews);
+* finally our code is read back (`Target/Disasm.lean`), each reading
+  compared with the model's instruction normalised and resolved at its
+  address (`LeanX86Asm.Decode.normalise`): by the asm library's decoder
+  on the image's bytes (`decodeErrors`: one instruction of the layout's
+  size, equal to the model's), and by `objdump -d -z -w --insn-width=16`,
+  the independent disassembler (`disasmErrors`: an instruction starts at
+  each of ours, of the layout's size, and its mnemonic, prefixes and
+  operands, branch targets and `%rip` displacements included, are the
+  model's, as the asm library's reader of `objdump`'s AT&T text,
+  `Encoding.checkText`, compares them; `checkText` compares only the
+  `lock`, `notrack` and `rep` prefixes, so `prefixesOk` also refuses any
+  other prefix word `objdump` prints, such as `data16` or `repnz` on a
+  `ret`, unless the instruction has it: `addr32` for a 32-bit address
+  size, and any on a `nop`, whose padding forms `objdump` prints with
+  prefixes; PR 18's third review; `objdump`'s `xchg` reading of the
+  model's two-byte `nop`, which `checkText` accepts without reading its
+  operands, must be `xchg %ax,%ax`, the rendering of the encoder's
+  two-byte `nop` `66 90` (`Encode.nopBytes 2`), `nopXchgOk`: `xchg
+  %ax,%bx` is no `nop` (PR 18's fourth review), nor is the
+  self-exchange `xchg %ecx,%ecx`, which clears the upper half of `rcx`
+  (PR 18's fifth review)). The row read is the one listed at
+  the address under the image's section holding it (`objdump` lists the
+  executable sections that are not allocated too, and one may share an
+  address with ours), exactly one, and its bytes must be the image's
+  there, so `objdump` reads the bytes the other checks read. A bug in the
+  encoder therefore passes only if the decoder and `objdump` agree with
+  it.
+
+The checks of a piece's bytes go by interval (`RawImage.covers`,
+`RawSection.meets`): the sections cover the piece, and every section
+meeting it has the piece's kind (`pieceOk`), maps data there
+(`pieceMapped`) or holds zero there (`bssOk`, a `@nobits` section
+without enumerating its bytes), so a large `.bss` in a small file costs
+nothing; `pieceMapped_spec` and `bssOk_spec` give the byte-wise facts
+`check_initMem` uses.
+
+`checkFile_nil`: a file that passes parses, its loader view is `R`, and
+`L` is the exact result of `model` (with no problem): the link of a
+foreign component and our units placed by `place`; `check L R = []`, and
+the relocation, read-back and `imageProblems` lists are empty. Hence
+`L.wfErrors = []`, `InitMem L R.dataByte`, no code mapped as data by a
+section or by a segment (nor writable), no writable or executable
+segment in the read-only data range, the boundary's address facts
+(`BoundaryAddrs`), every exported function fetchable (`entryFetch`),
+and the entry point in an executable section, outside our pieces, at the
+startup symbol: the `wf` and `init` parts of `LinkLoaded`, the image's
+part of `Loaded.code`, and `Boundary.extAddr`, `extInj` and `extRet`.
+
+The conditions PLAN.md lists for the linked-image check, and where each
+is checked:
+
+| PLAN.md condition | Where |
+|---|---|
+| instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
+| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (permissions: read-only data not writable, no writable code, no data in the code range), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
+| symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (the link model's winner, if ours, `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
+| entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
+| an image Linux loads | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code and read-only data ranges) |
+| resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds, every one read by its address, whatever section it names, except those of a relocation section of a section that is not loaded, `unloadedRelocs`); `LinkError.modifier` (no `sym@MOD`) |
+| branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
+| the asm library's decoder | `Disasm.decodeErrors` |
+| an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
+| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link in `Driver/Main.lean`; inactive until the verified backend produces `CompiledUnit`s (no units today) |
+| executable or shared object | static executables only; shared objects and PIE come with milestone 6 (*Hooks*) |
+
+### In the driver (`Driver/CheckImage.lean`)
+
+`postLink` runs after every link `lean-cc` performs, with the units the
+verified backend compiled for that link, and fails the build listing
+every problem. No unit comes from the verified backend yet (the
+placeholder backend emits text, with no model), so it is called with none
+and does nothing; when the backend returns `CompiledUnit`s, the driver
+passes them, links with `-static -no-pie -Wl,--emit-relocs`, and the step
+is live on every build. `lean-cc --check-image=FILE --unit=NAME...
+--foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
+[--objdump=CMD]` runs the check alone against registered units, and
+`lean-cc --emit-unit=NAME` prints one. The mode option must come first
+(so a value of another option, `-o --emit-unit=x`, never selects a
+mode). Without a `--unit` every byte would be foreign and the
+comparisons vacuous, so the check refuses to run unless `--loader-only`
+asks for the loader's view alone (`ImageCheck.loaderProblems`: the
+reader's loader view, no writable and executable section, and the
+startup symbol; it builds no model, so needs no environment return
+label, and runs no disassembler, so needs no `objdump`; PR 18's third
+review). The disassembler is `objdump` (or `$VCC_OBJDUMP`); if it
+cannot be run the check fails. It runs with `LC_ALL=C` (the listing's
+headings are read in English) and gets `--` before the file name; a
+relative name starting with `@`, which GNU `objdump` would read as a
+response file even after `--`, is passed as `./@...` (PR 18's fourth
+review).
+
+### Tests
+
+`tests/link-image.sh` prints the units of `Target/ImageUnits.lean`,
+assembles them with `as`, links them with `ld -static` (with and without
+`--emit-relocs`) to a startup file and a gcc-compiled C function, reads
+the result back and checks it; then each corruption must be rejected for
+its reason: a flipped byte in a call, a displacement, a data word, a
+`.long` and `.rodata`; a wrong symbol value (ours, a foreign function's,
+an anchor's); overlapping segments; `.rodata` writable by its segment, or
+`SHF_WRITE` in a read-only segment; `.text` in a segment without `PF_X`,
+`.rodata` in one without `PF_R`; a writable `.text`; a segment whose
+address and offset differ in page offset, or whose `p_align` is not a
+power of two; the entry point in `.data`, in our code, or not at
+`_start`; our object `counter` as `STT_NOTYPE`; a symbol section index
+past the table; a truncated file; a stripped file; an undeclared
+(`noArity`) or missing foreign function; two declared foreign functions
+at one address (a C alias); a unit calling `helper@PLT` (`modifier`); a
+dynamically linked executable; a file that is not ELF; a check without
+`--unit` or `--loader-only`. A fixture `corrupt.py` cannot generate is
+a failure, and the script's status is nonzero on any failure. These
+pass: `aux`'s weak `tally` losing to a strong foreign `tally`; a 4 GiB
+foreign `.bss` (checked by interval); `--loader-only` alone; and
+`-c x.s -o --emit-unit=demo` compiles (an option's value is no mode). PR 18's second review adds: rejected, a
+read-only segment with a zero-filled tail, two sections named `.text`,
+an anchor indexing a section that is not allocated, an untyped assembly
+`helper` called without a contract, two arities for `helper`; passing,
+an image with compressed debug sections (`--compress-debug-sections`),
+the check under a French locale, an image file named `-image`, and the
+untyped `helper` with its contract. PR 18's third review adds: rejected,
+a call of the `weakCall` unit's own weak `wfn` when a foreign `wfn`
+without a contract wins, a writable sectionless segment between two
+read-only sections (`.rodata` and a far `.farro`), 74 program headers
+(also with `--loader-only`), two allocated sections at one range, a GOT
+relocation at our call in a relocation section naming `.comment`, a
+missing startup symbol with `--loader-only`, and `objdump` showing
+`data16 ret` or `repnz ret`; passing, `weakCall` with its weak
+definitions winning, and losing (`wcall`'s address then holds the erased
+weak alias `walias`; `--foreign=wfn:0`), a `.debug_info` at a nonzero
+address, the far read-only section, a `.bss`-only segment whose file
+offset is past the end of the file (it also runs), 73 program headers
+(it also runs), the relocation section naming `.comment` (read by
+address), and `--loader-only` on a minimal executable with no
+`__vcc_env_ret` and no `objdump`. PR 18's fourth review adds: rejected,
+the `weakCall` unit's call of `wfn` when a strong foreign data object
+`wfn` (`wfn-data.s`) wins, without a contract (`noContract` and
+`callTarget`) and with one (the boundary's non-executable address); a
+weak foreign `wfn` (`wfn-weak.s`) linked before `weakCall`, which wins
+the tie (`weakTie`); `e_phnum = PN_XNUM` with the count in section 0
+(also with `--loader-only`; Linux refuses it); passing, the weak foreign
+`wfn` linked after `weakCall` (ours wins, as with our units first), and
+an image named `@image` next to a file `image` that `objdump` would read
+as a response file. PR 18's fifth review adds: rejected, the `demoOff`
+unit's `call helper+1` (`callTarget`), `.rela.debug_vcc` naming
+`.comment` (read by address: its `R_X86_64_16` at `main`), and
+`.rela.data` given `.rela.text`'s file range (overlapping relocation
+tables, also with `--loader-only`); passing, a foreign `.debug_vcc`
+(`dbgvcc.s`) placed at `main`'s address with an `R_X86_64_16`
+relocation there. The flipped call byte is also reported by the
+decoder and by `objdump`. Then the independent disassembler is replaced
+by a wrong one (`tests/link-image/fake-objdump.sh`, `--objdump`): a wrong
+mnemonic, register or branch target, a missing instruction, a moved
+boundary and other bytes than the image's are each rejected, as is a
+disassembler that cannot be run.
+
+`Target/ElfTests.lean` checks the reader on hand-built bytes: the header
+and segment validation, and the loader's view of a small static
+executable (permissions from the segment and the permissions a section
+needs, page congruence and `p_align`, page-shared segments, a wrong file
+offset, `SHT_NOBITS` in the file part, an interpreter, the entry point,
+symbol section indexes, duplicate and local symbols, relocation
+addresses outside their allocated section; PR 18's third review: a
+`.bss`-only segment's offset past the end, overlapping sections, the
+program-header limit, relocations of sections that are not allocated,
+the loader-only check; PR 18's fourth review: `PN_XNUM`, symbols sharing
+a string-table offset; PR 18's fifth review: overlapping relocation
+tables). `Target/ImageTests.lean` checks the read-back on the
+`LinkTests` fixture (the decoder on a changed register and a short
+instruction; hand-written `objdump` listings with a wrong mnemonic,
+register, target, length, bytes, a missing line, another section's row
+at our address), the retained relocation kinds, the foreign pieces'
+intervals, the anchors' placement (weak and local anchors), our symbols'
+ELF types, the boundary's addresses (an alias, an external at `envRet`,
+one in `.rodata`), a data segment in the code range, and the entry
+point; PR 18's third review: a contract for a call of a unit's own weak
+function, relocations read by address, segments in the read-only data
+range, an export at an erased weak alias, and `objdump`'s prefixes; PR
+18's fourth review: branch targets (a foreign data object winning a
+called name), a contract for a foreign callee outside code, weak ties,
+`objdump`'s `xchg` for a two-byte `nop`, the ELF type of the winner of
+two of our definitions, and `./` before an image name starting with
+`@`; PR 18's fifth review: branch destinations resolved at their
+addresses (`call helper+1`, `call main+1`, a `jcc`), only `xchg
+%ax,%ax` for the two-byte `nop`, the relocations of a section that is
+not loaded, and the winner's ELF type where a losing weak label shares
+its address.
+`Target/LinkTests.lean`'s `weak_self_call_no_arity` checks `link`'s
+`noArity` for a unit's own weak function preempted by a foreign one. The
+tests over strings are evaluated when the file is elaborated (`run_tac
+expectEq`), as the kernel does not reduce the string functions; the
+mutation blocks of `Target/Elf.lean`, `ImageCheck.lean` and
+`Disasm.lean` (docs/design/MUTATIONS.md) are killed by them.
+
+### Weak ties (a restriction)
+
+`checkFile_nil` describes the link `fc :: ours` (the image's foreign part
+first), but `SepCompCorrect` links our compiled units first. The two
+resolve every name alike except a tie between weak definitions, where
+the linker takes the first in link order. The image's symbol table shows
+only the winner, so the check cannot recover the order in which `ld`
+saw the losers. It therefore refuses a name with a weak definition in
+one of our units whose image symbol is a weak foreign one (`weakTies`,
+`Problem.weakTie`): with our units first, ours would have won. Every
+other case agrees in both orders: a strong definition wins in any order
+(two strong definitions do not link), and when a weak definition of
+ours wins, it is the first weak one with our units first. So the
+restriction is: **a weak definition in our units may lose only to a
+strong definition.** Link our objects before the foreign ones (as
+`lean-cc` does), or make the foreign definition strong, and ordinary
+`ld` output passes. `tests/link-image.sh` links a weak foreign `wfn`
+(`wfn-weak.s`) before and after the `weakCall` unit: before, the image
+is refused; after, it passes.
+
+### What the check does not do yet, and where it goes
+
+* **Read-back of data and of foreign code**: the decoder and `objdump`
+  read back our instructions only; our data is compared byte by byte
+  with the model (`dataDirOk`), and foreign code is opaque. Padding
+  (`blank`) and byte directives in our `.text` are not disassembled, and
+  `objdump` may lose synchronisation after them (it then reports no
+  instruction at our next one, which fails the check, not passes it).
+* **The startup code of the C library**: with glibc's `crt1.o` the
+  environment's return site has no symbol, and a static glibc has
+  `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the reader
+  refuses; the tests use their own startup file. The C library's linking
+  comes with its foreign-component contracts.
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
   come with the GOT and TLS.
