@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimRet
+import VerifiedCC.Proof.Lower.ProgressCode
 
 /-!
 # What the assembly of `Lower.correct` takes of the expression match
@@ -30,7 +31,9 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
 * `call`: at a call instruction, C catches up on the call's operands
   (`CallReady`): it goes wrong, or reaches the call node with its
   operands' values those the instruction evaluates, and the expression
-  suspended at the call matches the code after the instruction.
+  suspended at the call matches the code after the instruction;
+* `codeOK`: the first statement of the code the match runs has a step
+  in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
 The fields take the setting of the theorem (`Setting`): the units
 lower, satisfy the first slice's facts (`Progress.Units`, `DefsOK`,
@@ -171,7 +174,11 @@ of the lowered code (in continuation `K`, activation `a'`), C, at the
 full expression `e`, silently goes wrong, or catches up, to a memory
 equal to the target's but for `extDefs`, to `e₁` whose redex is the call's node: its operands are
 values, the callee's that of `f`, the arguments' those of `args` (of
-their lowered types: `AbiTyR`, `ArgFits`); the call's type lowers to
+their lowered types: `AbiTyR`, `ArgFits`); it is the only call node at
+an evaluable position of `e₁` with evaluated operands (so a call C can
+make from `e₁`, or C's undefined call `C.Step.callUB`, is this one's;
+C's catch-up evaluates no operand the lowered code evaluates after the
+call); the call's type lowers to
 `sig` (`sigOf?`, so its result type to `sig.ret`), which the result's
 destination has (`DstTy`); and the expression
 suspended at the call matches the code after the instruction. -/
@@ -183,6 +190,8 @@ def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSp
     Star (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) [] (.expr e₁ c k a stk m₁, log) ∧ MemEq m₁ m' ∧
     ¬ C.ExprConflict e₁ ∧ (∀ x, ∃ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') ∧
     C.valsOf kids = some (vp :: vs, fps) ∧
+    (∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
+      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids) ∧
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
     Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
@@ -210,6 +219,11 @@ structure ExprFacts where
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
+  /-- The first statement of the code an expression match runs has a
+  step in `Lc` (`CodeOK`: an `exit` leaves an enclosing construct, a
+  `scope`'s slots are declared), for the target's progress. -/
+  codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C. -/
   call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
