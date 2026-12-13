@@ -14,8 +14,10 @@ as an open process whose boundary events are the spike's (`Spike.Event`:
 64-bit arguments and results, byte reads and writes, one return address
 `envRet` for every call in). The C semantics (`C.openLTS`) has other
 events (`C.Event`): ABI values of the width of their C type, `void`
-results, the environment's allocations and frees, `exit` and `abort`, and
-a silent step of the environment during an external call. This file is
+results, the environment's allocations and frees and its observable I/O,
+`exit` and `abort` with the operations of the termination, the
+environment's operations during an external call (`envStep`), and a
+silent step of the environment during one. This file is
 the target semantics the milestone-3 theorems are about
 (docs/design/COMPILER-ARCH.md, decision D7; docs/TARGET-SEMANTICS.md,
 *The open semantics with the C events*): the same machine (`X64.Fetch`,
@@ -42,21 +44,36 @@ failure rules), with the boundary steps labelled by `C.Event`.
   the innermost call in, with the callee-saved registers and `rsp` as the
   environment left them.
 * **Termination** (`exit`, `abort`): while it has control, the
-  environment may end the process (`halted`, final).
+  environment may end the process (`halted`, final), after its operations
+  (the output of flushing the streams, the reads of the buffers it
+  flushes).
+* **The environment acting during a call** (`envStep`): during an
+  external call the environment may make operations and keep control:
+  the call stays pending, the memory is as the operations leave it. So a
+  library function that writes output and then computes for ever has the
+  output in its trace.
 * **The environment computing** (`envIdle`): during an external call the
   environment may step silently, for ever (an external call that never
   returns diverges, as in the C semantics).
+
+The target checks no contract, so, unlike the C semantics' states (a
+`State` and the trace so far, which the contracts see), its states carry
+no trace: the environment's responses are unrestricted here, and the
+theorems compare traces (`Sem.Refines`).
 
 The environment's memory operations (`Ops`) are the C semantics' `EnvOp`s,
 checked against the mapping: a read sees a mapped byte, a write hits a
 mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a` (and
 the state records the allocation), a free `free a` ends the recorded
-allocation at `a`. Besides its listed operations, while it has control the
+allocation at `a`, and the I/O operations (`output fd v`, `input fd v`)
+touch no memory: they put what the process observably does into the
+trace. Besides its listed operations, while it has control the
 environment may (`Scribble`):
 
 * change any byte of the free stack below the bound (as in `X64.EnvMem`);
 * change, map or unmap any byte that is *private* to it (`Private`): below
-  `2 ^ 47`, outside the code, the guard and the stack, outside the bytes
+  `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
+  bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
   the units' objects may occupy (`Image.visible`: our units' pieces, and
   the extent of every object symbol), and outside every live recorded
   allocation. This is the C library's own state (its static data, its
@@ -207,7 +224,8 @@ def unrecord (a : Nat) : Heap → Heap
 /-- The environment's listed operations, applied in order: a read sees
 the mapped byte (as left by the earlier operations); a write hits a mapped
 byte; an allocation of `n` bytes at `a` names mapped bytes, and is
-recorded; a free of `a` ends the recorded allocation at `a`, if any. -/
+recorded; a free of `a` ends the recorded allocation at `a`, if any; an
+output or input of a byte touches no memory. -/
 inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
   | nil {m h} : Ops m h [] m h
   | read {m h a v ops m' h'} : byte m a = some v → Ops m h ops m' h' → Ops m h (.read a v :: ops) m' h'
@@ -216,6 +234,8 @@ inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
   | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome) →
       Ops m ((a, a + n) :: h) ops m' h' → Ops m h (.alloc a n :: ops) m' h'
   | free {m h a ops m' h'} : Ops m (unrecord a h) ops m' h' → Ops m h (.free a :: ops) m' h'
+  | output {m h fd v ops m' h'} : Ops m h ops m' h' → Ops m h (.output fd v :: ops) m' h'
+  | input {m h fd v ops m' h'} : Ops m h ops m' h' → Ops m h (.input fd v :: ops) m' h'
 
 /-- Memory after the environment had control, with free stack below
 `bound`: its unlisted changes (`Scribble`), its listed operations in order
@@ -299,10 +319,20 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   `rsp` as the environment left them and the direction flag clear. -/
   | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →
       Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data.regs.rax))) (.wait s ctl h)
-  /-- The environment ends the process with `exit(status)`. -/
-  | exit {s ctl h st} : Step I (.wait s ctl h) (some (.exit st)) .halted
-  /-- The environment ends the process abnormally (`abort`). -/
-  | abort {s ctl h} : Step I (.wait s ctl h) (some .abort) .halted
+  /-- The environment ends the process with `exit(status)`, after its
+  memory operations and output. -/
+  | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      Step I (.wait s ctl h) (some (.exit st ops)) .halted
+  /-- The environment ends the process abnormally (`abort`), after its
+  memory operations and output. -/
+  | abort {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      Step I (.wait s ctl h) (some (.abort ops)) .halted
+  /-- During an external call, the environment makes memory operations
+  and observable I/O and keeps control: the call stays pending, and the
+  memory is as they leave it. -/
+  | envStep {s g sv ra w ctl h ops m' h'} : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops))
+        (.wait { s with data := { s.data with dmem := m' } } (.ext g sv ra w :: ctl) h')
   /-- During an external call, the environment computes without
   interacting. -/
   | envIdle {s g sv ra w ctl h} :
@@ -403,15 +433,25 @@ the call never returns. `sv` is as at the return of `main`, so the free
 stack during `exit` lies below the startup code's `rsp`. -/
 def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none
 
+/-- The entry of `int main(void)`, the only `main` the closed C
+semantics boots (`C.MainDef`): at the label `main` (external linkage),
+with no arguments and an `int` result. -/
+def mainEntry : Entry := ⟨"main", "main", ⟨[], some 32⟩⟩
+
 /-- **The steps of the closed program** (the target side of
 `C.closedLTS`): the startup code calls `main` once, with no arguments and
-no listed memory operation, silently (C11 5.1.2.2.1); then every open step
+no listed memory operation, silently (C11 5.1.2.2.1): the call in starts
+at the address of the label `main`, of the entry `mainEntry` (`int
+main(void)`, as `C.MainDef` requires; another `main` is not booted), and
+expects an `int` result; then every open step
 but a call in with nothing pending, a return from a call of `exit`
 (7.22.4.4p6) and a return to the top level; the return of `main` with
 value `r` is the event of a call of `exit` with `r` (5.1.2.2.3), after
 which the environment has control with that call pending (`exitCtl`). -/
 inductive CStep (I : Image) : CState → Option Event → CState → Prop
-  | boot {s₀ t} : Step I (init s₀) (some (.callIn "main" [] [])) t → CStep I (.start s₀) none (.run t)
+  | boot {s₀ s sv ra h} : mainEntry ∈ I.entries → I.base.addr mainEntry.label = some s.pc →
+      Step I (init s₀) (some (.callIn "main" [] [])) (.run s [.env sv ra mainEntry.sig.ret] h) →
+      CStep I (.start s₀) none (.run (.run s [.env sv ra mainEntry.sig.ret] h))
   | step {t l t'} : Step I t l t' →
       (∀ f args ops s h, l = some (.callIn f args ops) → t ≠ .wait s [] h) →
       (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →

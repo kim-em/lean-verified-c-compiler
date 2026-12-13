@@ -252,11 +252,28 @@ its boundary assumes of the other code in the process:
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; a freed allocation's bytes become private.
-- **Termination and divergence**: `exit` and `abort` at any time it has
-  control, and silent steps during an external call. With the
-  external-contract format these are now in both semantics, which closes
-  the spike's gap above (*Silent divergence of an external function*).
+  bytes; a freed allocation's bytes become private. Its observable I/O
+  (`EnvOp.output`, `EnvOp.input`) is listed too, and touches no memory:
+  the bytes the process writes to and reads from files are in the trace,
+  where the source's contracts constrain them. The target does not check
+  that the listed I/O is what the C library really did: that the
+  environment's listed operations are its real ones is assumed, as for
+  its memory operations.
+- **Termination, operations during a call, and divergence**: `exit` and
+  `abort` at any time it has control, after operations (`EnvMem`); during
+  an external call, operations with the call still pending (`envStep`)
+  and silent steps (`envIdle`). With the external-contract format these
+  are now in both semantics, which closes the spike's gap above (*Silent
+  divergence of an external function*). The target checks no contract,
+  so it carries no trace in its states; the C semantics' contracts see
+  the whole trace so far.
+- **Startup** (`closedLTS`): the startup code calls `int main(void)`,
+  at the label `main`, with no arguments and an `int` result
+  (`mainEntry`, as the closed C semantics boots only that form,
+  `C.MainDef`).
+- **Address space**: the environment's private bytes are below `2 ^ 47`,
+  the canonical lower half (`X64.Canonical`), which is the C semantics'
+  `Mem.addrBound` too.
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.

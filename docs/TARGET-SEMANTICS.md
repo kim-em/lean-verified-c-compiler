@@ -737,7 +737,11 @@ to preserve and `rsp` at the call, the saved return address, the result
 width) and `env sv ra w` (a call in: the registers and `rsp` to restore,
 the return address the environment pushed, the result width). `heap` is
 the environment's live allocations, as ranges. The initial state is
-`wait s₀ [] []`; the final states are `wait _ [] _` and `halted`.
+`wait s₀ [] []`; the final states are `wait _ [] _` and `halted`. The
+target checks no contract, so its states carry no trace (the C open
+semantics' states do, `State × List Event`, for its contracts to see):
+the environment's responses are unrestricted at the target, and the
+theorems compare the traces (`Sem.Refines`).
 
 **Steps at the boundary.**
 
@@ -770,7 +774,17 @@ the environment's live allocations, as ranges. The initial state is
   address no instruction of ours executes (`Intercepted` covers the
   externals' addresses and the innermost `ra`).
 - **exit, abort.** While it has control, the environment may end the
-  process: `wait` steps by `exit status` or `abort` to `halted`.
+  process, after its operations `ops` (as `EnvMem` with the free stack
+  below `bound ctl`: the output of flushing the streams, the reads of the
+  buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
+  to `halted`.
+- **envStep.** While an external call is pending, the environment may
+  make operations `ops` (as `EnvMem` with the free stack below the call's
+  return slot, as for `extRet`) and keep control: the event is
+  `envStep ops`, the state stays `wait` with the same pending frame, its
+  memory as the operations leave it (as `C.Step.envStep`: a library
+  function that writes output and then computes for ever has the output
+  in its trace).
 - **envIdle.** While an external call is pending, the environment may
   step silently, leaving the state as it is; so a call that never
   returns diverges, as in the C semantics (`C.Step.envIdle`).
@@ -780,7 +794,9 @@ listed operations in order, then unlisted changes again:
 
 - *unlisted* (`Scribble`): a byte of the free stack `[stackLo, bound)`
   may hold anything and keeps its mapping; a *private* byte (`Private`:
-  below `2 ^ 47`, outside the code, the guard and the stack, outside
+  below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
+  also the C semantics' bound of placements (`C.Mem.addrBound`, the same
+  number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
   `visible`, outside every live allocation of the environment) may hold
   anything, and may be mapped or unmapped; every other byte is
   unchanged. Private bytes are the C library's own state (its static
@@ -791,7 +807,10 @@ listed operations in order, then unlisted changes again:
   mapped bytes at `a` (the environment mapped them, while they were
   private) and records `[a, a + n)`; `free a` ends the first recorded
   allocation at `a`, whose bytes become private again (so a later
-  unlisted change may unmap them). Writes to read-only data are not
+  unlisted change may unmap them); `output fd v` and `input fd v` (the
+  observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
+  process writes and reads into the trace, where the source's contracts
+  constrain them. Writes to read-only data are not
   refused (as in `X64.Accesses`: such a write breaks the contract in the
   source).
 
@@ -806,7 +825,12 @@ code lies inside the code range.
 **The closed program** (`closedLTS`, the target side of `C.closedLTS`):
 `start s₀` steps silently to the state after the open semantics'
 `callIn "main" [] []` from `wait s₀ [] []` (the startup code calls
-`main`, with no listed memory operation); then every open step except a
+`main`, with no listed memory operation), starting at the address of
+the label `main` with the entry `mainEntry` (`main`, no arguments, an
+`int` result) among the entries, and recording an `int` result width:
+the closed C semantics boots only `int main(void)` (`C.MainDef`), and so
+does the target; a `main` of another type, or a static function named
+`main`, is not booted; then every open step except a
 call in with nothing pending, a return to the top level, and a return
 from a pending call of `exit`. The return of `main` with its value `r` is
 the event `extCall "exit" [r]` (as in `C.closedLTS`, where the C runtime

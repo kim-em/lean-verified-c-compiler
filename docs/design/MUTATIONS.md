@@ -972,7 +972,10 @@ last block of the list. Each mutation breaks one rule of the boundary and
 is killed by a definitions-only test in `VerifiedCC/Target/OpenTests.lean`
 (on meaning: an equation evaluating to `false`, a case analysis left
 open, or a step whose premise no longer holds). The run `-j 4` of the
-block kills 20/20 in their named tests. The span rules needed `byte` in
+block kills 27/27 in their named tests (lane G2, after the C semantics'
+second and third reviews: the operations of `exit` and `abort`,
+`envStep`, the I/O operations, and the boot of `int main(void)`; the
+hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The span rules needed `byte` in
 `CONT_WORDS`.
 
 | Mutation | File | Change | Killed by |
@@ -997,3 +1000,10 @@ block kills 20/20 in their named tests. The span rules needed `byte` in
 | `open-foreign-code` | Target/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
 | `open-local-label` | Target/Open | entriesOf: a static function's entry at its bare name | OpenTests `iface_two_units` |
 | `open-ext-defined` | Target/Open | extOf: a function another unit defines is foreign | OpenTests `iface_two_units` |
+| `open-output-writes` | Target/Open | Ops.output: an output writes its byte into memory | OpenTests `output_no_memory` |
+| `open-exit-ops` | Target/Open | Step.exit: the operations of `exit` are not checked against memory | OpenTests `exit_ops_checked` |
+| `open-abort-ops` | Target/Open | Step.abort: the operations of `abort` are not checked against memory | OpenTests `exit_ops_checked` |
+| `open-envstep-any` | Target/Open | Step.envStep: also with no external call pending | OpenTests `envStep_needs_pending` |
+| `open-envstep-pops` | Target/Open | Step.envStep: the operations end the pending call | OpenTests `envStep_stays_pending` |
+| `open-boot-addr` | Target/Open | CStep.boot: any entry named `main` may be booted, not the label `main` | OpenTests `boot_calls_main` |
+| `open-boot-int` | Target/Open | mainEntry: the booted `main` returns 64 bits, not an `int` | OpenTests `boot_calls_main` |

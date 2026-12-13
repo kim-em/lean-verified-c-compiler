@@ -935,12 +935,6 @@ checked for compatibility (*Type compatibility*).
   units' static functions of the same name, both escaped, are
   indistinguishable. Callbacks should be identified by address once the
   target lifting identifies them.
-* The target lifting (`docs/TARGET-SEMANTICS.md`) must carry the new
-  `EnvOp.alloc`/`EnvOp.free` annotations and the silent environment step,
-  the environment's operations with a call pending (`Event.envStep`),
-  the ABI-width events, the I/O operations (`EnvOp.output`,
-  `EnvOp.input`), the operations of `exit` and `abort`, and the event of
-  a callback whose parameters cannot be placed.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
   the compiler; the semantics does not depend on it.
 * No proofs about the semantics yet (progress, the interpreter soundness
