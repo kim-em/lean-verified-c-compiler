@@ -330,4 +330,96 @@ theorem argsFit_width : ∀ (ps : List (Bits × Mx.VReg)) (args : List Mx.Arg) (
   | [], _ :: _, _, hf => by simp [Mx.abiArgs, Mx.argsFit] at hf
   | _ :: _, [], _, hf => by simp [Mx.abiArgs, Mx.argsFit] at hf
 
+/-! ## What the call obligations assume -/
+
+/-- The guard is at least a page (lane G3 adds it to the statement or the
+loader). -/
+def GuardBig (E : ECtx) : Prop := E.I.base.guardLo + 4096 ≤ E.I.base.stackLo
+
+/-- The call `i` is instruction `k` of a block of a function of unit `u`. -/
+def CallIn (E : ECtx) (u : Nat) (i : Mx.Instr) : Prop :=
+  ∃ (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat), E.P[u]? = some un ∧ fn ∈ un.funcs ∧ fn.block l = some b ∧ b.body[k]? = some i
+
+/-- **The units' external calls are the boundary's** (lane G3 is adding a
+matching premise or property of `Open`): a direct call of a function no
+unit defines, with external linkage, is a call of a foreign function of
+the interface (`Open.Image.ext`) with the call's widths, at an address;
+an indirect call to the address of a function symbol with external
+linkage that no unit defines is a call of that foreign function, at that
+address. -/
+structure ExtIntercepted (E : ECtx) : Prop where
+  direct : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
+    E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+      ∃ pc, E.I.base.addr f.name = some pc
+  indirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
+    Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
+    E.I.ext sym.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+      E.I.base.addr sym.name = some (Int64.ofBitVec x)
+
+/-- **What the call obligations assume of the link and of `Mx.Ok`** (owed
+by `placed_ctxOf`). -/
+structure CallPlaced (E : ECtx) : Prop where
+  /-- A direct call's callee of the units is a function of its unit, and
+  the call's label resolves to its entry. -/
+  direct : ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
+    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧
+      E.I.base.exe.labels.label? (symLabel (E.opts u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
+  /-- An indirect call's callee of the units is a function of its unit,
+  and the address is its entry's. -/
+  indirect : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
+    Mx.findDef E.P sym = some (u', fn) →
+    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn))
+  /-- No direct call of a function with internal linkage that no unit
+  defines (the link would not resolve its label). -/
+  noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
+  /-- The layout's frames are emission's (`Emit.layout`). -/
+  frame : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (spillAll fn))
+  /-- Every function has its entry block, and distinct parameters
+  (`Mx.Ok`). -/
+  entry : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
+  paramsNodup : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → (fn.params.map (·.2)).Nodup
+  /-- The layout's stack is the image's. -/
+  stackLo : E.FL.stackLo = E.I.base.stackLo
+  /-- No byte of the guard is read-only (a refused push into it is a
+  guard fault). -/
+  guardRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x
+
+/-! ## The push -/
+
+theorem rsp_sub8 {r : BitVec 64} {A : Nat} (h : r.toNat = A + 8) : r - 8 = BitVec.ofNat 64 A := by
+  apply BitVec.eq_of_toNat_eq
+  have : r.toNat < 2 ^ 64 := BitVec.isLt _
+  rw [BitVec.toNat_sub, BitVec.toNat_ofNat, h, show (8 : BitVec 64).toNat = 8 from rfl]; omega
+
+theorem pushed_rsp (d : MachineData) (v : BitVec 64) {A : Nat} (h : (d.regs.get64 .rsp).toNat = A + 8) :
+    ((pushed d v).regs.get64 .rsp).toNat = A := by
+  have : (d.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
+  simp only [pushed, get64_set64_same, rsp_sub8 h, BitVec.toNat_ofNat]
+  exact Nat.mod_eq_of_lt (by have : (2 : Nat) ^ 64 = 2 ^ Width.W64.bits := rfl; omega)
+
+theorem pushed_reg (d : MachineData) (v : BitVec 64) {R : Reg64} (hR : R ≠ .rsp) :
+    (pushed d v).regs.get64 R = d.regs.get64 R := get64_set64_other _ hR _
+
+theorem pushed_dmem (d : MachineData) (v : BitVec 64) {A : Nat} (h : (d.regs.get64 .rsp).toNat = A + 8) :
+    (pushed d v).dmem = Mem.storeInt d.dmem (BitVec.ofNat 64 A) 8 v.toInt := by
+  simp only [pushed, rsp_sub8 h]
+
+theorem pushed_load (d : MachineData) (v : BitVec 64) {A : Nat} (h : (d.regs.get64 .rsp).toNat = A + 8) :
+    load64 (pushed d v).dmem A = some v := by
+  have : (d.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
+  rw [pushed_dmem d v h]; exact load64_storeInt_same _ _ (by omega)
+
+theorem pushed_out (d : MachineData) (v : BitVec 64) {A : Nat} (h : (d.regs.get64 .rsp).toNat = A + 8) {x : Nat}
+    (hx : x < A ∨ A + 8 ≤ x) : byte (pushed d v).dmem x = byte d.dmem x := by
+  have : (d.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
+  rw [pushed_dmem d v h]; exact byte_storeInt8_out _ _ (by omega) hx
+
+theorem pushed_isSome (d : MachineData) (v : BitVec 64) {A : Nat} (h : (d.regs.get64 .rsp).toNat = A + 8) {x : Nat}
+    (hx : (byte d.dmem x).isSome) : (byte (pushed d v).dmem x).isSome := by
+  have : (d.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
+  rw [pushed_dmem d v h]; exact byte_storeInt8_isSome _ _ (by omega) hx
+
+theorem pushed_df (d : MachineData) (v : BitVec 64) : (pushed d v).df = d.df := rfl
+
 end VerifiedCC.Proof.Emit
