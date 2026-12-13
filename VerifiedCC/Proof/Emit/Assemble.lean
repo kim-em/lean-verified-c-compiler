@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.SimCallIn
 import VerifiedCC.Proof.Emit.SimEntry
+import VerifiedCC.Proof.Emit.PlacedLink
 
 /-!
 # Assembling `Emit.correct`
