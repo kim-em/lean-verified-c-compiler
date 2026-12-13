@@ -31,6 +31,9 @@ definitions.
   `ptrDiff_tile_wide_neg`: the `ptrDiff` tile computes the flat
   semantics' exact distance (first operand minus second) divided by the
   scale rounding down, for every pair of 64-bit addresses.
+* `undeclared_slot_wrong`, `unaddressed_sym_wrong`: an access to an
+  undeclared slot, or the address of a symbol without one, is undefined
+  (`Res.wrong`), not stuck.
 -/
 
 namespace VerifiedCC.Backend.X64.SelectTests
@@ -243,5 +246,18 @@ theorem ptrDiff_tile_wide : ptrDiffRun 0xFFFFFFFFFFFFFFFF 0 2 = some 0x7FFFFFFFF
 /-- A negative distance of 64 bits. -/
 theorem ptrDiff_tile_wide_neg : ptrDiffRun 0 0xFFFFFFFFFFFFFFF0 16 = some (BitVec.ofInt 64 (-0xFFFFFFFFFFFFFFF)) := by
   decide +kernel
+
+/-- What one instruction does in the dummy activation: `0` defined, `1`
+undefined, `2` stuck. -/
+def execKind (i : Mx.Instr) : Nat :=
+  match exec [] dummyFL (fun _ => false) (dummyAct fun _ => 0) (fun _ => none) i with
+  | .ok _ => 0
+  | .wrong => 1
+  | .stuck => 2
+
+/-- A load from a slot the frame does not lay out is undefined. -/
+theorem undeclared_slot_wrong : execKind (.mov .b64 ⟨0⟩ (.mem { base := .slot 7 })) = 1 := by decide +kernel
+/-- The address of a symbol without an address is undefined. -/
+theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := "g" } }) = 1 := by decide +kernel
 
 end VerifiedCC.Backend.X64.SelectTests

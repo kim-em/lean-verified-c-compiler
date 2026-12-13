@@ -1640,6 +1640,11 @@ MUTATIONS += [
          file=SEL,
          hunks=[(".alu .xor .b64 y d (.reg mk)", ".alu .xor .b64 y d (.imm 0)")],
          test=(SEL_TESTS, "ptrDiff_tile_floor")),
+    dict(id="mx-noaddr-stuck",
+         what="Res.ofOption: an undeclared slot or a symbol without an address is stuck, not undefined",
+         file=MX_SEM,
+         hunks=[("  | some x => .ok x\n  | none => .wrong", "  | some x => .ok x\n  | none => .stuck")],
+         test=(SEL_TESTS, "undeclared_slot_wrong")),
 ]
 
 def module_of(path):

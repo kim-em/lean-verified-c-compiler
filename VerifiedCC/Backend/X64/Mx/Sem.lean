@@ -166,10 +166,15 @@ instance : Monad Res where
     | .wrong => .wrong
     | .stuck => .stuck
 
-/-- An `Option` as a result: `none` has no step. -/
+/-- An address as a result: `none` (an undeclared slot, a symbol without
+an address) is undefined, not stuck, so that `Mx` is defined wherever
+the machine code it is emitted to may run without a well-formedness
+hypothesis on the unit (lane E's per-instruction obligation). `Mx` is
+the more defined side of `Select.correct`, which therefore does not
+mind. -/
 def Res.ofOption {α : Type} : Option α → Res α
   | some x => .ok x
-  | none => .stuck
+  | none => .wrong
 
 /-- Condition codes on the low `w` bits. -/
 def Cond.eval {w : Bits} : Cond → BitVec w.n → BitVec w.n → Bool
