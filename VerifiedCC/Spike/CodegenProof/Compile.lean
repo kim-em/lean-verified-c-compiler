@@ -428,14 +428,16 @@ omit l in
 (`Loaded.extent`; twenty-fourth review): the image's executable is the
 unit's code laid out from `l.start`, whose directives' sizes sum to
 `Program.size`, so the code range `hcode` that `compile_correct` takes is
-the whole extent. -/
+the whole extent, which lies in the canonical lower half with the code
+(`hcan`). -/
 theorem extent_of_compile {prog : Program} [l : WellFormedLayout prog] {I : Image}
     (hexe : I.exe = prog.toExecutable)
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size prog ≤ I.codeHi) :
+    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size prog ≤ I.codeHi)
+    (hcan : I.codeHi ≤ 2 ^ 47) :
     I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
-      I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi := by
+      I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47 := by
   rw [hexe, Kraken.Program.map_size_toExecutable_eq]
-  exact hcode
+  exact ⟨hcode.1, Nat.le_trans hcode.2 hcan⟩
 
 /-! ### Every label the code references resolves (twenty-fifth review) -/
 

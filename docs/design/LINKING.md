@@ -40,9 +40,23 @@ from the trace. So a linked program is again one `Image`:
   `Fetch`). Execution never enters foreign code: it is intercepted at the
   foreign function's label (`Boundary.stub` holds since no instruction is
   there), and entering foreign code anywhere else is a stuck state, which
-  the theorem rules out;
+  the theorem rules out. The opacity is enforced, not assumed: a foreign
+  piece with any directive but labels and empty `byteArray`s is a link
+  error (`LinkError.notOpaque`, part of `Linked.wfErrors` and so of
+  `LinkLoaded`; PR 10's first review, test `foreign_instr`). Without it a
+  foreign instruction away from the intercepted labels could be fetched,
+  and the linked-image check, which skips foreign pieces, would never
+  have compared it with the image;
 * its code range is the `.text` hull, its read-only data the `.rodata`
-  hull (`Linked.toImage`); the stack is the loader's (`Linked.Stack`);
+  hull (`Linked.toImage`); the stack is the loader's (`Linked.Stack`).
+  The executable runs past the code range: after `.text` come the
+  labels and data directives of `.rodata`, `.data` and `.bss`, which give
+  the data labels their addresses and are never fetched (`Fetch` asks for
+  the code range). `Loaded.extent` therefore bounds the executable by the
+  canonical lower half (`2^47`), not by `codeHi` (PR 10's first review:
+  with `codeHi` no linked program with data was loaded, so `LinkLoaded`
+  was vacuous for them; `fixture_loaded` now proves it for the test
+  fixture);
 * its externals are the foreign functions with an arity (from their
   contracts) that won resolution; its exported functions are our units'
   functions that won; `envRet` is a label of a foreign `.text` piece (the
@@ -113,10 +127,27 @@ apply to code run in the linked program.
 stack aligned, the return slot mapped and inside the stack and the
 direction flag clear, the machine emits `extCall g args` (the integer
 argument registers, SysV) and waits; `extRet`, `callIn` and `retOut` are
-as in milestone 2. These are the source semantics' events
-(`Spike.Event`; the C semantics' contract format uses the same events).
-Calls between our units, and from our units to our units through
-function pointers, are Kraken steps and produce no event.
+as in milestone 2. These are the spike's source events (`Spike.Event`:
+64-bit argument and result words, the environment's accesses as byte
+reads and writes), and `SepCompCorrect` asks for a source LTS over
+exactly `Spike.Event`. Calls between our units, and from our units to
+our units through function pointers, are Kraken steps and produce no
+event.
+
+**Outstanding: the C semantics' events differ.** The C LTS
+(`VerifiedCC/C`, docs/C-SEMANTICS.md) uses `VerifiedCC.C.Event`, whose
+calls and returns carry sized ABI values, whose results are optional
+(`void`), and whose environment operations include allocation and
+freeing as well as accesses; it also has termination events (`exit`,
+`abort`), which the target does not. So it cannot instantiate
+`SepCompCorrect` as stated. Milestone 3 must either give the target the C events (an
+ABI-level reading of `extCall`/`extRet`/`callIn`/`retOut`: argument
+widths from the external's type, `void` returns, the environment's
+allocations as newly mapped memory) or state the theorem through a
+relation between the two event types; until then the statement shape
+and the C semantics do not meet (docs/C-SEMANTICS.md, *Known
+imprecisions*: the target lifting must carry the allocation and free
+annotations and the ABI-width events).
 
 ## The separate-compilation statement
 
@@ -135,7 +166,11 @@ compiler instantiate and prove it.
 
 `LinkLoaded L st s₀`: `L.wfErrors = []`; `X64.Loaded (L.toImage st) s₀`
 (code unmapped, guard unmapped, stack mapped, read-only data outside the
-guard and the stack, the boundary); and `InitMem L (byte s₀.data.dmem)`.
+guard and the stack, the boundary, the executable inside the canonical
+lower half); and `InitMem L (byte s₀.data.dmem)`. It is satisfiable for
+a program with data: `fixture_loaded` (`Target/LinkTests.lean`) proves
+it for the test fixture with the stack and the image's data sections
+mapped, using `check_initMem` for `InitMem`.
 
 The linked-image check proves the parts that are about the image's bytes
 from the image: `check_initMem` gives `InitMem L R.dataByte`, and

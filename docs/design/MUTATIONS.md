@@ -778,6 +778,28 @@ loaded).
 | `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
 | `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |
 
+### PR 10, first review: linking
+
+The fixes of PR 10's first review to the linking model have their own
+block at the end of the list (`# --- PR 10 review 1, linking ---`). Two
+existing mutations follow the new text: `tgt-loaded-extent` now weakens
+the bound `2 ^ 47` of `Loaded.extent` (it was `codeHi`) to the start
+address alone, and `tgt-ro-onstack` keeps the new bound `2 ^ 47` of
+`Loaded.readOnly` while dropping the stack condition; both are still
+killed by the same tests. In the `--keep` logs each new mutant fails on
+its meaning: `tgt-extent-codehi` (the bound before the review) makes the
+kernel evaluate the extent of `fixture_loaded` to false (the data
+directives run past `.text`), so the fixture is not loaded; the two
+`decide +kernel` link tests evaluate to false; `roHigh_not_loaded`'s
+`omega` fails (read-only data ending above `2 ^ 47` is loaded).
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review) | LinkTests `fixture_loaded` |
+| `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
+| `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
+| `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
+
 ### Milestone 3, C semantics
 
 The first-slice C source semantics (`VerifiedCC/C/`, docs/C-SEMANTICS.md)

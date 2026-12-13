@@ -711,8 +711,8 @@ MUTATIONS += [
               "directives' sizes are not summed), so an image whose oversized directive wraps a "
               "later instruction round onto an external's stub is loaded (review 24)",
          file=X64,
-         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n",
-                 "    I.exe.startAddr.toBitVec.toNat < I.codeHi\n")],
+         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "    I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
          test=(TGTTESTS, "wrapStub_not_loaded")),
     dict(id="src-envbad-extret",
          what="EnvViolation: a return with a bad access is a violation with no external call "
@@ -829,8 +829,8 @@ MUTATIONS += [
     dict(id="tgt-ro-onstack",
          what="Loaded.readOnly: read-only data may lie on the stack",
          file=X64,
-         hunks=[("  readOnly : ∀ r ∈ I.readOnly, r.2 < 2 ^ 64 ∧ (r.2 ≤ I.guardLo ∨ I.top ≤ r.1)\n",
-                 "  readOnly : ∀ r ∈ I.readOnly, r.2 < 2 ^ 64 ∧ True\n")],
+         hunks=[("  readOnly : ∀ r ∈ I.readOnly, r.2 ≤ 2 ^ 47 ∧ (r.2 ≤ I.guardLo ∨ I.top ≤ r.1)\n",
+                 "  readOnly : ∀ r ∈ I.readOnly, r.2 ≤ 2 ^ 47 ∧ True\n")],
          test=(LINKTESTS, "roStack_not_loaded")),
     dict(id="chk-code-bytes",
          what="instrOk: the image's code bytes are not compared with the encoding",
@@ -1000,6 +1000,36 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("(scalarSize T q.ty).map fun sz => (i * sz, q)", "(scalarSize T q.ty).map fun sz => (i, q)")],
          test=(C_TESTS, "table_layout")),
+]
+
+# --- PR 10 review 1, linking ---
+MUTATIONS += [
+    dict(id="tgt-extent-codehi",
+         what="Loaded.extent: the whole executable, data directives included, must end by codeHi "
+              "(as before PR 10's first review), so no linked program with data is loaded",
+         file=X64,
+         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n")],
+         test=(LINKTESTS, "fixture_loaded")),
+    dict(id="tgt-ro-noncanonical",
+         what="Loaded.readOnly: read-only data need only end below 2 ^ 64, outside the canonical "
+              "lower half where no byte is mapped",
+         file=X64,
+         hunks=[("  readOnly : ∀ r ∈ I.readOnly, r.2 ≤ 2 ^ 47 ∧ (r.2 ≤ I.guardLo ∨ I.top ≤ r.1)\n",
+                 "  readOnly : ∀ r ∈ I.readOnly, r.2 < 2 ^ 64 ∧ (r.2 ≤ I.guardLo ∨ I.top ≤ r.1)\n")],
+         test=(LINKTESTS, "roHigh_not_loaded")),
+    dict(id="link-foreign-instr",
+         what="wfErrors: a foreign piece may hold any directive, an instruction included, which "
+              "the check never compares with the image",
+         file=LINK,
+         hunks=[("      | _ => false\n    if !p.foreign || ok then none", "      | _ => true\n    if !p.foreign || ok then none")],
+         test=(LINKTESTS, "foreign_instr")),
+    dict(id="link-too-high",
+         what="wfErrors: the image need only end below 2 ^ 64, outside the canonical lower half",
+         file=LINK,
+         hunks=[("  let high := if L.pieces.all (·.hi ≤ 2 ^ 47) then [] else [LinkError.tooHigh]\n",
+                 "  let high := if L.pieces.all (·.hi < 2 ^ 64) then [] else [LinkError.tooHigh]\n")],
+         test=(LINKTESTS, "piece_too_high")),
 ]
 
 def module_of(path):
