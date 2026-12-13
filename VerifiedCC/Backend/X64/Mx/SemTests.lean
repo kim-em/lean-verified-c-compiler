@@ -26,7 +26,9 @@ definition is checked here even when it also breaks a proof downstream.
   `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
 * the boundary (`Step`): `inc_trace` (a call in, the body, the return
-  out), `callIn_wrong_width_envBad`, `env_write_retaddr_envBad`,
+  out), `callIn_wrong_width_envBad`, `callIn_unknown_envBad` and
+  `callIn_unknown_impossible` (a call into an unknown name is a violation
+  after permitted operations), `env_write_retaddr_envBad`,
   `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
   allocation covers mapped bytes, and the environment may not map a
   function's address), `env_alloc_mapped_ok`, `env_scribble_alloc_kept`
@@ -206,6 +208,33 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn "inc" [.mk 32 5] [], 
 the contract. -/
 theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn "inc" [.mk 64 5] [])) .envWrong :=
   Step.envBad (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+/-- A call into a name no unit defines is a contract violation, after
+permitted operations; with operations that are neither permitted nor
+rejected (a read of `k`'s first byte, which holds `0x10`, not private to
+the environment, seeing 0) the response is impossible: no violation (as
+`Cfg.EnvWrong`). -/
+theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn "zz" [] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+theorem callIn_unknown_impossible :
+    ¬ L.step (init FL mem0) (some (.callIn "zz" [] [.read 0x2000 0])) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    have hk : (⟨none, "k"⟩, 8) ∈ symsOf [U] := by simp [symsOf, U, kG, Cfg.symOfRef]
+    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
+      fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
+        by omega⟩)).trans (by simp [mem0])
+    obtain ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [stkReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
 
 /-- The state during an external call of `inc`'s activation, at its
 stack pointer `0x3E8`. -/

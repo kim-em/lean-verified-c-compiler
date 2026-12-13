@@ -32,9 +32,9 @@ theorem SlotStep.reach_step {s s' : Cfg.State} {l : Option Event}
 /-- **Instructions other than calls.** -/
 theorem opSim : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s l t' hi hI hst
-  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap⟩ := hI
-  match s, hrel, hown, hfn, hcode, hreach with
-  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach =>
+  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap⟩ := hI
+  match s, hrel, hown, hfn, hcode, hreach, hheap with
+  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
@@ -56,7 +56,7 @@ theorem opSim : OpSim gs E FL m₀ := by
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), SlotStep.plus_one hstep⟩
         refine ⟨SlotStep.reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup⟩,
-            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_⟩
+            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk⟩
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
           exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
         · exact hmap.instr hf
@@ -76,10 +76,10 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
     {fstk : List FFrame} {f : FMem} {s : Cfg.State} {l : Option Event} {t' : FState}
     (hwf : FL.WF gs) (hI : Inv gs E FL m₀ ta (.run fa (.free ss :: body) term fstk f) s)
     (hst : FStep gs FL (.run fa (.free ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s l t' := by
-  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap⟩ := hI
+  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap⟩ := hI
   cases hst
-  match s, hrel, hown, hfn, hcode, hreach with
-  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach =>
+  match s, hrel, hown, hfn, hcode, hreach, hheap with
+  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
     obtain ⟨hf, hn⟩ := hgeo
     have hstep : (Cfg.lts gs E).step (.run (.free ss :: body) term a stk m) none
@@ -125,7 +125,8 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
     refine ⟨SlotStep.reach_step hreach hstep,
       ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs',
         ⟨reserved_run hwf.stackLo.2 hf hn hown' ha' hs', hfi.readOnly.alive halive, hfi.covered.alive halive⟩⟩,
-      ⟨hf, hn⟩, hown', ?_, ?_, hmap⟩
+      ⟨hf, hn⟩, hown', ?_, ?_, hmap,
+      hheap.step fun b blk' hb hal => .inl ⟨blk', halive b blk' hb hal, hal, rfl, rfl, rfl, rfl⟩⟩
     · intro b blk' uo x hb hkd
       change (m.freeAll (a.instances ss)).blocks b = some blk' at hb
       by_cases hi : b ∈ a.instances ss
@@ -145,10 +146,10 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀)
     (hI : Inv gs E FL m₀ ta (.run fa (.alloc ss :: body) term fstk f) s)
     (hst : FStep gs FL (.run fa (.alloc ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s l t' := by
-  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap⟩ := hI
+  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap⟩ := hI
   cases hst
-  match s, hrel, hown, hfn, hcode, hreach with
-  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach =>
+  match s, hrel, hown, hfn, hcode, hreach, hheap with
+  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
     obtain ⟨hf, hn⟩ := hgeo
     obtain ⟨hcd, hstk⟩ := hcode
@@ -281,7 +282,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     refine .inr ⟨_, .inr (.inr ⟨ta', ?_⟩), SlotStep.plus_one hstep⟩
     refine ⟨SlotStep.reach_step hreach hstep,
       ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs', ⟨reserved_run hlo.2 hf hn hown' ha' hs', ?_, ?_⟩⟩,
-      ⟨hf, hn⟩, hown', ?_, ⟨hcd.tail, hstk⟩, hmap⟩
+      ⟨hf, hn⟩, hown', ?_, ⟨hcd.tail, hstk⟩, hmap, ?_⟩
     · intro b blk' y i hb hal ho hw hy hi
       rcases hcases b blk' hb with hb0 | hb0
       · rw [hta b blk' hb0] at hy
@@ -308,6 +309,15 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
       · obtain ⟨-, -, -, blk, -, -, -, -, -, hblk, ⟨-, -, hk, -⟩, -, -⟩ := hbsi b hb0
         rw [hb] at hblk; cases hblk
         rw [hk] at hkd; cases hkd
+    · refine hheap.step fun b blk' hb hal => ?_
+      change m'.blocks b = some blk' at hb
+      rcases hcases b blk' hb with hb0 | hb0
+      · exact .inl ⟨blk', hb0, hal, rfl, rfl, rfl, hta b blk' hb0⟩
+      · obtain ⟨sl, d, o, blk, -, -, -, -, hy', hblk, ⟨hsz, -, -, hown, -⟩, g1, g2⟩ := hbsi b hb0
+        rw [hb] at hblk; cases hblk
+        refine .inr ⟨by rw [hown]; nofun, fun x hx => ?_⟩
+        rw [hy'] at hx; cases hx
+        rw [hsz]; omega
 
 /-- **`alloc` and `free`.** -/
 theorem slotSim (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀) : SlotSim gs E FL m₀ := by

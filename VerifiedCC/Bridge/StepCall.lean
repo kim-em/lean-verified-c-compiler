@@ -70,10 +70,10 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
     (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
     ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params fvs = some f' ∧
-      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero⟩ eb.body eb.term
+      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ eb.body eb.term
           (.internal fa dst body term :: fstk) f')
         (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') := by
-  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped⟩ := hI
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
   have hmem := findDef_mem hfd
   have hfok := funcOk_of_mem hok hmem
@@ -102,14 +102,14 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       hfok.paramsNodup hlr (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
   refine ⟨f', hbind, ta', ?_⟩
   -- The new state.
-  have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero⟩ :=
+  have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ :=
     { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
       temps := fun t x => ⟨trivial, ⟨fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h,
         fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h⟩⟩,
       slots := haddr', live := fun b hb => (hL b hb).2, liveNodup := hnd }
   have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal fa dst body term :: fstk) :=
     .internal (actRel_adds ha hext hold) (stackRel_adds hext hold hs)
-  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero⟩
+  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩
       (stkSp FL (.internal fa dst body term :: fstk)) :=
     ⟨frameBase_mod _, hfit, frameBase_le _, Nat.le_refl _⟩
   have hnest' : Nested FL (.internal fa dst body term :: fstk) := ⟨hfits, hnest⟩
@@ -161,7 +161,17 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       own := hown'
       fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1
       code := ⟨⟨hmem, fn.entry, eb, lookup_mem' hent, List.suffix_refl _, rfl⟩, code_rest hcode, hstkc⟩
-      mapped := fun x h1 h2 => by rw [show fmemOf _ = f' from rfl, hmapeq x]; exact hmapped x h1 h2 }
+      mapped := fun x h1 h2 => by rw [show fmemOf _ = f' from rfl, hmapeq x]; exact hmapped x h1 h2
+      heap := hheap.step fun b blk hb hal => by
+        change m'.blocks b = some blk at hb
+        cases hm : m.blocks b with
+        | none =>
+          obtain ⟨-, -, hown, -⟩ := hN b blk hb hm
+          exact .inr ⟨by rw [hown]; nofun, fun y hy => hnew b blk y hb hm hy⟩
+        | some blk₀ =>
+          have := hold b blk₀ hm
+          rw [hb] at this; cases this
+          exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm])⟩ }
 
 /-- **An external call**: the source passes the flat machine's ABI
 values, and its step to the environment is related. -/
@@ -177,10 +187,10 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive)
     (hk : blk.kind = .function none sym) (hpre : (E.contract sym).pre vs m)
     (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
-    ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp) s' ∧
+    ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
       Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m)
         [.extCall sym (fvs.map FVal.abi)] s' := by
-  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped⟩ := hI
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
   obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
   have hfev'' : fa.evalList FL args = some fvs' := hfev'
@@ -213,7 +223,8 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
       own := hown'
       fn := funInv_grow hfun hg
       code := ⟨code_rest hcode, hstkc⟩
-      mapped := hmapped }
+      mapped := hmapped
+      heap := hheap.keeps hk' }
 
 end VerifiedCC.Bridge.CallStep
 

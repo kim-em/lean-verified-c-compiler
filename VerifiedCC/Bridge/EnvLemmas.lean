@@ -177,13 +177,13 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
         · by_cases hbb : b = m.next
           · subst hbb; simp [exposeM] at hb; subst hb
             simp [extTa] at hta; subst hta
-            simp [newBlock, Block.flags]
+            simp [newBlock]
           · simp [exposeM, m₀, alloc_blocks, hbb] at hb
             simp [extTa, hbb] at hta
             exact List.mem_cons_of_mem _ (hH.recorded b blk' x' hb hal hown hta)
         · by_cases hbb : b = m.next
           · subst hbb; simp [exposeM] at hb; subst hb
-            simp [newBlock, Block.flags] at hown
+            simp [newBlock] at hown
           · simp [exposeM, m₀, alloc_blocks, hbb] at hb
             simp [extTa, hbb] at hta
             exact hH.home b blk' x' hb hal ho hown hta i hi

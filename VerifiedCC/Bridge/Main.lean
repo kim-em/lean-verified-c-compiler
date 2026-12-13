@@ -23,9 +23,15 @@ environment's steps (`Bridge/StepWait.lean`).
 The premises besides `Correct`'s own are the open semantic gaps, each a
 place where the flat semantics, as specified, has behaviours the block
 semantics lacks (see their doc comments): `EnvAllocOwnedBad`,
-`IdleAllowed` and `CallInNamesUnambiguous` (`Bridge/Inv.lean`), `TermStep.RetNoneVoid`
-(`Bridge/StepTerm.lean`). The facts of the block semantics the step
-cases use are proved: `RetTyped.retDstTyped`, `LiveOwner.liveNotEnv`.
+`IdleAllowed` and `CallInNamesUnambiguous` (`Bridge/Inv.lean`). The facts
+of the block semantics the step cases use are proved:
+`RetTyped.retDstTyped`, `LiveOwner.liveNotEnv`. (A `ret none` of a
+function with a result type, once a gap `RetNoneVoid`, is now matched:
+the flat machine returns any bits there, as the source's `.void`.)
+
+`Correct`'s own premise `FreshAllocs'` holds of linearised units
+(`Linearise.freshAllocs`, `Proof/Linearise/Fresh.lean`); it is discharged
+where the passes are composed.
 
 Owner: lane C.
 -/
@@ -53,10 +59,10 @@ theorem funcNamesUnique_of {gs : List Cfg.Unit} (hs : FuncSymsUnique gs) (ha : C
 
 /-- **The memory bridge**, given the open semantic gaps. -/
 theorem correct {gs : List Cfg.Unit} {E : EnvSpec} (hgap : ∀ FL, EnvAllocOwnedBad gs FL)
-    (hidle : IdleAllowed E) (hamb : CallInNamesUnambiguous gs) (hnv : TermStep.RetNoneVoid gs) :
+    (hidle : IdleAllowed E) (hamb : CallInNamesUnambiguous gs) :
     Correct gs E :=
   correct_of_stepSim fun FL _ hwf hok hs hfresh =>
     stepSim_of_cases (waitSim hwf hok (funcNamesUnique_of hs hamb) (hgap FL) hidle LiveOwner.liveNotEnv) (slotSim hwf hok hfresh) opSim
-      (callSim hwf hok) (TermStep.termSim hok hnv (RetTyped.retDstTyped hok))
+      (callSim hwf hok) (TermStep.termSim hok (RetTyped.retDstTyped hok))
 
 end VerifiedCC.Bridge

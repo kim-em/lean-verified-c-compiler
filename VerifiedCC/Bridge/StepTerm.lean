@@ -13,9 +13,13 @@ matched by the source taking the same edge (or silently going wrong when
 an argument or the condition does not evaluate); a return by the
 source's return, its frees leaving the flat frame bytes free to change
 (`ret_free`), and, to the environment, the source choosing the flat ABI
-value (`toAbiRet_match`). Two places where the flat machine goes wrong and
-the block semantics does not are stated as premises (`RetNoneVoid`,
-`RetDstTyped`).
+value (`toAbiRet_match`). A `ret none` of a function with a result type
+returns `.void` in the source and any bits of the type in the flat
+machine (`retInternalMissing`, `retOutMissing`), which the temporaries'
+relation allows (`tRel_void`). The flat machine goes wrong at a return
+into a destination of another type, which the source does not; that
+destinations are typed is a premise here (`RetDstTyped`), proved of every
+reachable state in `Bridge/RetTyped.lean`.
 
 Owner: lane C.
 -/
@@ -85,7 +89,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     have hblk : a.fn.block e.target = some blk := by
       show a.fn.blocks.lookup e.target = some blk; rw [← ha.fn]; exact hl
     refine ⟨_, ⟨hblk, vs, hev, hlen, rfl⟩, fun hreach => ?_⟩
-    obtain ⟨-, -, hgeo, hown, hfn, hcode, hmap⟩ := hI
+    obtain ⟨-, -, hgeo, hown, hfn, hcode, hmap, hheap⟩ := hI
     exact {
       reach := hreach
       rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup⟩, hst, hfi⟩
@@ -93,7 +97,8 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
       own := hown
       fn := hfn
       code := ⟨⟨hcode.1.1, e.target, blk, lookup_mem hblk, List.suffix_refl _, rfl⟩, hcode.2⟩
-      mapped := hmap }
+      mapped := hmap
+      heap := hheap }
 
 /-- The edges of the running block's terminator go to blocks of the
 function, with arguments of the parameters' types. -/
@@ -212,16 +217,6 @@ theorem branch_sim (hok : ProgOk gs) {ta : TA} {fa : FAct} {w : Bits} {sg : Bool
 
 /-! ### Returns -/
 
-/-- **Open gap: returning no value from a function with a result type.**
-The block semantics returns `.void` from `ret none` whatever the
-function's result type (the C semantics' value of a function that ends
-without a `return` value, C11 6.9.1p12: undefined only if the caller uses
-it), but the flat machine goes wrong (`FStep.retWrong`: the result must
-have the function's type). `Cfg.Ok` and `ProgOk` do not rule it out, so
-the proof needs that no function with a result type has a `ret none`. -/
-def RetNoneVoid (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → blk.term = .ret none → fn.sig.ret = none
-
 /-- **Open gap: an internal call's destination has the callee's result
 type.** The flat machine goes wrong at a return whose value does not fit
 the caller's destination (`FStep.retWrong`, via `setDst`); the block
@@ -284,12 +279,12 @@ theorem setDst_fields (a : Cfg.Act) (dst : Option ATemp) (v : Val) :
 theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
     {dst : Option ATemp} {res : Option FVal} {val : Val} {temps : FTemps}
     (hset : setDst fa.temps dst res = some temps)
-    (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
-    ActRel FL ta m (a.setDst dst val) { fa with temps } := by
+    (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) (H : Heap) :
+    ActRel FL ta m (a.setDst dst val) { fa with temps, heap := H } := by
   cases dst with
   | none =>
     have : fa.temps = temps := by simpa [setDst] using hset
-    subst this; exact h
+    subst this; exact ⟨h.unit, h.fn, h.frame, h.temps, h.slots, h.live, h.liveNodup⟩
   | some x =>
     obtain ⟨t, x⟩ := x
     rcases hres with rfl | ⟨t', y, rfl, hr⟩
@@ -335,131 +330,205 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
       | int w s => exact ⟨m, @Cfg.ToAbiRet.missing m (.int w s) y, hI, Grow.refl m⟩
       | ptr => exact ⟨m, @Cfg.ToAbiRet.missing m .ptr y, hI, Grow.refl m⟩
 
-theorem ret_sim (hok : ProgOk gs) (hnv : RetNoneVoid gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}
+theorem heapInv_freeAll {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (bs : List BlockId) :
+    HeapInv gs FL ta (m.freeAll bs) H :=
+  h.step fun _ blk' hb hal => .inl ⟨blk', (freeAll_alive hb hal).2, hal, rfl, rfl, rfl, rfl⟩
+
+/-- A missing return value is `.void`, which every flat word represents. -/
+theorem tRel_void {ta : TA} {m : Mem} (t : Sty) (x : BitVec t.width) : TRel ta m t .void x :=
+  ⟨trivial, fun _ h => (by cases h), fun _ h => (by cases h)⟩
+
+/-- A return into a caller of the units, given how the source's value and
+the flat one are related. -/
+theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {dst : Option ATemp}
+    {rest : List Inst} {term : Term} {fstk : List FFrame} {f f' : FMem} {s : Cfg.State} {res : Option FVal}
+    {temps : FTemps} (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) (.internal c dst rest term :: fstk) f) s)
+    (hfm : FrameMem fa.sp fa.base f f') (hset : setDst c.temps dst res = some temps)
+    (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
+      res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
+    StepGoal gs E FL m₀ s none (.run { c with temps, heap := fa.heap } rest term fstk f') := by
+  obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m) :=
+    fun h => silentBad_one (Step.retUB (R := instrSem) h) trivial
+  cases hsk with
+  | @internal _ _ _ a' _ stk' _ hac hsk' =>
+    cases hv : retVal instrSem gs a r with
+    | none => exact .inl (bad hv)
+    | some val =>
+      by_cases hind : val.Indet
+      · exact .inl (silentBad_one (Step.retIndetUB (R := instrSem) hv hind) trivial)
+      · have hs : (Cfg.lts gs E).step (.run [] (.ret r) a (.internal dst rest term a' :: stk') m) none
+            (.run rest term (a'.setDst dst val) stk' (m.freeAll a.live)) := Step.retInternal (R := instrSem) hv hind
+        obtain ⟨hgf, hgn⟩ := hI.geo
+        obtain ⟨hM', hsr', hsk₁, hfi', hown', hfn', -⟩ :=
+          ret_free hM hsr ha (.internal hac hsk') hfi hI.own hI.fn hgf hgn hfm
+        cases hsk₁ with
+        | internal hac' hsk'' =>
+          have hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta (m.freeAll a.live) t val y := by
+            obtain ⟨-, hext⟩ := MemInv.freeAll (f := f) a.live hM (fun b hb => by
+              obtain ⟨_, _, blk, -, -, h3, h4, -⟩ := ha.live b hb; exact ⟨blk, h3, h4⟩) ha.liveNodup
+            rcases hval a _ m rfl val hv with h | ⟨t, y, h, hr⟩
+            · exact .inl h
+            · exact .inr ⟨t, y, h, hr.ext hext⟩
+          obtain ⟨hu, hfnq, hl⟩ := setDst_fields a' dst val
+          obtain ⟨hgc, hgn'⟩ := hgn
+          refine .inr ⟨_, .inr (.inr ⟨ta, {
+            reach := reach_step hI.reach hs
+            rel := ⟨rfl, rfl, hM', hsr', actRel_setDst hac' hset hres _, hsk'', hfi'⟩
+            geo := ⟨⟨hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
+            own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _); rw [hl]; exact hown'
+            fn := hfn'
+            code := by
+              obtain ⟨-, hc, hc'⟩ := hI.code
+              exact ⟨by rw [hu, hfnq]; exact hc, hc'⟩
+            mapped := StackMapped.frameMem hI.mapped hfm
+            heap := heapInv_freeAll hI.heap a.live }⟩), plus_one hs⟩
+
+/-- A return to the environment, given how the source's value and the
+flat one are related. -/
+theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame} {f f' : FMem}
+    {s : Cfg.State} {res : Option FVal}
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s) (hni : NotInternal fstk)
+    (hty : res.map (·.1) = fa.fn.sig.ret) (hfm : FrameMem fa.sp fa.base f f')
+    (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
+      res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
+    StepGoal gs E FL m₀ s (some (.retOut (res.map FVal.abi))) (.wait fstk f' fa.callerSp fa.heap) := by
+  obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m) :=
+    fun h => silentBad_one (Step.retUB (R := instrSem) h) trivial
+  have hni' : ∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk' := by
+    intro dst body term a' stk' he
+    subst he
+    cases hsk with
+    | internal _ _ => exact hni _ _ _ _ _ rfl
+  cases hv : retVal instrSem gs a r with
+  | none => exact .inl (bad hv)
+  | some val =>
+    by_cases hex : ∃ m₁ x, ToAbiRet m a.fn.sig.ret val m₁ x
+    · obtain ⟨m₁', x', hab⟩ := hex
+      have hres := hval a stk m rfl val hv
+      obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := toAbiRet_match hM hab (by rw [hty, ha.fn]) hres
+      have hk₁ := Keeps.ofGrow hg₁
+      have he₁ := hg₁.memExt ta
+      obtain ⟨hgf, hgn⟩ := hI.geo
+      obtain ⟨hM₂, hsr₂, hsk₂, hfi₂, hown₂, hfn₂, -⟩ :=
+        ret_free hM₁ (hsr.ext he₁) (ha.keeps he₁ hk₁) (hsk.keeps he₁ hk₁) (hfi.keeps hk₁)
+          (StackOwn.keeps hI.own hk₁) (FunInv.keeps hI.fn hk₁) hgf hgn hfm
+      obtain ⟨m₃, hexp, hM₃, hg₃⟩ := MemInv.exposeClosure_exists [val] hM₂
+      have hk₃ := Keeps.ofGrow hg₃
+      have he₃ := hg₃.memExt ta
+      have hs : (Cfg.lts gs E).step (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi)))
+          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi))) m₃) :=
+        Step.retOut (R := instrSem) hni' hv hab₁ hexp
+      refine .inr ⟨_, .inr (.inr ⟨ta, {
+        reach := reach_step hI.reach hs
+        rel := ⟨hM₃, hsr₂.ext he₃, StackRel.recordEv (hsk₂.keeps he₃ hk₃) _, hfi₂.keeps hk₃⟩
+        geo := ⟨hgf.hi, hgn⟩
+        own := by
+          show StackOwn _ _ _ (stkLive _); rw [stkLive_recordEv]; exact StackOwn.keeps hown₂ hk₃
+        fn := FunInv.keeps hfn₂ hk₃
+        code := StkCode.recordEv hI.code.2 _
+        mapped := StackMapped.frameMem hI.mapped hfm
+        heap := (heapInv_freeAll (hI.heap.keeps hk₁) a.live).keeps hk₃ }⟩), plus_one hs⟩
+    · exact .inl (silentBad_one (Step.retOutUB (R := instrSem) hni' hv hex) trivial)
+
+theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}
     {r : Option AExpr} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {l : Option Event} {t' : FState}
     (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s) (hst : FStep gs FL (.run fa [] (.ret r) fstk f) l t') :
     StepGoal gs E FL m₀ s l t' := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
   have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m) :=
     fun h => silentBad_one (Step.retUB (R := instrSem) h) trivial
+  have hvoid : ∀ (t : Sty) (x : BitVec t.width) a₁ stk₁ m₁, Cfg.State.run [] (.ret none) a stk m = .run [] (.ret none) a₁ stk₁ m₁ →
+      ∀ val, retVal instrSem gs a₁ none = some val →
+        (some (⟨t, x⟩ : FVal)) = none ∨ ∃ t' y, (some (⟨t, x⟩ : FVal)) = some ⟨t', y⟩ ∧ TRel ta m₁ t' val y := by
+    intro t x a₁ stk₁ m₁ _ val hv
+    have : some Val.void = some val := hv
+    cases this
+    exact .inr ⟨t, x, rfl, tRel_void t x⟩
   cases hst with
-  | @retInternal _ _ res _ _ f' c dst rest term temps hf hty hfm hset =>
-    cases hsk with
-    | @internal _ _ _ a' _ stk' _ hac hsk' =>
-      cases hv : retVal instrSem gs a r with
-      | none => exact .inl (bad hv)
-      | some val =>
-        by_cases hind : val.Indet
-        · exact .inl (silentBad_one (Step.retIndetUB (R := instrSem) hv hind) trivial)
-        · have hs : (Cfg.lts gs E).step (.run [] (.ret r) a (.internal dst rest term a' :: stk') m) none
-              (.run rest term (a'.setDst dst val) stk' (m.freeAll a.live)) := Step.retInternal (R := instrSem) hv hind
-          obtain ⟨hgf, hgn⟩ := hI.geo
-          obtain ⟨hM', hsr', hsk₁, hfi', hown', hfn', -⟩ :=
-            ret_free hM hsr ha (.internal hac hsk') hfi hI.own hI.fn hgf hgn hfm
-          cases hsk₁ with
-          | internal hac' hsk'' =>
-            have hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta (m.freeAll a.live) t val y := by
-              obtain ⟨-, hext⟩ := MemInv.freeAll (f := f) a.live hM (fun b hb => by
-                obtain ⟨_, _, blk, -, -, h3, h4, -⟩ := ha.live b hb; exact ⟨blk, h3, h4⟩) ha.liveNodup
-              rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
-              · exact .inl h
-              · exact .inr ⟨t, y, h, hr.ext hext⟩
-            obtain ⟨hu, hfnq, hl⟩ := setDst_fields a' dst val
-            obtain ⟨hgc, hgn'⟩ := hgn
-            refine .inr ⟨_, .inr (.inr ⟨ta, {
-              reach := reach_step hI.reach hs
-              rel := ⟨rfl, rfl, hM', hsr', actRel_setDst hac' hset hres, hsk'', hfi'⟩
-              geo := ⟨⟨hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
-              own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _); rw [hl]; exact hown'
-              fn := hfn'
-              code := by
-                obtain ⟨-, hc, hc'⟩ := hI.code
-                exact ⟨by rw [hu, hfnq]; exact hc, hc'⟩
-              mapped := StackMapped.frameMem hI.mapped hfm }⟩), plus_one hs⟩
-  | @retOut _ _ res _ _ f' hni hf hty hfm =>
-    have hni' : ∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk' := by
-      intro dst body term a' stk' he
-      subst he
-      cases hsk with
-      | internal _ _ => exact hni _ _ _ _ _ rfl
-    cases hv : retVal instrSem gs a r with
-    | none => exact .inl (bad hv)
-    | some val =>
-      by_cases hex : ∃ m₁ x, ToAbiRet m a.fn.sig.ret val m₁ x
-      · obtain ⟨m₁', x', hab⟩ := hex
-        have hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y := by
-          rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
-          · exact .inl h
-          · exact .inr ⟨t, y, h, hr⟩
-        obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := toAbiRet_match hM hab (by rw [hty, ha.fn]) hres
-        have hk₁ := Keeps.ofGrow hg₁
-        have he₁ := hg₁.memExt ta
-        obtain ⟨hgf, hgn⟩ := hI.geo
-        obtain ⟨hM₂, hsr₂, hsk₂, hfi₂, hown₂, hfn₂, -⟩ :=
-          ret_free hM₁ (hsr.ext he₁) (ha.keeps he₁ hk₁) (hsk.keeps he₁ hk₁) (hfi.keeps hk₁)
-            (StackOwn.keeps hI.own hk₁) (FunInv.keeps hI.fn hk₁) hgf hgn hfm
-        obtain ⟨m₃, hexp, hM₃, hg₃⟩ := MemInv.exposeClosure_exists [val] hM₂
-        have hk₃ := Keeps.ofGrow hg₃
-        have he₃ := hg₃.memExt ta
-        have hs : (Cfg.lts gs E).step (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi)))
-            (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi))) m₃) :=
-          Step.retOut (R := instrSem) hni' hv hab₁ hexp
-        refine .inr ⟨_, .inr (.inr ⟨ta, {
-          reach := reach_step hI.reach hs
-          rel := ⟨hM₃, hsr₂.ext he₃, StackRel.recordEv (hsk₂.keeps he₃ hk₃) _, hfi₂.keeps hk₃⟩
-          geo := ⟨hgf.hi, hgn⟩
-          own := by
-            show StackOwn _ _ _ (stkLive _); rw [stkLive_recordEv]; exact StackOwn.keeps hown₂ hk₃
-          fn := FunInv.keeps hfn₂ hk₃
-          code := StkCode.recordEv hI.code.2 _
-          mapped := StackMapped.frameMem hI.mapped hfm }⟩), plus_one hs⟩
-      · exact .inl (silentBad_one (Step.retOutUB (R := instrSem) hni' hv hex) trivial)
-  | retWrong hw =>
+  | retInternal hf hty hfm hset =>
+    exact retInternal_goal hI hfm hset fun a₁ stk₁ m₁ he val hv => by
+      cases he
+      rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
+      · exact .inl h
+      · exact .inr ⟨t, y, h, hr⟩
+  | retInternalMissing _ hfm hset => exact retInternal_goal hI hfm hset (hvoid _ _)
+  | retOut hni hf hty hfm =>
+    exact retOut_goal hI hni hty hfm fun a₁ stk₁ m₁ he val hv => by
+      cases he
+      rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
+      · exact .inl h
+      · exact .inr ⟨t, y, h, hr⟩
+  | @retOutMissing _ t x _ _ f' hni hret hfm =>
+    exact retOut_goal (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm (hvoid _ _)
+  | retWrong hw hm =>
     cases hv : retVal instrSem gs a r with
     | none => exact .inl (bad hv)
     | some val =>
       exfalso
-      apply hw
       obtain ⟨res, hf, hn, hsm⟩ := ret_some ha hsr hv
       obtain ⟨⟨hu, l, blk, hmem, -, hterm⟩, -⟩ := hI.code
-      have hret : res.map (·.1) = a.fn.sig.ret := by
-        cases r with
-        | none => rw [hn rfl]; exact (hnv _ _ hu l blk hmem hterm.symm).symm
-        | some e =>
-          obtain ⟨t, e⟩ := e
-          obtain ⟨y, hy⟩ := hsm t e rfl
+      -- A destination of the caller has the callee's result type.
+      have hdst : ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
+          ∀ x, dst = some x → some x.1 = a.fn.sig.ret := by
+        intro c dst rest term stk' he x hx
+        subst he
+        cases hsk with
+        | @internal _ _ _ a' _ stk'' _ _ _ =>
+          obtain ⟨tr, htr⟩ := hI.reach
+          exact hdt _ _ _ _ _ _ _ _ _ htr x hx
+      cases r with
+      | none =>
+        cases hret : a.fn.sig.ret with
+        | none =>
+          apply hw
+          refine ⟨none, rfl, by rw [ha.fn, hret]; rfl, ?_⟩
+          intro c dst rest term stk' he
+          cases dst with
+          | none => rfl
+          | some x =>
+            have := hdst c (some x) rest term stk' he x rfl
+            rw [hret] at this; cases this
+        | some t =>
+          apply hm
+          refine ⟨t, 0, rfl, by rw [ha.fn]; exact hret, ?_⟩
+          intro c dst rest term stk' he
+          cases dst with
+          | none => rfl
+          | some x =>
+            have hx := hdst c (some x) rest term stk' he x rfl
+            rw [hret] at hx
+            obtain ⟨tx, x⟩ := x
+            cases hx
+            simp [setDst]
+      | some e =>
+        apply hw
+        obtain ⟨t, e⟩ := e
+        obtain ⟨y, hy⟩ := hsm t e rfl
+        have hret : res.map (·.1) = a.fn.sig.ret := by
           have := hok.rets _ _ hu l blk hmem
           rw [← hterm] at this
           rw [hy]; exact this
-      refine ⟨res, hf, by rw [hret, ha.fn], ?_⟩
-      intro c dst rest term stk' he
-      subst he
-      cases hsk with
-      | @internal _ _ _ a' _ stk'' _ _ _ =>
+        refine ⟨res, hf, by rw [hret, ha.fn], ?_⟩
+        intro c dst rest term stk' he
         cases dst with
         | none => rfl
         | some x =>
-          obtain ⟨tr, htr⟩ := hI.reach
-          have hx := hdt _ _ _ _ _ _ _ _ _ htr x rfl
+          have hx := hdst c (some x) rest term stk' he x rfl
           obtain ⟨tx, x⟩ := x
-          cases r with
-          | none => rw [← hx] at hret; rw [hn rfl] at hret; cases hret
-          | some e =>
-            obtain ⟨t, e⟩ := e
-            obtain ⟨y, hy⟩ := hsm t e rfl
-            rw [hy] at hret ⊢
-            rw [← hx] at hret
-            cases hret
-            simp [setDst]
+          rw [hy] at hret ⊢
+          rw [← hx] at hret
+          cases hret
+          simp [setDst]
 
 /-- **Terminators**: the simulation of the flat machine's jumps, branches
-and returns, given the two open gaps of returns (`RetNoneVoid`,
-`RetDstTyped`). -/
-theorem termSim (hok : ProgOk gs) (hnv : RetNoneVoid gs) (hdt : RetDstTyped gs E m₀) : TermSim gs E FL m₀ := by
+and returns, given `RetDstTyped` (proved in `Bridge/RetTyped.lean`). -/
+theorem termSim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) : TermSim gs E FL m₀ := by
   intro ta fa term fstk f s l t' hI hst
   cases term with
   | jump e => exact jump_sim hok hI hst
   | branch c et ef => exact branch_sim hok hI hst
-  | ret r => exact ret_sim hok hnv hdt hI hst
+  | ret r => exact ret_sim hok hdt hI hst
 
 end VerifiedCC.Bridge.TermStep
