@@ -1,0 +1,230 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SimEnv
+
+/-!
+# Calls in, and the prologue's fault
+
+* **`pfault`** (`emitSim_pfault`): at the label of a function whose frame
+  does not fit above the stack's bottom (`PFault`), the prologue's probes
+  (`grow`: `sub rsp, k; cmp byte [rsp], 0`, steps of at most
+  `guardSize`) read mapped stack bytes until one lands in the guard, which
+  is at least `guardSize` bytes (`GuardBig`, a hypothesis: lane G3 adds it
+  to the loader assumption), and faults there: every path of the open
+  process reaches its permitted `fault`.
+-/
+
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+  VerifiedCC.Compile
+
+/-- The guard is at least `guardSize` (4096) bytes: a probe at most
+`guardSize` bytes below a stack byte lands in the stack or the guard (a
+hypothesis: lane G3 adds it to the statement or the loader). -/
+def GuardBig (E : ECtx) : Prop := E.I.base.guardLo + 4096 ≤ E.I.base.stackLo
+
+/-! ## Runs that fault -/
+
+variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
+
+/-- A run of the open process all of whose paths fault is a big step of
+a faulted source. -/
+theorem evI_fault_of_oreach {E : ECtx} :
+    ∀ {n : Nat} {t : MachineState}, OReach E.I ctl h (fun _ => False) n t →
+      EvI E.tgt E.src (Match E) .fault (.run t ctl h)
+  | _, _, .done hq => hq.elim
+  | _, t, .step (n := n) h₁ h₂ h₃ => by
+    refine EvI.mk (fun hf => by simp [ECtx.tgt, Open.lts] at hf) (fun _ => .inl ?_) (fun l t' hs => ?_)
+    · obtain ⟨t', ht'⟩ := h₃; exact ⟨none, t', ht'⟩
+    · obtain ⟨rfl, ht'⟩ := h₁ l t' hs
+      rcases ht' with rfl | ⟨s', rfl⟩
+      · exact .inr ⟨rfl, .inl trivial⟩
+      · exact .inr ⟨rfl, .inr (evI_fault_of_oreach (h₂ s' hs))⟩
+
+/-- The first directive of placed runnable code, an instruction. -/
+theorem oreach_head {Q : MachineState → Prop} {n j : Nat} {c : Kraken.Sized Directive}
+    {cs : List (Kraken.Sized Directive)} {s : MachineState} {F : Fault → Prop} {i : _root_.Instr}
+    (hG : ExeGood I.base) (hP : PlacedAt I.base j (c :: cs)) (hR : ORunnable I ctl j (c :: cs))
+    (hi : c.directive = .instr i) (hpc : s.pc = I.base.exe.addrOf j)
+    (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
+    (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
+      WpF I.base s.data.dmem F (OReach I ctl h Q n)
+        (Directive.interp c.directive s.data ⟨s.pc, I.base.exe.addrOf (j + 1)⟩
+          (fun d => .done ⟨d, I.base.exe.addrOf (j + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
+    OReach I ctl h Q (n + 1) s := by
+  obtain ⟨hc, -⟩ := hP.cons
+  obtain ⟨hk, -⟩ := hR.cons
+  rcases hk with ⟨i', hi', hk⟩ | hz
+  · rw [hi] at hi'; cases hi'
+    exact OReach.instr hG hk hpc hF (by rw [← hi]; exact hw)
+  · exact absurd hz (Nat.pos_iff_ne_zero.mp (hG.instrSized c (List.mem_of_getElem? hc) i hi))
+
+section probe
+variable [Kraken.Labels] [SymbolResolver] {J : X64.Image} {F : Fault → Prop} {Q : MachineState → Prop}
+  {s : MachineData} {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+/-- `sub rsp, n` (any resolver). -/
+theorem wp_subRsp' {n : Nat} (hp : J.canExec p)
+    (hn : ∀ d, RegRes s (s.regs.set64 .rsp (s.regs.get64 .rsp - BitVec.ofNat 64 n)) d → WpF J s.dmem F Q (next d)) :
+    WpF J s.dmem F Q (Directive.interp (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set, Reg.interp, ConstExpr.interp!]
+  refine ⟨hp, hn _ ?_⟩
+  simp [RegRes, MachineData.setReg, Reg64s.set, Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take]
+
+/-- The stack probe `cmp byte [rsp], 0` (any resolver): flags only. -/
+theorem wp_probe' {bs : List (BitVec 8)} (hp : J.canExec p)
+    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = some bs)
+    (hn : ∀ st, WpF J s.dmem F Q (next { s with status := st })) :
+    WpF J s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
+  refine ⟨hp, ?_⟩
+  rw [addr_eq _ _, addr_ofNat]
+  refine (wp_read _ _ ?_ _).mpr ?_
+  · exact (readBytes_ofNat hr (by decide)).symm ▸ rfl
+  simp only [Width.bytes, Nat.add_zero, loadInt_some hr]
+  exact hn _
+
+theorem wp_probe_none' (hp : J.canExec p)
+    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = none)
+    (htop : byte s.dmem (2 ^ 64 - 1) = none)
+    (hf : F (.noRead (accSpan (s.regs.get64 .rsp) 1))) :
+    WpF J s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
+  refine ⟨hp, ?_⟩
+  rw [addr_eq _ _, addr_ofNat]
+  simp only [Nat.add_zero, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  exact wp_read_none _ _ hr htop hf _
+
+end probe
+
+theorem atReg_rsp0 : atReg .rsp 0 = Ad .rsp 0 := by simpa using atReg_eq .rsp 0
+
+theorem stackInstr_probe : StackInstr (.regular .W64 .W8 (.cmp (.mem (atReg .rsp 0)) (.imm (.int64 0))) false) := by
+  rw [atReg_rsp0]
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, OnStack, Ad, Operand.addrs,
+    RegOrMem.addrs]
+
+/-- **One step of the stack probe** `sub rsp, k; cmp byte [rsp], 0` from
+`rsp = r` in the stack, `0 < k ≤ guardSize`: the probe faults in the guard
+when `r - k` is below the stack, and otherwise the run continues from the
+next directive with `rsp = r - k` and memory unchanged. -/
+theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : MachineState}
+    (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base.stackLo)
+    (hP : PlacedAt I.base j (sized (growStep k) ++ rest)) (hR : ORunnable I ctl j (sized (growStep k) ++ rest))
+    (hpc : s.pc = I.base.exe.addrOf j) (hsh : MemShape I s.data.dmem)
+    (hk0 : 0 < k) (hk : k ≤ 4096)
+    (hlo : I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat) (htop : (s.data.regs.get64 .rsp).toNat < I.base.top)
+    (hcont : I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat - k → ∀ s' : MachineState,
+      s'.pc = I.base.exe.addrOf (j + 2) → (s'.data.regs.get64 .rsp).toNat = (s.data.regs.get64 .rsp).toNat - k →
+      s'.data.dmem = s.data.dmem → OReach I ctl h (fun _ => False) M s') :
+    OReach I ctl h (fun _ => False) (M + 2) s := by
+  letI := I.base.exe.labels; letI := I.base.exe.resolver
+  have hsz : sized (growStep k) ++ rest =
+      ⟨i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k)))), dirSize (i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k)))))⟩ ::
+      ⟨i64 (w := .W8) (.cmp (.mem (atReg .rsp 0)) (.imm (.int64 0))), dirSize (i64 (w := .W8) (.cmp (.mem (atReg .rsp 0)) (.imm (.int64 0))))⟩ ::
+      rest := rfl
+  rw [hsz] at hP hR
+  obtain ⟨hc0, hP1⟩ := hP.cons
+  obtain ⟨hk0', hR1⟩ := hR.cons
+  have hex0 : I.base.canExec ⟨I.base.exe.addrOf j, I.base.exe.addrOf (j + 1)⟩ := by
+    rcases hk0' with ⟨i, hi, hk⟩ | hz
+    · exact hk.at_.exec
+    · exact absurd hz (Nat.pos_iff_ne_zero.mp (hG.instrSized _ (List.mem_of_getElem? hc0) _ rfl))
+  have hr4 : 4096 ≤ (s.data.regs.get64 .rsp).toNat := by omega
+  refine oreach_head (F := fun _ => False) hG (by rw [← hsz]; rw [hsz]; exact hP) (by exact hR) rfl hpc
+    (fun f hf => hf.elim) ?_
+  rw [hpc]
+  refine wp_subRsp' hex0 fun d hd => ?_
+  obtain ⟨hdr, hdm, hdf⟩ := hd
+  simp only [WpF]
+  -- the probe
+  have hrsp : (d.regs.get64 .rsp).toNat = (s.data.regs.get64 .rsp).toNat - k := by
+    rw [hdr, get64_set64_same, BitVec.toNat_sub_of_le (by
+      rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega),
+      BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  obtain ⟨hc1, hP2⟩ := hP1.cons
+  obtain ⟨hk1', hR2⟩ := hR1.cons
+  have hex1 : I.base.canExec ⟨I.base.exe.addrOf (j + 1), I.base.exe.addrOf (j + 1 + 1)⟩ := by
+    rcases hk1' with ⟨i, hi, hk⟩ | hz
+    · exact hk.at_.exec
+    · exact absurd hz (Nat.pos_iff_ne_zero.mp (hG.instrSized _ (List.mem_of_getElem? hc1) _ rfl))
+  by_cases hin : I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat - k
+  · -- mapped: the run continues
+    have hmapd : (byte d.dmem (d.regs.get64 .rsp).toNat).isSome := by
+      rw [hdm, hrsp]; exact hsh.2.1 _ (by omega) (by omega)
+    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp
+      (readBytes_isSome (m := byte d.dmem) (a := (d.regs.get64 .rsp).toNat) (n := 1) fun i hi => by
+        rw [show i = 0 by omega, Nat.add_zero]; exact hmapd)
+    refine oreach_head (F := fun _ => False) (n := M) hG hP1 hR1 rfl rfl (fun f hf => hf.elim) ?_
+    simp only []
+    rw [atReg_rsp0]
+    refine wp_probe' hex1 hbs fun st => ?_
+    simp only [WpF]
+    exact hcont hin _ (by simp) (by simpa using hrsp) (by simpa using hdm)
+  · -- in the guard: the probe faults
+    have hnone : byte d.dmem (d.regs.get64 .rsp).toNat = none := by
+      rw [hdm, hrsp]; exact hsh.1 _ (by omega) (by omega)
+    have hrb : readBytes (byte d.dmem) (d.regs.get64 .rsp).toNat 1 = none := by
+      simp [readBytes, hnone]
+    refine (oreach_head (n := M) (F := fun f => f = .noRead (accSpan (d.regs.get64 .rsp) 1)) hG hP1 hR1 rfl rfl
+      (fun f hf => ⟨?_, stackInstr_probe⟩) ?_).mono (fun _ h => h) (by omega)
+    · subst hf
+      refine ⟨(d.regs.get64 .rsp).toNat, Nat.le_refl _, ?_, hnone, fun b h1 h2 =>
+        absurd (Nat.lt_of_le_of_lt h1 h2) (Nat.lt_irrefl _), by rw [hrsp]; omega, by rw [hrsp]; omega⟩
+      rw [accSpan_upper]
+      have : (d.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
+      omega
+    · simp only []
+      rw [atReg_rsp0]
+      exact wp_probe_none' hex1 hrb (by rw [hdm]; exact hsh.2.2) rfl
+
+theorem sized_growStep_length (k : Nat) : (sized (growStep k)).length = 2 := rfl
+
+/-- **The prologue's growth faults** when the frame does not fit: from
+`rsp = r` in the stack with `r < stackLo + n`, every path of `grow n`
+(then anything) reaches the permitted fault. -/
+theorem grow_fault (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base.stackLo) :
+    ∀ (n j : Nat) (rest : List (Kraken.Sized Directive)) (s : MachineState),
+      PlacedAt I.base j (sized (grow n) ++ rest) → ORunnable I ctl j (sized (grow n) ++ rest) →
+      s.pc = I.base.exe.addrOf j → MemShape I s.data.dmem →
+      I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat → (s.data.regs.get64 .rsp).toNat < I.base.top →
+      (s.data.regs.get64 .rsp).toNat < I.base.stackLo + n →
+      OReach I ctl h (fun _ => False) (grow n).length s
+  | n, j, rest, s, hP, hR, hpc, hsh, hlo, htop, hlt => by
+    rw [grow] at hP hR ⊢
+    split
+    · rename_i hle
+      simp only [hle, dite_true] at hP hR
+      split
+      · omega
+      · rename_i h0
+        simp only [h0, ite_false] at hP hR
+        have := growStep_run (h := h) (M := 0) hG hgb hP hR hpc hsh (by omega) (by unfold guardSize at hle; omega) hlo htop
+          (fun hin => by omega)
+        simpa [growStep] using this
+    · rename_i hle
+      simp only [hle, dite_false] at hP hR
+      rw [sized_append, List.append_assoc] at hP hR
+      have hP2 := hP.append.2
+      have hR2 := hR.append.2
+      rw [sized_growStep_length] at hP2 hR2
+      have := growStep_run (h := h) (M := (grow (n - guardSize)).length) hG hgb hP hR hpc hsh (by unfold guardSize; omega)
+        (by unfold guardSize; omega) hlo htop fun hin s' hpc' hrsp' hdm' =>
+          grow_fault hG hgb (n - guardSize) (j + 2) rest s' hP2 hR2 hpc' (by rw [hdm']; exact hsh)
+            (by rw [hrsp']; unfold guardSize at hin; exact hin) (by rw [hrsp']; omega)
+            (by rw [hrsp']; unfold guardSize at hle ⊢; omega)
+      rw [List.length_append, show (growStep guardSize).length = 2 from rfl]
+      exact this.mono (fun _ h => h) (by omega)
+termination_by n => n
+decreasing_by unfold guardSize at *; omega
+
+end VerifiedCC.Proof.Emit
