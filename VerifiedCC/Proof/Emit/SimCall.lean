@@ -355,6 +355,9 @@ structure ExtIntercepted (E : ECtx) : Prop where
     Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
     E.I.ext sym.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
       E.I.base.addr sym.name = some (Int64.ofBitVec x)
+  /-- No two foreign functions share an address (`Open.Boundary.extInj`). -/
+  extInj : ∀ g g' sig sig' pc, E.I.ext g = some sig → E.I.ext g' = some sig' →
+    E.I.base.addr g = some pc → E.I.base.addr g' = some pc → g = g'
 
 /-- **What the call obligations assume of the link and of `Mx.Ok`** (owed
 by `placed_ctxOf`). -/
@@ -668,5 +671,38 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
     rw [hpc] at hd
     rw [instrs_at hP.good hc hic hz hd hi']
     exact .inr (by show (accSpan _ 8).lower.val = _; rw [accSpan_lower]; rfl)
+
+/-- **At a foreign function's address**: the boundary's call out, the
+source's external call. -/
+theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : MachineState}
+    {ctl : List Open.Ctl} {h : Open.Heap} {g : _root_.Label} {sig : Open.AbiSig} {ra : BitVec 64}
+    {s₀ s' : Mx.State}
+    (hg : E.I.ext g = some sig) (hlen : sig.args.length ≤ 6) (haddr : E.I.base.addr g = some t.pc)
+    (halign : (t.data.regs.rsp.toNat + 8) % 16 = 0) (hdf : t.data.df = false)
+    (hra : load64 t.data.dmem t.data.regs.rsp.toNat = some ra)
+    (hlo : E.I.base.stackLo ≤ t.data.regs.rsp.toNat) (hhi : t.data.regs.rsp.toNat + 8 ≤ E.I.base.top)
+    (henv : EnvForeign E.I ctl)
+    (hsrc : Plus E.src s₀ [.extCall g (Open.argVals sig.args t.data.regs)] s')
+    (hm : Match E (.wait t (.ext g (Saved.of t.data.regs) ra sig.ret :: ctl) h) s') :
+    Ev (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
+  have hint : Open.Intercepted E.I ctl t.pc := .inl ⟨g, sig, hg, haddr⟩
+  refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.extCall hg hlen haddr halign hdf hra hlo hhi⟩,
+    fun l t' hst => ?_⟩
+  cases hst with
+  | exec hn => exact absurd hint hn
+  | guard hn => exact absurd hint hn
+  | hwFault hn => exact absurd hint hn
+  | unimpl hn => exact absurd hint hn
+  | @extCall _ _ _ g' sig' ra' hg' _ ha' _ _ hra' _ _ =>
+    have := hX.extInj g' g sig' sig _ hg' hg ha' haddr
+    subst this
+    rw [hg] at hg'; cases hg'
+    rw [hra] at hra'; cases hra'
+    exact .inl ⟨s', hsrc, hm⟩
+  | @retOut _ sv ra' w ctl' _ hpc _ _ =>
+    exfalso
+    have hfr := henv sv ra' w ctl' rfl
+    apply hRX ra' hfr g sig hg
+    rw [haddr, ← hpc, Int64.ofBitVec_toBitVec]
 
 end VerifiedCC.Proof.Emit
