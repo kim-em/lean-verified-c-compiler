@@ -47,10 +47,12 @@ their declarations, `Open.objsFit`); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
-semantics of the source units exists (`C.openInit`: a startup memory
-`m₀`, `C.InitMem`, with the environment in control and the empty trace,
-or undefined behaviour from startup if a static initialiser is undefined,
-`C.StartupOK`) from which every behaviour of the machine (`Open.lts`, the
+semantics of the source units exists that matches the loaded image
+(`ImageStart`: `C.openInit`, a startup memory `m₀`, `C.InitMem`, with the
+environment in control and the empty trace, or undefined behaviour from
+startup if a static initialiser is undefined, `C.StartupOK`; and `m₀`
+has no block but the symbols', revealed at their link addresses, and the
+foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`, the
 C semantics' events) is permitted by a behaviour of the linked C units
 (`C.openLTS`, whose states carry the trace so far, which the contracts
 see; the target checks no contract and has none) in every environment
@@ -129,6 +131,51 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
   LeanX86Asm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
 
+/-- The label of the symbol `s` of the source units in the link: its name
+for external linkage, `Open.localLabel` of its unit's tag for internal
+linkage (the labels emission gives them, as `ifaceOf`'s entries). -/
+def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
+  match s.unit with
+  | none => some s.name
+  | some u => units[u]?.map fun x => Open.localLabel x.1.unitTag s.name
+
+/-- **A startup memory of the source that matches the loaded image**
+`s₀` of `L` (PR 21's second review): beyond `C.InitMem`,
+* its blocks are the symbols' (`next`): no block of the environment's
+  own static storage (`C.EnvStatic`), so a block the image does not have
+  (one filling the address space, say) is not assumed;
+* a revealed block of a symbol is at the address the link gives the
+  symbol's label (`imageLabel`, `Open.addrNat`);
+* each byte of an object of the environment (an object the units declare
+  and no unit defines) is the loaded byte at its address, as an integer
+  (`C.EnvBytes` allows it).
+
+So a pointer that a foreign component stores in its data at startup (a
+relocated `int *p = &x;`, `x` its private static object) is an integer
+here, of no provenance, and the foreign component's private storage has
+no block: dereferencing such a pointer in our units is undefined in the
+source, and outside the slice-1 guarantee (docs/TRUST.md;
+docs/C-SEMANTICS.md, known restrictions). -/
+def ImageMem (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
+  m.next = (srcOf units).syms.length ∧
+  (∀ b s blk a, (srcOf units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+    ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
+  (∀ b s blk, (srcOf units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+    ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
+      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
+
+/-- **The initial states of the source for the loaded image**: those of
+`C.openInit` (the linked units, the empty trace, the environment in
+control with a startup memory, or undefined behaviour from startup if a
+static initialiser is undefined, `C.StartupOK`) whose startup memory
+matches the image (`ImageMem`). The statements choose their initial
+state among them, and the safe-program corollary asks safety of these
+only, not of startup states unrelated to the image. -/
+def ImageStart (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
+    (c : C.State × List C.Event) : Prop :=
+  (srcOf units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf units) m ∧ ImageMem units L s₀ m ∧
+    ((C.StartupOK (srcOf units) m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf units) m ∧ c.1 = .wrong))
+
 /-- **Theorem 1 (totality), its statement.** For a unit tag the asm
 library accepts (`Opts.TagOk`), every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
@@ -152,7 +199,7 @@ def RefinesStatement : Prop :=
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
-    ∃ c₀, C.openInit (srcOf units) c₀ ∧
+    ∃ c₀, ImageStart units L s₀ c₀ ∧
       Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) c₀
 
 /-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
@@ -167,13 +214,13 @@ def NoStuckStatement : Prop :=
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    ∃ c₀, C.openInit (srcOf units) c₀ ∧
+    ∃ c₀, ImageStart units L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
         ∃ bs, Behaves (C.openLTS (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The safe-program corollary, its statement.** Under the premises of
-Theorem 2, if no source execution from any initial state reaches
-undefined behaviour (`Sem.Safe`), every machine behaviour is a source
+Theorem 2, if no source execution from any initial state matching the
+loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is a source
 behaviour, or extends a trace prefix after which the environment broke
 its contract, or is a stack-exhaustion fault after a source trace
 prefix. -/
@@ -182,8 +229,8 @@ def SafeStatement : Prop :=
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
-    (∀ c₀, C.openInit (srcOf units) c₀ → Safe (C.openLTS (srcOf units) E) c₀) →
-    ∃ c₀, C.openInit (srcOf units) c₀ ∧
+    (∀ c₀, ImageStart units L s₀ c₀ → Safe (C.openLTS (srcOf units) E) c₀) →
+    ∃ c₀, ImageStart units L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
         ∃ bs, Behaves (C.openLTS (srcOf units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)

@@ -260,6 +260,22 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, .inr ⟨h, rfl⟩⟩
 
+/-- As `openInit_of_initMem`, for a startup memory matching the image
+(`ImageStart`). -/
+theorem imageStart_of_initMem {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
+    {m₀ : C.Mem} (hwf : (srcOf units).WF) (hm₀ : C.InitMem (srcOf units) m₀) (hi : ImageMem units L s₀ m₀) :
+    (C.StartupOK (srcOf units) m₀ ∧ ImageStart units L s₀ (.wait [] m₀, [])) ∨
+      (¬ C.StartupOK (srcOf units) m₀ ∧ ImageStart units L s₀ (.wrong, [])) := by
+  by_cases h : C.StartupOK (srcOf units) m₀
+  · exact .inl ⟨h, hwf, rfl, m₀, hm₀, hi, .inl ⟨h, rfl⟩⟩
+  · exact .inr ⟨h, hwf, rfl, m₀, hm₀, hi, .inr ⟨h, rfl⟩⟩
+
+/-- An initial state matching the image is an initial state. -/
+theorem ImageStart.openInit {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
+    {c : C.State × List C.Event} (h : ImageStart units L s₀ c) : C.openInit (srcOf units) c :=
+  let ⟨hwf, hl, m, hm, _, hc⟩ := h
+  ⟨hwf, hl, m, hm, hc⟩
+
 /-- Each section of each object is placed at a multiple of its alignment
 (`LinkedFrom`'s second half of one base per section). -/
 def BasesAligned (objs : List X64.Obj) (bases : List (List Nat)) : Prop :=
@@ -320,7 +336,7 @@ structure Chain where
     BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ ImageMem units L s₀ m₀ ∧
       (C.StartupOK (srcOf units) m₀ → InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the selected units** (lane A22,
@@ -366,11 +382,11 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
-  obtain ⟨m₀, hm₀, hrel'⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
+  obtain ⟨m₀, hm₀, himg, hrel'⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hI := iface_lower units lcs objs hp hwf
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
-  rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
+  rcases imageStart_of_initMem hwf hm₀ himg with ⟨hok, hinit⟩ | ⟨-, hinit⟩
   · have hrel := hrel' hok
     have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
@@ -438,7 +454,7 @@ theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement
   obtain ⟨c₀, hc₀, hr⟩ := c.refines E units bases foreign envRet L st s₀ hL hwf hld hA
   refine ⟨c₀, hc₀, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
-  exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hc₀ tr (h ▸ hbs)⟩
+  exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hc₀.openInit tr (h ▸ hbs)⟩
 
 /-- A refinement into a safe source permits only source behaviours,
 `envBad` extensions and faults after a source prefix. -/

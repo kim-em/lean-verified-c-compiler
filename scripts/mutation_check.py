@@ -3668,6 +3668,16 @@ MUTATIONS += [
          test=("tests/lean/DriverTests.lean", "unitOfObj_align")),
 ]
 
+# --- PR 21, round 2: the statements' initial states match the loaded image ---
+MUTATIONS += [
+    dict(id="imagemem-envstatic",
+         what="ImageMem: a startup memory with blocks of the environment's own static storage matches the "
+              "image, so the safety premise asks safety of states unrelated to it",
+         file=MAIN_CORR,
+         hunks=[("  m.next = (srcOf units).syms.length ∧\n", "  True ∧\n")],
+         test=("tests/lean/ImageStartTests.lean", "env_static_not_image")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

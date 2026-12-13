@@ -1081,6 +1081,21 @@ justified*):
    stack below the stack pointer. TODO: an area that follows the stack
    pointer (the units' frames only), with the flat machine's `Owned` to
    match.
+7. **A pointer that a foreign component stores in its data at startup**
+   (restricting the guarantee, not the semantics; PR 21's second
+   review). The semantics lets a foreign object's startup bytes hold a
+   whole pointer with its provenance, and the foreign component's
+   private static storage be blocks (`EnvBytes`, `EnvStatic`), but the
+   main theorems choose the source's initial state among those matching
+   the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
+   the symbols', and every byte of a foreign object the loaded byte as
+   an integer. So with a foreign `static int x = 7; int *p = &x;`, a
+   `*p` in our units is undefined in the source the theorems compare
+   with (the integer has no provenance, and `x` has no block), and the
+   guarantee ends there: foreign pointers in foreign data are outside
+   the slice-1 guarantee. Preserving them needs the relocations and the
+   local symbols of the foreign pieces, which the link model does not
+   have (its foreign pieces are opaque).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,

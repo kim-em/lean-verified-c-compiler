@@ -304,6 +304,18 @@ its boundary assumes of the other code in the process:
   the slice, so a used declaration is called, and `Bounds1` bounds the
   call by six arguments. `iface_two_units`, `iface_seven_params`
   (`Target/OpenTests.lean`).
+- **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;
+  PR 21's second review): the statements choose the source's startup
+  memory among those matching the loaded image (the symbols' blocks only,
+  revealed at their labels' link addresses, a foreign object's bytes the
+  loaded bytes as integers), and the safe-program corollary asks safety
+  of these only. Excluded from the guarantee: **a pointer that a foreign
+  component stores in its data at startup** (a relocated `int *p = &x;`
+  of a foreign `static int x`) is an integer there, with no provenance,
+  and the foreign private storage it points to has no block, so a
+  dereference of it in our units is undefined in the source and the
+  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7). Foreign
+  pointers in foreign data are outside the slice-1 guarantee.
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.

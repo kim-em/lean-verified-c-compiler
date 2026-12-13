@@ -1898,3 +1898,15 @@ diverging target (`SemTestsR4.forbidden_idle_immediate_return`). The
 earlier blocks `c-r2-idle-contract`, `lc-idle-free`, `cfg-idle-free`
 (now: idling needs `diverge`) and `c-r4-idle-bad`, `lc-r4-idle-bad`,
 `cfg-r4-idle-bad` (now: `envIdleBad` restored) are rewritten in place.
+
+## PR 21, round 2: the statements' initial states match the loaded image
+
+The statements choose the source's initial state among `Main.ImageStart`
+(`C.openInit` with a startup memory matching the image, `Main.ImageMem`),
+and the safe-program corollary asks safety of those only. The startup
+memory `SemTestsR1.mE`, with a block of the environment's own static
+storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagemem-envstatic` | Main/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
