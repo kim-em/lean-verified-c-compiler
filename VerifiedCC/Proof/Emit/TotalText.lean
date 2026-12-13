@@ -726,4 +726,459 @@ theorem LocalLbl.plain (o : Opts) (x : LocalLbl) : isPlain (x.str o) = true := b
 
 end plain
 
+/-! ## Symbol labels -/
+
+section syms
+open LeanX86Asm.Names
+
+theorem startsWith_iff {s p : String} : s.startsWith p = true ↔ p.toList <+: s.toList :=
+  String.startsWith_string_iff
+
+theorem vcc_tl : "__vcc_".toList = ['_', '_', 'v', 'c', 'c', '_'] := by decide
+theorem dotL_tl : ".L".toList = ['.', 'L'] := by decide
+
+/-- The facts about a label of one of the unit's symbols that the checker's
+tables need. -/
+structure SymFacts (s : String) : Prop where
+  plain : isPlain s = true
+  notReserved : s ∉ LeanX86Asm.Check.reservedNames
+  head : ∃ c cs, s.toList = c :: cs ∧ c ≠ '.'
+  notVcc : ¬ ['_', '_', 'v', 'c', 'c', '_'] <+: s.toList
+
+theorem prefix_of_append_dot : ∀ {p t r : List Char}, '.' ∉ p → p <+: t ++ '.' :: r → p <+: t
+  | [], _, _, _, _ => List.nil_prefix
+  | c :: p, [], r, hp, h => by
+    obtain ⟨u, hu⟩ := h
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at hu
+    exact absurd (hu.1 ▸ List.mem_cons_self) hp
+  | c :: p, d :: t, r, hp, h => by
+    obtain ⟨u, hu⟩ := h
+    simp only [List.cons_append, List.cons.injEq] at hu
+    obtain ⟨rfl, hu⟩ := hu
+    have := prefix_of_append_dot (fun hm => hp (.tail _ hm)) ⟨u, hu⟩
+    exact List.cons_prefix_cons.mpr ⟨rfl, this⟩
+
+theorem symLabel_facts {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) {g : SymRef} (hg : g ∈ unitRefs o m) :
+    SymFacts (symLabel o g) := by
+  obtain ⟨hp, hr, hL, hv, hdot⟩ := hn.plain g hg
+  obtain ⟨htp, hfront, htv⟩ := hn.tag
+  rw [startsWith_iff, dotL_tl] at hL
+  rw [startsWith_iff, vcc_tl] at hv
+  rw [startsWith_iff, vcc_tl] at htv
+  obtain ⟨c, cs, hs, hc, hcs⟩ := isPlain_iff.mp hp
+  have hc' : c ≠ '.' := by
+    rintro rfl
+    simp only [isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hc
+    rcases hc with (h | h) | ⟨-, h⟩
+    · revert h; decide
+    · exact absurd h (by decide)
+    · apply hL; rw [hs]
+      cases cs with
+      | nil => cases h
+      | cons d ds => simp only [List.head?_cons, Option.some.injEq] at h; subst h; exact ⟨ds, rfl⟩
+  unfold symLabel
+  split
+  · obtain ⟨t, ts, ht, htc, hts⟩ := isPlain_iff.mp htp
+    have htl : (o.unitTag ++ "." ++ g.name).toList = t :: (ts ++ '.' :: g.name.toList) := by
+      simp [String.toList_append, ht, dot_toList]
+    have ht' : t ≠ '.' := by
+      rw [String.front_eq, String.front?_eq, ht] at hfront
+      simp only [List.head?_cons, Option.getD_some] at hfront
+      rintro rfl
+      rcases hfront with h | h
+      · revert h; decide
+      · exact absurd h (by decide)
+    refine ⟨?_, ?_, ⟨t, _, htl, ht'⟩, ?_⟩
+    · refine isPlain_of htl ?_ ?_
+      · simp only [isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at htc ⊢
+        rcases htc with h | ⟨h, -⟩
+        · exact .inl h
+        · exact absurd h ht'
+      · simp only [List.forall_mem_append, List.forall_mem_cons]
+        exact ⟨hts, by decide, plain_chars hp⟩
+    · intro h
+      simp only [LeanX86Asm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
+      have := congrArg (fun x => '.' ∈ String.toList x) h
+      simp [String.toList_append, dot_toList] at this
+    · intro h
+      have h1 : ['_', '_', 'v', 'c', 'c', '_'] <+: o.unitTag.toList := by
+        rw [ht]
+        rw [htl] at h
+        exact prefix_of_append_dot (by decide) (by simpa using h)
+      exact htv h1
+  · refine ⟨hp, hr, ⟨c, cs, hs, hc'⟩, hv⟩
+
+end syms
+
+
+/-! ## List facts -/
+
+section lists
+
+theorem nodup_map_on {α β : Type} {f : α → β} : ∀ {l : List α}, (∀ a ∈ l, ∀ b ∈ l, f a = f b → a = b) →
+    l.Nodup → (l.map f).Nodup
+  | [], _, _ => List.nodup_nil
+  | a :: l, hf, hl => by
+    rw [List.nodup_cons] at hl
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨fun hm => ?_, nodup_map_on (fun x hx y hy => hf x (.tail _ hx) y (.tail _ hy)) hl.2⟩
+    obtain ⟨b, hb, he⟩ := List.mem_map.mp hm
+    exact hl.1 (hf b (.tail _ hb) a (.head _) he ▸ hb)
+
+theorem nodup_map_inj {α β : Type} {f : α → β} (hf : ∀ a b, f a = f b → a = b) {l : List α} (hl : l.Nodup) :
+    (l.map f).Nodup :=
+  nodup_map_on (fun a _ b _ => hf a b) hl
+
+theorem nodup_of_map {α β : Type} {f : α → β} : ∀ {l : List α}, (l.map f).Nodup → l.Nodup
+  | [], _ => List.nodup_nil
+  | a :: l, h => by
+    rw [List.map_cons, List.nodup_cons] at h
+    exact List.nodup_cons.mpr ⟨fun hm => h.1 (List.mem_map_of_mem hm), nodup_of_map h.2⟩
+
+theorem map_inj_of_nodup {α β : Type} {f : α → β} : ∀ {l : List α}, (l.map f).Nodup →
+    ∀ a ∈ l, ∀ b ∈ l, f a = f b → a = b
+  | [], _, _, ha, _, _, _ => by cases ha
+  | x :: l, h, a, ha, b, hb, he => by
+    rw [List.map_cons, List.nodup_cons] at h
+    cases ha with
+    | head => cases hb with
+      | head => rfl
+      | tail _ hb => exact absurd (he ▸ List.mem_map_of_mem hb) h.1
+    | tail _ ha => cases hb with
+      | head => exact absurd (he.symm ▸ List.mem_map_of_mem ha) h.1
+      | tail _ hb => exact map_inj_of_nodup h.2 a ha b hb he
+
+theorem nodup_eraseDups {α : Type} [BEq α] [LawfulBEq α] : ∀ (l : List α), l.eraseDups.Nodup
+  | [] => List.nodup_nil
+  | a :: l => by
+    rw [List.eraseDups_cons, List.nodup_cons]
+    refine ⟨fun hm => ?_, nodup_eraseDups _⟩
+    rw [List.mem_eraseDups, List.mem_filter] at hm
+    simp at hm
+  termination_by l => l.length
+  decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
+
+theorem sublist_flatMap {α β : Type} {F G : α → List β} : ∀ {l : List α}, (∀ x ∈ l, List.Sublist (F x) (G x)) →
+    List.Sublist (l.flatMap F) (l.flatMap G)
+  | [], _ => List.Sublist.slnil
+  | x :: l, h => by
+    simp only [List.flatMap_cons]
+    exact (h x (.head _)).append (sublist_flatMap fun y hy => h y (.tail _ hy))
+
+theorem flatMap_cons_perm {α β : Type} (a : α → β) (b : α → List β) : ∀ (l : List α),
+    (l.flatMap fun x => a x :: b x).Perm (l.map a ++ l.flatMap b)
+  | [] => .nil
+  | x :: l => by
+    simp only [List.flatMap_cons, List.map_cons, List.cons_append]
+    refine .cons _ ?_
+    exact ((flatMap_cons_perm a b l).append_left (b x)).trans (by
+      rw [← List.append_assoc, ← List.append_assoc]
+      exact List.perm_append_comm.append_right _)
+
+theorem flatMap_filter_of {α β : Type} (p : α → Bool) (F : α → List β) (h : ∀ x, p x = false → F x = []) :
+    ∀ (l : List α), (l.filter p).flatMap F = l.flatMap F
+  | [] => rfl
+  | x :: l => by
+    cases hp : p x
+    · simp [hp, h x hp, flatMap_filter_of p F h l]
+    · simp [hp, flatMap_filter_of p F h l]
+
+theorem nodup_zipIdx_flatMap {α β : Type} (F : α → Nat → List β) (key : β → Nat) :
+    ∀ (l : List α) (k : Nat), (∀ a ∈ l, ∀ i, (F a i).Nodup) → (∀ a ∈ l, ∀ i, ∀ x ∈ F a i, key x = i) →
+      ((l.zipIdx k).flatMap (fun p => F p.1 p.2)).Nodup ∧
+      ∀ x ∈ (l.zipIdx k).flatMap (fun p => F p.1 p.2), k ≤ key x
+  | [], _, _, _ => ⟨List.nodup_nil, fun _ h => by cases h⟩
+  | a :: l, k, hF, hk => by
+    obtain ⟨ih1, ih2⟩ := nodup_zipIdx_flatMap F key l (k + 1) (fun b hb => hF b (.tail _ hb))
+      (fun b hb => hk b (.tail _ hb))
+    simp only [List.zipIdx_cons, List.flatMap_cons]
+    refine ⟨List.nodup_append.mpr ⟨hF a (.head _) k, ih1, fun x hx y hy he => ?_⟩, fun x hx => ?_⟩
+    · have := ih2 y hy; rw [← he, hk a (.head _) k x hx] at this; omega
+    · rcases List.mem_append.mp hx with hx | hx
+      · exact Nat.le_of_eq (hk a (.head _) k x hx).symm
+      · exact Nat.le_of_succ_le (ih2 x hx)
+
+theorem flatMap_congr' {α β : Type} {F G : α → List β} : ∀ {l : List α}, (∀ x ∈ l, F x = G x) →
+    l.flatMap F = l.flatMap G
+  | [], _ => rfl
+  | x :: l, h => by
+    simp only [List.flatMap_cons, h x (.head _), flatMap_congr' fun y hy => h y (.tail _ hy)]
+
+end lists
+
+/-! ## The labels of emitted code -/
+
+/-- The labels a piece of code defines, in order. -/
+def labs (c : Code) : List String := c.filterMap fun | .label l => some l | _ => none
+
+@[simp] theorem labs_nil : labs [] = [] := rfl
+@[simp] theorem labs_append (a b : Code) : labs (a ++ b) = labs a ++ labs b := List.filterMap_append
+@[simp] theorem labs_label (l : String) (c : Code) : labs (.label l :: c) = l :: labs c := rfl
+
+theorem ICode.labs_nil {R : String → Prop} : ∀ {c : Code}, ICode R c → labs c = []
+  | [], _ => rfl
+  | d :: c, h => by
+    rw [ICode_cons] at h
+    cases d with
+    | instr i => simp only [labs, List.filterMap_cons]; exact ICode.labs_nil h.2
+    | _ => exact h.1.elim
+
+theorem term_labs {c : SCtx} (h : c.fr.size < 2 ^ 63) (n : Nat) (t : Mx.Term) :
+    ∃ T : List Nat, List.Sublist T [n, n + 1] ∧ labs (c.term n t).2 = T.map (trampLabel c.o c.fi) := by
+  cases t with
+  | jmp e => exact ⟨[], List.nil_sublist _, rfl⟩
+  | ret v => exact ⟨[], List.nil_sublist _, rfl⟩
+  | br w cc a b tt ff =>
+    have hE : ∀ e, labs (c.edge e) = [] := fun e => (edge_ok (R := fun _ => True) h trivial).labs_nil
+    simp only [SCtx.term, labs_append]
+    cases tt.args.isEmpty <;> cases ff.args.isEmpty <;>
+      simp only [ite_true, ite_false, Bool.false_eq_true, labs_label, hE, labs_nil, List.nil_append,
+        List.append_nil, List.cons_append]
+    · exact ⟨[n, n + 1], .refl _, rfl⟩
+    · exact ⟨[n], (List.nil_sublist _).cons₂ _, rfl⟩
+    · exact ⟨[n + 1], (List.Sublist.refl _).cons _, rfl⟩
+    · exact ⟨[], List.nil_sublist _, rfl⟩
+
+theorem blocksOf_labs {c : SCtx} (h : c.fr.size < 2 ^ 63) : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
+    labs (blocksOf c n bs).1 = bs.map (fun lb => blockLabel c.o c.fi lb.1) ∧
+    ∃ T : List Nat, List.Sublist T (List.range' n (2 * bs.length)) ∧ labs (blocksOf c n bs).2 = T.map (trampLabel c.o c.fi)
+  | n, [] => ⟨rfl, [], List.nil_sublist _, rfl⟩
+  | n, (l, b) :: bs => by
+    obtain ⟨ih1, T', hT', ih2⟩ := blocksOf_labs h (n + 2) bs
+    obtain ⟨T, hT, hl⟩ := term_labs h n b.term
+    have hb : labs (b.body.flatMap c.instr) = [] :=
+      (ICode_flatMap fun i _ => instr_ok (R := fun _ => True) (i := i) h (fun _ _ => trivial)).labs_nil
+    have h1 : labs (c.term n b.term).1 = [] :=
+      (term_ok (R := fun _ => True) h n (fun _ _ => trivial) (fun _ _ => trivial) (fun _ _ => trivial)).1.labs_nil
+    refine ⟨?_, T ++ T', ?_, ?_⟩
+    · simp only [blocksOf, labs_append, hb, h1, ih1, labs_label, labs_nil, List.map_cons, List.append_nil,
+        List.cons_append, List.nil_append]
+    · have : List.range' n (2 * (bs.length + 1)) = [n, n + 1] ++ List.range' (n + 2) (2 * bs.length) := by
+        rw [show 2 * (bs.length + 1) = 2 + 2 * bs.length by omega, ← List.range'_append]
+        simp [List.range'_succ]
+      simp only [List.length_cons]; rw [this]; exact hT.append hT'
+    · simp only [blocksOf, labs_append, hl, ih2, List.map_append]
+
+/-- Every label a function's code may define after its own. -/
+def fullLoc (fi : Nat) (f : Mx.Func) : List LocalLbl :=
+  (f.blocks.map (·.1)).map (.blk fi) ++ (List.range' 0 (2 * f.blocks.length)).map (.tramp fi) ++ [.fin fi]
+
+theorem emitFunc_labs (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) (h : (Frame.ofFunc f a).size < 2 ^ 63) :
+    ∃ L, List.Sublist L (fullLoc fi f) ∧ labs (emitFunc o fi f a) = symLabel o f.name :: L.map (·.str o) := by
+  have h' : (emitCtx o fi f a).fr.size < 2 ^ 63 := h
+  obtain ⟨hb1, T, hT, hb2⟩ := blocksOf_labs h' 0 f.blocks
+  have hp := (prologue_ok (R := fun _ => True) (c := (emitCtx o fi f a).toFCtx) h' f.params).labs_nil
+  have hj := (jumpTo_ok (R := fun _ => True) (l := blockLabel o fi f.entry) trivial).labs_nil
+  refine ⟨(f.blocks.map (·.1)).map (.blk fi) ++ T.map (.tramp fi) ++ [.fin fi],
+    ((List.Sublist.refl _).append (hT.map _)).append (.refl _), ?_⟩
+  rw [emitFunc_eq]
+  simp only [labs_append, labs_label, labs_nil, hp, hj, hb1, hb2, List.map_append, List.map_map, List.map_cons,
+    List.map_nil, List.nil_append, List.cons_append, List.append_nil]
+  rfl
+
+theorem fullLoc_nodup (fi : Nat) {f : Mx.Func} (hok : f.Ok) : (fullLoc fi f).Nodup := by
+  unfold fullLoc
+  refine List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨nodup_map_inj (fun a b h => by cases h; rfl) hok.labels,
+    nodup_map_inj (fun a b h => by cases h; rfl) (List.nodup_range' _), ?_⟩, by simp, ?_⟩
+  · intro x hx y hy he; subst he
+    simp only [List.mem_map] at hx hy
+    obtain ⟨_, _, rfl⟩ := hx; obtain ⟨_, _, h⟩ := hy; cases h
+  · intro x hx y hy he; subst he
+    simp only [List.mem_singleton] at hy; subst hy
+    simp [List.mem_map] at hx
+
+theorem fullLoc_fi {fi : Nat} {f : Mx.Func} {x : LocalLbl} (h : x ∈ fullLoc fi f) : x.fi = fi := by
+  simp only [fullLoc, List.mem_append, List.mem_map, List.mem_singleton] at h
+  rcases h with (⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | rfl <;> rfl
+
+
+/-! ## The emitted program -/
+
+section unit
+variable (o : Opts) (m : Mx.Unit) (a : Mx.Func → Assignment)
+
+/-- The unit's defined objects, with their initialisers and sections. -/
+def uDefined : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind) :=
+  m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)
+
+def uText : List EItem :=
+  (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fi f (a f))).flatMap fun (_, c) => EItem.ofCode c
+
+def uData (k : Target.Link.SecKind) : List EItem :=
+  ((uDefined m).filter (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)
+
+def uParts : List (Target.Link.SecKind × List EItem) :=
+  [(.text, uText o m a), (.rodata, uData o m .rodata), (.data, uData o m .data), (.bss, uData o m .bss)].filter
+    (!·.2.isEmpty)
+
+def uFunSyms : List Symbol := m.funcs.zipIdx.map fun (f, fi) =>
+  { name := symLabel o f.name, binding := binding f.name, type := .function,
+    definition := some (.atLabel (.untilLabel (endLabel o fi))) }
+
+def uObjSyms : List Symbol := (uDefined m).map fun (g, _, _) =>
+  { name := symLabel o g.name, binding := binding g.name, type := .object,
+    definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
+
+def uStartSyms : List Symbol := (uParts o m a).map fun (k, _) =>
+  { name := startLabel o k, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) }
+
+def uDefNames : List String := (uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a).map (·.name)
+
+def uRefNames : List String :=
+  (m.decls.map (symLabel o ·.name)) ++
+  (m.globals.filter (·.init.isNone)).map (symLabel o ·.name) ++
+  ((uDefined m).flatMap fun (_, items, _) => items.toList.filterMap fun
+    | .addr s _ => some (refLabel o m s) | _ => none)
+
+def uUndefSyms : List Symbol := ((uRefNames o m).eraseDups.filter (· ∉ uDefNames o m a)).map fun n =>
+  { name := n, binding := .global }
+
+def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, es) =>
+  { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem }
+
+theorem emitUnit_asm : (emitUnit o m a).asm =
+    { sections := (uParts o m a).map (uSection o),
+      symbols := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a } := by
+  simp only [emitUnit, List.map_map, Function.comp_def, EItem.lower_fst]
+  rfl
+
+end unit
+
+
+/-! ## The labels of the emitted program -/
+
+section labelsSec
+variable {o : Opts} {m : Mx.Unit} {a : Mx.Func → Assignment}
+
+/-- The labels a list of items defines, in order. -/
+def elabs (es : List EItem) : List String := (es.map EItem.toItem).filterMap itemLabel
+
+@[simp] theorem elabs_nil : elabs [] = [] := rfl
+@[simp] theorem elabs_append (x y : List EItem) : elabs (x ++ y) = elabs x ++ elabs y := by
+  simp [elabs, List.filterMap_append]
+theorem elabs_flatMap {α : Type} (l : List α) (F : α → List EItem) :
+    elabs (l.flatMap F) = l.flatMap (fun x => elabs (F x)) := by
+  simp only [elabs, List.map_flatMap, List.filterMap_flatMap]
+
+theorem elabs_ofCode (c : Code) : elabs (EItem.ofCode c) = labs c := by
+  simp only [elabs, EItem.ofCode, List.map_map, List.filterMap_map, labs]
+  congr 1; funext d; cases d <;> rfl
+
+@[simp] theorem elabs_align (k : Nat) (es : List EItem) : elabs (.align k :: es) = elabs es := rfl
+@[simp] theorem elabs_zero (n : Nat) (es : List EItem) : elabs (.zero n :: es) = elabs es := rfl
+@[simp] theorem elabs_label (l : String) (es : List EItem) : elabs (.dir (.label l) :: es) = l :: elabs es := rfl
+
+theorem flatMap_single {α β : Type} (f : α → β) : ∀ l : List α, l.flatMap (fun x => [f x]) = l.map f
+  | [] => rfl
+  | x :: l => by simp [flatMap_single f l]
+
+theorem elabs_emitGlobal (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
+    elabs (emitGlobal o m g items bss) = [symLabel o g.name] := by
+  have hd : ∀ d, itemLabel (EItem.toItem (dataItem o m d)) = none := by
+    intro d; cases d <;> simp only [dataItem, EItem.toItem, itemLabel] <;> split <;> rfl
+  have hb : ∀ es : List LeanCFrontend.Ast.DataItem, elabs (es.map (dataItem o m)) = [] := by
+    intro es; simp only [elabs, List.map_map, List.filterMap_map]
+    exact List.filterMap_eq_nil_iff.mpr fun d _ => hd d
+  unfold emitGlobal
+  cases bss <;> by_cases hl : (List.map DataItem.size items.toList).sum < g.size <;> simp [hb, hl]
+
+theorem labelsOf_eq (p : Program x86_64) :
+    (labelsOf p).map (·.1) = p.sections.flatMap (fun s => s.items.filterMap itemLabel) := by
+  unfold labelsOf; rw [List.map_flatMap]; exact flatMap_congr' (fun s _ => labelsOf_sec s)
+
+theorem emitUnit_labels : (labelsOf (emitUnit o m a).asm).map (·.1) =
+    (uParts o m a).flatMap (fun x => startLabel o x.1 :: elabs x.2) := by
+  rw [labelsOf_eq, emitUnit_asm, List.flatMap_map]; rfl
+
+theorem mem_zipIdx_fst {α : Type} {l : List α} {p : α × Nat} (h : p ∈ l.zipIdx) : p.1 ∈ l := by
+  have := List.mem_map_of_mem (f := Prod.fst) h
+  rwa [List.zipIdx_map_fst] at this
+
+theorem mem_zipIdx_of {α : Type} {l : List α} {x : α} (h : x ∈ l) : ∃ i, (x, i) ∈ l.zipIdx := by
+  rw [← List.zipIdx_map_fst 0 l] at h
+  obtain ⟨⟨y, i⟩, hp, rfl⟩ := List.mem_map.mp h
+  exact ⟨i, hp⟩
+
+theorem uDefined_mem {x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind}
+    (hx : x ∈ uDefined m) : x.1 ∈ m.globals ∧ x.1.init = some x.2.1 ∧ x.2.2 = globalKind x.1 x.2.1 ∧
+      x.2.2 ≠ .text := by
+  simp only [uDefined, List.mem_filterMap] at hx
+  obtain ⟨g, hg, he⟩ := hx
+  cases hi : g.init with
+  | none => rw [hi] at he; cases he
+  | some its =>
+    rw [hi] at he
+    simp only [Option.map_some, Option.some.injEq] at he
+    subst he
+    refine ⟨hg, hi, rfl, ?_⟩
+    simp only [globalKind]
+    split
+    · simp
+    · split <;> simp
+
+theorem uDefined_sublist : ∀ l : List Lc.Global,
+    List.Sublist ((l.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).map (·.1)) l
+  | [] => .slnil
+  | g :: l => by
+    cases hi : g.init with
+    | none => simp only [List.filterMap_cons, hi, Option.map_none]; exact (uDefined_sublist l).cons _
+    | some its =>
+      simp only [List.filterMap_cons, hi, Option.map_some, List.map_cons]
+      exact (uDefined_sublist l).cons₂ _
+
+abbrev DTriple := Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind
+
+theorem kind_perm {β : Type} (F : DTriple → β) : ∀ D : List DTriple, (∀ x ∈ D, x.2.2 ≠ .text) →
+    ((D.filter (·.2.2 == .rodata)).map F ++ ((D.filter (·.2.2 == .data)).map F ++
+      (D.filter (·.2.2 == .bss)).map F)).Perm (D.map F)
+  | [], _ => .nil
+  | x :: D, h => by
+    have ih := kind_perm F D (fun y hy => h y (.tail _ hy))
+    obtain ⟨g, its, k⟩ := x
+    cases k
+    · exact absurd rfl (h _ (.head _))
+    · simpa [List.filter_cons] using ih
+    · simp only [List.filter_cons, List.map_cons]
+      simp
+      exact List.perm_middle.trans (ih.cons _)
+    · simp only [List.filter_cons, List.map_cons]
+      simp
+      rw [← List.append_assoc]
+      exact List.perm_middle.trans (by rw [List.append_assoc]; exact ih.cons _)
+
+/-- The emitted program's labels, rearranged: section starts, symbols,
+local labels. -/
+def uLabels (o : Opts) (m : Mx.Unit) (a : Mx.Func → Assignment) : List String :=
+  (uParts o m a).map (startLabel o ·.1) ++
+    ((m.funcs.zipIdx.map (fun p => symLabel o p.1.name) ++ (uDefined m).map (fun x => symLabel o x.1.name)) ++
+      m.funcs.zipIdx.flatMap (fun p => (labs (emitFunc o p.2 p.1 (a p.1))).tail))
+
+theorem emitUnit_labels_perm (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) :
+    ((labelsOf (emitUnit o m a).asm).map (·.1)).Perm (uLabels o m a) := by
+  rw [emitUnit_labels]
+  refine (flatMap_cons_perm _ _ _).trans (.append_left _ ?_)
+  unfold uParts
+  rw [flatMap_filter_of _ _ (fun x hx => by
+    simp only [Bool.not_eq_false', List.isEmpty_iff] at hx; simp [hx])]
+  simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+  have ht : elabs (uText o m a) = m.funcs.zipIdx.flatMap
+      (fun p => symLabel o p.1.name :: (labs (emitFunc o p.2 p.1 (a p.1))).tail) := by
+    simp only [uText, elabs_flatMap, List.flatMap_map, elabs_ofCode]
+    refine flatMap_congr' fun p hp => ?_
+    obtain ⟨L, -, hL⟩ := emitFunc_labs o p.2 p.1 (a p.1) (hfr _ (mem_zipIdx_fst hp))
+    rw [hL]; rfl
+  have hd : ∀ k, elabs (uData o m k) = ((uDefined m).filter (·.2.2 == k)).map (fun x => symLabel o x.1.name) := by
+    intro k
+    simp only [uData, elabs_flatMap, elabs_emitGlobal]
+    exact flatMap_single _ _
+  rw [ht, hd, hd, hd]
+  have h1 := (flatMap_cons_perm (fun p : Mx.Func × Nat => symLabel o p.1.name)
+    (fun p => (labs (emitFunc o p.2 p.1 (a p.1))).tail) m.funcs.zipIdx).append
+    (kind_perm (fun x => symLabel o x.1.name) (uDefined m) (fun x hx => (uDefined_mem hx).2.2.2))
+  refine h1.trans ?_
+  rw [List.append_assoc, List.append_assoc]
+  exact .append_left _ List.perm_append_comm
+
+end labelsSec
+
 end VerifiedCC.Proof.Emit
