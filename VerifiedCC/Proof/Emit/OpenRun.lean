@@ -204,6 +204,28 @@ theorem ev_of_oreach_succ {Q : MachineState → Prop} {n : Nat} {t : MachineStat
   · exact absurd hq hnq
   · exact ⟨n, he⟩
 
+/-- **Placed code that starts with an instruction completes a source
+step**: the run of `oreach_of_seqWp` takes at least one step, so its
+completion is the `Ev` of the start state. -/
+theorem ev_of_seqWp {Q : MachineData → Prop} (hG : ExeGood I.base) {code : List (Kraken.Sized Directive)}
+    {j : Nat} {s : MachineState} (hP : PlacedAt I.base j code) (hR : ORunnable I ctl j code)
+    (hne : ∃ c i, code[0]? = some c ∧ c.directive = .instr i)
+    (hpc : s.pc = I.base.exe.addrOf j) (hw : SeqWp I.base (fun _ => False) Q (I.base.exe.addrOf j) code s.data)
+    (hQ : ∀ t, t.pc = I.base.exe.addrOf (j + code.length) → Q t.data →
+      ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') :
+    ∃ n, Ev (Open.lts I) S M s₀ n (.run s ctl h) := by
+  obtain ⟨c, i, hc0, hci⟩ := hne
+  have hlen : 0 < code.length := by
+    rcases code with _ | ⟨c', cs⟩
+    · simp at hc0
+    · simp
+  have hcj : I.base.exe.program[j]? = some c := by
+    have := hP 0 hlen; rw [Nat.add_zero] at this; rw [this, hc0]
+  have hsz : 0 < c.size := hG.instrSized c (List.mem_of_getElem? hcj) i hci
+  refine ev_of_oreach_succ (fun t ht => hQ t ht.1 ht.2) ?_ (oreach_of_seqWp hG code j s hP hR hpc hw)
+  rintro ⟨hp, -⟩
+  exact addrOf_lt_ne hG.ov (show j < j + code.length by omega) hcj hsz (hpc.symm.trans hp)
+
 end Ev
 
 end VerifiedCC.Proof.Emit

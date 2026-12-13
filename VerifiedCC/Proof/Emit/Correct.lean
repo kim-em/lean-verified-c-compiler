@@ -268,7 +268,9 @@ mutual
 /-- Below the activation `a`, whose caller sees the registers `ρc`: its
 frame's return address, and its caller (an internal call: the caller's
 homes and what lies below it) or the environment (a call in: the
-callee-saved registers and `rsp` to give back, the pending calls below). -/
+callee-saved registers and `rsp` to give back, the return address in
+foreign code, the frame below the environment's stack pointer, the
+pending calls below). -/
 inductive Rest (E : ECtx) (M : DataMem) :
     Mx.Act → (Reg64 → BitVec 64) → List Mx.Frame → List Open.Ctl → Prop
   | internal {a ρc c ret is t stk ctl l k ra} :
@@ -280,6 +282,7 @@ inductive Rest (E : ECtx) (M : DataMem) :
       FrameOK E a → load64 M (a.base - 8) = some ra →
       (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
       SavedAgree sv ρc → sv.rsp.toNat = a.base → a.outSP = Open.bound E.I ctl → RetW a w →
+      Open.ForeignRet E.I ra → a.base ≤ a.outSP →
       Pend E M stk ctl →
       Rest E M a ρc stk (.env sv ra w :: ctl)
 /-- The pending external calls and what lies below them. -/
