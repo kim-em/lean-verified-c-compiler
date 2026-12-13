@@ -534,4 +534,38 @@ end
 
 end
 
+
+/-! ### Catching up, as steps of C's states -/
+
+section
+variable {L : C.Linked} {E : C.EnvSpec} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- An operand C catches up on, at an evaluable position `K`: the
+expression state silently reaches the state with its value there, or
+silently goes wrong. -/
+theorem CU.run {K : C.RExpr → C.RExpr} (hK : IsCtx K) {k : C.RExpr} {r : Option AExpr} {c : C.ExprCont}
+    {kk : C.Cont} {stk : List C.Frame} {log : List C.Event} (h : CU L a G ρ k m r) :
+    (∃ v fp, ValR G ρ v r ∧
+      VerifiedCC.Sem.Star (C.openLTS L E) (.expr (K k) c kk a stk m, log) [] (.expr (K (.val v fp)) c kk a stk m, log)) ∨
+    VerifiedCC.Sem.SilentBad (C.openLTS L E) (.expr (K k) c kk a stk m, log) := by
+  rcases h with ⟨v, fp, hs, hv⟩ | ⟨K', r', m₁, hK', hs, hw⟩
+  · rcases (hs.ctx hK).star (E := E) (c := c) (k := kk) (stk := stk) (log := log) with h | h
+    · exact .inl ⟨v, fp, hv, h⟩
+    · exact .inr h
+  · exact .inr (silentBad_of_redWrong (hK.comp hK') (hs.ctx hK) hw)
+
+/-- The same for a designator. -/
+theorem CUL.run {K : C.RExpr → C.RExpr} (hK : IsCtx K) {k : C.RExpr} {p : Expr .ptr} {c : C.ExprCont}
+    {kk : C.Cont} {stk : List C.Frame} {log : List C.Event} (h : CUL L a G ρ k m p) :
+    (∃ q fp, p.eval G ρ = some (.ptr q) ∧
+      VerifiedCC.Sem.Star (C.openLTS L E) (.expr (K k) c kk a stk m, log) [] (.expr (K (.loc q fp)) c kk a stk m, log)) ∨
+    VerifiedCC.Sem.SilentBad (C.openLTS L E) (.expr (K k) c kk a stk m, log) := by
+  rcases h with ⟨q, fp, hs, hq⟩ | ⟨K', r', m₁, hK', hs, hw⟩
+  · rcases (hs.ctx hK).star (E := E) (c := c) (k := kk) (stk := stk) (log := log) with h | h
+    · exact .inl ⟨q, fp, hq, h⟩
+    · exact .inr h
+  · exact .inr (silentBad_of_redWrong (hK.comp hK') (hs.ctx hK) hw)
+
+end
+
 end VerifiedCC.Proof.Lower
