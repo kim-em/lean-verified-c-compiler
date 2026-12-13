@@ -44,10 +44,16 @@ the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
 `-c`, whatever the order), `-o FILE`/`-oFILE` (the last wins), `-x LANG`
 (`c`, `cpp-output`, `assembler`, `assembler-with-cpp`, `none`; it applies
 to later inputs), `-` for standard input (with `-E`, or with `-x`, as in
-GCC), `-pipe` (no effect), `-save-temps`, `-save-temps=cwd|obj` (the
-saved files are named as GCC 11 names them: `OUT` without its suffix with
-`-c`/`-S`, `OUT-STEM` when linking, except that a single input whose stem
-is the output's, as in `main.S -o sub/main`, gives `sub/main.s`).
+GCC), `-pipe` (no effect), `-save-temps`, `-save-temps=cwd|obj|object`
+(the saved files are named as GCC 11 names them: `OUT` without its suffix
+with `-c`/`-S`; when linking, `OUT-STEM`, where `OUT` is the output
+without a final `.exe` (`a` without `-o`), except that a single input whose
+stem is `OUT`'s file name gets `OUT` alone: `main.S -o sub/main` and `-o
+sub/main.exe` save `sub/main.s`, but `x.S -o sub/x.o` saves
+`sub/x.o-x.s`. An explicit `-save-temps=cwd` gives the same names in the
+current directory (`-c -save-temps=cwd x.S -o sub/z.o` saves `z.s`), and
+the host steps get the form given; a bare `-save-temps` does not override
+an earlier `=cwd` or `=obj`, as in GCC).
 
 **Inputs.** `.c`, `.i`, `.s`, `.S`, objects, archives and shared objects,
 any number, in link order. An input that does not exist is an error before
@@ -59,7 +65,20 @@ plan names, and, for each step handed to the host gcc, every file gcc
 itself plans to write, read from `gcc -###` with the step's arguments
 (`-save-temps` files, default dependency files, dependency outputs
 forwarded with `-Wp,`/`-Xpreprocessor`, assembler listings and `--MD`
-files, linker maps), so in gcc's own effective order. A file is an
+files, linker maps), so in gcc's own effective order. Each command there
+is read as the program gcc selected runs it: the programs are identified
+by the names gcc gives for `cc1`, `as`, `collect2` and `ld` under the
+step's own options (`-print-prog-name=`, which follows `-B` prefixes and
+directories, `--sysroot` and `-fuse-ld=`), so an assembler selected as
+`tools/customas` by `-B tools/custom` is read as the assembler; a command
+of any other program is refused. Only effective destinations count: of
+the options that set one destination (`-MD FILE`, `-MMD FILE` and `-MF
+FILE` for `cc1`; `--MD`; a listing's `=FILE`; `-o`; ld's `-Map` and
+`--dependency-file`), the last one wins, so `-M -MF t.c -Wp,-MF,dep.d t.c`
+writes only `dep.d`, as in GCC. A link map goes where GNU ld 2.41 puts
+it: inside a directory named by `-Map` (`DIR/OUTPUT.map`, after the
+effective output's file name), with `%` replaced by the output; and
+`--force-exe-suffix` also writes `OUTPUT.exe`. A file is an
 input's if it has the same real path or the same device and inode (a hard
 link). This is checked before any step runs, in every mode (`-c`, `-S`,
 `-E`, `-M`, `-MM`, linking).
@@ -102,7 +121,10 @@ same options work. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file. The names are compared as paths (`./out.o` is
 `out.o`) when planning, and as files (device and inode) when the copy
-would be made. `-M -` and `-MM -` need `-E` or `-x`, as in GCC.
+would be made. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+`.S` input writes the preprocessed text to standard output, as GCC does,
+while `-o` still names the dependency file and its target (`-S -MD x.S -o
+sub/e.s` writes `sub/e.d`, for `sub/e.s`).
 
 **Link.** `-l`, `-L` (joined or separate), `-Wl,…`, `-Xlinker`, `-static`,
 `-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
@@ -133,7 +155,22 @@ reads it; `-G 0x10` is a size).
 (`-Wl,…`, `-Xlinker`) are read with one operand-aware model of each tool
 (`Driver/ToolArgs.lean`): a table of the tool's options and their arity
 (none, the next word, joined, after `=`), and one parser that consumes
-an option's operand with it. A forwarded word the model cannot classify is
+an option's operand with it. The assembler's and linker's tables have every
+option `as --help` and `ld --help` list for x86-64 ELF (GNU binutils
+2.41), with the spellings each reads (one dash or two; GNU ld reads its
+options beginning with `o` with two dashes only, `-omagic` being `-o
+magic`, and a few others, such as `--library` and `--undefined-version`,
+the same way) and, for the assembler, the old spellings builds still pass
+(`-gdwarf2`, `-Qy`). `tests/driver/tooltables.sh` runs every entry
+through gcc against the host's tools. Not in the tables, and so refused:
+the target switches and requests for shared objects (below); the options
+of the PE emulations (`--kill-at`, `--subsystem`, …); options this linker
+refuses in every link lean-cc allows (`-EB`; `-f`/`--auxiliary`,
+`-F`/`--filter` and `--no-define-common`, which need `-shared`;
+`--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
+`-K`, which this assembler does not take; and abbreviations of long
+options, which both tools accept (`--noexec` for `--noexecstack`) but the
+tables do not list. A forwarded word the model cannot classify is
 refused, not guessed; so is a forwarded response file (`-Wa,@file`,
 `-Wl,@file`, `-Xpreprocessor @file`, …), which the tool would expand after
 lean-cc's checks. Words forwarded to the preprocessor are also judged as on
@@ -152,7 +189,9 @@ as a target switch is refused, whatever the input, because the target is
 fixed: `as` takes long options with one dash or two and any unambiguous
 abbreviation, so any non-empty prefix of `32`, `x32` or `64` after one or
 two dashes (`-32`, `-3`, `-x32`, `--x3`, `--x`, `-64`, and `--64` too)
-is refused.
+is refused. The check is made where `as` reads an option, not in an
+operand: `-Wa,-I,--32` names the include directory `--32` and is
+accepted, as GCC assembles it (to ELF64).
 
 **Code generation, recorded in `Codegen`.** `-O0`, `-O`/`-O1`, `-O2`,
 `-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
@@ -315,8 +354,18 @@ compiler detection, and each is tested:
   it in an environment variable.
 - Each rejection in `tests/driver/flags.sh` is controlled by gcc at the
   stage the flag is for (an assembly for `-Wa`/`-Xassembler`, a link for
-  `-Wl`/`-Xlinker`), and, where the flag selects an output kind (an ELF32
-  object, a shared object), gcc's output is checked to be of that kind.
+  `-Wl`/`-Xlinker`, `-shared` and `-static-pie`), and, where the flag
+  selects an output kind (an ELF32 object, a shared object, a static PIE),
+  gcc's output is checked to be of that kind.
+- `tests/driver/tooltables.sh`, run by `tests/run.sh`: every entry of the
+  assembler and linker tables, in each spelling and operand form it
+  gives, through gcc on a real assembly or link: the option must be
+  accepted, take exactly the operand the table says (the word after it
+  must still be read as an input), write the file the table says it
+  writes, and, spelled with one dash, do exactly what its two-dash
+  spelling does (so `-undefined-version`, which ld reads as `-u
+  ndefined-version`, is caught). Each entry needs a sample operand in the
+  script, so a new entry cannot go unchecked.
 - `tests/driver/probes.sh`, run by `tests/run.sh`: the compiler-detection
   phase of Autoconf (`AC_PROG_CC`, `AC_PROG_CPP`, `AC_PROG_CC_C_O`, a header
   check), CMake (`project(… C)`, `check_c_source_compiles`) and Meson

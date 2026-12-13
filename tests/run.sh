@@ -126,9 +126,10 @@ cp "$out/k.S" "$out/alias.S"
 "$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
 
 # --- The driver against the host gcc, flag family by flag family
-#     (tests/driver/flags.sh), and the configure-time compiler detection of
+#     (tests/driver/flags.sh), the assembler and linker tables against the
+#     host tools (tests/driver/tooltables.sh), and the configure-time compiler detection of
 #     Autoconf, CMake and Meson (tests/driver/probes.sh).
-for t in flags probes; do
+for t in flags tooltables probes; do
   "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
   passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))

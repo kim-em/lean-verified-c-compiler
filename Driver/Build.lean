@@ -200,17 +200,30 @@ def depDefaults (o : Options) (i : Input) : Array String :=
   if !hasDepFile o then #[] else
     (if userDepOpt o "-MF" then #[] else #["-MF", depFileDefault o i]) ++ depTargetDefault o i
 
+/-- A path's last component. -/
+def fileNameOf (p : String) : String := (System.FilePath.mk p).fileName.getD p
+
+/-- `p` without a final `.exe`, the only suffix GCC 11 removes from a
+link output to name the auxiliary files. -/
+def dropExe (p : String) : String := if p.endsWith ".exe" then (p.dropEnd 4).toString else p
+
 /-- The base name of `-save-temps` files for an input, as GCC 11 names
-them: with `-c`/`-S`, the output without its suffix (else the input's
-stem, in the current directory); when linking, `OUT-STEM` (else
-`a-STEM`), except that a single input whose stem is the output's
-(`main.S -o sub/main`) gets `OUT` without its suffix. -/
+them. With `-c`/`-S`: the output without its suffix, else the input's
+stem. When linking: `OUT-STEM`, where `OUT` is the output without a final
+`.exe` (`a` without `-o`), except that a single input whose stem is `OUT`'s
+file name gets `OUT` alone (`main.S -o sub/main` and `-o sub/main.exe`
+save `sub/main.s`, but `x.S -o sub/x.o` saves `sub/x.o-x.s`, as the
+object `sub/x.o` would otherwise be the link's input and output). With an
+explicit `-save-temps=cwd`, the same names without their directory (in
+the current directory; bare `-save-temps` uses the output's directory). -/
 def auxBase (o : Options) (i : Input) : String :=
+  let here (p : String) := if o.saveTemps == some "cwd" then fileNameOf p else p
   match o.mode, o.output with
   | .link, some out =>
-    if o.inputs.size == 1 && stem out == stem i.path then dropExt out else out ++ "-" ++ stem i.path
+    let b := here (dropExe out)
+    if o.inputs.size == 1 && fileNameOf b == stem i.path then b else b ++ "-" ++ stem i.path
   | .link, none => "a-" ++ stem i.path
-  | _, some out => dropExt out
+  | _, some out => here (dropExt out)
   | _, none => stem i.path
 
 /-- Assembler options that hold of the compiler's own output, so they may
@@ -229,9 +242,13 @@ def generatedAsmArgs (o : Options) : Except String (Array String) := do
       throw s!"lean-cc: assembler option '{w}' applies only to assembly inputs; the compiler's own output is not assembled with user assembler options (accepted with C input: {", ".intercalate asmOkForGenerated})"
   return o.asmArgs
 
+/-- The `-save-temps` option the host gcc gets: the user's effective one,
+as GCC distinguishes them (`-save-temps=cwd` saves in the current
+directory, bare `-save-temps` beside the output). -/
 def saveTempsArgs (o : Options) : Array String :=
   match o.saveTemps with
   | some "obj" => #["-save-temps=obj"]
+  | some "cwd" => #["-save-temps=cwd"]
   | some _ => #["-save-temps"]
   | none => #[]
 
@@ -349,8 +366,11 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Pl
           p := p.push s
       else if i.lang == .asmCpp then
         -- As with GCC, `-S` on assembly with preprocessing preprocesses it
-        -- to standard output (GCC ignores `-o` here).
-        p := p.push (.host "preprocess" "gcc" (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ #["-x", langFlag i.lang, i.path]))
+        -- to standard output; `-o` still names the dependency file and
+        -- its target (`-S -MD x.S -o sub/e.s` writes `sub/e.d`, for
+        -- `sub/e.s`).
+        p := p.push (.host "preprocess" "gcc" (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ depDefaults o i ++
+          #["-x", langFlag i.lang, i.path]))
       else if i.lang != .asm then
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | .compile =>
@@ -411,21 +431,53 @@ def showStep : Step → String
 
 /-- The files a step names as its outputs (not counting standard output
 and `/dev/null`): the compilation's output, a copy's destination, and the
-`-o` and `-MF` operands of a host command. For a host `gcc` command,
-`checkWritesNotInputs` adds the outputs gcc itself plans (`gccWrites`). -/
+effective `-o` and `-MF` operands of a host command. For a host `gcc`
+command, `checkWritesNotInputs` uses the outputs gcc itself plans
+(`gccWrites`) instead. -/
 def Step.writes : Step → List String
   | .compile _ out => [out].filter (· != "-")
   | .copy _ dst _ => [dst].filter (· != "-")
   | .host _ _ args => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
 
+/-- The programs gcc runs when run with `args`, as it selects them (`-B`
+prefixes and directories, `--sysroot`, `-fuse-ld=`): the names `gcc ARGS
+-print-prog-name=P` gives, which are the names `gcc -###` prints, with the
+tool each is (`collect2` runs `ld`). -/
+def hostPrograms (args : Array String) : IO (List (String × Tool)) := do
+  let mut r : List (String × Tool) := []
+  for (p, t) in [("cc1", Tool.cpp), ("as", .as), ("collect2", .ld), ("ld", .ld)] do
+    let out ← IO.Process.output { cmd := "gcc", args := args ++ #[s!"-print-prog-name={p}"] }
+    if out.exitCode != 0 then die s!"lean-cc: the host gcc cannot name its program '{p}'"
+    r := r ++ [(out.stdout.trimAscii.toString, t)]
+  return r
+
 /-- The files gcc would write when run with `args`, as it plans them
 itself (`gcc -###`), so that its implicit outputs count too: `-save-temps`
-files, default dependency files, and dependency outputs forwarded with
-`-Wp,`/`-Xpreprocessor`/`-Wa,`/`-Wl,`, in gcc's own effective order. -/
-def gccWrites (args : Array String) : IO (List String) := do
+files, default dependency files, and outputs forwarded with
+`-Wp,`/`-Xpreprocessor`/`-Wa,`/`-Wl,`. Each command is read as the tool
+gcc selected for it reads it (`hostPrograms`), with the tool's own rules:
+the last of the options setting one destination wins, and a link map
+named by a directory goes inside it. A command of a program gcc did not
+select as one of its tools is refused, as its writes cannot be known.
+`none` if gcc rejects `args` (it would then run nothing). -/
+def gccWrites (args : Array String) : IO (Option (List String)) := do
   let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
-  return (out.stderr.splitOn "\n").flatMap fun l =>
-    if l.startsWith " " then commandWrites (splitResponse l).toList else []
+  if out.exitCode != 0 then return none
+  let progs ← hostPrograms args
+  let mut ws : List String := []
+  for l in out.stderr.splitOn "\n" do
+    unless l.startsWith " " do continue
+    match (splitResponse l).toList with
+    | [] => pure ()
+    | prog :: rest =>
+      let some t := progs.lookup prog
+        | die s!"lean-cc: cannot tell which files the host program '{prog}' would write (gcc selects {", ".intercalate (progs.map (·.1))})"
+      for d in toolWrites t rest do
+        let isDir ← match d with
+          | .ldMap m _ => System.FilePath.isDir m
+          | .file _ => pure false
+        if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
+  return some ws
 
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
@@ -488,8 +540,10 @@ def checkOutputNotInput (o : Options) : IO Unit := do
 (a `-save-temps` file, a dependency file) can have the name of another
 input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
 GCC carries out, overwriting `a.s` before assembling it. Every file every
-step can write counts: those the plan names, and, for each host `gcc`
-step, those gcc itself plans (`gccWrites`). A file is an input's if it
+step can write counts: for a host `gcc` step, those gcc itself plans
+(`gccWrites`: its effective destinations, which include the step's own
+`-o` and `-MF`), or, if gcc rejects the step's arguments, the outputs the
+step names; for the other steps, those the plan names. A file is an input's if it
 has the same real path or the same device and inode (a hard link).
 Checked before any step runs, in every mode. -/
 def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
@@ -500,10 +554,10 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
   if ins.isEmpty then return
   let mut ws : Array (String × System.FilePath) := #[]
   for s in p.steps do
-    let implicit ← match s with
-      | .host _ "gcc" args => gccWrites args
-      | _ => pure []
-    for w in s.writes ++ implicit do
+    let writes ← match s with
+      | .host _ "gcc" args => do pure ((← gccWrites args).getD s.writes)
+      | _ => pure s.writes
+    for w in writes do
       if w != "-" && w != "/dev/null" && (← System.FilePath.pathExists w) then
         ws := ws.push (w, ← IO.FS.realPath w)
   let inIds ← fileIds (ins.map (·.1))

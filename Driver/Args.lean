@@ -108,7 +108,8 @@ structure Options where
   asmArgs : Array String := #[]
   /-- `-###`: print the steps, run nothing. -/
   dryRun : Bool := false
-  /-- `-save-temps` (`cwd`) or `-save-temps=obj`. -/
+  /-- `-save-temps` (`dump`: beside the output), `-save-temps=cwd` (`cwd`)
+  or `-save-temps=obj` (`obj`), the effective one as GCC 11 decides. -/
   saveTemps : Option String := none
   /-- The input `-` (standard input) was given without `-x`. -/
   stdinNoLang : Bool := false
@@ -320,8 +321,11 @@ where
     else if a == "-###" then next { o with dryRun := true }
     else if a == "--verbose" then next { o with verbose := true }
     else if a == "-pipe" then next o
-    else if a == "-save-temps" || a == "-save-temps=cwd" then next { o with saveTemps := some "cwd" }
-    else if a == "-save-temps=obj" then next { o with saveTemps := some "obj" }
+    -- As in GCC 11, a bare `-save-temps` does not override an earlier
+    -- `-save-temps=cwd` or `=obj`; either of those overrides any earlier.
+    else if a == "-save-temps" then next { o with saveTemps := some (o.saveTemps.getD "dump") }
+    else if a == "-save-temps=cwd" then next { o with saveTemps := some "cwd" }
+    else if a == "-save-temps=obj" || a == "-save-temps=object" then next { o with saveTemps := some "obj" }
     else if a == "-dumpfullversion" then next { o with queries := o.queries.push .dumpfullversion }
     else if a == "--help" then next { o with queries := o.queries.push .help }
     else if ["-print-search-dirs", "-print-libgcc-file-name", "-print-multi-directory",

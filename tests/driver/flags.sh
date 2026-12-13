@@ -46,6 +46,9 @@ printf '#warning probe\n\t.text\n' > "$tmpl/warn.S"
 printf '#include "hdr.h"\nint x = RESULT + 41;\n' > "$tmpl/t.c"
 printf '/* c */ X Y __FILE__ __OPTIMIZE__\n' > "$tmpl/macros.S"
 cp "$tmpl/f.s" "$tmpl/notes.txt"
+printf '{ global: *; };\n' > "$tmpl/vers.map"
+# A program in one input (links alone).
+printf '#define RET 0\n\t.text\n\t.globl main\nmain:\n\tmovl $RET, %%eax\n\tret\n\t.section .note.GNU-stack,"",@progbits\n' > "$tmpl/solo.S"
 (cd "$tmpl" && gcc -c f.s -o lib.o && ar rcs libfx.a lib.o) || { echo "FAIL cannot build the template"; exit 1; }
 work="$out/work"
 
@@ -71,15 +74,18 @@ same_as_gcc() {
 # rejected FLAG... : lean-cc refuses the flag, naming it, and produces
 # nothing; gcc accepts the same flag (so the refusal is deliberate), at
 # the stage the flag is for: an assembly for -Wa/-Xassembler, a link for
-# -Wl/-Xlinker, else preprocessing. With KIND set, gcc's output at that
-# stage must be of that kind (`file` output), which is what the flag
-# selects: for example an ELF32 object for -Wa,-32.
+# -Wl/-Xlinker and the link flags, else preprocessing. With KIND set,
+# gcc's output at that stage must be of that kind (`file` output), which
+# is what the flag selects: for example an ELF32 object for -Wa,-32; with
+# NOKIND set, it must not say that (a static PIE has no interpreter).
 rejected() {
   rm -rf "$work"; cp -a "$tmpl" "$work"
   local ctl
   case $1 in
     -Wa,*|-Xassembler) ctl=(-c f.s -o ctl.o) ;;
     -Wl,*|-Xlinker) ctl=(-nostartfiles f.s -o ctl.o) ;;
+    # A link without the C library (the host may have no static one).
+    -shared|-static-pie) ctl=(-nostdlib f.s -Wl,-e,f -o ctl.o) ;;
     *) ctl=(-E -x c /dev/null -o /dev/null) ;;
   esac
   if (cd "$work" && "$cc" "$@" -c f.s -o rej.o 2>"$out/rej.err"); then
@@ -91,6 +97,8 @@ rejected() {
     fail "rejects $*: gcc rejects it too at its stage, so the test proves nothing"
   elif [ -n "${KIND:-}" ] && ! file -b "$work/ctl.o" | grep -q -- "$KIND"; then
     fail "rejects $*: with gcc it does not give $KIND ($(file -b "$work/ctl.o" | cut -c1-40))"
+  elif [ -n "${NOKIND:-}" ] && file -b "$work/ctl.o" | grep -q -- "$NOKIND"; then
+    fail "rejects $*: with gcc its output has $NOKIND ($(file -b "$work/ctl.o" | cut -c1-60))"
   else pass "rejects $* ($(sed -e "s/^lean-cc: '[^']*' is not supported: //" -e 's/^lean-cc: //' "$out/rej.err" | head -1 | cut -c1-60)...)${KIND:+ (gcc: $KIND)}"; fi
 }
 
@@ -291,6 +299,18 @@ same_as_gcc "-E -MD -o" -E -MD main.S -o out.i
 same_as_gcc "link -MD -o" -MD main.S f.s -o prog
 same_as_gcc "link -MD without -o" -MD main.S f.s
 same_as_gcc "link -MMD -MP -o with a space" -MMD -MP main.S "odd name.S" f.s -o "my prog"
+# -S on .S writes the text to standard output, but -o still names the
+# dependency file and its target.
+same_as_gcc "-S -MD on .S -o sub/ex.s: sub/ex.d, for sub/ex.s" -S -MD main.S -o sub/ex.s
+same_as_gcc "-S -MMD -MT on .S -o" -S -MMD -MT tgt main.S -o sub/ex.s
+same_as_gcc "-S -MD -MF on .S -o" -S -MD -MF sub/m.dep main.S -o sub/ex.s
+same_as_gcc "-S -MD on .S without -o" -S -MD main.S
+same_as_gcc "-S -MD on two .S inputs" -S -MD main.S "odd name.S"
+# Only the effective destination counts: the forwarded -MF comes last, so
+# gcc writes dep.d and leaves t.c alone.
+same_as_gcc "-M -MF t.c -Wp,-MF,dep.d t.c: only dep.d is written" -M -MF t.c -Wp,-MF,dep.d t.c
+same_as_gcc "-M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S" -M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S
+same_as_gcc "-c -Wa,--MD=f.s,--MD=dep.d: only the last --MD is written" -c -Wa,--MD=f.s,--MD=dep.d main.S f.s
 
 echo "# -save-temps"
 same_as_gcc "-c -save-temps" -c -save-temps main.S f.s
@@ -305,6 +325,27 @@ same_as_gcc "link -save-temps of one input, output with a suffix" -save-temps ma
 same_as_gcc "link -save-temps of one input and an object" -save-temps main.S lib.o -o sub/main
 same_as_gcc "-S -P on .S (no line markers)" -S -P main.S
 same_as_gcc "-c -P -save-temps on .S" -c -P -save-temps main.S
+# Only .exe is removed from the link output for the auxiliary names: with
+# -o sub/solo.o, the saved object is sub/solo.o-solo.o, not the output.
+same_as_gcc "link -save-temps of one input, -o sub/solo.o" -save-temps solo.S -o sub/solo.o
+same_as_gcc "link -save-temps of one .s input, -o sub/f.o" -nostartfiles -save-temps f.s -o sub/f.o
+same_as_gcc "link -save-temps of one input, -o sub/solo.foo" -save-temps solo.S -o sub/solo.foo
+same_as_gcc "link -save-temps of one input, -o sub/solo.exe" -save-temps solo.S -o sub/solo.exe
+same_as_gcc "link -save-temps of one input, -o sub/solo.exe.exe" -save-temps solo.S -o sub/solo.exe.exe
+same_as_gcc "link -save-temps of two inputs, -o sub/main.exe" -save-temps main.S f.s -o sub/main.exe
+same_as_gcc "link -save-temps of one input, -o solo.o" -save-temps solo.S -o solo.o
+# An explicit -save-temps=cwd saves in the current directory.
+same_as_gcc "-c -save-temps=cwd -o sub/z.o" -c -save-temps=cwd main.S -o sub/z.o
+same_as_gcc "-c -save-temps=cwd -o sub/z (no suffix)" -c -save-temps=cwd main.S -o sub/z
+same_as_gcc "-c -save-temps=cwd without -o" -c -save-temps=cwd main.S f.s
+same_as_gcc "link -save-temps=cwd -o sub/prog" -save-temps=cwd main.S f.s -o sub/prog
+same_as_gcc "link -save-temps=cwd of one input -o sub/solo" -save-temps=cwd solo.S -o sub/solo
+same_as_gcc "link -save-temps=cwd of one input -o sub/solo.exe" -save-temps=cwd solo.S -o sub/solo.exe
+same_as_gcc "link -save-temps=cwd without -o" -save-temps=cwd main.S f.s
+same_as_gcc "-save-temps=cwd -save-temps: the explicit form prevails" -c -save-temps=cwd -save-temps main.S -o sub/z.o
+same_as_gcc "-save-temps -save-temps=cwd" -c -save-temps -save-temps=cwd main.S -o sub/z.o
+same_as_gcc "-save-temps=cwd -save-temps=obj: the last prevails" -c -save-temps=cwd -save-temps=obj main.S -o sub/z.o
+same_as_gcc "-save-temps=object" -c -save-temps=object main.S -o sub/z.o
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && gcc "${base[@]}" -c -H main.S -o g.o 2>"$out/hg.err"; "$cc" -c -H main.S -o l.o 2>"$out/hl.err")
 grep -q '^\. hdr.h' "$out/hg.err" && grep -q '^\. hdr.h' "$out/hl.err" \
@@ -353,6 +394,35 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-Wl,-Map naming an input" lib.o main.S lib.o -Wl,-Map,lib.o -o prog
 rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-Wa,-al= listing naming an input" f.s -c -Wa,-al=f.s main.S f.s
+# A map named by a directory goes inside it, named after the output.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/maps"; cp "$work/lib.o" "$work/maps/prog.map"
+(cd "$work" && gcc main.S maps/prog.map -Wl,-Map=maps -o sub/prog 2>/dev/null); cmp -s "$tmpl/lib.o" "$work/maps/prog.map" \
+  && fail "-Wl,-Map=DIR: gcc no longer writes DIR/prog.map (test setup)"
+mkdir -p "$tmpl/maps"; cp "$tmpl/lib.o" "$tmpl/maps/prog.map"; cp "$tmpl/lib.o" "$tmpl/sub/prog.map"
+cp "$tmpl/lib.o" "$tmpl/prog.exe"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,-Map=DIR, writing DIR/prog.map, an input" maps/prog.map main.S maps/prog.map -Wl,-Map=maps -o sub/prog
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,-Map,DIR/ with the default output" maps/prog.map main.S maps/prog.map -Wl,-Map,maps/ -o prog
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,-Map=% (the output's name with .map)" sub/prog.map main.S sub/prog.map -Wl,-Map=% -o sub/prog
+# --force-exe-suffix makes ld write OUT.exe too.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,--force-exe-suffix writing OUT.exe, an input" prog.exe main.S prog.exe -Wl,--force-exe-suffix -o prog
+rm -rf "$tmpl/maps" "$tmpl/sub/prog.map" "$tmpl/prog.exe"
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/maps"
+(cd "$work" && "$cc" main.S f.s -Wl,-Map=maps -o sub/prog) && [ -s "$work/maps/prog.map" ] \
+  && pass "-Wl,-Map=DIR writes DIR/prog.map, as gcc" || fail "-Wl,-Map=DIR"
+# The assembler gcc selects with a -B file-name prefix (tools/customas) is
+# read as the assembler, however it is named.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/tools"
+printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work/tools/customas"; chmod +x "$work/tools/customas"
+(cd "$work" && gcc -Btools/custom -c f.s -o g.o) && [ -s "$work/tools/used" ] || fail "-Btools/custom: gcc does not use tools/customas (test setup)"
+refused_overwrite "-Btools/custom (as is tools/customas) with -Wa,-al= naming an input" f.s -Btools/custom -c -Wa,-al=f.s main.S f.s
+refused_overwrite "-B tools/custom with -Wa,--MD naming an input" f.s -B tools/custom -c -Wa,--MD,f.s main.S f.s
+rm -f "$work/tools/used"
+(cd "$work" && "$cc" -Btools/custom -c f.s -o l.o) && [ -s "$work/tools/used" ] && [ -s "$work/l.o" ] \
+  && pass "-Btools/custom: lean-cc assembles with tools/customas" || fail "-Btools/custom: $(head -1 "$out/ow.err")"
 rm -rf "$work"; cp -a "$tmpl" "$work"; mv "$work/a.s" "$work/input.s"; ln "$work/input.s" "$work/a.s"
 cp "$work/input.s" "$out/input.s.orig"
 if (cd "$work" && "$cc" -c -save-temps --fixture=two-unit/a input.s 2>"$out/ow.err"); then
@@ -425,13 +495,33 @@ same_as_gcc "-Wa,--noexecstack" -c -Wa,--noexecstack f.s
 same_as_gcc "-Wa,a,b with two options" -c -Wa,--noexecstack,--fatal-warnings f.s
 same_as_gcc "-Xassembler" -c -Xassembler --noexecstack main.S
 same_as_gcc "-Wa,-al listing" -c -Wa,-al f.s
+# Operands are not options: in -Wa,-I,--32, --32 is the include directory.
+same_as_gcc "-Wa,-I,--32 (an include directory named --32)" -c -Wa,-I,--32 f.s -o x.o
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c -Wa,-I,--32 f.s -o x.o) && file -b "$work/x.o" | grep -q "ELF 64-bit" \
+  && pass "-Wa,-I,--32 gives an ELF64 object, as gcc" || fail "-Wa,-I,--32"
+same_as_gcc "-Xassembler -I -Xassembler --64" -c -Xassembler -I -Xassembler --64 f.s -o x.o
+same_as_gcc "-Wa,--defsym,-x=1 (an operand starting with a dash)" -c -Wa,--defsym,-x=1 f.s -o x.o
+# GNU as takes --debug-prefix-map's operand as the next word too.
+same_as_gcc "-Wa,--debug-prefix-map,-old=/src" -c -g -Wa,--debug-prefix-map,-old=/src f.s -o x.o
+same_as_gcc "-Wa,--debug-prefix-map=OLD=NEW" -c -g -Wa,--debug-prefix-map="$work"=/src main.S -o x.o
+same_as_gcc "-Wa,-march,generic64 (separate operand)" -c -Wa,-march,generic64 f.s -o x.o
+# Legacy and no-op spellings that builds pass.
+for f in -Wa,-gdwarf2 -Wa,-Qy -Wa,-Qn -Wa,--gdwarf-5 -Wa,-O2 -Wa,--compress-debug-sections=zlib -Wa,-mrelax-relocations=no; do
+  same_as_gcc "$f" -c -g "$f" main.S -o x.o
+done
+# Words this assembler does not take are refused.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -Wa,-K -c f.s -o x.o 2>"$out/asu.err") && fail "-Wa,-K accepted" \
+  || { grep -q "unsupported assembler option '-K'" "$out/asu.err" && ! (cd "$work" && gcc -Wa,-K -c f.s -o g.o 2>/dev/null) \
+       && pass "-Wa,-K refused (this assembler refuses it too)" || fail "-Wa,-K: $(head -1 "$out/asu.err")"; }
 # The assembler may not be told to produce another target than the one
 # lean-cc fixes, whatever the spelling.
 KIND="ELF 32-bit" rejected -Wa,--32 -m64
 KIND="ELF 32-bit" rejected -Wa,--noexecstack,--x32
 KIND="ELF 32-bit" rejected -Xassembler --32
 # GNU as reads abbreviated long options with one dash or two.
-for f in -Wa,-32 -Wa,-x32 -Wa,--x3 -Wa,-3 -Wa,--x "-Xassembler -x32"; do
+for f in -Wa,-32 -Wa,-x32 -Wa,--x3 -Wa,-3 -Wa,--x "-Xassembler -x32" -Wa,-I,inc,--32 -Wa,--defsym,a=1,--32; do
   # shellcheck disable=SC2086
   KIND="ELF 32-bit" rejected $f
 done
@@ -511,6 +601,29 @@ same_as_gcc "-Wl,--version alone (Meson's linker probe)" -Wl,--version
 same_as_gcc "-Wl,-G,8 is a small-data size, not a shared link" main.S f.s -Wl,-G,8 -o prog
 same_as_gcc "-Wl,-G,0x10 (a hexadecimal size)" main.S f.s -Wl,-G,0x10 -o prog
 same_as_gcc "-Wl,-s is --strip-all, not --shared" main.S f.s -Wl,-s -o prog
+# Options builds pass to the linker (the tables are checked entry by entry
+# against the host's ld in tests/driver/tooltables.sh).
+for f in -Wl,--sysroot=/ -Wl,-w -Wl,--no-warnings -Wl,-O1 -Wl,--no-add-needed -Wl,-soname,libx.so.1 \
+         -Wl,-rpath,/opt/lib -Wl,--version-script,vers.map -Wl,--gc-sections -Wl,--build-id=sha1 \
+         -Wl,-z,noexecstack -Wl,--export-dynamic -Wl,-Bsymbolic-functions -Wl,--sort-common \
+         -Wl,--defsym,-sym=0x10; do
+  same_as_gcc "$f" main.S f.s "$f" -o prog
+done
+# One dash and o: ld reads -omagic as -o magic, which gcc does not let
+# through, so it is refused (--omagic is the option).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && gcc -nostartfiles f.s -Wl,-omagic -o g 2>/dev/null) && [ -e "$work/magic" ] && [ ! -e "$work/g" ] \
+  || fail "-Wl,-omagic: ld does not write 'magic' (test setup)"
+(cd "$work" && "$cc" main.S f.s -Wl,-omagic -o prog 2>"$out/om.err") && fail "-Wl,-omagic accepted" \
+  || { grep -q "unsupported linker option '-omagic'" "$out/om.err" && pass "-Wl,-omagic (-o magic) refused" || fail "-Wl,-omagic: $(head -1 "$out/om.err")"; }
+same_as_gcc "-Wl,--omagic" main.S f.s -Wl,--omagic -o prog
+# Options this host's linker refuses in every link lean-cc allows.
+for f in -Wl,-EB -Wl,--kill-at -Wl,--subsystem=console -Wl,-f,libx.so -Wl,--no-define-common; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  if (cd "$work" && "$cc" main.S f.s "$f" -o prog 2>"$out/ldr.err"); then fail "$f accepted"
+  elif (cd "$work" && gcc main.S f.s "$f" -o g 2>/dev/null); then fail "$f: gcc links with it (refusal not justified)"
+  else pass "$f refused (ld fails with it too: $(head -1 "$out/ldr.err" | cut -c1-50)...)"; fi
+done
 rm -rf "$work"; cp -a "$tmpl" "$work"
 # gcc places -L outside the words it passes in order, so -Map's operand is -shared.
 (cd "$work" && gcc main.S f.s -Wl,-Map -L. -Wl,-shared -o gprog) && [ -s "$work/-shared" ] \
@@ -530,7 +643,9 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 rm -f "$work/-shared"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
   && pass "-Wl,-Map,-shared: -shared is the map's file name, as in gcc" || fail "-Wl,-Map,-shared"
-for f in -shared -static-pie; do rejected $f; done
+# Each is controlled by a link with gcc that gives what it asks for.
+KIND="shared object" rejected -shared
+KIND="pie executable" NOKIND="interpreter" rejected -static-pie
 for f in -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
          -Wl,-Map,m.map,-shared -Wl,-Bshareable -Wl,--share -Wl,-sh -Wl,-Bsh "-Xlinker --sha"; do
   # shellcheck disable=SC2086
