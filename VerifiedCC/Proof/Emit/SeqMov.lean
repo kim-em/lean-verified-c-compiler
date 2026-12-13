@@ -35,7 +35,6 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
 
 /- See `Home.lean`: `fits32 n` must stay folded for the elaborator. -/
-attribute [local irreducible] fits32
 
 variable {I : Image} {F : Fault → Prop}
 

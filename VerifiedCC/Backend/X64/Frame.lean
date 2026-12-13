@@ -80,8 +80,8 @@ def atRegIdx (B I : Reg64) : AddrExpr :=
   { base := some (.reg B), idx := some ⟨I, .W8⟩, disp := .int64 0 }
 -- (Kraken's `AddrIndex.scale` is the scale as a width: `.W8` is 1 byte.)
 
-/-- Whether a displacement fits a sign-extended 32-bit field. -/
-def fits32 (d : Int) : Bool := decide (-2 ^ 31 ≤ d) && decide (d < 2 ^ 31)
+/-- Whether a displacement fits a sign-extended 32-bit field. Irreducible: unfolding it makes the elaborator compare `2 ^ 31` bounds step by step (see Proof/Emit/Home). -/
+@[irreducible] def fits32 (d : Int) : Bool := decide (-2 ^ 31 ≤ d) && decide (d < 2 ^ 31)
 
 /-- `mov R, v` (the encoder picks `movabs` when `v` needs it). -/
 def movImm (R : Reg64) (v : BitVec 64) : Directive :=

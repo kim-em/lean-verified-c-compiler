@@ -39,7 +39,6 @@ open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
 /- `fits32 n` for a variable `n` unfolds to a `Nat` subtraction that the
 elaborator would evaluate one step per unit of `2 ^ 31` when it compares
 two copies of `ldRsp R n` (or `Spans`/`SeqWp` of it); kept folded here. -/
-attribute [local irreducible] fits32
 
 /-! ### Arithmetic on addresses -/
 

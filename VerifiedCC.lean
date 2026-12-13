@@ -89,3 +89,6 @@ import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.Expr
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Main
+import VerifiedCC.Proof.Emit.Access
+import VerifiedCC.Proof.Emit.Home
+import VerifiedCC.Proof.Emit.SeqMov
