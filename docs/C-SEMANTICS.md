@@ -668,7 +668,7 @@ allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
 (`env_alloc_over_unit_bad`). Neither is an allocation that meets the
-image's area (`EnvSpec.imageArea`, `env_alloc_over_area_bad`): the
+image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
 and those of the environment they declare), fixed at link time and given
@@ -678,7 +678,8 @@ disjoint from every other object; System V: `mmap` and `brk` never
 return a range already mapped, so never the stack or a loaded segment),
 but the semantics reveals addresses lazily and knows no stack: without
 the area, an allocation over a block of the units not revealed yet
-would only constrain that block's placement (`Mem.Consistent`: some
+would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
+`Mem.Consistent`: some
 placement must keep the two disjoint), and one over the stack would be
 accepted, although the compiled program has that block, or its frames,
 there. The area makes both a violation, whether or not the block is
@@ -686,10 +687,12 @@ revealed (`env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`),
 and restricts nothing else: an allocation outside it is as before
 (`env_alloc_outside_area_ok`), the units' blocks are placed as before,
 and `EnvSpec.any` sets nothing aside. Choosing the area is not
-observable by the program: a correct environment never allocates in it,
-so for the real area it removes no behaviour of a correct environment
-(an area larger than the image only ends the guarantee earlier, at more
-of the environment's allocations). The alternatives were weaker or not
+observable by the program: the C library never allocates in it, so for
+the real area it removes no behaviour of a correct environment (an area
+larger than the image only ends the guarantee earlier, at more of the
+environment's allocations), with one exception, a known restriction: an
+object the environment places on its own part of the stack and shares
+(*Restrictions*, 6). The alternatives were weaker or not
 faithful: excluding every placement some consistent placement could
 give an unrevealed block would make almost every allocation a violation
 (the placement is the implementation's, so the environment's choice
@@ -1009,6 +1012,16 @@ justified*):
 5. **A call with more arguments than the parameters of a variadic
    definition of the units** (`Step.BindParams` binds the named
    parameters only). Temporary, until the varargs slice.
+6. **An object of the environment on the stack** (restricting the
+   environment, not the units): an allocation (`EnvOp.alloc`) meeting
+   the image's area is a contract violation, and the bridge
+   (`Bridge.Correct`, `ImageAreaOK`) asks the area to cover the whole
+   stack, so a foreign function's automatic object that it shares with
+   the units (passing its address to a callback) ends the guarantee at
+   that allocation, although System V lets the environment use the
+   stack below the stack pointer. TODO: an area that follows the stack
+   pointer (the units' frames only), with the flat machine's `Owned` to
+   match.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,
@@ -1042,7 +1055,8 @@ checked for compatibility (*Type compatibility*).
   aligned: the semantics does not record the type a pointer value came
   from.
 * The target lifting (`docs/TARGET-SEMANTICS.md`) must carry the new
-  `EnvOp.alloc`/`EnvOp.free` annotations and the silent environment step,
+  `EnvOp.alloc`/`EnvOp.free` annotations (and their environment's image
+  area, `EnvSpec.imageArea`) and the silent environment step,
   the callee address of `Event.callIn` (PR 10's fourth review),
   the environment's operations with a call pending (`Event.envStep`),
   the ABI-width events, the I/O operations (`EnvOp.output`,
