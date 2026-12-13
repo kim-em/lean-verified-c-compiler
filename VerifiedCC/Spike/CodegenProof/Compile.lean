@@ -341,15 +341,17 @@ an instruction of its code, which precedes every stub. The label of a
 function is followed at once by the first instruction of its prologue
 (`grow`), at the same address, which lies inside the code (`hcode`), so
 the directives there may be fetched (twenty-first review). Every stub lies
-inside the code, so, with the code outside the guard and the stack
-(`hsep`, as `Loaded.codeSep`), outside them; and every external takes at
-most six arguments (`externs_le`; twenty-second review). -/
+inside the code (`Boundary.inCode`: a stub is a label and one byte of
+the code; twenty-third review, which replaced the twenty-second's
+`offStack`, derived now from `Loaded.codeSep` as `Loaded.offStack`); and
+every external takes at most six arguments (`externs_le`; twenty-second
+review). -/
 theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = envRet)
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
-      I.codeHi < 2 ^ 64) (hsep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo) : Boundary I := by
+      I.codeHi < 2 ^ 64) : Boundary I := by
   obtain ⟨codes, n', -, -, hext', -, -, hnames⟩ := compile_ok hc
   have hnd := exts_nodup hc
   have hmemx : ∀ g n, I.extArity g = some n → g ∈ out.externs.map (·.1) ++ [envRet] := fun g n h => by
@@ -363,7 +365,7 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     rintro pc (h | ⟨g, n, hg, h⟩)
     · rw [henv] at h; exact ⟨_, hmeme, h⟩
     · exact ⟨g, hmemx g n hg, h⟩
-  refine ⟨fun pc hpc d hd i hi => ?_, fun pc hpc hin => ?_, fun g n hg => ?_, fun g g' n n' pc hg hg' h h' => ?_, fun g n pc hg h he => ?_,
+  refine ⟨fun pc hpc d hd i hi => ?_, fun pc hpc => ?_, fun g n hg => ?_, fun g g' n n' pc hg hg' h h' => ?_, fun g n pc hg h he => ?_,
     fun f pc hf h hi => ?_, fun g n hg => ?_, fun f _ => ⟨_, by rw [henv]; exact haddr hje⟩, fun f hf => ?_⟩
   · obtain ⟨g, hg, hgpc⟩ := hint pc hpc
     obtain ⟨j, hj, hj1⟩ := stub_of_mem hc hg

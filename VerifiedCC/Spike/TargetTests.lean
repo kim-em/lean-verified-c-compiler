@@ -160,10 +160,18 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `extRet_slot_reused`: see above (twenty-second review);
 * `extGuard_not_boundary`: an external whose label is in the guard (where
   no instruction is) is not loaded, so `extCall` never intercepts a jump
-  into the guard or the stack (`Boundary.offStack`; twenty-second review);
+  into the guard or the stack (`Boundary.offStack`; twenty-second review;
+  `Boundary.inCode` since the twenty-third);
 * `extSeven_not_boundary`: an external of seven arguments, at whose
   address the machine has no step, is not loaded (`Boundary.arity`;
-  twenty-second review).
+  twenty-second review);
+* `callIn_vacated_slot`: inside an external call, a call in whose return
+  address is pushed into the call's own return slot, which the callee
+  popped (`rsp` the call's `rsp`), steps (`bound` is the call's
+  `rsp + 8`; twenty-third review, before which it had no step);
+* `envData_not_boundary`: an image whose `envRet` is at a label in data
+  outside the code, the guard and the stack, where `retOut` would return
+  from data, is not loaded (`Boundary.inCode`; twenty-third review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -1992,11 +2000,13 @@ theorem extGuard_g : extGuardImage.addr "g" = some (Int64.ofNat 0x10800) := by
 the external `g` is at `0x10800`, in the guard, where no instruction is,
 so `Boundary.stub` holds there; a jump into the guard at `0x10800` would
 be intercepted as a call to `g` (`Step.extCall`, which checks no guard)
-instead of being a fault. The image is not loaded (`Boundary.offStack`;
-before the twenty-second review it was). -/
+instead of being a fault. The image is not loaded (`Boundary.offStack`
+in the twenty-second review, `Boundary.inCode` since the twenty-third:
+the guard is outside the code; before the twenty-second review it was
+loaded). -/
 theorem extGuard_not_boundary : ¬ Boundary extGuardImage := fun hB => by
   -- what `Boundary` asserts of `g`'s address, which is in the guard
-  have h := hB.offStack _ (Or.inr ⟨"g", 0, rfl, extGuard_g⟩)
+  have h := hB.inCode _ (Or.inr ⟨"g", 0, rfl, extGuard_g⟩)
   revert h
   simp [extGuardImage]
 
@@ -2044,5 +2054,79 @@ theorem extSeven_not_boundary : ¬ Boundary extSevenImage ∧
     | retOut h => rw [show extSevenImage.envRet = "env" from rfl, extSeven_env] at h; cases h
 
 end Rev22
+
+/-! ### Calls in at the vacated return slot, and the boundary in data (twenty-third review) -/
+
+namespace Rev23
+
+/-- **A call in may use the vacated return slot** (twenty-third review).
+Inside an external call made at `sv.rsp` (aligned as the ABI requires,
+in the stack), the callee may pop the return address, leaving `rsp` at
+`sv.rsp + 8`, and then make an ABI-aligned call in: its `call` pushes the
+return address (here that of `envRet`, as `callIn` requires) into the
+vacated slot `[sv.rsp, sv.rsp + 8)`, so the callback runs with
+`rsp = sv.rsp`. The environment's change of the slot is its own use of
+its stack (`m'` differs from the memory only in the slot). `callIn` steps.
+Before the twenty-third review the callback's whole return slot had to
+lie below `sv.rsp` (`bound` was `sv.rsp`), and this call in had no step,
+although `extRet` already treated the slot as the environment's. -/
+theorem callIn_vacated_slot (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl)
+    (f : Label) (pc ret : Int64) (hexp : I.exported f) (hf : I.addr f = some pc)
+    (hret : I.addr I.envRet = some ret)
+    (hal : (sv.rsp.toNat + 8) % 16 = 0) (hlo : I.stackLo ≤ sv.rsp.toNat) (m' : DataMem)
+    (hout : ∀ a, ¬ (sv.rsp.toNat ≤ a ∧ a < sv.rsp.toNat + 8) → byte m' a = byte s.data.dmem a)
+    (hmap : ∀ a, (byte m' a).isSome = (byte s.data.dmem a).isSome)
+    (hload : load64 m' sv.rsp.toNat = some ret.toBitVec) :
+    X64.Step I (.wait s (.ext sv ra :: ctl)) (some (.callIn f [] []))
+      (.run ⟨{ s.data with regs := { s.data.regs with rsp := sv.rsp }, dmem := m', df := false }, pc⟩
+        (.env { Saved.of { s.data.regs with rsp := sv.rsp } with rsp := sv.rsp + 8 } :: .ext sv ra :: ctl)) := by
+  refine .callIn (fun sv' ctl' h => by cases h) hexp hf hret (by simp)
+    ⟨m', fun a => ⟨fun h => hout a ?_, fun _ => hmap a⟩, .nil⟩ hal hlo ?_ hload rfl rfl rfl
+  · -- outside the free stack below the bound, the byte is not in the slot
+    simp only [bound] at h
+    omega
+  · -- the callback's return slot ends at the bound
+    simp only [bound]
+    omega
+
+/-- A raw image whose `envRet` label, and a one-byte stub, are at
+`0x30000`: above the stack `[0x11000, 0x20000)` and its guard, and outside
+the code `[0x1000, 0x2000)`, where a loader may map data. -/
+def envDataImage : Image where
+  exe := ⟨Int64.ofNat 0x30000, [{ directive := .label "env", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }]⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x20000
+
+theorem envData_env : envDataImage.addr "env" = some (Int64.ofNat 0x30000) := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [envDataImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel]
+
+/-- **No boundary label outside the code** (twenty-third review). In
+`envDataImage`, `envRet` is at `0x30000`, outside the guard and the stack
+(so the twenty-second review's `offStack` held there) and holding no
+instruction (so `Boundary.stub` holds), but outside the code, where a
+loader may map non-executable data. A jump there, which execute
+permission refuses, is then intercepted: `retOut` accepts it with no
+fetch check, returning to the environment from data. The image is not
+loaded (`Boundary.inCode`; before the twenty-third review it was, as far
+as the boundary goes). -/
+theorem envData_not_boundary : ¬ Boundary envDataImage ∧
+    ¬ (envDataImage.guardLo ≤ (Int64.ofNat 0x30000).toBitVec.toNat ∧
+      (Int64.ofNat 0x30000).toBitVec.toNat < envDataImage.top) ∧
+    ∀ s sv ctl, s.pc = Int64.ofNat 0x30000 → sv.Holds s.data.regs → s.data.df = false →
+      X64.Step envDataImage (.run s (.env sv :: ctl)) (some (.retOut s.data.regs.rax.toBitVec)) (.wait s ctl) := by
+  refine ⟨fun hB => ?_, by simp [envDataImage], fun s sv ctl hpc hsv hdf => .retOut (by rw [hpc]; exact envData_env) hsv hdf⟩
+  -- what `Boundary` asserts of `envRet`'s address, which is in data
+  have h := hB.inCode _ (Or.inl envData_env)
+  revert h
+  simp [envDataImage]
+
+end Rev23
 
 end VerifiedCC.Spike.TargetTests

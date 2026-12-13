@@ -101,11 +101,29 @@ theorem wait_not_internal {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {
     (h : Wait P L I prog exts eret stk sp ctl m) : ∀ x k env stk', stk ≠ .internal x k env :: stk' := by
   rintro x k env stk' rfl; exact False.elim h
 
+/-- The return slot of a waiting call stack's pending call lies in the
+flat machine's free stack. -/
+theorem waitSlot_free {stk : List Flat.FFrame} {sp a : Nat} (h : WaitSlot I stk sp a) :
+    I.stackLo ≤ a ∧ a < sp := by
+  match stk, h with
+  | .pending .. :: _, h =>
+    have := frameBase_le sp
+    exact ⟨h.1, by have := h.2.2; omega⟩
+
+/-- The bytes the flat memory need not agree on at a wait state are, outside
+the flat free stack, reserved. -/
+theorem waitRes_sub {stk : List Flat.FFrame} {sp : Nat} :
+    ∀ a, (Flat.StackReserved stk sp a ∨ WaitSlot I stk sp a) → ¬ (I.stackLo ≤ a ∧ a < sp) →
+      Flat.StackReserved stk sp a := by
+  rintro a (h | h) hout
+  · exact h
+  · exact absurd (waitSlot_free h) hout
+
 /-- What a waiting call stack says about the stack the environment may use. -/
 theorem Wait.facts {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m : DataMem}
     (h : Wait P L I prog exts eret stk sp ctl m) :
     sp ≤ I.top ∧ bound I ctl ≤ sp ∧ (∀ sv ctl', ctl ≠ .env sv :: ctl') ∧
-      ∀ sp', sp' % 16 = 0 → sp' ≤ bound I ctl → sp' ≤ Flat.envTop stk sp ∧ (stk ≠ [] → sp' + 16 ≤ sp) := by
+      ∀ sp', sp' % 16 = 0 → sp' ≤ bound I ctl → sp' ≤ Flat.envTop stk sp ∧ (stk ≠ [] → sp' ≤ Flat.frameBase sp) := by
   cases stk with
   | nil =>
     obtain ⟨rfl, rfl⟩ := h
@@ -115,7 +133,7 @@ theorem Wait.facts {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m : Dat
     cases fr with
     | internal => exact False.elim h
     | pending x k env =>
-      obtain ⟨c, jr, sv, ctl', rfl, ⟨hsr, hra, hres, hsl⟩, hch⟩ := h
+      obtain ⟨c, jr, sv, ctl', rfl, ⟨hsr, hres, hsl⟩, hch⟩ := h
       obtain ⟨h1, h2, h8, h16, h16'⟩ := Resume.frame hres
       obtain ⟨cx, -, -, -, hA⟩ := hres
       have hhi := hA.hi
@@ -125,12 +143,12 @@ theorem Wait.facts {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m : Dat
       have hfb16 : Flat.frameBase sp % 16 = 0 := by unfold Flat.frameBase; omega
       refine ⟨by omega, by simp only [bound]; omega, fun _ _ h => (by cases h), fun sp' h1 h2 => ?_⟩
       simp only [bound] at h2; simp only [Flat.envTop]
-      omega
+      refine ⟨by omega, fun _ => by omega⟩
 
 /-- The chain of an activation the environment called. -/
 theorem Wait.chain {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m : DataMem} {hi : Nat} {sv : Saved}
     (h : Wait P L I prog exts eret stk sp ctl m) (hra : RetAddr m (hi - 8) eret) (hsv : sv.rsp.toNat = hi)
-    (hle : stk ≠ [] → hi + 16 ≤ sp) :
+    (hle : stk ≠ [] → hi ≤ Flat.frameBase sp) :
     Chain P L I prog exts eret hi sp stk (.env sv :: ctl) m (CSave.ofSaved sv) := by
   cases stk with
   | nil => obtain ⟨rfl, rfl⟩ := h; exact .top hra hsv rfl rfl
@@ -197,13 +215,16 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
       | run st k env stk fmem sp =>
         cases st with
         | ext x f args =>
-          obtain ⟨c, jr, haddr, har, h6, hargs, hrsp, hpend, hmem, hdf, hglob, hch⟩ := he
+          obtain ⟨c, jr, haddr, har, h6, hargs, hrsp, hpend, hra, hmem, hdf, hglob, hch⟩ := he
           have hint : Intercepted I m.pc := Or.inr ⟨f, _, har, haddr⟩
           cases hst with
           | exec hni _ _ => exact absurd hint hni
           | guard hni _ _ _ | hwFault hni _ _ _ | unimpl hni _ _ => exact absurd hint hni
           | @extCall _ _ g n _ hg hn hga h16 hdf' hld =>
-            rw [(load_of_retAddr hpend.2.1 : load64 m.data.dmem m.data.regs.rsp.toNat = _)] at hld
+            have hra' : load64 m.data.dmem m.data.regs.rsp.toNat =
+                some (prog.toExecutable.addrOf jr).toBitVec := by
+              rw [show m.data.regs.rsp.toNat = _ from hrsp]; exact load_of_retAddr hra
+            rw [hra'] at hld
             cases hld
             have hgf := hS.stub_inj g f n args.length hg har (hga.trans haddr.symm)
             subst hgf
@@ -231,7 +252,8 @@ theorem step_edge (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
         | guard hni _ _ _ | hwFault hni _ _ _ | unimpl hni _ _ => exact absurd hint hni
         | extCall hg _ hga _ _ => rw [hpc] at hga; exact absurd hga (hS.eret_ne _ _ hg)
         | retOut _ _ _ =>
-          refine ⟨.wait stk fmem sp, Or.inr (Or.inr (Or.inr (Or.inl ⟨hwait, hmem, hglob⟩))), ?_⟩
+          refine ⟨.wait stk fmem sp, Or.inr (Or.inr (Or.inr (Or.inl ⟨hwait,
+            fun a => ⟨(hmem a).1, fun h => (hmem a).2 fun hr => h (Or.inl hr)⟩, hglob⟩))), ?_⟩
           have := hs.trans_plus (plus_ev (Flat.Step.retOut (fm := fm) (P := P) (L := L) (v := v) (m := fmem)
             (sp := sp) (wait_not_internal hwait)))
           have e : m.data.regs.rax.toBitVec = v := hrax
@@ -259,7 +281,7 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   | pending x k env =>
   obtain ⟨c, jr, sv₀, ctl₀, hctl, hpend, hch⟩ := hwt
   cases hctl
-  obtain ⟨hsr, hra, hres, hsl⟩ := hpend
+  obtain ⟨hsr, hres, hsl⟩ := hpend
   obtain ⟨h1, h2, h8, h16, h16'⟩ := Resume.frame hres
   obtain ⟨hpad, hpad8⟩ := padOf_eq h1 h2 h16 h8
   obtain ⟨cx, hcx, hat, hk, hA⟩ := hres
@@ -275,16 +297,17 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   by_cases hT : Flat.EnvTouches (Flat.StackReserved (.pending x k env :: stk') sp) acc
   · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
       plus_ev (Flat.Step.envWrong (e := .extRet v acc)
-        (by show ∃ _, _; rw [hS.stackLo]; exact env_flat_bad hmem hEnv (by omega) hT))⟩
-  have hR : ∀ a, Flat.StackReserved (.pending x k env :: stk') sp a → ¬ Flat.RunReserved k stk' a →
-      ¬ (I.stackLo ≤ a ∧ a < sp) → byte m.data.dmem a = none := by
+        (by show ∃ _, _; rw [hS.stackLo]; exact env_flat_bad hmem hEnv (by omega) waitRes_sub hT))⟩
+  have hR : ∀ a, (Flat.StackReserved (.pending x k env :: stk') sp a ∨ WaitSlot I (.pending x k env :: stk') sp a) →
+      ¬ Flat.RunReserved k stk' a → ¬ (I.stackLo ≤ a ∧ a < sp) → byte m.data.dmem a = none := by
     intro a hRa hR'a hout
+    have hRa := waitRes_sub a hRa hout
     simp only [Flat.StackReserved, Flat.RunReserved] at hRa hR'a
     rcases hRa with ha | ha | ha
     · exact hglob.guard a (by omega) (by omega)
     · exact absurd (Or.inl ha) hR'a
     · exact absurd (Or.inr ha) hR'a
-  obtain ⟨hmap, hkeep, fh, fe, hEM, hAcc, hrel'⟩ := env_flat (R' := Flat.RunReserved k stk') hmem hT hEnv
+  obtain ⟨hmap, hkeep, fh, fe, hEM, hAcc, hrel'⟩ := env_flat (R' := Flat.RunReserved k stk') hmem waitRes_sub hT hEnv
     (sp := sp) (by omega) hR
   have hfstep : Flat.Step fm P L (.wait (.pending x k env :: stk') fmem sp) (some (.extRet v acc))
       (.run .skip k (env.set x v) stk' fe sp) :=
@@ -352,7 +375,7 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
   by_cases hT : Flat.EnvTouches (Flat.StackReserved stk sp) acc
   · exact ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
       plus_ev (Flat.Step.envWrong (e := .callIn f args acc)
-        (Or.inl (by rw [hS.stackLo]; exact env_flat_bad hmem hEnv hbsp hT)))⟩
+        (Or.inl (by rw [hS.stackLo]; exact env_flat_bad hmem hEnv hbsp waitRes_sub hT)))⟩
   obtain ⟨fn, hfn, hfex⟩ := (hS.exported f).mp hexp
   by_cases hlen' : args.length ≠ fn.params.length
   · refine ⟨0, .envWrong, Or.inl ⟨.envWrong, .refl _, Or.inr trivial⟩,
@@ -376,8 +399,8 @@ theorem step_callIn (hS : Setup P L I prog exts eret) {m : MachineState} {ctl : 
   obtain ⟨hesp, hesp16⟩ := henvt (R + 8) h16 hbd
   have hEnvSP : Flat.EnvSP L stk sp (R + 8) := ⟨h16, by rw [hS.stackLo]; omega, hesp⟩
   obtain ⟨hmap, hkeep, fh, fe, hEM, hAcc, hrel'⟩ := env_flat
-    (R' := Flat.RunReserved (.stop sp (R + 8 - (FrameInfo.of fn).overhead) (R + 8)) stk) hmem hT hEnv
-    (sp := sp) hbsp (fun a hRa hR'a _ => (hR'a (Or.inr hRa)).elim)
+    (R' := Flat.RunReserved (.stop sp (R + 8 - (FrameInfo.of fn).overhead) (R + 8)) stk) hmem waitRes_sub hT hEnv
+    (sp := sp) hbsp (fun a hRa hR'a hout => (hR'a (Or.inr (waitRes_sub a hRa hout))).elim)
   have hglob' : Glob I m' := hglob.keep hmap
   have hkeepR : ∀ a, bound I ctl ≤ a → Flat.StackReserved stk sp a → byte m' a = byte m.data.dmem a :=
     fun a h1 h2 => hkeep a (by omega) (fun x hx e => hT ⟨x, hx, e ▸ h2⟩)
@@ -477,7 +500,7 @@ theorem progress_wait {m : MachineState} {ctl : List Ctl} {s : Flat.FState}
       cases fr with
       | internal => exact False.elim hwt
       | pending x k env =>
-        obtain ⟨c, jr, sv, ctl', rfl, ⟨hsr, hra, -, -⟩, -⟩ := hwt
+        obtain ⟨c, jr, sv, ctl', rfl, ⟨hsr, -, -⟩, -⟩ := hwt
         exact ⟨_, _, X64.Step.extRet (v := 0) (acc := []) (m' := m.data.dmem)
           (d' := { m.data with regs := { m.data.regs with rbx := sv.rbx, rbp := sv.rbp, r12 := sv.r12, r13 := sv.r13, r14 := sv.r14, r15 := sv.r15, rsp := sv.rsp + 8, rax := UInt64.ofBitVec 0 }, df := false })
           ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ rfl
@@ -493,7 +516,7 @@ theorem progress_edge (hS : Setup P L I prog exts eret) {t : XState} {s : Flat.F
       | run st k env stk fmem sp =>
         cases st with
         | ext x f args =>
-          obtain ⟨c, jr, haddr, har, h6, hargs, hrsp, ⟨hsr, hra, hres, hsl⟩, hmem, hdf, hglob, hch⟩ := he
+          obtain ⟨c, jr, haddr, har, h6, hargs, hrsp, ⟨hsr, hres, hsl⟩, hra, hmem, hdf, hglob, hch⟩ := he
           obtain ⟨h1, h2, h8, -, h16'⟩ := Resume.frame hres
           have hfb' := frameBase_ge sp h8
           have hfb := frameBase_le sp
@@ -503,13 +526,13 @@ theorem progress_edge (hS : Setup P L I prog exts eret) {t : XState} {s : Flat.F
           have hlo := hA.lo
           have hhi := hA.hi
           have hgs := hS.guard
-          have hld := load_of_retAddr hra
+          have hld : load64 m.data.dmem m.data.regs.rsp.toNat =
+              some (prog.toExecutable.addrOf jr).toBitVec := by rw [hr]; exact load_of_retAddr hra
           -- the slot is mapped, so it is not in the guard just below `stackLo`
           have hslo : I.stackLo ≤ m.data.regs.rsp.toNat := by
             refine Nat.le_of_not_lt fun hc => ?_
             have hn := hglob.guard m.data.regs.rsp.toNat (by unfold guardSize at hgs; omega) (by omega)
-            rw [hr] at hn
-            rw [show (Saved.of m.data.regs).rsp = m.data.regs.rsp from rfl, hr] at hld
+            rw [hr] at hn hld
             unfold load64 at hld; rw [hn] at hld; cases hld
           exact ⟨_, _, X64.Step.extCall har h6 haddr (by rw [hr]; omega) hdf hld hslo
             (by rw [hr]; omega)⟩
@@ -686,7 +709,7 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
     boundary_of_compile (l := tinyLayout) tiny_ok rfl tiny_ext tiny_exp rfl
       ⟨by rw [tinyLayout_start]; simp only [tinyImage]; omega, by
         have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩ (Or.inl (by decide))⟩
+        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega

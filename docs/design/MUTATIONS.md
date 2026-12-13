@@ -605,6 +605,29 @@ whose `rfl` fails on the resumed address.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `tgt-bnd-offstack` | X64 | `Boundary.offStack`: an intercepted address may lie in the guard or the stack, so an external at `0x10800`, in the guard, is loaded and `extCall` intercepts a jump into the guard (the semantics before review 22) | TargetTests `extGuard_not_boundary` | CodegenProof/Compile |
+| `tgt-bnd-offstack` | X64 | `Boundary.offStack` (`inCode` since review 23): an intercepted address may lie in the guard or the stack, so an external at `0x10800`, in the guard, is loaded and `extCall` intercepts a jump into the guard (the semantics before review 22) | TargetTests `extGuard_not_boundary` | CodegenProof/Compile, Target/Loaded (`Loaded.offStack`) |
 | `tgt-bnd-arity` | X64 | `Boundary.arity`: an external may take more than six arguments, so an image whose external of arity 7 is stuck at its address is loaded (the semantics before review 22) | TargetTests `extSeven_not_boundary` | CodegenProof/Compile |
 | `tgt-extret-slot` | X64 | `Step.extRet`: the free stack of the return stops below the return slot, so a callee that pops the return address and reuses the slot has no return | TargetTests `extRet_slot_reused` | CodegenProof (`step_extRet`) |
+
+Twenty-third review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 77/77 killed, about 215 s; `--full` on the new ones and the
+reworked one: 3/3, 42 s). The review found that `callIn` still required a
+callback's whole return slot below the pending call's `rsp`, although
+`extRet` lets the callee pop the return address and reuse the slot, and
+that `Boundary.offStack` let `envRet` (or an external) sit in mapped
+non-executable data outside the guard and the stack. Each mutation keeps
+the arity: `tgt-callin-slot` restores the old `bound` (`sv.rsp.toNat`),
+and `tgt-bnd-incode` weakens `Boundary.inCode` back to review 22's
+`offStack` condition. In the `--keep` logs each named test fails on its
+meaning: `callIn_vacated_slot` cannot show that the callback's slot byte
+is outside the free stack, nor that the slot ends at the bound (`omega`
+fails twice), and `envData_not_boundary` is left with the goal `False`
+(what it obtains from `Boundary` at `0x30000`, outside the guard and the
+stack, is true). `tgt-bnd-offstack` no longer applied (the field is now
+`inCode`); it now makes `inCode`'s conclusion `True` and is still killed
+by `extGuard_not_boundary`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-callin-slot` | X64 | `bound`: inside an external call the environment's stack stops below the call's return slot, so a callback whose return address is pushed into the slot the callee popped has no `callIn` step (the semantics before review 23) | TargetTests `callIn_vacated_slot` | CodegenProof (`step_callIn`) |
+| `tgt-bnd-incode` | X64 | `Boundary.inCode`: an intercepted address need only lie outside the guard and the stack, so an image whose `envRet` is at `0x30000`, in data outside the code, is loaded and `retOut` returns from data (the semantics before review 23) | TargetTests `envData_not_boundary` | CodegenProof/Compile |

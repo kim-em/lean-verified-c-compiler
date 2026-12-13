@@ -607,7 +607,7 @@ structure ABnd.OK (I : Image) (B : ABnd) : Prop where
   top : I.top = B.top
 
 def ABnd.bound (B : ABnd) : List Ctl → Nat
-  | .ext sv _ :: _ => sv.rsp.toNat
+  | .ext sv _ :: _ => sv.rsp.toNat + 8
   | _ => B.top
 
 theorem ABnd.bound_eq {I : Image} {B : ABnd} (h : B.OK I) (ctl : List Ctl) : X64.bound I ctl = B.bound ctl := by

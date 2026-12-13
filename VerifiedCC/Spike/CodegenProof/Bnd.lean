@@ -1668,7 +1668,7 @@ theorem bnd_ext (hS : Setup P L I prog exts eret) {c : Ctx} {k : Flat.FCont} {en
   refine ⟨_, Or.inr ⟨.refl _, ?_⟩⟩
   simp only [ExtB]
   refine ⟨c, j + (ca ++ argLoads c args.length ++ padSub c).length + 1, image_addr hG hlab, har, hcc.hn6, hargsP, hrp,
-    ⟨hrp, by show RetAddr dp.dmem (dp.regs.get64 .rsp).toNat _; rw [hrp]; exact hretP, hres, ?_⟩, fun a => ⟨by rw [hmapP]; exact (hD.act.mem a).1, fun ha => ?_⟩,
+    ⟨hrp, hres, ?_⟩, hretP, fun a => ⟨by rw [hmapP]; exact (hD.act.mem a).1, fun ha => ?_⟩,
     by rw [hdfP]; exact hD.df, hD.glob.keep hmapP, ?_⟩
   · have hs1 : Slots c env { d₁ with regs := d.regs } :=
       hD.act.slots.keep rfl (by rw [hD.rsp]; exact hd₁.temps)
@@ -1676,10 +1676,11 @@ theorem bnd_ext (hS : Setup P L I prog exts eret) {c : Ctx} {k : Flat.FCont} {en
     simp only [] at this; rw [hD.rsp] at this
     refine this.congr (fun a h1 h2 => ?_) fun a => by rw [memKeeps_map hkeepP]
     rw [(hkeepP a).2 (by omega)]
-  · simp only [Flat.StackReserved, not_or] at ha
-    rw [hch a (by omega) ?_]
-    · exact (hD.act.mem a).2 (by simp only [Flat.RunReserved, not_or]; exact ⟨ha.2.1, ha.2.2⟩)
-    · intro h; exact ha.2.1 ⟨by omega, by rw [hf2, hf1, hov]; omega⟩
+  · simp only [Flat.StackReserved, RetSlot, not_or] at ha
+    obtain ⟨⟨-, ha1, ha2⟩, hslot⟩ := ha
+    rw [hch a (fun h => hslot ⟨by omega, h⟩) ?_]
+    · exact (hD.act.mem a).2 (by simp only [Flat.RunReserved, not_or]; exact ⟨ha1, ha2⟩)
+    · intro h; exact ha1 ⟨by omega, by rw [hf2, hf1, hov]; omega⟩
   · rw [hcsP]
     refine hD.chain.congr (X := 0) (by omega) hmapP fun a _ ha => ?_
     have hge : k.frame.2 - 8 ≤ a := by

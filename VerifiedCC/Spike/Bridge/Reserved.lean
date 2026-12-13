@@ -46,15 +46,16 @@ theorem ContRel.frame {sp base : Nat} {k : Cont} {k' : FCont} (h : ContRel ta m 
 
 /-- The frame of the activation above a pending call covers that call's pad. -/
 theorem PadOK.clear {sp base : Nat} {k : Cont} {k' : FCont} {stk' : List FFrame} (hK : ContRel ta m sp base k k')
-    (hP : PadOK k' stk') : ∀ x k₁ env s, stk' = .pending x k₁ env :: s → Clear ta m (base - 16) base := by
+    (hP : PadOK k' stk') : ∀ x k₁ env s, stk' = .pending x k₁ env :: s → Clear ta m (frameBase base) base := by
   intro x k₁ env s hs
   obtain ⟨-, h₂, -, h₄, h₅⟩ := hK.frame
   have := hP x k₁ env s hs
+  rw [h₄] at this
   exact h₅.mono (by omega) (Nat.le_refl _)
 
 theorem StackRel.reserved {a : Nat} {sp : Nat} {stk : List Frame} {stk' : List FFrame}
     (h : StackRel ta m top sp stk stk')
-    (hpad : ∀ x k env s, stk' = .pending x k env :: s → Clear ta m (sp - 16) sp)
+    (hpad : ∀ x k env s, stk' = .pending x k env :: s → Clear ta m (frameBase sp) sp)
     (hr : StackReserved stk' sp a) : NoLive ta m a := by
   induction h with
   | nil => exact hr.elim
@@ -79,9 +80,10 @@ theorem run_reserved {a sp base : Nat} {k : Cont} {k' : FCont} {stk : List Frame
   · rw [h₄] at hr; exact hS.reserved (hP.clear hK) hr
 
 /-- At a wait state, the pad below the stack pointer holds no live block. -/
-theorem Inv.padClear (hI : Inv ta lo top sp m f) : Clear ta m (sp - 16) sp := by
+theorem Inv.padClear (hI : Inv ta lo top sp m f) : Clear ta m (frameBase sp) sp := by
   intro b blk t hb ha hta
   have := hI.loLe
+  have : sp ≤ frameBase sp + 16 := by unfold frameBase; omega
   rcases hI.stackFree b blk t hb ha hta with h | h
   · exact Or.inl (by omega)
   · exact Or.inr h

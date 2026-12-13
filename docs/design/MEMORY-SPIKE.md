@@ -378,8 +378,10 @@ environment on. The flat machine's reserved-byte rules are unaffected.
 
 On the flat machine the environment behaves as System V code does. It calls
 in with a 16-byte-aligned stack pointer of its choice, at or below the
-wait-state stack pointer (and below a pending external call's pad and
-return address); returning hands control back at the wait-state stack
+wait-state stack pointer (and, during a pending external call, at or
+below the aligned stack pointer `frameBase sp` the call was made at: below
+its pad; the callback may push its return address into the call's popped
+return slot, twenty-third review); returning hands control back at the wait-state stack
 pointer. Whenever it has control it may use the free stack below that
 bound: on `callIn` and `extRet` the bytes of `[stackLo, sp)` may hold
 anything (the mapping is unchanged), and the response's accesses are
@@ -583,8 +585,11 @@ permitted target behaviour only after a trace the source can also produce
 Each call reserves the compiled function's frame (`Layout.overhead f`
 bytes: return address, saved registers, spills) below the 16-byte-aligned
 stack pointer, `frameBase sp - overhead f`, and faults (`callFault`,
-`callInFault`) if that reaches the guard. These bytes, and the 16 bytes
-below the stack pointer of a pending external call, are reserved for the
+`callInFault`) if that reaches the guard. These bytes, and the alignment
+pad of a pending external call (`[frameBase sp, sp)`, between its stack
+pointer and the aligned one the call is made at; the 16 bytes below `sp`
+until the twenty-third review, which freed the call's return slot for the
+callee to pop and reuse), are reserved for the
 code generator: a program load or store touching them is undefined
 (`Flat.wrong`). The bridge shows that they never hold a live object.
 
@@ -642,7 +647,8 @@ first, so a test behind them is never reached), and in
     there that the environment legitimately reads would make the flat
     machine go wrong where the source does not;
   * a callback during an external call must start below that call's pad
-    (`envTop`). With `sp' ≤ sp` only, a callee with 8 bytes of overhead
+    (`envTop`, `frameBase sp`; its frame may cover the call's return slot,
+    which is not reserved since the twenty-third review). With `sp' ≤ sp` only, a callee with 8 bytes of overhead
     would place a `scope` object inside the pad, and a store to it would be
     undefined on the flat machine but defined in the source.
 * The invariant keeps live blocks out of `[stackLo - 16, sp)` and out of
@@ -1136,3 +1142,44 @@ Twenty-second review of the spike, semantics:
   its free stack bound becomes `sv.rsp.toNat + 8` (was `sv.rsp.toNat`).
   `boundary_of_compile` takes `hsep : I.codeHi ≤ I.guardLo ∨ I.top ≤
   I.codeLo`.
+
+Twenty-third review of the spike, semantics:
+
+* `Step.extRet` (twenty-second review) lets the external callee pop the
+  return address and reuse its slot, but `callIn` still required a
+  callback's whole return slot below the call's `rsp`; a callee that pops
+  the address and then makes an ABI-aligned callback pushes into the
+  vacated slot, and the target had no step. Decision: `X64.bound` of a
+  pending call is its `rsp + 8`, the end of the return slot, for the free
+  stack and for the callback's slot (`extRet` already used `rsp + 8`).
+  The flat machine follows, so the refinement still holds: a pending
+  call reserves only its alignment pad `[frameBase sp, sp)`, not the
+  return slot (`Flat.StackReserved`), and the environment may call in at
+  or below `frameBase sp` (`Flat.envTop`, was `sp - 16`). The bridge's
+  `PadOK` now says an activation called in lies below `frameBase` of the
+  pending call's stack pointer (was 16 bytes below it). In the codegen
+  proof a pending activation no longer keeps its return address in
+  memory (`Pend`; the `ext` frame saved it); the machine's return slot,
+  which differs from the flat memory between the `call` and the
+  environment's first response, is excluded from the memory relation by
+  `RetSlot` in `ExtRel` and `WaitSlot` in `WaitRel`; a callback's frame
+  ends at or below `frameBase` of the pending call's `sp` (`Chain.pending`,
+  was 16 bytes below `sp`); and `env_flat` takes the flat machine's
+  reserved bytes `R₀` apart from the bytes `R` on which the memories may
+  differ. Test `callIn_vacated_slot`; mutation `tgt-callin-slot`.
+* `Boundary.offStack` let a raw image put `envRet` (or an external) at a
+  label in mapped non-executable data outside the guard and the stack;
+  `callIn` pushed it and `retOut` accepted a jump there with no fetch
+  check. Decision: `Boundary.inCode`, an intercepted address lies in
+  `[codeLo, codeHi)`, replacing `offStack`, which follows from it and
+  `codeSep` (`Loaded.offStack`, `Target/Loaded.lean`). For compiled images
+  `boundary_of_compile` proves it (the stubs are in the code) and no
+  longer takes `hsep`. Test `envData_not_boundary`; mutation
+  `tgt-bnd-incode`; `tgt-bnd-offstack` now weakens `inCode` to `True`.
+* Definition changes (human review): `X64.bound` (`.ext sv _ :: _ =>
+  sv.rsp.toNat + 8`, was `sv.rsp.toNat`); `Boundary.offStack` replaced by
+  `inCode : ∀ pc, Intercepted I pc → I.codeLo ≤ pc.toBitVec.toNat ∧
+  pc.toBitVec.toNat < I.codeHi`; `Flat.StackReserved` (a pending call's
+  first disjunct `frameBase sp ≤ a ∧ a < sp`, was `sp - 16 ≤ a ∧ a < sp`);
+  `Flat.envTop` (`.pending .. :: _, sp => frameBase sp`, was `sp - 16`);
+  `Flat.frameBase` moved before `StackReserved`, unchanged.

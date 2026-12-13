@@ -98,14 +98,21 @@ inductive FState where
   or called a function that is not exported, or with the wrong arity. -/
   | envWrong
 
+/-- The 16-byte-aligned stack pointer at or below `sp` at which a frame
+starts (System V: the stack is 16-byte aligned at a call). -/
+def frameBase (sp : Nat) : Nat := sp / 16 * 16
+
 /-- The reserved bytes of a call stack whose top frame resumes with stack
 pointer `sp`: each activation's frame overhead, and, for each pending
-external call, the 16 bytes below its stack pointer (the call's alignment
-pad and return address). -/
+external call, its alignment pad `[frameBase sp, sp)`, between its stack
+pointer and the 16-byte-aligned one at which the call is made. The call's
+return address, just below `frameBase sp`, is not reserved: the external
+callee may pop it and reuse its slot, also for the return address of a
+call in (twenty-third review; before, the 16 bytes below `sp` were). -/
 def StackReserved : List FFrame → Nat → Nat → Prop
   | [], _, _ => False
   | .internal _ k _ :: stk, _, a => (k.frame.1 ≤ a ∧ a < k.frame.2) ∨ StackReserved stk k.base a
-  | .pending _ k _ :: stk, sp, a => (sp - 16 ≤ a ∧ a < sp) ∨ (k.frame.1 ≤ a ∧ a < k.frame.2) ∨
+  | .pending _ k _ :: stk, sp, a => (frameBase sp ≤ a ∧ a < sp) ∨ (k.frame.1 ≤ a ∧ a < k.frame.2) ∨
       StackReserved stk k.base a
 
 /-- The reserved bytes of a running state with continuation `k` and call stack `stk`. -/
@@ -158,10 +165,6 @@ inductive EnvBadAccess (R : Nat → Prop) : FMem → List Access → Prop
 def bindParams (ps : List Var) (vs : List (BitVec 64)) : FLocals :=
   (ps.zip vs).foldl (fun env (x, v) => env.set x v) (fun _ => 0)
 
-/-- The 16-byte-aligned stack pointer at or below `sp` at which a frame
-starts (System V: the stack is 16-byte aligned at a call). -/
-def frameBase (sp : Nat) : Nat := sp / 16 * 16
-
 /-- The environment's use of the free stack `[lo, sp)` while it has
 control (its own calls use stack below the bound): those bytes may hold
 anything, with the mapping unchanged; every other byte is as before. The
@@ -178,9 +181,12 @@ def FrameMem (lo hi : Nat) (m m' : FMem) : Prop :=
 
 /-- The highest stack pointer the environment may call in with, from a
 wait state with call stack `stk` and stack pointer `sp`: below a pending
-external call's pad and return address, otherwise `sp`. -/
+external call's pad, at the aligned stack pointer `frameBase sp` at which
+the call was made (the callee may have popped the call's return address,
+so the call in may push its own return address into that slot;
+twenty-third review, before which it was `sp - 16`), otherwise `sp`. -/
 def envTop : List FFrame → Nat → Nat
-  | .pending .. :: _, sp => sp - 16
+  | .pending .. :: _, sp => frameBase sp
   | _, sp => sp
 
 /-- The stack pointers the environment may call in with: 16-byte aligned,
