@@ -122,6 +122,7 @@ import VerifiedCC.Proof.Lower.Rel
 import VerifiedCC.Proof.Lower.SimEnv
 import VerifiedCC.Proof.Lower.SimRet
 import VerifiedCC.Proof.Lower.ExprFacts
+import VerifiedCC.Proof.Lower.TInv
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
