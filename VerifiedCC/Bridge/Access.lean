@@ -446,8 +446,8 @@ theorem Covered.ext {O : Nat → Prop} {ta' : TA} (hc : Covered ta m O) (h : ∀
 /-- The flat environment's operations, in order: the source either sees
 a contract violation first, or makes the same operations, keeping the
 invariant. -/
-theorem MemInv.envOps {R O : Nat → Prop} (hI : MemInv ta m f) (hc : Covered ta m O) {ops : List EnvOp}
-    {f' : FMem} (hops : Flat.EnvOps R O f ops f') :
+theorem MemInv.envOps {R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covered ta m O) {ops : List EnvOp}
+    {f' : FMem} (hops : Flat.EnvOps R O W f ops f') :
     Mem.EnvBadOps m ops ∨
       ∃ ta' m', Mem.EnvOps m ops m' ∧ MemInv ta' m' f' ∧ MemExt ta ta' m m' ∧ Covered ta' m' O := by
   induction hops generalizing ta m with
@@ -460,7 +460,7 @@ theorem MemInv.envOps {R O : Nat → Prop} (hI : MemInv ta m f) (hc : Covered ta
       · exact Or.inl (.read hok h)
       · exact Or.inr ⟨ta', m', .read hok haw, hI', (hg₁.memExt ta).trans hle, hc'⟩
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
-  | @write f₀ f₁ f₂ a v ops _ hwb _ ih =>
+  | @write f₀ f₁ f₂ a v ops _ _ hwb _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.isWritable = true
     · obtain ⟨b, blk, base, he, hwr⟩ := hex
       have hc₁ : Covered ta (m.update b (Mem.setBytes blk (a - base) [.int v])) O :=

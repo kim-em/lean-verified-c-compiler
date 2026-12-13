@@ -235,4 +235,45 @@ theorem ext_call_event : (flatLTS [unit1] FL1).step (.run hAct [hCallE] hTerm []
     (.wait [.pending hAct (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 (0x20000 - 16)) :=
   .call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl rfl)
 
+/-! ### Read-only objects and unmapped memory -/
+
+/-- `static const int k = 0;`-like: a read-only object the unit defines. -/
+def kGlobal : Lc.Global := { name := ⟨"k", false⟩, size := 4, align := 4, readOnly := true, init := some #[] }
+
+def unit2 : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := [kGlobal]
+  decls := []
+  funcs := [fFun]
+
+def FL2 : FlatLayout where
+  symAddr s := if s = fSym then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x9000 else none
+  frame s := if s = fSym then some frame32 else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- The stack and the object `k` are mapped. -/
+def m3 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
+
+/-- A store to the read-only `k` is undefined (C11 6.7.3p6), although
+its bytes are mapped. -/
+theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
+    (.run gAct [.op (.store (Expr.sym ⟨"k", false⟩) (Expr.const (w := .b32) (s := true) 1) 4)] (.ret none) [] m3)
+    [] .wrong :=
+  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+
+/-- The environment writing `k` breaks its contract. -/
+theorem env_write_readonly_bad :
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn "f" [] [.write 0x9000 1])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨notInternal_nil, Or.inl ⟨m3, envMem_refl _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
+
+/-- The environment reading unmapped memory breaks its contract. -/
+theorem env_read_unmapped_bad :
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn "f" [] [.read 0x100 0])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨notInternal_nil, Or.inl ⟨m3, envMem_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+
 end VerifiedCC.Bridge.FlatTests

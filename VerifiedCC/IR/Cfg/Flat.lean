@@ -42,6 +42,7 @@ promoted:
 * **Undefined behaviour.** The flat machine goes wrong only where the
   block semantics does: an undefined integer operation (the C operator
   has no result, `Expr.feval`), an access to reserved or unmapped bytes,
+  a store to a read-only object the units define,
   a call that cannot be made, a block or frame that does not exist.
 * **The environment** is unconstrained except as `Flat.EnvOps` says (no
   `EnvSpec` here: contracts are checked on the block side only, and a
@@ -129,6 +130,15 @@ def Owned (gs : List Unit) (FL : FlatLayout) (x : Nat) : Prop :=
   (∃ u g y a, gs[u]? = some g ∧ y ∈ g.globals ∧ y.init.isSome ∧ FL.symAddr (symOfRef u y.name) = some a ∧
     a ≤ x ∧ x < a + y.size) ∨
   ∃ u f, (u, f) ∈ funcsOf gs ∧ FL.symAddr (symOfRef u f.name) = some x
+
+/-- The bytes of the read-only objects the units define (`const`
+objects, C11 6.7.3p6): neither the program nor the environment may
+write them. -/
+def readOnlyB (gs : List Unit) (FL : FlatLayout) (x : Nat) : Bool :=
+  gs.zipIdx.any fun (g, u) => g.globals.any fun y =>
+    y.readOnly && y.init.isSome && match FL.symAddr (symOfRef u y.name) with
+      | some b => decide (b ≤ x) && decide (x < b + y.size)
+      | none => false
 
 /-! ### Symbols and calls -/
 
@@ -220,18 +230,20 @@ def FAct.edge (FL : FlatLayout) (a : FAct) (e : Edge) : Option (FAct × Block) :
 def loadBytes (R : Nat → Bool) (m : FMem) (a n : Nat) : Option (List (BitVec 8)) :=
   if touches R a n then none else readBytes m a n
 
-/-- Write bytes for a program store: none of them reserved, all mapped. -/
-def storeBytes (R : Nat → Bool) (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
-  if touches R a bs.length then none else writeBytes m a bs
+/-- Write bytes for a program store: none of them reserved (`R`) or
+read-only (`W`), all mapped. -/
+def storeBytes (R W : Nat → Bool) (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
+  if touches R a bs.length || touches W a bs.length then none else writeBytes m a bs
 
 /-- A relational comparison of addresses (unsigned: no object wraps). -/
 def ptrCmpB (op : Cmp) (p q : BitVec 64) : Bool :=
   match op with
   | .eq => p == q | .ne => p != q | .lt => p.ult q | .le => p.ule q | .gt => q.ult p | .ge => q.ule p
 
-/-- One instruction other than a call, with reserved bytes `R`: the new
-temporaries and memory, or `none` if it is undefined. -/
-def FAct.instr (FL : FlatLayout) (a : FAct) (R : Nat → Bool) (m : FMem) : Instr → Option (FTemps × FMem)
+/-- One instruction other than a call, with reserved bytes `R` and
+read-only bytes `W`: the new temporaries and memory, or `none` if it is
+undefined. -/
+def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (FTemps × FMem)
   | .set x e => do
       let v ← a.eval FL e
       pure (a.temps.set x v, m)
@@ -242,7 +254,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R : Nat → Bool) (m : FMem) : Inst
   | @Instr.store t p v _ => do
       let addr ← a.eval FL p
       let x ← a.eval FL v
-      let m' ← storeBytes R m addr.toNat (bytesOf x (t.width / 8))
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
       pure (a.temps, m')
   | .ptrAdd x p k scale => do
       let v ← a.eval FL p
@@ -306,10 +318,10 @@ variable (gs : List Unit) (FL : FlatLayout)
 /-- The environment's operations at a wait state (call stack `stk`, stack
 pointer `sp`), after its use of the free stack. -/
 def EnvResp (stk : List FFrame) (sp : Nat) (m : FMem) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ mh, EnvMem FL.stackLo sp m mh ∧ EnvOps (fun x => stackReserved stk x = true) (Owned gs FL) mh ops m'
+  ∃ mh, EnvMem FL.stackLo sp m mh ∧ EnvOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) mh ops m'
 
 def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (ops : List C.EnvOp) : Prop :=
-  ∃ mh, EnvMem FL.stackLo sp m mh ∧ EnvBadOps (fun x => stackReserved stk x = true) (Owned gs FL) mh ops
+  ∃ mh, EnvMem FL.stackLo sp m mh ∧ EnvBadOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) mh ops
 
 /-- A call instruction whose operands are evaluated: into a function the
 units define (its frame below the aligned stack pointer), a fault if
@@ -353,12 +365,12 @@ inductive Step : FState → Option C.Event → FState → Prop
   /-- `alloc` and `free` change no byte. -/
   | alloc {a s body term stk m} : Step (.run a (.alloc s :: body) term stk m) none (.run a body term stk m)
   | free {a ss body term stk m} : Step (.run a (.free ss :: body) term stk m) none (.run a body term stk m)
-  | instr {a i body term stk m temps m'} : a.instr FL (runReserved a stk) m i = some (temps, m') →
+  | instr {a i body term stk m temps m'} : a.instr FL (runReserved a stk) (readOnlyB gs FL) m i = some (temps, m') →
       Step (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
   /-- An undefined instruction (an undefined integer operation, an access
   to reserved or unmapped bytes). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) →
-      a.instr FL (runReserved a stk) m i = none → Step (.run a (.op i :: body) term stk m) none .wrong
+      a.instr FL (runReserved a stk) (readOnlyB gs FL) m i = none → Step (.run a (.op i :: body) term stk m) none .wrong
   | call {a dst f sig args body term stk m l s} : CallStep gs FL a dst f sig args body term stk m l s →
       Step (.run a (.op (.call dst f sig args) :: body) term stk m) l s
   /-- A call that cannot be made. -/

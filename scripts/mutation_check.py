@@ -1382,6 +1382,7 @@ MUTATIONS += [
 FLAT_EXPR = "VerifiedCC/IR/Expr/Flat.lean"
 FLAT_CFG = "VerifiedCC/IR/Cfg/Flat.lean"
 FLAT_TESTS = "VerifiedCC/Bridge/FlatTests.lean"
+FLAT_MEM = "VerifiedCC/Bridge/FlatMem.lean"
 MUTATIONS += [
     dict(id="flat-signed-overflow",
          what="Expr.feval: signed integer + is computed unsigned, so INT_MAX + 1 wraps",
@@ -1397,8 +1398,8 @@ MUTATIONS += [
     dict(id="flat-store-reserved",
          what="storeBytes: a program store may overwrite reserved frame bytes (the return address)",
          file=FLAT_CFG,
-         hunks=[("if touches R a bs.length then none else writeBytes m a bs",
-                 "if false then none else writeBytes m a bs")],
+         hunks=[("if touches R a bs.length || touches W a bs.length then none",
+                 "if false || touches W a bs.length then none")],
          test=(FLAT_TESTS, "store_retaddr_wrong")),
     dict(id="flat-reserved-none",
          what="FAct.reserved: no frame byte is reserved, so the environment may read a return address",
@@ -1421,6 +1422,21 @@ MUTATIONS += [
          hunks=[("(.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero⟩",
                  "(.run ⟨u, fn, fl, a.base, a.sp, FTemps.zero⟩")],
          test=(FLAT_TESTS, "internal_call_base")),
+    dict(id="flat-store-readonly",
+         what="storeBytes: a program store may write a read-only object the units define",
+         file=FLAT_CFG,
+         hunks=[("if touches R a bs.length || touches W a bs.length then none", "if touches R a bs.length || false then none")],
+         test=(FLAT_TESTS, "store_readonly_wrong")),
+    dict(id="flat-env-write-readonly",
+         what="EnvBadOps.writeBad: the environment may write the units' read-only objects",
+         file=FLAT_MEM,
+         hunks=[("  | writeBad {m a v ops} : R a ∨ W a ∨ m a = none →", "  | writeBad {m a v ops} : R a ∨ False ∨ m a = none →")],
+         test=(FLAT_TESTS, "env_write_readonly_bad")),
+    dict(id="flat-env-read-unmapped",
+         what="EnvBadOps.readBad: an environment read of unmapped memory is not a violation",
+         file=FLAT_MEM,
+         hunks=[("  | readBad {m a v ops} : R a ∨ m a = none →", "  | readBad {m a v ops} : R a →")],
+         test=(FLAT_TESTS, "env_read_unmapped_bad")),
 ]
 
 def module_of(path):
