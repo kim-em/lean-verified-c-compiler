@@ -1790,3 +1790,15 @@ are the start of the guard, which the loader leaves unmapped
 |---|---|---|---|---|
 | `bridge-init-guard16` | Bridge/Init | InitInv.stackMapped: from `stackLo - 16` | Bridge/InitTests `guard_unmapped_init` | not measured |
 | `bridge-inv-guard16` | Bridge/Inv | StackMapped: from `stackLo - 16` | Bridge/InitTests `guard_unmapped_stackMapped` | not measured |
+
+### Milestone 3, StartBlocksPiece: only a `const` object is read-only
+
+`Lower.global` makes an object read-only only if its type is `const`
+(`C.constObj`): the frontend's `GlobalVar.readOnly` on an object of a
+type that is not `const` is ignored, as the C semantics' block of it is
+writable (`C.objKind`), so the bridge's startup (`Bridge.StartBlock.writable`)
+holds for every input AST.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-readonly-nonconst` | Compile/Lower | Lower.global: the frontend's flag makes any object read-only | IR/Lc/LowerTests `lower_readonly_nonconst` | |

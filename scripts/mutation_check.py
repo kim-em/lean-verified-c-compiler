@@ -3184,8 +3184,8 @@ MUTATIONS += [
          what="Lower.global: a declaration of a const object keeps the frontend's placement flag (not read-only), "
               "so a store to it is defined in Mx where C's is undefined",
          file=LOWER,
-         hunks=[("  let readOnly := g.readOnly || (g.status == .declaration && C.constObj g.type)\n",
-                 "  let readOnly := g.readOnly\n")],
+         hunks=[("  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)\n",
+                 "  let readOnly := C.constObj g.type && g.readOnly\n")],
          test=(LOWER_TESTS, "lower_const_decl")),
 ]
 
@@ -3542,6 +3542,17 @@ MUTATIONS += [
          hunks=[("  ∀ x, FL.stackLo ≤ x → x < FL.top → (f x).isSome",
                  "  ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f x).isSome")],
          test=(BRIDGE_INIT_TESTS, "guard_unmapped_stackMapped")),
+]
+
+# --- Milestone 3, StartBlocksPiece: only a const object is read-only in the lowered unit ---
+MUTATIONS += [
+    dict(id="lower-readonly-nonconst",
+         what="Lower.global: the frontend's readOnly flag makes any object read-only, also one whose type is not "
+              "const (writable in C, C.objKind), so a defined store to it faults on the machine",
+         file=LOWER,
+         hunks=[("  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)\n",
+                 "  let readOnly := g.readOnly || (C.constObj g.type && g.status == .declaration)\n")],
+         test=(LOWER_TESTS, "lower_readonly_nonconst")),
 ]
 
 def module_of(path):

@@ -676,12 +676,16 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : E
 frontend's placement flag (`GlobalVar.readOnly` is only for initialised
 definitions): its definition may be in a foreign read-only section, and
 in C a store to it is undefined (its startup block's kind is
-`C.objKind`, not writable, and `Mem.Store` refuses it). -/
+`C.objKind`, not writable, and `Mem.Store` refuses it). Only a `const`
+object is read-only: the frontend's flag on an object of a type that is
+not `const` is ignored, since C lets the program modify that object
+(its block is writable, `C.objKind`), and placing it in `.rodata` would
+make the machine fault where C is defined. -/
 def global (T : Target) (g : GlobalVar) : Except CompileError Lc.Global := do
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.sizeOf T g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
-  let readOnly := g.readOnly || (g.status == .declaration && C.constObj g.type)
+  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
   pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
 
 /-- The symbols of a unit, as references, in the C semantics' order

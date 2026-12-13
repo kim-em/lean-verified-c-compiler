@@ -578,6 +578,18 @@ theorem lower_const_decl :
       (some true, some false, some false) := by
   decide
 
+/-- Only a `const` object is read-only: the frontend's placement flag on a
+definition whose type is not `const` (writable in C, `C.objKind`) is
+ignored, so the object is not placed in `.rodata`; on a `const`
+definition it is kept. -/
+theorem lower_readonly_nonconst :
+    ((Lower.global Target.x86_64_linux { constDecl .definition intTy with readOnly := true }).toOption.map
+        (·.readOnly),
+      (Lower.global Target.x86_64_linux { constDecl .definition cintTy with readOnly := true }).toOption.map
+        (·.readOnly)) =
+      (some false, some true) := by
+  decide
+
 /-! ### Globals of positive size
 
 `Typed1` asks every global object to have a positive size (C17
