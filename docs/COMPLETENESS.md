@@ -35,7 +35,8 @@ and totality owes it.
 | # | Where | Branch | Kind | Discharged by |
 |---|---|---|---|---|
 | 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice1.check p)` when the check finds a reason | documented rejection | the premise `Slice1.InSlice1 p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice1.lean` documents every reason) |
-| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (lane A, `Frontend/Bounds1.lean`; the check in `lower` comes with lane A's lowering) |
+| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters, objects below `2 ^ 62` bytes; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (`Frontend/Bounds1.lean`) |
+| 2a | `Compile/Lower.lean`, `lower` | `.rejected` for `Names1` (symbols are ASCII identifiers, not `_GLOBAL_OFFSET_TABLE_` or `__vcc_…`, distinct) | documented rejection | the premise `Names1 p` (`Frontend/Names1.lean`; docs/C-SEMANTICS.md, *Implementation limits of totality*) |
 | 3 | `Compile/Lower.lean`, `lower` | `.internal "lower"` | **placeholder** (lane A) | removed when the lowering lands; `Lower.total` then shows the success of `lower` on accepted units |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` | **placeholder** (lane E) | removed when emission lands |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
@@ -52,7 +53,7 @@ compiler's census.
 
 The source predicates of the totality premise (`Accepted`) are the
 frontend's `WellTyped` (lean-c-frontend milestones 5 and 6), `InSlice1`
-(row 1) and `Bounds1` (row 2). None is equivalent to "the compiler
+(row 1), `Bounds1` (row 2) and `Names1` (row 2a): `Main.TotalIntakeStatement`. None is equivalent to "the compiler
 succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
 COMPILER-ARCH.md (*Open points*).

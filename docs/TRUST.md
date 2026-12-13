@@ -29,6 +29,23 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
+**Totality's domain.** `TotalStatement Accepted` (`Main/Correctness.lean`)
+says that `compileUnit` succeeds on every unit satisfying `Accepted`,
+under a unit tag the asm library accepts. The proved form is
+`TotalIntakeStatement := TotalStatement (fun p => Intake p ∧ Bounds1 p ∧
+Names1 p)`: the frontend intake, plus two decidable source predicates
+that are implementation limits, stated without the compiler
+(`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
+`Frontend.Bounds1` (six parameters per function and call, objects below
+`2 ^ 62` bytes) and `Frontend.Names1` (symbols are ASCII identifiers,
+neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
+entities of a unit share a symbol). Both are trusted: a weaker
+predicate would make the theorem stronger, a stronger one would leave
+programs out unnoticed, so they are written to be read, tested
+(`tests/lean/Slice1Tests.lean`, `names1_*`, `bounds1_*`) and
+mutation-checked. `lower` rejects a unit failing either, with their
+reasons (`Compile/Lower.lean`, `sourceRejections`).
+
 ## 1. Lean
 
 - **The Lean kernel**, at the toolchain in `lean-toolchain`

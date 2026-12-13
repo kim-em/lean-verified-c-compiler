@@ -87,6 +87,40 @@ unused header definition is pruned; since the frontend records one
 declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
 
+The intake rejects every static function without a body, whatever its
+`definition` field says (the frontend gives none such; the AST admits
+one). A static forward declaration followed by its definition is one
+entity with a body (`tests/slice1/accept/staticfwd.c`).
+
+**Implementation limits of totality.** The totality theorem
+(`Main.TotalIntakeStatement`) asks that every unit within the intake
+and two further decidable source predicates compiles. Both are limits of
+this implementation, not of C:
+
+* `Frontend.Names1` (`VerifiedCC/Frontend/Names1.lean`): every symbol of
+  the unit (the objects and functions it defines, or declares and uses,
+  and the symbols its initialisers take the address of) is an ASCII
+  identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+  `__vcc_`, and no two objects or functions of the unit share a symbol.
+  Identifiers beginning with an underscore and an uppercase letter, or
+  with two underscores, are reserved (C17 7.1.3), so a strictly
+  conforming program declares neither name; the assembler gives the GOT
+  symbol a meaning and the compiler's own labels start with `__vcc_`.
+  Other symbols are restricted only through `__asm__` labels (a GNU
+  extension outside C17): a label starting with `.L` is an assembler
+  local label, one with a `.` collides with section names and with the
+  compiler's `tag.name` labels of internal symbols. The frontend gives
+  one entity per symbol (C17 6.2.2), so distinctness costs a C program
+  nothing. Unused declarations are not symbols of the unit and are not
+  checked.
+* `Frontend.Bounds1` (`VerifiedCC/Frontend/Bounds1.lean`): no function
+  the unit defines, and no call, has more than six parameters (all in
+  registers, until the ABI slice), and no object the unit defines, or
+  declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
+  5.2.4.1 only bounds what an implementation must support (65535 bytes
+  in an object), and no such object fits the `2 ^ 47` user address space
+  (`Mem.addrBound`).
+
 TODO (later slices): structs and unions, bit-fields, `switch`/`goto`,
 floating point, varargs, volatile, string literals, compound literals,
 statement expressions, builtins, TLS, atomics.
