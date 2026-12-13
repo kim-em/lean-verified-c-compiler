@@ -871,8 +871,7 @@ theorem readOnly_out (hwf : FL.WF gs) {x : Nat} (h : readOnlyB gs FL x = true) :
     have hs : (Cfg.symOfRef u y.name, y.size) ∈ symsOf gs := by
       unfold symsOf; simp only [List.mem_flatMap]
       exact ⟨(g, u), hm, by simp [unitSymSizes]; exact .inl ⟨y, hy, rfl, rfl⟩⟩
-    obtain ⟨a, ha, -, -, hout⟩ := hwf.sym _ _ hs
-    rw [hb] at ha; cases ha
+    have hout := (hwf.sym _ _ _ hs hb).2.2
     omega
   · simp
 

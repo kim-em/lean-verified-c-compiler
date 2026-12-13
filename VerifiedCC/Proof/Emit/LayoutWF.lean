@@ -115,7 +115,8 @@ structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L 
     (st : Link.Linked.Stack) : Prop where
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
     (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
-  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ 0 < a ∧
+  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome
+  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
     a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
@@ -147,7 +148,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj
   have hFL := funcLabelsDistinct_of he hl hb hL hld.link.wf
     (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
   refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
-    ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.sym, G.oneSize,
+    ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.symAddr, G.sym, G.oneSize,
     G.disjoint⟩
   intro u f hf
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
