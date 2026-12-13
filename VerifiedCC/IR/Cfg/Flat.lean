@@ -42,7 +42,9 @@ promoted:
 * **Undefined behaviour.** The flat machine goes wrong only where the
   block semantics does: an undefined integer operation (the C operator
   has no result, `Expr.feval`), an access to reserved or unmapped bytes,
-  a store to a read-only object the units define,
+  a store to a byte not known to be writable (`writableB`: the stack,
+  the units' objects that are not read-only, the environment's live
+  allocations),
   a call that cannot be made, a block or frame that does not exist.
 * **The environment** is unconstrained except as `Flat.EnvOps` says (no
   `EnvSpec` here: contracts are checked on the block side only, and a
@@ -148,6 +150,24 @@ def readOnlyB (gs : List Unit) (FL : FlatLayout) (x : Nat) : Bool :=
       | some b => decide (b ≤ x) && decide (x < b + y.size)
       | none => false
 
+/-- The bytes a program store may write, with the environment's live
+allocations `h`: the stack; the extent of every object the units define
+or declare that is not read-only (a declared object is the environment's,
+writable as the declaration says: C11 6.2.7p2 makes a `const` definition
+of a non-`const` declaration undefined); and the environment's live
+allocations, outside the extent of every symbol of the units. Every
+other byte is not known to be writable (foreign read-only data, the
+padding between the units' objects, code): a store to it is undefined.
+The C semantics agrees for the slice's objects: a store needs a live
+writable block (`C.Mem.Store`), which is a slot in the stack, a
+symbol's object, or an allocation of the environment. (The environment's
+own static objects, `C.EnvStatic`, which the layout places nowhere, are
+outside the bridge's start memories, `Bridge.StartMem.noOther`.) -/
+def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=
+  decide (FL.stackLo ≤ x ∧ x < FL.top) ||
+    (gs.zipIdx.any fun (g, u) => g.globals.any fun y => !y.readOnly && covers (FL.symAddr (symOfRef u y.name)) y.size x) ||
+    (inHeap h x && !(symsOf gs).any fun (s, n) => covers (FL.symAddr s) n x)
+
 /-! ### Symbols and calls -/
 
 /-- The definition of the function symbol `s`, with its unit. -/
@@ -243,7 +263,8 @@ def loadBytes (R : Nat → Bool) (m : FMem) (a n : Nat) : Option (List (BitVec 8
   if touches R a n then none else readBytes m a n
 
 /-- Write bytes for a program store: none of them reserved (`R`) or
-read-only (`W`), all mapped. -/
+not writable (`W`: `FStep.instr` passes the bytes not `writableB`), all
+mapped. -/
 def storeBytes (R W : Nat → Bool) (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
   if touches R a bs.length || touches W a bs.length then none else writeBytes m a bs
 
@@ -253,7 +274,7 @@ def ptrCmpB (op : Cmp) (p q : BitVec 64) : Bool :=
   | .eq => p == q | .ne => p != q | .lt => p.ult q | .le => p.ule q | .gt => q.ult p | .ge => q.ule p
 
 /-- One instruction other than a call, with reserved bytes `R` and
-read-only bytes `W`: the new temporaries and memory, or `none` if it is
+bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
 undefined. -/
 def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (FTemps × FMem)
   | .set x e => do
@@ -395,12 +416,15 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- `alloc` and `free` change no byte. -/
   | alloc {a ss body term stk m} : FStep (.run a (.alloc ss :: body) term stk m) none (.run a body term stk m)
   | free {a ss body term stk m} : FStep (.run a (.free ss :: body) term stk m) none (.run a body term stk m)
-  | instr {a i body term stk m temps m'} : a.instr FL (runReserved a stk) (readOnlyB gs FL) m i = some (temps, m') →
+  | instr {a i body term stk m temps m'} :
+      a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
       FStep (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
   /-- An undefined instruction (an undefined integer operation, an access
-  to reserved or unmapped bytes). -/
+  to reserved or unmapped bytes, a store to a byte not known to be
+  writable, `writableB`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) →
-      a.instr FL (runReserved a stk) (readOnlyB gs FL) m i = none → FStep (.run a (.op i :: body) term stk m) none .wrong
+      a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = none →
+      FStep (.run a (.op i :: body) term stk m) none .wrong
   | call {a dst f sig args body term stk m l s} : FCallStep gs FL a dst f sig args body term stk m l s →
       FStep (.run a (.op (.call dst f sig args) :: body) term stk m) l s
   /-- A call that cannot be made. -/

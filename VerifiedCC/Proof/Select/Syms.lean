@@ -12,7 +12,8 @@ Selection keeps each unit's globals and declarations and each function's
 name, so the `Mx` semantics of `gs.map select` finds the same functions
 (`findDef_select`, `findByAddr_select`), the same function symbol at an
 address (`symAt_select`), and the same read-only bytes
-(`readOnly_select`) as the flat semantics of `gs`.
+(`readOnly_select`) and the same writable bytes (`writable_select`) as
+the flat semantics of `gs`.
 
 Owner: lane D.
 -/
@@ -47,6 +48,11 @@ theorem readOnly_select : Mx.readOnly (gs.map select) FL = Cfg.readOnlyB gs FL :
   funext x
   simp only [Mx.readOnly, Cfg.readOnlyB, List.zipIdx_map, select, List.any_map, Function.comp_def, Prod.map]
   congr 1
+
+theorem writable_select (h : Flat.Heap) : Mx.writable (gs.map select) FL h = Cfg.writableB gs FL h := by
+  funext x
+  simp only [Mx.writable, Cfg.writableB, symsOf_select, List.zipIdx_map, select, List.any_map, Function.comp_def,
+    Prod.map, id]
 
 theorem symAt_select (x : Nat) :
     Mx.symAt (gs.map select) FL x =

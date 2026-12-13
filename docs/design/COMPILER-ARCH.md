@@ -309,7 +309,16 @@ the target of its simulation).
   external call it may make operations and keep control
   (`FStep.envStep`, as `Cfg.Step.envStep`) or compute silently for ever
   (`FStep.envIdle`, whatever the contract's `diverge`: a forbidden
-  divergence is the block side's `Cfg.Step.envIdleBad`). A `ret
+  divergence is the block side's `Cfg.Step.envIdleBad`). A program store
+  writes only bytes known to be writable (`Cfg.writableB`): the stack,
+  the extent of an object the units define or declare that is not
+  read-only, and the environment's live allocations outside the units'
+  symbols; a store to any other byte (foreign read-only data, padding
+  inside the units' read-only data, code) is `wrong`, as the machine may
+  fault there. The block side agrees (a store needs a live writable
+  block); the bridge has to show a defined block store's bytes
+  `writableB` (slots in the stack, symbols' objects, the environment's
+  allocations in the flat heap, `HeapInv`). A `ret
   none` of a non-`void` function returns any bits of the type (the
   source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract
@@ -378,7 +387,8 @@ the target of its simulation).
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
   (including the private bytes, the record of live allocations, the call
-  in by address, `Mx.findByAddr`, and `envStep`).
+  in by address, `Mx.findByAddr`, and `envStep`), and the same writable
+  bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
@@ -770,3 +780,20 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   justifies because it always writes a temporary before it reads it; then
   `Select` can drop the entry zeroing and `Select.correct` relates only
   temporaries written so far.
+* **Writable bytes and the environment's own objects** (lane D3). A
+  program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
+  bytes: the stack, the units' objects that are not read-only (also the
+  objects they only declare, writable as the declaration says), and the
+  environment's live allocations outside the units' symbols. Two gaps
+  remain. The environment's own static objects (`C.EnvStatic`, reached
+  through external objects at startup) have no place in the layout, so a
+  defined store to one would be `wrong` on the flat side: the bridge
+  excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
+  layout to know the foreign writable data. And a declaration's
+  `readOnly` (the frontend's `GlobalVar.readOnly`) is false for a `const
+  volatile` object, so a store to a declared `extern const volatile`
+  object is defined in `Mx` (undefined in the C semantics, whose
+  writability is the type's); if the foreign definition is in read-only
+  memory the machine faults where `Mx` is defined, which emission's
+  simulation must rule out (by the declaration's type, once `Lc.Global`
+  records it).

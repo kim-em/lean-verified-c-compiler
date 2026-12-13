@@ -255,7 +255,7 @@ theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : 
   exprTile h.merged ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) k
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
-    (hs : ScaleOk i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (readOnly P FL) m i = some (temps, m')) :
+    (hs : ScaleOk i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
     ∃ ρ', execs P FL R a m (selInstr i) = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
   obtain ⟨ρ', he, hh⟩ := selInstr_flat h.merged i hs hi'

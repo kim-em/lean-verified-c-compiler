@@ -1038,7 +1038,7 @@ measured.
 | `mx-cond-l-unsigned` | Backend/X64/Mx/Sem | Cond.eval: `l` compares unsigned | Backend/X64/Mx/SemTests `setcc_signed` | not measured |
 | `mx-reserved-slots` | Backend/X64/Mx/Sem | Act.reserved: the slots are reserved too | Backend/X64/Mx/SemTests `store_slot_ok` | not measured |
 | `mx-reserved-none` | Backend/X64/Mx/Sem | Act.reserved: nothing is reserved (the return address is the program's) | Backend/X64/Mx/SemTests `store_retaddr_wrong` | not measured |
-| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `store_readonly_wrong` | not measured |
+| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `env_write_readonly_envBad` (since lane D3: `readOnly` guards the environment's writes; a program store needs `writable`) | not measured |
 | `mx-ofbytes-be` | Backend/X64/Mx/Sem | ofBytes: big-endian | Backend/X64/Mx/SemTests `load_le` | not measured |
 | `mx-slot-above` | Backend/X64/Mx/Sem | baseVal: a slot is at B + off instead of B - off | Backend/X64/Mx/SemTests `lea_slot` | not measured |
 | `mx-argsfit-width` | Backend/X64/Mx/Sem | argsFit: argument widths are not checked | Backend/X64/Mx/SemTests `callIn_wrong_width_envBad` | not measured |
@@ -1211,3 +1211,28 @@ side's `envIdleBad`.
 | `mx-envstep-heap` | Backend/X64/Mx/Sem | Step.envStep: the operations' allocations are not recorded | Backend/X64/Mx/SemTests `envStep_alloc_heap` | not measured |
 | `flat-envstep-bad-unchecked` | IR/Cfg/Flat | EnvWrong: impermissible operations of an envStep are no violation | Bridge/FlatTests `envStep_read_reserved_bad` | not measured |
 | `mx-envstep-bad-unchecked` | Backend/X64/Mx/Sem | EnvWrong: impermissible operations of an envStep are no violation | Backend/X64/Mx/SemTests `envStep_retaddr_envBad` | not measured |
+
+A program store writes only bytes known to be writable (`Mx.writable`,
+`Cfg.writableB`: the stack, the units' objects that are not read-only,
+including the objects they declare, and the environment's live
+allocations outside the units' symbols), so that `Mx` is no more defined
+than the machine, which faults on foreign read-only data and on padding
+inside the units' `.rodata`. `readOnly` (`readOnlyB`) now guards the
+environment's writes only, so `mx-readonly-none` is killed by
+`env_write_readonly_envBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mx-store-mapped` | Backend/X64/Mx/Sem | exec .store: every mapped byte that is not read-only is writable | Backend/X64/Mx/SemTests `store_padding_wrong` | not measured |
+| `mx-writable-heap-syms` | Backend/X64/Mx/Sem | writable: an allocation of the environment makes the units' symbols writable | Backend/X64/Mx/SemTests `store_heap_over_rodata_wrong` | not measured |
+| `mx-writable-no-heap` | Backend/X64/Mx/Sem | writable: the environment's live allocations are not writable | Backend/X64/Mx/SemTests `store_heap_ok` | not measured |
+| `mx-writable-no-globals` | Backend/X64/Mx/Sem | writable: the units' writable objects are not writable | Backend/X64/Mx/SemTests `store_global_ok` | not measured |
+| `mx-writable-defs-only` | Backend/X64/Mx/Sem | writable: an object the units only declare is not writable | Backend/X64/Mx/SemTests `store_extern_ok` | not measured |
+| `mx-writable-readonly` | Backend/X64/Mx/Sem | writable: read-only objects are writable | Backend/X64/Mx/SemTests `store_rodata_wrong` | not measured |
+| `mx-writable-no-stack` | Backend/X64/Mx/Sem | writable: the stack is not writable | Backend/X64/Mx/SemTests `store_stack_ok` | not measured |
+| `flat-store-mapped` | IR/Cfg/Flat | FStep.instrWrong: every mapped byte that is not read-only is writable | Bridge/FlatTests `store_padding_wrong` | not measured |
+| `flat-store-heap-ignored` | IR/Cfg/Flat | FStep.instr: the activation's live allocations are not passed | Bridge/FlatTests `store_heap_ok` | not measured |
+| `flat-writable-heap-syms` | IR/Cfg/Flat | writableB: an allocation of the environment makes the units' symbols writable | Bridge/FlatTests `store_heap_over_rodata_wrong` | not measured |
+| `flat-writable-no-globals` | IR/Cfg/Flat | writableB: the units' writable objects are not writable | Bridge/FlatTests `store_global_ok` | not measured |
+| `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_extern_ok` | not measured |
+| `flat-writable-no-stack` | IR/Cfg/Flat | writableB: the stack is not writable | Bridge/FlatTests `store_stack_ok` | not measured |

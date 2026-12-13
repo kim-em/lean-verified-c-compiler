@@ -25,13 +25,20 @@ definition is checked here even when it also breaks a proof downstream.
   `Act.reserved`, `readOnly`): `store_slot_ok`, `store_retaddr_wrong`,
   `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
+* writable bytes (`writable`): `store_global_ok`, `store_extern_ok`,
+  `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
+  `store_padding_wrong` (padding after a read-only object),
+  `store_foreign_wrong` (mapped foreign bytes),
+  `store_heap_over_rodata_wrong` (an allocation of the environment does
+  not make the units' symbols writable);
 * the boundary (`Step`): `inc_trace` (a call in, the body, the return
   out; the environment calls `inc` at its address), `callIn_wrong_width_envBad`,
   `callIn_unknown_envBad`, `callIn_object_addr_envBad` and
   `callIn_unknown_impossible` (a call in at an address where no function
   is defined is a violation after permitted operations),
   `envStep_output`, `envStep_alloc_heap`, `envStep_retaddr_envBad`,
-  `envStep_needs_pending` (operations during a pending external call), `env_write_retaddr_envBad`,
+  `envStep_needs_pending` (operations during a pending external call),
+  `env_write_retaddr_envBad`, `env_write_readonly_envBad`,
   `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
   allocation covers mapped bytes, and the environment may not map a
   function's address), `env_alloc_mapped_ok`, `env_scribble_alloc_kept`
@@ -173,6 +180,47 @@ theorem load_unmapped_wrong :
 theorem store_readonly_wrong :
     isWrong (run (regs2 0 0) (.store .b8 { base := .sym { name := "k" }, disp := 7 } (.imm 0))) = true := by decide
 
+/-! ### Writable bytes
+
+A unit with the read-only `k` (8 bytes at `0x2000`), the writable `w` (4
+bytes at `0x2010`) and the declared external `y` (4 bytes at `0x2020`),
+over a memory that also maps the padding `[0x2008, 0x2010)` after `k`
+and foreign bytes `[0x5000, 0x5010)`. A program store may write only the
+stack, the units' objects that are not read-only, and the environment's
+live allocations outside the units' symbols (`writable`). -/
+
+def wG : Lc.Global := { name := { name := "w" }, size := 4, align := 4, readOnly := false, init := some #[] }
+def yG : Lc.Global := { name := { name := "y" }, size := 4, align := 4, readOnly := false, init := none }
+
+def UW : Unit := { target := "x86_64-linux", globals := [kG, wG, yG], decls := [], funcs := [incF] }
+
+def FLW : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "k"⟩ then some 0x2000 else if s = ⟨none, "w"⟩ then some 0x2010
+      else if s = ⟨none, "y"⟩ then some 0x2020 else none,
+    frame := fun _ => none, stackLo := 0x100, top := 0x400 }
+
+def memW : FMem := fun x =>
+  if (0x100 ≤ x ∧ x < 0x400) ∨ (0x2000 ≤ x ∧ x < 0x2030) ∨ (0x5000 ≤ x ∧ x < 0x5010) then some 0 else none
+
+/-- A store of one byte at the address in `r 0`, by an activation with
+live allocations `h`. -/
+def storeAt (x : BitVec 64) (h : Flat.Heap) : Res (Regs × FMem) :=
+  exec [UW] FLW (fun _ => false) { act0 (regs2 x 0) with heap := h } memW
+    (.store .b8 { base := .reg (r 0) } (.imm 1))
+
+theorem store_global_ok : isWrong (storeAt 0x2013 []) = false := by decide
+theorem store_extern_ok : isWrong (storeAt 0x2020 []) = false := by decide
+theorem store_stack_ok : isWrong (storeAt 0x200 []) = false := by decide
+theorem store_rodata_wrong : isWrong (storeAt 0x2007 []) = true := by decide
+/-- Padding after a read-only object is mapped but not writable. -/
+theorem store_padding_wrong : isWrong (storeAt 0x2008 []) = true := by decide
+/-- Foreign mapped bytes are not known to be writable ... -/
+theorem store_foreign_wrong : isWrong (storeAt 0x5000 []) = true := by decide
+/-- ... unless they are a live allocation of the environment ... -/
+theorem store_heap_ok : isWrong (storeAt 0x5000 [(0x5000, 0x5010)]) = false := by decide
+/-- ... which makes no symbol of the units writable. -/
+theorem store_heap_over_rodata_wrong : isWrong (storeAt 0x2000 [(0x2000, 0x2010)]) = true := by decide
+
 theorem load_le :
     regAfter (regs2 0 0) (.mov .b16 (r 1) (.mem { base := .sym { name := "k" }, disp := 1 })) (r 1) = some 0x1211 := by
   decide
@@ -253,6 +301,11 @@ return address of `inc` breaks the contract, one with permitted
 operations halts. -/
 theorem exit_write_retaddr_envBad : L.step pendSt (some (.exit 0 [.write 0x3F8 0])) .envWrong :=
   Step.envBad ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩
+
+/-- The environment writing the read-only `k` breaks the contract (a
+program store there is undefined, `store_readonly_wrong`). -/
+theorem env_write_readonly_envBad : L.step (init FL mem0) (some (.exit 0 [.write 0x2000 0])) .envWrong :=
+  Step.envBad ⟨mem0, scr, .writeBad (Or.inr (Or.inl (by decide)))⟩
 
 theorem exit_halts : L.step pendSt (some (.exit 0 [])) .halted :=
   Step.exit ⟨mem0, mem0, scr, .nil, scr⟩

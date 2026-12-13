@@ -27,21 +27,6 @@ open VerifiedCC.Bridge.Flat (frameBase)
 
 /-! ### Facts of the layout and the flat semantics -/
 
-theorem readOnly_outside {gs : List Cfg.Unit} {FL : FlatLayout} (hwf : FL.WF gs) {x : Nat}
-    (h : Cfg.readOnlyB gs FL x = true) : x < FL.stackLo ∨ FL.top ≤ x := by
-  simp only [Cfg.readOnlyB, List.any_eq_true, Bool.and_eq_true] at h
-  obtain ⟨⟨g, u⟩, hgu, y, hy, ⟨-, -⟩, hm⟩ := h
-  split at hm
-  · rename_i b hb
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hm
-    have hmem : (Cfg.symOfRef u y.name, y.size) ∈ Bridge.symsOf gs := by
-      simp only [Bridge.symsOf, List.mem_flatMap]
-      exact ⟨(g, u), hgu, by simp only [unitSymSizes]; exact List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem hy))⟩
-    obtain ⟨a, ha, -, -, hout⟩ := hwf.sym _ _ hmem
-    rw [hb] at ha; cases ha
-    omega
-  · cases hm
-
 theorem frame_wf {gs : List Cfg.Unit} {FL : FlatLayout} (hwf : FL.WF gs) {u : Nat} {fn : Cfg.Func}
     {fl : FrameLayout} (hm : (u, fn) ∈ funcsOf gs) (hf : FL.frame (Cfg.symOfRef u fn.name) = some fl) : fl.WF fn := by
   obtain ⟨fl', h1, h2⟩ := hwf.frame u fn hm
@@ -119,10 +104,10 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
   obtain ⟨m', hb⟩ := bindParams_some hfl hlo htop fn.params hx.params htypes hmap
   obtain ⟨blk, hblk, hpar⟩ := hok.entry
   have hstk : ∀ x, stkReserved stk x = true → B ≤ x := hainv.1.reserved
-  have hro : ∀ x, readOnly (gs.map select) FL x = true → B - fr.size ≤ x → x < B → False := by
-    intro x hx h1 h2
-    rw [readOnly_select] at hx
-    rcases readOnly_outside hwf hx with h | h <;> omega
+  have hro : ∀ x, B - fr.size ≤ x → x < B → writable (gs.map select) FL (enter u (selFunc fn) fr B outSP ρ hp).heap x = true := by
+    intro x h1 h2
+    simp only [writable, Bool.or_eq_true, decide_eq_true_eq]
+    exact .inl (.inl ⟨by omega, by omega⟩)
   have hB : B < 2 ^ 64 := Nat.lt_of_le_of_lt htop hwf.top.2.2
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := gs.map select) (FL := FL) (a := enter u (selFunc fn) fr B outSP ρ hp)
     (stkR := stkReserved stk) rfl rfl hfl hB (show fr.size ≤ B by omega) hstk hro hx.params hin hb

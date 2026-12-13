@@ -45,6 +45,10 @@ lane C*):
 * an internal call puts the callee's frame at `frameBase` of the caller's
   stack pointer (`internal_call_base`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
+* a program store writes only bytes known to be writable (`writableB`):
+  `store_global_ok`, `store_extern_ok`, `store_stack_ok`,
+  `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
+  `store_heap_over_rodata_wrong`;
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`).
 -/
@@ -387,6 +391,61 @@ theorem env_read_unmapped_bad :
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, Or.inl ⟨m3, scribble_refl _ _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+
+/-! ### Writable bytes -/
+
+/-- A unit with the read-only `k` (4 bytes at `0x9000`), the writable `w`
+(4 bytes at `0x9010`) and the declared external `y` (4 bytes at
+`0x9020`), over memory mapped from `0x8000` to the top of the stack (so
+the padding `[0x9004, 0x9010)` after `k` and the foreign bytes below
+`0x9000` are mapped too). -/
+def wGlobal : Lc.Global := { name := ⟨"w", false⟩, size := 4, align := 4, readOnly := false, init := some #[] }
+def yGlobal : Lc.Global := { name := ⟨"y", false⟩, size := 4, align := 4, readOnly := false, init := none }
+
+def unitW : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := [kGlobal, wGlobal, yGlobal]
+  decls := []
+  funcs := [gFun]
+
+def FLW : FlatLayout where
+  symAddr s := if s = ⟨none, "k"⟩ then some 0x9000 else if s = ⟨none, "w"⟩ then some 0x9010
+    else if s = ⟨none, "y"⟩ then some 0x9020 else if s = gSym then some 0x1010 else none
+  frame s := if s = gSym then some frame16 else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- `g`'s activation with the address `x` in temporary 1 and the
+environment's live allocations `h`, about to store a byte there. -/
+def wAct (x : BitVec 64) (h : Heap) : FAct := { gAct with temps := gAct.temps.set (⟨1⟩ : Temp .ptr) x, heap := h }
+
+def storeIt : Inst := .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 1) 1)
+
+def stW (x : BitVec 64) (h : Heap) : FState := .run (wAct x h) [storeIt] (.ret none) [] m3
+
+/-- A program store may write the units' writable objects, the objects
+they declare (the environment's), the stack, and the environment's live
+allocations ... -/
+theorem store_global_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9013 []) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem store_extern_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9020 []) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem store_stack_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x18000 []) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem store_heap_ok :
+    ∃ s, (flatLTS [unitW] FLW).step (stW 0x8000 [(0x8000, 0x8010)]) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+
+/-- ... and nothing else: not the padding after a read-only object, nor
+mapped foreign bytes, nor a symbol of the units an allocation of the
+environment covers. -/
+theorem store_padding_wrong : (flatLTS [unitW] FLW).step (stW 0x9004 []) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+theorem store_foreign_wrong : (flatLTS [unitW] FLW).step (stW 0x8000 []) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+theorem store_heap_over_rodata_wrong :
+    (flatLTS [unitW] FLW).step (stW 0x9000 [(0x9000, 0x9010)]) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11

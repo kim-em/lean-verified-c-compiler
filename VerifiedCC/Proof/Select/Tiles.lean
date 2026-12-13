@@ -16,8 +16,9 @@ activation to the same memory, with registers holding `temps`
 (`RegsHold (ofFTemps temps)`). The activations are related by `ActRel`:
 the same unit, frame base and frame layout, and the registers holding
 the flat temporaries. The reserved bytes `R` are a parameter, the same on
-both sides; the read-only bytes are `Mx.readOnly`, equal to lane C's
-`readOnlyB` for selected units (`readOnly_select`).
+both sides; the bytes a store may not write are those not
+`Mx.writable` for the `Mx` activation's live allocations, equal to the
+flat semantics' `writableB` for selected units (`writable_select`).
 
 `ptrDiff` is the exact distance of the addresses over the integers,
 divided by the scale rounding down (lane C's flat semantics). The tile
@@ -320,7 +321,7 @@ theorem bytesOf_low (t : Sty) (val : BitVec 64) (xv : BitVec t.width) (h : low (
 
 theorem selStore {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} (p : Expr .ptr) (e : Expr t) (al : Nat)
     {v : BitVec 64} {xv : BitVec t.width} {m' : FMem} (hv : fa.eval FL p = some v) (hx : fa.eval FL e = some xv)
-    (hs : Cfg.storeBytes R (readOnly P FL) m v.toNat (Flat.bytesOf xv (t.width / 8)) = some m') :
+    (hs : Cfg.storeBytes R (fun x => !writable P FL a.heap x) m v.toNat (Flat.bytesOf xv (t.width / 8)) = some m') :
     ∃ ρ', execs P FL R a m (selInstr (.store p e al)) = .ok (ρ', m') ∧ RegsHold (ofFTemps fa.temps) ρ' := by
   obtain ⟨ρ₁, he₁, hf₁, hk₁, hA⟩ := addrTile (P := P) (R := R) (m := m) h hv 0
   obtain ⟨⟨ip, A, k⟩, ht⟩ : ∃ y, selAddr p 0 = y := ⟨_, rfl⟩
@@ -490,7 +491,7 @@ def ScaleOk : IR.Instr → Prop
 
 /-- Every instruction other than a call: the flat result is the tile's. -/
 theorem selInstr_flat {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr) (hs : ScaleOk i)
-    {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (readOnly P FL) m i = some (temps, m')) :
+    {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
     ∃ ρ', execs P FL R a m (selInstr i) = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | set x e =>

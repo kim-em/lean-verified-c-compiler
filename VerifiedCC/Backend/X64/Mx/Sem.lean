@@ -34,7 +34,10 @@ Selection's relation is about the low bits only.
 mapped, or that is reserved for the code generator (`Act.reserved`: the
 bytes of a frame that are not slots: return address, spill slots, saved
 registers; `pending`: a pending external call's alignment pad), a store
-to a read-only global, a division by zero or a signed quotient that
+to a byte not known to be writable (`writable`: only the stack, the
+units' objects that are not read-only and the environment's live
+allocations are; foreign read-only data and padding inside the units'
+read-only data are not, and the machine faults there), a division by zero or a signed quotient that
 overflows (where the hardware faults), and a call whose argument widths
 are not the callee's. Every other instruction is defined, so `Mx` is
 more defined than the flat `Cfg` semantics wherever selection's tiles
@@ -74,7 +77,8 @@ Owner: lane D.
 namespace VerifiedCC.Backend.X64.Mx
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge
-open VerifiedCC.Bridge.Flat (frameBase FrameMem Scribble Heap heapAfter EnvOps EnvBadOps touches readBytes writeBytes)
+open VerifiedCC.Bridge.Flat (frameBase FrameMem Scribble Heap heapAfter EnvOps EnvBadOps touches readBytes writeBytes
+  inHeap covers)
 
 /-- Flat memory: the mapped bytes (`Bridge.Flat.FMem`). -/
 abbrev FMem := Bridge.Flat.FMem
@@ -273,6 +277,25 @@ def readOnly (x : Nat) : Bool :=
       | some b => decide (b ≤ x) && decide (x < b + g.size)
       | none => false
 
+/-- Every symbol of the units, with its size, in unit order (as
+`Bridge.symsOf` for `Cfg` units). -/
+def symsOf : List (C.Sym × Nat) :=
+  P.zipIdx.flatMap fun (g, u) =>
+    g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
+      g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
+
+/-- The bytes a program store may write, with the environment's live
+allocations `h` (as `Cfg.writableB`): the stack, the extent of every
+object the units define or declare that is not read-only, and the
+environment's live allocations outside the extent of every symbol of
+the units. Every other byte (foreign read-only data, padding inside the
+units' read-only data, code) is not known to be writable, and the
+machine may fault there: a store to it is undefined. -/
+def writable (h : Heap) (x : Nat) : Bool :=
+  decide (FL.stackLo ≤ x ∧ x < FL.top) ||
+    (P.zipIdx.any fun (u, i) => u.globals.any fun g => !g.readOnly && covers (FL.symAddr (Cfg.symOfRef i g.name)) g.size x) ||
+    (inHeap h x && !(symsOf P).any fun (s, n) => covers (FL.symAddr s) n x)
+
 /-- The value of the base of a memory operand. -/
 def baseVal (a : Act) : Base → Option (BitVec 64)
   | .reg r => some (a.regs r)
@@ -295,8 +318,9 @@ def loadBytes (R : Nat → Bool) (m : FMem) (x n : Nat) : Res (List (BitVec 8)) 
     | some bs => .ok bs
     | none => .wrong
 
-/-- Write bytes at `x` for the program: undefined if one is reserved,
-read-only or unmapped. -/
+/-- Write bytes at `x` for the program: undefined if one is reserved
+(`R`), not writable (`ro`: `exec` passes the bytes not `writable`) or
+unmapped. -/
 def storeBytes (R ro : Nat → Bool) (m : FMem) (x : Nat) (bs : List (BitVec 8)) : Res FMem :=
   if touches R x bs.length || touches ro x bs.length then .wrong
   else match writeBytes m x bs with
@@ -322,7 +346,7 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .store w x src => do
       let v ← readOp FL R a m w src
       let p ← Res.ofOption (addrOf FL a x)
-      let m' ← storeBytes R (readOnly P FL) m p (bytesOf w v)
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w v)
       pure (a.regs, m')
   | .movx e w dst src => do
       let v ← readOp FL R a m w src
@@ -369,13 +393,6 @@ def takeEdge (a : Act) (e : Edge) : Option (Regs × Block) :=
       -- Later parameters win on duplicates; `Mx.Ok` rules duplicates out.
       some (assignParams a.regs b.params.reverse (e.args.map a.regs).reverse, b)
     else none
-
-/-- Every symbol of the units, with its size, in unit order (as
-`Bridge.symsOf` for `Cfg` units). -/
-def symsOf : List (C.Sym × Nat) :=
-  P.zipIdx.flatMap fun (g, u) =>
-    g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
-      g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
 
 /-- The function definitions of the units, with their unit. -/
 def funcsOf : List (Nat × Func) := P.zipIdx.flatMap fun (g, u) => g.funcs.map (u, ·)
