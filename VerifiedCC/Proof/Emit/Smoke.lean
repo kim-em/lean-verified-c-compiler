@@ -7,8 +7,10 @@ import VerifiedCC.Proof.Emit.Tests
 /-!
 Writes the emission test unit's assembly (`<dir>/unit1.s`) and the
 model's instruction offsets in `.text` (`<dir>/unit1.offsets`, one
-hexadecimal offset per line), for `tests/emit/smoke.sh` (not imported by `VerifiedCC`: it defines `main`).
+hexadecimal offset per line), for `tests/emit/smoke.sh` (which runs `Smoke.run` from a generated `main`).
 -/
+
+namespace VerifiedCC.Proof.Emit.Smoke
 
 open VerifiedCC.Proof.Emit.Tests VerifiedCC.Backend.X64
 
@@ -22,8 +24,10 @@ def offsets : List Nat :=
       | _ => (pos + d.size, acc)) (0, [])
     acc
 
-def main (args : List String) : IO Unit := do
+def run (args : List String) : IO Unit := do
   let dir := args.headD "."
   IO.FS.writeFile s!"{dir}/unit1.s" emitted1.asm.print
   IO.FS.writeFile s!"{dir}/unit1.offsets"
     (String.join (offsets.map fun n => String.ofList (Nat.toDigits 16 n) ++ "\n"))
+
+end VerifiedCC.Proof.Emit.Smoke

@@ -8,7 +8,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/emit-smoke.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-lake build VerifiedCC.Proof.Emit.Smoke >/dev/null && lake env lean --run VerifiedCC/Proof/Emit/Smoke.lean "$work"
+lake build VerifiedCC.Proof.Emit.Smoke >/dev/null
+printf 'import VerifiedCC.Proof.Emit.Smoke\ndef main (a : List String) : IO Unit := VerifiedCC.Proof.Emit.Smoke.run a\n' > "$work/Main.lean"
+lake env lean --run "$work/Main.lean" "$work"
 as --fatal-warnings "$work/unit1.s" -o "$work/unit1.o"
 objdump -dw --section=.text "$work/unit1.o" |
   sed -n 's/^ *\([0-9a-f]\+\):\t.*/\1/p' > "$work/as.offsets"
