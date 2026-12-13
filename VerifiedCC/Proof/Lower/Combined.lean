@@ -14,7 +14,7 @@ the arithmetic is `± 1`, `incEr`, and the stages are the same). Between the
 lowered load and the lowered store the C semantics has not stepped: the
 C memory is the one before the combined step, the lowered memory the one
 after the load (`m.Load … m₁ x`), and the lowered temporaries hold what
-the code has computed so far (`CompStage`, `IncStage`). The lemmas:
+the code has computed so far (`CompStage`). The lemmas:
 
 * the lowered load starts the stages (`compound_load`; `load_inv`):
   the C load of the same address with the same result is the lowered
@@ -116,7 +116,7 @@ variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} 
   {wl wc : Bits} {sl sc : Bool} {er : Expr (.int wc sc)} {x : C.Val}
   {o : ArithOp} {k : ArithKind} {l r : Ast.Expr} {ct : QualType} {tc fc : ConvKind} {ty : QualType}
   {p : C.Ptr} {y : Int} {f₁ f₂ : C.Footprint} {m m₁ : C.Mem} {c : C.Chunk} {b : C.BlockId} {off : Nat}
-  {kl kc : IntKind} {vr : AExpr}
+  {kl kc : IntKind} {vr : AExpr} {T : Target}
 
 /-- The redex of a compound assignment. -/
 abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (ty : QualType)
@@ -395,7 +395,7 @@ the constant `1` as the right operand. -/
 section IncDec
 variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₁ : Nat} {a : Expr .ptr} {al : Nat}
   {wl wc : Bits} {sl sc : Bool} {x : C.Val} {pre inc : Bool} {l : Ast.Expr} {k : ArithKind} {ct ty : QualType}
-  {p : C.Ptr} {fp : C.Footprint} {m m₁ : C.Mem} {b : C.BlockId} {off : Nat} {kl kc : IntKind}
+  {p : C.Ptr} {fp : C.Footprint} {m m₁ : C.Mem} {b : C.BlockId} {off : Nat} {kl kc : IntKind} {T : Target}
 
 /-- The arithmetic of `++`/`--`. -/
 def incEr (inc : Bool) (n₁ : Nat) (wc : Bits) (sc : Bool) : Expr (.int wc sc) :=
