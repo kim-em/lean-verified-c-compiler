@@ -158,6 +158,7 @@ import VerifiedCC.Proof.Emit.Assemble
 import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.IfaceFacts
 import VerifiedCC.Proof.Emit.ForeignPlace
+import VerifiedCC.Proof.Emit.SymPlace
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Select.Temps
