@@ -96,3 +96,12 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.Progress.Scope
 import VerifiedCC.Proof.Progress.Inv
+import VerifiedCC.Proof.Progress.Expr
+import VerifiedCC.Proof.Progress.Static
+import VerifiedCC.Proof.Progress.Unit
+import VerifiedCC.Proof.Progress.Stmt
+import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.Progress.Pres
+import VerifiedCC.Proof.Progress.Step
+import VerifiedCC.Proof.Progress.Main
