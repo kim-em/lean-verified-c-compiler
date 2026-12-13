@@ -113,4 +113,44 @@ theorem Pend.congr {E : ECtx} {M M' : DataMem} {stk : List Mx.Frame} {ctl : List
     exact Rest.congr hr (fun y hy => hM y (by omega)) (fun _ _ => rfl)
 end
 
+/-! ## An instruction at a body position -/
+
+theorem getElem?_of_drop {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : List α}
+    (h : xs.drop k = x :: rest) : xs[k]? = some x := by
+  have : (xs.drop k)[0]? = some x := by rw [h]; rfl
+  rwa [List.getElem?_drop, Nat.add_zero] at this
+
+/-- **The code of an instruction at a body position runs to the next
+one**: if every end state of its `SeqWp` (with no faults) matches the
+source's next state, the matched pair is `SimAt`. -/
+theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat} {un : Mx.Unit} {fi : Nat}
+    (hu : E.P[a.unit]? = some un) (hf : un.funcs[fi]? = some a.fn) (hfi : fidx E a = fi)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is)
+    (hpc : s.pc = E.addr (E.pl.body a.unit (fidx E a) l k)) (henv : EnvForeign E.I ctl)
+    (hne : ∃ c i', (sized ((ectxOf E a.unit fi a.fn).instr i))[0]? = some c ∧ c.directive = .instr i')
+    {Q : MachineData → Prop}
+    (hw : SeqWp E.I.base (fun _ => False) Q (E.addr (E.pl.body a.unit fi l k))
+      (sized ((ectxOf E a.unit fi a.fn).instr i)) s.data)
+    (hQ : ∀ d, Q d → ∃ s', Plus E.src (.run a (i :: is) term stk m) [] s' ∧
+      Match E (.run ⟨d, E.addr (E.pl.body a.unit fi l (k + 1))⟩ ctl h) s') :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  subst hfi
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hpl1 := hpl.append.1
+  have hrun1 := hrun.append.1
+  have hk : b.body[k]? = some i := getElem?_of_drop hdrop
+  have hend : E.pl.body a.unit (fidx E a) l k + (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)).length =
+      E.pl.body a.unit (fidx E a) l (k + 1) := by
+    rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ hk, sized_length]
+    simp [ectxOf]; omega
+  refine Or.inr (ev_of_seqWp hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
+  obtain ⟨s', hs', hm⟩ := hQ t.data hq
+  refine ⟨s', hs', ?_⟩
+  have ht' : t = ⟨t.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
+    cases t; simp only at ht ⊢; rw [ht, hend]; rfl
+  rw [ht']; exact hm
+
 end VerifiedCC.Proof.Emit

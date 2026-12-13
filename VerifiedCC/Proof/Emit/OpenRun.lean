@@ -173,6 +173,22 @@ theorem oreach_of_seqWp {ctl : List Open.Ctl} {h : Open.Heap} {Q : MachineData �
       have hpc' : s.pc = I.base.exe.addrOf (j + 1) := by rw [hpc, ← hnext, hz]; simp
       exact (ih s hP' hR' hpc' hq.2).mono (fun _ h => h) (by simp)
 
+/-- Placed runnable code of sized directives spans executable memory
+from its start. -/
+theorem spans_of_placed {ctl : List Open.Ctl} :
+    ∀ (code : List (Kraken.Sized Directive)) (j : Nat), PlacedAt I.base j code → ORunnable I ctl j code →
+      (∀ c ∈ code, 0 < c.size) → Spans I.base (I.base.exe.addrOf j) code
+  | [], _, _, _, _ => trivial
+  | c :: cs, j, hP, hR, hpos => by
+    obtain ⟨hc, hP'⟩ := hP.cons
+    obtain ⟨hk, hR'⟩ := hR.cons
+    refine ⟨?_, ?_⟩
+    · rcases hk with ⟨i, -, hk⟩ | hz
+      · rw [addrOf_succ_eq hc]; exact hk.at_.exec
+      · exact absurd hz (Nat.pos_iff_ne_zero.mp (hpos c (List.mem_cons_self ..)))
+    · rw [addrOf_succ_eq hc]
+      exact spans_of_placed cs (j + 1) hP' hR' (fun c' hc' => hpos c' (List.mem_cons_of_mem _ hc'))
+
 /-! ### Runs that complete a source step -/
 
 section Ev
