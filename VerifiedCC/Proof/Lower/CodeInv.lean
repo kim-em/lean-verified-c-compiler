@@ -321,4 +321,190 @@ theorem inv_ptrDiff {a b sz ty c l} (iha : RInv X a) (ihb : RInv X b) :
   refine ⟨_, (hema.trans hemb).trans (Em.push (by rw [ho₄, ho₃])), ?_⟩
   rw [hn₄, hn₃]; exact .ptrDiff hla hlb ht
 
+theorem em_nil {s s₁ : LState} {code} (h : Em { s with out := #[] } s₁ code) : s₁.out.toList = code := by
+  simpa [Em] using h
+
+theorem inv_logAnd {a b ty c l} (iha : RInv X a) (ihb : RInv X b) : RInv X (.mk (.logAnd a b) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨ca, va, s₁, hema, hla, k₁⟩ := bindRV iha h
+  obtain ⟨⟨w, sg, ce⟩, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨cc, hemc, hc⟩ := run_condOf h₂
+  obtain ⟨x, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨rfl, hn₃, ho₃⟩ := run_fresh h₃
+  obtain ⟨⟨sb, u⟩, s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨s₅, h₅, rfl, hn₄, ho₄⟩ := run_sub h₄
+  obtain ⟨cb, vb, s₆, hemb, hlb, k₆⟩ := bindRV ihb h₅
+  obtain ⟨st, hemt, ht, hn₆⟩ := run_truthInto k₆
+  obtain ⟨u', s₇, h₇, k₇⟩ := run_bind k₄
+  obtain ⟨hn₇, ho₇⟩ := run_emit h₇
+  obtain ⟨rfl, rfl⟩ := run_pure k₇
+  refine ⟨_, (hema.trans hemc).trans (Em.push (by rw [ho₇, ho₄, ho₃])), ?_⟩
+  rw [em_nil (hemb.trans hemt), hn₇, hn₄, hn₆]
+  exact .logAnd hla hc (by rw [hn₃] at hlb; exact hlb) ht
+
+theorem inv_logOr {a b ty c l} (iha : RInv X a) (ihb : RInv X b) : RInv X (.mk (.logOr a b) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨ca, va, s₁, hema, hla, k₁⟩ := bindRV iha h
+  obtain ⟨⟨w, sg, ce⟩, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨cc, hemc, hc⟩ := run_condOf h₂
+  obtain ⟨x, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨rfl, hn₃, ho₃⟩ := run_fresh h₃
+  obtain ⟨⟨sb, u⟩, s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨s₅, h₅, rfl, hn₄, ho₄⟩ := run_sub h₄
+  obtain ⟨cb, vb, s₆, hemb, hlb, k₆⟩ := bindRV ihb h₅
+  obtain ⟨st, hemt, ht, hn₆⟩ := run_truthInto k₆
+  obtain ⟨u', s₇, h₇, k₇⟩ := run_bind k₄
+  obtain ⟨hn₇, ho₇⟩ := run_emit h₇
+  obtain ⟨rfl, rfl⟩ := run_pure k₇
+  refine ⟨_, (hema.trans hemc).trans (Em.push (by rw [ho₇, ho₄, ho₃])), ?_⟩
+  rw [em_nil (hemb.trans hemt), hn₇, hn₄, hn₆]
+  exact .logOr hla hc (by rw [hn₃] at hlb; exact hlb) ht
+
+theorem inv_cond {cnd a b ty c l} (ihc : RInv X cnd) (iha : RInv X a) (ihb : RInv X b) :
+    RInv X (.mk (.cond cnd a b) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cc, vc, s₁, hemc, hlc, k₁⟩ := bindRV ihc h
+  obtain ⟨⟨w, sg, ce⟩, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨ct, hemt, hct⟩ := run_condOf h₂
+  dsimp only at k₂
+  split at k₂
+  · rename_i hv
+    obtain ⟨⟨sa, u⟩, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨s₄, h₄, rfl, hn₃, ho₃⟩ := run_sub h₃
+    obtain ⟨ca, hema, hla⟩ := iha _ _ _ h₄
+    obtain ⟨⟨sb, u'⟩, s₅, h₅, k₅⟩ := run_bind k₃
+    obtain ⟨s₆, h₆, rfl, hn₅, ho₅⟩ := run_sub h₅
+    obtain ⟨cb, hemb, hlb⟩ := ihb _ _ _ h₆
+    obtain ⟨u'', s₇, h₇, k₇⟩ := run_bind k₅
+    obtain ⟨hn₇, ho₇⟩ := run_emit h₇
+    obtain ⟨rfl, rfl⟩ := run_pure k₇
+    refine ⟨_, (hemc.trans hemt).trans (Em.push (by rw [ho₇, ho₅, ho₃])), ?_⟩
+    rw [em_nil hema, em_nil hemb, hn₇, hn₅]
+    exact .condVoid hv hlc hct hla (by rw [hn₃] at hlb; exact hlb)
+  · rename_i hv
+    obtain ⟨t, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨ht, rfl⟩ := run_styOf h₃
+    obtain ⟨x, s₄, h₄, k₄⟩ := run_bind k₃
+    obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+    obtain ⟨⟨sa, u⟩, s₅, h₅, k₅⟩ := run_bind k₄
+    obtain ⟨s₆, h₆, rfl, hn₅, ho₅⟩ := run_sub h₅
+    obtain ⟨ca, va, s₇, hema, hla, k₇⟩ := bindRV iha h₆
+    obtain ⟨ea, s₈, h₈, k₈⟩ := run_bind k₇
+    obtain ⟨hea, rfl⟩ := run_asTy h₈
+    subst hea
+    obtain ⟨hn₈, ho₈⟩ := run_emitI k₈
+    obtain ⟨⟨sb, u'⟩, s₉, h₉, k₉⟩ := run_bind k₅
+    obtain ⟨s₁₀, h₁₀, rfl, hn₉, ho₉⟩ := run_sub h₉
+    obtain ⟨cb, vb, s₁₁, hemb, hlb, k₁₁⟩ := bindRV ihb h₁₀
+    obtain ⟨eb, s₁₂, h₁₂, k₁₂⟩ := run_bind k₁₁
+    obtain ⟨heb, rfl⟩ := run_asTy h₁₂
+    subst heb
+    obtain ⟨hn₁₂, ho₁₂⟩ := run_emitI k₁₂
+    obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₉
+    obtain ⟨hn₁₃, ho₁₃⟩ := run_emit h₁₃
+    obtain ⟨rfl, rfl⟩ := run_pure k₁₃
+    refine ⟨_, (hemc.trans hemt).trans (Em.push (by rw [ho₁₃, ho₉, ho₅, ho₄])), ?_⟩
+    rw [em_nil (hema.trans (Em.push ho₈)), em_nil (hemb.trans (Em.push ho₁₂)), hn₁₃, hn₉, hn₁₂]
+    refine .condVal (fun e => hv e) hlc hct ht (by rw [hn₄] at hla; exact hla) ?_
+    rw [hn₅, hn₈] at hlb; exact hlb
+
+theorem inv_comma {a b ty c l} (iha : RInv X a) (ihb : RInv X b) : RInv X (.mk (.comma a b) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨ca, ra, s₁, hema, hla, k₁⟩ := bindR iha h
+  obtain ⟨cb, hemb, hlb⟩ := ihb _ _ _ k₁
+  exact ⟨_, hema.trans hemb, .comma hla hlb⟩
+
+theorem inv_addrOf {e ty c l} (ih : LInv X e) : RInv X (.mk (.addrOf e) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨code, a, s₁, hem, hl, k₁⟩ := bindL ih h
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨code, hem, .addrOf hl⟩
+
+theorem inv_assign {lv rv ty c l} (ihl : LInv X lv) (ihr : RInv X rv) : RInv X (.mk (.assign lv rv) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨ht, rfl⟩ := run_styOf h₂
+  obtain ⟨cr, vr, s₃, hemr, hlr, k₃⟩ := bindRV ihr k₂
+  obtain ⟨v, s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨hv, rfl⟩ := run_asTy h₄
+  subst hv
+  obtain ⟨al, s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₅
+  obtain ⟨u, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨hn₆, ho₆⟩ := run_emitI h₆
+  obtain ⟨rfl, rfl⟩ := run_pure k₆
+  refine ⟨_, (heml.trans hemr).trans (Em.push ho₆), ?_⟩
+  rw [hn₆]; exact .assign hll ht hlr hal
+
+theorem ArithR.int_res {op : ArithOp} {w s} {e : Expr (.int w s)} {b r} (h : ArithR op ⟨.int w s, e⟩ b r) :
+    ∃ er : Expr (.int w s), r = ⟨.int w s, er⟩ := by
+  cases h <;> exact ⟨_, rfl⟩
+
+theorem inv_compound {op k lv rv ct tc fc ty c l} (ihl : LInv X lv) (ihr : RInv X rv) :
+    RInv X (.mk (.compoundAssign op k lv rv ct tc fc) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+  obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨htl, rfl⟩ := run_styOf h₃
+  obtain ⟨tc', s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨htc, rfl⟩ := run_styOf h₄
+  obtain ⟨al, s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₅
+  obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
+  obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+  obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
+  obtain ⟨w, sg, e, wc, sc, hy, rfl, rfl, hn₈, hem₈⟩ := run_convFresh h₈
+  cases hy
+  obtain ⟨u', s₉, h₉, k₉⟩ := run_bind k₈
+  obtain ⟨hkr, rfl⟩ := run_checkKind h₉
+  obtain ⟨ar, s₁₀, h₁₀, k₁₀⟩ := run_bind k₉
+  obtain ⟨har, rfl⟩ := run_arithExpr h₁₀
+  obtain ⟨er, rfl⟩ := har.int_res
+  obtain ⟨z, s₁₁, h₁₁, k₁₁⟩ := run_bind k₁₀
+  obtain ⟨rfl, hn₁₁, hem₁₁⟩ := run_setFresh h₁₁
+  obtain ⟨z', s₁₂, h₁₂, k₁₂⟩ := run_bind k₁₁
+  obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₂, hem₁₂⟩ := run_convFresh h₁₂
+  cases hz; cases ht₃
+  obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₁₂
+  obtain ⟨hn₁₃, ho₁₃⟩ := run_emitI h₁₃
+  obtain ⟨rfl, rfl⟩ := run_pure k₁₃
+  refine ⟨_, (((((heml.trans hemr).trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans hem₁₁).trans
+    hem₁₂).trans (Em.push ho₁₃), ?_⟩
+  rw [hn₇, hn₆] at har
+  have := LowR.compound (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har
+  simpa only [hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
+    Nat.add_assoc, Nat.reduceAdd] using this
+
+theorem inv_ptrCompound {lv i sz sb ty c l} (ihl : LInv X lv) (ihi : RInv X i) :
+    RInv X (.mk (.ptrCompoundAssign lv i sz sb) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨ci, vi, s₂, hemi, hli, k₂⟩ := bindRV ihi k₁
+  obtain ⟨al, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₃
+  obtain ⟨q, s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+  obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+  obtain ⟨q', s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨cx, hemx, hx⟩ := run_ptrAddFresh h₆
+  obtain ⟨u', s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+  obtain ⟨rfl, rfl⟩ := run_pure k₇
+  refine ⟨_, (((heml.trans hemi).trans (Em.push (by rw [ho₅, ho₄]))).trans hemx).trans (Em.push ho₇), ?_⟩
+  rw [hn₇]; rw [hn₅, hn₄] at hx
+  exact .ptrCompound hll hli hal hx
+
 end VerifiedCC.Proof.Lower
