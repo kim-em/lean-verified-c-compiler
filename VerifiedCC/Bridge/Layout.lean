@@ -2,24 +2,28 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.IR.Types
+import VerifiedCC.IR.Cfg.Sem
+import VerifiedCC.C.Program
 
 /-!
 # The flat layout: the contract between the memory bridge and the back end
 
-Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The memory
-bridge*). The flat semantics of `Cfg` (lane C) and the semantics of the
-machine language `Mx` (lane D) are parameterised by a `FlatLayout`: where
-the globals are, and for each function the shape of its frame. The
+`docs/design/COMPILER-ARCH.md`, *The memory bridge*. The flat semantics
+of `Cfg` (`IR/Cfg/Flat.lean`, lane C) and the semantics of the machine
+language `Mx` (lane D) are parameterised by a `FlatLayout`: where the
+symbols are, the shape of each function's frame, and the stack. The
 memory bridge is proved for every layout satisfying its well-formedness
-condition (`FlatLayout.WF`, lane C: frames whole words and aligned,
-slots inside the frame, aligned to their alignment, disjoint from each
-other, from the return address and from the frame's other contents);
-the back end (lane E) computes the layout of the code it emits and
-proves it well formed. This is the spike's arrangement
-(`Spike.Flat.Layout`, `L.overhead = out.frame` in `spike_correct`),
-generalised from a per-function overhead with dynamically carved
-objects to static slot offsets.
+condition (`FlatLayout.WF`); the back end (lane E) computes the layout
+of the code it emits and proves it well formed. This is the spike's
+arrangement (`Spike.Flat.Layout`, `L.overhead = out.frame` in
+`spike_correct`), generalised from a per-function overhead with
+dynamically carved objects to static slot offsets.
+
+Symbols are named as the C semantics names them (`C.Sym`): a symbol
+with external linkage is `⟨none, name⟩`, one with internal linkage of
+unit `u` is `⟨some u, name⟩` (C11 6.2.2). Emission maps the latter to
+its unit-qualified label (docs/design/LINKING.md), so two units' static
+symbols of one name are two entries here, as they are two blocks there.
 
 Frame of a function, from its frame base `B` (a multiple of 16: the
 caller's stack pointer at the call, rounded down as in the spike):
@@ -31,10 +35,11 @@ B - 8                 return address
 B - size              the stack pointer during the body
 ```
 
-The bytes of the frame that are not slots (spill slots, saved registers,
-outgoing arguments in later slices) are the back end's own: the flat
-semantics treats them as reserved, so neither the units nor the
-environment may access them (the spike's `StackReserved`).
+The bytes of the frame that are not slots (the return address, spill
+slots, saved registers, outgoing arguments in later slices) are the
+back end's own: the flat semantics treats them as reserved, so neither
+the units nor the environment may access them (the spike's
+`StackReserved`).
 
 Owner: lane C (types and `WF`); lane E produces values of these types.
 -/
@@ -51,15 +56,77 @@ structure FrameLayout where
   (`B - off s` is the slot's address). -/
   slotOff : SlotId → Option Nat
 
-/-- The layout of a linked program in flat memory. Symbols are named as
-in the linked image (unit-qualified for internal symbols). -/
+/-- The layout of a linked program in flat memory. -/
 structure FlatLayout where
   /-- The address of each object and function symbol. -/
-  symAddr : String → Option Nat
+  symAddr : C.Sym → Option Nat
   /-- The frame of each function defined by the units. -/
-  frame : String → Option FrameLayout
+  frame : C.Sym → Option FrameLayout
   /-- The lowest address of the stack (`Image.stackLo`); the guard is
   below it. -/
   stackLo : Nat
+  /-- The initial stack pointer, one past the highest stack byte
+  (`Image.top`). -/
+  top : Nat
+
+/-! ### Symbols of a list of `Cfg` units -/
+
+/-- Every symbol unit `u` declares or defines, with the size of its block
+(a function's block has size 1, as in the C semantics). -/
+def unitSymSizes (u : Nat) (g : Cfg.Unit) : List (C.Sym × Nat) :=
+  g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
+    g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
+
+/-- Every symbol of the units, with its size, in unit order (duplicates of
+a symbol with external linkage included). -/
+def symsOf (gs : List Cfg.Unit) : List (C.Sym × Nat) :=
+  gs.zipIdx.flatMap fun (g, u) => unitSymSizes u g
+
+/-- The function definitions of the units, with their unit. -/
+def funcsOf (gs : List Cfg.Unit) : List (Nat × Cfg.Func) :=
+  gs.zipIdx.flatMap fun (g, u) => g.funcs.map (u, ·)
+
+/-- The address range `[a, a + n)` meets `[a', a' + n')`. -/
+def Meets (a n a' n' : Nat) : Prop := a < a' + n' ∧ a' < a + n
+
+/-! ### Well-formedness -/
+
+/-- A frame layout is well formed for the function `f`: a whole number of
+16-byte units (so that every frame base is 16-byte aligned, System V),
+with room for the return address at `B - 8`; every slot of `f` has an
+offset, lies inside the frame below the return address, is aligned to
+its alignment from every 16-byte-aligned base, and is disjoint from the
+other slots. -/
+structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
+  size16 : fl.size % 16 = 0
+  retAddr : 8 ≤ fl.size
+  slot : ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧
+    0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
+  disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
+    fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
+
+/-- The layout is well formed for the units `gs`:
+* the stack `[stackLo, top)` is 16-byte aligned at both ends, with room
+  for the guard's 16 bytes below it (the spike's `stackFree`), and does
+  not wrap;
+* every function the units define has a well-formed frame;
+* every symbol has an address: aligned (objects to their alignment),
+  positive, not wrapping, outside the stack and the 16 bytes below it;
+* distinct symbols have disjoint ranges, and one symbol has one size.
+
+The units' own facts that the layout relies on (slots of positive size,
+alignments dividing 16) are stated in `FrameLayout.WF` as conditions the
+back end checks against the function. -/
+structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
+  stackLo : 16 ≤ FL.stackLo ∧ FL.stackLo % 16 = 0
+  top : FL.stackLo ≤ FL.top ∧ FL.top % 16 = 0 ∧ FL.top < 2 ^ 64
+  frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (Cfg.symOfRef u f.name) = some fl ∧ fl.WF f
+  globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a, FL.symAddr (Cfg.symOfRef u x.name) = some a →
+    0 < x.align ∧ a % x.align = 0
+  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, FL.symAddr s = some a ∧ 0 < a ∧ a + n < 2 ^ 64 ∧
+    (a + n + 16 ≤ FL.stackLo ∨ FL.top ≤ a)
+  oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
+  disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
+    FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
 
 end VerifiedCC.Bridge

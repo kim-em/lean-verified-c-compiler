@@ -215,15 +215,13 @@ theorem cnt16 (n : BitVec 64) :
 theorem Bits.n_le (w : IR.Bits) : w.n ≤ 64 := by cases w <;> decide
 
 theorem shV_val (op : Mx.ShiftOp) (w : IR.Bits) (a n : BitVec 64) :
-    (shV op (a.setWidth w.n) (n.toNat % w.n)).setWidth 64 = Val.shiftW op w a n := by
+    (shV op (a.setWidth w.n) (n.toNat % (if w = .b64 then 64 else 32))).setWidth 64 = Val.shiftW op w a n := by
   cases op <;> simp only [shV, Val.shiftW, Val.zext, Val.sext, BitVec.truncate_eq_setWidth,
     BitVec.zeroExtend_eq_setWidth, BitVec.setWidth_shiftLeft_of_le (Bits.n_le w), shr_lift (Bits.n_le w),
     sar_lift (Bits.n_le w), BitVec.ushiftRight_eq]
 
 theorem shiftCore_eq (op : Mx.ShiftOp) (w : IR.Bits) :
-    shiftCore op w = (match w with
-      | .b8 | .b16 => [i64 (w := .W32) (.and (.reg (r32 .rcx)) (.imm (.int64 (Int64.ofNat (w.n - 1)))))]
-      | _ => []) ++ [i64 (shOp op (kw w))] ++ aluCore.zextSmall w := by
+    shiftCore op w = [i64 (shOp op (kw w))] ++ aluCore.zextSmall w := by
   cases op <;> rfl
 
 theorem shiftCore_ok (op : Mx.ShiftOp) (w : IR.Bits) (a n : BitVec 64) (s : MachineData) (pc : Int64)
@@ -234,10 +232,6 @@ theorem shiftCore_ok (op : Mx.ShiftOp) (w : IR.Bits) (a n : BitVec 64) (s : Mach
   cases w <;> simp only [aluCore.zextSmall, zext, sized, List.map, List.cons_append, List.nil_append,
     List.append_nil, kw, rw, r32, IR.Bits.n] at hp ⊢
   all_goals
-    try (refine seq_reg hp (fun hp => ?_)
-         simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set, WpF,
-           MachineData.setReg, true_and, ConstExpr.interp!]
-         intro _)
     refine seq_reg hp (fun hp => ?_)
     letI := I.exe.labels; letI := I.exe.resolver
     refine wp_shift op (fun st => ?_)
@@ -246,8 +240,6 @@ theorem shiftCore_ok (op : Mx.ShiftOp) (w : IR.Bits) (a n : BitVec 64) (s : Mach
     simp only [SeqWp, Reg64s.set, get_low', get64_set64, ha, hn, reduceCtorEq, if_true, if_false, shCount]
     refine ⟨?_, fun r hr => ?_, rfl, rfl⟩
     · first
-      | rw [cnt8]
-      | rw [cnt16]
       | rw [and31]
       | rw [and63]
       have h8 : ∀ m, m ∣ 256 → (BitVec.setWidth 8 n).toNat % m = n.toNat % m := by
@@ -257,10 +249,10 @@ theorem shiftCore_ok (op : Mx.ShiftOp) (w : IR.Bits) (a n : BitVec 64) (s : Mach
       | rw [h8 64 (by decide)]
       | skip
       first
-      | (rw [← shV_val op .b8 a n]; simp only [IR.Bits.n])
-      | (rw [← shV_val op .b16 a n]; simp only [IR.Bits.n])
-      | (rw [← shV_val op .b32 a n]; simp only [IR.Bits.n])
-      | (rw [← shV_val op .b64 a n]; simp only [IR.Bits.n])
+      | (rw [← shV_val op .b8 a n]; simp only [IR.Bits.n, reduceCtorEq, if_false])
+      | (rw [← shV_val op .b16 a n]; simp only [IR.Bits.n, reduceCtorEq, if_false])
+      | (rw [← shV_val op .b32 a n]; simp only [IR.Bits.n, reduceCtorEq, if_false])
+      | (rw [← shV_val op .b64 a n]; simp only [IR.Bits.n, if_true])
       all_goals
         simp only [Width.bits, BitVec.zeroExtend_eq_setWidth, BitVec.setWidth_eq]
         try rw [setWidth_replaceLow _ _ (by decide)]

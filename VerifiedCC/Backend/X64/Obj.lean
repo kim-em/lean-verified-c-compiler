@@ -48,6 +48,9 @@ structure Obj where
   /-- The frame of each function the unit defines, by its label
   (`Emit.layout` reads them). -/
   frames : List (String × Bridge.FrameLayout)
+  /-- The unit's tag (`Opts.unitTag`): its internal symbols are labelled
+  `tag.name`. -/
+  tag : String
 
 /-- The compiled unit as a link component, its sections placed at
 `bases` (one per section, in order). -/

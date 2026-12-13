@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Target.Open
+import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.IR.Cfg.Sem
 
 /-!
 # The linked names of symbols
@@ -30,10 +32,6 @@ def linkName (tag : Nat → String) (s : C.Sym) : String :=
   | none => s.name
   | some u => Open.localLabel (tag u) s.name
 
-/-- The `C.Sym` of the reference `g` in unit `u`. -/
-def symOfRef (u : Nat) (g : SymRef) : C.Sym :=
-  if g.internal then ⟨some u, g.name⟩ else ⟨none, g.name⟩
-
 theorem linkName_external (tag : Nat → String) (n : String) : linkName tag ⟨none, n⟩ = n := rfl
 
 theorem linkName_internal (tag : Nat → String) (u : Nat) (n : String) :
@@ -47,8 +45,18 @@ theorem symLabel_internal (o : Opts) (n : String) :
 /-- `symLabel` is `linkName` of the reference's symbol, when unit `u` is
 tagged with the unit's tag. -/
 theorem symLabel_eq_linkName (o : Opts) (tag : Nat → String) (u : Nat) (hu : tag u = o.unitTag)
-    (g : SymRef) : symLabel o g = linkName tag (symOfRef u g) := by
+    (g : SymRef) : symLabel o g = linkName tag (Cfg.symOfRef u g) := by
   obtain ⟨n, i⟩ := g
-  cases i <;> simp [symLabel, symOfRef, linkName, Open.localLabel, hu]
+  cases i <;> simp [symLabel, Cfg.symOfRef, linkName, Open.localLabel, hu]
+
+/-- `Emit.symName` is `linkName` with the objects' tags. -/
+theorem symName_eq_linkName (objs : List Obj) (s : C.Sym) (h : ∀ u ∈ s.unit, u < objs.length) :
+    Emit.symName objs s = some (linkName (fun u => (objs[u]?.map (·.tag)).getD "") s) := by
+  obtain ⟨u, n⟩ := s
+  cases u with
+  | none => rfl
+  | some u =>
+    have hu := h u rfl
+    simp [Emit.symName, linkName, Open.localLabel, List.getElem?_eq_getElem hu]
 
 end VerifiedCC.Proof.Emit

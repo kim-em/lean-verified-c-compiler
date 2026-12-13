@@ -255,6 +255,24 @@ size does not depend on the layout). -/
 def leaLabel (R : Reg64) (l : Kraken.Label) : Directive :=
   i64 (.lea (r64 R) { base := some .rip, idx := none, disp := .sub (.label l) .after_current_instruction })
 
+/-- The extension of a call argument in `R` of width `a.w`: 8- and 16-bit
+arguments are sign- or zero-extended to 32 bits by their signedness, as
+System V callees compiled by other compilers expect; 32- and 64-bit
+arguments are passed as they are. -/
+def argExt (a : Mx.Arg) (R : Reg64) : Code :=
+  match a.w, a.signed with
+  | .b8, true => [i64 (w := .W32) (.movsx (w' := .W8) (.reg (r32 R)) (.reg (.low R .W8)))]
+  | .b16, true => [i64 (w := .W32) (.movsx (w' := .W16) (.reg (r32 R)) (.reg (.low R .W16)))]
+  | .b8, false => zext .b8 R
+  | .b16, false => zext .b16 R
+  | _, _ => []
+
+/-- The arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, each
+extended (`argExt`); at most six (further arguments are not passed:
+`Bounds1` excludes them). -/
+def argMoves (c : FCtx) (args : List Mx.Arg) : Code :=
+  (args.zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
+
 /-- The result of a call: zero-extended from its width into its home. -/
 def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
   match ret with
@@ -264,20 +282,12 @@ def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
 /-- A System V call through the address in `f`: the arguments as for
 `callSeq`, then `f` into `r10` (caller-saved, not an argument register),
 `call r10`. -/
-def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List (Bits × Mx.VReg))
-    (ret : Option (Bits × Mx.VReg)) : Code :=
-  (args.zip argRegs).flatMap (fun ((_, v), r) => c.ldV r v) ++ c.ldV .r10 f ++
-  [i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
+  argMoves c args ++ c.ldV .r10 f ++ [i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
 
-/-- A System V call of `target` with at most six integer arguments
-(further arguments are not passed: `Bounds1` excludes them), the result
-zero-extended from its width into its home. -/
-def callSeq (c : FCtx) (target : Kraken.Label) (args : List (Bits × Mx.VReg))
-    (ret : Option (Bits × Mx.VReg)) : Code :=
-  (args.zip argRegs).flatMap (fun ((_, v), r) => c.ldV r v) ++
-  [i64 (w := .W64) (.call (relTo target) false)] ++
-  match ret with
-  | some (w, v) => zext w .rax ++ c.stV v .rax
-  | none => []
+/-- A System V call of `target`: the arguments (`argMoves`), `call`, the
+result zero-extended from its width into its home. -/
+def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
+  argMoves c args ++ [i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
 
 end VerifiedCC.Backend.X64
