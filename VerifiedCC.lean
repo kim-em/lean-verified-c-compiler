@@ -143,6 +143,7 @@ import VerifiedCC.Proof.Lower.ExprStuck
 import VerifiedCC.Proof.Lower.ExprDoneCond
 import VerifiedCC.Proof.Lower.ExprIte
 import VerifiedCC.Proof.Lower.ExprPtrConv
+import VerifiedCC.Proof.Lower.ExprInit
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
