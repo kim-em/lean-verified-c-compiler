@@ -502,4 +502,228 @@ theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assig
   exact ⟨⟨⟨⟨⟨trivial, (prologue_ok (c := (emitCtx o fi f a).toFCtx) h _).codeOk⟩,
     (jumpTo_ok (hblk _ (block_entry hok))).codeOk⟩, hb.1⟩, hb.2⟩, trivial⟩
 
+/-! ## Label strings -/
+
+theorem toString_str (s : String) : toString s = s := rfl
+theorem lv_toList : ".Lv".toList = ['.', 'L', 'v'] := by decide
+theorem us_toList : "_".toList = ['_'] := by decide
+theorem ust_toList : "_t".toList = ['_', 't'] := by decide
+theorem uend_toList : "_end".toList = ['_', 'e', 'n', 'd'] := by decide
+theorem vcc_toList : "__vcc_".toList = ['_', '_', 'v', 'c', 'c', '_'] := by decide
+theorem dot_toList : ".".toList = ['.'] := by decide
+
+/-- The decimal digits of `n`. -/
+abbrev D (n : Nat) : List Char := Nat.toDigits 10 n
+
+theorem blockLabel_toList (o : Opts) (fi l : Nat) : (blockLabel o fi l).toList =
+    ['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ '_' :: D fi ++ '_' :: D l := by
+  simp [blockLabel, String.toList_append, Nat.toString_eq_repr, Nat.toList_repr, toString_str, lv_toList, us_toList]
+
+theorem trampLabel_toList (o : Opts) (fi n : Nat) : (trampLabel o fi n).toList =
+    ['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ '_' :: D fi ++ '_' :: 't' :: D n := by
+  simp [trampLabel, String.toList_append, Nat.toString_eq_repr, Nat.toList_repr, toString_str, lv_toList, us_toList,
+    ust_toList]
+
+theorem endLabel_toList (o : Opts) (fi : Nat) : (endLabel o fi).toList =
+    ['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ '_' :: D fi ++ '_' :: ['e', 'n', 'd'] := by
+  simp [endLabel, String.toList_append, Nat.toString_eq_repr, Nat.toList_repr, toString_str, lv_toList, us_toList,
+    uend_toList]
+
+theorem startLabel_toList (o : Opts) (k : Target.Link.SecKind) : (startLabel o k).toList =
+    ['_', '_', 'v', 'c', 'c', '_'] ++ (secTag k).toList ++ ['.', 'L', 'v'] ++ (encTag o.unitTag).toList := by
+  simp [startLabel, String.toList_append, toString_str, vcc_toList, lv_toList]
+
+theorem symLabel_toList (o : Opts) (g : SymRef) : (symLabel o g).toList =
+    if g.internal then o.unitTag.toList ++ '.' :: g.name.toList else g.name.toList := by
+  unfold symLabel; split <;> simp [String.toList_append, dot_toList]
+
+/-- The labels local to a function. -/
+inductive LocalLbl where
+  | blk (fi l : Nat)
+  | tramp (fi n : Nat)
+  | fin (fi : Nat)
+  deriving DecidableEq
+
+def LocalLbl.fi : LocalLbl → Nat
+  | .blk fi _ | .tramp fi _ | .fin fi => fi
+
+def LocalLbl.tail : LocalLbl → List Char
+  | .blk _ l => D l
+  | .tramp _ n => 't' :: D n
+  | .fin _ => ['e', 'n', 'd']
+
+def LocalLbl.str (o : Opts) : LocalLbl → String
+  | .blk fi l => blockLabel o fi l
+  | .tramp fi n => trampLabel o fi n
+  | .fin fi => endLabel o fi
+
+theorem LocalLbl.str_toList (o : Opts) (x : LocalLbl) :
+    (x.str o).toList = ['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ '_' :: D x.fi ++ '_' :: x.tail := by
+  cases x <;> simp only [LocalLbl.str, LocalLbl.fi, LocalLbl.tail, blockLabel_toList, trampLabel_toList,
+    endLabel_toList]
+
+theorem split_us : ∀ {a b x y : List Char}, '_' ∉ a → '_' ∉ b → a ++ '_' :: x = b ++ '_' :: y → a = b ∧ x = y
+  | [], [], _, _, _, _, h => by simpa using h
+  | [], c :: b, _, _, _, hb, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    exact absurd (h.1 ▸ List.mem_cons_self) hb
+  | c :: a, [], _, _, ha, _, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    exact absurd (h.1 ▸ List.mem_cons_self) ha
+  | c :: a, d :: b, _, _, ha, hb, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    have := split_us (fun hm => ha (.tail _ hm)) (fun hm => hb (.tail _ hm)) h
+    exact ⟨by rw [this.1], this.2⟩
+
+theorem D_inj {a b : Nat} (h : D a = D b) : a = b := by
+  have ha := Nat.ofDigitChars_ten_toDigits (n := a)
+  have hb := Nat.ofDigitChars_ten_toDigits (n := b)
+  have h' : Nat.toDigits 10 a = Nat.toDigits 10 b := h
+  rw [h'] at ha
+  exact ha.symm.trans hb
+
+theorem D_head (n : Nat) : ∃ c cs, D n = c :: cs ∧ c.isDigit = true := by
+  cases h : D n with
+  | nil => exact absurd h Nat.toDigits_ne_nil
+  | cons c cs => exact ⟨c, cs, rfl, Nat.isDigit_of_mem_toDigits (by decide) (by decide) (h ▸ List.mem_cons_self)⟩
+
+theorem D_ne_letter (n : Nat) {c : Char} (hc : c.isDigit = false) (cs : List Char) : D n ≠ c :: cs := by
+  obtain ⟨c', cs', h, hd⟩ := D_head n
+  rw [h]; intro he; simp only [List.cons.injEq] at he; rw [he.1] at hd; rw [hd] at hc; cases hc
+
+theorem LocalLbl.str_toList' (o : Opts) (x : LocalLbl) :
+    (x.str o).toList = (['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ ['_']) ++ (D x.fi ++ '_' :: x.tail) := by
+  rw [LocalLbl.str_toList]; simp
+
+theorem LocalLbl.str_inj (o : Opts) {x y : LocalLbl} (h : x.str o = y.str o) : x = y := by
+  have h' := congrArg String.toList h
+  rw [LocalLbl.str_toList', LocalLbl.str_toList'] at h'
+  have h3 := List.append_cancel_left h'
+  obtain ⟨hfi, ht⟩ := split_us Nat.underscore_not_in_toDigits Nat.underscore_not_in_toDigits h3
+  have hfi' := D_inj hfi
+  cases x <;> cases y <;> simp only [LocalLbl.fi, LocalLbl.tail] at hfi' ht ⊢ <;> subst hfi'
+  all_goals first
+    | (have := D_inj ht; subst this; rfl)
+    | (simp only [List.cons.injEq, true_and] at ht; have := D_inj ht; subst this; rfl)
+    | rfl
+    | exact absurd ht (D_ne_letter _ (by decide) _)
+    | exact absurd ht.symm (D_ne_letter _ (by decide) _)
+    | (simp only [List.cons.injEq] at ht; exact absurd ht.1 (by decide))
+
+/-! ## Plain names -/
+
+section plain
+open LeanX86Asm.Names
+
+theorem char_eq_iff (a b : Char) : a = b ↔ a.toNat = b.toNat :=
+  ⟨fun h => h ▸ rfl, fun h => Char.ext (UInt32.toNat_inj.mp h)⟩
+
+theorem plainChar_ok {c : Char} (h : isPlainChar c = true) : (!isControl c && c != '@') = true := by
+  simp only [isPlainChar, isAsciiAlpha, isAsciiDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+    beq_iff_eq, Char.le_def, UInt32.le_iff_toNat_le, char_eq_iff] at h
+  simp only [isControl, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not,
+    bne_iff_ne, ne_eq, beq_eq_false_iff_ne, char_eq_iff]
+  simp at h ⊢
+  omega
+
+theorem alnum_plain {c : Char} (h : c.isAlphanum = true) : isPlainChar c = true := by
+  simp only [Char.isAlphanum, Char.isAlpha, Char.isUpper, Char.isLower, Char.isDigit, Bool.or_eq_true,
+    Bool.and_eq_true, decide_eq_true_eq] at h
+  simp only [isPlainChar, isAsciiAlpha, isAsciiDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+    Char.le_def, UInt32.le_iff_toNat_le, beq_iff_eq, char_eq_iff]
+  simp [UInt32.le_iff_toNat_le] at h ⊢
+  omega
+
+theorem digit_plain {c : Char} (h : c.isDigit = true) : isPlainChar c = true :=
+  alnum_plain (by simp [Char.isAlphanum, h])
+
+theorem hex_plain : ∀ d, d < 16 → isPlainChar (Nat.digitChar d) = true := by decide
+
+theorem toDigitsCore16_plain {c : Char} (fuel : Nat) : ∀ {n : Nat} {cs : List Char},
+    (∀ x ∈ cs, isPlainChar x = true) → c ∈ Nat.toDigitsCore 16 fuel n cs → isPlainChar c = true := by
+  induction fuel with
+  | zero => intro n cs hc h; exact hc _ h
+  | succ fuel ih =>
+    intro n cs hc h
+    simp only [Nat.toDigitsCore] at h
+    have hd := hex_plain (n % 16) (Nat.mod_lt _ (by decide))
+    split at h
+    · cases h with
+      | head => exact hd
+      | tail _ hm => exact hc _ hm
+    · refine ih (fun x hx => ?_) h
+      cases hx with
+      | head => exact hd
+      | tail _ hm => exact hc _ hm
+
+theorem toDigits16_plain {c : Char} {n : Nat} (h : c ∈ Nat.toDigits 16 n) : isPlainChar c = true :=
+  toDigitsCore16_plain _ (fun _ h => by cases h) h
+
+theorem D_plain {c : Char} {n : Nat} (h : c ∈ D n) : isPlainChar c = true :=
+  digit_plain (Nat.isDigit_of_mem_toDigits (by decide) (by decide) h)
+
+theorem encTag_plain {t : String} {c : Char} (h : c ∈ (encTag t).toList) : isPlainChar c = true := by
+  simp only [encTag, String.toList_join, List.mem_flatMap, List.mem_map] at h
+  obtain ⟨_, ⟨d, -, rfl⟩, hc⟩ := h
+  unfold encChar at hc
+  split at hc
+  · next ha => simp [Char.toString] at hc
+               subst hc; exact alnum_plain ha
+  · simp only [String.toList_append, String.toList_ofList, us_toList, List.mem_append, List.mem_cons,
+      List.not_mem_nil, or_false] at hc
+    rcases hc with (rfl | hc) | rfl
+    · decide
+    · exact toDigits16_plain hc
+    · decide
+
+theorem isPlain_of {s : String} {c : Char} {cs : List Char} (h : s.toList = c :: cs)
+    (hc : (isAsciiAlpha c || c == '_' || (c == '.' && cs.head? == some 'L')) = true)
+    (hcs : ∀ x ∈ cs, isPlainChar x = true) : isPlain s = true := by
+  unfold isPlain; rw [h]; simp only [hc, Bool.true_and]; exact List.all_eq_true.mpr hcs
+
+theorem isPlain_iff {s : String} : isPlain s = true ↔ ∃ c cs, s.toList = c :: cs ∧
+    (isAsciiAlpha c || c == '_' || (c == '.' && cs.head? == some 'L')) = true ∧ ∀ x ∈ cs, isPlainChar x = true := by
+  unfold isPlain
+  cases h : s.toList with
+  | nil => simp
+  | cons c cs =>
+    simp only [List.all_eq_true, Bool.and_eq_true, List.cons.injEq]
+    exact ⟨fun h => ⟨_, _, ⟨rfl, rfl⟩, h⟩, fun ⟨_, _, ⟨h1, h2⟩, h3⟩ => h1 ▸ h2 ▸ h3⟩
+
+theorem plain_chars {s : String} (h : isPlain s = true) : ∀ x ∈ s.toList, isPlainChar x = true := by
+  obtain ⟨c, cs, hs, hc, hcs⟩ := isPlain_iff.mp h
+  rw [hs]; intro x hx
+  cases hx with
+  | head =>
+    simp only [isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hc
+    simp only [isPlainChar, isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
+    rcases hc with (h | h) | h
+    · exact .inl (.inl (.inl h))
+    · exact .inl (.inr h)
+    · exact .inr h.1
+  | tail _ hm => exact hcs x hm
+
+theorem validName_of_plain {s : String} (h : isPlain s = true) : validName s = true := by
+  obtain ⟨c, cs, hs, -, -⟩ := isPlain_iff.mp h
+  have hne : s.isEmpty = false := by
+    cases he : s.isEmpty
+    · rfl
+    · rw [String.isEmpty_iff] at he; subst he; simp at hs
+  unfold validName
+  rw [hne]
+  simp only [Bool.not_false, Bool.true_and]
+  exact List.all_eq_true.mpr fun x hx => plainChar_ok (plain_chars h x hx)
+
+theorem LocalLbl.plain (o : Opts) (x : LocalLbl) : isPlain (x.str o) = true := by
+  have h : (x.str o).toList = '.' :: ('L' :: 'v' :: ((encTag o.unitTag).toList ++ '_' :: (D x.fi ++ '_' :: x.tail))) := by
+    rw [LocalLbl.str_toList]; simp
+  refine isPlain_of h (by simp [isAsciiAlpha]) ?_
+  simp only [List.forall_mem_cons, List.forall_mem_append]
+  refine ⟨by decide, by decide, fun _ hc => encTag_plain hc, by decide, fun _ hc => D_plain hc, by decide, ?_⟩
+  cases x <;> simp only [LocalLbl.tail, List.forall_mem_cons, List.forall_mem_nil] <;>
+    first | exact fun _ hc => D_plain hc | exact ⟨by decide, fun _ hc => D_plain hc⟩ | decide
+
+end plain
+
 end VerifiedCC.Proof.Emit
