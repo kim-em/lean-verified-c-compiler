@@ -65,4 +65,8 @@ theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
 
+/-- **`StepParts`' `MidStep`.** -/
+theorem midStep_holds : MidStep := fun hS hA hX hV hi hstk hdc hinv hnc hns hmid hst =>
+  midStep hS hA hX hV hi hstk hdc hinv hnc hns hmid hst
+
 end VerifiedCC.Proof.Lower
