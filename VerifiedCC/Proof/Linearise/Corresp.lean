@@ -71,7 +71,7 @@ theorem lineariseFunc_spec {f : Lc.Func} (h : f.check = true) :
 
 theorem stmtOK_body {f : Lc.Func} (h : f.check = true) : StmtOK (lineariseFunc f) [] f.body := by
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, -⟩, hc⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, hc⟩ := h
   exact ⟨hc, (List.nodup_append.mp hnd).2.1, by simp [scopeSlots]⟩
 
 /-! ### Slots -/

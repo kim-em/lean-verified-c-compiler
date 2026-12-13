@@ -64,6 +64,9 @@ inductive Rel : Nat → Cfg.State → Lc.State → Prop
   | wait {stk stk' m} : StackR stk stk' → Rel 0 (.wait stk m) (.wait stk' m)
   | halted : Rel 0 .halted .halted
   | envWrong : Rel 0 .envWrong .envWrong
+  /-- Undefined behaviour reached by a labelled step (a call in whose
+  parameters cannot be placed). -/
+  | wrong : Rel 0 .wrong .wrong
 
 variable {us : List Lc.Unit} {E : EnvSpec}
 
@@ -144,27 +147,70 @@ theorem rel_resume {dst body term a k env} {stk : List Cfg.Frame} {stk₀ : List
     (by rw [Lc.Act.setDst_fn]; exact h3) hs
   exact h
 
+theorem notPending' {stk stk'} (h : StackR stk stk')
+    (hn : ∀ f args hist rt dst k a stk₀, stk' ≠ .pending f args hist rt dst k a :: stk₀) :
+    ∀ f args hist rt dst body term a stk₀, stk ≠ .pending f args hist rt dst body term a :: stk₀ := by
+  rintro f args hist rt dst body term a stk₀ rfl
+  cases h with
+  | cons hf _ => cases hf; exact hn _ _ _ _ _ _ _ _ rfl
+
 theorem envViolation {stk stk' m ev} (hs : StackR stk stk')
     (h : Cfg.EnvViolation (us.map linearise) E stk m ev) : Lc.EnvViolation us E stk' m ev := by
   cases ev with
   | extRet r ops =>
-    rcases h with h | h | h | ⟨f, args, hist, rt, dst, body, term, a, stk₀, m₁, rfl, h1, h2⟩
-    · exact .inl (notPending hs h)
-    · exact .inr (.inl h)
-    · exact .inr (.inr (.inl fun h' => h ((contractOK_iff hs).2 h')))
+    rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, body, term, a, stk₀, rfl, h2⟩⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, .inl (notPending hs h)⟩
+    · exact .inr ⟨m₁, hm, .inr (.inl fun h' => h ((contractOK_iff hs).2 h'))⟩
     · cases hs with
       | cons hf hs' =>
         cases hf with
-        | pending => exact .inr (.inr (.inr ⟨_, _, _, _, _, _, _, _, m₁, rfl, h1, h2⟩))
+        | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
-    rcases h with h | h | h | ⟨u, fn, m₁, h1, h2, h3⟩
+    rcases h with h | ⟨m₁, hm, h | h | ⟨u, fn, h1, h3⟩⟩
     · exact .inl h
-    · exact .inr (.inl fun h' => h ((contractOK_iff hs).2 h'))
-    · refine .inr (.inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩))
+    · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
+    · exact .inr ⟨m₁, hm, .inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩)⟩
     · obtain ⟨lf, rfl, h1'⟩ := callInTarget_iff.1 h1
-      exact .inr (.inr (.inr ⟨u, lf, m₁, h1', h2, h3⟩))
-  | exit s => exact fun h' => h ((contractOK_iff hs).2 h')
-  | abort => exact fun h' => h ((contractOK_iff hs).2 h')
+      exact .inr ⟨m₁, hm, .inr (.inr ⟨u, lf, h1', h3⟩)⟩
+  | exit s ops =>
+    rcases h with h | ⟨m₁, hm, h⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, fun h' => h ((contractOK_iff hs).2 h')⟩
+  | abort ops =>
+    rcases h with h | ⟨m₁, hm, h⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, fun h' => h ((contractOK_iff hs).2 h')⟩
+  | extCall => exact h.elim
+  | retOut => exact h.elim
+
+theorem envViolation' {stk stk' m ev} (hs : StackR stk stk')
+    (h : Lc.EnvViolation us E stk' m ev) : Cfg.EnvViolation (us.map linearise) E stk m ev := by
+  cases ev with
+  | extRet r ops =>
+    rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, k, a, stk₀, rfl, h2⟩⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, .inl (notPending' hs h)⟩
+    · exact .inr ⟨m₁, hm, .inr (.inl fun h' => h ((contractOK_iff hs).1 h'))⟩
+    · cases hs with
+      | cons hf hs' =>
+        cases hf with
+        | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, h2⟩)⟩
+  | callIn f args ops =>
+    rcases h with h | ⟨m₁, hm, h | h | ⟨u, lf, h1, h3⟩⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
+    · exact .inr ⟨m₁, hm, .inr (.inl fun ⟨u, fn, h'⟩ => by
+        obtain ⟨lf, -, h''⟩ := callInTarget_iff.1 h'; exact h ⟨u, lf, h''⟩)⟩
+    · exact .inr ⟨m₁, hm, .inr (.inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩)⟩
+  | exit s ops =>
+    rcases h with h | ⟨m₁, hm, h⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, fun h' => h ((contractOK_iff hs).1 h')⟩
+  | abort ops =>
+    rcases h with h | ⟨m₁, hm, h⟩
+    · exact .inl h
+    · exact .inr ⟨m₁, hm, fun h' => h ((contractOK_iff hs).1 h')⟩
   | extCall => exact h.elim
   | retOut => exact h.elim
 
@@ -282,9 +328,7 @@ theorem ite_isNone {α β : Type} (o : Option α) (x y : β) : (if o = none then
   cases o <;> rfl
 
 theorem retVal_none (a : Lc.Act) (live : List BlockId) :
-    Cfg.retVal instrSem (us.map linearise) (cact a live) none = some (if a.fn.sig.ret.isNone then .void else .undef) := by
-  unfold Cfg.retVal; congr 1
-  cases h : a.fn.sig.ret <;> simp [cact, lineariseFunc, h]
+    Cfg.retVal instrSem (us.map linearise) (cact a live) none = some .void := rfl
 
 theorem retVal_some (a : Lc.Act) (live : List BlockId) (e : AExpr) :
     Cfg.retVal instrSem (us.map linearise) (cact a live) (some e) = e.2.eval (a.ctx us) a.temps := by
@@ -306,29 +350,31 @@ theorem retOK_explicit (a : Lc.Act) (k : Lc.Cont) (stk' : List Lc.Frame) (m : Me
     refine ⟨fun v hv => hT v (.retSome (by rw [← retVal_some a k.scopes]; exact hv)), fun hv => ?_⟩
     exact ⟨_, Star.single (l := none) (.retSomeUB (by rw [← retVal_some a k.scopes]; exact hv)), .inl trivial⟩
 
+theorem not_toAbi_void {m t m' x} : ¬ Cfg.ToAbi m t .void m' x := by
+  intro h; cases h
+
+/-- Returning no value converts to the same ABI value from any memory,
+and leaves the memory alone. -/
+theorem toAbiRet_void {m m' : Mem} {rt m₁ x} (h : Cfg.ToAbiRet m rt .void m₁ x) :
+    m₁ = m ∧ Cfg.ToAbiRet m' rt .void m' x := by
+  cases h with
+  | void => exact ⟨rfl, .void⟩
+  | val h => exact absurd h not_toAbi_void
+  | missing => exact ⟨rfl, .missing⟩
+
 theorem retOK_top (a : Lc.Act) (bs : List BlockId) (stk' : List Lc.Frame) (m : Mem) (v : Val)
     (hv : Cfg.retVal instrSem (us.map linearise) (cact a (Lc.Cont.scope bs .stop).scopes) none = some v) :
     RetOK us E (.stmt .skip (.scope bs .stop) a stk' m) a stk' m (Lc.Cont.scope bs .stop).scopes v := by
   rw [retVal_none] at hv; cases hv
   have hs : Star (Lc.lts us E) (.stmt .skip (.scope bs .stop) a stk' m) []
-      (.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk' (m.freeAll bs)) :=
+      (.ret .void .stop a stk' (m.freeAll bs)) :=
     Star.step (l := none) Lc.Step.skipScope (Star.single (l := none) Lc.Step.skipStop)
   have hsc : (Lc.Cont.scope bs .stop).scopes = bs := by simp [Lc.Cont.scopes]
   refine ⟨.stop, m.freeAll bs, hs, by rw [hsc]; rfl, fun m₁ x h => ?_, fun m₁ x h => ?_⟩
-  · cases hr : a.fn.sig.ret with
-    | none =>
-      rw [hr] at h; cases h
-      exact ⟨_, .void, by rw [hsc]; rfl⟩
-    | some t =>
-      rw [hr] at h; cases h with
-      | val h => simp at h; exact absurd h not_toAbi_undef
-  · cases hr : a.fn.sig.ret with
-    | none =>
-      rw [hr] at h; cases h
-      exact ⟨_, .void, by rw [hsc]; rfl⟩
-    | some t =>
-      rw [hr] at h; cases h with
-      | val h => simp at h; exact absurd h not_toAbi_undef
+  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m.freeAll bs) h
+    exact ⟨_, h', by rw [hsc]; rfl⟩
+  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m) h
+    exact ⟨_, h', by rw [hsc]; rfl⟩
 
 /-- A `Cfg` jump: `Lc` catches up. -/
 theorem step_jump {a : Lc.Act} (hck : a.fn.check = true) {s k stk stk' m env l}
