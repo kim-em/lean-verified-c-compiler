@@ -1387,3 +1387,17 @@ assumes each (`Proof/Emit/EmitChecks.lean`); `Emit.total` owes them.
 | `emit-bytes-size0` | Backend/X64/Emit | dirPlaceable: nonempty data of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
 | `emit-word-size0` | Backend/X64/Emit | dirPlaceable: a nonzero-width word of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
 | `emit-sections-unchecked` | Backend/X64/Emit | unitChecks: the model's directives are not checked | Proof/Emit/Tests `placeable_cases` | not measured |
+
+### Integration round 3: the sections' alignment
+
+Emission records each section's alignment (`secAlign`, the largest
+`2 ^ Nat.log2 g.align` of the objects it defines there, in
+`ObjSection.align`), and `unitChecks` asks every defined object's
+alignment to be a positive power of two (`globalAlignOk`), so that a
+section placed at a multiple of its alignment aligns its objects
+(`Proof/Emit/SecAlign.lean`, `linked_global_aligned`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-secalign-one` | Backend/X64/Emit | secAlign: every section has alignment 1 | Proof/Emit/Tests `secAlign_cases` | not measured |
+| `emit-global-align-unchecked` | Backend/X64/Emit | globalAlignOk: a defined object of any alignment passes | Proof/Emit/Tests `global_align_cases` | not measured |

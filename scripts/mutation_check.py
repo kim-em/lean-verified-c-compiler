@@ -2726,6 +2726,22 @@ MUTATIONS += [
          test=(MAIN_COMPOSE, "Chain.refines")),
 ]
 
+# Integration round 3: the sections' alignment (`secAlign`, `ObjSection.align`)
+# and the power-of-two check of defined objects' alignment (`globalAlignOk`).
+MUTATIONS += [
+    dict(id="emit-secalign-one",
+         what="secAlign: every section has alignment 1",
+         file=EMIT,
+         hunks=[("    (fun a g => max a (2 ^ Nat.log2 g.align)) 1", "    (fun a _ => a) 1")],
+         test=(EMIT_TESTS, "secAlign_cases")),
+    dict(id="emit-global-align-unchecked",
+         what="globalAlignOk: a defined object of any alignment passes",
+         file=EMIT,
+         hunks=[("  g.init.isNone || (decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align)",
+                 "  g.init.isNone || true")],
+         test=(EMIT_TESTS, "global_align_cases")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

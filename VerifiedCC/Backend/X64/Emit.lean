@@ -153,6 +153,13 @@ def startLabel (o : Opts) (k : Link.SecKind) : String := s!"__vcc_{secTag k}.Lv{
 
 def binding (g : SymRef) : LeanX86Asm.Binding := if g.internal then .local else .global
 
+/-- The alignment of the unit's section of kind `k`: the largest
+`2 ^ Nat.log2 g.align` (the padding `emitGlobal` emits) of the objects
+the unit defines there, `1` if none. -/
+def secAlign (u : Mx.Unit) (k : Link.SecKind) : Nat :=
+  (u.globals.filter fun g => g.init.any fun items => globalKind g items == k).foldl
+    (fun a g => max a (2 ^ Nat.log2 g.align)) 1
+
 /-- The emitted unit, before the check. -/
 structure Emitted where
   asm : LeanX86Asm.Program LeanX86Asm.x86_64
@@ -171,7 +178,8 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       (!·.2.isEmpty)
   let lowered := parts.map fun (k, es) => (k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es))
   let sections : List (Section LeanX86Asm.x86_64) := lowered.map fun (k, (its, _)) => { name := secName k, items := its }
-  let model : List ObjSection := lowered.map fun (k, (_, sds)) => { kind := k, start := startLabel o k, dirs := sds }
+  let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
+    { kind := k, start := startLabel o k, dirs := sds, align := secAlign u k }
   let funSyms : List Symbol := u.funcs.zipIdx.map fun (f, fi) =>
     { name := symLabel o f.name, binding := binding f.name, type := .function,
       definition := some (.atLabel (.untilLabel (endLabel o fi))) }
@@ -210,6 +218,12 @@ def dirPlaceable (d : Link.SDir) : Bool :=
   | .byteArray b => d.size != 0 || b.isEmpty
   | .word n _ => d.size != 0 || n == 0
 
+/-- A defined object's alignment is a positive power of two (C17 6.2.8p4:
+every valid alignment is), so that `emitGlobal`'s padding to
+`2 ^ Nat.log2 g.align` aligns it to `g.align`. -/
+def globalAlignOk (g : Lc.Global) : Bool :=
+  g.init.isNone || (decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align)
+
 /-- A return with a value returns one of the function's result width. -/
 def retWidthOk (f : Mx.Func) : Mx.Term → Bool
   | .ret (some (w, _)) => f.sig.ret.map (fun t => (Mx.width t).n) == some w.n
@@ -225,12 +239,13 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
 (`Proof/Emit/EmitChecks.lean`): every function has at most six
 parameters (the argument registers; the source's `Bounds1`), returns
 values of its result width and calls only internal functions it defines,
-and every directive of the model is placeable (`dirPlaceable`). Each
+every directive of the model is placeable (`dirPlaceable`), and every
+defined object's alignment is a power of two (`globalAlignOk`). Each
 failure is an internal error, owed by `Emit.total`. -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
-  sections.all fun s => s.dirs.all dirPlaceable
+  (sections.all fun s => s.dirs.all dirPlaceable) && u.globals.all globalAlignOk
 
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
@@ -241,7 +256,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
     if unitChecks u e.sections then
       .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, object alignments)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

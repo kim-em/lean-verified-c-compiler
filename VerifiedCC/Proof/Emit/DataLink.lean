@@ -324,11 +324,23 @@ def globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global) (items
   (if bss then [Link.blank (initLen items)] else items.toList.map (itemSd o u)) ++
     (if initLen items < g.size then [Link.blank (g.size - initLen items)] else [])
 
+/-- `.align`'s padding reaches a multiple of the alignment. -/
+theorem pad_aligned (pos q : Nat) (hq : 0 < q) : (pos + (q - pos % q) % q) % q = 0 := by
+  have hr := Nat.mod_lt pos hq
+  have hd := Nat.div_add_mod pos q
+  by_cases h0 : pos % q = 0
+  · rw [h0, Nat.sub_zero, Nat.mod_self, Nat.add_zero, h0]
+  · rw [Nat.mod_eq_of_lt (by omega : q - pos % q < q)]
+    have : pos + (q - pos % q) = q * (pos / q + 1) := by rw [Nat.mul_add, Nat.mul_one]; omega
+    rw [this, Nat.mul_mod_right]
+
 theorem lower_emitGlobal (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
     (items : Array CFrontend.Ast.DataItem) (bss : Bool) (pos : Nat) :
     ∃ pad, (EItem.lower pos (emitGlobal o u g items bss)).2 =
-      Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: globalSds o u g items bss := by
-  refine ⟨(2 ^ Nat.log2 g.align - pos % 2 ^ Nat.log2 g.align) % 2 ^ Nat.log2 g.align, ?_⟩
+      Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: globalSds o u g items bss ∧
+      (pos + pad) % 2 ^ Nat.log2 g.align = 0 := by
+  refine ⟨(2 ^ Nat.log2 g.align - pos % 2 ^ Nat.log2 g.align) % 2 ^ Nat.log2 g.align, ?_,
+    pad_aligned _ _ (Nat.two_pow_pos _)⟩
   simp only [emitGlobal, List.cons_append, List.nil_append, EItem.lower]
   rw [lower_append]
   simp only [List.cons.injEq, true_and]
@@ -400,9 +412,10 @@ theorem globalKind_ne_text (g : Lc.Global) (items : Array CFrontend.Ast.DataItem
 `globalSds`, inside the model section of its kind. -/
 theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
-    ∃ s ∈ (emitUnit o u alloc).sections, s.kind = globalKind g items ∧
+    ∃ s ∈ (emitUnit o u alloc).sections, s.kind = globalKind g items ∧ s.align = secAlign u (globalKind g items) ∧
       ∃ pre post pad, s.dirs = pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ ::
-        (globalSds o u g items (globalKind g items == .bss) ++ post) := by
+        (globalSds o u g items (globalKind g items == .bss) ++ post) ∧
+        (sizeOf pre + pad) % 2 ^ Nat.log2 g.align = 0 := by
   -- the global in the list of its kind
   have hdef : (g, items, globalKind g items) ∈
       u.globals.filterMap (fun g => g.init.map fun items => (g, items, globalKind g items)) :=
@@ -419,18 +432,20 @@ theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : M
         emitGlobal o u x.1 x.2.1 (k == .bss)) := by
     simp only [es, hAB, List.flatMap_append, List.flatMap_cons, List.append_assoc]
   have hne : es ≠ [] := by
-    rw [hes]; obtain ⟨pad, hp⟩ := lower_emitGlobal o u g items (k == .bss) 0
+    rw [hes]; obtain ⟨pad, hp, -⟩ := lower_emitGlobal o u g items (k == .bss) 0
     simp [emitGlobal]
   -- the section's directives
   have hdirs : ∃ pre post pad, (EItem.lower 0 (.dir (.label (startLabel o k)) :: es)).2 =
-      pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: (globalSds o u g items (k == .bss) ++ post) := by
+      pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: (globalSds o u g items (k == .bss) ++ post) ∧
+      (sizeOf pre + pad) % 2 ^ Nat.log2 g.align = 0 := by
     rw [hes, ← List.cons_append, ← List.cons_append, lower_append, lower_append]
-    obtain ⟨pad, hp⟩ := lower_emitGlobal o u g items (k == .bss)
+    obtain ⟨pad, hp, hpad⟩ := lower_emitGlobal o u g items (k == .bss)
       (0 + sizeOf (EItem.lower 0 (.dir (.label (startLabel o k)) :: A.flatMap fun x => emitGlobal o u x.1 x.2.1 (k == .bss))).2)
-    exact ⟨_, _, pad, by rw [hp, List.append_assoc, List.cons_append, List.cons_append]⟩
-  obtain ⟨pre, post, pad, hd⟩ := hdirs
-  refine ⟨{ kind := k, start := startLabel o k, dirs := (EItem.lower 0 (.dir (.label (startLabel o k)) :: es)).2 },
-    ?_, rfl, pre, post, pad, hd⟩
+    exact ⟨_, _, pad, by rw [hp, List.append_assoc, List.cons_append, List.cons_append], by
+      rw [Nat.zero_add] at hpad; exact hpad⟩
+  obtain ⟨pre, post, pad, hd, hpad⟩ := hdirs
+  refine ⟨{ kind := k, start := startLabel o k, dirs := (EItem.lower 0 (.dir (.label (startLabel o k)) :: es)).2, align := secAlign u k },
+    ?_, rfl, rfl, pre, post, pad, hd, hpad⟩
   have hkt : k ≠ .text := hk ▸ globalKind_ne_text g items
   simp only [emitUnit, List.mem_map, List.mem_filter]
   refine ⟨(k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es)), ⟨(k, es), ⟨?_, ?_⟩, rfl⟩, rfl⟩
@@ -531,10 +546,12 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
     (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
-    ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧ ∃ pre post,
-      p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::
-        (globalSds o u g items (globalKind g items == .bss) ++ post) := by
-  obtain ⟨s, hs, hk, pre, post, pad, hd⟩ := section_of_global o u alloc hg hi
+    ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧
+      (∃ (j : Nat) (s : ObjSection), obj.sections[j]? = some s ∧ bases[j]? = some p.base ∧ s.align = secAlign u (globalKind g items)) ∧
+      ∃ pre post, p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::
+        (globalSds o u g items (globalKind g items == .bss) ++ post) ∧
+        sizeOf pre % 2 ^ Nat.log2 g.align = 0 := by
+  obtain ⟨s, hs, hk, hsa, pre, post, pad, hd, hpad⟩ := section_of_global o u alloc hg hi
   have hsec : obj.sections = (emitUnit o u alloc).sections := ((emit_ok_eq hobj).2.1)
   rw [← hsec] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
@@ -545,16 +562,29 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
     exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   have hci : (c, i) ∈ cs.zipIdx := by
     rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
-  refine ⟨Link.erase cs i p c, ?_, ?_, ?_, ?_⟩
+  refine ⟨Link.erase cs i p c, ?_, ?_, ?_, ⟨j, obj.sections[j], List.getElem?_eq_getElem _, by simp [Link.erase, p, List.getElem?_eq_getElem hjb], ?_⟩, ?_⟩
   · rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
     exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
   · simp [Link.erase, hcomp, Obj.component]
   · simpa [Link.erase] using hk
+  · rw [hsa]
   · let f : Link.SDir → Link.SDir := fun d => match d.directive with
       | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
           (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
       | _ => d
-    refine ⟨pre.map f ++ [f (Link.blank pad)], post.map f, ?_⟩
+    have hfs : ∀ d, (f d).size = d.size := by
+      intro d; simp only [f]; split
+      · split <;> rfl
+      · rfl
+    have hsz : ∀ l : List Link.SDir, sizeOf (l.map f) = sizeOf l := by
+      intro l; induction l with
+      | nil => rfl
+      | cons d l ih => rw [List.map_cons, sizeOf_cons, sizeOf_cons, ih, hfs]
+    refine ⟨pre.map f ++ [f (Link.blank pad)], post.map f, ?_, ?_⟩
+    rotate_left
+    · rw [sizeOf_append, hsz, show sizeOf [f (Link.blank pad)] = pad by
+        simp only [sizeOf, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, hfs]; rfl]
+      exact hpad
     have hG : (globalSds o u g items (globalKind g items == .bss)).map f = globalSds o u g items (globalKind g items == .bss) := by
       conv => rhs; rw [← List.map_id (globalSds o u g items _)]
       apply List.map_congr_left
@@ -781,7 +811,7 @@ theorem Emit.data_of {cs : List Link.Component} {envRet : Kraken.Label} {L : Lin
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
         ∀ j (h : j < bs.length), mem (A + j) = some bs[j].toBitVec) ∧
       (globalKind g items = .bss → ∀ j, j < max (initLen items) g.size → mem (A + j) = some 0) := by
-  obtain ⟨p, hp, hf, hk, pre, post, hd⟩ := linked_global hl hc hobj hcomp hlen hg hi hkeep
+  obtain ⟨p, hp, hf, hk, -, pre, post, hd, -⟩ := linked_global hl hc hobj hcomp hlen hg hi hkeep
   have hA := hplace p hp pre _ _ hd
   refine ⟨_, hA, ?_, ?_⟩
   · intro hnb bs hbs j hj

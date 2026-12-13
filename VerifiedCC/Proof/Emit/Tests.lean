@@ -305,4 +305,40 @@ ask for one base per section (`Main.LinkedFrom`, lane E6). -/
       (o.component (o.sections.map fun _ => 0).dropLast).pieces.length + 1 == o.sections.length
   | .error _ => false
 
+/-! ### The sections' alignment (integration round 3) -/
+
+/-- Two `.data` objects, aligned to 8 and to 16, and a `.rodata` one
+aligned to 4. -/
+def alignUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "a8" }, size := 8, align := 8, readOnly := false, init := some #[.int 8 1] },
+    { name := { name := "a16" }, size := 16, align := 16, readOnly := false, init := some #[.int 8 2] },
+    { name := { name := "r4" }, size := 4, align := 4, readOnly := true, init := some #[.int 4 3] },
+    { name := { name := "d32" }, size := 4, align := 32, readOnly := false, init := none }]
+  decls := []
+  funcs := []
+
+/-- **A section's alignment is its objects' largest**: 16 for `.data`, 4
+for `.rodata`, 1 for `.text` and `.bss` (no objects; a declaration does
+not count). -/
+theorem secAlign_cases :
+    secAlign alignUnit .data = 16 ∧ secAlign alignUnit .rodata = 4 ∧ secAlign alignUnit .text = 1 ∧
+      secAlign alignUnit .bss = 1 := by
+  decide +kernel
+
+-- The emitted `.data` section records it.
+#guard (emitUnit opts1 alignUnit spillAll).sections.map (fun s => (s.kind == .data, s.align)) ==
+  [(false, 4), (true, 16)]
+
+/-- **A defined object's alignment must be a power of two**: 12 and 0
+fail emission's checks, 16 and a declaration of any alignment pass. -/
+theorem global_align_cases :
+    globalAlignOk { name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] } = false ∧
+      globalAlignOk { name := { name := "x" }, size := 4, align := 0, readOnly := false, init := some #[] } = false ∧
+      globalAlignOk { name := { name := "x" }, size := 16, align := 16, readOnly := false, init := some #[] } = true ∧
+      globalAlignOk { name := { name := "x" }, size := 4, align := 12, readOnly := false, init := none } = true ∧
+      unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
+  decide +kernel
+
 end VerifiedCC.Proof.Emit.Tests

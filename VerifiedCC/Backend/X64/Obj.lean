@@ -35,6 +35,11 @@ structure ObjSection where
   driver finds the section's placement through it). -/
   start : String
   dirs : List Link.SDir
+  /-- The section's alignment (`secAlign`): every object of the section is
+  aligned to its alignment relative to the section's start, so the
+  section must be placed at a multiple of this (`sh_addralign`; the
+  statements' `BasesCover` premise). -/
+  align : Nat := 1
 
 structure Obj where
   /-- The assembly program the asm library prints. -/
