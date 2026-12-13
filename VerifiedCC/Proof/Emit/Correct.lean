@@ -740,13 +740,6 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
     ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧ (abiOfSig d.sig).ret = ret.map (·.1.n)
-  /-- Every declared function has at most six parameters. Temporary: to
-  be replaced by emission's check over the declarations (`unitChecks`,
-  lane E6). Totality: the declarations are the used ones, function
-  pointers are outside slice 1, so a used declaration is called, and
-  `Bounds1` bounds the call by six arguments. -/
-  declArity : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
-    d.sig.params.length ≤ 6
   /-- Every function a unit declares without defining it has external
   linkage (intake rejects a `static` function the unit does not define,
   C17 6.9p3). -/
