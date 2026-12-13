@@ -1,0 +1,161 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimRet
+
+/-!
+# What the assembly of `Lower.correct` takes of the expression match
+
+`Lower.correct_of (h : ExprFacts) : CorrectStatement` (`Correct.lean`)
+assembles the backward simulation from the step lemmas of statements,
+calls, returns and the environment; what it needs of full expressions
+in mid-evaluation is collected here, as the fields of `ExprFacts`:
+
+* `EM`: the expression match (`EMatch`, `Frame.lean`), for the C units
+  `ps` and their lowerings `us` (its `cur` and `susp` may read the
+  evaluation context `a'.ctx us` and the linked C units `srcL ps`);
+* `resumesExt`, `resumesInt`: a suspended caller resumes when its call
+  returns (`SimEnv.lean`, `SimRet.lean`);
+* `start`: a full expression whose evaluation C starts (`Start`, one
+  case per way a statement starts one) matches the lowered code that
+  evaluates it, uses its value and runs the C continuation;
+* `step`: **the expression-step theorem.** Every step of `Lc` from a
+  state matched to a C expression, other than a call instruction, is
+  matched (`Reach`: C silently goes wrong, or reaches a matching state
+  by at least one step with the target's label, or by none with a smaller
+  index);
+* `call`: at a call instruction, C catches up on the call's operands
+  (`CallReady`): it goes wrong, or reaches the call node with its
+  operands' values those the instruction evaluates, and the expression
+  suspended at the call matches the code after the instruction.
+
+The fields take the setting of the theorem (`Setting`): the units
+lower, satisfy the first slice's facts (`Progress.Units`, `DefsOK`,
+`RetsOK`) and link. `Reach` does not ask for the invariants (`Inv`) of
+the C state reached: the assembly gets them from their preservation by
+every C step.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+/-- The setting of `Lower.correct`: the units `ps` lower to `us`, are of
+the first slice with its facts, and link. -/
+structure Setting (ps : List Program) (us : List Lc.Unit) : Prop where
+  lower : ps.mapM lower = .ok us
+  units : Progress.Units (srcL ps)
+  defs : DefsOK ps
+  rets : RetsOK ps
+  wf : (srcL ps).WF
+
+/-- **The ways a statement starts a full expression**, with the code
+the lowering runs for the expression, its use and the C continuation,
+then a boundary (`MatchCont.lean`). `G` is the evaluation context of the
+`Lc` activation (for the slot of an initialised object). -/
+inductive Start (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → List St → Lc.Cont → Prop
+  /-- An expression statement (`C.Step.exprS`). -/
+  | discard {X e k n code r n₁ L B} : LowR X.E e n code r n₁ → LowK X k L B →
+      Start G X e .discard k (code ++ L) B
+  /-- The condition of `if` (`C.Step.iteS`). -/
+  | ite {X c t e k n sc cv n₁ st n₂ se n₃ L B} : CondS X c n sc cv n₁ → LowS X t n₁ st n₂ →
+      LowS X e n₂ se n₃ → LowK X k L B → Start G X c (.ite t e) k (flatS sc ++ .ite cv.2.2 st se :: L) B
+  /-- The condition of `while`, inside the loop the `while` is lowered
+  to, after its `Lc.Step.loop` (`C.Step.whileS`). -/
+  | whileCond {X c body k n test n₁ b n₂ K} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
+      LowK X k (kflat K).1 (kflat K).2 →
+      Start G X.loopBody c (.whileCond c body) k (flatS test ++ [.block b]) (.loop (.seq test (.block b)) K)
+  /-- The condition of `do … while`, after the body's `block`
+  (`C.Step.nullDo`). -/
+  | doCond {X body c k n b n₁ test n₂ K} : LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
+      LowK X k (kflat K).1 (kflat K).2 →
+      Start G X.loopBody c (.doCond body c) k (flatS test) (.loop (.seq (.block b) test) K)
+  /-- The condition of `for`, inside its loop (`C.Step.forS`). -/
+  | forCond {X c step body k n test n₁ b n₂ st n₃ K} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
+      LowStep X step n₂ st n₃ → LowK X k (kflat K).1 (kflat K).2 →
+      Start G X.loopBody c (.forCond (some c) step body) k (flatS test ++ .block b :: flatS st)
+        (.loop (.seq test (.seq (.block b) st)) K)
+  /-- The step of `for`, after the body's `block` (`C.Step.nullForStep`). -/
+  | forStep {X cond e body k n code r n₁ n₀ body' n' K} : LowR X.E e n code r n₁ →
+      LowS X (.for cond (some e) body) n₀ (.loop body') n' → LowK X k (kflat K).1 (kflat K).2 →
+      Start G X e (.forStep cond (some e) body) k code (.loop body' K)
+  /-- The value of `return` (`C.Step.retSome`). -/
+  | ret {X e k n code r n₁ L B} : LowR X.E e n code r n₁ → LowK X k L B → Start G X e .ret k (code ++ .ret r :: L) B
+  /-- The first remaining initialiser of an automatic object, in slot
+  `s` of block `b` (`C.Step.initStore` of the first step). -/
+  | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
+      C.subobject X.E.T ty path.toList = some (off, sty) → styOf? X.E.T sty.ty = some t →
+      C.alignOf X.E.T sty.ty = some al → LowR X.E e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
+      LowIs X s ty rest n₂ sts n₃ → LowK X k L B →
+      Start G X e (.init b off sty) (.initRest b ty rest k)
+        (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
+
+/-- **What a target step is matched by**, from the C state `s` (with
+its trace): C silently goes wrong; or it reaches, with the target's
+label, by at least one step, or by none and with a smaller index, a
+state that matches the target's or has gone wrong silently. -/
+def Reach (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
+    (s : C.State × List C.Event) (l : Option C.Event) (t' : Lc.State) : Prop :=
+  SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s',
+    (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) ∧
+    (MS EM ps us i' t' s'.1 ∨ SilentBad (C.openLTS (srcL ps) E) s')
+
+/-- An argument value that is its own value at entry: an integer of
+lowered type `int w s` fits it (C's values of integer type are in their
+type's range). -/
+def ArgFits : Sty → C.Val → Prop
+  | .int w s, .int z => if s then C.FitsSigned w.n z else 0 ≤ z ∧ z < 2 ^ w.n
+  | _, _ => True
+
+/-- **A call ready to be made.** At the instruction `call dst f sig args`
+of the lowered code (in continuation `K`, activation `a'`), C, at the
+full expression `e`, silently goes wrong, or catches up, to a memory
+equal to the target's but for `extDefs`, to `e₁` whose redex is the call's node: its operands are
+values, the callee's that of `f`, the arguments' those of `args` (of
+their lowered types: `AbiTyR`, `ArgFits`); the call's type lowers to
+`sig` (`sigOf?`, so its result type to `sig.ret`); and the expression
+suspended at the call matches the code after the instruction. -/
+def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
+    (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (K : Lc.Cont) (a' : Lc.Act) (m' : C.Mem)
+    (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) : Prop :=
+  SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) ∨
+  ∃ e₁ m₁ fn cargs fty ty kids vp vs fps X,
+    Star (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) [] (.expr e₁ c k a stk m₁, log) ∧ MemEq m₁ m' ∧
+    ¬ C.ExprConflict e₁ ∧ (∀ x, ∃ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') ∧
+    C.valsOf kids = some (vp :: vs, fps) ∧
+    Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
+    Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
+    Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
+    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty = some sig ∧
+    (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧
+    ∀ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) (.hole fps.flatten) e' →
+      EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'
+
+/-- A statement other than a call instruction. -/
+def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
+
+/-- **What the assembly takes of the expression match.** -/
+structure ExprFacts where
+  /-- The expression match, for the C units `ps` and their lowerings `us`. -/
+  EM : List Program → List Lc.Unit → EMatch
+  resumesExt : ∀ ps us, ResumesExt (EM ps us)
+  resumesInt : ∀ ps us, ResumesInt (EM ps us)
+  /-- A full expression C starts matches its lowered code. -/
+  start : ∀ {ps us}, Setting ps us → ∀ {P X e c k code B a a' stk m}, ActR ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → Inv ps (.expr (.src e) c k a stk m) →
+    Start (a'.ctx us) X e c k code B → (EM ps us).cur X (.src e) c k a m code B a'
+  /-- **The expression-step theorem.** -/
+  step : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
+    MS (EM ps us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) → Inv ps (.expr e c k a stk m) →
+    NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
+    Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t'
+  /-- A call instruction's operands are ready in C. -/
+  call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
+    MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
+    Inv ps (.expr e c k a stk m) → CallReady (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m
+
+end VerifiedCC.Proof.Lower
