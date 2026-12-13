@@ -284,7 +284,7 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
   | condValRight hv hn h₅ h₃ hb => simpa using MR.condValRight hv hn h₅ h₃ hb
   | assign hl hs hr hal => simpa using MR.assign hl hs hr (.inl rfl) hal
   | compound hl hr hs₁ hs₂ hal hk har => simpa [compSets] using MR.compound hl hr (.inl rfl) hs₁ hs₂ hal hk har
-  | ptrCompound hl hr hal hx => simpa using MR.ptrCompound hl hr (.inl rfl) hal hx
+  | ptrCompound hl hr hal hx hvi => simpa using MR.ptrCompound hl hr (.inl rfl) hal hx hvi
   | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MR.incDec hl hs₁ hs₂ hal hk
   | ptrIncDec hl hal => simpa using MR.ptrIncDec hl hal
   | call hcal hargs hsig hres hvo =>

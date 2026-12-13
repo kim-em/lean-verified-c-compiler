@@ -291,7 +291,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {lv i sz sub ty kl ki n cl a n₁ ci vi n₂ al cx x n₃} :
       ML kl n cl a n₁ → MR ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T lv.ty.ty = some al →
-      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
       MR (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
@@ -544,7 +544,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     intro c hc i hi
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
-  | _, _, _, _, _, .ptrCompound hl hr _ _ hx => by
+  | _, _, _, _, _, .ptrCompound hl hr _ _ hx _ => by
     obtain ⟨h₁, h₂, -⟩ := ML.bounds hl
     obtain ⟨h₄, h₅, -⟩ := MR.bounds hr
     obtain ⟨h₆, h₇, h₈⟩ := ptrAddR_temps hx
