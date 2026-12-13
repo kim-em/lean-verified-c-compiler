@@ -80,7 +80,7 @@ variable [Kraken.Labels] [SymbolResolver] {J : X64.Image} {F : Fault → Prop} {
   {s : MachineData} {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
 
 /-- `sub rsp, n` (any resolver). -/
-theorem wp_subRsp' {n : Nat} (hp : J.canExec p)
+theorem wp_subRspC {n : Nat} (hp : J.canExec p)
     (hn : ∀ d, RegRes s (s.regs.set64 .rsp (s.regs.get64 .rsp - BitVec.ofNat 64 n)) d → WpF J s.dmem F Q (next d)) :
     WpF J s.dmem F Q (Directive.interp (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))) s p next jmp) := by
   simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
@@ -89,7 +89,7 @@ theorem wp_subRsp' {n : Nat} (hp : J.canExec p)
   simp [RegRes, MachineData.setReg, Reg64s.set, Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take]
 
 /-- The stack probe `cmp byte [rsp], 0` (any resolver): flags only. -/
-theorem wp_probe' {bs : List (BitVec 8)} (hp : J.canExec p)
+theorem wp_probeC {bs : List (BitVec 8)} (hp : J.canExec p)
     (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = some bs)
     (hn : ∀ st, WpF J s.dmem F Q (next { s with status := st })) :
     WpF J s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
@@ -153,7 +153,7 @@ theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : M
   refine oreach_head (F := fun _ => False) hG (by rw [← hsz]; rw [hsz]; exact hP) (by exact hR) rfl hpc
     (fun f hf => hf.elim) ?_
   rw [hpc]
-  refine wp_subRsp' hex0 fun d hd => ?_
+  refine wp_subRspC hex0 fun d hd => ?_
   obtain ⟨hdr, hdm, hdf⟩ := hd
   simp only [WpF]
   -- the probe
@@ -177,7 +177,7 @@ theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : M
     refine oreach_head (F := fun _ => False) (n := M) hG hP1 hR1 rfl rfl (fun f hf => hf.elim) ?_
     simp only []
     rw [atReg_rsp0]
-    refine wp_probe' hex1 hbs fun st => ?_
+    refine wp_probeC hex1 hbs fun st => ?_
     simp only [WpF]
     exact hcont hin _ (by simp) (by simpa using hrsp) (by simpa using hdm)
   · -- in the guard: the probe faults
