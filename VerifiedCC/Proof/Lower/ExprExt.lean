@@ -132,7 +132,7 @@ theorem instrStuck_memEq {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {mC mL : C.M
   rw [hm] at this
   exact h ⟨_, _, this⟩
 
-theorem truth_memEq {mC mL : C.Mem} (hm : MemEq mC mL) (v : C.Val) : C.truth mL v = C.truth mC v := by
+theorem truth_memEq_lc {mC mL : C.Mem} (hm : MemEq mC mL) (v : C.Val) : C.truth mL v = C.truth mC v := by
   rw [← hm, truth_ext]
 
 end VerifiedCC.Proof.Lower
