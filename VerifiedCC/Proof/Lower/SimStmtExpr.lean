@@ -68,7 +68,7 @@ theorem start_stay (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
     .expr hA hX hV (F.start hS hA hX hinv' hs hm) hi hstk hd
   exact Reach.prepend (cstar1 hst) (expr_dispatch F hS hcall IH hms hinv' hlt h)
 
-theorem cfg_eq {S K} {L : List St} {B : Lc.Cont} (h : cfg S K = (L, B)) : (cfg S K).1 = L ∧ (cfg S K).2 = B := by
+theorem cfg_eq_parts {S K} {L : List St} {B : Lc.Cont} (h : cfg S K = (L, B)) : (cfg S K).1 = L ∧ (cfg S K).2 = B := by
   rw [h]; exact ⟨rfl, rfl⟩
 
 /-- **An expression statement.** -/
@@ -82,7 +82,7 @@ theorem expr_run (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps us
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (F.EM ps us) ps us E i (.stmt (.expr ex) k a stk m, log) l t' := by
   rw [(lowR_atoms hl).seqList] at hc
-  obtain ⟨h1, h2⟩ := cfg_eq hc
+  obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   refine start_stay F hS hcall IH .exprS hA hX hV (by rw [h1, h2]; exact .discard hl hk) hm hi hstk hd ?_ hinv h
   have : 0 < sizeOf ex := by cases ex; simp; omega
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
@@ -98,7 +98,7 @@ theorem ite_run (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps us)
     (hlt : CMeas (.stmt (.ite cnd t e) k a stk m) ≤ n) (hinv : Inv ps (.stmt (.ite cnd t e) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (F.EM ps us) ps us E i (.stmt (.ite cnd t e) k a stk m, log) l t' := by
-  obtain ⟨h1, h2⟩ := cfg_eq hc
+  obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   refine start_stay F hS hcall IH .iteS hA hX hV (by rw [h1, h2]; simpa [flatS] using Start.ite hcs ht he hk) hm hi hstk
     hd ?_ hinv h
   have : 0 < sizeOf cnd := by cases cnd; simp; omega
@@ -115,7 +115,7 @@ theorem retSome_run (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (F.EM ps us) ps us E i (.stmt (.ret (some ex)) k a stk m, log) l t' := by
   rw [flatS, (lowR_atoms hl).seqList] at hc
-  obtain ⟨h1, h2⟩ := cfg_eq hc
+  obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   refine start_stay F hS hcall IH .retSome hA hX hV (by rw [h1, h2]; simpa [flatS] using Start.ret (G := a'.ctx us) hl hk)
     hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega

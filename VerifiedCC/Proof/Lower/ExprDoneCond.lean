@@ -56,7 +56,7 @@ theorem int_of_truthD {w s} {v : C.Val} {m : C.Mem} {b : Bool} (hv : TyOK (.int 
   | _ => simp [C.truth] at ht
 
 /-- The truth value's code and the test after it. -/
-theorem fullR_condD {G : Cfg.Ctx} {X : SCtx} {c k r n tail B} (h : FullR G X c k (some r) n tail B) (hc : IsCond c) :
+theorem fullR_condD {G : Cfg.Ctx} {X : SCtx} {c k r n tail B} {rt : Option Sty} (h : FullR G rt X c k (some r) n tail B) (hc : IsCond c) :
     ∃ cc cv n₁ rest, CondR r n cc cv n₁ ∧ tail = cc ++ rest := by
   cases h with
   | discard | forStep | ret | init => simp [IsCond] at hc
@@ -69,7 +69,7 @@ theorem fullR_condD {G : Cfg.Ctx} {X : SCtx} {c k r n tail B} (h : FullR G X c k
 theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n' l t'}
     (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e c k a stk m))
     (hns : NoStutter S K) (hcond : IsCond c) (hmr : MR X.E (a'.ctx us) a'.temps m e n [] (some r) n')
-    (hf : FullR (a'.ctx us) X c k (some r) n' (cfg S K).1 (cfg S K).2)
+    (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨cc, cv, n₁, rest, hc, htl⟩ := fullR_condD hf hcond
