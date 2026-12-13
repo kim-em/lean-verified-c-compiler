@@ -212,8 +212,8 @@ structure StepParts : Prop where
   ptrConv : HeadSteps PtrConvHead
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
-    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}, L.target = Target.x86_64_linux →
-    C.NodeInSlice L.target (.conv .lvalue e) ty → styOf? L.target ty.ty = some t → C.alignOf L.target e.ty.ty = some al →
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}, e.ty.quals.volatile = false →
+    C.accessOf L.target e.ty = some (Cfg.chunkOf t, al) →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') →
     Wrongs L a (.op (.conv .lvalue e) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
@@ -246,8 +246,7 @@ structure StepParts : Prop where
   /-- An assignment with no lowered step. -/
   assignStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
     {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t} {al : Nat},
-    L.target = Target.x86_64_linux → C.NodeInSlice L.target (.assign lv rv) ty →
-    styOf? L.target lv.ty.ty = some t → C.alignOf L.target lv.ty.ty = some al →
+    lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al) →
     CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
