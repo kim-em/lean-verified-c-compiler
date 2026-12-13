@@ -731,4 +731,181 @@ theorem edge_fits {c : FCtx} {f : Mx.Func} (hfr : c.fr = Frame.ofFunc f c.a) {l 
   have h3 : (ps.zip e.args).length ≤ e.args.length := by simp; omega
   rw [hfr]; omega
 
+/-! ### Returns -/
+
+section ret
+variable {Q : MachineState → Prop} {s : MachineData} {p : Std.Rco Int64}
+  {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+/-- `add R, k` (64 bits); flags arbitrary. -/
+theorem wp_addImm {R : Reg64} {k : Nat} [Kraken.Labels] [SymbolResolver] (hp : I.canExec p)
+    (hn : ∀ st, WpF I s.dmem F Q
+      (next { s with regs := s.regs.set64 R (s.regs.get64 R + BitVec.ofNat 64 k), status := st })) :
+    WpF I s.dmem F Q (Directive.interp (i64 (.add (.reg (r64 R)) (.imm (.int64 (Int64.ofNat k))))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp,
+    RegOrMem.interp, MachineData.set, MachineData.setReg, r64, set_low64, get_low64, ConstExpr.interp!]
+  refine ⟨hp, ?_⟩
+  simpa [BitVec.add_comm] using hn _
+
+end ret
+
+/-- `shrink n` adds `n` to `rsp`, touching nothing else but the flags. -/
+theorem seq_shrink : ∀ (n : Nat) {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
+    Spans I pc (sized (shrink n)) →
+    (∀ d, RegEffect s d [.rsp] → d.regs.get64 .rsp = s.regs.get64 .rsp + BitVec.ofNat 64 n → Q d) →
+    SeqWp I F Q pc (sized (shrink n)) s
+  | n, Q, pc, s, hS, hQ => by
+    letI := I.exe.labels; letI := I.exe.resolver
+    rw [shrink] at hS ⊢
+    split
+    · rename_i hle
+      simp only [hle, dite_true] at hS
+      split
+      · rename_i h0
+        subst h0
+        exact SeqWp.nil (hQ s RegEffect.rfl' (by simp))
+      · rename_i h0
+        simp only [h0, ite_false] at hS
+        exact SeqWp.one (wp_addImm hS.head fun st => ⟨rfl,
+          hQ _ (RegEffect.setRegSt (by simp)) (by simp [get64_set64_same])⟩)
+    · rename_i hle
+      simp only [hle, dite_false] at hS
+      refine SeqWp.head (wp_addImm hS.head fun st => ⟨rfl, ?_⟩)
+      refine seq_shrink (n - shrinkMax) hS.tail fun d hd hdr => hQ d ?_ ?_
+      · exact RegEffect.comp (rs₁ := [.rsp]) (rs := [.rsp]) (RegEffect.setRegSt (by simp)) hd (by simp) (by simp)
+      · rw [hdr, get64_set64_same, BitVec.add_assoc, ← BitVec.ofNat_add,
+          Nat.add_sub_cancel' (Nat.le_of_lt (Nat.lt_of_not_le hle))]
+termination_by n => n
+decreasing_by unfold shrinkMax at *; omega
+
+/-- Restoring saved registers: `r := [rsp + rspOff o]` for each save. -/
+theorem seq_restore (fr : Frame) (val : Reg64 → BitVec 64) :
+    ∀ (sv : List (Reg64 × Nat)) {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
+    Spans I pc (sized (sv.flatMap fun (r, o) => ldRsp r (fr.rspOff o))) →
+    (∀ q ∈ sv, q.1 ≠ .rsp) →
+    (∀ q ∈ sv, load64 s.dmem ((s.regs.get64 .rsp).toNat + fr.rspOff q.2) = some (val q.1)) →
+    (∀ d, RegEffect s d (sv.map (·.1)) → (∀ q ∈ sv, d.regs.get64 q.1 = val q.1) → Q d) →
+    SeqWp I F Q pc (sized (sv.flatMap fun (r, o) => ldRsp r (fr.rspOff o))) s
+  | [], Q, pc, s, _, _, _, hQ => SeqWp.nil (hQ s RegEffect.rfl' (by simp))
+  | (r, o) :: sv, Q, pc, s, hS, hsp, hl, hQ => by
+    simp only [List.flatMap_cons] at hS ⊢
+    have hl0 := hl (r, o) (by simp)
+    rw [load64_cat8] at hl0
+    cases hb : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + fr.rspOff o) 8 with
+    | none => rw [hb] at hl0; cases hl0
+    | some bs =>
+    rw [hb] at hl0
+    have hx : ofBytes bs = val r := Option.some.inj hl0
+    have hr : r ≠ .rsp := hsp (r, o) (by simp)
+    refine seq_then (P := fun d => d = { s with regs := s.regs.set64 r (val r) }) hS
+      (fun hS' hk => seq_ldRsp hS' hr hb (by rw [hx]; exact hk _ rfl)) fun d1 hd1 hS2 => ?_
+    subst hd1
+    have hrsp : (s.regs.set64 r (val r)).get64 .rsp = s.regs.get64 .rsp := get64_set64_other _ (Ne.symm hr) _
+    refine seq_restore fr val sv hS2 (fun q hq => hsp q (by simp [hq])) (fun q hq => ?_) fun d hd hdv => hQ d ?_ ?_
+    · simp only [hrsp]; exact hl q (by simp [hq])
+    · exact RegEffect.comp (RegEffect.setReg (rs := (r :: sv.map (·.1))) (by simp)) hd (by simp)
+        (fun x hx => by simp at hx ⊢; exact .inr hx)
+    · intro q hq
+      rcases List.mem_cons.mp hq with rfl | hq
+      · by_cases hm : r ∈ sv.map (·.1)
+        · obtain ⟨q', hq', he⟩ := List.mem_map.mp hm
+          rw [← he]; exact hdv q' hq'
+        · rw [hd.regs r hm, get64_set64_same]
+      · exact hdv q hq
+
+/-- **The epilogue** before its `ret`: the saves restored, the frame
+popped. -/
+theorem seq_epiPre {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx}
+    (val : Reg64 → BitVec 64)
+    (hS : Spans I pc (sized (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8))))
+    (hsp : ∀ q ∈ c.fr.saves, q.1 ≠ .rsp)
+    (hl : ∀ q ∈ c.fr.saves, load64 s.dmem ((s.regs.get64 .rsp).toNat + c.fr.rspOff q.2) = some (val q.1))
+    (hQ : ∀ d, RegEffect s d (.rsp :: c.fr.saves.map (·.1)) → (∀ q ∈ c.fr.saves, d.regs.get64 q.1 = val q.1) →
+      d.regs.get64 .rsp = s.regs.get64 .rsp + BitVec.ofNat 64 (c.fr.size - 8) → Q d) :
+    SeqWp I F Q pc (sized (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8))) s := by
+  refine seq_then (P := fun d => RegEffect s d (c.fr.saves.map (·.1)) ∧ ∀ q ∈ c.fr.saves, d.regs.get64 q.1 = val q.1)
+    hS (fun hS' hk => seq_restore c.fr val _ hS' hsp hl fun d h1 h2 => hk d ⟨h1, h2⟩) fun d1 ⟨he1, hv1⟩ hS2 => ?_
+  have hsp1 : d1.regs.get64 .rsp = s.regs.get64 .rsp := he1.regs .rsp fun hm => by
+    obtain ⟨q, hq, he⟩ := List.mem_map.mp hm; exact hsp q hq he
+  refine seq_shrink _ hS2 fun d hd hdr => hQ d ?_ (fun q hq => ?_) (by rw [hdr, hsp1])
+  · exact RegEffect.comp he1 hd (fun x hx => by simp [hx]) (by simp)
+  · rw [hd.regs q.1 (by simpa using hsp q hq)]; exact hv1 q hq
+
+/-- `ret` as a jump: to the return address at `rsp`. -/
+theorem jumpWp_ret {J : MachineState → Prop} {pc : Int64} {s : MachineData} {bs : List (BitVec 8)}
+    (hp : I.canExec ⟨pc, pc + .ofNat (dirSize (i64 (w := .W64) .ret))⟩)
+    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 8 = some bs)
+    (hJ : J ⟨{ s with regs := s.regs.set64 .rsp (s.regs.get64 .rsp + 8) }, Int64.ofBitVec (ofBytes bs)⟩) :
+    JumpWp I F pc ⟨i64 (w := .W64) .ret, dirSize (i64 (w := .W64) .ret)⟩ J s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  unfold JumpWp
+  exact wp_ret (jmp := fun pc' d => .done ⟨d, pc'⟩)
+    (next := fun d => .done ⟨d, pc + .ofNat (dirSize (i64 (w := .W64) .ret))⟩) (Q := J) (F := F) hp hr hJ
+
+/-- `ret v`'s code: the result into `rax`, then the epilogue. -/
+theorem term_ret (c : SCtx) (n : Nat) (v : Option (Bits × Mx.VReg)) :
+    (c.term n (.ret v)).1 = ((match v with | some (_, v) => c.ldV .rax v | none => []) ++
+      (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8))) ++
+      [i64 (w := .W64) .ret] := by
+  simp only [SCtx.term, epilogue, List.append_assoc]; rfl
+
+/-- **A return.** From `rsp = B - size` (`B` the frame base) with the
+saves' slots holding `val` and the return address `ra` at `B - 8`: the
+result's home value into `rax`, the saved registers restored, `rsp = B`,
+and control at `ra`. -/
+theorem seq_ret {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c : SCtx}
+    {v : Option (Bits × Mx.VReg)} {x : BitVec 64} {bs : List (BitVec 8)} (val : Reg64 → BitVec 64)
+    (hS : Spans I pc (sized ((match v with | some (_, v) => c.ldV .rax v | none => []) ++
+      (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8)))))
+    (hj : I.canExec ⟨P0, P0 + .ofNat (dirSize (i64 (w := .W64) .ret))⟩)
+    (hv : ∀ w r, v = some (w, r) → HomeVal c.toFCtx s r x)
+    (hsp : ∀ q ∈ c.fr.saves, q.1 ≠ .rsp ∧ q.1 ≠ .rax)
+    (hl : ∀ q ∈ c.fr.saves, load64 s.dmem ((s.regs.get64 .rsp).toNat + c.fr.rspOff q.2) = some (val q.1))
+    (h8 : 8 ≤ c.fr.size) (hov : (s.regs.get64 .rsp).toNat + c.fr.size ≤ 2 ^ 64)
+    (hra : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + (c.fr.size - 8)) 8 = some bs)
+    (hJ : ∀ d, d.dmem = s.dmem → d.df = s.df →
+      RegsKeep s d (.rax :: .rsp :: c.fr.saves.map (·.1)) → (∀ q ∈ c.fr.saves, d.regs.get64 q.1 = val q.1) →
+      d.regs.get64 .rsp = s.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size →
+      (v.isSome → d.regs.get64 .rax = x) → J ⟨d, Int64.ofBitVec (ofBytes bs)⟩) :
+    SeqWp I F (JumpWp I F P0 ⟨i64 (w := .W64) .ret, dirSize (i64 (w := .W64) .ret)⟩ J) pc
+      (sized ((match v with | some (_, v) => c.ldV .rax v | none => []) ++
+        (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8)))) s := by
+  refine seq_then (P := fun d => RegEffect s d [.rax] ∧ (v.isSome → d.regs.get64 .rax = x)) hS
+    (fun hS' hk => ?_) fun d1 ⟨he1, hx1⟩ hS2 => ?_
+  · cases v with
+    | none => exact SeqWp.nil (hk s ⟨RegEffect.rfl', by simp⟩)
+    | some p =>
+      obtain ⟨w, r⟩ := p
+      exact seq_ldV' hS' (by decide) (hv w r rfl) fun d hd hdx => hk d ⟨hd, fun _ => hdx⟩
+  have hsp1 : d1.regs.get64 .rsp = s.regs.get64 .rsp := he1.regs .rsp (by simp)
+  refine seq_epiPre (c := c.toFCtx) val hS2 (fun q hq => (hsp q hq).1)
+    (fun q hq => by rw [he1.dmem, hsp1]; exact hl q hq) fun d hd hdv hdr => ?_
+  have hrsp : (d.regs.get64 .rsp).toNat = (s.regs.get64 .rsp).toNat + (c.fr.size - 8) := by
+    have hlt : (s.regs.get64 .rsp).toNat < 2 ^ 64 := (s.regs.get64 .rsp).isLt
+    rw [hdr, hsp1, BitVec.toNat_add, BitVec.toNat_ofNat]
+    simp only [Width.bits]
+    rw [Nat.mod_eq_of_lt (a := c.fr.size - 8) (by omega), Nat.mod_eq_of_lt (by omega)]
+  refine jumpWp_ret hj (by rw [hrsp, hd.dmem, he1.dmem]; exact hra) (hJ _ ?_ ?_ ?_ ?_ ?_ ?_)
+  · exact hd.dmem.trans he1.dmem
+  · exact hd.df.trans he1.df
+  · intro r hr
+    simp only [List.mem_cons, not_or] at hr
+    show (d.regs.set64 .rsp _).get64 r = _
+    rw [get64_set64_other _ hr.2.1, hd.regs r (by simp [hr.2.1, hr.2.2]), he1.regs r (by simp [hr.1])]
+  · intro q hq
+    show (d.regs.set64 .rsp _).get64 q.1 = _
+    rw [get64_set64_other _ (hsp q hq).1]; exact hdv q hq
+  · show (d.regs.set64 .rsp _).get64 .rsp = _
+    rw [get64_set64_same, hdr, hsp1, BitVec.add_assoc]
+    congr 1
+    rw [show (8 : BitVec 64) = BitVec.ofNat 64 8 from rfl, ← BitVec.ofNat_add]
+    congr 1; omega
+  · intro hs
+    show (d.regs.set64 .rsp _).get64 .rax = _
+    rw [get64_set64_other _ (by decide), hd.regs .rax (fun hm => by
+      rcases List.mem_cons.mp hm with h | hm
+      · exact absurd h (by decide)
+      · obtain ⟨q, hq, he⟩ := List.mem_map.mp hm; exact (hsp q hq).2 he)]
+    exact hx1 hs
+
 end VerifiedCC.Proof.Emit
