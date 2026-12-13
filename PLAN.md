@@ -36,7 +36,7 @@ target semantics and the proofs.
 |---|---|---|
 | `github.com/kim-em/lean-c-frontend` | preprocessing, parsing and elaboration into a typed AST with every conversion and every sequencing constraint explicit; a checked `WellTyped` judgement; an executable reference interpreter | trusted for elaboration; `WellTyped` is a premise |
 | `github.com/kim-em/lean-x86-float` | bit-exact binary32/64 arithmetic, its C (Annex F) view, and its theory | shared by both semantics |
-| `github.com/kim-em/lean-x86-64-asm` | verified building blocks (frames, calls, varargs, block operations, jump tables, builtins, atomics, TLS), the link model, an encoder proved against a decoder, a verified peephole pass, and printing and object output | proved, except printing and ELF loading |
+| `github.com/kim-em/lean-verified-asm` | verified building blocks (frames, calls, varargs, block operations, jump tables, builtins, atomics, TLS), the link model, an encoder proved against a decoder, a verified peephole pass, and printing and object output | proved, except printing and ELF loading |
 | `github.com/AeneasVerif/kraken` | x86-64 instruction semantics | trusted, and differentially fuzzed against Intel SDE |
 
 The pipeline is: frontend → this compiler → the asm library's building
@@ -118,7 +118,7 @@ repository:
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
   - **Toolchain: `leanprover/lean4:v4.37.0-rc2`.** All four repositories
-    (`lean-c-frontend`, `lean-x86-64-asm`, `lean-x86-float`,
+    (`lean-c-frontend`, `lean-verified-asm`, `lean-x86-float`,
     `lean-verified-c-compiler`) and Kraken use this same toolchain, so
     everything builds in one process.
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
@@ -369,7 +369,7 @@ Requirements:
   The contract format is shared with the frontend interpreter's libc
   model.
 - **The reference interpreter is the frontend's.** The frontend provides
-  `LeanCFrontend.Interp`, which has bounded all-orders exploration and UB
+  `CFrontend.Interp`, which has bounded all-orders exploration and UB
   detection. Prove two results in this repository:
   - **Soundness.** Every termination or UB witness it reports is permitted
     by the relational semantics. `unsupported` and `out-of-fuel` are
@@ -441,7 +441,7 @@ as the source semantics.
   from the bytes alone.
 
 Keep the lifting small, and document it in `docs/TARGET-SEMANTICS.md`.
-Put it in the Kraken fork or the asm library where it fits. Kraken changes follow `lean-x86-64-asm`'s *Working with Kraken*
+Put it in the Kraken fork or the asm library where it fits. Kraken changes follow `lean-verified-asm`'s *Working with Kraken*
 rules: they live on the project's Kraken fork, agents never act on the
 upstream repository, and complete changes are offered to the human as
 proposed upstream PRs.
