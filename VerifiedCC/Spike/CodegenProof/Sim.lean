@@ -390,7 +390,7 @@ theorem reach_call {lb : String} {j : Nat} {old : List (BitVec 8)} (hG : Good I 
     Reach1 I ctl stk Q n s := by
   refine Reach.instr1 (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
-  exact wp_call (hG.perm hk) hr (wpf_done (by rw [label!_at hj]; exact h))
+  exact wp_call hG.ro (hG.perm hk) hr (wpf_done (by rw [label!_at hj]; exact h))
 
 /-- A direct `call` is a stack access. -/
 theorem stackInstr_call (c : ConstExpr) : StackInstr (.regular .W64 .W64 (.call (.rel c) false) false) := by

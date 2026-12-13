@@ -148,6 +148,10 @@ structure Image where
   guardLo : Nat
   stackLo : Nat
   top : Nat
+  /-- Read-only data, `[lo, hi)` for each `(lo, hi)` (milestone 3: the
+  linked image's `.rodata`, `Link.Linked.toImage`): its mapped bytes may
+  be read and never written. A single unit has none (the default). -/
+  readOnly : List (Nat × Nat) := []
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
 
@@ -170,18 +174,34 @@ def Image.canExec (I : Image) (span : Std.Rco Int64) : Prop :=
 def SpanMapped (m : DataMem) (span : Std.Rco Kraken.AddressBound) : Prop :=
   ∀ a, span.lower.val ≤ a → a < span.upper.val → (byte m a).isSome
 
+/-- The byte at `a` is read-only: it lies in one of the image's read-only
+ranges (`Image.readOnly`). -/
+def Image.ReadOnlyAt (I : Image) (a : Nat) : Prop := ∃ r ∈ I.readOnly, r.1 ≤ a ∧ a < r.2
+
+/-- No byte of the span `[lower, upper)` is read-only. -/
+def Image.SpanWritable (I : Image) (span : Std.Rco Kraken.AddressBound) : Prop :=
+  ∀ a, span.lower.val ≤ a → a < span.upper.val → ¬ I.ReadOnlyAt a
+
 /-- **The permissions of the address space whose data memory is `m`.**
-Execute permission is `Image.canExec`. A read or write of a span is
-permitted exactly when every byte of the span is mapped in `m` (the spike
-has no read-only data). The code is not mapped (`Loaded.code`, and no step
-maps a byte), so every read or write of a byte of the code is refused, as
-is every access touching the guard or any other unmapped byte. A step's
-permissions are those of the memory at its start: no step maps or unmaps a
-byte (`Target/Loaded.lean`), so the mapping is the same throughout it. -/
+Execute permission is `Image.canExec`. A read of a span is permitted
+exactly when every byte of the span is mapped in `m`; a write exactly when
+every byte is mapped and none is read-only (`Image.readOnly`, the linked
+image's `.rodata`; milestone 3). The code is not mapped (`Loaded.code`,
+and no step maps a byte), so every read or write of a byte of the code is
+refused, as is every access touching the guard or any other unmapped byte,
+and every write touching read-only data. A step's permissions are those of
+the memory at its start: no step maps or unmaps a byte
+(`Target/Loaded.lean`), so the mapping is the same throughout it. -/
 def Image.perms (I : Image) (m : DataMem) : Perms where
   read := SpanMapped m
-  write := SpanMapped m
+  write := fun span => SpanMapped m span ∧ I.SpanWritable span
   exec := I.canExec
+
+/-- An image without read-only data writes every mapped span (the spike's
+permissions). -/
+theorem Image.spanWritable_of_nil {I : Image} (h : I.readOnly = []) (span : Std.Rco Kraken.AddressBound) :
+    I.SpanWritable span := by
+  intro a _ _ ⟨r, hr, _⟩; rw [h] at hr; cases hr
 
 /-- **A directive Kraken runs as a no-op** (twenty-first review): Kraken's
 step of it (`Directive.interp`), on any span, from any machine data and
@@ -339,8 +359,9 @@ not data (no byte of `[codeLo, codeHi)` is mapped), the guard
 code lies outside the guard and the stack (`[codeLo, codeHi)` and
 `[guardLo, top)` are disjoint, so no instruction is fetched from the
 guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
-of the address space is unmapped, and the code and the stack lie below
-`2 ^ 64`; and the boundary's addresses are the loader's (`Boundary`: no
+of the address space is unmapped, the code and the stack lie below
+`2 ^ 64`, and every read-only range (`Image.readOnly`) lies below
+`2 ^ 64` and outside the guard and the stack; and the boundary's addresses are the loader's (`Boundary`: no
 instruction at an intercepted address, which lies inside the code,
 externals of at most six arguments at distinct addresses
 other than `envRet`'s, no exported function at an intercepted address;
@@ -372,6 +393,9 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
     I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi
   labels : LabelsResolve I
   canonical : Canonical I s₀.data.dmem
+  /-- Read-only data lies outside the guard and the stack (so the stack is
+  writable), below `2 ^ 64` (milestone 3). -/
+  readOnly : ∀ r ∈ I.readOnly, r.2 < 2 ^ 64 ∧ (r.2 ≤ I.guardLo ∨ I.top ≤ r.1)
 
 /-- The environment's accesses, in order: a read sees the mapped byte
 (after the earlier writes), a write hits a mapped byte. -/

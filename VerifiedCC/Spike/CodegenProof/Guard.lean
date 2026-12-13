@@ -150,7 +150,7 @@ theorem get?_isSome_of_byte {m : DataMem} {a : Nat} (h : (byte m a).isSome) :
 
 theorem tinyGuard_good : Good tinyImage tinyCode := by
   obtain ⟨_, hS⟩ := setup_of_compile (l := tinyLayout) (L := tinyFlat) tiny_ok (I := tinyImage) rfl tiny_ext
-    tiny_exp rfl ⟨tiny_code.1, tiny_code.2, by decide⟩ tiny_guard (by decide) (fun _ => rfl) rfl rfl
+    tiny_exp rfl ⟨tiny_code.1, tiny_code.2, by decide⟩ tiny_guard (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-- **The generated probe faults in the guard.** At `main`'s probe

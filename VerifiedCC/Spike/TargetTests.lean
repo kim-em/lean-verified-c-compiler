@@ -644,7 +644,8 @@ theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Ima
     by simp [jmp0Image, jmp0, nop1],
     noLabels_resolve (by simp [jmp0Image, jmp0, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
       Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels, ConstExpr.usedLabels]),
-    ⟨by decide, by decide, fun a _ => hb a⟩⟩
+    ⟨by decide, by decide, fun a _ => hb a⟩,
+    fun _ h => by cases h⟩
 
 /-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
 directives at `0x1000` in order, so it executes `jmp0` first, on the empty
@@ -714,7 +715,8 @@ theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded s
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (sizedLabel_env),
     by simp [sizedLabelImage, label1, nop1],
     noLabels_resolve (by simp [sizedLabelImage, label1, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels]),
-    ⟨by decide, by decide, fun a _ => hb a⟩⟩
+    ⟨by decide, by decide, fun a _ => hb a⟩,
+    fun _ h => by cases h⟩
 
 /-- **Kraken's step at the sized label moves past it.** Kraken runs a label
 by moving on to `pc + size`, so its step at `0x1000` gives the same data at
@@ -804,7 +806,8 @@ theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permIma
     by simp [permImage, pushRax, loadGuard, loadCode],
     noLabels_resolve (by simp [permImage, pushRax, loadGuard, loadCode, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
       Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels, ConstExpr.usedLabels, absAt]),
-    ⟨by decide, by decide, fun a _ => hb a⟩⟩
+    ⟨by decide, by decide, fun a _ => hb a⟩,
+    fun _ h => by cases h⟩
 
 /-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
 single span `[a, a + n)`. -/
@@ -825,7 +828,7 @@ theorem loaded_code_refused (I : Image) (s : MachineState) (hL : Loaded I s) (sp
   have : ¬ SpanMapped s.data.dmem span := fun h => by
     have := h _ (Nat.le_refl _) h3
     rw [hL.code _ h1 h2] at this; cases this
-  exact ⟨this, this⟩
+  exact ⟨this, fun h => this h.1⟩
 
 /-- **A stack access into the guard still faults as exhaustion.** `push
 rax` with `rsp` at `stackLo`, in the loaded `permImage`: the write of
@@ -847,7 +850,7 @@ theorem pushGuard_faults (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (h
     simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.store, MachineData.linear, hr]
     rw [require_access_eq _ _ _ (by decide)]
     refine .writeBad fun h => ?_
-    have := h 0x10FF8 (Nat.le_refl _) (by show 0x10FF8 < 0x10FF8 + 8; decide)
+    have := h.1 0x10FF8 (Nat.le_refl _) (by show 0x10FF8 < 0x10FF8 + 8; decide)
     rw [hm, byte_empty] at this; cases this
   refine .guard (fun h => ?_) ⟨⟨pushRax, ?_, ⟨_, rfl⟩, by decide⟩, ?_, ?_, ?_⟩ ho ?_ ?_
   · rcases h with h | ⟨_, _, h, _⟩
@@ -1889,7 +1892,8 @@ theorem zData_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded zDataI
     by simp [zDataImage, zData, nop1],
     noLabels_resolve (by simp [zDataImage, zData, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
       Operand.usedLabels, RegOrMem.usedLabels, RelRegOrMem.usedLabels, AddrExpr.usedLabels]),
-    ⟨by decide, by decide, fun a _ => hb a⟩⟩
+    ⟨by decide, by decide, fun a _ => hb a⟩,
+    fun _ h => by cases h⟩
 
 /-- **Kraken runs the data before the instruction.** At `0x1000` Kraken's
 step runs `zData` first, whatever size it declares, and reports

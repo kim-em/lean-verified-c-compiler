@@ -1,8 +1,9 @@
 # Target semantics
 
 Status: **draft from the milestone-2 spike; waits for human review.**
-The definitions described here are in `VerifiedCC/Target/Lift.lean` and
-`VerifiedCC/Target/X64.lean`. Changes to this file, or to those
+The definitions described here are in `VerifiedCC/Target/Lift.lean`,
+`VerifiedCC/Target/X64.lean` and (milestone 3, *Linked programs* below)
+`VerifiedCC/Target/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`. Changes to this file, or to those
 definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
 
 The target is Kraken's x86-64 instruction semantics (`Executable.step`,
@@ -10,8 +11,10 @@ pinned in `docs/TOOLCHAIN.md`), lifted to an open process: the compiled
 unit runs among other code (the environment) that is described only by
 the System V calling convention and the trace events it exchanges with the
 unit. The spike covers code, data in one flat mapping, and a stack with a
-guard; `.rodata` permissions, TLS, the GOT and PLT, the symbol table and
-preemption come with milestones 3 and 6.
+guard. Milestone 3 adds read-only data and linked programs (non-PIC static
+linking: sections, the symbol table, preemption by strong definitions,
+foreign components; *Linked programs* below); TLS, the GOT and PLT come
+with milestones 6 and 9.
 
 ## Lifting Kraken's effects (`Target/Lift.lean`)
 
@@ -50,12 +53,17 @@ directive whose size wraps all the way round has an empty span, which only
 
 Read and write permission is checked against the mapping
 (`Image.perms I m`, for the data memory `m` at the start of the step; the
-fourteenth review): a read or write of a span `[lower, upper)` is
-permitted exactly when every byte of it is mapped in `m`
-(`SpanMapped`), and refused (fault `noRead` or `noWrite`) otherwise.
-Execute permission is `Image.canExec`, the code range above. The spike has
-one read-write data mapping, so every mapped byte is readable and
-writable. Code is not in data memory (the loader assumption below), so
+fourteenth review): a read of a span `[lower, upper)` is permitted
+exactly when every byte of it is mapped in `m` (`SpanMapped`); a write
+exactly when every byte is mapped and none is read-only
+(`Image.SpanWritable`: no byte in a range of `Image.readOnly`, milestone
+3); otherwise the access is refused (fault `noRead` or `noWrite`).
+Execute permission is `Image.canExec`, the code range above. A single
+unit has no read-only data (`readOnly = []`, the default; the spike's
+theorems take `hro : I.readOnly = []`), so there every mapped byte is
+readable and writable. A refused write to read-only data is a hardware
+fault (`hwFault`, so `failHw`), never a guard fault: read-only data lies
+outside the guard and the stack (`Loaded.readOnly`). Code is not in data memory (the loader assumption below), so
 every read or write of a byte of the code is refused, as is every access
 that touches the guard or any other unmapped byte. No step maps or unmaps a
 byte (`Target/Loaded.lean`), so the mapping is the same throughout a step
@@ -86,6 +94,9 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   excused as exhaustion at an address the image maps as code.
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
   around the address space).
+- **Read-only data outside the stack** (milestone 3, `readOnly`): every
+  read-only range `[lo, hi)` ends below `2^64` and lies outside the guard
+  and the stack (`hi ≤ guardLo` or `top ≤ lo`), so the stack is writable.
 - **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
   without it an inverted stack range, `top < stackLo`, satisfied the
   separation condition while executable code lay inside the declared
@@ -544,12 +555,120 @@ environment contract violation after a prefix of `tr` (`BadAfter`).
 The final states are `wait s []`: the environment has control and no call
 is pending.
 
-## Known gaps (spike)
+## Linked programs (milestone 3, `Target/Link.lean`)
+
+Design notes: `docs/design/LINKING.md`. A linked program is again one
+`Image`, so `X64.Step` is unchanged: only where the boundary's labels lie
+changes.
+
+**Pieces and components.** A `Piece` is one placed input section: its
+kind (`SecKind`: `.text`, `.rodata`, `.data`, `.bss`), its load address
+`base`, and its laid-out directives (`Kraken.Sized Directive`). A
+`Component` is one of our compiled units (`foreign = false`) or a foreign
+object, with its pieces and its global and weak symbol definitions
+(`SymDef`: name, weak, function or object, size, and for a foreign
+function our units may call its number of integer arguments, from its
+contract). Our units' pieces are their Kraken directives. A foreign
+piece is opaque (`opaquePiece`): the labels of its symbols, and between
+them `blank n`, an empty `byteArray` claiming `n` bytes, which Kraken runs
+as a no-op and `Fetch` refuses (no instruction): foreign code is the
+environment, entered only at a foreign function's label, where `extCall`
+intercepts it.
+
+**Resolution** (`link cs envRet`). Every name has at most one strong
+definition (`multiplyDefined`); a reference binds to the strong one, else
+the first weak one in link order (`winner`); every name one of our units
+mentions and does not define has a definition (`undefinedRef`). A losing
+definition is preempted: its label is erased (`erase`), so the name
+resolves to the winner everywhere. Every definition names a label of its
+component (`defNotLabel`); the environment's return label is a label of
+a foreign `.text` piece (`envRet`). The result is a `Linked` program: the
+pieces sorted by address, the externals (foreign functions with an arity
+that won), the exported functions (our functions that won), `envRet` and
+the symbol table (the winners).
+
+**Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
+pieces do not overlap and come in section order (`.text`, `.rodata`,
+`.data`, `.bss`); the image ends below `2^64`; no label is defined twice
+(local labels and static symbols of different units have distinct names);
+instructions only in `.text`; `.bss` only labels and zero fill; externals
+take at most six integer arguments.
+
+**The executable** (`Linked.exe`): the pieces' directives in address
+order, gaps `blank`, starting at the first piece. Kraken resolves labels
+within it (`addr_eq`: `exe.labels.label? l = Linked.addr l`, computed
+structurally); no relocation modifier is resolved (no GOT, PLT or TLS).
+
+**The link model** (`Linked.model`, the asm library's `LinkModel`):
+nothing indirect (`pre = false`: the static link unit is the whole
+executable), every name binds to its label's address, no GOT slots, PLT
+entries or TLS blocks. `model_wf` (`LinkModel.Wf`) and `model_place` (the
+layout's labels are the definitions, the hypothesis of the asm library's
+lowering theorems) hold.
+
+**The image** (`Linked.toImage st`): `exe`; externals `externs`; exported
+`exported`; `envRet`; the code `[codeLo, codeHi)` is the `.text` hull
+(first text piece to the end of the last); `readOnly` is the `.rodata`
+hull; the guard and stack are the loader's `Stack`.
+
+**Data** (`Linked.dirBytes`, `InitMem`). The bytes of our units' data
+directives: a `byteArray`'s bytes (an empty one claiming `n` bytes is
+zero fill); a data word's value, by the asm library's word shapes and
+relocation arithmetic (`wordBytes`: constant, label difference, or
+`S + A` / `S + A − P` by `Fixup.value`, failing on overflow). `InitMem L
+mem`: every byte of every piece outside `.text` is mapped; our `.rodata`
+and `.data` hold their directives' bytes; our `.bss` is zero; foreign data
+is mapped with any contents.
+
+**The loader assumption** (`LinkLoaded L st s₀`): `L.wfErrors = []`,
+`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`.
+
+**A single unit** (`Linked.single`): one `.text` piece holding the
+unit's code with its stubs. Its executable is the unit's laid-out code
+(`single_exe`), its code range the code (`single_code`), and it has no
+read-only data (`single_readOnly`), so `compile_correct` and
+`spike_correct` are the case of a linked program with one unit
+(`compile_correct_single`, `spike_correct_single` in
+`Spike/LinkedSingle.lean`).
+
+**Separate compilation** (`SepCompCorrect`): the statement shape of the
+primary theorem, with the source side as parameters (the compiler, the
+semantics of linked sources with foreign specifications, the relation
+`Meets` of a foreign object to its specification, and the relation of
+initial states): compiled units linked with foreign objects that meet
+their specifications, under `LinkLoaded`, refine the linked sources.
+Calls between linked components are Kraken steps and leave no event; the
+traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
+
+### The linked-image check (`Target/LinkCheck.lean`)
+
+`check L R` compares a produced image `R` (`RawImage`: allocated
+sections with their flags and bytes, global and weak symbols) with `L`:
+no overlapping sections, none writable and executable, no data mapped in
+the code range, every section inside the model's hull of its kind (so the
+image's executable and read-only bytes are the model's code and
+read-only data); every byte of every piece in a section of its kind; at
+every instruction of our units the asm library's encoding (near or short
+branches), of the layout's size, with no GOT/PLT/TLS relocation, resolved
+against the model without overflow, equal to the image's bytes; our data
+bytes (words resolved, in range) and zero `.bss`; every model symbol at
+its label's address in the image's symbol table. A passing check gives
+`InitMem L R.dataByte` (`check_initMem`) and an unmapped code range
+(`check_code_unmapped`). Trusted: that the loader maps the image's
+allocated non-executable sections as `RawImage.dataByte` says. Tests:
+`Target/LinkTests.lean`.
+
+## Known gaps
 
 - No scalar SSE in Kraken, so no floating point at the target yet
   (decision 4 in the ledger; `lean-x86-64-asm` milestone 3).
-- One read-write data mapping; no `.rodata` permissions yet.
 - At most six integer arguments; no stack-passed arguments, no struct
   returns.
-- The linked-image check (that the bytes assembled match the `Executable`
-  the theorem is about) is milestone 3.
+- Linked programs: no GOT, PLT, TLS, common symbols, undefined weak
+  references, PIE or shared objects, RELRO (milestones 6 and 9; hooks in
+  `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
+  (stricter than the hardware; compiled code never does it). The
+  environment's own writes are not checked against read-only data.
+- The ELF reader that produces a `RawImage` from the linker's output, the
+  driver's use of the check, and the independent disassembler come with
+  the milestone-3 compiler.

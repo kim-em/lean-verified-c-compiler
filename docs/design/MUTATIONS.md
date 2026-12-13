@@ -734,3 +734,46 @@ Two mutations cover what the move added to the target semantics:
 |---|---|---|---|---|
 | `tgt-onstack-seg` | X64 | `OnStack`: the segment override is ignored, so `add fs:[rsp], rax` counts as a stack access | TargetTests `b20d114_stackInstr` | |
 | `tgt-bt-offset` | X64 | `Operation.offsetReg`: `bt [m], r` has no word offset, so `bt [rsp], rax` counts as a stack access whatever `rax` | TargetTests `b20d114_stackInstr` | |
+
+### Milestone 3, linking
+
+The linked-program model (`Target/Link.lean`), the linked-image check
+(`Target/LinkCheck.lean`) and read-only data in the target semantics
+(`Image.readOnly`, `Loaded.readOnly`) are checked by
+`Target/LinkTests.lean`, which imports only the two linking modules.
+`tgt-write-granted` follows the new text of `Image.perms`' `write`
+(mapped and not read-only) and still makes every write granted.
+Mutations of `dataDirOk`, `bssOk` and `pieceMapped` are not listed: the
+soundness theorem `check_initMem` in the mutated file rejects them.
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+97/97 killed, 216 s; the 18 new ones with `--keep`: 18/18, 39 s). In the
+`--keep` logs each named test fails on its meaning: the `decide +kernel`
+tests evaluate to `false` ("proved that the proposition … is false"; for
+`chk-code-bytes` and `chk-symbol-value` the kernel evaluates the check to
+`[]`, and Lean's report, which re-evaluates outside the kernel, prints
+"failed to reduce"); `rodata_write_refused` is left with the goal
+`¬True` (what it obtains from `write` is `True`), and
+`roStack_not_loaded`'s `omega` fails (read-only data on the stack is
+loaded).
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `link-weak-wins` | Link | `winner`: the first definition wins, weak or strong | LinkTests `weak_preempted` |
+| `link-no-erase` | Link | `erase`: a preempted definition keeps its label | LinkTests `weak_preempted` |
+| `link-multi-def` | Link | two strong definitions are no error | LinkTests `strong_twice` |
+| `link-undef` | Link | an undefined reference is no error | LinkTests `undefined_ref` |
+| `link-overlap` | Link | `wfErrors`: pieces may overlap (bases ordered only) | LinkTests `pieces_overlap` |
+| `link-rank` | Link | `wfErrors`: no section order | LinkTests `data_before_text` |
+| `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
+| `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |
+| `link-env-ret` | Link | `envRet` need not be in foreign code | LinkTests `env_not_foreign` |
+| `link-no-gap` | Link | `layoutFrom`: gaps between pieces dropped | LinkTests `fixture_addrs` |
+| `link-ro-none` | Link | `toImage`: no read-only data | LinkTests `fixture_image` |
+| `tgt-ro-ignored` | X64 | `Image.perms`: a mapped read-only span is writable | LinkTests `rodata_write_refused` |
+| `tgt-ro-onstack` | X64 | `Loaded.readOnly`: read-only data may lie on the stack | LinkTests `roStack_not_loaded` |
+| `chk-code-bytes` | LinkCheck | `instrOk`: code bytes not compared with the encoding | LinkTests `check_wrong_code` |
+| `chk-reloc-range` | LinkCheck | `instrOk`: a relocation overflow is ignored | LinkTests `reloc_out_of_range` |
+| `chk-symbol-value` | LinkCheck | `symOk`: a symbol's value not compared | LinkTests `check_wrong_symbol` |
+| `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
+| `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |

@@ -222,7 +222,8 @@ theorem spin_loaded : Loaded spinImage tinyState := by
   refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega),
     Or.inl (by decide), by decide, fix_boundary (fixOut_ok spin_compiles) (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile (fixOut_ok spin_compiles) rfl,
-    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩⟩
+    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩,
+    fun _ h => by cases h⟩
   all_goals simp only [spinImage, fixImage] at *
   · omega
   · omega
@@ -254,7 +255,7 @@ theorem spin_spike_correct (fm : FloatModel) :
   have hs : spinLayout.start.toBitVec.toNat = 0x1000 := by decide
   exact EndToEnd.spike_correct (l := spinLayout) fm hc spinImage rfl (fun _ => rfl)
     (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [spinImage, fixImage]; omega)
-    (by simp only [spinImage, fixImage, guardSize]; omega)
+    (by simp only [spinImage, fixImage, guardSize]; omega) rfl
     _ rfl rfl rfl tinyState spin_loaded _ (fun _ => rfl) _ _ _ (spin_initRel fm)
 
 end VerifiedCC.Spike.CodegenProof

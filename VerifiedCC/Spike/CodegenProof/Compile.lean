@@ -720,7 +720,8 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
       I.codeHi < 2 ^ 64)
     (hguard : I.guardLo + guardSize ≤ I.stackLo) (htop : I.top < 2 ^ 64)
-    (hov : ∀ f, L.overhead f = out.frame f) (hsl : L.stackLo = I.stackLo) (hga : L.globalAddr = ga) :
+    (hov : ∀ f, L.overhead f = out.frame f) (hsl : L.stackLo = I.stackLo) (hga : L.globalAddr = ga)
+    (hro : I.readOnly = []) :
     ∃ eret, Setup P L I out.code out.externs eret := by
   obtain ⟨codes, n', -, -, hext', hframe, -, hnames⟩ := compile_ok hc
   have hnd := exts_nodup hc
@@ -737,7 +738,7 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     · rw [henv, haddr hje] at h; exact ⟨_, _, hje, hje1, (Option.some.inj h).symm⟩
     · obtain ⟨j, hj, hj1⟩ := hstub g n hg
       rw [haddr hj] at h; exact ⟨_, _, hj, hj1, (Option.some.inj h).symm⟩
-  refine ⟨out.code.toExecutable.addrOf je, ⟨hexe, fun k hk => ?_, fun k hk => ?_, fun k i hk hi => ?_⟩, hsl, hguard, htop,
+  refine ⟨out.code.toExecutable.addrOf je, ⟨hexe, fun k hk => ?_, fun k hk => ?_, fun k i hk hi => ?_, hro⟩, hsl, hguard, htop,
     fun f fn hf => by rw [hov, hframe, hf], fun f fn hf => funcAt_of hc L hga hf,
     fun g n h => by rw [hext]; exact lookup_of_mem hnd h, fun g n h => (hstub g n h).elim fun j hj => ⟨j, hj.1⟩,
     fun g g' n n' hg hg' h => ?_, by rw [henv]; exact haddr hje, fun g n hg h => ?_, hexp⟩

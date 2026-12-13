@@ -213,6 +213,7 @@ The proof does not check it.
 | `extent` (`:371`) | the executable's start address is at least `codeLo`, and the start address plus the sum of its directives' sizes is at most `codeHi` | no; for an image of a compiled unit it is a theorem (`extent_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range `hcode`) | no directive's address wraps round the address space. Twenty-fourth review: an oversized directive could wrap a later instruction onto an external's stub, where `Boundary.stub` cannot see it (Kraken's `directivesAtAddress` returns only the first group of directives at an address); `wrapStub_not_loaded` (`Spike/TargetTests.lean`) |
 | `labels` (`:373`) | `LabelsResolve I` (`X64.lean:318`): every label any directive of the executable references (Kraken's `Directive.usedLabels`: a `jcc`/`jrcxz` target, a label in a relative `jmp`/`call` target, an immediate, a displacement or a data `word`) has an address | no; for an image of a compiled unit it is a theorem (`labels_of_compile`, `Spike/CodegenProof/Compile.lean`: every label the code references is an `ite`/`loop` label of the same statement, a function of the unit or an external with a stub, `compiles_labels`, `labels_mem_of_compile`) | Kraken evaluates an unresolved label to its opaque `unresolvedLabel`, so without this a taken `jcc` to a missing internal label passed `Fetch` and `Step.exec` continued at an address the model does not determine. Twenty-fifth review: `Boundary` required only the boundary's labels to resolve; `missJcc_not_loaded` (`Spike/TargetTests.lean`) |
 | `canonical` (`:374`) | `Canonical I s₀.data.dmem` (`X64.lean:332`): `codeHi ≤ 2^47`, `top ≤ 2^47` (so the guard too) and no byte at or above `2^47` is mapped | no; for the compiled fixtures it is checked directly (their addresses are below `0x20000`) | x86-64 in 48-bit mode raises `#GP` on an access or fetch at a non-canonical address, which Kraken's flat 64-bit address space does not model. User space is the lower canonical half `[0, 2^47)`. With it (and no step mapping a byte, `Loaded.canonical_star`, `Target/Loaded.lean`) every access touching a non-canonical byte is refused, so it faults (`failHw`, or the permitted `fault` only if its first unmapped byte is in the guard) and never completes, and a `pc` at or above `2^47` fails `Fetch` and is stuck: the model never continues where the hardware faults. Twenty-fifth review; `highCode_not_loaded` (`Spike/TargetTests.lean`). The model remains a flat address space below `2^47`: it does not distinguish the `#GP` the hardware raises from the other failures (`failHw`, stuck), all of which the compiler must rule out |
+| `readOnly` | every range of `Image.readOnly` lies below `2^64` and outside `[guardLo, top)` | no (every image of the spike has `readOnly = []`, a hypothesis `hro` of `compile_correct` and `spike_correct`) | the loader maps a linked program's `.rodata` without write permission, and `Image.perms` refuses a write of it (`rodata_write_refused`, `Target/LinkTests.lean`); read-only data on the stack would make the frames unwritable (`roStack_not_loaded`). Added in milestone 3 |
 
 The fields marked "no" are not needed by the current proof (`boundary`,
 `extent`, `labels` and `canonical` are not used by it, and the first three hold of every image of a compiled unit whose
@@ -313,6 +314,26 @@ case has a compiled witness too (`Behaves.react_of_cycle`,
 `Sem/Behaviour.lean`, builds the infinite run from a state predicate that
 recurs after each run with the cycle's events).
 
+### Linked programs (milestone 3, `Target/Link.lean`)
+
+A linked program is again one `Image` (`Linked.toImage`): the code range
+is the hull of `.text`, the read-only data the hull of `.rodata`, the
+stack the loader's (`Linked.Stack`). Its loader assumption `LinkLoaded`
+adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)
+and that the initial data memory is the linked program's (`InitMem`:
+every byte of a piece outside `.text` mapped, our units' `.rodata` and
+`.data` holding their resolved directives' bytes, our `.bss` zero;
+foreign data left open). `InitMem` and `Loaded.code` are discharged for
+a produced image by the linked-image check (`LinkCheck.check_initMem`,
+`check_code_unmapped`), *given* that the loader maps the image's
+non-executable sections as they are in the file (`RawImage.dataByte`):
+that, and that the image the check reads is the one the OS loads, stay
+trusted. The ELF reader that builds a `RawImage` from a file is not
+written yet (docs/design/LINKING.md). Foreign code is opaque: the
+model never executes it, and intercepts every call to it at its labels
+(`Boundary`), so its bytes are trusted to follow the SysV contract of
+`docs/TARGET-SEMANTICS.md`.
+
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
 - **Exhaustion is a behaviour only when witnessed.** The only permitted
@@ -362,7 +383,10 @@ None of them is used by `spike_correct`:
 - the driver;
 - the native compiler and runtime, with the inventory of native
   primitives;
-- the remaining linker and loader facts: relocations, the GOT, the PLT,
-  TLS, `.rodata` permissions and preemption;
+- the remaining linker and loader facts: the GOT, the PLT, TLS,
+  position-independent code and dynamic linking (milestone 3 models
+  static non-PIC linking with relocations, `.rodata` permissions and
+  preemption, `Target/Link.lean`, but no theorem of the compiler uses it
+  yet beyond the single-unit case, `Spike/LinkedSingle.lean`);
 - external-function contracts beyond the spike's;
 - inline-assembly contracts.

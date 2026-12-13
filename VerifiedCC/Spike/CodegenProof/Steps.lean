@@ -86,7 +86,7 @@ theorem reach_store8 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hG : Goo
     Reach I ctl stk Q (n + 1) s := by
   refine Reach.instr (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
-  exact wp_store8 (hG.perm hk) hr (wpf_done h)
+  exact wp_store8 hG.ro (hG.perm hk) hr (wpf_done h)
 
 theorem reach_load1 {R B : Reg64} {off : Nat} {bs : List (BitVec 8)} (hG : Good I prog)
     (hk : prog[k]? = some (i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.mem (Ad B off)))))
@@ -106,7 +106,7 @@ theorem reach_store1 {R B : Reg64} {off : Nat} {old : List (BitVec 8)} (hG : Goo
     Reach I ctl stk Q (n + 1) s := by
   refine Reach.instr (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
-  exact wp_store1 (hG.perm hk) hr (wpf_done h)
+  exact wp_store1 hG.ro (hG.perm hk) hr (wpf_done h)
 
 /-- A load from unmapped memory: the source is stuck there (`stk`), or the
 address is in the guard. -/

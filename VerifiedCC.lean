@@ -43,3 +43,7 @@ import VerifiedCC.Spike.CodegenProof.Exhaustion
 import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Frontend.Slice1
+import VerifiedCC.Target.Link
+import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Target.LinkTests
+import VerifiedCC.Spike.LinkedSingle

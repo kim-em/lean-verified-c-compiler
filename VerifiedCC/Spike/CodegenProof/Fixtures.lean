@@ -107,7 +107,7 @@ theorem fix_good {P : Prog} {ga : String → Option Nat} {out : Output} (hc : co
     (L := { stackLo := 0x11000, globalAddr := ga, overhead := out.frame }) hc
     (I := fixImage P out) rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
     ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
-    (by simp only [fixImage, guardSize]; omega) (by simp only [fixImage]; omega) (fun _ => rfl) rfl rfl
+    (by simp only [fixImage, guardSize]; omega) (by simp only [fixImage]; omega) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-- The boundary's addresses hold in the image of a compiled fixture
@@ -537,7 +537,8 @@ theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary globOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile globOut_ok rfl,
-    ⟨by decide, by decide, fun a h => ?_⟩⟩
+    ⟨by decide, by decide, fun a h => ?_⟩,
+    fun _ h => by cases h⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -652,7 +653,8 @@ theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shareOut_ok rfl,
-    ⟨by decide, by decide, fun a h => ?_⟩⟩
+    ⟨by decide, by decide, fun a h => ?_⟩,
+    fun _ h => by cases h⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -905,7 +907,7 @@ theorem share_spike_correct (fm : FloatModel) :
   have hsize : Kraken.Program.size shareOut.code ≤ 0x7000 := by decide +kernel
   have hs : shareLayout.start.toBitVec.toNat = 0x1000 := by decide
   exact EndToEnd.spike_correct (l := shareLayout) fm hc (fixImage shareF shareOut) rfl (fun _ => rfl)
-    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [fixImage]; omega) (by simp only [fixImage, guardSize]; omega)
+    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [fixImage]; omega) (by simp only [fixImage, guardSize]; omega) rfl
     shareFlat rfl rfl rfl shareState share_loaded _ (fun _ => rfl) _ _ _ (share_initRel fm)
 
 /-! ### Short and empty initializers
@@ -986,7 +988,8 @@ theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shortOut_ok rfl,
-    ⟨by decide, by decide, fun a h => ?_⟩⟩
+    ⟨by decide, by decide, fun a h => ?_⟩,
+    fun _ h => by cases h⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]

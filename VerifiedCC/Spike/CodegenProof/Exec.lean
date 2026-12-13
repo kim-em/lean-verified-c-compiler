@@ -57,6 +57,9 @@ structure Good (I : Image) (prog : Program) [l : WellFormedLayout prog] : Prop w
   exec : ∀ k, k < prog.length →
     I.canExec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf k + .ofNat (l.size k)⟩
   plain : ∀ k i, prog[k]? = some (.instr i) → ¬ Intercepted I (prog.toExecutable.addrOf k)
+  /-- The spike's images have no read-only data (milestone 3's
+  `Image.readOnly`). -/
+  ro : I.readOnly = []
 
 /-- `code` sits in `prog` from index `j`. -/
 def At (prog : Program) (j : Nat) (code : List Directive) : Prop :=
