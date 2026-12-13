@@ -385,7 +385,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .o
       obtain ⟨⟨un', hu', hfn⟩, hsym⟩ := mx_findDef_spec hfd
       exact ourFun_class he hl hb hbs hf hL hwf hu' hfn hsym.symm
     | none =>
-      have hlk := hI.extDecl u un d hu hd hint hfd
+      have hlk := hI.extDecl u un d hu hd hint hfd (hI.declArity u un d hu hd)
       have hsu : (Cfg.symOfRef u d.name).unit = none := by simp [Cfg.symOfRef, hint]
       have hsn : (Cfg.symOfRef u d.name).name = d.name.name := by simp [Cfg.symOfRef, hint]
       obtain ⟨pc, hpc⟩ := hld.boundary.extAddr d.name.name _ hlk
