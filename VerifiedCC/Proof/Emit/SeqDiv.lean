@@ -7,6 +7,19 @@ import VerifiedCC.Proof.Emit.SeqMov
 
 /-!
 # Register-level correctness of the division core
+
+`divCore signed w` (Backend/X64/Seq.lean) is `divPre ++ [divOp] ++ divNorm`
+(`divCore_eq`): operand extension and the high half (`xor edx, edx`,
+`cdq`/`cqo`), the 32- or 64-bit `div`/`idiv`, and for 8/16 bits the
+zero-extension of quotient and remainder. `divCore_ok`: where `Mx`'s `div`
+is defined (divisor nonzero, no signed overflow) it computes `Val.quotW`
+and `Val.remW`.
+
+The step lemmas keep the dividend and divisor abstract (`divN`/`idivN`,
+generalised before the machine state is rebuilt) and rebuild states with
+propositional projection lemmas (`setReg_regs` …) rather than by
+unfolding: definitional unfolding of a state holding `n * 2 ^ 32` or
+`n * 2 ^ 64` sends the kernel into deep recursion.
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -469,5 +482,74 @@ theorem sdiv_fits (w : IR.Bits) (a b : BitVec 64) (h0 : b.truncate w.n ≠ 0)
   obtain ⟨r1, r2⟩ := tmod_fits (2 ^ (n - 1)) x.toInt y.toInt (by omega) (by omega) hy0
   exact ⟨BitVec.toInt_ofInt_eq_self (by omega) (by omega) (by omega),
     BitVec.toInt_ofInt_eq_self (by omega) (by omega) (by omega)⟩
+
+theorem divCoreS_ok (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64)
+    (ha : s.regs.get64 .rax = a) (hb : s.regs.get64 .rcx = b) (h0 : b.truncate w.n ≠ 0)
+    (hov : ¬(a.truncate w.n = BitVec.intMin w.n ∧ b.truncate w.n = BitVec.allOnes w.n))
+    (hp : Spans I pc (sized (divCore true w))) :
+    SeqWp I F (fun d => d.regs.get64 .rax = Val.quotW true w a b ∧ d.regs.get64 .rdx = Val.remW true w a b ∧
+      RegEffect s d [.rax, .rcx, .rdx]) pc (sized (divCore true w)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  rw [divCore_eq, List.append_assoc] at hp ⊢
+  refine seq_then hp (fun hs hq => SeqWp.mono hq (divPreS_ok w a b s pc ha hb hs)) (fun d hd hs => ?_)
+  rw [List.singleton_append] at hs ⊢
+  have hfit := sdiv_fits w a b h0 hov
+  have hB0 : (Val.sext w b).toInt ≠ 0 := by
+    rw [sext_toInt]; intro h; exact h0 (BitVec.eq_of_toInt_eq (by rw [h]; simp))
+  have hq : Val.quotW true w a b = Val.zext w (BitVec.ofInt 64 ((Val.sext w a).toInt.tdiv (Val.sext w b).toInt)) := by
+    simp only [Val.quotW, ite_true]
+  have hr : Val.remW true w a b = Val.zext w (BitVec.ofInt 64 ((Val.sext w a).toInt.tmod (Val.sext w b).toInt)) := by
+    simp only [Val.remW, ite_true]
+  cases w
+  case b64 =>
+    have hn : idivN d.regs .W64 = _ := hd.n
+    have hbn : (d.regs.get (.low .rcx .W64)).toInt = _ := hd.b
+    refine SeqWp.head ?_
+    simp only [divOp, i64, Directive.interp, Instr.interp, WpF, rw]
+    refine ⟨hs.head, wp_idiv _ (by decide) (fun h => hB0 (by rw [← hbn, h]; rfl))
+      (by rw [hn, hbn]; exact (hfit 64 (by decide)).1) (fun st => ⟨rfl, ?_⟩)⟩
+    simp only [divNorm, sized, List.map_nil, SeqWp]
+    rw [divRes_rax64, divRes_rdx64, hn, hbn, hq, hr, zext_b64, zext_b64]
+    exact ⟨rfl, rfl, RegEffect.comp hd.eff (divRes_eff64 _ _ _ _) (by simp) (by simp)⟩
+  case b32 =>
+    have hn : idivN d.regs .W32 = _ := hd.n
+    have hbn : (d.regs.get (.low .rcx .W32)).toInt = _ := hd.b
+    refine SeqWp.head ?_
+    simp only [divOp, i64, Directive.interp, Instr.interp, WpF, rw]
+    refine ⟨hs.head, wp_idiv _ (by decide) (fun h => hB0 (by rw [← hbn, h]; rfl))
+      (by rw [hn, hbn]; exact (hfit 32 (by decide)).1) (fun st => ⟨rfl, ?_⟩)⟩
+    simp only [divNorm, sized, List.map_nil, SeqWp]
+    rw [divRes_rax32, divRes_rdx32, hn, hbn, hq, hr, ofInt32_eq_zext, ofInt32_eq_zext]
+    exact ⟨rfl, rfl, RegEffect.comp hd.eff (divRes_eff32 _ _ _ _) (by simp) (by simp)⟩
+  all_goals
+    have hn : idivN d.regs .W32 = _ := hd.n
+    have hbn : (d.regs.get (.low .rcx .W32)).toInt = _ := hd.b
+    refine SeqWp.head ?_
+    simp only [divOp, i64, Directive.interp, Instr.interp, WpF, rw]
+    refine ⟨hs.head, wp_idiv _ (by decide) (fun h => hB0 (by rw [← hbn, h]; rfl))
+      (by rw [hn, hbn]; exact (hfit 32 (by decide)).1) (fun st => ⟨rfl, ?_⟩)⟩
+    simp only [divNorm]
+    have hs' := hs.tail
+    simp only [divNorm] at hs'
+    refine seq_zext_then hs' (fun d1 e1 v1 hs1 => seq_zext hs1 (fun d2 e2 v2 => ?_))
+    rw [e1.regs .rdx (by simp), divRes_rdx32, hn, hbn, zext_ofInt32 _ (by decide)] at v2
+    rw [divRes_rax32, hn, hbn, zext_ofInt32 _ (by decide)] at v1
+    rw [e2.regs .rax (by simp), v1, v2, hq, hr]
+    exact ⟨rfl, rfl, RegEffect.comp hd.eff (RegEffect.comp (rs := [.rax, .rdx]) (divRes_eff32 _ _ _ _)
+      (RegEffect.comp (rs := [.rax, .rdx]) e1 e2 (by simp) (by simp)) (by simp) (by simp)) (by simp) (by simp)⟩
+
+/-- **The division core**: from `rax = a`, `rcx = b`, with the `w`-bit
+divisor nonzero and, signed, no overflow (`Mx`'s `div` is defined exactly
+then), `divCore signed w` leaves the `w`-bit quotient in `rax` and the
+remainder in `rdx`, zero-extended, touching only `rax`, `rcx`, `rdx`. -/
+theorem divCore_ok (signed : Bool) (w : IR.Bits) (a b : BitVec 64) (s : MachineData) (pc : Int64)
+    (ha : s.regs.get64 .rax = a) (hb : s.regs.get64 .rcx = b) (h0 : b.truncate w.n ≠ 0)
+    (hov : signed = true → ¬(a.truncate w.n = BitVec.intMin w.n ∧ b.truncate w.n = BitVec.allOnes w.n))
+    (hp : Spans I pc (sized (divCore signed w))) :
+    SeqWp I F (fun d => d.regs.get64 .rax = Val.quotW signed w a b ∧ d.regs.get64 .rdx = Val.remW signed w a b ∧
+      RegEffect s d [.rax, .rcx, .rdx]) pc (sized (divCore signed w)) s := by
+  cases signed
+  · exact divCoreU_ok w a b s pc ha hb h0 hp
+  · exact divCoreS_ok w a b s pc ha hb h0 (hov rfl) hp
 
 end VerifiedCC.Proof.Emit
