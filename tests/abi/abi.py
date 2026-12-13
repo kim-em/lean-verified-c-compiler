@@ -47,8 +47,17 @@ COMBOS = (("cut", "cut"), ("cut", "gcc"), ("gcc", "cut"), ("gcc", "gcc"))
 DELIVERED = "delivered-by-cut"
 
 
+def full_env():
+    """The environment of a full run: without ABI_SKIP_PROBES, which only
+    `one --skip-probes` sets, so an exported variable cannot remove the
+    standalone probes from every combination."""
+    env = dict(os.environ)
+    env.pop("ABI_SKIP_PROBES", None)
+    return env
+
+
 def run_exe(exe, timeout, meta):
-    st, out, err = harness.run([exe], timeout=timeout)
+    st, out, err = harness.run([exe], timeout=timeout, env=full_env())
     text = out.decode(errors="replace")
     ok = st == 0 and text.rstrip().endswith("abi: 0 failures")
     c = {"status": st, "ok": ok}
@@ -281,7 +290,7 @@ def cmd_one(a):
         if st != 0:
             print("abi: link failure: " + harness.decode(err), file=sys.stderr)
             return 2
-        env = dict(os.environ)
+        env = full_env()
         if a.skip_probes:
             env["ABI_SKIP_PROBES"] = "1"
         st, out, _ = harness.run([exe], timeout=60, env=env)

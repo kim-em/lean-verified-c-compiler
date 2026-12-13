@@ -140,6 +140,17 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
 if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
   fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
 
+# --- The workflows: no context GitHub rejects (which stops a workflow
+#     from starting any job), and actionlint if it is installed.
+python3 -I "$root/tests/workflow_check.py" "$root"/.github/workflows/*.yml \
+  && pass "workflows: contexts allowed where used (and actionlint, if installed)" \
+  || fail "workflows: tests/workflow_check.py"
+printf 'on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    env:\n      TMPDIR: ${{ runner.temp }}\n    steps:\n      - run: "true"\n' > "$out/bad-workflow.yml"
+wc_out=$(python3 -I "$root/tests/workflow_check.py" --no-actionlint "$out/bad-workflow.yml"); wc_rc=$?
+if [ "$wc_rc" -eq 1 ] && grep -q 'context "runner" is not available in job-level env' <<< "$wc_out"
+then pass "workflows: the runner context in job-level env is rejected"
+else fail "workflows: the runner context in job-level env is not rejected"; fi
+
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
 #     self-tests against gcc and injected faults, and the compiler under
 #     test once it compiles C.

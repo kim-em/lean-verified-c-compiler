@@ -103,6 +103,26 @@ abi run --seeds "$SEEDS" --cc "$fcc --fault=stub-abi_run" --out "$out/stub" > "$
 n=$(nfailing "$out/stub")
 if [ "$rc" -eq 1 ] && [ "$n" -eq "$nseeds" ]; then pass "fault stub-abi_run detected ($n of $nseeds seeds fail)"
 else fail "fault stub-abi_run not detected on every seed (exit $rc, $n failing seeds)"; fi
+# A caller that never calls the hand-written abi_clobber (the call becomes
+# a copy of its argument, so the result is right): the helper reports its
+# own entry, so the call-sequence check fails.
+if abi one --seed 5 --caller "$fcc --fault=skip-abi_clobber" --callee "gcc -O2" > "$out/skipclob.log" 2>&1; then
+  fail "a caller that skips abi_clobber passes"
+elif grep -q "abi_clobber entered (reported by the trusted helper)" "$out/skipclob.log"; then pass "a caller that skips abi_clobber fails the call-sequence check (the helper reports its entry)"
+else fail "a caller that skips abi_clobber: $(head -3 "$out/skipclob.log")"; fi
+abi run --seeds "$SEEDS" --cc "$fcc --fault=skip-abi_clobber" --out "$out/skipclob" > "$out/skipclob-run.log" 2>&1; rc=$?
+n=$(nfailing "$out/skipclob")
+if [ "$rc" -eq 1 ] && [ "$n" -eq "$nseeds" ]; then pass "fault skip-abi_clobber detected ($n of $nseeds seeds fail)"
+else fail "fault skip-abi_clobber not detected on every seed (exit $rc, $n failing seeds)"; fi
+# ABI_SKIP_PROBES (for `one --skip-probes`) exported in the shell does not
+# reach a full run: the standalone probes of the callees still report.
+ABI_SKIP_PROBES=1 abi run --seeds 0:5 --cc "$fcc --fault=clobber-rbx" --out "$out/skipenv" > "$out/skipenv.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && py -c 'import json,sys,glob,re
+sites = [s for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")
+         for c in json.load(open(p))["result"]["combos"].values() for s in c.get("failed_sites", [])]
+sys.exit(0 if any(re.search(r"callee_\d+: callee-saved registers and %rsp preserved \(via abi_probe_call\)", s) for s in sites) else 1)' "$out/skipenv"
+then pass "an exported ABI_SKIP_PROBES does not remove the probes from a full run"
+else fail "an exported ABI_SKIP_PROBES removes the probes from a full run (exit $rc)"; fi
 # The delivery path: objects right, the compiler's own link wrong.
 abi run --seeds 0:20 --cc "$fcc --fault=clobber-rbx --fault-in=link" --out "$out/deliver" > "$out/deliver.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/deliver")" -eq 20 ] \

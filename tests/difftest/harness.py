@@ -153,11 +153,24 @@ def probe_slice(argv, scratch):
         if "-fsyntax-only" in msg or NOT_YET_C in msg:
             return "unavailable", msg[:400]
         return "broken", f"in-slice probe rejected (status {st}): {msg[:400]}"
-    st, _, err = run(argv + ["-fsyntax-only", bad], timeout=120)
-    msg = err.decode(errors="replace")
-    if st == 0 or "[slice1." not in msg:
-        return "broken", f"out-of-slice probe not rejected with a slice diagnostic (status {st}): {msg[:400]}"
+    # The same rejection rule as for every file (slice_check), plus a
+    # slice diagnostic: a checker that crashes after printing one is broken.
+    v, msg = slice_check(argv, bad)
+    if v != "out" or "[slice1." not in msg:
+        return "broken", f"out-of-slice probe not rejected with a slice diagnostic ({v}): {msg[:400]}"
     return "ready", ""
+
+
+# A `file:line:col: error: ` diagnostic. The checker prints the path
+# unquoted, so it may contain spaces (but the location suffix is fixed).
+DIAG = re.compile(r"^.+?:\d+:\d+: error: ", re.M)
+
+
+def is_rejection(st, err):
+    """Exit 1 with at least one `file:line:col: error:` diagnostic: how
+    the slice checker (and gcc) reject a source; anything else from a
+    failing checker is a tool failure."""
+    return st == 1 and bool(DIAG.search(err.decode(errors="replace") if isinstance(err, bytes) else err))
 
 
 def slice_check(argv, path, timeout=120):
@@ -172,7 +185,7 @@ def slice_check(argv, path, timeout=120):
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg
-    if st == 1 and re.search(r"^\S+:\d+:\d+: error: ", err.decode(errors="replace"), re.M):
+    if is_rejection(st, err):
         return "out", msg
     return "error", f"slice checker failed (status {st}): {msg}"
 

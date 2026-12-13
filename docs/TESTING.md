@@ -85,7 +85,11 @@ from then on:
 - corpus files are selected with it.
 
 A file is out of the slice only if the checker exits 1 with at least one
-`file:line:col: error:` diagnostic. Any other failure of the checker (a
+`file:line:col: error:` diagnostic (the path is printed unquoted, so it
+may contain spaces). The startup probe's out-of-slice program must be
+rejected by the same rule, with a `[slice1.` diagnostic, and so must the
+self-tests' function-pointer program (`slice` exits 1 for rejections and
+2 for checker errors). Any other failure of the checker (a
 death by signal, a timeout, a launch failure, another exit status, a
 failure without a diagnostic) is `slice-check-error`, a failure of the
 run: a broken checker can never silently remove programs or corpus files
@@ -128,7 +132,8 @@ the stack. All of these are on by default, and the unit tests check that
 each occurs in the default output. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
 `dt_apply`), which are outside the first slice; it is kept for later
-slices, and both slice checks reject its output. `gen_slice1.py
+slices, and both slice checks reject its output (the lexical fallback
+checks the first slice whatever features were generated). `gen_slice1.py
 --list-features` lists all features.
 
 **No undefined behaviour, and a unique observation, by construction.**
@@ -244,6 +249,11 @@ The failure classes are `disagree`, `cut-compile-fail`, `cut-link-fail`,
 `interp-error`, `launch-fail` and `slice-check-error`.
 `interp-inconclusive` (and, for corpora, `reference-rejects` and
 `uninit-dependent`) is reported, and is neither a pass nor a failure.
+Each non-failing class other than `agree` (these, `compile-only`, and a
+corpus file outside the slice) is reached only once every other step is
+accounted for: a crash, a timeout or a tool failure anywhere (the
+reference compiler, the slice checker, either path of the compiler under
+test) is a failure, never one of them.
 
 **Interpreter coverage.** PLAN.md asks for a three-way comparison with
 the frontend's interpreter. Until the interpreter is connected
@@ -277,8 +287,11 @@ program complete on its own (no `rt.c`):
   c-testsuite`, which also checks that the cached tree, `.expected` files
   included, is exactly the checksummed archive's) and refuses otherwise;
   it opens only the directory of the recorded revision, and leaves out
-  the record's `exclude:` files (`00141.c`, which reads uninitialised
-  locals and discards the result, so no check can see it).
+  the record's `exclude:` files (`00001.c`, which has no `.otags` and so
+  no stated licence, and `00141.c`, which reads uninitialised locals and
+  discards the result, so no check can see it). It reads the cases from
+  the cache root it verified (`$BENCH_CACHE`, else `.cache/bench`), and
+  refuses if a case without `.otags` is not excluded.
 
 The frontend corpus has its own record, `[lean-c-frontend-corpus]`
 (`kind: tool`): the revision, the licence evidence (Apache-2.0, from its
@@ -295,26 +308,36 @@ through the same steps as a generated program, with these differences:
   at the revision): the program must exit 0, and its standard output and
   error, in one stream, must equal `CASE.c.expected`. A `--dir` corpus
   file with a `FILE.c.expected` gets the same oracle. The reference must
-  meet it, else the case is `invalid`, and every observation (compiled,
-  delivered, sanitizer builds) is taken the same way;
+  meet it, else the case is `invalid`; every observation (compiled,
+  delivered, sanitizer builds) is taken the same way and must meet the
+  oracle too, whatever an interpreter permits. A file with an
+  `.expected` must define `main` (else `invalid`);
 - before anything is compared, an uninitialised-read guard builds the
   file with `-ftrivial-auto-var-init=pattern` and with `=zero` (gcc 12+,
-  or clang) and runs both: if they differ, the program reads
-  uninitialised storage, has no valid reference observation, and is
-  `uninit-dependent` (reported, not a pass). Without such a compiler the
-  guard is off, with a notice;
+  or clang) and runs each twice: if each build repeats itself but the two
+  differ, and a conclusive interpreter verdict does not permit both, the
+  program reads uninitialised storage, has no valid reference
+  observation, and is `uninit-dependent` (reported, not a pass). A
+  program that varies from run to run is left to the comparisons.
+  Without such a compiler the guard is off, with a notice;
 - a file whose object does not define `main` (checked with `nm`, not from
   the linker's messages) is `compile-only`: it passes if the compiler
-  under test compiles it. A file that defines `main` but does not link is
-  `invalid`;
+  under test's output is an x86-64 ELF relocatable object that defines
+  the same external symbols as the reference's (else `cut-compile-fail`).
+  A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
   permitted observations unknown, so a compiled program that runs
   normally but differs from gcc is `interp-inconclusive`, not
-  `disagree` (a crash or a timeout is still a failure). Generated
+  `disagree`, but only after both paths (the object linked by gcc and the
+  delivered executable) have run normally and met the suite's oracle: a
+  crash or a timeout on either is still a failure. The interpreter is
+  given absolute paths, since it runs in a scratch directory. Generated
   programs are unique by construction, so for them gcc stays the oracle;
 - a file the reference compiler rejects (for instance a GNU extension
-  newer than the host gcc) is `reference-rejects`: there is no reference
-  observation, so it is reported, neither a pass nor a failure. Files are
+  newer than the host gcc: exit 1 with an error diagnostic, not an
+  internal compiler error) is `reference-rejects`: there is no reference
+  observation, so it is reported, neither a pass nor a failure. A crash,
+  a timeout or a launch failure of the reference compiler is `invalid`. Files are
   compiled in the default dialect; the frontend corpus's per-file dialect
   annotations are not used.
 
@@ -322,10 +345,15 @@ The summary records, per corpus, how many candidates there were and how
 many are in the slice, and lists every selected file with its path,
 sha256 and origin (c-testsuite's `.otags`: the upstream project,
 revision and file each case came from, as `tests/MANIFEST` requires).
-A failing case's `meta.json` records the file by path and checksum and
-never copies it, so nothing third-party is redistributed. At the
-milestone-3 slice the real check selects 4 of c-testsuite's 219 cases
-(220 less the excluded `00141.c`; most use old-style `main()`
+Nothing exported quotes a corpus file: the summary, a failing case's
+`meta.json` and the log record the file by path and checksum, its class,
+the reason without the diagnostics or output it quoted, and the exit
+statuses. Compiler diagnostics quote source lines and observations are
+the program's output, so the raw results of failing and inconclusive
+files are written only with `--raw-out DIR`, a local directory that CI
+never sets or uploads. So nothing third-party is redistributed. At the
+milestone-3 slice the real check selects 4 of c-testsuite's 218 cases
+(220 less the excluded `00001.c` and `00141.c`; most use old-style `main()`
 definitions or library headers, which are outside the slice), and the 8
 files of the frontend corpus's record (of its 34 files outside `fail/`): 7
 compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
@@ -456,7 +484,9 @@ only if it was derived from a third-party program.
   the trusted runtime (`abi_ev`, `abi_evp` in `abi_rt.c`): each callee and
   callback entered, with the arguments it received, and the caller's
   view after each call (the result, the writes through pointers, the
-  live values), then `abi_clobber`'s. The runtime records them only while
+  live values), then `abi_clobber`'s. `abi_clobber` itself reports its
+  entry and argument (it calls `abi_clobber_entered` in `abi_rt.c`), so
+  a caller that replaces the call by its result fails. The runtime records them only while
   `abi_run` runs, and after it returns compares the recording with the
   generator's plan (tables in `probe.c`): every expected event, in order,
   with its expected value, and nothing more. So a caller that makes none
@@ -505,7 +535,9 @@ abi: 100 seeds, 0 failing (0 invalid), 500 combinations run, 14793 check sites, 
 runs a single combination; the self-tests use it to put a fault in one
 unit only. `--skip-probes` (`ABI_SKIP_PROBES`) skips the probes of the
 callees and callbacks, so that the caller's own checks are shown to work
-alone; `abi_run` is still probed.
+alone; `abi_run` is still probed. `run` removes `ABI_SKIP_PROBES` from
+the environment, so an exported variable cannot remove the probes from
+a full run.
 
 Floats, aggregates, unions, packed types, varargs and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
@@ -525,9 +557,19 @@ by `tests/run.sh`) check:
   detection), interpreter replies (exit statuses 0..255, exact bytes),
   the slice checker's verdicts (a crash, a timeout, an exit without a
   diagnostic are checker errors, never rejections), the c-testsuite
-  oracle (exit 0; stderr is part of the expected output), compile-only
-  detection by `nm`, inconclusive verdicts on corpus programs, the
-  manifest records of the corpora, the reducer script's quoting, the
+  oracle (exit 0; stderr is part of the expected output; it binds the
+  compiler under test whatever an interpreter permits; a file with an
+  `.expected` must define `main`), compile-only detection by `nm` and the
+  check of the tested object (an empty file, or other external symbols,
+  fail), inconclusive verdicts on corpus programs (a crash on the delivery
+  path still fails), a reference compiler killed by a signal (a failure,
+  not `reference-rejects`), run-to-run variation under the uninitialised-read
+  guard (not `uninit-dependent`), absolute paths for the interpreter, the
+  redaction of exported corpus results, slice diagnostics for paths with
+  spaces, the probe's rejection rule (a crash after a diagnostic is
+  broken), the lexical check of `+fnptr` programs, no reduction of a
+  `slice-check-error`, the manifest records of the corpora (including the
+  c-testsuite licence evidence and the `00001.c` exclusion), the reducer script's quoting, the
   generators' slice features (arrays, pointer arithmetic, compound
   assignment, `++`/`--`, calls back from the environment, no function
   pointers), the fresh budget of every top-level call, and the ABI
@@ -556,7 +598,10 @@ by `tests/run.sh`) check:
   The ABI harness must find at least one failing seed for each of
   `clobber-rbx`, `stack-arg-shift` and `misalign-stack`. In practice it
   finds one on every seed. It must catch `stub-abi_run` (an `abi_run`
-  that returns at once) on every seed, by the call-sequence check. It
+  that returns at once) and `skip-abi_clobber` (the call of `abi_clobber`
+  replaced by a copy of its argument) on every seed, by the call-sequence
+  check, and still run the callee probes with `ABI_SKIP_PROBES` exported.
+  It
   must also catch a callee clobbering `%rbx`
   with the caller's liveness checks alone (gcc -O2 caller, probes
   skipped), and a caller unit clobbering `%rbx` in `abi_run` with the
@@ -586,8 +631,12 @@ by `tests/run.sh`) check:
   that does not link `invalid`; a program reading an uninitialised local
   `uninit-dependent`), with a slice checker that passes its probes and
   then crashes (every case `slice-check-error`, the run fails; likewise
-  for `run`), on c-testsuite when it has been fetched (CI fetches it;
-  also with a manifest whose checksum is wrong, which must be refused),
+  for `run`, which must not reduce them), with a diagnostic quoting a
+  corpus file (only in `--raw-out`, never in the log or `--out`), on
+  c-testsuite when it has been fetched (CI fetches it; also with a
+  manifest whose checksum is wrong, which must be refused; with a
+  manifest that does not exclude the unlicensed `00001.c`, refused; and
+  from an alternate `$BENCH_CACHE`, whose files must be the ones run),
   and on the frontend corpus when lean-c-frontend is a dependency (also
   with a wrong recorded checksum, refused);
 - a configured `$INTERP_UNDER_TEST` stays out of the self-tests, which
@@ -621,7 +670,17 @@ The `difftest` job of `.github/workflows/nightly.yml` runs these steps:
    corpus mode on it and on the frontend corpus.
 5. It runs the ABI harness on seeds 0–1999.
 6. It uploads `tests/out/nightly`: the summaries, and the cases with
-   their reproducers (corpus cases by path and checksum only).
+   their reproducers (corpus cases by path, checksum, class and exit
+   statuses only: no diagnostics or output, and no `--raw-out`).
+
+The job sets `TMPDIR` to the runner's temporary directory in its first
+step (`$RUNNER_TEMP` into `$GITHUB_ENV`): the `runner` context is not
+available in job-level `env`, and a workflow that uses it there is
+rejected before any job starts. `tests/run.sh` runs
+`tests/workflow_check.py` on both workflows, which checks the contexts
+of workflow- and job-level `env` and runs `actionlint` (with
+`.github/actionlint.yaml`, which names the self-hosted `bench-pinned`
+label) when it is installed.
 
 ## Exit criteria for milestone 3
 

@@ -21,11 +21,14 @@
    generator's plan (probe.c's abi_exp_* tables): every expected event, in
    order, with its expected value, and nothing else. So a caller that makes
    none of its calls, skips one, or never looks at their results fails,
-   whatever the standalone probes then find. Only this file decides.
+   whatever the standalone probes then find. Only this file decides. The
+   hand-written abi_clobber reports its own entry (abi_clobber_entered),
+   so a caller that does not call it fails too.
 
    With ABI_SKIP_PROBES set in the environment, abi_probes is skipped
-   (abi_run is still probed); the self-tests use this to show that the
-   caller-side checks catch a violation on their own. */
+   (abi_run is still probed); only `abi.py one --skip-probes` sets it (the
+   self-tests use this to show that the caller-side checks catch a
+   violation on their own), and `abi.py run` removes it. */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -63,6 +66,11 @@ static void abi_record(int tag, long v) {
 
 void abi_ev(int tag, int v) { abi_record(tag, v); }
 void abi_evp(int tag, int *p) { abi_record(tag, (long)p); }
+
+/* Called by abi_clobber (abi_asm.S) on entry: the helper reports its own
+   execution, with its argument, as event abi_clobber_ev of the plan. */
+extern const int abi_clobber_ev;
+void abi_clobber_entered(int v) { abi_record(abi_clobber_ev, v); }
 
 extern const int abi_exp_n;
 extern const int abi_exp_kind[];

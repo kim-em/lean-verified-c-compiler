@@ -191,15 +191,18 @@ jobs:
   # and the frontend corpus). Until the frontend's interpreter is
   # connected (INTERP_UNDER_TEST), interpreter coverage is reported as
   # pending. Failing cases (with reduced reproducers) and the summaries
-  # are uploaded; corpus cases are recorded by path and checksum only.
+  # are uploaded; corpus cases are recorded by path, checksum, class and exit
+  # statuses only (no diagnostics or output, which can quote the files).
   difftest:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
       contents: read
-    env:
-      TMPDIR: ${{ runner.temp }}
     steps:
+      # The runner context is not available in job-level env, so TMPDIR is
+      # set for the later steps here.
+      - name: Scratch directory
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

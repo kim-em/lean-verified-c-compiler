@@ -23,6 +23,9 @@ It runs `gcc -O0 -S`, rewrites the assembly, then assembles it. Modes:
                   the calls it makes see a misaligned stack
   stub-abi_run    abi_run (the ABI tests' caller) returns 0 at once, so it
                   makes none of its calls and none of its checks
+  skip-abi_clobber  the call of abi_clobber (the ABI tests' hand-written
+                  helper) becomes a copy of its argument into %eax, so the
+                  result is right but the helper never runs
   refuse          compilation fails (exit 1)
 --fault-in=compile|link|both (default both) applies the fault only to
 `-c`, only to the link mode, or to both: `--fault-in=link` is a compiler
@@ -73,6 +76,9 @@ def rewrite(mode, text):
         if mode == "stub-abi_run" and line == "abi_run:":
             out += ["\txorl\t%eax, %eax", "\tret"]
             n += 1
+        if mode == "skip-abi_clobber" and re.match(r"^\tcall\tabi_clobber(@PLT)?$", line):
+            out[-1] = "\tmovl\t%edi, %eax"
+            n += 1
         if mode == "misalign-stack" and line.strip() == "movq\t%rsp, %rbp":
             out.append("\tsubq\t$8, %rsp")
             n += 1
@@ -93,7 +99,7 @@ def main(argv):
     if where not in ("compile", "link", "both"):
         print("fault_cc: --fault-in must be compile, link or both", file=sys.stderr)
         return 2
-    modes = ["none", "clobber-rbx", "misalign-stack", "stub-abi_run", "refuse"] + list(SUBST)
+    modes = ["none", "clobber-rbx", "misalign-stack", "stub-abi_run", "skip-abi_clobber", "refuse"] + list(SUBST)
     if mode not in modes:
         print(f"fault_cc: --fault=MODE required, one of {', '.join(modes)}", file=sys.stderr)
         return 2

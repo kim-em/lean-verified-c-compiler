@@ -88,9 +88,12 @@ if [ "$real_slice" -eq 1 ]; then
   done
   if [ "$ok" -eq 1 ]; then pass "360 generated programs (seeds 0-119, three sizes) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
-  if dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; then
-    fail "the real slice check accepts function pointers"
-  else pass "the real slice check rejects the opt-in function pointers"; fi
+  # A rejection, not any failure: exit 1, and the program counted as
+  # outside the slice with no checker error.
+  dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && grep -q "1 outside the first slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
+  then pass "the real slice check rejects the opt-in function pointers"
+  else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program
@@ -291,18 +294,30 @@ cat > "$crash" <<'SH'
 case "$2" in
   */slice-good.c) exit 0 ;;
   */slice-bad.c) echo "$2:1:1: error: outside [slice1.type]" >&2; exit 1 ;;
-  *) kill -SEGV $$ ;;
+  *) echo "checker_quote_marker_5e1c" >&2; kill -SEGV $$ ;;
 esac
 SH
 chmod +x "$crash"
 d="$out/corpus-crash"
 dt corpus --dir "$lc/ok" --cc gcc --out "$d" --slice on --slice-check "$crash" $san > "$d.log" 2>&1; rc=$?
-if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('slice-check-error') == 4"; then pass "corpus mode: a crashing slice checker fails the run (4 slice-check errors)"
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('slice-check-error') == 4" && ! grep -rq checker_quote_marker_5e1c "$d" "$d.log"
+then pass "corpus mode: a crashing slice checker fails the run (4 slice-check errors, its output not exported)"
 else fail "corpus mode: a crashing slice checker (exit $rc): $(tail -1 "$d.log")"; fi
 d="$out/run-crash"
-dt run --seeds 0:3 --size small --cc gcc --out "$d" --slice on --slice-check "$crash" $san > "$d.log" 2>&1; rc=$?
-if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('slice-check-error') == 3"; then pass "run: a crashing slice checker fails the run"
+dt run --seeds 0:3 --size small --cc gcc --out "$d" --slice on --slice-check "$crash" --reduce $san > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('slice-check-error') == 3 and d['reduced'] == []"
+then pass "run: a crashing slice checker fails the run, and its cases are not reduced"
 else fail "run: a crashing slice checker (exit $rc)"; fi
+# Exported corpus results quote nothing from the files: a compiler
+# diagnostic that quotes a source line stays in the local --raw-out
+# directory, out of the log and the --out directory.
+mkdir -p "$lc/quote"; printf 'int main(void) { int quoted_marker_7f3a = 0; return 0; }\n' > "$lc/quote/q.c"
+d="$out/corpus-quote"; rm -rf "$out/corpus-quote-raw"
+dt corpus --dir "$lc/quote" --cc "gcc -Werror=unused-variable" --out "$d" --raw-out "$out/corpus-quote-raw" $san $SL > "$d.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('cut-compile-fail') == 1" \
+   && ! grep -rq quoted_marker_7f3a "$d" "$d.log" && grep -rq quoted_marker_7f3a "$out/corpus-quote-raw"
+then pass "corpus mode: diagnostics quoting a corpus file stay in --raw-out, out of the log and the exported results"
+else fail "corpus mode: a quoted source line is exported (exit $rc)"; fi
 if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
   # The pin is verified when the corpus is opened: a manifest whose
   # checksum differs from the cached tree is refused.
@@ -311,6 +326,21 @@ if bench_out=$("$root/bench/fetch.sh" --verify-only c-testsuite 2>&1); then
     fail "corpus --c-testsuite accepts a tree that does not match tests/MANIFEST"
   elif grep -q "does not verify against tests/MANIFEST" "$out/cts-bad.log"; then pass "corpus --c-testsuite verifies the pinned tree before use"
   else fail "corpus --c-testsuite with a wrong checksum: $(tail -1 "$out/cts-bad.log")"; fi
+  # A case without .otags has no stated licence: the record must exclude it.
+  grep -v '^exclude: .*/00001\.c ' "$root/tests/MANIFEST" > "$out/MANIFEST-otags"
+  if BENCH_MANIFEST="$out/MANIFEST-otags" dt corpus --c-testsuite --cc gcc --out "$out/cts-otags" > "$out/cts-otags.log" 2>&1; then
+    fail "corpus --c-testsuite runs a case with no stated licence"
+  elif grep -q "cases without .otags" "$out/cts-otags.log"; then pass "corpus --c-testsuite refuses a case without .otags that the record does not exclude"
+  else fail "corpus --c-testsuite without the 00001.c exclusion: $(tail -1 "$out/cts-otags.log")"; fi
+  # The cases run come from the tree that was verified ($BENCH_CACHE).
+  alt="$out/altcache"; rm -rf "$alt"; mkdir -p "$alt"
+  cp -a "${BENCH_CACHE:-$root/.cache/bench}/c-testsuite" "$alt/"
+  d="$out/cts-alt"
+  if BENCH_CACHE="$alt" dt corpus --c-testsuite --cc gcc --out "$d" --sanitize off --no-init-guard $SL > "$d.log" 2>&1 \
+     && summary "$d" "d['selected'] and all(s['path'].startswith('$alt/') for s in d['selected'])"
+  then pass "corpus --c-testsuite reads the cases from the cache it verified (BENCH_CACHE)"
+  else fail "corpus --c-testsuite with BENCH_CACHE: $(tail -1 "$d.log")"; fi
+  rm -rf "$alt"
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
   if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"

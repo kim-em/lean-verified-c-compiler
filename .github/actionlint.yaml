@@ -1,0 +1,6 @@
+# Copyright (c) 2026 Lean FRO, LLC.
+# actionlint configuration (tests/workflow_check.py runs actionlint with it).
+self-hosted-runner:
+  # The pinned benchmark machine (.github/workflows/nightly.yml, job pinned).
+  labels:
+    - bench-pinned

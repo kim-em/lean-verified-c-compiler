@@ -8,6 +8,7 @@ one PASS/FAIL line per test and exits non-zero if any fails.
 Usage: python3 -I harness_test.py
 """
 
+import json
 import os
 import re
 import shlex
@@ -203,10 +204,128 @@ def run(d):
     ct = harness.manifest_record("c-testsuite")
     t("manifest: c-testsuite excludes 00141.c (uninitialised reads) with a reason",
       ct and any(e.split(" ", 1)[0].endswith("/00141.c") and len(e.split(" ", 1)) == 2 for e in ct.get("exclude", [])))
+    t("manifest: c-testsuite excludes 00001.c (no .otags, so no stated licence)",
+      ct and any(e.split(" ", 1)[0].endswith("/00001.c") and "otags" in e for e in ct.get("exclude", [])))
+    t("manifest: c-testsuite's scc evidence is scc's LICENSE at the pinned revision 355356a9",
+      ct and "355356a9836e487939cf5e98b5332a63e5264e27" in ct["licence-evidence"][0]
+      and "2a97ef09b68fea951a9db0abee44d0e0e97d66b9" in ct["licence-evidence"][0])
     fe = harness.manifest_record("lean-c-frontend-corpus")
     t("manifest: the frontend corpus has a record with its pin, licence evidence, redistribution and files",
       fe and difftest.git_rev(fe["revision"][0]) and fe.get("licence") == ["Apache-2.0"] and fe.get("licence-evidence")
       and fe.get("redistributed") and all(re.match(r"^[0-9a-f]{64} tests/", x) for x in fe.get("file", [""])))
+
+    # --- Every path is accounted for before a non-failing class.
+    def wfile(name, text):
+        q = os.path.join(d, name)
+        with open(q, "w") as f:
+            f.write(text)
+        return q
+    # A compiler under test whose objects exit 7 and whose own link gives
+    # a program that crashes (it compiles other sources than it is given).
+    two = wfile("two.c", "int main(void) { return 0; }\n")
+    wfile("v-obj.c", "int main(void) { return 7; }\n")
+    wfile("v-del.c", "int main(void) { *(volatile int *)0 = 1; return 0; }\n")
+    pick_o = 'o=; p=; for a in "$@"; do [ "$p" = -o ] && o=$a; p=$a; done\n'
+    twocc = script(d, "twocc", pick_o + f'case " $* " in *" -c "*) exec gcc -O0 -c {d}/v-obj.c -o "$o";; '
+                   f'*) exec gcc -O0 {d}/v-del.c -o "$o";; esac\n')
+    cfg2 = difftest.Config([twocc], frozenset(), "small", 10, [], unsup, d, runtime="none", deliver=True)
+    r = difftest.classify(two, cfg2, os.path.join(d, "w-two"))
+    t("corpus: a crash on the delivery path fails even when the object path is inconclusive",
+      r["class"] == "disagree" and "delivered" in r.get("why", ""))
+
+    # --- The reference compiler: a rejection is reference-rejects, a crash is a failure.
+    saved = harness.REFERENCE
+    try:
+        harness.REFERENCE = [script(d, "refcrash", "kill -SEGV $$\n")]
+        r1 = difftest.classify(wfile("rr.c", "int main(void) { return 0; }\n"), cfgc, os.path.join(d, "w-rc"))
+    finally:
+        harness.REFERENCE = saved
+    t("corpus: a reference compiler killed by a signal is a failure, not reference-rejects",
+      r1["class"] == "invalid" and r1["class"] in difftest.FAILURES)
+    r2 = difftest.classify(wfile("rej.c", "int main(void) { return ; }\nint x = ;\n"), cfgc, os.path.join(d, "w-rj"))
+    t("corpus: a source the reference rejects with a diagnostic is reference-rejects", r2["class"] == "reference-rejects")
+
+    # --- The suite's oracle binds the compiler under test, whatever the interpreter permits.
+    ex16 = wfile("ex16.c", "int main(void) { return 0; }\n")
+    wfile("v-16.c", "int main(void) { return 16; }\n")
+    cc16 = script(d, "cc16", pick_o + f'case " $* " in *" -c "*) exec gcc -O0 -c {d}/v-16.c -o "$o";; '
+                  f'*) exec gcc -O0 {d}/v-16.c -o "$o";; esac\n')
+    allow = script(d, "interp-allow16", 'echo \'{"status": "set", "outcomes": [{"exit": 0, "stdout": ""}, '
+                   '{"exit": 16, "stdout": ""}]}\'\n')
+    cfg16 = difftest.Config([cc16], frozenset(), "small", 10, [], allow, d, runtime="none", deliver=True)
+    r = difftest.classify(ex16, cfg16, os.path.join(d, "w-16"), oracle={"expected": b"", "merge": True, "exit0": True})
+    t("corpus: the compiler under test must meet the suite's oracle even inside the interpreter's set",
+      r["class"] == "disagree")
+    lib = os.path.join(d, "lib.c")
+    t("corpus: a file with an expected run output but no main is invalid, not compile-only",
+      difftest.classify(lib, cfgc, os.path.join(d, "w-libx"),
+                        oracle={"expected": b"x\n", "merge": True, "exit0": True})["class"] == "invalid")
+    emptycc = script(d, "emptycc", 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { : > "$2"; exit 0; }; shift; done\nexit 1\n')
+    cfge = difftest.Config([emptycc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    t("corpus: an empty object from the compiler under test is not a compile-only pass",
+      difftest.classify(lib, cfge, os.path.join(d, "w-empty"))["class"] == "cut-compile-fail")
+    staticcc = script(d, "staticcc", 'exec gcc -O0 -Dtwice=static_twice -include /dev/null "$@"\n')
+    cfgs = difftest.Config([staticcc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    t("corpus: an object defining other external symbols than the reference's is not a compile-only pass",
+      difftest.classify(lib, cfgs, os.path.join(d, "w-sym"))["class"] == "cut-compile-fail")
+
+    # --- The uninitialised-read guard: run-to-run variation is not an uninitialised read.
+    guard = difftest.detect_init_guard(d)
+    if guard:
+        pid = wfile("pid.c", "int getpid(void);\nint main(void) { return getpid() & 255; }\n")
+        every = script(d, "interp-every", "printf '{\"status\": \"set\", \"outcomes\": ['; i=0; "
+                       "while [ $i -lt 256 ]; do [ $i -gt 0 ] && printf ', '; printf '{\"exit\": %d, \"stdout\": \"\"}' $i; "
+                       "i=$((i+1)); done; echo ']}'\n")
+        cfgp = difftest.Config(["gcc"], frozenset(), "small", 10, [], every, d, runtime="none", deliver=True,
+                               init_guard=guard)
+        r = difftest.classify(pid, cfgp, os.path.join(d, "w-pid"))
+        t("corpus: a program whose output varies run to run (getpid) is not uninit-dependent", r["class"] == "agree")
+    else:
+        print("SKIP difftest unit: init guard (no compiler with -ftrivial-auto-var-init)")
+
+    # --- The interpreter gets absolute corpus paths (it runs in a scratch directory).
+    needs = script(d, "interp-needs-file", '[ -f "$1" ] || { echo "no such file: $1" >&2; exit 3; }\n'
+                   'echo \'{"status": "unique", "exit": 0, "stdout": ""}\'\n')
+    wfile("rel.c", "int main(void) { return 0; }\n")
+    cfgr = difftest.Config(["gcc"], frozenset(), "small", 10, [], needs, d, runtime="none", deliver=False)
+    here = os.getcwd()
+    try:
+        os.chdir(d)
+        r = difftest.classify("rel.c", cfgr, os.path.join(d, "w-rel"))
+    finally:
+        os.chdir(here)
+    t("corpus: a relative corpus path reaches the interpreter as an existing file", r["class"] == "agree")
+
+    # --- Exported corpus results quote nothing from the file.
+    rec = {"corpus": "frontend", "path": "p.c", "sha256": "0" * 64, "class": "reference-rejects",
+           "why": "reference does not compile: p.c:3:5: error: enum SOURCE_LINE = 1 << 40;",
+           "ref": {"status": 0, "stdout": "PROGRAM_OUTPUT", "stderr": "x"}}
+    red = json.dumps(difftest.redact(rec))
+    t("corpus: an exported result has the reason and statuses but no diagnostic or output",
+      "SOURCE_LINE" not in red and "PROGRAM_OUTPUT" not in red and '"reference does not compile"' in red
+      and '"ref": 0' in red)
+
+    # --- Slice diagnostics: paths with spaces; the probe's rejection rule.
+    sp = wfile("has space.c", "int f(int x) { return x; }\n")
+    chk = script(d, "chk-space", 'echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nexit 1\n')
+    t("slice check: a rejection of a path with a space is a rejection", harness.slice_check([chk], sp)[0] == "out")
+    chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
+                 'echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nkill -SEGV $$\n')
+    t("slice probe: a checker that crashes after a slice diagnostic is broken",
+      harness.probe_slice([chk], d)[0] == "broken")
+    cfgf = difftest.Config(["gcc"], gen_slice1.parse_features("+fnptr"), "small", 10, [], None, d)
+    fp = wfile("fp.c", gen_slice1.generate(3, gen_slice1.parse_features("+fnptr"), "small"))
+    t("lexical slice check: function pointers are outside the first slice even with +fnptr",
+      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "out")
+
+    # --- A slice-check error is not reduced.
+    cd = os.path.join(d, "case-sce")
+    os.makedirs(cd, exist_ok=True)
+    with open(os.path.join(cd, "meta.json"), "w") as f:
+        json.dump({"config": cfgf.to_json(), "result": {"class": "slice-check-error"}}, f)
+    t("reducer: a slice-check-error case has no interestingness test",
+      raises(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d)))
+    t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
     # --- The reducer's interestingness script quotes its paths.
     meta = os.path.join(d, "a dir; with $pace", "meta.json")

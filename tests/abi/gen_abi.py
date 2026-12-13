@@ -38,7 +38,7 @@ import os
 import random
 import sys
 
-GENERATOR_VERSION = 3
+GENERATOR_VERSION = 4
 
 INT_MAX = 2147483647
 
@@ -159,6 +159,11 @@ class Gen:
                 f["ev_keeps"].append(ev("val", str(nval), f"{n}: caller value {i} after the call, as seen by abi_run"))
                 nval += 1
         self.clobber_idx = list(range(nval, nval + 4))
+        # Reported by the trusted helper itself (abi_asm.S calls abi_rt.c's
+        # abi_clobber_entered), so a caller that replaces the call by its
+        # result cannot pass.
+        self.ev_clobber_enter = ev("int", lit(self.clobber_v),
+                                   "abi_clobber entered (reported by the trusted helper), with its argument")
         self.ev_clobber = ev("int", lit(self.clobber_v), "abi_clobber: int result, as seen by abi_run")
         self.ev_clobber_keeps = [ev("val", str(v), "caller value after abi_clobber, as seen by abi_run")
                                  for v in self.clobber_idx]
@@ -355,6 +360,7 @@ class Gen:
         out.append(f"int *const abi_exp_ptr[{ne}] = {{{', '.join(e[1] if e[0] == 'ptr' else '0' for e in self.events)}}};")
         sites = [self.site(f"abi_run call sequence, event {i}: {e[2]}") for i, e in enumerate(self.events)]
         out.append(f"const int abi_exp_site[{ne}] = {{{', '.join(map(str, sites))}}};")
+        out.append(f"const int abi_clobber_ev = {self.ev_clobber_enter};")
         out.append(f"const int abi_exp_extra_site = {self.site('abi_run call sequence: more events than expected')};")
         out.append("extern int abi_recording;")
         out.append("void abi_run_probed(void) {")
