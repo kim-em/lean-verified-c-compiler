@@ -228,6 +228,19 @@ structure Placed (E : ECtx) : Prop where
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=
   ∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet I ra
 
+/-- An instruction of ours outside the foreign code is not at a return
+address of the environment (`Open.ForeignRet`): that lies in the foreign
+code or outside the code range (`Open.EnvCode`), and the instruction is
+inside it (`InstrAt.at_`). -/
+theorem instr_ne_foreignRet {I : Open.Image} {k : Nat} {i : _} {ra : BitVec 64} (hat : InstrAt I.base k i)
+    (hfor : ¬ Open.InRanges I.foreignCode (I.base.exe.addrOf k).toBitVec.toNat) (hra : Open.ForeignRet I ra)
+    (heq : (I.base.exe.addrOf k).toBitVec = ra) : False := by
+  subst heq
+  rcases hra.1 with h | ⟨-, hc, -⟩
+  · exact hfor h
+  · obtain ⟨c, -, -, hsz, hlo, hhi⟩ := hat.at_
+    exact hc ⟨hlo, by omega⟩
+
 theorem sized_length (c : Code) : (sized c).length = c.length := List.length_map ..
 
 theorem sized_getElem? (c : Code) (m : Nat) : (sized c)[m]? = (c[m]?).map fun d => ⟨d, dirSize d⟩ := by
@@ -269,7 +282,7 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
       refine ⟨i, hdc, hat, ?_⟩
       rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
       · exact hext g sig hg ha
-      · exact hfor (hra ▸ (henv sv ra w ctl' rfl).1)
+      · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
     · exact absurd hz' hz
 
 end VerifiedCC.Proof.Emit

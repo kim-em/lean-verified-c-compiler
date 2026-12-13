@@ -278,7 +278,8 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["-nostdlib", "a.c"] == none
 #guard linkRef ["-nostdlib", "-fvcc-require-image-check", "a.c"] == none
 #guard linkRef ["a.c"] == none
-#guard (linkRef ["-fvcc-require-image-check", "a.c"]).map (·.startsWith "lean-cc: -fvcc-require-image-check:") == some true
+#guard linkRef ["-fvcc-require-image-check", "a.c"] == none
+#guard (linkRef ["-fvcc-require-image-check", "-pie", "a.c"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: -pie") == some true
 #guard (linkRef ["-nostdlib", "-pie", "a.c"]).map (·.startsWith "lean-cc: '-pie' is not supported") == some true
 -- Only links of C compiled here are concerned.
 #guard linkRef ["-fvcc-require-image-check", "a.o"] == none
@@ -286,7 +287,7 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["-pie", "-nostdlib", "-S", "a.c"] == none
 #guard (ok ["a.c", "-pie"]).map (fun o => (hostLink o).items) ==
   some #[.arg "-no-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-pie"]
-#guard (uncheckedNote "prog").startsWith "lean-cc: note: prog: the linked-image check was not run"
+#guard (uncheckedNote "prog" "-pie links a position-independent executable").startsWith "lean-cc: note: prog: the linked-image check was not run: -pie"
 
 -- Standard input's default dependency target under -E is `-`, as gcc's.
 #guard (match parse ["-E", "-MD", "-x", "c", "-", "-o", "out.i"] with

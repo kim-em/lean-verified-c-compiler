@@ -238,7 +238,7 @@ theorem placed_func_run {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {
       refine ⟨i, hdc, hat, ?_⟩
       rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
       · exact hext g sig hg ha
-      · exact hfor (hra ▸ (henv sv ra w ctl' rfl).1)
+      · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
     · exact absurd hz' hz
 
 theorem allI_growStep (k : Nat) : AllI (growStep k) := AllI.two _ _

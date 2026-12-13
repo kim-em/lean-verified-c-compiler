@@ -10,18 +10,22 @@ import Driver.CUnit
 
 The check is part of the delivery path: `postLink` runs after a link the
 driver performs of C units it compiled in the same invocation, on the
-linked file, with those units and the foreign functions their
-prototyped declarations name (`CUnit.foreignOf`), and fails the build
-when the image does not match (`ImageCheck.checkFile`, which reads the
-file's code back with the asm library's decoder and with `objdump`, the
-independent disassembler, whose listing `listing` gets). The driver runs
-it on freestanding links (`-nostdlib`), which it links statically
-without PIE (`-static -no-pie`), keeping the relocations
-(`-Wl,--emit-relocs`) and the symbol table, with its own startup code
-(`Driver.startupAsm`, whose return site is `defaultEnvRet`). A link with
-the host C library is dynamically linked, outside the reader's scope:
-the driver notes it instead (`Driver/Main.lean`; docs/TRUST.md records
-this temporary deviation from PLAN.md).
+linked file, with those units, the foreign functions their prototyped
+declarations name (`CUnit.foreignOf`) and their source interface
+(`CUnit.ifaceOfTagged`), and fails the build when the image does not
+match (`ImageCheck.checkFile`, which reads the file's code back with the
+asm library's decoder and with `objdump`, the independent disassembler,
+whose listing `listing` gets). The driver links freestanding C
+(`-nostdlib`) statically without PIE (`-static -no-pie`) with its own
+startup code (`Driver.startupAsm`, whose return site is
+`defaultEnvRet`), and C with the host C library against the shared
+library with eager binding (`dynLinkFlags`: `-no-pie -Wl,-z,now`), both
+keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
+Without `--env-ret`, the environment's return label is `__vcc_env_ret`
+if the image defines it, else the startup symbol (`envRetFor`). A link
+the check cannot read (a user's `-pie`, `-static` with the C library, or
+lazy binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
+docs/TRUST.md records this temporary deviation from PLAN.md).
 
 The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
@@ -85,12 +89,47 @@ def listing (objdump path : String) : IO (Except String String) := do
     return .error s!"{objdump} exited with status {r.exitCode}: {r.stderr.trimAscii}"
   catch e => return .error s!"cannot run {objdump}: {e}"
 
+/-! ## Dynamically linked images (lane D)
+
+A link against the shared C library (`libc.so.6`) is checked like a
+static one (`Elf.File.dynamicErrors`, docs/design/LINKING.md,
+*Dynamically linked executables*). Two driver choices go with it, kept
+here, apart from the link itself (`Driver/Build.lean`): -/
+
+/-- The link flags the check needs of a link against the shared C
+library: no PIE (the model is at the link addresses), eager binding (the
+reader covers only `-z now`) and the relocations kept. -/
+def dynLinkFlags : List String := ["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+
+/-- **The environment's return label** of the image `b`: `envRet` if one
+is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
+tests' startup file), else the startup symbol `start` (default
+`_start`). With glibc's startup code, `main`'s caller is
+`__libc_start_call_main`, whose return site has no symbol (and, linked
+against `libc.so.6`, is outside the image). The label is sound to choose
+freely: the milestone-3 semantics (`Open.lts`, `Open.closedLTS`) never
+uses `Image.envRet` (a call in returns to an address of the
+environment's choice, `Open.ForeignRet`); the label only has to satisfy
+the loader assumption's `X64.Boundary` (a foreign code label with no
+instruction of ours, not a foreign function's or an export's address),
+which `ImageCheck.model` and `boundaryProblems` check of it. -/
+def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+  match envRet with
+  | some l => l
+  | none =>
+    let defined := match VerifiedCC.Target.Elf.parse b with
+      | .ok f => f.definedSymbols.any (·.name == defaultEnvRet)
+      | .error _ => true
+    if defined then defaultEnvRet else start.getD defaultStart
+
 /-- Check the linked file `path`; the problems, as lines. Without a
-listing the independent comparison cannot run, and that is a problem. -/
-def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
+listing the independent comparison cannot run, and that is a problem.
+Without an environment return label, `envRetFor` chooses one. -/
+def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
     IO (List String) := do
   let b ← IO.FS.readBinFile path
+  let envRet := envRetFor b envRet start
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
@@ -104,7 +143,7 @@ no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (iface : Option VerifiedCC.Target.Open.Iface := none)
-    (envRet : String := defaultEnvRet) (start : String := defaultStart) : IO Unit := do
+    (envRet : Option String := none) (start : String := defaultStart) : IO Unit := do
   if units.isEmpty then return
   let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
   unless ps.isEmpty do
@@ -157,7 +196,7 @@ def main (args : List String) : IO UInt32 := do
   let mut out : Option String := none
   let mut units : Array CompiledUnit := #[]
   let mut foreign : Array ForeignFn := #[]
-  let mut envRet := defaultEnvRet
+  let mut envRet : Option String := none
   let mut start : Option String := some defaultStart
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
@@ -182,7 +221,7 @@ def main (args : List String) : IO UInt32 := do
       match parseForeign v with
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
-    else if let some v := valueOf "--env-ret=" a then envRet := v
+    else if let some v := valueOf "--env-ret=" a then envRet := some v
     else if let some v := valueOf "--start=" a then start := if v.isEmpty then none else some v
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--objdump=" a then objdump := v

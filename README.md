@@ -26,7 +26,7 @@ The driver is `.lake/build/bin/lean-cc`; its options are documented in
 
 ```bash
 cd tests/fixtures/two-unit
-lean-cc a.c b.c -o fixture && ./fixture             # linked with the C library (image not checked: a note)
+lean-cc a.c b.c -o fixture && ./fixture             # linked with the C library, linked-image check
 lean-cc -S a.c -o a.s
 lean-cc -c b.c -o b.o --time-report=times.jsonl
 gcc -c -ffreestanding -fno-pic ../../freestanding/putchar.c -o putchar.o
@@ -37,8 +37,9 @@ C source input is elaborated by `lean-c-frontend`, checked against the
 first language slice (`int`, pointers, functions, `if`/`while`, globals
 and external calls) and compiled by `compileUnit`; a program outside the
 slice is rejected with the reasons (`lean-cc -fsyntax-only file.c`
-checks only). The linked-image check runs on freestanding (`-nostdlib`)
-links; a link with the host C library is not checked yet, and the driver
+checks only). The linked-image check runs on every link of C the driver
+makes, freestanding (`-nostdlib`) and with the host C library; only a
+user's `-pie`, `-static` or `-z lazy` link is not checked, and the driver
 says so (`docs/DRIVER.md`). Preprocessing (`-E`, `-M`, `-MM`) uses the
 host preprocessor.
 

@@ -35,9 +35,10 @@ not.
   (`tests/fixtures/`) and `tests/slice1/accept` build and run as gcc's,
   linked with the C library and freestanding. The milestone-1 placeholder
   backend and the hand-built fixture ASTs are removed. The linked-image
-  check runs on freestanding (`-nostdlib`) links, where it is mandatory;
-  links with the host C library are not checked yet (a note, or a refusal
-  under `-fvcc-require-image-check`; docs/TRUST.md).
+  check runs, mandatory, on freestanding (`-nostdlib`) links and on links
+  with the host C library (non-PIE, `-z now`; lane D's dynamic reader);
+  only a user's `-pie`, `-static` or `-z lazy` link is not checked (a
+  note, or a refusal under `-fvcc-require-image-check`; docs/TRUST.md).
 - *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
   first-slice predicate `InSlice1` over `CFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`

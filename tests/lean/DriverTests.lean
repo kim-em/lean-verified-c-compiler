@@ -273,17 +273,31 @@ theorem verified_refusals : True := by
   run_tac expectEq ((cRefusal ["-fpie", "f.c"]).isSome, (cRefusal ["-fno-pie", "f.c"]).isSome) (false, false)
   trivial
 
-/-- The link of C compiled here (`linkRefusal`, `isFreestanding`):
-`-fvcc-require-image-check` refuses a link with the C library and accepts
-a freestanding one; `-nostdlib -pie` is refused. -/
+/-- The link of C compiled here (`linkRefusal`, `isFreestanding`,
+`uncheckedReason`): `-fvcc-require-image-check` refuses only a link the
+check cannot read (the user's `-pie`, `-static`, `-z lazy` in any of its
+spellings) and accepts a default link with the C library and a
+freestanding one; `-nostdlib -pie` is refused. -/
 def linkRef (args : List String) : Option String :=
   match parse args with
   | .ok o => linkRefusal o
   | .error _ => some "parse"
 
+def unchecked (args : List String) : Bool :=
+  match parse args with
+  | .ok o => (uncheckedReason o).isSome
+  | .error _ => false
+
+def uncheckedCases : List (List String) :=
+  [["-pie"], ["-static"], ["-Wl,-z,lazy"], ["-Wl,-zlazy"], ["-z", "lazy"],
+   ["-Xlinker", "-z", "-Xlinker", "lazy"], ["-Wl,-z,now"], ["-no-pie"], []]
+
 theorem link_refusals : True := by
   run_tac expectEq ((linkRef ["-fvcc-require-image-check", "a.c"]).isSome,
-    (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (true, false)
+    (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (false, false)
+  run_tac expectEq (["-pie", "-static", "-Wl,-z,lazy"].map (fun a =>
+    (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [true, true, true]
+  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, true, true, false, false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
     (linkRef ["-fvcc-require-image-check", "a.o"]).isSome) (true, false, false)
   trivial

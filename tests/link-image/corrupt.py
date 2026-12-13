@@ -27,6 +27,13 @@ usage: corrupt.py IN OUT KIND ARG...
   allocdup A B      make section A allocated, with B's address, offset and size
   xnum              set e_phnum to PN_XNUM (0xffff), the real count in section 0's sh_info
   reldup A B        give the relocation section A the file range (sh_offset, sh_size) of B
+  secbyte SECTION OFF  flip the bits of the byte at offset OFF of SECTION's contents
+  slotbyte RELA I   flip the bits of the low byte of the field of relocation I of RELA
+                    (a GOT slot, for a dynamic relocation)
+  reloff RELA I D   add D to r_offset of relocation I of RELA
+  relat RELA I SYM  set r_offset of relocation I of RELA to the value of the symbol SYM
+  dyntag TAG V      set the value of every dynamic-section entry with tag TAG to V
+  relro D           add D to p_memsz of PT_GNU_RELRO
 """
 import struct
 import sys
@@ -175,6 +182,41 @@ def main():
     elif kind == "reldup":
         a, t = section(b, args[0]), section(b, args[1])
         struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
+    elif kind == "secbyte":
+        h = section(b, args[0])
+        b[h["off"] + int(args[1], 0)] ^= 0xFF
+    elif kind == "slotbyte":
+        h = section(b, args[0])
+        addr, = struct.unpack_from("<Q", b, h["off"] + 24 * int(args[1], 0))
+        t = next(t for t in sections(b) if t["addr"] <= addr < t["addr"] + t["size"] and t["type"] != 8
+                 and t["flags"] & 2)
+        b[t["off"] + addr - t["addr"]] ^= 0xFF
+    elif kind == "reloff":
+        h = section(b, args[0])
+        o = h["off"] + 24 * int(args[1], 0)
+        off, = struct.unpack_from("<Q", b, o)
+        struct.pack_into("<Q", b, o, off + int(args[2], 0))
+    elif kind == "relat":
+        h = section(b, args[0])
+        value, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
+        struct.pack_into("<Q", b, h["off"] + 24 * int(args[1], 0), value)
+    elif kind == "dyntag":
+        h = next(h for h in sections(b) if h["type"] == 6)
+        n = 0
+        for i in range(h["size"] // 16):
+            t, = struct.unpack_from("<Q", b, h["off"] + 16 * i)
+            if t == int(args[0], 0):
+                struct.pack_into("<Q", b, h["off"] + 16 * i + 8, int(args[1], 0))
+                n += 1
+        if n == 0:
+            raise SystemExit(f"no dynamic tag {args[0]}")
+    elif kind == "relro":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        o = next(phoff + 56 * i for i in range(phnum)
+                 if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E552)
+        memsz, = struct.unpack_from("<Q", b, o + 40)
+        struct.pack_into("<Q", b, o + 40, memsz + int(args[0], 0))
     else:
         raise SystemExit(f"unknown corruption {kind}")
     open(dst, "wb").write(b)

@@ -26,9 +26,10 @@ fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-u
 # --- The two-translation-unit fixtures, end to end through the verified
 #     pipeline (lean-cc compiles C with compileUnit), in all four
 #     combinations of lean-cc and gcc for the two units, linked with the
-#     C library as gcc links; then freestanding (-nostdlib) links, which
-#     the linked-image check reads: by the driver, which then requires the
-#     check to pass (-fvcc-require-image-check), and by ld itself from
+#     C library as gcc links, and by the driver, which runs the
+#     linked-image check on its link with the C library; then freestanding
+#     (-nostdlib) links: by the driver, which requires the check to pass
+#     (-fvcc-require-image-check), and by ld itself from
 #     separately compiled objects, checked with lean-cc --check-image.
 check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   local rc
@@ -50,10 +51,15 @@ for dir in "$root"/tests/fixtures/*/; do
     gcc "$o/$1-a.o" "$o/$2-b.o" -o "$o/$1-$2" || { fail "$name: link $1-$2"; continue; }
     check_run "$name: a by $1, b by $2" "$o/$1-$2"
   done
-  "$cc" "$fx/a.c" "$fx/b.c" -o "$o/driver-link" 2>"$o/driver-link.err" || fail "$name: driver link"
-  check_run "$name: lean-cc compiles and links both units" "$o/driver-link"
-  grep -q "note: $o/driver-link: the linked-image check was not run: the image links the host C library dynamically" "$o/driver-link.err" \
-    && pass "$name: a link with the C library notes that the image is not checked" || fail "$name: no note for the unchecked link: $(head -3 "$o/driver-link.err")"
+  # A default link with the C library (dynamic, non-PIE, -z now): the
+  # driver runs the linked-image check (lane D's dynamic reader), which
+  # must pass, also under -fvcc-require-image-check.
+  rm -f "$o/time.jsonl"
+  "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$o/driver-link" --time-report="$o/time.jsonl" 2>"$o/driver-link.err" \
+    && [ ! -s "$o/driver-link.err" ] || fail "$name: driver link: $(head -3 "$o/driver-link.err")"
+  check_run "$name: lean-cc compiles and links both units with the C library, the image checked" "$o/driver-link"
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
+    "$o/time.jsonl" 2>/dev/null && pass "$name: the link with the C library ran the linked-image check" || fail "$name: no check-image pass in the time report of the glibc link"
   # The link with the C library is non-PIE, binds eagerly and keeps its
   # relocations (Driver.hostLinkArgs), and the user's -pie still wins.
   readelf -h "$o/driver-link" > "$o/driver-link.h" 2>&1; readelf -d "$o/driver-link" > "$o/driver-link.d" 2>&1
@@ -61,9 +67,19 @@ for dir in "$root"/tests/fixtures/*/; do
   grep -q "Type: *EXEC" "$o/driver-link.h" && grep -q "BIND_NOW" "$o/driver-link.d" && grep -q "\.rela\.text" "$o/driver-link.S" \
     && pass "$name: the link with the C library is non-PIE, eagerly bound, with its relocations kept" \
     || fail "$name: the link with the C library is not non-PIE/-z now/--emit-relocs"
-  if "$cc" "$fx/a.c" "$fx/b.c" -pie -o "$o/driver-pie" 2>/dev/null && readelf -h "$o/driver-pie" > "$o/driver-pie.h" 2>&1 \
+  if "$cc" "$fx/a.c" "$fx/b.c" -pie -o "$o/driver-pie" 2>"$o/driver-pie.err" && readelf -h "$o/driver-pie" > "$o/driver-pie.h" 2>&1 \
      && grep -q "Type: *DYN" "$o/driver-pie.h"; then check_run "$name: a -pie link by lean-cc" "$o/driver-pie"
   else fail "$name: -pie does not override the driver's -no-pie"; fi
+  # Only the user's -pie, -static and -z lazy are outside the check: noted,
+  # or refused under -fvcc-require-image-check.
+  grep -q "note: $o/driver-pie: the linked-image check was not run: -pie" "$o/driver-pie.err" \
+    && pass "$name: a -pie link notes that the image is not checked" || fail "$name: no note for the -pie link: $(head -3 "$o/driver-pie.err")"
+  "$cc" "$fx/a.c" "$fx/b.c" -Wl,-z,lazy -o "$o/driver-lazy" 2>"$o/driver-lazy.err" \
+    && grep -q "the linked-image check was not run: -z lazy" "$o/driver-lazy.err" \
+    && pass "$name: a -z lazy link notes that the image is not checked" || fail "$name: no note for the -z lazy link: $(head -3 "$o/driver-lazy.err")"
+  if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -pie -o "$o/driver-pie2" 2>"$o/req.err"; then fail "$name: -fvcc-require-image-check must refuse -pie"
+  else grep -q "fvcc-require-image-check: -pie" "$o/req.err" && pass "$name: -fvcc-require-image-check refuses a -pie link" \
+    || fail "$name: -fvcc-require-image-check -pie: $(head -3 "$o/req.err")"; fi
   "$cc" "$fx/a.c" "$o/gcc-b.o" -o "$o/driver-mixed" 2>/dev/null || fail "$name: driver mixed link"
   check_run "$name: lean-cc links its unit with a gcc object" "$o/driver-mixed"
   # Freestanding, by the driver: the check runs and must pass.
@@ -101,10 +117,19 @@ elif PATH="$out/badld:$PATH" "$cc" -nostdlib "$fx/a.c" "$fx/b.c" "$out/putchar.o
 elif grep -q "the linked image does not match the compiled program" "$out/badimg.err" && grep -q "ImageError.code" "$out/badimg.err"; then
   pass "freestanding: a corrupted image makes lean-cc fail (the check is on the delivery path)"
 else fail "freestanding: corrupted image: wrong diagnostic: $(head -3 "$out/badimg.err")"; fi
+# The same with the C library (a default link, dynamic): the check runs
+# and the corrupted image makes lean-cc fail.
+if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP glibc link: a corrupted image (gcc names its linker by path)"
+elif PATH="$out/badld:$PATH" "$cc" "$fx/a.c" "$fx/b.c" -o "$out/badimg-dyn" 2>"$out/badimg-dyn.err"; then
+  fail "glibc link: a corrupted image must make lean-cc fail"
+elif grep -q "the linked image does not match the compiled program" "$out/badimg-dyn.err" && grep -q "ImageError.code" "$out/badimg-dyn.err"; then
+  pass "glibc link: a corrupted image makes lean-cc fail (the check is on the delivery path)"
+else fail "glibc link: corrupted image: wrong diagnostic: $(head -3 "$out/badimg-dyn.err")"; fi
 
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by
-#     gcc), with the C library and freestanding (the check required); the
+#     gcc), with the C library and freestanding (the check required on
+#     lean-cc's links of both kinds); the
 #     program must print and exit as gcc's.
 for f in "$root"/tests/slice1/accept/*.c; do
   n=$(basename "$f" .c); o="$out/accept-$n"; mkdir -p "$o"; env=()
@@ -120,6 +145,9 @@ for f in "$root"/tests/slice1/accept/*.c; do
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
     && check_run "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
     || fail "accept $n: lean-cc -c and gcc link"
+  "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
+    && check_run "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
   "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
     && check_run "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
     || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"

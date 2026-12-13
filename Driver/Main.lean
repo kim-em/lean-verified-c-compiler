@@ -25,15 +25,17 @@ Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor (`gcc
 are handed to `gcc`, preserving argument order.
 
 After a link that includes C compiled in this invocation, the
-linked-image check (`Driver/CheckImage.lean`) runs on the linked file
-when it can read it: a freestanding link (`-nostdlib`), which the driver
-makes static and non-PIE with its own startup code
-(`Driver.freestandingLink`), where the check is mandatory and lean-cc
-fails if the image does not match. A link with the host C library is
-dynamic, outside the check's scope: the driver says so on standard error
-(`uncheckedNote`), or, under `-fvcc-require-image-check`, refuses the
-link (`linkRefusal`). This is a temporary deviation from PLAN.md (Testing,
-item 6), recorded in `docs/TRUST.md`.
+linked-image check (`Driver/CheckImage.lean`) runs on the linked file,
+mandatory (lean-cc fails if the image does not match): a freestanding
+link (`-nostdlib`), which the driver makes static and non-PIE with its
+own startup code (`Driver.freestandingLink`), and a link with the host C
+library, which it makes non-PIE with eager binding (`Driver.hostLink`,
+`CheckImage.dynLinkFlags`). Only a link the user asks to be outside the
+check's scope (`uncheckedReason`: their `-pie`, `-static` or `-z lazy`)
+is not checked: the driver says so on standard error (`uncheckedNote`),
+or, under `-fvcc-require-image-check`, refuses the link (`linkRefusal`).
+This is a temporary deviation from PLAN.md (Testing, item 6), recorded
+in `docs/TRUST.md`.
 -/
 
 open Driver VerifiedCC
@@ -180,6 +182,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if let some e := linkRefusal o then die e
   let units ← IO.mkRef (#[] : Array Compiled)
   let free := o.mode == .link && isFreestanding o && o.inputs.any (·.lang == .c)
+  -- A link with the C library the user asked to be outside the check's
+  -- scope (decided on the user's options, before the driver's own).
+  let unchecked := if free then none else uncheckedReason o
   -- A freestanding link gets the driver's startup object, assembled in a
   -- private directory (shown, not made, under `-###`).
   let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
@@ -196,11 +201,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       (postLink := fun out => do
         let us := (← units.get).toList
         if us.isEmpty then return
-        if free then
+        match unchecked with
+        | some why => IO.eprintln (uncheckedNote out why)
+        | none =>
+          -- The environment's return label: `__vcc_env_ret` (the driver's
+          -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink out
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
-            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag)))))
-        else IO.eprintln (uncheckedNote out))
+            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))))
   finally
     if let some d := startDir then IO.FS.removeDirAll d
 

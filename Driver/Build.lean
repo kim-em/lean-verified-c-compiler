@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.CheckImage
 
 /-!
 # `lean-cc`: planning and running the build steps
@@ -866,10 +867,10 @@ def verifiedRefusal (c : Codegen) (i : Input) : Option String :=
 /-- A link without the C library: `-nostdlib` on the link line. The
 linked-image check reads such an image (static, non-PIE, every byte of it
 from our units and the user's own objects): the driver links it
-statically with its own startup code (`freestandingLink`), and the check
-is mandatory. Any other link of C compiled here links the host C library
-dynamically, outside the check's scope (`docs/TRUST.md`, *The linked-image
-check*). -/
+statically with its own startup code (`freestandingLink`). Any other
+link of C compiled here links the host C library dynamically
+(`hostLink`); the check is mandatory on both, unless the user asks for an
+image outside its scope (`uncheckedReason`). -/
 def isFreestanding (o : Options) : Bool := o.items.contains (.arg "-nostdlib")
 
 /-- The driver's startup code for a freestanding link (a foreign
@@ -902,15 +903,14 @@ def freestandingLink (o : Options) (start : String) : Options :=
 /-- The link arguments the driver adds in front of the user's for any
 other link of C compiled here (a link with the host C library): a non-PIE
 executable, with every dynamic symbol bound at load time (`-z now`, no
-lazy binding) and the relocations kept (`--emit-relocs`). These are the
-executables the image check's extension to dynamically linked glibc
-programs reads (a follow-up; `docs/TRUST.md`, *The linked-image check in
-the driver*), so that once it lands only what the user asks for
-explicitly stays outside its scope: `-pie`, `-static` (static glibc) and
-`-Wl,-z,lazy`. The user's own arguments come later and win. This is the
-one place these flags are set. -/
+lazy binding) and the relocations kept (`--emit-relocs`), the
+executables the linked-image check reads (`CheckImage.dynLinkFlags`,
+the one place these flags are set; docs/design/LINKING.md, *Dynamically
+linked executables*). The user's own arguments come later and win: a
+`-pie`, `-static` or `-z lazy` of theirs is outside the check's scope
+(`uncheckedReason`). -/
 def hostLinkArgs : Array String :=
-  #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+  CheckImage.dynLinkFlags.toArray
 
 /-- The options of a link of C compiled here with the host C library:
 `hostLinkArgs` before the user's link items (as link arguments, not
@@ -918,23 +918,57 @@ inputs). -/
 def hostLink (o : Options) : Options :=
   { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
 
+/-- The `-z` keywords of the user's link items: the operands of the
+driver's `-z KEYWORD`, and those the linker reads from `-Wl,…` and
+`-Xlinker` (`-z KEYWORD` or `-zKEYWORD`). -/
+def zKeywords (items : Array LinkItem) : List String := Id.run do
+  let mut ks : Array String := #[]
+  let mut pending := false
+  for it in items do
+    match it with
+    | .arg a =>
+      if pending then ks := ks.push a; pending := false
+      else if a == "-z" then pending := true
+    | _ => pending := false
+  let ws := (linkerWords items).map (·.1)
+  let rec go : List String → Array String → Array String
+    | "-z" :: k :: rest, acc => go rest (acc.push k)
+    | w :: rest, acc => go rest (if w.startsWith "-z" && w.length > 2 then acc.push (dropS w 2) else acc)
+    | [], acc => acc
+  return (go ws ks).toList
+
+/-- Why a link of C compiled here with the host C library is outside the
+linked-image check's scope, as the user asked for: a position-independent
+executable (`-pie`), a static glibc (`-static`: IFUNC, TLS and IRELATIVE
+relocations the reader refuses) or lazy binding (`-z lazy`). Every other
+such link is checked (docs/TRUST.md, *The linked-image check in the
+driver*). Were one missed, the check itself refuses the image (a PIE is
+`ET_DYN`, lazy binding and a static glibc's relocations are reader
+errors), so the build fails rather than passing unchecked. -/
+def uncheckedReason (o : Options) : Option String :=
+  if o.items.contains (.arg "-pie") then some "-pie links a position-independent executable"
+  else if o.items.contains (.arg "-static") then some "-static links the host C library statically"
+  else if (zKeywords o.items).contains "lazy" then some "-z lazy binds the C library's functions lazily"
+  else none
+
 /-- Why a link of C compiled here cannot go ahead, decided before anything
 runs: `-pie` with a freestanding link (the check reads static non-PIE
 executables), and, under `-fvcc-require-image-check`, a link outside the
-check's scope. -/
+check's scope (`uncheckedReason`). -/
 def linkRefusal (o : Options) : Option String :=
   if o.mode != .link || !o.inputs.any (·.lang == .c) then none
   else if isFreestanding o && o.items.contains (.arg "-pie") then
     some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
   else if o.requireImageCheck && !isFreestanding o then
-    some "lean-cc: -fvcc-require-image-check: this link includes the host C library (linked dynamically), whose image the linked-image check cannot read; link with -nostdlib (and your own foreign objects) for a checked image (docs/DRIVER.md)"
+    (uncheckedReason o).map fun r =>
+      s!"lean-cc: -fvcc-require-image-check: {r}, an image the linked-image check cannot read (docs/DRIVER.md)"
   else none
 
 /-- The note for a link of C compiled here that the linked-image check
-cannot read (`isFreestanding` is false): printed on standard error, so
-that the check is never skipped silently. -/
-def uncheckedNote (out : String) : String :=
-  s!"lean-cc: note: {out}: the linked-image check was not run: the image links the host C library dynamically, outside the check's scope (docs/TRUST.md); -nostdlib links a checked image, -fvcc-require-image-check refuses an unchecked one"
+cannot read (`uncheckedReason` gives `why`): printed on standard error,
+so that the check is never skipped silently. -/
+def uncheckedNote (out why : String) : String :=
+  s!"lean-cc: note: {out}: the linked-image check was not run: {why}, outside the check's scope (docs/TRUST.md); -fvcc-require-image-check refuses such a link"
 
 /-! ## Informational queries -/
 

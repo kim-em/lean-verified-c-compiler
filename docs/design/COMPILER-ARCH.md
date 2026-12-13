@@ -537,13 +537,14 @@ asm library's decoder on our code. `check_initMem` and the code checks
 discharge the parts of `LinkLoaded` that are about the image's bytes;
 what remains (the loader maps the sections as `RawImage.dataByte` says,
 the stack and guard) is in `docs/TRUST.md`. A link with the host C
-library is dynamically linked, which the ELF reader does not read: the
-driver notes on standard error that the check was not run, or refuses
-the link under `-fvcc-require-image-check` (a temporary deviation from
-PLAN.md, *Testing* item 6, recorded in `docs/TRUST.md`; reading dynamic
-non-PIE executables with eager binding is a follow-up lane, and the
-driver already links that way: `-no-pie -Wl,-z,now -Wl,--emit-relocs`,
-`Driver.hostLinkArgs`). The placeholder backend
+library is linked non-PIE with eager binding (`-no-pie -Wl,-z,now
+-Wl,--emit-relocs`, `Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`)
+and checked by the dynamic reader (lane D; the dynamic loader's
+assumptions are in `docs/TRUST.md`). Only the user's `-pie`, `-static`
+or `-z lazy` puts a link outside the check: the driver notes on standard
+error that the check was not run, or refuses the link under
+`-fvcc-require-image-check` (a temporary deviation from PLAN.md,
+*Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend
 (`Skeleton/Backend.lean`) and the hand-built fixture ASTs
 (`Skeleton/Fixture.lean`, `Skeleton/Ast.lean`, `--fixture=`) are removed:
 the fixtures compile from their `.c` sources.

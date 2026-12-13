@@ -304,28 +304,31 @@ slice, docs/COMPLETENESS.md) is reported as a bug of lean-cc, with exit
 status 1. No output file is written for a rejected unit.
 
 **The link and the linked-image check.** A link that includes C
-compiled in the same invocation is checked when the check can read the
-image:
+compiled in the same invocation is checked, and the check must pass,
+otherwise `lean-cc` fails listing every problem:
 
 * with `-nostdlib` (a freestanding link), the driver links a static
   non-PIE executable (`-static -no-pie -Wl,--emit-relocs`) with its own
   startup code first (`Driver.startupAsm`: `_start` calls `main` and
   exits with its result), and runs the linked-image check
-  (`docs/design/LINKING.md`), which must pass: otherwise `lean-cc` fails
-  listing every problem. The user supplies every other foreign function
-  as an object (there is no C library); `-pie` is refused;
+  (`docs/design/LINKING.md`). The user supplies every other foreign
+  function as an object (there is no C library); `-pie` is refused;
 * otherwise the link is gcc's, with the host C library, dynamically
   linked, and the driver puts `-no-pie -Wl,-z,now -Wl,--emit-relocs`
-  (`Driver.hostLinkArgs`) before the user's arguments (so a later `-pie`
-  or `-Wl,-z,lazy` wins): a non-PIE, eagerly bound executable with its
-  relocations, the image the follow-up's reader will check. The check
-  cannot read such an image yet, and the driver says so on
-  standard error (`lean-cc: note: OUT: the linked-image check was not
-  run: …`). `-fvcc-require-image-check` refuses such a link before
-  anything runs, instead of noting it.
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`) before the user's
+  arguments: a non-PIE, eagerly bound executable with its relocations,
+  which the check reads (*Dynamically linked executables* in
+  `docs/design/LINKING.md`; the environment's return label is glibc's
+  `_start`, `CheckImage.envRetFor`).
 
-This is a temporary deviation from PLAN.md (*Testing*, item 6),
-recorded in `docs/TRUST.md`. A link of objects compiled earlier by
+Only a link the user asks to be outside the check's scope is not
+checked (`Driver.uncheckedReason`): their `-pie`, `-static` (a static
+glibc) or `-z lazy` (`-Wl,-z,lazy`, `-Xlinker`, `-z lazy`), which win
+over the driver's flags. The driver says so on standard error
+(`lean-cc: note: OUT: the linked-image check was not run: …`), and
+`-fvcc-require-image-check` refuses such a link before anything runs,
+instead of noting it. This is a temporary deviation from PLAN.md
+(*Testing*, item 6), recorded in `docs/TRUST.md`. A link of objects compiled earlier by
 `lean-cc -c` is not checked (the driver does not know them as ours) and
 gets no note; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it.
 
@@ -414,7 +417,7 @@ then runs it (`execute`), or prints it for `-###`.
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C, `-no-pie -Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`) |
-| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on a freestanding link of C compiled in the invocation, against those units; on a link with the C library, a note instead (above). `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
+| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation (freestanding or with the C library), against those units; a note instead only for a user's `-pie`, `-static` or `-z lazy` link (above). `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
 Every host preprocessing and assembly step gets `-march=x86-64
 -mtune=generic` first, so that the predefined feature macros describe the

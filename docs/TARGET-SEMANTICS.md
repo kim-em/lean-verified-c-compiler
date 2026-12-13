@@ -861,7 +861,11 @@ theorems compare the traces (`Sem.Refines`).
   end of the pending call's return slot, or `top`); an `rsp` of the
   environment's choice with `rsp + 8 ≡ 0 (mod 16)` and `[rsp, rsp + 8)`
   inside the free stack; the return slot holding an address `ra` **in
-  foreign code that is no foreign function's address** (`ForeignRet`);
+  foreign code that is no foreign function's address** (`ForeignRet`;
+  foreign code is the image's foreign `.text` or, in a dynamically
+  linked program, the environment's code outside the image, `EnvCode`:
+  canonical, outside the code range, the guard, the stack and the units'
+  objects, where the shared libraries are; lane D);
   the arguments in the argument registers;
   the direction flag clear; every other register any value. Emit
   `callIn pc (argVals e.sig.args regs) ops` (the entry's address, as
