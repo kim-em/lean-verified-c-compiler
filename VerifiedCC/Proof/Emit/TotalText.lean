@@ -124,41 +124,38 @@ theorem ldImm_ok (A : Reg64) (v : BitVec 64) : ICode R (ldImm A v) := by
 
 theorem movReg_ok (A S : Reg64) : DOk R (movReg A S) := by dir_ok
 
-theorem leaRsp_ok {A : Reg64} {n : Nat} (hn : n < 2 ^ 63) : ICode R (leaRsp A n) := by
+theorem leaRsp_ok {A : Reg64} {n : Nat} : ICode R (leaRsp A n) := by
   unfold leaRsp
   split
   · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min h
-  · simp only [ICode_cons, ICode_nil, and_true]
-    exact ⟨movImm_ok (ofBitVec_ofNat_ne hn), by dir_ok⟩
+  · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
+    exact ⟨ldImm_ok _ _, by dir_ok⟩
 
-theorem ldRsp_ok {A : Reg64} {n : Nat} (hn : n < 2 ^ 63) : ICode R (ldRsp A n) := by
+theorem ldRsp_ok {A : Reg64} {n : Nat} : ICode R (ldRsp A n) := by
   unfold ldRsp
   split
   · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min h
-  · simp only [ICode_cons, ICode_nil, and_true]
-    exact ⟨movImm_ok (ofBitVec_ofNat_ne hn), by dir_ok⟩
+  · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
+    exact ⟨ldImm_ok _ _, by dir_ok⟩
 
-theorem stRsp_ok {A : Reg64} {n : Nat} (hn : n < 2 ^ 63) : ICode R (stRsp n A) := by
+theorem stRsp_ok {A : Reg64} {n : Nat} : ICode R (stRsp n A) := by
   unfold stRsp
   split
   · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min h
-  · simp only [ICode_cons, ICode_nil, and_true]
-    exact ⟨movImm_ok (ofBitVec_ofNat_ne hn), by dir_ok⟩
+  · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
+    exact ⟨ldImm_ok _ _, by dir_ok⟩
 
-theorem rspOff_lt {fr : Frame} (h : fr.size < 2 ^ 63) (o : Nat) : fr.rspOff o < 2 ^ 63 :=
-  Nat.lt_of_le_of_lt (Nat.sub_le _ _) h
-
-theorem ldV_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) (A : Reg64) (v : Mx.VReg) : ICode R (c.ldV A v) := by
+theorem ldV_ok {c : FCtx} (A : Reg64) (v : Mx.VReg) : ICode R (c.ldV A v) := by
   unfold FCtx.ldV
   split
   · simp only [ICode_cons, ICode_nil, and_true]; exact movReg_ok _ _
-  · exact ldRsp_ok (rspOff_lt h _)
+  · exact ldRsp_ok
 
-theorem stV_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) (v : Mx.VReg) (A : Reg64) : ICode R (c.stV v A) := by
+theorem stV_ok {c : FCtx} (v : Mx.VReg) (A : Reg64) : ICode R (c.stV v A) := by
   unfold FCtx.stV
   split
   · simp only [ICode_cons, ICode_nil, and_true]; exact movReg_ok _ _
-  · exact stRsp_ok (rspOff_lt h _)
+  · exact stRsp_ok
 
 theorem zext_ok (w : Bits) (A : Reg64) : ICode R (zext w A) := by
   cases w <;> simp only [zext, ICode_cons, ICode_nil, and_true] <;> dir_ok
@@ -194,53 +191,53 @@ theorem shrink_ok (n : Nat) : ICode R (shrink n) := by
       refine ⟨?_, ih _ (by unfold shrinkMax at *; omega)⟩
       dir_ok; exact ofNat_ne_min (by unfold shrinkMax; omega)
 
-theorem prologue_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) (ps : List (Bits × Mx.VReg)) : ICode R (prologue c ps) := by
+theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) : ICode R (prologue c ps) := by
   simp only [prologue, ICode_append]
-  refine ⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok (rspOff_lt h _)⟩, ICode_flatMap fun x _ => ?_⟩
+  refine ⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩
   simp only [ICode_cons, ICode_append]
-  exact ⟨⟨movReg_ok _ _, zext_ok _ _⟩, stV_ok h _ _⟩
+  exact ⟨⟨movReg_ok _ _, zext_ok _ _⟩, stV_ok _ _⟩
 
-theorem epilogue_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) : ICode R (epilogue c) := by
+theorem epilogue_ok {c : FCtx} : ICode R (epilogue c) := by
   simp only [epilogue, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨ICode_flatMap fun x _ => ldRsp_ok (rspOff_lt h _), shrink_ok _⟩, by dir_ok⟩
+  exact ⟨⟨ICode_flatMap fun x _ => ldRsp_ok, shrink_ok _⟩, by dir_ok⟩
 
 theorem argExt_ok (a : Mx.Arg) (A : Reg64) : ICode R (argExt a A) := by
   unfold argExt
   split <;> first | exact ICode_nil | exact zext_ok _ _ | (simp only [ICode_cons, ICode_nil, and_true]; dir_ok)
 
-theorem argMoves_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) (args : List Mx.Arg) : ICode R (argMoves c args) :=
-  ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok h _ _, argExt_ok _ _⟩
+theorem argMoves_ok {c : FCtx} (args : List Mx.Arg) : ICode R (argMoves c args) :=
+  ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok _ _, argExt_ok _ _⟩
 
-theorem callRet_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) (r : Option (Bits × Mx.VReg)) : ICode R (callRet c r) := by
+theorem callRet_ok {c : FCtx} (r : Option (Bits × Mx.VReg)) : ICode R (callRet c r) := by
   unfold callRet
   split
-  · exact ICode_append.mpr ⟨zext_ok _ _, stV_ok h _ _⟩
+  · exact ICode_append.mpr ⟨zext_ok _ _, stV_ok _ _⟩
   · exact ICode_nil
 
-theorem callIndSeq_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) (f : Mx.VReg) (args : List Mx.Arg)
+theorem callIndSeq_ok {c : FCtx} (f : Mx.VReg) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : ICode R (callIndSeq c f args r) := by
   simp only [callIndSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨⟨argMoves_ok h _, ldV_ok h _ _⟩, by dir_ok⟩, callRet_ok h _⟩
+  exact ⟨⟨⟨argMoves_ok _, ldV_ok _ _⟩, by dir_ok⟩, callRet_ok _⟩
 
-theorem callSeq_ok {c : FCtx} (h : c.fr.size < 2 ^ 63) {l : String} (hl : R l) (args : List Mx.Arg)
+theorem callSeq_ok {c : FCtx} {l : String} (hl : R l) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : ICode R (callSeq c l args r) := by
   simp only [callSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨argMoves_ok h _, by dir_ok; exact hl⟩, callRet_ok h _⟩
+  exact ⟨⟨argMoves_ok _, by dir_ok; exact hl⟩, callRet_ok _⟩
 
-theorem addr_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) {a : Mx.Addr}
+theorem addr_ok {c : SCtx} {a : Mx.Addr}
     (hs : ∀ g ∈ addrSyms a, R (symLabel c.o g)) : ICode R (c.addr a) := by
   unfold SCtx.addr
   simp only [ICode_append]
   refine ⟨⟨?_, ?_⟩, ?_⟩
   · split
-    · exact ldV_ok (c := c.toFCtx) h _ _
-    · exact leaRsp_ok (rspOff_lt h _)
+    · exact ldV_ok (c := c.toFCtx) _ _
+    · exact leaRsp_ok
     · next g hb =>
       simp only [ICode_cons, ICode_nil, and_true]
       dir_ok; exact hs g (by simp [addrSyms, hb])
   · split
     · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
-      exact ⟨ldV_ok (c := c.toFCtx) h _ _, by dir_ok⟩
+      exact ⟨ldV_ok (c := c.toFCtx) _ _, by dir_ok⟩
     · exact ICode_nil
   · split
     · exact ICode_nil
@@ -258,12 +255,12 @@ theorem storeAt_ok (w : Bits) : ICode R (storeAt w) := by
 theorem sextRax_ok (w : Bits) : ICode R (sextRax w) := by
   cases w <;> simp only [sextRax, ICode_cons, ICode_nil, and_true] <;> first | trivial | dir_ok
 
-theorem ldOp_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) (w : Bits) (A : Reg64) {o : Mx.Opnd}
+theorem ldOp_ok {c : SCtx} (w : Bits) (A : Reg64) {o : Mx.Opnd}
     (hs : ∀ g ∈ opndSyms o, R (symLabel c.o g)) : ICode R (c.ldOp w A o) := by
   cases o with
-  | reg v => exact ldV_ok (c := c.toFCtx) h _ _
+  | reg v => exact ldV_ok (c := c.toFCtx) _ _
   | imm v => exact ldImm_ok _ _
-  | mem a => exact ICode_append.mpr ⟨addr_ok h hs, loadAt_ok _ _⟩
+  | mem a => exact ICode_append.mpr ⟨addr_ok hs, loadAt_ok _ _⟩
 
 theorem zextSmall_ok (w : Bits) : ICode R (aluCore.zextSmall w) := by
   cases w <;> simp only [aluCore.zextSmall] <;> first | exact zext_ok _ _ | exact ICode_nil
@@ -287,25 +284,25 @@ theorem shiftCore_ok' (op : Mx.ShiftOp) (w : Bits) : ICode R (shiftCore op w) :=
 theorem cmpCore_ok (w : Bits) : ICode R (cmpCore w) := by
   cases w <;> simp only [cmpCore, kw, ICode_cons, ICode_nil, and_true] <;> dir_ok
 
-theorem instr_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) {i : Mx.Instr}
+theorem instr_ok {c : SCtx} {i : Mx.Instr}
     (hs : ∀ g ∈ instrSyms i, R (symLabel c.o g)) : ICode R (c.instr i) := by
-  have ld := ldV_ok (R := R) (c := c.toFCtx) h
-  have st := stV_ok (R := R) (c := c.toFCtx) h
+  have ld := ldV_ok (R := R) (c := c.toFCtx)
+  have st := stV_ok (R := R) (c := c.toFCtx)
   cases i with
   | mov w d src =>
-    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok h _ _ hs, zext_ok _ _⟩, st _ _⟩
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ hs, zext_ok _ _⟩, st _ _⟩
   | store w a src =>
     simp only [instrSyms, List.mem_append] at hs
-    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok h _ _ (fun g hg => hs g (.inr hg)),
-      addr_ok h (fun g hg => hs g (.inl hg))⟩, storeAt_ok _⟩
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ (fun g hg => hs g (.inr hg)),
+      addr_ok (fun g hg => hs g (.inl hg))⟩, storeAt_ok _⟩
   | movx e w d src =>
-    refine ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok h _ _ hs, ?_⟩, st _ _⟩
+    refine ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ hs, ?_⟩, st _ _⟩
     cases e
     · exact zext_ok _ _
     · exact sextRax_ok _
-  | lea d a => exact ICode_append.mpr ⟨addr_ok h hs, st _ _⟩
+  | lea d a => exact ICode_append.mpr ⟨addr_ok hs, st _ _⟩
   | alu op w d a b =>
-    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok h _ _ hs, ld _ _⟩, aluCore_ok' _ _⟩, st _ _⟩
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ hs, ld _ _⟩, aluCore_ok' _ _⟩, st _ _⟩
   | neg w d a =>
     refine ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ?_⟩, zextSmall_ok _⟩, st _ _⟩
     simp only [ICode_cons, ICode_nil, and_true]; dir_ok
@@ -322,27 +319,27 @@ theorem instr_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) {i : Mx.Instr}
       · exact ICode_nil
       · exact st _ _
   | shift op w d a n =>
-    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok h _ _ hs, ld _ _⟩, shiftCore_ok' _ _⟩, st _ _⟩
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ hs, ld _ _⟩, shiftCore_ok' _ _⟩, st _ _⟩
   | setcc w cc d a b =>
     refine ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr
-      ⟨ldOp_ok h _ _ hs, ld _ _⟩, cmpCore_ok _⟩, ?_⟩, zext_ok _ _⟩, st _ _⟩
+      ⟨ldOp_ok _ _ hs, ld _ _⟩, cmpCore_ok _⟩, ?_⟩, zext_ok _ _⟩, st _ _⟩
     simp only [ICode_cons, ICode_nil, and_true]; dir_ok
-  | call f args ret => exact callSeq_ok (c := c.toFCtx) h (hs f (by simp [instrSyms])) _ _
-  | callInd f args ret => exact callIndSeq_ok (c := c.toFCtx) h _ _ _
+  | call f args ret => exact callSeq_ok (c := c.toFCtx) (hs f (by simp [instrSyms])) _ _
+  | callInd f args ret => exact callIndSeq_ok (c := c.toFCtx) _ _ _
 
 theorem jumpTo_ok {l : String} (hl : R l) : ICode R (jumpTo l) := by
   simp only [jumpTo, ICode_cons, ICode_nil, and_true]
   exact ⟨by dir_ok; exact hl, by dir_ok⟩
 
-theorem edgeMoves_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) (e : Mx.Edge) : ICode R (c.edgeMoves e) := by
+theorem edgeMoves_ok {c : SCtx} (e : Mx.Edge) : ICode R (c.edgeMoves e) := by
   unfold SCtx.edgeMoves Frame.edgeOff
-  exact ICode_append.mpr ⟨ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok (c := c.toFCtx) h _ _,
-      stRsp_ok (rspOff_lt h _)⟩,
-    ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldRsp_ok (rspOff_lt h _), stV_ok (c := c.toFCtx) h _ _⟩⟩
+  exact ICode_append.mpr ⟨ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok (c := c.toFCtx) _ _,
+      stRsp_ok⟩,
+    ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldRsp_ok, stV_ok (c := c.toFCtx) _ _⟩⟩
 
-theorem edge_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) {e : Mx.Edge} (he : R (blockLabel c.o c.fi e.target)) :
+theorem edge_ok {c : SCtx} {e : Mx.Edge} (he : R (blockLabel c.o c.fi e.target)) :
     ICode R (c.edge e) :=
-  ICode_append.mpr ⟨edgeMoves_ok h e, jumpTo_ok he⟩
+  ICode_append.mpr ⟨edgeMoves_ok e, jumpTo_ok he⟩
 
 @[simp] theorem CodeOk_nil : CodeOk R [] := fun _ h => nomatch h
 @[simp] theorem CodeOk_cons {d : Directive} {c : Code} : CodeOk R (d :: c) ↔ DirOk R d ∧ CodeOk R c := by
@@ -351,17 +348,17 @@ theorem edge_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) {e : Mx.Edge} (he : R (block
   simp [CodeOk, or_imp, forall_and]
 
 /-- A terminator's code, and its trampolines. -/
-theorem term_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) (n : Nat) {t : Mx.Term}
+theorem term_ok {c : SCtx} (n : Nat) {t : Mx.Term}
     (hs : ∀ g ∈ termSyms t, R (symLabel c.o g)) (he : ∀ e ∈ t.edges, R (blockLabel c.o c.fi e.target))
     (ht : ∀ k, (.label (trampLabel c.o c.fi k) : Directive) ∈ (c.term n t).2 → R (trampLabel c.o c.fi k)) :
     ICode R (c.term n t).1 ∧ CodeOk R (c.term n t).2 := by
   cases t with
-  | jmp e => exact ⟨edge_ok h (he e (by simp [Mx.Term.edges])), CodeOk_nil⟩
+  | jmp e => exact ⟨edge_ok (he e (by simp [Mx.Term.edges])), CodeOk_nil⟩
   | ret v =>
-    refine ⟨ICode_append.mpr ⟨?_, epilogue_ok (c := c.toFCtx) h⟩, CodeOk_nil⟩
+    refine ⟨ICode_append.mpr ⟨?_, epilogue_ok (c := c.toFCtx)⟩, CodeOk_nil⟩
     cases v
     · exact ICode_nil
-    · exact ldV_ok (c := c.toFCtx) h _ _
+    · exact ldV_ok (c := c.toFCtx) _ _
   | br w cc a b tt ff =>
     have htr : ∀ (e : Mx.Edge) (k : Nat), e ∈ [tt, ff] →
         (∀ d ∈ (if e.args.isEmpty then [] else (.label (trampLabel c.o c.fi k) : Directive) :: c.edge e),
@@ -374,12 +371,12 @@ theorem term_ok {c : SCtx} (h : c.fr.size < 2 ^ 63) (n : Nat) {t : Mx.Term}
       · next hE =>
         simp only [CodeOk_cons]
         refine ⟨ht k (hsub _ (by simp [hE])), trivial, ?_⟩
-        exact (edge_ok h (he e (by simpa [Mx.Term.edges] using hm))).codeOk
+        exact (edge_ok (he e (by simpa [Mx.Term.edges] using hm))).codeOk
     have h1 := htr tt n (by simp) (fun d hd => by simp only [SCtx.term, List.mem_append]; exact .inl hd)
     have h2 := htr ff (n + 1) (by simp) (fun d hd => by simp only [SCtx.term, List.mem_append]; exact .inr hd)
     refine ⟨?_, ?_⟩
     · simp only [SCtx.term, ICode_append, ICode_cons, ICode_nil, and_true]
-      refine ⟨⟨⟨⟨⟨by dir_ok; exact h1.1, by dir_ok; exact h2.1⟩, ldOp_ok h _ _ hs⟩, ldV_ok (c := c.toFCtx) h _ _⟩,
+      refine ⟨⟨⟨⟨⟨by dir_ok; exact h1.1, by dir_ok; exact h2.1⟩, ldOp_ok _ _ hs⟩, ldV_ok (c := c.toFCtx) _ _⟩,
         cmpCore_ok _⟩, by dir_ok, by dir_ok⟩
     · simp only [SCtx.term, CodeOk_append]
       exact ⟨h1.2, h2.2⟩
@@ -422,7 +419,7 @@ theorem emitFunc_eq_text (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
   simp only [List.nil_append]
   rfl
 
-theorem blocksOf_ok {R : String → Prop} {c : SCtx} (h : c.fr.size < 2 ^ 63) :
+theorem blocksOf_ok {R : String → Prop} {c : SCtx} :
     ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
     (∀ lb ∈ bs, ∀ i ∈ lb.2.body, ∀ g ∈ instrSyms i, R (symLabel c.o g)) →
     (∀ lb ∈ bs, ∀ g ∈ termSyms lb.2.term, R (symLabel c.o g)) →
@@ -431,13 +428,13 @@ theorem blocksOf_ok {R : String → Prop} {c : SCtx} (h : c.fr.size < 2 ^ 63) :
     CodeOk R (blocksOf c n bs).1 ∧ CodeOk R (blocksOf c n bs).2
   | _, [], _, _, _, _ => ⟨CodeOk_nil, CodeOk_nil⟩
   | n, (l, b) :: bs, hi, hs, he, ht => by
-    have ih := blocksOf_ok h (n + 2) bs (fun lb hm => hi lb (.tail _ hm)) (fun lb hm => hs lb (.tail _ hm))
+    have ih := blocksOf_ok (c := c) (n + 2) bs (fun lb hm => hi lb (.tail _ hm)) (fun lb hm => hs lb (.tail _ hm))
       (fun lb hm => he lb (.tail _ hm)) (fun l hl => ht l (by simp only [blocksOf, List.mem_append]; exact .inr hl))
-    have ht' := term_ok (R := R) h n (t := b.term) (hs _ (.head _)) (he _ (.head _))
+    have ht' := term_ok (R := R) (c := c) n (t := b.term) (hs _ (.head _)) (he _ (.head _))
       (fun k hk => ht _ (by simp only [blocksOf, List.mem_append]; exact .inl hk))
     simp only [blocksOf, CodeOk_append, CodeOk_cons, CodeOk_nil, and_true]
     refine ⟨⟨⟨⟨trivial, ?_⟩, ht'.1.codeOk⟩, ih.1⟩, ht'.2, ih.2⟩
-    exact (ICode_flatMap fun i hi' => instr_ok h (hi _ (.head _) i hi')).codeOk
+    exact (ICode_flatMap fun i hi' => instr_ok (c := c) (hi _ (.head _) i hi')).codeOk
 
 /-- The names a function's code refers to: labels it defines, and the
 labels of symbols it names. -/
@@ -479,7 +476,7 @@ theorem block_entry {f : Mx.Func} (h : f.Ok) : f.entry ∈ f.blocks.map (·.1) :
 checker accepts or a label, and every name it refers to is a label of
 the function or the label of one of the unit's symbols. -/
 theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assignment}
-    (hf : f ∈ m.funcs) (hok : f.Ok) (hn : NamesOk o m) (hsz : (Frame.ofFunc f a).size < 2 ^ 63) :
+    (hf : f ∈ m.funcs) (hok : f.Ok) (hn : NamesOk o m) :
     CodeOk (FuncRef o m (emitFunc o fi f a)) (emitFunc o fi f a) := by
   generalize hRd : FuncRef o m (emitFunc o fi f a) = R
   have hR : ∀ l, (.label l : Directive) ∈ emitFunc o fi f a → R l :=
@@ -491,15 +488,14 @@ theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assig
     rw [emitFunc_eq_text]
     simp only [List.mem_append]
     exact .inl (.inl (.inr (mem_blocksOf_label (c := emitCtx o fi f a) (n := 0) hl)))
-  have h : (emitCtx o fi f a).fr.size < 2 ^ 63 := hsz
-  have hb := blocksOf_ok (R := R) h 0 f.blocks
+  have hb := blocksOf_ok (R := R) (c := emitCtx o fi f a) 0 f.blocks
     (fun lb hlb i hi g hg => hsym g ((hn.refs f hf lb hlb).1 i hi g hg))
     (fun lb hlb g hg => hsym g ((hn.refs f hf lb hlb).2 g hg))
     (fun lb hlb e he => hblk _ (block_target (hok.edges lb hlb e he)))
     (fun l hl => hR l (by rw [emitFunc_eq_text]; simp only [List.mem_append]; exact .inl (.inr hl)))
   rw [emitFunc_eq_text]
   simp only [CodeOk_append, CodeOk_cons, CodeOk_nil, and_true]
-  exact ⟨⟨⟨⟨⟨trivial, (prologue_ok (c := (emitCtx o fi f a).toFCtx) h _).codeOk⟩,
+  exact ⟨⟨⟨⟨⟨trivial, (prologue_ok (c := (emitCtx o fi f a).toFCtx) _).codeOk⟩,
     (jumpTo_ok (hblk _ (block_entry hok))).codeOk⟩, hb.1⟩, hb.2⟩, trivial⟩
 
 /-! ## Label strings -/
@@ -936,13 +932,13 @@ theorem ICode.labs_nil {R : String → Prop} : ∀ {c : Code}, ICode R c → lab
     | instr i => simp only [labs, List.filterMap_cons]; exact ICode.labs_nil h.2
     | _ => exact h.1.elim
 
-theorem term_labs {c : SCtx} (h : c.fr.size < 2 ^ 63) (n : Nat) (t : Mx.Term) :
+theorem term_labs {c : SCtx} (n : Nat) (t : Mx.Term) :
     ∃ T : List Nat, List.Sublist T [n, n + 1] ∧ labs (c.term n t).2 = T.map (trampLabel c.o c.fi) := by
   cases t with
   | jmp e => exact ⟨[], List.nil_sublist _, rfl⟩
   | ret v => exact ⟨[], List.nil_sublist _, rfl⟩
   | br w cc a b tt ff =>
-    have hE : ∀ e, labs (c.edge e) = [] := fun e => (edge_ok (R := fun _ => True) h trivial).labs_nil
+    have hE : ∀ e, labs (c.edge e) = [] := fun e => (edge_ok (R := fun _ => True) trivial).labs_nil
     simp only [SCtx.term, labs_append]
     cases tt.args.isEmpty <;> cases ff.args.isEmpty <;>
       simp only [ite_true, ite_false, Bool.false_eq_true, labs_label, hE, labs_nil, List.nil_append,
@@ -952,17 +948,17 @@ theorem term_labs {c : SCtx} (h : c.fr.size < 2 ^ 63) (n : Nat) (t : Mx.Term) :
     · exact ⟨[n + 1], (List.Sublist.refl _).cons _, rfl⟩
     · exact ⟨[], List.nil_sublist _, rfl⟩
 
-theorem blocksOf_labs {c : SCtx} (h : c.fr.size < 2 ^ 63) : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
+theorem blocksOf_labs {c : SCtx} : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
     labs (blocksOf c n bs).1 = bs.map (fun lb => blockLabel c.o c.fi lb.1) ∧
     ∃ T : List Nat, List.Sublist T (List.range' n (2 * bs.length)) ∧ labs (blocksOf c n bs).2 = T.map (trampLabel c.o c.fi)
   | n, [] => ⟨rfl, [], List.nil_sublist _, rfl⟩
   | n, (l, b) :: bs => by
-    obtain ⟨ih1, T', hT', ih2⟩ := blocksOf_labs h (n + 2) bs
-    obtain ⟨T, hT, hl⟩ := term_labs h n b.term
+    obtain ⟨ih1, T', hT', ih2⟩ := blocksOf_labs (c := c) (n + 2) bs
+    obtain ⟨T, hT, hl⟩ := term_labs (c := c) n b.term
     have hb : labs (b.body.flatMap c.instr) = [] :=
-      (ICode_flatMap fun i _ => instr_ok (R := fun _ => True) (i := i) h (fun _ _ => trivial)).labs_nil
+      (ICode_flatMap fun i _ => instr_ok (R := fun _ => True) (c := c) (i := i) (fun _ _ => trivial)).labs_nil
     have h1 : labs (c.term n b.term).1 = [] :=
-      (term_ok (R := fun _ => True) h n (fun _ _ => trivial) (fun _ _ => trivial) (fun _ _ => trivial)).1.labs_nil
+      (term_ok (R := fun _ => True) (c := c) n (fun _ _ => trivial) (fun _ _ => trivial) (fun _ _ => trivial)).1.labs_nil
     refine ⟨?_, T ++ T', ?_, ?_⟩
     · simp only [blocksOf, labs_append, hb, h1, ih1, labs_label, List.map_cons, List.append_nil,
         List.cons_append, List.nil_append]
@@ -976,11 +972,10 @@ theorem blocksOf_labs {c : SCtx} (h : c.fr.size < 2 ^ 63) : ∀ (n : Nat) (bs : 
 def fullLoc (fi : Nat) (f : Mx.Func) : List LocalLbl :=
   (f.blocks.map (·.1)).map (.blk fi) ++ (List.range' 0 (2 * f.blocks.length)).map (.tramp fi) ++ [.fin fi]
 
-theorem emitFunc_labs (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) (h : (Frame.ofFunc f a).size < 2 ^ 63) :
+theorem emitFunc_labs (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     ∃ L, List.Sublist L (fullLoc fi f) ∧ labs (emitFunc o fi f a) = symLabel o f.name :: L.map (·.str o) := by
-  have h' : (emitCtx o fi f a).fr.size < 2 ^ 63 := h
-  obtain ⟨hb1, T, hT, hb2⟩ := blocksOf_labs h' 0 f.blocks
-  have hp := (prologue_ok (R := fun _ => True) (c := (emitCtx o fi f a).toFCtx) h' f.params).labs_nil
+  obtain ⟨hb1, T, hT, hb2⟩ := blocksOf_labs (c := emitCtx o fi f a) 0 f.blocks
+  have hp := (prologue_ok (R := fun _ => True) (c := (emitCtx o fi f a).toFCtx) f.params).labs_nil
   have hj := (jumpTo_ok (R := fun _ => True) (l := blockLabel o fi f.entry) trivial).labs_nil
   refine ⟨(f.blocks.map (·.1)).map (.blk fi) ++ T.map (.tramp fi) ++ [.fin fi],
     ((List.Sublist.refl _).append (hT.map _)).append (.refl _), ?_⟩
@@ -1166,7 +1161,7 @@ def uLabels (o : Opts) (m : Mx.Unit) (a : Mx.Func → Assignment) : List String 
     ((m.funcs.zipIdx.map (fun p => symLabel o p.1.name) ++ (uDefined m).map (fun x => symLabel o x.1.name)) ++
       m.funcs.zipIdx.flatMap (fun p => (labs (emitFunc o p.2 p.1 (a p.1))).tail))
 
-theorem emitUnit_labels_perm (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) :
+theorem emitUnit_labels_perm :
     ((labelsOf (emitUnit o m a).asm).map (·.1)).Perm (uLabels o m a) := by
   rw [emitUnit_labels]
   refine (flatMap_cons_perm _ _ _).trans (.append_left _ ?_)
@@ -1178,7 +1173,7 @@ theorem emitUnit_labels_perm (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).si
       (fun p => symLabel o p.1.name :: (labs (emitFunc o p.2 p.1 (a p.1))).tail) := by
     simp only [uText, elabs_flatMap, List.flatMap_map, elabs_ofCode]
     refine flatMap_congr' fun p hp => ?_
-    obtain ⟨L, -, hL⟩ := emitFunc_labs o p.2 p.1 (a p.1) (hfr _ (mem_zipIdx_fst hp))
+    obtain ⟨L, -, hL⟩ := emitFunc_labs o p.2 p.1 (a p.1)
     rw [hL]; rfl
   have hd : ∀ k, elabs (uData o m k) = ((uDefined m).filter (·.2.2 == k)).map (fun x => symLabel o x.1.name) := by
     intro k
@@ -1340,13 +1335,13 @@ theorem glob_ref {g : Lc.Global} (hg : g ∈ m.globals) : g.name ∈ unitRefs o 
 theorem decl_ref {d : Lc.FuncDecl} (hd : d ∈ m.decls) : d.name ∈ unitRefs o m := by
   simp only [unitRefs, List.mem_append, List.mem_map]; exact .inr ⟨d, hd, rfl⟩
 
-theorem tail_labs (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) {p : Mx.Func × Nat}
+theorem tail_labs {p : Mx.Func × Nat}
     (hp : p ∈ m.funcs.zipIdx) : ∃ L, List.Sublist L (fullLoc p.2 p.1) ∧
       (labs (emitFunc o p.2 p.1 (a p.1))).tail = L.map (·.str o) := by
-  obtain ⟨L, hL, he⟩ := emitFunc_labs o p.2 p.1 (a p.1) (hfr _ (mem_zipIdx_fst hp))
+  obtain ⟨L, hL, he⟩ := emitFunc_labs o p.2 p.1 (a p.1)
   exact ⟨L, hL, by rw [he]; rfl⟩
 
-theorem mem_uLabels (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) {l : String}
+theorem mem_uLabels {l : String}
     (h : l ∈ uLabels o m a) :
     (∃ x ∈ uParts o m a, l = startLabel o x.1) ∨
     (∃ p ∈ m.funcs.zipIdx, l = symLabel o p.1.name) ∨
@@ -1357,7 +1352,7 @@ theorem mem_uLabels (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 
   · exact .inl ⟨x, hx, rfl⟩
   · exact .inr (.inl ⟨p, hp, rfl⟩)
   · exact .inr (.inr (.inl ⟨x, hx, rfl⟩))
-  · obtain ⟨L, -, he⟩ := tail_labs hfr hp
+  · obtain ⟨L, -, he⟩ := tail_labs hp
     rw [he] at hl
     obtain ⟨y, -, rfl⟩ := List.mem_map.mp hl
     exact .inr (.inr (.inr ⟨y, rfl⟩))
@@ -1385,15 +1380,15 @@ theorem syms_facts (hn : NamesOk o m) : ∀ l ∈ m.funcs.zipIdx.map (fun p => s
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hl
     exact symLabel_facts hn (glob_ref (uDefined_mem hx).1)
 
-theorem uLabels_nodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m)
-    (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) : (uLabels o m a).Nodup := by
+theorem uLabels_nodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m) :
+    (uLabels o m a).Nodup := by
   have hS := starts_nodup (o := o) (m := m) (a := a)
   have hY := syms_nodup hn
   have hL : (m.funcs.zipIdx.flatMap fun p => (labs (emitFunc o p.2 p.1 (a p.1))).tail).Nodup := by
     have hsub : List.Sublist (m.funcs.zipIdx.flatMap fun p => (labs (emitFunc o p.2 p.1 (a p.1))).tail)
         ((m.funcs.zipIdx.flatMap fun p => fullLoc p.2 p.1).map (·.str o)) := by
       rw [List.map_flatMap]
-      exact sublist_flatMap fun p hp => by obtain ⟨L, hL, he⟩ := tail_labs hfr hp; rw [he]; exact hL.map _
+      exact sublist_flatMap fun p hp => by obtain ⟨L, hL, he⟩ := tail_labs hp; rw [he]; exact hL.map _
     refine hsub.nodup (nodup_map_inj (fun _ _ h => LocalLbl.str_inj o h) ?_)
     exact (nodup_zipIdx_flatMap (fun f i => fullLoc i f) LocalLbl.fi m.funcs 0
       (fun f hf i => fullLoc_nodup i (hok.funcs f hf)) (fun f _ i x hx => fullLoc_fi hx)).1
@@ -1402,7 +1397,7 @@ theorem uLabels_nodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m)
       ∃ y : LocalLbl, l = y.str o := by
     intro l hl
     obtain ⟨p, hp, hl⟩ := List.mem_flatMap.mp hl
-    obtain ⟨L, -, he⟩ := tail_labs hfr hp
+    obtain ⟨L, -, he⟩ := tail_labs hp
     rw [he] at hl
     obtain ⟨y, -, rfl⟩ := List.mem_map.mp hl
     exact ⟨y, rfl⟩
@@ -1415,10 +1410,9 @@ theorem uLabels_nodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m)
     · exact (hYf y hy).ne_start o q.1 he.symm
     · obtain ⟨z, rfl⟩ := hLf y hy; exact start_ne_loc o q.1 z he
 
-theorem emitUnit_labelsNodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m)
-    (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) :
+theorem emitUnit_labelsNodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m) :
     ((labelsOf (emitUnit o m a).asm).map (·.1)).Nodup :=
-  (emitUnit_labels_perm hfr).nodup_iff.mpr (uLabels_nodup hok hn hfr)
+  emitUnit_labels_perm.nodup_iff.mpr (uLabels_nodup hok hn)
 
 theorem not_mem_sectionNames {l : String} (h : ¬ SecLike l) : l ∉ sectionNames (emitUnit o m a).asm := by
   intro hm
@@ -1461,14 +1455,14 @@ theorem mem_startSyms {x : Target.Link.SecKind × List EItem} (hx : x ∈ uParts
   exact .inl (.inr (List.mem_map.mpr ⟨x, hx, rfl⟩))
 
 open LeanX86Asm.Names in
-theorem emitUnit_labelsOk (hn : NamesOk o m) (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) :
+theorem emitUnit_labelsOk (hn : NamesOk o m) :
     ∀ l ∈ (labelsOf (emitUnit o m a).asm).map (·.1), validName l = true ∧
       l ∉ LeanX86Asm.Check.reservedNames ∧
       l ∉ (emitUnit o m a).asm.sections.map (·.name.name) ++ SectionName.standardNames ∧
       (isLocalLabel l = false →
         ∃ s ∈ (emitUnit o m a).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k)) := by
   intro l hl
-  rcases mem_uLabels hfr ((emitUnit_labels_perm hfr).mem_iff.mp hl) with
+  rcases mem_uLabels (emitUnit_labels_perm.mem_iff.mp hl) with
     ⟨x, hx, rfl⟩ | ⟨p, hp, rfl⟩ | ⟨x, hx, rfl⟩ | ⟨y, rfl⟩
   · exact ⟨validName_of_plain (startLabel_plain o x.1), startLabel_not_reserved o x.1,
       not_mem_secNames (start_not_secLike o x.1), fun _ => ⟨_, mem_startSyms hx, rfl, .bytes 0, 0, rfl⟩⟩
@@ -1523,19 +1517,19 @@ theorem unitRef_symbol {g : SymRef} (hg : g ∈ unitRefs o m) :
     exact .inl (.inl ⟨d, hd, rfl⟩)
 
 theorem code_label {f : Mx.Func} {fi : Nat} (hn : NamesOk o m)
-    (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) (hp : (f, fi) ∈ m.funcs.zipIdx) {l : String}
+    (hp : (f, fi) ∈ m.funcs.zipIdx) {l : String}
     (hl : (.label l : Directive) ∈ emitFunc o fi f (a f)) :
     l ∈ (labelsOf (emitUnit o m a).asm).map (·.1) ∧ LeanX86Asm.Names.isPlain l = true ∧
       l ∉ LeanX86Asm.Check.reservedNames := by
   have hl' := mem_labs hl
-  obtain ⟨L, -, he⟩ := emitFunc_labs o fi f (a f) (hfr _ (mem_zipIdx_fst hp))
+  obtain ⟨L, -, he⟩ := emitFunc_labs o fi f (a f)
   rw [he] at hl'
   have hu : l ∈ uLabels o m a := by
     simp only [uLabels, List.mem_append, List.mem_map, List.mem_flatMap]
     cases hl' with
     | head => exact .inr (.inl (.inl ⟨_, hp, rfl⟩))
     | tail _ hm => exact .inr (.inr ⟨_, hp, by rw [he]; exact hm⟩)
-  refine ⟨(emitUnit_labels_perm hfr).mem_iff.mpr hu, ?_⟩
+  refine ⟨emitUnit_labels_perm.mem_iff.mpr hu, ?_⟩
   cases hl' with
   | head =>
     have hf := symLabel_facts hn (func_ref (o := o) (mem_zipIdx_fst hp))
@@ -1546,19 +1540,18 @@ theorem code_label {f : Mx.Func} {fi : Nat} (hn : NamesOk o m)
 
 /-- **The `text` clause**: every directive of a function's code is an item
 the checker accepts. -/
-theorem emitUnit_text (hok : Mx.Unit.Ok m) (hn : NamesOk o m)
-    (hfr : ∀ f ∈ m.funcs, (Frame.ofFunc f (a f)).size < 2 ^ 63) :
+theorem emitUnit_text (hok : Mx.Unit.Ok m) (hn : NamesOk o m) :
     ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (a f),
       ItemOk (emitUnit o m a).asm .text (.kraken d) := by
   intro fi f hp d hd
   have hf := mem_zipIdx_fst hp
-  have hc := emitFunc_ok (fi := fi) hf (hok.funcs f hf) hn (hfr f hf) d hd
+  have hc := emitFunc_ok (fi := fi) hf (hok.funcs f hf) hn d hd
   cases d with
   | instr i =>
     obtain ⟨h1, h2, h3, h4, h5⟩ := hc
     refine ⟨rfl, h1, h2, h3, h4, fun l hl => ?_⟩
     rcases h5 l hl with hl | ⟨g, hg, rfl⟩
-    · obtain ⟨hk, hpl, hr⟩ := code_label hn hfr hp hl
+    · obtain ⟨hk, hpl, hr⟩ := code_label hn hp hl
       exact ⟨hpl, .inl hk, hr⟩
     · have hs := symLabel_facts hn hg
       exact ⟨hs.plain, .inr (unitRef_symbol hg), hs.notReserved⟩
@@ -1731,9 +1724,9 @@ end symbolTable
 /-- **`EmitResidual`, discharged**: on an `Mx.Ok` unit satisfying
 `NamesOk'`, the clauses of `CheckOk` that `NamesOk` alone does not give. -/
 theorem emitResidual {o : Opts} {m : Mx.Unit} (hok : Mx.Unit.Ok m) (hn : NamesOk' o m) : EmitResidual o m where
-  text := emitUnit_text hok hn.toNamesOk hn.frame
-  labelsNodup := emitUnit_labelsNodup hok hn.toNamesOk hn.frame
-  labels := emitUnit_labelsOk hn.toNamesOk hn.frame
+  text := emitUnit_text hok hn.toNamesOk
+  labelsNodup := emitUnit_labelsNodup hok hn.toNamesOk
+  labels := emitUnit_labelsOk hn.toNamesOk
   symbolsNodup := emitUnit_symbolsNodup hn.toNamesOk
   symbols := emitUnit_symbols hn
 

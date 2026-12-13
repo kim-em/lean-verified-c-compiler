@@ -291,22 +291,22 @@ theorem AllI.one {w : Width} (op : Operation w) : AllI [i64 op] := fun d hd => b
 theorem AllI.two {w w' : Width} (op : Operation w) (op' : Operation w') : AllI [i64 op, i64 op'] := fun d hd => by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
 
-theorem allI_ldRsp (R : Reg64) (n : Nat) : AllI (ldRsp R n) := by
-  unfold ldRsp; split
-  · exact AllI.one _
-  · exact AllI.two _ _
-theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
-  unfold stRsp; split
-  · exact AllI.one _
-  · exact AllI.two _ _
-theorem allI_leaRsp (R : Reg64) (n : Nat) : AllI (leaRsp R n) := by
-  unfold leaRsp; split
-  · exact AllI.one _
-  · exact AllI.two _ _
 theorem allI_ldImm (R : Reg64) (v : BitVec 64) : AllI (ldImm R v) := by
   unfold ldImm; split
   · exact AllI.two _ _
   · exact AllI.one _
+theorem allI_ldRsp (R : Reg64) (n : Nat) : AllI (ldRsp R n) := by
+  unfold ldRsp; split
+  · exact AllI.one _
+  · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
+  unfold stRsp; split
+  · exact AllI.one _
+  · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_leaRsp (R : Reg64) (n : Nat) : AllI (leaRsp R n) := by
+  unfold leaRsp; split
+  · exact AllI.one _
+  · exact (allI_ldImm _ _).append (AllI.one _)
 theorem allI_ldV (c : FCtx) (R : Reg64) (v : Mx.VReg) : AllI (c.ldV R v) := by
   unfold FCtx.ldV; split
   · exact AllI.one _

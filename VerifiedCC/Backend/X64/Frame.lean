@@ -99,25 +99,27 @@ def ldImm (R : Reg64) (v : BitVec 64) : Code :=
 /-- `mov R, S`. -/
 def movReg (R S : Reg64) : Directive := i64 (.mov (.reg (r64 R)) (.reg (r64 S)))
 
-/-- `R := rsp + n`. -/
+/-- `R := rsp + n`. A large `n` goes through `R` (`ldImm`, so every `n`
+is printable, `2 ^ 63` included; offsets are taken modulo `2 ^ 64`). -/
 def leaRsp (R : Reg64) (n : Nat) : Code :=
   if fits32 n then [i64 (.lea (r64 R) (atReg .rsp n))]
-  else [movImm R (BitVec.ofNat 64 n), i64 (.add (.reg (r64 R)) (.reg (r64 .rsp)))]
+  else ldImm R (BitVec.ofNat 64 n) ++ [i64 (.add (.reg (r64 R)) (.reg (r64 .rsp)))]
 
-/-- `R := [rsp + n]` (64 bits). A large `n` goes through `R` itself. -/
+/-- `R := [rsp + n]` (64 bits). A large `n` goes through `R` itself
+(`ldImm`). -/
 def ldRsp (R : Reg64) (n : Nat) : Code :=
   if fits32 n then [i64 (.mov (.reg (r64 R)) (.mem (atReg .rsp n)))]
-  else [movImm R (BitVec.ofNat 64 n), i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))]
+  else ldImm R (BitVec.ofNat 64 n) ++ [i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))]
 
 /-- The scratch register for the index of a large store offset. -/
 def storeScratch : Reg64 := .r11
 
 /-- `[rsp + n] := R` (64 bits). A large `n` goes through `r11`
-(`R ≠ r11` at every use). -/
+(`ldImm`; `R ≠ r11` at every use). -/
 def stRsp (n : Nat) (R : Reg64) : Code :=
   if fits32 n then [i64 (.mov (.mem (atReg .rsp n)) (.reg (r64 R)))]
-  else [movImm storeScratch (BitVec.ofNat 64 n),
-        i64 (.mov (.mem (atRegIdx .rsp storeScratch)) (.reg (r64 R)))]
+  else ldImm storeScratch (BitVec.ofNat 64 n) ++
+        [i64 (.mov (.mem (atRegIdx .rsp storeScratch)) (.reg (r64 R)))]
 
 /-- Round `n` up to a multiple of `a` (`a > 0`). -/
 def roundUp (n a : Nat) : Nat := (n + a - 1) / a * a

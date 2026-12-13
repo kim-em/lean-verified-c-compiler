@@ -90,6 +90,22 @@ theorem Spans.tail {pc : Int64} {d : Directive} {cs : Code} (h : Spans I pc (siz
 
 /-! ### Frame accesses through `rsp` -/
 
+/-- `ldImm R v` followed by `cs`: `cs` runs with `v` in `R`. -/
+theorem SeqWp.ldImm_append {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {v : BitVec 64}
+    {cs : Code} (hS : Spans I pc (sized (ldImm R v ++ cs)))
+    (h : ∀ pc', Spans I pc' (sized cs) → SeqWp I F Q pc' (sized cs) { s with regs := s.regs.set64 R v }) :
+    SeqWp I F Q pc (sized (ldImm R v ++ cs)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  unfold ldImm at hS ⊢
+  by_cases hv : v = immSpecial
+  · simp only [hv, ite_true, List.cons_append, List.nil_append] at hS ⊢
+    refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
+    refine SeqWp.head (wp_not64 hS.tail.head ⟨rfl, ?_⟩)
+    have := h _ hS.tail.tail
+    simpa only [get64_set64_same, set64_set64, BitVec.not_not, hv] using this
+  · simp only [hv, ite_false, List.cons_append, List.nil_append] at hS ⊢
+    exact SeqWp.head (wp_imm hS.head ⟨rfl, h _ hS.tail⟩)
+
 /-- `R := [rsp + n]`. -/
 theorem seq_ldRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {n : Nat}
     {bs : List (BitVec 8)} (hS : Spans I pc (sized (ldRsp R n))) (hR : R ≠ .rsp)
@@ -108,8 +124,8 @@ theorem seq_ldRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R :
     rw [ofInt_natCast64, hA]; exact hr
   · rename_i hf
     simp only [hf, ite_false, Bool.false_eq_true] at hS
-    refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
-    refine SeqWp.one (wp_ld64 (bs := bs) hS.tail.head (eaddr_atRegIdx _ _ _ _) ?_ ⟨rfl, ?_⟩)
+    refine SeqWp.ldImm_append hS fun _ hS' => ?_
+    refine SeqWp.one (wp_ld64 (bs := bs) hS'.head (eaddr_atRegIdx _ _ _ _) ?_ ⟨rfl, ?_⟩)
     · simp only [get64_set64_same, get64_set64_other _ (Ne.symm hR)]
       rw [hA]; exact hr
     · exact SeqWp.nil (by simpa [set64_set64] using hQ)
@@ -141,14 +157,14 @@ theorem seq_stRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R :
   · rename_i hf
     simp only [hf, ite_false, Bool.false_eq_true] at hS
     simp only [storeScratch] at hS ⊢
-    refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
+    refine SeqWp.ldImm_append hS fun _ hS' => ?_
     have hrsp : (s.regs.set64 .r11 (BitVec.ofNat 64 n)).get64 .rsp = s.regs.get64 .rsp :=
       get64_set64_other _ (by decide) _
     have h11 : (s.regs.set64 .r11 (BitVec.ofNat 64 n)).get64 .r11 = BitVec.ofNat 64 n :=
       get64_set64_same _ _ _
     have hRv : (s.regs.set64 .r11 (BitVec.ofNat 64 n)).get64 R = s.regs.get64 R :=
       get64_set64_other _ hR _
-    refine SeqWp.one (wp_st (w := .W64) (old := old) hS.tail.head (eaddr_atRegIdx _ _ _ _) ?_ ?_ ⟨rfl, ?_⟩)
+    refine SeqWp.one (wp_st (w := .W64) (old := old) hS'.head (eaddr_atRegIdx _ _ _ _) ?_ ?_ ⟨rfl, ?_⟩)
     · simp only [hrsp, h11, hA]; exact hr
     · simp only [hrsp, h11, hA]; exact hW
     · refine SeqWp.nil ?_
@@ -168,8 +184,8 @@ theorem seq_leaRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R 
     rw [ofInt_natCast64]; exact hQ s.status
   · rename_i hf
     simp only [hf, ite_false, Bool.false_eq_true] at hS
-    refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
-    refine SeqWp.one (wp_add64 hS.tail.head fun st => ⟨rfl, ?_⟩)
+    refine SeqWp.ldImm_append hS fun _ hS' => ?_
+    refine SeqWp.one (wp_add64 hS'.head fun st => ⟨rfl, ?_⟩)
     simp only [get64_set64_same, get64_set64_other _ (Ne.symm hR), set64_set64]
     rw [BitVec.add_comm]; exact hQ st
 

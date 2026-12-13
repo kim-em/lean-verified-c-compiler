@@ -3669,6 +3669,24 @@ MUTATIONS += [
 ]
 
 
+# --- Lane T: large frame offsets go through `ldImm`, so `2 ^ 63` (which the
+#     asm library cannot print) is emitted as `mov; not` (Backend/X64/Frame.lean) ---
+FRAME = "VerifiedCC/Backend/X64/Frame.lean"
+MUTATIONS += [
+    dict(id="frame-ldrsp-movimm",
+         what="ldRsp: a large offset is loaded by one movImm (2^63 unprintable)",
+         file=FRAME,
+         hunks=[("  else ldImm R (BitVec.ofNat 64 n) ++ [i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))]",
+                 "  else [movImm R (BitVec.ofNat 64 n), i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))]")],
+         test=(EMIT_TESTS, "large_offsets_printable")),
+    dict(id="frame-strsp-movimm",
+         what="stRsp: a large offset is loaded by one movImm (2^63 unprintable)",
+         file=FRAME,
+         hunks=[("  else ldImm storeScratch (BitVec.ofNat 64 n) ++\n",
+                 "  else [movImm storeScratch (BitVec.ofNat 64 n)] ++\n")],
+         test=(EMIT_TESTS, "large_offsets_sweep")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):
