@@ -177,7 +177,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
       ({ foreign := false, kind := globalKind g items, base, dirs := A ++ ⟨.label (symLabel (optsOf os u) g.name), 0⟩ :: (G ++ C) } : Link.Piece) ∈ L.pieces ∧
       (∀ d ∈ G, NoLabel d) ∧ g.size ≤ sizeOf G ∧ sizeOf A % 2 ^ Nat.log2 g.align = 0 := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
-  obtain ⟨s, hs, hk, pre, post, pad, hpad, hd⟩ := section_of_global (optsOf os u) un spillAll hg hi
+  obtain ⟨s, hs, hk, -, pre, post, pad, hd, hpad⟩ := section_of_global (optsOf os u) un spillAll hg hi
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj

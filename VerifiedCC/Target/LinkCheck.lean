@@ -151,6 +151,9 @@ inductive ImageError where
   /-- A symbol of the model is missing from the image's symbol table, or
   has another address, size, type or binding. -/
   | symbol (name : String)
+  /-- One of our units' sections is placed at `base`, not a multiple of
+  its alignment. -/
+  | misaligned (base : Nat)
   deriving DecidableEq, Repr
 
 variable (L : Linked) (R : RawImage)
@@ -269,6 +272,16 @@ image `R` and the linked program `L`; `[]` when the image is the one the
 theorem talks about (see the module documentation). -/
 def check : List ImageError :=
   sectionErrors L R ++ pieceErrors L R ++ contentErrors L R ++ symErrors L R
+
+/-- **The sections' alignment** (integration round 3): each of our units'
+sections, given as its alignment and the base the image places it at
+(`Backend.X64.Obj.placements`, from the driver's bases, which it reads
+from the produced image), is placed at a multiple of its alignment. The
+statements' `LinkedFrom` premise asks it (`Main.basesAligned_of_alignErrors`):
+our objects are aligned relative to their section's start, and the linker
+honours the section's `sh_addralign`, which this checks on real images. -/
+def alignErrors (placed : List (Nat × Nat)) : List ImageError :=
+  placed.filterMap fun (al, base) => if base % al == 0 then none else some (.misaligned base)
 
 /-! ## What a passing check establishes -/
 

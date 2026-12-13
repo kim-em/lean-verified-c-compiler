@@ -140,7 +140,7 @@ theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
       rw [htext]; simp [EItem.ofCode]]
     rw [lower_ofCode]
     simp [sized, dirSize]
-  refine ⟨{ kind := .text, start := startLabel o .text, dirs := (EItem.lower 0 (.dir (.label (startLabel o .text)) :: text)).2 },
+  refine ⟨{ kind := .text, start := startLabel o .text, dirs := (EItem.lower 0 (.dir (.label (startLabel o .text)) :: text)).2, align := secAlign u .text },
     ?_, rfl, rfl, _, _, hdirs⟩
   simp only [emitUnit, List.mem_map, List.mem_filter]
   refine ⟨(.text, EItem.lower 0 (.dir (.label (startLabel o .text)) :: text)), ⟨(.text, text), ⟨?_, ?_⟩, rfl⟩, rfl⟩

@@ -620,6 +620,24 @@ read from its start label, *The linked-image check* below). Tests:
 `Proof/Emit/Tests.lean` (a short list drops a section); mutation
 `main-e6-bases-per-section` (killed in `Chain.refines`).
 
+**Aligned sections** (integration round 3). Emission aligns each object
+relative to its section's start (`.align`, `emitGlobal`) and records the
+section's alignment, the largest of its objects' (`ObjSection.align`,
+`secAlign`; every defined object's alignment is a power of two,
+`unitChecks`' `globalAlignOk`). `LinkedFrom` therefore also asks each
+section's base to be a multiple of its alignment (`base % s.align = 0`):
+the linker places an input section at a multiple of its `sh_addralign`,
+which the assembler sets from the section's `.align` directives. The
+premise is checked on real images: the driver reads the bases from the
+produced image and the linked-image check rejects a misaligned one
+(`LinkCheck.alignErrors` of `Obj.placements objs bases`;
+`Main.basesAligned_of_alignErrors`). With it our defined objects are
+aligned in the linked program (`Proof.Emit.linked_global_aligned`).
+Tests: LinkTests `misaligned_section_rejected`, Proof/Emit/Tests
+`secAlign_cases`, `global_align_cases`; mutations `main-bases-aligned`,
+`linkcheck-align-unchecked`, `emit-secalign-one`,
+`emit-global-align-unchecked`.
+
 **Resolution** (`link cs envRet`). Every name has at most one strong
 definition (`multiplyDefined`); a reference binds to the strong one, else
 the first weak one in link order (`winner`); every name one of our units
@@ -722,7 +740,9 @@ every instruction of our units the asm library's encoding (near or short
 branches), of the layout's size, with no GOT/PLT/TLS relocation, resolved
 against the model without overflow, equal to the image's bytes; our data
 bytes (words resolved, in range) and zero `.bss`; every model symbol at
-its label's address in the image's symbol table. A passing check gives
+its label's address in the image's symbol table. Separately,
+`alignErrors` checks that each of our sections is placed at a multiple of
+its alignment (the `LinkedFrom` premise, *Aligned sections* above). A passing check gives
 `InitMem L R.dataByte` (`check_initMem`) and an unmapped code range
 (`check_code_unmapped`). Trusted: that the loader maps the image's
 allocated non-executable sections as `RawImage.dataByte` says. Tests:

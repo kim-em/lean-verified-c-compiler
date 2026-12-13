@@ -35,6 +35,11 @@ structure ObjSection where
   driver finds the section's placement through it). -/
   start : String
   dirs : List Link.SDir
+  /-- The section's alignment (`secAlign`): every object of the section is
+  aligned to its alignment relative to the section's start, so the
+  section must be placed at a multiple of this (`sh_addralign`; the
+  statements' `BasesCover` premise). -/
+  align : Nat := 1
 
 structure Obj where
   /-- The assembly program the asm library prints. -/
@@ -59,5 +64,10 @@ def Obj.component (o : Obj) (bases : List Nat) : Link.Component where
   pieces := (o.sections.zip bases).map fun (s, b) =>
     { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
   defs := o.defs
+
+/-- The placements of the objects' sections at `bases`: each section's
+alignment with its base (`LinkCheck.alignErrors` checks them). -/
+def Obj.placements (objs : List Obj) (bases : List (List Nat)) : List (Nat × Nat) :=
+  (objs.zip bases).flatMap fun (o, b) => (o.sections.zip b).map fun (s, base) => (s.align, base)
 
 end VerifiedCC.Backend.X64

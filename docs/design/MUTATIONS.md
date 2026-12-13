@@ -1424,3 +1424,23 @@ The loader assumption's stack alignment (`X64.Loaded.stackAlign`,
 |---|---|---|---|---|
 | `loaded-top-align8` | Target/X64 | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
 | `loaded-lo-align8` | Target/X64 | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
+### Integration round 3: the sections' alignment
+
+Emission records each section's alignment (`secAlign`, the largest
+`2 ^ Nat.log2 g.align` of the objects it defines there, in
+`ObjSection.align`), and `unitChecks` asks every defined object's
+alignment to be a positive power of two (`globalAlignOk`), so that a
+section placed at a multiple of its alignment aligns its objects
+(`Proof/Emit/SecAlign.lean`, `linked_global_aligned`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-secalign-one` | Backend/X64/Emit | secAlign: every section has alignment 1 | Proof/Emit/Tests `secAlign_cases` | not measured |
+| `emit-global-align-unchecked` | Backend/X64/Emit | globalAlignOk: a defined object of any alignment passes | Proof/Emit/Tests `global_align_cases` | not measured |
+
+### Integration round 3: aligned sections in the link premise
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `main-bases-aligned` | Main/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `Chain.refines` | not measured |
+| `linkcheck-align-unchecked` | Target/LinkCheck | alignErrors: a misaligned section passes | Target/LinkTests `misaligned_section_rejected` | not measured |

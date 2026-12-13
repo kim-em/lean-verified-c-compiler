@@ -697,5 +697,13 @@ the program's segments and the stack are apart). -/
 theorem onStack_not_loaded (s₀ : MachineState) : ¬ LinkLoaded onStackL ldSt s₀ := fun h => by
   have := h.pieces _ (List.mem_cons_self ..)
   revert this; decide
+/-! ### The sections' alignment (integration round 3) -/
+
+/-- **A section placed off its alignment is rejected**: a 16-aligned
+section at `0x1008` fails `alignErrors`; at `0x1010`, with a section of
+alignment 1 anywhere, it passes. -/
+theorem misaligned_section_rejected :
+    alignErrors [(16, 0x1008)] = [.misaligned 0x1008] ∧ alignErrors [(16, 0x1010), (1, 0x2003)] = [] := by
+  decide
 
 end VerifiedCC.Target.LinkTests
