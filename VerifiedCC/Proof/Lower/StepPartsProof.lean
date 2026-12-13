@@ -1,0 +1,70 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprIte
+import VerifiedCC.Proof.Lower.ExprPtrConv
+import VerifiedCC.Proof.Lower.ExprInit
+import VerifiedCC.Proof.Lower.ExprRet
+import VerifiedCC.Proof.Lower.ExprStuck
+
+/-!
+# The parts of the expression-step theorem
+
+`stepParts : StepParts`. The full-expression step once the expression's
+code has run (`done_step`) is split by what is done with the value
+(`FullR`): an expression statement (`done_discard`), a condition
+(`done_cond`), `return` (`fullRet_step`), an initialiser (`done_init`);
+`do` and `for` conditions and the step of a `for` are not typed in the
+first slice. The other parts are `dec_step`, `ready_step`, `cond_heads`,
+`ptrConv_heads` and the stuck lemmas of `ExprStuck.lean`.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+/-- **The expression's lowered code has run.** -/
+theorem done_step (hS : Setting ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
+    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e c k a stk m)) (_hnc : NotCall S)
+    (hns : NoStutter S K) (hmr : MR X.E (a'.ctx us) a'.temps m e n [] r n')
+    (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
+  have hf₀ := hf
+  generalize hT : (cfg S K).1 = tl at hf
+  generalize hB : (cfg S K).2 = B at hf
+  cases hf with
+  | discard hk => subst hT hB; exact done_discard hS hx hinv hmr hk
+  | ite => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
+  | whileCond => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
+  | doCond => exact (typedC_doCond hinv).elim
+  | forCond => exact (typedC_forCond hinv).elim
+  | forStep => exact (typedC_forStep hinv).elim
+  | ret => exact .inl (fullRet_step hS hx hinv hns hmr hf₀ hst)
+  | init hb hst' hal ho his hk hsl => exact done_init hS hx hinv hmr hb hst' hal ho his hk hsl rfl hT hB
+
+/-- **The parts of the expression-step theorem.** -/
+theorem stepParts : StepParts where
+  done := fun hS => fun hx hinv hnc hns hmr hf hst => done_step hS hx hinv hnc hns hmr hf hst
+  dec := fun _ => fun hx hinv _ hns he ht hd hst => by
+    subst he; exact .inl (dec_step hx hinv hns ht hd hst)
+  ready := fun _ => fun hx hinv _ hns he hr hc hcond hf hst => by
+    subst he; exact .inl (ready_step hx hinv hns hr hc hcond hf hst)
+  cond := cond_heads
+  ptrConv := ptrConv_heads
+  loadStuck := step_load_stuck
+  unaryStuck := by
+    intro L a G ρ m op ak e ty k w s v n₁ hn hka hk h
+    cases op <;> exact step_unary_stuck hn hka hk h
+  cmpIntStuck := step_cmpInt_stuck
+  cmpPtrStuck := step_cmpPtr_stuck
+  intToPtrStuck := step_intToPtr_stuck
+  assignStuck := step_assign_stuck
+
+end VerifiedCC.Proof.Lower
