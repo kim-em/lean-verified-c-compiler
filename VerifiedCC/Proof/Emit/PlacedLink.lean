@@ -969,4 +969,30 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
       have : p.base ≤ p.hi := Nat.le_add_right _ _
       omega
 
+/-! ## `Placed` -/
+
+/-- **`Placed`** for the link's placement. -/
+theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L) :
+    Placed (ctxOf os ms objs L st F (placementOf L os ms)) where
+  good := exeGood hld.link hg
+  func u un fi f hu hf :=
+    placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hg.cover hu hf)) hu hf
+  plain := placedPlain he hl hb hL hld hg
+  kinds u un fi f hu hf m c hc := by
+    rw [sized_getElem?] at hc
+    obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp hc
+    rcases ilCode_emitFunc _ fi f _ d (List.mem_of_getElem? hd) with ⟨i, rfl⟩ | ⟨l, rfl⟩
+    · exact .inl ⟨i, rfl⟩
+    · exact .inr rfl
+  body u un fi f l b k hu hf hb' := placed_body k hu hf hb'
+  cont u un fi f l b k i hu hf hb' hi := placed_cont hu hf hb' hi
+  stackRW := stackRW_of hld.link
+  topLe := Nat.le_of_lt hld.link.loaded.top
+  sym := sym_of (s₀ := s₀) he hl
+
 end VerifiedCC.Proof.Emit
