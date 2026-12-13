@@ -187,6 +187,100 @@ theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAb
   | ptr => rfl
   | funPtr => rfl
 
+theorem c_toAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} {v : Int} (hs : C.scalarSize T (.int k) = some n)
+    (hN : N = 8 * n) : C.ToAbi T m (.int k) (.int v) m (.mk N (BitVec.ofInt N v)) := by
+  subst hN; exact .int hs
+
+theorem lc_toAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} {v : Int} (hN : N = w.n) :
+    Cfg.ToAbi m (.int w s) (.int v) m (.mk N (BitVec.ofInt N v)) := by
+  subst hN; exact .int
+
+/-- A value `Lc` passes to the ABI at the lowered type, C passes at the C
+type, the same way. -/
+theorem toAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {v a}
+    (h : Cfg.ToAbi m t v m' a) : C.ToAbi T m c v m' a := by
+  obtain ⟨hs, -⟩ := ht
+  cases h with
+  | @int w s x =>
+    cases c with
+    | int k =>
+      obtain ⟨-, hsz, hw, -⟩ := styOf_int hs
+      exact c_toAbi_int hsz hw
+    | pointer q => cases hs
+    | _ => simp [styOf?] at hs
+  | ptr h1 h2 =>
+    obtain ⟨q, rfl⟩ := styOf_ptr hs
+    exact .ptr h1 h2
+
+theorem toAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {v a}
+    (h : C.ToAbi T m c v m' a) : Cfg.ToAbi m t v m' a := by
+  obtain ⟨hs, -⟩ := ht
+  cases h with
+  | @int k x n hsz =>
+    cases t with
+    | int w s =>
+      obtain ⟨-, hsz', hw, -⟩ := styOf_int hs
+      rw [hsz] at hsz'; cases hsz'
+      exact lc_toAbi_int hw.symm
+    | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
+  | ptr h1 h2 =>
+    cases t with
+    | ptr => exact .ptr h1 h2
+    | int => simp [styOf?] at hs
+
+theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) :
+    C.abiWidth Target.x86_64_linux c = some (Cfg.abiBits t) := by
+  obtain ⟨hs, -⟩ := ht
+  cases t with
+  | int w s =>
+    cases c with
+    | int k =>
+      obtain ⟨-, hsz, hw, -⟩ := styOf_int hs
+      simp [C.abiWidth, hsz, Cfg.abiBits, hw]
+    | pointer => cases hs
+    | _ => simp [styOf?] at hs
+  | ptr =>
+    obtain ⟨q, rfl⟩ := styOf_ptr hs
+    rfl
+
+theorem c_toAbiRet_missing {L : C.Linked} {m : C.Mem} {t : CType} {w N : Nat} (a : BitVec N) (hv : C.isVoid t = false)
+    (hw : C.abiWidth L.target t = some w) (hN : N = w) : C.ToAbiRet L m t .void m (some (.mk N a)) := by
+  subst hN; exact .missing hv hw
+
+theorem lc_toAbiRet_missing {m : C.Mem} {t : Sty} {N : Nat} (a : BitVec N) (hN : N = Cfg.abiBits t) :
+    Cfg.ToAbiRet m (some t) .void m (some (.mk N a)) := by
+  subst hN; exact .missing
+
+theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+    {v r} (h : Cfg.ToAbiRet m rt' v m' r) : C.ToAbiRet (srcL ps) m rt.ty v m' r := by
+  obtain ⟨t₀, q, wr⟩ := rt
+  rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
+  · simp only [QualType.ty] at h1 ⊢; subst h1; cases h; exact .void
+  · cases h with
+    | val h => exact .val (toAbi_lc ht h)
+    | missing =>
+      rename_i a
+      have hv : C.isVoid t₀ = false := by
+        cases t₀ <;> first | rfl | (simp [AbiTyR, styOf?, QualType.ty] at ht)
+      exact c_toAbiRet_missing a hv (abiWidth_of ht) rfl
+
+theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+    {v r} (h : C.ToAbiRet (srcL ps) m rt.ty v m' r) : Cfg.ToAbiRet m rt' v m' r := by
+  obtain ⟨t₀, q, wr⟩ := rt
+  rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
+  · simp only [QualType.ty] at h1 h; subst h1
+    cases h with
+    | void => exact .void
+    | val h => cases h
+    | missing hv => cases hv
+  · cases h with
+    | void => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | val h => exact .val (toAbi_c ht h)
+    | missing hv hw =>
+      rename_i a
+      rw [abiWidth_of ht] at hw; cases hw
+      exact lc_toAbiRet_missing a rfl
+
 /-! ### Frames -/
 
 /-- What the overall relation needs of the expression match: a full

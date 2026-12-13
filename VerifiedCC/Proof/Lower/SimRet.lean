@@ -1,0 +1,179 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimEnv
+
+/-!
+# Step lemmas: returns
+
+The steps of `Lc` from a returning activation (`Lc.State.ret`), against
+the C semantics' steps, in the terms of the overall relation
+(`Rel.lean`):
+
+* `retInternal_step`: into a caller of the units. The blocks the two
+  activations free are the same (`MS.ret`). `Lc` asks only that the
+  value is not indeterminate; C asks more (`C.Passable`: a pointer to a
+  live object), and is undefined otherwise (`C.Step.retIndetUB`). The
+  value fills the caller's hole; how the suspended expression then
+  matches is the expression match's (`ResumesInt`, a hypothesis on
+  `EMatch`, as `ResumesExt` is for external calls).
+* `retIndetUB_step`: an indeterminate value is not `Passable` either.
+* `retOut_step`, `retOutUB_step`: to the environment; C passes the value
+  at the function's C result type as `Lc` passes it at the lowered one
+  (`toAbiRet_lc`, `toAbiRet_c`), when the two types are related
+  (`RetsOK`: the first slice has no function returning a function
+  pointer; a hypothesis here).
+
+`ret_step` collects them.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+/-! ### Live objects keep positive sizes -/
+
+theorem objPos_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, ObjPos m → ObjPos (m.freeAll bs)
+  | [], _, hp => hp
+  | b :: bs, m, hp => by
+    simp only [C.Mem.freeAll]
+    split
+    · exact objPos_freeAll bs (objPos_free hp)
+    · exact objPos_freeAll bs hp
+
+theorem objPos_toAbi {T : Target} {m m' : C.Mem} {t v a} (h : C.ToAbi T m t v m' a) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | int => exact hp
+  | ptr _ h => exact objPos_ptrToInt h hp
+
+theorem objPos_toAbiRet {L : C.Linked} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L m t v m' r) (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h with
+  | void => exact hp
+  | val h => exact objPos_toAbi h hp
+  | missing => exact hp
+
+/-! ### Hypotheses -/
+
+/-- The C result type of every definition of the units lowers to its
+lowering's (a fact of the first slice, which has no function returning
+a function pointer). -/
+def RetsOK (ps : List Program) : Prop :=
+  ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body = .ok fn →
+    RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
+
+/-- What the overall relation needs of the expression match at the
+return of an internal call: a suspended expression, its hole filled
+with a value that is not indeterminate (C may pass it, `C.Passable`),
+matches the code still to run with that value in the call's
+destination. -/
+def ResumesInt (EM : EMatch) : Prop :=
+  ∀ X e c a dst code a' fp e' v m, EM.susp X e c a dst code a' →
+    C.Plug e (.hole fp) (.val v fp.settle) e' → ¬ v.Indet → EM.cur X e' c a m code (a'.setDst dst v)
+
+theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
+  cases v <;> simp_all [C.Passable, C.Val.Indet]
+
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List Spike.BlockId) :
+    (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extDefs ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
+  have h := hm.eq_withExt
+  have h₁ : mC.freeAll bs = (mL.freeAll bs).withExt mC.extDefs := by
+    conv => lhs; rw [h]
+    rw [freeAll_ext]
+  exact ⟨h₁, by rw [h₁]; exact memEq_withExt _ _⟩
+
+theorem ret_objPos {v k a stk} {m : C.Mem} (hinv : Inv ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
+
+/-- A suspended frame of the progress invariant has its call hole. -/
+theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
+    (h : Progress.MemOK L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+  obtain ⟨-, -, hf⟩ := h
+  obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
+  exact hole_plug e (by omega)
+
+/-! ### The steps -/
+
+/-- **Returning into a caller of the units.** -/
+theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
+    {i v k a stk m K a' dst K' a'' stk' m'}
+    (hms : MS EM ps us i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
+    (hinv : Inv ps (.ret v k a stk m)) :
+    Matched EM ps us E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
+  cases hms with
+  | ret hA hk hs hm =>
+    obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, code, L, B, hA', hX, hsusp, hk', hK⟩, hs₀⟩ := hs.internal
+    by_cases hp : C.Passable m v
+    · obtain ⟨fp, hplug⟩ := internal_hole hinv.1
+      obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
+      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
+      have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
+      refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX
+        (hres X e c a₀ dst code a'' fp e' v _ hsusp hpl (passable_not_indet hp)) hk' ?_ (Nat.le_refl _) hs₀ hfm, ?_⟩)⟩
+      · simp [cfg, flatS, hK]
+      · exact Inv.step hU hst hinv fun m₃ h₃ => by
+          cases h₃; exact objPos_freeAll _ (ret_objPos hinv)
+    · exact ⟨_, .retIndetUB hp, .inl rfl⟩
+
+/-- Returning an indeterminate value into the units. -/
+theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
+    (hms : MS EM ps us i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m)) (hv : v.Indet) :
+    Matched EM ps us E log (.ret v k a stk m) none .wrong := by
+  cases hms with
+  | ret _ _ hs _ =>
+    obtain ⟨e, c, k', a₀, stk₀, rfl, -, -⟩ := hs.internal
+    refine ⟨_, .retIndetUB ?_, .inl rfl⟩
+    cases v <;> simp_all [C.Passable, C.Val.Indet]
+
+/-- **Returning to the environment.** -/
+theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a stk m K a' stk' m' m₁ r m₃}
+    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
+    (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
+    (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃) :
+    Matched EM ps us E log (.ret v k a stk m) (some (.retOut r)) (.wait (Lc.recordEv stk' (.retOut r)) m₃) := by
+  cases hms with
+  | ret hA hk hs hm =>
+    have hrt := hR _ _ _ _ _ hA.prog hA.fn
+    have hr' : C.ToAbiRet (srcL ps) m a.fn.type.ret.ty v (m₁.withExt m.extDefs) r := by
+      rw [hm.eq_withExt]; exact toAbiRet_lc hrt (hr.ext _)
+    have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
+      rw [hk, ← freeAll_ext]; exact hx.ext _
+    have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
+    refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (memEq_withExt _ _), ?_⟩)⟩
+    exact Inv.step hU hst hinv fun m₄ h₄ => by
+      cases h₄
+      exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
+
+/-- A value C cannot pass to the environment: `Lc` cannot either. -/
+theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
+    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m))
+    (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
+    (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
+    Matched EM ps us E log (.ret v k a stk m) none .wrong := by
+  cases hms with
+  | ret hA hk hs hm =>
+    have hrt := hR _ _ _ _ _ hA.prog hA.fn
+    refine ⟨_, .retOutUB (hs.notInternal hn) ?_, .inl rfl⟩
+    rintro ⟨m₁, r, h⟩
+    have := (toAbiRet_c hrt h).ext m'.extDefs
+    rw [hm] at this
+    exact hno ⟨_, r, this⟩
+
+/-- **Returns.** Every step of a matching returning `Lc` state is
+matched. -/
+theorem ret_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) (hres : ResumesInt EM)
+    {i v k a stk m K a' stk' m' l t'}
+    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
+    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : Matched EM ps us E log (.ret v k a stk m) l t' := by
+  cases h with
+  | retInternal _ => exact retInternal_step hU hres hms hinv
+  | retIndetUB hv => exact retIndetUB_step hms hv
+  | retOut hn hr hx => exact retOut_step hU hR hms hinv hn hr hx
+  | retOutUB hn hno => exact retOutUB_step hR hms hn hno
+
+end VerifiedCC.Proof.Lower
