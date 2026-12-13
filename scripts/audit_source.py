@@ -4,7 +4,8 @@ Lexes Lean well enough to ignore comments (nested block comments, line
 comments), string literals (including raw strings; interpolated strings are
 scanned inside their `{...}` holes), character literals, «quoted»
 identifiers and `name literals, then looks for forbidden words in what is
-left. Exits 1 if any is found, 2 if a file cannot be read.
+left. The FFI-binding attribute's name is also searched for in the raw
+source (RAW_FORBIDDEN), comments and strings included. Exits 1 if any is found, 2 if a file cannot be read.
 
 Usage: python3 -I scripts/audit_source.py FILE...
 """
@@ -24,6 +25,12 @@ FORBIDDEN = [
 ]
 
 IDENT = re.compile(r"[\w.'!?]")
+
+# The FFI-binding attribute's name must not occur anywhere in a Lean file,
+# comments, docstrings, strings and name literals included (PLAN.md,
+# *Proofs*; PR 10's third review): it is matched in the raw source, as a
+# word (`L.externs` and `external` are other words; `extern'` is not).
+RAW_FORBIDDEN = [(r"(?<![A-Za-z0-9_])" + "ext" + r"ern(?![A-Za-z0-9_])", "ext" + "ern (anywhere)")]
 
 
 def strip(src: str) -> str:
@@ -123,6 +130,11 @@ def main(paths):
         except OSError as e:
             print(f"audit: cannot read {p}: {e}", file=sys.stderr)
             return 2
+        for pat, what in RAW_FORBIDDEN:
+            for m in re.finditer(pat, src):
+                line = src.count("\n", 0, m.start()) + 1
+                print(f"audit: {p}:{line}: {what}", file=sys.stderr)
+                status = 1
         code = strip(src)
         for pat, what in FORBIDDEN:
             for m in re.finditer(pat, code):

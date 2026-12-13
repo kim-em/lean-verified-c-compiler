@@ -7,8 +7,11 @@ Changes to this file go through a `needs-human-review` PR (PLAN.md,
 This file lists what a reader must trust to believe the compiler's
 theorems (PLAN.md, *The correctness theorems*, *Finite stack*). So far
 the only end-to-end theorem is the spike's, `spike_correct`
-(`VerifiedCC/Spike/EndToEnd.lean:130`). It is not yet a main theorem:
-`scripts/main-theorems.txt` stays empty until milestone 3. Each entry
+(`VerifiedCC/Spike/EndToEnd.lean:130`). Until milestone 3 states the
+refinement and totality theorems in `Main/Correctness.lean`, it stands in
+for them: `scripts/main-theorems.txt` lists `spike_correct`,
+`spike_no_stuck` and `tiny_spike_correct`, and the proof-hygiene checks
+(section 1) run on these. Each entry
 says what is trusted, where it is stated, and whether the proof checks
 it or something outside the proof (the loader, the OS, the environment)
 must establish it. Line numbers are those of the commit that last
@@ -29,16 +32,50 @@ the same semantics.
 ## 1. Lean
 
 - **The Lean kernel**, at the toolchain in `lean-toolchain`
-  (`docs/TOOLCHAIN.md`). Lean's own kernel checks every proof. No
-  independent kernel (`nanoda`, `lean4lean`) is run yet; PLAN.md
-  (*Proofs*) requires one in CI for the main theorems.
+  (`docs/TOOLCHAIN.md`). Lean's own kernel checks every proof as it is
+  elaborated.
+- **Independent kernels.** `scripts/kernel-check.sh` (nightly) exports
+  the full declaration closure of the main theorems (definitions,
+  inductives, axioms and the statements themselves) with the toolchain's
+  `leanexport`, and checks the export with nanoda (an independent kernel
+  in Rust), lean4lean (an independent kernel in Lean) and Lean's own kernel
+  replaying it into a fresh environment. So a proof is trusted if *any one*
+  of these kernels is sound and the exporter is faithful; a bug in the
+  elaborator-side kernel alone cannot admit a false theorem. The exporter
+  itself is trusted (a faithful export is what is checked); nanoda reads
+  the statements back from the export and the script checks they are
+  present. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
+  checkers*; design in `docs/design/HYGIENE.md`.
 - **Axioms.** Only the standard three: `propext`, `Classical.choice`
   and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
   lists exactly these. `scripts/audit.sh` checks every tracked module:
   no `sorry`, no declared axiom, transitive axioms only the standard
   three, so no `Lean.ofReduceBool` from `native_decide`, and no native
-  implementation attributes. `scripts/check-axioms.sh` checks the main
-  theorems once they exist.
+  implementation attributes. `scripts/check-axioms.sh` (CI) checks the
+  main theorems listed in `scripts/main-theorems.txt`, and nanoda refuses
+  any other axiom in their exported closure.
+- **What the statements mean.** Each main theorem's statement is
+  committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
+  the theorem's own type (never its proof), followed by the
+  constants the statement depends on (its type's transitive closure
+  through definitions and inductive types; proofs are not followed), with
+  a fingerprint of each one's type and body. A fingerprint is the SHA-256
+  digest of a canonical structural encoding (constants by name, universe
+  levels, binder info, literals in full; docs/design/HYGIENE.md), not
+  Lean's 32-bit `hash Expr`, which collides (PR 10's third review).
+  `scripts/statement-deps.sh` (CI) fails when the statement's fingerprint,
+  the set or any constant's fingerprint changes (its self-test checks that
+  an added hypothesis over the same constants is caught), so a change to what
+  a main theorem means cannot land unnoticed: it needs human review, a
+  matching change to this file or to `docs/TARGET-SEMANTICS.md` (and
+  `docs/C-SEMANTICS.md` once a main theorem mentions the C semantics), and regenerated golden files.
+  For `spike_correct` and `spike_no_stuck`, the code generator's entry
+  point `Codegen.compile`, which they mention only in the hypothesis
+  `compile ... = .ok out`, is listed by name and type only
+  (`tests/statement-deps/elided.txt`): they hold of whatever it computes.
+  The listing fails if any listed definition uses an elided constant.
+  That list is itself under review, since eliding a semantic definition
+  would hide it from the check.
 - **Native code.** The theorem is about Lean definitions, which the
   kernel evaluates (`decide +kernel`). The compiler executable does not
   run the spike's code generator yet: the driver calls the placeholder
@@ -126,7 +163,7 @@ are written to be read.
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:741–804`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:785–848`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
@@ -193,7 +230,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   non-return (PLAN.md, *External functions*, lines 361–369; milestone 3,
   lines 969–971).
 
-## 3. The loader assumption `Loaded` (`X64.lean:361`)
+## 3. The loader assumption `Loaded` (`X64.lean:390`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -201,18 +238,19 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:362`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:411`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
-| `codeHi` (`:363`) | `codeHi < 2^64` | yes (`CodegenProof.lean:645`) | execute permission compares unsigned addresses |
-| `guard` (`:364`) | `[guardLo, stackLo)` is unmapped | yes (`:647`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:365`) | `[stackLo, top)` is mapped | yes (`:647`) | the frames the compiled code uses exist |
-| `top` (`:366`) | `top < 2^64` | yes (`:645`) | no stack address wraps |
-| `last` (`:367`) | the byte at `2^64 − 1` is unmapped | yes (`:647`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
-| `codeSep` (`:368`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:369`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
-| `boundary` (`:370`) | `Boundary I` (`X64.lean:277`): no instruction directive at an intercepted address (an external's or `envRet`'s, `Intercepted`); an intercepted address lies inside the code `[codeLo, codeHi)` (`inCode`; with `codeSep`, so outside the guard and the stack, `Loaded.offStack`); every external has at most six arguments (`arity`); two externals at one address are the same; no external at `envRet`'s address; no exported function at an intercepted address; every external has an address (`extAddr`); `envRet` has one if a function is exported (`envAddr`); every exported function's label is at an address whose directives may be fetched (`entryFetch`) | no; for an image of a compiled unit it is a theorem (`boundary_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range) | the `Image` invariant that externals have stubs of their own, holding no code of the unit. Without it an image could mark an exported function as external, and the environment's `callIn f` would be followed at once by `extCall f` without one instruction of the unit; `tinyMis_not_loaded` (`Spike/CodegenProof/Example.lean`) checks that such an image is not `Loaded` (twentieth review). The boundary's labels must also resolve (twenty-first review): otherwise an external with no label, an exported function with no `envRet` (no `callIn` step), or an exported label at no instruction (stuck right after `callIn`) was loaded; `extNoAddr_not_boundary`, `envNoAddr_not_boundary`, `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`). Twenty-second review: an external (or `envRet`) at an address in the guard or the stack, where no instruction is, was loaded, and `extCall` (`retOut`) would intercept a jump there with no guard check; and an external of seven or more arguments was loaded, at whose address the machine has no step (`extCall` passes six registers); `extGuard_not_boundary`, `extSeven_not_boundary`. For a compiled unit both are part of `boundary_of_compile`, which uses `externs_le` (code generation rejects calls with more than six arguments). Twenty-third review: requiring only `offStack` still let an image put `envRet` (or an external) in mapped non-executable data outside the guard and the stack, where `retOut` (`extCall`) would intercept a jump with no fetch check; now `inCode` (`envData_not_boundary`). The stubs are in the code, so `boundary_of_compile` no longer takes `codeSep` |
-| `extent` (`:371`) | the executable's start address is at least `codeLo`, and the start address plus the sum of its directives' sizes is at most `codeHi` | no; for an image of a compiled unit it is a theorem (`extent_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range `hcode`) | no directive's address wraps round the address space. Twenty-fourth review: an oversized directive could wrap a later instruction onto an external's stub, where `Boundary.stub` cannot see it (Kraken's `directivesAtAddress` returns only the first group of directives at an address); `wrapStub_not_loaded` (`Spike/TargetTests.lean`) |
-| `labels` (`:373`) | `LabelsResolve I` (`X64.lean:318`): every label any directive of the executable references (Kraken's `Directive.usedLabels`: a `jcc`/`jrcxz` target, a label in a relative `jmp`/`call` target, an immediate, a displacement or a data `word`) has an address | no; for an image of a compiled unit it is a theorem (`labels_of_compile`, `Spike/CodegenProof/Compile.lean`: every label the code references is an `ite`/`loop` label of the same statement, a function of the unit or an external with a stub, `compiles_labels`, `labels_mem_of_compile`) | Kraken evaluates an unresolved label to its opaque `unresolvedLabel`, so without this a taken `jcc` to a missing internal label passed `Fetch` and `Step.exec` continued at an address the model does not determine. Twenty-fifth review: `Boundary` required only the boundary's labels to resolve; `missJcc_not_loaded` (`Spike/TargetTests.lean`) |
-| `canonical` (`:374`) | `Canonical I s₀.data.dmem` (`X64.lean:332`): `codeHi ≤ 2^47`, `top ≤ 2^47` (so the guard too) and no byte at or above `2^47` is mapped | no; for the compiled fixtures it is checked directly (their addresses are below `0x20000`) | x86-64 in 48-bit mode raises `#GP` on an access or fetch at a non-canonical address, which Kraken's flat 64-bit address space does not model. User space is the lower canonical half `[0, 2^47)`. With it (and no step mapping a byte, `Loaded.canonical_star`, `Target/Loaded.lean`) every access touching a non-canonical byte is refused, so it faults (`failHw`, or the permitted `fault` only if its first unmapped byte is in the guard) and never completes, and a `pc` at or above `2^47` fails `Fetch` and is stuck: the model never continues where the hardware faults. Twenty-fifth review; `highCode_not_loaded` (`Spike/TargetTests.lean`). The model remains a flat address space below `2^47`: it does not distinguish the `#GP` the hardware raises from the other failures (`failHw`, stuck), all of which the compiler must rule out |
+| `code` (`:391`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:421`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
+| `codeHi` (`:392`) | `codeHi < 2^64` | yes (`CodegenProof.lean:645`) | execute permission compares unsigned addresses |
+| `guard` (`:393`) | `[guardLo, stackLo)` is unmapped | yes (`:647`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:394`) | `[stackLo, top)` is mapped | yes (`:647`) | the frames the compiled code uses exist |
+| `top` (`:395`) | `top < 2^64` | yes (`:645`) | no stack address wraps |
+| `last` (`:396`) | the byte at `2^64 − 1` is unmapped | yes (`:647`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
+| `codeSep` (`:397`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:398`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `boundary` (`:399`) | `Boundary I` (`X64.lean:297`): no instruction directive at an intercepted address (an external's or `envRet`'s, `Intercepted`); an intercepted address lies inside the code `[codeLo, codeHi)` (`inCode`; with `codeSep`, so outside the guard and the stack, `Loaded.offStack`); every external has at most six arguments (`arity`); two externals at one address are the same; no external at `envRet`'s address; no exported function at an intercepted address; every external has an address (`extAddr`); `envRet` has one if a function is exported (`envAddr`); every exported function's label is at an address whose directives may be fetched (`entryFetch`) | no; for an image of a compiled unit it is a theorem (`boundary_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range) | the `Image` invariant that externals have stubs of their own, holding no code of the unit. Without it an image could mark an exported function as external, and the environment's `callIn f` would be followed at once by `extCall f` without one instruction of the unit; `tinyMis_not_loaded` (`Spike/CodegenProof/Example.lean`) checks that such an image is not `Loaded` (twentieth review). The boundary's labels must also resolve (twenty-first review): otherwise an external with no label, an exported function with no `envRet` (no `callIn` step), or an exported label at no instruction (stuck right after `callIn`) was loaded; `extNoAddr_not_boundary`, `envNoAddr_not_boundary`, `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`). Twenty-second review: an external (or `envRet`) at an address in the guard or the stack, where no instruction is, was loaded, and `extCall` (`retOut`) would intercept a jump there with no guard check; and an external of seven or more arguments was loaded, at whose address the machine has no step (`extCall` passes six registers); `extGuard_not_boundary`, `extSeven_not_boundary`. For a compiled unit both are part of `boundary_of_compile`, which uses `externs_le` (code generation rejects calls with more than six arguments). Twenty-third review: requiring only `offStack` still let an image put `envRet` (or an external) in mapped non-executable data outside the guard and the stack, where `retOut` (`extCall`) would intercept a jump with no fetch check; now `inCode` (`envData_not_boundary`). The stubs are in the code, so `boundary_of_compile` no longer takes `codeSep` |
+| `extent` (`:400`) | the executable's start address is at least `codeLo`, and the start address plus the sum of its directives' sizes is at most `2^47` | no; for an image of a compiled unit it is a theorem (`extent_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range `hcode` and `codeHi ≤ 2^47`) | no directive's address wraps round the address space. The executable may run past `codeHi`: a linked program's executable is its code followed by its data sections' labels and data directives, never fetched (`Fetch` asks for the code range). PR 10's first review: the bound was `codeHi`, which no linked program with data meets, so `LinkLoaded` was vacuous for them; `fixture_loaded` (`Target/LinkTests.lean`). Twenty-fourth review: an oversized directive could wrap a later instruction onto an external's stub, where `Boundary.stub` cannot see it (Kraken's `directivesAtAddress` returns only the first group of directives at an address); `wrapStub_not_loaded` (`Spike/TargetTests.lean`) |
+| `labels` (`:402`) | `LabelsResolve I` (`X64.lean:338`): every label any directive of the executable references (Kraken's `Directive.usedLabels`: a `jcc`/`jrcxz` target, a label in a relative `jmp`/`call` target, an immediate, a displacement or a data `word`) has an address | no; for an image of a compiled unit it is a theorem (`labels_of_compile`, `Spike/CodegenProof/Compile.lean`: every label the code references is an `ite`/`loop` label of the same statement, a function of the unit or an external with a stub, `compiles_labels`, `labels_mem_of_compile`) | Kraken evaluates an unresolved label to its opaque `unresolvedLabel`, so without this a taken `jcc` to a missing internal label passed `Fetch` and `Step.exec` continued at an address the model does not determine. Twenty-fifth review: `Boundary` required only the boundary's labels to resolve; `missJcc_not_loaded` (`Spike/TargetTests.lean`) |
+| `canonical` (`:403`) | `Canonical I s₀.data.dmem` (`X64.lean:352`): `codeHi ≤ 2^47`, `top ≤ 2^47` (so the guard too) and no byte at or above `2^47` is mapped | no; for the compiled fixtures it is checked directly (their addresses are below `0x20000`) | x86-64 in 48-bit mode raises `#GP` on an access or fetch at a non-canonical address, which Kraken's flat 64-bit address space does not model. User space is the lower canonical half `[0, 2^47)`. With it (and no step mapping a byte, `Loaded.canonical_star`, `Target/Loaded.lean`) every access touching a non-canonical byte is refused, so it faults (`failHw`, or the permitted `fault` only if its first unmapped byte is in the guard) and never completes, and a `pc` at or above `2^47` fails `Fetch` and is stuck: the model never continues where the hardware faults. Twenty-fifth review; `highCode_not_loaded` (`Spike/TargetTests.lean`). The model remains a flat address space below `2^47`: it does not distinguish the `#GP` the hardware raises from the other failures (`failHw`, stuck), all of which the compiler must rule out |
+| `readOnly` (`:407`) | every range of `Image.readOnly` ends at most at `2^47` (as `canonical` asks of every mapped byte; `2^64` until PR 10's first review, `roHigh_not_loaded`) and lies outside `[guardLo, top)` | no (every image of the spike has `readOnly = []`, a hypothesis `hro` of `compile_correct` and `spike_correct`) | the loader maps a linked program's `.rodata` without write permission, and `Image.perms` refuses a write of it (`rodata_write_refused`, `Target/LinkTests.lean`); read-only data on the stack would make the frames unwritable (`roStack_not_loaded`). Added in milestone 3 |
 
 The fields marked "no" are not needed by the current proof (`boundary`,
 `extent`, `labels` and `canonical` are not used by it, and the first three hold of every image of a compiled unit whose
@@ -313,6 +351,31 @@ case has a compiled witness too (`Behaves.react_of_cycle`,
 `Sem/Behaviour.lean`, builds the infinite run from a state predicate that
 recurs after each run with the cycle's events).
 
+### Linked programs (milestone 3, `Target/Link.lean`)
+
+A linked program is again one `Image` (`Linked.toImage`): the code range
+is the hull of `.text`, the read-only data the hull of `.rodata`, the
+stack the loader's (`Linked.Stack`). Its loader assumption `LinkLoaded`
+adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)
+and that the initial data memory is the linked program's (`InitMem`:
+every byte of a piece outside `.text` mapped, our units' `.rodata` and
+`.data` holding their resolved directives' bytes, our `.bss` zero;
+foreign data left open). `InitMem` and `Loaded.code` are discharged for
+a produced image by the linked-image check (`LinkCheck.check_initMem`,
+`check_code_unmapped`), *given* that the loader maps the image's
+non-executable sections as they are in the file (`RawImage.dataByte`):
+that, and that the image the check reads is the one the OS loads, stay
+trusted. The ELF reader that builds a `RawImage` from a file is not
+written yet (docs/design/LINKING.md). Foreign code is opaque: the
+model never executes it, and intercepts every call to it at its labels
+(`Boundary`), so its bytes are trusted to follow the SysV contract of
+`docs/TARGET-SEMANTICS.md`. The model enforces the opacity: a foreign
+piece holding an instruction (or any directive but a label or opaque
+bytes) does not satisfy `Linked.wfErrors` (`notOpaque`; PR 10's first
+review, `foreign_instr`), so no foreign instruction, which the check does
+not compare with the image, is fetched. `LinkLoaded` is satisfiable for a
+linked program with data (`fixture_loaded`).
+
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
 - **Exhaustion is a behaviour only when witnessed.** The only permitted
@@ -362,7 +425,10 @@ None of them is used by `spike_correct`:
 - the driver;
 - the native compiler and runtime, with the inventory of native
   primitives;
-- the remaining linker and loader facts: relocations, the GOT, the PLT,
-  TLS, `.rodata` permissions and preemption;
+- the remaining linker and loader facts: the GOT, the PLT, TLS,
+  position-independent code and dynamic linking (milestone 3 models
+  static non-PIC linking with relocations, `.rodata` permissions and
+  preemption, `Target/Link.lean`, but no theorem of the compiler uses it
+  yet beyond the single-unit case, `Spike/LinkedSingle.lean`);
 - external-function contracts beyond the spike's;
 - inline-assembly contracts.

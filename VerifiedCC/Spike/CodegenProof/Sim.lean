@@ -131,7 +131,7 @@ theorem compiles_seq {s₁ s₂ : Stmt} (h : Compiles c (.seq s₁ s₂) code) :
 theorem compiles_ite {e : Expr} {s₁ s₂ : Stmt} (h : Compiles c (.ite e s₁ s₂) code) :
     ∃ l₁ l₂ ce c₁ c₂, expr c 0 e = .ok ce ∧ Compiles c s₁ c₁ ∧ Compiles c s₂ c₂ ∧
       code = ce ++ [i64 (.test (.reg Reg.rax) (.reg Reg.rax)), i64 (w := .W64) (.jcc .z l₁)] ++ c₁ ++
-        [i64 (w := .W64) (.jmp (relTo l₂)), .label l₁] ++ c₂ ++ [.label l₂] := by
+        [i64 (w := .W64) (.jmp (relTo l₂) false), .label l₁] ++ c₂ ++ [.label l₂] := by
   obtain ⟨n, n', h⟩ := h
   cg_simp at h
   obtain ⟨_, ⟨_, rfl, _, rfl, rfl⟩, _, ⟨_, rfl, _, rfl, rfl⟩, _, ⟨ce, hce, rfl⟩, ⟨c₁, n₁⟩, h₁,
@@ -141,7 +141,7 @@ theorem compiles_ite {e : Expr} {s₁ s₂ : Stmt} (h : Compiles c (.ite e s₁ 
 theorem compiles_loop {e : Expr} {b : Stmt} (h : Compiles c (.loop e b) code) :
     ∃ l₁ l₂ ce cb, expr c 0 e = .ok ce ∧ Compiles c b cb ∧
       code = [.label l₁] ++ ce ++ [i64 (.test (.reg Reg.rax) (.reg Reg.rax)), i64 (w := .W64) (.jcc .z l₂)] ++
-        cb ++ [i64 (w := .W64) (.jmp (relTo l₁)), .label l₂] := by
+        cb ++ [i64 (w := .W64) (.jmp (relTo l₁) false), .label l₂] := by
   obtain ⟨n, n', h⟩ := h
   cg_simp at h
   obtain ⟨_, ⟨_, rfl, _, rfl, rfl⟩, _, ⟨_, rfl, _, rfl, rfl⟩, _, ⟨ce, hce, rfl⟩, ⟨cb, n₁⟩, h₁,
@@ -193,7 +193,7 @@ theorem callSeq_ok {x : Var} {tgt : Label} {args : List Expr} (h : callSeq c x t
       code = ca ++ argLoads c args.length ++
         (if (c.fi.overhead + c.depth) % 16 = 0 then [] else
           [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat ((c.fi.overhead + c.depth) % 16)))))]) ++
-        [i64 (w := .W64) (.call (relTo tgt))] ++
+        [i64 (w := .W64) (.call (relTo tgt) false)] ++
         (if (c.fi.overhead + c.depth) % 16 = 0 then [] else shrink ((c.fi.overhead + c.depth) % 16)) ++ cx := by
   unfold callSeq at h
   by_cases h6 : args.length > 6
@@ -323,7 +323,7 @@ def _root_.VerifiedCC.Spike.Codegen.Ctx.grow (c : Ctx) (sz : Nat) : Ctx := { c w
 /-- The code from index `j` performs the continuation `k` from stack
 pointer `sp`. -/
 inductive CodeK (prog : Program) (exts : List (String × Nat)) : Ctx → Flat.FCont → Nat → Nat → Prop
-  | goto {c k sp j j' l} : prog[j]? = some (i64 (w := .W64) (.jmp (relTo l))) → prog[j']? = some (.label l) →
+  | goto {c k sp j j' l} : prog[j]? = some (i64 (w := .W64) (.jmp (relTo l) false)) → prog[j']? = some (.label l) →
       CodeK prog exts c k sp j' → CodeK prog exts c k sp j
   | label {c k sp j l} : prog[j]? = some (.label l) → CodeK prog exts c k sp (j + 1) → CodeK prog exts c k sp j
   | seq {c s k sp j j'} : SAt prog exts c s j j' → CodeK prog exts c k sp j' → CodeK prog exts c (.seq s k) sp j
@@ -358,7 +358,7 @@ theorem label!_at {j : Nat} {lb : String} (hj : prog[j]? = some (.label lb)) :
   @Kraken.Labels.label!_of_label? prog.toExecutable.labels _ _ (label_at hj)
 
 theorem reach_jmp {lb : String} {j : Nat} (hG : Good I prog)
-    (hk : prog[k]? = some (i64 (w := .W64) (.jmp (relTo lb)))) (hj : prog[j]? = some (.label lb))
+    (hk : prog[k]? = some (i64 (w := .W64) (.jmp (relTo lb) false))) (hj : prog[j]? = some (.label lb))
     (hpc : s.pc = prog.toExecutable.addrOf k)
     (h : Reach I ctl stk Q n ⟨s.data, prog.toExecutable.addrOf j⟩) : Reach1 I ctl stk Q n s := by
   refine Reach.instr1 (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
@@ -383,23 +383,23 @@ theorem reach_jcc {lb : String} {j : Nat} (hG : Good I prog)
     rw [this]; exact wpf_done (h2 hz)
 
 theorem reach_call {lb : String} {j : Nat} {old : List (BitVec 8)} (hG : Good I prog)
-    (hk : prog[k]? = some (i64 (w := .W64) (.call (relTo lb)))) (hj : prog[j]? = some (.label lb))
+    (hk : prog[k]? = some (i64 (w := .W64) (.call (relTo lb) false))) (hj : prog[j]? = some (.label lb))
     (hpc : s.pc = prog.toExecutable.addrOf k)
     (hr : Flat.readBytes (byte s.data.dmem) (s.data.regs.get64 .rsp - 8).toNat 8 = some old)
     (h : Reach I ctl stk Q n ⟨{ s.data with regs := s.data.regs.set64 .rsp (s.data.regs.get64 .rsp - 8), dmem := Mem.storeInt s.data.dmem (BitVec.ofNat 64 (s.data.regs.get64 .rsp - 8).toNat) 8 (prog.toExecutable.addrOf (k + 1)).toBitVec.toInt }, prog.toExecutable.addrOf j⟩) :
     Reach1 I ctl stk Q n s := by
   refine Reach.instr1 (F := fun _ => False) hG hk hpc (Or.inl fun _ h => h.elim) ?_
   rw [hpc]; letI := prog.toExecutable.labels
-  exact wp_call (hG.perm hk) hr (wpf_done (by rw [label!_at hj]; exact h))
+  exact wp_call hG.ro (hG.perm hk) hr (wpf_done (by rw [label!_at hj]; exact h))
 
 /-- A direct `call` is a stack access. -/
-theorem stackInstr_call (c : ConstExpr) : StackInstr (.regular .W64 .W64 (.call (.rel c))) := by
+theorem stackInstr_call (c : ConstExpr) : StackInstr (.regular .W64 .W64 (.call (.rel c) false) false) := by
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RelRegOrMem.addrs,
       RegOrMem.addrs, Operand.addrs]
 
 /-- A `call` whose push hits the unmapped guard faults. -/
 theorem reach_call_guard {lb : String} (hG : Good I prog)
-    (hk : prog[k]? = some (i64 (w := .W64) (.call (relTo lb))))
+    (hk : prog[k]? = some (i64 (w := .W64) (.call (relTo lb) false)))
     (hpc : s.pc = prog.toExecutable.addrOf k)
     (hr : byte s.data.dmem (s.data.regs.get64 .rsp - 8).toNat = none)
     (htop : byte s.data.dmem (2 ^ 64 - 1) = none)
@@ -409,7 +409,7 @@ theorem reach_call_guard {lb : String} (hG : Good I prog)
   rw [hpc]; letI := prog.toExecutable.labels
   refine wp_call_none (hG.perm hk) (mapM_none_of (k := 0) (by decide) (by simpa using hr)) htop ?_
   simp only [GuardFault]
-  exact firstUnmapped_base (by decide) hr hg
+  exact ⟨firstUnmapped_base (by decide) hr hg, Image.spanWritable_of_nil hG.ro _⟩
 
 theorem reach_ret {bs : List (BitVec 8)} (hG : Good I prog)
     (hk : prog[k]? = some (i64 (w := .W64) .ret)) (hpc : s.pc = prog.toExecutable.addrOf k)

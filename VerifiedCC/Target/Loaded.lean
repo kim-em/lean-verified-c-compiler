@@ -45,7 +45,7 @@ theorem Keeps.out {P : Perms} {m : DataMem} {e : Effects} {o : Outcome MachineDa
     (hk : Keeps m e) (ho : Out P e o) : ∀ s, o = .next s → SameDom m s.data.dmem := by
   induction ho with
   | done s => intro s' h; cases h; exact hk
-  | unimplemented | gpUnaligned | divide | unalignedSp | nonmemLoad | nonmemStore
+  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | nonmemLoad | nonmemStore
   | readBad | writeBad | execBad => intro _ h; cases h
   | undefined ret a _ ih => exact ih (hk a)
   | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih => exact ih hk
@@ -163,9 +163,9 @@ theorem keeps_storeAvx {addr : BitVec 64} {w : AvxWidth} {v : w.type} {ret : Mac
   · next hl => exact h _ (hs.trans (storeInt_mem _ hl))
   · trivial
 
-variable [Labels] [address_size : AddressSize]
+variable [Labels] [SymbolResolver] [address_size : AddressSize]
 
-omit [Labels] address_size in
+omit [Labels] [SymbolResolver] address_size in
 theorem keeps_reg {w : Width} {r : Reg w} {p : Std.Rco Int64} {ret : w.type → MachineData → Effects}
     (hs : SameDom m s.dmem) (h : ∀ v s', SameDom m s'.dmem → Keeps m (ret v s')) :
     Keeps m (r.interp s p ret) := h _ _ hs
@@ -221,7 +221,7 @@ theorem keeps_setAvxLegacy {w : AvxWidth} {d : AvxDst w} {v : w.type} {p : Std.R
   | avx => exact h _ hs
   | mem => exact keeps_storeAvx hs h
 
-omit [Labels] in
+omit [Labels] [SymbolResolver] in
 theorem keeps_repeatString {step : MachineData → (MachineData → Effects) → Effects}
     (hstep : ∀ s next, SameDom m s.dmem → (∀ s', SameDom m s'.dmem → Keeps m (next s')) → Keeps m (step s next)) :
     ∀ (n : Nat) (s : MachineData) {next : MachineData → Effects}, SameDom m s.dmem →
@@ -229,7 +229,7 @@ theorem keeps_repeatString {step : MachineData → (MachineData → Effects) →
   | 0, _, _, hs, h => h _ hs
   | n + 1, _, _, hs, h => hstep _ _ hs fun _ hs' => keeps_repeatString hstep n _ hs' h
 
-omit [Labels] in
+omit [Labels] [SymbolResolver] in
 theorem keeps_repString {step : MachineData → (MachineData → Effects) → Effects} {rs : List Reg64}
     {next : MachineData → Effects}
     (hstep : ∀ s next, SameDom m s.dmem → (∀ s', SameDom m s'.dmem → Keeps m (next s')) → Keeps m (step s next))
@@ -258,25 +258,34 @@ macro "keeps" hn:ident hj:ident : tactic => `(tactic| repeat' (first
     | (apply keeps_reg) | (apply keeps_rm) | (apply keeps_avxrm) | (apply keeps_operand) | (apply keeps_rel)
     | (apply keeps_set) | (apply keeps_setAvx) | (apply keeps_setAvxLegacy)
     | (apply keeps_load) | (apply keeps_store) | (apply keeps_repString)
+    | (apply keeps_loadAvx) | (apply keeps_storeAvx)
     | (apply keeps_undefined) | (apply keeps_ite) | (apply keeps_dite)
     | (apply $hn) | (apply $hj))
   | apply_assumption))
+
+theorem keeps_bitTest {w : Width} {d : Dst w} {o : Operand w} {p : Std.Rco Int64}
+    {u : Option (Bool → Bool)} {next : MachineData → Effects}
+    (hs : SameDom m s.dmem) (hn : ∀ s', SameDom m s'.dmem → Keeps m (next s')) :
+    Keeps m (s.bitTest d o p u next) := by
+  unfold MachineData.bitTest
+  dsimp only
+  keeps hn hn
 
 theorem keeps_op {w : Width} (op : Operation w) (p : Std.Rco Int64) {next : MachineData → Effects}
     {jmp : Int64 → MachineData → Effects} (hs : SameDom m s.dmem)
     (hn : ∀ s', SameDom m s'.dmem → Keeps m (next s')) (hj : ∀ pc s', SameDom m s'.dmem → Keeps m (jmp pc s')) :
     Keeps m (op.interp p s next jmp) := by
-  cases op <;> simp only [Operation.interp] <;> keeps hn hj
+  cases op <;> simp only [Operation.interp] <;> first | exact keeps_bitTest hs hn | keeps hn hj
 
 theorem keeps_avxOp {w : AvxWidth} (op : AvxOperation w) (p : Std.Rco Int64) {next : MachineData → Effects}
     (hs : SameDom m s.dmem) (hn : ∀ s', SameDom m s'.dmem → Keeps m (next s')) :
     Keeps m (op.interp p s next) := by
-  cases op <;> simp only [AvxOperation.interp] <;> keeps hn hn
+  cases op <;> simp only [AvxOperation.interp, MachineData.movScalar] <;> keeps hn hn
 
 end
 
 section
-variable {m : DataMem} [Labels] {s : MachineData}
+variable {m : DataMem} [Labels] [SymbolResolver] {s : MachineData}
 
 theorem keeps_instr (i : Instr) (p : Std.Rco Int64) {next : MachineData → Effects}
     {jmp : Int64 → MachineData → Effects} (hs : SameDom m s.dmem)
@@ -313,6 +322,7 @@ end
 theorem keeps_step (e : Executable) (s : MachineState) :
     Keeps s.data.dmem (Executable.step e s .done) :=
   letI := e.labels
+  letI := e.resolver
   keeps_directives (s := s.data) _ _ SameDom.rfl' fun _ _ h => h
 
 /-! ### The environment and the boundary -/

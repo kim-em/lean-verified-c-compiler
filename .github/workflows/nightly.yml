@@ -4,7 +4,8 @@ name: Nightly
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
 # (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
 # jobs run the full suite and a benchmark smoke check (`long`), the
-# mutation checks (`mutation`) and the Cerberus witness (`cerberus`).
+# mutation checks (`mutation`), the Cerberus witness (`cerberus`) and the
+# independent-kernel check of the main theorems (`kernel`).
 #
 # The pinned machine is a self-hosted runner (label `bench-pinned`) on a
 # host that must not run untrusted code. So this workflow has no
@@ -30,7 +31,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
       - run: tests/run.sh
-      - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh
+      - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh && scripts/statement-deps.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared
       # runners are not used against the targets (docs/BENCHMARKS.md):
@@ -177,6 +178,41 @@ jobs:
         run: scripts/cerberus-witness.sh
       - name: Witness tooling self-test
         run: tests/cerberus/selftest.sh
+
+  # Independent-kernel check of the main theorems (PLAN.md, *Proofs*;
+  # docs/design/HYGIENE.md): export their full declaration closure and
+  # check it with nanoda, lean4lean, Lean's own kernel and Lean's paranoid
+  # checker, all shipped in the pinned toolchain. Expected runtime: the
+  # build (about 3 minutes cold, less from cache), then about 3 minutes of
+  # checking and the self-test.
+  kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cache elan and Lake
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            .lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+      - name: Install elan (toolchain from lean-toolchain)
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+            bash elan-init.sh -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: lake build
+      - name: Independent kernels
+        run: scripts/kernel-check.sh --paranoid
 
   # Protocol-grade gcc baselines on the pinned machine (docs/BENCHMARKS.md).
   pinned:

@@ -48,3 +48,9 @@ jobs:
 
       - name: Axioms of the main theorems
         run: scripts/check-axioms.sh
+
+      # The constants the main theorems' statements depend on must match
+      # tests/statement-deps/ (docs/design/HYGIENE.md); a change needs human
+      # review.
+      - name: Statement dependencies of the main theorems
+        run: scripts/statement-deps.sh

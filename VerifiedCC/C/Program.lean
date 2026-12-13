@@ -1,0 +1,423 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.Value
+
+/-!
+# Linked programs, symbols and the startup state
+
+The semantics is defined for a list of translation units, each the
+frontend's elaborated `Program`, linked together (`Linked`). One
+translation unit is the list of length one. Linking is symbol
+resolution: every symbol with external linkage names one block, shared by
+every unit that declares it, and the definition (if any unit has one)
+says what the block is; a symbol with internal (or no) linkage names a
+block of its own unit. A call through a function pointer whose block is
+defined by one of the units runs that definition, so calls between
+linked units are internal and produce no event (docs/C-SEMANTICS.md,
+*Linking*). A symbol that no unit defines belongs to the environment.
+
+The startup state (`InitMem`) has one block per symbol, holding the
+units' initialisers, before any code runs (C11 5.1.2p1: objects with
+static storage duration are initialised before program startup).
+-/
+
+namespace VerifiedCC.C
+
+open LeanCFrontend LeanCFrontend.Ast
+
+/-- A linked set of translation units for one target. -/
+structure Linked where
+  target : Target
+  units : List Program
+
+/-- A symbol of the linked program: one with external linkage is global
+(`unit = none`); one with internal or no linkage belongs to its unit (C11
+6.2.2: the same identifier with internal linkage in two units denotes two
+entities). -/
+structure Sym where
+  unit : Option Nat
+  name : String
+  deriving DecidableEq, Repr
+
+/-- The symbol that `name`, declared in unit `u` with linkage `l`,
+denotes. -/
+def symOf (u : Nat) (name : String) (l : Linkage) : Sym :=
+  if l = .external then ⟨none, name⟩ else ⟨some u, name⟩
+
+/-- The linkage of the global object or function `name` in `P` (the
+frontend gives the final linkage, C11 6.2.2, after every redeclaration). -/
+def declLinkage (P : Program) (name : String) : Option Linkage :=
+  match P.globals.toList.find? (·.symbol == name) with
+  | some g => some g.linkage
+  | none => (P.functions.toList.find? (·.symbol == name)).map (·.linkage)
+
+/-! ### The symbols a unit uses
+
+An unused declaration takes no part in the program, as in the intake
+(`VerifiedCC/Frontend/Slice1.lean`, *Programs*: a declaration is checked
+only when the unit refers to it, so an unused declaration of `double unused` from a
+header is ignored): only the symbols a unit defines, and those its
+definitions refer to, are symbols of the linked program (`unitSyms`). -/
+
+mutual
+/-- The global symbols an expression refers to (`var (.global s)`),
+including inside the subexpressions, initialisers and statements of
+every form the frontend has. -/
+def exprRefs : Ast.Expr → List String
+  | .mk n _ _ _ => nodeRefs n
+
+def nodeRefs : ExprNode → List String
+  | .var (.global s) => [s]
+  | .var (.local _) | .intConst _ | .floatConst _ | .stringLit _ => []
+  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
+  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprRefs e
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+      exprRefs a ++ exprRefs b
+  | .cond c t e => exprRefs c ++ exprRefs t ++ exprRefs e
+  | .call f args _ => exprRefs f ++ exprArrRefs args
+  | .builtin _ args => exprArrRefs args
+  | .compoundLit _ steps => stepArrRefs steps
+  | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v
+
+def exprArrRefs : Array Ast.Expr → List String
+  | ⟨es⟩ => exprListRefs es
+
+def exprListRefs : List Ast.Expr → List String
+  | [] => []
+  | e :: es => exprRefs e ++ exprListRefs es
+
+def optRefs : Option Ast.Expr → List String
+  | none => []
+  | some e => exprRefs e
+
+def stepArrRefs : Array InitStep → List String
+  | ⟨st⟩ => stepListRefs st
+
+def stepListRefs : List InitStep → List String
+  | [] => []
+  | .store _ e :: st => exprRefs e ++ stepListRefs st
+  | _ :: st => stepListRefs st
+
+def stmtRefs : Stmt → List String
+  | .expr e => exprRefs e
+  | .init _ steps => stepArrRefs steps
+  | .block _ body => stmtArrRefs body
+  | .ite c t e => exprRefs c ++ stmtRefs t ++ stmtRefs e
+  | .while c b | .switch c b => exprRefs c ++ stmtRefs b
+  | .doWhile b c => stmtRefs b ++ exprRefs c
+  | .for c st b => optRefs c ++ optRefs st ++ stmtRefs b
+  | .case _ _ b | .default b | .label _ b => stmtRefs b
+  | .ret e => optRefs e
+  | .goto _ | .break | .continue | .null => []
+
+def stmtArrRefs : Array Stmt → List String
+  | ⟨ss⟩ => stmtListRefs ss
+
+def stmtListRefs : List Stmt → List String
+  | [] => []
+  | st :: ss => stmtRefs st ++ stmtListRefs ss
+end
+
+/-- The global symbols the definitions of `P` refer to: in the bodies of
+its function definitions, and as addresses in the initialisers of its
+object definitions. -/
+def usedSyms (P : Program) : List String :=
+  P.functions.toList.flatMap (fun f => match f.body with
+    | some b => stmtRefs b.body
+    | none => []) ++
+  P.globals.toList.flatMap (fun g => if g.status = .declaration then [] else match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => [])
+
+/-- The symbols unit `u` defines, or declares and uses (`usedSyms`). -/
+def unitSyms (u : Nat) (P : Program) : List Sym :=
+  (P.globals.toList.filter fun g => g.status != .declaration || (usedSyms P).contains g.symbol).map
+      (fun g => symOf u g.symbol g.linkage) ++
+    (P.functions.toList.filter fun f => f.body.isSome || (usedSyms P).contains f.symbol).map
+      (fun f => symOf u f.symbol f.linkage)
+
+/-- Remove later duplicates. -/
+def dedup {α : Type} [DecidableEq α] : List α → List α :=
+  List.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) []
+
+/-- Every symbol of the linked program (defined, or declared and used,
+by some unit), once each, in order of first declaration. Block `i` of the
+startup memory is symbol `i`. -/
+def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P)
+
+/-- The block of a symbol. -/
+def Linked.blockOf (L : Linked) (s : Sym) : Option BlockId :=
+  if s ∈ L.syms then some (L.syms.idxOf s) else none
+
+/-- The block the global `name` denotes in unit `u` (C11 6.2.2). -/
+def Linked.resolve (L : Linked) (u : Nat) (name : String) : Option BlockId :=
+  match L.units[u]? with
+  | some P => (declLinkage P name).bind fun l => L.blockOf (symOf u name l)
+  | none => none
+
+/-- The units, with their indices, that may declare symbol `s`. -/
+def Linked.unitsOf (L : Linked) (s : Sym) : List (Nat × Program) :=
+  match s.unit with
+  | some u => match L.units[u]? with
+    | some P => [(u, P)]
+    | none => []
+  | none => L.units.zipIdx.map fun (P, u) => (u, P)
+
+/-- Every declaration of the object `s`, with its unit (used or not:
+C11 6.2.7p2 asks all of them to be compatible). -/
+def Linked.objDecls (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
+  (L.unitsOf s).flatMap fun (u, P) =>
+    (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage = s)).map (u, ·)
+
+/-- The definitions of the object `s` (a tentative definition is a
+definition, with a zero initialiser: C11 6.9.2p2). -/
+def Linked.objDefs (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
+  (L.objDecls s).filter fun (_, g) => g.status != .declaration
+
+/-- Every declaration of the function `s`, with its unit. -/
+def Linked.funDecls (L : Linked) (s : Sym) : List (Nat × FunctionDecl) :=
+  (L.unitsOf s).flatMap fun (u, P) =>
+    (P.functions.toList.filter fun f => decide (symOf u f.symbol f.linkage = s)).map (u, ·)
+
+/-- The definitions of the function `s`, with their bodies. -/
+def Linked.funDefs (L : Linked) (s : Sym) : List (Nat × FunctionDecl × FunctionBody) :=
+  (L.funDecls s).filterMap fun (u, f) => f.body.map fun b => (u, f, b)
+
+/-- The definition of the function `sym` of unit `u`, as named by a
+function block (`BlockKind.function (some u) sym`). -/
+def Linked.funDefIn (L : Linked) (u : Nat) (sym : String) : Option (FunctionDecl × FunctionBody) :=
+  match L.units[u]? with
+  | some P => match P.functions.toList.find? (·.symbol == sym) with
+    | some f => f.body.map (f, ·)
+    | none => none
+  | none => none
+
+/-! ### Linking
+
+`Linked.WF` is what linking checks (C11 6.9p5, 6.2.7p2); a set of units
+that fails it does not link, and has no semantics. The slice's
+restrictions on declarations are part of it. -/
+
+/-- The flattened initialiser of a defined object, as abstract bytes
+(lean-c-frontend `docs/AST.md`, *Static and thread storage*): zero runs,
+little-endian integers, and the addresses of symbols plus offsets, named
+by symbol as the unit sees them. Floating-point items are outside the
+slice. Whether an address is within its object (C11 6.5.6p8) is checked
+against the startup memory (`InitAddrsOK`); a negative offset, which
+never is, is recorded as offset 0 here. -/
+def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
+  | .zeros n => some (List.replicate n (.int 0))
+  | .int w v => some ((bytesOfInt w v).map .int)
+  | .addr sym off => match L.resolve u sym with
+    | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
+    | none => none
+  | _ => none
+
+/-- The initial bytes of the object `g` defined in unit `u`: its
+initialiser, or zeros for a tentative definition (C11 6.9.2p2,
+6.7.9p10). -/
+def initBytes (L : Linked) (u : Nat) (g : GlobalVar) (size : Nat) : Option (List AByte) :=
+  match g.init with
+  | some i => (i.flat.toList.mapM (initItemBytes L u)).map List.flatten
+  | none => some (List.replicate size (.int 0))
+
+/-- `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it, are
+compatible types (C11 6.2.7p1; `tyCompat`): typedef spellings ignored,
+qualifiers of nested types compared. The units are arguments, so that
+types naming table entries (enumerations, structures and unions, whose
+indices are per unit) can be compared through the entries; this has the
+shape of the milestone-4 branch's `Linked.SameTy` (a type identity over
+per-unit type environments), and is to be merged with it as its
+compatibility generalisation. -/
+def Linked.CompatTy (_L : Linked) (_u₁ _u₂ : Nat) (t₁ t₂ : CType) : Prop := tyCompat t₁ t₂ = true
+
+/-- A type an object may be declared with: one of the slice (with a
+size), or an array of unknown length of scalars (C11 6.7.6.2p4, an
+incomplete type, completed by another declaration or by the
+environment's definition). -/
+def DeclTypeOK (T : Target) (t : CType) : Prop :=
+  (sizeOf T t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
+
+/-- What linking requires of the units (and the slice's restrictions on
+declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
+structure Linked.WF (L : Linked) : Prop where
+  /-- Every unit was elaborated for the target. -/
+  target : ∀ P ∈ L.units, P.target = L.target.name
+  /-- At most one definition of each symbol (C11 6.9p5: one external
+  definition of an identifier with external linkage in the whole program;
+  6.9.2p2: a tentative definition is a definition, so two units with
+  `int n;` do not link, as with GCC's default `-fno-common`). -/
+  oneDef : ∀ s ∈ L.syms, (L.objDefs s).length + (L.funDefs s).length ≤ 1
+  /-- A symbol is an object or a function, not both. -/
+  oneKind : ∀ s ∈ L.syms, L.objDecls s = [] ∨ L.funDecls s = []
+  /-- All declarations of a symbol have compatible types (C11 6.2.7p2),
+  qualifiers included and typedef names ignored (`Linked.CompatTy`). -/
+  sameObjType : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
+    d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
+  sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s,
+    L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)
+  /-- An old-style definition and a declaration with a prototype agree:
+  the prototype has no ellipsis, and as many parameters as the
+  definition, each compatible with the promoted type of the definition's
+  parameter (C11 6.7.6.3p15, 6.2.7p2; `Param.incoming`), whether or not
+  any call is made through the prototype. An old-style definition is a
+  K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
+  which the frontend gives no prototype and `knr = false`: it has no
+  parameters, so `int f(int);` does not agree with it. -/
+  knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
+    ∀ d' ∈ L.funDecls s,
+    d'.2.type.prototyped = true →
+      d'.2.type.variadic = false ∧ paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)) = true
+  /-- A symbol with internal (or no) linkage that the program uses is
+  defined in its own unit (C11 6.9p3): the environment cannot define it,
+  so `static int f(void);` called but never defined does not link. -/
+  localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
+  /-- Objects are declared with a type of the slice: a scalar, or a
+  one-dimensional array of scalars, of fixed length or (for a
+  declaration) incomplete; a definition's type is complete. -/
+  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, DeclTypeOK L.target d.2.type.ty
+  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (sizeOf L.target d.2.type.ty).isSome
+  /-- No thread-local objects, no symbol attributes (weak, alias, section,
+  visibility), and no inline-only function definitions (C11 6.7.4p7). -/
+  noTls : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.threadLocal = false
+  noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs = {}
+  noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs = {}
+  noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
+  /-- A definition is at least as aligned as every declaration of its
+  object (C11 6.7.5p7: a declaration with an alignment specifier needs an
+  equivalent one on the definition; different specifiers in different
+  units are undefined). -/
+  alignDef : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align
+  /-- Every defined object's initialiser is in the slice, and covers it. -/
+  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, sizeOf L.target d.2.type.ty = some n →
+    ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
+
+/-! ### The startup state -/
+
+/-- An object of type `t` is `const`: its type is `const`-qualified, or,
+for an array (of the slice: one-dimensional), its element type is (C11
+6.7.3p9: the qualifiers of an array type are those of its elements). -/
+def constObj : QualType → Bool
+  | .mk (.array (.mk _ q' _) _) q _ => q.const || q'.const
+  | .mk _ q _ => q.const
+
+/-- The kind of the block of an object of type `t`, of any storage
+duration: an object, writable unless it is `const` (C11 6.7.3p6:
+modifying an object defined with a `const`-qualified type is undefined,
+through any lvalue, so `*(int *)&x = 2` for `const int x` is,
+`Mem.Store`). The frontend's `GlobalVar.readOnly` is where the object is
+placed (a read-only section, only for an initialised definition), not
+whether C lets it be modified: a tentative `const int x;` and a
+declaration (no definition) of `const int y` are read-only too. Its initial value is
+written by initialisation, which is no modification. -/
+def objKind (t : QualType) : BlockKind := .object (!constObj t)
+
+/-- `blk` is the startup block of symbol `s`, apart from its address,
+exposure and sharing (which `InitMem` constrains):
+* a function: size 1, alignment 1, defined by the unit that defines it,
+  or by the environment;
+* an object defined by a unit: of its type's size and its alignment,
+  holding its initial bytes;
+* an object no unit defines: owned by the environment, of the size of
+  every declaration of it that has one (if each declares an incomplete
+  array, a size the environment chose: a positive multiple of the element
+  size, as any definition of the array has, C11 6.7.6.2p1, p4, 6.2.5p20),
+  with an alignment that every declaration's divides (C11 6.7.5p7: if
+  one declaration has an alignment specifier, the definition has an
+  equivalent one, so a declaration of `_Alignas(32) int x` in one unit
+  and of `int x` in another give a block aligned to 32), holding bytes
+  the environment chose (`EnvBytes`, constrained by `InitMem`).
+
+Writability comes from the declared type (`objKind`). -/
+inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
+  | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+  | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → sizeOf L.target g.type.ty = some n →
+      initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
+      blk.kind = objKind g.type → blk.owner = .unit →
+      (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
+  | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
+      (∀ d ∈ L.objDecls s, ∀ n, sizeOf L.target d.2.type.ty = some n → blk.size = n) →
+      (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
+        0 < blk.size ∧ blk.size % n = 0) →
+      blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
+      blk.kind = objKind g.type → blk.owner = .env → InitBlock L s blk
+
+/-- The blocks the environment can reach before any code runs: the
+symbols with external linkage (exported by the units or owned by the
+environment), the environment's own storage, and every block a pointer
+stored whole in a reachable block points to (as `Mem.Reachable`; the
+spike's `ExportReach`). -/
+inductive ExportReach (L : Linked) (m : Mem) : BlockId → Prop
+  | sym {b s} : L.syms[b]? = some s → s.unit = none → ExportReach L m b
+  | env {b blk} : m.blocks b = some blk → blk.owner = .env → ExportReach L m b
+  | word {b b' blk' i} : ExportReach L m b' → m.blocks b' = some blk' → i + 8 ≤ blk'.size →
+      Mem.WordReach m (Mem.getBytes blk' i 8) b → ExportReach L m b
+
+/-- A block of the environment's own static storage that no symbol of
+the units names (the private static object of a foreign component, say),
+reachable at startup through the external objects (as a pointer `int *p`
+the environment defines to point to it): a live object the environment
+owns, born at time 0, holding integer bytes it chose. -/
+def EnvStatic (blk : Block) : Prop :=
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+
+/-- The startup bytes of an object of the environment (an external
+object, or its own static storage, `EnvStatic`): each an integer it
+chose, or one of the eight fragments, in order, of a pointer stored whole
+(a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
+relocated address of `f` or `y`, which keeps its provenance, as PLAN.md's
+provenance model asks: `ExportReach.word` then shares the block, and the
+units can call `p()` through it). The pointer is to a block the
+environment can name: a symbol with external linkage or a block of its
+own, within it (one past its end included, C11 6.5.6p8; a function
+pointer to its function). -/
+def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
+  ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
+    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
+      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off) k : AByte)) ∧
+      m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
+      (if tb.isObject then off ≤ tb.size else off = 0)
+
+/-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
+live block per symbol, in `L.syms` order, born at time 0, then any number
+of blocks of the environment's own static storage (`EnvStatic`); the
+blocks the environment can reach (`ExportReach`) are shared, exposed and
+at their load addresses, and the others are unrevealed and unexposed;
+some placement of all of them is consistent. -/
+structure InitMem (L : Linked) (m : Mem) : Prop where
+  next : L.syms.length ≤ m.next
+  clock : m.clock = 1
+  blocks : ∀ b s, L.syms[b]? = some s → ∃ blk, m.blocks b = some blk ∧ InitBlock L s blk ∧
+    blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+  envStatic : ∀ b, L.syms.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
+  noOther : ∀ b, m.next ≤ b → m.blocks b = none
+  /-- The environment's objects hold integers and whole pointers. -/
+  envBytes : ∀ b blk, m.blocks b = some blk → blk.owner = .env → blk.isObject = true → EnvBytes L m blk
+  sharedIff : ∀ b blk, m.blocks b = some blk → (blk.shared = true ↔ ExportReach L m b)
+  exposedShared : ∀ b blk, m.blocks b = some blk → blk.exposed = blk.shared
+  revealed : ∀ b blk, m.blocks b = some blk → (blk.addr.isSome = blk.shared)
+  ambFresh : ∀ i, m.ambChoice i = none
+  ambNext : m.ambNext = 0
+  constraints : m.constraints = []
+  extDefs : ∀ f, m.extDefs f = none
+  placed : ∃ pl, Mem.Consistent m pl
+
+/-- Every address in the units' flattened static initialisers is within
+its object, one past the end included (C11 6.5.6p8: an address constant
+`&x + n`, 6.6p9, is evaluated as pointer arithmetic). Otherwise the
+program is undefined from startup (`StartupOK`, `openInit`,
+`CStep.bootUB`). The operations of the typed initialiser, which the
+flattened address does not show, are checked by `InitExprsOK`. -/
+def InitAddrsOK (L : Linked) (m : Mem) : Prop :=
+  ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ i, d.2.init = some i → ∀ sym off, DataItem.addr sym off ∈ i.flat.toList →
+    ∃ b blk, L.resolve d.1 sym = some b ∧ m.blocks b = some blk ∧ 0 ≤ off ∧ off ≤ blk.size
+
+end VerifiedCC.C

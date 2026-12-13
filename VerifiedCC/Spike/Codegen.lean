@@ -110,7 +110,7 @@ def FrameInfo.overhead (fi : FrameInfo) : Nat := 8 + 8 * (fi.slots.length + fi.t
 open Kraken (Directive) in
 abbrev Code := List Directive
 
-def i64 {w : Width} (op : Operation w) : Directive := .instr (.regular .W64 w op)
+def i64 {w : Width} (op : Operation w) : Directive := .instr (.regular .W64 w op false)
 
 /-- `[rsp + off]`. -/
 def atRsp (off : Nat) : AddrExpr := { base := some (.reg .rsp), idx := none, disp := .int64 (Int64.ofNat off) }
@@ -199,7 +199,7 @@ def callSeq (c : Ctx) (x : Var) (target : Label) (args : List Expr) : Except Str
   let pad := (c.fi.overhead + c.depth) % 16
   pure (code ++ argLoads c args.length ++
     (if pad = 0 then [] else [i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat pad))))]) ++
-    [i64 (w := .W64) (.call (relTo target))] ++ (if pad = 0 then [] else shrink pad) ++
+    [i64 (w := .W64) (.call (relTo target) false)] ++ (if pad = 0 then [] else shrink pad) ++
     (← assignRax c x))
 
 
@@ -248,13 +248,13 @@ def stmt (c : Ctx) : Stmt → CG Code
       let ce ← lift (expr c 0 e)
       let c₁ ← stmt c s₁; let c₂ ← stmt c s₂
       pure (ce ++ [i64 (.test (.reg Reg.rax) (.reg Reg.rax)), i64 (w := .W64) (.jcc .z lElse)] ++ c₁ ++
-        [i64 (w := .W64) (.jmp (relTo lEnd)), .label lElse] ++ c₂ ++ [.label lEnd])
+        [i64 (w := .W64) (.jmp (relTo lEnd) false), .label lElse] ++ c₂ ++ [.label lEnd])
   | .loop e body => do
       let lTop ← fresh; let lEnd ← fresh
       let ce ← lift (expr c 0 e)
       let cb ← stmt c body
       pure ([.label lTop] ++ ce ++ [i64 (.test (.reg Reg.rax) (.reg Reg.rax)), i64 (w := .W64) (.jcc .z lEnd)] ++
-        cb ++ [i64 (w := .W64) (.jmp (relTo lTop)), .label lEnd])
+        cb ++ [i64 (w := .W64) (.jmp (relTo lTop) false), .label lEnd])
   | .ret e => lift do pure ((← expr c 0 e) ++ retSeq c)
 
 /-- Store parameters from their argument registers into their slots. -/

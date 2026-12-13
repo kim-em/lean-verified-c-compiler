@@ -3,15 +3,19 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.Frontend
 import VerifiedCC
 
 /-!
 # `lean-cc`, the compiler driver
 
-Milestone-1 state: C sources need `lean-c-frontend`, which is not yet
-available, so `.c` inputs are rejected with an explicit error. The
-hand-built fixture ASTs (`--fixture=NAME`) go through the placeholder
-backend. Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor
+Milestone-3 state: a `.c` input goes through `lean-c-frontend` and the
+first-slice check (`Driver.Frontend`), which reports whether the program
+is in the slice. Code generation for C is not there yet, so after a
+successful check the driver stops with an explicit error, except under
+`-fsyntax-only`, which asks for the check alone. Preprocessed (`.i`) input
+is rejected. The hand-built fixture ASTs (`--fixture=NAME`) still go
+through the placeholder backend. Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor
 (`gcc -E`), which the trusted base lists. Assembly, objects and the link
 step are handed to `gcc`, preserving argument order.
 -/
@@ -22,7 +26,8 @@ def versionString : String := "0.1.0"
 
 def versionBanner : String :=
   s!"lean-cc {versionString} (lean-verified-c-compiler)\n" ++
-  "Milestone-1 skeleton: unverified placeholder backend; C input needs lean-c-frontend.\n" ++
+  "Milestone-3 intake: C input is elaborated by lean-c-frontend and checked against the first slice;\n" ++
+  "code generation for C is not implemented yet (only the unverified placeholder backend for fixtures).\n" ++
   "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
 
 /-- Fail with a message on stderr. -/
@@ -103,8 +108,16 @@ def stem (p : String) : String :=
   | some s => s
   | none => base
 
-/-- Compile one compilable input to assembly text. -/
-def compileToAsm (ref : IO.Ref Timing) (i : Input) : IO String := do
+/-- Elaborate a C input and check it against the first slice, or fail
+with the frontend's diagnostics and the slice's rejections. -/
+def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO Unit := do
+  match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
+  | .ok _ => pure ()
+  | .error e => die e
+
+/-- Compile one compilable input to assembly text. `fo` are the
+frontend's options for C inputs. -/
+def compileToAsm (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO String := do
   match i.lang with
   | .fixture =>
     let some tu := Fixture.registry.lookup i.path
@@ -112,8 +125,11 @@ def compileToAsm (ref : IO.Ref Timing) (i : Input) : IO String := do
     match ← timed ref s!"placeholder-backend:{i.path}" (IO.lazyPure fun _ => Backend.compileUnit tu) with
     | .ok s => return s
     | .error e => die s!"lean-cc: {i.path}: {e}"
-  | .c | .cpp_output =>
-    die s!"lean-cc: {i.path}: compiling C requires lean-c-frontend, which is not yet available; milestone 1 compiles only the hand-built fixtures (--fixture=NAME)"
+  | .c => do
+    checkC ref fo i
+    die s!"lean-cc: {i.path}: in the first slice, but code generation for C is not implemented yet (use -fsyntax-only to check only)"
+  | .cpp_output =>
+    die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
   | _ => die s!"lean-cc: {i.path}: not a compilable input"
 
 def isCompilable (i : Input) : Bool := i.lang == .c || i.lang == .cpp_output || i.lang == .fixture
@@ -196,6 +212,30 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   checkOutputNotInput o
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
+  -- The frontend's options are needed only for C inputs; a mapping error
+  -- (an unsupported preprocessor flag) is reported only if there is one.
+  let hasC := ins.any (·.lang == .c)
+  let fo ← if hasC then
+      match frontendOptions o with
+      | .ok f => pure f
+      | .error e => die e
+    else pure {}
+  -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
+  if o.syntaxOnly then
+    -- Preprocessed C is refused as in compilation, before the filtering
+    -- below would drop it unchecked.
+    if let some i := ins.find? (·.lang == .cpp_output) then
+      die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
+    let cs := ins.filter (·.lang == .c)
+    if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
+    -- Every input is checked, then the driver fails if any was rejected.
+    let mut failed := 0
+    for i in cs do
+      match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
+      | .ok _ => pure ()
+      | .error e => IO.eprintln e; failed := failed + 1
+    if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
+    return
   -- In link mode, `-l` arguments alone are inputs too.
   if ins.isEmpty && (o.mode != .link || o.items.isEmpty) then die "lean-cc: no input files"
   let tmp ← mkTempDir
@@ -207,7 +247,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         die "lean-cc: cannot specify -o with -S and multiple files"
       for i in outs do
         if isCompilable i then
-          writeOut (o.output.getD (stem i.path ++ ".s")) (← compileToAsm ref i)
+          writeOut (o.output.getD (stem i.path ++ ".s")) (← compileToAsm ref fo i)
         else
           -- As with GCC, `-S` on assembly with preprocessing preprocesses it
           -- to standard output (GCC ignores `-o` here).
@@ -220,7 +260,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let out := o.output.getD (stem i.path ++ ".o")
         if isCompilable i then
           let asmFile := tmp ++ "/" ++ stem i.path ++ ".s"
-          IO.FS.writeFile asmFile (← compileToAsm ref i)
+          IO.FS.writeFile asmFile (← compileToAsm ref fo i)
           hostRun ref o "assemble" #["-c", "-x", "assembler", asmFile, "-o", out]
         else
           hostRun ref o "assemble" (#["-c"] ++ cppCommon o ++ #["-x", langFlag i.lang, i.path, "-o", out])
@@ -236,7 +276,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             let asmFile := tmp ++ s!"/{n}-{stem i.path}.s"
             let objFile := tmp ++ s!"/{n}-{stem i.path}.o"
             n := n + 1
-            IO.FS.writeFile asmFile (← compileToAsm ref i)
+            IO.FS.writeFile asmFile (← compileToAsm ref fo i)
             hostRun ref o "assemble" #["-c", "-x", "assembler", asmFile, "-o", objFile]
             linkArgs := linkArgs.push objFile
           else if i.lang == .asm || i.lang == .asmCpp then
