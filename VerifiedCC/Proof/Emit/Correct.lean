@@ -222,11 +222,15 @@ theorem homeVal_iff (c : FCtx) (d : MachineData) (v : Mx.VReg) (x : BitVec 64) :
 def ActHomes (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Prop :=
   ∀ v ∈ a.fn.vregs, HomeIn (fctx a) ρ M a.sp v (a.regs v)
 
+/-- The activation's frame lies in the stack, which ends below `2 ^ 64`. -/
+def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
+  E.I.base.stackLo ≤ a.sp ∧ a.frame.size ≤ a.base ∧ a.base ≤ E.I.base.top ∧ E.I.base.top ≤ 2 ^ 64
+
 /-- The activation is of a function of its unit, with emission's frame,
-at a 16-byte aligned base. -/
+at a 16-byte aligned base, in the stack. -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
-    a.frame = frameOf a.fn (spillAll a.fn) ∧ a.base % 16 = 0
+    a.frame = frameOf a.fn (spillAll a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
 
 /-- The registers of the activation's caller, as the epilogue will
 restore them from the frame's save area: `ρ` elsewhere. -/
@@ -295,10 +299,13 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
       Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
 end
 
-/-- Memory agrees outside the reserved bytes `R` and the environment's
-private bytes. -/
+/-- Memory agrees outside the reserved bytes `R`. The environment's
+private bytes (`Open.Private`) agree too: the source's environment makes
+the same changes to them as the target's (lane D2's `Mx` change (a); until
+it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
+`EnvPrivMirror`). The heap `h` is not used. -/
 def MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop :=
-  ∀ x, R x = false → ¬ Open.Private E.I h x → byte M x = m x
+  ∀ x, R x = false → byte M x = m x
 
 /-- Before the code of instruction `k` of block `l`. -/
 def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
@@ -481,7 +488,7 @@ def flatOf (s : MachineState) : Mx.FMem := byte s.data.dmem
 pending, the same memory, the top of the stack. -/
 theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
     Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
-  ⟨.nil, fun _ _ _ => rfl, htop⟩
+  ⟨.nil, fun _ _ => rfl, htop⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)

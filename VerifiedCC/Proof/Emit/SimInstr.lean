@@ -166,10 +166,7 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
 
 /-! ## The state after an instruction that writes one register -/
 
-/-- The activation's frame lies in the stack, below `2 ^ 64` (the
-invariant `FrameOK` is to gain; until then a hypothesis). -/
-def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
-  E.I.base.stackLo ≤ a.sp ∧ a.frame.size ≤ a.base ∧ a.base ≤ E.I.base.top ∧ E.I.base.top ≤ 2 ^ 64
+theorem FrameOK.frameIn {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : FrameIn E a := h.2.2.2
 
 theorem vregs_of_block {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : f.block l = some b)
     {i : Mx.Instr} (hi : i ∈ b.body) {v : Mx.VReg} (hv : v ∈ i.vregs) : v ∈ f.vregs := by
@@ -242,9 +239,9 @@ theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h :
   have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
   have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
   have hin8 := spill_in (a := spillAll a.fn) hlt
-  refine ⟨by rw [hpost.df]; exact hdf, fun x hx hpr => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
+  refine ⟨by rw [hpost.df]; exact hdf, fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
   · rw [hout x ?_]
-    · exact hmem x hx hpr
+    · exact hmem x hx
     · intro hxs
       have := spill_reserved hok hin hdst hxs.1 hxs.2
       simp only [Bool.or_eq_false_iff] at hx
@@ -723,9 +720,9 @@ theorem Inv.stored {E : ECtx} {d e : MachineData} {a : Mx.Act} {stk : List Mx.Fr
     have : k = dst.id := by simp [fctx, spillAll] at hk; exact hk.symm
     subst this; rw [hv.rsp]; exact hx
   have hsp' : (e.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hv.rsp]
-  refine ⟨by rw [hpost.df]; exact hv.df, fun x hx hpr => ?_, hsp', fun v hvv => ?_, ?_⟩
+  refine ⟨by rw [hpost.df]; exact hv.df, fun x hx => ?_, hsp', fun v hvv => ?_, ?_⟩
   · rw [hout x ?_]
-    · exact hv.mem x hx hpr
+    · exact hv.mem x hx
     · intro hxs
       have := spill_reserved hok hin hdst hxs.1 hxs.2
       simp only [Bool.or_eq_false_iff] at hx
