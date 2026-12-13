@@ -182,11 +182,12 @@ undersized and a misaligned foreign `y`). -/
 
 /-- The declared objects of `rw-main.c`'s source: `y`, four bytes,
 aligned to 4. -/
-def rwMainObjs : Option (List (String × Nat × Nat)) :=
-  match VerifiedCC.IR.Lc.LowerTests.parse "extern int y; int main(void) { return y; }" with
-  | .ok p => some (CUnit.ifaceOfC [("rw-main.c", p)]).objs
-  | .error _ => none
+def rwMainObjs : IO (Option (List (String × Nat × Nat))) := do
+  let src ← IO.FS.readFile "tests/link-image/rw-main.c"
+  return match VerifiedCC.IR.Lc.LowerTests.parse src with
+    | .ok p => some (CUnit.ifaceOfC [("rw-main.c", p)]).objs
+    | .error _ => none
 
 theorem ifaceOfC_objs : True := by
-  run_tac expectEq rwMainObjs (some [("y", 4, 4)])
+  run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
   trivial

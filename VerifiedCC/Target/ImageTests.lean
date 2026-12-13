@@ -357,7 +357,7 @@ def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL w
   | .ok L => L
   | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
 
-/-- Our units declare `extern int y;`: four bytes, aligned to 4. -/
+/-- Our units declare `int y` without defining it: four bytes, aligned to 4. -/
 def yIface : Open.Iface := { ext := [], entries := [], objs := [("y", 4, 4)] }
 
 /-- A four-byte `y` at `0x403100` fits; a one-byte one is smaller than
