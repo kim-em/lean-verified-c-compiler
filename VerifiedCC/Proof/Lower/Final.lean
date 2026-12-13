@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Lower.InitZero
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Lower.ExprStepOf
+import VerifiedCC.Proof.Lower.ExprMidEnter
 
 /-!
 # `Lower.correct`, from its open pieces
@@ -15,10 +16,11 @@ import VerifiedCC.Proof.Lower.ExprStepOf
 The assembly of `Lower.correct`'s statement (`CorrectStatement`) from the
 facts of the lanes. `correct_of_open` takes the expression-step theorem
 for the expression match (`ExprStepH`, `ExprFacts.step` of `exprMatch`);
-`correct_of_mid` has it from `exprMatch_step`, so that only its seams
-remain as explicit hypotheses: `MidStep` and `MidEnter`, the steps of
-the target while a combined redex is between its lowered load and store,
-and their entry.
+`correct_of_mid` has it from `exprMatch_step`, given its seams `MidStep`
+and `MidEnter` (the steps of the target while a combined redex is between
+its lowered load and store, and their entry); and `correct` has it from
+`exprMatch_step_all`, where those seams are proved (`midStep_holds`,
+`midEnter_holds`), with no hypothesis left.
 
 The rest is proved: the expression match's resumptions, start and
 `CodeOK` (`exprMatch_resumesExt`, `exprMatch_resumesInt`,
@@ -79,5 +81,12 @@ theorem correct_of_mid (hMid : MidStep) (hEnter : MidEnter) : CorrectStatement :
   correct_of_open (by
     intro ps us hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc h
     exact exprMatch_step hMid hEnter hS hms hinv hnc h)
+
+/-- **`Lower.correct`**, with no hypothesis: the expression step from
+`exprMatch_step_all`. -/
+theorem correct : CorrectStatement :=
+  correct_of_open (by
+    intro ps us hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc h
+    exact exprMatch_step_all hS hms hinv hnc h)
 
 end VerifiedCC.Proof.Lower

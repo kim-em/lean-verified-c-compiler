@@ -6,6 +6,7 @@ import Main.Correctness
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
+import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Emit.LayoutWF
 
 /-!
@@ -375,6 +376,16 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     ∃ m₀, C.InitMem (srcOf units) m₀ ∧ InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (flatOf s₀)
+
+/-- **`Lower.correct`, proved** (lane A, `Proof.Lower.correct`, with no
+hypothesis): the `lower_correct` field of a chain whose `Lc` is `Lc.lts`
+started in `(.wait [] m₀, [])`. -/
+theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (E : C.EnvSpec)
+    (m₀ : C.Mem), units.mapM (fun u => lower u.2) = .ok lcs →
+    (∀ u ∈ units, Frontend.Typed1 u.2 ∧ Proof.Progress.Scoped1 u.2) →
+    (srcOf units).WF → C.InitMem (srcOf units) m₀ → C.StartupOK (srcOf units) m₀ →
+    Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcOf units) E) (.wait [] m₀, []) :=
+  Proof.Lower.chain_form Proof.Lower.correct
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
