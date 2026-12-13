@@ -920,7 +920,7 @@ theorem callState_of {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Op
     CallState E h a stk ctl m args d := by
   obtain ⟨-, hsp, hhomes, hrest⟩ := hbody
   rw [callerView_eq] at hrest
-  refine ⟨by rw [he.regs .rsp fun h' => (hrs _ h').1 rfl]; exact hsp, by rw [he.dmem]; exact hi,
+  refine ⟨by rw [he.regs .rsp fun h' => (hrs _ h').1 rfl]; exact hsp, by rw [he.dmem]; exact hi.1,
     by rw [he.df]; exact hdf, by rw [he.dmem]; exact hMA,
     actHomes_congr (fun y _ => by rw [he.dmem]) hhomes,
     hrest.congr (fun y _ => by rw [he.dmem]) fun r hr => he.regs r fun h' => (hrs _ h').2 hr, hlow⟩

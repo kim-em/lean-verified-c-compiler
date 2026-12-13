@@ -275,11 +275,13 @@ theorem opVal_of_read {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act}
 
 /-- **No read-only byte of the image is writable in `Mx`**
 (`Mx.writable`: the stack, the units' objects that are not read-only,
-the environment's live allocations outside the units' symbols), so a
-store the source permits does not fault. A hypothesis on the link and
-the environment's allocations (which `Open` places in mapped writable
-bytes). -/
-def StoreWritable (E : ECtx) : Prop := ∀ h y, E.I.base.ReadOnlyAt y → Mx.writable E.P E.FL h y = false
+the environment's live allocations outside the units' symbols), for live
+allocations holding none (`HeapRO`), so a store the source permits does
+not fault. From the link (`storeWritable_of`: the loader keeps the stack
+out of the read-only data, the link our modifiable objects,
+`Link.LinkError.readOnlyObject`). -/
+def StoreWritable (E : ECtx) : Prop :=
+  ∀ h y, HeapRO E.I h → E.I.base.ReadOnlyAt y → Mx.writable E.P E.FL h y = false
 
 theorem storeBytes_ok {R ro : Nat → Bool} {m m' : Mx.FMem} {p : Nat} {bs : List (BitVec 8)}
     (h : Mx.storeBytes R ro m p bs = .ok m') :
@@ -377,7 +379,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .store w x o :: is) (hterm : term = b.term)
-    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) :
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (.store w x o :: is) term stk m) := by
   rcases exec_store_cases E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m w x o with hw | ⟨ρ, m', hex⟩
   · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hw) (Star.refl _), Or.inl trivial⟩
@@ -414,7 +416,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     intro y h1 h2 hro
     rw [hpA, kw_bytes] at *
     have := (hRro (y - p) (by omega)).2
-    rw [show p + (y - p) = y by omega, hSW _ y hro] at this; cases this
+    rw [show p + (y - p) = y by omega, hSW _ y (by rw [hhp]; exact hHR) hro] at this; cases this
   have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr (.store w x o)) :=
     allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
@@ -534,11 +536,11 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
     (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
-    (hbody : BodyAt E s a l k stk ctl) :
+    (hbody : BodyAt E s a l k stk ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have henv := hbody.2.2.2.envForeign
   cases i with
-  | store w x o => exact simAt_store hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv
+  | store w x o => exact simAt_store hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR
   | lea dst x => exact simAt_leaM hP hhp hdf hmem hb hdrop hterm hbody henv
   | div => exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv
   | call f args ret => exact absurd rfl (hc f args ret)

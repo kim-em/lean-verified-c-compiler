@@ -421,7 +421,7 @@ theorem emitSim_br' {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlace
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_br_body hP hI hT hhp hdf hMA hb hterm.symm hbody hi).toI
+    exact (simAt_br_body hP hI hT hhp hdf hMA hb hterm.symm hbody hi.1).toI
   · exact hEC w c x y e₁ e₂ s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

@@ -647,7 +647,18 @@ resolves to the winner everywhere. Every definition names a label of its
 component (`defNotLabel`); the environment's return label is a label of
 a foreign `.text` piece (`envRet`); every foreign function one of our
 units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
-is otherwise no external of the image, and a call of it gets stuck). The result is a `Linked` program: the
+is otherwise no external of the image, and a call of it gets stuck); no
+object one of our units may modify (`Component.writable`: those it
+defines or declares that are not read-only, `Obj.writable`) overlaps the
+`.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
+a non-`const` object (C17 6.7.3p6; a declaration and its definition have
+one type, 6.2.7p2) must not fault, so a non-`const` declaration that a
+foreign read-only definition satisfies does not link. A `const`
+declaration is no entry (lowering marks it read-only, Integration A), so
+it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
+(`writable_outside_rodata`, `writable_in_rodata_rejected`,
+`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`);
+mutation `link-e6-readonly-object`. The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).

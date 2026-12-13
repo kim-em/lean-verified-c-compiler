@@ -154,6 +154,7 @@ import VerifiedCC.Proof.Emit.EnvMirror
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Proof.Emit.EmitChecks
+import VerifiedCC.Proof.Emit.ShapeStep
 import VerifiedCC.Proof.Emit.Assemble
 import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.IfaceFacts

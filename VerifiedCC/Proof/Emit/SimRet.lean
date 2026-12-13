@@ -112,7 +112,7 @@ theorem retMapped (E : ECtx) : RetMapped E := by
   have hin := hok.frameIn
   have hlo : E.I.base.stackLo ≤ x := by have := hin.1; omega
   have htop : x < E.I.base.top := by have := hin.2.2.1; omega
-  rw [hMA.mapped x hlo htop, hi.2.1 x hlo htop]
+  rw [hMA.mapped x hlo htop, hi.1.2.1 x hlo htop]
 
 /-- The environment's return addresses (in foreign code) are no foreign
 function's address: there the boundary intercepts a call out, so a `ret`
