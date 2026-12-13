@@ -92,3 +92,7 @@ import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
+import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CStep.Plug
+import VerifiedCC.Proof.Progress.Scope
+import VerifiedCC.Proof.Progress.Inv
