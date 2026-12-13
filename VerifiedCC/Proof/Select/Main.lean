@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Tiles
+import VerifiedCC.Proof.Select.Correct
 
 /-!
 # Instruction selection: the top-level lemmas (lane D)
@@ -33,21 +34,32 @@ Proved:
   with registers holding `temps` (`Proof/Select/Tiles.lean`); `ptrDiff`
   for scales `0 < scale < 2 ^ 63` (`ScaleOk`).
 
-Owed:
-
-* the tiles of calls and terminators (edges with parallel parameter
-  assignment) against the flat rules, and the entry block's parameter
-  stores against `Cfg.bindParams`;
-* `readOnly (gs.map select) FL = readOnlyB gs FL` and the reserved bytes
-  of related stacks;
-* `Select.correct`: for every `FL` and initial flat memory `f₀`,
+* `Select.correct`: for units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`,
+  a layout with `FL.WF gs`, and an initial flat memory `f₀` that maps the
+  stack `[FL.stackLo, FL.top)` (`Bridge.InitRel`'s `stackMapped` gives
+  it),
   `Sem.Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
-    (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`,
-  by a backward simulation (`Sem.BSim`) whose relation is: the same
-  memory, the same stack and frames, each activation related by
-  `ActRel`, positions related tile by tile, index the `Mx` instructions
-  left in the current tile; any `Mx` state is related to the flat `wrong`
-  and `envWrong` (which `Mx`'s permissive environment allocation needs).
+    (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`
+  (`Proof/Select/Correct.lean`), by the backward simulation
+  `Select.bsim` with relation `Select.R` (`Proof/Select/Sim.lean`,
+  `Proof/Select/Rel.lean`): the same memory, with the stack mapped; the
+  same stack and frames, nested; each activation's function-temporary
+  registers holding the flat temporaries (`RegsOn`); positions related
+  tile by tile, the index the `Mx` instructions left in the block; any
+  `Mx` state related to the flat `wrong` and `envWrong` (which `Mx`'s
+  permissive environment allocation needs). The pieces: instructions
+  (`Sim.lean`), calls and entering a function (`Calls.lean`, with the
+  entry block's zeroing and parameter stores against `Cfg.bindParams` in
+  `Entry.lean`), terminators (`Terms.lean`), the environment
+  (`Correct.lean`, `Env.lean`), symbols (`Syms.lean`: `readOnly`,
+  `findDef`, `symAt` of the selected units).
+
+What `Select.correct` assumes beyond `Cfg.Ok` (`ShapeExtra.funcs`,
+decided by `ShapeExtra.check`): a `ptrDiff`'s scale in `(0, 2 ^ 63)`; a
+call's arguments and destination of its signature's types
+(`Instr.sigOk`); a branch's edge arguments temporaries (both edges'
+arguments are computed before the branch); each parameter's slot
+declared and at least as large as the parameter's type.
 
 Owner: lane D.
 -/

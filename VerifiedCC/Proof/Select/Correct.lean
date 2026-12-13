@@ -291,6 +291,89 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
             rw [selFunc_params, this] at hfit; cases hfit
         · exact .inl hr'
 
+/-! ### The simulation -/
+
+theorem silentBad_of {s : Cfg.FState} (h : s = .wrong ∨ s = .envWrong) : SilentBad (Cfg.flatLTS gs FL) s := by
+  rcases h with rfl | rfl
+  · exact ⟨_, .refl _, .inl trivial⟩
+  · exact ⟨_, .refl _, .inr trivial⟩
+
+theorem StkRel.nil_iff {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (h : StkRel gs FL stk fstk) (hs : stk = []) :
+    fstk = [] := by
+  subst hs; cases h; rfl
+
+/-- The backward simulation of selection. -/
+def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
+    BSim (Mx.lts (gs.map select) FL) (Cfg.flatLTS gs FL) where
+  R := R gs FL
+  final := by
+    intro i t s hR hf
+    cases hR with
+    | wrong => exact .inl (silentBad_of (.inl rfl))
+    | envWrong => exact .inl (silentBad_of (.inr rfl))
+    | fault => exact hf.elim
+    | halted => exact .inr ⟨_, .refl _, trivial⟩
+    | wait hs _ _ _ _ _ =>
+      cases hs with
+      | nil => exact .inr ⟨_, .refl _, trivial⟩
+      | cons => exact hf.elim
+    | run => exact hf.elim
+    | entry => exact hf.elim
+  ub := by
+    intro i t s hR hu
+    cases hR with
+    | wrong => exact silentBad_of (.inl rfl)
+    | envWrong => exact silentBad_of (.inr rfl)
+    | _ => exact hu.elim
+  envBad := by
+    intro i t s hR hu
+    cases hR with
+    | wrong => exact silentBad_of (.inl rfl)
+    | envWrong => exact silentBad_of (.inr rfl)
+    | _ => exact hu.elim
+  progress := by
+    intro i t s hR hf
+    cases hR with
+    | wrong => exact .inl (silentBad_of (.inl rfl))
+    | envWrong => exact .inl (silentBad_of (.inr rfl))
+    | fault => exact .inr (.inr (.inl trivial))
+    | halted => exact (hf trivial).elim
+    | wait => exact .inr (.inr (.inr ⟨_, _, Step.exit (s := 0)⟩))
+    | run hB hc hp hex =>
+      rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨⟨l, t', hst⟩, -⟩
+      · exact .inl hbad
+      · exact .inr (.inr (.inr ⟨l, t', hst⟩))
+    | entry hex hfn hblk hpar hB =>
+      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hB
+      exact .inr (.inr (.inr ⟨l, t', hst⟩))
+  step := by
+    intro i t s l t' hR hst
+    cases hR with
+    | wrong => exact .inl (silentBad_of (.inl rfl))
+    | envWrong => exact .inl (silentBad_of (.inr rfl))
+    | fault => cases hst
+    | halted => cases hst
+    | wait hs hi hn hnest htop hmap =>
+      obtain ⟨i', s', hR', hp⟩ := wait_step hgs hwf hs hi hn hnest htop hmap hst
+      exact .inr ⟨i', s', hR', .inl hp⟩
+    | run hB hc hp hex =>
+      rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨-, hm⟩
+      · exact .inl hbad
+      · exact .inr (hm l t' hst)
+    | entry hex hfn hblk hpar hB =>
+      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hB
+      exact .inr (hm l t' hst)
+
 end
+
+/-- **Instruction selection is correct**: for units that pass `Cfg.check`
+and `ShapeExtra.check`, a well-formed layout, and an initial memory that
+maps the stack (`Bridge.InitRel`'s `stackMapped`), the selected units
+refine the flat `Cfg` semantics. -/
+theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
+    (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
+    Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
+  (bsim hgs hwf).refines (i := 0)
+    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap)
 
 end VerifiedCC.Backend.X64.Select

@@ -113,6 +113,16 @@ import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Main
 import VerifiedCC.Proof.Select.Flat
 import VerifiedCC.Proof.Select.Tiles
+import VerifiedCC.Proof.Select.Temps
+import VerifiedCC.Proof.Select.Args
+import VerifiedCC.Proof.Select.Syms
+import VerifiedCC.Proof.Select.Env
+import VerifiedCC.Proof.Select.Entry
+import VerifiedCC.Proof.Select.Rel
+import VerifiedCC.Proof.Select.Sim
+import VerifiedCC.Proof.Select.Calls
+import VerifiedCC.Proof.Select.Terms
+import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
 import VerifiedCC.Bridge.State
 import VerifiedCC.IR.Cfg.Lts
