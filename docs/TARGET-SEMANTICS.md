@@ -603,7 +603,9 @@ mentions and does not define has a definition (`undefinedRef`). A losing
 definition is preempted: its label is erased (`erase`), so the name
 resolves to the winner everywhere. Every definition names a label of its
 component (`defNotLabel`); the environment's return label is a label of
-a foreign `.text` piece (`envRet`). The result is a `Linked` program: the
+a foreign `.text` piece (`envRet`); every foreign function one of our
+units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
+is otherwise no external of the image, and a call of it gets stuck). The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).

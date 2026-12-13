@@ -288,24 +288,52 @@ structure Linked.WF (L : Linked) : Prop where
   noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs = {}
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs = {}
   noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
+  /-- A definition is at least as aligned as every declaration of its
+  object (C11 6.7.5p7: a declaration with an alignment specifier needs an
+  equivalent one on the definition; different specifiers in different
+  units are undefined). -/
+  alignDef : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align
   /-- Every defined object's initialiser is in the slice, and covers it. -/
   initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, sizeOf L.target d.2.type.ty = some n →
     ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
 
 /-! ### The startup state -/
 
+/-- An object of type `t` is `const`: its type is `const`-qualified, or,
+for an array (of the slice: one-dimensional), its element type is (C11
+6.7.3p9: the qualifiers of an array type are those of its elements). -/
+def constObj : QualType → Bool
+  | .mk (.array (.mk _ q' _) _) q _ => q.const || q'.const
+  | .mk _ q _ => q.const
+
+/-- The kind of the block of an object of type `t`, of any storage
+duration: an object, writable unless it is `const` (C11 6.7.3p6:
+modifying an object defined with a `const`-qualified type is undefined,
+through any lvalue, so `*(int *)&x = 2` for `const int x` is,
+`Mem.Store`). The frontend's `GlobalVar.readOnly` is where the object is
+placed (a read-only section, only for an initialised definition), not
+whether C lets it be modified: a tentative `const int x;` and a
+declaration (no definition) of `const int y` are read-only too. Its initial value is
+written by initialisation, which is no modification. -/
+def objKind (t : QualType) : BlockKind := .object (!constObj t)
+
 /-- `blk` is the startup block of symbol `s`, apart from its address,
 exposure and sharing (which `InitMem` constrains):
 * a function: size 1, alignment 1, defined by the unit that defines it,
   or by the environment;
 * an object defined by a unit: of its type's size and its alignment,
-  holding its initial bytes, writable unless the frontend marks it
-  read-only (`const`, C11 6.7.3p6);
+  holding its initial bytes;
 * an object no unit defines: owned by the environment, of the size of
   every declaration of it that has one (if each declares an incomplete
   array, a size the environment chose: a positive multiple of the element
   size, as any definition of the array has, C11 6.7.6.2p1, p4, 6.2.5p20),
-  holding integer bytes the environment chose (unknown to the units). -/
+  with an alignment that every declaration's divides (C11 6.7.5p7: if
+  one declaration has an alignment specifier, the definition has an
+  equivalent one, so a declaration of `_Alignas(32) int x` in one unit
+  and of `int x` in another give a block aligned to 32), holding bytes
+  the environment chose (`EnvBytes`, constrained by `InitMem`).
+
+Writability comes from the declared type (`objKind`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
@@ -313,14 +341,14 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.owner = .env → blk.size = 1 → blk.align = 1 → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → sizeOf L.target g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
-      blk.kind = .object (!g.readOnly) → blk.owner = .unit →
+      blk.kind = objKind g.type → blk.owner = .unit →
       (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, sizeOf L.target d.2.type.ty = some n → blk.size = n) →
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
-      blk.align = g.align → blk.kind = .object (!g.readOnly) → blk.owner = .env →
-      (∀ i, i < blk.size → ∃ v, blk.contents i = .int v) → InitBlock L s blk
+      blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
+      blk.kind = objKind g.type → blk.owner = .env → InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
@@ -339,8 +367,24 @@ reachable at startup through the external objects (as a pointer `int *p`
 the environment defines to point to it): a live object the environment
 owns, born at time 0, holding integer bytes it chose. -/
 def EnvStatic (blk : Block) : Prop :=
-  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧
-    ∀ i, i < blk.size → ∃ v, blk.contents i = .int v
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+
+/-- The startup bytes of an object of the environment (an external
+object, or its own static storage, `EnvStatic`): each an integer it
+chose, or one of the eight fragments, in order, of a pointer stored whole
+(a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
+relocated address of `f` or `y`, which keeps its provenance, as PLAN.md's
+provenance model asks: `ExportReach.word` then shares the block, and the
+units can call `p()` through it). The pointer is to a block the
+environment can name: a symbol with external linkage or a block of its
+own, within it (one past its end included, C11 6.5.6p8; a function
+pointer to its function). -/
+def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
+  ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
+    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
+      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off) k : AByte)) ∧
+      m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
+      (if tb.isObject then off ≤ tb.size else off = 0)
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
 live block per symbol, in `L.syms` order, born at time 0, then any number
@@ -355,12 +399,15 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
     blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
   envStatic : ∀ b, L.syms.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
   noOther : ∀ b, m.next ≤ b → m.blocks b = none
+  /-- The environment's objects hold integers and whole pointers. -/
+  envBytes : ∀ b blk, m.blocks b = some blk → blk.owner = .env → blk.isObject = true → EnvBytes L m blk
   sharedIff : ∀ b blk, m.blocks b = some blk → (blk.shared = true ↔ ExportReach L m b)
   exposedShared : ∀ b blk, m.blocks b = some blk → blk.exposed = blk.shared
   revealed : ∀ b blk, m.blocks b = some blk → (blk.addr.isSome = blk.shared)
   ambFresh : ∀ i, m.ambChoice i = none
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
+  extDefs : ∀ f, m.extDefs f = none
   placed : ∃ pl, Mem.Consistent m pl
 
 /-- Every address in the units' flattened static initialisers is within

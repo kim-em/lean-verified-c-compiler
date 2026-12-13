@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.Mem
+import LeanCFrontend.Ast.Types
 
 /-!
 # The memory model of the C semantics
@@ -112,17 +113,21 @@ def intOfBytes (signed : Bool) (bs : List (BitVec 8)) : Int :=
   if signed then (BitVec.ofNat (8 * bs.length) (natOfBytes bs)).toInt else natOfBytes bs
 
 /-- Memory chunks: an integer of `size` bytes (1, 2, 4 or 8), signed or
-not; `_Bool`; a pointer (8 bytes). -/
+not; `_Bool`; a pointer to an object type or `void` (8 bytes); a pointer
+to a function type (8 bytes). The two pointer chunks differ only in how
+bytes that are not one pointer's fragments are read (`Decode.ptrInts`,
+`Decode.fnInts`): as the address of an object, or of a function. -/
 inductive Chunk where
   | int (size : Nat) (signed : Bool)
   | bool
   | ptr
+  | fnPtr
   deriving DecidableEq, Repr
 
 def Chunk.size : Chunk → Nat
   | .int n _ => n
   | .bool => 1
-  | .ptr => 8
+  | .ptr | .fnPtr => 8
 
 /-- A character-sized chunk: reading an indeterminate byte through it
 yields an indeterminate value rather than a partly indeterminate one. -/
@@ -160,6 +165,12 @@ structure Mem where
   ambChoice : Nat → Option Bool := fun _ => none
   ambNext : Nat := 0
   constraints : List PlaceCon := []
+  /-- The definition of each external function, once a call has fixed
+  it: its type and whether it is old-style (`ExtCallOK`). The
+  environment's definitions do not change during an execution (C11
+  6.5.2.2p6, p9 are about the one definition of the function), so every
+  later call is checked against the same one. -/
+  extDefs : String → Option (LeanCFrontend.Ast.FunType × Bool) := fun _ => none
 
 namespace Mem
 
@@ -520,16 +531,27 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   /-- Any indeterminate byte makes the value indeterminate: a byte-sized
   read yields `undef`, a wider read the partly indeterminate value of its
   bytes read as integers. -/
-  | indet {c bs m'} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = none →
+  | indet {c bs m'} : c ≠ .ptr → c ≠ .fnPtr → ExposeFrags m bs m' → intBytes m' bs = none →
       Decode m c bs m' (if c.isByte then .undef else .mixed (bs.map m'.intAByte))
   | ptrIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →
       Decode m .ptr bs m' (.mixed (bs.map m'.intAByte))
+  /-- A function pointer copied whole keeps its provenance. -/
+  | fnWhole {bs p} : wholePtr bs = some p → Decode m .fnPtr bs m (.ptr p)
+  /-- Other bytes read as a pointer to a function type (integer bytes the
+  environment wrote, say): the function exposed at the address they
+  spell, as for an integer-to-pointer conversion to a function pointer
+  type (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store
+  a callback the units then call. -/
+  | fnInts {bs m' ints p} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = some ints →
+      IntToFunPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .fnPtr bs m' (.ptr p)
+  | fnIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →
+      Decode m .fnPtr bs m' (.mixed (bs.map m'.intAByte))
 
 /-- Encode a value stored as `chunk`. -/
 def encode : Chunk → Val → Option (List AByte)
   | .int n _, .int v => some ((bytesOfInt n v).map .int)
   | .bool, .int v => some ((bytesOfInt 1 v).map .int)
-  | .ptr, .ptr p => some ((List.range 8).map (fun i => (.frag p i : AByte)))
+  | .ptr, .ptr p | .fnPtr, .ptr p => some ((List.range 8).map (fun i => (.frag p i : AByte)))
   | c, .undef => some (List.replicate c.size .undef)
   | c, .mixed bs => if bs.length = c.size then some bs else none
   | _, _ => none

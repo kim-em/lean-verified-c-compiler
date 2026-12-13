@@ -58,7 +58,10 @@ from the trace. So a linked program is again one `Image`:
   was vacuous for them; `fixture_loaded` now proves it for the test
   fixture);
 * its externals are the foreign functions with an arity (from their
-  contracts) that won resolution; its exported functions are our units'
+  contracts) that won resolution, and every foreign function one of our
+  units refers to must have one (`LinkError.noArity`, PR 10's fourth
+  review: without it the function is no external, so a call of it from
+  our code would reach an opaque foreign address and get stuck); its exported functions are our units'
   functions that won; `envRet` is a label of a foreign `.text` piece (the
   startup code's return site).
 
