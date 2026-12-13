@@ -44,7 +44,8 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
     (hsp : (s.data.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes a s.data.regs.get64 s.data.dmem)
     (hrest : Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl)
     (hpl : PlacedAt E.I.base j (sized ((ectxOf E a.unit (fidx E a) a.fn).edge e)))
-    (hrun : ORunnable E.I ctl j (sized ((ectxOf E a.unit (fidx E a) a.fn).edge e))) :
+    (hrun : ORunnable E.I ctl j (sized ((ectxOf E a.unit (fidx E a) a.fn).edge e)))
+    (hms : MemShape E.I s.data.dmem) :
     ∃ ρ b', Mx.takeEdge a e = some (ρ, b') ∧
       OReach E.I ctl h (fun t => Match E (.run t ctl h) (.run { a with regs := ρ } b'.body b'.term stk m))
         ((ectxOf E a.unit (fidx E a) a.fn).edge e).length s := by
@@ -55,7 +56,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
-  obtain ⟨hFr, hbase⟩ := hI.frame _ ctl h a [] b.term stk m hmatch hsp
+  obtain ⟨hFr, hbase⟩ := hI.frame _ ctl h a [] b.term stk m hmatch hms hsp
   obtain ⟨b', hb', hlen, hnd⟩ := hI.edges a.unit un a.fn l b e hu hfm hb he
   have hbm := block_mem hb
   have hbm' := block_mem hb'
@@ -251,7 +252,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
     (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .br w cc x y t f)
-    (hbody : BodyAt E s a l b.body.length stk ctl) :
+    (hbody : BodyAt E s a l b.body.length stk ctl) (hms : MemShape E.I s.data.dmem) :
     SimAt E (.run s ctl h) (.run a [] (.br w cc x y t f) stk m) := by
   cases hr : Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y with
   | wrong => exact simAt_br_wrong hr
@@ -381,7 +382,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
           simp [SCtx.edgeLabel, hae, hco, hcfi, hn]
         rw [hlabel, Kraken.Labels.label!_of_label? hlab]
         obtain ⟨ρ', b'', htake', hor⟩ := edge_reach hP hI (s := ⟨d, E.addr jt⟩) rfl hhp hdfd hMAd hb he hspd hhd hrd
-          hplt (hrunt ctl henv)
+          hplt (hrunt ctl henv) (by rw [hd.dmem]; exact hms)
         rw [htake] at htake'
         cases htake'
         rw [hcdef] at hor
@@ -420,7 +421,7 @@ theorem emitSim_br' {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlace
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_br_body hP hI hT hhp hdf hMA hb hterm.symm hbody).toI
+    exact (simAt_br_body hP hI hT hhp hdf hMA hb hterm.symm hbody hi).toI
   · exact hEC w c x y e₁ e₂ s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

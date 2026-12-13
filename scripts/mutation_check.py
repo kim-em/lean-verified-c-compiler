@@ -2656,6 +2656,50 @@ MUTATIONS += [
 TESTS_SRC = "tests/lean/"
 
 
+# --- Milestone 3, lane E5: emission's checks (`unitChecks`, untrusted;
+#     correctness assumes each, Proof/Emit/EmitChecks.lean) ---
+EMIT = "VerifiedCC/Backend/X64/Emit.lean"
+EMIT_TESTS = "VerifiedCC/Proof/Emit/Tests.lean"
+MUTATIONS += [
+    dict(id="emit-params-seven",
+         what="unitChecks: a function may take seven parameters",
+         file=EMIT,
+         hunks=[("decide (f.params.length ≤ argRegs.length)", "decide (f.params.length ≤ argRegs.length + 1)")],
+         test=(EMIT_TESTS, "seven_params_unchecked")),
+    dict(id="emit-ret-width",
+         what="retWidthOk: a return's width is not checked against the result type",
+         file=EMIT,
+         hunks=[("  | .ret (some (w, _)) => f.sig.ret.map (fun t => (Mx.width t).n) == some w.n",
+                 "  | .ret (some (_, _)) => true")],
+         test=(EMIT_TESTS, "ret_width_unchecked")),
+    dict(id="emit-internal-call",
+         what="callResolved: a call of an internal function the unit does not define passes",
+         file=EMIT,
+         hunks=[("  | .call f _ _ => !f.internal || u.funcs.any (·.name == f)", "  | .call _ _ _ => true")],
+         test=(EMIT_TESTS, "undef_internal_unchecked")),
+    dict(id="emit-instr-size0",
+         what="dirPlaceable: an instruction of size zero (an encoding failure) is placeable",
+         file=EMIT,
+         hunks=[("  | .instr _ => decide (0 < d.size)", "  | .instr _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+    dict(id="emit-bytes-size0",
+         what="dirPlaceable: nonempty data of size zero is placeable",
+         file=EMIT,
+         hunks=[("  | .byteArray b => d.size != 0 || b.isEmpty", "  | .byteArray _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+    dict(id="emit-word-size0",
+         what="dirPlaceable: a nonzero-width word of size zero is placeable",
+         file=EMIT,
+         hunks=[("  | .word n _ => d.size != 0 || n == 0", "  | .word _ _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+    dict(id="emit-sections-unchecked",
+         what="unitChecks: the model's directives are not checked",
+         file=EMIT,
+         hunks=[("  sections.all fun s => s.dirs.all dirPlaceable", "  sections.all fun _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

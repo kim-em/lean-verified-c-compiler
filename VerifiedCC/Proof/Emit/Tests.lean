@@ -202,4 +202,98 @@ def unit4 : Mx.Unit where
 
 #guard (emitUnit opts1 unit4 spillAll).asm.check.isEmpty
 
+
+/-! ### Emission's checks (`unitChecks`)
+
+The hand-built units pass them; a unit that breaks one of them still
+passes the asm library's checker but is refused by `emit` with its
+internal error (and correctness may assume each check). -/
+
+#guard unitChecks unit1 emitted1.sections
+#guard unitChecks unit3 (emitUnit opts1 unit3 spillAll).sections
+#guard unitChecks (unit2 "g") (emitUnit opts1 (unit2 "g") spillAll).sections
+
+/-- A function of `n` parameters, returning its first. -/
+def manyParams (n : Nat) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "many" }, sig := { params := List.replicate n .cint, ret := some .cint },
+              slots := [], params := (List.range n).map fun i => (.b32, v i), entry := 0,
+              blocks := [(0, { params := [], body := [], term := .ret (some (.b32, v 0)) })] }]
+
+-- Six parameters emit; seven are refused (no stack-passed arguments),
+-- although the asm library's checker accepts the program.
+#guard (emit opts1 (manyParams 6) spillAll).toOption.isSome
+#guard (emitUnit opts1 (manyParams 7) spillAll).asm.check.isEmpty
+#guard (emit opts1 (manyParams 7) spillAll).toOption.isNone
+
+/-- A function whose return has the wrong width for its result type
+(`b64` for `int`), or calls `callee`. -/
+def badUnit (retW : VerifiedCC.IR.Bits) (body : List Mx.Instr) (decls : List VerifiedCC.IR.Lc.FuncDecl := []) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls
+  funcs := [{ name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
+              slots := [], params := [(.b32, v 0)], entry := 0,
+              blocks := [(0, { params := [], body, term := .ret (some (retW, v 0)) })] }]
+
+#guard (emit opts1 (badUnit .b32 []) spillAll).toOption.isSome
+#guard (emitUnit opts1 (badUnit .b64 []) spillAll).asm.check.isEmpty
+#guard (emit opts1 (badUnit .b64 []) spillAll).toOption.isNone
+
+-- A direct call of an internal function the unit declares but does not
+-- define (C17 6.9p3 forbids it; the link could not resolve its
+-- unit-qualified label) is refused; of an external one, accepted.
+def nothere (internal : Bool) : VerifiedCC.IR.SymRef := { name := "nothere", internal }
+def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothere internal, sig := { params := [], ret := none } }
+#guard (emitUnit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).asm.check.isEmpty
+#guard (emit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.call (nothere false) [] none] [nothereDecl false]) spillAll).toOption.isSome
+#guard callResolved { (badUnit .b32 []) with funcs := (badUnit .b32 []).funcs.map fun f =>
+  { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none)
+
+-- A directive is placeable: an instruction of size zero (an encoding
+-- failure) is not; zero-size data and words are inert, a zero-size label
+-- is fine, nonempty data of size zero is not.
+#guard !dirPlaceable ⟨movReg .rax .rcx, 0⟩
+#guard dirPlaceable ⟨movReg .rax .rcx, dirSize (movReg .rax .rcx)⟩
+#guard dirPlaceable ⟨.label "x", 0⟩
+#guard dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩
+#guard !dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩
+#guard dirPlaceable ⟨.word 0 (.int64 0), 0⟩
+#guard !dirPlaceable ⟨.word 8 (.int64 0), 0⟩
+#guard dirPlaceable ⟨.word 8 (.int64 0), 8⟩
+
+
+/-- Seven parameters fail emission's checks; six pass (named, for the
+mutation check). -/
+theorem seven_params_unchecked : unitChecks (manyParams 7) [] = false ∧ unitChecks (manyParams 6) [] = true := by
+  decide
+
+/-- A return of the wrong width fails emission's checks. -/
+theorem ret_width_unchecked : unitChecks (badUnit .b64 []) [] = false ∧ unitChecks (badUnit .b32 []) [] = true := by
+  decide
+
+/-- A call of an undefined internal function fails emission's checks; of
+an external one, or of the unit's own internal function, passes. -/
+theorem undef_internal_unchecked :
+    unitChecks (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) [] = false ∧
+      unitChecks (badUnit .b32 [.call (nothere false) [] none] [nothereDecl false]) [] = true ∧
+      callResolved { (badUnit .b32 []) with funcs := (badUnit .b32 []).funcs.map fun f =>
+        { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none) = true := by
+  decide
+
+/-- An instruction of size zero, nonempty data of size zero and a
+nonzero-width word of size zero are not placeable; labels, empty data and
+zero-width words of size zero are; a model section of them fails
+emission's checks. -/
+theorem placeable_cases :
+    dirPlaceable ⟨movReg .rax .rcx, 0⟩ = false ∧ dirPlaceable ⟨movReg .rax .rcx, 3⟩ = true ∧
+      dirPlaceable ⟨.label "x", 0⟩ = true ∧ dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩ = true ∧
+      dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩ = false ∧ dirPlaceable ⟨.word 0 (.int64 0), 0⟩ = true ∧
+      dirPlaceable ⟨.word 8 (.int64 0), 0⟩ = false ∧ dirPlaceable ⟨.word 8 (.int64 0), 8⟩ = true ∧
+      unitChecks (manyParams 1) [{ kind := .text, start := "s", dirs := [⟨movReg .rax .rcx, 0⟩] }] = false := by
+  decide
+
 end VerifiedCC.Proof.Emit.Tests
