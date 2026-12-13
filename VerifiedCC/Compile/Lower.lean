@@ -300,8 +300,12 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let _ ← rvalue X e
     pure none
   | .conv .nullToPointer e => do
-    let _ ← rvalue X e
-    pure (some ⟨.ptr, .null⟩)
+    -- A pointer operand (a null pointer constant of pointer type) is
+    -- kept, as the C semantics keeps it (`Conv.nullPtr`); any other gives
+    -- the null pointer (`Conv.nullInt`: the integer must be 0).
+    match ← rvalue X e with
+    | some ⟨.ptr, p⟩ => pure (some ⟨.ptr, p⟩)
+    | _ => pure (some ⟨.ptr, .null⟩)
   | .conv .pointerToPointer e => do
     pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e))⟩)
   | .conv .pointerToInt e => do

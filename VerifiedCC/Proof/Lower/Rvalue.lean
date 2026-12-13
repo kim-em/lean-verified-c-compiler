@@ -89,7 +89,11 @@ theorem node_convNull {ty : QualType} {e} (ih : IH X Y e)
     Succ (rvalueNode X ty (.conv .nullToPointer e)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
+  refine Succ.bind (ih h.1) fun r _ => ?_
+  match r with
+  | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
+  | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
+  | none => exact Succ.pure (valOk_ptr h.2 _)
 
 theorem node_convPtr {ty : QualType} {e} (ih : IH X Y e)
     (h : Typed1.node' Y ty (.conv .pointerToPointer e) = true) :

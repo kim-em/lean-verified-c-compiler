@@ -331,6 +331,31 @@ def checkSlice1 : IO PUnit := do
         | .error (.rejected _), false => pure ()
         | .error e, false => throw (IO.userError s!"{f.path}: not rejected: {reprStr e}")
 
+/-! ### A null pointer constant of pointer type -/
+
+/-- `int *`. -/
+def intPtrTy : Ast.QualType := .mk (.pointer (.mk (.int .int) {} none)) {} none
+
+def pos0 : SrcPos := ⟨"t.c", 0, 0⟩
+
+/-- The local pointer `p` (slot 0), read. -/
+def readP : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0)) intPtrTy .rvalue pos0
+
+def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
+
+/-- The value of `nullToPointer` of an expression, as the lowering gives it. -/
+def nullOf (e : Ast.Expr) : Option String :=
+  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e) intPtrTy .rvalue pos0)).run {}) with
+  | .ok (some ⟨.ptr, .null⟩, _) => some "null"
+  | .ok (some ⟨.ptr, .temp x⟩, _) => some s!"temp {x.idx}"
+  | _ => none
+
+-- A pointer operand of `nullToPointer` is kept, as `C.Conv.nullPtr` keeps
+-- it (not replaced by the null pointer); an integer operand gives null.
+#guard nullOf readP == some "temp 0"
+#guard nullOf (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0) == some "null"
+
 #eval checkSlice1
 
 end VerifiedCC.IR.Lc.LowerTests

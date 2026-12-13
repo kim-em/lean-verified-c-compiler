@@ -130,10 +130,10 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
   | .toVoid h => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨h₁, h₂, .none⟩
-  | .nullPtr h => by
+  | .nullPtr h _ => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨h₁, h₂, .some (fun p hp => by simp [Expr.temps] at hp)⟩
-  | .ptrPtr h | .convPtr _ h _ => lowR_temps h
+  | .ptrPtr h | .convPtr _ h _ | .nullKeep h => lowR_temps h
   | .ptrToInt h _ | .intToPtr h | .convInt _ h _ | .unary h _ => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
