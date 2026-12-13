@@ -367,4 +367,45 @@ theorem seven_args_unchecked :
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
   decide
 
+/-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
+if its unit defines the label `tag.name`; an internal declaration the unit
+does not define (`static int ghost;` without a definition, unused) has
+none, so no address, whatever labels other components define. A symbol
+of external linkage is named by its name. -/
+def namesUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "kept", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 7] },
+    { name := { name := "ghost", internal := true }, size := 4, align := 4, readOnly := false, init := none }]
+  decls := []
+  funcs := []
+
+-- Emission labels `kept` and not `ghost`.
+#guard ((emit { unitTag := "t" } namesUnit spillAll).toOption.map Obj.labels).any
+  fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
+
+/-- An object of tag `t` defining the label `t.kept` (as `namesUnit`'s
+does), and a foreign-looking `ghost` label elsewhere in its code. -/
+def namesObj : Obj where
+  asm := { sections := [], symbols := [] }
+  checked := by decide
+  sections := [{ kind := .data, start := "t.data", dirs := [⟨.label "t.data", 0⟩, ⟨.label "t.kept", 0⟩] },
+    { kind := .text, start := "t.text", dirs := [⟨.label "ghost", 0⟩] }]
+  defs := []
+  frames := []
+  tag := "t"
+
+/-- **An internal symbol is named only if its unit defines its label**:
+`kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name although
+`ghost` is a label (C11 6.9p3: an unused internal declaration need not be
+defined); a unit that does not exist names nothing; the external `ghost`
+is `ghost`. -/
+theorem symName_internal_defined :
+    Emit.symName [namesObj] ⟨some 0, "kept"⟩ = some "t.kept" ∧
+      Emit.symName [namesObj] ⟨some 0, "ghost"⟩ = none ∧
+      Emit.symName [namesObj] ⟨some 1, "kept"⟩ = none ∧
+      Emit.symName [namesObj] ⟨none, "ghost"⟩ = some "ghost" := by
+  decide +kernel
+
 end VerifiedCC.Proof.Emit.Tests

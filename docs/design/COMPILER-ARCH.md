@@ -955,9 +955,16 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     the pipeline's check after linearisation (`Compile.checkLinearised`,
     `Main.shapeExtra_of_pipeline`; on m3-integrate).
   - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
-    the chain's field `emit_correct` has its shape plus the premise
-    `Mx.Ok` of the selected units, which the chain derives from
-    `Select.ok_of_cfgOk` (`mx_ok`: `Cfg.Ok ∧ ShapeExtra`). Lane E's
+    a theorem (lane E7, `Proof.Emit.emitCorrect`, `Proof/Emit/Gaps.lean`),
+    no longer a chain field; the chain fixes the selected units'
+    semantics to `Mx.lts`/`Mx.init`, the flat memories to `Mx.FMem` and
+    the loaded image's flat memory to `Proof.Emit.flatOf`. Its premise
+    `Mx.Ok` of the selected units the chain derives from
+    `Select.ok_of_cfgOk` (`mx_ok`: `Cfg.Ok ∧ ShapeExtra`), and
+    `IfaceMx` from `iface_lower`. `LinkGaps.symsCovered` is
+    `symsCovered_of` (the symbols' classification `symClass_of`), and
+    `EmitGaps` is `emitGaps_of` (`entry_of_iface`, `extDirect_of_iface`,
+    `extDecl_of_iface`). Lane E's
     `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` is now
     `Open.ForeignRet`'s second half and the guard size is
     `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
@@ -985,12 +992,16 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Proof.Emit.IfaceMx`, which the chain's `iface_lower` owes from the
     lowering, lane A; `EntryIface.entry` is `entry_of_iface` under
     `FindByAddr`); one base per section (`cover`)
-    is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
-    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
-    (the environment's allocations may name read-only data, and a
-    declared non-`const` object may be defined in foreign read-only
-    data); `ShapeStep` needs Kraken's stores to be preceded by their
-    spans' write checks. An indirect external call at widths other than
+    is now a premise of `LinkedFrom` and `EmitCorrectStatement`
+    (lane E6, `BasesCover`); `StoreWritable` is
+    derived (lane E6, `storeWritable_of`: `Open.Ops.alloc` allocates no
+    read-only byte, `OInv` carries `HeapRO`, and the link rejects a
+    modifiable object of ours in read-only data,
+    `Link.LinkError.readOnlyObject`; a `const` declaration is read-only
+    once lowering marks it, Integration A); `ShapeStep` is
+    derived (lane E6, `shapeStep_of`: Kraken's step keeps the mapped
+    bytes, `X64.keeps_step`, and the environment keeps the guard, the
+    stack and its allocations' writability). An indirect external call at widths other than
     the declaration's is undefined in C already (lane E6 corrects E5's
     note): `C.ExtDefOK` checks every declaration against the definition
     type `t` whether or not a contract gives `t` (6.2.7p2), and

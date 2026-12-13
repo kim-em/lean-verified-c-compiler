@@ -282,7 +282,7 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
   have hpc1 : s.pc = E.I.base.exe.addrOf (E.pl.entry u fi + 1) := by
     rw [← addrOf_succ_eq hc0, hpc]; simp; rfl
   have h16 := size_ge16 f
-  exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi (by omega) (by omega) (by omega)
+  exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi.1 (by omega) (by omega) (by omega)
 
 /-! ## The registers of a new activation of a call in -/
 
@@ -434,7 +434,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hpcE : pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := Option.some.inj (hpc.symm.trans haddr)
   have hfind := hfind pc hpc
   have hfrm := hEI.frame u un fn hu hfm
-  have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'
+  have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'.1
   have hbt := pend_bound_le hpend
   have hstk := hEA.stackLo
   -- the stack pointer

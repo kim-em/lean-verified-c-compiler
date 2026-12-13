@@ -11,8 +11,8 @@ import VerifiedCC.Proof.Emit.WfSim
 /-!
 # The shape of `Emit.correct`
 
-`Emit.correct` (COMPILER-ARCH.md, section 3.5; `Chain.emit_correct` in
-`Main/Compose.lean`): the open process of the linked image of the emitted
+`Emit.correct` (COMPILER-ARCH.md, section 3.5; `emitCorrect` in
+`Proof/Emit/Gaps.lean`, used by `Chain.refines` in `Main/Compose.lean`): the open process of the linked image of the emitted
 units (`Open.lts`) refines `Mx.lts` of the selected units, under the flat
 layout emission gives the image (`Emit.layout`).
 
@@ -55,7 +55,7 @@ This file reduces it to per-step obligations, and proves the reduction.
   matched pair; the cases with nothing to run (fault, halted, wrong) are
   proved here (`sim_of`).
 * **The statement** (`EmitCorrectStatement`), in the shape of
-  `Chain.emit_correct` without its `FlatLayout.WF` conjunct (stated of the
+  the former chain field `emit_correct` without its `FlatLayout.WF` conjunct (stated of the
   `Cfg` units, which this statement does not mention), and its reduction to `EmitSim` (`correct_of_sims`).
   The initial states match (`init_match`).
 -/
@@ -465,10 +465,16 @@ def MemShape (I : Open.Image) (M : DataMem) : Prop :=
   (∀ x, I.base.guardLo ≤ x → x < I.base.stackLo → byte M x = none) ∧
     (∀ x, I.base.stackLo ≤ x → x < I.base.top → (byte M x).isSome) ∧ byte M (2 ^ 64 - 1) = none
 
-/-- The invariant of the open process's states (`MemShape`). -/
+/-- The environment's live allocations hold no read-only byte of the
+image (`Open.Ops`'s `alloc` allocates none). -/
+def HeapRO (I : Open.Image) (h : Open.Heap) : Prop :=
+  ∀ r ∈ h, ∀ x, r.1 ≤ x → x < r.2 → ¬ I.base.ReadOnlyAt x
+
+/-- The invariant of the open process's states (`MemShape`, and the
+environment's live allocations hold no read-only byte, `HeapRO`). -/
 def OInv (I : Open.Image) : Open.OState → Prop
-  | .run s _ _ => MemShape I s.data.dmem
-  | .wait s _ _ => MemShape I s.data.dmem
+  | .run s _ h => MemShape I s.data.dmem ∧ HeapRO I h
+  | .wait s _ h => MemShape I s.data.dmem ∧ HeapRO I h
   | _ => True
 
 /-- Every step of the open process keeps `OInv`: our code and the
@@ -681,7 +687,8 @@ def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linke
 theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
     (hi : MemShape E.I s₀.data.dmem) :
     Refines (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
-  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) hi (init_match E htop s₀ hi)
+  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) (show OInv E.I (Open.init s₀) from ⟨hi, fun _ hr => by cases hr⟩)
+    (init_match E htop s₀ hi)
 
 /-- The loaded machine's stack has the invariant's shape. -/
 theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
@@ -770,7 +777,7 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
 
-/-- **`Emit.correct`, its statement** (`Chain.emit_correct` without the
+/-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units
 emit to `objs` (with `spillAll`), which, placed at `bases`, link with
 foreign components into `L`, loaded with interface `F`; then the open

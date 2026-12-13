@@ -93,6 +93,21 @@ theorem symName_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     simp only [ite_true, Emit.symName, ho, Option.bind_some, emit_tag heo]
     simp [hm]
 
+/-- A name `Emit.symName` gives a symbol of unit `u` is its label. -/
+theorem symName_some {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (g : SymRef) {n : String}
+    (h : Emit.symName objs (Cfg.symOfRef u g) = some n) : n = symLabel (optsOf os u) g := by
+  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
+  unfold Cfg.symOfRef symLabel at *
+  cases hg : g.internal
+  · simp only [hg, Emit.symName, Option.some.injEq, Bool.false_eq_true, ite_false] at h ⊢
+    exact h.symm
+  · simp only [hg, ite_true, Emit.symName, ho, Option.bind_some, emit_tag heo] at h ⊢
+    split at h
+    · cases h; rfl
+    · cases h
+
 /-! ## The functions' labels are distinct (`FuncLabelsDistinct`) -/
 
 theorem perm_insertBy {α : Type} (key : α → Nat) (x : α) : ∀ l : List α, (Link.insertBy key x l).Perm (x :: l)
@@ -323,5 +338,110 @@ theorem funcLabelsDistinct_of {os : List Opts} {ms : List Mx.Unit} {objs : List 
     have := (List.pairwise_iff_getElem.mp hpw) u' u h2 h1 h
     rw [(List.getElem?_eq_some_iff.mp h1').2, (List.getElem?_eq_some_iff.mp h2').2] at this
     exact this _ hy _ hx rfl
+
+/-! ## No read-only byte is writable (`StoreWritable`) -/
+
+/-- The stack of a loaded image holds no read-only byte
+(`X64.Loaded.readOnly`). -/
+theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loaded I s₀) :
+    ∀ x, I.stackLo ≤ x → x < I.top → ¬ I.ReadOnlyAt x := by
+  rintro x h1 h2 ⟨r, hr, hr1, hr2⟩
+  have := hld.readOnly r hr
+  have := hld.order
+  omega
+
+/-- An object one of our units may modify lies outside the image's
+read-only data (`Link.LinkError.readOnlyObject`). -/
+theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (h : Link.link cs envRet = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
+    {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
+    (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
+    ¬ (L.toImage st).ReadOnlyAt y := by
+  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
+      (if b then Except.ok x else Except.error e) = Except.ok L → b ∧ x = L := by
+    intro b _ x e h
+    by_cases hb : b
+    · simp [hb] at h; exact ⟨hb, h⟩
+    · simp [hb] at h
+  unfold Link.link at h
+  obtain ⟨he, hL⟩ := key _ _ _ h
+  simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
+  have hro := he.2
+  subst hL
+  rintro ⟨r, hr, h1, h2⟩
+  simp only [Link.Linked.toImage] at hr
+  split at hr
+  · simp at hr
+  · rename_i hne
+    simp only [List.mem_singleton] at hr
+    subst hr
+    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+    have := hro (l, n) (List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩)
+    simp only [ha] at this
+    split at this
+    · omega
+    · cases this
+
+theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
+  unfold emit at h
+  simp only [] at h
+  split at h
+  · split at h
+    · cases h; rfl
+    · cases h
+  · cases h
+
+/-- **`StoreWritable` of a link's context**: the stack is not read-only
+(the loader), our modifiable objects are not (the link), and the
+environment's live allocations hold no read-only byte (`HeapRO`). -/
+theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hld : X64.Loaded (L.toImage st) s₀) : StoreWritable (ctxOf os ms objs L st F pl) := by
+  intro h y hH hro
+  unfold Mx.writable
+  simp only [Bool.or_eq_false_iff]
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · -- the stack
+    simp only [decide_eq_false_iff_not]
+    rintro ⟨h1, h2⟩
+    exact stackRW_of_loaded hld y h1 h2 hro
+  · -- our modifiable objects
+    rw [Bool.eq_false_iff]
+    intro hany
+    simp only [List.any_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hany
+    obtain ⟨⟨un, i⟩, hz, g, hg, hgro, hcov⟩ := hany
+    have hu : ms[i]? = some un := by simpa [ctxOf] using List.mem_zipIdx_iff_getElem?.mp hz
+    obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl i un hu
+    obtain ⟨b, -, hc⟩ := comps_get (foreign := foreign) hb ho
+    simp only [ctxOf, Emit.layout] at hcov
+    cases hsn : Emit.symName objs (Cfg.symOfRef i g.name) with
+    | none => rw [hsn] at hcov; simp [Bridge.Flat.covers] at hcov
+    | some n =>
+    have hn := symName_some he hl hu g.name hsn
+    subst hn
+    rw [hsn, Option.bind_some] at hcov
+    cases ha : L.addr (symLabel (optsOf os i) g.name) with
+    | none => rw [ha] at hcov; simp [Bridge.Flat.covers] at hcov
+    | some a =>
+      rw [ha] at hcov
+      simp only [Option.map_some, Bridge.Flat.covers, Bool.and_eq_true, decide_eq_true_eq] at hcov
+      have hw : (symLabel (optsOf os i) g.name, g.size) ∈ (o.component b).writable := by
+        show _ ∈ o.writable
+        rw [emit_writable heo]
+        simp only [emitUnit, List.mem_map, List.mem_filter]
+        exact ⟨g, ⟨hg, by simp [hgro]⟩, rfl⟩
+      exact link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hcov.1 hcov.2 hro
+  · -- the environment's live allocations
+    simp only [Bool.and_eq_false_iff]
+    left
+    rw [Bool.eq_false_iff]
+    intro hin
+    simp only [Bridge.Flat.inHeap, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hin
+    obtain ⟨r, hr, h1, h2⟩ := hin
+    exact hH r hr y h1 h2 hro
 
 end VerifiedCC.Proof.Emit

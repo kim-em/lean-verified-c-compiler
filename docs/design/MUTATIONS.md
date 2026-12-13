@@ -1725,3 +1725,10 @@ round 3).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-static-decl` | Frontend/Slice1 | Slice1.checkStaticDecl: a static function declared and never defined is accepted | Slice1Tests `static_undefined_rejected` | tests/slice1 `reject/staticdecl.c` (not measured) |
+
+Lane E7: `Emit.symName` names a symbol of internal linkage only if its
+unit defines the label (5fc22a0).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-e7-symname-undefined` | Backend/X64/Emit | Emit.symName: an internal symbol is named `tag.name` whether or not its unit defines the label | Proof/Emit/Tests `symName_internal_defined` | not measured |

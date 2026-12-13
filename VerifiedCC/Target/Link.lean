@@ -150,6 +150,10 @@ structure Component where
   foreign : Bool
   pieces : List Piece
   defs : List SymDef
+  /-- For one of our units: the objects it defines or declares that its
+  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
+  Each must lie outside the read-only data (`LinkError.readOnlyObject`). -/
+  writable : List (Label × Nat) := []
 
 namespace Component
 
@@ -213,6 +217,14 @@ inductive LinkError where
   GOT, PLT or TLS, so `Linked.exe` resolves no modifier (PR 10's third
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
+  /-- An object one of our units may modify (`Component.writable`)
+  overlaps the read-only data (the `.rodata` hull, `Linked.toImage`):
+  for instance a non-`const` declaration (C17 6.7.3p6, 6.2.7p2) that a
+  foreign `.rodata` definition satisfies, where a store the source permits
+  would fault. A declaration of a `const` object is no entry: lowering
+  marks it read-only (`Lower.global`, Integration A), so the units never
+  store to it and a foreign `.rodata` definition of it links. -/
+  | readOnlyObject (name : Label)
   deriving DecidableEq, Repr
 
 /-- The linked program the target semantics runs: the placed pieces, in
@@ -556,8 +568,9 @@ name our units mention whose winner is a foreign function has an arity
 stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
-definition loses (PR 18's third review). Fails with every error found,
-including those of `Linked.wfErrors`. -/
+definition loses (PR 18's third review). No object our units may modify
+overlaps the read-only data (`LinkError.readOnlyObject`). Fails with
+every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let multi := names.filterMap fun l =>
@@ -581,7 +594,14 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
-  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env
+  let roObj := if L.ofKind .rodata = [] then [] else
+    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      match L.addr l with
+      | some a =>
+        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        else some (LinkError.readOnlyObject l)
+      | none => none
+  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
   if errs.isEmpty then .ok L else .error errs
 
 /-! ## The loader assumption for a linked program -/

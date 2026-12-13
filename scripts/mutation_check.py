@@ -3464,6 +3464,28 @@ MUTATIONS += [
          test=(EMIT_TESTS, "seven_args_unchecked")),
 ]
 
+# --- Milestone 3, lane E6: our modifiable objects lie outside the
+#     read-only data (trusted, Target/Link.lean) ---
+MUTATIONS += [
+    dict(id="link-e6-readonly-object",
+         what="link: an object our unit may modify may overlap the read-only data",
+         file=LINK,
+         hunks=[("        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none",
+                 "        if True then none")],
+         test=(LINKTESTS, "writable_in_rodata_rejected")),
+]
+
+# Lane E7: `Emit.symName` names a symbol of internal linkage only if its
+# unit defines the label (5fc22a0).
+MUTATIONS += [
+    dict(id="emit-e7-symname-undefined",
+         what="Emit.symName: an internal symbol is named tag.name whether or not its unit defines the label",
+         file=EMIT,
+         hunks=[("    if (o.tag ++ \".\" ++ s.name) ∈ o.labels then some (o.tag ++ \".\" ++ s.name) else none",
+                 "    some (o.tag ++ \".\" ++ s.name)")],
+         test=(EMIT_TESTS, "symName_internal_defined")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

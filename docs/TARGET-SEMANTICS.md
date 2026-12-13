@@ -613,8 +613,7 @@ linked-image check never compares with the image, can be fetched
 `i`-th section of a compiled unit at `bases[i]` and drops the sections
 past the end of `bases` (`List.zip`), so a short list links a unit
 without some of its code. The statements' link premise
-(`Main.LinkedFrom`, and `EmitCorrectStatement` and `Chain.emit_correct`
-with it) asks for exactly one base per section (`b.length =
+(`Main.LinkedFrom`, and `EmitCorrectStatement` with it) asks for exactly one base per section (`b.length =
 o.sections.length`), as the driver supplies (each section's placement is
 read from its start label, *The linked-image check* below). Tests:
 `Proof/Emit/Tests.lean` (a short list drops a section); mutation
@@ -649,7 +648,18 @@ a foreign `.text` piece (`envRet`); every foreign function one of our
 units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
 is otherwise no external of the image, and a call of it gets stuck;
 every name a unit mentions counts, its own weak functions included,
-since a foreign definition may win: PR 18's third review). The result is a `Linked` program: the
+since a foreign definition may win: PR 18's third review); no
+object one of our units may modify (`Component.writable`: those it
+defines or declares that are not read-only, `Obj.writable`) overlaps the
+`.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
+a non-`const` object (C17 6.7.3p6; a declaration and its definition have
+one type, 6.2.7p2) must not fault, so a non-`const` declaration that a
+foreign read-only definition satisfies does not link. A `const`
+declaration is no entry (lowering marks it read-only, Integration A), so
+it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
+(`writable_outside_rodata`, `writable_in_rodata_rejected`,
+`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`);
+mutation `link-e6-readonly-object`. The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
