@@ -134,16 +134,32 @@ inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))]
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
 
+/-- The index of typed pointer arithmetic is an `int` operand of `Typed1`. -/
+theorem ptrAdd_idx {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isInt i = true := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+    exact ⟨h.1.1.1.2, h.1.2⟩
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- The lowered index of typed pointer arithmetic has the lowered type of
+its slice type (`lowR_valOk`), for `MR.ptrAdd`. -/
+theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} {p i : Ast.Expr}
+    {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : ValOk i.ty (some vi) :=
+  lowR_valOk hT i hb (ptrAdd_idx h).1
+
 /-- **Pointer arithmetic at the conversion of its offset** (both
 operands' code has run, `MR.ptrAdd`; the conversion of the integer
 operand to `ptrdiff_t` is next) **or at its negation** (`MR.ptrAddTail`
 with `PtrTail.neg`). -/
 inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁ →
-      MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ →
+      MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
   | neg {p i sz sub ty q f₁ j f₂ n vp o x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
-      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → n ≤ n₃ →
+      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n ≤ n₃ →
       WritesIn n n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
         .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)] →
       ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →

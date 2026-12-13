@@ -52,7 +52,7 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
   generalize hB : (cfg S K).2 = B at hf
   cases hf with
   | ret hrr hk =>
-    obtain ⟨rfl, -⟩ := cfg_cons hT hns
+    obtain ⟨rfl, -⟩ := cfg_consD hT hns
     have hsc : k.scopes = K.scopes := by rw [lowK_scopes hk, scopes_kflat K]; exact congrArg _ hB.symm
     rcases hcu with ⟨v, fp, hs, hv⟩ | hw
     · have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := .inl ⟨v, fp, hs, hv⟩
