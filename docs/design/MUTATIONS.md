@@ -1737,3 +1737,13 @@ declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `typed1-callee-compat` | Frontend/Typed1 | calleeCompat: any declaration of the callee is accepted | IR/Lc/LowerTests `typed1_callee_compat` | not measured |
+
+The lowered unit's globals are the objects it defines, or declares and
+uses (`Lower.unit`, as `unitRefs` and `decls`): an unused declaration is
+no symbol of the linked program, so `C.Linked.WF` (its compatible types,
+its definition in its unit for internal linkage) says nothing of it, and
+`IfaceMx.sameSize` and `objLocalDef` would not hold of it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-unused-obj-decl` | Compile/Lower | Lower.unit: every object declaration is a global | IR/Lc/LowerTests `lower_unused_obj_decl` | not measured |

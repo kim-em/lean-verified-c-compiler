@@ -3475,6 +3475,17 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_callee_compat")),
 ]
 
+# --- Milestone 3, lane A22: the lowered unit's globals are its used or defined objects ---
+MUTATIONS += [
+    dict(id="lower-unused-obj-decl",
+         what="Lower.unit: an unused object declaration is a global of the lowered unit (no symbol of the link, "
+              "unconstrained by C.Linked.WF: IfaceMx.sameSize, objLocalDef)",
+         file=LOWER,
+         hunks=[("    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T)",
+                 "    true || (C.usedSyms P).contains g.symbol).mapM (global T)")],
+         test=(LOWER_TESTS, "lower_unused_obj_decl")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]
