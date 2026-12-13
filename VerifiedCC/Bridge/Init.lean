@@ -72,6 +72,11 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
     blk.isWritable = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
   /-- Function blocks are the units' function symbols' blocks. -/
   funcs : FunInv genv gs FL ta m₀
+  /-- Every block is of its symbol's size in the layout's list (so it lies
+  in the symbol's extent, which is not private to the environment). -/
+  symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ symsOf gs
+  /-- No block is an allocation of the environment yet. -/
+  notHeap : ∀ b blk, m₀.blocks b = some blk → blk.owner ≠ .envHeap
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)

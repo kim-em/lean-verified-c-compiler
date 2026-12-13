@@ -65,7 +65,7 @@ def Nested (FL : FlatLayout) : List FFrame → Prop
 /-- The geometry of a flat state. -/
 def Geo (FL : FlatLayout) : FState → Prop
   | .run a _ _ stk _ => Fits FL a (stkSp FL stk) ∧ Nested FL stk
-  | .wait stk _ sp => sp ≤ stkSp FL stk ∧ Nested FL stk
+  | .wait stk _ sp _ => sp ≤ stkSp FL stk ∧ Nested FL stk
   | _ => True
 
 /-! ### Live blocks -/
@@ -94,7 +94,7 @@ def liveOf : Cfg.State → List BlockId
 has none: the memory facts of `Inv` say nothing of the final states). -/
 def fmemOf : FState → FMem
   | .run _ _ _ _ f => f
-  | .wait _ f _ => f
+  | .wait _ f _ _ => f
   | _ => fun _ => some 0
 
 /-- `[x, x + n)` lies outside the stack and the 16 bytes below it. -/
@@ -108,6 +108,31 @@ def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) : Prop :=
 /-- The stack and the 16 bytes below it are mapped. -/
 def StackMapped (FL : FlatLayout) (f : FMem) : Prop :=
   ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f x).isSome
+
+/-! ### The environment's live allocations and private bytes -/
+
+/-- The environment's live allocations a flat state records: the running
+activation's, or the wait state's (none in the other states). -/
+def heapOf : FState → Heap
+  | .run a _ _ _ _ => a.heap
+  | .wait _ _ _ h => h
+  | _ => []
+
+/-- `x` lies in the extent of a symbol of the units (`FlatLayout.Private`
+excludes it). -/
+def InSym (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop :=
+  ∃ s n b, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some b ∧ b ≤ x ∧ x < b + n
+
+/-- **No live object is private to the environment** (`FlatLayout.Private`,
+which the environment may change unlisted, `Flat.Scribble`): every live
+allocation of the environment is recorded in the flat state's heap `H`,
+and every other live object lies in the stack (or the 16 bytes below it)
+or in a symbol's extent. -/
+structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H : Heap) : Prop where
+  recorded : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
+    (x, x + blk.size) ∈ H
+  home : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.owner ≠ .envHeap →
+    ta b = some x → ∀ i, i < blk.size → (FL.stackLo - 16 ≤ x + i ∧ x + i < FL.top) ∨ InSym gs FL (x + i)
 
 /-! ### Function blocks -/
 
@@ -218,5 +243,6 @@ structure Inv (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) 
   fn : FunInv (genvOf gs) gs FL ta (memOf s)
   code : CodeOf gs s
   mapped : StackMapped FL (fmemOf t)
+  heap : HeapInv gs FL ta (memOf s) (heapOf t)
 
 end VerifiedCC.Bridge

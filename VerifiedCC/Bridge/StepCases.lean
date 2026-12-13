@@ -21,7 +21,7 @@ open C IR Flat IR.Cfg Sem
 
 /-- The environment's steps. -/
 def WaitSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : Prop :=
-  ∀ ta fstk f sp s l t', Inv gs E FL m₀ ta (.wait fstk f sp) s → FStep gs FL (.wait fstk f sp) l t' →
+  ∀ ta fstk f sp h s l t', Inv gs E FL m₀ ta (.wait fstk f sp h) s → FStep gs FL (.wait fstk f sp h) l t' →
     StepGoal gs E FL m₀ s l t'
 
 /-- `alloc` and `free`. -/
@@ -53,7 +53,7 @@ theorem stepSim_of_cases (hw : WaitSim gs E FL m₀) (hs : SlotSim gs E FL m₀)
     (hc : CallSim gs E FL m₀) (ht : TermSim gs E FL m₀) : StepSim gs E FL m₀ := by
   intro ta t s l t' hI hst
   cases t with
-  | wait fstk f sp => exact hw ta fstk f sp s l t' hI hst
+  | wait fstk f sp h => exact hw ta fstk f sp h s l t' hI hst
   | run a body term fstk f =>
     match body, hI, hst with
     | [], hI, hst => exact ht ta a term fstk f s l t' hI hst

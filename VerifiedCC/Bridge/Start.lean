@@ -94,6 +94,9 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   /-- A function block is a function symbol's, and says whether a unit
   defines it. -/
   func : ∀ uo x, blk.kind = .function uo x → blk.owner ≠ .envHeap ∧ isFuncSym gs s = true ∧ FunKindOK gs s uo x
+  /-- It is not an allocation of the environment (`C.InitBlock`: the
+units' or the environment's static storage). -/
+  notHeap : blk.owner ≠ .envHeap
 
 /-- A startup memory of the units: one block per symbol, as `StartBlock`
 describes; nothing else; no comparison recorded yet. -/
@@ -193,7 +196,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     (hstack : ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f₀ x).isSome) :
     InitRel (genvOf gs) gs FL m₀ f₀ := by
   have hI := startMem_inv hwf hm hd
-  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- sym
     intro s b hb
     have hs := genvOf_iff.1 hb
@@ -267,6 +270,14 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     obtain ⟨h1, h2, h3⟩ := hS.func uo x hk
     exact ⟨hS.alive, h1, s, genvOf_iff.2 hs, startTa_eq hs, h2, h3⟩
+  · -- symSize
+    intro b blk hb
+    obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
+    exact ⟨s, genvOf_iff.2 hs, hS.size⟩
+  · -- notHeap
+    intro b blk hb
+    obtain ⟨s, -, hS⟩ := symAt_of_block hm hb
+    exact hS.notHeap
 
 /-- The stack is mapped in the loaded image (`InitInv.stackMapped`, in the
 form `Select.correct` takes). -/

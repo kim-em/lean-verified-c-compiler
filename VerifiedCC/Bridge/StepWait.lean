@@ -209,6 +209,8 @@ theorem envOps_isSome {R O W : Nat → Prop} {f f' : FMem} {ops : List EnvOp} (h
   | write _ _ hw _ ih => intro j; rw [ih j, writeBytes_isSome hw j]
   | alloc _ _ ih => exact ih
   | free _ ih => exact ih
+  | output _ ih => exact ih
+  | input _ ih => exact ih
 
 theorem actRel_env {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
     (he : MemExt ta ta' m m') (hp : Persist m m')
@@ -293,33 +295,58 @@ theorem memInv_envMem {ta : TA} {m : Mem} {f mh : FMem} {stk : List Cfg.Frame} {
   · unfold OutStack at h; omega
   · have := stk_live hst hg.2 h hb hta; omega
 
+/-- The flat memory after the environment's unlisted changes, which touch
+only the free stack and its private bytes, is related to the source
+memory: no live object is in either. -/
+theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame} {fstk : List FFrame} {sp : Nat}
+    {H : Heap} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
+    (hown : StackOwn FL ta m (stkLive stk)) (hH : HeapInv gs FL ta m H)
+    (hm : Scribble (FL.Private (symsOf gs) H) FL.stackLo sp f f') : MemInv ta m f' := by
+  apply hI.fmem
+  intro b blk a i hb hal ho hta hi
+  refine (hm (a + i)).2 ?_ (hH.notPrivate hb hal ho hta hi)
+  have htop := stkSp_le_top hg.2
+  rcases hown b blk a hb hal hta with h | h
+  · unfold OutStack at h; omega
+  · have := stk_live hst hg.2 h hb hta; omega
+
+/-- The environment's unlisted changes keep the mapping of the stack and
+the 16 bytes below it. -/
+theorem scribble_stack {H : Heap} {sp : Nat} {f f' : FMem}
+    (hm : Scribble (FL.Private (symsOf gs) H) FL.stackLo sp f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
+    (h2 : j < FL.top) : (f' j).isSome = (f j).isSome := by
+  by_cases hj : FL.stackLo ≤ j ∧ j < sp
+  · exact (hm j).1 hj
+  · rw [(hm j).2 hj fun hp => hp.2.1 ⟨h1, h2⟩]
+
 /-- **The environment's operations at a wait state**: the source breaks
 its contract, or makes the same operations, keeping the wait state's
 relations. -/
 theorem wResp (hwf : FL.WF gs) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame}
-    {m : Mem} {ops : List EnvOp} {f' : FMem} (hI : MemInv ta m f) (hs : SymRel gs FL ta m)
+    {m : Mem} {H : Heap} {ops : List EnvOp} {f' : FMem} (hI : MemInv ta m f) (hs : SymRel gs FL ta m)
     (hst : StackRel FL ta m stk fstk) (hfi : FrameInv gs FL ta m (stackReserved fstk))
     (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hown : StackOwn FL ta m (stkLive stk))
-    (hfn : FunInv (genvOf gs) gs FL ta m)
+    (hfn : FunInv (genvOf gs) gs FL ta m) (hH : HeapInv gs FL ta m H)
     (hlu : ∀ b ∈ stkLive stk, ∀ blk, m.blocks b = some blk → blk.owner ≠ .envHeap)
-    (hR : EnvResp gs FL fstk sp f ops f') :
+    (hR : EnvResp gs FL fstk sp f H ops f') :
     m.EnvBadOps ops ∨ ∃ ta' m', m.EnvOps ops m' ∧ MemInv ta' m' f' ∧ SymRel gs FL ta' m' ∧
       StackRel FL ta' m' stk fstk ∧ FrameInv gs FL ta' m' (stackReserved fstk) ∧
       StackOwn FL ta' m' (stkLive stk) ∧ FunInv (genvOf gs) gs FL ta' m' ∧ MemExt ta ta' m m' ∧ Persist m m' ∧
-      ∀ j, (f' j).isSome = (f j).isSome := by
-  obtain ⟨mh, hm, hops⟩ := hR
-  have hIh := memInv_envMem hI hst hg hown hm
-  rcases wEnvOps hIh hfi.covered hops with hb | ⟨ta', m', hops', hI', he, hc', hp, hn⟩
+      HeapInv gs FL ta' m' (heapAfter H ops) ∧
+      ∀ j, FL.stackLo - 16 ≤ j → j < FL.top → (f' j).isSome = (f j).isSome := by
+  obtain ⟨f₁, f₂, hm₁, hops, hm₂⟩ := hR
+  have hIh := memInv_scribble hI hst hg hown hH hm₁
+  rcases wEnvOps hIh hfi.covered hops with hb | ⟨ta', m', hops', hI', he, hc', hp, hn, hH'⟩
   · exact .inl hb
-  · refine .inr ⟨ta', m', hops', hI', hs.ext he, stackRel_env he hp hst hlu,
+  · have hst' := stackRel_env he hp hst hlu
+    have hown' := stackOwn_env hwf hown hI' he hp hn
+    have hH₂ := hH' gs FL H hH
+    refine .inr ⟨ta', m', hops', memInv_scribble hI' hst' hg hown' hH₂ hm₂, hs.ext he, hst',
       ⟨avoids_env hfi.reserved (fun x h => stackReserved_owned hg.2 h) he hp hn,
         avoids_env hfi.readOnly (fun x h => readOnly_owned h) he hp hn, hc'⟩,
-      stackOwn_env hwf hown hI' he hp hn, funInv_env hfn he hp hn, he, hp, ?_⟩
-    · intro j
-      rw [envOps_isSome hops j]
-      by_cases hj : FL.stackLo ≤ j ∧ j < sp
-      · exact (hm j).1 hj
-      · rw [(hm j).2 hj]
+      hown', funInv_env hfn he hp hn, he, hp, hH₂, ?_⟩
+    · intro j h1 h2
+      rw [scribble_stack hm₂ h1 h2, envOps_isSome hops j, scribble_stack hm₁ h1 h2]
 
 /-! ### ABI values from the environment -/
 
@@ -668,7 +695,7 @@ theorem wEnvBadOps {R W : Nat → Bool} {O : Nat → Prop}
   | @read f₀ a v ops h1 h2 _ ih =>
     intro ta m hI hc hR hW
     rcases wEnvOps hI hc (Flat.EnvOps.read (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 h2 .nil)
-      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn⟩
+      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
     · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
   | @writeBad f₀ a v ops h =>
@@ -686,7 +713,7 @@ theorem wEnvBadOps {R W : Nat → Bool} {O : Nat → Prop}
   | @write f₀ f₁ a v ops h1 h2 h3 _ ih =>
     intro ta m hI hc hR hW
     rcases wEnvOps hI hc (Flat.EnvOps.write (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 h2 h3 .nil)
-      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn⟩
+      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
     · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
   | @allocBad f₀ a n ops h =>
@@ -695,25 +722,33 @@ theorem wEnvBadOps {R W : Nat → Bool} {O : Nat → Prop}
   | @alloc f₀ a n ops h1 _ ih =>
     intro ta m hI hc hR hW
     rcases wEnvOps hI hc (Flat.EnvOps.alloc (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 .nil)
-      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn⟩
+      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
     · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
+  | output _ ih =>
+    intro ta m hI hc hR hW
+    exact .output (ih hI hc hR hW)
+  | input _ ih =>
+    intro ta m hI hc hR hW
+    exact .input (ih hI hc hR hW)
   | @free f₀ a ops _ ih =>
     intro ta m hI hc hR hW
     rcases wEnvOps hI hc (Flat.EnvOps.free (R := fun x => R x = true) (O := O) (W := fun x => W x = true) (a := a) .nil)
-      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn⟩
+      with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
     · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
 
 /-- A flat response the environment may not make is a source contract
 violation. -/
 theorem respBad (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat}
-    {stk : List Cfg.Frame} {m : Mem} {ops : List EnvOp} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk)
+    {stk : List Cfg.Frame} {m : Mem} {H : Heap} {ops : List EnvOp} (hI : MemInv ta m f)
+    (hst : StackRel FL ta m stk fstk)
     (hfi : FrameInv gs FL ta m (stackReserved fstk)) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
-    (hown : StackOwn FL ta m (stkLive stk)) (hR : EnvRespBad gs FL fstk sp f ops) : m.EnvBadOps ops := by
+    (hown : StackOwn FL ta m (stkLive stk)) (hH : HeapInv gs FL ta m H) (hR : EnvRespBad gs FL fstk sp f H ops) :
+    m.EnvBadOps ops := by
   obtain ⟨mh, hm, hops⟩ := hR
   exact wEnvBadOps hgap (fun x h => stackReserved_owned hg.2 h) (fun x h => readOnly_owned h) hops
-    (memInv_envMem hI hst hg hown hm) hfi.covered hfi.reserved hfi.readOnly
+    (memInv_scribble hI hst hg hown hH hm) hfi.covered hfi.reserved hfi.readOnly
 
 /-! ### Functions, frames and steps -/
 
@@ -869,13 +904,13 @@ operations to be permitted or rejected first, as the source's
 disagrees with memory, neither has a step). Holds by `EnvWrong`'s
 definition (`callInUnknownChecked`). -/
 def CallInUnknownChecked (gs : List Cfg.Unit) (FL : FlatLayout) : Prop :=
-  ∀ stk m sp f args ops, findByName gs f = none → EnvWrong gs FL stk m sp (.callIn f args ops) →
-    (∃ m', EnvResp gs FL stk sp m ops m') ∨ EnvRespBad gs FL stk sp m ops
+  ∀ stk m sp H f args ops, findByName gs f = none → EnvWrong gs FL stk m sp H (.callIn f args ops) →
+    (∃ m', EnvResp gs FL stk sp m H ops m') ∨ EnvRespBad gs FL stk sp m H ops
 
 theorem haltedMapped : HaltedMapped FL := fun _ _ _ => rfl
 
 theorem callInUnknownChecked : CallInUnknownChecked gs FL := by
-  intro stk m sp f args ops hf hw
+  intro stk m sp H f args ops hf hw
   obtain ⟨-, hb | ⟨m', hr, -⟩ | ⟨u, fn, m', hs, -⟩⟩ := hw
   · exact .inr hb
   · exact .inl ⟨m', hr⟩
@@ -890,6 +925,7 @@ theorem halted_inv (hhalt : HaltedMapped FL) (ta : TA)
   fn b blk uo x h := by cases h
   code := trivial
   mapped := hhalt
+  heap := ⟨fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h)⟩
 
 /-! ### The cases -/
 
@@ -898,24 +934,26 @@ section Cases
 /-- The environment's operations at a wait state satisfying the
 invariant. -/
 theorem resp_of_inv (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem}
-    {ops : List EnvOp} {f' : FMem} (hI : Inv gs E FL m₀ ta (.wait fstk f sp) (.wait stk m))
-    (hR : EnvResp gs FL fstk sp f ops f') :
+    {H : Heap} {ops : List EnvOp} {f' : FMem} (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m))
+    (hR : EnvResp gs FL fstk sp f H ops f') :
     m.EnvBadOps ops ∨ ∃ ta' m', m.EnvOps ops m' ∧ MemInv ta' m' f' ∧ SymRel gs FL ta' m' ∧
       StackRel FL ta' m' stk fstk ∧ FrameInv gs FL ta' m' (stackReserved fstk) ∧
       StackOwn FL ta' m' (stkLive stk) ∧ FunInv (genvOf gs) gs FL ta' m' ∧ MemExt ta ta' m m' ∧ Persist m m' ∧
-      StackMapped FL f' := by
+      StackMapped FL f' ∧ HeapInv gs FL ta' m' (heapAfter H ops) := by
   obtain ⟨hmi, hsym, hsr, hfi⟩ := hI.rel
   obtain ⟨tr, hr⟩ := hI.reach
-  rcases wResp hwf hmi hsym hsr hfi hI.geo hI.own hI.fn (hlu tr _ hr) hR with hb | ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+  rcases wResp hwf hmi hsym hsr hfi hI.geo hI.own hI.fn hI.heap (hlu tr _ hr) hR with
+    hb | ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, hH, h10⟩
   · exact .inl hb
-  · refine .inr ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, fun x hx1 hx2 => ?_⟩
-    rw [h10 x]; exact hI.mapped x hx1 hx2
+  · refine .inr ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, fun x hx1 hx2 => ?_, hH⟩
+    rw [h10 x hx1 hx2]; exact hI.mapped x hx1 hx2
 
 /-- Termination. -/
 theorem exit_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hhalt : HaltedMapped FL) {ta : TA} {fstk : List FFrame} {f : FMem}
     {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {ev : Event} {ops : List EnvOp} {f' : FMem}
-    (hI : Inv gs E FL m₀ ta (.wait fstk f sp) (.wait stk m)) (hev : (∃ s, ev = .exit s ops) ∨ ev = .abort ops)
-    (hR : EnvResp gs FL fstk sp f ops f') (hv : ¬ EnvViolation gs E stk m ev) :
+    {H : Heap} (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m))
+    (hev : (∃ s, ev = .exit s ops) ∨ ev = .abort ops)
+    (hR : EnvResp gs FL fstk sp f H ops f') (hv : ¬ EnvViolation gs E stk m ev) :
     StepGoal gs E FL m₀ (.wait stk m) (some ev) .halted := by
   rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta', m', hops, -⟩
   · exfalso; apply hv
@@ -935,9 +973,9 @@ theorem exit_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hhalt : HaltedM
 
 /-- Silent divergence of the environment during an external call. -/
 theorem idle_case (hidle : IdleAllowed E) {ta : TA} {fa : FAct} {dst : Option ATemp} {ret : Option Sty}
-    {fname : String} {rest : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {sp : Nat} {s : Cfg.State}
-    (hI : Inv gs E FL m₀ ta (.wait (.pending fa dst ret fname rest term :: fstk) f sp) s) :
-    StepGoal gs E FL m₀ s none (.wait (.pending fa dst ret fname rest term :: fstk) f sp) := by
+    {fname : String} {rest : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {sp : Nat} {H : Heap}
+    {s : Cfg.State} (hI : Inv gs E FL m₀ ta (.wait (.pending fa dst ret fname rest term :: fstk) f sp H) s) :
+    StepGoal gs E FL m₀ s none (.wait (.pending fa dst ret fname rest term :: fstk) f sp H) := by
   obtain ⟨stk, m, rfl⟩ : ∃ stk m, s = .wait stk m := by
     have := hI.rel; cases s <;> first | exact this.elim | exact ⟨_, _, rfl⟩
   obtain ⟨-, -, hsr, -⟩ := hI.rel
@@ -951,12 +989,12 @@ theorem idle_case (hidle : IdleAllowed E) {ta : TA} {fa : FAct} {dst : Option AT
 /-- A flat contract violation is a source one. -/
 theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncNamesUnique gs)
     (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk : List FFrame} {f : FMem}
-    {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {ev : Event}
-    (hI : Inv gs E FL m₀ ta (.wait fstk f sp) (.wait stk m)) (hw : EnvWrong gs FL fstk f sp ev) :
+    {sp : Nat} {H : Heap} {stk : List Cfg.Frame} {m : Mem} {ev : Event}
+    (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m)) (hw : EnvWrong gs FL fstk f sp H ev) :
     EnvViolation gs E stk m ev := by
   obtain ⟨hmi, -, hsr, hfi⟩ := hI.rel
-  have bad : ∀ ops, EnvRespBad gs FL fstk sp f ops → m.EnvBadOps ops :=
-    fun ops h => respBad hgap hmi hsr hfi hI.geo hI.own h
+  have bad : ∀ ops, EnvRespBad gs FL fstk sp f H ops → m.EnvBadOps ops :=
+    fun ops h => respBad hgap hmi hsr hfi hI.geo hI.own hI.heap h
   cases ev with
   | extRet r ops =>
     obtain ⟨fa, dst, ret, fname, rest, term, fstk', rfl, h⟩ := hw
@@ -990,7 +1028,8 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncNames
   | retOut => exact hw.elim
 
 theorem actRel_temps {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa) {ρ : Cfg.Temps}
-    {env : FTemps} (ht : TempsRel ta m ρ env) : ActRel FL ta m { a with temps := ρ } { fa with temps := env } :=
+    {env : FTemps} (ht : TempsRel ta m ρ env) (H : Heap) :
+    ActRel FL ta m { a with temps := ρ } { fa with temps := env, heap := H } :=
   ⟨h.unit, h.fn, h.frame, ht, h.slots, h.live, h.liveNodup⟩
 
 theorem setDst_eq (a : Cfg.Act) (dst : Option ATemp) (v : Val) :
@@ -1001,13 +1040,14 @@ theorem setDst_eq (a : Cfg.Act) (dst : Option ATemp) (v : Val) :
 theorem extRet_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {ret : Option Sty} {fname : String} {rest : List Inst} {term : Term} {fstk : List FFrame} {f : FMem}
     {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {r : Option AbiVal} {ops : List EnvOp} {f' : FMem}
-    {res : Option FVal} {temps : FTemps}
-    (hI : Inv gs E FL m₀ ta (.wait (.pending fa dst ret fname rest term :: fstk) f sp) (.wait stk m))
-    (hR : EnvResp gs FL (.pending fa dst ret fname rest term :: fstk) sp f ops f')
+    {res : Option FVal} {temps : FTemps} {H : Heap}
+    (hI : Inv gs E FL m₀ ta (.wait (.pending fa dst ret fname rest term :: fstk) f sp H) (.wait stk m))
+    (hR : EnvResp gs FL (.pending fa dst ret fname rest term :: fstk) sp f H ops f')
     (hres : ofAbiRet ret r = some res) (hset : setDst fa.temps dst res = some temps)
     (hv : ¬ EnvViolation gs E stk m (.extRet r ops)) :
-    StepGoal gs E FL m₀ (.wait stk m) (some (.extRet r ops)) (.run { fa with temps } rest term fstk f') := by
-  rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁⟩
+    StepGoal gs E FL m₀ (.wait stk m) (some (.extRet r ops))
+      (.run { fa with temps, heap := heapAfter H ops } rest term fstk f') := by
+  rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl hb) hv
   cases hsr₁ with
   | pending ha₁ hs₁ =>
@@ -1042,9 +1082,9 @@ theorem extRet_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fa 
   have hg := hI.geo.2
   refine .inr ⟨_, .inr (.inr ⟨ta₁, ?_⟩), plus1 hs⟩
   refine ⟨reach_step hI.reach hs, ⟨rfl, rfl, hI₂, hsym₁.ext he₂, ?_, hk₂.stackRel he₂ hs₁, ?_⟩,
-    ⟨⟨hg.1.base16, hg.1.lo, hg.1.caller, hg.1.hi⟩, hg.2⟩, ?_, funInv_blocks hb₂ hfn₁, ?_, hmap₁⟩
+    ⟨⟨hg.1.base16, hg.1.lo, hg.1.caller, hg.1.hi⟩, hg.2⟩, ?_, funInv_blocks hb₂ hfn₁, ?_, hmap₁, ?_⟩
   · rw [setDst_eq a dst v]
-    exact actRel_temps (hk₂.actRel ha₁ he₂) hTR
+    exact actRel_temps (hk₂.actRel ha₁ he₂) hTR _
   · have hfi₂ := frameInv_blocks hb₂ hfi₁
     refine ⟨avoids_mono hfi₂.reserved fun x h => ?_, hfi₂.readOnly, hfi₂.covered⟩
     simp only [runReserved, stackReserved, Bool.or_eq_true] at h ⊢
@@ -1057,12 +1097,13 @@ theorem extRet_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fa 
     rw [hl]; exact stackOwn_blocks hb₂ hown₁
   · have := hI.code
     cases dst <;> exact this
+  · exact hH₁.blocks hb₂
 
 /-- The environment calls in with too little stack. -/
 theorem callInFault_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) {ta : TA}
     {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : String}
-    {args : List AbiVal} {ops : List EnvOp} {f₁ : FMem}
-    (hI : Inv gs E FL m₀ ta (.wait fstk f sp) (.wait stk m)) (hR : EnvResp gs FL fstk sp f ops f₁)
+    {args : List AbiVal} {ops : List EnvOp} {f₁ : FMem} {H : Heap}
+    (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m)) (hR : EnvResp gs FL fstk sp f H ops f₁)
     (hv : ¬ EnvViolation gs E stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) (some (.callIn fname args ops)) .fault := by
   rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta₁, m₁, hops, -⟩
@@ -1097,16 +1138,16 @@ theorem envTop_reserved {fstk : List FFrame} {sp : Nat} (hni : NotInternal fstk)
 theorem callIn_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) (hn : FuncNamesUnique gs)
     {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : String}
     {args : List AbiVal} {ops : List EnvOp} {u : Nat} {fn : Func} {f₁ : FMem} {vs : List FVal} {sp' : Nat}
-    {fl : FrameLayout} {f' : FMem} {blk : Cfg.Block}
-    (hI : Inv gs E FL m₀ ta (.wait fstk f sp) (.wait stk m)) (hni : NotInternal fstk)
-    (hfind : findByName gs fname = some (u, fn)) (hR : EnvResp gs FL fstk sp f ops f₁)
+    {fl : FrameLayout} {f' : FMem} {blk : Cfg.Block} {H : Heap}
+    (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m)) (hni : NotInternal fstk)
+    (hfind : findByName gs fname = some (u, fn)) (hR : EnvResp gs FL fstk sp f H ops f₁)
     (hargs : ofAbiList (fn.params.map (·.2)) args = some vs) (hsp : EnvSP FL fstk sp sp')
     (hfr : FL.frame (symOfRef u fn.name) = some fl) (hlo : FL.stackLo + fl.size ≤ sp')
     (hbp : bindParams (slotAddrAt fl sp') f₁ fn.params vs = some f') (hblk : fn.blocks.lookup fn.entry = some blk)
     (hv : ¬ EnvViolation gs E stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) (some (.callIn fname args ops))
-      (.run ⟨u, fn, fl, sp', sp, FTemps.zero⟩ blk.body blk.term fstk f') := by
-  rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁⟩
+      (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ blk.body blk.term fstk f') := by
+  rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl hb) hv
   have hc : ContractOK E stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inl hc⟩)
@@ -1180,7 +1221,7 @@ theorem callIn_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk 
   refine .inr ⟨_, .inr (.inr ⟨ta₃, ?_⟩), plus1 hs⟩
   refine ⟨reach_step hI.reach hs, ⟨rfl, rfl, hI₃, hsym₁.ext he₁₃, ?_, stackRel_recordEv (hk₁₃.stackRel he₁₃ hsr₁), ?_⟩,
     ⟨⟨hsp.1, hlo, hsp'sp, hg.1⟩, hg.2⟩, ?_, ?_, ⟨⟨hmem, fn.entry, blk, lookup_mem hblk, List.suffix_refl _, rfl⟩,
-      stkCode_recordEv _ hI.code⟩, hmap₃⟩
+      stkCode_recordEv _ hI.code⟩, hmap₃, ?_⟩
   · -- the new activation
     refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h)⟩, hσ₃,
       fun b hb => ?_, hnd⟩
@@ -1241,6 +1282,15 @@ theorem callIn_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk 
     · obtain ⟨hal, how, s, hs, hta, hfs, hk''⟩ := hfn₁ b blk₁ uo x hb₁ (e4 ▸ hk)
       exact ⟨e3 ▸ hal, e5 ▸ how, s, hs, eta ▸ hta, hfs, hk''⟩
     · rw [hk] at hk'; cases hk'
+  · -- the environment's heap
+    obtain ⟨tr', hr'⟩ := reach_step hI.reach hs
+    refine hH₁.step fun b blk hb hal => ?_
+    rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, e5, -, eta⟩ | ⟨hbs, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
+    · exact .inl ⟨blk₁, hb₁, e3 ▸ hal, e1, e5, e4, eta⟩
+    · refine .inr ⟨hlu tr' _ hr' b (List.mem_append_left _ hbs) blk hb, fun x hx => ?_⟩
+      rw [hta'] at hx; cases hx
+      obtain ⟨-, -, h1, h2⟩ := hslot s d o hd ho
+      omega
 
 end Cases
 
@@ -1254,7 +1304,7 @@ theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem
     (hok : ProgOk gs) (hn : FuncNamesUnique gs) (hgap : EnvAllocOwnedBad gs FL) (hidle : IdleAllowed E)
     (hlu : LiveNotEnv gs E m₀) :
     WaitSim gs E FL m₀ := by
-  intro ta fstk f sp s l t' hI hst
+  intro ta fstk f sp H s l t' hI hst
   obtain ⟨stk, m, rfl⟩ : ∃ stk m, s = .wait stk m := by
     have := hI.rel; cases s <;> first | exact this.elim | exact ⟨_, _, rfl⟩
   by_cases hv : ∃ ev, l = some ev ∧ EnvViolation gs E stk m ev

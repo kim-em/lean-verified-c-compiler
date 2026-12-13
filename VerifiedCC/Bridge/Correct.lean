@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.Inv
+import VerifiedCC.Bridge.Heap
 
 /-!
 # The memory bridge: the backward simulation
@@ -51,7 +51,7 @@ theorem stackRel_nil {ta : TA} {m : Mem} {stk : List Cfg.Frame} (h : StackRel FL
 theorem rel_final {ta : TA} {t : FState} {s : Cfg.State} (h : StateRel gs FL ta t s) (hf : (flatLTS gs FL).final t) :
     ∃ s', Star (Cfg.lts gs E) s [] s' ∧ (Cfg.lts gs E).final s' := by
   cases t with
-  | wait stk f sp =>
+  | wait stk f sp h =>
     cases s with
     | wait stk' m =>
       cases stk with
@@ -72,8 +72,11 @@ theorem rel_good {ta : TA} {t : FState} {s : Cfg.State} (h : StateRel gs FL ta t
     t ≠ .wrong ∧ t ≠ .envWrong ∧ t ≠ .fault := by
   cases t <;> cases s <;> first | exact h.elim | exact ⟨nofun, nofun, nofun⟩
 
-theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) : EnvResp gs FL stk sp m [] m :=
-  ⟨m, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
+theorem scribble_refl (Pv : Nat → Prop) (lo sp : Nat) (m : FMem) : Scribble Pv lo sp m m :=
+  fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
+
+theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvResp gs FL stk sp m h [] m :=
+  ⟨m, m, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
 
 theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
@@ -121,7 +124,17 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
           exact ⟨_, _, .retInternal h1 h2 (frameMem_refl _ _ _) ht⟩
         | [] => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _)⟩
         | .pending .. :: _ => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _)⟩
-      · exact ⟨_, _, .retWrong hr⟩
+      · by_cases hm : ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk',
+            stk = .internal c dst rest term :: stk' → (setDst c.temps dst (some ⟨t, x⟩)).isSome
+        · obtain ⟨t, x, rfl, h1, h3⟩ := hm
+          match stk with
+          | .internal c dst rest term' :: stk' =>
+            obtain ⟨temps, ht⟩ := Option.isSome_iff_exists.1 (h3 c dst rest term' stk' rfl)
+            exact ⟨_, _, .retInternalMissing h1 (frameMem_refl _ _ _) ht⟩
+          | [] => exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
+          | .pending .. :: _ =>
+            exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
+        · exact ⟨_, _, .retWrong hr hm⟩
 
 /-! ### The simulation -/
 
@@ -153,7 +166,7 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
       have hg := rel_good hI.rel
       cases t with
       | run a body term stk f => exact run_progress a body term stk f
-      | wait stk f sp => exact ⟨_, _, .exit (s := 0) (envResp_nil stk sp f)⟩
+      | wait stk f sp h => exact ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩
       | halted => exact absurd trivial hnf
       | fault => exact absurd rfl hg.2.2
       | wrong => exact absurd rfl hg.1
@@ -187,6 +200,12 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
   fn := h.funcs
   code := trivial
   mapped := h.stackMapped
+  heap :=
+    ⟨fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb), fun b blk x hb _ _ _ hta i hi => by
+      obtain ⟨s, hs, hsz⟩ := h.symSize b blk hb
+      have hx := (h.sym s b hs).2
+      rw [hta] at hx
+      exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, for
