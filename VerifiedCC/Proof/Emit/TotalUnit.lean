@@ -437,6 +437,65 @@ theorem dataRefs_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok
       DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames :=
   fun g hg items hi s off hs => (dataNames_of hn hu g hg items hi s off hs).2.1
 
+/-! #### References -/
+
+/-- A type of the slice's signatures (`Typed1.sliceSig`) has a signature. -/
+theorem sliceSig_sig {f : FunType} (h : Typed1.sliceSig f = true) :
+    ∃ sig, Lower.sigOf? Target.x86_64_linux f = some sig := by
+  obtain ⟨r, ps, v, pr⟩ := f
+  obtain ⟨sig, hs, -⟩ := Proof.Lower.sigOf?_ok (f := .mk r ps v true) (by
+    simpa [Typed1.funTypeOk, Typed1.sliceSig, FunType.prototyped, FunType.params, FunType.ret] using h)
+  exact ⟨sig, hs⟩
+
+theorem find_mem {α : Type} {l : List α} {P : α → Bool} {a : α} (h : l.find? P = some a) : a ∈ l ∧ P a = true :=
+  ⟨List.mem_of_find?_eq_some h, List.find?_some h⟩
+
+/-- **Every symbol the source's definitions name is one of the selected
+unit's**, by its linkage (`SymGood`): the first object of that symbol, or
+else its function, defined or a used declaration (of a signature, by
+`Typed1.usedDeclsOk`). -/
+theorem refs_of (ht : Typed1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (select (linearise q)) := by
+  rintro _ ⟨s, ln, rfl, hl, hs⟩
+  unfold C.declLinkage at hl
+  unfold unitRefs
+  cases hfg : p.globals.toList.find? (·.symbol == s) with
+  | some g0 =>
+    rw [hfg] at hl; cases hl
+    obtain ⟨hg0, he⟩ := find_mem hfg
+    have he : g0.symbol = s := beq_iff_eq.1 he
+    subst he
+    have hk : kept p g0 = true := by simp [kept, hs]
+    obtain ⟨y, hy, hgy⟩ := mem_of_global hu hg0 hk
+    refine List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨y, ?_, (global_ok hgy).1⟩))
+    rw [(select_linearise q).1]; exact hy
+  | none =>
+    rw [hfg] at hl
+    obtain ⟨fd, hfind, he'⟩ := Option.map_eq_some_iff.1 hl
+    subst he'
+    obtain ⟨hfd, he⟩ := find_mem hfind
+    have he : fd.symbol = s := beq_iff_eq.1 he
+    subst he
+    cases hb : fd.body with
+    | some b =>
+      obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩))
+      · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
+      · exact func_name hfb
+    | none =>
+      have hud := ht.usedDecls
+      simp only [Typed1.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
+      have hsl : Typed1.sliceSig fd.type = true := by
+        rcases hud fd hfd with (h | h) | h
+        · rw [hb] at h; cases h
+        · rw [List.contains_iff_mem.2 hs] at h; cases h
+        · exact h
+      obtain ⟨sig, hsig⟩ := sliceSig_sig hsl
+      refine List.mem_append_right _ (List.mem_map.2 ⟨{ name := Lower.refOf fd.symbol fd.linkage, sig }, ?_, rfl⟩)
+      rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
+      refine List.mem_filterMap.2 ⟨fd, hfd, ?_⟩
+      simp [hb, hs, hsig]
+
 end unit
 
 end VerifiedCC.Proof.Emit
