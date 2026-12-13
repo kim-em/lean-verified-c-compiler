@@ -17,6 +17,11 @@ components. This note explains the design; the definitions are in
 | `VerifiedCC/Target/LinkCheck.lean` | `RawImage`, `check`, `check_initMem`, `check_code_unmapped`, `check_code`, `check_symbols` |
 | `VerifiedCC/Target/LinkTests.lean` | regression tests (definitions only), the targets of the milestone-3 mutations |
 | `VerifiedCC/Spike/LinkedSingle.lean` | the milestone-2 theorems restated for `Linked.single` |
+| `VerifiedCC/Target/Elf.lean` | the ELF64 reader: `Elf.parse`, `File.toRawImage` (the loader's view) |
+| `VerifiedCC/Target/ImageCheck.lean` | `CompiledUnit`, `ForeignFn`, the model of a linked file (`model`), `checkFile`, `CompiledUnit.toProgram`/`asm` |
+| `VerifiedCC/Target/ImageUnits.lean` | hand-written units standing for the code generator's output in the end-to-end tests |
+| `Driver/CheckImage.lean` | the driver's post-link step (`postLink`), `lean-cc --check-image` and `--emit-unit` |
+| `tests/link-image.sh`, `tests/link-image/`, `tests/lean/ElfTests.lean` | the end-to-end tests with `as`, `gcc` and `ld`, and the reader's unit tests |
 
 ## The idea
 
@@ -208,19 +213,106 @@ gives them) with the model:
 * **symbols**: each symbol of the model is in the image's symbol table at
   its label's address, with the model's size, type and binding for ours.
 
-What the check does not do yet, and where it goes:
+### Reading the linked file (`Target/Elf.lean`)
 
-* **The ELF reader** producing `RawImage` from `ld`'s output, and the
-  driver step that runs the check and fails the compilation when it does
-  not pass (the check is part of the delivery path): with the milestone-3
-  compiler, which produces our units as Kraken directives with the
-  encoder's sizes. The placeholder backend emits text, so there is no
-  model of its output to check against.
+`Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file as
+the gABI lays it out: the file header (with extended numbering), the
+program headers, the section headers and their names, the symbol table
+and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
+Every read is bounds-checked and every field it relies on validated
+(entry sizes, counts against the file's size, string tables
+NUL-terminated and UTF-8, segment file contents inside the file,
+`p_vaddr ≡ p_offset (mod p_align)`, relocation symbols inside the table);
+a failure is an `Elf.Error` naming the header, section, symbol or
+relocation. It recurses only over `List.range` of checked counts.
+
+`File.toRawImage` is the loader's view, which is what the check must see:
+
+* static and non-PIC only: no `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`,
+  dynamic symbol table, TLS section or symbol, or `STT_GNU_IFUNC`;
+* the `PT_LOAD` segments are disjoint at 4 KiB page granularity (the
+  loader maps pages, so a shared page would share permissions);
+* each allocated section lies in one `PT_LOAD`; a section with contents
+  lies in its file part at the offset the segment maps to its address, so
+  `RawSection.bytes` are the bytes loaded there; a `SHT_NOBITS` section
+  lies in the zero-filled part;
+* a section is writable (executable) if its segment (`PF_W`, `PF_X`) or
+  its flags (`SHF_WRITE`, `SHF_EXECINSTR`) say so: the most permissive
+  reading, so a writable `.rodata` is caught whichever header says it;
+* read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
+  are loader metadata, like the ELF and program headers the first segment
+  maps below `.text`, and are not part of the program. Mapped bytes
+  outside every section are environment memory: the model never reads,
+  writes or executes them (`X64.Fetch` and the permissions refuse);
+* the symbols are the defined global and weak ones, each name once.
+
+### The model of a linked file (`Target/ImageCheck.lean`)
+
+The check compares the file with the model built from **our compiled
+units** and **the declared foreign components**:
+
+* a `CompiledUnit` is what the code generator produces: pieces of Kraken
+  directives with their layout sizes, and the unit's global and weak
+  symbols. Each piece starts with a label that `as` keeps in the symbol
+  table (its anchor; not a `.L` label); the piece's base is the address of
+  the one image symbol of that name (`place`). Where the linker put each
+  input section is its choice; everything else about our pieces is
+  checked, not read. `CompiledUnit.asm` prints the unit through the asm
+  library's `Program` (checked by `Program.check`) as the `as` source the
+  driver assembles;
+* the foreign components are the rest of the image: every part of an
+  allocated section outside our pieces is an opaque foreign piece of the
+  section's kind, labelled with the image's global and weak symbols in it
+  (linker-defined symbols past a section's end, such as `_end`, label no
+  byte and are left out; a symbol our units define strongly is never
+  taken as foreign, so a wrong value of it is a symbol error). A
+  `ForeignFn` declares a foreign function's arity (its contract); a
+  declared function the image lacks, or a foreign function our units
+  refer to without a declaration, is an error. The environment's return
+  label (`__vcc_env_ret`, `--env-ret`) is an image symbol in foreign code;
+* the components are linked by `link` (foreign first, so that between
+  weak definitions the image's choice wins), and `check` runs; finally
+  every retained relocation in our pieces must be `R_X86_64_64`, `_PC32`,
+  `_PLT32`, `_32` or `_32S`.
+
+### In the driver (`Driver/CheckImage.lean`)
+
+`postLink` runs after every link `lean-cc` performs, with the units the
+verified backend compiled for that link, and fails the build listing
+every problem. No unit comes from the verified backend yet (the
+placeholder backend emits text, with no model), so it is called with none
+and does nothing; when the backend returns `CompiledUnit`s, the driver
+passes them, links with `-static -no-pie -Wl,--emit-relocs`, and the step
+is live on every build. `lean-cc --check-image=FILE --unit=NAME...
+--foreign=NAME:ARITY... [--env-ret=LABEL]` runs the check alone against
+registered units, and `lean-cc --emit-unit=NAME` prints one.
+
+### Tests
+
+`tests/link-image.sh` prints the units of `Target/ImageUnits.lean`,
+assembles them with `as`, links them with `ld -static` (with and without
+`--emit-relocs`) to a startup file and a gcc-compiled C function, reads
+the result back and checks it; then each corruption must be rejected for
+its reason: a flipped byte in a call, a displacement, a data word, a
+`.long` and `.rodata`; a wrong symbol value (ours, a foreign function's,
+an anchor's); overlapping segments; `.rodata` writable by its segment or
+by its section flags; a writable `.text`; a truncated file; a stripped
+file; an undeclared or missing foreign function; a dynamically linked
+executable; a file that is not ELF. `tests/lean/ElfTests.lean` checks
+the reader's header and segment validation on hand-built bytes.
+
+### What the check does not do yet, and where it goes
+
 * **The independent comparison**: an independent disassembler on the
   image against the asm library's decoder, so that matching bugs in the
   encoder and decoder cannot both pass. The check above compares with the
   encoder's output; the encoder is proved against the decoder in the asm
   library.
+* **The startup code of the C library**: with glibc's `crt1.o` the
+  environment's return site has no symbol, and a static glibc has
+  `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the reader
+  refuses; the tests use their own startup file. The C library's linking
+  comes with its foreign-component contracts.
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
   come with the GOT and TLS.

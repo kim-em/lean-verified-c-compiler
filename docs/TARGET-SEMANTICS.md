@@ -693,6 +693,20 @@ its label's address in the image's symbol table. A passing check gives
 allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
+**The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
+a static non-PIC x86-64 `ET_EXEC` (no interpreter, dynamic section, TLS
+or indirect functions), its `PT_LOAD` segments disjoint at page
+granularity; each allocated section in one segment, its bytes the file
+bytes that segment loads at its address (`SHT_NOBITS` in the zero-filled
+part); writable or executable if its segment or its own flags say so;
+read-only notes left out (loader metadata); the defined global and weak
+symbols. **The model** (`Target/ImageCheck.lean`, `model`): our units'
+pieces placed at their anchor labels' addresses in the symbol table, every
+other part of an allocated section an opaque foreign piece labelled with
+the image's global and weak symbols in it, the declared foreign functions'
+arities, linked by `link`; plus every retained relocation in our pieces a
+static kind. The driver runs it after each link (`Driver/CheckImage.lean`).
+
 ## Known gaps
 
 - No scalar SSE in Kraken, so no floating point at the target yet
@@ -704,6 +718,7 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
-- The ELF reader that produces a `RawImage` from the linker's output, the
-  driver's use of the check, and the independent disassembler come with
-  the milestone-3 compiler.
+- The independent disassembler comes with the milestone-3 compiler. The
+  driver's post-link check has no units to check until the verified
+  backend produces them (`Driver/CheckImage.lean`). The reader refuses a
+  static glibc (`STT_GNU_IFUNC`, TLS).
