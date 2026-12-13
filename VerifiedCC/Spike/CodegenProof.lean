@@ -244,8 +244,8 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
     {stk : List Flat.FFrame} {fmem : Flat.FMem} {sp : Nat} {v : BitVec 64} {acc : List Access}
     {m' : DataMem} {d' : MachineData} {ra : BitVec 64}
     (hw : WaitRel P L I prog exts eret (.wait m (.ext sv ra :: ctl)) (.wait stk fmem sp))
-    (hEnv : X64.EnvMem I sv.rsp.toNat m.data.dmem acc m')
-    (hload : load64 m' sv.rsp.toNat = some ra) (hdm : d'.dmem = m') (hhold : sv.Holds { d'.regs with rsp := sv.rsp })
+    (hEnv : X64.EnvMem I (sv.rsp.toNat + 8) m.data.dmem acc m')
+    (hdm : d'.dmem = m') (hhold : sv.Holds { d'.regs with rsp := sv.rsp })
     (hrsp' : d'.regs.rsp = sv.rsp + 8) (hrax : d'.regs.rax = UInt64.ofBitVec v) (hdf' : d'.df = false) :
     ∃ i' s', Rel fm P L I prog exts eret i' (.run ⟨d', Int64.ofBitVec ra⟩ ctl) s' ∧
       Plus (Flat.lts fm P L) (.wait stk fmem sp) [.extRet v acc] s' := by
@@ -289,12 +289,9 @@ theorem step_extRet (hS : Setup P L I prog exts eret) {m : MachineState} {sv : S
   have hfstep : Flat.Step fm P L (.wait (.pending x k env :: stk') fmem sp) (some (.extRet v acc))
       (.run .skip k (env.set x v) stk' fe sp) :=
     Flat.Step.extRet hT (by rw [hS.stackLo]; exact hEM) hAcc
-  have hkeepR : ∀ a, sv.rsp.toNat ≤ a → Flat.StackReserved (.pending x k env :: stk') sp a →
+  have hkeepR : ∀ a, sv.rsp.toNat + 8 ≤ a → Flat.StackReserved (.pending x k env :: stk') sp a →
       byte m' a = byte m.data.dmem a :=
     fun a h1 h2 => hkeep a (by omega) (fun x hx e => hT ⟨x, hx, e ▸ h2⟩)
-  have hra' : RetAddr m' sv.rsp.toNat (prog.toExecutable.addrOf jr) :=
-    hra.congr fun b hb1 hb2 => hkeepR b hb1 (Or.inl ⟨by omega, by omega⟩)
-  rw [load_of_retAddr hra'] at hload; cases hload
   rw [Int64.ofBitVec_toBitVec]
   have hrsp1 : (d'.regs.get64 .rsp).toNat = Flat.frameBase sp := by
     show d'.regs.rsp.toNat = _
@@ -460,7 +457,7 @@ theorem step_wait (hS : Setup P L I prog exts eret) {t t' : XState} {s : Flat.FS
     cases s with
     | wait stk fmem sp =>
       cases hst with
-      | extRet hEnv hload hdm hhold hrsp hrax hdf => exact step_extRet hS h hEnv hload hdm hhold hrsp hrax hdf
+      | extRet hEnv hdm hhold hrsp hrax hdf => exact step_extRet hS h hEnv hdm hhold hrsp hrax hdf
       | callIn _ hexp haddr hret _ hEnv h16 hlo hbd hload hargs hdm hdf =>
         exact step_callIn hS h hexp haddr hret hEnv h16 hlo hbd hload hargs hdm hdf
     | _ => exact False.elim h
@@ -483,7 +480,7 @@ theorem progress_wait {m : MachineState} {ctl : List Ctl} {s : Flat.FState}
         obtain ⟨c, jr, sv, ctl', rfl, ⟨hsr, hra, -, -⟩, -⟩ := hwt
         exact ⟨_, _, X64.Step.extRet (v := 0) (acc := []) (m' := m.data.dmem)
           (d' := { m.data with regs := { m.data.regs with rbx := sv.rbx, rbp := sv.rbp, r12 := sv.r12, r13 := sv.r13, r14 := sv.r14, r15 := sv.r15, rsp := sv.rsp + 8, rax := UInt64.ofBitVec 0 }, df := false })
-          ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ (load_of_retAddr hra) rfl
+          ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ rfl
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl rfl⟩
   | _ => exact False.elim h
 
@@ -689,7 +686,7 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
     boundary_of_compile (l := tinyLayout) tiny_ok rfl tiny_ext tiny_exp rfl
       ⟨by rw [tinyLayout_start]; simp only [tinyImage]; omega, by
         have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩⟩
+        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩ (Or.inl (by decide))⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega

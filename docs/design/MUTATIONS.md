@@ -175,7 +175,7 @@ without `--full`: 27/27 killed, 75 s):
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `x64-extret-reload` | X64 | `Step.extRet`: resume at the address the slot holds after the environment's accesses, not the one saved at the call (the semantics before review 8) | TargetTests `extRet_slot_rewritten` (and `extRet_resumes_saved`) | CodegenProof |
+| `x64-extret-reload` | X64 | `Step.extRet`: resume at the address the slot holds after the environment's accesses, not the one saved at the call (the semantics before review 8; since review 22, which dropped the slot premise, the mutant resumes at `(load64 m' sv.rsp).getD ra`) | TargetTests `extRet_resumes_saved` (until review 22 `extRet_slot_rewritten`) | CodegenProof |
 
 Ninth review, source side (`scripts/mutation-check.sh -j 4 --full
 lang-call-indet lang-ret-indet`: 2/2 killed, 37 s):
@@ -324,7 +324,8 @@ constructor's arguments (`cases h with | extCall _ _ _ _ _ _ _ hhi`) then
 fails with "Too many variable names provided" whatever the semantics. Such
 mutations now replace the premise by `True` (`x64-extcall-slot`,
 `x64-extcall-above-top`, `lift-read-unchecked`, `lift-write-unchecked`,
-`lift-exec-unchecked`); `x64-extret-reload` adds only an implicit binder,
+`lift-exec-unchecked`); `x64-extret-reload` adds only an implicit binder
+(since review 22 none: it changes only the resumed address),
 and `lift-one-choice` keeps the binder `a` of `Out.undefined`. The
 failure of the named test in each mutant, from
 `scripts/mutation-check.sh -j 4 --keep` on the 22 target-side mutations
@@ -347,7 +348,7 @@ failure of the named test in each mutant, from
 | `x64-jmpmem-stack` | `jmpRsp_stackInstr`: unsolved goal `False` |
 | `x64-extcall-slot` | `extCall_needs_return_slot`: `rw [hslot]` finds no slot premise (the premise is `True`) |
 | `lift-one-choice` | `undefined_all_choices`: type mismatch, the outcome for `true` needs the choice `from_hash 0` |
-| `x64-extret-reload` | `extRet_slot_rewritten` (and `extRet_resumes_saved`): type mismatch, the slot's value is a fresh `ra'`, not `ra` |
+| `x64-extret-reload` | `extRet_resumes_saved`: `rfl` fails, the resumed `pc` is the slot's value, not `ra` (until review 22 `extRet_slot_rewritten`: type mismatch, the slot's value was a fresh `ra'`) |
 | `x64-extcall-above-top` | `extCall_needs_stack_slot`: `omega` fails (no `rsp + 8 ≤ top` left to contradict) |
 | `lift-read-unchecked` | `read_refused`: unsolved goal `o = .fault (.noRead span)` in the `readOk` case |
 | `lift-write-unchecked` | `write_refused`: unsolved goal `o = .fault (.noWrite span)` in the `writeOk` case |
@@ -562,7 +563,11 @@ candidates (a zero-size exposed block). Each mutation replaces the new
 condition by `True`, keeping the arity. In the `--keep` logs the named
 test fails where it uses the condition: `zData_no_step` and
 `entryNoInstr_not_boundary` can no longer refute `Fetch` (the conjunct
-they apply is `True`), `extNoAddr_not_boundary` and
+they apply is `True`; until review 22 this showed as "Function
+expected", since they applied the conjunct to arguments, and since
+review 22 they rewrite with the refuting fact, `zData_not_inert` and
+`hf`, so the goal `False` stays open: an unsolved goal on the meaning),
+`extNoAddr_not_boundary` and
 `envNoAddr_not_boundary` derive only `True` from `Boundary` and the goal
 `False` stays open, and `zero_block_cast_one` can no longer refute the
 ambiguity of the block with itself.
@@ -574,3 +579,32 @@ ambiguity of the block with itself.
 | `tgt-bnd-envaddr` | X64 | `Boundary.envAddr`: `envRet` need not have an address when a function is exported, so `callIn` may have no step | TargetTests `envNoAddr_not_boundary` | CodegenProof/Compile |
 | `tgt-bnd-entryfetch` | X64 | `Boundary.entryFetch`: an exported function's address need not be fetchable, so the state right after `callIn` may be stuck | TargetTests `entryNoInstr_not_boundary` | CodegenProof/Compile |
 | `mem-inttoptr-distinct` | Mem | `IntToPtr.two`: the candidates need not be distinct, so casting the address of the one exposed zero-size block is also `.amb b b` (the semantics before review 21) | SemTests `zero_block_cast_one` | Bridge/Ptr, Progress |
+
+Twenty-second review, semantics (`scripts/mutation-check.sh -j 4`, the
+whole list: 75/75 killed, about 135 s; `--full` on the new ones and the
+two reworked ones: 5/5, 46 s). The review found that `Boundary` accepted
+an intercepted address in the guard or the stack and externals of more
+than six arguments, and that `extRet` required the return slot to still
+hold the return address. Each mutation keeps the arity: the two
+`Boundary` fields become `True`, and `extRet`'s free stack stops below the
+slot again (`sv.rsp + 8` becomes `sv.rsp`). In the `--keep` logs each
+named test fails on its meaning: `extGuard_not_boundary` and
+`extSeven_not_boundary` are left with the goal `False` (what they obtain
+from `Boundary` is `True`, which `simp` cannot refute), and
+`extRet_slot_reused` cannot show that the rewritten slot byte, now outside
+the free stack, is unchanged (`omega` fails on `sv.rsp < sv.rsp`). The
+review also asked that `tgt-fetch-inert` and `tgt-bnd-entryfetch`, killed
+until now only by "Function expected", fail on meaning: their tests now
+`revert` the fact from `Fetch` (`Boundary`) and close the goal with `simp`
+and the refuting lemma, so under the mutants the goal `False` stays open
+(unsolved goals in `zData_no_step` and `entryNoInstr_not_boundary`).
+`x64-extret-reload` (eighth review) no longer applied (the slot premise it
+edited is gone); it now resumes at the slot's value when mapped
+(`(load64 m' sv.rsp).getD ra`) and is killed by `extRet_resumes_saved`,
+whose `rfl` fails on the resumed address.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tgt-bnd-offstack` | X64 | `Boundary.offStack`: an intercepted address may lie in the guard or the stack, so an external at `0x10800`, in the guard, is loaded and `extCall` intercepts a jump into the guard (the semantics before review 22) | TargetTests `extGuard_not_boundary` | CodegenProof/Compile |
+| `tgt-bnd-arity` | X64 | `Boundary.arity`: an external may take more than six arguments, so an image whose external of arity 7 is stuck at its address is loaded (the semantics before review 22) | TargetTests `extSeven_not_boundary` | CodegenProof/Compile |
+| `tgt-extret-slot` | X64 | `Step.extRet`: the free stack of the return stops below the return slot, so a callee that pops the return address and reuses the slot has no return | TargetTests `extRet_slot_reused` | CodegenProof (`step_extRet`) |

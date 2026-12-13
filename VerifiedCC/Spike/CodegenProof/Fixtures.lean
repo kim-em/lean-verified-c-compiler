@@ -118,6 +118,7 @@ theorem fix_boundary {P : Prog} {ga : String → Option Nat} {out : Output} (hc 
     Boundary (fixImage P out) :=
   boundary_of_compile hc rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
     ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
+    (Or.inl (by simp only [fixImage]; omega))
 
 /-- The boundary as the interpreter sees it. -/
 def fixBnd (P : Prog) (out : Output) : ABnd where

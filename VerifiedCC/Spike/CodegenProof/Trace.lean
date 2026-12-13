@@ -444,9 +444,10 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
       (by simp [extImage]) (by decide) ext_addr_g (by dsimp only; decide) hdf5 hld
       (by dsimp only [extImage]; decide) (by dsimp only [extImage]; decide)
     have hback := X64.Step.extRet (I := extImage) (acc := []) (v := 42) (d' := dr)
+      (ra := (extCode.toExecutable.addrOf (6 + 1)).toBitVec)
       (s := ⟨{ d5 with regs := { rsp := UInt64.ofNat 0x1FFD8 }, dmem := m6 }, extCode.toExecutable.addrOf 15⟩)
       (sv := Saved.of { rsp := UInt64.ofNat 0x1FFD8 }) (ctl := [.env sv])
-      ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ hld
+      ⟨_, fun a => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩
       rfl ext_holds₁ (by dsimp only [dr]; decide) (by dsimp only [dr]; decide) rfl
     simp only [Int64.ofBitVec_toBitVec] at hback
     obtain ⟨t, hs, ht⟩ := hafter dr rfl hm6 rfl
@@ -1048,7 +1049,7 @@ theorem astep_sound (hG : Good I prog) {B : ABnd} (hB : B.OK I) {a a' : AM} {sc 
             have hstep := X64.Step.extRet (I := I) (s := ⟨d, pc⟩) (sv := sv) (ctl := ctl') (v := v) (acc := acc)
               (m' := m') (d' := d') (ra := Mem.ofBytes bs)
               ⟨_, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, hA⟩
-              (by rw [load64_cat8, hm', hbs]; rfl) rfl hH rfl rfl hd.df
+              rfl hH rfl rfl hd.df
             rw [← findAddr_sound hj] at hstep
             obtain ⟨t, ht, hf⟩ := hc (.run ⟨d', prog.toExecutable.addrOf j⟩ ctl')
               ⟨d', ⟨rfl, hm', hd.df, fun _ h => (by cases h), fun _ h => (by cases h)⟩, by simp⟩

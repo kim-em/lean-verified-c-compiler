@@ -375,7 +375,7 @@ theorem Step.sameDom {I : Image} {t : XState} {l : Option Event} {t' : XState} (
     exact (keeps_step I.exe _).out ho _ rfl
   | guard | hwFault | unimpl => cases hm'
   | extCall => cases hm; cases hm'; exact SameDom.rfl'
-  | extRet he _ hd =>
+  | extRet he hd =>
     cases hm; cases hm'; rw [hd]; exact envMem_sameDom he
   | callIn _ _ _ _ _ he _ _ _ _ _ hd =>
     cases hm; cases hm'; rw [hd]; exact envMem_sameDom he

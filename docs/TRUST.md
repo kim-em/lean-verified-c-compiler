@@ -7,7 +7,7 @@ Changes to this file go through a `needs-human-review` PR (PLAN.md,
 This file lists what a reader must trust to believe the compiler's
 theorems (PLAN.md, *The correctness theorems*, *Finite stack*). So far
 the only end-to-end theorem is the spike's, `spike_correct`
-(`VerifiedCC/Spike/EndToEnd.lean:117`). It is not yet a main theorem:
+(`VerifiedCC/Spike/EndToEnd.lean:130`). It is not yet a main theorem:
 `scripts/main-theorems.txt` stays empty until milestone 3. Each entry
 says what is trusted, where it is stated, and whether the proof checks
 it or something outside the proof (the loader, the OS, the environment)
@@ -16,7 +16,7 @@ changed this file.
 
 **No unexpected stuck states.** `Refines` alone would let a stuck machine
 state be matched by a stuck source state. `spike_no_stuck`
-(`VerifiedCC/Spike/EndToEnd.lean:157`), under exactly the hypotheses of
+(`VerifiedCC/Spike/EndToEnd.lean:177`), under exactly the hypotheses of
 `spike_correct`, says that every machine behaviour is permitted by a
 source behaviour that is not `.stuck`, so a machine behaviour `.stuck tr`
 is possible only after a prefix of `tr` after which the source reaches UB
@@ -82,17 +82,17 @@ are written to be read.
     (`:76`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCC/Target/X64.lean`. The open process: `Image`, the
-    permissions `Image.perms` (`:161`: a read or write is permitted
+    permissions `Image.perms` (`:173`: a read or write is permitted
     exactly when every byte of its span is mapped in the memory at the
-    start of the step, `SpanMapped` `:150`; execute permission is
-    `Image.canExec` `:144`), the fetch rule (`Fetch`, `:190`), the guard
-    rule (`FirstUnmappedInGuard` `:292`, `GuardFault` `:307`, `OnStack`
-    `:316`, `StackOp` `:388`, `StackAddr` `:479`, `StackInstrAt` `:510`,
-    `ImplicitStackFault` `:545`, `StackFaultAt` `:559`), and the steps
-    `Step` (`:579`). A fault outcome that the guard rule does not permit
-    steps to the failed state `failHw` (`hwFault`, `:593`), an
-    unimplemented outcome to `unsupported` (`unimpl`, `:599`); the failed
-    states (`XState.Failed`, `:276`) have no step and are not final, so an
+    start of the step, `SpanMapped` `:162`; execute permission is
+    `Image.canExec` `:156`), the fetch rule (`Fetch`, `:226`), the guard
+    rule (`FirstUnmappedInGuard` `:401`, `GuardFault` `:416`, `OnStack`
+    `:425`, `StackOp` `:497`, `StackAddr` `:588`, `StackInstrAt` `:619`,
+    `ImplicitStackFault` `:654`, `StackFaultAt` `:668`), and the steps
+    `Step` (`:684`). A fault outcome that the guard rule does not permit
+    steps to the failed state `failHw` (`hwFault`, `:698`), an
+    unimplemented outcome to `unsupported` (`unimpl`, `:704`); the failed
+    states (`XState.Failed`, `:385`) have no step and are not final, so an
     execution reaching one is `stuck`, which `spike_no_stuck` rules out,
     and is never the permitted `fault` (seventeenth review: both used to
     leave the machine without a step, with no reason recorded). Since the fourteenth review the read and write
@@ -102,53 +102,60 @@ are written to be read.
     every operation alike: it is a stack access when it accesses memory
     and every memory operand is on the stack, with the memory operands of
     each of Kraken's operations listed by `Operation.memOperands`
-    (`:349`), which must be checked against Kraken's `Operation.interp`
+    (`:458`), which must be checked against Kraken's `Operation.interp`
     (an operation that accesses memory away from its operands, `movs`,
     `stos`, has none). Since the sixteenth review a stack
     operation at a narrower address size is a stack access when each
     memory operand's address, as Kraken computes and truncates it
-    (`opAddr` `:447`, with the registers of `Operation.accessRegs`
-    `:487`), is its 64-bit address; this ties the rule to Kraken's
+    (`opAddr` `:556`, with the registers of `Operation.accessRegs`
+    `:596`), is its 64-bit address; this ties the rule to Kraken's
     `AddrExpr.interp`. Since the seventeenth review the condition is on
-    the address alone (`StackAddr` `:479`): a memory operand based on
+    the address alone (`StackAddr` `:588`): a memory operand based on
     `rsp`, with or without an index, is a stack access when the address
     Kraken computes for it is `rsp + disp` at the 64-bit address size,
     so neither the index nor the truncation moves it; the base must still
     be `rsp`. Since the eighteenth review `btc [m], r`, which accesses
     the word holding bit `r` counted from `m`, has its operand `m` and a
-    word offset (`Operation.offsetReg` `:412`, `Operation.wordOffset`
-    `:423`, read off Kraken's `wordOff` and `effAddr` in
+    word offset (`Operation.offsetReg` `:521`, `Operation.wordOffset`
+    `:532`, read off Kraken's `wordOff` and `effAddr` in
     `Operation.interp`): it is a stack access when the operand's address
-    displaced by the word offset (`opAddrOff` `:456`) is `rsp + disp`,
+    displaced by the word offset (`opAddrOff` `:565`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
     `rcx = 64` is not; Kraken has no other bit-test operation.
 
 ### What the target semantics assumes of the environment
 
 The code around the unit is not modelled instruction by instruction. The
-rules of `X64.Step` (`X64.lean:664–720`) say what it may do. That makes
+rules of `X64.Step` (`X64.lean:684–743`) say what it may do. That makes
 them assumptions that the other code in the process follows the System V
 calling convention (psABI §3.2, `docs/SOURCES.md`):
 
-- **Returns** (`extRet`, `:613`). The environment returns only to the
+- **Returns** (`extRet`, `:722`). The environment returns only to the
   return address the unit pushed: `extCall` saves the eight bytes at
-  `rsp` in the pending `ext` frame, `extRet` resumes there, and it
-  requires the return slot to still hold that address after the
-  environment's accesses (a response that rewrites it has no step). It preserves
+  `rsp` in the pending `ext` frame, and `extRet` resumes there, whatever
+  the return slot holds by then: a SysV callee may pop the return address,
+  reuse the slot and jump to the saved address (twenty-second review;
+  before, the slot had to still hold the address after the environment's
+  accesses, and a response that rewrote it had no step, an extra
+  restriction on the environment that the convention does not impose).
+  Returning elsewhere, or to the saved address with another `rsp`, is
+  outside the convention and has no step. It preserves
   `rbx, rbp, r12–r15`, and sets `rsp` to the call's `rsp + 8`. It
   leaves the direction flag clear and the result in `rax`. Every other
   register and flag is arbitrary.
-- **Memory** (`EnvMem`, `:226`; `Accesses`, `:217`). The environment may
+- **Memory** (`EnvMem`, `:334`; `Accesses`, `:325`). The environment may
   overwrite anything in the free stack below the pending call's `rsp`
-  (`bound`, `:285`). Beyond that it makes only the reads and writes it
+  (`bound`, `:394`), and, when it returns, the popped return slot too
+  (`extRet` bounds the free stack at the call's `rsp + 8`: after the
+  return the slot is below `rsp`, dead; twenty-second review). Beyond that it makes only the reads and writes it
   reports, and they hit mapped bytes. It never maps or unmaps a byte
   (`Step.sameDom`, `Target/Loaded.lean:370`). It never writes the code:
   the code is not data memory (below).
-- **Calls in** (`callIn`, `:621`). The environment calls only exported
+- **Calls in** (`callIn`, `:729`). The environment calls only exported
   functions, with at most six integer arguments in registers. It gives
   an `rsp` with `rsp + 8 ≡ 0 (mod 16)` inside the stack, below the bound,
   with the return address `envRet` on top and the direction flag clear.
-- **Calls out** (`extCall`, `:603`). The unit's side of the convention is
+- **Calls out** (`extCall`, `:708`). The unit's side of the convention is
   not assumed. Its stack alignment, direction flag and return slot (mapped,
   and inside the stack `[stackLo, top)`) are premises of the step, so the
   proof checks them for the compiled code. Because the slot is inside the
@@ -157,6 +164,17 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   globals.
 - **Not modelled:** concurrency, signals, MMIO, memory-mapping changes,
   and control transfers outside these rules (for example `longjmp`).
+- **Environment-owned memory is outside the supported domain**
+  (twenty-second review; PLAN.md, *Undefined behaviour must be
+  justified*: an explicit restriction of the supported source domain).
+  The source memory holds only the unit's objects (initially its globals,
+  `InitRel.onlyGlobals`; then its locals). If the environment passes the
+  integer address of memory it owns, such as a live static buffer, to a
+  callback (`callIn`) or returns it (`extRet`), the target can
+  dereference it, but the source has no block there, so the source access
+  is undefined and `spike_correct` permits any target behaviour from then
+  on: the guarantee is vacuous for that use. The docstrings of
+  `spike_correct` and `spike_no_stuck` state the restriction.
 - **Silent divergence of an external function is outside the spike.** An
   external function that runs forever without calling back into the unit
   (after `extCall`) has no execution: the pending `wait` state has no
@@ -168,7 +186,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   non-return (PLAN.md, *External functions*, lines 361–369; milestone 3,
   lines 969–971).
 
-## 3. The loader assumption `Loaded` (`X64.lean:293`)
+## 3. The loader assumption `Loaded` (`X64.lean:312`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.
 The loader and the OS must establish it of the initial machine state.
@@ -176,15 +194,15 @@ The proof does not check it.
 
 | Field | Statement | Used by the proof | Why it is assumed |
 |---|---|---|---|
-| `code` (`:294`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:411`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
-| `codeHi` (`:295`) | `codeHi < 2^64` | yes (`CodegenProof.lean:625`) | execute permission compares unsigned addresses |
-| `guard` (`:296`) | `[guardLo, stackLo)` is unmapped | yes (`:627`) | exhaustion must fault, not overwrite memory below the stack |
-| `stack` (`:297`) | `[stackLo, top)` is mapped | yes (`:627`) | the frames the compiled code uses exist |
-| `top` (`:298`) | `top < 2^64` | yes (`:625`) | no stack address wraps |
-| `last` (`:299`) | the byte at `2^64 − 1` is unmapped | yes (`:627`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
-| `codeSep` (`:300`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
-| `order` (`:301`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
-| `boundary` (`:302`) | `Boundary I` (`X64.lean:252`): no instruction directive at an intercepted address (an external's or `envRet`'s, `Intercepted`); two externals at one address are the same; no external at `envRet`'s address; no exported function at an intercepted address; every external has an address (`extAddr`); `envRet` has one if a function is exported (`envAddr`); every exported function's label is at an address whose directives may be fetched (`entryFetch`) | no; for an image of a compiled unit it is a theorem (`boundary_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range) | the `Image` invariant that externals have stubs of their own, holding no code of the unit. Without it an image could mark an exported function as external, and the environment's `callIn f` would be followed at once by `extCall f` without one instruction of the unit; `tinyMis_not_loaded` (`Spike/CodegenProof/Example.lean`) checks that such an image is not `Loaded` (twentieth review). The boundary's labels must also resolve (twenty-first review): otherwise an external with no label, an exported function with no `envRet` (no `callIn` step), or an exported label at no instruction (stuck right after `callIn`) was loaded; `extNoAddr_not_boundary`, `envNoAddr_not_boundary`, `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`) |
+| `code` (`:313`) | no byte of `[codeLo, codeHi)` is mapped as data | no | Kraken fetches instructions from `exe`, not from memory. A store that could change code bytes would make the model unfaithful. With `Step.sameDom` this keeps code and data apart in every reachable state (`Loaded.code_star`, `Target/Loaded.lean:411`), so every read or write of the code is refused (`Image.perms` grants only mapped bytes; `loaded_code_refused`, `codeRead_denied` in `Spike/TargetTests.lean`) |
+| `codeHi` (`:314`) | `codeHi < 2^64` | yes (`CodegenProof.lean:622`) | execute permission compares unsigned addresses |
+| `guard` (`:315`) | `[guardLo, stackLo)` is unmapped | yes (`:624`) | exhaustion must fault, not overwrite memory below the stack |
+| `stack` (`:316`) | `[stackLo, top)` is mapped | yes (`:624`) | the frames the compiled code uses exist |
+| `top` (`:317`) | `top < 2^64` | yes (`:622`) | no stack address wraps |
+| `last` (`:318`) | the byte at `2^64 − 1` is unmapped | yes (`:624`) | no access wraps past the end of the address space onto mapped bytes: the first span Kraken checks for a wrapping access, `[a, 2^64)`, is refused |
+| `codeSep` (`:319`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
+| `order` (`:320`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
+| `boundary` (`:321`) | `Boundary I` (`X64.lean:263`): no instruction directive at an intercepted address (an external's or `envRet`'s, `Intercepted`); an intercepted address lies outside the guard and the stack `[guardLo, top)` (`offStack`); every external has at most six arguments (`arity`); two externals at one address are the same; no external at `envRet`'s address; no exported function at an intercepted address; every external has an address (`extAddr`); `envRet` has one if a function is exported (`envAddr`); every exported function's label is at an address whose directives may be fetched (`entryFetch`) | no; for an image of a compiled unit it is a theorem (`boundary_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range) | the `Image` invariant that externals have stubs of their own, holding no code of the unit. Without it an image could mark an exported function as external, and the environment's `callIn f` would be followed at once by `extCall f` without one instruction of the unit; `tinyMis_not_loaded` (`Spike/CodegenProof/Example.lean`) checks that such an image is not `Loaded` (twentieth review). The boundary's labels must also resolve (twenty-first review): otherwise an external with no label, an exported function with no `envRet` (no `callIn` step), or an exported label at no instruction (stuck right after `callIn`) was loaded; `extNoAddr_not_boundary`, `envNoAddr_not_boundary`, `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`). Twenty-second review: an external (or `envRet`) at an address in the guard or the stack, where no instruction is, was loaded, and `extCall` (`retOut`) would intercept a jump there with no guard check; and an external of seven or more arguments was loaded, at whose address the machine has no step (`extCall` passes six registers); `extGuard_not_boundary`, `extSeven_not_boundary`. For a compiled unit both are part of `boundary_of_compile`, which now also takes `codeSep` (the stubs are in the code) and uses `externs_le` (code generation rejects calls with more than six arguments) |
 
 The fields marked "no" are not needed by the current proof (`boundary`
 is not used by it, and holds of every image of a compiled unit whose
@@ -193,7 +211,7 @@ externals, exported functions and `envRet` are the unit's, which
 still hypotheses, because they make the target semantics describe a real
 process. The theorem then cannot rest on an image no loader produces.
 
-## 4. The other hypotheses of `spike_correct` (`EndToEnd.lean:117`)
+## 4. The other hypotheses of `spike_correct` (`EndToEnd.lean:130`)
 
 **Facts about the compiler's own output.** The theorem is about that
 output, so these are not trust assumptions:
@@ -261,9 +279,9 @@ the machine's `f₀`. Its fields fall into two groups.
   `least`, `unobserved` and `ambFresh`. `overheadAligned` (`:121`)
   follows from `hc` and `hov` (`frame_aligned`, `EndToEnd.lean:82`).
 
-**Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:205`) discharges
+**Satisfiable.** `tiny_spike_correct` (`EndToEnd.lean:225`) discharges
 every hypothesis for a small program and image (`tiny_loaded`,
-`CodegenProof.lean:680`), and `share_spike_correct`
+`CodegenProof.lean:677`), and `share_spike_correct`
 (`Spike/CodegenProof/Fixtures.lean`) does so for an image with globals:
 an exported global initialised with a pointer to a private one, which
 `InitRel.closed` shares. So the hypotheses are not contradictory.

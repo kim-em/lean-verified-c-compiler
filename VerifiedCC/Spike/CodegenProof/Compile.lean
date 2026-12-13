@@ -294,19 +294,62 @@ theorem inCode_of {I : Image}
   rw [toNat_addrOf hlt]
   omega
 
+omit l in
+/-- Every external call of a compiled statement has at most six arguments
+(`callSeq`). -/
+theorem compiles_exts_le : ∀ {c : Ctx} {s : Stmt} {code : Code}, Compiles c s code → ∀ e ∈ stmtExts s, e.2 ≤ 6
+  | c, .ext x f args, code, h, e, he => by
+    simp only [stmtExts, List.mem_singleton] at he
+    subst he; exact (callSeq_ok (compiles_ext h)).1
+  | c, .seq s₁ s₂, code, h, e, he => by
+    obtain ⟨c₁, c₂, h₁, h₂, -⟩ := compiles_seq h
+    simp only [stmtExts, List.mem_append] at he
+    exact he.elim (compiles_exts_le h₁ e) (compiles_exts_le h₂ e)
+  | c, .ite e' s₁ s₂, code, h, e, he => by
+    obtain ⟨-, -, -, c₁, c₂, -, h₁, h₂, -⟩ := compiles_ite h
+    simp only [stmtExts, List.mem_append] at he
+    exact he.elim (compiles_exts_le h₁ e) (compiles_exts_le h₂ e)
+  | c, .loop e' b, code, h, e, he => by
+    obtain ⟨-, -, -, cb, -, hb, -⟩ := compiles_loop h
+    exact compiles_exts_le hb e he
+  | c, .scope x sz b, code, h, e, he => by
+    obtain ⟨-, -, -, cb, -, hb, -⟩ := compiles_scope h
+    exact compiles_exts_le hb e he
+  | _, .skip, _, _, _, he | _, .assign .., _, _, _, he | _, .ptrToInt .., _, _, _, he
+  | _, .intToPtr .., _, _, _, he | _, .load .., _, _, _, he | _, .store .., _, _, _, he
+  | _, .ptrAdd .., _, _, _, he | _, .ptrEq .., _, _, _, he | _, .addrOf .., _, _, _, he
+  | _, .fop .., _, _, _, he | _, .call .., _, _, _, he | _, .ret .., _, _, _, he => by
+    simp [stmtExts] at he
+
+omit l in
+/-- Every external of a compiled unit takes at most six arguments. -/
+theorem externs_le (hc : compile P ga = .ok out) {g : String} {n : Nat} (h : (g, n) ∈ out.externs) : n ≤ 6 := by
+  obtain ⟨codes, n', hmap, -, hext, -, -, -⟩ := compile_ok hc
+  obtain ⟨-, hall⟩ := mapM_ok P.funcs 0 (codes, n') hmap
+  rw [hext, List.mem_eraseDups] at h
+  obtain ⟨_, hmem, he⟩ := List.mem_flatten.mp h
+  obtain ⟨nf, hnf, rfl⟩ := List.mem_map.mp hmem
+  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hnf
+  obtain ⟨n₁, n₂, b, -, hfb⟩ := hall i hi
+  obtain ⟨-, -, cp, cb, -, hcb, -⟩ := func_ok hfb
+  exact compiles_exts_le hcb _ he
+
 /-- **The boundary's addresses, for an image of a compiled unit**
 (`Loaded.boundary`): every external and `envRet` has a stub of its own,
 which holds no instruction, and every exported function's label precedes
 an instruction of its code, which precedes every stub. The label of a
 function is followed at once by the first instruction of its prologue
 (`grow`), at the same address, which lies inside the code (`hcode`), so
-the directives there may be fetched (twenty-first review). -/
+the directives there may be fetched (twenty-first review). Every stub lies
+inside the code, so, with the code outside the guard and the stack
+(`hsep`, as `Loaded.codeSep`), outside them; and every external takes at
+most six arguments (`externs_le`; twenty-second review). -/
 theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = envRet)
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
-      I.codeHi < 2 ^ 64) : Boundary I := by
+      I.codeHi < 2 ^ 64) (hsep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo) : Boundary I := by
   obtain ⟨codes, n', -, -, hext', -, -, hnames⟩ := compile_ok hc
   have hnd := exts_nodup hc
   have hmemx : ∀ g n, I.extArity g = some n → g ∈ out.externs.map (·.1) ++ [envRet] := fun g n h => by
@@ -320,7 +363,7 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     rintro pc (h | ⟨g, n, hg, h⟩)
     · rw [henv] at h; exact ⟨_, hmeme, h⟩
     · exact ⟨g, hmemx g n hg, h⟩
-  refine ⟨fun pc hpc d hd i hi => ?_, fun g g' n n' pc hg hg' h h' => ?_, fun g n pc hg h he => ?_,
+  refine ⟨fun pc hpc d hd i hi => ?_, fun pc hpc hin => ?_, fun g n hg => ?_, fun g g' n n' pc hg hg' h h' => ?_, fun g n pc hg h he => ?_,
     fun f pc hf h hi => ?_, fun g n hg => ?_, fun f _ => ⟨_, by rw [henv]; exact haddr hje⟩, fun f hf => ?_⟩
   · obtain ⟨g, hg, hgpc⟩ := hint pc hpc
     obtain ⟨j, hj, hj1⟩ := stub_of_mem hc hg
@@ -331,6 +374,16 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     refine addr_stub_ne hj hj1 (fun e => ?_) (fun e => ?_) (Or.inr (size_pos hki)) k.2 (Option.some.inj hgpc).symm
     · rw [e, hj] at hki; cases hki
     · rw [e, hj1] at hki; cases hki
+  · obtain ⟨g, hg, hgpc⟩ := hint pc hpc
+    obtain ⟨j, hj, hj1⟩ := stub_of_mem hc hg
+    rw [haddr hj, ← label_pc hj] at hgpc
+    have hin' := inCode_of hcode (lt_length hj1)
+    unfold InCode at hin'
+    rw [Option.some.inj hgpc] at hin'
+    have hsz := size_stub hj1
+    omega
+  · rw [hext] at hg
+    exact externs_le hc (mem_of_lookup hg)
   · obtain ⟨j, hj, hj1⟩ := stub_of_mem hc (hmemx g n hg)
     obtain ⟨j', hj', hj1'⟩ := stub_of_mem hc (hmemx g' n' hg')
     rw [haddr hj] at h; rw [haddr hj'] at h'
