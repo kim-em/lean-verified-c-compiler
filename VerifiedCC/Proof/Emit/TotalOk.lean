@@ -167,7 +167,7 @@ def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   not start with `.L` or `__vcc_`, and has no `.` (C identifiers);
 * `distinct`: the unit's symbols (functions, objects, declarations) have
   distinct labels, except that a declaration may repeat a definition;
-* `align`: every object's alignment is a power of two of at most
+* `align`: every object the unit defines (with an initialiser) has an alignment that is a power of two of at most
   `2 ^ 16` bytes, and its size and initialiser length are below `2 ^ 63`;
 * `refs`: every symbol an instruction or terminator refers to is one of
   the unit's; `dataRefs`: no initialiser refers to a reserved name
@@ -185,8 +185,8 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
     g.name ∉ LeanX86Asm.Check.reservedNames ∧ ¬ g.name.startsWith ".L" ∧ ¬ g.name.startsWith "__vcc_" ∧
     '.' ∉ g.name.toList
   distinct : ((m.funcs.map (·.name) ++ m.globals.map (·.name)).map (symLabel o)).Nodup
-  align : ∀ g ∈ m.globals, (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧ g.size < 2 ^ 63 ∧
-    ∀ items, g.init = some items → (items.toList.map DataItem.size).sum < 2 ^ 63
+  align : ∀ g ∈ m.globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧ g.size < 2 ^ 63 ∧
+    (items.toList.map DataItem.size).sum < 2 ^ 63
   refs : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks,
     (∀ i ∈ lb.2.body, ∀ g ∈ instrSyms i, g ∈ unitRefs o m) ∧ ∀ g ∈ termSyms lb.2.term, g ∈ unitRefs o m
   dataRefs : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
@@ -625,8 +625,8 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
       rw [hi] at hgi
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hgi
       obtain ⟨rfl, rfl, rfl⟩ := hgi
-      obtain ⟨ha, hsz, hlen⟩ := hn.align g' hg'
-      exact emitGlobal_itemOk ha hsz (hlen _ hi)
+      obtain ⟨ha, hsz, hlen⟩ := hn.align g' hg' _ hi
+      exact emitGlobal_itemOk ha hsz hlen
         (fun s off hd => ⟨emitUnit_ref_symbol hg' hi hd, hn.dataRefs g' hg' _ hi s off hd⟩) e he
 
 /-- The clauses of `CheckOk` of the emitted program not yet proved from
