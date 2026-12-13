@@ -19,9 +19,8 @@ kinds, in the same order, from the same memory, so the same blocks
 
 `SlotsOK` collects what the lowered function's slot declarations say of
 the C function's objects (from `func`: the slot of the object at index
-`i` of the function's objects is declared with id `i`, the object's size
-and alignment); it holds of the functions of the slice, whose objects are
-not `const` (so of the writable kind of `Mem.alloc`'s default).
+`i` of the function's objects is declared with id `i`, the object's size,
+alignment and kind: read-only for a `const` object, `C.localKind`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -39,7 +38,7 @@ def SlotsOK (T : Target) (slotOf : String → Option SlotId) (decls : List SlotD
   (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) ∧
   ∀ x s lv, slotOf x = some s → a.localVar x = some lv →
     ∃ d, slotDecl decls s = some d ∧ C.sizeOf T lv.type.ty = some d.size ∧ d.align = lv.align ∧
-      C.localKind lv.type = .object true
+      C.localKind lv.type = .object d.writable
 
 theorem SlotsOK.bind {T slotOf decls} {a : C.Act} (h : SlotsOK T slotOf decls a) (x : String) (b : Spike.BlockId) :
     SlotsOK T slotOf decls (a.bind x b) := h
@@ -78,8 +77,8 @@ theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId
       cases h with
       | cons hd' hpl h =>
         rw [hd] at hd'; cases hd'
-        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align).2
-        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align).2)
+        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align (.object d.writable)).2
+        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align (.object d.writable)).2)
           (hok.bind _ _) hr' hx (fun y hy => hlv y (by simp [hy])) h
         refine ⟨a', ?_, hr'', hfn, hb, hu⟩
         have := C.AllocLocals.cons (L := L) (xs := xs) (a := a) (m := m) hlvx hsz (by rw [hkd, ← hal]; exact hpl)
@@ -106,7 +105,7 @@ theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId
       obtain ⟨d, hd, hsz', hal, hkd⟩ := hok.2 x s lv hs hlv
       rw [hsz] at hsz'; cases hsz'
       rw [hkd, ← hal] at hpl ih ⊢
-      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align).2) (hok.bind _ _) hx
+      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align (.object d.writable)).2) (hok.bind _ _) hx
       exact ⟨σ', .cons hd hpl h'⟩
 
 /-- The C block's objects have sizes, as `C.Step.blockUB` asks. -/
@@ -176,33 +175,34 @@ theorem findIdx?_getElem {α : Type} {p : α → Bool} :
       simpa using findIdx?_getElem hj
 
 theorem zipIdx_slotDecl {T : Target} {g : LocalVar × Nat → Except CompileError SlotDecl}
-    (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.sizeOf T v.type.ty = some d.size ∧ d.align = v.align) :
+    (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.sizeOf T v.type.ty = some d.size ∧ d.align = v.align ∧
+      d.writable = !C.constObj v.type) :
     ∀ {l : List LocalVar} {j : Nat} {ds : List SlotDecl}, Pw (fun p d => g p = .ok d) (l.zipIdx j) ds →
     ∀ {i : Nat} {lv : LocalVar}, l[i]? = some lv →
-      ∃ d, slotDecl ds (j + i) = some d ∧ C.sizeOf T lv.type.ty = some d.size ∧ d.align = lv.align
+      ∃ d, slotDecl ds (j + i) = some d ∧ C.sizeOf T lv.type.ty = some d.size ∧ d.align = lv.align ∧
+        d.writable = !C.constObj lv.type
   | [], _, _, _, _, _, h => by simp at h
   | v :: l, j, ds, hp, i, lv, h => by
     rw [List.zipIdx_cons] at hp
     cases hp with
     | @cons _ d _ ds' hd hp =>
-      obtain ⟨hid, hsz, hal⟩ := hg _ _ _ hd
+      obtain ⟨hid, hsz, hal, hw⟩ := hg _ _ _ hd
       cases i with
       | zero =>
         simp at h; subst h
-        exact ⟨d, by simp [slotDecl, hid], hsz, hal⟩
+        exact ⟨d, by simp [slotDecl, hid], hsz, hal, hw⟩
       | succ i =>
         simp at h
-        obtain ⟨d', hd', h₁, h₂⟩ := zipIdx_slotDecl hg hp h
-        refine ⟨d', ?_, h₁, h₂⟩
+        obtain ⟨d', hd', h₁, h₂, h₃⟩ := zipIdx_slotDecl hg hp h
+        refine ⟨d', ?_, h₁, h₂, h₃⟩
         have : ¬ (d.id == j + (i + 1)) = true := by simp [hid]
         simp only [slotDecl, List.find?_cons, this] at hd' ⊢
         rw [show j + (i + 1) = j + 1 + i by omega]; exact hd'
 
 /-- **The slot declarations of a lowered function** describe the C
-function's objects, when none is `const` (the slice). -/
+function's objects. -/
 theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : func T P f body = .ok fn) (hc : ∀ lv ∈ funcVars body, C.constObj lv.type = false)
-    {a : C.Act} (ha : a.body = body) :
+    (h : func T P f body = .ok fn) {a : C.Act} (ha : a.body = body) :
     SlotsOK T (funcCtx T P body).E.slotOf fn.slots a := by
   obtain ⟨-, -, hs, -⟩ := func_inv h
   have hp := forall₂_of_mapM hs
@@ -215,15 +215,15 @@ theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : Fu
   · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
       rw [← ha]; exact hlv
     have hi := findIdx?_find? hx hlv'
-    obtain ⟨d, hd, hsz, hal⟩ := zipIdx_slotDecl (T := T) (fun v i d hd => by
+    obtain ⟨d, hd, hsz, hal, hw⟩ := zipIdx_slotDecl (T := T) (fun v i d hd => by
       simp only [bind, Except.bind] at hd
       split at hd
       · cases hd
       · rename_i size hsize
         cases hd
-        exact ⟨rfl, liftOpt_ok hsize, rfl⟩) hp hi
+        exact ⟨rfl, liftOpt_ok hsize, rfl, rfl⟩) hp hi
     rw [Nat.zero_add] at hd
     refine ⟨d, hd, hsz, hal, ?_⟩
-    simp [C.localKind, hc lv (List.mem_of_find?_eq_some hlv')]
+    simp [C.localKind, hw]
 
 end VerifiedCC.Proof.Lower

@@ -138,7 +138,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     (k := fun x : LocalVar × Nat => (x.2, x.1.align)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
           (VerifiedCC.C.sizeOf Target.x86_64_linux x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := x.fst.align } : SlotDecl))
+      pure ({ id := x.snd, size := size, align := x.fst.align, writable := !C.constObj x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1
       exact ⟨_, by rw [hsz']; rfl, rfl⟩

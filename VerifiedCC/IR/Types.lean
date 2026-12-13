@@ -67,11 +67,14 @@ memory bridge it is a fixed range of the function's frame. -/
 abbrev SlotId := Nat
 
 /-- The declaration of a slot: the object's size and alignment in bytes,
-from the frontend's layout. -/
+from the frontend's layout, and whether the object may be modified (a
+`const` object's block is read-only, as the C semantics' `localKind`:
+C11 6.7.3p6; its initialisation, `Instr.init`, is no modification). -/
 structure SlotDecl where
   id : SlotId
   size : Nat
   align : Nat
+  writable : Bool := true
   deriving DecidableEq, Repr
 
 /-- A reference to a symbol of the translation unit: an object or a

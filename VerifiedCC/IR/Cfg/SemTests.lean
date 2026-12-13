@@ -68,7 +68,7 @@ def voidSig : Sig := { params := [], ret := none }
 
 /-- A function with slots 0 and 1 (4 bytes each) and the given blocks. -/
 def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
-  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4⟩, ⟨1, 4, 4⟩, ⟨2, 2 ^ 64, 1⟩], params := [], entry := 0, blocks }
+  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true⟩, ⟨1, 4, 4, true⟩, ⟨2, 2 ^ 64, 1, true⟩], params := [], entry := 0, blocks }
 
 def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
 

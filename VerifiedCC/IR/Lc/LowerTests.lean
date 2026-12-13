@@ -67,6 +67,7 @@ def Instr.tag : Instr → String
   | .set _ _ => "set"
   | .load (t := t) _ _ _ => s!"load {reprStr t}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
+  | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc => s!"ptrAdd {sc}"
   | .ptrCmp _ op _ _ => s!"ptrCmp {reprStr op}"
   | .ptrDiff .. => "ptrDiff"
@@ -179,7 +180,7 @@ with its own scope. -/
 #guard bodyTags "void f(int n) { while (n) { int t = n; n = t - 1; } }" "f" =
   ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
    "block", "scope [1]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end", "end", "end"]
 
@@ -203,15 +204,29 @@ slice, but lowered). -/
 /- Initialisation of an array: the element stores in layout order (at
 their offsets), zero initialisation of the rest by integer zeros. -/
 #guard bodyTags "void f(void) { int a[3] = {5}; }" "f" =
-  ["scope [0]", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1",
-   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "ptrAdd 1",
-   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "end"]
+  ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "ptrAdd 1",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "end"]
 
 /- The slots: parameters first, then the locals, with their sizes and
 alignments. -/
 #guard (match lowerSrc "int f(int x, int *p) { int a[5]; int *q; return x; }" with
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
   | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 4), (3, 8, 8)])]
+
+/- A `const` object (outside the first slice, but lowered): its slot is
+read-only, as the C semantics' `localKind` makes its block, and its
+initialiser is an `init` (`Mem.Initialise`, which a read-only object
+admits), not a `store`; a `const` parameter's slot is read-only too, and
+the other objects' slots writable. -/
+#guard (match parse "int f(const int p, int q) { const int c = p; int d = c; const int a[2] = {1}; return d; }" with
+  | .ok prog => match Lower.unit Target.x86_64_linux prog with
+    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, d.writable)
+    | .error _ => []
+  | .error _ => []) = [[(0, false), (1, true), (2, false), (3, true), (4, false)]]
+#guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
+  ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
 
 /- Symbols: in the C semantics' order (globals, then functions), with
 their linkage; a tentative definition is zero-initialised; a declared
@@ -409,5 +424,41 @@ theorem typed1_null_of_value :
   some true
 
 #eval checkSlice1
+
+/-! ### `const` objects
+
+A `const` object's block is read-only in the C semantics (`localKind`),
+and its initialiser is an initialisation (`Mem.Initialise`), which a
+read-only object admits. The lowering declares its slot read-only
+(`SlotDecl.writable`, so that `AllocSlots` allocates the same kind of
+block) and lowers its initialiser to an `init`, not a `store` (which
+would be undefined on a read-only object). -/
+
+def intTy : Ast.QualType := .mk (.int .int) {} none
+def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
+
+/-- `int f(void) { const int c = 1; int d; }`. -/
+def constBody : Ast.FunctionBody :=
+  { params := #[], locals := #[{ name := "c", type := cintTy, align := 4, loc := pos0 },
+      { name := "d", type := intTy, align := 4, loc := pos0 }],
+    body := .block #["c", "d"] #[.init "c" #[.store #[] (.mk (.intConst 1) intTy .rvalue pos0)]] }
+
+def constFn : Ast.FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk intTy [] false true, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := some constBody, loc := pos0 }
+
+/-- The stores and initialisations of a statement, in order. -/
+def writes : Lc.Stmt → List Bool
+  | .instr (.store ..) => [false]
+  | .instr (.init ..) => [true]
+  | .seq a b | .ite _ a b => writes a ++ writes b
+  | .block b | .loop b | .scope _ b => writes b
+  | _ => []
+
+theorem lower_const_local :
+    (match Lower.func Target.x86_64_linux default constFn constBody with
+      | .ok fn => (fn.slots.map (·.writable), writes fn.body)
+      | .error _ => ([], [])) = ([false, true], [true]) := by
+  decide
 
 end VerifiedCC.IR.Lc.LowerTests

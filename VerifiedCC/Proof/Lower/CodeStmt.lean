@@ -28,7 +28,7 @@ inductive ZeroR (base : Expr .ptr) (es : Nat) : Nat → Nat → Nat → List St 
   | nil {off n} : ZeroR base es off 0 n [] n
   | cons {off k n w co a n₁ cs n₂} : bitsOf (8 * es) = some w → OffR base off n co a n₁ →
       ZeroR base es (off + es) k n₁ cs n₂ →
-      ZeroR base es off (k + 1) n (co ++ [.instr (.store a (constOf w false 0) 1)] ++ cs) n₂
+      ZeroR base es off (k + 1) n (co ++ [.instr (.init a (constOf w false 0) 1)] ++ cs) n₂
 
 /-- The number and size of the scalars a zero initialisation of a
 subobject of type `q` stores. -/
@@ -41,7 +41,7 @@ inductive LowI (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → Nat → St
   | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T ty path.toList = some (off, sty) →
       styOf? X.E.T sty.ty = some t → C.alignOf X.E.T sty.ty = some al →
       LowR X.E e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowI X s ty (.store path e) n (seqList (code ++ co ++ [.instr (.store addr v al)])) n₂
+      LowI X s ty (.store path e) n (seqList (code ++ co ++ [.instr (.init addr v al)])) n₂
   | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T ty path.toList = some (off, sty) →
       ZeroSize X.E.T sty k es → OffR (.slot s) off n co base n₁ → ZeroR base es 0 k n₁ cs n₂ →
       LowI X s ty (.zero path) n (seqList (co ++ cs)) n₂

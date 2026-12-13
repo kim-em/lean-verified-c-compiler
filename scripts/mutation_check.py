@@ -1829,6 +1829,36 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_null_of_value")),
 ]
 
+# --- Milestone 3, lane A8: const objects (C11 6.7.3p6, 6.7.9; C.localKind, Mem.Initialise) ---
+LOWER = "VerifiedCC/Compile/Lower.lean"
+MUTATIONS += [
+    dict(id="lc-slot-kind",
+         what="AllocSlots: a slot is allocated writable whatever its declaration (C's localKind makes a const "
+              "object read-only)",
+         file=LC_INSTR,
+         hunks=[("      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) "
+                 "(m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →",
+                 "      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) "
+                 "(m.alloc d.size d.align).1 ss σ' m' bs →")],
+         test=(LC_TESTS, "lc_slot_readonly")),
+    dict(id="lc-init-store",
+         what="InstrStep.init: an initialisation is a store, undefined on a read-only (const) object",
+         file=LC_INSTR,
+         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al)",
+                 "m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.init p e al)")],
+         test=(LC_TESTS, "lc_init_const")),
+    dict(id="lower-slot-writable",
+         what="Lower.func: a const object's slot is declared writable",
+         file=LOWER,
+         hunks=[("writable := !C.constObj v.type } : SlotDecl)", "writable := true } : SlotDecl)")],
+         test=(LOWER_TESTS, "lower_const_local")),
+    dict(id="lower-init-as-store",
+         what="Lower.initStep: an initialiser is lowered to a store (undefined on a const object)",
+         file=LOWER,
+         hunks=[("      emitI (.init addr v al)\n    pure st", "      emitI (.store addr v al)\n    pure st")],
+         test=(LOWER_TESTS, "lower_const_local")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

@@ -47,10 +47,12 @@ parentheses, `docs/C-SEMANTICS.md`):
 * **Objects.** Every parameter and block-scope object is a slot, numbered
   by its position among the function's parameters and locals (the
   frontend makes their names unique); each C block is a `scope` of its
-  objects, in the order the C semantics allocates them (`AllocLocals`).
-  Initialisations store into the object or its element
-  (`Step.initStore`); zero initialisation stores integer zeros of the
-  element size (`Step.initZero`: every byte zero).
+  objects, in the order the C semantics allocates them (`AllocLocals`),
+  read-only for a `const` object (`localKind`, `SlotDecl.writable`).
+  Initialisations are `init`s (`Mem.Initialise`, also into a `const`
+  object) of the object or its element (`Step.initStore`); zero
+  initialisation is `init`s of integer zeros of the element size
+  (`Step.initZero`: every byte zero).
 * **Symbols** are `SymRef`s with the unit's linkage (`C.declLinkage`), in
   the C semantics' order (`Lc.Unit.syms`); the frontend's flattened
   initialisers are kept (`DataItem`s).
@@ -539,7 +541,7 @@ def zeroStores (base : Expr .ptr) (es : Nat) (off : Nat) : Nat → LM (List Lc.S
       | some w => pure w
       | none => fail "zero initialisation of an element of an unsupported size"
     let addr ← offsetAddr base off
-    emitI (.store addr (constOf w false 0) 1)
+    emitI (.init addr (constOf w false 0) 1)
     zeroStores base es (off + es) n
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
@@ -553,7 +555,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e))
       let addr ← offsetAddr (.slot s) off
-      emitI (.store addr v al)
+      emitI (.init addr v al)
     pure st
   | .zero path => do
     let some (off, sty) := C.subobject X.E.T ty path.toList
@@ -644,12 +646,13 @@ def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
 def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
 
 /-- Lower a function definition. Its parameters and locals are slots
-`0, 1, …` in the order of the frontend's `params` and `locals`. -/
+`0, 1, …` in the order of the frontend's `params` and `locals`, a
+`const` object's read-only (`C.localKind`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.sizeOf T v.type.ty)
-    pure ({ id := i, size, align := v.align } : SlotDecl)
+    pure ({ id := i, size, align := v.align, writable := !C.constObj v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
     pure (i, t)

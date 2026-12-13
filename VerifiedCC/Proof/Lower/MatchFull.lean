@@ -24,19 +24,18 @@ continuation `k`, is followed in the lowered code by the statements
 * `doCond`: the truth value and the test's `ite`, in the loop's `loop`;
 * `forStep`: nothing, before the next iteration of the loop;
 * `ret`: the lowered `ret` of the result;
-* `init b off ty`: the address of the subobject (`OffR`) and the store.
+* `init b off ty`: the address of the subobject (`OffR`) and the
+  initialising store (`Instr.init`).
 
 The step lemmas once the expression's own code has run: the C
 expression catches up on what has no lowered code (`CU`), then takes its
 full-expression step (`full_discard`, `full_cond`, `full_forStep`,
-`full_ret`, `full_init_store`); `ptrTruth_ready` is the truth value of a pointer condition,
+`full_ret`, `full_init`); `ptrTruth_ready` is the truth value of a pointer condition,
 which C takes in the same step as the branch (`TruthAgree`).
 
 Not yet here: `return` of an expression with no lowered result (the
 lowered `ret none` returns `.void`; C returns the expression's value,
-which `ValR` only says is not a pointer), and a lowered initialising
-store that fails where C's initialisation does not (a `const` object:
-`Mem.Store` checks writability, `Mem.Initialise` does not).
+which `ValR` only says is not a pointer).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -79,10 +78,11 @@ inductive FullR (G : Cfg.Ctx) : SCtx → C.ExprCont → C.Cont → Option AExpr 
   /-- `return e`. -/
   | ret {X k r n L B} : LowK X k L B → FullR G X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
-  (whose block is `b`): its address, then the store. -/
+  (whose block is `b`): its address, then the initialising store
+  (`Instr.init`). -/
   | init {X b off ty k s t al v n co addr n₁ L B} : G.slot s = some b → styOf? X.E.T ty.ty = some t →
       C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ → LowK X k L B →
-      FullR G X (.init b off ty) k (some ⟨t, v⟩) n (co ++ [.instr (.store addr v al)] ++ L) B
+      FullR G X (.init b off ty) k (some ⟨t, v⟩) n (co ++ [.instr (.init addr v al)] ++ L) B
 
 /-! ### Truth values -/
 
@@ -197,24 +197,18 @@ theorem full_ret {e : C.RExpr} {r : AExpr} {k : C.Cont} {v : C.Val} (hcu : CU L 
       · exact .inr (.retMissingUB (by simpa using hr))
     · exact .inl (.retV fun h => absurd h hvd)
 
-theorem store_initialise {m m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b : C.BlockId} {off : Nat}
-    (h : m.Store c al p v b off m') : m.Initialise c al p v b off m' := by
-  cases h with
-  | mk hr hb _ he => exact .mk hr hb he
-
-/-- **An initialiser**: the lowered store into the subobject is C's
-initialisation of it with the value (a store succeeds only where an
-initialisation does). -/
-theorem full_init_store {e : C.RExpr} {t : Sty} {v : Expr t} {k : C.Cont} {b : C.BlockId} {off : Nat}
+/-- **An initialiser**: the lowered initialising store into the
+subobject is C's initialisation of it with the value. -/
+theorem full_init {e : C.RExpr} {t : Sty} {v : Expr t} {k : C.Cont} {b : C.BlockId} {off : Nat}
     {ty : QualType} {al : Nat} {x : C.Val} {m' : C.Mem} (hcu : CU L a G ρ e m (some ⟨t, v⟩))
     (hacc : C.accessOf L.target ty = some (Cfg.chunkOf t, al)) (hv : v.eval G ρ = some x)
-    (hst : m.Store (Cfg.chunkOf t) al (.blk b off) x b off m') :
+    (hst : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
     Plus (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) [] (.stmt .null k a stk m', log) ∨
       SilentBad (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) :=
   cu_then hcu fun w _ hw => by
     have h₁ := hw.1
     rw [hv] at h₁; cases h₁
-    exact .inl (.initV hacc (store_initialise hst))
+    exact .inl (.initV hacc hst)
 
 end
 
