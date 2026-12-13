@@ -206,10 +206,9 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
       MR (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
   /-- The chosen operand of a `void` `?:` running (from `n₂`, within the
-  node's temporaries); it has no pointer result. (`Typed1` admits a
-  `void` `?:` with pointer operands, whose C value is then a pointer, so
-  that a `nullToPointer` of it keeps it (`C.Conv.nullPtr`) where the
-  lowering gives null: the step into this state has to exclude that.) -/
+  node's temporaries); it has no pointer result (`Typed1` gives a `void`
+  `?:` `void` operands, which have no lowered result: `condVoid_branch`,
+  `SimVoid.lean`, for the step into this state). -/
   | condVoidRight {cnd a b ty fp kb n n₂ cb rb n₃ n₄} : ty.ty = .void → n ≤ n₂ → n₃ ≤ n₄ →
       (∀ q, rb ≠ some ⟨.ptr, q⟩) → MR kb n₂ cb rb n₃ →
       MR (.seqd (.cond cnd a b) ty fp kb) n cb none n₄
