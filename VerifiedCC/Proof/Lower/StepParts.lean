@@ -239,7 +239,8 @@ structure StepParts : Prop where
     Wrongs L a (.op (.cmp op .pointer x y) ty [ka, kb]) m
   /-- An integer to pointer conversion with no lowered step. -/
   intToPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr}
-    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
+    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType},
+    ty.ty = .pointer q → (∀ f, q.ty ≠ .function f) →
     C.NodeInSlice L.target (.conv .intToPointer e) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') →
     Wrongs L a (.op (.conv .intToPointer e) ty [k]) m
