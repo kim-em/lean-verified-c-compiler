@@ -1809,13 +1809,13 @@ holds for every input AST.
 
 `Typed1.usedDeclsOk` (an intake rule) asks every function declaration a
 unit uses (`C.usedSyms`) and does not define to have a function type of
-the slice (`Typed1.funTypeOk`), so that `Lower.unit` keeps it in `decls`
+a signature of the slice (`Typed1.sliceSig`), so that `Lower.unit` keeps it in `decls`
 and the startup block of a function the environment defines is a
 declaration of the lowered units (`Bridge.StartBlock.size`, `func`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-used-decl-slice` | Frontend/Typed1 | usedDeclsOk: a used declaration need only be prototyped | IR/Lc/LowerTests `typed1_usedDecl_slice` | |
+| `typed1-used-decl-slice` | Frontend/Typed1 | usedDeclsOk: a used declaration may have any type | IR/Lc/LowerTests `typed1_usedDecl_slice` | |
 
 `Typed1` asks every global of a unit, declarations included and used or
 not, to have a positive power-of-two alignment (`Typed1.alignPow2`; C17

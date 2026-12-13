@@ -324,17 +324,22 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   stmt X f.type.ret b.body &&
   stmtScoped (b.params.toList.map (·.var.name)) b.body
 
+/-- A function type with a signature of the slice: its parameters and
+result slice types (or `void`), so that the lowering gives it a signature
+(`Lower.sigOf?`). (`funTypeOk` also asks a prototype.) -/
+def sliceSig (f : FunType) : Bool :=
+  f.params.all (fun q => (QualType.slice? q).isSome) && ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
+
 /-- Every function declaration the unit uses (`C.usedSyms`, as
 `Lower.unit` keeps it in the lowered unit's `decls`) and does not define
-has a function type of the slice (`funTypeOk`: prototyped, slice
-parameters and a slice or `void` result), so that the lowering gives it a
-signature (`Lower.sigOf?`) and keeps it: the startup memory's block of a
-function the environment defines is then a declaration of the lowered
+has a signature of the slice (`sliceSig`), so that the lowering gives it
+a signature (`Lower.sigOf?`) and keeps it: the startup memory's block of
+a function the environment defines is then a declaration of the lowered
 units (`Bridge.StartBlock.size`, `func`). `Slice1` checks the
 declarations its own references reach; this states it for the C
 semantics' notion of use. -/
 def usedDeclsOk (p : Program) : Bool :=
-  p.functions.toList.all fun f => f.body.isSome || !(C.usedSyms p).contains f.symbol || funTypeOk f.type
+  p.functions.toList.all fun f => f.body.isSome || !(C.usedSyms p).contains f.symbol || sliceSig f.type
 
 /-- Every global object of the unit, declarations included, used or not,
 has a positive power-of-two alignment (C17 6.2.8p4: every valid
@@ -351,7 +356,7 @@ semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
 declaration the unit uses is prototyped (as `Slice1` checks; the
 lowering's `decls`, `Lower.unit`, are those declarations), with a
-function type of the slice (`usedDeclsOk`), every
+signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
 `Lower.unit` keeps them: the objects that get a startup block or reach
 the lowering), has a type of positive size (C17 6.7.6.2p1: an array's

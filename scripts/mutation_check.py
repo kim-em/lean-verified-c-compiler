@@ -3566,11 +3566,11 @@ MUTATIONS += [
 # --- Milestone 3, StartBlocksPiece: a used declaration has a function type of the slice ---
 MUTATIONS += [
     dict(id="typed1-used-decl-slice",
-         what="Typed1.usedDeclsOk: a used function declaration need only be prototyped, so Lower.unit may drop it "
+         what="Typed1.usedDeclsOk: a used function declaration may have any type, so Lower.unit may drop it "
               "from decls (sigOf? none) and the environment's function block is no declaration of the units",
          file=TYPED1,
-         hunks=[("f.body.isSome || !(C.usedSyms p).contains f.symbol || funTypeOk f.type\n",
-                 "f.body.isSome || !(C.usedSyms p).contains f.symbol || f.type.prototyped\n")],
+         hunks=[("f.body.isSome || !(C.usedSyms p).contains f.symbol || sliceSig f.type\n",
+                 "f.body.isSome || !(C.usedSyms p).contains f.symbol || true\n")],
          test=(LOWER_TESTS, "typed1_usedDecl_slice")),
 ]
 

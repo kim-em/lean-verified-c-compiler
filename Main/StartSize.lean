@@ -28,11 +28,11 @@ open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf
 section
 variable {ps : List Ast.Program} {lcs : List Lc.Unit}
 
-/-- A used body-less declaration of a `Typed1` unit has a signature. -/
-theorem sigOf?_of_funTypeOk {f : FunType} (h : Frontend.Typed1.funTypeOk f = true) :
+/-- A function type with a signature of the slice has a lowered signature. -/
+theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed1.sliceSig f = true) :
     (sigOf? Target.x86_64_linux f).isSome = true := by
-  simp only [Frontend.Typed1.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-  obtain ⟨⟨-, hps⟩, hr⟩ := h
+  simp only [Frontend.Typed1.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+  obtain ⟨hps, hr⟩ := h
   have hmap : ∀ (qs : List QualType), (∀ q ∈ qs, (Frontend.Slice1.QualType.slice? q).isSome = true) →
       ∃ l, qs.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some l := by
     intro qs hqs
@@ -97,11 +97,11 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
   have hok : Frontend.Typed1.usedDeclsOk P = true := by
     exact ht.usedDecls
-  have hft : Frontend.Typed1.funTypeOk f.type = true := by
+  have hft : Frontend.Typed1.sliceSig f.type = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
-  obtain ⟨sig, hsig⟩ := Option.isSome_iff_exists.1 (sigOf?_of_funTypeOk hft)
+  obtain ⟨sig, hsig⟩ := Option.isSome_iff_exists.1 (sigOf?_of_sliceSig hft)
   have hd : ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl) ∈ U.decls := by
     rw [unit_decls hunit, List.mem_filterMap]
     exact ⟨f, hf, by simp [hb, List.contains_iff_mem.1 hu, hsig]⟩
