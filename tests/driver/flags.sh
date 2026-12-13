@@ -96,6 +96,18 @@ same_as_gcc "-Wbogus is an error, as in gcc" -E -Wbogus-option macros.S
 same_as_gcc "-Werror makes #warning fail (configure -Werror probes)" -E -Werror warn.S
 same_as_gcc "-Werror -Wno-error=cpp" -E -Werror -Wno-error=cpp warn.S
 same_as_gcc "-w silences #warning" -E -w warn.S
+# The warning goes to standard error, which same_as_gcc does not compare:
+# check that it is there without -w and gone with it, for both compilers.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+for c in gcc lean; do
+  if [ $c = gcc ]; then run=(gcc "${base[@]}"); else run=("$cc"); fi
+  (cd "$work" && "${run[@]}" -E warn.S >/dev/null 2>"$out/w0-$c.err")
+  (cd "$work" && "${run[@]}" -E -w warn.S >/dev/null 2>"$out/w1-$c.err")
+done
+if grep -q "#warning probe" "$out/w0-gcc.err" && grep -q "#warning probe" "$out/w0-lean.err" \
+   && ! grep -q "probe" "$out/w1-gcc.err" && ! grep -q "probe" "$out/w1-lean.err"; then
+  pass "-w removes the #warning diagnostic from standard error, as in gcc"
+else fail "-w: the #warning diagnostic is not removed as in gcc"; fi
 
 echo "# optimisation"
 for f in -O -O0 -O1 -O2 -O3 -Os -Og "-O2 -O0" -funroll-loops -fno-tree-vectorize \
@@ -157,15 +169,17 @@ echo "# code-generation settings reach the backend"
 # (docs/DRIVER.md, Code-generation settings). The fixture inputs go
 # through the placeholder backend.
 for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-sections -g -g3 \
-         -fexceptions -funwind-tables -fno-plt; do
+         -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fomit-frame-pointer \
+         "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
-  if (cd "$work" && "$cc" "$f" -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err"); then
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" $f -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err"); then
     fail "$f with the placeholder backend: accepted although it is not carried out"
-  elif ! grep -qF -- "'$f" "$out/cg.err"; then fail "$f with the placeholder backend: $(head -1 "$out/cg.err")"
+  elif ! grep -qF -- "'${f%% *}'" "$out/cg.err"; then fail "$f with the placeholder backend: $(head -1 "$out/cg.err")"
   elif [ -e "$work/fx.o" ]; then fail "$f with the placeholder backend: an output was written"
   else pass "$f refused by the placeholder backend, which does not carry it out"; fi
 done
-for f in -O2 -fno-omit-frame-pointer -fomit-frame-pointer -fpie -fno-pie -fno-builtin -ffreestanding \
+for f in -O2 -fno-omit-frame-pointer -fpie -fno-pie -fno-builtin -ffreestanding -fno-unwind-tables \
          -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   (cd "$work" && "$cc" "$f" -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
@@ -215,6 +229,8 @@ same_as_gcc "-M" -M main.S
 same_as_gcc "-E -MD -o of C" -E -MD t.c -o out.i
 same_as_gcc "-E -MD -Wp,-MT,custom of C: no default target is added" -E -MD -Wp,-MT,custom t.c -o out.i
 same_as_gcc "-E -MD -Xpreprocessor -MQ of C" -E -MD -Xpreprocessor -MQ -Xpreprocessor 'q$' t.c -o out.i
+same_as_gcc "-E -MD of standard input: the target is -" -E -MD -x c - -o out.i
+same_as_gcc "-E -MD of standard input without -o" -E -MD -x c -
 same_as_gcc "-E -MD -Wp,-MF of C" -E -MD -Wp,-MF,sub/w.d t.c -o out.i
 same_as_gcc "-M - without -E or -x is an error" -M -
 same_as_gcc "-M -x c -" -M -x c -
@@ -264,6 +280,62 @@ elif cmp -s "$tmpl/f.s" "$work/a.s" && grep -q "input file 'a.s'" "$out/ow.err" 
   pass "-c -save-temps: an intermediate named like another input is refused, the input intact"
 else fail "-c -save-temps overwriting an input: $(head -1 "$out/ow.err")"; fi
 
+# refused_overwrite DESC INPUT ARGS...: lean-cc refuses the build, naming
+# an input, and leaves INPUT (a file of the template) as it was.
+refused_overwrite() {
+  local desc=$1 keep=$2; shift 2
+  if (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/ow.err"); then fail "$desc: accepted"
+  elif ! grep -q "input file '.*' would be overwritten" "$out/ow.err"; then fail "$desc: $(head -1 "$out/ow.err")"
+  elif ! cmp -s "$tmpl/$keep" "$work/$keep"; then fail "$desc: $keep was changed"
+  else pass "$desc: refused, $keep intact"; fi
+}
+# gcc's own implicit outputs count: -save-temps on a.S writes a.s.
+rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/main.S" "$work/a.S"; cp "$tmpl/f.s" "$tmpl/a.s"; cp "$tmpl/a.s" "$work/a.s"
+(cd "$work" && gcc -c -save-temps a.S a.s 2>/dev/null); cmp -s "$tmpl/a.s" "$work/a.s" && fail "-c -save-temps a.S a.s: gcc no longer overwrites a.s (test setup)"
+rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/main.S" "$work/a.S"
+refused_overwrite "-c -save-temps a.S a.s (gcc overwrites a.s)" a.s -c -save-temps a.S a.s
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-E -MD with a forwarded -MF naming the input" t.c -E -MD -Xpreprocessor -MF -Xpreprocessor t.c t.c
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-M -MF naming the input" t.c -M -MF t.c t.c
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-MM -Wp,-MF naming the input" main.S -MM -Wp,-MF,main.S main.S
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-c -MD on assembly with -Wp,-MD naming an input" f.s -c -Wp,-MD,f.s main.S f.s
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-S of a fixture whose output names an input" a.s -S --fixture=two-unit/a a.s
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,-Map naming an input" lib.o main.S lib.o -Wl,-Map,lib.o -o prog
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wa,-al= listing naming an input" f.s -c -Wa,-al=f.s main.S f.s
+rm -rf "$work"; cp -a "$tmpl" "$work"; mv "$work/a.s" "$work/input.s"; ln "$work/input.s" "$work/a.s"
+cp "$work/input.s" "$out/input.s.orig"
+if (cd "$work" && "$cc" -c -save-temps --fixture=two-unit/a input.s 2>"$out/ow.err"); then
+  fail "-save-temps writing a hard link of an input: accepted"
+elif cmp -s "$out/input.s.orig" "$work/input.s" && grep -q "input file 'input.s'" "$out/ow.err"; then
+  pass "-save-temps writing a hard link of an input: refused, the input intact"
+else fail "-save-temps writing a hard link of an input: $(head -1 "$out/ow.err")"; fi
+rm -f "$tmpl/a.s"
+# A dependency output forwarded to the preprocessor cannot be kept private
+# until compiled C succeeds, so it is refused, and nothing is written.
+for f in "-Wp,-MF,public.d" "-Xpreprocessor -MF -Xpreprocessor public.d"; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -c -MD $f t.c 2>"$out/fw.err"); then fail "-c -MD $f of C: accepted"
+  elif grep -q "'-MF' is not supported: a dependency-output option given through" "$out/fw.err" && [ ! -e "$work/public.d" ]; then
+    pass "-c -MD $f of C: refused, nothing written"
+  else fail "-c -MD $f of C: $(head -1 "$out/fw.err")"; fi
+done
+# -save-temps of C keeps the preprocessed source, as gcc's (whatever
+# happens to the compilation itself).
+rm -rf "$work"; cp -a "$tmpl" "$work"; cp -a "$tmpl" "$out/gst"
+(cd "$out/gst" && gcc "${base[@]}" -c -save-temps t.c 2>/dev/null)
+(cd "$work" && "$cc" -c -save-temps t.c 2>/dev/null)
+if [ -s "$work/t.i" ] && diff <(grep -v '^#' "$out/gst/t.i") <(grep -v '^#' "$work/t.i") >/dev/null; then
+  pass "-c -save-temps of C keeps t.i, as gcc's"
+else fail "-c -save-temps of C: t.i missing or not gcc's"; fi
+rm -rf "$out/gst"
+
 echo "# -x and input kinds"
 same_as_gcc "-x assembler on a .txt" -c -x assembler notes.txt
 same_as_gcc "-x assembler-with-cpp then -x none" -c -x assembler-with-cpp main.S -x none f.s
@@ -297,7 +369,7 @@ else pass "-c -o odd name with C input parses (outcome: $(head -1 "$out/codd.err
 
 echo "# assembler options"
 same_as_gcc "-Wa,--noexecstack" -c -Wa,--noexecstack f.s
-same_as_gcc "-Wa,a,b with two options" -c -Wa,--noexecstack,--64 f.s
+same_as_gcc "-Wa,a,b with two options" -c -Wa,--noexecstack,--fatal-warnings f.s
 same_as_gcc "-Xassembler" -c -Xassembler --noexecstack main.S
 same_as_gcc "-Wa,-al listing" -c -Wa,-al f.s
 # The assembler may not be told to produce another target than the one
@@ -305,6 +377,14 @@ same_as_gcc "-Wa,-al listing" -c -Wa,-al f.s
 rejected -Wa,--32 -m64
 rejected -Wa,--noexecstack,--x32
 rejected -Xassembler --32
+# GNU as reads abbreviated long options with one dash or two.
+for f in -Wa,-32 -Wa,-x32 -Wa,--x3 -Wa,-3 -Wa,--x -Wa,-64 -Wa,--64 "-Xassembler -x32" "-Xassembler --6"; do
+  # shellcheck disable=SC2086
+  rejected $f
+done
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && as -32 f.s -o a32.o 2>/dev/null) && file "$work/a32.o" | grep -q "ELF 32-bit" \
+  && pass "as -32 does make an ELF32 object (why -Wa,-32 is refused)" || fail "as -32 (test setup)"
 
 echo "# tool selection (-B)"
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/tools"
@@ -313,6 +393,13 @@ printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work
 rm -f "$work/tools/used"
 [ "$(cd "$work" && "$cc" -B tools/ -print-prog-name=as)" == "$(cd "$work" && gcc -B tools/ -print-prog-name=as)" ] \
   && pass "-B: -print-prog-name=as as gcc" || fail "-B: -print-prog-name=as"
+# An operand of another option is not a tool selector.
+[ "$(cd "$work" && "$cc" -include -Btools/ -print-prog-name=as)" == "$(cd "$work" && gcc -include -Btools/ -print-prog-name=as)" ] \
+  && pass "-include -Btools/: the operand is a header name, not a program prefix (as gcc)" || fail "-include -Btools/ taken for -B"
+for q in -print-prog-name=ld -print-prog-name=ld.gold -print-file-name=libc.so; do
+  [ "$("$cc" -fuse-ld=gold "$q")" == "$(gcc -fuse-ld=gold "$q")" ] \
+    && pass "-fuse-ld=gold $q as gcc" || fail "-fuse-ld=gold $q: $("$cc" -fuse-ld=gold "$q") vs $(gcc -fuse-ld=gold "$q")"
+done
 (cd "$work" && "$cc" -B tools/ -c --fixture=two-unit/a -o fx.o) && [ -s "$work/tools/used" ] \
   && pass "-B: the selected assembler assembles generated code too" || fail "-B: generated code assembled by another assembler"
 rm -f "$work/tools/used"
@@ -345,6 +432,21 @@ same_as_gcc "unresolved symbol fails" main.S -o prog
 same_as_gcc "-o a.out by default" main.S f.s
 same_as_gcc "-Wl,--version alone (Meson's linker probe)" -Wl,--version
 same_as_gcc "-Wl,-G,8 is a small-data size, not a shared link" main.S f.s -Wl,-G,8 -o prog
+same_as_gcc "-Wl,-G,0x10 (a hexadecimal size)" main.S f.s -Wl,-G,0x10 -o prog
+same_as_gcc "-Wl,-s is --strip-all, not --shared" main.S f.s -Wl,-s -o prog
+rm -rf "$work"; cp -a "$tmpl" "$work"
+# gcc places -L outside the words it passes in order, so -Map's operand is -shared.
+(cd "$work" && gcc main.S f.s -Wl,-Map -L. -Wl,-shared -o gprog) && [ -s "$work/-shared" ] \
+  || fail "-Wl,-Map -L. -Wl,-shared: gcc refuses it (test setup)"
+rm -f "$work/-shared"
+(cd "$work" && "$cc" main.S f.s -Wl,-Map -L. -Wl,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
+  && pass "-Wl,-Map -L. -Wl,-shared: operand boundaries after gcc's grouping" || fail "-Wl,-Map -L. -Wl,-shared"
+# Each spelling ld reads as --shared does make a shared object.
+for w in --share -sh -Bsh; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  (cd "$work" && gcc -nostartfiles -Wl,$w f.s -o so 2>/dev/null) && file "$work/so" | grep -q "shared object" \
+    && pass "ld reads $w as --shared (why -Wl,$w is refused)" || fail "ld $w (test setup)"
+done
 rm -rf "$work"; cp -a "$tmpl" "$work"
 # The map names the (temporary) objects, so it is checked, not compared.
 (cd "$work" && gcc main.S f.s -Wl,-Map,-shared -o gprog) && [ -s "$work/-shared" ] || fail "-Wl,-Map,-shared: gcc refuses it (test setup)"
@@ -352,7 +454,7 @@ rm -f "$work/-shared"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
   && pass "-Wl,-Map,-shared: -shared is the map's file name, as in gcc" || fail "-Wl,-Map,-shared"
 for f in -shared -static-pie -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
-         -Wl,-Map,m.map,-shared -Wl,-Bshareable; do
+         -Wl,-Map,m.map,-shared -Wl,-Bshareable -Wl,--share -Wl,-sh -Wl,-Bsh "-Xlinker --sha"; do
   # shellcheck disable=SC2086
   rejected $f
 done

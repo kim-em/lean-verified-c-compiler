@@ -110,6 +110,10 @@ structure Options where
   saveTemps : Option String := none
   /-- The input `-` (standard input) was given without `-x`. -/
   stdinNoLang : Bool := false
+  /-- The options that select the host toolchain's programs and files
+  (`-B…`, `--sysroot=…`, `-fuse-ld=…`), recorded as options when parsed,
+  so that an operand of another option can never be taken for one. -/
+  tools : Array String := #[]
   deriving Repr, Inhabited
 
 def Options.inputs (o : Options) : Array Input :=
@@ -202,45 +206,77 @@ def ldSeparateOperand : List String :=
    "export-dynamic-symbol-list", "wrap", "ignore-unresolved-symbol", "error-handling-script",
    "audit", "depaudit", "exclude-libs", "build-id-dir"]
 
-/-- The words the linker sees from the link items, in order, each with
-the command-line argument it came from: the words of `-Wl,…`, the operand
-of `-Xlinker`, and every other item (inputs, `-l`, …) as one word, since
-the linker sees those too and an option may take one as its operand. -/
+/-- The words the linker sees from the link items, in GCC's order, each
+with the command-line argument it came from. GCC passes the inputs, the
+`-l` libraries, the words of `-Wl,…` and the operands of `-Xlinker` to the
+linker in command-line order, and places its other link flags (`-L`, `-u`,
+`-z`, `-T`, `-static`, …) elsewhere on the linker's command line, so those
+are not part of the sequence: in `-Wl,-Map -L. -Wl,-shared`, the linker
+reads `-Map -shared`. -/
 def linkerWords (items : Array LinkItem) : List (String × String) := Id.run do
   let mut ws : Array (String × String) := #[]
-  let mut prevX := false
+  -- A driver flag whose operand is the next item (`-Xlinker`, `-T`, `-u`, `-z`).
+  let mut pending : Option String := none
   for it in items do
-    match it with
-    | .input i => ws := ws.push (i.path, i.path); prevX := false
-    | .arg a =>
-      if prevX then ws := ws.push (a, s!"-Xlinker {a}"); prevX := false
-      else if a == "-Xlinker" then prevX := true
-      else if a.startsWith "-Wl," then
-        ws := ws ++ ((dropS a 4).splitOn ",").toArray.map (·, a)
-      else ws := ws.push (a, a)
+    match pending, it with
+    | some "-Xlinker", .arg v => ws := ws.push (v, s!"-Xlinker {v}"); pending := none
+    | some _, _ => pending := none
+    | none, .input i => ws := ws.push (i.path, i.path)
+    | none, .arg a =>
+      if a == "-Xlinker" || a == "-T" || a == "-u" || a == "-z" then pending := some a
+      else if a.startsWith "-Wl," then ws := ws ++ ((dropS a 4).splitOn ",").toArray.map (·, a)
+      else if a.startsWith "-l" then ws := ws.push (a, a)
   return ws.toList
 
+/-- `strtoul`'s numbers, as GNU ld reads `-G`'s size: an optional sign,
+then decimal digits, or `0x`/`0X` and hexadecimal digits. -/
+def isLdNumber (s : String) : Bool :=
+  let t := if s.startsWith "-" || s.startsWith "+" then dropS s 1 else s
+  if t.startsWith "0x" || t.startsWith "0X" then
+    let h := dropS t 2
+    !h.isEmpty && h.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+  else !t.isEmpty && t.all Char.isDigit
+
+/-- GNU ld reads long options with one dash or two, and accepts any
+unambiguous abbreviation (its option parser is `getopt_long_only`). The
+spellings it reads as a request for a shared object: any abbreviation of
+`shared` from `sh` on, or of `Bshareable` from `Bsh` on (`-s` alone is
+`--strip-all`, `-B` and `-Bs` are ambiguous). -/
+def ldAsksShared (w : String) : Bool :=
+  let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
+  (name.length ≥ 2 && "shared".startsWith name) || (name.length ≥ 3 && "Bshareable".startsWith name)
+
 /-- The first linker option, read with GNU ld's operand boundaries, that
-asks for a shared object (`-shared`, `--shared`, `-Bshareable`, or `-G`
-without a numeric small-data size), with the argument it came from. -/
+asks for a shared object (`ldAsksShared`, or `-G` without a numeric
+small-data size), with the argument it came from. Only an exact name of
+an option with a separate operand skips the next word; an abbreviation
+does not, so a doubtful word is checked rather than skipped. -/
 def linkerAsksShared : List (String × String) → Option String
   | [] => none
   | (w, src) :: rest =>
     let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
-    if name == "shared" || name == "Bshareable" then some src
+    if ldAsksShared w then some src
     else if w == "-G" then
       match rest with
-      | (v, _) :: rest' => if v.toNat?.isSome then linkerAsksShared rest' else some src
+      | (v, _) :: rest' => if isLdNumber v then linkerAsksShared rest' else some src
       | [] => some src
-    else if !name.isEmpty && ldSeparateOperand.contains name then
+    else if w.startsWith "-G" && !w.startsWith "--" then
+      if isLdNumber (dropS w 2) then linkerAsksShared rest else some src
+    else if !name.isEmpty && ldSeparateOperand.contains name
+        && (name.length > 1 || !w.startsWith "--") then
       match rest with
       | _ :: rest' => linkerAsksShared rest'
       | [] => none
     else linkerAsksShared rest
 
-/-- Assembler options that change the target's ELF class or ABI, which
-would override the fixed x86-64 System V target. -/
-def asmChangesTarget (w : String) : Bool := w == "--32" || w == "--x32"
+/-- Could GNU `as` read this word as a switch of target or ABI? Its option
+parser is `getopt_long_only`, so a long option may have one dash or two
+and be abbreviated: any non-empty prefix of `32`, `x32` or `64` (`-3`,
+`--x`, `-64`, …) selects an ELF class. All are refused, `--64` included:
+the target is fixed, so the assembler is never asked to choose one. -/
+def asmChangesTarget (w : String) : Bool :=
+  let name := if w.startsWith "--" then dropS w 2 else if w.startsWith "-" then dropS w 1 else ""
+  !name.isEmpty && ("32".startsWith name || "x32".startsWith name || "64".startsWith name)
 
 /-- Link-line flags taken verbatim, in order. -/
 def linkWords : List String :=
@@ -314,9 +350,9 @@ where
     else if a == "--sysroot" || a == "-B" then
       needArg fun v =>
         let w := if a == "-B" then "-B" ++ v else "--sysroot=" ++ v
-        { o with cppArgs := o.cppArgs.push w, items := o.items.push (.arg w) }
+        { o with cppArgs := o.cppArgs.push w, items := o.items.push (.arg w), tools := o.tools.push w }
     else if a.startsWith "--sysroot=" || (a.startsWith "-B" && a.length > 2) then
-      next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a) }
+      next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a), tools := o.tools.push a }
     -- Assembler.
     else if a.startsWith "-Wa," then
       if ((dropS a 4).splitOn ",").any asmChangesTarget then throw (rejectMsg a whyAbi)
@@ -350,7 +386,9 @@ where
       | [] => throw s!"lean-cc: missing argument to '{a}'"
     else if a == "-T" || a == "-u" || a == "-z" then
       needArg fun v => { o with items := o.items ++ #[.arg a, .arg v] }
-    else if linkWords.contains a || a.startsWith "-flto" || a.startsWith "-fuse-ld=" then
+    else if a.startsWith "-fuse-ld=" then
+      next { o with items := o.items.push (.arg a), tools := o.tools.push a }
+    else if linkWords.contains a || a.startsWith "-flto" then
       next { o with items := o.items.push (.arg a) }
     else if a == "--param" then
       needArg fun v => { o with codegen := { o.codegen with tuning := o.codegen.tuning.push s!"--param={v}" },

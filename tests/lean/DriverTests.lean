@@ -74,7 +74,12 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 #guard rejected ["-Wa,--32", "x.s"]
 #guard rejected ["-Wa,--noexecstack,--x32", "x.s"]
 #guard rejected ["-Xassembler", "--32", "x.s"]
-#guard (ok ["-Wa,--64", "-Xassembler", "--noexecstack", "x.s"]).isSome
+#guard (ok ["-Wa,--noexecstack,-al", "-Xassembler", "--fatal-warnings", "x.s"]).isSome
+-- GNU as reads abbreviated long options with one dash or two: every
+-- spelling that selects an ELF class is refused, `--64` included.
+#guard ["-3", "-32", "--3", "-x", "-x3", "--x", "--x3", "--x32", "-6", "-64", "--6", "--64"].all
+  fun w => rejected [s!"-Wa,{w}", "x.s"] && rejected ["-Xassembler", w, "x.s"]
+#guard (ok ["-Wa,-mx86-used-note=no,--gdwarf-5,-I,inc", "x.s"]).isSome
 
 -- Linker options are read with their operands: `-Map`'s operand may be
 -- `-shared`; `-G` without a numeric size asks for a shared object.
@@ -88,3 +93,15 @@ private def rejected (args : List String) : Bool := (ok args).isNone
 #guard rejected ["-Xlinker", "-G", "x.o"]
 #guard rejected ["-Wl,-Map,m,-shared", "x.o"]
 #guard rejected ["-Wl,-Bshareable", "x.o"]
+
+-- GNU ld's abbreviations of --shared and -Bshareable; hexadecimal sizes for -G.
+#guard ["-Wl,--share", "-Wl,-sh", "-Wl,--sh", "-Wl,-shar", "-Wl,-Bsh", "-Wl,--Bshareable", "-Wl,-G,8k",
+        "-Wl,-Gfoo"].all fun a => rejected [a, "x.o"]
+#guard ["-Wl,-s", "-Wl,-G,0x10", "-Wl,-G,0X1f", "-Wl,-G,010", "-Wl,-G0x10", "-Wl,-G,-1", "-Wl,-call_shared",
+        "-Wl,-Bsymbolic"].all fun a => (ok [a, "x.o"]).isSome
+-- Operand boundaries follow gcc's grouping: `-L`, `-u`, `-z` and `-T` are
+-- not among the words gcc passes in order, so `-Map`'s operand here is `-shared`.
+#guard (ok ["main.o", "-Wl,-Map", "-L.", "-Wl,-shared", "-o", "prog"]).isSome
+#guard (ok ["main.o", "-Wl,-Map", "-u", "f", "-z", "now", "-T", "s.ld", "-Wl,-shared"]).isSome
+#guard (ok ["main.o", "-Wl,-Map", "-lm", "-Wl,-shared"]).isNone
+#guard (ok ["-Wl,-Map", "main.o", "-Wl,-shared"]).isNone

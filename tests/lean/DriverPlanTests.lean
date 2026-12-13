@@ -145,8 +145,18 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard (hostArgs "preprocess" ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"]).map
   (·.map fun a => has a ["-MT", "t"] && !has a ["-MQ"] && a.toList.count "-MF" == 1 && !a.contains "f.d") == some #[true]
 #guard copies ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"] == some #[("/T/0-x.d", "f.d")]
-#guard copies ["-c", "-MD", "-Wp,-MF,g.d", "x.c"] == some #[("/T/0-x.d", "g.d")]
-#guard copies ["-c", "-MD", "-Wp,-MF,g.d", "-MF", "f.d", "x.c"] == some #[("/T/0-x.d", "f.d")]
+-- A dependency output forwarded with -Wp, or -Xpreprocessor cannot be kept
+-- private when compiling C (the preprocessor reads it after the driver's
+-- own -MF), so it is refused.
+#guard (planErr ["-c", "-MD", "-Wp,-MF,g.d", "x.c"]).startsWith "lean-cc: '-MF' is not supported: a dependency-output option given through -Wp,"
+#guard (planErr ["-c", "-MD", "-Wp,-MF,g.d", "-MF", "f.d", "x.c"]).startsWith "lean-cc: '-MF' is not supported"
+#guard (planErr ["-c", "-MD", "-Xpreprocessor", "-MF", "-Xpreprocessor", "g.d", "x.c"]).startsWith "lean-cc: '-MF' is not supported"
+#guard (planErr ["-c", "-Wp,-MD,g.d", "x.c"]).startsWith "lean-cc: '-MD' is not supported"
+#guard (planErr ["-S", "-Wp,-MMD,g.d", "x.c"]).startsWith "lean-cc: '-MMD' is not supported"
+#guard planErr ["-c", "-MD", "-Wp,-MT,t", "x.c"] == ""
+-- ... but not for assembly, which the host gcc handles (and the overwrite
+-- check reads gcc's own plan).
+#guard planErr ["-c", "-Wp,-MD,g.d", "x.S"] == ""
 -- -save-temps keeps the preprocessed source, as gcc does.
 #guard (hostArgs "preprocess" ["-c", "-save-temps", "-MD", "x.c"]).map (·.map (has · ["-o", "x.i"])) == some #[true]
 #guard compiles ["-c", "-save-temps", "-MD", "x.c"] == some #[("x.i", "x.s")]
@@ -183,10 +193,16 @@ private def copies (args : List String) : Option (Array (String × String)) :=
   | .error _ => none) == some #[true]
 
 -- -save-temps names for compiled C.
-#guard compiles ["-c", "-save-temps", "x.c"] == some #[("x.c", "x.s")]
-#guard compiles ["-c", "-save-temps", "x.c", "-o", "sub/y.o"] == some #[("x.c", "sub/y.s")]
-#guard compiles ["-save-temps", "x.c", "-o", "sub/prog"] == some #[("x.c", "sub/prog-x.s")]
-#guard compiles ["-save-temps", "x.c"] == some #[("x.c", "a-x.s")]
+-- The preprocessed source is saved too, with or without a dependency file.
+#guard compiles ["-c", "-save-temps", "x.c"] == some #[("x.i", "x.s")]
+#guard (hostArgs "preprocess" ["-c", "-save-temps", "x.c"]).map (·.map fun a => has a ["-o", "x.i"] && !a.contains "-MF") == some #[true]
+#guard copies ["-c", "-save-temps", "x.c"] == some #[]
+#guard compiles ["-c", "-save-temps", "x.c", "-o", "sub/y.o"] == some #[("sub/y.i", "sub/y.s")]
+#guard compiles ["-save-temps", "x.c", "-o", "sub/prog"] == some #[("sub/prog-x.i", "sub/prog-x.s")]
+#guard compiles ["-save-temps", "x.c"] == some #[("a-x.i", "a-x.s")]
+#guard compiles ["-S", "-save-temps", "x.c"] == some #[("x.i", "x.s")]
+-- Without -save-temps or a dependency file, the backend reads the C input itself.
+#guard compiles ["-c", "x.c"] == some #[("x.c", "/T/0-x.s")]
 #guard (hostArgs "link" ["-save-temps", "x.c", "-o", "p"]) == some #[#["p-x.o", "-o", "p"]]
 
 -- Link order: compiled objects, assembled objects and libraries in command-line order.
@@ -235,6 +251,35 @@ private def refusal (args : List String) : Option String :=
 #guard (refusal ["--fixture=f", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["--fixture=f", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
 #guard (refusal ["--fixture=f", "-fasynchronous-unwind-tables"]).isSome
+-- The two kinds of unwind tables are separate requests, as in gcc.
+#guard (refusal ["--fixture=f", "-funwind-tables", "-fno-asynchronous-unwind-tables"]).map (·.startsWith "lean-cc: '-funwind-tables'") == some true
+#guard (refusal ["--fixture=f", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]).map (·.startsWith "lean-cc: '-fasynchronous-unwind-tables'") == some true
+#guard refusal ["--fixture=f", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] == none
+#guard (cg ["-funwind-tables", "-fno-asynchronous-unwind-tables", "x.c"]).map (fun c => (c.unwindTables, c.asyncUnwindTables)) == some (some true, some false)
+-- The placeholder always keeps the frame pointer.
+#guard (refusal ["--fixture=f", "-fomit-frame-pointer"]).map (·.startsWith "lean-cc: '-fomit-frame-pointer'") == some true
+#guard refusal ["--fixture=f", "-fno-omit-frame-pointer"] == none
 #guard (refusal ["--fixture=f", "-fexceptions"]).isSome
 #guard (refusal ["--fixture=f", "-fno-plt"]).isSome
 #guard refusal ["x.c", "-fvisibility=hidden", "-g"] == none
+
+-- Standard input's default dependency target under -E is `-`, as gcc's.
+#guard (match parse ["-E", "-MD", "-x", "c", "-", "-o", "out.i"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "out.d", "-MQ", "-"] | _ => false)
+  | .error _ => none) == some #[true]
+#guard (hostArgs "preprocess" ["-c", "-MD", "-x", "c", "-", "-o", "s.o"]).map (·.map (has · ["-MQ", "s.o"])) == some #[true]
+
+-- Tool selectors are options, recorded when parsed; an operand that looks
+-- like one is not.
+#guard (ok ["-include", "-Btools/header", "-c", "x.c"]).map (·.tools) == some #[]
+#guard (hostArgs "assemble" ["-include", "-Btools/header", "-c", "x.c"]).map (·.map fun a => !a.contains "-Btools/header") == some #[true]
+#guard (ok ["-B", "p/", "--sysroot", "/s", "-fuse-ld=gold", "x.o"]).map (·.tools) == some #["-Bp/", "--sysroot=/s", "-fuse-ld=gold"]
+#guard (ok ["-fuse-ld=gold", "-B", "p/", "x.o"]).map hostQueryArgs == some #["-m64", "-fuse-ld=gold", "-Bp/"]
+#guard (hostArgs "assemble" ["-fuse-ld=gold", "-c", "x.c"]).map (·.map fun a => !a.contains "-fuse-ld=gold") == some #[true]
+
+-- The outputs read from gcc's own plan (`gcc -###`).
+#guard commandWrites ["cc1", "-E", "-MD", "x.d", "-MF", "y.d", "a.S", "-o", "a.s"] == ["x.d", "y.d", "a.s"]
+#guard commandWrites ["as", "--64", "-alh=list.txt", "--MD", "dep.d", "-o", "a.o", "a.s"] == ["list.txt", "dep.d", "a.o"]
+#guard commandWrites ["collect2", "-o", "prog", "-Map", "m.map", "--Map=n.map", "--dependency-file=d", "x.o"] ==
+  ["prog", "m.map", "n.map", "d"]
+#guard commandWrites ["cc1", "-auxbase", "x", "-dumpbase", "x.c"] == []

@@ -65,8 +65,12 @@ structure Codegen where
   dataSections : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none
-  /-- `-f[no-]asynchronous-unwind-tables`, `-f[no-]unwind-tables`. -/
+  /-- `-f[no-]unwind-tables`: (synchronous) unwind tables. Kept apart from
+  `asyncUnwindTables`, as in GCC: turning one off leaves the other's request. -/
   unwindTables : Option Bool := none
+  /-- `-f[no-]asynchronous-unwind-tables`: unwind tables precise at every
+  instruction. -/
+  asyncUnwindTables : Option Bool := none
   /-- `-fexceptions`: unwinding through C frames (cleanup handlers). -/
   exceptions : Bool := false
   /-- `-fno-builtin` (or `-ffreestanding`): no library function is given
@@ -186,8 +190,10 @@ def classifyF (a body : String) : Verdict :=
   | "no-data-sections" => acc fun c => { c with dataSections := false }
   | "omit-frame-pointer" => acc fun c => { c with omitFramePointer := some true }
   | "no-omit-frame-pointer" => acc fun c => { c with omitFramePointer := some false }
-  | "asynchronous-unwind-tables" | "unwind-tables" => acc fun c => { c with unwindTables := some true }
-  | "no-asynchronous-unwind-tables" | "no-unwind-tables" => acc fun c => { c with unwindTables := some false }
+  | "unwind-tables" => acc fun c => { c with unwindTables := some true }
+  | "no-unwind-tables" => acc fun c => { c with unwindTables := some false }
+  | "asynchronous-unwind-tables" => acc fun c => { c with asyncUnwindTables := some true }
+  | "no-asynchronous-unwind-tables" => acc fun c => { c with asyncUnwindTables := some false }
   | "exceptions" => acc fun c => { c with exceptions := true }
   | "no-exceptions" => acc fun c => { c with exceptions := false }
   | "plt" => acc fun c => { c with plt := true }

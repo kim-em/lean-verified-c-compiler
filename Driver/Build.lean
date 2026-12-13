@@ -187,13 +187,14 @@ win), else the default. -/
 def depFile (o : Options) (i : Input) : String :=
   (lastOperand "-MF" o.depArgs.toList <|> lastOperand "-MF" (cppWords o)).getD (depFileDefault o i)
 
-/-- The default target: `OUT`, else `STEM.o` (also under `-E`), quoted
-for Make (`-MQ`), unless the user gave `-MT` or `-MQ`. -/
+/-- The default target: `OUT`, else `STEM.o` (also under `-E`, where
+standard input's target is `-`), quoted for Make (`-MQ`), unless the user
+gave `-MT` or `-MQ`. -/
 def depTargetDefault (o : Options) (i : Input) : Array String :=
   if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else
     let s := stem i.path
     #["-MQ", match o.mode, o.output with
-      | .preprocess, _ => s ++ ".o"
+      | .preprocess, _ => if i.path == "-" then "-" else s ++ ".o"
       | _, some out => out
       | _, none => s ++ ".o"]
 
@@ -219,8 +220,9 @@ def auxBase (o : Options) (i : Input) : String :=
 
 /-- Assembler options that hold of the compiler's own output, so they may
 be given when compiling C: the generated assembly marks the stack
-non-executable and is 64-bit. -/
-def asmOkForGenerated : List String := ["--noexecstack", "--64"]
+non-executable. (A target switch such as `--64` is refused by the parser
+for every input: the target is fixed.) -/
+def asmOkForGenerated : List String := ["--noexecstack"]
 
 /-- The user's assembler options, split into the words the assembler sees. -/
 def asmWords (o : Options) : List String := Id.run do
@@ -248,20 +250,29 @@ def saveTempsArgs (o : Options) : Array String :=
 def unusedWarning (i : Input) : String :=
   s!"lean-cc: warning: {i.path}: linker input file unused because linking not done"
 
-/-- The options that select the host toolchain's programs and files
-(`-B`, `--sysroot`): every host step that runs the assembler or the
-linker, or answers a query about them, gets them. -/
+/-- The options that select the assembler and the files it reads (`-B`,
+`--sysroot`), as parsed (`Options.tools`): every host step that runs the
+assembler gets them. -/
 def toolSelection (o : Options) : Array String :=
-  o.cppArgs.filter fun a => a.startsWith "-B" || a.startsWith "--sysroot="
+  o.tools.filter fun a => a.startsWith "-B" || a.startsWith "--sysroot="
+
+/-- A dependency-output option given through `-Wp,` or `-Xpreprocessor`
+(`-M`, `-MM`, `-MD`, `-MMD`, `-MF…`). For compiled C the driver must write
+the dependency file privately and publish it only after the compilation
+succeeds; the preprocessor would read such an option after the driver's
+own (GCC places the forwarded words later), so it cannot be redirected,
+and it is refused. -/
+def forwardedDepOutput (o : Options) : Option String :=
+  (cppWords o).find? fun w => ["-M", "-MM", "-MD", "-MMD"].contains w || w.startsWith "-MF"
 
 /-- Steps that compile one compilable input to assembly in `asmFile`, and
 then, unless `obj` is `none` (`-S`), assemble it to `obj`. `scratch` is a
 private base name for this input's temporary files.
 
-A C input with a dependency file is read once: one preprocessing pass
-writes both the preprocessed source (kept as `AUX.i` under `-save-temps`)
-and the dependency file, and the backend compiles that preprocessed
-source. So the dependencies are those of exactly what is compiled, also
+A C input with a dependency file, or under `-save-temps`, is read once:
+one preprocessing pass writes the preprocessed source (kept as `AUX.i`
+under `-save-temps`) and the dependency file, if one is asked for, and the
+backend compiles that preprocessed source. So the dependencies are those of exactly what is compiled, also
 for standard input. The dependency file is written privately and copied
 to its place only after the compilation (and the assembly) succeeded, as
 GCC leaves none after a failed compilation; with `-c`, GCC's object
@@ -271,14 +282,21 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   let mut s : Array Step := #[]
   let mut src := i
   let mut publish : Array Step := #[]
-  if i.lang == .c && hasDepFile o then
+  if i.lang == .c then
+    if let some w := forwardedDepOutput o then
+      throw (rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)")
+  if i.lang == .c && (hasDepFile o || o.saveTemps.isSome) then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
-    let depTmp := scratch ++ ".d"
-    let (cmd, args) := cpp { o with depArgs := (dropMF o.depArgs.toList).toArray } i
-      (#["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
-    s := s.push (.host "preprocess" cmd args)
+    if hasDepFile o then
+      let depTmp := scratch ++ ".d"
+      let (cmd, args) := cpp { o with depArgs := (dropMF o.depArgs.toList).toArray } i
+        (#["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
+      s := s.push (.host "preprocess" cmd args)
+      if obj != some (depFile o i) then publish := #[.copy depTmp (depFile o i)]
+    else
+      let (cmd, args) := cpp o i #["-o", pp]
+      s := s.push (.host "preprocess" cmd args)
     src := ⟨pp, .cpp_output⟩
-    if obj != some (depFile o i) then publish := #[.copy depTmp (depFile o i)]
   s := s.push (.compile src asmFile)
   if let some ob := obj then
     let gen ← generatedAsmArgs o
@@ -387,9 +405,10 @@ def showStep : Step → String
   | .host _ cmd args => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
   | .copy src dst => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
-/-- The files a step writes (not counting standard output and `/dev/null`):
-the compilation's output, a copy's destination, and the `-o` and `-MF`
-operands of a host command. -/
+/-- The files a step names as its outputs (not counting standard output
+and `/dev/null`): the compilation's output, a copy's destination, and the
+`-o` and `-MF` operands of a host command. For a host `gcc` command,
+`checkWritesNotInputs` adds the outputs gcc itself plans (`gccWrites`). -/
 def Step.writes : Step → List String
   | .compile _ out => [out].filter (· != "-")
   | .copy _ dst => [dst].filter (· != "-")
@@ -400,6 +419,49 @@ where
   | "-MF" :: f :: r => f :: go r
   | _ :: r => go r
   | [] => []
+
+/-- The files one command of `gcc -###` writes: the operands of `-o`, of
+the preprocessor's `-MD`/`-MMD` (which take the file in `cc1`'s command
+line) and `-MF`, of the assembler's `--MD` and listing options
+(`-a…=FILE`), and of the linker's `-Map`, `--dependency-file`,
+`--out-implib` and `--output`, separate or joined with `=`. -/
+def commandWrites : List String → List String
+  | [] => []
+  | w :: rest =>
+    let sep := ["-o", "-MD", "-MMD", "-MF", "--MD", "-Map", "--Map", "--dependency-file",
+                "-dependency-file", "--out-implib", "--output"]
+    let joined := ["-Map=", "--Map=", "--dependency-file=", "-dependency-file=", "--out-implib=",
+                   "--output="]
+    if sep.contains w then
+      match rest with
+      | f :: r => f :: commandWrites r
+      | [] => []
+    else match joined.find? (w.startsWith ·) with
+      | some j => dropS w j.length :: commandWrites rest
+      | none =>
+        let listing := w.startsWith "-a" && (w.splitOn "=").length > 1 &&
+          (((w.drop 2).toString.splitOn "=").head!.toList.all fun c => "cdghlmns".toList.contains c)
+        if listing then (dropS w ((w.splitOn "=").head!.length + 1)) :: commandWrites rest
+        else commandWrites rest
+
+/-- The files gcc would write when run with `args`, as it plans them
+itself (`gcc -###`), so that its implicit outputs count too: `-save-temps`
+files, default dependency files, and dependency outputs forwarded with
+`-Wp,`/`-Xpreprocessor`/`-Wa,`/`-Wl,`, in gcc's own effective order. -/
+def gccWrites (args : Array String) : IO (List String) := do
+  let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
+  return (out.stderr.splitOn "\n").flatMap fun l =>
+    if l.startsWith " " then commandWrites (splitResponse l).toList else []
+
+/-- The device and inode of each path (following symbolic links), so that
+two names of one file (hard links) are recognised. -/
+def fileIds (paths : Array String) : IO (Array String) := do
+  if paths.isEmpty then return #[]
+  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ paths }
+  let ids := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
+  if out.exitCode != 0 || ids.size != paths.size then
+    die s!"lean-cc: cannot identify the files {paths.toList}"
+  return ids
 
 def runOrDie (cmd : String) (args : Array String) : IO Unit := do
   let child ← IO.Process.spawn { cmd, args, stdin := .inherit, stdout := .inherit, stderr := .inherit }
@@ -443,19 +505,32 @@ def checkOutputNotInput (o : Options) : IO Unit := do
 
 /-- Refuse a plan that would write over one of its inputs: an intermediate
 (a `-save-temps` file, a dependency file) can have the name of another
-input, as in `-c -save-temps a.c a.s`, which GCC carries out, overwriting
-`a.s` before assembling it. Checked before any step runs. -/
+input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
+GCC carries out, overwriting `a.s` before assembling it. Every file every
+step can write counts: those the plan names, and, for each host `gcc`
+step, those gcc itself plans (`gccWrites`). A file is an input's if it
+has the same real path or the same device and inode (a hard link).
+Checked before any step runs, in every mode. -/
 def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
   let mut ins : Array (String × System.FilePath) := #[]
   for i in o.inputs do
     if i.lang != .fixture && i.path != "-" && (← System.FilePath.pathExists i.path) then
       ins := ins.push (i.path, ← IO.FS.realPath i.path)
+  if ins.isEmpty then return
+  let mut ws : Array (String × System.FilePath) := #[]
   for s in p.steps do
-    for w in s.writes do
-      if ← System.FilePath.pathExists w then
-        let r ← IO.FS.realPath w
-        for (ip, ir) in ins do
-          if r == ir then die s!"lean-cc: input file '{ip}' would be overwritten: this build writes '{w}'"
+    let implicit ← match s with
+      | .host _ "gcc" args => gccWrites args
+      | _ => pure []
+    for w in s.writes ++ implicit do
+      if w != "-" && w != "/dev/null" && (← System.FilePath.pathExists w) then
+        ws := ws.push (w, ← IO.FS.realPath w)
+  let inIds ← fileIds (ins.map (·.1))
+  let wIds ← fileIds (ws.map (·.1))
+  for ((w, wr), wid) in ws.zip wIds do
+    for ((ip, ir), iid) in ins.zip inIds do
+      if wr == ir || wid == iid then
+        die s!"lean-cc: input file '{ip}' would be overwritten: this build writes '{w}'"
 
 /-- Every input file must exist, as GCC checks before running anything. -/
 def checkInputsExist (o : Options) : IO Unit := do
@@ -474,7 +549,9 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
   unless o.dryRun do checkInputsExist o
   match planPreprocess o cpp with
   | .error e => die e
-  | .ok p => execute ref o (fun _ => pure "") p
+  | .ok p =>
+    unless o.dryRun do checkWritesNotInputs o p
+    execute ref o (fun _ => pure "") p
 
 /-- The scratch directory `-###` shows: it prints the plan without
 creating one. -/
@@ -521,7 +598,8 @@ contains no debug information, no CFI, no `.ident` and no path but the
 fixture's own file name, and gives no library function its library
 semantics. So it honours every setting except: debug information, a
 visibility other than `default`, per-function or per-object sections,
-unwind tables, `-fexceptions` and `-fno-plt`. -/
+omitting the frame pointer, either kind of unwind tables, `-fexceptions`
+and `-fno-plt`. -/
 def placeholderUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
@@ -529,7 +607,9 @@ def placeholderUnhonoured (c : Codegen) : Array String :=
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.functionSections then #["-ffunction-sections"] else #[]) ++
   (if c.dataSections then #["-fdata-sections"] else #[]) ++
-  (if c.unwindTables == some true then #["-funwind-tables/-fasynchronous-unwind-tables"] else #[]) ++
+  (if c.omitFramePointer == some true then #["-fomit-frame-pointer"] else #[]) ++
+  (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
+  (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++
   (if c.exceptions then #["-fexceptions"] else #[]) ++
   (if c.plt then #[] else #["-fno-plt"])
 
@@ -543,10 +623,11 @@ def placeholderRefusal (c : Codegen) (i : Input) : Option String :=
 
 /-! ## Informational queries -/
 
-/-- The host gcc's own arguments for a query: its program prefix and
-sysroot, so that it answers for the installation the link uses. -/
+/-- The host gcc's own arguments for a query: the tool selectors (program
+prefix, sysroot, linker), so that it answers for the installation and the
+programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
-  #["-m64"] ++ toolSelection o
+  #["-m64"] ++ o.tools
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error

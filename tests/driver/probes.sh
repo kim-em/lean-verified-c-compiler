@@ -10,9 +10,10 @@
 #  * if it does not, the failure must be the explicit diagnostic that C
 #    needs lean-c-frontend, which is not yet available (any other failure
 #    of the one-line program is a FAIL, and the tools are not run); then
-#    each tool's detection must fail, and its log must show that it failed
-#    on that diagnostic, about a C input file, and not because of a driver
-#    deficiency.
+#    each tool's detection must fail, and the check that decided the
+#    failure (Autoconf's last check before its error, CMake's "simple test
+#    program", Meson's sanity check) must show that diagnostic, about a C
+#    input file, and not a driver deficiency.
 # In both cases, every option lean-cc refused during detection must be one
 # that gcc refuses too: the tools probe compilers with options of other
 # vendors (`-V`, `-qversion`, `-Aa`, `--target=…`), and a GCC-compatible
@@ -42,11 +43,21 @@ else
   echo "---"; echo "$passes passed, $fails failed"; exit 1
 fi
 
-# check TOOL RC VERSION-PROBED LOG...: the expected outcome, read from the
-# tool's logs. VERSION-PROBED is 1 for the tools that always run
-# `CC --version` (Autoconf logs it; Meson identifies compilers by it).
+# decisive TOOL LOG: the part of LOG that records the check whose failure
+# stopped the tool.
+decisive() {
+  case $1 in
+    autoconf) awk '/^configure:[0-9]+: checking /{buf=""} {buf=buf $0 "\n"} /^configure:[0-9]+: error:/{printf "%s", buf; exit}' "$2" ;;
+    cmake) sed -n '/is not able to compile a simple test program/,/CMake will not be able to correctly generate/p' "$2" ;;
+    meson) awk '/Sanity testing|^Running compile:/{buf=""} {buf=buf $0 "\n"} /ERROR:/{printf "%s", buf; exit}' "$2" ;;
+  esac
+}
+
+# check TOOL RC VERSION-PROBED DECISIVE-LOG LOG...: the expected outcome,
+# read from the tool's logs. VERSION-PROBED is 1 for the tools that always
+# run `CC --version` (Autoconf logs it; Meson identifies compilers by it).
 check() {
-  local tool=$1 rc=$2 vp=$3; shift 3
+  local tool=$1 rc=$2 vp=$3 dlog=$4; shift 4
   local logs=("$@") all="$out/$tool-all.log"
   cat "${logs[@]}" > "$all" 2>/dev/null
   if [ "$c_ok" -eq 1 ]; then
@@ -54,9 +65,11 @@ check() {
   else
     [ "$rc" -ne 0 ] && pass "$tool: compiler detection fails while C is not compiled" \
       || fail "$tool: detection succeeded although lean-cc cannot compile C"
-    grep -qE -- "lean-cc: [^ ]*\.c: $nofrontend" "$all" \
-      && pass "$tool: it failed on lean-cc's diagnostic that C needs lean-c-frontend" \
-      || fail "$tool: its log does not show lean-cc's diagnostic that C needs lean-c-frontend"
+    decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
+    if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: the check that stopped it is not found in $dlog"
+    elif grep -qE -- "lean-cc: [^ ]*\.c: $nofrontend" "$out/$tool-decisive.log"; then
+      pass "$tool: the check that stopped it failed on lean-cc's diagnostic that C needs lean-c-frontend"
+    else fail "$tool: the check that stopped it did not fail on lean-cc's diagnostic that C needs lean-c-frontend"; fi
   fi
   if [ "$vp" -eq 1 ]; then
     grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \
@@ -87,7 +100,7 @@ AC_OUTPUT
 EOF
   if (cd "$d" && autoconf >autoconf.out 2>&1); then
     (cd "$d" && timeout 600 ./configure CC="$cc" >configure.out 2>&1); rc=$?
-    check autoconf "$rc" 1 "$d/configure.out" "$d/config.log"
+    check autoconf "$rc" 1 "$d/config.log" "$d/configure.out" "$d/config.log"
   else fail "autoconf: cannot generate configure: $(head -1 "$d/autoconf.out")"; fi
 else skip "autoconf: not installed"; fi
 
@@ -103,7 +116,7 @@ check_c_source_compiles("int main(void) { return 0; }" HAVE_TRIVIAL_PROGRAM)
 EOF
   (cd "$d" && CC="$cc" timeout 600 cmake -S src -B build >cmake.out 2>&1); rc=$?
   mapfile -t logs < <(find "$d/build" -maxdepth 2 \( -name '*.log' -o -name '*.yaml' \) 2>/dev/null)
-  check cmake "$rc" 0 "$d/cmake.out" "${logs[@]}"
+  check cmake "$rc" 0 "$d/cmake.out" "$d/cmake.out" "${logs[@]}"
 else skip "cmake: not installed"; fi
 
 # --- Meson: project() with C (compiler detection, its -E -dM probe and
@@ -115,7 +128,7 @@ project('lean_cc_probe', 'c')
 message('has -Wall: @0@'.format(meson.get_compiler('c').has_argument('-Wall')))
 EOF
   (cd "$d" && CC="$cc" timeout 600 meson setup src build >meson.out 2>&1); rc=$?
-  check meson "$rc" 1 "$d/meson.out" "$d/build/meson-logs/meson-log.txt"
+  check meson "$rc" 1 "$d/build/meson-logs/meson-log.txt" "$d/meson.out" "$d/build/meson-logs/meson-log.txt"
 else skip "meson: not installed"; fi
 
 echo "---"; echo "$passes passed, $fails failed"
