@@ -1,0 +1,292 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.Activation
+import VerifiedCC.Proof.Lower.MemExt
+
+/-!
+# The match relation, call stacks
+
+The C semantics' call stack holds, for each suspended caller, its
+activation, its full expression with a `hole` for the callee's value,
+what is done with that expression's value (`ExprCont`), and its
+statement continuation; `Lc`'s holds the caller's activation, the
+destination of the call's result, and its continuation. `FrameR`
+relates them:
+
+* the activations are related (`ActR`);
+* the `Lc` continuation runs the code still to run for the suspended
+  expression and its use (`code`), then the lowered statement
+  continuation of the C one (`LowK`, `MatchCont.lean`);
+* the suspended expression matches `code` with the result going to
+  `dst`: this is the expression match's (`EMatch.susp`), a parameter
+  here, so that the frames, the overall relation (`Rel.lean`) and the
+  environment's step lemmas do not depend on how expressions in
+  mid-evaluation are matched (`MatchExpr.lean`, `MatchFull.lean`);
+* a pending external call has the same function, arguments and history
+  in both, and C's result type lowers to `Lc`'s (`RetTyR`), with the
+  ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
+
+The stack relation `StkR` is pointwise. Related stacks have the same
+contracts' verdicts (`StkR.contractOK`), record events alike
+(`StkR.recordEv`), and have a pending call, or an internal caller, on
+top together (`StkR.pending`, `StkR.notPending`, `StkR.notInternal`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+
+/-! ### Types at the ABI boundary -/
+
+/-- The C type `c` of a value crossing the ABI boundary lowers to the IR
+type `t`, and is not a pointer to a function (the first slice has no
+function pointers; `C.OfAbi.funPtr` reads one differently from `Lc`). -/
+def AbiTyR (T : Target) (c : CType) (t : Sty) : Prop :=
+  styOf? T c = some t ∧ ∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f
+
+/-- A call's result type in C lowers to its result type in `Lc`. -/
+def RetTyR (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
+  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyR T rt.ty t
+
+theorem bitsOf_n {x : Nat} {w : Bits} (h : bitsOf x = some w) : w.n = x := by
+  unfold bitsOf at h
+  split at h <;> cases h <;> rfl
+
+theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) : T.intWidth k = 8 * (T.intLayout k).size := by
+  have : (k == IntKind.bool) = false := by cases k <;> first | exact absurd rfl hk | rfl
+  unfold Target.intWidth; simp [this]
+
+theorem styOf_int {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
+    k ≠ .bool ∧ C.scalarSize T (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
+      s = T.isSigned k := by
+  have hk : k ≠ .bool := by rintro rfl; simp [styOf?] at h
+  have he : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+    cases k <;> first | exact absurd rfl hk | rfl
+  rw [he, Option.map_eq_some_iff] at h
+  obtain ⟨w', hw, he'⟩ := h
+  cases he'
+  exact ⟨hk, rfl, by rw [bitsOf_n hw, intWidth_of_ne hk], rfl⟩
+
+theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q, c = .pointer q := by
+  unfold styOf? at h
+  split at h
+  · cases h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨_, _, h⟩ := h; cases h
+  · exact ⟨_, rfl⟩
+  · cases h
+
+theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
+    (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :
+    C.OfAbi T m (.int k) (.mk N v) m (.int (if T.isSigned k then v.toInt else v.toNat)) := by
+  subst hN; exact .int hk hs
+
+theorem lc_ofAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} (v : BitVec N) (hN : N = w.n) :
+    Cfg.OfAbi m (.int w s) (.mk N v) m (.int (if s then v.toInt else v.toNat)) := by
+  subst hN; exact .int
+
+/-- An ABI value `Lc` reads at the lowered type, C reads at the C type,
+with the same result. -/
+theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
+    (h : Cfg.OfAbi m t a m' v) : C.OfAbi T m c a m' v := by
+  obtain ⟨hs, hf⟩ := ht
+  cases h with
+  | @int w s bv =>
+    cases c with
+    | int k =>
+      obtain ⟨hk, hsz, hw, rfl⟩ := styOf_int hs
+      exact c_ofAbi_int bv hk hsz hw
+    | pointer q => cases hs
+    | _ => simp [styOf?] at hs
+  | ptr h1 =>
+    obtain ⟨q, rfl⟩ := styOf_ptr hs
+    exact .ptr (hf q rfl) h1
+
+/-- Conversely. -/
+theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
+    (h : C.OfAbi T m c a m' v) : Cfg.OfAbi m t a m' v := by
+  obtain ⟨hs, hf⟩ := ht
+  cases h with
+  | @int k n bv hk hsz =>
+    cases t with
+    | int w s =>
+      obtain ⟨-, hsz', hw, rfl⟩ := styOf_int hs
+      rw [hsz] at hsz'; cases hsz'
+      exact lc_ofAbi_int bv hw.symm
+    | ptr => simp [styOf?] at hs
+  | bool => simp [styOf?] at hs
+  | ptr _ h1 =>
+    cases t with
+    | ptr => exact .ptr h1
+    | int => simp [styOf?] at hs
+  | funPtr hq _ => exact absurd hq (hf _ rfl _)
+
+theorem ofAbiList_lc {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
+      Cfg.OfAbiList m ts as m' vs → C.OfAbiList T m cs as m' vs
+  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
+  | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
+    cases h with
+    | cons h1 h2 => exact .cons (ofAbi_lc ht h1) (ofAbiList_lc hts h2)
+
+theorem ofAbiList_c {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
+      C.OfAbiList T m cs as m' vs → Cfg.OfAbiList m ts as m' vs
+  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
+  | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
+    cases h with
+    | cons h1 h2 => exact .cons (ofAbi_c ht h1) (ofAbiList_c hts h2)
+
+theorem ofAbiRet_lc {T : Target} {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
+    (h : Cfg.OfAbiRet m rt' r m' v) : C.OfAbiRet ⟨T, ps⟩ m rt.ty r m' v := by
+  obtain ⟨t₀, q, wr⟩ := rt
+  rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
+  · cases h; simp only [QualType.ty] at h1 ⊢; subst h1; exact .void
+  · cases h with
+    | val h => exact .val (ofAbi_lc ht h)
+
+theorem ofAbiRet_c {T : Target} {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
+    (h : C.OfAbiRet ⟨T, ps⟩ m rt.ty r m' v) : Cfg.OfAbiRet m rt' r m' v := by
+  obtain ⟨t₀, q, wr⟩ := rt
+  rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
+  · simp only [QualType.ty] at h1 h; subst h1
+    cases h with
+    | void => exact .void
+    | val h => cases h
+  · cases h with
+    | void => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | val h => exact .val (ofAbi_c ht h)
+
+/-- A value read from the ABI needs no conversion at entry: a parameter
+whose declared type is the one the caller passes holds the argument. -/
+theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAbi T m c a m' v) :
+    C.entryVal T c c v = v := by
+  cases h with
+  | @int k n bv hk hsz =>
+    have hw : T.intWidth k = 8 * n := by
+      simp only [C.scalarSize, Option.some.injEq] at hsz
+      rw [intWidth_of_ne hk, hsz]
+    simp only [C.entryVal, C.convInt, hk, ↓reduceIte]
+    split
+    · simp only [C.wrapS]; rw [hw, BitVec.ofInt_toInt]
+    · rename_i hs
+      simp only [Bool.not_eq_true] at hs
+      simp only [C.wrapU, hw]
+      congr 1
+      exact Int.emod_eq_of_lt (by omega) (by exact_mod_cast bv.isLt)
+  | bool hv =>
+    simp only [C.entryVal, C.convInt, ↓reduceIte]
+    congr 1
+    split
+    · rename_i h0; rw [h0]
+    · rename_i h0; omega
+  | ptr => rfl
+  | funPtr => rfl
+
+/-! ### Frames -/
+
+/-- What the overall relation needs of the expression match: a full
+expression of the activation `a`, lowered in the context `X`, against
+the lowered code `code` still to run for it and for the use of its value
+(`cur`, with the memory, which the truth values of conditions ready for
+the lowered `ite` are in: `MatchExpr.Ready`); and one suspended at a call
+whose result goes to `dst` (`susp`). Given by `MatchFull.lean`. -/
+structure EMatch where
+  cur : SCtx → C.RExpr → C.ExprCont → C.Act → C.Mem → List St → Lc.Act → Prop
+  susp : SCtx → C.RExpr → C.ExprCont → C.Act → Option ATemp → List St → Lc.Act → Prop
+
+section
+variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
+
+/-- A suspended caller, in C and in `Lc`: related activations; the `Lc`
+continuation runs the code still to run for the suspended expression,
+then the lowered statement continuation. -/
+def SuspR (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
+    (a' : Lc.Act) : Prop :=
+  ∃ P X code L B, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧
+    EM.susp X e c a dst code a' ∧ LowK X k L B ∧ kflat K = (code ++ L, B)
+
+/-- Call-stack frames. -/
+inductive FrameR : C.Frame → Lc.Frame → Prop
+  | internal {e c k a dst K a'} : SuspR EM ps us e c k a dst K a' → FrameR (.internal e c k a) (.internal dst K a')
+  | pending {f args hist rt e c k a rt' dst K a'} : SuspR EM ps us e c k a dst K a' →
+      RetTyR Target.x86_64_linux rt rt' →
+      FrameR (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
+
+/-- Call stacks, frame by frame. -/
+def StkR : List C.Frame → List Lc.Frame → Prop := Pw (FrameR EM ps us)
+
+end
+
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit}
+
+theorem StkR.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
+    Lc.ContractOK E log stk' ev ↔ C.ContractOK E log stk ev := by
+  cases h with
+  | nil => exact Iff.rfl
+  | cons hf _ =>
+    cases hf with
+    | internal => exact Iff.rfl
+    | pending => exact Iff.rfl
+
+theorem StkR.recordEv {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
+    StkR EM ps us (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
+  cases h with
+  | nil => exact .nil
+  | cons hf hs =>
+    cases hf with
+    | internal hs' => exact .cons (.internal hs') hs
+    | pending hs' hr => exact .cons (.pending hs' hr) hs
+
+/-- A pending call on top of the `Lc` stack is one on top of the C
+stack. -/
+theorem StkR.pending {stk f args hist rt' dst K a' stk'}
+    (h : StkR EM ps us stk (.pending f args hist rt' dst K a' :: stk')) :
+    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspR EM ps us e c k a dst K a' ∧
+      RetTyR Target.x86_64_linux rt rt' ∧ StkR EM ps us stk₀ stk' := by
+  cases h with
+  | cons hf hs =>
+    cases hf with
+    | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, h2, hs⟩
+
+theorem StkR.pending_c {stk' f args hist rt e c k a stk}
+    (h : StkR EM ps us (.pending f args hist rt e c k a :: stk) stk') :
+    ∃ rt' dst K a' stk₀, stk' = .pending f args hist rt' dst K a' :: stk₀ := by
+  cases h with
+  | cons hf _ =>
+    cases hf with
+    | pending => exact ⟨_, _, _, _, _, rfl⟩
+
+/-- No pending call on top of the `Lc` stack: none on top of the C one. -/
+theorem StkR.notPending {stk stk'} (h : StkR EM ps us stk stk')
+    (hn : ∀ f args hist rt dst k a stk₀, stk' ≠ .pending f args hist rt dst k a :: stk₀) :
+    ∀ f args hist rt e c k a stk₀, stk ≠ .pending f args hist rt e c k a :: stk₀ := by
+  rintro f args hist rt e c k a stk₀ rfl
+  obtain ⟨_, _, _, _, _, rfl⟩ := h.pending_c
+  exact hn _ _ _ _ _ _ _ _ rfl
+
+/-- No internal caller on top of the `Lc` stack: none on top of the C
+one. -/
+theorem StkR.notInternal {stk stk'} (h : StkR EM ps us stk stk')
+    (hn : ∀ dst k a stk₀, stk' ≠ .internal dst k a :: stk₀) :
+    ∀ e c k a stk₀, stk ≠ .internal e c k a :: stk₀ := by
+  rintro e c k a stk₀ rfl
+  cases h with
+  | cons hf _ =>
+    cases hf with
+    | internal => exact hn _ _ _ _ rfl
+
+/-- An internal caller on top of the `Lc` stack is one on top of the C
+stack. -/
+theorem StkR.internal {stk dst K a' stk'} (h : StkR EM ps us stk (.internal dst K a' :: stk')) :
+    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspR EM ps us e c k a dst K a' ∧ StkR EM ps us stk₀ stk' := by
+  cases h with
+  | cons hf hs =>
+    cases hf with
+    | internal h1 => exact ⟨_, _, _, _, _, rfl, h1, hs⟩
+
+end VerifiedCC.Proof.Lower
