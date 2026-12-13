@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Data
+import VerifiedCC.Proof.Emit.Total
 
 /-!
 # Emission: the data of a linked image (`Emit.data`)
@@ -415,5 +416,127 @@ theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : M
   · cases h : es with
     | nil => exact absurd h hne
     | cons _ _ => rfl
+
+/-! ## The linked pieces -/
+
+theorem mem_insertBy {α : Type} (key : α → Nat) (x y : α) :
+    ∀ l : List α, y ∈ Link.insertBy key x l ↔ y = x ∨ y ∈ l
+  | [] => by simp [Link.insertBy]
+  | z :: zs => by
+    simp only [Link.insertBy]
+    split
+    · simp
+    · simp only [List.mem_cons, mem_insertBy key x y zs]
+      constructor
+      · rintro (h | h | h) <;> simp [h]
+      · rintro (h | h | h) <;> simp [h]
+
+theorem mem_sortBy {α : Type} (key : α → Nat) (y : α) :
+    ∀ l : List α, y ∈ Link.sortBy key l ↔ y ∈ l
+  | [] => by simp [Link.sortBy]
+  | z :: zs => by
+    simp only [Link.sortBy, List.foldr_cons] at *
+    rw [mem_insertBy]
+    have := mem_sortBy key y zs
+    simp only [Link.sortBy] at this
+    simp [this]
+
+theorem link_pieces {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (h : Link.link cs envRet = .ok L) :
+    L.pieces = Link.sortBy (·.base)
+      (cs.zipIdx.flatMap fun (c, i) => c.pieces.map fun p => Link.erase cs i p c) := by
+  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
+      (if b then Except.ok x else Except.error e) = Except.ok L → L = x := by
+    intro b _ x e h
+    by_cases hb : b
+    · simp only [hb, ite_true, Except.ok.injEq] at h; exact h.symm
+    · simp [hb] at h
+  unfold Link.link at h
+  rw [key _ _ _ h]
+
+/-- A directive that is no label. -/
+def NoLabel (d : Link.SDir) : Prop := ∀ l, d.directive ≠ .label l
+
+theorem erase_dirs_noLabel (cs : List Link.Component) (i : Nat) (p : Link.Piece) (c : Link.Component)
+    (d : Link.SDir) (hd : NoLabel d) :
+    (match d.directive with
+      | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
+          (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
+      | _ => d) = d := by
+  split
+  · next l h => exact absurd h (hd l)
+  · rfl
+
+theorem globalSds_noLabel (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
+    (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) : ∀ d ∈ globalSds o u g items bss, NoLabel d := by
+  intro d hd l
+  simp only [globalSds, List.mem_append] at hd
+  rcases hd with hd | hd
+  · cases bss
+    · simp only [Bool.false_eq_true, ite_false, List.mem_map] at hd
+      obtain ⟨it, _, rfl⟩ := hd
+      cases it <;> simp [itemSd, dataItem, Link.blank]
+    · simp only [ite_true, List.mem_singleton] at hd; subst hd; simp [Link.blank]
+  · split at hd
+    · simp only [List.mem_singleton] at hd; subst hd; simp [Link.blank]
+    · cases hd
+
+theorem sizeOf_map_erase (cs : List Link.Component) (i : Nat) (c : Link.Component) (ds : List Link.SDir) :
+    sizeOf (ds.map fun d => match d.directive with
+      | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
+          (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
+      | _ => d) = sizeOf ds := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih =>
+    rw [List.map_cons, sizeOf_cons, sizeOf_cons, ih]
+    congr 1
+    split
+    · split <;> rfl
+    · rfl
+
+/-- **A defined global in the linked program**: one of our units' pieces
+holds, after the global's label at offset `sizeOf pre`, its directives
+`globalSds`. -/
+theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
+    (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    (hnp : Link.preempted cs i (symLabel o g.name) = false) :
+    ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧ ∃ pre post,
+      p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::
+        (globalSds o u g items (globalKind g items == .bss) ++ post) := by
+  obtain ⟨s, hs, hk, pre, post, pad, hd⟩ := section_of_global o u alloc hg hi
+  have hsec : obj.sections = (emitUnit o u alloc).sections := ((emit_ok_eq hobj).2.1)
+  rw [← hsec] at hs
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
+  have hjb : j < bases.length := by omega
+  let p : Link.Piece := { foreign := false, kind := obj.sections[j].kind, base := bases[j], dirs := obj.sections[j].dirs }
+  have hpc : p ∈ c.pieces := by
+    rw [hcomp]; simp only [Obj.component, List.mem_map]
+    exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
+  have hci : (c, i) ∈ cs.zipIdx := by
+    rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
+  refine ⟨Link.erase cs i p c, ?_, ?_, ?_, ?_⟩
+  · rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
+    exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
+  · simp [Link.erase, hcomp, Obj.component]
+  · simpa [Link.erase] using hk
+  · let f : Link.SDir → Link.SDir := fun d => match d.directive with
+      | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
+          (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
+      | _ => d
+    refine ⟨pre.map f ++ [f (Link.blank pad)], post.map f, ?_⟩
+    have hG : (globalSds o u g items (globalKind g items == .bss)).map f = globalSds o u g items (globalKind g items == .bss) := by
+      conv => rhs; rw [← List.map_id (globalSds o u g items _)]
+      apply List.map_congr_left
+      intro d hd
+      exact erase_dirs_noLabel cs i p c d (globalSds_noLabel o u g items _ d hd)
+    have hlab : f ⟨.label (symLabel o g.name), 0⟩ = ⟨.label (symLabel o g.name), 0⟩ := by
+      simp [f, hnp]
+    show p.dirs.map f = _
+    simp only [p, hd, List.map_append, List.map_cons, hlab, hG]
+    simp
 
 end VerifiedCC.Proof.Emit
