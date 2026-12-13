@@ -335,6 +335,262 @@ theorem dec_twoG {nd ty ka kb n ca cb n₁ own r n'} {Pa Pb : Cfg.Temps → C.Me
 
 end Nodes
 
+variable (L a X G Y ρ m) in
+/-- A decomposition of an operand with code. -/
+abbrev DR (k : C.RExpr) (n : Nat) (c : List St) (r : Option AExpr) (n' : Nat) : Prop :=
+  c ≠ [] → GR L a k → TR Y k → Decomp L a X G Y ρ m k n c (MRP X G n r n')
+
+variable (L a X G Y ρ m) in
+abbrev DL (k : C.RExpr) (n : Nat) (c : List St) (p : Expr .ptr) (n' : Nat) : Prop :=
+  c ≠ [] → GR L a k → TR Y k → Decomp L a X G Y ρ m k n c (MLP X G n p n')
+
+variable (L a X G Y ρ m) in
+abbrev DC (k : C.RExpr) (n : Nat) (c : List St) (f : Callee) (n' : Nat) : Prop :=
+  c ≠ [] → GR L a k → TR Y k → Decomp L a X G Y ρ m k n c (MCP X G n f n')
+
+section Nodes2
+
+theorem dec_toVoid {e ty k n c r₁ n₁} (h : MR X G ρ m k n c r₁ n₁) (d : DR L a X G Y ρ m k n c r₁ n₁) (hc : c ≠ [])
+    (hg : GR L a (.op (.conv .toVoid e) ty [k])) (ht : TR Y (.op (.conv .toVoid e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.conv .toVoid e) ty [k]) n c (MRP X G n none n₁) :=
+  dec_passR hc d (fun _ _ _ _ h => .toVoid h) hg ht
+
+theorem dec_nullPtr {e ty k n c r₁ n₁} (h : MR X G ρ m k n c r₁ n₁) (hp : ∀ p, r₁ ≠ some ⟨.ptr, p⟩)
+    (d : DR L a X G Y ρ m k n c r₁ n₁) (hc : c ≠ [])
+    (hg : GR L a (.op (.conv .nullToPointer e) ty [k])) (ht : TR Y (.op (.conv .nullToPointer e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.conv .nullToPointer e) ty [k]) n c (MRP X G n (some ⟨.ptr, .null⟩) n₁) :=
+  dec_passR hc d (fun _ _ _ _ h => .nullPtr h hp) hg ht
+
+theorem dec_ptrToInt {e ty k n c p n₁ w s} (h : MR X G ρ m k n c (some ⟨.ptr, p⟩) n₁)
+    (hs : styOf? X.T ty.ty = some (.int w s)) (d : DR L a X G Y ρ m k n c (some ⟨.ptr, p⟩) n₁)
+    (hg : GR L a (.op (.conv .pointerToInt e) ty [k])) (ht : TR Y (.op (.conv .pointerToInt e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.conv .pointerToInt e) ty [k]) n (c ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
+      (MRP X G n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_oneR d (fun _ _ _ _ h => .ptrToInt h hs) (fun h0 => by subst h0; exact .ptrToInt h hs) hg ht
+
+theorem dec_intToPtr {e ty k n c w s v n₁} (h : MR X G ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (d : DR L a X G Y ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (hg : GR L a (.op (.conv .intToPointer e) ty [k])) (ht : TR Y (.op (.conv .intToPointer e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.conv .intToPointer e) ty [k]) n (c ++ [.instr (.intToPtr ⟨n₁⟩ v)])
+      (MRP X G n (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_oneR d (fun _ _ _ _ h => .intToPtr h) (fun h0 => by subst h0; exact .intToPtr h) hg ht
+
+theorem dec_convInt {ck e ty k n c w s v n₁ w' s'}
+    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
+    (h : MR X G ρ m k n c (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.T ty.ty = some (.int w' s'))
+    (d : DR L a X G Y ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (hg : GR L a (.op (.conv ck e) ty [k])) (ht : TR Y (.op (.conv ck e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.conv ck e) ty [k]) n (c ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
+      (MRP X G n (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_oneR d (fun _ _ _ _ h => .convInt hck h hs) (fun h0 => by subst h0; exact .convInt hck h hs) hg ht
+
+theorem dec_unary {op ak e ty k n c w s v n₁} (h : MR X G ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (hk : KindR ak (.int w s)) (d : DR L a X G Y ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (hg : GR L a (.op (.unary op ak e) ty [k])) (ht : TR Y (.op (.unary op ak e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.unary op ak e) ty [k]) n
+      (c ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match (generalizing := false) op with | .neg => .neg | .bitNot => .not) v))])
+      (MRP X G n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_oneR d (fun _ _ _ _ h => .unary h hk) (fun h0 => by subst h0; exact .unary h hk) hg ht
+
+theorem dec_logNot {e ty k n c v n₁ cc cv n₂} (h : MR X G ρ m k n c (some v) n₁) (hc : CondR v n₁ cc cv n₂)
+    (d : DR L a X G Y ρ m k n c (some v) n₁)
+    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TR Y (.op (.logNot e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.logNot e) ty [k]) n (c ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
+      (MRP X G n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
+  (dec_oneR (own := cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) d
+    (fun _ _ _ _ h => by simpa using MR.logNot h hc) (fun h0 => by subst h0; exact .logNot h hc) hg ht).code (by simp)
+
+theorem dec_arith {op ak x y ty ka kb n ca va n₁ cb vb n₂ r} (ha : MR X G ρ m ka n ca (some va) n₁)
+    (hb : MR X G ρ m kb n₁ cb (some vb) n₂) (hs : Seq2 ca kb) (hk : KindR ak va.1) (har : ArithR op va vb r)
+    (da : DR L a X G Y ρ m ka n ca (some va) n₁) (db : DR L a X G Y ρ m kb n₁ cb (some vb) n₂)
+    (hg : GR L a (.op (.arith op ak x y) ty [ka, kb])) (ht : TR Y (.op (.arith op ak x y) ty [ka, kb])) :
+    Decomp L a X G Y ρ m (.op (.arith op ak x y) ty [ka, kb]) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])
+      (MRP X G n (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
+  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .arith h (hb.src_any hsrc) (.inr hsrc) hk har)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.arith (MR.done ha rfl hag) h (.inl rfl) hk har)
+    (fun h0 h1 => by subst h0 h1; exact .arith ha hb hk har) hg ht
+
+theorem dec_cmpPtr {op x y ty ka kb n ca pa n₁ cb pb n₂} (ha : MR X G ρ m ka n ca (some ⟨.ptr, pa⟩) n₁)
+    (hb : MR X G ρ m kb n₁ cb (some ⟨.ptr, pb⟩) n₂) (hs : Seq2 ca kb)
+    (da : DR L a X G Y ρ m ka n ca (some ⟨.ptr, pa⟩) n₁) (db : DR L a X G Y ρ m kb n₁ cb (some ⟨.ptr, pb⟩) n₂)
+    (hg : GR L a (.op (.cmp op .pointer x y) ty [ka, kb])) (ht : TR Y (.op (.cmp op .pointer x y) ty [ka, kb])) :
+    Decomp L a X G Y ρ m (.op (.cmp op .pointer x y) ty [ka, kb]) n
+      (ca ++ cb ++ [.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)]) (MRP X G n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
+  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .cmpPtr h (hb.src_any hsrc) (.inr hsrc))
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.cmpPtr (MR.done ha rfl hag) h (.inl rfl))
+    (fun h0 h1 => by subst h0 h1; exact .cmpPtr ha hb) hg ht
+
+theorem dec_cmpInt {op ck x y ty ka kb n ca w s ea n₁ cb eb n₂} (hck : ck ≠ .pointer)
+    (ha : MR X G ρ m ka n ca (some ⟨.int w s, ea⟩) n₁)
+    (hb : MR X G ρ m kb n₁ cb (some ⟨.int w s, eb⟩) n₂) (hs : Seq2 ca kb)
+    (da : DR L a X G Y ρ m ka n ca (some ⟨.int w s, ea⟩) n₁) (db : DR L a X G Y ρ m kb n₁ cb (some ⟨.int w s, eb⟩) n₂)
+    (hg : GR L a (.op (.cmp op ck x y) ty [ka, kb])) (ht : TR Y (.op (.cmp op ck x y) ty [ka, kb])) :
+    Decomp L a X G Y ρ m (.op (.cmp op ck x y) ty [ka, kb]) n
+      (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))])
+      (MRP X G n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
+  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .cmpInt hck h (hb.src_any hsrc) (.inr hsrc))
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.cmpInt hck (MR.done ha rfl hag) h (.inl rfl))
+    (fun h0 h1 => by subst h0 h1; exact .cmpInt hck ha hb) hg ht
+
+theorem dec_ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} (ha : MR X G ρ m kp n cp (some ⟨.ptr, vp⟩) n₁)
+    (hb : MR X G ρ m ki n₁ ci (some vi) n₂) (hs : Seq2 cp ki) (hx : PtrAddR vp sz vi sub n₂ cx x n₃)
+    (da : DR L a X G Y ρ m kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DR L a X G Y ρ m ki n₁ ci (some vi) n₂)
+    (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki])) (ht : TR Y (.op (.ptrAdd p i sz sub) ty [kp, ki])) :
+    Decomp L a X G Y ρ m (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (MRP X G n (some ⟨.ptr, x⟩) n₃) :=
+  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrAdd h (hb.src_any hsrc) (.inr hsrc) hx)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrAdd (MR.done ha rfl hag) h (.inl rfl) hx)
+    (fun h0 h1 => by subst h0 h1; exact .ptrConv (.conv ha hb hx)) hg ht
+
+theorem dec_ptrDiff {x y sz ty ka kb n ca pa n₁ cb pb n₂} (ha : MR X G ρ m ka n ca (some ⟨.ptr, pa⟩) n₁)
+    (hb : MR X G ρ m kb n₁ cb (some ⟨.ptr, pb⟩) n₂) (hs : Seq2 ca kb) (hty : styOf? X.T ty.ty = some .offset)
+    (da : DR L a X G Y ρ m ka n ca (some ⟨.ptr, pa⟩) n₁) (db : DR L a X G Y ρ m kb n₁ cb (some ⟨.ptr, pb⟩) n₂)
+    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TR Y (.op (.ptrDiff x y sz) ty [ka, kb])) :
+    Decomp L a X G Y ρ m (.op (.ptrDiff x y sz) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)])
+      (MRP X G n (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
+  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrDiff h (hb.src_any hsrc) (.inr hsrc) hty)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrDiff (MR.done ha rfl hag) h (.inl rfl) hty)
+    (fun h0 h1 => by subst h0 h1; exact .ptrDiff ha hb hty) hg ht
+
+theorem dec_assign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : ML X G ρ m kl n cl p n₁)
+    (hs : styOf? X.T lv.ty.ty = some t) (hr : MR X G ρ m kr n₁ cr (some ⟨t, v⟩) n₂) (hq : Seq2 cl kr)
+    (hal : C.alignOf X.T lv.ty.ty = some al)
+    (da : DL L a X G Y ρ m kl n cl p n₁) (db : DR L a X G Y ρ m kr n₁ cr (some ⟨t, v⟩) n₂)
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TR Y (.op (.assign lv rv) ty [kl, kr])) :
+    Decomp L a X G Y ρ m (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store p v al)])
+      (MRP X G n (some ⟨t, v⟩) n₂) :=
+  dec_twoG hq (ML.bounds hl).1 da db (fun _ _ _ _ hsrc h _ => .assign h hs (hr.src_any hsrc) (.inr hsrc) hal)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.assign (ML.done hl rfl hag) hs h (.inl rfl) hal)
+    (fun h0 h1 => by subst h0 h1; exact .assign hl hs hr hal) hg ht
+
+theorem dec_compound {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr vr n₂ wl sl wc sc al er}
+    (hl : ML X G ρ m kl n cl p n₁) (hr : MR X G ρ m kr n₁ cr (some vr) n₂) (hq : Seq2 cl kr)
+    (h₁ : styOf? X.T lv.ty.ty = some (.int wl sl)) (h₂ : styOf? X.T ct.ty = some (.int wc sc))
+    (hal : C.alignOf X.T lv.ty.ty = some al) (hk : KindR ak (.int wc sc))
+    (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
+    (da : DL L a X G Y ρ m kl n cl p n₁) (db : DR L a X G Y ρ m kr n₁ cr (some vr) n₂)
+    (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc) ty [kl, kr]))
+    (ht : TR Y (.op (.compoundAssign op ak lv rv ct tc fc) ty [kl, kr])) :
+    Decomp L a X G Y ρ m (.op (.compoundAssign op ak lv rv ct tc fc) ty [kl, kr]) n
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) p al),
+          .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.store p (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)])
+      (MRP X G n (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)) :=
+  dec_twoG hq (ML.bounds hl).1 da db
+    (fun _ _ _ _ hsrc h _ => .compound h (hr.src_any hsrc) (.inr hsrc) h₁ h₂ hal hk har)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.compound (ML.done hl rfl hag) h (.inl rfl) h₁ h₂ hal hk har)
+    (fun h0 h1 => by subst h0 h1; exact .compound hl hr h₁ h₂ hal hk har) hg ht
+
+theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n₃}
+    (hl : ML X G ρ m kl n cl p n₁) (hr : MR X G ρ m ki n₁ ci (some vi) n₂) (hq : Seq2 cl ki)
+    (hal : C.alignOf X.T lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
+    (da : DL L a X G Y ρ m kl n cl p n₁) (db : DR L a X G Y ρ m ki n₁ ci (some vi) n₂)
+    (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
+    (ht : TR Y (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
+    Decomp L a X G Y ρ m (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
+      (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) p al)] ++ cx ++ [.instr (.store p x al)])
+      (MRP X G n (some ⟨.ptr, x⟩) n₃) :=
+  (dec_twoG (own := .instr (.load (⟨n₂⟩ : Temp .ptr) p al) :: (cx ++ [.instr (.store p x al)])) hq (ML.bounds hl).1 da db
+    (fun _ _ _ _ hsrc h _ => by simpa using MR.ptrCompound h (hr.src_any hsrc) (.inr hsrc) hal hx)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrCompound (ML.done hl rfl hag) h (.inl rfl) hal hx)
+    (fun h0 h1 => by subst h0 h1; exact .ptrCompound hl hr hal hx) hg ht).code (by simp)
+
+theorem dec_incDec {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc al} (hl : ML X G ρ m kl n cl p n₁)
+    (h₁ : styOf? X.T lv.ty.ty = some (.int wl sl)) (h₂ : styOf? X.T ct.ty = some (.int wc sc))
+    (hal : C.alignOf X.T lv.ty.ty = some al) (hk : KindR ak (.int wc sc)) (d : DL L a X G Y ρ m kl n cl p n₁)
+    (hg : GR L a (.op (.incDec pre inc lv ak ct) ty [kl])) (ht : TR Y (.op (.incDec pre inc lv ak ct) ty [kl])) :
+    Decomp L a X G Y ρ m (.op (.incDec pre inc lv ak ct) ty [kl]) n
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) p al),
+          .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
+          .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
+            (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
+          .instr (.set (⟨n₁ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₁ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.store p (.temp (⟨n₁ + 3⟩ : Temp (.int wl sl))) al)])
+      (MRP X G n (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)) :=
+  dec_oneL d (fun _ _ _ _ h => .incDec h h₁ h₂ hal hk) (fun h0 => by subst h0; exact .incDec hl h₁ h₂ hal hk) hg ht
+
+theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : ML X G ρ m kl n cl p n₁)
+    (hal : C.alignOf X.T lv.ty.ty = some al) (d : DL L a X G Y ρ m kl n cl p n₁)
+    (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TR Y (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
+    Decomp L a X G Y ρ m (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.store p (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
+      (MRP X G n (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)) :=
+  dec_oneL d (fun _ _ _ _ h => .ptrIncDec h hal) (fun h0 => by subst h0; exact .ptrIncDec hl hal) hg ht
+
+theorem dec_logAnd {x y ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} (ha : MR X G ρ m ka n ca (some va) n₁)
+    (hc : CondR va n₁ cc cv n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃) (hsb : TruthR ⟨n₂⟩ vb sb)
+    (d : DR L a X G Y ρ m ka n ca (some va) n₁)
+    (hg : GR L a (.op (.logAnd x y) ty [ka])) (ht : TR Y (.op (.logAnd x y) ty [ka])) :
+    Decomp L a X G Y ρ m (.op (.logAnd x y) ty [ka]) n
+      (ca ++ cc ++ [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))])
+      (MRP X G n (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃) :=
+  (dec_oneR (own := cc ++ [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))])
+    d (fun _ _ _ _ h => by simpa using MR.logAnd h hc hy hsb)
+    (fun h0 => by subst h0; exact .cond (.logAnd ha hc hy hsb)) hg ht).code (by simp)
+
+theorem dec_logOr {x y ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} (ha : MR X G ρ m ka n ca (some va) n₁)
+    (hc : CondR va n₁ cc cv n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃) (hsb : TruthR ⟨n₂⟩ vb sb)
+    (d : DR L a X G Y ρ m ka n ca (some va) n₁)
+    (hg : GR L a (.op (.logOr x y) ty [ka])) (ht : TR Y (.op (.logOr x y) ty [ka])) :
+    Decomp L a X G Y ρ m (.op (.logOr x y) ty [ka]) n
+      (ca ++ cc ++ [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))])
+      (MRP X G n (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃) :=
+  (dec_oneR (own := cc ++ [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))])
+    d (fun _ _ _ _ h => by simpa using MR.logOr h hc hy hsb)
+    (fun h0 => by subst h0; exact .cond (.logOr ha hc hy hsb)) hg ht).code (by simp)
+
+theorem dec_condVoid {cnd x y ty kc n cc vc n₁ ct cv n₂ ca ra n₃ cb rb n₄} (hv : ty.ty = .void)
+    (hk : MR X G ρ m kc n cc (some vc) n₁) (hc : CondR vc n₁ ct cv n₂) (hx : LowR X x n₂ ca ra n₃)
+    (hy : LowR X y n₃ cb rb n₄) (d : DR L a X G Y ρ m kc n cc (some vc) n₁)
+    (hg : GR L a (.op (.cond cnd x y) ty [kc])) (ht : TR Y (.op (.cond cnd x y) ty [kc])) :
+    Decomp L a X G Y ρ m (.op (.cond cnd x y) ty [kc]) n (cc ++ ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)])
+      (MRP X G n none n₄) :=
+  (dec_oneR (own := ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)])
+    d (fun _ _ _ _ h => by simpa using MR.condVoid hv h hc hx hy)
+    (fun h0 => by subst h0; exact .cond (.condVoid hv hk hc hx hy)) hg ht).code (by simp)
+
+theorem dec_condVal {cnd x y ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄} (hv : ty.ty ≠ .void)
+    (hk : MR X G ρ m kc n cc (some vc) n₁) (hc : CondR vc n₁ ct cv n₂) (hs : styOf? X.T ty.ty = some t)
+    (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃) (hy : LowR X y n₃ cb (some ⟨t, eb⟩) n₄)
+    (d : DR L a X G Y ρ m kc n cc (some vc) n₁)
+    (hg : GR L a (.op (.cond cnd x y) ty [kc])) (ht : TR Y (.op (.cond cnd x y) ty [kc])) :
+    Decomp L a X G Y ρ m (.op (.cond cnd x y) ty [kc]) n
+      (cc ++ ct ++ [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
+          (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))])
+      (MRP X G n (some ⟨t, .temp ⟨n₂⟩⟩) n₄) :=
+  (dec_oneR (own := ct ++ [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
+          (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))])
+    d (fun _ _ _ _ h => by simpa using MR.condVal hv h hc hs hx hy)
+    (fun h0 => by subst h0; exact .cond (.condVal hv hk hc hs hx hy)) hg ht).code (by simp)
+
+/-- A comma: its first operand's code, then C evaluates the operand and
+takes `commaL`, and the second operand runs. -/
+theorem dec_comma (hA : AtomR X G L a) {x y ty ka n ca ra n₁ cb rb n₂} (ha : MR X G ρ m ka n ca ra n₁)
+    (hy : LowR X y n₁ cb rb n₂) (hc : ca ++ cb ≠ []) (d : DR L a X G Y ρ m ka n ca ra n₁)
+    (dy : cb ≠ [] → GR L a (.src y) → TR Y (.src y) → Decomp L a X G Y ρ m (.src y) n₁ cb (MRP X G n₁ rb n₂))
+    (hg : GR L a (.op (.comma x y) ty [ka])) (ht : TR Y (.op (.comma x y) ty [ka])) :
+    Decomp L a X G Y ρ m (.op (.comma x y) ty [ka]) n (ca ++ cb) (MRP X G n rb n₂) := by
+  by_cases h0 : ca = []
+  · subst h0
+    have h1 : cb ≠ [] := by simpa using hc
+    have hn := (MR.bounds ha).1
+    rcases MR.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp)) with ⟨v, fp, hs, -⟩ | hw
+    · obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op ht
+      have hgy : GR L a (.src y) := .src ((gr_op hg).2.1 y (by simp [seqRest]))
+      have hty : TR Y (.src y) := .src (srcT_seqRest hst y (by simp [seqRest]))
+      refine Decomp.pre ((hs.ctx (isCtx_one _ _)).trans (.single (RStep.red (C.Red.commaL (k := .val v fp) rfl)))) ?_
+      have := Decomp.lift (IsCtx.seqd (.comma x y) ty fp.settle) hn (dy h1 hgy hty) (rest := [])
+        (Q := MRP X G n rb n₂) fun _ _ _ _ h _ => by simpa using MR.commaRight hn h
+      simpa using this
+    · exact .inl (hw.ctx (isCtx_one _ _))
+  · exact Decomp.lift (isCtx_one _ _) (Nat.le_refl _) (d h0 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
+      fun _ _ _ _ h _ => MR.comma h hy
+
+end Nodes2
+
 end
 
 end VerifiedCC.Proof.Lower
