@@ -349,17 +349,28 @@ the target of its simulation).
   `Bridge.InitRel gs FL m₀ f₀`, for units with `ProgOk gs`,
   `FuncSymsUnique gs` and `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
-  (.wait [] m₀)`. `Bridge.correct` (`Bridge/Main.lean`) proves it given
-  the open semantic gaps (`EnvAllocOwnedBad`, `IdleAllowed`,
-  `CallInNamesUnambiguous`); `FreshAllocs'` holds of linearised units
+  (.wait [] m₀, [])` (`Cfg.lts` carries the trace so far, which the
+  contracts read). `Bridge.correct` (`Bridge/Main.lean`) proves it given
+  the one open semantic gap, `EnvAllocOwnedBad` (an environment
+  allocation over the units' memory or a symbol's extent, which the
+  flat machine rejects or treats as not writable by the program, and
+  which the C semantics allows since it knows no layout). The former
+  gaps `IdleAllowed` and `CallInNamesUnambiguous` are closed by the
+  block semantics (`Step.envIdleBad`; the call in at an address,
+  `CallInTarget`, which the layout gives one function, `findByAddr`).
+  `FreshAllocs'` holds of linearised units
   (`Linearise.freshAllocs`) and is discharged at composition. Its
   invariant records the environment's live allocations in the flat
-  heap and keeps every other live object in the stack or a symbol's
-  extent (`HeapInv`), so no live object is private to the environment
-  and its unlisted changes (`Flat.Scribble`) keep the memory relation.
+  heap, outside every symbol's extent, and keeps every other live object
+  in the stack or a symbol's extent, every writable one writable in the
+  flat machine (`HeapInv`), so no live object is private to the
+  environment, its unlisted changes (`Flat.Scribble`) keep the memory
+  relation, and a store the source makes is one the flat machine allows
+  (`Cfg.writableB`, `HeapInv.writable`).
   `Bridge.init` (`Bridge/Start.lean`) proves
   `InitRel` from a start memory (`StartMem`: its blocks are of their
-  symbols' sizes and none is the environment's allocation) and a data image
+  symbols' sizes, an object block is an object of the units (C11
+  6.2.7p2), and none is the environment's allocation) and a data image
   (`DataImage`: the loaded bytes are C's initial bytes), parametric in
   the image. Still to do: a loaded linked image
   (`LinkLoaded L st s₀`) of the emitted units, with linking well formed
