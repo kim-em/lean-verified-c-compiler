@@ -28,7 +28,9 @@ lane C*):
   over mapped memory the units do not own (`env_alloc_heap_ok`);
 * an internal call puts the callee's frame at `frameBase` of the caller's
   stack pointer (`internal_call_base`), and an external call is an event
-  carrying the arguments' bits (`ext_call_event`).
+  carrying the arguments' bits (`ext_call_event`);
+* pointer subtraction is the distance from the second operand to the
+  first (`ptrDiff_dist`).
 -/
 
 namespace VerifiedCC.Bridge.FlatTests
@@ -275,5 +277,13 @@ theorem env_read_unmapped_bad :
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, Or.inl ⟨m3, envMem_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+
+/-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
+elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11
+6.5.6p9). -/
+theorem ptrDiff_dist :
+    (({ gAct with temps := gAct.temps.set (⟨1⟩ : Temp .ptr) 0x100 } : FAct).instr FL1 (fun _ => false)
+      (fun _ => false) m1 (.ptrDiff ⟨2⟩ (.temp ⟨1⟩) .null 4)).map (fun r => r.1.get (⟨2⟩ : Temp .offset)) =
+      some 0x40 := by decide
 
 end VerifiedCC.Bridge.FlatTests
