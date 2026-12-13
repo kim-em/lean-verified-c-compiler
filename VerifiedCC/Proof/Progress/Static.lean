@@ -262,7 +262,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hy⟩, -⟩, hct⟩, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hy⟩, -⟩, hct⟩, -⟩, -⟩ := h₁
     have := scalar_access (isInt_scalar hix)
     have hk' : (arithIntOf k).isSome = true := by unfold Typed1.intArith at hk; split at hk <;> simp_all [arithIntOf]
     exact ge_two rfl (.inl (by

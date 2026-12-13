@@ -408,6 +408,44 @@ theorem typed1_null_of_value :
 #guard typedAfter "void g(void); void f(int c, int *p) { c ? g() : (void)p; c ? (void)0 : g(); (c, g()); }" id =
   some true
 
+/-! ### The conversions of a compound assignment (`Typed1.compoundConv`)
+
+C17 6.5.16.2p3: `E1 op= E2` converts `E1` by the usual arithmetic
+conversions (by the integer promotions for a shift) and the result as if
+by assignment. A `toBool` conversion would make the C semantics compute
+a truth value where the lowering converts by `convTo`. -/
+
+/-- `int`. -/
+def intTy : Ast.QualType := .mk (.int .int) {} none
+
+/-- A function whose objects are the `int`s `x` and `y`. -/
+def ctxXY : Frontend.Typed1.Ctx :=
+  { P := default, vars := [{ name := "x", type := intTy, align := 4, loc := pos0 },
+                           { name := "y", type := intTy, align := 4, loc := pos0 }] }
+
+/-- `x op= y`, with the conversion kinds `c₁` (to the computation type)
+and `c₂` (back). -/
+def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
+  .mk (.compoundAssign op (.signed 32) (.mk (.var (.local "x")) intTy .lvalue pos0)
+    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0)) intTy .rvalue pos0) intTy c₁ c₂)
+    intTy .rvalue pos0
+
+def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
+  Frontend.Typed1.expr ctxXY (compoundXY op c₁ c₂)
+
+-- The frontend's compound assignments (`+=` by the usual arithmetic
+-- conversions, `<<=` by the integer promotions, back as if by
+-- assignment) are accepted; a `toBool` or pointer conversion, or a result
+-- conversion other than assignment's, is rejected.
+theorem typed1_compound_conv :
+    (compoundTyped .add .usualArith .assign = true ∧ compoundTyped .shl .intPromotion .assign = true) ∧
+    (compoundTyped .add .toBool .assign = false ∧ compoundTyped .add .usualArith .toBool = false) ∧
+    (compoundTyped .add .pointerToInt .assign = false ∧ compoundTyped .add .usualArith .cast = false) := by
+  decide
+
+-- The frontend's compound assignments are `Typed1`.
+#guard typedAfter "void f(int x, int y) { x += y; x <<= y; x %= y; }" id = some true
+
 #eval checkSlice1
 
 end VerifiedCC.IR.Lc.LowerTests
