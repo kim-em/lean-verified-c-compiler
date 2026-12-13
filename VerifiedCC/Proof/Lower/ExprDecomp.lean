@@ -434,12 +434,12 @@ theorem dec_cmpInt {op ck x y ty ka kb n ca w s ea n₁ cb eb n₂} (hck : ck �
 
 theorem dec_ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} (ha : MR X G ρ m kp n cp (some ⟨.ptr, vp⟩) n₁)
     (hb : MR X G ρ m ki n₁ ci (some vi) n₂) (hs : Seq2 cp ki) (hx : PtrAddR vp sz vi sub n₂ cx x n₃)
-    (da : DR L a X G Y ρ m kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DR L a X G Y ρ m ki n₁ ci (some vi) n₂)
+    (hvi : ValOk i.ty (some vi)) (da : DR L a X G Y ρ m kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DR L a X G Y ρ m ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki])) (ht : TR Y (.op (.ptrAdd p i sz sub) ty [kp, ki])) :
     Decomp L a X G Y ρ m (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (MRP X G n (some ⟨.ptr, x⟩) n₃) :=
-  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrAdd h (hb.src_any hsrc) (.inr hsrc) hx)
-    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrAdd (MR.done ha rfl hag) h (.inl rfl) hx)
-    (fun h0 h1 => by subst h0 h1; exact .ptrConv (.conv ha hb hx)) hg ht
+  dec_twoG hs (MR.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrAdd h (hb.src_any hsrc) (.inr hsrc) hx hvi)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrAdd (MR.done ha rfl hag) h (.inl rfl) hx hvi)
+    (fun h0 h1 => by subst h0 h1; exact .ptrConv (.conv ha hb hx hvi)) hg ht
 
 theorem dec_ptrDiff {x y sz ty ka kb n ca pa n₁ cb pb n₂} (ha : MR X G ρ m ka n ca (some ⟨.ptr, pa⟩) n₁)
     (hb : MR X G ρ m kb n₁ cb (some ⟨.ptr, pb⟩) n₂) (hs : Seq2 ca kb) (hty : styOf? X.T ty.ty = some .offset)
@@ -689,7 +689,7 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_cmpInt hk (.src ha) (.src hb) (.inr ⟨_, rfl⟩) (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .ptrAdd ha hb hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrAdd (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hx (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
+    dec_ptrAdd (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hx (ptrAdd_idx_valOk hA.T hb ht) (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .ptrDiff ha hb hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ptrDiff (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hs (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
@@ -789,7 +789,7 @@ theorem dec_ptrAddTail {p i sz sub ty q f₁ j f₂ n vp code x n₃} (hv : vp.e
       (MRP X G n (some ⟨.ptr, x⟩) n₃) := by
   cases hpt with
   | last ho => exact Decomp.own (.ptrAddLast hv hr ho hn hw hrb) hg ht
-  | neg hsub ho => exact Decomp.own (.ptrConv (.neg hv hr hsub ho hn hw hrb)) hg ht
+  | neg hsub ho hf => exact Decomp.own (.ptrConv (.neg hv hr hsub ho hf hn hw hrb)) hg ht
 
 section
 variable (hA : AtomR X G L a)
@@ -829,8 +829,8 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
     dec_cmpPtr ha hb hs (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
   | _, _, _, _, _, .cmpInt hk ha hb hs, _, hg, ht =>
     dec_cmpInt hk ha hb hs (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
-  | _, _, _, _, _, .ptrAdd ha hb hs hx, _, hg, ht =>
-    dec_ptrAdd ha hb hs hx (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
+  | _, _, _, _, _, .ptrAdd ha hb hs hx hvi, _, hg, ht =>
+    dec_ptrAdd ha hb hs hx hvi (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
   | _, _, _, _, _, .ptrAddTail hv hr hpt hn hw hrb, _, hg, ht => dec_ptrAddTail hv hr hpt hn hw hrb hg ht
   | _, _, _, _, _, .ptrDiff ha hb hs hty, _, hg, ht =>
     dec_ptrDiff ha hb hs hty (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht

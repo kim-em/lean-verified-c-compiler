@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.IntFits
+import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.IR.Lc.Sem
 
 /-!
@@ -127,6 +128,7 @@ inductive PtrTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (vp : Expr .ptr) (sc : Nat) (i 
   | last {o x : Nat} : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -i else i)) →
       PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc)] (.temp ⟨x⟩)
   | neg {o x : Nat} : sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int i) →
+      C.FitsSigned 64 (-i) →
       PtrTail G ρ vp sc i sub
         [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc)]
         (.temp ⟨x⟩)
@@ -200,7 +202,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       MR (.op (.cmp op ck a b) ty [ka, kb]) n
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} : MR kp n cp (some ⟨.ptr, vp⟩) n₁ →
-      MR ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ →
+      MR ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
       MR (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (some ⟨.ptr, x⟩) n₃
   | ptrAddTail {p i sz sub ty q f₁ j f₂ n vp code x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
       PtrTail G ρ vp sz j sub code x → n ≤ n₃ → WritesIn n n₃ code → ReadsBelow n₃ x →
@@ -403,7 +405,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .condValReady .., hc, _ => by cases hc
   | _, _, _, _, _, .logRight .., hc, _ | _, _, _, _, _, .condValRight .., hc, _ => by simp at hc
   | _, _, _, _, _, .ptrAddTail _ _ ht _ _ _, hc, _ => by subst hc; cases ht
-  | _, _, _, _, _, .ptrAdd _ _ _ hx, hc, _ => by
+  | _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _ => by
     obtain ⟨-, h⟩ := nil_of_append_nil hc
     cases hx <;> cases h
 
@@ -454,7 +456,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     obtain ⟨h₄, h₅, -⟩ := MR.bounds hb
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
-  | _, _, _, _, _, .ptrAdd ha hb _ hx => by
+  | _, _, _, _, _, .ptrAdd ha hb _ hx _ => by
     obtain ⟨h₁, h₂, -⟩ := MR.bounds ha
     obtain ⟨h₄, h₅, -⟩ := MR.bounds hb
     obtain ⟨h₆, h₇, h₈⟩ := ptrAddR_temps hx
