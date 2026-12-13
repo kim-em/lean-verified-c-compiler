@@ -574,10 +574,12 @@ The compiler accepts everything the frontend accepts, in slices (see
 - `float _Complex` and `double _Complex` (from the frontend's milestone
   14): values are two consecutive parts aligned as the part. Multiplication
   and division follow Annex G as GCC applies it by default. The permitted
-  results, including range handling, signed zeros, infinities and NaNs,
-  are written down in the shared target profile (`docs/PROFILE.md`), so
-  the frontend's interpreter and this semantics use the same rule, and
-  that rule is tested against a pinned GCC configuration.
+  results, including range handling, signed zeros, infinities and NaN
+  payloads, are an entry in the shared target profile (`docs/PROFILE.md`)
+  owned by `lean-c-frontend`. That agreed entry is a prerequisite for both
+  the frontend's interpreter and this semantics, so they use the same rule.
+  It is validated against a GCC build, target and flags pinned for this
+  purpose in `docs/TOOLCHAIN.md`.
 
 Each builtin has a semantics and is covered by the theorem, including the
 overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
@@ -932,7 +934,8 @@ requests.
 | `lean-c-frontend` 2 (integration gate) | `lean-verified-c-compiler` 1 |
 | `lean-c-frontend` 4 | `lean-x86-float` 6 and 7 (literals, C view). A temporary stand-in is allowed until then |
 | `lean-c-frontend` 9, 10 (tests through the core) | `lean-x86-64-asm` 10, 11, and the matching `lean-verified-c-compiler` slices |
-| `lean-c-frontend` 14 (complex), its tests through the core | the `lean-verified-c-compiler` complex slice for SysV, and `lean-verified-c-compiler` 13 for AArch64 |
+| `lean-c-frontend` 14 (complex), its SysV tests through the core | the `lean-verified-c-compiler` complex slice |
+| `lean-c-frontend` 14 (complex), its AArch64 tests through the core | `lean-verified-c-compiler` 13 |
 | `lean-x86-64-asm` 1 | the Kraken branch |
 | `lean-x86-64-asm` 2 (integration gate) | `lean-verified-c-compiler` 1 |
 | `lean-x86-64-asm` 3 (SSE instructions) | `lean-x86-float` 3, and 7 for the C view |
@@ -940,7 +943,7 @@ requests.
 | `lean-verified-c-compiler` 2 | the Kraken branch |
 | `lean-verified-c-compiler` 3 | `lean-c-frontend` 5 and 6, and `lean-x86-64-asm` 3–5 |
 | `lean-verified-c-compiler` floats slice | `lean-x86-float` 7 |
-| `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main` before its tests through the core; the floats slice; `lean-x86-64-asm` 5 (the shared SysV classifier) |
+| `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main` before its tests through the core; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-x86-64-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-x86-64-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-x86-64-asm` 10 and 11 |
 
@@ -1012,10 +1015,8 @@ Csmith seeds with zero disagreements.
    - inline assembly;
    - complex numbers (`float _Complex`, `double _Complex`):
      - their lowering to two parts and their operations. Multiplication
-       and division are lowered to proved, self-contained code. A runtime
-       helper (such as GCC's) may be called only with an explicit
-       provider, ABI and behavioural contract, as an external event whose
-       treatment in the trace is documented;
+       and division are lowered to proved, self-contained code, with no
+       runtime helper calls, so no extra events appear in the trace;
      - the SysV calling convention, through the shared classifier:
        `float _Complex` is packed in one SSE register and `double
        _Complex` uses two, as arguments and as return values. An argument
@@ -1024,7 +1025,11 @@ Csmith seeds with zero disagreements.
      - exit tests for both precisions: differential tests with extreme
        finite operands, signed zeros, infinities and NaNs; ABI tests with
        GCC callers and callees in both directions, including complex
-       arguments passed on the stack and read through `va_arg`.
+       arguments passed on the stack and read through `va_arg`. One case
+       has exactly one SSE register left: seven named `double` arguments,
+       then an unnamed `double _Complex` and an unnamed `double`. The
+       complex value must come from the stack and the trailing `double`
+       from the last SSE save slot.
 10. **Concurrency:** the C11-fragment memory model, the x86-TSO lifting,
     and the concurrency theorem, including its preservation by every
     optimisation.
