@@ -1747,3 +1747,14 @@ its definition in its unit for internal linkage) says nothing of it, and
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `lower-unused-obj-decl` | Compile/Lower | Lower.unit: every object declaration is a global | IR/Lc/LowerTests `lower_unused_obj_decl` | not measured |
+
+Emission checks that a direct call of an external function the unit does
+not define has a declaration of the call's widths (`callDeclared` in
+`unitChecks`, internal error otherwise, owed by `Emit.total`; true of
+the lowering since `Typed1.calleeCompat`), which `IfaceMx.callDecl`
+takes.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-call-declared` | Backend/X64/Emit | callDeclared: an undeclared external call is accepted | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
+| `emit-call-declared-widths` | Backend/X64/Emit | callDeclared: the parameters' widths are not compared | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |

@@ -235,6 +235,21 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
   | .call f _ _ => !f.internal || u.funcs.any (·.name == f)
   | _ => true
 
+/-- A direct call of a function with external linkage the unit does not
+define calls one it declares, with the declaration's widths: its
+arguments' widths are the declaration's parameters', and its result's
+the declaration's result's (`IfaceMx.callDecl`: the environment
+intercepts the call at the declaration's widths, `Open.extOf`). The
+lowering gives a direct call the signature of its function type
+(`Lower.sigOf?`), which `Typed1.calleeCompat` makes compatible with the
+callee's declaration in the unit, and so of its lowered declaration's
+signature; that every direct call passes is owed by `Emit.total`. -/
+def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
+  | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
+      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&
+        d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
+  | _ => true
+
 /-- A call passes at most six arguments (the argument registers). -/
 def callArgsOk : Mx.Instr → Bool
   | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)
@@ -245,8 +260,10 @@ def callArgsOk : Mx.Instr → Bool
 parameters (the argument registers; the source's `Bounds1`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
-passes at most six arguments (`callArgsOk`; `Bounds1` bounds every call)
-and every function the unit declares has at most six parameters (the
+passes at most six arguments (`callArgsOk`; `Bounds1` bounds every call),
+every direct call of an external function the unit does not define has
+its declaration's widths (`callDeclared`), and every function the unit
+declares has at most six parameters (the
 declarations are those the unit uses, and slice 1 has no function
 pointers, so each is called, and `Bounds1` bounds the call), and every
 defined object's alignment is a power of two (`globalAlignOk`). Each
@@ -257,7 +274,8 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
   u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length)) &&
-  u.globals.all globalAlignOk
+  u.globals.all globalAlignOk &&
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u))
 
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
@@ -268,7 +286,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
     if unitChecks u e.sections then
       .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

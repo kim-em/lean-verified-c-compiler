@@ -104,8 +104,10 @@ def unit1 : Mx.Unit where
     { name := { name := "table" }, size := 24, align := 8, readOnly := true,
       init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
     { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
-  decls := [{ name := { name := "ext_check" }, sig := { params := [.int .b64 true], ret := none } },
-            { name := { name := "ext_small" }, sig := { params := [.int .b8 true], ret := none } }]
+  -- Of the calls' widths (`callDeclared`).
+  decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none } },
+            { name := { name := "ext_small" },
+              sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none } }]
   funcs := [add3, twice, sumto, ops]
 
 def opts1 : Opts := { unitTag := "u1" }
@@ -365,6 +367,21 @@ theorem seven_args_unchecked :
       unitChecks (badUnit .b32 [.callInd (v 0) (argsN 6) none]) [] = true ∧
       unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
+  decide
+
+/-! A direct call of an external function the unit does not define has a
+declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`,
+the environment intercepts it at the declaration's widths): a call with
+no declaration, or one of other argument or result widths, fails
+emission's checks; a call of the unit's own function, or of an internal
+one, needs none. -/
+theorem undeclared_call_unchecked :
+    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none] [declN 2]) [] = true ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none] [declN 3]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } [⟨.b64, true, v 0⟩] none] [declN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 1) (some (.b32, v 1))] [declN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "r" } (argsN 1) (some (.b32, v 1))]) [] = true := by
   decide
 
 end VerifiedCC.Proof.Emit.Tests

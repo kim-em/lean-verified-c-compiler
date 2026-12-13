@@ -3486,6 +3486,22 @@ MUTATIONS += [
          test=(LOWER_TESTS, "lower_unused_obj_decl")),
 ]
 
+# --- Milestone 3, lane A22: a direct external call has a declaration of its widths (unitChecks) ---
+MUTATIONS += [
+    dict(id="emit-call-declared",
+         what="callDeclared: a direct call of an external function the unit does not define needs no declaration",
+         file=EMIT,
+         hunks=[("  | .call f args ret => f.internal || u.funcs.any (·.name == f) ||",
+                 "  | .call f args ret => true || f.internal || u.funcs.any (·.name == f) ||")],
+         test=(EMIT_TESTS, "undeclared_call_unchecked")),
+    dict(id="emit-call-declared-widths",
+         what="callDeclared: the declaration's parameter widths are not compared with the call's",
+         file=EMIT,
+         hunks=[("      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&",
+                 "      u.decls.any fun d => d.name == f && true &&")],
+         test=(EMIT_TESTS, "undeclared_call_unchecked")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]
