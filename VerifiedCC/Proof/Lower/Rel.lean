@@ -8,6 +8,7 @@ import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.TInvStep
+import VerifiedCC.Proof.Lower.ScopeObjs
 
 /-!
 # The overall relation of `Lower.correct`
@@ -49,7 +50,8 @@ equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
 of the units (`ActsOK`, `Acts.lean`), the typing facts of `Typed1` of
-their code (`TInv`, `TInv.lean`), and the slot
+their code (`TInv`, `TInv.lean`), the blocks of the scopes being
+objects (`StateObjs`, `ScopeObjs.lean`), and the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`).
 
@@ -117,6 +119,8 @@ structure Inv (ps : List Program) (s : C.State) : Prop where
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInv ps s
+  /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
+  objs : StateObjs s
 
 section
 variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)

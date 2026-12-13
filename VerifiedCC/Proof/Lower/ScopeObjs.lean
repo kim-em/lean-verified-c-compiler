@@ -1,0 +1,370 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Frames
+
+/-!
+# The blocks of the scopes are objects
+
+`StateObjs s`: every block of a scope of `s` not yet left (the current
+continuation's and the suspended frames', as `Progress.MemOK` lists
+them) is an object, not a function's block. The lowered code accesses an
+automatic object through `Mem.Resolve` and `Mem.PtrAdd`, which need an
+object, also where C's step does not (`C.Step.initZero`); this invariant
+(a field of the overall relation's `Inv`) supplies it.
+
+It holds along every C step (`stateObjs_step`): every memory operation
+makes no new non-object block (`FunBack`: a block that is not an object
+was one before, at the same identifier: every allocation is of an
+object, every update keeps the kind), and the scopes a step enters are
+freshly allocated objects (`allocLocals_objs`, `bindParams_objs`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
+
+/-- The blocks `bs` are objects (where they exist). -/
+def ScopeObjs (m : Mem) (bs : List BlockId) : Prop := ∀ b ∈ bs, ∀ blk, m.blocks b = some blk → blk.isObject = true
+
+/-- **The blocks of the scopes of a state are objects.** -/
+def StateObjs : State → Prop
+  | .stmt _ k _ stk m | .expr _ _ k _ stk m | .ret _ k _ stk m => ScopeObjs m (k.scopes ++ stkScopes stk)
+  | .wait stk m => ScopeObjs m (stkScopes stk)
+  | _ => True
+
+/-- Every block of `m'` that is not an object is one of `m`. -/
+def FunBack (m m' : Mem) : Prop :=
+  ∀ b blk', m'.blocks b = some blk' → blk'.isObject = false → ∃ blk, m.blocks b = some blk ∧ blk.isObject = false
+
+theorem FunBack.refl (m : Mem) : FunBack m m := fun _ blk h hf => ⟨blk, h, hf⟩
+
+theorem FunBack.trans {m₁ m₂ m₃ : Mem} (h₁ : FunBack m₁ m₂) (h₂ : FunBack m₂ m₃) : FunBack m₁ m₃ := by
+  intro b blk h hf
+  obtain ⟨blk₂, h₂', hf₂⟩ := h₂ b blk h hf
+  exact h₁ b blk₂ h₂' hf₂
+
+theorem FunBack.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) : FunBack m m' := by
+  intro b blk hb hf; rw [h] at hb; exact ⟨blk, hb, hf⟩
+
+theorem ScopeObjs.back {m m' : Mem} {bs : List BlockId} (h : ScopeObjs m bs) (hk : FunBack m m') : ScopeObjs m' bs := by
+  intro b hb blk' hblk'
+  cases hob : blk'.isObject
+  · obtain ⟨blk, h1, h2⟩ := hk b blk' hblk' hob
+    rw [h b hb blk h1] at h2; cases h2
+  · rfl
+
+theorem ScopeObjs.sub {m : Mem} {bs bs' : List BlockId} (h : ScopeObjs m bs) (hs : ∀ b ∈ bs', b ∈ bs) :
+    ScopeObjs m bs' := fun b hb => h b (hs b hb)
+
+theorem ScopeObjs.append {m : Mem} {bs bs' : List BlockId} (h : ScopeObjs m bs) (h' : ScopeObjs m bs') :
+    ScopeObjs m (bs ++ bs') := by
+  intro b hb; rcases List.mem_append.1 hb with hb | hb
+  · exact h b hb
+  · exact h' b hb
+
+/-! ### Memory operations -/
+
+section
+open VerifiedCC.C.Mem
+
+/-- An update with a block of the same kind (an object, if it was). -/
+theorem funBack_update {m : Mem} {b : BlockId} {blk : Block}
+    (h : blk.isObject = false → ∃ blk₀, m.blocks b = some blk₀ ∧ blk₀.isObject = false) : FunBack m (m.update b blk) := by
+  intro b' blk' hb' hf
+  rw [update_blocks] at hb'
+  split at hb'
+  · subst b'; cases hb'; exact h hf
+  · exact ⟨blk', hb', hf⟩
+
+theorem funBack_update_of {m : Mem} {b : BlockId} {blk₀ blk : Block} (hb : m.blocks b = some blk₀)
+    (h : blk.isObject = blk₀.isObject) : FunBack m (m.update b blk) :=
+  funBack_update fun hf => ⟨blk₀, hb, h ▸ hf⟩
+
+theorem funBack_commit (m : Mem) (p : Ptr) (s : Bool) : FunBack m (m.commit p s) := .of_blocks (commit_blocks m p s)
+
+theorem funBack_commitAdd (m : Mem) (p : Ptr) (k : Int) : FunBack m (m.commitAdd p k) :=
+  .of_blocks (commitAdd_blocks m p k)
+
+theorem funBack_alloc (m : Mem) (n al : Nat) (w : Bool) (o : Owner) : FunBack m (m.alloc n al (.object w) o).1 := by
+  intro b blk hb hf
+  rw [alloc_blocks] at hb
+  split at hb
+  · cases hb; cases hf
+  · exact ⟨blk, hb, hf⟩
+
+theorem funBack_free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) : FunBack m (m.free b blk) := by
+  intro b' blk' hb' hf
+  rw [free_blocks] at hb'
+  split at hb'
+  · subst b'; cases hb'; exact ⟨blk, hb, hf⟩
+  · exact ⟨blk', hb', hf⟩
+
+theorem funBack_freeAll : ∀ (bs : List BlockId) (m : Mem), FunBack m (m.freeAll bs)
+  | [], m => .refl m
+  | b :: bs, m => by
+    simp only [Mem.freeAll]
+    split
+    · rename_i blk hb
+      exact (funBack_free hb).trans (funBack_freeAll bs _)
+    · exact funBack_freeAll bs m
+
+theorem funBack_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) : FunBack m m' := by
+  cases h with
+  | known => exact .refl _
+  | fresh hb => exact funBack_update_of hb (by rfl)
+
+theorem funBack_expose {m m' : Mem} {b a} (h : Expose m b m' a) : FunBack m m' := by
+  cases h with
+  | mk hr hb => exact (funBack_reveal hr).trans (funBack_update_of hb (by rfl))
+
+theorem funBack_share {m m' : Mem} {b a} (h : Share m b m' a) : FunBack m m' := by
+  cases h with
+  | mk hr hb => exact (funBack_reveal hr).trans (funBack_update_of hb (by rfl))
+
+theorem funBack_ptrToInt {m m' : Mem} {p v} (h : PtrToInt m p m' v) : FunBack m m' := by
+  cases h with
+  | blk _ _ h => exact funBack_expose h
+  | addr => exact .refl _
+  | amb h => exact funBack_expose h
+
+theorem funBack_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : FunBack m m' := by
+  cases h with
+  | blk hr => exact funBack_reveal hr
+  | addr => exact .refl _
+  | amb hr => exact funBack_reveal hr
+
+theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | fragLive _ h _ ih => exact (funBack_ptrToInt h).trans ih
+  | fragDead _ _ ih => exact ih
+  | other _ _ ih => exact ih
+
+theorem funBack_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | fragLive _ h _ ih => exact (funBack_revealPtr h).trans ih
+  | fragDead _ _ ih => exact ih
+  | other _ _ ih => exact ih
+
+theorem funBack_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') : FunBack m m' := by
+  induction h with
+  | done => exact .refl _
+  | step h _ ih =>
+    cases h with
+    | mk _ _ _ h => exact (funBack_share h).trans ih
+
+theorem funBack_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') : FunBack m m' := by
+  obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
+  exact (funBack_exposeFrags h2).trans (funBack_exposeClosure h4)
+
+theorem funBack_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : FunBack m m' := by
+  cases h with
+  | ptrWhole => exact .refl _
+  | ptrInts _ h => exact (funBack_revealFrags h).trans (.of_blocks rfl)
+  | int h => exact funBack_exposeFrags h
+  | bool h => exact funBack_exposeFrags h
+  | indet _ _ h => exact funBack_exposeFrags h
+  | ptrIndet _ h => exact funBack_revealFrags h
+  | fnWhole => exact .refl _
+  | fnInts _ h => exact funBack_revealFrags h
+  | fnIndet _ h => exact funBack_revealFrags h
+
+theorem funBack_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' v) : FunBack m m' := by
+  cases h with
+  | mk _ _ hd => exact (funBack_commit _ _ _).trans (funBack_decode hd)
+
+theorem funBack_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') : FunBack m m' := by
+  cases h with
+  | mk _ hb _ _ =>
+    exact (funBack_commit _ _ _).trans (funBack_update_of (by rw [commit_blocks]; exact hb) (by rfl))
+
+theorem funBack_initialise {m m' : Mem} {c al p v b off} (h : m.Initialise c al p v b off m') : FunBack m m' := by
+  cases h with
+  | mk _ hb _ =>
+    exact (funBack_commit _ _ _).trans (funBack_update_of (by rw [commit_blocks]; exact hb) (by rfl))
+
+theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
+  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
+
+theorem funBack_conv {T : Target} {m m' : Mem} {k s d v v'} (h : Conv T m k s d v m' v') : FunBack m m' := by
+  cases h <;> first | exact .refl _ | (rename_i h; exact funBack_ptrToInt h) | exact .of_blocks rfl
+
+/-- **The redex steps** make no new non-object block. -/
+theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : FunBack m m' := by
+  cases h with
+  | load _ _ hl => exact funBack_load hl
+  | conv hc => exact funBack_conv hc
+  | ptrRel _ _ hs => exact funBack_sameObj hs
+  | ptrAdd => exact funBack_commitAdd _ _ _
+  | ptrDiff _ hs => exact funBack_sameObj hs
+  | assign _ _ _ hs _ => exact funBack_store hs
+  | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
+    exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
+  | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
+  | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | _ => first | exact .refl _ | exact .of_blocks rfl
+
+theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
+  cases h with
+  | int => exact .refl _
+  | ptr _ h => exact funBack_ptrToInt h
+
+theorem funBack_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | cons h _ ih => exact (funBack_toAbi h).trans ih
+
+theorem funBack_toAbiRet {L : Linked} {m m' : Mem} {t v r} (h : ToAbiRet L m t v m' r) : FunBack m m' := by
+  cases h with
+  | void => exact .refl _
+  | val h => exact funBack_toAbi h
+  | missing => exact .refl _
+
+theorem funBack_ofAbi {T : Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) : FunBack m m' := by
+  cases h <;> exact .refl _
+
+theorem funBack_ofAbiList {T : Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | cons h _ ih => exact (funBack_ofAbi h).trans ih
+
+theorem funBack_ofAbiRet {L : Linked} {m m' : Mem} {t r v} (h : OfAbiRet L m t r m' v) : FunBack m m' := by
+  cases h with
+  | void => exact .refl _
+  | val h => exact funBack_ofAbi h
+
+/-- **The environment's operations** make no new non-object block: it
+allocates objects. -/
+theorem funBack_envOps {m m' : Mem} {ops} (h : EnvOps m ops m') : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | read h _ ih => exact (funBack_readOK h).trans ih
+  | write h1 _ _ ih => exact (funBack_update_of h1.1 (by rfl)).trans ih
+  | @alloc m _ _ n _ blk _ hb _ _ ih =>
+    refine ((funBack_alloc m n 1 true .envHeap).trans (funBack_update_of hb (by rfl))).trans ih
+  | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
+  | output _ ih => exact ih
+  | input _ ih => exact ih
+
+/-- **Allocating a block's objects**: their blocks are objects. -/
+theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
+    FunBack m m' ∧ ScopeObjs m' bs := by
+  induction h with
+  | nil => exact ⟨.refl _, fun _ h => by cases h⟩
+  | @cons a m x xs lv n a' m' bs _ _ _ _ ih =>
+    have hk : FunBack m (m.alloc n lv.align (localKind lv.type)).1 := funBack_alloc m _ _ _ _
+    have hnew : ScopeObjs (m.alloc n lv.align (localKind lv.type)).1 [(m.alloc n lv.align (localKind lv.type)).2] := by
+      intro b hb blk hblk
+      simp only [List.mem_singleton, alloc_snd] at hb; subst hb
+      rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
+    exact ⟨hk.trans ih.1, fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact (hnew.back ih.1) _ (List.mem_singleton_self _)
+      · exact ih.2 b hb⟩
+
+/-- **Binding parameters**: their blocks are objects. -/
+theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
+    (h : BindParams L a m ps vs a' m' bs) : FunBack m m' ∧ ScopeObjs m' bs := by
+  induction h with
+  | nil => exact ⟨.refl _, fun _ h => by cases h⟩
+  | @cons a m p ps v vs n c al m₂ a' m' bs _ _ _ hin _ ih =>
+    have hk : FunBack m (m.alloc n p.var.align (localKind p.var.type)).1 := funBack_alloc m _ _ _ _
+    have hk₂ := funBack_initialise hin
+    have hnew : ScopeObjs (m.alloc n p.var.align (localKind p.var.type)).1
+        [(m.alloc n p.var.align (localKind p.var.type)).2] := by
+      intro b hb blk hblk
+      simp only [List.mem_singleton, alloc_snd] at hb; subst hb
+      rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
+    exact ⟨(hk.trans hk₂).trans ih.1, fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact ((hnew.back hk₂).back ih.1) _ (List.mem_singleton_self _)
+      · exact ih.2 b hb⟩
+
+end
+
+/-! ### Scopes along the steps -/
+
+theorem breakOut_scopes : ∀ {k : Cont} {bs k'}, k.breakOut = some (bs, k') → k.scopes = bs ++ k'.scopes
+  | .stop, _, _, h => by cases h
+  | .seq _ k, _, _, h => breakOut_scopes (k := k) h
+  | .initRest _ _ _ k, _, _, h => breakOut_scopes (k := k) h
+  | .endBlock bs₀ k, bs, k', h => by
+    simp only [Cont.breakOut, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
+    cases he
+    simp [Cont.scopes, breakOut_scopes h]
+  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h => by cases h; rfl
+
+theorem continueAt_scopes : ∀ {k : Cont} {bs k'}, k.continueAt = some (bs, k') → k.scopes = bs ++ k'.scopes
+  | .stop, _, _, h => by cases h
+  | .seq _ k, _, _, h => continueAt_scopes (k := k) h
+  | .initRest _ _ _ k, _, _, h => continueAt_scopes (k := k) h
+  | .endBlock bs₀ k, bs, k', h => by
+    simp only [Cont.continueAt, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
+    cases he
+    simp [Cont.scopes, continueAt_scopes h]
+  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h => by cases h; rfl
+
+/-- The scopes after leaving `bs` (freed). -/
+theorem ScopeObjs.leave {m : Mem} {bs rest : List BlockId} (h : ScopeObjs m (bs ++ rest)) (bs' : List BlockId) :
+    ScopeObjs (m.freeAll bs') rest :=
+  (h.sub fun _ hb => List.mem_append_right _ hb).back (funBack_freeAll bs' m)
+
+variable {L : Linked} {E : EnvSpec} {log : List Event}
+
+/-- **Every step keeps the scopes' blocks objects.** -/
+theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : StateObjs s) : StateObjs s' := by
+  cases h with
+  | nullEnd => exact ScopeObjs.leave (by simpa [StateObjs, Cont.scopes, List.append_assoc] using hs) _
+  | block hal =>
+    obtain ⟨hk, hn⟩ := allocLocals_objs hal
+    simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
+  | initZero _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | breakS hb =>
+    simp only [StateObjs] at hs ⊢
+    rw [breakOut_scopes hb, List.append_assoc] at hs
+    exact hs.leave _
+  | continueS hb =>
+    simp only [StateObjs] at hs ⊢
+    rw [continueAt_scopes hb, List.append_assoc] at hs
+    exact hs.leave _
+  | exprStep _ _ hr => exact ScopeObjs.back hs (funBack_red hr)
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ _ _ hb =>
+      obtain ⟨hk, hn⟩ := bindParams_objs hb
+      simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
+    | external _ _ _ _ _ _ _ _ _ ht _ hx =>
+      have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
+      simp only [StateObjs, stkScopes_cons, Frame.scopes]
+      exact this
+  | initV _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
+  | retInternal =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
+    exact hs.leave _
+  | retOut _ hr hx =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx)
+  | extRet _ hops hv _ =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
+    exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))
+  | callIn _ _ hops hv hb =>
+    obtain ⟨hk, hn⟩ := bindParams_objs hb
+    have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_ofAbiList hv)).trans hk))
+    simpa [StateObjs, Cont.scopes, recordEv_scopes] using this
+  | envStep _ hops =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
+    exact ScopeObjs.back hs (funBack_envOps hops)
+  | whileV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
+  | doV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
+  | forV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
+  | _ => first | trivial | exact hs | (simpa [StateObjs, Cont.scopes] using hs)
+
+end VerifiedCC.Proof.Lower

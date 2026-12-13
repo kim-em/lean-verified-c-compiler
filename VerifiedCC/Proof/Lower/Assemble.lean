@@ -188,6 +188,7 @@ theorem correct_of_facts (F : ExprFacts) (G : StmtFacts F) (H : SliceFacts) : Co
   have hS : Setting ps lcs := ⟨hl, hU, hD, hR, hO, hwf⟩
   refine (bsim F G hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (MemEq.refl _), ?_⟩⟩
-  exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact H.init ht hm), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact H.init ht hm), (fun _ h => nomatch h), (fun _ h => nomatch h),
+    fun _ h => nomatch h⟩
 
 end VerifiedCC.Proof.Lower
