@@ -27,7 +27,8 @@ pointers; `QualType.slice?`):
   operators in `int` arithmetic, pointers for pointer arithmetic and
   comparison, the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
-  and its result type for the call;
+  and its result type for the call; a compound assignment converts by
+  the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
 * an expression used for its value has a value (a slice type, not
@@ -96,6 +97,15 @@ def intConv : ConvKind → Bool
   | .intPromotion | .usualArith | .defaultArgPromotion | .assign | .cast => true
   | _ => false
 
+/-- The conversions of a compound assignment `E1 op= E2` on `int`, as
+C17 6.5.16.2p3 makes it `E1 = E1 op (E2)`: `E1` is converted to the
+computation type by the usual arithmetic conversions (6.3.1.8), or, for
+a shift, by the integer promotions (6.5.7p3); the result is converted
+back as if by assignment (6.5.16.1p2). Never `toBool` or a pointer
+conversion: the lowering converts both by `convTo`. -/
+def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
+  (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
+
 /-- A function type of the slice: its parameters and result slice types
 (or `void`). -/
 def funTypeOk (f : FunType) : Bool :=
@@ -142,8 +152,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   | .addrOf e => lvalue X e && qIsPtr ty
   | .assign l r => lvalue X l && isScalar l && expr X r && tyOf r == tyOf l && QualType.slice? ty == tyOf l
-  | .compoundAssign _ k l r ct _ _ => intArith k && lvalue X l && isInt l && expr X r && isInt r &&
-      qIsInt ct && qIsInt ty
+  | .compoundAssign _ k l r ct c₁ c₂ => intArith k && lvalue X l && isInt l && expr X r && isInt r &&
+      qIsInt ct && qIsInt ty && compoundConv c₁ c₂
   | .ptrCompoundAssign l i _ _ => lvalue X l && isPtr l && expr X i && isInt i && QualType.slice? ty == tyOf l
   | .incDec _ _ l k ct => intArith k && lvalue X l && isInt l && qIsInt ct && qIsInt ty
   | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l

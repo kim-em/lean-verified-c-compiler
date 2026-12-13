@@ -294,7 +294,7 @@ theorem node_compoundAssign (hc : Compat X Y) {ty : QualType} {op k l r ct a b} 
     (h : Typed1.node' Y ty (.compoundAssign op k l r ct a b) = true) :
     Succ (rvalueNode X ty (.compoundAssign op k l r ct a b)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hk, hl, hil, hr, hir, hct, hty⟩ := h
+  obtain ⟨hk, hl, hil, hr, hir, hct, hty, -⟩ := h
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
   refine Succ.bindVal (ihr hr) (int_of hir) fun vr hvr => ?_

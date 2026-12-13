@@ -1829,6 +1829,17 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_null_of_value")),
 ]
 
+# --- Milestone 3: Typed1, the conversions of a compound assignment (C17 6.5.16.2p3) ---
+MUTATIONS += [
+    dict(id="typed1-compound-conv",
+         what="Typed1: a compound assignment may carry any conversion kinds (toBool: the C semantics "
+              "computes a truth value where the lowering converts by convTo)",
+         file=TYPED1,
+         hunks=[("      qIsInt ct && qIsInt ty && compoundConv c₁ c₂",
+                 "      qIsInt ct && qIsInt ty")],
+         test=(LOWER_TESTS, "typed1_compound_conv")),
+]
+
 # --- Milestone 3, lane A8: const objects (C11 6.7.3p6, 6.7.9; C.localKind, Mem.Initialise) ---
 LOWER = "VerifiedCC/Compile/Lower.lean"
 MUTATIONS += [
