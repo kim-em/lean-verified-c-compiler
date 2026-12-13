@@ -261,6 +261,22 @@ structure Linked.WF (L : Linked) : Prop where
     d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
   sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s,
     L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)
+  /-- An old-style definition and a declaration with a prototype agree:
+  the prototype has no ellipsis, and as many parameters as the
+  definition, each compatible with the promoted type of the definition's
+  parameter (C11 6.7.6.3p15, 6.2.7p2; `Param.incoming`), whether or not
+  any call is made through the prototype. An old-style definition is a
+  K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
+  which the frontend gives no prototype and `knr = false`: it has no
+  parameters, so `int f(int);` does not agree with it. -/
+  knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
+    ∀ d' ∈ L.funDecls s,
+    d'.2.type.prototyped = true →
+      d'.2.type.variadic = false ∧ paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)) = true
+  /-- A symbol with internal (or no) linkage that the program uses is
+  defined in its own unit (C11 6.9p3): the environment cannot define it,
+  so `static int f(void);` called but never defined does not link. -/
+  localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
   /-- Objects are declared with a type of the slice: a scalar, or a
   one-dimensional array of scalars, of fixed length or (for a
   declaration) incomplete; a definition's type is complete. -/
@@ -286,9 +302,10 @@ exposure and sharing (which `InitMem` constrains):
   holding its initial bytes, writable unless the frontend marks it
   read-only (`const`, C11 6.7.3p6);
 * an object no unit defines: owned by the environment, of the size of
-  every declaration of it that has one (any size, the environment's
-  choice, if each declares an incomplete array), holding integer bytes
-  the environment chose (unknown to the units). -/
+  every declaration of it that has one (if each declares an incomplete
+  array, a size the environment chose: a positive multiple of the element
+  size, as any definition of the array has, C11 6.7.6.2p1, p4, 6.2.5p20),
+  holding integer bytes the environment chose (unknown to the units). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
@@ -300,6 +317,8 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, sizeOf L.target d.2.type.ty = some n → blk.size = n) →
+      (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
+        0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → blk.kind = .object (!g.readOnly) → blk.owner = .env →
       (∀ i, i < blk.size → ∃ v, blk.contents i = .int v) → InitBlock L s blk
 
@@ -344,10 +363,12 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   constraints : m.constraints = []
   placed : ∃ pl, Mem.Consistent m pl
 
-/-- Every address in the units' static initialisers is within its object,
-one past the end included (C11 6.5.6p8: an address constant `&x + n`,
-6.6p9, is evaluated as pointer arithmetic). Otherwise the program is
-undefined from startup (`openInit`, `CStep.bootUB`). -/
+/-- Every address in the units' flattened static initialisers is within
+its object, one past the end included (C11 6.5.6p8: an address constant
+`&x + n`, 6.6p9, is evaluated as pointer arithmetic). Otherwise the
+program is undefined from startup (`StartupOK`, `openInit`,
+`CStep.bootUB`). The operations of the typed initialiser, which the
+flattened address does not show, are checked by `InitExprsOK`. -/
 def InitAddrsOK (L : Linked) (m : Mem) : Prop :=
   ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ i, d.2.init = some i → ∀ sym off, DataItem.addr sym off ∈ i.flat.toList →
     ∃ b blk, L.resolve d.1 sym = some b ∧ m.blocks b = some blk ∧ 0 ≤ off ∧ off ≤ blk.size

@@ -1,0 +1,467 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsR1
+
+/-!
+# Regression tests of the C semantics: the second review of PR 10
+
+Definitions-only tests, like `SemTests.lean` and `SemTestsR1.lean` (whose
+fixtures they reuse), one or more per finding of the review;
+`scripts/mutation-check.sh` checks that each rejects its mutation
+(docs/design/MUTATIONS.md, *PR 10 review 2, C semantics*):
+
+* short-circuit sequence points (C11 6.5.13p4, 6.5.14p4):
+  `and_short_circuit_settles`, `or_short_circuit_settles` (`Red.logAndL`,
+  `Red.logOrL`);
+* the read of compound assignment (6.5.16.2p3, 6.5p2):
+  `compound_read_conflict_ub`, `ptr_compound_read_conflict_ub`
+  (`Red.compound`, `Red.ptrCompound`);
+* callbacks whose parameters cannot be placed: `callIn_ub_has_event`
+  (`Step.callInUB`);
+* typed static initialisers (6.6p9): `static_init_ops_ub`
+  (`InitExprsOK`);
+* invalid indirection before array decay (6.5.3.2p4):
+  `null_array_decay_ub`, `addr_deref_null_ok` (`Red.arrayDecay`);
+* K&R parameters on entry (6.9.1p10): `knr_bool_entry` (`entryVal`,
+  `BindParams`);
+* K&R definitions against prototypes (6.7.6.3p15): `knr_proto_unlinkable`
+  (`Linked.WF.knrProto`);
+* external calls against the definition's type (6.2.7p2, 6.5.2.2p9):
+  `ext_call_def_type_ok` (`ExtCallOK`);
+* callbacks into K&R definitions: `callIn_knr_ok` (`CallInTarget`);
+* out-of-range placements at pointer-to-integer conversions (6.3.2.3p6):
+  `ptrToInt_high_placement_ub` (`RedUB`, `Step.exprUBSome`);
+* the size of an external incomplete array (6.7.6.2p1):
+  `extern_array_size` (`InitBlock.objEnv`);
+* internal-linkage references (6.9p3): `static_fn_undefined_unlinkable`
+  (`Linked.WF.localDef`);
+* impossible reads are no violation: `impossible_read_not_envbad`
+  (`EnvViolation`);
+* contracts and divergence: `exit_contract_no_idle` (`Step.envIdle`,
+  `Contract.diverge`);
+* contracts and observable I/O: `putchar_output_checked`
+  (`EnvOp.output`).
+-/
+
+namespace VerifiedCC.C.SemTestsR2
+
+open LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
+
+-- The trace before a step: the tests hold after any.
+variable (log : List Event)
+
+/-! ### Short-circuit sequence points: `x = (x++ && 1)` with `x` 0 -/
+
+def andNode : ExprNode := .logAnd (ex (.intConst 0)) (ex (.intConst 1))
+
+def orNode : ExprNode := .logOr (ex (.intConst 1)) (ex (.intConst 1))
+
+/-- `x++ && 1` with `x` 0: the right operand is skipped, and the sequence
+point after the left one (C11 6.5.13p4) still settles its accesses, so
+the assignment to `x` does not clash with the increment. -/
+theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
+    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]]) m r m' →
+      r = .val (.int 0) [⟨false, 0, 0, 4, true⟩, ⟨true, 0, 0, 4, true⟩] := by
+  intro h
+  cases h with
+  | logAndL ht => simp [truth] at ht; subst ht; rfl
+
+/-- The same for `x++ || 1` with `x` 1 (6.5.14p4). -/
+theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
+    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]]) m r m' →
+      r = .val (.int 1) [⟨false, 0, 0, 4, true⟩, ⟨true, 0, 0, 4, true⟩] := by
+  intro h
+  cases h with
+  | logOrL ht => simp [truth] at ht; subst ht; rfl
+
+/-! ### The read of compound assignment: `x += (x = 3, 4)` -/
+
+def lx : Ast.Expr := ex (.var (.local "x"))
+
+def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0)) intTy .usualArith .assign
+
+/-- The right operand's write of `x` is settled by its comma, but the
+read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
+6.5.16.2p3): undefined. -/
+theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true⟩]]) intObj r' m' := by
+  intro h
+  cases h with
+  | compound _ hacc hnc hl =>
+    have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
+    rw [this] at hacc; cases hacc
+    cases hl with
+    | mk hr _ _ =>
+      cases hr with
+      | blk => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+
+def lp : Ast.Expr := .mk (.var (.local "p")) ptrTy .lvalue default
+
+def ptrCompNode : ExprNode := .ptrCompoundAssign lp (ex (.intConst 0)) 4 false
+
+/-- The same for `p += (p = q, 1)` on a pointer. -/
+theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true⟩]]) intObj r' m' := by
+  intro h
+  cases h with
+  | ptrCompound _ _ hnc hl =>
+    cases hl with
+    | mk hr _ _ =>
+      cases hr with
+      | blk => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+
+/-! ### Callbacks whose parameters cannot be placed -/
+
+/-- The only step from the environment's control to undefined behaviour
+is a callback that was made: it has the callback's event (PLAN.md, *The
+correctness theorems*: undefined behaviour after the trace prefix that
+includes it). -/
+theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
+    (h : Step L E log (.wait stk m) l .wrong) : ∃ f args ops, l = some (.callIn f args ops) := by
+  cases h with
+  | callInUB => exact ⟨_, _, _, rfl⟩
+
+/-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
+
+def arrTy : QualType := .mk (.array intTy (.fixed 2)) {} none
+
+def aVar : Ast.Expr := .mk (.var (.global "a")) arrTy .lvalue default
+
+def decayA : Ast.Expr := .mk (.conv .arrayDecay aVar) ptrTy .rvalue default
+
+def plus3 : ExprNode := .ptrAdd decayA (ex (.intConst 3)) 4 false
+
+def minus2 : ExprNode := .ptrAdd (.mk plus3 ptrTy .rvalue default) (ex (.intConst 2)) 4 true
+
+/-- The frontend's initialiser: the typed expression, and its flattened
+relocation `a + 4`, which is within `a`. -/
+def pInitA : GlobalInit := { typed := .scalar (.mk minus2 ptrTy .rvalue default), flat := #[.addr "a" 4] }
+
+def gA : GlobalVar := { gv "a" .external .tentative with type := arrTy }
+
+def gPA : GlobalVar := { gv "p" .external .definition with type := ptrTy, align := 8, init := some pInitA }
+
+def unitPA : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gA, gPA]
+  functions := #[]
+
+def LPA : Linked := { target := T, units := [unitPA] }
+
+/-- `a + 3` is outside `a` (C11 6.5.6p8), so the initialiser is undefined
+(6.6p9), in any memory in which `a` (block 0) is its 8-byte object,
+although the flattened address `a + 4` is within it. -/
+theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) :
+    ¬ InitExprsOK LPA m := by
+  intro h
+  have hd : LPA.objDefs ⟨none, "p"⟩ = [(0, gPA)] := rfl
+  have hres : LPA.resolve 0 "a" = some 0 := by decide
+  refine h ⟨none, "p"⟩ (by decide) (0, gPA) (by rw [hd]; exact List.mem_singleton_self _) pInitA rfl _
+    (List.mem_singleton_self _) ⟨_, _, _, .hole [], _,
+      .step .here (.unfold rfl)
+        (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+          (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+            (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.globalVar hres)
+              (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+                (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
+                  (Nat.dvd_zero 4))))
+                (.step (.kid (i := 0) rfl (.kid (i := 1) rfl .here)) .intConst .refl))))),
+      .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
+  rintro ⟨r', m', hr⟩
+  cases hr with
+  | ptrAdd _ hp =>
+    cases hp with
+    | blk hb' _ _ _ _ hle =>
+      rw [hb] at hb'; cases hb'
+      exact absurd hle (by decide)
+
+/-! ### Invalid indirection before array decay: `int (*p)[2] = 0; int *q = *p;` -/
+
+def derefNull : Ast.Expr := .mk (.deref (ex (.intConst 0))) arrTy .lvalue default
+
+def decayNode : ExprNode := .conv .arrayDecay derefNull
+
+/-- The decay of `*p` with `p` null has no step, and is in the slice, so
+it is undefined (C11 6.5.3.2p4), although no load follows. -/
+theorem null_array_decay_ub (m : Mem) :
+    RedInSlice T (.op decayNode ptrTy [.loc (.addr 0) []]) ∧
+      ¬ ∃ r' m', Red ctxA (.op decayNode ptrTy [.loc (.addr 0) []]) m r' m' := by
+  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | arrayDecay _ hr => cases hr
+
+/-- `&*p` with `p` null is still defined (C11 6.5.3.2p3): no decay, no
+indirection. -/
+theorem addr_deref_null_ok (m : Mem) :
+    Red ctxA (.op (.addrOf derefNull) ptrTy [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m := .addrOf
+
+/-! ### K&R parameters on entry: `int f(b) _Bool b; { return b; }` called with 2 -/
+
+def boolTy : QualType := .mk (.int .bool) {} none
+
+def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy⟩
+
+/-- The promoted argument 2 is converted to `_Bool` on entry (C11
+6.9.1p10, 6.3.1.2): `b` holds 1, a value its type can be read with. -/
+theorem knr_bool_entry (a a' : Act) (m m' : Mem) (bs : List BlockId)
+    (h : BindParams L2 a m [boolParam] [.int 2] a' m' bs) :
+    ∃ blk, m'.blocks (m.alloc 1 1).2 = some blk ∧ blk.contents 0 = .int 1 := by
+  cases h with
+  | cons hn hacc _ hs hrest =>
+    cases hrest
+    have : accessOf L2.target boolParam.var.type = some (.bool, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hn
+    cases hs with
+    | @mk blk _ hr hb henc =>
+      cases hr with
+      | blk =>
+        cases henc
+        refine ⟨Mem.setBytes blk 0 ((bytesOfInt 1 (convInt L2.target .bool 2)).map .int), ?_, ?_⟩
+        · simp only [Mem.update]
+          split
+          · rfl
+          · exact absurd rfl ‹_›
+        · simp only [Mem.setBytes]
+          split
+          · decide
+          · rename_i hn; exact absurd (by decide) hn
+
+/-! ### K&R definitions against prototypes: `int f(int);` and
+`int f(a, b) int a, b; { ... }` -/
+
+def protoF : FunctionDecl := { fd "f" .external .none none with type := .mk intTy [intTy] false true }
+
+def knrBody : FunctionBody := { addBody with knr := true }
+
+def knrF : FunctionDecl := { fd "f" .external .external (some knrBody) with type := .mk intTy [] false false }
+
+def unitKP : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[protoF]
+
+def unitKD : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[knrF]
+
+def LK : Linked := { target := T, units := [unitKP, unitKD] }
+
+/-- The prototype has one parameter and the definition two (C11
+6.7.6.3p15): the units do not link, though `funCompat` alone accepts the
+two types. -/
+theorem knr_proto_unlinkable : funCompat protoF.type knrF.type = true ∧ ¬ LK.WF := by
+  refine ⟨by decide, fun hwf => ?_⟩
+  have hdef : LK.funDefs ⟨none, "f"⟩ = [(1, knrF, knrBody)] := rfl
+  have hdecl : LK.funDecls ⟨none, "f"⟩ = [(0, protoF), (1, knrF)] := rfl
+  have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _)
+    (by first | exact .inl rfl | rfl) (0, protoF)
+    (by rw [hdecl]; simp) rfl
+  exact absurd this.2 (by decide)
+
+/-! ### External calls against the definition's type -/
+
+def pa2 : QualType := .mk (.pointer arrTy) {} none
+
+def pa3 : QualType := .mk (.pointer (.mk (.array intTy (.fixed 3)) {} none)) {} none
+
+def paInc : QualType := .mk (.pointer (.mk (.array intTy .incomplete) {} none)) {} none
+
+def unitG : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[{ fd "g" .external .none none with type := .mk intTy [pa2] false true }]
+
+def LG : Linked := { target := T, units := [unitG] }
+
+/-- The environment defines `int g(int (*)[])`. -/
+def gSpec : EnvSpec :=
+  { contract := fun f => if f = "g" then { type := some (.mk intTy [paInc] false true) } else Contract.any }
+
+/-- `int g(int (*)[2]);` in the unit, and a call through
+`int (*)(int (*)[3])`: both are compatible with the definition, though
+not with each other (C11 6.2.7p2, 6.5.2.2p9), so the call matches. -/
+theorem ext_call_def_type_ok (p : Ptr) :
+    ExtCallOK LG gSpec 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] ∧
+      funCompat (.mk intTy [pa2] false true) (.mk intTy [pa3] false true) = false := by
+  refine ⟨⟨.mk intTy [paInc] false true, false, rfl, fun t' ht => ?_, fun d hd => ?_, by unfold Linked.CompatTy; decide,
+    fun _ => .cons (.inl (by decide)) .nil⟩, by decide⟩
+  · simp [gSpec] at ht; exact ⟨ht, by simp [gSpec]⟩
+  · have : LG.funDecls ⟨none, "g"⟩ = [(0, { fd "g" .external .none none with type := .mk intTy [pa2] false true })] :=
+      rfl
+    rw [this, List.mem_singleton] at hd; subst hd; unfold Linked.CompatTy; decide
+
+/-! ### Callbacks into K&R definitions: `int h() { return 7; }` -/
+
+/-- As the frontend elaborates `int h() { ... }`: no prototype, no
+parameters, and `knr = false` (an empty identifier list is not a K&R
+parameter list). -/
+def hBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .ret (some (ex (.intConst 7))) }
+
+def hF : FunctionDecl := { fd "h" .external .external (some hBody) with type := .mk intTy [] false false }
+
+def unitH : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[hF]
+
+def LH : Linked := { target := T, units := [unitH] }
+
+/-- `h`, exported, shared at 64. -/
+def hMem : Mem := mem1 (blk0 1 1 (.function (some 0) "h") .unit (some 64) true)
+
+/-- A foreign caller with the prototype `int h(void);` may call the K&R
+definition: it is a target of the environment's calls. -/
+theorem callIn_knr_ok : CallInTarget LH hMem "h" 0 hF hBody := ⟨0, _, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ### Pointer-to-integer conversion of an unrevealed object -/
+
+def ptrToIntNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default)
+
+/-- `(int)&x` with `x` not yet placed: the placement at `2 ^ 32` is
+consistent, and gives an address `int` cannot represent (C11 6.3.2.3p6),
+so the conversion may be undefined. -/
+theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step L2 E log (.expr (.op ptrToIntNode intTy [.val (.ptr (.blk 0 0)) []]) c k actA stk intObj) none .wrong := by
+  refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl ⟨_, rfl, rfl⟩
+    (.blk (a := 4294967296) rfl (by decide)
+      (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, fun b' _ _ hne hb _ _ => ?_,
+        ⟨_, consistent_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))
+    (by decide))
+  simp [intObj, mem1, hne] at hb
+
+/-! ### External incomplete arrays: an external incomplete array `int a[]` no unit defines -/
+
+def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
+
+def unitAI : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gAI]
+  functions := #[]
+
+def LAI : Linked := { target := T, units := [unitAI] }
+
+/-- The environment's `a` cannot be one byte long: any definition of it
+holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
+theorem extern_array_size : ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 1 4 (.object true) .env none true) := by
+  intro h
+  have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
+  cases h with
+  | fnUnit hd' => cases hd'
+  | fnEnv hd' => exact hd' rfl
+  | objUnit hd' => cases hd'
+  | objEnv _ _ _ hsz =>
+    have := hsz (0, gAI) (by rw [hd]; exact List.mem_singleton_self _) intTy 4 rfl rfl
+    exact absurd this (by decide)
+
+/-! ### Internal-linkage references: `static int f(void); int main(void) { return f(); }` -/
+
+def sF : FunctionDecl := { fd "f" .internal .none none with type := .mk intTy [] false true }
+
+def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true)
+
+def unitSF : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[sF, mainFd { mainRet0 with body := .ret (some (ex callSF)) }]
+
+def LSF : Linked := { target := T, units := [unitSF] }
+
+/-- `f` has internal linkage and no definition in its unit (C11 6.9p3):
+the units do not link, so the environment cannot supply it. -/
+theorem static_fn_undefined_unlinkable : ¬ LSF.WF := by
+  intro hwf
+  have := hwf.localDef ⟨some 0, "f"⟩ (by decide) rfl
+  exact absurd this (by decide)
+
+/-! ### Impossible reads are no violation -/
+
+/-- A contract that allows nothing. -/
+def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+
+/-- The environment returns from `f` after reading 5 at 16, where the
+units' shared object holds 0: the response is impossible, so it is not a
+contract violation, although the contract forbids every response. -/
+theorem impossible_read_not_envbad :
+    ¬ EnvViolation L2 noneSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] sharedUnitObj
+      (.extRet none [.read 16 5]) := by
+  have hread : ∀ m₁, ¬ Mem.ReadOK sharedUnitObj 16 5 m₁ := by
+    rintro m₁ ⟨b, blk, base, m₂, ⟨hb, -⟩, -, hv, -⟩
+    by_cases h0 : b = 0
+    · subst h0
+      simp only [sharedUnitObj, mem1, ↓reduceIte, Option.some.injEq] at hb
+      subst hb
+      simp [blk0, Mem.intByte] at hv
+    · simp [sharedUnitObj, mem1, h0] at hb
+  rintro (hbad | ⟨m₁, hops, -⟩)
+  · cases hbad with
+    | readBad hn => exact hn 0 _ 16 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+    | read hr => exact hread _ hr
+  · cases hops with
+    | read hr => exact hread _ hr
+
+/-! ### Contracts and divergence -/
+
+/-- `exit` terminates with status 0, and may not compute forever. -/
+def exitSpec : EnvSpec :=
+  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ => False }
+      else Contract.any }
+
+/-- During the `exit` that returning from `main` is, the environment has
+no silent step: it must respond, and the closing environment can tell a
+terminating `exit` from a function that computes forever. -/
+theorem exit_contract_no_idle (r : AbiVal) (a : Act) (m : Mem) (s' : State) :
+    ¬ Step L2 exitSpec log (.wait [exitFrame r a] m) none s' := by
+  intro h
+  cases h with
+  | envIdle hd => simp [exitSpec] at hd
+
+/-! ### Contracts and observable I/O -/
+
+/-- `putchar('A')` writes `A` to standard output and returns it. -/
+def putcharSpec : EnvSpec :=
+  { contract := fun f => if f = "putchar" then
+      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
+
+def putcharFrame (k : Cont) : Frame := .pending "putchar" [.mk 32 65] [] intTy (.hole []) .discard k actA
+
+/-- A response that returns the right value but writes another byte is a
+contract violation; the response that writes `A` is accepted. -/
+theorem putchar_output_checked (k : Cont) (m : Mem) :
+    (∀ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 66])) s' →
+      s' = .envWrong) ∧
+    ∃ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
+      s' ≠ .envWrong := by
+  refine ⟨fun s' h => ?_, ⟨_, .extRet (by simp [putcharSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
+    (by decide) rfl)) .here, fun h => by cases h⟩⟩
+  cases h with
+  | extRet hal => simp [putcharSpec] at hal
+  | envBad => rfl
+
+end VerifiedCC.C.SemTestsR2

@@ -12,6 +12,8 @@ import VerifiedCC.C.Step
 import VerifiedCC.C.Closed
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsR2
+import VerifiedCC.C.SemTestsR3
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp

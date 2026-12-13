@@ -15,13 +15,23 @@ close under:
   mutual block; a constructor or recursor: its type and its inductive type;
 - an axiom or `Quot` primitive: its type.
 
-Theorems are not followed and not listed: by proof irrelevance no proof
-contributes to what a statement means, so the set does not change when a
-proof does. Every other constant reached is listed, one per line, as
-`NAME KIND FINGERPRINT MODULE`, sorted by name. The fingerprint is a
-structural hash of the constant's type and (for definitions) value, so a
-changed definition body changes the file even when the set of names does
-not. Binder names and metadata do not contribute to the hash; proofs that
+The listing starts with the theorem itself, as `NAME statement
+FINGERPRINT MODULE`, the fingerprint a digest of its universe
+parameters and its type only, never its proof (PR 10, second review): a
+change to the statement that keeps the same constants, say an added
+hypothesis identical to the conclusion, changes this line. Other theorems
+are not followed and not listed: by proof irrelevance no proof
+contributes to what a statement means, so the listing does not change when
+a proof does. Every other constant reached is listed, one per line, as
+`NAME KIND FINGERPRINT MODULE`, sorted by name. A definition the statement
+uses (a `Prop`-valued statement definition, say) is fingerprinted by its
+type and its body, like every other listed definition. The fingerprint is
+the SHA-256 digest (64 hex digits) of a canonical structural encoding of the
+constant's kind, universe parameters, type and (for definitions) value
+(see *The canonical encoding* below; PR 10, third review: it was Lean's
+32-bit `hash Expr`, which collides), so a changed definition body changes
+the file even when the set of names does not. Binder names and metadata
+are not encoded; proofs that
 occur inside definition bodies (termination arguments, subtype witnesses) do,
 so a changed proof inside a definition is reported too, which errs on the
 safe side.
@@ -42,6 +52,8 @@ Usage:
 `lake env lean --run scripts/StatementDeps.lean OUTDIR MODULES [--elide=FILE] NAME...`,
 where `MODULES` is a comma-separated list of modules to import. Writes
 `OUTDIR/NAME.txt` for each theorem `NAME`.
+`lake env lean --run scripts/StatementDeps.lean --selftest` checks the
+SHA-256 implementation against known answers.
 -/
 
 open Lean
@@ -56,18 +68,206 @@ def kindOf : ConstantInfo → String
   | .ctorInfo _ => "ctor"
   | .recInfo _ => "rec"
 
-def hashNames (ns : List Name) : UInt64 := ns.foldl (fun h n => mixHash h (hash n)) 7
+/-! ## SHA-256 (FIPS 180-4, section 6.2), in Lean
 
-/-- Structural fingerprint of a constant. -/
-def fingerprint (ci : ConstantInfo) : UInt64 :=
-  let base := mixHash (hashNames ci.levelParams) (hash ci.type)
+The fingerprints are SHA-256 digests of a canonical encoding of the
+constant (PR 10's third review: Lean's `hash Expr` is a cached 32-bit
+hash, so two different literals, say `116525` and `190205`, could give
+byte-for-byte identical listings). Checked against the FIPS 180-2
+examples by `--selftest`. -/
+
+namespace Sha256
+
+def k : Array UInt32 := #[
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+
+def init : Array UInt32 :=
+  #[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+
+@[inline] def rotr (x n : UInt32) : UInt32 := (x >>> n) ||| (x <<< (32 - n))
+
+/-- One compression of the 64-byte block of `m` at `off` into the state `h`. -/
+def compress (h : Array UInt32) (m : ByteArray) (off : Nat) : Array UInt32 := Id.run do
+  let mut w : Array UInt32 := Array.mkEmpty 64
+  for i in [0:16] do
+    let j := off + 4 * i
+    w := w.push ((m[j]!.toUInt32 <<< 24) ||| (m[j+1]!.toUInt32 <<< 16) |||
+      (m[j+2]!.toUInt32 <<< 8) ||| m[j+3]!.toUInt32)
+  for i in [16:64] do
+    let x := w[i-15]!
+    let y := w[i-2]!
+    let s0 := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
+    let s1 := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
+    w := w.push (w[i-16]! + s0 + w[i-7]! + s1)
+  let mut a := h[0]!
+  let mut b := h[1]!
+  let mut c := h[2]!
+  let mut d := h[3]!
+  let mut e := h[4]!
+  let mut f := h[5]!
+  let mut g := h[6]!
+  let mut hh := h[7]!
+  for i in [0:64] do
+    let t1 := hh + (rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25) + ((e &&& f) ^^^ (~~~e &&& g)) + k[i]! + w[i]!
+    let t2 := (rotr a 2 ^^^ rotr a 13 ^^^ rotr a 22) + ((a &&& b) ^^^ (a &&& c) ^^^ (b &&& c))
+    hh := g
+    g := f
+    f := e
+    e := d + t1
+    d := c
+    c := b
+    b := a
+    a := t1 + t2
+  return #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d, h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh]
+
+/-- The SHA-256 digest of `msg`, as 64 lowercase hex digits. -/
+def digest (msg : ByteArray) : String := Id.run do
+  let len := msg.size
+  let mut m := msg.push 0x80
+  while m.size % 64 != 56 do
+    m := m.push 0
+  let bits := 8 * len
+  for i in [0:8] do
+    m := m.push (bits >>> (8 * (7 - i))).toUInt8
+  let mut h := init
+  for blk in [0:m.size / 64] do
+    h := compress h m (64 * blk)
+  let hex (x : UInt32) : String :=
+    let s := String.ofList (Nat.toDigits 16 x.toNat)
+    String.ofList (List.replicate (8 - s.length) '0') ++ s
+  return String.join (h.toList.map hex)
+
+/-- FIPS 180-2's examples (appendix B), and a two-block message. -/
+def selftest : Bool :=
+  digest "abc".toUTF8 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+  digest "".toUTF8 == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" &&
+  digest "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".toUTF8 ==
+    "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" &&
+  digest (ByteArray.mk (Array.replicate 1000 0x61)) ==
+    "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
+
+end Sha256
+
+/-! ## The canonical encoding
+
+A constant is encoded as a byte string, tag bytes first: names and
+universe levels structurally, natural numbers in LEB128, strings by their
+UTF-8 length and bytes. An expression is encoded in post-order with
+sharing: a subterm equal (`Expr.equal`) to one already encoded is a
+reference to that one's index, so the encoding is linear in the size of
+the term's DAG. The encoding records constants by name with their
+universe levels, binder types and binder info, de Bruijn indices,
+literals and projections; it omits binder names and metadata (`mdata`).
+It is injective on what it records: a decoder rebuilds the term (up to
+binder names and metadata) from the bytes, since each reference names a
+subterm already decoded. (Sharing is decided by `Expr.equal`, which also
+compares binder names, so a renamed binder can change the encoding: a
+spurious change, on the safe side, never a missed one.) -/
+
+/-- A key comparing expressions by `Expr.equal` (`Expr`'s `BEq`, `eqv`,
+ignores binder info, which the encoding records). -/
+structure ExprKey where
+  e : Expr
+
+instance : BEq ExprKey := ⟨fun a b => a.e.equal b.e⟩
+instance : Hashable ExprKey := ⟨fun a => hash a.e⟩
+
+structure EncState where
+  out : ByteArray := .empty
+  seen : Std.HashMap ExprKey Nat := {}
+  next : Nat := 0
+
+abbrev EncM := StateM EncState
+
+def encByte (b : UInt8) : EncM Unit := modify fun s => { s with out := s.out.push b }
+
+def leb (n : Nat) : List UInt8 :=
+  if n < 128 then [n.toUInt8] else (n % 128 + 128).toUInt8 :: leb (n / 128)
+termination_by n
+decreasing_by omega
+
+def encNat (n : Nat) : EncM Unit := (leb n).forM encByte
+
+def encStr (s : String) : EncM Unit := do
+  let b := s.toUTF8
+  encNat b.size
+  modify fun st => { st with out := st.out ++ b }
+
+def encName : Name → EncM Unit
+  | .anonymous => encByte 0
+  | .str p s => do encByte 1; encName p; encStr s
+  | .num p n => do encByte 2; encName p; encNat n
+
+def encLevel : Level → EncM Unit
+  | .zero => encByte 0
+  | .succ u => do encByte 1; encLevel u
+  | .max u v => do encByte 2; encLevel u; encLevel v
+  | .imax u v => do encByte 3; encLevel u; encLevel v
+  | .param n => do encByte 4; encName n
+  | .mvar m => do encByte 5; encName m.name
+
+def encBinder : BinderInfo → UInt8
+  | .default => 0 | .implicit => 1 | .strictImplicit => 2 | .instImplicit => 3
+
+partial def encExpr (e : Expr) : EncM Unit := do
+  if let .mdata _ b := e then return (← encExpr b)
+  let key : ExprKey := ⟨e⟩
+  if let some i := (← get).seen.get? key then
+    encByte 0; encNat i
+    return
+  match e with
+  | .bvar i => encByte 1; encNat i
+  | .fvar x => encByte 2; encName x.name
+  | .mvar x => encByte 3; encName x.name
+  | .sort u => encByte 4; encLevel u
+  | .const n us => encByte 5; encName n; encNat us.length; us.forM encLevel
+  | .app f a => encByte 6; encExpr f; encExpr a
+  | .lam _ t b bi => encByte 7; encByte (encBinder bi); encExpr t; encExpr b
+  | .forallE _ t b bi => encByte 8; encByte (encBinder bi); encExpr t; encExpr b
+  | .letE _ t v b _ => encByte 9; encExpr t; encExpr v; encExpr b
+  | .lit (.natVal n) => encByte 10; encNat n
+  | .lit (.strVal s) => encByte 11; encStr s
+  | .proj s i b => encByte 12; encName s; encNat i; encExpr b
+  | .mdata _ b => encExpr b
+  modify fun st => { st with seen := st.seen.insert key st.next, next := st.next + 1 }
+
+def encNames (ns : List Name) : EncM Unit := do encNat ns.length; ns.forM encName
+
+def encBool (b : Bool) : EncM Unit := encByte (if b then 1 else 0)
+
+/-- The digest of an encoding. -/
+def digestOf (act : EncM Unit) : String := Sha256.digest (act.run {}).2.out
+
+/-- The universe parameters and type of `ci`, tagged with `tag`: the
+fingerprint of a statement or an elided constant. -/
+def typeFingerprint (tag : String) (ci : ConstantInfo) : String := digestOf do
+  encStr tag; encNames ci.levelParams; encExpr ci.type
+
+/-- Structural fingerprint of a constant: its kind, universe parameters
+and type, and (by kind) its value, its constructors and mutual block, or
+its inductive type and index. -/
+def fingerprint (ci : ConstantInfo) : String := digestOf do
+  encStr (kindOf ci); encNames ci.levelParams; encExpr ci.type
   match ci with
-  | .defnInfo d => mixHash base (hash d.value)
-  | .opaqueInfo d => mixHash base (hash d.value)
+  | .defnInfo d =>
+    encExpr d.value
+    encByte (match d.safety with | .safe => 0 | .unsafe => 1 | .partial => 2)
+  | .opaqueInfo d => encExpr d.value; encBool d.isUnsafe
   | .inductInfo i =>
-    mixHash base (mixHash (hashNames i.ctors) (mixHash (hash i.numParams) (hash i.numIndices)))
-  | .ctorInfo c => mixHash base (mixHash (hash c.induct) (hash c.cidx))
-  | _ => base
+    encNat i.numParams; encNat i.numIndices; encNames i.all; encNames i.ctors
+    encNat i.numNested; encBool i.isRec; encBool i.isUnsafe; encBool i.isReflexive
+  | .ctorInfo c => encName c.induct; encNat c.cidx; encNat c.numParams; encNat c.numFields; encBool c.isUnsafe
+  | .recInfo r => encNames r.all; encNat r.numParams; encNat r.numIndices; encNat r.numMotives; encNat r.numMinors
+  | .axiomInfo a => encBool a.isUnsafe
+  | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
+  | .thmInfo _ => pure ()
 
 /-- The constants that `ci` refers to, for the closure (empty for theorems). -/
 def successors (ci : ConstantInfo) : Array Name :=
@@ -80,10 +280,6 @@ def successors (ci : ConstantInfo) : Array Name :=
   | .recInfo r => r.type.getUsedConstants ++ r.all.toArray
   | .axiomInfo a => a.type.getUsedConstants
   | .quotInfo q => q.type.getUsedConstants
-
-def hex16 (h : UInt64) : String :=
-  let s := String.ofList (Nat.toDigits 16 h.toNat)
-  String.ofList (List.replicate (16 - s.length) '0') ++ s
 
 /-- The listing for theorem `thm`, or an error. -/
 def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (Array String) := do
@@ -112,20 +308,27 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
       | none => "(current)"
     if elide.contains n then
       unless ci matches .defnInfo _ do throw s!"elided constant {n} is not a definition"
-      let fp := mixHash (hashNames ci.levelParams) (hash ci.type)
-      out := out.push (toString n, s!"{n} elided {hex16 fp} {mod}")
+      out := out.push (toString n, s!"{n} elided {typeFingerprint "elided" ci} {mod}")
       work := work ++ ci.type.getUsedConstants
     else
-      out := out.push (toString n, s!"{n} {kindOf ci} {hex16 (fingerprint ci)} {mod}")
+      out := out.push (toString n, s!"{n} {kindOf ci} {fingerprint ci} {mod}")
       let succ := successors ci
       -- An elided body may matter only where the statement itself uses it.
       if let some e := succ.find? elide.contains then
         throw s!"elided constant {e} is used by {n}, so its body is part of the statement's meaning"
       work := work ++ succ
   let sorted := out.qsort (fun a b => a.1 < b.1)
-  return sorted.map (·.2)
+  let tmod := match env.getModuleIdxFor? thm with
+    | some i => toString (env.header.moduleNames[i.toNat]!)
+    | none => "(current)"
+  -- The statement itself: its type, not its proof.
+  let tfp := typeFingerprint "statement" (.thmInfo t)
+  return #[s!"{thm} statement {tfp} {tmod}"] ++ sorted.map (·.2)
 
 unsafe def main (args : List String) : IO UInt32 := do
+  if args == ["--selftest"] then
+    if Sha256.selftest then IO.println "statement-deps: SHA-256 known answers ok"; return 0
+    else IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
   let outDir :: mods :: names := args
     | IO.eprintln "usage: StatementDeps OUTDIR MODULES [--elide=FILE] NAME..."; return 2
   let (opts, names) := names.partition (·.startsWith "--")
@@ -154,8 +357,9 @@ unsafe def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln s!"statement-deps: {e}"; ok := false
     | .ok lines =>
       let header := s!"# Constants the statement of {s} depends on (scripts/StatementDeps.lean).\n\
-        # NAME KIND FINGERPRINT MODULE. Changes need human review (PLAN.md, *Ground rules*).\n"
+        # NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).\n\
+        # Changes need human review (PLAN.md, *Ground rules*).\n"
       IO.FS.writeFile (System.FilePath.mk outDir / s!"{s}.txt")
         (header ++ "\n".intercalate lines.toList ++ "\n")
-      IO.println s!"statement-deps: {s}: {lines.size} constants"
+      IO.println s!"statement-deps: {s}: the statement and {lines.size - 1} constants"
   return if ok then 0 else 1

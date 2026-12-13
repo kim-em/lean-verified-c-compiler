@@ -24,7 +24,8 @@ case "${1-}" in "") ;; --paranoid) paranoid=1 ;; *) echo "usage: scripts/kernel-
 nanoda_version="nanoda_bin 0.4.31"
 export_format="3.1.0"
 bin="$(lake env lean --print-prefix)/bin"
-for t in leanexport nanoda_bin lean4lean leanchecker; do
+tools=(leanexport nanoda_bin lean4lean leanchecker); [ $paranoid -eq 1 ] && tools+=(leanchecker-paranoid)
+for t in "${tools[@]}"; do
   [ -x "$bin/$t" ] || { echo "kernel-check: $bin/$t missing from the toolchain" >&2; exit 2; }
 done
 v=$("$bin/nanoda_bin" --help 2>&1 | head -1)
@@ -129,4 +130,10 @@ expect "lean4lean accepts a good probe" accept run_lean4lean "$pg"
 expect "lean4lean rejects a tampered proof" reject run_lean4lean "$pt"
 expect "Lean's kernel accepts a good probe" accept run_lean "$pg"
 expect "Lean's kernel rejects a tampered proof" reject run_lean "$pt"
+# The paranoid checker gets the same probes when it checks the main theorems
+# (PR 10's third review).
+if [ $paranoid -eq 1 ]; then
+  expect "Lean's paranoid checker accepts a good probe" accept run_paranoid "$pg"
+  expect "Lean's paranoid checker rejects a tampered proof" reject run_paranoid "$pt"
+fi
 exit $status

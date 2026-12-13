@@ -225,7 +225,11 @@ What the check does not do yet, and where it goes:
 ## Hooks for later milestones
 
 * GOT, PLT: `Linked.model.got`/`plt` are `none`; `Linked.exe` resolves no
-  modifier (`resolve? = none`); later `exe` uses
+  modifier (`resolve? = none`), and `Linked.wfErrors` rejects every
+  `sym@MOD` in a linked program (`LinkError.modifier`, collected by
+  `Directive.symMods`; PR 10's third review, tests `plt_call_rejected`
+  and `tpoff_word_rejected`), so `LinkLoaded` enforces the no-modifier
+  invariant rather than relying on the byte check; later `exe` uses
   `withResolver model.resolver`, and the checker accepts the GOT kinds
   and checks the GOT's contents (`GotFilled`) as data.
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,

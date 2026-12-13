@@ -37,24 +37,41 @@ trap cleanup EXIT
 lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: SHA-256 self-test" >&2; exit 2; }
 
 status=0
 if [ $update -eq 1 ]; then
-  mkdir -p "$golden"
-  for n in "${mt_names[@]}"; do cp "$scratch/now/$n.txt" "$golden/$n.txt"; done
+  # Any failure to write or remove a golden file fails the update.
+  mkdir -p "$golden" || { echo "statement-deps: cannot create $golden" >&2; exit 2; }
+  for n in "${mt_names[@]}"; do
+    # The destination is an exact file path: `cp` into a directory there
+    # would succeed by writing inside it (PR 10's third review).
+    if [ -d "$golden/$n.txt" ]; then
+      echo "FAIL statement-deps: $golden/$n.txt is a directory, not a golden file" >&2; status=1; continue
+    fi
+    cp -T -- "$scratch/now/$n.txt" "$golden/$n.txt" && [ -f "$golden/$n.txt" ] \
+      || { echo "FAIL statement-deps: could not write $golden/$n.txt" >&2; status=1; }
+  done
   # Golden files of theorems no longer listed.
   for f in "$golden"/*.txt; do
     b=$(basename "$f" .txt); [ "$b" = elided ] && continue
-    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" || { rm -f "$f"; echo "removed $f"; }
+    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" && continue
+    if rm -f "$f" && [ ! -e "$f" ]; then echo "removed $f"
+    else echo "FAIL statement-deps: could not remove $f" >&2; status=1; fi
   done
-  echo "statement-deps: golden files rewritten; review the diff (git diff $golden)."
+  if [ $status -eq 0 ]; then
+    echo "statement-deps: golden files rewritten; review the diff (git diff $golden)."
+  else
+    echo "statement-deps: the golden files were NOT fully rewritten; fix the errors above and rerun --update." >&2
+    exit 1
+  fi
 else
   for n in "${mt_names[@]}"; do
     g="$golden/$n.txt"
     if [ ! -r "$g" ]; then
       echo "FAIL statement-deps: no golden file $g"; status=1
     elif cmp -s "$g" "$scratch/now/$n.txt"; then
-      echo "PASS statement-deps: $n ($(grep -vc '^#' "$g") constants unchanged)"
+      echo "PASS statement-deps: $n (statement and $(( $(grep -vc '^#' "$g") - 1 )) constants unchanged)"
     else
       echo "FAIL statement-deps: the constants the statement of $n depends on changed:"
       diff -U0 "$g" "$scratch/now/$n.txt" | grep '^[-+][^-+]' | head -40 | sed 's/^/    /'
@@ -79,8 +96,10 @@ MSG
   fi
 fi
 
-# --- Self-test: the check sees a changed definition, a changed type and a
-#     new dependency, and ignores a changed proof and an elided body.
+# --- Self-test: the check sees a changed definition, a changed type, a
+#     new dependency, a changed statement over the same constants, a changed
+#     literal and a changed binder info, and ignores a changed proof and an
+#     elided body.
 st() { # description, expect (same|differs), source A, source B
   local a b
   for v in A B; do
@@ -119,6 +138,17 @@ if [ -r "$scratch/DA/probeStmt.txt" ] && grep -q '^probeSem def' "$scratch/DA/pr
     ! cmp -s "$scratch/DA/probeStmt.txt" "$scratch/DB/probeStmt.txt"; then
   echo "PASS statement-deps selftest: a statement definition's dependencies are followed (differs)"
 else echo "FAIL statement-deps selftest: a statement definition's dependencies are not followed"; status=1; fi
+st "added redundant hypothesis (same constants)" differs \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "$base"$'\n''theorem probeThm (n : Nat) (_h : probeSem (probeCompile n)) : probeSem (probeCompile n) := Nat.succ_pos n'
+# Two literals whose 32-bit `hash Expr` collides on the pinned toolchain gave
+# identical listings before the SHA-256 fingerprints (PR 10's third review).
+st "changed Nat literal (32-bit hash collision)" differs \
+  "$base"$'\n''def probeK : Nat := 116525'$'\n''theorem probeThm : probeK = 116525 := rfl' \
+  "$base"$'\n''def probeK : Nat := 190205'$'\n''theorem probeThm : probeK = 190205 := rfl'
+st "changed binder info only" differs \
+  "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
+  "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'
 # An elided body used by a listed definition matters, so the listing refuses.
 printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem (n : Nat) : Prop := probeCompile n > 0' \
   'theorem probeThm (n : Nat) : probeSem n := Nat.succ_pos n' > "$probe"
