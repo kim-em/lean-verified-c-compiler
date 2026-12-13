@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Backend.X64
 import VerifiedCC.Proof.Progress.Scope
+import VerifiedCC.Proof.Select.Ok
 
 /-!
 # The compiler: one translation unit
@@ -32,17 +33,25 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   composition independent of which `lower` is in place;
 * after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
-* after `linearise`: **HOOK (lane D)**, lane D's `ShapeExtra` of the
-  linearised unit (with `ScaleOk`; `Proof/Select/Ok.lean` on m3-laneD2,
-  in progress), the premise of `Select.correct`. Not checked yet;
+* after `linearise`, lane D's `ShapeExtra` of the linearised unit
+  (`ShapeExtra.check`, `Proof/Select/Ok.lean`), the premise of
+  `Select.correct` beyond `Cfg.Ok`; and the facts the memory bridge
+  takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` is lane C's
+  `Bridge.ProgOk`, `Main.progOk_of_pipeline`): every slot of positive
+  size, every call agreeing with its signature, every returned value of
+  the function's result type. Linearisation keeps the instructions and
+  returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
+  totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes,
+  and `ShapeExtra` from the lowering (`Main.total_of_passes`);
 * emission's internal error branch (for x86-64, the asm library's
   checker, proved to pass). Milestones 7 and 8 insert `Cfg.Unit → Cfg.Unit`
 passes between `linearise` and `B.select` (SSA construction,
 optimisations, each returning its input unchanged on "no change"), and
 replace the allocator inside `B.emit`.
 
-Until lanes A–E replace the placeholders, `compileUnit` fails with an
-internal error on every unit in the slice.
+The passes are the lanes' own: lane A's `lower`, lane B's `linearise`,
+lane D's `X64.select` and lane E's `X64.emit` with the milestone-3
+allocator `spillAll`.
 
 Owner: lane G.
 -/
@@ -58,17 +67,39 @@ def checkLowered (p : LeanCFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except Comp
     if lc.check then .ok () else .error (.internal "pipeline" "the lowered unit is not Lc.Ok")
   else .error (.internal "pipeline" "the unit does not have the facts of Typed1 and Scoped1")
 
+/-- A returned value has the function's result type (lane C's
+`Bridge.RetTyped`, decided). -/
+def retTypedB (fn : IR.Cfg.Func) : IR.Cfg.Term → Bool
+  | .ret (some e) => decide (some e.1 = fn.sig.ret)
+  | _ => true
+
+/-- A call agrees with its signature (lane C's `Bridge.CallTyped`,
+decided: `Lc`'s `Instr.sigOk`). -/
+def callTypedB : IR.Cfg.Inst → Bool
+  | .op i => i.sigOk
+  | _ => true
+
+/-- The facts the memory bridge takes of a linearised unit beyond
+`Cfg.Ok` (lane C's `Bridge.ProgOk`): every slot of positive size, every
+call agreeing with its signature, every returned value of the result
+type. -/
+def progExtra (g : IR.Cfg.Unit) : Bool :=
+  g.funcs.all fun fn => fn.slots.all (fun d => decide (0 < d.size)) &&
+    fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
+
+/-- The checks after linearisation (see the module documentation):
+`ShapeExtra` and `progExtra`. -/
+def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
+  if X64.Select.ShapeExtra.check g then
+    if progExtra g then .ok () else .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)")
+  else .error (.internal "pipeline" "the linearised unit is not ShapeExtra")
+
 /-- Compile one translation unit for back end `B`. -/
 def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
   let g := linearise lc
-  -- HOOK (lane D): check `ShapeExtra g` here (`ShapeExtra.check`,
-  -- `Proof/Select/Ok.lean`), failing with an internal error. Not merged
-  -- from m3-laneD2 (2cdb811): that branch predates PR 10's third and
-  -- fourth reviews, and its `Mx` semantics finds call-ins by name
-  -- (`findByName`), which `C.Event.callIn` by address breaks; lane D3
-  -- ports it. Lane G merges the check once D3 lands.
+  checkLinearised g
   B.emit o (B.select g)
 
 /-- Compile one translation unit for x86-64: the asm library's checked
@@ -80,17 +111,24 @@ theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
 
 theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o m X64.spillAll := rfl
 
+theorem checkLinearised_ok {g : IR.Cfg.Unit} :
+    checkLinearised g = .ok () ↔ X64.Select.ShapeExtra g ∧ progExtra g = true := by
+  rw [← X64.Select.ShapeExtra.check_iff]
+  unfold checkLinearised
+  cases X64.Select.ShapeExtra.check g <;> cases progExtra g <;> simp
+
 theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
     checkLowered p lc = .ok () ↔ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc := by
   unfold checkLowered Frontend.Typed1 Proof.Progress.Scoped1 IR.Lc.Ok
   cases Frontend.Typed1.check p <;> cases Proof.Progress.Scoped1.check p <;> cases lc.check <;> simp
 
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
-pass, and emission succeeds on the selected linearisation (the shape the
+and after linearisation pass, and emission succeeds on the selected linearisation (the shape the
 composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
 theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc ∧
+        X64.Select.ShapeExtra (linearise lc) ∧ progExtra (linearise lc) = true ∧
         X64.emit o (X64.select (linearise lc)) X64.spillAll = .ok obj := by
   unfold compileUnit compileWith
   constructor
@@ -104,10 +142,16 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        rw [x64_select, x64_emit] at hc
-        exact ⟨lc, rfl, h₁, h₂, h₃, hc⟩
-  · rintro ⟨lc, hl, h₁, h₂, h₃, he⟩
-    simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩]
+        cases hg : checkLinearised (linearise lc) with
+        | error e => rw [hg] at hc; cases hc
+        | ok u =>
+          cases u
+          rw [hg] at hc
+          obtain ⟨h₄, h₅⟩ := checkLinearised_ok.mp hg
+          rw [x64_select, x64_emit] at hc
+          exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, hc⟩
+  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
+    simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
     rw [x64_select, x64_emit]
     exact he
 

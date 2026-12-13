@@ -1,0 +1,50 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Pipeline
+import VerifiedCC.IR.Lc.LowerTests
+
+/-!
+# Tests of the pipeline (`Compile/Pipeline.lean`)
+
+Every accepted first-slice program (`tests/slice1/accept`) passes the
+checks after linearisation (`ShapeExtra`, `progExtra`) and compiles
+through `compileUnit`, with the lanes' passes; a linearised unit with a
+slot of size 0 fails `checkLinearised`. An exception fails the build.
+-/
+
+namespace VerifiedCC.Compile.PipelineTests
+
+open VerifiedCC.IR
+
+/-- The unit with every slot of size 0. -/
+def zeroSlots (g : Cfg.Unit) : Cfg.Unit :=
+  { g with funcs := g.funcs.map fun f => { f with slots := f.slots.map fun d => { d with size := 0 } } }
+
+def checkPipeline : IO PUnit := do
+  let dir : System.FilePath := "tests/slice1/accept"
+  let cs := (← dir.readDir).filter (·.path.extension == some "c")
+  if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
+  let mut negatives := 0
+  for f in cs do
+    let src ← IO.FS.readFile f.path
+    match Lc.LowerTests.parse src with
+    | .error e => throw (IO.userError s!"{f.path}: {e}")
+    | .ok p =>
+      match lower p with
+      | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
+      | .ok lc =>
+        let g := linearise lc
+        unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
+        unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
+        unless (compileUnit { unitTag := "u1" } p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        if g.funcs.any (!·.slots.isEmpty) then
+          negatives := negatives + 1
+          if (checkLinearised (zeroSlots g)).isOk then
+            throw (IO.userError s!"{f.path}: a slot of size 0 passes checkLinearised")
+  if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
+
+#eval checkPipeline
+
+end VerifiedCC.Compile.PipelineTests
