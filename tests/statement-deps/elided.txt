@@ -1,0 +1,13 @@
+# Per theorem, constants whose bodies scripts/StatementDeps.lean does not
+# follow, as "THEOREM CONSTANT" lines: the code generator's entry point,
+# which these statements mention only in the hypothesis
+# `compile ... = .ok out` (docs/design/HYGIENE.md, *Elided bodies*). Such a
+# constant is still listed, by name and type fingerprint, and the listing
+# fails if any listed definition uses it. Never elide a semantic
+# definition: that would hide it from the check. Changes to this file need
+# human review, like the statements themselves.
+#
+# tiny_spike_correct has no elision: its statement is about the code that
+# `compile` produces for `tinyProg` (`CodegenProof.tinyOut`).
+VerifiedCC.Spike.EndToEnd.spike_correct VerifiedCC.Spike.Codegen.compile
+VerifiedCC.Spike.EndToEnd.spike_no_stuck VerifiedCC.Spike.Codegen.compile

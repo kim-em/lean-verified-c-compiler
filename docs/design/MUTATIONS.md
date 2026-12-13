@@ -714,3 +714,292 @@ image), and `highCode_not_loaded` with the goal `False` (the code bound
 |---|---|---|---|---|
 | `tgt-loaded-labels` | X64 | `LabelsResolve`: only labels of external functions need resolve, so an image whose `jcc` targets a missing internal label is loaded and a taken jump continues at Kraken's opaque `unresolvedLabel` (the semantics before review 25) | TargetTests `missJcc_not_loaded` | CodegenProof/Compile (`labels_of_compile`) |
 | `tgt-loaded-canonical` | X64 | `Canonical`: the code, the stack and the mapped bytes need only lie below `2 ^ 64`, so an image whose code is at the non-canonical `2 ^ 47` is loaded (the semantics before review 25) | TargetTests `highCode_not_loaded` | Target/Loaded (`Loaded.canonical_star`) |
+
+### Kraken `b20d114`
+
+Moving Kraken to `b20d114` changed the text, not the meaning, of eleven
+target mutations: `Instr.regular` has a `lock` flag and `call`/`jmp` a
+`notrack` flag (extra `_` in the patterns), `OnStack` also requires no
+segment override (`a.seg = none`), and the bit tests `bt`, `bts` and
+`btr` share `btc`'s entries in `Operation.memOperands` and
+`Operation.offsetReg`. The hunks of `x64-onstack`, `tgt-onstack-movzx`,
+`tgt-idx-syntactic`, `x64-call-explicit`, `x64-ret-implicit`,
+`x64-pop-addr`, `x64-push-addr`, `x64-callmem-stack`, `x64-jmpmem-stack`,
+`tgt-btc-stack` and `tgt-btc-none` follow the new text; `tgt-btc-stack`
+and `tgt-btc-none` still change `btc` alone.
+
+Two mutations cover what the move added to the target semantics:
+
+| id | file | mutation | caught by | also |
+|---|---|---|---|---|
+| `tgt-onstack-seg` | X64 | `OnStack`: the segment override is ignored, so `add fs:[rsp], rax` counts as a stack access | TargetTests `b20d114_stackInstr` | |
+| `tgt-bt-offset` | X64 | `Operation.offsetReg`: `bt [m], r` has no word offset, so `bt [rsp], rax` counts as a stack access whatever `rax` | TargetTests `b20d114_stackInstr` | |
+
+### Milestone 3, linking
+
+The linked-program model (`Target/Link.lean`), the linked-image check
+(`Target/LinkCheck.lean`) and read-only data in the target semantics
+(`Image.readOnly`, `Loaded.readOnly`) are checked by
+`Target/LinkTests.lean`, which imports only the two linking modules.
+`tgt-write-granted` follows the new text of `Image.perms`' `write`
+(mapped and not read-only) and still makes every write granted.
+Mutations of `dataDirOk`, `bssOk` and `pieceMapped` are not listed: the
+soundness theorem `check_initMem` in the mutated file rejects them.
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+97/97 killed, 216 s; the 18 new ones with `--keep`: 18/18, 39 s). In the
+`--keep` logs each named test fails on its meaning: the `decide +kernel`
+tests evaluate to `false` ("proved that the proposition … is false"; for
+`chk-code-bytes` and `chk-symbol-value` the kernel evaluates the check to
+`[]`, and Lean's report, which re-evaluates outside the kernel, prints
+"failed to reduce"); `rodata_write_refused` is left with the goal
+`¬True` (what it obtains from `write` is `True`), and
+`roStack_not_loaded`'s `omega` fails (read-only data on the stack is
+loaded).
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `link-weak-wins` | Link | `winner`: the first definition wins, weak or strong | LinkTests `weak_preempted` |
+| `link-no-erase` | Link | `erase`: a preempted definition keeps its label | LinkTests `weak_preempted` |
+| `link-multi-def` | Link | two strong definitions are no error | LinkTests `strong_twice` |
+| `link-undef` | Link | an undefined reference is no error | LinkTests `undefined_ref` |
+| `link-overlap` | Link | `wfErrors`: pieces may overlap (bases ordered only) | LinkTests `pieces_overlap` |
+| `link-rank` | Link | `wfErrors`: no section order | LinkTests `data_before_text` |
+| `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
+| `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |
+| `link-env-ret` | Link | `envRet` need not be in foreign code | LinkTests `env_not_foreign` |
+| `link-no-gap` | Link | `layoutFrom`: gaps between pieces dropped | LinkTests `fixture_addrs` |
+| `link-ro-none` | Link | `toImage`: no read-only data | LinkTests `fixture_image` |
+| `tgt-ro-ignored` | X64 | `Image.perms`: a mapped read-only span is writable | LinkTests `rodata_write_refused` |
+| `tgt-ro-onstack` | X64 | `Loaded.readOnly`: read-only data may lie on the stack | LinkTests `roStack_not_loaded` |
+| `chk-code-bytes` | LinkCheck | `instrOk`: code bytes not compared with the encoding | LinkTests `check_wrong_code` |
+| `chk-reloc-range` | LinkCheck | `instrOk`: a relocation overflow is ignored | LinkTests `reloc_out_of_range` |
+| `chk-symbol-value` | LinkCheck | `symOk`: a symbol's value not compared | LinkTests `check_wrong_symbol` |
+| `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
+| `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |
+
+### PR 10, first review: linking
+
+The fixes of PR 10's first review to the linking model have their own
+block at the end of the list (`# --- PR 10 review 1, linking ---`). Two
+existing mutations follow the new text: `tgt-loaded-extent` now weakens
+the bound `2 ^ 47` of `Loaded.extent` (it was `codeHi`) to the start
+address alone, and `tgt-ro-onstack` keeps the new bound `2 ^ 47` of
+`Loaded.readOnly` while dropping the stack condition; both are still
+killed by the same tests. In the `--keep` logs each new mutant fails on
+its meaning: `tgt-extent-codehi` (the bound before the review) makes the
+kernel evaluate the extent of `fixture_loaded` to false (the data
+directives run past `.text`), so the fixture is not loaded; the two
+`decide +kernel` link tests evaluate to false; `roHigh_not_loaded`'s
+`omega` fails (read-only data ending above `2 ^ 47` is loaded).
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review) | LinkTests `fixture_loaded` |
+| `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
+| `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
+| `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
+| `link-r3-plt` | Link | `ConstExpr.symMods`: a `sym@MOD` is not collected, so `call helper@PLT` links (PR 10's third review; block `PR 10 review 3, linking`) | LinkTests `plt_call_rejected` |
+| `link-r3-mods-unchecked` | Link | `wfErrors`: the relocation-modifier errors are not reported | LinkTests `tpoff_word_rejected` |
+
+### Milestone 3, C semantics
+
+The first-slice C source semantics (`VerifiedCC/C/`, docs/C-SEMANTICS.md)
+has its own block at the end of the list. Each mutation breaks one rule
+the document states, with the clause it follows, and is killed by a
+definitions-only test in `VerifiedCC/C/SemTests.lean`; no proof uses the
+C semantics yet, so nothing else rejects them. In the `--keep` logs each
+named test fails on its meaning (a `decide` evaluating to `false`, a
+case analysis left with an open goal, or a constructor whose premise no
+longer holds), not on a name or a type. The full run (`-j 4`) kills all
+101 mutants in their named tests. (`c-writeclash` was once reported
+ELSEWHERE in an earlier run because Lean was killed, exit 143, under
+load; it is killed by `assign_clash_ub` alone and in the full run.)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-signed-overflow` | C/Value | intArith: signed + does not overflow (INT_MAX + 1 is defined) | C/SemTests `signed_add_overflow_ub` | none |
+| `c-unsigned-wrap` | C/Value | intArith: unsigned + is not reduced modulo 2^w | C/SemTests `unsigned_add_wraps` | none |
+| `c-div-intmin` | C/Value | intArith: a signed quotient that is not representable (INT_MIN / -1) is defined | C/SemTests `int_min_div_ub` | none |
+| `c-shift-width` | C/Value | intArith: a left shift by the width is defined | C/SemTests `shift_width_ub` | none |
+| `c-shr-logical` | C/Value | intArith: the right shift of a negative signed value is logical, not arithmetic | C/SemTests `shr_negative_arith` | none |
+| `c-conv-signed` | C/Value | convInt: an out-of-range value converted to a signed type is kept, not reduced | C/SemTests `conv_signed_wraps` | none |
+| `c-truth-indet` | C/Value | truth: an indeterminate value is false, so branching on it is defined | C/SemTests `branch_mixed_ub` | none |
+| `c-ptrtoint-range` | C/Value | Conv.ptrToInt: a pointer whose address does not fit the integer type converts | C/SemTests `ptrToInt_out_of_range_ub` | none |
+| `c-conflict-rw` | C/Expr | Conflict: a write and a read of one object, unsequenced, do not conflict (only two writes do) | C/SemTests `unseq_write_read_ub` | none |
+| `c-conflict-reads` | C/Expr | Conflict: two unsequenced reads of one object conflict | C/SemTests `unseq_reads_step` | none |
+| `c-writeclash` | C/Expr | WriteClash: a store unsequenced with an operand's side effect on the same object is defined (i = i++) | C/SemTests `assign_clash_ub` | none |
+| `c-align-none` | C/Mem | Mem.Aligned: accesses need no alignment | C/SemTests `misaligned_int_ub` | none |
+| `c-align-word` | C/Mem | Mem.Aligned: every access must be 8-aligned, so a byte access at offset 1 is undefined | C/SemTests `byte_access_unaligned_ok` | none |
+| `c-store-readonly` | C/Mem | Mem.Store: a read-only (const) object may be written | C/SemTests `store_readonly_ub` | none |
+| `c-bool-range` | C/Mem | Mem.Decode.bool: a _Bool holding 2 can be read | C/SemTests `bool_two_ub` | none |
+| `c-relcmp-objects` | C/Mem | Mem.SameObj: pointers into different objects compare relationally | C/SemTests `relcmp_distinct_ub` | none |
+| `c-env-alloc-unshared` | C/Env | EnvOps.alloc: an object the environment allocates is not shared with it | C/SemTests `env_alloc_shared` | none |
+| `c-env-free-owner` | C/Env | EnvOps.free: the environment may free the units' objects | C/SemTests `env_free_unit_rejected` | none |
+| `c-contract-extret` | C/Step | Step.extRet: the pending call's contract does not restrict its return | C/SemTests `contract_rejects_ret` | none |
+| `c-callin-shared` | C/Step | CallInTarget: the environment may call functions not shared with it | C/SemTests `callIn_unshared_rejected` | none |
+| `c-callext-defined` | C/Step | CallStep.external: a call to a function another unit defines is an external call (linking does not make it internal) | C/SemTests `call_add_silent` | none |
+| `c-symof-linkage` | C/Program | symOf: every symbol is global, so two units' static objects are one | C/SemTests `resolve_static_distinct` | none |
+| `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
+| `c-subobject-offset` | C/Step | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
+
+With the milestone-3 branches together on `main`'s semantics (Kraken
+`b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh
+-j 4` on the whole list kills 126/126 mutants by their named tests (about
+230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
+in `CONT_WORDS` (identifiers that begin continuation lines of the new
+tests; none is a command).
+
+### PR 10 review 1, C semantics
+
+The fixes of the first review of the C semantics (PR 10, "Codex review of
+408934b") have their own block at the very end of the list, each killed
+by a definitions-only test in `VerifiedCC/C/SemTestsR1.lean` on its
+meaning: a `decide` evaluating to `false`, or a step or proof whose
+premise no longer holds. The span rules needed `stk` and `h` in
+`CONT_WORDS`. Two older tests (`unseq_write_read_ub`, `assign_clash_ub`)
+now prove their conflicts by `decide` rather than by spelling out the
+witness, so that `c-r1-conflict-settled` and `c-r1-writeclash-settled`,
+which change the shape of `Conflict` and `WriteClash`, reach their named
+tests. The hunks of `c-writeclash` and `c-callext-defined` follow the
+new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
+-j 4` on the whole list kills 150/150 mutants by their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r1-comma-settle` | C/Expr | Red.commaL: the comma's sequence point does not settle its first operand's accesses | C/SemTestsR1 `seq_point_settles` | none |
+| `c-r1-writeclash-settled` | C/Expr | WriteClash: a settled side effect clashes with the store (i = (i++, i) is undefined) | C/SemTestsR1 `assign_after_seq_ok` | none |
+| `c-r1-conflict-settled` | C/Expr | Conflict: a settled side effect in one operand does not conflict with an unsettled access in another ((i++, 0) + i is defined) | C/SemTestsR1 `seq_sibling_conflict_ub` | none |
+| `c-r1-call-settle` | C/Step | Step.retInternal: the call's sequence point does not settle its operands' accesses (i = f(i++) is undefined) | C/SemTestsR1 `call_return_settles` | none |
+| `c-r1-incdec-clash` | C/Expr | Red.incDec: the update is not checked against side effects in the operand (a[a[0]++]++ is defined) | C/SemTestsR1 `incdec_clash_ub` | none |
+| `c-r1-ptrincdec-clash` | C/Expr | Red.ptrIncDec: the update is not checked against side effects in the operand | C/SemTestsR1 `ptr_incdec_clash_ub` | none |
+| `c-r1-compat-quals` | C/Value | qtCompat: qualifiers are ignored (const int is compatible with int) | C/SemTestsR1 `compat_semantic` | none |
+| `c-r1-compat-written` | C/Value | qtCompat: the typedef name a type was written with takes part (int and I differ) | C/SemTestsR1 `compat_semantic` | none |
+| `c-r1-call-identical` | C/Step | CallStep.internal: the call's function type must be identical to the definition's (typedef spellings included), not compatible | C/SemTestsR1 `call_add_enters` | none |
+| `c-r1-call-frame` | C/Step | CallStep.internal: the callee runs without the caller's internal frame | C/SemTestsR1 `call_add_enters` | none |
+| `c-r1-unused-decl` | C/Program | unitSyms: unused declarations are symbols of the program (extern double unused; blocks linking) | C/SemTestsR1 `unused_decl_ignored` | none |
+| `c-r1-openinit-wf` | C/Step | openInit: the units need not link (Linked.WF) | C/SemTestsR1 `openInit_requires_WF` | none |
+| `c-r1-ext-type` | C/Step | CallStep.external: the call's type is not checked against the declarations of the environment's function | C/SemTestsR1 `ext_call_type_ub` | none |
+| `c-r1-ofabi-funptr` | C/Value | OfAbi.funPtr: a function pointer from the environment gets its provenance from the exposed objects only, so it never designates a function | C/SemTestsR1 `abi_fun_ptr_roundtrip` | none |
+| `c-r1-static-addr` | C/Program | InitAddrsOK: a static address may lie a word past the end of its object (&x + 2 for int x) | C/SemTestsR1 `static_addr_out_of_bounds_ub` | none |
+| `c-r1-ptradd-input` | C/Mem | Mem.PtrAdd: the operand need not be within its object, only the result | C/SemTestsR1 `ptradd_input_bound` | none |
+| `c-r1-ptradd-element` | C/Mem | Mem.PtrAdd: arithmetic is bounded by one element (the alignment stands for it), so a character view of a[0] cannot reach a[1] | C/SemTestsR1 `char_view_whole_array` | none |
+| `c-r1-conv-align` | C/Value | Conv.ptrToPtr: a conversion to a misaligned pointer is defined (only accesses check alignment) | C/SemTestsR1 `ptr_conv_misaligned_ub` | none |
+| `c-r1-fallthrough` | C/Step | Step.nullStop: falling off a non-void function returns an indeterminate value, so returning into the caller is undefined even if the value is discarded | C/SemTestsR1 `fallthrough_unused_ok` | none |
+| `c-r1-dangling-arg` | C/Step | CallStep.internal: a pointer to a dead object may be passed (only indeterminate values are checked) | C/SemTestsR1 `dangling_arg_ub` | none |
+| `c-r1-init-order` | C/Step | Step.initStore: initialisers are evaluated in layout order only | C/SemTestsR1 `init_any_order` | none |
+| `c-r1-env-static` | C/Program | InitMem: no block beyond the units' symbols, so the environment's own static storage cannot exist at startup | C/SemTestsR1 `env_static_startup` | none |
+| `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
+| `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |
+
+PR 10, second review, target side. `GuardFault` now admits a refused
+write only if no byte of its span is read-only, so the hunk of
+`x64-fault-kind` follows its new text. `scripts/mutation-check.sh -j 4` on
+the 61 blocks of `X64`, `TargetTests` and `Guard` kills 61/61.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-r2-guard-readonly` | X64 | `GuardFault`: a refused write touching read-only data counts as stack exhaustion when its first unmapped byte is in the guard | TargetTests `readOnly_write_not_guard` | none |
+
+### PR 10 review 2, C semantics
+
+The fixes of the second review of the C semantics (PR 10, round 2) have
+their own block at the very end of the list, each killed by a
+definitions-only test in `VerifiedCC/C/SemTestsR2.lean`. Three earlier
+hunks follow the new text: `c-callext-defined` (`CallStep.external` now
+checks `ExtCallOK`), `c-r1-openinit-wf` (`openInit` checks `StartupOK`)
+and `c-r1-ext-type`, which now drops the check of the declarations
+against the definition's type in `ExtCallOK` (the call is checked against
+that type, not against each declaration). `scripts/mutation-check.sh -j 4`
+on the whole list kills 171/171 mutants by their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r2-and-settle` | C/Expr | Red.logAndL: a short-circuited && does not settle its left operand's accesses (x = (x++ && 1) is undefined) | C/SemTestsR2 `and_short_circuit_settles` | none |
+| `c-r2-or-settle` | C/Expr | Red.logOrL: a short-circuited \|\| does not settle its left operand's accesses | C/SemTestsR2 `or_short_circuit_settles` | none |
+| `c-r2-compound-read` | C/Expr | Red.compound: the read of the left operand is not in the conflict check (x += (x = 3, 4) is defined) | C/SemTestsR2 `compound_read_conflict_ub` | none |
+| `c-r2-ptrcompound-read` | C/Expr | Red.ptrCompound: the read of the left operand is not in the conflict check | C/SemTestsR2 `ptr_compound_read_conflict_ub` | none |
+| `c-r2-callin-ub-event` | C/Step | Step.callInUB: a callback whose parameters cannot be placed is undefined before its event | C/SemTestsR2 `callIn_ub_has_event` | none |
+| `c-r2-static-typed` | C/Expr | InitExprsOK: the typed static initialisers are not evaluated, so (a + 3) - 2 for int a[2] is defined | C/SemTestsR2 `static_init_ops_ub` | none |
+| `c-r2-decay-check` | C/Expr | Red.arrayDecay: the designator is not checked, so the decay of *p for a null p is defined | C/SemTestsR2 `null_array_decay_ub` | none |
+| `c-r2-knr-entry` | C/Step | BindParams: a K&R parameter holds its promoted argument unconverted (_Bool b holds 2) | C/SemTestsR2 `knr_bool_entry` | none |
+| `c-r2-knr-proto` | C/Program | Linked.WF.knrProto: a prototype need not agree with a K&R definition's parameters | C/SemTestsR2 `knr_proto_unlinkable` | none |
+| `c-r2-ext-def-type` | C/Step | ExtCallOK: the call is checked against every declaration too, so a call compatible with the definition but not with a declaration is undefined | C/SemTestsR2 `ext_call_def_type_ok` | none |
+| `c-r2-callin-knr` | C/Step | CallInTarget: the environment may call only prototyped definitions, not K&R ones | C/SemTestsR2 `callIn_knr_ok` | none |
+| `c-r2-ptrtoint-placement` | C/Expr | RedUB.ptrToIntRange: a placement putting the address out of range is not undefined when another placement fits ((int)&x for an unrevealed x) | C/SemTestsR2 `ptrToInt_high_placement_ub` | none |
+| `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
+| `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
+| `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
+| `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
+| `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |
+
+### PR 10 review 3, C semantics
+
+The fixes of the third review of the C semantics (PR 10, round 3) have
+their own block at the very end of the list, each killed by a
+definitions-only test in `VerifiedCC/C/SemTestsR3.lean`. Six earlier
+hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
+(the contracts now see the trace, `allowed log ...`, `diverge log ...`),
+`c-r1-openinit-wf` (`openInit` is over a state and its trace),
+`c-r1-main-exit` (`CState.run` carries the trace), `c-r2-knr-entry`
+(parameters are allocated with `localKind`) and `c-r2-ext-def-type`
+(`ExtTypeOK` takes whether the definition is old-style). The `const`
+parameter test `const_param_readonly` guards the same definition as
+`c-r3-const-local`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r3-contract-log` | C/Step | ContractOK: the contracts do not see the trace before the call, so exit cannot see the handlers atexit registered | C/SemTestsR3 `exit_sees_atexit` | none |
+| `c-r3-open-log` | C/Step | openLTS: a step does not extend the trace the contracts see | C/SemTestsR3 `open_step_logs` | none |
+| `c-r3-closed-log` | C/Closed | CStep.step: a step of the closed program does not extend the trace the contracts see | C/SemTestsR3 `closed_step_logs` | none |
+| `c-r3-addr-bound` | C/Mem | Mem.addrBound: blocks may be placed anywhere below 2^64, so (long)&x may be undefined | C/SemTestsR3 `long_ptrToInt_defined` | none |
+| `c-r3-early-conflict` | C/Expr | KidsConflict: unsequenced conflicting accesses are undefined only when the node reduces, after the later calls | C/SemTestsR3 `conflict_before_calls_ub` | none |
+| `c-r3-env-step` | C/Step | Step.envStep: the environment cannot make operations while a call stays pending, so the output of a function that then diverges is lost | C/SemTestsR3 `output_then_diverge` | none |
+| `c-r3-env-step-bad` | C/Step | EnvViolation: an envStep the contract forbids is no violation | C/SemTestsR3 `envStep_contract_checked` | none |
+| `c-r3-ext-knr` | C/Step | ExtTypeOK: a call without a prototype to an old-style definition of the environment has no exceptions of 6.5.2.2p6 (f(1u) for int f(x) int x; is undefined) | C/SemTestsR3 `ext_knr_arg_exception` | none |
+| `c-r3-empty-oldstyle` | C/Program | Linked.WF.knrProto: an empty old-style definition int f() { ... } is not checked against prototypes | C/SemTestsR3 `empty_oldstyle_proto_unlinkable` | none |
+| `c-r3-incomplete-decay` | C/Expr | arrayExtent: an array of unknown length has extent 0, so a one-past designator decays | C/SemTestsR3 `one_past_incomplete_decay_ub` | none |
+| `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
+| `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
+| `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
+| `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |
+
+### PR 10 review 4, C semantics and linking
+
+The fixes of the fourth review (PR 10, round 4), and the requests of the
+bridge lanes (forbidden silent divergence, call-ins by address,
+environment allocations over the units' objects), have their own block at
+the very end of the list, each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsR4.lean` (or, for linking, `Target/LinkTests.lean`).
+Four earlier hunks follow the new text: `c-callin-shared` (`CallInTarget`
+identifies the callee by its address), `c-r1-ext-type` (the declarations
+are checked in `ExtDefOK`), `c-r1-conv-align` (a conversion from `void *`
+is not checked) and `c-r2-ext-def-type` (`ExtCallOK` also asks
+`ExtDefAgrees`); `exit_contract_no_idle` now shows that the only silent
+step during `exit` is the violation `envIdleBad`, and a few earlier tests
+take the mutated premise either way (`first | ... | trivial`) so that
+the new mutants are rejected by their own test, not before it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r4-env-ptr-init` | C/Program | EnvBytes: a foreign static initialiser holds only integer bytes, so int (*p)(void) = f; in a foreign unit gives no callable pointer | C/SemTestsR4 `foreign_fnptr_bytes` | none |
+| `c-r4-fn-ints` | C/Mem | Decode.fnInts: integer bytes read as a function pointer find objects only (as IntToPtr), so a callback the environment stored cannot be called | C/SemTestsR4 `env_callback_bytes` | none |
+| `c-r4-fn-chunk` | C/Value | chunkOf: a function pointer is accessed with the object-pointer chunk | C/SemTestsR4 `env_callback_bytes` | none |
+| `c-r4-ext-def-agree` | C/Step | ExtDefAgrees: each call picks a fresh definition, so f() and f(1) both complete | C/SemTestsR4 `ext_def_fixed` | none |
+| `c-r4-ext-def-bind` | C/Step | CallStep.external: the definition a call found is not recorded for later calls | C/SemTestsR4 `ext_call_binds` | none |
+| `c-r4-pre-log` | C/Step | CallStep.external: the precondition does not see the trace, so a second exit is defined | C/SemTestsR4 `second_call_pre_ub` | none |
+| `c-r4-mainret-pre` | C/Closed | CStep.mainRet: returning from main calls exit without checking its precondition | C/SemTestsR4 `main_ret_pre_checked` | none |
+| `c-r4-mainret-ub` | C/Closed | CStep.mainRetUB: a failed precondition of the implicit exit is not undefined | C/SemTestsR4 `main_ret_pre_ub` | none |
+| `c-r4-conflict-red` | C/Step | Step.exprStep: redexes still step in a conflicting expression | C/SemTestsR4 `conflict_only_ub` | none |
+| `c-r4-conflict-call` | C/Step | Step.call: calls are still made in a conflicting expression, so a later exit ends normally | C/SemTestsR4 `conflict_only_ub` | none |
+| `c-r4-char-alias` | C/Expr | Touch.Same: a byte access to a scalar is another object, so (x = 1) + (*(unsigned char *)&x = 2) is defined | C/SemTestsR4 `char_alias_conflicts` | none |
+| `c-r4-char-alias-span` | C/Expr | Touch.Same: any two accesses to one block are to one scalar, so distinct array elements conflict | C/SemTestsR4 `elements_independent` | none |
+| `c-r4-tentative-const` | C/Program | InitBlock.objUnit: writability from GlobalVar.readOnly, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
+| `c-r4-extern-const` | C/Program | InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable | C/SemTestsR4 `extern_const_readonly` | none |
+| `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
+| `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
+| `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
+| `c-r4-idle-bad` | C/Step | Step.envIdleBad: silent divergence the contract forbids is no contract violation | C/SemTestsR4 `idle_forbidden_envBad` | none |
+| `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
+| `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
+| `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |

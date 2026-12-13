@@ -30,6 +30,7 @@ lifting (`docs/TARGET-SEMANTICS.md`, milestone 2/3) must account for.
 ## Step and effects
 - `Executable.step e s ret : Effects` (`X64/Semantics.lean:1002`).
 - `Effects`: `done`, `unimplemented`, `gp_unaligned`, `divide_error`,
+  `invalid_opcode` and `halt` (from Kraken `b20d114`),
   `unaligned_sp` (AArch64 only), `nonmem_load/store`, `undefined` (a
   nondeterministic choice of a `NondetSupportingType`), and
   `require_read/write/exec_access span ok` hooks (`Effects.lean:21`).

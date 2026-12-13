@@ -10,10 +10,14 @@
   is set up (`docs/BENCHMARKS.md`, *Nightly runs*). The human waived the
   parity recheck of the performance thresholds (ledger decision 5).
 
-Milestone 2 (the memory-bridge spike) is proved end to end down to Kraken
-x86-64 (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`) and is in
-review in PR #6, which waits for the human (it adds the draft
-`docs/TARGET-SEMANTICS.md` and the definitions it describes).
+- 2 (the memory-bridge spike): proved end to end down to Kraken x86-64
+  (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`, `spike_no_stuck`,
+  `tiny_spike_correct`); PR #6, merged at `2374811`.
+
+Milestone 3 (the first slice) is in progress: the dependencies, the
+first-slice intake, linked programs, the draft C semantics and the proof
+hygiene checks are in (below); code generation for C and its proof are
+not.
 
 ## Available
 
@@ -22,8 +26,28 @@ review in PR #6, which waits for the human (it adds the draft
   arguments in order, response files, `--version`, `-dumpmachine`, …).
   It compiles the hand-built two-translation-unit fixture
   and the two integration-gate fixtures (`--fixture=two-unit/a`, `frontend-gate/a`, `asm-gate/a`, …, sources in `tests/fixtures/`) through an unverified
-  placeholder backend that prints GAS text; `.c` input is rejected until
-  `lean-c-frontend` is available.
+  placeholder backend that prints GAS text. `.c` input is elaborated by
+  `lean-c-frontend` and checked against the first slice; `-fsyntax-only`
+  reports acceptance or the precise rejections, and code generation for C
+  is not there yet.
+- *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
+  first-slice predicate `InSlice1` over `LeanCFrontend.Ast.Program`
+  (`check` lists every reason a unit is outside the slice).
+- *(milestone 3, in progress)* Linked programs (`VerifiedCC/Target/Link.lean`,
+  `docs/design/LINKING.md`): static linking of our units with foreign
+  pieces, read-only data in the image (`Image.readOnly`,
+  `Loaded.readOnly`), the linked-image check `VerifiedCC/Target/LinkCheck.lean`,
+  and the spike theorems restated for the image of a one-unit linked
+  program (`VerifiedCC/Spike/LinkedSingle.lean`, `compile_correct_single`,
+  `spike_correct_single`).
+- *(milestone 3, draft for review)* The C source semantics of the first
+  slice over `LeanCFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
+  definitions and tests only; no theorem uses it yet.
+- *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
+  on the main theorems (`scripts/check-axioms.sh`, list in
+  `scripts/main-theorems.txt`), independent kernel checks
+  (`scripts/kernel-check.sh`) and golden statement dependencies
+  (`scripts/statement-deps.sh`, `tests/statement-deps/`).
 - *(pending)* The integration gates of `lean-c-frontend` and
   `lean-x86-64-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or
@@ -50,15 +74,17 @@ review in PR #6, which waits for the human (it adds the draft
 - Kraken: scalar SSE instructions (`addsd`, `mulsd`, `divsd`, GPR/XMM
   moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-x86-64-asm`
   milestone 3 (kim-em/lean-x86-64-asm#6), for floating point at the target
-  (the floats slice). The
-  branch itself is pinned and in use (commit `75260379`).
+  (the floats slice). Kraken is pinned at `b20d1148` (its `integration`
+  branch, which contains the `bump/v4.37.0-rc2` commit `75260379`), the
+  commit `lean-x86-64-asm` pins.
 - `lean-x86-float`: the C (Annex F) view of binary64 operations, in
   particular which NaN results `0.0 / 0.0` and NaN operands permit, and an
   evaluation function for constant folding (kim-em/lean-x86-float#6). Until
   then the spike's NaN-bits item uses a toy float model (`nanFM`) and is
   blocked on checking the folded NaN against the C view.
-- `lean-c-frontend`: elaborated AST and `WellTyped` (its milestones 5 and
-  6), for milestone 3.
+- `lean-c-frontend`: `WellTyped` and its checker (its milestones 5 and 6),
+  and its elaborator on `main`, for milestone 3. Until then this repository
+  pins its `m4-expr` branch (`d66eb89e`), at the human's request.
 - `lean-x86-64-asm`: frames and calls (its milestone 5,
   kim-em/lean-x86-64-asm#5), for milestone 3. Its milestones 3 and 4
   (instructions and encoding, program structure, code and link models) are

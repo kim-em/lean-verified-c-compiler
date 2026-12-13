@@ -1,0 +1,174 @@
+# Proof hygiene
+
+PLAN.md (*Testing*, item 11) asks for four proof-hygiene checks on the main
+theorems. All of them read the list of main theorems from
+`scripts/main-theorems.txt` (one `MODULE NAME` per line, parsed by
+`scripts/main-theorems.sh`), so adding a theorem there brings it under
+every check. Until milestone 3 states the refinement and totality theorems
+in `Main/Correctness.lean`, the list holds the spike's end-to-end theorems
+`spike_correct`, `spike_no_stuck` and `tiny_spike_correct`
+(`VerifiedCC/Spike/EndToEnd.lean`). Each check has a self-test that shows
+it can fail. Times are on the development machine, after `lake build`.
+
+| Check | Script | Runs | Time |
+|---|---|---|---|
+| Axioms | `scripts/check-axioms.sh` | CI, nightly | about 20 s |
+| Independent kernels | `scripts/kernel-check.sh` | nightly (`kernel` job) | about 2 min, 2.5 min with `--paranoid` |
+| Statement dependencies | `scripts/statement-deps.sh` | CI, nightly | about 30 s |
+| Native primitives | `docs/TRUST.md`, section 1 | review | not yet needed |
+
+## Axioms
+
+`scripts/CheckAxioms.lean` imports the theorems' modules and runs Lean's
+`collectAxioms` on each: only `propext`, `Classical.choice` and
+`Quot.sound` are allowed, so `sorryAx` and `Lean.ofReduceBool`
+(`native_decide`) are refused. The self-test uses a probe module with a
+standard-axiom theorem, a theorem using a declared axiom, a `native_decide`
+theorem and a missing name. `scripts/audit.sh` checks the same over every
+tracked module, and nanoda (below) refuses any other axiom in the exported
+closure, independently of Lean's `collectAxioms`.
+
+## Independent kernels
+
+`scripts/kernel-check.sh`:
+
+1. exports the declaration closure of the main theorems with the
+   toolchain's `leanexport` (`leanexport MODULES -- NAMES`, NDJSON format
+   3.1.0). The closure is every declaration the theorems mention,
+   transitively: definitions, inductive types with their constructors and
+   recursors, axioms, the theorems used in the proofs and the statements
+   themselves (about 14,500 declarations, 134 MB, 8 s);
+2. checks the export with
+   - **nanoda** (`nanoda_bin`, a kernel written in Rust, with the Nat and
+     String extensions), configured to permit only the three standard
+     axioms with a hard error on any other, and to pretty-print each main
+     theorem back from the export; the script requires each to be printed
+     and the "no errors" line (about 8 s);
+   - **lean4lean** (`lean4lean --import`, a kernel written in Lean,
+     independent of the C++ kernel) (about 60 s);
+   - **Lean's own kernel**, replaying the export into a fresh environment
+     (`leanchecker --from-export`) (about 27 s), and with `--paranoid` also
+     `leanchecker-paranoid` (about 40 s);
+3. self-tests on a probe module: each kernel accepts a good theorem
+   (`12345678901 + 1 = 12345678902 := rfl`) and rejects the same export
+   with the statement's literal changed to `12345678903` (with `--paranoid`
+   the paranoid checker too, so the nightly run shows that it rejects a
+   bad export; PR 10's third review); nanoda rejects a
+   theorem proved by a declared axiom, and the script notices a theorem
+   missing from the export.
+
+All the tools ship with the pinned toolchain; their upstream commits are
+in `docs/TOOLCHAIN.md`, *Proof checkers*. The script checks the nanoda
+version and the export format, and stops if they change. Nothing is
+fetched, so there is no `tests/MANIFEST` record. The check runs nightly
+because of its cost; it can run in `ci.yml` too if that becomes
+worthwhile.
+
+What it establishes: every one of the kernels accepts the exported
+closure, so the main theorems hold unless every kernel is unsound, or the
+export misrepresents the environment (`leanexport` is trusted;
+`docs/TRUST.md`, section 1).
+
+`lake check --paranoid` runs the same tools, but builds and exports the
+whole project inside a `bwrap` sandbox meant for untrusted code. The code
+here is the repository's own, the export of the default targets is far
+larger than the theorems' closure, and `bwrap` is not on every runner, so
+the script invokes the tools directly, with the configuration Lake uses.
+
+## Statement dependencies
+
+PLAN.md (*The correctness theorems*) requires a CI script that lists the
+constants the statements depend on and fails if the set changes.
+`scripts/StatementDeps.lean` (run by `lake env lean --run`, so no Lake
+target) computes, for each main theorem, the closure of its *type* under:
+
+- a definition or opaque constant: the constants of its type and body;
+- an inductive type: its type, its constructors and its mutual block; a
+  constructor or recursor: its type and its inductive type;
+- an axiom or `Quot` primitive: its type.
+
+The list starts with the theorem itself, `NAME statement FINGERPRINT
+MODULE`, fingerprinting its universe parameters and type only, never its
+proof: a statement change over the same constants (an added hypothesis
+identical to the conclusion, say) changes it (PR 10, second review).
+Other theorems are not followed or listed: by proof irrelevance no proof changes
+what a statement means, so the list is stable under proof refactoring.
+Each constant is listed as `NAME KIND FINGERPRINT MODULE`, sorted by name.
+The fingerprint is the SHA-256 digest (64 hex digits; SHA-256 written in
+Lean in `scripts/StatementDeps.lean`, checked against the FIPS 180-2
+examples by `--selftest`, which the script runs) of a canonical structural
+encoding of the constant: its kind, universe parameters, type and body,
+and for inductives and constructors their mutual block, constructor list
+and arities. Expressions are encoded with constants by name and universe
+levels, binder types and binder info, de Bruijn indices, literals in full
+and projections, in post-order with references to equal subterms already
+encoded, so the encoding is linear in the size of the term's DAG and a
+decoder could rebuild the term from it. A changed definition body is
+therefore a change even when the names stay the same. Until PR 10's third
+review the fingerprint was Lean's `hash Expr`, a cached 32-bit hash: on
+the pinned toolchain the definitions `116525` and `190205` (with theorems
+`probeK = 116525` and `probeK = 190205`) gave byte-for-byte identical
+listings; the self-test now checks that they differ. Binder names and
+metadata are not encoded (sharing is decided by `Expr.equal`, which does
+compare binder names, so a renamed binder may change a fingerprint: a
+false alarm, on the safe side). Proofs inside
+definition bodies (termination arguments, subtype witnesses) do, so such a
+change is reported too: a false alarm, on the safe side.
+
+### Elided bodies
+
+The statements of `spike_correct` and `spike_no_stuck` mention the code
+generator only in the hypothesis `compile (...) globalAddr = .ok out`: they
+hold of whatever it computes. Following its body would make every
+code-generator change a statement change. So
+`tests/statement-deps/elided.txt` names, per theorem (`THEOREM CONSTANT`
+lines), constants listed with kind `elided`, by name and type fingerprint
+only, whose bodies are not followed; for these two theorems,
+`Codegen.compile`. The types they mention (`Prog`, `Output`, ...) are
+still followed. An elided constant may occur only in the statement itself:
+if any listed definition uses it, its body matters and the listing fails
+(self-tested). So `tiny_spike_correct` elides nothing: its statement is
+about `CodegenProof.tinyOut`, the code `compile` produces for `tinyProg`,
+and its list includes the whole code generator. The elision list is part
+of what the reviewer reviews: eliding a semantic definition would hide
+it. Whether `compile ... = .ok out` can hold is the totality theorem's
+concern (and, for the spike, `tiny_spike_correct`'s).
+
+`ConstProp.transfProg` is *not* elided, although it is a compiler pass:
+`spike_correct` also uses it outside the success hypothesis, in
+`Bridge.InitRel (ConstProp.transfProg fm P) ...`, where its body matters
+(the relation reads the transformed program's globals). So a change to
+constant propagation is, for now, a statement change. Milestone 3's
+statements should use the compiler only inside the success hypothesis,
+and then elide its entry point alone.
+
+### The golden files
+
+The lists are committed as `tests/statement-deps/<NAME>.txt` (the
+statement and 2,664, 2,664 and 2,829 constants, from Lean core, `Std`, Kraken and this
+repository's semantics).
+`scripts/statement-deps.sh` recomputes them and fails on any difference,
+printing the changed lines and the reason a change needs human review
+(PLAN.md, *Ground rules*, "Changes that wait for the human"): update the
+documentation of the trusted base to match, run
+`scripts/statement-deps.sh --update`, commit the golden files with the
+change, and label the PR `needs-human-review`. `--update` writes each
+golden file at its exact path and fails if that path is a directory (PR
+10's third review: `cp` into it used to succeed) or a symlink, or if the
+golden directory itself is a symlink (PR 10's fourth review: `cp -T`
+followed the link and wrote outside the golden directory). A toolchain or Kraken bump
+that changes a definition in the closure fails the check too, which is
+intended: the reviewer sees exactly which trusted definitions changed.
+The self-test runs the listing on probe modules and checks that a changed
+semantic definition, a new dependency, an added hypothesis over the
+same constants, a changed literal whose 32-bit hash collides and a
+changed binder info are reported, that a changed
+proof and a changed elided body are not, and that an elided constant used
+by a listed definition is refused.
+
+## Native primitives
+
+The fourth item, the inventory of native primitives reachable from the
+compiler executable, is not needed yet: the executable does not run the
+verified code generator (`docs/TRUST.md`, section 1). It is added when it
+does, in milestone 3.

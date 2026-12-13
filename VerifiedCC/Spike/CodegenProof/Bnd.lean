@@ -496,7 +496,7 @@ theorem bnd_scope (hS : Setup P L I prog exts eret) {c : Ctx} {k : Flat.FCont} {
   refine ⟨3, fun d ctl hD => ?_⟩
   have hrsp := hD.rsp
   have hstk : I.stackLo ≤ (d.regs.get64 .rsp).toNat := hrsp ▸ hA.lo
-  have h0 : prog[j]? = some (.instr (.regular .W64 .W64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat sz)))))) :=
+  have h0 : prog[j]? = some (.instr (.regular .W64 .W64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat sz)))) false)) :=
     hgrow.get (i := 0) rfl
   refine Reach1.trans (n := 1) (m := 2) (Q := fun t => ∃ d₁ : MachineData, t = ⟨d₁, prog.toExecutable.addrOf (j + 2)⟩ ∧
       I.stackLo + sz ≤ (d.regs.get64 .rsp).toNat ∧
@@ -1411,7 +1411,7 @@ structure CallCode (c : Ctx) (x : Var) (tgt : String) (args : List Expr) (j j' j
   hfit : ArgsFit c 0 args
   hpre : At prog j (ca ++ argLoads c args.length ++ padSub c)
   hjc : jc = j + (ca ++ argLoads c args.length ++ padSub c).length
-  hcall : prog[jc]? = some (i64 (w := .W64) (.call (relTo tgt)))
+  hcall : prog[jc]? = some (i64 (w := .W64) (.call (relTo tgt) false))
   hpost : At prog (jc + 1) (padAdd c ++ cx)
   hj' : j' = jc + 1 + (padAdd c ++ cx).length
 

@@ -75,7 +75,7 @@ theorem runs_label {I : Image} {prog : Program} [l : WellFormedLayout prog] {ctl
 
 theorem tiny_good : Good tinyImage tinyCode := by
   obtain ⟨_, hS⟩ := setup_of_compile (l := tinyLayout) (L := tinyFlat) tiny_ok (I := tinyImage) rfl tiny_ext
-    tiny_exp rfl ⟨tiny_code.1, tiny_code.2, by decide⟩ tiny_guard (by decide) (fun _ => rfl) rfl rfl
+    tiny_exp rfl ⟨tiny_code.1, tiny_code.2, by decide⟩ tiny_guard (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-- The address of `envRet`, which the environment pushes as the return
@@ -263,7 +263,7 @@ theorem ext_good : Good extImage extCode := by
   have hsize : Kraken.Program.size extOut.code ≤ 0x1000 := by decide +kernel
   obtain ⟨_, hS⟩ := setup_of_compile (l := extLayout) (L := extFlat) ext_ok (I := extImage) rfl hext hexp rfl
     ⟨by rw [hstart]; simp only [extImage]; omega, by rw [hstart]; simp only [extImage]; omega, by decide⟩
-    (by simp only [extImage, guardSize]; omega) (by decide) (fun _ => rfl) rfl rfl
+    (by simp only [extImage, guardSize]; omega) (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 def extRet : Int64 := extCode.toExecutable.addrOf 17
@@ -335,7 +335,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     decide +kernel
   have hk4 : extCode[4]? = some (i64 (.mov (.mem (Ad .rsp 8)) (.reg (.low .rax .W64)))) := by decide +kernel
   have hk5 : extCode[5]? = some (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
-  have hk6 : extCode[6]? = some (i64 (w := .W64) (.call (relTo "g"))) := by decide +kernel
+  have hk6 : extCode[6]? = some (i64 (w := .W64) (.call (relTo "g") false)) := by decide +kernel
   have hk7 : extCode[7]? = some (i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
   have hk8 : extCode[8]? = some (i64 (.mov (.mem (Ad .rsp 8)) (.reg (.low .rax .W64)))) := by decide +kernel
   have hk9 : extCode[9]? = some (i64 (.mov (.reg (.low .rax .W64)) (.mem (Ad .rsp 8)))) := by decide +kernel
@@ -357,7 +357,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     refine runs_instr hG hk8 rfl ?_
     obtain ⟨old, hold⟩ := (h7.2.1 ▸ hm).some 0x1FFF0 8 (by omega) (by omega)
     have hA : (d7.regs.get64 .rsp).toNat + 8 = 0x1FFF0 := by rw [hr7]; rfl
-    refine wp_store8 (hG.perm hk8) (by rw [hA]; exact hold) ?_
+    refine wp_store8 hG.ro (hG.perm hk8) (by rw [hA]; exact hold) ?_
     simp only [WpF]
     -- load `x`
     refine runs_instr hG hk9 rfl ?_
@@ -411,7 +411,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     refine runs_instr hG hk4 rfl ?_
     have hA : ((d1.regs.set64 .rax 0).get64 .rsp).toNat + 8 = 0x1FFF0 := by rw [hr1]; rfl
     obtain ⟨old, hold⟩ := hm1.some 0x1FFF0 8 (by omega) (by omega)
-    refine wp_store8 (hG.perm hk4) (by rw [hA]; exact hold) ?_
+    refine wp_store8 hG.ro (hG.perm hk4) (by rw [hA]; exact hold) ?_
     simp only [WpF]
     -- sub rsp, 8
     refine runs_instr hG hk5 rfl ?_
@@ -424,7 +424,7 @@ theorem ext_runs : ∃ s', Star (X64.lts extImage) (.wait tinyState [])
     refine runs_instr hG hk6 rfl ?_
     have hsp5 : (d5.regs.get64 .rsp - 8).toNat = 0x1FFD8 := by rw [hr5]; rfl
     obtain ⟨old5, hold5⟩ := hm5.some 0x1FFD8 8 (by omega) (by omega)
-    refine wp_call (hG.perm hk6) (by rw [hsp5]; exact hold5) ?_
+    refine wp_call hG.ro (hG.perm hk6) (by rw [hsp5]; exact hold5) ?_
     simp only [WpF, label!_at hg]
     -- at the stub of `g`: call out, and the environment returns 42
     rw [hsp5]
@@ -517,14 +517,14 @@ def AI.enc : AI → Directive
   | .movzxReg R S => i64 (.movzx (w' := .W8) (.reg (.low R .W64)) (.reg (.low S .W8)))
   | .test => i64 (.test (.reg Reg.rax) (.reg Reg.rax))
   | .jcc cc l => i64 (w := .W64) (.jcc cc l)
-  | .jmp l => i64 (w := .W64) (.jmp (relTo l))
-  | .call l => i64 (w := .W64) (.call (relTo l))
+  | .jmp l => i64 (w := .W64) (.jmp (relTo l) false)
+  | .call l => i64 (w := .W64) (.call (relTo l) false)
   | .ret => i64 (w := .W64) .ret
 
 /-- A guess at the form of a directive; `astep` checks it against `AI.enc`,
 so the guess need not be right. -/
 def AI.decode : Directive → Option AI
-  | .instr (.regular .W64 .W64 op) =>
+  | .instr (.regular .W64 .W64 op _) =>
     match op with
     | .mov (.reg (.low R _)) (.imm (.int64 v)) => some (.movImm R v.toBitVec)
     | .mov (.reg (.low R _)) (.regOrMem (.reg (.low S _))) => some (.movReg R S)
@@ -546,11 +546,11 @@ def AI.decode : Directive → Option AI
     | .cmp _ _ => some .cmp
     | .test _ _ => some .test
     | .jcc cc l => some (.jcc cc l)
-    | .jmp (.rel (.sub (.label l) _)) => some (.jmp l)
-    | .call (.rel (.sub (.label l) _)) => some (.call l)
+    | .jmp (.rel (.sub (.label l) _)) false => some (.jmp l)
+    | .call (.rel (.sub (.label l) _)) false => some (.call l)
     | .ret => some .ret
     | _ => none
-  | .instr (.regular .W64 .W8 op) =>
+  | .instr (.regular .W64 .W8 op _) =>
     match op with
     | .cmp _ _ => some .probe
     | .setcc cc _ => some (.setcc cc)
@@ -889,7 +889,7 @@ theorem aexec_sound (hG : Good I prog) {a a' : AM} {ai : AI} (hk : prog[a.k]? = 
       obtain ⟨hs, hA⟩ := hcond
       simp only [Option.some.injEq] at h; subst h
       obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hs
-      refine runs_instr hG hk rfl (wp_store8 (old := old) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
+      refine runs_instr hG hk rfl (wp_store8 (old := old) hG.ro (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
       simp only [WpF]
       refine fin_of hc hrun ⟨hd.regs, ?_, hd.df, hd.zf, hd.cf⟩
       rw [hd.regs]; exact byte_store_eq hd.mem hA
@@ -906,7 +906,7 @@ theorem aexec_sound (hG : Good I prog) {a a' : AM} {ai : AI} (hk : prog[a.k]? = 
       obtain ⟨hs, hA⟩ := hcond
       simp only [Option.some.injEq] at h; subst h
       obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hs
-      refine runs_instr hG hk rfl (wp_store1 (old := old) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
+      refine runs_instr hG hk rfl (wp_store1 (old := old) hG.ro (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
       simp only [WpF]
       refine fin_of hc hrun ⟨hd.regs, ?_, hd.df, hd.zf, hd.cf⟩
       rw [hd.regs]; exact byte_store_eq hd.mem hA
@@ -1002,7 +1002,7 @@ theorem aexec_sound (hG : Good I prog) {a a' : AM} {ai : AI} (hk : prog[a.k]? = 
       obtain ⟨hs, hA⟩ := hcond
       obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hs
-      refine runs_instr hG hk rfl (wp_call (old := old) (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
+      refine runs_instr hG hk rfl (wp_call (old := old) hG.ro (hG.perm hk) (by rw [hd.mem, hd.regs]; exact hold) ?_)
       simp only [WpF]
       rw [label!_at (findLabel_sound hj)]
       refine fin_of hc hrun ⟨by simp [hd.regs], ?_, hd.df, hd.zf, hd.cf⟩

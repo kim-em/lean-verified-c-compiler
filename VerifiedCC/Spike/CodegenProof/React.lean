@@ -134,11 +134,11 @@ theorem react_cycle (ctl : List Ctl) (x : XState) (hx : ReactHead ctl x) :
   have hk7 : reactCode[7]? = some (i64 (.test (.reg Reg.rax) (.reg Reg.rax))) := by decide +kernel
   have hk8 : reactCode[8]? = some (i64 (w := .W64) (.jcc .z ".Lvcc1")) := by decide +kernel
   have hk9 : reactCode[9]? = some (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by decide +kernel
-  have hk10 : reactCode[10]? = some (i64 (w := .W64) (.call (relTo "f"))) := by decide +kernel
+  have hk10 : reactCode[10]? = some (i64 (w := .W64) (.call (relTo "f") false)) := by decide +kernel
   have hk11 : reactCode[11]? = some (i64 (.add (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat 8))))) := by
     decide +kernel
   have hk12 : reactCode[12]? = some (i64 (.mov (.mem (Ad .rsp 8)) (.reg (.low .rax .W64)))) := by decide +kernel
-  have hk13 : reactCode[13]? = some (i64 (w := .W64) (.jmp (relTo ".Lvcc0"))) := by decide +kernel
+  have hk13 : reactCode[13]? = some (i64 (w := .W64) (.jmp (relTo ".Lvcc0") false)) := by decide +kernel
   have hf : reactCode[18]? = some (.label "f") := by decide +kernel
   letI := reactCode.toExecutable.labels
   rw [show reactCode.toExecutable.addrOf 5 = reactCode.toExecutable.addrOf 6 from (label_pc hk5).symm]
@@ -155,7 +155,7 @@ theorem react_cycle (ctl : List Ctl) (x : XState) (hx : ReactHead ctl x) :
     refine runs_instr hG hk12 rfl ?_
     obtain ⟨old, hold⟩ := (h11.2.1 ▸ hm).some 0x1FFF0 8 (by omega) (by omega)
     have hA : (d11.regs.get64 .rsp).toNat + 8 = 0x1FFF0 := by rw [hr11]; rfl
-    refine wp_store8 (hG.perm hk12) (by rw [hA]; exact hold) ?_
+    refine wp_store8 hG.ro (hG.perm hk12) (by rw [hA]; exact hold) ?_
     simp only [WpF]
     -- jmp top
     refine runs_instr hG hk13 rfl ?_
@@ -194,7 +194,7 @@ theorem react_cycle (ctl : List Ctl) (x : XState) (hx : ReactHead ctl x) :
   refine runs_instr hG hk10 rfl ?_
   have hsp9 : (d9.regs.get64 .rsp - 8).toNat = 0x1FFD8 := by rw [hr9]; rfl
   obtain ⟨old9, hold9⟩ := hm9.some 0x1FFD8 8 (by omega) (by omega)
-  refine wp_call (hG.perm hk10) (by rw [hsp9]; exact hold9) ?_
+  refine wp_call hG.ro (hG.perm hk10) (by rw [hsp9]; exact hold9) ?_
   simp only [WpF, label!_at hf]
   -- at the stub of `f`: call out, and the environment returns 0
   rw [hsp9]
@@ -290,7 +290,7 @@ theorem react_machine : Behaves (X64.lts reactImage) (.wait tinyState []) (.reac
     refine runs_instr hG hk4 rfl ?_
     have hA : ((d1.regs.set64 .rax 0).get64 .rsp).toNat + 8 = 0x1FFF0 := by rw [hr1]; rfl
     obtain ⟨old, hold⟩ := hm1.some 0x1FFF0 8 (by omega) (by omega)
-    refine wp_store8 (hG.perm hk4) (by rw [hA]; exact hold) ?_
+    refine wp_store8 hG.ro (hG.perm hk4) (by rw [hA]; exact hold) ?_
     simp only [WpF]
     refine ⟨_, .refl _, _, rfl, by dsimp only; rw [hr1]; decide, by rw [h1.2.2]; rfl, ?_⟩
     rw [hA]; exact hm1.store _ _ (by omega) (by omega)
@@ -338,7 +338,8 @@ theorem react_loaded : Loaded reactImage tinyState := by
   refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega),
     Or.inl (by decide), by decide, fix_boundary (fixOut_ok react_compiles) (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile (fixOut_ok react_compiles) rfl,
-    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩⟩
+    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩,
+    fun _ h => by cases h⟩
   all_goals simp only [reactImage, fixImage] at *
   · omega
   · omega
@@ -372,7 +373,7 @@ theorem react_spike_correct (fm : FloatModel) :
   have hs : reactLayout.start.toBitVec.toNat = 0x1000 := by decide
   exact EndToEnd.spike_correct (l := reactLayout) fm hc reactImage rfl (fun _ => rfl)
     (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [reactImage, fixImage]; omega)
-    (by simp only [reactImage, fixImage, guardSize]; omega)
+    (by simp only [reactImage, fixImage, guardSize]; omega) rfl
     _ rfl rfl rfl tinyState react_loaded _ (fun _ => rfl) _ _ _ (react_initRel fm)
 
 end VerifiedCC.Spike.CodegenProof

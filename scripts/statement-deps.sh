@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Statement-dependency stability check (PLAN.md, *The correctness theorems*;
+# *Testing*, item 11; docs/design/HYGIENE.md). For each main theorem in
+# scripts/main-theorems.txt, list the constants its statement depends on
+# (scripts/StatementDeps.lean) and compare with the committed golden file
+# tests/statement-deps/<NAME>.txt. Then self-test that the check notices a
+# changed definition and ignores a changed proof.
+#
+# Usage: scripts/statement-deps.sh            check (exit 1 on any change)
+#        scripts/statement-deps.sh --update   rewrite the golden files
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+golden=tests/statement-deps
+elide="$golden/elided.txt"
+update=0
+case "${1-}" in
+  "") ;;
+  --update) update=1 ;;
+  *) echo "usage: scripts/statement-deps.sh [--update]" >&2; exit 2 ;;
+esac
+. scripts/main-theorems.sh
+[ "${#mt_names[@]}" -gt 0 ] || { echo "statement-deps: scripts/main-theorems.txt lists no theorem" >&2; exit 2; }
+scratch=$(mktemp -d)
+probe=VerifiedCC/StatementDepsProbe.lean
+cleanup() {
+  rm -rf "$scratch"; rm -f "$probe"
+  rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
+}
+trap cleanup EXIT
+lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
+  || { echo "statement-deps: listing failed" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: SHA-256 self-test" >&2; exit 2; }
+
+status=0
+if [ $update -eq 1 ]; then
+  # Any failure to write or remove a golden file fails the update.
+  mkdir -p "$golden" || { echo "statement-deps: cannot create $golden" >&2; exit 2; }
+  [ -L "$golden" ] && { echo "statement-deps: $golden is a symlink, not the golden directory" >&2; exit 2; }
+  for n in "${mt_names[@]}"; do
+    # The destination is an exact file path: `cp` into a directory there
+    # would succeed by writing inside it (PR 10's third review).
+    # A symlink would be followed by `cp`, writing outside the golden
+    # directory and leaving the checked-in entry unchanged (PR 10's fourth
+    # review).
+    if [ -L "$golden/$n.txt" ]; then
+      echo "FAIL statement-deps: $golden/$n.txt is a symlink, not a golden file" >&2; status=1; continue
+    fi
+    if [ -d "$golden/$n.txt" ]; then
+      echo "FAIL statement-deps: $golden/$n.txt is a directory, not a golden file" >&2; status=1; continue
+    fi
+    cp -T -- "$scratch/now/$n.txt" "$golden/$n.txt" && [ -f "$golden/$n.txt" ] && [ ! -L "$golden/$n.txt" ] \
+      || { echo "FAIL statement-deps: could not write $golden/$n.txt" >&2; status=1; }
+  done
+  # Golden files of theorems no longer listed.
+  for f in "$golden"/*.txt; do
+    b=$(basename "$f" .txt); [ "$b" = elided ] && continue
+    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" && continue
+    if rm -f "$f" && [ ! -e "$f" ]; then echo "removed $f"
+    else echo "FAIL statement-deps: could not remove $f" >&2; status=1; fi
+  done
+  if [ $status -eq 0 ]; then
+    echo "statement-deps: golden files rewritten; review the diff (git diff $golden)."
+  else
+    echo "statement-deps: the golden files were NOT fully rewritten; fix the errors above and rerun --update." >&2
+    exit 1
+  fi
+else
+  for n in "${mt_names[@]}"; do
+    g="$golden/$n.txt"
+    if [ ! -r "$g" ]; then
+      echo "FAIL statement-deps: no golden file $g"; status=1
+    elif cmp -s "$g" "$scratch/now/$n.txt"; then
+      echo "PASS statement-deps: $n (statement and $(( $(grep -vc '^#' "$g") - 1 )) constants unchanged)"
+    else
+      echo "FAIL statement-deps: the constants the statement of $n depends on changed:"
+      diff -U0 "$g" "$scratch/now/$n.txt" | grep '^[-+][^-+]' | head -40 | sed 's/^/    /'
+      status=1
+    fi
+  done
+  for f in "$golden"/*.txt; do
+    b=$(basename "$f" .txt); [ "$b" = elided ] && continue
+    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" || { echo "FAIL statement-deps: $f names no listed main theorem"; status=1; }
+  done
+  if [ $status -ne 0 ]; then
+    cat <<'MSG'
+
+  The definitions a main theorem's statement depends on are its meaning, and
+  are part of the trusted base (PLAN.md, *Ground rules*, "Changes that wait for
+  the human"; docs/TRUST.md). A change here needs human review: update
+  docs/C-SEMANTICS.md / docs/TARGET-SEMANTICS.md / docs/TRUST.md to match, run
+  `scripts/statement-deps.sh --update`, commit the golden files with the change,
+  and label the PR `needs-human-review`. Lines are NAME KIND FINGERPRINT MODULE
+  ('-' was, '+' is now); a changed fingerprint is a changed type or body.
+MSG
+  fi
+fi
+
+# --- Self-test: the check sees a changed definition, a changed type, a
+#     new dependency, a changed statement over the same constants, a changed
+#     literal and a changed binder info, and ignores a changed proof and an
+#     elided body.
+st() { # description, expect (same|differs), source A, source B
+  local a b
+  for v in A B; do
+    if [ $v = A ]; then printf '%s\n' "$3" > "$probe"; else printf '%s\n' "$4" > "$probe"; fi
+    lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe '$1' $v did not build"; status=1; return; }
+    printf 'probeThm probeCompile\n' > "$scratch/elide"
+    lake env lean --run scripts/StatementDeps.lean "$scratch/$v" VerifiedCC.StatementDepsProbe \
+      --elide="$scratch/elide" probeThm >/dev/null || { echo "FAIL statement-deps selftest: '$1' $v listing failed"; status=1; return; }
+  done
+  if cmp -s "$scratch/A/probeThm.txt" "$scratch/B/probeThm.txt"; then r=same; else r=differs; fi
+  [ $r = "$2" ] && echo "PASS statement-deps selftest: $1 ($r)" || { echo "FAIL statement-deps selftest: $1 (expected $2, got $r)"; status=1; }
+}
+base='def probeCompile (n : Nat) : Nat := n + 1
+def probeSem (n : Nat) : Prop := n > 0'
+st "changed semantic definition" differs \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "${base/n > 0/n ≥ 0}"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.zero_le _'
+st "changed proof" same \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := by unfold probeSem probeCompile; omega'
+st "changed elided (compiler) body" same \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "${base/n + 1/1 + n}"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := by unfold probeSem probeCompile; omega'
+st "new dependency of the statement" differs \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "$base"$'\n''def probeOther (n : Nat) : Nat := n'$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile (probeOther n)) := Nat.succ_pos n'
+st "added redundant hypothesis (same constants)" differs \
+  "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
+  "$base"$'\n''theorem probeThm (n : Nat) (_h : probeSem (probeCompile n)) : probeSem (probeCompile n) := Nat.succ_pos n'
+# Two literals whose 32-bit `hash Expr` collides on the pinned toolchain gave
+# identical listings before the SHA-256 fingerprints (PR 10's third review).
+st "changed Nat literal (32-bit hash collision)" differs \
+  "$base"$'\n''def probeK : Nat := 116525'$'\n''theorem probeThm : probeK = 116525 := rfl' \
+  "$base"$'\n''def probeK : Nat := 190205'$'\n''theorem probeThm : probeK = 190205 := rfl'
+st "changed binder info only" differs \
+  "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
+  "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'
+# An elided body used by a listed definition matters, so the listing refuses.
+printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem (n : Nat) : Prop := probeCompile n > 0' \
+  'theorem probeThm (n : Nat) : probeSem n := Nat.succ_pos n' > "$probe"
+if ! lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1; then
+  echo "FAIL statement-deps selftest: elision probe did not build"; status=1
+elif ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/C" VerifiedCC.StatementDepsProbe \
+    --elide="$scratch/elide" probeThm 2>&1) && grep -q "elided constant probeCompile is used by probeSem" <<<"$out"; then
+  echo "PASS statement-deps selftest: elided body used by a semantic definition is refused"
+else echo "FAIL statement-deps selftest: elided body used by a semantic definition was accepted"; status=1; fi
+exit $status

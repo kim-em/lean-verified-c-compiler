@@ -46,7 +46,7 @@ theorem fetch_at {I : Image} {prog : Program} [l : WellFormedLayout prog] (hexe 
     fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
   rcases List.mem_append.mp (hpre ▸ hc) with hc' | hc'
   · obtain ⟨m, d, hm, rfl, hmz⟩ := Kraken.Program.mem_of_zeroSizePrefix hpre hzpre hc'
-    exact fun s p next jmp => @inert_of_size_zero _ _ I.exe.labels _ _ hm hmz s p next jmp
+    exact fun s p next jmp => @inert_of_size_zero _ _ I.exe.labels I.exe.resolver _ _ hm hmz s p next jmp
   · rw [List.mem_singleton] at hc'; subst hc'; exact absurd rfl (hni i)
 
 /-- The image is the laid-out program; every instruction lies inside the
@@ -57,6 +57,9 @@ structure Good (I : Image) (prog : Program) [l : WellFormedLayout prog] : Prop w
   exec : ∀ k, k < prog.length →
     I.canExec ⟨prog.toExecutable.addrOf k, prog.toExecutable.addrOf k + .ofNat (l.size k)⟩
   plain : ∀ k i, prog[k]? = some (.instr i) → ¬ Intercepted I (prog.toExecutable.addrOf k)
+  /-- The spike's images have no read-only data (milestone 3's
+  `Image.readOnly`). -/
+  ro : I.readOnly = []
 
 /-- `code` sits in `prog` from index `j`. -/
 def At (prog : Program) (j : Nat) (code : List Directive) : Prop :=

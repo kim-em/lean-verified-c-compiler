@@ -637,13 +637,13 @@ theorem compile_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Op
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = Codegen.envRet)
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi)
-    (hguard : I.guardLo + guardSize ≤ I.stackLo)
+    (hguard : I.guardLo + guardSize ≤ I.stackLo) (hro : I.readOnly = [])
     (L : Flat.Layout) (hov : L.overhead = out.frame) (hsl : L.stackLo = I.stackLo)
     (hga : L.globalAddr = globalAddr)
     (s₀ : MachineState) (hload : Loaded I s₀) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a) :
     Refines (X64.lts I) (.wait s₀ []) (Flat.lts fm P L) (.wait [] f₀ I.top) := by
   obtain ⟨eret, hS⟩ := setup_of_compile hc hexe hext hexp henv ⟨hcode.1, hcode.2, hload.codeHi⟩ hguard hload.top
-    (fun f => by rw [hov]) hsl hga
+    (fun f => by rw [hov]) hsl hga hro
   exact refines_of_setup hS hmem ⟨hload.stack, hload.guard, hload.last⟩
 
 /-! ### The hypotheses are satisfiable -/
@@ -715,8 +715,9 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
       ⟨by rw [tinyLayout_start]; simp only [tinyImage]; omega, by
         have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
         rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩,
-    extent_of_compile (l := tinyLayout) rfl tiny_code, labels_of_compile (l := tinyLayout) tiny_ok rfl,
-    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩⟩
+    extent_of_compile (l := tinyLayout) rfl tiny_code (by simp only [tinyImage]; omega), labels_of_compile (l := tinyLayout) tiny_ok rfl,
+    ⟨by decide, by decide, fun a h => hnone a (by omega)⟩,
+    fun _ h => by cases h⟩
   all_goals simp only [tinyImage] at *
   · omega
   · omega
@@ -731,7 +732,7 @@ theorem tiny_guard : tinyImage.guardLo + guardSize ≤ tinyImage.stackLo := by
 theorem tiny_correct (fm : FloatModel) :
     Refines (X64.lts tinyImage) (.wait tinyState []) (Flat.lts fm tinyProg tinyFlat)
       (.wait [] (byte tinyState.data.dmem) tinyImage.top) :=
-  compile_correct (l := tinyLayout) fm tiny_ok tinyImage rfl tiny_ext tiny_exp rfl tiny_code tiny_guard tinyFlat
+  compile_correct (l := tinyLayout) fm tiny_ok tinyImage rfl tiny_ext tiny_exp rfl tiny_code tiny_guard rfl tinyFlat
     rfl rfl rfl tinyState tiny_loaded _ (fun _ => rfl)
 
 end VerifiedCC.Spike.CodegenProof
