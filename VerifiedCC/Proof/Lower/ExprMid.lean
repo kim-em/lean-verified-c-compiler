@@ -1,0 +1,68 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.StepParts
+import VerifiedCC.Proof.Lower.MidStep
+import VerifiedCC.Proof.Lower.ExprDone
+
+/-!
+# The target's steps from a combined redex between its load and store
+
+`midStep`: from a state whose expression match is `MidM` (a combined
+redex between its lowered load and store), the target's step is the next
+instruction of the redex's stage (`MidH.step`). A `set` or `ptrAdd`
+keeps C where it is, and the match is `MidM` again, at a smaller index.
+The `store` is C's combined step (`C.Red`, in the context of the redex),
+and the match is `FullM` again, with the memories equal but for
+`extDefs`. An instruction with no step makes the redex undefined, so C
+silently goes wrong.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
+
+/-- **The target's step from a combined redex between its load and
+store.** -/
+theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hi : meas S K ≤ i) (hstk : StkR (exprMatch us) ps us stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : Inv ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
+    (hmid : MidM us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
+  obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
+  obtain ⟨i₀, rest, rfl, hic⟩ := hH.head
+  obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
+  have hw : MInv m := hinv.sinv.1.1
+  have hpos : ObjPos m := hinv.pos m rfl
+  have hstep := MidH.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
+  have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
+  have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
+  have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]
+  cases hst with
+  | instr hs =>
+    rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
+    · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
+      refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
+        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc
+      rw [hcfg2]; exact hfull
+    · subst hr
+      have hmr := hctx _ mC' (.val v fp) [] (.val hv hrb hle) hag
+      rcases (RStep.ctx hK (RStep.red hred)).plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
+        hp | hb
+      · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
+        refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
+          (Nat.le_refl _) hstk hdc
+        rw [hcfg2]; exact hfull
+      · exact .inl (.inl hb)
+    · exact .inl (.inl (silentBad_of_redWrong hK .refl hwr))
+  | instrUB _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (hstep.2 hn)))
+  | call hc => cases hc <;> simp [Cfg.isCall] at hic
+  | callUB hc => rw [hic] at hc; cases hc
+
+end VerifiedCC.Proof.Lower

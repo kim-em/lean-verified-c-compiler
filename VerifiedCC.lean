@@ -143,6 +143,8 @@ import VerifiedCC.Proof.Lower.ExprExt
 import VerifiedCC.Proof.Lower.ExprDecomp
 import VerifiedCC.Proof.Lower.ExprOwn
 import VerifiedCC.Proof.Lower.ExprDone
+import VerifiedCC.Proof.Lower.MidStep
+import VerifiedCC.Proof.Lower.ExprMid
 import VerifiedCC.Proof.Lower.ExprStuck
 import VerifiedCC.Proof.Lower.ExprDoneCond
 import VerifiedCC.Proof.Lower.ExprIte
