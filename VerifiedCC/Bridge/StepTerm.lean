@@ -33,7 +33,7 @@ variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
 
 /-- The invariant at a running flat state, unfolded. -/
 theorem inv_run {ta : TA} {fa : FAct} {body : List Inst} {term : Term} {fstk : List FFrame} {f : FMem}
-    {s : Cfg.State} (hI : Inv gs E FL m₀ ta (.run fa body term fstk f) s) :
+    {s : Cfg.State} {log : List Event} (hI : Inv gs E FL m₀ ta (.run fa body term fstk f) s log) :
     ∃ a stk m, s = .run body term a stk m ∧ MemInv ta m f ∧ SymRel gs FL ta m ∧ ActRel FL ta m a fa ∧
       StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (runReserved fa fstk) := by
   obtain ⟨-, hr, -⟩ := hI
@@ -66,13 +66,13 @@ theorem edge_spec {fa : FAct} {e : Edge} {fa' : FAct} {blk : Cfg.Block} (h : fa.
 /-- The source takes the edge the flat machine takes, unless an argument
 does not evaluate, and the invariant holds of the targets. -/
 theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act}
-    {stk : List Cfg.Frame} {m : Mem} {e : Edge} {blk : Cfg.Block}
-    (hI : Inv gs E FL m₀ ta (.run fa [] term fstk f) (.run [] term a stk m))
+    {stk : List Cfg.Frame} {m : Mem} {e : Edge} {blk : Cfg.Block} {log : List Event}
+    (hI : Inv gs E FL m₀ ta (.run fa [] term fstk f) (.run [] term a stk m) log)
     (he : fa.edge FL e = some (fa', blk)) :
     evalList instrSem (a.ctx gs) a.temps e.args = none ∨
-      ∃ a', Take instrSem gs a e blk a' ∧ ((∃ tr, Star (Cfg.lts gs E) (.wait [] m₀) tr
-        (.run blk.body blk.term a' stk m)) → Inv gs E FL m₀ ta (.run fa' blk.body blk.term fstk f)
-          (.run blk.body blk.term a' stk m)) := by
+      ∃ a', Take instrSem gs a e blk a' ∧ ∀ lg, ((∃ tr, Star (Cfg.lts gs E) (.wait [] m₀, []) tr
+        (.run blk.body blk.term a' stk m, lg)) → Inv gs E FL m₀ ta (.run fa' blk.body blk.term fstk f)
+          (.run blk.body blk.term a' stk m) lg) := by
   obtain ⟨a₀, stk₀, m₀', hs, hM, hsr, ha, hst, hfi⟩ := inv_run hI
   cases hs
   obtain ⟨xs, temps, hl, hxs, hset, rfl⟩ := edge_spec he
@@ -88,7 +88,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     obtain ⟨hlen, hρ⟩ := setAll_rel blk.params hr ha.temps hset
     have hblk : a.fn.block e.target = some blk := by
       show a.fn.blocks.lookup e.target = some blk; rw [← ha.fn]; exact hl
-    refine ⟨_, ⟨hblk, vs, hev, hlen, rfl⟩, fun hreach => ?_⟩
+    refine ⟨_, ⟨hblk, vs, hev, hlen, rfl⟩, fun lg hreach => ?_⟩
     obtain ⟨-, -, hgeo, hown, hfn, hcode, hmap, hheap⟩ := hI
     exact {
       reach := hreach
@@ -103,16 +103,16 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
 /-- The edges of the running block's terminator go to blocks of the
 function, with arguments of the parameters' types. -/
 theorem edgeOk_of {ta : TA} {fa : FAct} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act}
-    {stk : List Cfg.Frame} {m : Mem} (hok : ProgOk gs)
-    (hI : Inv gs E FL m₀ ta (.run fa [] term fstk f) (.run [] term a stk m)) {e : Edge} (he : e ∈ term.edges) :
+    {stk : List Cfg.Frame} {m : Mem} {log : List Event} (hok : ProgOk gs)
+    (hI : Inv gs E FL m₀ ta (.run fa [] term fstk f) (.run [] term a stk m) log) {e : Edge} (he : e ∈ term.edges) :
     EdgeOk a.fn e := by
   obtain ⟨⟨hu, l, blk, hmem, -, rfl⟩, -⟩ := hI.code
   exact (funcOk_of hok hu).edges l blk hmem e he
 
 /-- If the source evaluates an edge's arguments, the flat machine takes it. -/
 theorem edge_some {ta : TA} {fa : FAct} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act}
-    {stk : List Cfg.Frame} {m : Mem} (hok : ProgOk gs)
-    (hI : Inv gs E FL m₀ ta (.run fa [] term fstk f) (.run [] term a stk m)) {e : Edge} (he : e ∈ term.edges)
+    {stk : List Cfg.Frame} {m : Mem} {log : List Event} (hok : ProgOk gs)
+    (hI : Inv gs E FL m₀ ta (.run fa [] term fstk f) (.run [] term a stk m) log) {e : Edge} (he : e ∈ term.edges)
     {vs : List Val} (hev : evalList instrSem (a.ctx gs) a.temps e.args = some vs) :
     ∃ fa' blk, fa.edge FL e = some (fa', blk) := by
   obtain ⟨a₀, stk₀, m₀', hs, hM, hsr, ha, hst, hfi⟩ := inv_run hI
@@ -146,35 +146,35 @@ theorem truth_rel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVe
   | void => simp [C.truth] at ht
 
 theorem jump_sim (hok : ProgOk gs) {ta : TA} {fa : FAct} {e : Edge} {fstk : List FFrame} {f : FMem}
-    {s : Cfg.State} {l : Option Event} {t' : FState}
-    (hI : Inv gs E FL m₀ ta (.run fa [] (.jump e) fstk f) s) (hst : FStep gs FL (.run fa [] (.jump e) fstk f) l t') :
-    StepGoal gs E FL m₀ s l t' := by
+    {s : Cfg.State} {log : List Event} {l : Option Event} {t' : FState}
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.jump e) fstk f) s log) (hst : FStep gs FL (.run fa [] (.jump e) fstk f) l t') :
+    StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨a, stk, m, rfl, -⟩ := inv_run hI
   cases hst with
   | jump he =>
     rcases take_sim hI he with hn | ⟨a', htake, hinv⟩
-    · exact .inl (silentBad_one (Step.edgeUB (R := instrSem) hn) trivial)
-    · have hs : (Cfg.lts gs E).step (.run [] (.jump e) a stk m) none _ := Step.jump (R := instrSem) htake
-      exact .inr ⟨_, .inr (.inr ⟨ta, hinv (reach_step hI.reach hs)⟩), plus_one hs⟩
+    · exact .inl (silentBad_one (cstep (Step.edgeUB (R := instrSem) hn)) trivial)
+    · have hs : Step instrSem gs E log (.run [] (.jump e) a stk m) none _ := Step.jump (R := instrSem) htake
+      exact .inr ⟨_, .inr (.inr ⟨ta, hinv _ (reach_step hI.reach hs)⟩), plus1 hs⟩
   | jumpWrong he =>
     cases hev : evalList instrSem (a.ctx gs) a.temps e.args with
-    | none => exact .inl (silentBad_one (Step.edgeUB (R := instrSem) hev) trivial)
+    | none => exact .inl (silentBad_one (cstep (Step.edgeUB (R := instrSem) hev)) trivial)
     | some vs =>
       obtain ⟨fa', blk, h⟩ := edge_some hok hI (by simp [Term.edges]) hev
       rw [he] at h; cases h
 
 theorem branch_sim (hok : ProgOk gs) {ta : TA} {fa : FAct} {w : Bits} {sg : Bool} {c : Expr (.int w sg)}
     {et ef : Edge} {fstk : List FFrame} {f : FMem}
-    {s : Cfg.State} {l : Option Event} {t' : FState}
-    (hI : Inv gs E FL m₀ ta (.run fa [] (.branch c et ef) fstk f) s)
+    {s : Cfg.State} {log : List Event} {l : Option Event} {t' : FState}
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.branch c et ef) fstk f) s log)
     (hst : FStep gs FL (.run fa [] (.branch c et ef) fstk f) l t') :
-    StepGoal gs E FL m₀ s l t' := by
+    StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, -⟩ := inv_run hI
   have hub : (∀ v, (instrSem.eval (a.ctx gs) a.temps c) = some v → C.truth m v = none) →
-      SilentBad (Cfg.lts gs E) (.run [] (.branch c et ef) a stk m) :=
-    fun h => silentBad_one (Step.branchUB (R := instrSem) h) trivial
+      SilentBad (Cfg.lts gs E) (.run [] (.branch c et ef) a stk m, log) :=
+    fun h => silentBad_one (cstep (Step.branchUB (R := instrSem) h)) trivial
   -- The source's condition, if it has a truth value, is the flat one's.
-  have key : ∀ x, fa.eval FL c = some x → SilentBad (Cfg.lts gs E) (.run [] (.branch c et ef) a stk m) ∨
+  have key : ∀ x, fa.eval FL c = some x → SilentBad (Cfg.lts gs E) (.run [] (.branch c et ef) a stk m, log) ∨
       ∃ v b, instrSem.eval (a.ctx gs) a.temps c = some v ∧ C.truth m v = some b ∧ b = decide (x ≠ 0) := by
     intro x hx
     cases hv : instrSem.eval (a.ctx gs) a.temps c with
@@ -195,10 +195,10 @@ theorem branch_sim (hok : ProgOk gs) {ta : TA} {fa : FAct} {w : Bits} {sg : Bool
     · exact .inl hb
     · rw [← hif x b hbx] at he
       rcases take_sim hI he with hn | ⟨a', htake, hinv⟩
-      · exact .inl (silentBad_one (Step.branchEdgeUB (R := instrSem) hv htr hn) trivial)
-      · have hs : (Cfg.lts gs E).step (.run [] (.branch c et ef) a stk m) none _ :=
+      · exact .inl (silentBad_one (cstep (Step.branchEdgeUB (R := instrSem) hv htr hn)) trivial)
+      · have hs : Step instrSem gs E log (.run [] (.branch c et ef) a stk m) none _ :=
           Step.branch (R := instrSem) hv htr htake
-        exact .inr ⟨_, .inr (.inr ⟨ta, hinv (reach_step hI.reach hs)⟩), plus_one hs⟩
+        exact .inr ⟨_, .inr (.inr ⟨ta, hinv _ (reach_step hI.reach hs)⟩), plus1 hs⟩
   | branchWrong hw =>
     rcases hw with hn | ⟨x, hx, he⟩
     · refine .inl (hub fun v hv => ?_)
@@ -209,7 +209,7 @@ theorem branch_sim (hok : ProgOk gs) {ta : TA} {fa : FAct} {w : Bits} {sg : Bool
       · exact .inl hb
       · rw [← hif x b hbx] at he
         cases hev : evalList instrSem (a.ctx gs) a.temps (if b then et else ef).args with
-        | none => exact .inl (silentBad_one (Step.branchEdgeUB (R := instrSem) hv htr hev) trivial)
+        | none => exact .inl (silentBad_one (cstep (Step.branchEdgeUB (R := instrSem) hv htr hev)) trivial)
         | some vs =>
           obtain ⟨fa', blk, h⟩ := edge_some hok hI (e := if b then et else ef)
             (by cases b <;> simp [Term.edges]) hev
@@ -225,8 +225,8 @@ checks the callee's signature against the call's, and `CallTyped` the
 destination against the call's result type), but `Inv` does not record
 it. -/
 def RetDstTyped (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr r a dst body term a' stk m, Star (Cfg.lts gs E) (.wait [] m₀) tr
-    (.run [] (.ret r) a (.internal dst body term a' :: stk) m) → ∀ x, dst = some x → some x.1 = a.fn.sig.ret
+  ∀ tr r a dst body term a' stk m log, Star (Cfg.lts gs E) (.wait [] m₀, []) tr
+    (.run [] (.ret r) a (.internal dst body term a' :: stk) m, log) → ∀ x, dst = some x → some x.1 = a.fn.sig.ret
 
 /-- The source's return value and the flat one. -/
 theorem ret_rel {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (ha : ActRel FL ta m a fa) (hsr : SymRel gs FL ta m)
@@ -341,23 +341,23 @@ theorem tRel_void {ta : TA} {m : Mem} (t : Sty) (x : BitVec t.width) : TRel ta m
 /-- A return into a caller of the units, given how the source's value and
 the flat one are related. -/
 theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {dst : Option ATemp}
-    {rest : List Inst} {term : Term} {fstk : List FFrame} {f f' : FMem} {s : Cfg.State} {res : Option FVal}
-    {temps : FTemps} (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) (.internal c dst rest term :: fstk) f) s)
+    {rest : List Inst} {term : Term} {fstk : List FFrame} {f f' : FMem} {s : Cfg.State} {log : List Event} {res : Option FVal}
+    {temps : FTemps} (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) (.internal c dst rest term :: fstk) f) s log)
     (hfm : FrameMem fa.sp fa.base f f') (hset : setDst c.temps dst res = some temps)
     (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
       res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
-    StepGoal gs E FL m₀ s none (.run { c with temps, heap := fa.heap } rest term fstk f') := by
+    StepGoal gs E FL m₀ s log none (.run { c with temps, heap := fa.heap } rest term fstk f') := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
-  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m) :=
-    fun h => silentBad_one (Step.retUB (R := instrSem) h) trivial
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
+    fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
   cases hsk with
   | @internal _ _ _ a' _ stk' _ hac hsk' =>
     cases hv : retVal instrSem gs a r with
     | none => exact .inl (bad hv)
     | some val =>
       by_cases hind : val.Indet
-      · exact .inl (silentBad_one (Step.retIndetUB (R := instrSem) hv hind) trivial)
-      · have hs : (Cfg.lts gs E).step (.run [] (.ret r) a (.internal dst rest term a' :: stk') m) none
+      · exact .inl (silentBad_one (cstep (Step.retIndetUB (R := instrSem) hv hind)) trivial)
+      · have hs : Step instrSem gs E log (.run [] (.ret r) a (.internal dst rest term a' :: stk') m) none
             (.run rest term (a'.setDst dst val) stk' (m.freeAll a.live)) := Step.retInternal (R := instrSem) hv hind
         obtain ⟨hgf, hgn⟩ := hI.geo
         obtain ⟨hM', hsr', hsk₁, hfi', hown', hfn', -⟩ :=
@@ -372,7 +372,8 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
             · exact .inr ⟨t, y, h, hr.ext hext⟩
           obtain ⟨hu, hfnq, hl⟩ := setDst_fields a' dst val
           obtain ⟨hgc, hgn'⟩ := hgn
-          refine .inr ⟨_, .inr (.inr ⟨ta, {
+          refine .inr ⟨_, ?_, plus1 hs⟩
+          exact .inr (.inr ⟨ta, {
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', actRel_setDst hac' hset hres _, hsk'', hfi'⟩
             geo := ⟨⟨hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
@@ -382,20 +383,20 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
               obtain ⟨-, hc, hc'⟩ := hI.code
               exact ⟨by rw [hu, hfnq]; exact hc, hc'⟩
             mapped := StackMapped.frameMem hI.mapped hfm
-            heap := heapInv_freeAll hI.heap a.live }⟩), plus_one hs⟩
+            heap := heapInv_freeAll hI.heap a.live }⟩)
 
 /-- A return to the environment, given how the source's value and the
 flat one are related. -/
 theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame} {f f' : FMem}
-    {s : Cfg.State} {res : Option FVal}
-    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s) (hni : NotInternal fstk)
+    {s : Cfg.State} {log : List Event} {res : Option FVal}
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s log) (hni : NotInternal fstk)
     (hty : res.map (·.1) = fa.fn.sig.ret) (hfm : FrameMem fa.sp fa.base f f')
     (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
       res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
-    StepGoal gs E FL m₀ s (some (.retOut (res.map FVal.abi))) (.wait fstk f' fa.callerSp fa.heap) := by
+    StepGoal gs E FL m₀ s log (some (.retOut (res.map FVal.abi))) (.wait fstk f' fa.callerSp fa.heap) := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
-  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m) :=
-    fun h => silentBad_one (Step.retUB (R := instrSem) h) trivial
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
+    fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
   have hni' : ∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk' := by
     intro dst body term a' stk' he
     subst he
@@ -417,10 +418,11 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
       obtain ⟨m₃, hexp, hM₃, hg₃⟩ := MemInv.exposeClosure_exists [val] hM₂
       have hk₃ := Keeps.ofGrow hg₃
       have he₃ := hg₃.memExt ta
-      have hs : (Cfg.lts gs E).step (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi)))
+      have hs : Step instrSem gs E log (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi)))
           (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi))) m₃) :=
         Step.retOut (R := instrSem) hni' hv hab₁ hexp
-      refine .inr ⟨_, .inr (.inr ⟨ta, {
+      refine .inr ⟨_, ?_, plus1 hs⟩
+      exact .inr (.inr ⟨ta, {
         reach := reach_step hI.reach hs
         rel := ⟨hM₃, hsr₂.ext he₃, StackRel.recordEv (hsk₂.keeps he₃ hk₃) _, hfi₂.keeps hk₃⟩
         geo := ⟨hgf.hi, hgn⟩
@@ -429,16 +431,16 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
         fn := FunInv.keeps hfn₂ hk₃
         code := StkCode.recordEv hI.code.2 _
         mapped := StackMapped.frameMem hI.mapped hfm
-        heap := (heapInv_freeAll (hI.heap.keeps hk₁) a.live).keeps hk₃ }⟩), plus_one hs⟩
-    · exact .inl (silentBad_one (Step.retOutUB (R := instrSem) hni' hv hex) trivial)
+        heap := (heapInv_freeAll (hI.heap.keeps hk₁) a.live).keeps hk₃ }⟩)
+    · exact .inl (silentBad_one (cstep (Step.retOutUB (R := instrSem) hni' hv hex)) trivial)
 
 theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}
-    {r : Option AExpr} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {l : Option Event} {t' : FState}
-    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s) (hst : FStep gs FL (.run fa [] (.ret r) fstk f) l t') :
-    StepGoal gs E FL m₀ s l t' := by
+    {r : Option AExpr} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {log : List Event} {l : Option Event} {t' : FState}
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s log) (hst : FStep gs FL (.run fa [] (.ret r) fstk f) l t') :
+    StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
-  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m) :=
-    fun h => silentBad_one (Step.retUB (R := instrSem) h) trivial
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
+    fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
   have hvoid : ∀ (t : Sty) (x : BitVec t.width) a₁ stk₁ m₁, Cfg.State.run [] (.ret none) a stk m = .run [] (.ret none) a₁ stk₁ m₁ →
       ∀ val, retVal instrSem gs a₁ none = some val →
         (some (⟨t, x⟩ : FVal)) = none ∨ ∃ t' y, (some (⟨t, x⟩ : FVal)) = some ⟨t', y⟩ ∧ TRel ta m₁ t' val y := by
@@ -477,7 +479,7 @@ theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : 
         cases hsk with
         | @internal _ _ _ a' _ stk'' _ _ _ =>
           obtain ⟨tr, htr⟩ := hI.reach
-          exact hdt _ _ _ _ _ _ _ _ _ htr x hx
+          exact hdt _ _ _ _ _ _ _ _ _ _ htr x hx
       cases r with
       | none =>
         cases hret : a.fn.sig.ret with
@@ -525,7 +527,7 @@ theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : 
 /-- **Terminators**: the simulation of the flat machine's jumps, branches
 and returns, given `RetDstTyped` (proved in `Bridge/RetTyped.lean`). -/
 theorem termSim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) : TermSim gs E FL m₀ := by
-  intro ta fa term fstk f s l t' hI hst
+  intro ta fa term fstk f s log l t' hI hst
   cases term with
   | jump e => exact jump_sim hok hI hst
   | branch c et ef => exact branch_sim hok hI hst

@@ -77,6 +77,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ symsOf gs
   /-- No block is an allocation of the environment yet. -/
   notHeap : ∀ b blk, m₀.blocks b = some blk → blk.owner ≠ .envHeap
+  /-- A writable object is writable in the flat machine (a writable object
+  of the units). -/
+  writableW : ∀ b blk a, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
+    blk.isWritable = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)

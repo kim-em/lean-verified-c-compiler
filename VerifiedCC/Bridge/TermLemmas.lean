@@ -30,11 +30,6 @@ theorem plus_one {σ ε : Type} {L : LTS σ ε} {s s' : σ} {l : Option ε} (h :
 theorem silentBad_one {σ ε : Type} {L : LTS σ ε} {s s' : σ} (h : L.step s none s') (hb : L.ub s') : SilentBad L s :=
   ⟨s', Star.single (l := none) h, .inl hb⟩
 
-theorem reach_step {gs : List Cfg.Unit} {E : EnvSpec} {m₀ : Mem} {s s' : Cfg.State} {l : Option Event}
-    (h : ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀) tr s) (hs : (Cfg.lts gs E).step s l s') :
-    ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀) tr s' := by
-  obtain ⟨tr, h⟩ := h; exact ⟨_, h.trans (Star.single hs)⟩
-
 /-! ### Functions of the units -/
 
 theorem mem_funcsOf {gs : List Cfg.Unit} {u : Nat} {fn : Func} (h : (u, fn) ∈ funcsOf gs) :

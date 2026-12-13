@@ -26,8 +26,8 @@ def x0 : Temp .cint := ⟨0⟩
 
 /-- `x0 := 1` steps by the shared rules (`InstrStep.set`, `Expr.eval`). -/
 theorem lts_set_step (E : EnvSpec) (m : Mem) :
-    ∃ a', (lts [] E).step (.run [.op (.set x0 (.const (s := true) (w := .b32) 1))] (.ret none) act0 [] m) none
-      (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 1 :=
-  ⟨_, .op rfl (InstrStep.set rfl), by simp [Temps.set]; rfl⟩
+    ∃ a', (lts [] E).step (.run [.op (.set x0 (.const (s := true) (w := .b32) 1))] (.ret none) act0 [] m, [])
+      none (.run [] (.ret none) a' [] m, []) ∧ a'.temps ⟨_, x0⟩ = .int 1 :=
+  ⟨_, ⟨.op rfl (InstrStep.set rfl), rfl⟩, by simp [Temps.set]; rfl⟩
 
 end VerifiedCC.IR.Cfg.LtsTests

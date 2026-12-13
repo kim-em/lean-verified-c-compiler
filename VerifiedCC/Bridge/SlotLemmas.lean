@@ -598,7 +598,7 @@ theorem Clear.alloc {ta : TA} {m : Mem} {lo hi x n al : Nat} {kind : BlockKind} 
 multiple of its alignment, not wrapping, mapped. -/
 def SlotPlace (fn : Func) (fl : FrameLayout) (base : Nat) (f : FMem) (s : SlotId) (d : SlotDecl) (o : Nat) : Prop :=
   fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧ 0 < d.size ∧ (base - o) % d.align = 0 ∧ 0 < base - o ∧
-    base - o + d.size < 2 ^ 64 ∧ ∀ i, i < d.size → (f (base - o + i)).isSome
+    base - o + d.size ≤ Mem.addrBound ∧ ∀ i, i < d.size → (f (base - o + i)).isSome
 
 /-- The block `alloc` creates for a slot. -/
 def SlotBlock (d : SlotDecl) (blk : C.Block) : Prop :=

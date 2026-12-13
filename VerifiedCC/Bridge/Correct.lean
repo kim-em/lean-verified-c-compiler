@@ -30,26 +30,40 @@ variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
 
 /-- The simulation relation. -/
 def Rel (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) (_ : Nat) (t : FState)
-    (s : Cfg.State) : Prop :=
-  SilentBad (Cfg.lts gs E) s ∨ t = .fault ∨ ∃ ta, Inv gs E FL m₀ ta t s
+    (c : Cfg.State × List Event) : Prop :=
+  SilentBad (Cfg.lts gs E) c ∨ t = .fault ∨ ∃ ta, Inv gs E FL m₀ ta t c.1 c.2
 
 /-- What a flat step from related states must be matched by. -/
 def StepGoal (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) (s : Cfg.State)
-    (l : Option Event) (t' : FState) : Prop :=
-  SilentBad (Cfg.lts gs E) s ∨ ∃ s', Rel gs E FL m₀ 0 t' s' ∧ Plus (Cfg.lts gs E) s l.toList s'
+    (log : List Event) (l : Option Event) (t' : FState) : Prop :=
+  SilentBad (Cfg.lts gs E) (s, log) ∨ ∃ c', Rel gs E FL m₀ 0 t' c' ∧ Plus (Cfg.lts gs E) (s, log) l.toList c'
+
+/-- A source step, with the trace. -/
+theorem cstep {log : List Event} {s s' : Cfg.State} {l : Option Event} (h : Step instrSem gs E log s l s') :
+    (Cfg.lts gs E).step (s, log) l (s', log ++ l.toList) := ⟨h, rfl⟩
+
+theorem plus1 {log : List Event} {s s' : Cfg.State} {l : Option Event} (h : Step instrSem gs E log s l s') :
+    Plus (Cfg.lts gs E) (s, log) l.toList (s', log ++ l.toList) := by
+  simpa using Plus.step (L := Cfg.lts gs E) (cstep h) (Star.refl _)
+
+theorem reach_step {log : List Event} {s s' : Cfg.State} {l : Option Event}
+    (h : ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀, []) tr (s, log)) (hs : Step instrSem gs E log s l s') :
+    ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀, []) tr (s', log ++ l.toList) := by
+  obtain ⟨tr, h⟩ := h
+  exact ⟨_, h.trans (Star.single (cstep hs))⟩
 
 /-- **The step obligation**: every flat step from a state satisfying the
 invariant is matched. -/
 def StepSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : Prop :=
-  ∀ ta t s l t', Inv gs E FL m₀ ta t s → FStep gs FL t l t' → StepGoal gs E FL m₀ s l t'
+  ∀ ta t s log l t', Inv gs E FL m₀ ta t s log → FStep gs FL t l t' → StepGoal gs E FL m₀ s log l t'
 
 /-! ### Final, bad and stuck states -/
 
 theorem stackRel_nil {ta : TA} {m : Mem} {stk : List Cfg.Frame} (h : StackRel FL ta m stk []) : stk = [] := by
   cases h; rfl
 
-theorem rel_final {ta : TA} {t : FState} {s : Cfg.State} (h : StateRel gs FL ta t s) (hf : (flatLTS gs FL).final t) :
-    ∃ s', Star (Cfg.lts gs E) s [] s' ∧ (Cfg.lts gs E).final s' := by
+theorem rel_final {ta : TA} {t : FState} {s : Cfg.State} {log : List Event} (h : StateRel gs FL ta t s)
+    (hf : (flatLTS gs FL).final t) : ∃ c', Star (Cfg.lts gs E) (s, log) [] c' ∧ (Cfg.lts gs E).final c' := by
   cases t with
   | wait stk f sp h =>
     cases s with
@@ -97,7 +111,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callWrong h⟩
     · have hc' : ∀ dst g sig args, i ≠ .call dst g sig args := fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩
-      cases h : a.instr FL (runReserved a stk) (readOnlyB gs FL) f i with
+      cases h : a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) f i with
       | none => exact ⟨_, _, .instrWrong hc' h⟩
       | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>
@@ -172,23 +186,23 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
       | wrong => exact absurd rfl hg.1
       | envWrong => exact absurd rfl hg.2.1
   step := by
-    rintro i t s l t' (hb | rfl | ⟨ta, hI⟩) hst
+    rintro i t ⟨s, log⟩ l t' (hb | rfl | ⟨ta, hI⟩) hst
     · exact .inl hb
     · cases hst
-    · rcases hstep ta t s l t' hI hst with hb | ⟨s', hr, hp⟩
+    · rcases hstep ta t s log l t' hI hst with hb | ⟨s', hr, hp⟩
       · exact .inl hb
       · exact .inr ⟨0, s', hr, .inl hp⟩
 
 /-- The flat semantics refines the block semantics from states satisfying
 the invariant, given the step obligation. -/
-theorem refines_of_inv (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State}
-    (h : Inv gs E FL m₀ ta t s) : Refines (flatLTS gs FL) t (Cfg.lts gs E) s :=
+theorem refines_of_inv (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State} {log : List Event}
+    (h : Inv gs E FL m₀ ta t s log) : Refines (flatLTS gs FL) t (Cfg.lts gs E) (s, log) :=
   (sim hstep).refines (i := 0) (.inr (.inr ⟨ta, h⟩))
 
 /-! ### The startup states -/
 
 theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf gs) gs FL ta m₀ f₀) :
-    Inv gs E FL m₀ ta (flatInit FL f₀) (.wait [] m₀) where
+    Inv gs E FL m₀ ta (flatInit FL f₀) (.wait [] m₀) [] where
   reach := ⟨[], .refl _⟩
   rel := init_rel h
   geo := ⟨Nat.le_refl _, trivial⟩
@@ -205,7 +219,10 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       obtain ⟨s, hs, hsz⟩ := h.symSize b blk hb
       have hx := (h.sym s b hs).2
       rw [hta] at hx
-      exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩⟩
+      exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩,
+      fun b blk x hb hal ho hw _ hta i hi =>
+        h.writableW b blk x hb hal ho (by rw [isWritable_eq]; exact hw) hta i hi,
+      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb)⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, for
@@ -215,7 +232,7 @@ allocations are fresh (`FreshAllocs'`). -/
 def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
   ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
     ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
-    Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀)
+    Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀, [])
 
 /-- `Bridge.correct` from the step obligation. -/
 theorem correct_of_stepSim

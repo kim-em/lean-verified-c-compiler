@@ -64,6 +64,25 @@ theorem intToPtr_exists (hI : MemInv ta m f) (v : BitVec 64) : ∃ p, Mem.IntToP
       · exact ⟨_, .two hne hc' hc (by omega) (by omega)⟩
   · exact ⟨_, .none fun b blk a hc => h0 ⟨b, blk, a, hc⟩⟩
 
+theorem intToFunPtr_tgt (hI : MemInv ta m f) {v : BitVec 64} {p : Ptr} (h : Mem.IntToFunPtr m v p) :
+    PtrTgt ta m p v.toNat := by
+  cases h with
+  | none => rfl
+  | one hc _ =>
+    obtain ⟨blk, hb, -, -, -, hadd⟩ := hc
+    exact ⟨blk, _, hb, hI.revealed _ blk _ hb hadd, Nat.zero_le _, rfl⟩
+
+theorem intToFunPtr_exists (hI : MemInv ta m f) (v : BitVec 64) : ∃ p, Mem.IntToFunPtr m v p := by
+  by_cases h0 : ∃ b, Mem.FunCand m v.toNat b
+  · obtain ⟨b, hc⟩ := h0
+    refine ⟨_, .one hc fun b' hc' => Classical.byContradiction fun hne => ?_⟩
+    obtain ⟨blk, hb, hal, -, -, hadd⟩ := hc
+    obtain ⟨blk', hb', hal', -, -, hadd'⟩ := hc'
+    have := hI.disjoint_alive hne hb' hb hal' hal (hI.revealed _ _ _ hb' hadd') (hI.revealed _ _ _ hb hadd)
+    have := hI.pos _ _ hb; have := hI.pos _ _ hb'
+    omega
+  · exact ⟨_, .none fun b hc => h0 ⟨b, hc⟩⟩
+
 theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta m (.blk b off) t) :
     0 < t := by
   obtain ⟨blk, a, hb, hta, -, rfl⟩ := hp

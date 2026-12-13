@@ -97,6 +97,9 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   /-- It is not an allocation of the environment (`C.InitBlock`: the
 units' or the environment's static storage). -/
   notHeap : blk.owner ≠ .envHeap
+  /-- An object block is an object of the units (C11 6.2.7p2: a symbol the
+  units declare as a function is not an object). -/
+  object : ∀ w, blk.kind = .object w → ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s
 
 /-- A startup memory of the units: one block per symbol, as `StartBlock`
 describes; nothing else; no comparison recorded yet. -/
@@ -196,7 +199,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     (hstack : ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f₀ x).isSome) :
     InitRel (genvOf gs) gs FL m₀ f₀ := by
   have hI := startMem_inv hwf hm hd
-  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- sym
     intro s b hb
     have hs := genvOf_iff.1 hb
@@ -278,6 +281,23 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     intro b blk hb
     obtain ⟨s, -, hS⟩ := symAt_of_block hm hb
     exact hS.notHeap
+  · -- writableW
+    intro b blk a hb _ _ hw hta i hi
+    obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
+    rw [startTa_eq hs] at hta
+    have hk : blk.kind = .object true := by
+      cases hk' : blk.kind with
+      | object w => simp [Block.isWritable, hk'] at hw; rw [hw]
+      | function => simp [Block.isWritable, hk'] at hw
+    obtain ⟨u, g, y, hg, hy, e⟩ := hS.object true hk
+    have hsz := hwf.oneSize _ _ _ hS.size (e ▸ global_mem_symsOf hg hy)
+    have hro := hS.writable hk u g y hg hy e
+    unfold writableB
+    refine Bool.or_eq_true_iff.2 (.inl (Bool.or_eq_true_iff.2 (.inr ?_)))
+    refine List.any_eq_true.2 ⟨(g, u), List.mk_mem_zipIdx_iff_getElem?.2 hg, ?_⟩
+    refine List.any_eq_true.2 ⟨y, hy, ?_⟩
+    simp only [hro, e, hta, covers, Bool.not_false, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
+    omega
 
 /-- The stack is mapped in the loaded image (`InitInv.stackMapped`, in the
 form `Select.correct` takes). -/

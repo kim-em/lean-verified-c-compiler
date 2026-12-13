@@ -232,8 +232,12 @@ theorem setDst_slots (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst ds
   cases dst <;> rfl
 
 open Bridge.LiveOwner in
-theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State} {l : Option Event}
-    (hs : (Cfg.lts gs E).step s l s') (h : SV s) : SV s' := by
+theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Event} {l : Option Event}
+    (hs : (Cfg.lts gs E).step s l s') (h : SV s.1) : SV s'.1 := by
+  obtain ⟨s, lg⟩ := s
+  obtain ⟨s', lg'⟩ := s'
+  obtain ⟨hs, -⟩ := hs
+  dsimp only at hs h ⊢
   cases hs with
   | op _ hx =>
     have hn := (OwnK.instr hx).next
@@ -293,10 +297,17 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State} {l : Optio
   | exit => trivial
   | abort => trivial
   | envIdle _ => exact h
+  | envIdleBad _ => trivial
+  | envStep _ hops =>
+    have hn := (OwnK.envOps hops).next
+    intro fr hf
+    rcases List.mem_cons.1 hf with rfl | hf
+    · exact (h _ (List.mem_cons_self ..)).mono hn
+    · exact (h fr (List.mem_cons_of_mem _ hf)).mono hn
   | envBad _ => trivial
 
-theorem sv_star {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State} {tr : List Event}
-    (hs : Star (Cfg.lts gs E) s tr s') (h : SV s) : SV s' := by
+theorem sv_star {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Event} {tr : List Event}
+    (hs : Star (Cfg.lts gs E) s tr s') (h : SV s.1) : SV s'.1 := by
   induction hs with
   | refl => exact h
   | step h₁ _ ih => exact ih (sv_step h₁ h)
@@ -306,7 +317,7 @@ is live, or a slot twice** (`Bridge.FreshAllocs'`), if every unit is
 well formed. -/
 theorem freshAllocs {us : List Lc.Unit} (hok : ∀ U ∈ us, Lc.Ok U) (E : EnvSpec) (m₀ : Mem) :
     Bridge.FreshAllocs' (us.map linearise) E m₀ := by
-  intro tr ss body term a stk m h
+  intro tr ss body term a stk m lg h
   obtain ⟨i, s, hr⟩ := reach hok h (Rel.wait .nil)
   have hsv : SV (.run (.alloc ss :: body) term a stk m) := sv_star h (fun _ h => by cases h)
   exact rel_alloc hr rfl hsv.1.2

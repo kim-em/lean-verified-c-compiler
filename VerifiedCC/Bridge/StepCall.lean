@@ -58,21 +58,21 @@ theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
 callee's frame, and the source's step to the callee is related. -/
 theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
-    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem}
+    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
-      (.run (.op (.call dst g sig args) :: body) term ca stk m))
+      (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
     {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal}
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hsig : fn.sig = sig)
     (hbp : BindParams fn (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
-    (hstep : (Cfg.lts gs E).step (.run (.op (.call dst g sig args) :: body) term ca stk m) none
+    (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
       (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m'))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
     (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
     ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params fvs = some f' ∧
       ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ eb.body eb.term
           (.internal fa dst body term :: fstk) f')
-        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') := by
+        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') (log ++ []) := by
   obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
   have hmem := findDef_mem hfd
@@ -154,7 +154,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       rw [hext.ta_eq b (by simp [hm])] at hta
       exact hfi.covered b blk a hm hal hadd hta i hi
   exact
-    { reach := ⟨tr ++ [], hreach.trans (Star.single hstep)⟩
+    { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
         ⟨run_avoids h16.2 hown' hact hstk hfits' hnest', hro, hcov⟩⟩
       geo := ⟨hfits', hnest'⟩
@@ -177,18 +177,18 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
 values, and its step to the environment is related. -/
 theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
-    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem}
+    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
-      (.run (.op (.call dst g sig args) :: body) term ca stk m))
+      (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
     {p : Ptr} {vs : List Val} {b : BlockId} {blk : C.Block} {sym : String} {m₁ : Mem} {abis : List AbiVal}
     {fvs : List FVal}
     (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive)
-    (hk : blk.kind = .function none sym) (hpre : (E.contract sym).pre vs m)
+    (hk : blk.kind = .function none sym) (hpre : (E.contract sym).pre log vs m)
     (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
     ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
-      Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m)
+      Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m, log)
         [.extCall sym (fvs.map FVal.abi)] s' := by
   obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
@@ -204,7 +204,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     have := hlr.length_eq
     simp only [List.length_zip, List.length_map] at this
     simp only [List.length_map, ← this, hlen, Nat.min_self]
-  have hstep : (Cfg.lts gs E).step (.run (.op (.call dst g sig args) :: body) term ca stk m)
+  have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
       (some (.extCall sym (fvs.map FVal.abi)))
       (.wait (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk) m₂') :=
     Step.call (CallStep.external hc hev hn hb hal hk hpre hT' hlen' hX)
@@ -214,9 +214,9 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
   have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
   have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk)) := by
     rw [stkLive_cons]; exact stackOwn_grow hown hg
-  refine ⟨_, .inr (.inr ⟨ta, ?_⟩), by simpa using Plus.step hstep (Star.refl _)⟩
+  refine ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
   exact
-    { reach := ⟨_, hreach.trans (Star.single hstep)⟩
+    { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨hI₂, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest',
         hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg⟩⟩
       geo := ⟨Nat.le_refl _, hnest'⟩
@@ -236,12 +236,12 @@ variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
 
 /-- **Calls**: every flat step of a call instruction is matched. -/
 theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
-  intro ta fa dst g sig args body term fstk f s l t' hI hst
+  intro ta fa dst g sig args body term fstk f s log l t' hI hst
   cases s with
   | run body' term' ca stk m =>
     have hrel := hI.rel
     obtain ⟨rfl, rfl, hM, hsr, ha, hs, hfi⟩ := hrel
-    by_cases hex : ∃ l s', CallStep instrSem gs E ca dst g sig args body term stk m l s'
+    by_cases hex : ∃ l s', CallStep instrSem gs E log ca dst g sig args body term stk m l s'
     · obtain ⟨ls, s', hcs⟩ := hex
       cases hcs with
       | @internal p vs b blk u x fn σ m' bs eb hc hev hn hb hal hk hfi' hsig hind hbp hent =>
@@ -250,7 +250,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev
         obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
-        have hstep : (Cfg.lts gs E).step (.run (.op (.call dst g sig args) :: body) term ca stk m) none
+        have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
             (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') :=
           Step.call (CallStep.internal hc hev hn hb hal hk hfi' hsig hind hbp hent)
         have hent' : fn.blocks.lookup fn.entry = some eb := hent
@@ -265,9 +265,9 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hent'] at h8; cases h8
             obtain ⟨f', hbind, ta', hinv⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr h6 hfev'
             rw [hbind] at h7; cases h7
-            exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), by simpa using Plus.step hstep (Star.refl _)⟩
+            exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
           | fault h1 h2 h3 h4 h5 h6 =>
-            exact .inr ⟨_, .inr (.inl rfl), by simpa using Plus.step hstep (Star.refl _)⟩
+            exact .inr ⟨_, .inr (.inl rfl), plus1 hstep⟩
           | external h1 h2 h3 h4 =>
             rw [hres] at h1; cases h1
             rw [hfd] at h2; cases h2
@@ -300,7 +300,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
-    · exact .inl ⟨.wrong, Star.single (l := none) (Step.callUB (R := instrSem) hex), Or.inl trivial⟩
+    · exact .inl ⟨_, Star.single (l := none) (cstep (Step.callUB (R := instrSem) hex)), Or.inl trivial⟩
   | _ => exact hI.rel.elim
 
 end VerifiedCC.Bridge

@@ -202,7 +202,7 @@ theorem ofGrow (h : Grow m m') : Keeps m m' where
     refine ⟨_, h', rfl, rfl, rfl, rfl, rfl, fun hn => ?_⟩
     cases hx : blk.addr with
     | none => rfl
-    | some x => have := ha x hx; simp [Block.flags] at hn; simp [hn] at this
+    | some x => have := ha x hx; simp at hn; simp [hn] at this
 
 theorem setBytes {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
     Keeps m (m.update b (Mem.setBytes blk off bs)) where

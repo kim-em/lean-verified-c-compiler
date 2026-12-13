@@ -32,9 +32,9 @@ the source silently goes wrong.
 
 `Correct` is the statement of `Bridge.correct` (COMPILER-ARCH.md 3.3),
 with the premises the proof needs beyond `FL.WF` and `InitRel`:
-function names are unique across the units (`FuncNamesUnique`: the link
-check rules out duplicate labels, but static functions are qualified only
-at emission, so it does not give this of `Cfg` names), and an `alloc`
+function symbols are distinct across the units (`FuncSymsUnique`: the
+environment calls in at an address, which the layout gives one symbol),
+and an `alloc`
 never names a slot whose current instance is live (`FreshAllocs`: the flat
 machine places every instance of a slot at the same address; `Cfg.Ok`
 does not ensure it, linearisation does).
@@ -143,25 +143,27 @@ theorem ActRel.addrSym {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem
 silently goes wrong. -/
 theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {fa : FAct} {i : Instr}
     {body : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act} {stk : List Cfg.Frame}
-    {m : Mem} {l : Option Event} {fs' : FState}
+    {m : Mem} {l : Option Event} {fs' : FState} {log : List Event}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
+    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
     (hi : isCall i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
-    Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m) ∨
-      (l = none ∧ ∃ s', (Cfg.lts gs E).step (.run (.op i :: body) term a stk m) none s' ∧
+    Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
+      (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
         StateRel gs FL ta fs' s') := by
   obtain ⟨-, -, hI, hsr, ha, hst, hfi⟩ := hr
   have hsym := ha.addrSym hsr
   have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
   have hρ : TempsRel ta m a.temps fa.temps := ha.temps
   have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
-      Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m) :=
-    fun hex => ⟨.wrong, Sem.Star.single (l := none) (Step.opUB (R := instrSem) hi hex), Or.inl trivial⟩
+      Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
+    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hex, rfl⟩,
+      Or.inl trivial⟩
   cases hstep with
   | instr hf =>
     rename_i temps f'
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.readOnly hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hs, rfl, rfl, hI', hsr.ext hext,
@@ -170,7 +172,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   | instrWrong _ hf =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.readOnly hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
@@ -191,11 +193,6 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
     exact h.readOnly b blk a i hb hal ho (by rw [isWritable_eq]; exact hw) hta hi
 
 /-! ### The statement -/
-
-/-- Function names are unique across the units (the flat machine finds
-the function the environment calls in by name). It follows from
-`FuncSymsUnique` and the gap `CallInNamesUnambiguous` (`Bridge/Main.lean`). -/
-def FuncNamesUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => p.2.name.name).Nodup
 
 /-- The units' function symbols are distinct (`symOfRef`: static
 functions of different units with one name are distinct symbols). This
