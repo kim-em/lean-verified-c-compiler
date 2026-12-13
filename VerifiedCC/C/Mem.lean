@@ -306,12 +306,27 @@ inductive PtrToInt (m : Mem) : Ptr → Mem → BitVec 64 → Prop
   | amb {b₁ b₂ i m' a} : Expose m b₂ m' a → PtrToInt m (.amb b₁ b₂ i) m' (BitVec.ofNat 64 a)
 
 /-- `b` is an exposed live object whose range, one past the end
-included, contains address `v`. Function blocks are never candidates:
-an integer-to-pointer conversion never yields a function pointer
-(docs/C-SEMANTICS.md, *Restrictions*). -/
+included, contains address `v`. Function blocks are never candidates of
+a conversion to a pointer to an object type (`IntToFunPtr` is the one to
+a function pointer type). -/
 def Cand (m : Mem) (v : Nat) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
   m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ blk.exposed ∧ blk.addr = some a ∧ a ≤ v ∧
     v ≤ a + blk.size
+
+/-- `b` is an exposed live function block at address `v` exactly: the
+function a pointer-sized value from the environment, or an integer
+converted to a pointer to a function type, designates (C11 6.3.2.3p5, p6
+and p8; the ABI passes a function pointer as its function's address). -/
+def FunCand (m : Mem) (v : Nat) (b : BlockId) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject = false ∧ blk.exposed ∧ blk.addr = some v
+
+/-- An address as a pointer to a function: the function block exposed at
+that address, if there is one, or else empty provenance (calling it is
+undefined, docs/C-SEMANTICS.md, *Restrictions*). Object blocks are never
+candidates: the value has a function pointer type. -/
+inductive IntToFunPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
+  | none : (∀ b, ¬ FunCand m v.toNat b) → IntToFunPtr m v (.addr v)
+  | one {b} : FunCand m v.toNat b → (∀ b', FunCand m v.toNat b' → b' = b) → IntToFunPtr m v (.blk b 0)
 
 /-- Integer-to-pointer conversion (C11 6.3.2.3p5; TS 6010, PNVI-ae-udi),
 as in the spike: the unique exposed live object containing the address,
@@ -323,13 +338,22 @@ inductive IntToPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
   | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : b₁ ≠ b₂ → Cand m v.toNat b₁ blk₁ a₁ → Cand m v.toNat b₂ blk₂ a₂ →
       v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)
 
-/-- Pointer arithmetic by `k` bytes (C11 6.5.6p8: the result must point
-into the same object or one past its end; a non-array object is an array
-of one element, 6.5.6p7). Only object pointers; a pointer with empty
-provenance (null included) points into no object, so there is no rule. -/
+/-- Pointer arithmetic by `k` bytes (C11 6.5.6p8: the operand and the
+result must both point into the same array object or one past its end; a
+non-array object is an array of one element, 6.5.6p7). Only object
+pointers; a pointer with empty provenance (null included) points into no
+object, so there is no rule.
+
+The bound is the whole block, also for a character pointer obtained by
+converting a pointer to an element of an array (docs/C-SEMANTICS.md,
+*Pointer operations*: the bytes of the array object are the elements of
+its object representation, 6.2.6.1p4, and 6.3.2.3p7 only guarantees the
+bytes of the element; 7.24.1p1 and `memcpy(d, a, sizeof a)`, where `a`
+decays to a pointer to its first element, need the whole array). -/
 inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
   | blk {b : BlockId} {off : Nat} {k : Int} {blk} : m.blocks b = some blk → blk.alive → blk.isObject →
-      0 ≤ (off : Int) + k → (off : Int) + k ≤ blk.size → PtrAdd m (.blk b off) k (.blk b ((off : Int) + k).toNat)
+      off ≤ blk.size → 0 ≤ (off : Int) + k → (off : Int) + k ≤ blk.size →
+      PtrAdd m (.blk b off) k (.blk b ((off : Int) + k).toNat)
   | ambZero {b₁ b₂ i} : m.isAlive b₂ → PtrAdd m (.amb b₁ b₂ i) 0 (.amb b₁ b₂ i)
   | ambUp {b₁ b₂ i} {k : Int} {blk} : m.blocks b₂ = some blk → blk.alive → 0 < k → k ≤ blk.size →
       PtrAdd m (.amb b₁ b₂ i) k (.blk b₂ k.toNat)

@@ -149,11 +149,11 @@ def retVal (w : Option Nat) (rax : UInt64) : Option AbiVal := w.map (abiOf · ra
 
 /-- Who is waiting for a return. -/
 inductive Ctl where
-  /-- The unit called the environment: the registers it must preserve
-  and `rsp` at the call, the return address the call pushed (saved: the
-  return resumes there whatever the slot holds later), and the result
-  width. -/
-  | ext (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+  /-- The unit called the environment's function `g`: the registers it
+  must preserve and `rsp` at the call, the return address the call pushed
+  (saved: the return resumes there whatever the slot holds later), and
+  the result width. -/
+  | ext (g : Label) (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
   /-- The environment called the unit: the registers and `rsp` that must
   hold on return, the return address the environment pushed (the unit
   returns by reaching it), and the result width. -/
@@ -229,7 +229,7 @@ def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp)
 end of the pending call's return slot, or the top of the stack (as
 `X64.bound`). -/
 def bound (I : Image) : List Ctl → Nat
-  | .ext sv _ _ :: _ => sv.rsp.toNat + 8
+  | .ext _ sv _ _ :: _ => sv.rsp.toNat + 8
   | _ => I.base.top
 
 /-- The return address `ra` lies in foreign code. -/
@@ -269,16 +269,16 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
       load64 s.data.dmem s.data.regs.rsp.toNat = some ra →
       I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →
       Step I (.run s ctl h) (some (.extCall g (argVals sig.args s.data.regs)))
-        (.wait s (.ext (Saved.of s.data.regs) ra sig.ret :: ctl) h)
+        (.wait s (.ext g (Saved.of s.data.regs) ra sig.ret :: ctl) h)
   /-- The innermost external call returns `v` (the low bits of `rax` at
   the result width, `none` for `void`), after the environment's memory
   operations, to the return address saved at the call, with the
   callee-saved registers preserved and `rsp` just above the return slot
   (as `X64.Step.extRet`). -/
-  | extRet {s sv ra w ctl h ops m' h' d'} :
+  | extRet {s g sv ra w ctl h ops m' h' d'} :
       EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
-      Step I (.wait s (.ext sv ra w :: ctl) h) (some (.extRet (retVal w d'.regs.rax) ops))
+      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet (retVal w d'.regs.rax) ops))
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
   /-- The environment calls the entry `e` of our units, at its address,
   after its memory operations: with a stack pointer of its choice whose
@@ -305,7 +305,8 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   | abort {s ctl h} : Step I (.wait s ctl h) (some .abort) .halted
   /-- During an external call, the environment computes without
   interacting. -/
-  | envIdle {s sv ra w ctl h} : Step I (.wait s (.ext sv ra w :: ctl) h) none (.wait s (.ext sv ra w :: ctl) h)
+  | envIdle {s g sv ra w ctl h} :
+      Step I (.wait s (.ext g sv ra w :: ctl) h) none (.wait s (.ext g sv ra w :: ctl) h)
 
 /-- **The open target semantics.** Final: the environment has control
 with nothing pending, or the process has ended. The permitted fault is
@@ -389,31 +390,40 @@ def ifaceOf (S : C.Linked) (tags : List String) : Iface := ⟨extOf S, entriesOf
 
 /-! ## The closed program -/
 
-/-- States of the whole program: before startup, running, or ended by
-the return of `main`. -/
+/-- States of the whole program: before startup, or running (until it
+ends, `.run .halted`). -/
 inductive CState where
   | start (s₀ : MachineState)
   | run (t : OState)
-  | done
+
+/-- The pending call of `exit` that returning from `main` is (C11
+5.1.2.2.3; `C.exitFrame`): the environment does its exit processing
+(`atexit` handlers, which may call back, flushing) and ends the process;
+the call never returns. `sv` is as at the return of `main`, so the free
+stack during `exit` lies below the startup code's `rsp`. -/
+def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none
 
 /-- **The steps of the closed program** (the target side of
 `C.closedLTS`): the startup code calls `main` once, with no arguments and
 no listed memory operation, silently (C11 5.1.2.2.1); then every open step
-but a call in with nothing pending and a return to the top level; the
-return of `main` with a 32-bit value `v` is `exit v` (5.1.2.2.3). -/
+but a call in with nothing pending, a return from a call of `exit`
+(7.22.4.4p6) and a return to the top level; the return of `main` with
+value `r` is the event of a call of `exit` with `r` (5.1.2.2.3), after
+which the environment has control with that call pending (`exitCtl`). -/
 inductive CStep (I : Image) : CState → Option Event → CState → Prop
   | boot {s₀ t} : Step I (init s₀) (some (.callIn "main" [] [])) t → CStep I (.start s₀) none (.run t)
   | step {t l t'} : Step I t l t' →
       (∀ f args ops s h, l = some (.callIn f args ops) → t ≠ .wait s [] h) →
+      (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →
       (∀ r s h, l = some (.retOut r) → t' ≠ .wait s [] h) →
       CStep I (.run t) l (.run t')
-  | mainRet {t t' s h} {v : BitVec 32} : Step I t (some (.retOut (some (.mk 32 v)))) t' → t' = .wait s [] h →
-      CStep I (.run t) (some (.exit v)) .done
+  | mainRet {t s h r} : Step I t (some (.retOut (some r))) (.wait s [] h) →
+      CStep I (.run t) (some (.extCall "exit" [r])) (.run (.wait s [exitCtl s] h))
 
 /-- **The whole-program target semantics.** -/
 def closedLTS (I : Image) : LTS CState Event where
   step := CStep I
-  final := fun | .done => True | .run .halted => True | _ => False
+  final := fun | .run .halted => True | _ => False
   ub := fun _ => False
   fault := fun | .run .fault => True | _ => False
 

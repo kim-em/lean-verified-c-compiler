@@ -46,8 +46,10 @@ inductive Event where
   | callIn (f : String) (args : List AbiVal) (ops : List EnvOp)
   /-- A function the environment called returns. -/
   | retOut (v : Option AbiVal)
-  /-- The process terminates with `exit(status)` (or, in the closed
-  semantics, by returning `status` from `main`, C11 5.1.2.2.3). -/
+  /-- The process terminates with status `status`: the environment
+  ends an `exit` call (C11 7.22.4.4), including the one that returning
+  from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
+  contract specifies. -/
   | exit (status : BitVec 32)
   /-- The process terminates abnormally (`abort`, C11 7.22.4.1). -/
   | abort
@@ -137,6 +139,10 @@ exist yet at the pinned commit; this is the proposal. -/
 
 /-- The contract of one external function. -/
 structure Contract where
+  /-- The function's type as the environment defines it, if the contract
+  knows it: a call through a type not compatible with it is undefined
+  (C11 6.5.2.2p9; `CallStep.external`). -/
+  type : Option LeanCFrontend.Ast.FunType := none
   /-- The units' precondition on a call: the arguments, as unit values
   with their provenance, and the memory at the call. -/
   pre : List Val → Mem → Prop := fun _ _ => True

@@ -19,11 +19,13 @@ closing.
   is still an `extCall`. `Linked.WF` is what linking checks.
 * **Closing** (`closedLTS`) replaces the environment by the rest of the
   process: the C runtime, which calls `main` once at startup (C11
-  5.1.2.2.1) and turns its return into `exit` (5.1.2.2.3), and the
-  external functions that remain (the C library), specified by their
-  contracts (`EnvSpec`). Nothing else calls into the units, and the
-  closing environment never breaks a contract: its responses are exactly
-  those the contracts allow.
+  5.1.2.2.1) and turns its return into a call of `exit` with the value
+  returned (5.1.2.2.3), and the external functions that remain (the C
+  library), specified by their contracts (`EnvSpec`). Nothing else calls
+  into the units (but the functions they call may call back, `atexit`
+  handlers during `exit` among them), `exit` never returns (7.22.4.4p6),
+  and the closing environment never breaks a contract: its responses are
+  exactly those the contracts allow.
 
 docs/C-SEMANTICS.md, *Linking*, *Closing*, *Startup*.
 -/
@@ -37,12 +39,21 @@ open VerifiedCC.Sem
 first. -/
 def Linked.link (L₁ L₂ : Linked) : Linked := { target := L₁.target, units := L₁.units ++ L₂.units }
 
-/-- States of the whole program: before startup, running, or terminated
-by returning from `main`. -/
+/-- States of the whole program: before startup, or running (until it
+terminates, `.run .halted`). -/
 inductive CState where
   | start (m : Mem)
   | run (s : State)
-  | done
+
+/-- The type `void`. -/
+def voidTy : QualType := .mk .void {} none
+
+/-- The call of `exit` that returning `r` from `main` is (C11 5.1.2.2.3),
+pending: the environment does its exit processing (`atexit` handlers,
+which may call back into the units, and flushing, 7.22.4.4p2–5) as the
+contract of `exit` specifies, and terminates the process. It never
+returns, so the caller recorded is never resumed. -/
+def exitFrame (r : AbiVal) (a : Act) : Frame := .pending "exit" [r] [] voidTy (.hole []) .discard .stop a
 
 /-- The function `main` of the linked units, with no parameters (the
 slice's `int main(void)`; C11 5.1.2.2.1). -/
@@ -52,25 +63,35 @@ def MainDef (L : Linked) (m : Mem) (u : Nat) (d : FunctionDecl) (body : Function
 
 /-- The steps of the closed program. -/
 inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState → Prop
-  /-- Program startup: the runtime calls `main` (C11 5.1.2.2.1). -/
-  | boot {m u d body} : MainDef L m u d body →
+  /-- Program startup: the runtime calls `main` (C11 5.1.2.2.1), once the
+  static objects are initialised (5.1.2p1). -/
+  | boot {m u d body} : InitAddrsOK L m → MainDef L m u d body →
       CStep L E (.start m) none (.run (.stmt body.body (.endBlock [] .stop) (Act.start u d body) [] m))
+  /-- An address in a static initialiser outside its object (C11
+  6.5.6p8): undefined from startup. -/
+  | bootUB {m} : ¬ InitAddrsOK L m → CStep L E (.start m) none (.run .wrong)
   /-- A step of the open semantics that the closing environment makes or
   allows: anything but a contract violation, a call into the units when
-  no external call is pending, or the return of `main`. -/
+  no external call is pending, a return from `exit` (C11 7.22.4.4p6), or
+  the return of `main`. -/
   | step {s l s'} : Step L E s l s' → s' ≠ .envWrong →
       (∀ f args ops m, l = some (.callIn f args ops) → s ≠ .wait [] m) →
+      (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →
+        s ≠ .wait (.pending "exit" args hist rt e c k a :: stk) m) →
       (∀ r m, l = some (.retOut r) → s' ≠ .wait [] m) →
       CStep L E (.run s) l (.run s')
-  /-- Returning `v` from `main` is `exit(v)` (C11 5.1.2.2.3). -/
-  | mainRet {s s' m} {v : BitVec 32} : Step L E s (some (.retOut (some (.mk 32 v)))) s' → s' = .wait [] m →
-      CStep L E (.run s) (some (.exit v)) .done
+  /-- Returning `r` from `main` is calling `exit` with it (C11 5.1.2.2.3):
+  the event of that call, after which the environment has control during
+  `exit` (`exitFrame`). The process terminates when the environment ends
+  it (`Step.exit`), after the exit processing. -/
+  | mainRet {v k a m₀ r m} : Step L E (.ret v k a [] m₀) (some (.retOut (some r))) (.wait [] m) →
+      CStep L E (.run (.ret v k a [] m₀)) (some (.extCall "exit" [r])) (.run (.wait [exitFrame r a] m))
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/
 def closedLTS (L : Linked) (E : EnvSpec) : LTS CState Event where
   step := CStep L E
-  final := fun | .done => True | .run .halted => True | _ => False
+  final := fun | .run .halted => True | _ => False
   ub := fun | .run .wrong => True | _ => False
 
 /-- The initial states of the whole program: a startup memory of linked

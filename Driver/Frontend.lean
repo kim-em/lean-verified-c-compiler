@@ -16,7 +16,9 @@ first slice (`VerifiedCC.Frontend.Slice1.check`).
 
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
-warnings. Any other preprocessor argument (`-isystem`, `-iquote`,
+warnings. `-Werror` (and `-Werror=…`, `-pedantic-errors`), which would
+make warnings errors, is rejected with C input: the frontend cannot apply
+it. Any other preprocessor argument (`-isystem`, `-iquote`,
 `-idirafter`, `-imacros`, `-Wp,`, the `-M` family) is rejected with C
 input until the frontend supports it, rather than dropped. Flags that only
 change the host compiler's own predefined macros (`-O…`, `-fpie`, ...) do
@@ -36,6 +38,10 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
       | some d => pure d
       | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
   let noWarnings := o.cppFlags.contains "-w"
+  -- The frontend has no option making warnings errors; refuse the flags
+  -- that would, rather than report success where GCC fails.
+  if let some a := o.cppFlags.find? fun a => a == "-Werror" || a.startsWith "-Werror=" || a == "-pedantic-errors" then
+    throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
   let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
     | [], f => pure f
     | a :: rest, f =>

@@ -167,6 +167,30 @@ printf '#define T int\n' > "$out/inc.h"
 cp "$s1/accept/control.c" "$out/pre.i"
 "$cc" -c "$out/pre.i" -o "$out/pre.o" 2>"$out/s1.err" && fail "slice1: .i input must be refused" \
   || { grep -q "preprocessed (.i) input is not supported" "$out/s1.err" && pass "slice1: .i input refused" || fail "slice1: .i message"; }
+# PR 10's first review: with -fsyntax-only a .i input beside a .c one is
+# refused too, not dropped unchecked.
+printf 'int f(void) { return 1 +; }\n' > "$out/bad.i"
+"$cc" -fsyntax-only "$s1/accept/control.c" "$out/bad.i" 2>"$out/s1.err" && fail "slice1: -fsyntax-only with a .i input must fail" \
+  || { grep -q "bad.i: preprocessed (.i) input is not supported" "$out/s1.err" && pass "slice1: -fsyntax-only refuses a .i input beside a .c one" \
+       || fail "slice1: -fsyntax-only .i message: $(head -3 "$out/s1.err")"; }
+# -Werror cannot be applied by the frontend, so it is refused with C input.
+printf '#warning w\nint x;\n' > "$out/warn.c"
+"$cc" -fsyntax-only -Werror "$out/warn.c" 2>"$out/s1.err" && fail "slice1: -Werror with #warning must fail" \
+  || { grep -q "'-Werror' is not supported with C input" "$out/s1.err" && pass "slice1: -Werror refused with C input" \
+       || fail "slice1: -Werror message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -Werror=unused "$s1/accept/control.c" 2>/dev/null && fail "slice1: -Werror= must be refused" \
+  || pass "slice1: -Werror= refused with C input"
+
+# --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
+#     without a newline (PR 10's first review).
+mkdir -p "$out/mt/scripts"
+printf '# c\nM.A a.one\nM.B b.two' > "$out/mt/scripts/main-theorems.txt"
+if (cd "$out/mt" && . "$root/scripts/main-theorems.sh" && [ "${mt_names[*]}" == "a.one b.two" ] && [ "$mt_modules" == "M.A,M.B" ]); then
+  pass "main-theorems: an unterminated last line is read"
+else fail "main-theorems: an unterminated last line is read"; fi
+printf 'M.A a.one\nM.B' > "$out/mt/scripts/main-theorems.txt"
+(cd "$out/mt" && . "$root/scripts/main-theorems.sh") 2>/dev/null && fail "main-theorems: a malformed unterminated last line must be refused" \
+  || pass "main-theorems: a malformed unterminated last line is refused"
 
 # --- The mutation harness's helpers (test spans, private scratch copies).
 python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?

@@ -21,13 +21,13 @@ summarised here, not re-argued.
 | File | Defines |
 |---|---|
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
-| `Value.lean` | the slice's types, integer arithmetic, conversions, truth values, ABI-level values |
+| `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean` | definitions-only regression tests (see *Validation*) |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -123,7 +123,10 @@ Generalisations of the spike, each needed by C:
   give function pointers provenance and an address, so that a function
   whose address escapes can be called back, and so that pointer equality
   and exposure treat function pointers uniformly. A function block is
-  never a candidate of an integer-to-pointer conversion (*Restrictions*).
+  never a candidate of an integer-to-pointer conversion to an object
+  pointer type; a conversion to a function pointer type, or a function
+  pointer from the environment, finds the function exposed at exactly
+  that address (`Mem.IntToFunPtr`).
 * **Owners** (`Owner`). A block belongs to the units, to the environment
   (an external object or function, static storage), or to the environment
   as an object it allocated (`envHeap`), which only the environment may
@@ -166,7 +169,14 @@ read rule*):
 Passing an indeterminate value to a function, or returning one, is
 undefined in this semantics where C would pass it on: this is an explicit
 restriction (*Restrictions*), kept from the spike so that internal calls
-and the environment boundary treat indeterminate values alike.
+and the environment boundary treat indeterminate values alike. It is
+applied uniformly (`Step.Passable`): an indeterminate value (`undef`,
+`mixed`) and a pointer to an object whose lifetime has ended (whose value
+is indeterminate, 6.2.4p2) are both rejected as arguments of internal and
+external calls and as values returned into the units or to the
+environment. A returned pointer is checked while the returning
+activation's objects are still alive, so `return &local;` is not itself
+undefined; the caller receives a dangling pointer.
 
 The semantics does **not** make reading an uninitialised automatic object
 whose address is never taken undefined (6.3.2.1p2 does): it yields an
@@ -196,9 +206,13 @@ alias analysis.
 An access of `n` bytes through an lvalue whose type has alignment `al`
 needs `al` to divide the address in **every** placement consistent with
 what has been observed (`Mem.Aligned`). C makes the conversion that
-produces a misaligned pointer undefined (6.3.2.3p7); the pointer value
-here carries no type, so the check is made at the access, which only a
-pointer produced by such a conversion (or by an integer) can fail. Since
+produces a misaligned pointer undefined (6.3.2.3p7), whatever is then
+done with the result (it may be discarded, or converted back): so the
+pointer-to-pointer conversion itself checks the alignment of the
+referenced type (`Conv.ptrToPtr`, `ptrAlign`: 1, no requirement, for
+`void`, function types and types without an alignment here;
+`ptr_conv_misaligned_ub`). The check is also made at the access, which a
+pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
 placement and misaligned in another has an execution with undefined
 behaviour; the semantics makes the access undefined in that case. For a
@@ -219,12 +233,39 @@ automatic object is defined in the semantics: more defined than C).
 
 ### Pointer operations
 
-* **Arithmetic** (`Mem.PtrAdd`, `Red.ptrAdd`): the result must point into
-  the same object or one past its end (6.5.6p8); a non-array object is an
-  array of one element (6.5.6p7); the scaling by the element size is the
-  frontend's (`elemSize`). The null pointer plus anything, zero included,
-  is undefined (it points to no object). On an unresolved ambiguous
-  pointer a nonzero offset picks a candidate.
+* **Arithmetic** (`Mem.PtrAdd`, `Red.ptrAdd`): the operand and the
+  result must both point into the same object or one past its end
+  (6.5.6p8: the operand must point to an element of an array object, so
+  a pointer already out of bounds cannot be brought back,
+  `ptradd_input_bound`); a non-array object is an array of one element
+  (6.5.6p7); the scaling by the element size is the frontend's
+  (`elemSize`). The null pointer plus anything, zero included, is
+  undefined (it points to no object). On an unresolved ambiguous pointer
+  a nonzero offset picks a candidate.
+* **The bound is the whole object, also for a character view of an
+  element.** Converting `&a[0]` (for `int a[2]`) to `unsigned char *`
+  gives a pointer to "the lowest addressed byte of the object" (6.3.2.3p7),
+  and successive increments "up to the size of the object" reach the bytes
+  of `a[0]`. That sentence guarantees a range; it does not say that the
+  bytes of `a[0]` are the only array the result is an element of, which is
+  what 6.5.6p8 needs to bound it. The semantics reads the byte as an
+  element of the object representation of the complete object, an
+  `unsigned char[sizeof a]` (6.2.6.1p4), so `(unsigned char *)&a[0] + 5`
+  is defined (`char_view_whole_array`). Reasons: the library is specified
+  on exactly such pointers (7.24.1p1: each character "as if it had the
+  type `unsigned char`", and the length of "the array" is the `n`
+  argument), and `memcpy(d, a, sizeof a)`, in which `a` decays to `&a[0]`
+  (6.3.2.1p3), must reach all of `a`; the pointer value carries no record
+  of having been derived from `&a[0]` rather than `(unsigned char *)&a`,
+  which is the same address with the same provenance (TS 6010: the
+  storage instance); and in the slice every object is a scalar or a
+  one-dimensional array of scalars, so the block is exactly the array
+  object 6.5.6p8 speaks of for element pointers. The narrower,
+  element-bounded reading would be more undefined than the standard
+  requires; this reading only restricts the compiler (it must not assume
+  that a character pointer into `a[0]` never reaches `a[1]`). TODO
+  (structures slice): subobjects of structures are bounded the same way,
+  by the complete object.
 * **Equality** (`Mem.PtrEq`, `Red.ptrEq`): the spike's (6.5.9p6). An
   unspecified outcome is recorded as a placement constraint.
 * **Relational comparison and subtraction** (`Mem.SameObj`, `Red.ptrRel`,
@@ -280,9 +321,12 @@ Each tagged conversion node of the frontend has one meaning:
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable;
-* `intToPointer`: `Mem.IntToPtr` (6.3.2.3p5, TS 6010 PNVI-ae-udi);
-* `pointerToPointer`: the same value (6.3.2.3p1, p2, p7); alignment is
-  checked at the access;
+* `intToPointer`: to a pointer to an object type, `Mem.IntToPtr`
+  (6.3.2.3p5, TS 6010 PNVI-ae-udi); to a pointer to a function type,
+  the function exposed at exactly that address, or empty provenance
+  (`Mem.IntToFunPtr`; implementation-defined, 6.3.2.3p5);
+* `pointerToPointer`: the same value (6.3.2.3p1, p2, p7, p8), undefined
+  if not aligned for the referenced type (6.3.2.3p7, *Alignment*);
 * `toVoid`: the value is discarded (6.3.2.2);
 * `lvalue`: reading the object (6.3.2.1p2), `Red.load`;
 * `arrayDecay`: a pointer to the initial element, which has the array's
@@ -327,17 +371,32 @@ sequencing table (`docs/AST.md`, *Sequencing*) gives it:
 
 ### Unsequenced accesses (6.5p2)
 
-Each value carries the footprint of its evaluation since the last
-sequence point: the reads and writes it made (`Touch`). When a node with
-unsequenced operands reduces, a write in one operand's footprint and a
-read or write of the same scalar object in another's makes it undefined
-(`NoConflict`, a premise of every such rule). An assignment's store is
-sequenced only after its operands' value computations, not their side
-effects, so a write among its operands' footprints to the object it
-stores is undefined too (`WriteClash`: `i = i++`). The footprints of a
-callee are not included: they are indeterminately sequenced, not
-unsequenced (6.5.2.2p10). At the end of a full expression the footprint
-is dropped (6.8p4: a sequence point).
+Each value carries the footprint of its evaluation in the current full
+expression: the reads and writes it made (`Touch`), each marked
+`settled` if it is sequenced before the value computation of that
+expression. A sequence point inside the expression settles everything
+before it: the first operand of `,`, `&&`, `||` and `?:` (6.5.17p2,
+6.5.13p4, 6.5.14p4, 6.5.15p4: `Footprint.settle` in `Red.commaL`,
+`logAndL`, `logOrL`, `condL`), and a call's designator and arguments
+(6.5.2.2p10: the sequence point before the call; settled when the call's
+value fills its `hole`, `Step.retInternal`, `Step.extRet`).
+
+When a node with unsequenced operands reduces, a write in one operand's
+footprint and a read or write of the same scalar object in another's
+makes it undefined (`NoConflict`, a premise of every such rule), settled
+or not: a sequence point inside one operand orders nothing with its
+siblings (`(i++, 0) + i` is undefined, `seq_sibling_conflict_ub`). An
+assignment's store, and the update of `++`/`--`, are sequenced only after
+their operands' value computations, not their side effects (6.5.16p3,
+6.5.2.4p2), so an unsettled write among their operands' footprints to the
+object they store is undefined too (`WriteClash`: `i = i++`, and
+`a[a[0]++]++`, `incdec_clash_ub`); a settled one is sequenced before the
+operand's value, hence before the store (`i = (i++, i)` and
+`i = f(i++)` are defined: `assign_after_seq_ok`, `call_return_settles`).
+Reads never clash with the store: a read is a value computation of an
+operand. The footprints of a callee are not included: they are
+indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
+full expression the footprint is dropped (6.8p4: a sequence point).
 
 "The same scalar object" is read literally: the same bytes of the same
 object accessed with the same size. Overlapping accesses of different
@@ -376,13 +435,16 @@ object.
   their lifetime starts on entry to the block, a new instance each time,
   with indeterminate value, 6.7.9p10). Leaving it by any route (falling
   through, `break`, `continue`, `return`) frees them (6.2.4p6).
-* **Initialisations** (`init`): the frontend's steps in layout order:
-  storing a converted value into the object or an array element
-  (6.7.9p11, p17), or zeroing a subobject (6.7.9p10, p21: all bytes zero,
-  which is arithmetic zero and, on this target, the null pointer). Each
-  initialiser is a full expression (6.8p4). The values of an initialiser
-  list are indeterminately sequenced (6.7.9p23); the semantics takes them
-  in layout order only (TODO: every order).
+* **Initialisations** (`init`): the frontend's steps, which initialise
+  disjoint subobjects: storing a converted value into the object or an
+  array element (6.7.9p11, p17), or zeroing a subobject (6.7.9p10, p21:
+  all bytes zero, which is arithmetic zero and, on this target, the null
+  pointer). The evaluations of an initialiser list are indeterminately
+  sequenced (6.7.9p23), so the remaining steps are taken in any order,
+  each value stored into its own subobject (`Step.initStore`,
+  `Step.initZero`, `init_any_order`); being indeterminately sequenced,
+  they do not interleave. An initialiser whose value cannot be stored is
+  undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
   indeterminate value or a dead pointer is undefined (`Step.condUB`). An
@@ -390,33 +452,51 @@ object.
   leave the innermost loop (6.8.6.2, 6.8.6.3).
 * **`return`** (6.8.6.4): the value (already converted by the frontend)
   is returned after the activation's objects are freed. Reaching the `}`
-  of a function returns (6.9.1p12); for a non-`void` function the value is
-  indeterminate, so returning it is undefined here (an explicit
-  restriction: C makes only the caller's use undefined). `main` gets an
-  explicit `return 0` from the frontend (5.1.2.2.3).
+  of a function returns no value (`.void`, `Step.nullStop`), also from a
+  non-`void` function: 6.9.1p12 makes only the caller's use of the value
+  undefined, and every use of `.void` other than discarding it (an
+  expression statement, a `(void)` cast, the left operand of `,`) has no
+  rule, so it is undefined where used (`fallthrough_unused_ok`): it
+  cannot be converted, stored (`Mem.encode` has no case for it, so
+  assignment and `Step.initUB`), tested, passed, or returned again by
+  `return f();` (`Step.retMissingUB`). Returned to the environment, it is
+  bits of the return type's width that mean nothing, any of them
+  (`ToAbiRet.missing`): whether the caller uses them is the environment's
+  concern. `main` gets an explicit `return 0` from the frontend
+  (5.1.2.2.3).
 
 ## Calls (`CallStep`)
 
 A call node whose operands are all evaluated is either:
 
 * **internal**: the callee pointer is a live function block defined by
-  one of the units. The call's function type must be the definition's
-  (6.5.2.2p9 requires compatible types; the slice requires identical
-  ones). Parameters are allocated and assigned the argument values
-  (6.9.1p10, 6.5.2.2p4); the caller's expression waits with a `hole`.
-  No event.
+  one of the units. The call's function type must be compatible with the
+  definition's (6.5.2.2p9; `Linked.CompatTy`, see *Type compatibility*),
+  and the arguments must agree with the parameters as the definition
+  receives them (`ArgsOK`, 6.5.2.2p6: as many, of compatible types; for a
+  call without a prototype to a K&R definition, also the two exceptions of
+  6.5.2.2p6). Every argument must be passable (`Passable`: not
+  indeterminate, not a dangling pointer; restriction). Parameters are
+  allocated and assigned the argument values (6.9.1p10, 6.5.2.2p4); the
+  caller's expression waits with a `hole`. No event.
 * **external**: the callee is a function block of the environment. The
+  call's function type must be compatible with the function's, which is
+  compatible with all its declarations (6.2.7p2): so with every
+  declaration of it in the units, and with the type its contract gives
+  (`Contract.type`), if any; and if one of these has a prototype, the
+  arguments must agree with it (`ExtTypeOK`, 6.5.2.2p6, p9). The
   contract's precondition must hold. The arguments become ABI values
-  (`ToAbi`; pointers become addresses, exposing their blocks), everything
-  reachable from them is shared (`ExposeClosure`), and the event `extCall
-  f args` hands control to the environment.
+  (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
+  pointer has none), everything reachable from them is shared
+  (`ExposeClosure`), and the event `extCall f args` hands control to the
+  environment.
 
 Otherwise the call is undefined (`Step.callUB`): calling through a
-pointer that is not to a live function (6.5.2.2p1, 6.3.2.3p8), with the
-wrong type or number of arguments (6.5.2.2p6, p9), with an indeterminate
-argument (restriction), violating the callee's contract precondition (the
-library's clause), or with parameters that cannot be placed
-(restriction).
+pointer that is not to a live function (6.5.2.2p1, 6.3.2.3p8), through an
+incompatible type or with arguments that do not agree (6.5.2.2p6, p9),
+with an indeterminate argument or a dangling pointer (restriction),
+violating the callee's contract precondition (the library's clause), or
+with parameters that cannot be placed (restriction).
 
 Returning into a caller of the units fills its hole (`retInternal`).
 Returning to the environment converts the value to an ABI value while
@@ -459,10 +539,13 @@ escaped function pointers possible.
 ABI values (`AbiVal`) carry exactly the bits of the argument's type (32
 for `int`, 64 for a pointer), so an event never depends on unspecified
 upper register bits. Values from the environment are read with the
-parameter's type (`OfAbi`); a pointer gets the provenance of an
-integer-to-pointer conversion (only exposed objects are found); a
-`_Bool` other than 0 or 1, or a value of the wrong width, is a contract
-violation.
+parameter's type (`OfAbi`); a pointer to an object type gets the
+provenance of an integer-to-pointer conversion (only exposed objects are
+found); a pointer to a function type designates the function exposed at
+exactly that address (`Mem.IntToFunPtr`), so a function pointer passed to
+the environment and given back is the same pointer and can be called
+(`abi_fun_ptr_roundtrip`); a `_Bool` other than 0 or 1, or a value of the
+wrong width, is a contract violation.
 
 A contract violation of the environment leads to `envWrong`, behaviour
 `Beh.envBad`: permitted like undefined behaviour in refinement, but not
@@ -471,6 +554,10 @@ counted against safety (`Sem.Safe`), as in the spike.
 ## External contracts (`Env.lean`, `Contract`)
 
 Each external function is specified by a `Contract`:
+
+* `type : Option FunType`, the function's type as the environment
+  defines it, if known: a call through an incompatible type is undefined
+  (6.5.2.2p9).
 
 * `pre : List Val → Mem → Prop`, the units' obligation, on the arguments
   with their provenance and the memory at the call. A call violating it is
@@ -513,11 +600,49 @@ set would have made into an internal call too: the events disappear from
 the trace exactly for the functions that become defined
 (`call_add_silent`).
 
+**Unused declarations.** Only the symbols a unit defines, and those its
+definitions refer to (`usedSyms`: in function bodies and in the address
+items of static initialisers), are symbols of the linked program
+(`unitSyms`). This is the intake's policy (`VerifiedCC/Frontend/Slice1.lean`:
+a declaration is checked only when used), so `extern double unused;`
+from a header neither needs a type of the slice nor a startup block
+(`unused_decl_ignored`). Every declaration of a symbol that is in the
+program, used or not, takes part in the compatibility check below.
+
 **Symbol compatibility** (`Linked.WF`): at most one definition of each
 symbol in the program (6.9p5); a symbol is an object or a function, not
-both; all declarations of a symbol have the same type (6.2.7p2 asks for
-compatible types; the slice asks for identical ones, a restriction); the
-units were elaborated for the same target.
+both; all declarations of a symbol have compatible types (6.2.7p2), with
+identical qualifiers for objects (6.7.3p10); objects are declared with a
+type of the slice, or as an array of scalars of unknown length (6.7.6.2p4,
+completed by another declaration); the units were elaborated for the
+same target. The open semantics, like the closed one, starts only from
+units that link (`openInit`, `openInit_requires_WF`).
+
+### Type compatibility (`tyCompat`, `qtCompat`, `funCompat`, `Linked.CompatTy`)
+
+Types are compared by their meaning, as C compares them: the typedef name
+a type was written with (`QualType.written`, spelling metadata) never
+counts, and qualifiers do. The frontend's own `QualType.same` is
+`partial`, so the semantics has its own total, structural relation, and
+the one C asks for between declarations (6.2.7p2) and between a call and
+the function called (6.5.2.2p9) is compatibility (6.2.7p1):
+same integer kind (6.7.2p5), pointers to compatible types with identical
+qualifiers (6.7.6.1p2), arrays of compatible element types whose lengths
+agree when both are known (6.7.6.2p6), and functions with compatible
+returns and, if both have prototypes, the same number of parameters,
+compatible unqualified parameter types and the same ellipsis; if only one
+has a prototype, it has no ellipsis and no parameter type that the
+default argument promotions change (6.7.6.3p15; `compat_semantic`).
+`Linked.CompatTy L u₁ u₂` takes the units of the two types, so that
+tagged types, whose table indices are per unit, can be compared through
+their entries; it has the shape of the milestone-4 branch's
+`Linked.SameTy` (type identity over per-unit type environments), with
+which it is to be merged. TODO (with that merge): enumerated, structure
+and union types across units are compared member by member (6.2.7p1);
+here they are compared by index, which is exact within one unit. For a
+K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
+the definition's promoted ones; the linking check does not, and a call
+checks the arguments against them instead (`ArgsOK`).
 
 **Tentative definitions.** The frontend merges the tentative definitions
 of one unit into one zero-initialised definition (6.9.2p2). Two units
@@ -544,12 +669,26 @@ static storage duration are initialised before program startup):
   symbols plus offsets, resolved through the unit's symbols), or zeros for
   a tentative definition (6.9.2p2, 6.7.9p10); read-only if the frontend
   marks it so;
-* an object no unit defines (`extern`), owned by the environment, holding
-  integer bytes the environment chose.
+* an object no unit defines (`extern`), owned by the environment, of the
+  size its declarations give (the environment's choice if all declare an
+  incomplete array), holding integer bytes the environment chose;
+* after the symbols' blocks, any number of blocks of the environment's
+  own static storage that no symbol of the units names (`EnvStatic`): the
+  private static objects of a foreign component, reachable through the
+  external objects (an `extern int *p` it defines to point to its private
+  `int x`). They are shared and exposed, so the integer bytes of `p`
+  decode, by `Mem.IntToPtr`, to a pointer into the block of `x`, and
+  `*p` in `main` is defined before any call (`env_static_startup`).
+
+Every address in a static initialiser must be within its object, one
+past the end included (`InitAddrsOK`: an address constant `&x + n`, 6.6p9,
+is pointer arithmetic, 6.5.6p8); otherwise the program is undefined from
+startup (`openInit` starts in `wrong`, `CStep.bootUB`;
+`static_addr_out_of_bounds_ub`).
 
 The blocks the environment can reach (`ExportReach`: symbols with
-external linkage, and everything reachable from them through pointers
-stored whole) are shared, exposed and at their load addresses; the others
+external linkage, the environment's own blocks, and everything reachable
+from them through pointers stored whole) are shared, exposed and at their load addresses; the others
 are unrevealed and unexposed. Some placement of all of them is
 consistent. The open semantics starts in `wait []` with the environment
 in control.
@@ -561,14 +700,24 @@ rest of the process:
 
 * the C runtime calls `main` once at startup (5.1.2.2.1; the slice
   supports `int main(void)`; TODO: `argc`/`argv`), and returning `v` from
-  `main` is the event `exit v` and termination (5.1.2.2.3);
+  `main` is calling `exit(v)` (5.1.2.2.3: "equivalent to calling the
+  `exit` function with the value returned"): the event `extCall "exit"
+  [v]`, after which the environment has control during `exit`
+  (`exitFrame`, `CStep.mainRet`; `main_return_calls_exit`). The exit
+  processing (7.22.4.4p2–5: `atexit` handlers in reverse order, which may
+  call back into the units, then flushing and closing streams) is what
+  the contract of `exit` allows; the process terminates with the
+  environment's `exit status` event;
+* `exit` never returns to its caller (7.22.4.4p6): the closing
+  environment makes no `extRet` from it, whatever the contract says
+  (`exit_never_returns`);
 * the remaining external functions (the C library) behave as their
   contracts allow, and never violate them; nothing else calls into the
-  units.
+  units, other than as callbacks during an external call.
 
-`exit` and returning from `main` are the termination events; `abort`,
-`atexit` handlers and stdio flushing are specified by the contracts of
-the library functions involved (PLAN.md, *Behaviours*).
+`exit` and returning from `main` (through `exit`) are the termination
+events; `abort`, `atexit` handlers and stdio flushing are specified by the
+contracts of the library functions involved (PLAN.md, *Behaviours*).
 
 ## Restrictions of the supported domain
 
@@ -576,20 +725,48 @@ Each is undefined behaviour in the semantics without a clause of the
 standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
-1. An object (block-scope, parameter) that no placement can hold:
-   "object too large to place" (the spike's rule).
-2. Passing an indeterminate value to a function, or returning one (to
-   the units or the environment), including falling off the end of a
-   non-`void` function. C passes the indeterminate value on.
-3. Calling a function through a type that is compatible with, but not
-   identical to, its definition's type.
-4. A relational comparison or subtraction of two different unresolved
-   ambiguous pointers.
+1. **An object that no placement can hold** (block-scope object or
+   parameter): "object too large to place" (the spike's rule). Kept: such
+   an object has no address in any execution, and 5.2.4.1 only bounds
+   what an implementation must support, so no clause covers it.
+2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
+   a pointer to an object whose lifetime has ended (`Step.Passable`),
+   as an argument of an internal or external call, or as the value
+   returned into the units or to the environment. C passes such values
+   on (6.2.4p2 makes the pointer indeterminate, not its passing
+   undefined). Kept, applied uniformly: the ABI boundary has no
+   representation of an indeterminate value, and internal calls are
+   treated like it, so that linking (which turns external calls into
+   internal ones) does not change what is defined. Falling off the end of
+   a non-`void` function is no longer in this list: only a use of the
+   missing value is undefined (6.9.1p12).
+3. **A relational comparison or subtraction of two different unresolved
+   ambiguous pointers** (`Mem.SameObj`). Kept: TS 6010's user
+   disambiguation resolves an ambiguous value by its use, and a use that
+   does not tell the candidates apart resolves neither.
+4. **Calling a function pointer with empty provenance**: one from the
+   bytes of something other than a whole pointer (`Mem.Decode.ptrInts`
+   never yields a function block), or the address of a function of the
+   environment that the units neither declare nor were given (no block
+   represents it). Kept for this slice: the trace names an external
+   function by its symbol (`Event.extCall`), so a call to an anonymous
+   function of the environment cannot be an event yet. Integer-to-pointer
+   conversions to a function pointer type, and function pointers from
+   the environment, do find exposed function blocks (`Mem.IntToFunPtr`).
+5. **A call with more arguments than the parameters of a variadic
+   definition of the units** (`Step.BindParams` binds the named
+   parameters only). Temporary, until the varargs slice.
 
 And restrictions that make programs stuck or unlinkable rather than
-undefined: integer-to-pointer conversions never yield function pointers;
-declarations of one symbol must have identical types; no attributes, TLS
-or inline-only definitions; constructs outside the slice.
+undefined: enumerated, structure and union types of different units are
+compatible only with the same table index (TODO with the milestone-4
+type identity); objects declared with a type outside the slice (other
+than an unused declaration); no attributes, TLS or inline-only
+definitions; constructs outside the slice.
+
+The restriction "calling a function through a type compatible with, but
+not identical to, its definition's" is gone: calls and declarations are
+checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
@@ -600,7 +777,6 @@ or inline-only definitions; constructs outside the slice.
 * The target lifting (`docs/TARGET-SEMANTICS.md`) must carry the new
   `EnvOp.alloc`/`EnvOp.free` annotations and the silent environment step,
   and the ABI-width events.
-* Indeterminately sequenced initialiser values are taken in one order.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
   the compiler; the semantics does not depend on it.
 * No proofs about the semantics yet (progress, the interpreter soundness
@@ -618,4 +794,13 @@ directions; read-only stores; `_Bool` representations; pointer-to-integer
 range; relational comparison across objects; branching on indeterminate
 values; environment allocation and freeing; contracts restricting
 returns; callbacks only to shared functions; symbol resolution; linking
-making calls internal; array layout.
+making calls internal; array layout. `VerifiedCC/C/SemTestsR1.lean`
+covers the first review of the semantics (*PR 10 review 1, C semantics*
+in `docs/design/MUTATIONS.md`): sequence points inside operands, `++`/`--`
+on an operand with a side effect, type compatibility, internal calls
+entering the callee, unused declarations, linking at open startup, the
+type of external calls, function pointers from the environment, bounds of
+static addresses and of pointer arithmetic, character views of arrays,
+alignment at conversions, falling off a non-`void` function, dangling
+arguments, initialiser order, the environment's static storage, and
+returning from `main` through `exit`.

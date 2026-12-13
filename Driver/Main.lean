@@ -222,6 +222,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     else pure {}
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
+    -- Preprocessed C is refused as in compilation, before the filtering
+    -- below would drop it unchecked.
+    if let some i := ins.find? (·.lang == .cpp_output) then
+      die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
     let cs := ins.filter (·.lang == .c)
     if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
     -- Every input is checked, then the driver fails if any was rejected.
