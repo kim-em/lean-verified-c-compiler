@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Frontend.Names1
 import VerifiedCC.Proof.Lower.SliceRefs
+import VerifiedCC.Proof.Lower.Pre
 
 /-!
 # Emission's premises, of the selected unit
@@ -495,6 +496,169 @@ theorem refs_of (ht : Typed1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) 
       rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
       refine List.mem_filterMap.2 ⟨fd, hfd, ?_⟩
       simp [hb, hs, hsig]
+
+/-! #### `unitChecks` -/
+
+theorem mapM_some_length {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
+  | [], r, h => by simp at h; subst h; rfl
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | none => rw [ha] at h; cases h
+    | some b =>
+      cases hl : l.mapM f with
+      | none => rw [ha, hl] at h; cases h
+      | some r' =>
+        rw [ha, hl] at h
+        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+        subst h
+        simp [mapM_some_length hl]
+
+theorem sig_params_length {f : FunType} {sig : Sig} (h : Lower.sigOf? Target.x86_64_linux f = some sig) :
+    sig.params.length = f.params.length :=
+  mapM_some_length (Proof.Lower.sigOf?_params h)
+
+/-- **`unitChecks`: every function has at most six parameters.** -/
+theorem params_of (hq : lower p = .ok q) :
+    ∀ f ∈ (select (linearise q)).funcs, f.params.length ≤ argRegs.length := by
+  obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
+  intro f hf
+  obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
+  have hsig := (Proof.Lower.func_inv hfb).2.1
+  have hpre := (Proof.Lower.pre_of_ok (Proof.Lower.lower_lcOk hq) fn hfn).sig
+  have h1 : (Select.selFunc (lineariseFunc fn)).params.length = fn.params.length := by
+    simp [Select.selFunc, lineariseFunc]
+  have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
+  rw [h1, h2, sig_params_length hsig]
+  exact bounds_fun hb hfd (.inl (by simp [hbd]))
+
+/-- **`unitChecks`: every declaration has at most six parameters.** -/
+theorem decls_of (hq : lower p = .ok q) :
+    ∀ d ∈ (select (linearise q)).decls, d.sig.params.length ≤ argRegs.length := by
+  obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
+  intro d hd
+  rw [(select_linearise q).2.1] at hd
+  obtain ⟨f, hf, -, hc, hsig, -⟩ := decl_of_mem hu hd
+  rw [sig_params_length hsig]
+  exact bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))
+
+/-- **`unitChecks`: every object's alignment is a power of two.** -/
+theorem globalAlign_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
+  obtain ⟨-, -, -, ht, hu⟩ := src_of_lower hq
+  intro y hy
+  rw [(select_linearise q).1] at hy
+  obtain ⟨g, hg, -, hgy⟩ := global_of_mem hu hy
+  have hpow := ht.aligns
+  simp only [Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true] at hpow
+  have := hpow g hg
+  unfold globalAlignOk
+  rw [(global_ok hgy).2.2.1]
+  simp [this.1, this.2]
+
+/-- A function `d` is the first of its symbol, and no object has it
+(`Names1`'s distinctness): its symbol's linkage is `d`'s. -/
+theorem declLinkage_fun (hn : Names1 p) {s : String} {d : FunctionDecl}
+    (hd : p.functions.toList.find? (·.symbol == s) = some d) : C.declLinkage p s = some d.linkage := by
+  unfold C.declLinkage
+  obtain ⟨hdm, hds⟩ := find_mem hd
+  have hds : d.symbol = s := beq_iff_eq.1 hds
+  cases hfg : p.globals.toList.find? (·.symbol == s) with
+  | none => simp [hd]
+  | some g =>
+    exfalso
+    obtain ⟨hgm, hgs⟩ := find_mem hfg
+    have hgs : g.symbol = s := beq_iff_eq.1 hgs
+    have hnd := (names1_sound hn).2
+    unfold Names1.allSyms at hnd
+    exact (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
+
+/-- What a selected call (`MCall`) calls: a function `d` of the unit,
+used by it, by its reference, whose type has the call's signature. -/
+theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Mx.VReg)}
+    (h : MCall p (C.usedSyms p) (.call f rs ret)) :
+    ∃ d ∈ p.functions.toList, ∃ sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
+      Lower.sigOf? Target.x86_64_linux d.type = some sig ∧ rs.map (·.w) = sig.params.map Mx.width ∧
+      ret.map (·.1) = sig.ret.map Mx.width := by
+  obtain ⟨hs, -, hn, -, -⟩ := src_of_lower hq
+  obtain ⟨s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, hw, hr⟩ := h
+  obtain ⟨hdm, hds⟩ := find_mem hd
+  have hds : d.symbol = s := beq_iff_eq.1 hds
+  subst hds
+  rw [declLinkage_fun hn hd] at hl
+  cases hl
+  have hdp := Proof.Lower.SliceRefs.used_decl_prototyped hs hdm hu
+  refine ⟨d, hdm, sig, rfl, hu, ?_, hw, hr⟩
+  rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hsig
+
+theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
+    {b : FunctionBody} (hb : d.body = some b) :
+    ((select (linearise q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
+  obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
+  refine List.any_eq_true.2 ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩
+  · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
+  · show (fn.name == _) = true
+    rw [func_name hfb]; exact beq_self_eq_true _
+
+/-- **`unitChecks`: a selected call of a function without external
+linkage calls one the unit defines** (`Slice1.checkStaticDecl`). -/
+theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
+    callResolved (select (linearise q)) i = true := by
+  obtain ⟨hs, -, -, -, hu⟩ := src_of_lower hq
+  cases i with
+  | call f rs ret =>
+    obtain ⟨d, hd, sig, rfl, -⟩ := call_facts hq h
+    simp only [callResolved]
+    by_cases hl : d.linkage = .external
+    · have : (Linkage.external != Linkage.external) = false := by decide
+      simp only [Lower.refOf, hl, this, Bool.not_false, Bool.true_or]
+    · have hb := Proof.Lower.SliceRefs.linkage_defined hs hd hl
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
+      rw [mfunc_named hu hd hb, Bool.or_true]
+  | _ => rfl
+
+/-- **`unitChecks`: a selected call passes at most six arguments.** -/
+theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
+    callArgsOk i = true := by
+  obtain ⟨-, hb, -, -, -⟩ := src_of_lower hq
+  cases i with
+  | call f rs ret =>
+    obtain ⟨d, hd, sig, -, hu, hsig, hw, -⟩ := call_facts hq h
+    unfold callArgsOk
+    have hl : rs.length = sig.params.length := by
+      have := congrArg List.length hw; simpa using this
+    rw [decide_eq_true_eq, hl, sig_params_length hsig]
+    exact bounds_fun hb hd (.inr hu)
+  | callInd _ _ _ => exact h.elim
+  | _ => rfl
+
+/-- **`unitChecks`: a selected call of a function the unit does not
+define calls a declaration of the unit with its widths.** -/
+theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
+    callDeclared (select (linearise q)) i = true := by
+  obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
+  cases i with
+  | call f rs ret =>
+    obtain ⟨d, hd, sig, rfl, hus, hsig, hw, hr⟩ := call_facts hq h
+    simp only [callDeclared]
+    cases hb : d.body with
+    | some b => rw [mfunc_named hu hd hb]; simp
+    | none =>
+      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig } : Lc.FuncDecl) ∈ (select (linearise q)).decls := by
+        rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
+        refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
+        simp [hb, hus, hsig]
+      have hany : (select (linearise q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
+          d'.sig.params.map (fun t => (Mx.width t).n) == rs.map (·.w.n) &&
+          d'.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)) = true := by
+        refine List.any_eq_true.2 ⟨_, hm, ?_⟩
+        have hw' : rs.map (·.w.n) = sig.params.map (fun t => (Mx.width t).n) := by
+          have := congrArg (List.map Bits.n) hw; simpa [List.map_map, Function.comp_def] using this
+        have hr' : ret.map (·.1.n) = sig.ret.map (fun t => (Mx.width t).n) := by
+          have := congrArg (Option.map Bits.n) hr; simpa [Option.map_map, Function.comp_def] using this
+        simp [hw', hr']
+      rw [hany]; simp
+  | _ => rfl
 
 end unit
 
