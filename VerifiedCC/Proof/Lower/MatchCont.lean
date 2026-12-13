@@ -262,7 +262,7 @@ theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms c
   | .intConst _ => .nil
   | .load h _ _ => (lowL_atoms h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_atoms h
-  | .toVoid h | .nullPtr h | .ptrPtr h => lowR_atoms h
+  | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_atoms h
   | .ptrToInt h _ => (lowR_atoms h).append (.instr _)
   | .intToPtr h => (lowR_atoms h).append (.instr _)
   | .convInt _ h _ => (lowR_atoms h).append (.instr _)

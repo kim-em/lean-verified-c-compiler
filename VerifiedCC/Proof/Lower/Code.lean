@@ -84,8 +84,11 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
   | funDecay {e ty c l n code a n₁} : LowL X e n code a n₁ →
       LowR X (.mk (.conv .functionDecay e) ty c l) n code (some ⟨.ptr, a⟩) n₁
   | toVoid {e ty c l n code r n₁} : LowR X e n code r n₁ → LowR X (.mk (.conv .toVoid e) ty c l) n code none n₁
-  | nullPtr {e ty c l n code r n₁} : LowR X e n code r n₁ →
+  | nullPtr {e ty c l n code r n₁} : LowR X e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
       LowR X (.mk (.conv .nullToPointer e) ty c l) n code (some ⟨.ptr, .null⟩) n₁
+  /-- A null pointer constant of pointer type is kept (`C.Conv.nullPtr`). -/
+  | nullKeep {e ty c l n code p n₁} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
+      LowR X (.mk (.conv .nullToPointer e) ty c l) n code (some ⟨.ptr, p⟩) n₁
   | ptrPtr {e ty c l n code p n₁} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
       LowR X (.mk (.conv .pointerToPointer e) ty c l) n code (some ⟨.ptr, p⟩) n₁
   | ptrToInt {e ty c l n code p n₁ w s} : LowR X e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some (.int w s) →

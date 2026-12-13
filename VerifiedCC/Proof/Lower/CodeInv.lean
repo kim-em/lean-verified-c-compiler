@@ -115,8 +115,16 @@ theorem inv_nullPtr {e ty c l} (ih : RInv X e) : RInv X (.mk (.conv .nullToPoint
   intro s r s' h
   rw [rvalue, rvalueNode] at h
   obtain ⟨code, r₁, s₁, hem, hl, k₁⟩ := bindR ih h
-  obtain ⟨rfl, rfl⟩ := run_pure k₁
-  exact ⟨code, hem, .nullPtr hl⟩
+  match r₁, hl, k₁ with
+  | some ⟨.ptr, p⟩, hl, k₁ =>
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    exact ⟨code, hem, .nullKeep hl⟩
+  | some ⟨.int _ _, _⟩, hl, k₁ =>
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    exact ⟨code, hem, .nullPtr hl (fun _ h => by cases h)⟩
+  | none, hl, k₁ =>
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    exact ⟨code, hem, .nullPtr hl (fun _ h => by cases h)⟩
 
 theorem inv_ptrPtr {e ty c l} (ih : RInv X e) : RInv X (.mk (.conv .pointerToPointer e) ty c l) := by
   intro s r s' h
