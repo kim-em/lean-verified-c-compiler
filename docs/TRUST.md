@@ -54,12 +54,15 @@ the same semantics.
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
   main theorems listed in `scripts/main-theorems.txt`, and nanoda refuses
   any other axiom in their exported closure.
-- **What the statements mean.** The constants each main theorem's
-  statement depends on (its type's transitive closure through definitions
-  and inductive types; proofs are not followed) are committed, with a
-  structural fingerprint of each one's type and body, in
-  `tests/statement-deps/<theorem>.txt`. `scripts/statement-deps.sh`
-  (CI) fails when the set or any fingerprint changes, so a change to what
+- **What the statements mean.** Each main theorem's statement is
+  committed in `tests/statement-deps/<theorem>.txt` as a structural
+  fingerprint of the theorem's own type (never its proof), followed by the
+  constants the statement depends on (its type's transitive closure
+  through definitions and inductive types; proofs are not followed), with
+  a structural fingerprint of each one's type and body.
+  `scripts/statement-deps.sh` (CI) fails when the statement's fingerprint,
+  the set or any constant's fingerprint changes (its self-test checks that
+  an added hypothesis over the same constants is caught), so a change to what
   a main theorem means cannot land unnoticed: it needs human review, a
   matching change to this file or to `docs/TARGET-SEMANTICS.md` (and
   `docs/C-SEMANTICS.md` once a main theorem mentions the C semantics), and regenerated golden files.

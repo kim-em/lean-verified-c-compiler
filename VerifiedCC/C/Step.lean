@@ -183,14 +183,27 @@ inductive AllocLocals : Act → Mem → List String → Act → Mem → List Blo
       AllocLocals (a.bind x (m.alloc n lv.align).2) (m.alloc n lv.align).1 xs a' m' bs →
       AllocLocals a m (x :: xs) a' m' ((m.alloc n lv.align).2 :: bs)
 
+/-- The value a parameter holds on entry (C11 6.9.1p10): the argument,
+of the type the caller passes (`Param.incoming`), converted as if by
+assignment to the parameter's declared type (6.5.16.1p2, `convInt`). The
+two types differ only for a K&R definition, whose arguments are promoted
+(6.5.2.2p6): `int f(b) _Bool b;` called with 2 holds 1 in `b`. For a
+prototyped definition the value is already of the declared type, which
+the conversion leaves unchanged. -/
+def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
+  match inc, decl, v with
+  | .int _, .int k, .int x => .int (convInt T k x)
+  | _, _, v => v
+
 /-- Allocate the parameters of a function and store the arguments in
 them (C11 6.9.1p10: each parameter is an automatic object, assigned the
-value of its argument on entry). -/
+value of its argument on entry, `entryVal`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) → (∃ pl, Mem.Consistent (m.alloc n p.var.align).1 pl) →
-      (m.alloc n p.var.align).1.Store c al (.blk (m.alloc n p.var.align).2 0) v (m.alloc n p.var.align).2 0 m₂ →
+      (m.alloc n p.var.align).1.Store c al (.blk (m.alloc n p.var.align).2 0)
+        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align).2) m₂ ps vs a' m' bs →
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align).2 :: bs)
 
@@ -224,6 +237,23 @@ def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (v
   L.CompatTy u' u (.function t) (.function fty) ∧
     (t.prototyped = true → ArgsOK L.target false t.variadic argTys (t.params.map (·.ty)) vs)
 
+/-- The call from unit `u` through `fty` of the environment's function
+`sym` matches the function's definition: its type `t` is the one its
+contract gives, if any (otherwise some type, the environment's choice),
+every declaration of `sym` in the units is compatible with `t` (C11
+6.2.7p2), and the call is checked against `t` itself (6.5.2.2p6, p9;
+`ExtTypeOK`). Compatibility is not transitive, so the call is not checked
+against the declarations: `int f(int (*)[]) { ... }` declared as
+`int f(int (*)[2]);` may be called through `int (*)(int (*)[3])`. A
+definition has a definite parameter list, so `t` has a prototype: for a
+K&R definition, that of its promoted parameter types, which is what
+6.7.6.3p15 compares a declaration with (`Contract.type`). -/
+def ExtCallOK (L : Linked) (E : EnvSpec) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
+    (vs : List Val) : Prop :=
+  ∃ t, t.prototyped = true ∧ (∀ t', (E.contract sym).type = some t' → t = t') ∧
+    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t)) ∧
+    ExtTypeOK L u u fty argTys vs t
+
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
 or an external call. -/
@@ -248,9 +278,9 @@ inductive CallStep : RExpr → ExprCont → Cont → Act → List Frame → Mem 
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
   /-- A call to a function of the environment: the call's function type
-  must be compatible with the function's type, which is compatible with
-  every declaration of it (6.5.2.2p9, 6.2.7p2): with each declaration in
-  the units and the type its contract gives, if any (`ExtTypeOK`); the
+  must be compatible with the function's type, with which every
+  declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
+  `ExtCallOK`: the type its contract gives, if any); the
   precondition of its contract must hold (otherwise undefined); the
   arguments become ABI values (exposing the blocks of pointers),
   everything reachable from them is shared (`ExposeClosure`), and the
@@ -259,8 +289,7 @@ inductive CallStep : RExpr → ExprCont → Cont → Act → List Frame → Mem 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      (∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L a.unit d.1 fty (args.toList.map (·.ty.ty)) vs d.2.type) →
-      (∀ t, (E.contract sym).type = some t → ExtTypeOK L a.unit a.unit fty (args.toList.map (·.ty.ty)) vs t) →
+      ExtCallOK L E a.unit sym fty (args.toList.map (·.ty.ty)) vs →
       (E.contract sym).pre vs m →
       ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
@@ -268,22 +297,34 @@ inductive CallStep : RExpr → ExprCont → Cont → Act → List Frame → Mem 
 
 /-- The function `f` that the environment may call: a live function
 block of the units, shared with the environment (exported, or its
-address escaped), with a prototyped, non-variadic definition. -/
+address escaped), with a non-variadic definition. A K&R definition may be
+called too: its arguments are read with the types it receives
+(`Param.incoming`, the promoted ones; C11 6.5.2.2p6), which is how a
+caller with a matching prototype, `int f(void);` for `int f() { ... }`,
+passes them. -/
 def CallInTarget (m : Mem) (f : String) (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Prop :=
   ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.kind = .function (some u) f ∧
-    L.funDefIn u f = some (d, body) ∧ d.type.prototyped ∧ d.type.variadic = false
+    L.funDefIn u f = some (d, body) ∧ d.type.variadic = false
 
-/-- The environment broke its contract with event `ev`. -/
+/-- The environment broke its contract with event `ev`: its operations
+are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
+response is not (no pending call to return from, the contract forbids
+it, an ill-formed value, no such function to call). A response whose
+operations are neither, because a read disagrees with memory before any
+violation, is impossible: it is no violation either, whatever else is
+wrong with it, so that a disagreement about memory is never hidden in an
+`envBad` trace (docs/C-SEMANTICS.md, *The environment*). -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => (∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
-      m.EnvBadOps ops ∨ ¬ ContractOK E stk (.extRet r ops) ∨
-      ∃ f args hist rt e c k a stk' m₁, stk = .pending f args hist rt e c k a :: stk' ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ v, OfAbiRet L m₁ rt.ty r m₂ v
-  | .callIn f args ops => m.EnvBadOps ops ∨ ¬ ContractOK E stk (.callIn f args ops) ∨
-      (¬ ∃ u d body, CallInTarget L m f u d body) ∨
-      ∃ u d body m₁, CallInTarget L m f u d body ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ vs, OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs
-  | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
+  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
+        ¬ ContractOK E stk (.extRet r ops) ∨
+        ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
+          ¬ ∃ m₂ v, OfAbiRet L m₁ rt.ty r m₂ v)
+  | .callIn f args ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      (¬ ContractOK E stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
+        ∃ u d body, CallInTarget L m f u d body ∧
+          ¬ ∃ m₂ vs, OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs)
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E stk ev
   | _ => False
 
 /-- The step relation. -/
@@ -360,6 +401,10 @@ inductive Step : State → Option Event → State → Prop
   /-- A redex of the slice with no step is undefined (see each `Red` rule). -/
   | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target r →
       (¬ ∃ r'' m', Red ⟨L, a⟩ r m r'' m') → Step (.expr e c k a stk m) none .wrong
+  /-- A redex that may be undefined although it has a step (`RedUB`: a
+  placement that puts a converted pointer out of the integer type's
+  range, C11 6.3.2.3p6). -/
+  | exprUBSome {e r r' e' c k a stk m} : Plug e r r' e' → RedUB ⟨L, a⟩ r m → Step (.expr e c k a stk m) none .wrong
   | call {e c k a stk m l s} : CallStep L E e c k a stk m l s → Step (.expr e c k a stk m) l s
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
@@ -447,19 +492,26 @@ inductive Step : State → Option Event → State → Prop
       BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
-  /-- A callback whose parameters cannot be placed (explicit restriction). -/
+  /-- A callback whose parameters cannot be placed (explicit restriction).
+  The callback was made: its event, with the environment's operations
+  before it, is in the trace before the undefined behaviour (PLAN.md,
+  *The correctness theorems*: the target may deviate only after a trace
+  prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps ops m₁ →
       OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
-      Step (.wait stk m) none .wrong
-  /-- The environment terminates the process (`exit`, `abort`), as the
-  contract of the pending call (if any) allows. -/
-  | exit {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
-  | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
+      Step (.wait stk m) (some (.callIn f args ops)) .wrong
+  /-- The environment terminates the process (`exit`, `abort`), after its
+  operations, as the contract of the pending call (if any) allows. -/
+  | exit {stk m s ops m₁} : ContractOK E stk (.exit s ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.exit s ops)) .halted
+  | abort {stk m ops m₁} : ContractOK E stk (.abort ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute without
-  interacting, for ever (so a call that never returns diverges). -/
-  | envIdle {f args hist rt e c k a stk m} :
+  interacting, for ever (so a call that never returns diverges), if the
+  contract of the call allows it at this point (`Contract.diverge`). -/
+  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge args hist →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E stk m ev → Step (.wait stk m) (some ev) .envWrong
@@ -478,9 +530,10 @@ def openLTS (L : Linked) (E : EnvSpec) : LTS State Event where
 
 /-- The initial states of the open semantics, for units that link
 (`Linked.WF`): a startup memory, with the environment in control, or
-undefined behaviour if an address in a static initialiser is outside its
-object (`InitAddrsOK`). -/
+undefined behaviour if a static initialiser is undefined (`StartupOK`: an
+address outside its object, an undefined operation in the typed
+initialiser). -/
 def openInit (L : Linked) (s : State) : Prop :=
-  L.WF ∧ ∃ m, InitMem L m ∧ ((InitAddrsOK L m ∧ s = .wait [] m) ∨ (¬ InitAddrsOK L m ∧ s = .wrong))
+  L.WF ∧ ∃ m, InitMem L m ∧ ((StartupOK L m ∧ s = .wait [] m) ∨ (¬ StartupOK L m ∧ s = .wrong))
 
 end VerifiedCC.C
