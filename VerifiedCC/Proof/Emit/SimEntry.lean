@@ -222,6 +222,279 @@ theorem seq_params {c : FCtx} (hc : ∀ v, c.a.loc v = .spill v.id) :
         rw [hdl q' hq', hek q'.2 (by simp [this.1, this.2.1])]
 
 
+/-! ## The code at a function's label -/
+
+/-- A function's whole code is runnable at its entry index, under any
+boundary whose innermost call in returns to foreign code. -/
+theorem placed_func_run {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
+    {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) (henv : EnvForeign E.I ctl) :
+    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (spillAll f))) := by
+  intro m c hm hc
+  by_cases hz : c.size = 0
+  · exact .inr hz
+  · refine .inl ?_
+    rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz'
+    · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
+      refine ⟨i, hdc, hat, ?_⟩
+      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
+      · exact hext g sig hg ha
+      · exact hfor (hra ▸ henv sv ra w ctl' rfl)
+    · exact absurd hz' hz
+
+theorem allI_growStep (k : Nat) : AllI (growStep k) := AllI.two _ _
+
+theorem allI_grow : ∀ n, AllI (grow n)
+  | n => by
+    rw [grow]
+    split
+    · split
+      · exact AllI.nil
+      · exact allI_growStep _
+    · exact (allI_growStep _).append (allI_grow _)
+termination_by n => n
+decreasing_by unfold guardSize at *; omega
+
+theorem allI_paramMove (c : FCtx) (q : (Bits × Mx.VReg) × Reg64) : AllI (paramMove c q) := by
+  unfold paramMove
+  intro d hd
+  rcases List.mem_cons.mp hd with rfl | hd
+  · exact ⟨_, rfl⟩
+  · exact ((allI_zext _ _).append (allI_stV _ _ _)) d hd
+
+theorem allI_jumpTo (l : Kraken.Label) : AllI (jumpTo l) := by
+  rw [jumpTo_eq]; exact AllI.two _ _
+
 end Grow
+
+/-! ## The prologue's run -/
+
+/-- The functions' parameters are distinct registers (`Mx.Func.Ok`'s
+`params`), at most six (the argument registers; `Bounds1`). A hypothesis
+until `Mx.Ok` of the units is a premise. -/
+def ParamsFit (E : ECtx) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+    (f.params.map (·.2)).Nodup ∧ f.params.length ≤ Backend.X64.argRegs.length
+
+theorem pairwise_zip_fst {α β : Type} {R : α → α → Prop} :
+    ∀ (l : List α) (l' : List β), l.Pairwise R → (l.zip l').Pairwise (fun p q => R p.1 q.1)
+  | [], _, _ => by simp
+  | _ :: _, [], _ => by simp
+  | x :: l, y :: l', h => by
+    rw [List.pairwise_cons] at h
+    rw [List.zip_cons_cons, List.pairwise_cons]
+    exact ⟨fun q hq => h.1 q.1 (List.of_mem_zip hq).1, pairwise_zip_fst l l' h.2⟩
+
+theorem argRegs_ne {r : Reg64} (h : r ∈ Backend.X64.argRegs) : r ≠ .rax ∧ r ≠ .r11 ∧ r ≠ .rsp := by
+  simp only [Backend.X64.argRegs, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+theorem argRegs_allocatable {r : Reg64} (h : r ∈ allocatable) : r ≠ .rax ∧ r ≠ .r11 ∧ r ≠ .rsp := by
+  simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+theorem mem_zip_of_idx {α β : Type} {l : List α} {l' : List β} {j : Nat} {x : α} {y : β}
+    (h1 : l[j]? = some x) (h2 : l'[j]? = some y) : (x, y) ∈ l.zip l' := by
+  have : (l.zip l')[j]? = some (x, y) := by rw [List.getElem?_zip_eq_some]; exact ⟨h1, h2⟩
+  exact List.mem_of_getElem? this
+
+theorem idx_of_mem_le {α β : Type} {l : List α} {l' : List β} (hl : l.length ≤ l'.length) {x : α}
+    (h : x ∈ l) : ∃ (j : Nat) (y : β), l[j]? = some x ∧ l'[j]? = some y := by
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp h
+  have hjl : j < l.length := by
+    rcases Nat.lt_or_ge j l.length with h' | h'
+    · exact h'
+    · rw [List.getElem?_eq_none h'] at hj; cases hj
+  exact ⟨j, l'[j], hj, List.getElem?_eq_getElem (by omega)⟩
+
+theorem addrOf_placed {I : Image} :
+    ∀ {j : Nat} {code : List (Kraken.Sized Directive)}, PlacedAt I j code →
+      I.exe.addrOf j + .ofNat (codeSize code) = I.exe.addrOf (j + code.length)
+  | j, [], _ => by simp [codeSize]
+  | j, c :: cs, hP => by
+    obtain ⟨hc, hP'⟩ := hP.cons
+    have ih := addrOf_placed hP'
+    rw [← addrOf_succ_eq hc] at ih
+    rw [show j + (c :: cs).length = j + 1 + cs.length by simp; omega, ← ih]
+    simp only [codeSize, List.map_cons, List.sum_cons, int64_ofNat_add, Int64.add_assoc]
+
+/-- What the prologue's straight-line part leaves, from `s` (`rsp` at
+`a.sp`, the parameters' slots holding their arguments). -/
+def ProPost (a : Mx.Act) (s d : MachineData) : Prop :=
+  d.df = s.df ∧ RegsKeep s d [.rsp, .rax, .r11] ∧ (d.regs.get64 .rsp).toNat = a.sp ∧
+    (∀ x, (∀ q ∈ a.fn.params.zip Backend.X64.argRegs, ¬ (a.sp + (fctx a).fr.spillOff q.1.2.id ≤ x ∧
+      x < a.sp + (fctx a).fr.spillOff q.1.2.id + 8)) → byte d.dmem x = byte s.dmem x) ∧
+    (∀ q ∈ a.fn.params.zip Backend.X64.argRegs, load64 d.dmem (a.sp + (fctx a).fr.spillOff q.1.2.id) =
+      some (Val.zext q.1.1 (s.regs.get64 q.2)))
+
+/-- The spill slot of a virtual register of the activation's function
+lies in the frame below the return address. -/
+theorem slot_facts {a : Mx.Act} {v : Mx.VReg} (hv : v ∈ a.fn.vregs) :
+    (fctx a).fr.spillOff v.id + 8 ≤ (fctx a).fr.size ∧
+      8 ≤ (fctx a).fr.size - ((fctx a).fr.spillOff v.id + 8) := by
+  have hlt : v.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hv rfl
+  have h1 := spillOff_add8 (a := spillAll a.fn) hlt
+  have h2 := spill_below_ret (f := a.fn) (a := spillAll a.fn) v.id
+  have h3 := spill_in (a := spillAll a.fn) hlt
+  refine ⟨h1, ?_⟩
+  show 8 ≤ (Frame.ofFunc a.fn (spillAll a.fn)).size - ((Frame.ofFunc a.fn (spillAll a.fn)).spillOff v.id + 8)
+  rw [spillOff_eq]; omega
+
+theorem slot_disj {a : Mx.Act} {v v' : Mx.VReg} (hv : v ∈ a.fn.vregs) (hv' : v' ∈ a.fn.vregs) (hne : v ≠ v') :
+    (fctx a).fr.spillOff v.id + 8 ≤ (fctx a).fr.spillOff v'.id ∨
+      (fctx a).fr.spillOff v'.id + 8 ≤ (fctx a).fr.spillOff v.id := by
+  have hid : v.id ≠ v'.id := fun h => hne (by cases v; cases v'; simp_all)
+  have h1 := slot_facts hv; have h2 := slot_facts hv'
+  show (Frame.ofFunc a.fn (spillAll a.fn)).spillOff v.id + 8 ≤ (Frame.ofFunc a.fn (spillAll a.fn)).spillOff v'.id ∨
+      (Frame.ofFunc a.fn (spillAll a.fn)).spillOff v'.id + 8 ≤ (Frame.ofFunc a.fn (spillAll a.fn)).spillOff v.id
+  have := spill_disjoint_spill (f := a.fn) (a := spillAll a.fn) hid
+  have hl1 := spill_lt (a := spillAll a.fn) hv rfl
+  have hl2 := spill_lt (a := spillAll a.fn) hv' rfl
+  have := spill_in (a := spillAll a.fn) hl1
+  have := spill_in (a := spillAll a.fn) hl2
+  rw [spillOff_eq, spillOff_eq]; omega
+
+theorem param_vreg {f : Mx.Func} {p : Bits × Mx.VReg} (hp : p ∈ f.params) : p.2 ∈ f.vregs := by
+  simp only [Mx.Func.vregs, List.mem_append, List.mem_map]; exact .inl ⟨p, hp, rfl⟩
+
+/-- **The prologue runs to the entry block** (`EntryAt` to `BodyAt`):
+memory changes only on the parameters' spill slots, which are reserved. -/
+theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame}
+    {m : Mx.FMem} {R : Nat → Bool} {l : IR.Label} {k : Nat} {b : Mx.Block}
+    (hRa : ∀ x, R x = false → a.reserved x = false)
+    (hMA : MemAgree E h R s.data.dmem m) (hsh : MemShape E.I s.data.dmem)
+    (hb : a.fn.block a.fn.entry = some b) (hent : EntryAt E s a l k stk ctl) :
+    ∃ n, OReach E.I ctl h (fun t => BodyAt E t a a.fn.entry 0 stk ctl ∧ t.data.df = s.data.df ∧
+      MemAgree E h R t.data.dmem m) n s := by
+  obtain ⟨rfl, rfl, hpc0, hrsp8, hpar, hhom, hrest⟩ := hent
+  have hok := hrest.frameOK
+  have hin := hok.frameIn
+  obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
+  have hf := fidx_at hu hfm
+  have henv := hrest.envForeign
+  obtain ⟨hnd, hlen6⟩ := hPF a.unit un a.fn hu hfm
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hfr]; rfl
+  have h16 := size_ge16 a.fn
+  generalize hS0 : (Frame.ofFunc a.fn (spillAll a.fn)).size = S at hsz h16
+  have hspS : a.sp + S = a.base := by unfold Mx.Act.sp; have := hin.2.1; omega
+  generalize hcdef : sctxOf (E.opts a.unit) (fidx E a) a.fn (spillAll a.fn) = c
+  have hcf : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hcS : c.fr.size = S := by rw [← hS0, ← hcdef]; rfl
+  have hsaves : c.fr.saves = [] := by rw [← hcdef]; exact saves_spillAll a.fn
+  -- the code
+  generalize hL : blockLabel (E.opts a.unit) (fidx E a) a.fn.entry = L
+  have hcode : emitFunc (E.opts a.unit) (fidx E a) a.fn (spillAll a.fn) =
+      [.label (symLabel (E.opts a.unit) a.fn.name)] ++ (prologue c.toFCtx a.fn.params ++ jumpTo L) ++
+        (blocksCode c 0 a.fn.blocks ++ trampsCode c 0 a.fn.blocks ++ [.label (endLabel (E.opts a.unit) (fidx E a))]) := by
+    rw [emitFunc_eq, hcdef, hL]; simp only [List.append_assoc]
+  have hpl := hP.func a.unit un (fidx E a) a.fn hu hf
+  have hrun := placed_func_run hP hu hf henv
+  rw [hcode, sized_append, sized_append] at hpl hrun
+  have hlab := hpl.append.1.append.1
+  have hpl2 := hpl.append.1.append.2
+  have hrun2 := hrun.append.1.append.2
+  generalize hj : E.pl.entry a.unit (fidx E a) + (sized [Kraken.Directive.label (symLabel (E.opts a.unit) a.fn.name)]).length = j at hpl2 hrun2
+  have hj1 : j = E.pl.entry a.unit (fidx E a) + 1 := by rw [← hj]; rfl
+  have hpc : s.pc = E.I.base.exe.addrOf j := by
+    have hc : E.I.base.exe.program[E.pl.entry a.unit (fidx E a)]? =
+        some ⟨.label (symLabel (E.opts a.unit) a.fn.name), 0⟩ := by
+      have := hlab 0 (by simp [sized]); simpa [sized, dirSize] using this
+    rw [hj1, ← addrOf_succ_eq hc, hpc0]; simp; rfl
+  -- the straight-line part and the jump
+  have hcpro : c.toFCtx = fctx a := hcf
+  rw [hcpro] at hpl2 hrun2
+  generalize hPdef : prologue (fctx a) a.fn.params = P at hpl2 hrun2
+  have hsplit : sized (P ++ jumpTo L) = sized (P ++ [leaLabel .r11 L]) ++ [⟨jmpR .r11, dirSize (jmpR .r11)⟩] := by
+    rw [jumpTo_eq]; simp [sized]
+  have hsaves' : (fctx a).fr.saves = [] := saves_spillAll a.fn
+  have hPe : P = grow (S - 8) ++ (a.fn.params.zip Backend.X64.argRegs).flatMap (paramMove (fctx a)) := by
+    rw [← hPdef, prologue_eq, hsaves', List.flatMap_nil, List.append_nil]
+    show grow ((Frame.ofFunc a.fn (spillAll a.fn)).size - 8) ++ _ = _
+    rw [hS0]
+  have hAll : AllI (P ++ jumpTo L) := by
+    rw [hPe]; exact ((allI_grow _).append (allI_flatMap fun q _ => allI_paramMove _ q)).append (allI_jumpTo L)
+  have hS := spans_of_allI hP.good hAll hpl2 hrun2
+  obtain ⟨hSP, hSJ⟩ := Spans.split hS
+  rw [hsplit] at hpl2 hrun2
+  have hlA : @Kraken.label! E.I.base.exe.labels L = E.addr (E.pl.body a.unit (fidx E a) a.fn.entry 0) :=
+    Kraken.Labels.label!_of_label? (hL ▸ hI.labels a.unit un (fidx E a) a.fn a.fn.entry b hu hf hb)
+  -- the run
+  let J : MachineState → Prop := fun t => ∃ d, ProPost a s.data d ∧
+    t = ⟨{ d with regs := d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels L).toBitVec },
+      @Kraken.label! E.I.base.exe.labels L⟩
+  have hbase : a.base ≤ 2 ^ 64 := Nat.le_trans hin.2.2.1 hin.2.2.2
+  have hrspS : S - 8 ≤ (s.data.regs.get64 .rsp).toNat := by omega
+  have hrsp1 : ((s.data.regs.get64 .rsp) - BitVec.ofNat 64 (S - 8)).toNat = a.sp := by
+    rw [bv_sub_toNat hrspS]; omega
+  have hw : SeqWp E.I.base (fun _ => False)
+      (JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf (j + (sized (P ++ [leaLabel .r11 L])).length))
+        ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) (E.I.base.exe.addrOf j) (sized (P ++ [leaLabel .r11 L])) s.data := by
+    have hend : E.I.base.exe.addrOf (j + (sized (P ++ [leaLabel .r11 L])).length) =
+        E.I.base.exe.addrOf j + .ofNat (codeSize (sized P)) + .ofNat (dirSize (leaLabel .r11 L)) := by
+      rw [← addrOf_placed hpl2.append.1, sized_append, Int64.add_assoc, ← int64_ofNat_add]
+      simp [codeSize, sized]
+    rw [hend]
+    refine SeqWp.append' ?_
+    subst hPe
+    refine seq_then (P := fun d => RegEffect s.data d [.rsp] ∧
+      d.regs.get64 .rsp = s.data.regs.get64 .rsp - BitVec.ofNat 64 (S - 8)) hSP
+      (fun hS1 hK => seq_grow (S - 8) hS1 hrspS (fun x h1 h2 => hsh.2.1 x (by have := hin.1; omega)
+        (by have := hin.2.2.1; omega)) fun d h1 h2 => hK d ⟨h1, h2⟩) fun d1 ⟨hd1, hd1r⟩ hS2 => ?_
+    have hd1sp : (d1.regs.get64 .rsp).toNat = a.sp := by rw [hd1r, hrsp1]
+    have hFO : FrameOk E.I.base d1 (fctx a).fr := by
+      have hfS : (fctx a).fr.size = S := hS0
+      refine ⟨by rw [hfS, hd1sp]; omega, fun x h1 h2 => ?_⟩
+      rw [hd1sp, hfS] at h2
+      rw [hd1sp] at h1
+      rw [hd1.dmem]
+      exact ⟨hsh.2.1 x (by have := hin.1; omega) (by have := hin.2.2.1; omega),
+        hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)⟩
+    refine seq_params (c := fctx a) (fun v => rfl) _ hS2 (fun q hq => argRegs_ne (List.of_mem_zip hq).2) hFO
+      (fun q hq => (slot_facts (param_vreg (List.of_mem_zip hq).1)).1) ?_ fun d2 h2df h2k h2b h2l => ?_
+    · have hpw : a.fn.params.Pairwise (fun p q => p.2 ≠ q.2) := List.pairwise_map.mp hnd
+      exact pairwise_zip_fst _ _ (hpw.imp_of_mem fun hp hq hne => slot_disj (param_vreg hp) (param_vreg hq) hne)
+    · refine seq_jumpTo hSJ ⟨d2, ⟨?_, ?_, ?_, ?_, ?_⟩, rfl⟩
+      · rw [h2df, hd1.df]
+      · intro r hr
+        rw [h2k r (by simp at hr ⊢; exact ⟨hr.2.1, hr.2.2⟩), hd1.regs r (by simp at hr ⊢; exact hr.1)]
+      · rw [h2k .rsp (by simp), hd1sp]
+      · intro x hx
+        rw [hd1sp] at h2b; rw [h2b x hx, hd1.dmem]
+      · intro q hq
+        rw [← hd1sp, h2l q hq, hd1.regs q.2 (by simp; exact (argRegs_ne (List.of_mem_zip hq).2).2.2)]
+  refine ⟨_, (oreach_of_seqJump (J := J) hP.good _ _ rfl j s hpl2 hrun2 hpc hw).mono ?_ (Nat.le_refl _)⟩
+  rintro t ⟨d, ⟨hdf, hdk, hdsp, hdb, hdl⟩, rfl⟩
+  have hfS : (fctx a).fr.size = S := hS0
+  have hok' := hrest.frameOK
+  have htrsp : (d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels L).toBitVec).get64 .rsp = d.regs.get64 .rsp :=
+    get64_set64_other _ (by decide) _
+  refine ⟨⟨by rw [hlA], by show (BitVec.toNat _) = _; rw [htrsp, hdsp], fun v hv => ?_, ?_⟩, hdf, fun x hx => ?_⟩
+  · show HomeIn (fctx a) _ d.dmem a.sp v (a.regs v)
+    rw [homeIn_spill]
+    by_cases hvp : ∃ p ∈ a.fn.params, p.2 = v
+    · obtain ⟨p, hp, rfl⟩ := hvp
+      obtain ⟨j', r, hj1', hj2'⟩ := idx_of_mem_le hlen6 hp
+      have hq := mem_zip_of_idx hj1' hj2'
+      rw [hdl _ hq, hpar j' p r hj1' hj2']
+    · have hh := hhom v hv (fun p hp e => hvp ⟨p, hp, e⟩)
+      rw [homeIn_spill] at hh
+      rw [load64_congr (m' := s.data.dmem) (fun i hi => hdb _ fun q hq => ?_)]
+      · exact hh
+      · have hne : q.1.2 ≠ v := fun e => hvp ⟨q.1, (List.of_mem_zip hq).1, e⟩
+        have := slot_disj (param_vreg (List.of_mem_zip hq).1) hv hne
+        omega
+  · rw [callerView_eq]
+    refine hrest.congr (fun y hy => hdb y fun q hq => ?_) (fun r hr => ?_)
+    · have := slot_facts (param_vreg (List.of_mem_zip hq).1)
+      rw [hfS] at this
+      have hy' : a.base - 8 ≤ y := hy
+      omega
+    · have hr' := argRegs_allocatable hr
+      show (d.regs.set64 .r11 _).get64 r = _
+      rw [get64_set64_other _ hr'.2.1, hdk r (by simp; exact ⟨hr'.2.2, hr'.1, hr'.2.1⟩)]
+  · rw [← hMA x hx]
+    refine hdb x fun q hq hxin => ?_
+    have := spill_reserved hok' hin (param_vreg (List.of_mem_zip hq).1) hxin.1 hxin.2
+    rw [hRa x hx] at this; exact Bool.false_ne_true this
 
 end VerifiedCC.Proof.Emit
