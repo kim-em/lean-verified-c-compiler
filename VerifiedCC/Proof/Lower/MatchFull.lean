@@ -101,7 +101,7 @@ inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont
   the same slot (`LowIs`), and the continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
       styOf? X.E.T ty.ty = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
-      LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B →
+      LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice1.QualType.slice? ty).isSome = true →
       FullR G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
 

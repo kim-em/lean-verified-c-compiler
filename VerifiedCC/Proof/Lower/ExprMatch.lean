@@ -143,7 +143,7 @@ theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
   | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl) hk) rfl
-  | init hb _ ht hal hl ho his hk =>
-    exact start_mr hl (.init hb ht hal ho his hk) (by simp)
+  | init hb _ ht hal hl ho his hk hsl =>
+    exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
 
 end VerifiedCC.Proof.Lower
