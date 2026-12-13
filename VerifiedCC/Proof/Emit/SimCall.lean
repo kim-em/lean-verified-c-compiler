@@ -561,4 +561,63 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : Mach
       exact hrest.congr (fun y hy => pushed_out d RA hsp8 (by omega))
         (fun r hr => pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr))
 
+theorem savedView_of (r : Reg64s) : ∀ R ∈ allocatable, savedView (Saved.of r) R = r.get64 R := by
+  intro R hR
+  simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at hR
+  rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+/-- **The pending external call matches**: after the push of `RA` at a
+call of a foreign function, the environment has control. -/
+theorem pend_match {E : ECtx} {d : MachineData}
+    {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {k : Nat} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
+    {g : _root_.Label} {RA : BitVec 64} {T : Int64}
+    (hshape : MemShape E.I d.dmem) (hhp : a.heap = h)
+    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
+    (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
+    (hhomes : ActHomes a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a d.regs.get64 stk ctl)
+    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) :
+    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA (ret.map (·.1.n)) :: ctl) h)
+      (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
+  have hok := hrest.frameOK
+  have hin := hok.frameIn
+  have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by omega
+  have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
+  have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
+  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) rfl ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
+  · exact actHomes_congr (fun y hy => pushed_out d RA hsp8 (by omega)) hhomes
+  · rw [callerView_eq]
+    have := sp_le_ra hok
+    exact hrest.congr (fun y hy => pushed_out d RA hsp8 (by omega)) fun r hr => by
+      rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]
+  · intro x hx
+    simp only [Mx.stkReserved, Bool.or_eq_false_iff] at hx
+    have hm : byte d.dmem x = m x := hMA x (by simp [hx.1.1, hx.2])
+    by_cases hxr : a.sp - 8 ≤ x ∧ x < a.sp
+    · refine ⟨fun _ => ?_, fun hn => absurd ⟨by omega, hxr.2⟩ hn⟩
+      have h1 := hshape.2.1 x (by omega) (by omega)
+      rw [pushed_isSome d RA hsp8 h1, ← hm, h1]
+    · have := pushed_out d RA hsp8 (x := x) (by omega)
+      exact ⟨fun _ => by rw [this, hm], fun _ => by rw [this, hm]⟩
+
+/-- **A call whose callee's frame does not fit faults**: after the push,
+at the callee's entry. -/
+theorem pfault_match {E : ECtx} {d : MachineData} {ctl : List Open.Ctl} {a : Mx.Act} {stk : List Mx.Frame}
+    {u : Nat} {un : Mx.Unit} {fn : Mx.Func} {RA : BitVec 64} {T : Int64} {ρ : Reg64 → BitVec 64}
+    (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
+    (hrest : Rest E d.dmem a ρ stk ctl)
+    (hu : E.P[u]? = some un) (hfn : fn ∈ un.funcs)
+    (hnofit : a.sp < E.I.base.stackLo + (Frame.ofFunc fn (spillAll fn)).size)
+    (hT : T = E.addr (E.pl.entry u (un.funcs.idxOf fn))) :
+    PFault E ⟨pushed d RA, T⟩ ctl := by
+  have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by omega
+  have hlt := List.idxOf_lt_length_of_mem hfn
+  refine ⟨u, un, un.funcs.idxOf fn, fn, hu, by rw [List.getElem?_eq_getElem hlt, List.getElem_idxOf hlt], hT,
+    hrest.envForeign, ?_, ?_⟩
+  · show E.I.base.stackLo ≤ ((pushed d RA).regs.get64 .rsp).toNat
+    rw [pushed_rsp d RA hsp8]; omega
+  · show ((pushed d RA).regs.get64 .rsp).toNat + 8 < _
+    rw [pushed_rsp d RA hsp8]; omega
+
 end VerifiedCC.Proof.Emit
