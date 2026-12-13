@@ -5,6 +5,7 @@
 # from now on. When a statement is proved, its theorem replaces it here
 # and moves to scripts/main-theorems.txt (docs/design/HYGIENE.md).
 Main.Correctness VerifiedCC.Main.TotalStatement
+Main.Correctness VerifiedCC.Main.TotalIntakeStatement
 Main.Correctness VerifiedCC.Main.RefinesStatement
 Main.Correctness VerifiedCC.Main.NoStuckStatement
 Main.Correctness VerifiedCC.Main.SafeStatement

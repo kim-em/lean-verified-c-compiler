@@ -47,14 +47,14 @@ theorem MxSyms.one {i : Mx.Instr} (h : ∀ g ∈ instrSyms i, G g) (hc : NotCall
   intro i' h'; rw [List.mem_singleton] at h'; subst h'; exact ⟨h, hc⟩
 
 /-- A register or an immediate: no symbol. -/
-def NoMem : Mx.Opnd → Prop
+def OpNoMem : Mx.Opnd → Prop
   | .mem _ => False
   | _ => True
 
-theorem opndSyms_noMem {o : Mx.Opnd} (h : NoMem o) : opndSyms o = [] := by
-  cases o <;> simp_all [NoMem, opndSyms]
+theorem opndSyms_noMem {o : Mx.Opnd} (h : OpNoMem o) : opndSyms o = [] := by
+  cases o <;> simp_all [OpNoMem, opndSyms]
 
-theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : NoMem t.2.1) : MxSyms G (toReg t).1 := by
+theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : OpNoMem t.2.1) : MxSyms G (toReg t).1 := by
   obtain ⟨is, o, k⟩ := t
   cases o with
   | reg r => exact h
@@ -62,7 +62,7 @@ theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : NoMem t.2.1) : MxSyms G (
   | mem a => exact ho.elim
 
 theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G e →
-    MxSyms G (selExpr e k).1 ∧ NoMem (selExpr e k).2.1
+    MxSyms G (selExpr e k).1 ∧ OpNoMem (selExpr e k).2.1
   | _, .temp _, _, _ => ⟨MxSyms.nil, trivial⟩
   | _, .const _, _, _ => ⟨MxSyms.nil, trivial⟩
   | _, .slot _, _, _ => ⟨MxSyms.one (by simp [instrSyms, addrSyms]), trivial⟩
@@ -129,7 +129,7 @@ theorem selArgs_w : ∀ (args : List AExpr) (k : Nat), (selArgs args k).2.1.map 
   | [], _ => rfl
   | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_w es]
 
-theorem selArgs_length (args : List AExpr) (k : Nat) : (selArgs args k).2.1.length = args.length := by
+theorem selArgs_length' (args : List AExpr) (k : Nat) : (selArgs args k).2.1.length = args.length := by
   have := congrArg List.length (selArgs_w args k); simpa using this
 
 /-- The instruction is no call. -/
