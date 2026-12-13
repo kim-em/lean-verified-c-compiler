@@ -1,0 +1,314 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64.Frame
+
+/-!
+# Emission proof toolkit: facts about frames
+
+The shape of `Frame.ofFunc f a` (`Backend/X64/Frame.lean`), as offsets
+below the frame base `B`. An object at offset `o` of `n` bytes occupies
+`[B - o, B - o + n)`, so it is described by the offset interval
+`[o - n, o)`:
+
+```
+[0, 8)                                    the return address
+[o - s.size, o), 8 ≤ o - s.size, o ≤ saveBase   slot s (at offset o)
+[saveBase + 8 i, saveBase + 8 (i + 1))     save i, i < (usedSaved f a).length
+[spillBase + 8 k, spillBase + 8 (k + 1))   spill k, k < spills
+[edgeBase + 8 j, edgeBase + 8 (j + 1))     edge entry j, j < edgeCount f
+edgeBase + 8 edgeCount f ≤ size, size % 16 = 0
+```
+
+with `saveBase = Frame.saveBase f`, `spillBase = saveBase + 8 · #saves`
+and `edgeBase = spillBase + 8 · spills` (`ofFunc_layout`). Disjointness
+of any two kinds of object follows by arithmetic from these; the common
+ones are stated (`slot_disjoint`, `spill_disjoint_*`, …).
+-/
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.IR VerifiedCC.Backend.X64
+
+/-! ### Arithmetic -/
+
+theorem roundUp_ge (n a : Nat) (ha : 0 < a) : n ≤ roundUp n a := by
+  unfold roundUp
+  have := Nat.lt_mul_div_succ (n + a - 1) ha
+  have h2 := Nat.div_add_mod (n + a - 1) a
+  have h3 := Nat.mod_lt (n + a - 1) ha
+  rw [Nat.mul_comm] at h2
+  omega
+
+theorem roundUp_mod (n a : Nat) : roundUp n a % a = 0 := Nat.mul_mod_left _ _
+
+theorem slotAlign_pos (al : Nat) : 0 < slotAlign al := by
+  unfold slotAlign; split <;> omega
+
+theorem slotAlign_dvd16 (al : Nat) : 16 % slotAlign al = 0 := by
+  unfold slotAlign; split <;> simp_all
+
+/-! ### Slots -/
+
+/-- The laid-out slots, each with its declaration. -/
+theorem layoutSlots_spec : ∀ (cur : Nat) (ss : List SlotDecl),
+    ∃ Z : List (SlotDecl × Nat), (layoutSlots cur ss).1 = Z.map (fun p => (p.1.id, p.2)) ∧
+      Z.map Prod.fst = ss ∧ cur ≤ (layoutSlots cur ss).2 ∧
+      (∀ p ∈ Z, cur + p.1.size ≤ p.2 ∧ p.2 ≤ (layoutSlots cur ss).2 ∧ p.2 % slotAlign p.1.align = 0) ∧
+      Z.Pairwise (fun p q => p.2 + q.1.size ≤ q.2)
+  | cur, [] => ⟨[], rfl, rfl, Nat.le_refl _, by simp, .nil⟩
+  | cur, s :: ss => by
+    obtain ⟨Z, h1, h2, h3, h4, h5⟩ := layoutSlots_spec (roundUp (cur + s.size) (slotAlign s.align)) ss
+    have hge := roundUp_ge (cur + s.size) _ (slotAlign_pos s.align)
+    refine ⟨(s, roundUp (cur + s.size) (slotAlign s.align)) :: Z, ?_, ?_, ?_, ?_, ?_⟩
+    · simp [layoutSlots, h1]
+    · simp [h2]
+    · simp only [layoutSlots]; omega
+    · intro p hp
+      simp only [layoutSlots]
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨hge, h3, roundUp_mod _ _⟩
+      · have := h4 p hp; exact ⟨by omega, this.2.1, this.2.2⟩
+    · exact .cons (fun q hq => (h4 q hq).1) h5
+
+theorem lookup_map_pair {x : SlotId} {o : Nat} :
+    ∀ {Z : List (SlotDecl × Nat)}, (Z.map (fun p => (p.1.id, p.2))).lookup x = some o →
+      ∃ p ∈ Z, p.1.id = x ∧ p.2 = o ∧ (Z.map Prod.fst).find? (·.id == x) = some p.1
+  | [], h => by simp at h
+  | q :: Z, h => by
+    simp only [List.map_cons, List.lookup_cons] at h
+    by_cases hx : q.1.id = x
+    · subst hx; simp at h; exact ⟨q, List.mem_cons_self .., rfl, h, by simp⟩
+    · have hne : (x == q.1.id) = false := by simpa using Ne.symm hx
+      rw [hne] at h
+      obtain ⟨p, hp, h1, h2, h3⟩ := lookup_map_pair h
+      exact ⟨p, List.mem_cons_of_mem _ hp, h1, h2, by simp [hx, h3]⟩
+
+theorem pairwise_of_ne {α : Type _} {R : α → α → Prop} :
+    ∀ {l : List α}, l.Pairwise R → ∀ {a b}, a ∈ l → b ∈ l → a ≠ b → R a b ∨ R b a
+  | [], _, _, _, ha, _, _ => by simp at ha
+  | c :: l, h, a, b, ha, hb, hab => by
+    obtain ⟨hc, hl⟩ := List.pairwise_cons.mp h
+    rcases List.mem_cons.mp ha with h1 | ha' <;> rcases List.mem_cons.mp hb with h2 | hb'
+    · exact absurd (h1.trans h2.symm) hab
+    · subst h1; exact .inl (hc b hb')
+    · subst h2; exact .inr (hc a ha')
+    · exact pairwise_of_ne hl ha' hb' hab
+
+/-- The end of the slot area, rounded to 8: the save area starts here. -/
+def Frame.saveBase (f : Mx.Func) : Nat := roundUp (layoutSlots 8 f.slots).2 8
+
+variable {f : Mx.Func} {a : Assignment}
+
+/-- **A slot's place**: its declaration (the first with its id) lies in
+`[o - size, o)` with `8 ≤ o - size` and `o ≤ saveBase`, and `o` is a
+multiple of its alignment. -/
+theorem slot_at {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a).slots.lookup x = some o) :
+    ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f ∧
+      o % slotAlign s.align = 0 := by
+  obtain ⟨Z, h1, h2, h3, h4, -⟩ := layoutSlots_spec 8 f.slots
+  have hs : (Frame.ofFunc f a).slots = (layoutSlots 8 f.slots).1 := rfl
+  rw [hs, h1] at h
+  obtain ⟨p, hp, hid, ho, hf⟩ := lookup_map_pair h
+  rw [h2] at hf
+  have hp4 := h4 p hp
+  have hr := roundUp_ge (layoutSlots 8 f.slots).2 8 (by decide)
+  exact ⟨p.1, hf, by omega, by unfold Frame.saveBase; omega, by rw [← ho]; exact hp4.2.2⟩
+
+theorem slotOff_at {x : SlotId} {o : Nat} (h : (frameOf f a).slotOff x = some o) :
+    ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f ∧
+      o % slotAlign s.align = 0 := slot_at h
+
+/-- **Distinct slots are disjoint**: their offset intervals `[o - size,
+o)` do not overlap. -/
+theorem slot_disjoint {x y : SlotId} {o o' : Nat} {sx sy : SlotDecl} (hxy : x ≠ y)
+    (hx : (Frame.ofFunc f a).slots.lookup x = some o) (hy : (Frame.ofFunc f a).slots.lookup y = some o')
+    (hsx : f.slots.find? (·.id == x) = some sx) (hsy : f.slots.find? (·.id == y) = some sy) :
+    o + sy.size ≤ o' ∨ o' + sx.size ≤ o := by
+  obtain ⟨Z, h1, h2, -, -, h5⟩ := layoutSlots_spec 8 f.slots
+  have hs : (Frame.ofFunc f a).slots = (layoutSlots 8 f.slots).1 := rfl
+  rw [hs, h1] at hx hy
+  obtain ⟨p, hp, hpid, hpo, hpf⟩ := lookup_map_pair hx
+  obtain ⟨q, hq, hqid, hqo, hqf⟩ := lookup_map_pair hy
+  rw [h2, hsx] at hpf; rw [h2, hsy] at hqf
+  cases hpf; cases hqf
+  have hne : p ≠ q := fun h => hxy (hpid.symm.trans (h ▸ hqid))
+  rcases pairwise_of_ne h5 hp hq hne with h | h
+  · exact .inl (by rw [← hpo, ← hqo]; exact h)
+  · exact .inr (by rw [← hpo, ← hqo]; exact h)
+
+/-! ### The areas -/
+
+theorem spillCount_ge : ∀ (vs : List Mx.VReg) (n : Nat),
+    n ≤ vs.foldl (fun n v => match a.loc v with | .spill k => max n (k + 1) | .reg _ => n) n ∧
+    ∀ v ∈ vs, ∀ k, a.loc v = .spill k →
+      k < vs.foldl (fun n v => match a.loc v with | .spill k => max n (k + 1) | .reg _ => n) n
+  | [], n => ⟨Nat.le_refl _, by simp⟩
+  | v :: vs, n => by
+    simp only [List.foldl_cons]
+    cases hv : a.loc v with
+    | reg r =>
+      obtain ⟨ih1, ih2⟩ := spillCount_ge vs n
+      refine ⟨ih1, fun w hw k hk => ?_⟩
+      rcases List.mem_cons.mp hw with h | hw
+      · subst h; rw [hv] at hk; cases hk
+      · exact ih2 w hw k hk
+    | spill k₀ =>
+      obtain ⟨ih1, ih2⟩ := spillCount_ge vs (max n (k₀ + 1))
+      refine ⟨Nat.le_trans (Nat.le_max_left _ _) ih1, fun w hw k hk => ?_⟩
+      rcases List.mem_cons.mp hw with h | hw
+      · subst h; rw [hv] at hk; cases hk
+        exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_trans (Nat.le_max_right _ _) ih1)
+      · exact ih2 w hw k hk
+
+/-- Every spill home of a virtual register of `f` is a spill slot of the
+frame (validity of the assignment is not needed). -/
+theorem spill_lt {v : Mx.VReg} {k : Nat} (hv : v ∈ f.vregs) (hk : a.loc v = .spill k) :
+    k < (Frame.ofFunc f a).spills :=
+  (spillCount_ge (a := a) f.vregs 0).2 v hv k hk
+
+theorem spill_lt_of_valid {v : Mx.VReg} {k : Nat} (_ : a.Valid f) (hv : v ∈ f.vregs) (hk : a.loc v = .spill k) :
+    k < (Frame.ofFunc f a).spills := spill_lt hv hk
+
+/-- **The layout of the frame**, as offset arithmetic. -/
+structure Layout (f : Mx.Func) (a : Assignment) : Prop where
+  slotEnd : 8 ≤ Frame.saveBase f
+  saveBase8 : Frame.saveBase f % 8 = 0
+  spillBase : (Frame.ofFunc f a).spillBase = Frame.saveBase f + 8 * (usedSaved f a).length
+  edgeBase : (Frame.ofFunc f a).edgeBase = (Frame.ofFunc f a).spillBase + 8 * (Frame.ofFunc f a).spills
+  spills : (Frame.ofFunc f a).spills = spillCount f a
+  edgeEnd : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f ≤ (Frame.ofFunc f a).size
+  size16 : (Frame.ofFunc f a).size % 16 = 0
+  size8 : 8 ≤ (Frame.ofFunc f a).size
+  saves : ∀ r o, (r, o) ∈ (Frame.ofFunc f a).saves →
+    ∃ i, (usedSaved f a)[i]? = some r ∧ o = Frame.saveBase f + 8 * (i + 1)
+
+theorem ofFunc_layout (f : Mx.Func) (a : Assignment) : Layout f a := by
+  obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec 8 f.slots
+  have hsb := roundUp_ge (layoutSlots 8 f.slots).2 8 (by decide)
+  have hsz := roundUp_ge ((Frame.ofFunc f a).edgeBase + 8 * edgeCount f) 16 (by decide)
+  refine ⟨by unfold Frame.saveBase; omega, roundUp_mod _ _, rfl, rfl, rfl, hsz, roundUp_mod _ _, ?_, ?_⟩
+  · have : 8 ≤ (Frame.ofFunc f a).edgeBase := by
+      show 8 ≤ roundUp (layoutSlots 8 f.slots).2 8 + 8 * (usedSaved f a).length + 8 * spillCount f a
+      omega
+    exact Nat.le_trans this (Nat.le_trans (Nat.le_add_right _ _) hsz)
+  · intro r o h
+    simp only [Frame.ofFunc, List.mem_map] at h
+    obtain ⟨⟨r', i⟩, hm, he⟩ := h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨i, List.mem_zipIdx_iff_getElem?.mp hm, rfl⟩
+
+theorem size_mod16 (f : Mx.Func) (a : Assignment) : (Frame.ofFunc f a).size % 16 = 0 := (ofFunc_layout f a).size16
+theorem size_ge8 (f : Mx.Func) (a : Assignment) : 8 ≤ (Frame.ofFunc f a).size := (ofFunc_layout f a).size8
+theorem frameOf_size (f : Mx.Func) (a : Assignment) : (frameOf f a).size = (Frame.ofFunc f a).size := rfl
+
+/-- A save lies in the save area: after the slots, before the spills. -/
+theorem save_at {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) :
+    Frame.saveBase f + 8 ≤ o ∧ o ≤ (Frame.ofFunc f a).spillBase := by
+  obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a).saves r o h
+  have : i < (usedSaved f a).length := by
+    rcases Nat.lt_or_ge i (usedSaved f a).length with h | h
+    · exact h
+    · rw [List.getElem?_eq_none h] at hi; cases hi
+  rw [(ofFunc_layout f a).spillBase]; omega
+
+/-- Distinct saves are 8 bytes apart. -/
+theorem save_disjoint {r r' : Reg64} {o o' : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves)
+    (h' : (r', o') ∈ (Frame.ofFunc f a).saves) (hne : (r, o) ≠ (r', o')) : o + 8 ≤ o' ∨ o' + 8 ≤ o := by
+  obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a).saves r o h
+  obtain ⟨i', hi', rfl⟩ := (ofFunc_layout f a).saves r' o' h'
+  have : i ≠ i' := fun e => by subst e; rw [hi] at hi'; cases hi'; exact hne rfl
+  omega
+
+/-- A spill slot's offset (its end below the frame base). -/
+theorem spill_in {k : Nat} (hk : k < (Frame.ofFunc f a).spills) :
+    (Frame.ofFunc f a).spillBase + 8 * (k + 1) + 8 * edgeCount f ≤ (Frame.ofFunc f a).size := by
+  have L := ofFunc_layout f a; have := L.edgeEnd; rw [L.edgeBase] at this; omega
+
+/-- **A spill slot is inside the frame**: `rsp + spillOff k` and the 8
+bytes from it lie below `rsp + size` (the frame base). -/
+theorem spillOff_add8 {k : Nat} (hk : k < (Frame.ofFunc f a).spills) :
+    (Frame.ofFunc f a).spillOff k + 8 ≤ (Frame.ofFunc f a).size := by
+  have := spill_in (a := a) hk
+  have L := ofFunc_layout f a
+  unfold Frame.spillOff Frame.rspOff; rw [L.spillBase] at this ⊢
+  have := L.slotEnd; omega
+
+theorem spillOff_eq (k : Nat) :
+    (Frame.ofFunc f a).spillOff k = (Frame.ofFunc f a).size - ((Frame.ofFunc f a).spillBase + 8 * (k + 1)) := rfl
+
+/-- An edge-buffer entry is inside the frame. -/
+theorem edgeOff_add8 {j : Nat} (hj : j < edgeCount f) :
+    (Frame.ofFunc f a).edgeOff j + 8 ≤ (Frame.ofFunc f a).size := by
+  have L := ofFunc_layout f a
+  have := L.edgeEnd; have := L.slotEnd
+  unfold Frame.edgeOff Frame.rspOff; rw [L.edgeBase, L.spillBase] at *; omega
+
+/-- Spill slots are disjoint from the slots. -/
+theorem spill_disjoint_slot {k : Nat} {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a).slots.lookup x = some o) :
+    o ≤ (Frame.ofFunc f a).spillBase + 8 * k := by
+  obtain ⟨s, -, -, ho, -⟩ := slot_at h
+  rw [(ofFunc_layout f a).spillBase]; omega
+
+/-- Spill slots are disjoint from the saves. -/
+theorem spill_disjoint_save {k : Nat} {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) :
+    o ≤ (Frame.ofFunc f a).spillBase + 8 * k := by
+  have := (save_at h).2; omega
+
+/-- Spill slots are disjoint from each other. -/
+theorem spill_disjoint_spill {k k' : Nat} (hne : k ≠ k') :
+    (Frame.ofFunc f a).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a).spillBase + 8 * k' ∨
+    (Frame.ofFunc f a).spillBase + 8 * (k' + 1) ≤ (Frame.ofFunc f a).spillBase + 8 * k := by omega
+
+/-- Spill slots are disjoint from the edge buffer. -/
+theorem spill_disjoint_edge {k j : Nat} (hk : k < (Frame.ofFunc f a).spills) :
+    (Frame.ofFunc f a).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
+  rw [(ofFunc_layout f a).edgeBase]; omega
+
+/-- Edge-buffer entries are disjoint from the slots and the saves. -/
+theorem edge_disjoint_slot {j : Nat} {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a).slots.lookup x = some o) :
+    o ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
+  have := spill_disjoint_slot (k := 0) h; rw [(ofFunc_layout f a).edgeBase]; omega
+
+theorem edge_disjoint_save {j : Nat} {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) :
+    o ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
+  have := (save_at h).2; rw [(ofFunc_layout f a).edgeBase]; omega
+
+/-- Everything but the return address is below it: the slots, saves,
+spills and edge entries start at offset 8 or more. -/
+theorem slot_below_ret {x : SlotId} {o : Nat} {s : SlotDecl} (h : (Frame.ofFunc f a).slots.lookup x = some o)
+    (hs : f.slots.find? (·.id == x) = some s) : 8 ≤ o - s.size := by
+  obtain ⟨s', hs', h1, -⟩ := slot_at h; rw [hs] at hs'; cases hs'; omega
+
+theorem save_below_ret {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) : 8 ≤ o - 8 := by
+  have := (save_at h).1; have := (ofFunc_layout f a).slotEnd; omega
+
+theorem spill_below_ret (k : Nat) : 8 ≤ (Frame.ofFunc f a).spillBase + 8 * k := by
+  have L := ofFunc_layout f a; rw [L.spillBase]; have := L.slotEnd; omega
+
+theorem edge_below_ret (j : Nat) : 8 ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
+  have L := ofFunc_layout f a; rw [L.edgeBase]; have := spill_below_ret (f := f) (a := a) 0; omega
+
+/-! ### Offsets fit 32 bits -/
+
+theorem rspOff_le (fr : Frame) (o : Nat) : fr.rspOff o ≤ fr.size := Nat.sub_le _ _
+
+theorem fits32_of_lt {n : Nat} (h : n < 2 ^ 31) : fits32 (n : Int) = true := by
+  unfold fits32; simp only [Bool.and_eq_true, decide_eq_true_eq]; omega
+
+/-- In a frame below `2 ^ 31` bytes, every `rsp`-relative offset (spill
+slots and edge entries included) fits a 32-bit displacement. -/
+theorem fits32_rspOff {fr : Frame} (h : fr.size < 2 ^ 31) (o : Nat) : fits32 (fr.rspOff o : Int) = true :=
+  fits32_of_lt (Nat.lt_of_le_of_lt (rspOff_le fr o) h)
+
+theorem fits32_spillOff {fr : Frame} (h : fr.size < 2 ^ 31) (k : Nat) : fits32 (fr.spillOff k : Int) = true :=
+  fits32_rspOff h _
+
+theorem fits32_edgeOff {fr : Frame} (h : fr.size < 2 ^ 31) (j : Nat) : fits32 (fr.edgeOff j : Int) = true :=
+  fits32_rspOff h _
+
+theorem fits32_size {fr : Frame} (h : fr.size < 2 ^ 31) : fits32 (fr.size : Int) = true := fits32_of_lt h
+
+end VerifiedCC.Proof.Emit
