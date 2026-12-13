@@ -39,7 +39,7 @@ private def cg (args : List String) : Option Codegen := (ok args).map (·.codege
 
 /-- The compile steps of a plan, as (input, assembly file). -/
 private def compiles (args : List String) : Option (Array (String × String)) :=
-  (steps args).map fun ss => ss.filterMap fun | .compile i o => some (i.path, o) | _ => none
+  (steps args).map fun ss => ss.filterMap fun | .compile i o _ => some (i.path, o) | _ => none
 
 /-- The arguments of the host steps of one stage. -/
 private def hostArgs (stage : String) (args : List String) : Option (Array (Array String)) :=
@@ -160,13 +160,16 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- -save-temps keeps the preprocessed source, as gcc does.
 #guard (hostArgs "preprocess" ["-c", "-save-temps", "-MD", "x.c"]).map (·.map (has · ["-o", "x.i"])) == some #[true]
 #guard compiles ["-c", "-save-temps", "-MD", "x.c"] == some #[("x.i", "x.s")]
+-- The backend is still given the user's C source (the frontend preprocesses it).
+#guard (steps ["-c", "-save-temps", "-MD", "x.c"]).map (fun ss => ss.filterMap fun | .compile _ _ src => some (src.path, src.lang == .c) | _ => none) ==
+  some #[("x.c", true)]
 -- The steps' order: preprocess once, compile, assemble, then publish the
 -- dependency file (none is left if the compilation fails).
 #guard (steps ["-c", "-MD", "x.c"]).map (fun ss => ss.map fun | .compile .. => "compile" | .host s .. => s | .copy .. => "copy") ==
   some #["preprocess", "compile", "assemble", "copy"]
 -- Standard input is read once, by the one preprocessing pass.
 #guard (steps ["-x", "c", "-MD", "-c", "-", "-o", "s.o"]).map (fun ss =>
-  (ss.filter fun | .host _ _ a => a.contains "-" | .compile i _ => i.path == "-" | _ => false).size) == some 1
+  (ss.filter fun | .host _ _ a => a.contains "-" | .compile i _ _ => i.path == "-" | _ => false).size) == some 1
 #guard compiles ["-x", "c", "-MD", "-c", "-", "-o", "s.o"] == some #[("/T/0--.i", "/T/0--.s")]
 -- With -c, gcc's object replaces a dependency file of the same name; with
 -- -S, gcc's dependency file replaces the assembly.

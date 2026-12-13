@@ -113,15 +113,15 @@ theorem spill_loaded : Loaded spillImage tinyState :=
   ⟨h.code, h.codeHi, h.guard, h.stack, h.top, h.last, h.codeSep, h.order,
     boundary_of_compile (l := spillLayout) spill_ok rfl spill_ext spill_exp rfl
       ⟨spill_code.1, spill_code.2, by decide⟩,
-    extent_of_compile (l := spillLayout) rfl spill_code, labels_of_compile (l := spillLayout) spill_ok rfl,
-    h.canonical⟩
+    extent_of_compile (l := spillLayout) rfl spill_code h.canonical.1, labels_of_compile (l := spillLayout) spill_ok rfl,
+    h.canonical, h.readOnly⟩
 
 theorem spill_guard : spillImage.guardLo + guardSize ≤ spillImage.stackLo := by
   simp only [spillImage, guardSize]; omega
 
 theorem spill_good : Good spillImage spillCode := by
   obtain ⟨_, hS⟩ := setup_of_compile (l := spillLayout) (L := spillFlat) spill_ok (I := spillImage) rfl spill_ext
-    spill_exp rfl ⟨spill_code.1, spill_code.2, by decide⟩ spill_guard (by decide) (fun _ => rfl) rfl rfl
+    spill_exp rfl ⟨spill_code.1, spill_code.2, by decide⟩ spill_guard (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-! ### The target faults after `callIn main` -/
@@ -237,7 +237,7 @@ theorem spill_spike_correct (fm : FloatModel) :
     Refines (X64.lts spillImage) (.wait tinyState []) (Spike.lts fm spillProg (fun _ => none)) (.wait [] Mem.empty) := by
   have hc : compile (ConstProp.transfProg fm spillProg) (fun _ => none) = .ok spillOut := by
     rw [transf_spill]; exact spill_ok
-  exact EndToEnd.spike_correct (l := spillLayout) fm hc spillImage rfl spill_ext spill_exp rfl spill_code spill_guard
+  exact EndToEnd.spike_correct (l := spillLayout) fm hc spillImage rfl spill_ext spill_exp rfl spill_code spill_guard rfl
     spillFlat rfl rfl rfl tinyState spill_loaded _ (fun _ => rfl) _ _ _ (spill_initRel fm)
 
 /-- **Exhaustion after a source-producible prefix, end to end** (PLAN.md,

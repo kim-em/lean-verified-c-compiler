@@ -43,8 +43,23 @@ jobs:
       - name: Install Autoconf, CMake and Meson
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf cmake meson ninja-build
 
+      # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
+      # checksum, so that the differential harness's quick mode runs its
+      # in-slice cases (docs/TESTING.md, *Corpora*).
+      - name: Fetch c-testsuite
+        run: bench/fetch.sh c-testsuite
+
+      # actionlint (tests/MANIFEST, kind tool), at its pinned release and
+      # checksum: tests/run.sh's workflow check requires it here
+      # (REQUIRE_ACTIONLINT), so CI never falls back to the context check
+      # alone.
+      - name: Fetch actionlint
+        run: bench/fetch.sh actionlint
+
       - name: Test suite
-        run: tests/run.sh
+        run: |
+          export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
+          REQUIRE_ACTIONLINT=1 tests/run.sh
 
       - name: Audit for forbidden constructs
         run: |
@@ -53,3 +68,9 @@ jobs:
 
       - name: Axioms of the main theorems
         run: scripts/check-axioms.sh
+
+      # The constants the main theorems' statements depend on must match
+      # tests/statement-deps/ (docs/design/HYGIENE.md); a change needs human
+      # review.
+      - name: Statement dependencies of the main theorems
+        run: scripts/statement-deps.sh

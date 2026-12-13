@@ -123,8 +123,12 @@ def hostCpp : CppCommand := fun o i extra =>
 /-- One step of a build. -/
 inductive Step where
   /-- Compile a compilable input to assembly text, written to `out`
-  (`-` is standard output). -/
-  | compile (i : Input) (out : String)
+  (`-` is standard output). `source` is the user's input the step comes
+  from: `i` itself, or the C source that an earlier step preprocessed to
+  `i` (for a dependency file, `-save-temps` or `-H`). The backend is given
+  `source`: C goes through `lean-c-frontend`, which preprocesses it itself
+  (`Driver/Frontend.lean`), so the host's `.i` is then only a by-product. -/
+  | compile (i : Input) (out : String) (source : Input)
   /-- Run a host program (`stage` names it in the time report). -/
   | host (stage : String) (cmd : String) (args : Array String)
   /-- Copy a private file to its final place (`-` is standard output):
@@ -317,7 +321,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args)
     src := ⟨pp, .cpp_output⟩
-  s := s.push (.compile src asmFile)
+  s := s.push (.compile src asmFile i)
   if let some ob := obj then
     let gen ← generatedAsmArgs o
     s := s.push (.host "assemble" "gcc"
@@ -425,7 +429,7 @@ def quoteWord (s : String) : String :=
 /-- A step as `-###` and `-v` print it. The in-process compilation is shown
 as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
-  | .compile i out => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
+  | .compile i out _ => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
   | .host _ cmd args => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
   | .copy src dst _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
@@ -435,7 +439,7 @@ effective `-o` and `-MF` operands of a host command. For a host `gcc`
 command, `checkWritesNotInputs` uses the outputs gcc itself plans
 (`gccWrites`) instead. -/
 def Step.writes : Step → List String
-  | .compile _ out => [out].filter (· != "-")
+  | .compile _ out _ => [out].filter (· != "-")
   | .copy _ dst _ => [dst].filter (· != "-")
   | .host _ _ args => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
 
@@ -510,7 +514,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
   for s in p.steps do
     if o.verbose then IO.eprintln (showStep s)
     match s with
-    | .compile i out => writeOut out (← compile i)
+    | .compile _ out source => writeOut out (← compile source)
     | .copy src dst keep =>
       let same ← match keep with
         | some k =>

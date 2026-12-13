@@ -4,15 +4,19 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.Build
+import Driver.Frontend
 import VerifiedCC
 
 /-!
 # `lean-cc`, the compiler driver
 
-Milestone-1 state: C sources need `lean-c-frontend`, which is not yet
-available, so `.c` inputs are rejected with an explicit error. The
-hand-built fixture ASTs (`--fixture=NAME`) go through the placeholder
-backend. Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor
+Milestone-3 state: a `.c` input goes through `lean-c-frontend` and the
+first-slice check (`Driver.Frontend`), which reports whether the program
+is in the slice. Code generation for C is not there yet, so after a
+successful check the driver stops with an explicit error, except under
+`-fsyntax-only`, which asks for the check alone. Preprocessed (`.i`) input
+is rejected. The hand-built fixture ASTs (`--fixture=NAME`) still go
+through the placeholder backend. Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor
 (`gcc -E`), which the trusted base lists. Assembly, objects and the link
 step are handed to `gcc`, preserving argument order.
 -/
@@ -23,7 +27,8 @@ def versionString : String := "0.1.0"
 
 def versionBanner : String :=
   s!"lean-cc {versionString} (lean-verified-c-compiler)\n" ++
-  "Milestone-1 skeleton: unverified placeholder backend; C input needs lean-c-frontend.\n" ++
+  "Milestone-3 intake: C input is elaborated by lean-c-frontend and checked against the first slice;\n" ++
+  "code generation for C is not implemented yet (only the unverified placeholder backend for fixtures).\n" ++
   "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
@@ -43,10 +48,21 @@ partial def expandResponse (args : List String) (active : List String := []) : I
     else out := out.push a
   return out.toList
 
-/-- Compile one compilable input to assembly text. The settings this
-backend cannot honour were refused before anything ran
-(`placeholderRefusal`); it honours all the others as it is. -/
-def compileToAsm (ref : IO.Ref Timing) (_settings : Codegen) (i : Input) : IO String := do
+/-- Elaborate a C input and check it against the first slice, or fail
+with the frontend's diagnostics and the slice's rejections. -/
+def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO Unit := do
+  match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
+  | .ok _ => pure ()
+  | .error e => die e
+
+/-- Compile one compilable input to assembly text. `fo` are the
+frontend's options for C inputs, or the reason they cannot be had (an
+unsupported preprocessor flag), reported here, for a C input only, so
+that a refusal made while planning (`Driver/Build.lean`) is reported
+first. The settings this backend cannot honour
+were refused before anything ran (`placeholderRefusal`); it honours all
+the others as it is. -/
+def compileToAsm (ref : IO.Ref Timing) (fo : Except String LeanCFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .fixture =>
     let some tu := Fixture.registry.lookup i.path
@@ -54,8 +70,18 @@ def compileToAsm (ref : IO.Ref Timing) (_settings : Codegen) (i : Input) : IO St
     match ← timed ref s!"placeholder-backend:{i.path}" (IO.lazyPure fun _ => Backend.compileUnit tu) with
     | .ok s => return s
     | .error e => die s!"lean-cc: {i.path}: {e}"
-  | .c | .cpp_output =>
-    die s!"lean-cc: {i.path}: compiling C requires lean-c-frontend, which is not yet available; milestone 1 compiles only the hand-built fixtures (--fixture=NAME)"
+  | .c => do
+    -- The frontend reads a file; standard input was consumed by the host
+    -- preprocessor where a dependency file, -save-temps or -H asked for it.
+    if i.path == "-" then
+      die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+    let fo ← match fo with
+      | .ok f => pure f
+      | .error e => die e
+    checkC ref fo i
+    die s!"lean-cc: {i.path}: in the first slice, but code generation for C is not implemented yet (use -fsyntax-only to check only)"
+  | .cpp_output =>
+    die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
   | _ => die s!"lean-cc: {i.path}: not a compilable input"
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
@@ -65,8 +91,38 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     return
   checkOutputNotInput o
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
+  let ins := o.inputs
+  -- The frontend's options are needed only for C inputs; a mapping error
+  -- (an unsupported preprocessor flag) is reported only if there is one.
+  let fo := frontendOptions o
+  -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
+  if o.syntaxOnly then
+    let fo ← if ins.any (·.lang == .c) then
+        match fo with
+        | .ok f => pure f
+        | .error e => die e
+      else pure {}
+    -- Preprocessed C is refused as in compilation, before the filtering
+    -- below would drop it unchecked.
+    if let some i := ins.find? (·.lang == .cpp_output) then
+      die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
+    -- Outputs that -fsyntax-only would have to write are refused, not dropped.
+    if let some a := o.depArgs[0]? then
+      die s!"lean-cc: '{a}' is not supported with -fsyntax-only (no dependency file would be written)"
+    if o.saveTemps.isSome then
+      die "lean-cc: '-save-temps' is not supported with -fsyntax-only (no intermediate file would be written)"
+    let cs := ins.filter (·.lang == .c)
+    if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
+    -- Every input is checked, then the driver fails if any was rejected.
+    let mut failed := 0
+    for i in cs do
+      match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
+      | .ok _ => pure ()
+      | .error e => IO.eprintln e; failed := failed + 1
+    if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
+    return
   -- `-S`, `-c` and linking (`Driver/Build.lean`), with this backend.
-  build ref o (compileToAsm ref) placeholderRefusal
+  build ref o (compileToAsm ref fo) placeholderRefusal
 
 def main (args : List String) : IO UInt32 := do
   try

@@ -7,13 +7,15 @@
 # the script finds out first by compiling and linking a one-line C
 # program:
 #  * if that works, each tool's detection must succeed;
-#  * if it does not, the failure must be the explicit diagnostic that C
-#    needs lean-c-frontend, which is not yet available (any other failure
-#    of the one-line program is a FAIL, and the tools are not run); then
-#    each tool's detection must fail, and the check that decided the
-#    failure (Autoconf's last check before its error, CMake's "simple test
-#    program", Meson's sanity check) must show that diagnostic, about a C
-#    input file, and not a driver deficiency.
+#  * if it does not, the failure must be the explicit diagnostic that the
+#    program is in the first slice but code generation for C is not
+#    implemented yet (any other failure of the one-line program is a FAIL,
+#    and the tools are not run); then each tool's detection must fail, and
+#    the check that decided the failure (Autoconf's last check before its
+#    error, CMake's "simple test program", Meson's sanity check) must show
+#    that diagnostic, or the first slice's explicit rejection of the
+#    tool's test program, about a C input file, and not a driver
+#    deficiency.
 # In both cases, every option lean-cc refused during detection must be one
 # that gcc refuses too: the tools probe compilers with options of other
 # vendors (`-V`, `-qversion`, `-Aa`, `--target=…`), and a GCC-compatible
@@ -30,16 +32,20 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 skip() { echo "SKIP $1"; }
 
-# The one diagnostic for which detection is expected to fail.
-nofrontend='compiling C requires lean-c-frontend, which is not yet available'
+# The diagnostic for which the one-line program is expected to fail, and
+# those for which detection is (a tool's test program may be outside the
+# first slice).
+nocodegen='in the first slice, but code generation for C is not implemented yet'
+nocompile="($nocodegen|outside the first slice)"
+
 banner=$("$cc" --version | head -1)
 printf 'int main(void) { return 0; }\n' > "$out/hello.c"
 if (cd "$out" && "$cc" hello.c -o hello 2>"$out/hello.err") && "$out/hello"; then
   c_ok=1; echo "# lean-cc compiles and links C: detection must succeed"
-elif grep -qF -- "lean-cc: hello.c: $nofrontend" "$out/hello.err"; then
+elif grep -qF -- "lean-cc: hello.c: $nocodegen" "$out/hello.err"; then
   c_ok=0; echo "# lean-cc does not compile C yet: detection must fail for that reason"
 else
-  fail "a one-line C program fails to build, but not for want of lean-c-frontend: $(head -1 "$out/hello.err")"
+  fail "a one-line C program fails to build, but not for want of C code generation: $(head -1 "$out/hello.err")"
   echo "---"; echo "$passes passed, $fails failed"; exit 1
 fi
 
@@ -67,9 +73,9 @@ check() {
       || fail "$tool: detection succeeded although lean-cc cannot compile C"
     decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
     if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: the check that stopped it is not found in $dlog"
-    elif grep -qE -- "lean-cc: [^ ]*\.c: $nofrontend" "$out/$tool-decisive.log"; then
-      pass "$tool: the check that stopped it failed on lean-cc's diagnostic that C needs lean-c-frontend"
-    else fail "$tool: the check that stopped it did not fail on lean-cc's diagnostic that C needs lean-c-frontend"; fi
+    elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log"; then
+      pass "$tool: the check that stopped it failed on lean-cc's diagnostic that C is not compiled yet"
+    else fail "$tool: the check that stopped it did not fail on lean-cc's diagnostic that C is not compiled yet"; fi
   fi
   if [ "$vp" -eq 1 ]; then
     grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \

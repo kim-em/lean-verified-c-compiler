@@ -107,7 +107,7 @@ theorem fix_good {P : Prog} {ga : String → Option Nat} {out : Output} (hc : co
     (L := { stackLo := 0x11000, globalAddr := ga, overhead := out.frame }) hc
     (I := fixImage P out) rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
     ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
-    (by simp only [fixImage, guardSize]; omega) (by simp only [fixImage]; omega) (fun _ => rfl) rfl rfl
+    (by simp only [fixImage, guardSize]; omega) (by simp only [fixImage]; omega) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-- The boundary's addresses hold in the image of a compiled fixture
@@ -119,14 +119,15 @@ theorem fix_boundary {P : Prog} {ga : String → Option Nat} {out : Output} (hc 
   boundary_of_compile hc rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
     ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
 
-/-- The executable's extent lies in the code, in the image of a compiled
-fixture (`extent_of_compile`). -/
+/-- The executable's extent starts in the code and lies in the canonical
+lower half, in the image of a compiled fixture (`extent_of_compile`). -/
 theorem fix_extent {P : Prog} {out : Output} [l : WellFormedLayout out.code]
     (hstart : l.start.toBitVec.toNat = 0x1000) (hsize : Kraken.Program.size out.code ≤ 0x7000) :
     (fixImage P out).codeLo ≤ (fixImage P out).exe.startAddr.toBitVec.toNat ∧
       (fixImage P out).exe.startAddr.toBitVec.toNat + ((fixImage P out).exe.program.map (·.size)).sum ≤
-        (fixImage P out).codeHi :=
+        2 ^ 47 :=
   extent_of_compile rfl ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega⟩
+    (by simp only [fixImage]; omega)
 
 /-- The boundary as the interpreter sees it. -/
 def fixBnd (P : Prog) (out : Output) : ABnd where
@@ -537,7 +538,8 @@ theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary globOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile globOut_ok rfl,
-    ⟨by decide, by decide, fun a h => ?_⟩⟩
+    ⟨by decide, by decide, fun a h => ?_⟩,
+    fun _ h => by cases h⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -652,7 +654,8 @@ theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shareOut_ok rfl,
-    ⟨by decide, by decide, fun a h => ?_⟩⟩
+    ⟨by decide, by decide, fun a h => ?_⟩,
+    fun _ h => by cases h⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -905,7 +908,7 @@ theorem share_spike_correct (fm : FloatModel) :
   have hsize : Kraken.Program.size shareOut.code ≤ 0x7000 := by decide +kernel
   have hs : shareLayout.start.toBitVec.toNat = 0x1000 := by decide
   exact EndToEnd.spike_correct (l := shareLayout) fm hc (fixImage shareF shareOut) rfl (fun _ => rfl)
-    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [fixImage]; omega) (by simp only [fixImage, guardSize]; omega)
+    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [fixImage]; omega) (by simp only [fixImage, guardSize]; omega) rfl
     shareFlat rfl rfl rfl shareState share_loaded _ (fun _ => rfl) _ _ _ (share_initRel fm)
 
 /-! ### Short and empty initializers
@@ -986,7 +989,8 @@ theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
   refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
     Or.inl (by decide), by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shortOut_ok rfl,
-    ⟨by decide, by decide, fun a h => ?_⟩⟩
+    ⟨by decide, by decide, fun a h => ?_⟩,
+    fun _ h => by cases h⟩
   all_goals try simp only [fixImage] at *
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]

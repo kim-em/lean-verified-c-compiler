@@ -3,6 +3,18 @@ import VerifiedCC.Skeleton.Fixture
 import VerifiedCC.Skeleton.Backend
 import VerifiedCC.Sem.Behaviour
 import VerifiedCC.Spike.Mem
+import VerifiedCC.C.Mem
+import VerifiedCC.C.Value
+import VerifiedCC.C.Program
+import VerifiedCC.C.Env
+import VerifiedCC.C.Expr
+import VerifiedCC.C.Step
+import VerifiedCC.C.Closed
+import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsR2
+import VerifiedCC.C.SemTestsR3
+import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -42,3 +54,8 @@ import VerifiedCC.Spike.FlatExamples
 import VerifiedCC.Spike.CodegenProof.Exhaustion
 import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
+import VerifiedCC.Frontend.Slice1
+import VerifiedCC.Target.Link
+import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Target.LinkTests
+import VerifiedCC.Spike.LinkedSingle

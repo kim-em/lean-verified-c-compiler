@@ -133,7 +133,7 @@ theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Opti
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = Codegen.envRet)
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi)
-    (hguard : I.guardLo + guardSize ≤ I.stackLo)
+    (hguard : I.guardLo + guardSize ≤ I.stackLo) (hro : I.readOnly = [])
     (L : Flat.Layout) (hov : L.overhead = out.frame) (hsl : L.stackLo = I.stackLo)
     (hga : L.globalAddr = globalAddr)
     (s₀ : MachineState) (hload : Loaded I s₀) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a)
@@ -141,7 +141,7 @@ theorem spike_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Opti
     (hinit : Bridge.InitRel (ConstProp.transfProg fm P) genv L m₀ f₀ I.top ta) :
     Refines (X64.lts I) (.wait s₀ []) (Spike.lts fm P genv) (.wait [] m₀) := by
   have hcg := compile_correct fm hc I hexe hext (fun f => (hexp f).trans (exported_transf fm P f).symm) henv hcode
-    hguard L hov hsl hga s₀ hload f₀ hmem
+    hguard hro L hov hsl hga s₀ hload f₀ hmem
   exact hcg.trans ((Bridge.bridge fm _ genv L m₀ f₀ I.top ta hinit).trans (ConstProp.transfProg_correct fm P genv m₀))
 
 /-- The bridge's initial memory is well formed. Every block is a global's
@@ -180,7 +180,7 @@ theorem spike_no_stuck (fm : FloatModel) {P : Prog} {globalAddr : String → Opt
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = Codegen.envRet)
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi)
-    (hguard : I.guardLo + guardSize ≤ I.stackLo)
+    (hguard : I.guardLo + guardSize ≤ I.stackLo) (hro : I.readOnly = [])
     (L : Flat.Layout) (hov : L.overhead = out.frame) (hsl : L.stackLo = I.stackLo)
     (hga : L.globalAddr = globalAddr)
     (s₀ : MachineState) (hload : Loaded I s₀) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a)
@@ -190,7 +190,7 @@ theorem spike_no_stuck (fm : FloatModel) {P : Prog} {globalAddr : String → Opt
       ∃ bs, Behaves (Spike.lts fm P genv) (.wait [] m₀) bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr) ∧
     (∀ tr, Behaves (X64.lts I) (.wait s₀ []) (.stuck tr) →
       ∃ tr', tr' <+: tr ∧ BadAfter (Spike.lts fm P genv) (.wait [] m₀) tr') := by
-  have href := spike_correct fm hc I hexe hext hexp henv hcode hguard L hov hsl hga s₀ hload f₀ hmem genv m₀ ta hinit
+  have href := spike_correct fm hc I hexe hext hexp henv hcode hguard hro L hov hsl hga s₀ hload f₀ hmem genv m₀ ta hinit
   have hns := Spike.no_stuck fm P genv (initRel_wf hinit)
   have h₁ : ∀ bt, Behaves (X64.lts I) (.wait s₀ []) bt →
       ∃ bs, Behaves (Spike.lts fm P genv) (.wait [] m₀) bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr := by
@@ -226,7 +226,7 @@ theorem tiny_spike_correct (fm : FloatModel) :
     Refines (X64.lts tinyImage) (.wait tinyState []) (Spike.lts fm tinyProg (fun _ => none)) (.wait [] Mem.empty) := by
   have hc : compile (ConstProp.transfProg fm tinyProg) (fun _ => none) = .ok tinyOut := by
     rw [transf_tiny]; exact tiny_ok
-  exact spike_correct (l := tinyLayout) fm hc tinyImage rfl tiny_ext tiny_exp rfl tiny_code tiny_guard tinyFlat
+  exact spike_correct (l := tinyLayout) fm hc tinyImage rfl tiny_ext tiny_exp rfl tiny_code tiny_guard rfl tinyFlat
     rfl rfl rfl tinyState tiny_loaded _ (fun _ => rfl) _ _ _ (tiny_initRel fm)
 
 end VerifiedCC.Spike.EndToEnd
