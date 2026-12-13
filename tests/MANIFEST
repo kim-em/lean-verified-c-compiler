@@ -213,19 +213,27 @@ note: The corpus mode verifies this record (bench/fetch.sh --verify-only --kind=
 [lean-c-frontend-corpus]
 kind: tool
 upstream: https://github.com/kim-em/lean-c-frontend
-revision: git d66eb89e08112ea4818d175e4995a206a7cadceb (the lean-c-frontend pin of lake-manifest.json on m3-slice)
+revision: git 16f7e47fa58359fba654218f4d0b6c52bb685c57 (the lean-c-frontend pin of lake-manifest.json, its Lake package CFrontend, on its main)
 licence: Apache-2.0
-licence-evidence: LICENSE (the Apache License 2.0 text) and NOTICE ("lean-c-frontend / Copyright 2026 Lean FRO, LLC / This product is licensed under the Apache License, Version 2.0") at the revision, read by hand (checksums: LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, NOTICE b417dd54ece7549aaea6da270751b39597a25f0716cdb2cf77d4e629d0c6bb49). The selected files are that repository's own test fixtures; its tests/THIRD_PARTY.md states that no third-party material is committed there.
-redistributed: nothing; the files come from the Lake dependency checkout (.lake/packages/lean-c-frontend), and the difftest corpus mode records each selected file's path, sha256, class and exit statuses in its summary and never copies a file, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
+licence-evidence: LICENSE (the Apache License 2.0 text) and NOTICE ("CFrontend / Copyright 2026 Lean FRO, LLC / This product is licensed under the Apache License, Version 2.0; see the file LICENSE.") at the revision, read by hand (checksums: LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, NOTICE ae3a81262d7261788ea3cc0d061eb29bd259f34873e310b6a9138038c66b9b19). The selected files are that repository's own test fixtures; its tests/THIRD_PARTY.md states that no third-party material is committed there.
+redistributed: nothing; the files come from the Lake dependency checkout (.lake/packages/CFrontend), and the difftest corpus mode records each selected file's path, sha256, class and exit statuses in its summary and never copies a file, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
 used-by: tests/difftest/difftest.py corpus --frontend (docs/TESTING.md, *Corpora*)
 note: lean-c-frontend is a companion repository of this project (PLAN.md, *Sources*). Not fetched by bench/fetch.sh (kind tool, and no fetch lines): the corpus mode refuses unless lake-manifest.json pins lean-c-frontend at the revision above, the checkout is at that revision, and every file below has its checksum. Only the files below are candidates; they are the frontend corpus files (outside its fail/ directories) that the milestone-3 slice check accepts. A file the slice later admits is added here first.
+file: 917ac9b0bb0c075fe836944caf43a1c61ebbb385886497706a03770007784964 tests/elab/ok/array-init-self.c
+file: 20f02a7b724136ef6cbf92b23de1aeefc8d98e3f4031c49750b171f79a2972b8 tests/elab/ok/enum-packed.c
+file: e4b3dcdea40a9ad30d06d3eccf6684bbfddd768a3a5eebcbf53a36548b68c62e tests/elab/ok/gnu-inline-redefinition.c
+file: 8350e4af7045087fd7a2476a9a170a516ffbf138186b18b545cf8a4ff5295843 tests/emitc/multi/inline/b.c
+file: dbb31f3763c1491cb42ad67326a7450d06ec5a9fcc46f04074007a814c6cc024 tests/emitc/multi/weak_alias/b.c
 file: d40d691b10ec62f6346168a4ea704fa1c1c1543402088759881942febaf143dc tests/layout/aggregates.c
 file: 66df61f68603b3395d128d237221dafa2abd4e46485d2304c2eccfeac973bf96 tests/layout/aligned_typedef.c
-file: fee5fe7284aea34c75d868a3d585b01c04648e95c0756a6d0223dd1dda297944 tests/layout/attributes.c
+file: 2980cc18cd30092b8dc88c29643f23c62cef712e9eab42556a986f0f6a1f33e7 tests/layout/attributes.c
+file: 5ef46923988ccc7b6c5e501d8c82b838960aae8e0dafff7339b8d7d5fa1689d7 tests/layout/bitfield_units.c
 file: f328f76222588d47fa6df2925da3ca01b520b31b5da5ab5d0bcf87ad04daa01f tests/layout/bitfields.c
 file: 930c16414a36ae7c637901e66185b2e01e6a048c4df13bfeb1f942d9172288a7 tests/layout/enums.c
-file: d3d851d26da2e5ac6ec45f00d024a1e2bb2c68897fae22a00a23ac9dc4c4ee87 tests/layout/enums_wide.c
+file: 297bea896ad4b3847469560a055e7fd591d729cd9d627627897bcf14ef89a4e6 tests/layout/enums_wide.c
 file: 6f39bbe914a4cb059dba4e2c0b71ba64584a3d3f6f5d774231e6b38b57943ebb tests/layout/gnu_extensions.c
+file: 7e84e4da20db9128e49ad2377c9514db89f7762fea48a61ea8c43cba3a06ceb9 tests/layout/int128.c
+file: 5745aa94676a169cc026a51eb520e48744c8fd7b6b2f5459b3062ffab3aeb3e2 tests/layout/unnamed_bitfields.c
 file: 4db893f39ac3178be441a1bf41298027ca8115fb33d20bde60f3cc2a06c86ed4 tests/parse/ok/pragma.c
 
 # RETAINED TEST CASES

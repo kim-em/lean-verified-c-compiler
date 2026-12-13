@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.Mem
-import LeanCFrontend.Ast.Types
+import CFrontend.Ast.Types
 
 /-!
 # The memory model of the C semantics
@@ -170,7 +170,7 @@ structure Mem where
   environment's definitions do not change during an execution (C11
   6.5.2.2p6, p9 are about the one definition of the function), so every
   later call is checked against the same one. -/
-  extDefs : String → Option (LeanCFrontend.Ast.FunType × Bool) := fun _ => none
+  extDefs : String → Option (CFrontend.Ast.FunType × Bool) := fun _ => none
 
 namespace Mem
 

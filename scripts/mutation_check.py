@@ -752,6 +752,8 @@ MUTATIONS += [
 
 # --- Milestone 3, linking ---
 LINK = "VerifiedCC/Target/Link.lean"
+SLICE1 = "VerifiedCC/Frontend/Slice1.lean"
+SLICE1_TESTS = "tests/lean/Slice1Tests.lean"
 LINKCHECK = "VerifiedCC/Target/LinkCheck.lean"
 LINKTESTS = "VerifiedCC/Target/LinkTests.lean"
 MUTATIONS += [
@@ -1526,6 +1528,55 @@ MUTATIONS += [
          hunks=[("  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env",
                  "  let errs := multi ++ undef ++ notLabel ++ L.wfErrors ++ env")],
          test=(LINKTESTS, "no_arity_rejected")),
+    # PR 15 review 1: the first-slice intake (VerifiedCC/Frontend/Slice1.lean),
+    # against the kernel-checked tests of tests/lean/Slice1Tests.lean.
+    dict(id="s1-r1-range",
+         what="Slice1.checkLocal: a GNU range temporary __range.N is in the slice, so a read of it may "
+              "precede its assignment",
+         file=SLICE1,
+         hunks=[("  (if isRangeTemp v then\n", "  (if false then\n")],
+         test=(SLICE1_TESTS, "range_temp_rejected")),
+    dict(id="s1-r1-range-source",
+         what="Slice1.isRangeTemp: a user's shadowed __range (renamed __range.N) is taken for a temporary",
+         file=SLICE1,
+         hunks=[("  v.source.isEmpty && v.name.startsWith \"__range.\"", "  v.name.startsWith \"__range.\"")],
+         test=(SLICE1_TESTS, "user_range_name_accepted")),
+    dict(id="s1-r1-fun-align",
+         what="Slice1.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined "
+              "function",
+         file=SLICE1,
+         hunks=[("    | some _, some n => reject \"slice1.align\" f.loc", "    | none, some n => reject \"slice1.align\" f.loc")],
+         test=(SLICE1_TESTS, "fun_align_rejected")),
+    dict(id="s1-r1-prune-none",
+         what="Slice1.prune: nothing is removed, so an unused <math.h> helper rejects the unit",
+         file=SLICE1,
+         hunks=[("  f.body.isSome && f.linkage != .external && sys f.loc.file",
+                 "  f.body.isSome && f.linkage != .external && sys f.loc.file && false")],
+         test=(SLICE1_TESTS, "unused_helper_pruned")),
+    dict(id="s1-r1-prune-used",
+         what="Slice1.prune: a used header helper is removed too, so its use is not checked",
+         file=SLICE1,
+         hunks=[("    functions := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol",
+                 "    functions := p.functions.filter fun f => !funPrunable sys f")],
+         test=(SLICE1_TESTS, "used_helper_kept")),
+    dict(id="s1-r1-prune-transitive",
+         what="Slice1.reachable: only the helpers the unit's own definitions name are kept, not those they "
+              "reach through other helpers",
+         file=SLICE1,
+         hunks=[("    hit.map (·.1) ++ reachable rest (hit.flatMap (·.2))", "    hit.map (·.1) ++ reachable rest []")],
+         test=(SLICE1_TESTS, "helper_via_helper_kept")),
+    dict(id="s1-r1-prune-provenance",
+         what="Slice1.funPrunable: any unused static definition is removed, the user's own included",
+         file=SLICE1,
+         hunks=[("  f.body.isSome && f.linkage != .external && sys f.loc.file",
+                 "  f.body.isSome && f.linkage != .external")],
+         test=(SLICE1_TESTS, "user_static_checked")),
+    dict(id="s1-r1-prune-linkage",
+         what="Slice1.funPrunable: an unused header definition with external linkage is removed",
+         file=SLICE1,
+         hunks=[("  f.body.isSome && f.linkage != .external && sys f.loc.file",
+                 "  f.body.isSome && sys f.loc.file")],
+         test=(SLICE1_TESTS, "external_header_def_checked")),
 ]
 
 # The linked-image check of a linked file (m3-elf): the ELF reader's
@@ -1982,7 +2033,14 @@ MUTATIONS += [
          test=(ELFTESTS, "elf_dup_global")),
 ]
 
+# The source directory of the `Tests` library (lakefile.toml): its modules
+# are named from there.
+TESTS_SRC = "tests/lean/"
+
+
 def module_of(path):
+    if path.startswith(TESTS_SRC):
+        path = path[len(TESTS_SRC):]
     return path[:-len(".lean")].replace("/", ".")
 
 

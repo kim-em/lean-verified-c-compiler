@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import Driver.ToolArgs
 
 /-!
 # `lean-cc` command-line parsing
@@ -11,7 +12,7 @@ is part of the trusted base (PLAN.md, *The correctness theorems*), so the
 rules here are kept explicit:
 
 * flags that do not affect the semantics of the generated code are
-  accepted and ignored (`ignoredFlag`);
+  accepted and recorded (`Driver.classify`, in `Driver/Flags.lean`);
 * flags that would change semantics, and flags this milestone does not
   support yet, are rejected with an error, never silently ignored;
 * link-affecting arguments and inputs are kept in one ordered list, so
@@ -65,6 +66,14 @@ inductive LinkItem where
 inductive Query where
   | version | dumpversion | dumpmachine
   | printFileName (f : String) | printProgName (p : String)
+  /-- `-dumpfullversion`. -/
+  | dumpfullversion
+  /-- `--help`. -/
+  | help
+  /-- Another `-print-…` query about the host toolchain's installation
+  (`-print-search-dirs`, `-print-libgcc-file-name`, …), answered by the host
+  gcc, which performs the link and so owns those files. -/
+  | printHost (flag : String)
   deriving Repr, BEq, Inhabited
 
 structure Options where
@@ -74,8 +83,6 @@ structure Options where
   items : Array LinkItem := #[]
   /-- Preprocessor arguments (`-I`, `-D`, `-U`, `-include`, `-Wp,`, `-M…`), in order. -/
   cppArgs : Array String := #[]
-  optLevel : String := "0"
-  debug : Bool := false
   std : Option String := none
   queries : Array Query := #[]
   /-- `--time-report=FILE`: append per-pass timings as JSON lines. -/
@@ -90,6 +97,33 @@ structure Options where
   diagnostics (`-O…`, `-fpie`/`-fno-pie`, `-W…`, `-w`, `-pedantic…`),
   forwarded to every preprocessing step. -/
   cppFlags : Array String := #[]
+  /-- Code-generation settings recorded from the flags (`Driver/Flags.lean`). -/
+  codegen : Codegen := {}
+  /-- Dependency-file options (`-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`,
+  `-MQ`, `-MP`, `-MG`), in order. -/
+  depArgs : Array String := #[]
+  /-- Options of the preprocessor's output (`-dM`, `-dD`, `-dN`, `-dI`,
+  `-dU`, `-C`, `-CC`, `-P`, `-H`): with `-E`, and wherever the host gcc
+  preprocesses the user's assembly; for compiled C, `-H` (and with a saved
+  `.i`, `-P`, `-C`, `-CC`). -/
+  cppOutArgs : Array String := #[]
+  /-- Assembler options (`-Wa,…`, `-Xassembler …`), as given. -/
+  asmArgs : Array String := #[]
+  /-- `-###`: print the steps, run nothing. -/
+  dryRun : Bool := false
+  /-- `-save-temps` (`dump`: beside the output), `-save-temps=cwd` (`cwd`)
+  or `-save-temps=obj` (`obj`), the effective one as GCC 11 decides. -/
+  saveTemps : Option String := none
+  /-- The input `-` (standard input) was given without `-x`. -/
+  stdinNoLang : Bool := false
+  /-- The options that select the host toolchain's programs and files
+  (`-B…`, `--sysroot=…`, `-fuse-ld=…`), recorded as options when parsed,
+  so that an operand of another option can never be taken for one; each
+  as the words it is passed as (`-B ''` stays two words). -/
+  tools : Array (Array String) := #[]
+  /-- The words forwarded to the preprocessor (`-Wp,…`, `-Xpreprocessor
+  …`), in order, each with the argument it came from. -/
+  cppFwd : Array (String × String) := #[]
   deriving Repr, Inhabited
 
 def Options.inputs (o : Options) : Array Input :=
@@ -123,27 +157,6 @@ def langOfX : String → Except String (Option Lang)
   | "assembler-with-cpp" => pure (some .asmCpp)
   | "none" => pure none
   | l => throw s!"lean-cc: language '{l}' not supported (supported: c, cpp-output, assembler, assembler-with-cpp, none)"
-
-/-- Flags that do not change the semantics of generated code. -/
-def ignoredFlag (a : String) : Bool :=
-  (a.startsWith "-W" && !a.startsWith "-Wl," && !a.startsWith "-Wp," && !a.startsWith "-Wa,")
-  || a == "-pipe" || a == "-m64" || a == "-w" || a == "-pedantic" || a == "-pedantic-errors"
-  || a.startsWith "-fdiagnostics-" || a == "-fno-diagnostics-color"
-  || a == "-ffunction-sections" || a == "-fdata-sections"
-  || a == "-fpie" || a == "-fPIE" || a == "-fno-pic" || a == "-fno-PIC"
-  || a == "-fno-pie" || a == "-fno-PIE"
-  || a == "-fno-common" || a == "-fvisibility=default"
-  -- The compiler never exploits type-based aliasing, so these are no-ops.
-  || a == "-fstrict-aliasing" || a == "-fno-strict-aliasing"
-
-/-- Flags with no effect on generated code that do affect the host
-preprocessor (predefined macros such as `__PIE__`, or whether a `#warning`
-fails), so they are forwarded to it. -/
-def forwardedToCpp (a : String) : Bool :=
-  (a.startsWith "-W" && !a.startsWith "-Wl," && !a.startsWith "-Wp," && !a.startsWith "-Wa,")
-  || a == "-w" || a == "-pedantic" || a == "-pedantic-errors"
-  || a == "-fpie" || a == "-fPIE" || a == "-fno-pie" || a == "-fno-PIE"
-  || a == "-fno-pic" || a == "-fno-PIC"
 
 /-- C dialects accepted by `-std=`. They are passed to the frontend. -/
 def knownStd : List String :=
@@ -181,8 +194,59 @@ def splitResponse (s : String) : Array String := Id.run do
 /-- Flags taking a separate argument (or joined, for the first group). -/
 def cppJoinable : List String := ["-I", "-D", "-U", "-isystem", "-iquote", "-idirafter"]
 
+/-- Preprocessor flags taking a separate argument only. -/
+def cppSeparate : List String :=
+  ["-include", "-imacros", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot",
+   "-imultilib"]
+
+/-- The words the linker sees from the link items, in GCC's order, each
+with the command-line argument it came from. GCC passes the inputs, the
+`-l` libraries, the words of `-Wl,…` and the operands of `-Xlinker` to the
+linker in command-line order, and places its other link flags (`-L`, `-u`,
+`-z`, `-T`, `-static`, …) elsewhere on the linker's command line, so those
+are not part of the sequence: in `-Wl,-Map -L. -Wl,-shared`, the linker
+reads `-Map -shared`. -/
+def linkerWords (items : Array LinkItem) : List (String × String) := Id.run do
+  let mut ws : Array (String × String) := #[]
+  -- A driver flag whose operand is the next item (`-Xlinker`, `-T`, `-u`, `-z`).
+  let mut pending : Option String := none
+  for it in items do
+    match pending, it with
+    | some "-Xlinker", .arg v => ws := ws.push (v, s!"-Xlinker {v}"); pending := none
+    | some _, _ => pending := none
+    | none, .input i => ws := ws.push (i.path, i.path)
+    | none, .arg a =>
+      if a == "-Xlinker" || a == "-T" || a == "-u" || a == "-z" then pending := some a
+      else if a.startsWith "-Wl," then ws := ws ++ ((dropS a 4).splitOn ",").toArray.map (·, a)
+      else if a.startsWith "-l" then ws := ws.push (a, a)
+  return ws.toList
+
+/-- The words the assembler sees from `-Wa,…` and `-Xassembler …`, in
+order, each with the argument it came from. -/
+def asmWordsSrc (asmArgs : Array String) : List (String × String) := Id.run do
+  let mut ws : Array (String × String) := #[]
+  let mut prevX := false
+  for a in asmArgs do
+    if prevX then ws := ws.push (a, s!"-Xassembler {a}"); prevX := false
+    else if a == "-Xassembler" then prevX := true
+    else ws := ws ++ ((dropS a 4).splitOn ",").toArray.map (·, a)
+  return ws.toList
+
+/-- Link-line flags taken verbatim, in order. -/
+def linkWords : List String :=
+  ["-static", "-pie", "-no-pie", "-rdynamic", "-s", "-r", "-nostdlib", "-nostartfiles",
+   "-nodefaultlibs", "-nolibc", "-static-libgcc", "-shared-libgcc", "-fuse-linker-plugin",
+   "-fno-use-linker-plugin", "-flto", "-fno-lto"]
+
 /-- Parse already-expanded arguments. -/
-def parse (args : List String) : Except String Options := go args {} none
+def parse (args : List String) : Except String Options := do
+  let o ← go args {} none
+  -- The words forwarded to the host tools, each read with its tool's
+  -- operand-aware model (`Driver/ToolArgs.lean`).
+  discard <| parseLdForwarded (linkerWords o.items)
+  discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
+  discard <| parseCppForwarded o.cppFwd.toList
+  return o
 where
   go : List String → Options → Option Lang → Except String Options
   | [], o, _ => pure o
@@ -217,46 +281,98 @@ where
     else if a.startsWith "--fixture=" then
       next { o with items := o.items.push (.input ⟨dropS a "--fixture=".length, .fixture⟩) }
     -- Preprocessor.
-    else if cppJoinable.contains a || a == "-include" || a == "-imacros" then
+    else if cppJoinable.contains a || cppSeparate.contains a then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }
     else if cppJoinable.any (fun p => a.startsWith p && a.length > p.length) then
       next { o with cppArgs := o.cppArgs.push a }
-    else if a.startsWith "-Wp," then next { o with cppArgs := o.cppArgs.push a }
+    else if a.startsWith "-Wp," then
+      next { o with cppArgs := o.cppArgs.push a,
+                    cppFwd := o.cppFwd ++ ((dropS a 4).splitOn ",").toArray.map (·, a) }
+    else if a == "-nostdinc" || a == "-undef" || a == "-trigraphs" then
+      next { o with cppArgs := o.cppArgs.push a }
+    else if a == "-Xpreprocessor" then
+      needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
+    else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then
+      throw (rejectMsg a "lean-c-frontend accepts the C11, C17 and C23 dialects and their GNU forms (-std=)")
+    -- Text of `-E` output only.
+    else if ["-dM", "-dD", "-dN", "-dI", "-dU", "-C", "-CC", "-P", "-H"].contains a then
+      next { o with cppOutArgs := o.cppOutArgs.push a }
+    -- Dependency files.
     else if a == "-M" || a == "-MM" then
-      next { o with cppArgs := o.cppArgs.push a, depsOnly := true }
-    else if a == "-MD" || a == "-MMD" || a == "-MP" then next { o with cppArgs := o.cppArgs.push a }
+      next { o with depArgs := o.depArgs.push a, depsOnly := true }
+    else if a == "-MD" || a == "-MMD" || a == "-MP" || a == "-MG" then
+      next { o with depArgs := o.depArgs.push a }
     else if a == "-MF" || a == "-MT" || a == "-MQ" then
-      needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }
+      needArg fun v => { o with depArgs := o.depArgs ++ #[a, v] }
     else if (a.startsWith "-MF" || a.startsWith "-MT" || a.startsWith "-MQ") && a.length > 3 then
-      next { o with cppArgs := o.cppArgs ++ #[(a.take 3).toString, dropS a 3] }
+      next { o with depArgs := o.depArgs ++ #[(a.take 3).toString, dropS a 3] }
     else if a == "-pthread" then
       next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a) }
+    -- Both the host preprocessor and the link step: sysroot and program prefix.
+    else if a == "--sysroot" || a == "-B" then
+      needArg fun v =>
+        -- An empty prefix stays a separate (empty) word, so that the host
+        -- does not take the next option for it.
+        let ws := if a == "-B" then (if v.isEmpty then #["-B", ""] else #["-B" ++ v]) else #["--sysroot=" ++ v]
+        { o with cppArgs := o.cppArgs ++ ws, items := o.items ++ ws.map .arg, tools := o.tools.push ws }
+    else if a.startsWith "--sysroot=" || (a.startsWith "-B" && a.length > 2) then
+      next { o with cppArgs := o.cppArgs.push a, items := o.items.push (.arg a), tools := o.tools.push #[a] }
+    -- Assembler.
+    else if a.startsWith "-Wa," then next { o with asmArgs := o.asmArgs.push a }
+    else if a == "-Xassembler" then
+      needArg fun v => { o with asmArgs := o.asmArgs ++ #["-Xassembler", v] }
+    -- Driver behaviour.
+    else if a == "-###" then next { o with dryRun := true }
+    else if a == "--verbose" then next { o with verbose := true }
+    else if a == "-pipe" then next o
+    -- As in GCC 11, a bare `-save-temps` does not override an earlier
+    -- `-save-temps=cwd` or `=obj`; either of those overrides any earlier.
+    else if a == "-save-temps" then next { o with saveTemps := some (o.saveTemps.getD "dump") }
+    else if a == "-save-temps=cwd" then next { o with saveTemps := some "cwd" }
+    else if a == "-save-temps=obj" || a == "-save-temps=object" then next { o with saveTemps := some "obj" }
+    else if a == "-dumpfullversion" then next { o with queries := o.queries.push .dumpfullversion }
+    else if a == "--help" then next { o with queries := o.queries.push .help }
+    else if ["-print-search-dirs", "-print-libgcc-file-name", "-print-multi-directory",
+             "-print-multi-lib", "-print-multi-os-directory", "-print-multiarch",
+             "-print-sysroot", "-print-sysroot-headers-suffix"].contains a then
+      next { o with queries := o.queries.push (.printHost a) }
     -- Link.
+    else if a == "-shared" || a == "-symbolic" || a == "-static-pie" then
+      throw (rejectMsg a whyPic)
     else if a == "-l" || a == "-L" then
       needArg fun v => { o with items := o.items.push (.arg (a ++ v)) }
     else if a.startsWith "-l" || a.startsWith "-L" || a.startsWith "-Wl," then
       next { o with items := o.items.push (.arg a) }
     else if a == "-Xlinker" then
-      needArg fun v => { o with items := o.items ++ #[.arg "-Xlinker", .arg v] }
-    else if a == "-static" || a == "-pie" || a == "-no-pie" then
+      match rest with
+      | v :: rest' => go rest' { o with items := o.items ++ #[.arg "-Xlinker", .arg v] } xl
+      | [] => throw s!"lean-cc: missing argument to '{a}'"
+    else if a == "-T" || a == "-u" || a == "-z" then
+      needArg fun v => { o with items := o.items ++ #[.arg a, .arg v] }
+    else if a.startsWith "-fuse-ld=" then
+      next { o with items := o.items.push (.arg a), tools := o.tools.push #[a] }
+    else if linkWords.contains a || a.startsWith "-flto" then
       next { o with items := o.items.push (.arg a) }
-    -- Code generation.
-    else if a == "-O" then next { o with optLevel := "1", cppFlags := o.cppFlags.push a }
-    else if a.startsWith "-O" then
-      let l := dropS a 2
-      if ["0", "1", "2", "s", "g"].contains l then next { o with optLevel := l, cppFlags := o.cppFlags.push a }
-      else throw s!"lean-cc: unsupported optimisation level '{a}'"
-    else if a == "-g" || a == "-g0" || a == "-g1" || a == "-g2" || a == "-g3" || a == "-ggdb" then
-      next { o with debug := a != "-g0" }
+    else if a == "--param" then
+      needArg fun v => { o with codegen := { o.codegen with tuning := o.codegen.tuning.push s!"--param={v}" },
+                                cppFlags := o.cppFlags.push s!"--param={v}" }
     else if a.startsWith "-std=" then
       let s := dropS a 5
       if knownStd.contains s then next { o with std := some s }
       else throw s!"lean-cc: unsupported dialect '{a}'"
-    else if forwardedToCpp a then next { o with cppFlags := o.cppFlags.push a }
-    else if ignoredFlag a then next o
-    else if a == "-shared" || a == "-fpic" || a == "-fPIC" then
-      throw s!"lean-cc: '{a}' is not supported yet (shared libraries arrive in milestone 6)"
-    else if a == "-" then throw "lean-cc: reading from standard input is not supported"
+    -- Code generation, warnings and machine flags (`Driver/Flags.lean`).
+    else match classify a with
+    | .accept f =>
+      -- One spelling of each alias, so that a later check sees it
+      -- (`--pedantic-errors` is `-pedantic-errors`).
+      let a := if a == "--pedantic-errors" then "-pedantic-errors" else if a == "--pedantic" then "-pedantic" else a
+      next { o with codegen := f o.codegen, cppFlags := o.cppFlags.push a }
+    | .reject msg => throw msg
+    | .other =>
+    if a == "-" then
+      match xl with
+      | some l => next { o with items := o.items.push (.input ⟨a, l⟩) }
+      | none => next { o with items := o.items.push (.input ⟨a, .c⟩), stdinNoLang := true }
     else if a.startsWith "-" then
       throw s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"
     else if xl.isNone && isForeignSource a then

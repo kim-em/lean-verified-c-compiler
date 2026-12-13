@@ -3,16 +3,19 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
-import LeanCFrontend.Frontend
+import CFrontend.Frontend
+import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
 
 /-!
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`LeanCFrontend.elaborateFile`, with the host `gcc` as its external
+(`CFrontend.elaborateFile`, with the host `gcc` as its external
 preprocessor), and the elaborated program is then checked against the
-first slice (`VerifiedCC.Frontend.Slice1.check`).
+first slice (`VerifiedCC.Frontend.Slice1.check`). Before that, the
+frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
+judgement that `lean-cfront` runs on every output) must accept it.
 
 A constant expression whose signed arithmetic overflows (the frontend's
 warning `const.overflow`) violates the constraint of C11 6.6p4. The
@@ -27,9 +30,24 @@ The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
 warnings. `-Werror` (and `-Werror=…`, `-pedantic-errors`), which would
 make warnings errors, is rejected with C input: the frontend cannot apply
-it. Any other preprocessor argument (`-isystem`, `-iquote`,
-`-idirafter`, `-imacros`, `-Wp,`, the `-M` family) is rejected with C
-input until the frontend supports it, rather than dropped. Flags that only
+it. So is `-ffreestanding`, which changes the standard macro
+`__STDC_HOSTED__` that the frontend predefines as `1`. Any other preprocessor argument (`-isystem`, `-iquote`,
+`-idirafter`, `-imacros`, `-Wp,`, `-Xpreprocessor`) is rejected with C
+input until the frontend supports it, rather than dropped. So is a `-D`
+or `-U` of a macro that the frontend's force-included feature header
+defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
+`__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
+is read after the command line and would override it. The dependency
+options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
+out by the host preprocessor in a step of their own (`Driver/Build.lean`),
+the frontend still reading the C source; with `-fsyntax-only`, which
+writes nothing, the dependency options and `-save-temps` are refused
+(`Driver/Main.lean`).
+
+The program returned for compilation is the one checked against the slice:
+the elaborated unit without the unused definitions with internal linkage of
+system headers (`Slice1.intake`, `Slice1.prune`), which the frontend's
+`WellTyped` checker must also accept. Flags that only
 change the host compiler's own predefined macros (`-O…`, `-fpie`, ...) do
 not reach the frontend, whose predefined macros are its own
 (`docs/PREPROCESSING.md` of `lean-c-frontend`).
@@ -37,10 +55,45 @@ not reach the frontend, whose predefined macros are its own
 
 namespace Driver
 
-open LeanCFrontend
+open CFrontend
+
+/-- The name of the macro of a `-D` argument (`N`, `N=v` or `N(x)=v`) or
+a `-U` argument. -/
+def macroName (arg : String) : String :=
+  String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(')
+
+/-- The macros that the frontend's force-included header
+(`CFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
+undefines: `__has_builtin`, `__has_extension`, `__has_feature` and the
+`__lean_cfront_has_builtin_…` table. The frontend processes the
+command line's `-D` and `-U` before that header, so it would silently
+replace a user's definition of any of them; the driver refuses one
+instead (Codex review of PR 15, round 1). Read off the header's text, so
+that the list follows the frontend. -/
+def frontendFeatureMacros : List String :=
+  (Headers.features.splitOn "\n").filterMap fun l =>
+    let d := if l.startsWith "#define " then some (dropS l 8)
+      else if l.startsWith "#undef " then some (dropS l 7) else none
+    d.map fun r => String.ofList (r.toList.takeWhile fun c => c != '(' && c != ' ')
+
+/-- The first `-D` or `-U` among the preprocessor arguments `args`
+(joined, or separate with its operand) of a macro of
+`frontendFeatureMacros`, as written, with the macro's name. -/
+def reservedMacroArg? : List String → Option (String × String)
+  | [] => none
+  | a :: rest =>
+    let hit (shown v : String) : Option (String × String) :=
+      if frontendFeatureMacros.contains (macroName v) then some (shown, macroName v) else none
+    if a == "-D" || a == "-U" then
+      match rest with
+      | v :: rest' => (hit s!"{a} {v}" v).orElse fun _ => reservedMacroArg? rest'
+      | [] => none
+    else if a.startsWith "-D" || a.startsWith "-U" then
+      (hit a (dropS a 2)).orElse fun _ => reservedMacroArg? rest
+    else reservedMacroArg? rest
 
 /-- The frontend's options for the C inputs of `o`. -/
-def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
+def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
@@ -49,9 +102,18 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.
-  if let some a := o.cppFlags.find? fun a => a == "-Werror" || a.startsWith "-Werror=" || a == "-pedantic-errors" then
+  if let some a := o.cppFlags.find? fun a => a == "-Werror" || a.startsWith "-Werror=" || a == "-pedantic-errors"
+      || a == "--pedantic-errors" then
     throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
-  let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
+  -- `-ffreestanding` asks for a freestanding implementation, which
+  -- `__STDC_HOSTED__` (C17 6.10.8.1) reports; the frontend's predefined
+  -- macros are a hosted implementation's, so the slice would be checked
+  -- for another translation unit than the one asked for.
+  if o.codegen.freestanding then
+    throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
+  if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
+    throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
+  let rec go : List String → CFrontend.Options → Except String CFrontend.Options
     | [], f => pure f
     | a :: rest, f =>
       if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
@@ -85,24 +147,44 @@ def shownDiagnostics (noWarnings : Bool) (ds : Array Diagnostic) : Array Diagnos
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. -/
-def frontendSlice1 (fo : LeanCFrontend.Options) (path : String) :
+def frontendSlice1 (fo : CFrontend.Options) (path : String) :
     IO (Except String Ast.Program) := do
-  let env ← match ← ExternalCpp.probe fo with
-    | .error e => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {e}"
-    | .ok env => pure env
-  let checked ← match ExternalCpp.checkTarget env fo.target with
-    | .error e => return .error s!"lean-cc: {path}: {e}"
+  let checked ← match ← ExternalCpp.probeChecked fo with
+    | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
-  let (ds, p?) ← elaborateFile checked { fo with noWarnings := false } path
+  -- `elaborateFile`, keeping the files that the preprocessor flags as
+  -- system headers, which the intake needs (`Slice1.prune`).
+  let fo' : CFrontend.Options := { fo with noWarnings := false }
+  let r : FrontendResult ← parseFile checked fo' path
+  let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
+    | some tu =>
+      if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else
+      let (p, ds) := Elab.elaborate fo' r.systemFiles tu
+      (r.diagnostics ++ ds, some p)
+    | none => (r.diagnostics, none)
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
+  -- The frontend's independent checker (its `WellTyped` judgement, which
+  -- `lean-cfront` runs on every output): a failure is a bug in the
+  -- elaborator, so the program is refused rather than trusted.
+  if let .error e := Check.checkWellTyped fo.target p then
+    let at_ := match e.loc with
+      | some l => toString l ++ ": "
+      | none => ""
+    return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
-  let rs := VerifiedCC.Frontend.Slice1.check p
-  if rs.isEmpty then return .ok p
+  -- The unit without the unused definitions of system headers is the one
+  -- checked against the slice and the one returned for compilation.
+  let (q, rs) := VerifiedCC.Frontend.Slice1.intake r.systemFiles.contains p
+  -- `WellTyped` is a premise of the theorems for the unit compiled: check
+  -- it of the pruned unit too (removing unused definitions should keep it).
+  if let .error e := Check.checkWellTyped fo.target q then
+    return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
+  if rs.isEmpty then return .ok q
   for r in rs do IO.eprintln r.render
   return .error s!"lean-cc: {path}: outside the first slice ({rs.size} {if rs.size == 1 then "reason" else "reasons"} above)"
 

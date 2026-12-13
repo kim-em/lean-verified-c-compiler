@@ -11,11 +11,13 @@ mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files"
 [ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean files found" >&2; exit 2; }
 status=0
 python3 -I scripts/audit_source.py "${files[@]}" || status=1
-# Module names of every tracked library module (not the audit scripts).
+# Module names of every tracked library module (not the audit scripts,
+# nor the scripts tests/driver/*.sh run with `lean --run`, which are not
+# modules of any library; the textual check above covers both).
 mods=()
 for f in "${files[@]}"; do
   case "$f" in
-    scripts/*) ;;
+    scripts/* | tests/driver/*) ;;
     tests/lean/*) m=${f#tests/lean/}; m=${m%.lean}; mods+=("${m//\//.}") ;;
     *) m=${f%.lean}; mods+=("${m//\//.}") ;;
   esac

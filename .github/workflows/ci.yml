@@ -38,6 +38,11 @@ jobs:
       - name: Build the witness check module
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
 
+      # The build tools whose compiler detection tests/driver/probes.sh
+      # runs with CC=lean-cc (it skips any that is missing).
+      - name: Install Autoconf, CMake and Meson
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf cmake meson ninja-build
+
       # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
       # checksum, so that the differential harness's quick mode runs its
       # in-slice cases (docs/TESTING.md, *Corpora*).

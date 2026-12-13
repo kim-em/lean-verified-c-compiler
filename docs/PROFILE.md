@@ -18,26 +18,26 @@ Target: x86-64 Linux, System V AMD64 psABI, ELF, LP64, little-endian.
 | MXCSR | `lean-x86-float` | the **control** bits are at their default (round to nearest, all exceptions masked, FTZ and DAZ off; `0x1F80` with the status flags clear) at every point of every covered execution; code that changes a control bit is outside the covered executions. The sticky **status** flags change freely (an inexact operation sets PE) and are never observable | proposed |
 | NaN results | `lean-x86-float` | each producing operation may yield exactly the NaN bit patterns `lean-x86-float`'s C view allows for it; loads, stores, copies, `memcpy`, `signbit`, `fabs`/`copysign`/unary minus as bit operations, and passing through the ABI preserve the bits unchanged | proposed |
 | Out-of-range float→integer conversion | `lean-verified-c-compiler` | ordinary C: undefined behaviour (C11 6.3.1.4p1), not Annex F's unspecified value with FE_INVALID; the Annex F behaviour is available only through builtins whose semantics say so | proposed |
-| Floating point at external calls | `lean-verified-c-compiler` (with `lean-x86-64-asm` for the ABI facts) | MXCSR control bits and the x87 control word are preserved across calls (psABI: callee-saved); status flags are not observable; external contracts may not change the rounding mode | proposed |
+| Floating point at external calls | `lean-verified-c-compiler` (with `lean-verified-asm` for the ABI facts) | MXCSR control bits and the x87 control word are preserved across calls (psABI: callee-saved); status flags are not observable; external contracts may not change the rounding mode | proposed |
 
 ## Atomics and TLS
 
 | Decision | Owner | Proposal | State |
 |---|---|---|---|
-| Lock-free sizes and alignment | `lean-x86-64-asm` | 1, 2, 4 and 8 bytes lock-free when naturally aligned; 16 bytes lock-free only with `CX16`, which the baseline target does not assume, so 16-byte atomics use the helper ABI | proposed |
-| CPU features | `lean-x86-64-asm` | baseline x86-64 (SSE2); further features (`CX16`, `POPCNT`, `LZCNT`, `BMI1/2`, `SSE4.2`) only by explicit option | proposed |
-| Non-lock-free atomics | `lean-x86-64-asm` | calls to the `libatomic` entry points (`__atomic_load`, `__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange` and the sized variants) with GCC's argument conventions | proposed |
-| TLS access models | `lean-x86-64-asm` | executables (non-PIC, PIE): local-exec for definitions in the executable, initial-exec otherwise; shared libraries (`-fpic`): general-dynamic, local-dynamic for internal-linkage symbols; TLS descriptors not used | proposed |
+| Lock-free sizes and alignment | `lean-verified-asm` | 1, 2, 4 and 8 bytes lock-free when naturally aligned; 16 bytes lock-free only with `CX16`, which the baseline target does not assume, so 16-byte atomics use the helper ABI | proposed |
+| CPU features | `lean-verified-asm` | baseline x86-64 (SSE2); further features (`CX16`, `POPCNT`, `LZCNT`, `BMI1/2`, `SSE4.2`) only by explicit option | proposed |
+| Non-lock-free atomics | `lean-verified-asm` | calls to the `libatomic` entry points (`__atomic_load`, `__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange` and the sized variants) with GCC's argument conventions | proposed |
+| TLS access models | `lean-verified-asm` | executables (non-PIC, PIE): local-exec for definitions in the executable, initial-exec otherwise; shared libraries (`-fpic`): general-dynamic, local-dynamic for internal-linkage symbols; TLS descriptors not used | proposed |
 
 ## ABI and stack
 
 | Decision | Owner | Proposal | State |
 |---|---|---|---|
-| Argument classifier | `lean-x86-64-asm` | one shared classifier, implementing psABI 3.2.3, used by this compiler for every call, definition and `va_arg` | proposed |
-| Red zone | `lean-x86-64-asm` | the 128-byte red zone may be used by leaf frames | proposed |
-| Frame layout | `lean-x86-64-asm` | one declarative frame-layout contract shared by the core and the asm library's frame blocks | proposed |
-| VLA stack marks | `lean-x86-64-asm` (semantics in this repository) | entering a VLA's scope saves a stack mark; leaving it restores the mark | proposed |
-| `alloca` | `lean-x86-64-asm` (semantics in this repository) | storage lives until the function returns; an `alloca` made after a VLA mark survives leaving that VLA's scope, so restoring a VLA mark does not release later `alloca` storage | proposed |
+| Argument classifier | `lean-verified-asm` | one shared classifier, implementing psABI 3.2.3, used by this compiler for every call, definition and `va_arg` | proposed |
+| Red zone | `lean-verified-asm` | the 128-byte red zone may be used by leaf frames | proposed |
+| Frame layout | `lean-verified-asm` | one declarative frame-layout contract shared by the core and the asm library's frame blocks | proposed |
+| VLA stack marks | `lean-verified-asm` (semantics in this repository) | entering a VLA's scope saves a stack mark; leaving it restores the mark | proposed |
+| `alloca` | `lean-verified-asm` (semantics in this repository) | storage lives until the function returns; an `alloca` made after a VLA mark survives leaving that VLA's scope, so restoring a VLA mark does not release later `alloca` storage | proposed |
 
 ## Data model
 

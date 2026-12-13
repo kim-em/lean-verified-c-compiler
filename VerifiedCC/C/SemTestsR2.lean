@@ -47,7 +47,7 @@ fixtures they reuse), one or more per finding of the review;
 
 namespace VerifiedCC.C.SemTestsR2
 
-open LeanCFrontend LeanCFrontend.Ast
+open CFrontend CFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 -- The trace before a step: the tests hold after any.
