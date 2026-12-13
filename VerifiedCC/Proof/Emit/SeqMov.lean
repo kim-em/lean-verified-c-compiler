@@ -217,16 +217,34 @@ theorem seq_index {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c :
     refine hQ _ (RegEffect.comp hd (RegEffect.setReg (R := .rcx) (rs := [.rcx]) (by simp)) (by simp) (by simp)) ?_
     rw [get64_set64_same, hdy, hd.regs .rcx (by simp), ht]
 
+/-- `ldImm R v` leaves `v` in `R`. -/
+theorem seq_ldImm {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {v : BitVec 64}
+    (hS : Spans I pc (sized (ldImm R v)))
+    (hQ : ∀ d, RegEffect s d [R] → d.regs.get64 R = v → Q d) :
+    SeqWp I F Q pc (sized (ldImm R v)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  unfold ldImm at hS ⊢
+  by_cases hv : v = immSpecial
+  · simp only [hv, ite_true] at hS ⊢
+    refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
+    refine SeqWp.one (wp_not64 hS.tail.head ⟨rfl, SeqWp.nil ?_⟩)
+    refine hQ _ ⟨fun r hr => ?_, rfl, rfl⟩ ?_
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+      simp only [get64_set64_other _ hr]
+    · simp only [get64_set64_same, BitVec.not_not]; exact hv.symm
+  · simp only [hv, ite_false] at hS ⊢
+    exact SeqWp.one (wp_imm hS.head ⟨rfl, hQ _ (RegEffect.setReg (by simp)) (get64_set64_same _ _ _)⟩)
+
 /-- The displacement onto `rcx`. -/
 theorem seq_disp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {disp : Int} {t : BitVec 64}
     (hS : Spans I pc (sized (if disp = 0 then []
       else if fits32 disp then [i64 (.lea (r64 .rcx) (atReg .rcx disp))]
-      else [movImm .rdx (BitVec.ofInt 64 disp), i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])))
+      else ldImm .rdx (BitVec.ofInt 64 disp) ++ [i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])))
     (ht : s.regs.get64 .rcx = t)
     (hQ : ∀ d, RegEffect s d [.rcx, .rdx] → d.regs.get64 .rcx = t + BitVec.ofInt 64 disp → Q d) :
     SeqWp I F Q pc (sized (if disp = 0 then []
       else if fits32 disp then [i64 (.lea (r64 .rcx) (atReg .rcx disp))]
-      else [movImm .rdx (BitVec.ofInt 64 disp), i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])) s := by
+      else ldImm .rdx (BitVec.ofInt 64 disp) ++ [i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])) s := by
   letI := I.exe.labels; letI := I.exe.resolver
   by_cases h0 : disp = 0
   · simp only [h0, ite_true] at hS ⊢
@@ -237,13 +255,15 @@ theorem seq_disp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {disp
       refine SeqWp.one (wp_lea hS.head rfl (eaddr_atReg _ _ _ _) ⟨rfl, SeqWp.nil ?_⟩)
       exact hQ _ (RegEffect.setReg (by simp)) (by rw [get64_set64_same, ht])
     · simp only [hf, ite_false, Bool.false_eq_true] at hS ⊢
-      refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
-      refine SeqWp.one (wp_add64 hS.tail.head fun st => ⟨rfl, SeqWp.nil ?_⟩)
-      refine hQ _ ⟨fun r hr => ?_, rfl, rfl⟩ ?_
+      refine seq_then (P := fun m => RegEffect s m [.rdx] ∧ m.regs.get64 .rdx = BitVec.ofInt 64 disp) hS
+        (fun hS1 hk => seq_ldImm hS1 fun d h1 h2 => hk d ⟨h1, h2⟩) fun m ⟨hm, hmv⟩ hS2 => ?_
+      refine SeqWp.one (wp_add64 hS2.head fun st => ⟨rfl, SeqWp.nil ?_⟩)
+      refine hQ _ ⟨fun r hr => ?_, hm.dmem, hm.df⟩ ?_
       · simp only [List.mem_cons, not_or] at hr
-        simp only [get64_set64_other _ hr.1, get64_set64_other _ hr.2.1]
-      · simp only [get64_set64_same, get64_set64_other _ (show Reg64.rcx ≠ .rdx by decide)]
-        rw [ht]
+        simp only [get64_set64_other _ hr.1]
+        exact hm.regs r (by simp [hr.2.1])
+      · simp only [get64_set64_same]
+        rw [hmv, hm.regs .rcx (by simp), ht]
 
 /-- `c.addr a` leaves `a`'s address in `rcx`. The index's home must not
 be `rcx` (the base is computed first). -/
@@ -352,7 +372,7 @@ theorem seq_ldOp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : 
   | reg v => exact seq_ldV' hS hR hx fun d hd => hQ d (hd.widen (by simp))
   | imm v =>
     simp only [OpVal] at hx; subst hx
-    exact SeqWp.one (wp_imm hS.head ⟨rfl, hQ _ (RegEffect.setReg (by simp)) (get64_set64_same _ _ _)⟩)
+    exact seq_ldImm hS fun d hd hdv => hQ d (hd.widen (by simp)) hdv
   | mem a =>
     obtain ⟨A, bs, hA, hr, rfl⟩ := hx
     simp only [SCtx.ldOp] at hS ⊢

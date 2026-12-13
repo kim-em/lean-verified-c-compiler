@@ -267,6 +267,14 @@ theorem wp_imm {R : Reg64} {v : BitVec 64} (hp : I.canExec p)
     MachineData.set, MachineData.setReg, r64, set_low64, ConstExpr.interp!]
   exact ⟨hp, by simpa using hn⟩
 
+/-- `not R` (64 bits); flags unchanged. -/
+theorem wp_not64 {R : Reg64} (hp : I.canExec p)
+    (hn : WpF I s.dmem F Q (next { s with regs := s.regs.set64 R (~~~ s.regs.get64 R) })) :
+    WpF I s.dmem F Q (Directive.interp (i64 (.not (.reg (r64 R)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp,
+    RegOrMem.interp, MachineData.set, MachineData.setReg, r64, set_low64, get_low64]
+  exact ⟨hp, hn⟩
+
 /-- `add R, S` (64 bits); flags arbitrary. -/
 theorem wp_add64 {R S : Reg64} (hp : I.canExec p)
     (hn : ∀ st, WpF I s.dmem F Q (next { s with regs := s.regs.set64 R (s.regs.get64 R + s.regs.get64 S), status := st })) :

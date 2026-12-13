@@ -186,4 +186,20 @@ def unit3 : Mx.Unit where
 #guard (emitUnit opts1 unit3 spillAll).sections.all fun s => s.dirs.all fun d =>
   match d.directive with | .instr _ => d.size > 0 | _ => true
 
+-- The immediate `2^63`, which the asm library cannot print, as an operand
+-- and as a displacement (`ldImm`): the program checks.
+def immBlock : Mx.Block :=
+  { params := [], body := [.mov .b64 (v 1) (.imm immSpecial),
+      .lea (v 2) { base := .reg (v 0), disp := 2 ^ 63 }, .lea (v 3) { base := .reg (v 0), disp := -2 ^ 63 }],
+    term := .ret none }
+
+def unit4 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "k" }, sig := { params := [.int .b64 true], ret := none },
+              slots := [], params := [(.b64, v 0)], entry := 0, blocks := [(0, immBlock)] }]
+
+#guard (emitUnit opts1 unit4 spillAll).asm.check.isEmpty
+
 end VerifiedCC.Proof.Emit.Tests

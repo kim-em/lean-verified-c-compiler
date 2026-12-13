@@ -171,7 +171,7 @@ def SCtx.addr (c : SCtx) (a : Mx.Addr) : Code :=
     | none => []) ++
   (if a.disp = 0 then []
    else if fits32 a.disp then [i64 (.lea (r64 .rcx) (atReg .rcx a.disp))]
-   else [movImm .rdx (BitVec.ofInt 64 a.disp), i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])
+   else ldImm .rdx (BitVec.ofInt 64 a.disp) ++ [i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])
 
 /-- `R :=` the `w`-bit value at `[rcx]`, zero-extended. -/
 def loadAt (w : Bits) (R : Reg64) : Code :=
@@ -186,7 +186,7 @@ bits, zero-extended; a register or immediate gives all 64 bits). Uses
 `rcx` and `rdx` for a memory operand. -/
 def SCtx.ldOp (c : SCtx) (w : Bits) (R : Reg64) : Mx.Opnd → Code
   | .reg v => c.ldV R v
-  | .imm v => [movImm R v]
+  | .imm v => ldImm R v
   | .mem a => c.addr a ++ loadAt w R
 
 /-- `[rcx] := ` the low `w` bits of `rax`. -/

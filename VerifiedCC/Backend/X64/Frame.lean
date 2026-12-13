@@ -87,6 +87,15 @@ def atRegIdx (B I : Reg64) : AddrExpr :=
 def movImm (R : Reg64) (v : BitVec 64) : Directive :=
   i64 (.mov (.reg (r64 R)) (.imm (.int64 (Int64.ofBitVec v))))
 
+/-- The one 64-bit immediate the asm library cannot print (`Int64.minValue`,
+`2^63`). -/
+def immSpecial : BitVec 64 := BitVec.ofNat 64 (2 ^ 63)
+
+/-- `R := v`: `mov R, v`, or for `v = 2^63`, which the asm library cannot
+print, `mov R, 2^63 - 1; not R`. -/
+def ldImm (R : Reg64) (v : BitVec 64) : Code :=
+  if v = immSpecial then [movImm R (~~~ v), i64 (.not (.reg (r64 R)))] else [movImm R v]
+
 /-- `mov R, S`. -/
 def movReg (R S : Reg64) : Directive := i64 (.mov (.reg (r64 R)) (.reg (r64 S)))
 
