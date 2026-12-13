@@ -1626,3 +1626,102 @@ every declaration the unit uses (`check`), as `Slice1.checkFunType` does;
 |---|---|---|---|---|
 | `typed1-decl-proto` | Frontend/Typed1 | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed1_decl_proto` | Proof/Lower/Syms |
 | `typed1-funtype-proto` | Frontend/Typed1 | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed1_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
+
+### Milestone 3, lane E5: emission's checks
+
+`emit` refuses, with an internal error, a unit that fails `unitChecks`
+(`Backend/X64/Emit.lean`): a function of more than six parameters, a
+return of another width than the result type's, a direct call of an
+internal function the unit does not define, or a model directive that
+is not placeable (an instruction of size zero, that is an encoding
+failure, or a non-inert directive of size zero). Emission's correctness
+assumes each (`Proof/Emit/EmitChecks.lean`); `Emit.total` owes them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-params-seven` | Backend/X64/Emit | unitChecks: seven parameters pass | Proof/Emit/Tests `seven_params_unchecked` | not measured |
+| `emit-ret-width` | Backend/X64/Emit | retWidthOk: a return's width is not checked | Proof/Emit/Tests `ret_width_unchecked` | not measured |
+| `emit-internal-call` | Backend/X64/Emit | callResolved: an undefined internal callee passes | Proof/Emit/Tests `undef_internal_unchecked` | not measured |
+| `emit-instr-size0` | Backend/X64/Emit | dirPlaceable: an instruction of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-bytes-size0` | Backend/X64/Emit | dirPlaceable: nonempty data of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-word-size0` | Backend/X64/Emit | dirPlaceable: a nonzero-width word of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-sections-unchecked` | Backend/X64/Emit | unitChecks: the model's directives are not checked | Proof/Emit/Tests `placeable_cases` | not measured |
+
+### Integration round 3, the foreign definitions of the declarations
+
+The link-time check of the open loader assumption (`Open.declsFit`,
+`Target/Open.lean`), killed by `decide` tests on a hand-built linked
+program (`declsL`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `decls-align` | Target/Open | declsFit: a declared object's address need not be a multiple of its alignment | OpenTests `decls_misaligned` | not measured |
+| `decls-size` | Target/Open | declsFit: a declared object need only start inside a foreign piece | OpenTests `decls_too_large` | not measured |
+| `decls-kind` | Target/Open | declsFit: a declared object may lie in foreign code | OpenTests `decls_in_text` | not measured |
+| `decls-func` | Target/Open | declsFit: a declared object's symbol may be a function | OpenTests `decls_func_symbol` | not measured |
+| `decls-disjoint` | Target/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
+| `decls-extern` | Target/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/Open | declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code | OpenTests `decls_ext_not_text` | not measured |
+| `decls-loaded` | Target/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
+
+### Integration round 3, the pieces apart from the stack
+
+The loader assumption of a linked program (`Link.LinkLoaded.pieces`,
+`Target/Link.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-pieces-zero` | Target/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
+| `link-pieces-stack` | Target/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |
+
+### Integration round 3, the stack's alignment
+
+The loader assumption's stack alignment (`X64.Loaded.stackAlign`,
+`Target/X64.lean`: the psABI's page size and process-entry `%rsp`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `loaded-top-align8` | Target/X64 | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
+| `loaded-lo-align8` | Target/X64 | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
+
+### Integration round 3: the sections' alignment
+
+Emission records each section's alignment (`secAlign`, the largest
+`2 ^ Nat.log2 g.align` of the objects it defines there, in
+`ObjSection.align`), and `unitChecks` asks every defined object's
+alignment to be a positive power of two (`globalAlignOk`), so that a
+section placed at a multiple of its alignment aligns its objects
+(`Proof/Emit/SecAlign.lean`, `linked_global_aligned`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-secalign-one` | Backend/X64/Emit | secAlign: every section has alignment 1 | Proof/Emit/Tests `secAlign_cases` | not measured |
+| `emit-global-align-unchecked` | Backend/X64/Emit | globalAlignOk: a defined object of any alignment passes | Proof/Emit/Tests `global_align_cases` | not measured |
+
+### Integration round 3: aligned sections in the link premise
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `main-bases-aligned` | Main/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `Chain.refines` | not measured |
+| `linkcheck-align-unchecked` | Target/LinkCheck | alignErrors: a misaligned section passes | Target/LinkTests `misaligned_section_rejected` | not measured |
+
+### Integration round 3: the interface intercepts only used, callable functions
+
+The interface's foreign functions (`Open.extOf`, `Target/Open.lean`):
+only used declarations with at most six parameters, so the loader
+assumption `Boundary.arity` is not vacuous for an unused header
+declaration.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `extof-unused` | Target/Open | extOf: an unused declaration is intercepted | Target/OpenTests `iface_two_units` | not measured |
+| `extof-arity` | Target/Open | extOf: a declaration with more than six parameters is intercepted | Target/OpenTests `iface_seven_params` | not measured |
+
+
+The first-slice intake's rule that a function with internal linkage is
+defined in its unit (`Slice1.checkStaticDecl`, C17 6.9p3; integration
+round 3).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-static-decl` | Frontend/Slice1 | Slice1.checkStaticDecl: a static function declared and never defined is accepted | Slice1Tests `static_undefined_rejected` | tests/slice1 `reject/staticdecl.c` (not measured) |

@@ -114,7 +114,7 @@ theorem spill_loaded : Loaded spillImage tinyState :=
     boundary_of_compile (l := spillLayout) spill_ok rfl spill_ext spill_exp rfl
       ⟨spill_code.1, spill_code.2, by decide⟩,
     extent_of_compile (l := spillLayout) rfl spill_code h.canonical.1, labels_of_compile (l := spillLayout) spill_ok rfl,
-    h.canonical, h.readOnly⟩
+    h.canonical, h.readOnly, h.stackAlign⟩
 
 theorem spill_guard : spillImage.guardLo + guardSize ≤ spillImage.stackLo := by
   simp only [spillImage, guardSize]; omega

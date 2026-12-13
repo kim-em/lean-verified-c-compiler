@@ -161,7 +161,9 @@ theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage
       simp [hb]
   placed b blk hb := by
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
-    obtain ⟨a, ha, hpos, hlt, -⟩ := hwf.sym s blk.size hS.size
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (hwf.symAddr s blk.size hS.size
+      (by obtain ⟨hb', e⟩ := List.getElem?_eq_some_iff.1 hs; exact e ▸ List.getElem_mem hb'))
+    obtain ⟨hpos, hlt, -⟩ := hwf.sym s blk.size a hS.size ha
     exact ⟨a, by rw [startTa_eq hs, ha], hS.align a ha, hpos, hlt⟩
   pos b blk hb := by
     obtain ⟨s, -, hS⟩ := symAt_of_block hm hb
@@ -214,8 +216,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     intro b blk a hb _ hta
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
-    obtain ⟨a', ha', -, -, hout⟩ := hwf.sym s blk.size hS.size
-    rw [hta] at ha'; cases ha'
+    have hout := (hwf.sym s blk.size a hS.size hta).2.2
     omega
   · -- unitOwned
     intro b blk a hb hown hta i hi

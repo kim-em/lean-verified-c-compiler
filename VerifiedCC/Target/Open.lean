@@ -69,8 +69,8 @@ theorems compare traces (`Sem.Refines`).
 
 The environment's memory operations (`Ops`) are the C semantics' `EnvOp`s,
 checked against the mapping: a read sees a mapped byte, a write hits a
-mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a` (and
-the state records the allocation), a free `free a` ends the recorded
+mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a`, none
+of them read-only (and the state records the allocation), a free `free a` ends the recorded
 allocation at `a`, and the I/O operations (`output fd v`, `input fd v`)
 touch no memory: they put what the process observably does into the
 trace. Besides its listed operations, while it has control the
@@ -127,8 +127,9 @@ structure Iface where
   entries : List Entry
   /-- The objects our units declare and no unit defines (the
   environment's objects, `C.InitBlock.objEnv`), by label, with the size
-  their declarations give them (`LinkLoaded.objsFit`). -/
-  objs : List (Label × Nat) := []
+  and the alignment their declarations give them (`LinkLoaded.objsFit`,
+  `LinkLoaded.declsFit`). -/
+  objs : List (Label × Nat × Nat) := []
 
 /-- The open process: the linked program's `X64.Image` (its executable,
 code range, read-only data and stack; its `extArity`, `exported` and
@@ -234,19 +235,21 @@ def unrecord (a : Nat) : Heap → Heap
 
 /-- The environment's listed operations, applied in order: a read sees
 the mapped byte (as left by the earlier operations); a write hits a mapped
-byte; an allocation of `n` bytes at `a` names mapped bytes, and is
-recorded; a free of `a` ends the recorded allocation at `a`, if any; an
-output or input of a byte touches no memory. -/
-inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
-  | nil {m h} : Ops m h [] m h
-  | read {m h a v ops m' h'} : byte m a = some v → Ops m h ops m' h' → Ops m h (.read a v :: ops) m' h'
+byte; an allocation of `n` bytes at `a` names mapped bytes none of which
+is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
+C library hands out, such as `malloc`'s, is writable storage, C17
+7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
+`a`, if any; an output or input of a byte touches no memory. -/
+inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
+  | nil {m h} : Ops I m h [] m h
+  | read {m h a v ops m' h'} : byte m a = some v → Ops I m h ops m' h' → Ops I m h (.read a v :: ops) m' h'
   | write {m h a v ops m' h'} : (byte m a).isSome →
-      Ops (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) h ops m' h' → Ops m h (.write a v :: ops) m' h'
-  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome) →
-      Ops m ((a, a + n) :: h) ops m' h' → Ops m h (.alloc a n :: ops) m' h'
-  | free {m h a ops m' h'} : Ops m (unrecord a h) ops m' h' → Ops m h (.free a :: ops) m' h'
-  | output {m h fd v ops m' h'} : Ops m h ops m' h' → Ops m h (.output fd v :: ops) m' h'
-  | input {m h fd v ops m' h'} : Ops m h ops m' h' → Ops m h (.input fd v :: ops) m' h'
+      Ops I (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) h ops m' h' → Ops I m h (.write a v :: ops) m' h'
+  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →
+      Ops I m ((a, a + n) :: h) ops m' h' → Ops I m h (.alloc a n :: ops) m' h'
+  | free {m h a ops m' h'} : Ops I m (unrecord a h) ops m' h' → Ops I m h (.free a :: ops) m' h'
+  | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
+  | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
 
 /-- Memory after the environment had control, with free stack below
 `bound`: its unlisted changes (`Scribble`), its listed operations in order
@@ -254,7 +257,7 @@ inductive Ops : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
 left its allocations. -/
 def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
     Prop :=
-  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
+  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
 
 /-- The bound of the free stack while the environment has control: the
 end of the pending call's return slot, or the top of the stack (as
@@ -417,16 +420,66 @@ owns (C11 6.2.7p2: the declarations of one object must have compatible
 types, so such a program is undefined). Decidable, so a link check can
 establish it. -/
 def objsFit (L : Link.Linked) (F : Iface) : Bool :=
-  F.objs.all fun (l, n) => L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size)
+  F.objs.all fun (l, n, _) => L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size)
+
+/-- The address of the label `l` in the linked program, as a natural
+number. -/
+def addrNat (L : Link.Linked) (l : Label) : Option Nat := (L.addr l).map (·.toBitVec.toNat)
+
+/-- **The foreign definitions of what our units declare lie where the
+declarations say** (`declsFit`, milestone 3, integration round 3). The
+link model does not determine where a foreign symbol lies, how it is
+aligned or what kind it is: its label is anywhere in a foreign piece, and
+its size is the symbol table's. The check asks:
+
+* (a) every object our units declare and no unit defines (`F.objs`, with
+  the declarations' size `n` and alignment `al`) has an address `a`, a
+  multiple of `al > 0`, with `[a, a + n)` inside one foreign piece that
+  is not `.text`, and its symbol is an object (`SymDef.func = false`);
+* (b) the extents `[a, a + n)` of two different such objects are
+  disjoint;
+* (c) every foreign function the interface lists (`F.ext`: every
+  function our units declare and no unit defines, used or not; an unused
+  declaration still has the foreign symbol's address in the layout) and
+  every external (`L.externs`: every foreign function the units may
+  call; every foreign function our units refer to is one, since `link`
+  fails with `LinkError.noArity` otherwise) lies, if it has an address
+  `a`, inside a foreign `.text` piece (`a` before the piece's end; a
+  label of `F.ext` has an address by `Boundary.extAddr`).
+
+An image failing it is rejected, which is sound: a foreign definition
+incompatible with the units' declarations (of the other kind, smaller,
+less aligned, or overlapping another declared object) makes the program
+undefined (C17 6.2.7p2: all declarations of an object or function shall
+have compatible types; 6.7.5p7: declarations of an object in different
+units with different alignment specifiers). Decidable, so a link check
+can establish it. -/
+def declsFit (L : Link.Linked) (F : Iface) : Bool :=
+  (F.objs.all fun (l, n, al) => decide (0 < al) &&
+    match addrNat L l with
+    | some a => decide (a % al = 0) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
+        L.symbols.any (fun d => d.name == l && !d.func)
+    | none => false) &&
+  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+    match addrNat L l, addrNat L l' with
+    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+    | _, _ => true) &&
+  ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>
+    match addrNat L g with
+    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
+    | none => true)
 
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
 `X64.Loaded` of its image, its initial data), the boundary's, and the
-fit of the foreign objects (`objsFit`). -/
+fit of the foreign objects (`objsFit`) and the placement of the foreign
+definitions of the units' declarations (`declsFit`). -/
 structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
   link : Link.LinkLoaded L st s₀
   boundary : Boundary (image L st F)
   objsFit : Open.objsFit L F = true
+  declsFit : Open.declsFit L F = true
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. The stack with the
@@ -462,15 +515,24 @@ def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFr
   pure { args, ret := r }
 
 /-- The foreign functions linked C units call: every function declared
-with external linkage that no unit defines (the C semantics' environment
-functions, `C.InitBlock.fnEnv`), with the signature of its declarations
-that have a prototype (an old-style declaration `int f();` gives no
-parameter widths; linked declarations are compatible, so every
-prototype gives the same signature: `Open.extOf_lookup`). -/
+with external linkage that no unit defines, in a unit that refers to it
+(`C.usedSyms`: as `C.unitSyms` and the lowering's declarations, an
+unused declaration from a header takes no part in the program), with the
+signature of its declarations that have a prototype (an old-style
+declaration `int f();` gives no parameter widths; linked declarations
+are compatible, so every prototype gives the same signature:
+`Open.extOf_lookup`), if it has at most six parameters. The loader
+assumption on the intercepted functions (`Boundary.arity`: at most six)
+so asks nothing of the declarations the program does not intercept: an
+unused one, or one with more parameters, which slice 1 cannot call (a
+call has at most six arguments, `Bounds1`; function pointers are outside
+the slice, so a used declaration is called). -/
 def extOf (S : C.Linked) : List (Label × AbiSig) :=
-  (S.units.flatMap fun P => P.functions.toList).filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty then
-      (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).map (f.symbol, ·)
+  S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+        (C.usedSyms P).contains f.symbol then
+      (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).bind fun sig =>
+        if sig.args.length ≤ 6 then some (f.symbol, sig) else none
     else none
 
 /-- The functions of linked C units the environment may call: every
@@ -486,11 +548,13 @@ def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
 
 /-- The objects linked C units declare with external linkage and no unit
 defines (the environment's objects, `C.InitBlock.objEnv`), with the size
-of each declaration of a complete type (`C.sizeOf`). -/
-def objsOf (S : C.Linked) : List (Label × Nat) :=
+of each declaration of a complete type (`C.sizeOf`) and its alignment as
+the frontend gives it (`GlobalVar.align`, `_Alignas` included: the
+alignment the lowering gives the object, `Lower.global`). -/
+def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty then
-      (C.sizeOf S.target g.type.ty).map (g.symbol, ·)
+      (C.sizeOf S.target g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
 /-- The interface of linked C units with unit tags `tags`. -/

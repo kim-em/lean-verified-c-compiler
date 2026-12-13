@@ -77,6 +77,16 @@ subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
 
+The intake also rejects a function declared with internal linkage
+(`static`) and never defined in its unit (`slice1.static`,
+`Slice1.checkStaticDecl`), whether or not it is used. C17 6.9p3 makes a
+used one a constraint violation and an unused one is pointless; the
+back end's symbol placement has no case for an internal symbol without
+a definition. The check runs on the unit the intake keeps, after an
+unused header definition is pruned; since the frontend records one
+declaration per symbol, merged with its definition, a static prototype
+whose definition was pruned goes with it.
+
 TODO (later slices): structs and unions, bit-fields, `switch`/`goto`,
 floating point, varargs, volatile, string literals, compound literals,
 statement expressions, builtins, TLS, atomics.
@@ -584,7 +594,14 @@ A call node whose operands are all evaluated is either:
   parameters (`ExtTypeOK`, 6.5.2.2p6, p9). Compatibility is not
   transitive, so the call is not checked against the declarations:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
-  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`). Without
+  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
+  Since every declaration is checked against `t` with or without a
+  contract, a call whose lowered signature differs from a prototyped
+  declaration's (an indirect call through a pointer type of other
+  widths, say) is undefined (`Step.callUB`): compatible prototyped types
+  lower to one signature (`Proof.Common.sigOf?_compat`), which the
+  intermediate languages check as `Lc.ExtSigOK`
+  (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without
   a contract type, the first call is defined if some definition type
   would make it so, which is more defined than C, and so only restricts
   the compiler; the definition it found (type and old-style status) is

@@ -1,0 +1,114 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SymFields
+import VerifiedCC.Proof.Emit.SecAlign
+
+/-!
+# `LayoutGaps.globalAlign`: every object of the units is aligned
+
+An object a unit defines lies at a multiple of its alignment: its label
+is at a multiple of `2 ^ Nat.log2 g.align` from its section's base
+(`global_run`), that is `g.align` (`unitChecks`' `globalAlignOk`), which
+divides the section's alignment (`secAlign_dvd`), a divisor of the
+section's base (the statements' `BasesAligned`). A declaration of an
+object some unit defines has an alignment dividing the definition's
+(`IfaceMx.alignDiv`, C17 6.2.7p2); a foreign object's address is a
+multiple of its declarations' alignment (`Open.declsFit`).
+-/
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+  VerifiedCC.Compile
+
+/-- **A defined object's label is aligned** in the linked program. -/
+theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
+    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
+    (ha : symNat L (symLabel (optsOf os u) g.name) = some a) : 0 < g.align ∧ a % g.align = 0 := by
+  obtain ⟨o, b, j, base, A, G, C, ho, hbu, hbj, -, hmem, -, -, hA, hsa⟩ := global_run he hl hb hbs hL hu hg hi
+  obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
+  rw [ho] at ho'; cases ho'
+  have hpow := unitChecks_globals (emit_unitChecks heo) g hg items hi
+  obtain ⟨s, hs, hsa'⟩ := Option.map_eq_some_iff.mp hsa
+  have hbm := hal u o b ho hbu j s base hs hbj
+  have hdv := secAlign_dvd hg hi
+  rw [← hsa'] at hdv
+  rw [labelRun_at hwf hmem rfl] at ha
+  cases ha
+  refine ⟨hpow.1, ?_⟩
+  rw [← hpow.2]
+  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans hdv (Nat.dvd_of_mod_eq_zero hbm)) (Nat.dvd_of_mod_eq_zero hA))
+
+/-- The address of a defined object's symbol is its label's. -/
+theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
+    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    (Emit.layout L objs st).symAddr (Cfg.symOfRef u g.name) = symNat L (symLabel (optsOf os u) g.name) := by
+  rw [layout_symAddr, symName_of he hl hu g.name (fun _ o ho => by
+    obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
+    rw [ho] at ho'; cases ho'; exact global_label_mem heo hg hi), Option.bind_some]
+
+/-- **`LayoutGaps.globalAlign`**: every object of the units, at its
+address, is aligned. -/
+theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hI : IfaceMx os (gs.map select) F) :
+    ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
+      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by
+  intro u g x hg hx a ha
+  have hwf := hld.link.wf
+  have hu : (gs.map select)[u]? = some (select g) := by simp [hg]
+  have hx' : x ∈ (select g).globals := by simpa [select] using hx
+  -- A definition `y` (unit `u'`) of `x`'s symbol.
+  have viaDef : ∀ u' un' (y : Lc.Global) items, (gs.map select)[u']? = some un' → y ∈ un'.globals →
+      y.init = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by
+    intro u' un' y items hu' hy hi hsym
+    rw [hsym, ourObj_symAddr he hl hu' hy hi] at ha
+    have h1 := ourObj_aligned he hl hb hbs hal hL hwf hu' hy hi ha
+    have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym (by simp [hi])
+    exact ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero h1.2))⟩
+  cases hi : x.init with
+  | some items => exact viaDef u _ x items hu hx' hi rfl
+  | none =>
+    cases hint : x.name.internal with
+    | true =>
+      obtain ⟨y', hy', hn', hi'⟩ := hI.objLocalDef u _ x hu hx' hint
+      obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
+      exact viaDef u _ y' items' hu hy' hi' (by rw [hn'])
+    | false =>
+      by_cases hex : ∃ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), (gs.map select)[u']? = some un' ∧
+          y' ∈ un'.globals ∧ y'.name = x.name ∧ y'.init.isSome
+      · obtain ⟨u', un', y', hu', hy', hn', hi'⟩ := hex
+        obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
+        exact viaDef u' un' y' items' hu' hy' hi' (by simp [Cfg.symOfRef, hn', hint])
+      · have hm := hI.objDecl u _ x hu hx' hi hint (fun u' un' y' hu' hy' hn' => by
+          cases h' : y'.init with
+          | none => rfl
+          | some _ => exact absurd ⟨u', un', y', hu', hy', hn', by simp [h']⟩ hex)
+        have hsu : (Cfg.symOfRef u x.name).unit = none := by simp [Cfg.symOfRef, hint]
+        have hsn : (Cfg.symOfRef u x.name).name = x.name.name := by simp [Cfg.symOfRef, hint]
+        obtain ⟨h0, a', ha', hal'⟩ := declObj_placed hld.declsFit hm
+        rw [symAddr_ext hsu, hsn, ha'] at ha
+        cases ha
+        exact ⟨h0, hal'.1⟩
+
+end VerifiedCC.Proof.Emit

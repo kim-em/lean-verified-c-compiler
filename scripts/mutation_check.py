@@ -2054,14 +2054,14 @@ MUTATIONS += [
     dict(id="open-alloc-unmapped",
          what="Ops.alloc: the environment may allocate unmapped bytes",
          file=OPEN,
-         hunks=[("  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome) →\n",
+         hunks=[("  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →\n",
                  "  | alloc {m h a n ops m' h'} :\n")],
          test=(OPEN_TESTS, "alloc_needs_mapped")),
     dict(id="open-alloc-unrecorded",
          what="Ops.alloc: the allocation is not recorded, so its bytes stay private to the environment",
          file=OPEN,
-         hunks=[("      Ops m ((a, a + n) :: h) ops m' h' → Ops m h (.alloc a n :: ops) m' h'",
-                 "      Ops m h ops m' h' → Ops m h (.alloc a n :: ops) m' h'")],
+         hunks=[("      Ops I m ((a, a + n) :: h) ops m' h' → Ops I m h (.alloc a n :: ops) m' h'",
+                 "      Ops I m h ops m' h' → Ops I m h (.alloc a n :: ops) m' h'")],
          test=(OPEN_TESTS, "alloc_needs_mapped")),
     dict(id="open-unrecord",
          what="unrecord: a free does not end the recorded allocation",
@@ -2128,14 +2128,14 @@ MUTATIONS += [
     dict(id="open-ext-defined",
          what="extOf: a function another unit defines is foreign",
          file=OPEN,
-         hunks=[("    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty then",
-                 "    if f.linkage == .external && f.type.prototyped then")],
+         hunks=[("    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&",
+                 "    if f.linkage == .external && f.type.prototyped &&")],
          test=(OPEN_TESTS, "iface_two_units")),
     dict(id="open-output-writes",
          what="Ops.output: an output operation writes its byte into memory at the descriptor's address",
          file=OPEN,
-         hunks=[("  | output {m h fd v ops m' h'} : Ops m h ops m' h' →",
-                 "  | output {m h fd v ops m' h'} : Ops (m.insert (BitVec.ofNat 64 fd) (UInt8.ofBitVec v)) h ops m' h' →")],
+         hunks=[("  | output {m h fd v ops m' h'} : Ops I m h ops m' h' →",
+                 "  | output {m h fd v ops m' h'} : Ops I (m.insert (BitVec.ofNat 64 fd) (UInt8.ofBitVec v)) h ops m' h' →")],
          test=(OPEN_TESTS, "output_no_memory")),
     dict(id="open-exit-ops",
          what="Step.exit: the operations of exit are not checked against the memory",
@@ -3214,6 +3214,254 @@ MUTATIONS += [
          hunks=[("  f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&",
                  "  true && f.params.all (fun q => (QualType.slice? q).isSome) &&")],
          test=(LOWER_TESTS, "typed1_funType_proto")),
+]
+
+# --- Milestone 3, lane E5: emission's checks (`unitChecks`, untrusted;
+#     correctness assumes each, Proof/Emit/EmitChecks.lean) ---
+EMIT = "VerifiedCC/Backend/X64/Emit.lean"
+EMIT_TESTS = "VerifiedCC/Proof/Emit/Tests.lean"
+MUTATIONS += [
+    dict(id="emit-params-seven",
+         what="unitChecks: a function may take seven parameters",
+         file=EMIT,
+         hunks=[("decide (f.params.length ≤ argRegs.length)", "decide (f.params.length ≤ argRegs.length + 1)")],
+         test=(EMIT_TESTS, "seven_params_unchecked")),
+    dict(id="emit-ret-width",
+         what="retWidthOk: a return's width is not checked against the result type",
+         file=EMIT,
+         hunks=[("  | .ret (some (w, _)) => f.sig.ret.map (fun t => (Mx.width t).n) == some w.n",
+                 "  | .ret (some (_, _)) => true")],
+         test=(EMIT_TESTS, "ret_width_unchecked")),
+    dict(id="emit-internal-call",
+         what="callResolved: a call of an internal function the unit does not define passes",
+         file=EMIT,
+         hunks=[("  | .call f _ _ => !f.internal || u.funcs.any (·.name == f)", "  | .call _ _ _ => true")],
+         test=(EMIT_TESTS, "undef_internal_unchecked")),
+    dict(id="emit-instr-size0",
+         what="dirPlaceable: an instruction of size zero (an encoding failure) is placeable",
+         file=EMIT,
+         hunks=[("  | .instr _ => decide (0 < d.size)", "  | .instr _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+    dict(id="emit-bytes-size0",
+         what="dirPlaceable: nonempty data of size zero is placeable",
+         file=EMIT,
+         hunks=[("  | .byteArray b => d.size != 0 || b.isEmpty", "  | .byteArray _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+    dict(id="emit-word-size0",
+         what="dirPlaceable: a nonzero-width word of size zero is placeable",
+         file=EMIT,
+         hunks=[("  | .word n _ => d.size != 0 || n == 0", "  | .word _ _ => true")],
+         test=(EMIT_TESTS, "placeable_cases")),
+    dict(id="emit-sections-unchecked",
+         what="unitChecks: the model's directives are not checked",
+         file=EMIT,
+         hunks=[("  (sections.all fun s => s.dirs.all dirPlaceable)", "  (sections.all fun _ => true)")],
+         test=(EMIT_TESTS, "placeable_cases")),
+]
+
+# Integration round 3: the loader assumption's stack alignment
+# (`X64.Loaded.stackAlign`, the psABI's page size and process-entry rsp).
+MUTATIONS += [
+    dict(id="loaded-top-align8",
+         what="Loaded.stackAlign: top need only be 8-byte aligned",
+         file=X64,
+         hunks=[("  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 16 = 0", "  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 8 = 0")],
+         test=(TGTTESTS, "unaligned_stack_not_loaded")),
+    dict(id="loaded-lo-align8",
+         what="Loaded.stackAlign: stackLo need only be 8-byte aligned",
+         file=X64,
+         hunks=[("  stackAlign : I.stackLo % 16 = 0 ∧ I.top % 16 = 0", "  stackAlign : I.stackLo % 8 = 0 ∧ I.top % 16 = 0")],
+         test=(TGTTESTS, "unaligned_stackLo_not_loaded")),
+]
+
+# Integration round 3: the foreign definitions of the declarations
+# (`Open.declsFit`, C17 6.2.7p2, 6.7.5p7).
+MUTATIONS += [
+    dict(id="decls-align",
+         what="declsFit: a declared object's address need not be a multiple of its alignment",
+         file=OPEN,
+         hunks=[("    | some a => decide (a % al = 0) &&\n", "    | some a => true &&\n")],
+         test=(OPEN_TESTS, "decls_misaligned")),
+    dict(id="decls-size",
+         what="declsFit: a declared object need only start inside a foreign piece",
+         file=OPEN,
+         hunks=[("decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&", "decide (p.base ≤ a) && decide (a ≤ p.hi)) &&")],
+         test=(OPEN_TESTS, "decls_too_large")),
+    dict(id="decls-kind",
+         what="declsFit: a declared object may lie in foreign code",
+         file=OPEN,
+         hunks=[("L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a)",
+                 "L.pieces.any (fun p => p.foreign && decide (p.base ≤ a)")],
+         test=(OPEN_TESTS, "decls_in_text")),
+    dict(id="decls-func",
+         what="declsFit: a declared object's symbol may be a function",
+         file=OPEN,
+         hunks=[("        L.symbols.any (fun d => d.name == l && !d.func)\n", "        true\n")],
+         test=(OPEN_TESTS, "decls_func_symbol")),
+    dict(id="decls-disjoint",
+         what="declsFit: two declared objects may overlap",
+         file=OPEN,
+         hunks=[("    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)\n",
+                 "    | some _, some _ => true\n")],
+         test=(OPEN_TESTS, "decls_overlap")),
+    dict(id="decls-extern",
+         what="declsFit: an external may lie outside foreign code",
+         file=OPEN,
+         hunks=[("    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)\n",
+                 "    | some _ => true\n")],
+         test=(OPEN_TESTS, "decls_extern_not_text")),
+    dict(id="decls-ext",
+         what="declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code",
+         file=OPEN,
+         hunks=[("  ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>", "  ((L.externs.map (·.1)).all fun g =>")],
+         test=(OPEN_TESTS, "decls_ext_not_text")),
+    dict(id="decls-loaded",
+         what="LinkLoaded: the placement of the declarations' foreign definitions is not assumed",
+         file=OPEN,
+         hunks=[("  declsFit : Open.declsFit L F = true\n", "")],
+         test=(OPEN_TESTS, "linkLoaded_declsFit")),
+]
+
+# Integration round 3: the pieces lie above address 0 and apart from the
+# stack (`Link.LinkLoaded.pieces`, psABI 3.3.2, 3.3.4).
+MUTATIONS += [
+    dict(id="link-pieces-zero",
+         what="LinkLoaded.pieces: a piece may lie at address 0",
+         file=LINK,
+         hunks=[("  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)",
+                 "  pieces : ∀ p ∈ L.pieces, (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)")],
+         test=(LINKTESTS, "atZero_not_loaded")),
+    dict(id="link-pieces-stack",
+         what="LinkLoaded.pieces: a piece may overlap the stack",
+         file=LINK,
+         hunks=[("  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)",
+                 "  pieces : ∀ p ∈ L.pieces, 0 < p.base")],
+         test=(LINKTESTS, "onStack_not_loaded")),
+]
+
+
+# --- Milestone 3, lane E6: one base per section in the link premise ---
+MAIN_CORR = "Main/Correctness.lean"
+MAIN_COMPOSE = "Main/Compose.lean"
+MUTATIONS += [
+    dict(id="main-e6-bases-per-section",
+         what="LinkedFrom: a unit's base list may be shorter than its sections (Obj.component drops the rest)",
+         file=MAIN_CORR,
+         hunks=[("      b.length = o.sections.length ∧\n", "      b.length ≤ o.sections.length ∧\n")],
+         test=(MAIN_COMPOSE, "Chain.refines")),
+]
+
+# Integration round 3: the sections' alignment (`secAlign`, `ObjSection.align`)
+# and the power-of-two check of defined objects' alignment (`globalAlignOk`).
+MUTATIONS += [
+    dict(id="emit-secalign-one",
+         what="secAlign: every section has alignment 1",
+         file=EMIT,
+         hunks=[("    (fun a g => max a (2 ^ Nat.log2 g.align)) 1", "    (fun a _ => a) 1")],
+         test=(EMIT_TESTS, "secAlign_cases")),
+    dict(id="emit-global-align-unchecked",
+         what="globalAlignOk: a defined object of any alignment passes",
+         file=EMIT,
+         hunks=[("  g.init.isNone || (decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align)",
+                 "  g.init.isNone || true")],
+         test=(EMIT_TESTS, "global_align_cases")),
+]
+
+# Integration round 3: the statements place each section at a multiple of
+# its alignment (`LinkedFrom`), which the linked-image check checks
+# (`LinkCheck.alignErrors`).
+MUTATIONS += [
+    dict(id="main-bases-aligned",
+         what="LinkedFrom: a section may be placed off its alignment",
+         file=MAIN_CORR,
+         hunks=[("        base % s.align = 0) ∧", "        True) ∧")],
+         test=(MAIN_COMPOSE, "Chain.refines")),
+    dict(id="linkcheck-align-unchecked",
+         what="alignErrors: a misaligned section passes",
+         file=LINKCHECK,
+         hunks=[("  placed.filterMap fun (al, base) => if base % al == 0 then none else some (.misaligned base)",
+                 "  placed.filterMap fun (_, base) => if true then none else some (.misaligned base)")],
+         test=(LINKTESTS, "misaligned_section_rejected")),
+]
+
+# Integration round 3: the interface intercepts only the foreign functions
+# the units use, with at most six parameters (`Open.extOf`), so the loader
+# assumption `Boundary.arity` is not vacuous for an unused header
+# declaration.
+MUTATIONS += [
+    dict(id="extof-unused",
+         what="extOf: an unused declaration is intercepted",
+         file=OPEN,
+         hunks=[("        (C.usedSyms P).contains f.symbol then", "        true then")],
+         test=(OPEN_TESTS, "iface_two_units")),
+    dict(id="extof-arity",
+         what="extOf: a declaration with more than six parameters is intercepted",
+         file=OPEN,
+         hunks=[("        if sig.args.length ≤ 6 then some (f.symbol, sig) else none", "        if true then some (f.symbol, sig) else none")],
+         test=(OPEN_TESTS, "iface_seven_params")),
+]
+
+# Integration round 3: a function with internal linkage must be defined
+# (Slice1.checkStaticDecl, C17 6.9p3).
+MUTATIONS += [
+    dict(id="s1-static-decl",
+         what="Slice1.checkStaticDecl: a static function declared and never defined is accepted",
+         file=SLICE1,
+         hunks=[("  if f.linkage == .internal && f.body.isNone && f.definition == .none then",
+                 "  if false then")],
+         test=(SLICE1_TESTS, "static_undefined_rejected")),
+]
+
+# --- Milestone 3, lane E6: the environment allocates no read-only byte ---
+MUTATIONS += [
+    dict(id="open-e6-alloc-readonly",
+         what="Open.Ops.alloc: the environment may allocate the image's read-only bytes",
+         file=OPEN,
+         hunks=[("(byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →", "(byte m x).isSome ∧ True) →")],
+         test=(OPEN_TESTS, "alloc_not_readOnly")),
+]
+
+# --- Milestone 3, lane E6: an external call agrees with the declarations
+#     (Lc.ExtSigOK, untrusted IR semantics; C has it through ExtDefOK) ---
+MUTATIONS += [
+    dict(id="lc-e6-ext-sig",
+         what="Lc CallStep.external: the call's signature need not be the declarations'",
+         file=LC_SEM,
+         hunks=[("CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →",
+                 "CalleeBlock m v b (.function none sym) → True →")],
+         test=(LC_TESTS, "lc_ext_sig_mismatch")),
+    dict(id="cfg-e6-ext-sig",
+         what="Cfg CallStep.external: the call's signature need not be the declarations'",
+         file=CFG_SEM,
+         hunks=[("      Lc.ExtSigOK (gs.map (·.decls)) sym sig → (E.contract sym).pre log vs m.envView →",
+                 "      True → (E.contract sym).pre log vs m.envView →")],
+         test=(CFG_TESTS, "ext_sig_mismatch")),
+]
+
+# --- Milestone 3, lane E6: Mx's indirect external call fits its declarations ---
+MUTATIONS += [
+    dict(id="mx-e6-declfits-args",
+         what="Mx.declFits: the arguments' widths are not compared with the declaration's",
+         file=MX_SEM,
+         hunks=[("    (d.sig.params.map (fun t => (width t).n) == args.map (·.w.n) &&", "    (true &&")],
+         test=(MX_TESTS, "declFits_cases")),
+]
+
+# --- Milestone 3, lane E6: at most six arguments per call and six
+#     parameters per declaration (`unitChecks`, untrusted) ---
+MUTATIONS += [
+    dict(id="emit-e6-call-args",
+         what="callArgsOk: a call may pass seven arguments",
+         file=EMIT,
+         hunks=[("  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)",
+                 "  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length + 1)")],
+         test=(EMIT_TESTS, "seven_args_unchecked")),
+    dict(id="emit-e6-decl-params",
+         what="unitChecks: a declaration may have seven parameters",
+         file=EMIT,
+         hunks=[("  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length))",
+                 "  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length + 1))")],
+         test=(EMIT_TESTS, "seven_args_unchecked")),
 ]
 
 

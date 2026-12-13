@@ -254,8 +254,20 @@ theorem call_internal_silent (E : EnvSpec) :
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
       (some (.extCall "h" [])) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
-  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl trivial .nil rfl memGH_closed)
+  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) trivial .nil rfl memGH_closed)
   decide
+
+/-- **An external call agrees with the declarations** (`Lc.ExtSigOK`,
+lane E6): `unitG` declares `void h(void)`, so a call of `h` with any other
+signature is no step (it is undefined, `callUB`), as in C (C17 6.2.7p2,
+6.5.2.2p9). -/
+theorem ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
+    (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
+    (abis : List VerifiedCC.C.AbiVal) (s' : State) (hs : sig ≠ voidSig) :
+    ¬ CallStep R [unitG] E log a dst f sig args body term stk m (some (.extCall "h" abis)) s' := by
+  intro h
+  cases h with
+  | external _ _ _ _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitG)) _ (List.mem_singleton_self _) rfl).symm
 
 /-- When the environment returns 5 from an external call whose result
 goes to `x0`, the caller continues with `x0 = 5`. -/
@@ -313,6 +325,6 @@ theorem ext_pre_blind (log : List Event) (a : Act) (dst : Option ATemp) (f : Cal
     ¬ CallStep R [] cfgBoundSpec log a dst f sig args body term stk m (some (.extCall "f" abis)) s' := by
   intro h
   cases h with
-  | external _ _ _ _ _ _ hpre => exact hpre rfl
+  | external _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 end VerifiedCC.IR.Cfg.SemTests

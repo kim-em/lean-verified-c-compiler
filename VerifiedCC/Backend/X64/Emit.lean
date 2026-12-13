@@ -153,6 +153,13 @@ def startLabel (o : Opts) (k : Link.SecKind) : String := s!"__vcc_{secTag k}.Lv{
 
 def binding (g : SymRef) : LeanX86Asm.Binding := if g.internal then .local else .global
 
+/-- The alignment of the unit's section of kind `k`: the largest
+`2 ^ Nat.log2 g.align` (the padding `emitGlobal` emits) of the objects
+the unit defines there, `1` if none. -/
+def secAlign (u : Mx.Unit) (k : Link.SecKind) : Nat :=
+  (u.globals.filter fun g => g.init.any fun items => globalKind g items == k).foldl
+    (fun a g => max a (2 ^ Nat.log2 g.align)) 1
+
 /-- The emitted unit, before the check. -/
 structure Emitted where
   asm : LeanX86Asm.Program LeanX86Asm.x86_64
@@ -171,7 +178,8 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       (!·.2.isEmpty)
   let lowered := parts.map fun (k, es) => (k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es))
   let sections : List (Section LeanX86Asm.x86_64) := lowered.map fun (k, (its, _)) => { name := secName k, items := its }
-  let model : List ObjSection := lowered.map fun (k, (_, sds)) => { kind := k, start := startLabel o k, dirs := sds }
+  let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
+    { kind := k, start := startLabel o k, dirs := sds, align := secAlign u k }
   let funSyms : List Symbol := u.funcs.zipIdx.map fun (f, fi) =>
     { name := symLabel o f.name, binding := binding f.name, type := .function,
       definition := some (.atLabel (.untilLabel (endLabel o fi))) }
@@ -197,22 +205,90 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f)) }
 
-/-- Emit one unit. The only error branch: the asm library's checker
-rejects the program (`emit_check`: never, on an `Mx.Ok` unit). -/
+/-! ### The checks emission's correctness relies on -/
+
+/-- A directive of the model the link places as the code runs it: an
+instruction has a positive size (the encoder encoded it; `instrSize` is
+`0` on failure), and a directive of size zero is inert (a label, empty
+data, a zero-width word). -/
+def dirPlaceable (d : Link.SDir) : Bool :=
+  match d.directive with
+  | .instr _ => decide (0 < d.size)
+  | .label _ => true
+  | .byteArray b => d.size != 0 || b.isEmpty
+  | .word n _ => d.size != 0 || n == 0
+
+/-- A defined object's alignment is a positive power of two (C17 6.2.8p4:
+every valid alignment is), so that `emitGlobal`'s padding to
+`2 ^ Nat.log2 g.align` aligns it to `g.align`. -/
+def globalAlignOk (g : Lc.Global) : Bool :=
+  g.init.isNone || (decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align)
+
+/-- A return with a value returns one of the function's result width. -/
+def retWidthOk (f : Mx.Func) : Mx.Term → Bool
+  | .ret (some (w, _)) => f.sig.ret.map (fun t => (Mx.width t).n) == some w.n
+  | _ => true
+
+/-- A direct call of a function with internal linkage calls one the unit
+defines (no other unit can: its label is unit-qualified). -/
+def callResolved (u : Mx.Unit) : Mx.Instr → Bool
+  | .call f _ _ => !f.internal || u.funcs.any (·.name == f)
+  | _ => true
+
+/-- A call passes at most six arguments (the argument registers). -/
+def callArgsOk : Mx.Instr → Bool
+  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)
+  | _ => true
+
+/-- **The checks emission's correctness relies on** beyond `Mx.Ok`
+(`Proof/Emit/EmitChecks.lean`): every function has at most six
+parameters (the argument registers; the source's `Bounds1`), returns
+values of its result width and calls only internal functions it defines,
+every directive of the model is placeable (`dirPlaceable`), every call
+passes at most six arguments (`callArgsOk`; `Bounds1` bounds every call)
+and every function the unit declares has at most six parameters (the
+declarations are those the unit uses, and slice 1 has no function
+pointers, so each is called, and `Bounds1` bounds the call), and every
+defined object's alignment is a power of two (`globalAlignOk`). Each
+failure is an internal error, owed by `Emit.total`. -/
+def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
+  u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
+    f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
+  (sections.all fun s => s.dirs.all dirPlaceable) &&
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
+  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length)) &&
+  u.globals.all globalAlignOk
+
+/-- Emit one unit. The error branches: the asm library's checker
+rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
+unit fails `unitChecks`. -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
-    .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
+    if unitChecks u e.sections then
+      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames, tag := o.unitTag }
+    else
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
+/-- The labels an emitted unit's sections define. -/
+def Obj.labels (o : Obj) : List String :=
+  o.sections.flatMap fun s => s.dirs.filterMap fun d => match d.directive with
+    | .label l => some l
+    | _ => none
+
 /-- The linked name of the symbol `s` of the units `objs` (in order): its
 name for external linkage, `tag.name` for a symbol of unit `u` with tag
-`tag` (`Open.localLabel`, Proof/Emit/Names.lean). -/
+`tag` (`Open.localLabel`, Proof/Emit/Names.lean) if the unit defines that
+label. A symbol of internal linkage the unit declares and does not define
+(`static int f(void);`, unused: C11 6.9p3) has no name, so no address,
+even if a foreign object happens to define a label of that spelling. -/
 def Emit.symName (objs : List Obj) (s : C.Sym) : Option String :=
   match s.unit with
   | none => some s.name
-  | some u => objs[u]?.map fun o => o.tag ++ "." ++ s.name
+  | some u => objs[u]?.bind fun o =>
+    if (o.tag ++ "." ++ s.name) ∈ o.labels then some (o.tag ++ "." ++ s.name) else none
 
 /-- The frame of the function `s`: from its unit's frames for a symbol of
 a unit, from the first unit defining it for external linkage. -/

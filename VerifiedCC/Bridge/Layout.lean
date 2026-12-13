@@ -129,8 +129,9 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   for the guard's 16 bytes below it (the spike's `stackFree`), and does
   not wrap;
 * every function the units define has a well-formed frame;
-* every symbol has an address: aligned (objects to their alignment),
-  positive, not wrapping, outside the stack and the 16 bytes below it;
+* every symbol the units reference has an address; every symbol with an
+  address is aligned (objects to their alignment), positive, not
+  wrapping, outside the stack and the 16 bytes below it;
 * distinct symbols have disjoint ranges, and one symbol has one size.
 
 The units' own facts that the layout relies on (slots of positive size,
@@ -142,7 +143,13 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (Cfg.symOfRef u f.name) = some fl ∧ fl.WF f
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a, FL.symAddr (Cfg.symOfRef u x.name) = some a →
     0 < x.align ∧ a % x.align = 0
-  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, FL.symAddr s = some a ∧ 0 < a ∧ a + n ≤ C.Mem.addrBound ∧
+  /-- Every symbol the units reference (`Cfg.syms`: the startup memory's
+  blocks, `C.unitSyms`) has an address. An unused declaration need not
+  (C11 6.9p5: it needs no definition, so the link may not place it). -/
+  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ IR.Cfg.syms gs → (FL.symAddr s).isSome
+  /-- A symbol with an address is placed positive, not wrapping, outside
+  the stack and the 16 bytes below it. -/
+  sym : ∀ s n a, (s, n) ∈ symsOf gs → FL.symAddr s = some a → 0 < a ∧ a + n ≤ C.Mem.addrBound ∧
     (a + n + 16 ≤ FL.stackLo ∨ FL.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →

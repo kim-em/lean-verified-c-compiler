@@ -379,7 +379,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k g sv ra w} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
-      w = ret.map (·.1.n) →
+      (∀ p ∈ ret, w = some p.1.n) →
       ActHomes c (savedView sv) M → Rest E M c (callerView c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
 end
@@ -695,6 +695,81 @@ theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link
 
 /-! ## The statement -/
 
+/-! ## The interface against the selected units
+
+`EmitCorrectStatement` lets the open process's interface `F` be any
+interface, so `EmitGaps.entry` (the environment's entries are the units'
+functions) and `ExtIntercepted.direct` (a direct call of a function no
+unit defines is a call of the interface's foreign function) are false in
+general. `IfaceMx os ms F` states, of the selected units `ms`, what these
+need of `F` (and, for the symbols' placement, what the C program's
+well-formedness says of the units' declarations); the main statements take `F := ifaceOf units`
+(`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
+(`Chain.iface_lower`, `Main/Compose.lean`), which keeps the C functions'
+names, the parameters' widths as passed (`Param.incoming`) and the
+declared functions' prototypes (intake rejects functions without one,
+`Slice1.checkFunType`).
+-/
+
+
+/-- The ABI widths of a signature (`Open.AbiSig` of `Mx.width`). -/
+def abiOfSig (s : Sig) : Open.AbiSig :=
+  ⟨s.params.map fun t => (Mx.width t).n, s.ret.map fun t => (Mx.width t).n⟩
+
+/-- **The interface `F` against the selected units `ms`** (options
+`os`): every entry is a function of a unit, at its label, with its
+parameters' and result's widths; every external function a unit declares
+and no unit defines is a foreign function of `F` with the declaration's
+widths. -/
+structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop where
+  entries : ∀ e ∈ F.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), ms[u]? = some un ∧ fn ∈ un.funcs ∧
+    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
+    e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+  /-- An external function a unit declares and no unit defines, with at
+  most six parameters, is a foreign function of `F` (`Open.extOf`: the
+  units' declarations are the used ones, `C.usedSyms`). -/
+  extDecl : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
+    d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none → d.sig.params.length ≤ 6 →
+    F.ext.lookup d.name.name = some (abiOfSig d.sig)
+  /-- A direct call of an external function no unit defines has a
+  declaration of the function in its unit, of the call's widths (owed by
+  `iface_lower`: `Lower` emits a direct call with its declaration's
+  `sigOf?`, and linearisation and selection keep both). -/
+  callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
+    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
+    ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
+    f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
+    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧ (abiOfSig d.sig).ret = ret.map (·.1.n)
+  /-- Every function a unit declares without defining it has external
+  linkage (intake rejects a `static` function the unit does not define,
+  C17 6.9p3). -/
+  declExt : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls → d.name.internal = false
+  /-- An external object a unit declares and no unit defines is an object
+  of `F` with the declaration's size and alignment (`Open.objsOf`). -/
+  objDecl : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → y.init = none →
+    y.name.internal = false →
+    (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ms[u']? = some un' → y' ∈ un'.globals → y'.name = y.name →
+      y'.init = none) →
+    (y.name.name, y.size, y.align) ∈ F.objs
+  /-- An object of internal linkage a unit declares is defined in the unit
+  (C11 6.9.2p2: its first declaration, `static`, is a tentative
+  definition). -/
+  objLocalDef : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
+    y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome
+  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`). -/
+  sameSize : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
+  /-- Every declaration's alignment is positive and divides the
+  definition's (`C.Linked.WF.alignDef`). -/
+  alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
+    0 < y.align ∧ y.align ∣ y'.align
+  /-- No symbol is an object of one unit and a function of another
+  (`C.Linked.WF.oneKind`). -/
+  oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
+    Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
+
 /-- **`Emit.correct`, its statement** (`Chain.emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units
 emit to `objs` (with `spillAll`), which, placed at `bases`, link with
@@ -706,9 +781,11 @@ def EmitCorrectStatement : Prop :=
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
     (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
-    os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    os.length = ms.length → bases.length = objs.length →
+    (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+    (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    Open.LinkLoaded L st F s₀ →
+    Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀)
       (Mx.lts ms (Emit.layout L objs st)) (Mx.init (Emit.layout L objs st) (flatOf s₀))
 
@@ -721,12 +798,14 @@ theorem correct_of_sims (hw : WriteWZext)
       (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
       (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
-      os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+      os.length = ms.length → bases.length = objs.length →
+      (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+      (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
+      Open.LinkLoaded L st F s₀ → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement := by
-  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
-  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
+  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
+  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
   exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

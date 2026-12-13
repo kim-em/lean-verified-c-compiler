@@ -349,7 +349,7 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
 theorem ext_call_event : (flatLTS [unit1] FL1).step (.run hAct [hCallE] hTerm [] m1)
     (some (.extCall "e" [.mk 32 7]))
     (.wait [.pending hAct (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 (0x20000 - 16) []) :=
-  .call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl rfl)
+  .call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl (by intro ds hds d hd _; simp [unit1] at hds; subst hds; simp at hd; subst hd; rfl) rfl)
 
 /-! ### Read-only objects and unmapped memory -/
 

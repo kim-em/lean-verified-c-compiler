@@ -603,13 +603,27 @@ structure InitMem (L : Linked) (mem : Nat → Option (BitVec 8)) : Prop where
 loader assumption of its image holds (`X64.Loaded`: code unmapped as data,
 guard unmapped, stack mapped, read-only data outside the stack, the
 boundary's addresses), and the initial data memory is the linked
-program's (`InitMem`). `LinkCheck.check` establishes `InitMem` for the
+program's (`InitMem`), and its pieces lie above address 0 and apart
+from the stack (`pieces`). `LinkCheck.check` establishes `InitMem` for the
 bytes of a produced image (`check_initMem`); mapping those bytes is the
 loader's part (docs/TRUST.md). -/
 structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) : Prop where
   wf : L.wfErrors = []
   loaded : Loaded (L.toImage st) s₀
   init : InitMem L (byte s₀.data.dmem)
+  /-- **The program's pieces lie above address 0 and apart from the
+  stack** (integration round 3): the loader maps the program's segments
+  apart from the stack and its guard, and maps nothing at address 0. The
+  System V x86-64 psABI (docs/SOURCES.md), §3.3.2, *Virtual Address
+  Space*: "Processes begin with three logical segments, commonly called
+  text, data, and stack"; §3.3.4, *Virtual Address Assignments*:
+  "Programs that dereference null pointers are erroneous and a process
+  should not expect 0x0 to be a valid address", and its conventional
+  segment arrangement leaves 0 unmapped. `X64.Loaded` says so of the code
+  (`codeSep`) and of the read-only data (`readOnly`) only. The static
+  half, no piece at address 0, is a property of the produced image that
+  the linked-image check can verify (not done yet). -/
+  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)
 
 /-! ## A single unit -/
 

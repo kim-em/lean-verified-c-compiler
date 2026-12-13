@@ -62,7 +62,7 @@ theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc m
 theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true := by
   simp only [check, rej_append, isEmpty_append] at h
-  obtain ⟨⟨-, -, hfs⟩, -⟩ := h
+  obtain ⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩ := h
   rw [← Array.foldl_toList] at hfs
   refine (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then (checkFunction f).rejections
     else #[]) (fun acc f => ?_) _ _ hfs).2 f hf |> fun h => by simpa [hb] using h

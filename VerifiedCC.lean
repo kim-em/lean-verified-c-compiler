@@ -158,8 +158,16 @@ import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.EnvMirror
 import VerifiedCC.Proof.Emit.SimEnv
+import VerifiedCC.Proof.Emit.LinkFacts
+import VerifiedCC.Proof.Emit.EmitChecks
 import VerifiedCC.Proof.Emit.Assemble
 import VerifiedCC.Proof.Emit.LayoutWF
+import VerifiedCC.Proof.Emit.IfaceFacts
+import VerifiedCC.Proof.Emit.ForeignPlace
+import VerifiedCC.Proof.Emit.SymPlace
+import VerifiedCC.Proof.Emit.SecAlign
+import VerifiedCC.Proof.Emit.SymFields
+import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Select.Temps
@@ -288,3 +296,4 @@ import VerifiedCC.Bridge.StepWait
 import VerifiedCC.Bridge.Main
 import VerifiedCC.Bridge.LiveOwner
 import VerifiedCC.Proof.Lower.Final
+import VerifiedCC.Proof.Common.CompatSig

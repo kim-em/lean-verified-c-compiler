@@ -683,7 +683,8 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   have hc := ld_code
   have hs : ldI.guardLo = 0x10000 ∧ ldI.stackLo = 0x11000 ∧ ldI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
   refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_⟩, fixture_initMem⟩
+    .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
+    by decide +kernel⟩
   · rw [hc.1] at h1; rw [hc.2.1] at h2
     exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
   · rw [hc.2.1]; decide
@@ -705,5 +706,33 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   · rw [hc.2.2] at hr
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
+
+/-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
+
+/-- The fixture with an empty data piece of ours at address 0. -/
+def atZeroL : Linked := { fixtureL with pieces := ⟨false, .data, 0, []⟩ :: fixtureL.pieces }
+
+/-- **A piece at address 0 is not loaded** (`LinkLoaded.pieces`; the
+psABI's null page). -/
+theorem atZero_not_loaded (s₀ : MachineState) : ¬ LinkLoaded atZeroL ldSt s₀ := fun h => by
+  have := h.pieces _ (List.mem_cons_self ..)
+  revert this; decide
+
+/-- The fixture with 16 bytes of data of ours at the bottom of the stack. -/
+def onStackL : Linked := { fixtureL with pieces := ⟨false, .data, 0x11000, [blank 16]⟩ :: fixtureL.pieces }
+
+/-- **A piece overlapping the stack is not loaded** (`LinkLoaded.pieces`:
+the program's segments and the stack are apart). -/
+theorem onStack_not_loaded (s₀ : MachineState) : ¬ LinkLoaded onStackL ldSt s₀ := fun h => by
+  have := h.pieces _ (List.mem_cons_self ..)
+  revert this; decide
+/-! ### The sections' alignment (integration round 3) -/
+
+/-- **A section placed off its alignment is rejected**: a 16-aligned
+section at `0x1008` fails `alignErrors`; at `0x1010`, with a section of
+alignment 1 anywhere, it passes. -/
+theorem misaligned_section_rejected :
+    alignErrors [(16, 0x1008)] = [.misaligned 0x1008] ∧ alignErrors [(16, 0x1010), (1, 0x2003)] = [] := by
+  decide
 
 end VerifiedCC.Target.LinkTests

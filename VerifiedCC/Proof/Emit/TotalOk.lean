@@ -223,8 +223,9 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 programs pass the checker, emission succeeds whenever its program is
 `CheckOk`. -/
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit}
-    (h : CheckOk (emitUnit o m spillAll).asm) : ∃ obj, emit o m spillAll = .ok obj := by
-  rw [emit_ok_iff, hspec _ h]; rfl
+    (h : CheckOk (emitUnit o m spillAll).asm) (hc : unitChecks m (emitUnit o m spillAll).sections = true) :
+    ∃ obj, emit o m spillAll = .ok obj := by
+  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc⟩
 
 /-! ## Parts of the specification, against the checker's code -/
 
@@ -682,9 +683,13 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) (hr : EmitR
 /-- **`Emit.total`**, as far as it is proved: from the checker's
 specification on emission's fragment (`CheckSpec`, requested from the asm
 library) and the clauses of `EmitResidual` (owed), emission succeeds on
-every `Mx.Ok` unit satisfying `NamesOk`. -/
+every `Mx.Ok` unit satisfying `NamesOk` and emission's checks
+(`unitChecks`, owed: at most six parameters from the source's `Bounds1`,
+the return widths from the pipeline's `progExtra`, the internal calls from
+the lowering, and the encoder's success on every emitted instruction). -/
 theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} (_hok : Mx.Unit.Ok m) (hn : NamesOk o m)
-    (hr : EmitResidual o m) : ∃ obj, emit o m spillAll = .ok obj :=
-  Emit.total_of_spec hspec (checkOk_emitUnit hn hr)
+    (hr : EmitResidual o m) (hc : unitChecks m (emitUnit o m spillAll).sections = true) :
+    ∃ obj, emit o m spillAll = .ok obj :=
+  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc
 
 end VerifiedCC.Proof.Emit

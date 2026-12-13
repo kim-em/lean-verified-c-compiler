@@ -106,6 +106,17 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   lower half, where `canonical` puts every mapped byte; PR 10's first
   review: it was `2^64`) and lies outside the guard and the stack
   (`hi ≤ guardLo` or `top ≤ lo`), so the stack is writable.
+- **Stack alignment** (milestone 3, integration round 3, `stackAlign`):
+  `stackLo` and `top` are multiples of 16. The psABI (§3.3.3, *Page
+  Size*) allows only power-of-two page sizes between 4KB and 64KB, so the
+  stack's lowest mapped byte above the unmapped guard, and the end of its
+  mapping, are multiples of 4096; and `%rsp` "is guaranteed to be 16-byte
+  aligned at process entry" (§3.4.1, *Initial Stack and Register
+  State*), so `top` is aligned also when it is the entry stack pointer.
+  The flat layout of the memory bridge asks it of its stack
+  (`Bridge.FlatLayout.WF`, `stackLo` and `top`); TargetTests
+  `unaligned_stack_not_loaded` checks that an image with `top` off by 8 is
+  not loaded.
 - **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
   without it an inverted stack range, `top < stackLo`, satisfied the
   separation condition while executable code lay inside the declared
@@ -598,6 +609,35 @@ review): a foreign piece holding anything but labels and empty
 linked-image check never compares with the image, can be fetched
 (`foreign_instr`).
 
+**One base per section** (lane E6). `Obj.component o bases` places the
+`i`-th section of a compiled unit at `bases[i]` and drops the sections
+past the end of `bases` (`List.zip`), so a short list links a unit
+without some of its code. The statements' link premise
+(`Main.LinkedFrom`, and `EmitCorrectStatement` and `Chain.emit_correct`
+with it) asks for exactly one base per section (`b.length =
+o.sections.length`), as the driver supplies (each section's placement is
+read from its start label, *The linked-image check* below). Tests:
+`Proof/Emit/Tests.lean` (a short list drops a section); mutation
+`main-e6-bases-per-section` (killed in `Chain.refines`).
+
+**Aligned sections** (integration round 3). Emission aligns each object
+relative to its section's start (`.align`, `emitGlobal`) and records the
+section's alignment, the largest of its objects' (`ObjSection.align`,
+`secAlign`; every defined object's alignment is a power of two,
+`unitChecks`' `globalAlignOk`). `LinkedFrom` therefore also asks each
+section's base to be a multiple of its alignment (`base % s.align = 0`):
+the linker places an input section at a multiple of its `sh_addralign`,
+which the assembler sets from the section's `.align` directives. The
+premise is checked on real images: the driver reads the bases from the
+produced image and the linked-image check rejects a misaligned one
+(`LinkCheck.alignErrors` of `Obj.placements objs bases`;
+`Main.basesAligned_of_alignErrors`). With it our defined objects are
+aligned in the linked program (`Proof.Emit.linked_global_aligned`).
+Tests: LinkTests `misaligned_section_rejected`, Proof/Emit/Tests
+`secAlign_cases`, `global_align_cases`; mutations `main-bases-aligned`,
+`linkcheck-align-unchecked`, `emit-secalign-one`,
+`emit-global-align-unchecked`.
+
 **Resolution** (`link cs envRet`). Every name has at most one strong
 definition (`multiplyDefined`); a reference binds to the strong one, else
 the first weak one in link order (`winner`); every name one of our units
@@ -657,7 +697,18 @@ and `.data` hold their directives' bytes; our `.bss` is zero; foreign data
 is mapped with any contents.
 
 **The loader assumption** (`LinkLoaded L st s₀`): `L.wfErrors = []`,
-`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`. It is
+`Loaded (L.toImage st) s₀`, `InitMem L (byte s₀.data.dmem)`, and
+(`pieces`, integration round 3) every piece lies above address 0 and
+outside the guard and the stack (`0 < p.base`, and `p.hi ≤ guardLo` or
+`top ≤ p.base`): the loader maps the program's segments apart from the
+stack (psABI §3.3.2, *Virtual Address Space*: "Processes begin with three
+logical segments, commonly called text, data, and stack") and nothing at
+0 (§3.3.4, *Virtual Address Assignments*: "a process should not expect
+0x0 to be a valid address"; its conventional arrangement leaves 0
+unmapped). `Loaded` said so of the code (`codeSep`) and the read-only
+data (`readOnly`) only; the layout's symbol fields need it of every
+piece. The static half, no piece at 0, is for the linked-image check to
+verify. `atZero_not_loaded`, `onStack_not_loaded`. It is
 satisfiable for a program with data: `fixture_loaded`
 (`Target/LinkTests.lean`) proves it for the test fixture, with the stack
 and the image's data sections mapped.
@@ -691,7 +742,9 @@ every instruction of our units the asm library's encoding (near or short
 branches), of the layout's size, with no GOT/PLT/TLS relocation, resolved
 against the model without overflow, equal to the image's bytes; our data
 bytes (words resolved, in range) and zero `.bss`; every model symbol at
-its label's address in the image's symbol table. A passing check gives
+its label's address in the image's symbol table. Separately,
+`alignErrors` checks that each of our sections is placed at a multiple of
+its alignment (the `LinkedFrom` premise, *Aligned sections* above). A passing check gives
 `InitMem L R.dataByte` (`check_initMem`) and an unmapped code range
 (`check_code_unmapped`). Trusted: that the loader maps the image's
 allocated non-executable sections as `RawImage.dataByte` says. Tests:
@@ -741,7 +794,11 @@ the objects our units declare and no unit defines, with their declared
 sizes. For
 linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
 the foreign functions are those declared with external linkage that no
-unit defines (as `C.InitBlock.fnEnv`), with the signature of their
+unit defines, declared in a unit that uses them (`C.usedSyms`), with at
+most six parameters (an unused header declaration, or one slice 1 cannot
+call, is not intercepted, so the loader assumption `Boundary.arity` asks
+nothing of it; function pointers are outside the slice, so a used
+declaration is called, and `Bounds1` bounds the call), with the signature of their
 prototyped declarations (an old-style `int f();` gives no widths; for
 well-formed units every prototype gives the same signature,
 `Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those
@@ -843,7 +900,10 @@ listed operations in order, then unlisted changes again:
 - *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
   byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
   mapped bytes at `a` (the environment mapped them, while they were
-  private) and records `[a, a + n)`; `free a` ends the first recorded
+  private), none of them the image's read-only data (lane E6: what the C
+  library allocates is storage the program may write, C17 7.22.3p1, so
+  `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
+  and records `[a, a + n)`; `free a` ends the first recorded
   allocation at `a`, whose bytes become private again (so a later
   unlisted change may unmap them); `output fd v` and `input fd v` (the
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
@@ -867,6 +927,26 @@ defined at least as large as its declarations (the C semantics gives an
 environment object a block of the declared size, `C.InitBlock.objEnv`;
 a smaller foreign definition makes the declarations incompatible, C11
 6.2.7p2). `objsFit` is decidable, for a link check to establish.
+Each entry of `objs` carries the declarations' size and alignment (the
+frontend's `GlobalVar.align`, `_Alignas` included, as the lowering
+aligns the object). It also asks `declsFit` (integration round 3),
+since the link model does not determine where a foreign symbol lies,
+how it is aligned or of what kind it is: (a) every object in `objs` has
+an address, a multiple of its alignment (which is positive), with its
+declared extent inside one foreign piece that is not `.text`, and its
+symbol is an object; (b) the extents of two different objects in `objs`
+are disjoint; (c) every foreign function the interface lists (`F.ext`,
+used or not) and every external (`L.externs`) lies, if it has an
+address, inside a foreign `.text` piece. Every foreign function our units refer to is an
+external: `link` fails with `LinkError.noArity` on a foreign function
+our units refer to that has no arity, and `externs` holds every winning
+foreign function with one. Rejecting an image that fails it is sound:
+such a foreign definition is incompatible with the declarations, which
+is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
+between units). `declsFit` is decidable too. OpenTests `decls_fit`,
+`decls_misaligned`, `decls_too_large`, `decls_in_text`,
+`decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
+`decls_ext_not_text`.
 
 **The loaded image's footprint** (`Open.footprint L st F`): the
 addresses the loaded program occupies, from the link and the loader

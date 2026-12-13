@@ -631,8 +631,8 @@ theorems assume an environment that keeps its allocations out of our
 image (`EnvSpec.imageArea`), and an allocation inside it is the
 environment's violation. The composition discharges `ImageAreaOK` from
 it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
-symbols through the chain's `syms_in_footprint` field, lane E's
-placement, owed).
+symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
+and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** Under the premises of
 Theorem 2 and `∀ p ∈ units, Slice1.InSlice1 p`: the same `m₀`, and every
@@ -867,7 +867,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   FlatLayout.Private`). Both are loader/link facts the driver must
   establish: the loader chooses the stack (`Link.Linked.Stack`), and
   `objsFit` is a Boolean of the linked program and the units, which the
-  driver's link check is to run (lane F, not yet wired in).
+  driver's link check is to run (lane F, not yet wired in). Since
+  integration round 3 it also asks `Open.declsFit` (the declared
+  objects' foreign definitions aligned, inside one foreign data piece,
+  disjoint, and the externals inside foreign code; `Iface.objs` carries
+  the declarations' alignment), another such Boolean, for the layout's
+  symbol fields and `symsCovered` of the declared symbols.
 * The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
   does not follow from Theorem 2 as sketched in section 4: the closed C
   semantics has no `envBad` (its environment keeps every contract), while
@@ -964,6 +969,50 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (`Stmt.check`), and linearisation and selection keeping the
     terminators' types (lane C2's `ProgOk.rets`); not provable on this
     branch until `Mx` and the lowering are merged.
+  - `Emit.correct`'s remaining gaps (lane E5; `EmitGaps`,
+    `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
+    list them with their reasons). Derived: `TermInv.frame`,
+    `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
+    `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
+    link's `guard16`, `funcLabels`, `instrSized`, `zeroInert`; the last
+    three of the units' facts and the directives' sizes come from
+    emission's checks (`unitChecks`, an internal error of `emit`, owed by
+    `Emit.total'`). Not derivable from `EmitCorrectStatement`'s premises:
+    the interface `F` against the units (`ExtIntercepted.direct`,
+    `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
+    declared objects of `symsCovered`) needs a premise relating `F` to
+    `ms` in the chain's `emit_correct` (integration round 3: the premise
+    `Proof.Emit.IfaceMx`, which the chain's `iface_lower` owes from the
+    lowering, lane A; `EntryIface.entry` is `entry_of_iface` under
+    `FindByAddr`); one base per section (`cover`)
+    is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
+    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
+    (the environment's allocations may name read-only data, and a
+    declared non-`const` object may be defined in foreign read-only
+    data); `ShapeStep` needs Kraken's stores to be preceded by their
+    spans' write checks. An indirect external call at widths other than
+    the declaration's is undefined in C already (lane E6 corrects E5's
+    note): `C.ExtDefOK` checks every declaration against the definition
+    type `t` whether or not a contract gives `t` (6.2.7p2), and
+    `ExtTypeOK` the call's type against `t` (6.5.2.2p9); compatible
+    prototyped types lower to one signature
+    (`Proof.Common.sigOf?_compat`). The intermediate languages now go
+    wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
+    (block and flat) external call (`extSigOK_of_extCallOK` gives it
+    from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
+    `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
+    declared foreign functions of at most six parameters are `F`'s at
+    their declared widths), the one gap it shares with `.direct`, owed
+    with `F := ifaceOf units`. `ExtDecl` ranges over the declarations a
+    unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
+    an unused declaration has no block, so no pointer to it is called),
+    and `Open.extOf` filters likewise and to at most six arguments, so an
+    unused or uncalled seven-parameter prototype does not falsify
+    `Boundary.arity`. The call's own bound is emission's `callArgsOk`
+    (at most six arguments per call), and `unitChecks` also bounds every
+    declaration to six parameters; both are owed by `Emit.total'` from
+    `Bounds1` (slice 1 has no function pointers, so every used
+    declaration is called).
   - Where the owed chain fields can be proved (`prog_ok` and
     `syms_unique` are now proved, see above): `prog_ok`, `syms_unique`,
     `layout_wf` and `RetW` are about predicates that lanes C and E
@@ -977,11 +1026,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Linearise.ok` and the lowering's types; `syms_unique` from
     `C.Linked.WF.oneDef` and `Typed1`, with `localLabel` keeping static
     symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
-    `Main.layout_wf` proves the stack's bounds and the frames, and the
-    chain's `layout_gaps` field, `Proof.Emit.LayoutGaps`, names the
-    rest: the loader's stack alignment, which `X64.Loaded` does not
-    state, `FuncLabelsDistinct`, and the symbols' fields `globalAlign`,
-    `sym`, `oneSize`, `disjoint`); `RetW` from
+    `Main.layout_wf` proves the stack's bounds and the frames, and
+    `Proof.Emit.LayoutGaps` the rest, the symbols' fields; since
+    integration round 3 the stack's alignment is `X64.Loaded.stackAlign`,
+    `FuncLabelsDistinct` is `funcLabelsDistinct_of` under lane E6's one
+    base per section, and `LayoutGaps` is `Proof.Emit.layoutGaps_of`
+    (`globalAlign` by `globalAlign_of`, from the aligned sections of
+    `LinkedFrom`; `symAddr`, `sym`, `oneSize`, `disjoint` from the
+    symbols' classification, `Proof/Emit/SymFields.lean`), given the
+    chain's `iface_lower`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
     `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the

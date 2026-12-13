@@ -125,8 +125,8 @@ theorem unrecord_eq (a : Nat) : ∀ h : Open.Heap, Open.unrecord a h = Bridge.Fl
     · rfl
     · rw [unrecord_eq a rs]
 
-theorem ops_heap : ∀ {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M₂ : DataMem} {h' : Open.Heap},
-    Open.Ops M h ops M₂ h' → h' = Bridge.Flat.heapAfter h ops
+theorem ops_heap {I : Open.Image} : ∀ {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M₂ : DataMem} {h' : Open.Heap},
+    Open.Ops I M h ops M₂ h' → h' = Bridge.Flat.heapAfter h ops
   | _, _, _, _, _, .nil => rfl
   | _, _, _, _, _, .read _ hops => by rw [ops_heap hops]; rfl
   | _, _, _, _, _, .write _ hops => by rw [ops_heap hops]; rfl
@@ -138,9 +138,9 @@ theorem ops_heap : ∀ {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M₂ 
 /-- **The listed operations**: the target's, from memory agreeing with the
 source's outside the reserved bytes `R`, are the source's, or the source's
 break their contract; the target keeps the reserved bytes. -/
-theorem ops_mirror (R W : Nat → Bool) :
+theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
     ∀ {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M₂ : DataMem} {h' : Open.Heap},
-      Open.Ops M h ops M₂ h' → ∀ (m : Mx.FMem), (∀ x, R x = false → byte M x = m x) →
+      Open.Ops I M h ops M₂ h' → ∀ (m : Mx.FMem), (∀ x, R x = false → byte M x = m x) →
       (∀ y, R y = true → (m y).isSome) →
       (∃ m₂, Bridge.Flat.EnvOps (fun x => R x = true) (fun _ => False) (fun x => W x = true) m ops m₂ ∧
           (∀ x, R x = false → byte M₂ x = m₂ x) ∧ (∀ y, R y = true → byte M₂ y = byte M y) ∧
@@ -185,7 +185,7 @@ theorem ops_mirror (R W : Nat → Bool) :
       intro i hi
       refine ⟨id, ?_⟩
       cases hr : R (a + i)
-      · rw [← hA _ hr]; exact hv _ (by omega) (by omega)
+      · rw [← hA _ hr]; exact (hv _ (by omega) (by omega)).1
       · exact hR _ hr
     rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
     · exact .inl ⟨m₂, .alloc hmap h1, h2, h3, h4⟩

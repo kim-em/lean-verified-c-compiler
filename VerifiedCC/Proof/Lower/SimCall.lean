@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.SimCallFacts
 import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.SliceFacts
+import VerifiedCC.Proof.Common.CompatSig
 
 /-!
 # Step lemmas: calls
@@ -134,7 +135,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
-    hbind⟩ | ⟨p, b, blk, sym, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, -, hpre, hta, hlen, hx⟩
+    hbind⟩ | ⟨p, b, blk, sym, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic] at hargs
     have hpi := incoming_slice hS hdef
@@ -149,8 +150,14 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
       rw [hm₁.eq_withExt] at hpre; exact hpre
     have hta' := (toAbiList_c habi hta).ext m'.extDefs
     rw [hm₁] at hta'
+    -- Lane E6's check of the call's signature against the units'
+    -- declarations, from C's check against the environment's definition.
+    have hproto : fty.prototyped = true := by
+      simp only [Typed1.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1
+    have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
+      (decls_proto hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hpre' hta' hlen (hx.ext _)⟩
+      hes hpre' hta' hlen (hx.ext _)⟩
 
 theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (h₁ : Star L a [] b) (h₂ : L.step b l c) :
     Plus L a l.toList c := by
@@ -214,7 +221,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-  | external hcv' hev' hcb _ hta hlen hx =>
+  | external hcv' hev' hcb _ _ hta hlen hx =>
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |

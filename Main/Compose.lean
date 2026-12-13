@@ -8,6 +8,8 @@ import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Emit.LayoutWF
+import VerifiedCC.Proof.Emit.GlobalAlign
+import VerifiedCC.Target.LinkCheck
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -204,11 +206,15 @@ theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs obj
 /-- **`layout_wf`**: the layout emission gives the linked image is well
 formed for the linearised units, under `Proof.Emit.LayoutGaps`
 (`Proof.Emit.layout_wf_of_gaps`). -/
-theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {L : Link.Linked} {st : Link.Linked.Stack}
-    {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hld : Open.LinkLoaded L st F s₀)
+theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
+    (hld : Open.LinkLoaded L st F s₀)
     (G : Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st) :
     (X64.Emit.layout L objs st).WF (lcs.map linearise) :=
-  Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hld
+  Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
     (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq))
     (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact (hp.2.2.2.2.2 q hq).2) G
 
@@ -250,6 +256,31 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
   by_cases h : C.StartupOK S m₀
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, .inr ⟨h, rfl⟩⟩
+
+/-- Each section of each object is placed at a multiple of its alignment
+(`LinkedFrom`'s second half of one base per section). -/
+def BasesAligned (objs : List X64.Obj) (bases : List (List Nat)) : Prop :=
+  ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+    ∀ (k : Nat) (s : X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0
+
+theorem alignErrors_nil {placed : List (Nat × Nat)} (h : Target.LinkCheck.alignErrors placed = []) :
+    ∀ x ∈ placed, x.2 % x.1 = 0 := by
+  intro x hx
+  have := List.filterMap_eq_nil_iff.mp h x hx
+  revert this
+  by_cases hx' : x.2 % x.1 = 0 <;> simp [hx']
+
+/-- **`BasesAligned` from the linked-image check of the alignment**
+(`Target.LinkCheck.alignErrors` of the sections' placements). -/
+theorem basesAligned_of_alignErrors {objs : List X64.Obj} {bases : List (List Nat)}
+    (h : Target.LinkCheck.alignErrors (X64.Obj.placements objs bases) = []) : BasesAligned objs bases := by
+  intro i o b ho hb k s base hs hbase
+  have hmem : (s.align, base) ∈ X64.Obj.placements objs bases := by
+    simp only [X64.Obj.placements, List.mem_flatMap, List.mem_map]
+    refine ⟨(o, b), ?_, (s, base), ?_, rfl⟩
+    · rw [List.mem_iff_getElem?]; exact ⟨i, by rw [List.getElem?_zip_eq_some]; exact ⟨ho, hb⟩⟩
+    · rw [List.mem_iff_getElem?]; exact ⟨k, by rw [List.getElem?_zip_eq_some]; exact ⟨hs, hbase⟩⟩
+  exact alignErrors_nil h _ hmem
 
 /-! ## The chain of per-pass lemmas -/
 
@@ -328,7 +359,8 @@ structure Chain where
   mx_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g)
   /-- `Emit.correct` (lane E, `EmitCorrectStatement` of
   `Proof/Emit/Correct.lean` on m3-laneE3, with `F := ifaceOf units` and
-  the premise `Mx.Ok` of the selected units): the
+  the premises `Mx.Ok` of the selected units and `IfaceMx` of the
+  interface, which `iface_lower` gives; integration round 3): the
   loaded linked image of the emitted units refines `Mx` under the layout
   emission gives it. Instantiated by `emitCorrect_of_hyps`
   (`Proof/Emit/Assemble.lean`), with
@@ -344,31 +376,27 @@ structure Chain where
     (F : Open.Iface) (s₀ : MachineState),
     (∀ m ∈ ms, MxOk m) →
     (os.zip ms).mapM (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs →
-    os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    os.length = ms.length → bases.length = objs.length →
+    (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+    (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    Open.LinkLoaded L st F s₀ →
+    Open.LinkLoaded L st F s₀ → Proof.Emit.IfaceMx os ms F →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (X64.Emit.layout L objs st)) (mxInit (X64.Emit.layout L objs st) (flatOf s₀))
-  /-- What `layout_wf` does not derive yet of `FlatLayout.WF` of the
-  layout emission gives the linked image (`Proof.Emit.LayoutGaps`: the
-  loader's stack alignment, distinct function labels, and the symbols'
-  fields; `Proof/Emit/LayoutWF.lean`). -/
-  layout_gaps : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map linearise) objs L st
-  /-- **The units' symbols lie in the loaded image's footprint** (lane E,
-  owed: `Open.footprint`; the stack part of `Owned` is proved,
-  `imageAreaOK_of_footprint`). The units' functions lie in the `.text`
-  hull and their defined objects in our pieces (the link's placement,
-  as lane E's `LinkGaps.symsCovered`), a declared foreign object in the
-  symbol table's extent (`objsFit`), a declared foreign function at a
-  label of the `.text` hull. -/
-  syms_in_footprint : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    Pipeline units lcs objs → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    SymsInFootprint (lcs.map linearise) (X64.Emit.layout L objs st) L st (ifaceOf units)
+  /-- **The interface against the selected units** (owed by lane A, from
+  the lowering): `Proof.Emit.IfaceMx` of `ifaceOf units`. Its entries
+  (`Open.entriesOf`: every function a unit defines, at its label, with
+  its parameters' widths as passed, `Param.incoming`, and its result's)
+  are the selected units' functions (`Lower.func` keeps the name, the
+  parameters as slots `0, 1, …` with `styOf?` of their types, and
+  `sigOf?` of the function type; linearisation and selection keep all
+  three); and every external function a selected unit declares and no
+  unit defines (`Lower.unit`'s `decls`, `sigOf?` of its type) is in
+  `Open.extOf` with the declaration's widths (`abiSig` and `sigOf?` agree
+  on the slice's types; every declaration has a prototype, intake's
+  `Slice1.checkFunType`). Gives `EmitGaps.entry`, with the functions'
+  placement, and `ExtIntercepted.direct`'s interface half. -/
+  iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
+    Proof.Emit.IfaceMx (units.map (·.1)) ((lcs.map linearise).map X64.select) (ifaceOf units)
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source related to the loaded image's flat memory. -/
   bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
@@ -389,11 +417,17 @@ theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : L
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
-  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hf, hl⟩ hwf hld hA
+  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hbsa, hf, hl⟩ hwf hld hA
+  have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
+  have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
+  have hI := c.iface_lower units lcs objs hp hwf
+  have he := (emit_of_pipeline hp).1
+  have hlen := (emit_of_pipeline hp).2
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
-  · have hWF := layout_wf hp hld (c.layout_gaps units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)
+  · have hWF := layout_wf hp hb hbs hl hld
+      (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
     have hsel : ∀ g ∈ lcs.map linearise, c.CfgOk g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact c.cfg_ok q (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩
@@ -401,11 +435,11 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
       exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
     have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ hmx (emit_of_pipeline hp).1
-      (emit_of_pipeline hp).2 hb hf hl hld
+      (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel
-        (imageAreaOK_of_footprint hA (c.syms_in_footprint units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
+        (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         (c.fresh_allocs lcs E m₀ hp.2.2.2.2.1)).trans <|
       (c.linearise_correct lcs E m₀ hp.2.2.2.2.1).trans
         (c.lower_correct units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)

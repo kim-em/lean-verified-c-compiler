@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.PlacedLink
+import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Compile.Pipeline
 
 /-!
@@ -13,21 +14,18 @@ import VerifiedCC.Compile.Pipeline
 
 * **the stack's bounds** (`stackLo`, `top`): at least 16 bytes of guard
   below the stack (`Open.Boundary.guard`), the stack in order
-  (`Loaded.order`) and canonical (`Canonical`);
+  (`Loaded.order`), canonical (`Canonical`) and 16-byte aligned
+  (`Loaded.stackAlign`);
 * **the frames** (`frame`): each function's frame is emission's
-  (`framesPlaced`, under `FuncLabelsDistinct`), which is well formed for
+  (`framesPlaced`, under `FuncLabelsDistinct`, which the link's
+  `duplicateLabel` check gives with one base per section:
+  `funcLabelsDistinct_of`), which is well formed for
   the function (`frameOf_wf`) when its slot identifiers are distinct
   (`Cfg.Ok`) and its slots' alignments divide 16 (the pipeline's
   `progExtra`).
 
 What is not derived yet is gathered in `LayoutGaps`:
 
-* `stackAlign`: the loader's stack is 16-byte aligned at both ends.
-  `X64.Loaded` (trusted, docs/TARGET-SEMANTICS.md) does not say so; the
-  System V process entry aligns the stack pointer, so this is to become a
-  field of the loader assumption (a change of the trusted statements).
-* `funcLabels`: `FuncLabelsDistinct`, lane E's `LinkGaps.funcLabels`
-  (from the link's `duplicateLabel` check).
 * `globalAlign`, `sym`, `oneSize`, `disjoint`: the symbols' fields of
   `FlatLayout.WF` as they are. They need the link's placement of every
   symbol (ours in our pieces; the environment's from `L.symbols` with
@@ -115,11 +113,10 @@ theorem frameOf_wf (f : Cfg.Func) (a : Assignment) (hnd : (f.slots.map (·.id)).
 documentation). -/
 structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L : Link.Linked)
     (st : Link.Linked.Stack) : Prop where
-  stackAlign : st.stackLo % 16 = 0 ∧ st.top % 16 = 0
-  funcLabels : FuncLabelsDistinct os (gs.map select)
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
     (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
-  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ 0 < a ∧
+  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome
+  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
     a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
@@ -134,23 +131,29 @@ theorem funcsOf_get {gs : List Cfg.Unit} {u : Nat} {f : Cfg.Func} (h : (u, f) �
 
 /-- **`FlatLayout.WF` of the layout emission gives the linked image**,
 under `LayoutGaps`. -/
-theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {L : Link.Linked}
+theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
-    (hl : os.length = (gs.map select).length) (hld : Open.LinkLoaded L st F s₀)
+    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
     (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
     (Emit.layout L objs st).WF gs := by
   have hguard := hld.boundary.guard
   have horder := hld.link.loaded.order
   have hcan := hld.link.loaded.canonical
-  simp only [Open.image, Open.guardMin, Link.Linked.toImage] at hguard horder hcan
-  refine ⟨⟨by show 16 ≤ st.stackLo; omega, G.stackAlign.1⟩,
-    ⟨horder.2, G.stackAlign.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.sym, G.oneSize,
+  have hal := hld.link.loaded.stackAlign
+  simp only [Open.image, Open.guardMin, Link.Linked.toImage] at hguard horder hcan hal
+  have hFL := funcLabelsDistinct_of he hl hb hL hld.link.wf
+    (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
+  refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
+    ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.symAddr, G.sym, G.oneSize,
     G.disjoint⟩
   intro u f hf
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg
-  have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl G.funcLabels u
+  have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl hFL u
     (select g) fi (Select.selFunc f) (by show (gs.map select)[u]? = _; rw [List.getElem?_map, hg]; rfl)
     (by show (g.funcs.map Select.selFunc)[fi]? = _; rw [List.getElem?_map, hfi]; rfl)
   refine ⟨_, hpl, frameOf_wf f _ ?_ ?_⟩
