@@ -360,4 +360,60 @@ theorem runBytes_global (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.
     rw [show g.size - initLen items = 0 by omega]
     simpa using runBytes_items L o u _ bss a hm
 
+/-! ## A global in its section -/
+
+theorem globalKind_ne_text (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) :
+    globalKind g items ≠ .text := by
+  unfold globalKind; split
+  · simp
+  · split <;> simp
+
+/-- A defined global is placed as `blank pad`, its label, then
+`globalSds`, inside the model section of its kind. -/
+theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
+    ∃ s ∈ (emitUnit o u alloc).sections, s.kind = globalKind g items ∧
+      ∃ pre post pad, s.dirs = pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ ::
+        (globalSds o u g items (globalKind g items == .bss) ++ post) := by
+  -- the global in the list of its kind
+  have hdef : (g, items, globalKind g items) ∈
+      u.globals.filterMap (fun g => g.init.map fun items => (g, items, globalKind g items)) :=
+    List.mem_filterMap.mpr ⟨g, hg, by simp [hi]⟩
+  generalize hk : globalKind g items = k at hdef ⊢
+  generalize hD : u.globals.filterMap (fun g => g.init.map fun items => (g, items, globalKind g items)) = D at hdef
+  have hmem : (g, items, k) ∈ D.filter (·.2.2 == k) := List.mem_filter.mpr ⟨hdef, by simp⟩
+  obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem
+  let es := (D.filter (·.2.2 == k)).flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
+    emitGlobal o u x.1 x.2.1 (k == .bss)
+  have hes : es = (A.flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
+      emitGlobal o u x.1 x.2.1 (k == .bss)) ++ emitGlobal o u g items (k == .bss) ++
+      (B.flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
+        emitGlobal o u x.1 x.2.1 (k == .bss)) := by
+    simp only [es, hAB, List.flatMap_append, List.flatMap_cons, List.append_assoc]
+  have hne : es ≠ [] := by
+    rw [hes]; obtain ⟨pad, hp⟩ := lower_emitGlobal o u g items (k == .bss) 0
+    simp [emitGlobal]
+  -- the section's directives
+  have hdirs : ∃ pre post pad, (EItem.lower 0 (.dir (.label (startLabel o k)) :: es)).2 =
+      pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: (globalSds o u g items (k == .bss) ++ post) := by
+    rw [hes, ← List.cons_append, ← List.cons_append, lower_append, lower_append]
+    obtain ⟨pad, hp⟩ := lower_emitGlobal o u g items (k == .bss)
+      (0 + sizeOf (EItem.lower 0 (.dir (.label (startLabel o k)) :: A.flatMap fun x => emitGlobal o u x.1 x.2.1 (k == .bss))).2)
+    exact ⟨_, _, pad, by rw [hp, List.append_assoc, List.cons_append, List.cons_append]⟩
+  obtain ⟨pre, post, pad, hd⟩ := hdirs
+  refine ⟨{ kind := k, start := startLabel o k, dirs := (EItem.lower 0 (.dir (.label (startLabel o k)) :: es)).2 },
+    ?_, rfl, pre, post, pad, hd⟩
+  have hkt : k ≠ .text := hk ▸ globalKind_ne_text g items
+  simp only [emitUnit, List.mem_map, List.mem_filter]
+  refine ⟨(k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es)), ⟨(k, es), ⟨?_, ?_⟩, rfl⟩, rfl⟩
+  · subst hD
+    cases k with
+    | text => exact absurd rfl hkt
+    | rodata => simp [es]
+    | data => simp [es]
+    | bss => simp [es]
+  · cases h : es with
+    | nil => exact absurd h hne
+    | cons _ _ => rfl
+
 end VerifiedCC.Proof.Emit
