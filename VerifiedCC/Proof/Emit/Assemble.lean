@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Proof.Emit.SimEntry
 import VerifiedCC.Proof.Emit.PlacedLink
+import VerifiedCC.Proof.Emit.LinkFacts
 
 /-!
 # Assembling `Emit.correct`
@@ -194,16 +195,6 @@ structure EmitGaps (E : ECtx) : Prop where
     Match E (.run s ctl h) (.run a code term stk m) → (s.data.regs.get64 .rsp).toNat = a.sp →
     FrameOk E.I.base s.data (fctx a).fr ∧ a.frame.size ≤ a.base
   store : StoreWritable E
-  /-- `CallPlaced.direct`: a direct call's callee of the units at its
-  label. -/
-  callDirect : ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
-    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧
-      E.I.base.exe.labels.label? (symLabel (E.opts u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
-  /-- `CallPlaced.indirect`: an indirect call's callee of the units at
-  its address. -/
-  callIndirect : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
-    Mx.findDef E.P sym = some (u', fn) →
-    ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn))
   /-- `CallPlaced.noUndefInternal`. -/
   noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
   ext : ExtIntercepted E
@@ -242,6 +233,10 @@ theorem guardRW_of {I : X64.Image} {s₀ : MachineState} (hld : X64.Loaded I s�
 theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
     (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
     (hRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x)
+    (hFL : FuncLabels E)
+    (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
+      Mx.findDef E.P sym = some (u', fn) →
+      ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
     (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, G.frame⟩
@@ -250,7 +245,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
   store := G.store
   retNotExt := retNotExt E
   callBody := callBodySim_of hP
-    { direct := G.callDirect, indirect := G.callIndirect, noUndefInternal := G.noUndefInternal
+    { direct := callDirect_of hFL, indirect := hCI, noUndefInternal := G.noUndefInternal
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
@@ -281,8 +276,8 @@ theorem emitCorrect_of_gaps
     EmitCorrectStatement :=
   emitCorrect_of_hyps fun os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld =>
     let ⟨hLG, hG⟩ := h os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
-    let ⟨pl, hP, hLP, hT, hFP, _, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
+    let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ := placed_ctxOf he hok hl hb hf hL hld hLG
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) (hG pl hP)⟩
+      (guardRW_of hld.link.loaded) hFL (callIndirect_of he hl hFL) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit
