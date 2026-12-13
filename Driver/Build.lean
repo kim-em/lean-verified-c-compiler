@@ -129,8 +129,12 @@ inductive Step where
   `source`: C goes through `lean-c-frontend`, which preprocesses it itself
   (`Driver/Frontend.lean`), so the host's `.i` is then only a by-product. -/
   | compile (i : Input) (out : String) (source : Input)
-  /-- Run a host program (`stage` names it in the time report). -/
-  | host (stage : String) (cmd : String) (args : Array String)
+  /-- Run a host program (`stage` names it in the time report). With
+  `sidePass`, the program runs without the environment variables that
+  ask GCC for an implicit dependency file (`DEPENDENCIES_OUTPUT`,
+  `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C, whose
+  dependency file, if any, is the driver's own. -/
+  | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
   /-- Copy a private file to its final place (`-` is standard output):
   a dependency file, published once the compilation has succeeded. Not
   done if `dst` is the same file as `keep` (GCC's object replaces a
@@ -146,8 +150,6 @@ structure Plan where
 
 def Plan.push (p : Plan) (s : Step) : Plan := { p with steps := p.steps.push s }
 
-def hasDepFile (o : Options) : Bool := o.depArgs.contains "-MD" || o.depArgs.contains "-MMD"
-
 /-- The words forwarded to the preprocessor, as it reads them (validated
 when parsed, `parseCppForwarded`). -/
 def cppFwdArgs (o : Options) : List Arg :=
@@ -157,6 +159,11 @@ def cppFwdArgs (o : Options) : List Arg :=
 in `-MT -MFx` the target is `-MFx`). -/
 def depArgsParsed (o : Options) : List Arg :=
   (parseArgs driverTable .asFlag (fun _ _ => none) o.depArgs.toList).toOption.getD []
+
+/-- Is a dependency file asked for (`-MD` or `-MMD`, at an option
+position: in `-MT -MD` the target is `-MD`)? -/
+def hasDepFile (o : Options) : Bool :=
+  (depArgsParsed o).any fun a => a.name? == some "-MD" || a.name? == some "-MMD"
 
 /-- Did the user give the dependency option `flag` (`-MF`, `-MT`, `-MQ`),
 directly or through `-Wp,`/`-Xpreprocessor`? -/
@@ -171,12 +178,21 @@ def depArgsWithoutMF (o : Options) : Array String :=
 whatever `-c`, `-S` or linking also asks. -/
 def depMode (o : Options) : Mode := if o.depsOnly then .preprocess else o.mode
 
+/-- The base name GCC gives the auxiliary files of an input when linking
+without `-o`: `a-STEM`, but `a` for a single input whose stem is `a` (the
+file name of `a.out` without its suffix), as for `a.c` alone. (`-M` and
+`-MM` do not change this: `gcc -M -MD t.c` writes `a-t.d`, and `gcc -M
+-MD a.c` writes `a.d`, with GCC 11 and 13.) -/
+def linkAuxDefault (o : Options) (i : Input) : String :=
+  if o.inputs.size == 1 && stem i.path == "a" then "a" else "a-" ++ stem i.path
+
 /-- The dependency file GCC names for an input when the user names none:
-`OUT.d` with `-o OUT`, else `STEM.d` (`a-STEM.d` when linking). -/
+`OUT.d` with `-o OUT`, else `STEM.d`, or when linking `a-STEM.d`
+(`linkAuxDefault`). -/
 def depFileDefault (o : Options) (i : Input) : String :=
   match o.output with
   | some out => withExt out "d"
-  | none => if o.mode == .link then s!"a-{stem i.path}.d" else s!"{stem i.path}.d"
+  | none => if o.mode == .link then linkAuxDefault o i ++ ".d" else s!"{stem i.path}.d"
 
 /-- The dependency file of compiled C: the user's last direct `-MF`, else
 the default. (A forwarded `-MF` is refused when compiling C,
@@ -214,7 +230,7 @@ def dropExe (p : String) : String := if p.endsWith ".exe" then (p.dropEnd 4).toS
 /-- The base name of `-save-temps` files for an input, as GCC 11 names
 them. With `-c`/`-S`: the output without its suffix, else the input's
 stem. When linking: `OUT-STEM`, where `OUT` is the output without a final
-`.exe` (`a` without `-o`), except that a single input whose stem is `OUT`'s
+`.exe` (`a` without `-o`, `linkAuxDefault`), except that a single input whose stem is `OUT`'s
 file name gets `OUT` alone (`main.S -o sub/main` and `-o sub/main.exe`
 save `sub/main.s`, but `x.S -o sub/x.o` saves `sub/x.o-x.s`, as the
 object `sub/x.o` would otherwise be the link's input and output). With an
@@ -226,7 +242,7 @@ def auxBase (o : Options) (i : Input) : String :=
   | .link, some out =>
     let b := here (dropExe out)
     if o.inputs.size == 1 && fileNameOf b == stem i.path then b else b ++ "-" ++ stem i.path
-  | .link, none => "a-" ++ stem i.path
+  | .link, none => linkAuxDefault o i
   | _, some out => here (dropExt out)
   | _, none => stem i.path
 
@@ -314,12 +330,12 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       let depTmp := scratch ++ ".d"
       let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
         (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
-      s := s.push (.host "preprocess" cmd args)
+      s := s.push (.host "preprocess" cmd args true)
       if obj.map normPath != some (normPath (depFile o i)) then
         publish := #[.copy depTmp (depFile o i) obj]
     else
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
-      s := s.push (.host "preprocess" cmd args)
+      s := s.push (.host "preprocess" cmd args true)
     src := ⟨pp, .cpp_output⟩
   s := s.push (.compile src asmFile i)
   if let some ob := obj then
@@ -430,7 +446,7 @@ def quoteWord (s : String) : String :=
 as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
   | .compile i out _ => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
-  | .host _ cmd args => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
+  | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
   | .copy src dst _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
 /-- The files a step names as its outputs (not counting standard output
@@ -441,12 +457,12 @@ command, `checkWritesNotInputs` uses the outputs gcc itself plans
 def Step.writes : Step → List String
   | .compile _ out _ => [out].filter (· != "-")
   | .copy _ dst _ => [dst].filter (· != "-")
-  | .host _ _ args => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
+  | .host _ _ args _ => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
 
 /-- The programs gcc runs when run with `args`, as it selects them (`-B`
 prefixes and directories, `--sysroot`, `-fuse-ld=`): the names `gcc ARGS
 -print-prog-name=P` gives, which are the names `gcc -###` prints, with the
-tool each is (`collect2` runs `ld`). -/
+tool each is (`collect2` runs `ld`; the last entry is the linker itself). -/
 def hostPrograms (args : Array String) : IO (List (String × Tool)) := do
   let mut r : List (String × Tool) := []
   for (p, t) in [("cc1", Tool.cpp), ("as", .as), ("collect2", .ld), ("ld", .ld)] do
@@ -455,20 +471,38 @@ def hostPrograms (args : Array String) : IO (List (String × Tool)) := do
     r := r ++ [(out.stdout.trimAscii.toString, t)]
   return r
 
-/-- The files gcc would write when run with `args`, as it plans them
-itself (`gcc -###`), so that its implicit outputs count too: `-save-temps`
-files, default dependency files, and outputs forwarded with
+/-- Is the program `ld` GNU ld itself (BFD), whose map rules `ldMapFile`
+models? Gold, lld and mold name their maps otherwise (gold takes a `%`
+literally). A program that cannot be run is not. -/
+def isGnuBfd (ld : String) : IO Bool := do
+  try
+    let out ← IO.Process.output { cmd := ld, args := #["--version"] }
+    return out.exitCode == 0 && out.stdout.startsWith "GNU ld"
+  catch _ => return false
+
+/-- What gcc would do when run with `args`, as it plans it itself (`gcc
+-###`): the files it would write, and whether it runs the preprocessor.
+The files include its implicit outputs: `-save-temps` files, default
+dependency files, and outputs forwarded with
 `-Wp,`/`-Xpreprocessor`/`-Wa,`/`-Wl,`. Each command is read as the tool
 gcc selected for it reads it (`hostPrograms`), with the tool's own rules:
-the last of the options setting one destination wins, and a link map
-named by a directory goes inside it. A command of a program gcc did not
-select as one of its tools is refused, as its writes cannot be known.
-`none` if gcc rejects `args` (it would then run nothing). -/
-def gccWrites (args : Array String) : IO (Option (List String)) := do
+the last of the options setting one destination wins; `-` is standard
+output for the preprocessor's outputs and a link map, and a file named
+`-` for the assembler's and the linker's others; a link map named by a
+directory goes inside it. A command of a program gcc did not select as
+one of its tools is refused, as its writes cannot be known; so is a map
+name with `%` for a linker other than GNU ld, and an argument containing
+a newline, which `-###` prints across lines. `none` if gcc rejects `args`
+(it would then run nothing). -/
+def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
+  if let some a := args.find? (·.contains '\n') then
+    die s!"lean-cc: the argument '{a}' contains a newline, so the files this build writes cannot be read from gcc's plan (gcc -###); it is not supported"
   let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
   if out.exitCode != 0 then return none
   let progs ← hostPrograms args
+  let ldProg := (progs.getLast?.map (·.1)).getD "ld"
   let mut ws : List String := []
+  let mut runsCpp := false
   for l in out.stderr.splitOn "\n" do
     unless l.startsWith " " do continue
     match (splitResponse l).toList with
@@ -476,12 +510,16 @@ def gccWrites (args : Array String) : IO (Option (List String)) := do
     | prog :: rest =>
       let some t := progs.lookup prog
         | die s!"lean-cc: cannot tell which files the host program '{prog}' would write (gcc selects {", ".intercalate (progs.map (·.1))})"
+      if t == .cpp then runsCpp := true
       for d in toolWrites t rest do
         let isDir ← match d with
-          | .ldMap m _ => System.FilePath.isDir m
+          | .ldMap m _ =>
+            if m.contains '%' && !(← isGnuBfd ldProg) then
+              die s!"lean-cc: the link map '{m}' is not supported with the linker '{ldProg}': only GNU ld's (BFD's) reading of '%' in a map name is known"
+            System.FilePath.isDir m
           | .file _ => pure false
         if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
-  return some ws
+  return some (ws, runsCpp)
 
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
@@ -493,8 +531,12 @@ def fileIds (paths : Array String) : IO (Array String) := do
     die s!"lean-cc: cannot identify the files {paths.toList}"
   return ids
 
-def runOrDie (cmd : String) (args : Array String) : IO Unit := do
-  let child ← IO.Process.spawn { cmd, args, stdin := .inherit, stdout := .inherit, stderr := .inherit }
+/-- The environment variables with which GCC's preprocessor writes a
+dependency file that no option names. -/
+def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
+
+def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
+  let child ← IO.Process.spawn { cmd, args, env, stdin := .inherit, stdout := .inherit, stderr := .inherit }
   let rc ← child.wait
   if rc != 0 then die s!"lean-cc: '{cmd}' failed with exit status {rc}"
 
@@ -525,9 +567,10 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
       unless same do
         let b ← IO.FS.readBinFile src
         if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
-    | .host stage cmd args =>
+    | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
-      timed ref s!"host:{stage}" (runOrDie cmd args)
+      let env := if side then (depEnvVars.map (·, none)).toArray else #[]
+      timed ref s!"host:{stage}" (runOrDie cmd args env)
 
 /-- Refuse an output path that is also an input (GCC refuses this too);
 otherwise a link could overwrite its own source. -/
@@ -540,30 +583,181 @@ def checkOutputNotInput (o : Options) : IO Unit := do
       if (← IO.FS.realPath i.path) == outReal then
         die s!"lean-cc: input file '{i.path}' is the same as output file"
 
-/-- Refuse a plan that would write over one of its inputs: an intermediate
+/-! ## The files a build reads -/
+
+/-- The words of a make rule as GCC's preprocessor and GNU as write
+dependency files: whitespace separates words, a backslash-newline is
+whitespace, a backslash before a space, a tab or `#` makes it part of the
+word, and `$$` is `$`. (A name these rules cannot spell back is read as
+some other name, which then does not exist: `checkWritesNotInputs`
+refuses the build then.) -/
+def makeWords (s : String) : List String :=
+  go s.toList "" false []
+where
+  flush (cur : String) (ne : Bool) (acc : List String) : List String := if ne then cur :: acc else acc
+  go : List Char → String → Bool → List String → List String
+  | [], cur, ne, acc => (flush cur ne acc).reverse
+  | '\\' :: '\n' :: rest, cur, ne, acc => go rest "" false (flush cur ne acc)
+  | '\\' :: ' ' :: rest, cur, _, acc => go rest (cur.push ' ') true acc
+  | '\\' :: '\t' :: rest, cur, _, acc => go rest (cur.push '\t') true acc
+  | '\\' :: '#' :: rest, cur, _, acc => go rest (cur.push '#') true acc
+  | '$' :: '$' :: rest, cur, _, acc => go rest (cur.push '$') true acc
+  | c :: rest, cur, ne, acc =>
+    if c == ' ' || c == '\t' || c == '\n' || c == '\r' then go rest "" false (flush cur ne acc)
+    else go rest (cur.push c) true acc
+
+/-- The prerequisites of the (one) rule of a dependency file. -/
+def makePrereqs (s : String) : List String :=
+  match (makeWords s).dropWhile (!·.endsWith ":") with
+  | _ :: rest => rest
+  | [] => []
+
+/-- The dependency options (`-M`, `-MF`, …), which the reads pre-pass
+replaces by its own. -/
+def depOptionNames : List String := ["-M", "-MM", "-MD", "-MMD", "-MF", "-MT", "-MQ", "-MP", "-MG"]
+
+/-- The arguments with which the host preprocessor reads an input in
+this build, without any of the user's dependency outputs: the target
+baseline, the macro- and diagnostic-affecting flags, the preprocessor
+arguments (the words forwarded with `-Wp,`/`-Xpreprocessor` but their
+dependency options) and the dialect. -/
+def cppReadArgs (o : Options) : Array String :=
+  hostBaseline ++ o.cppFlags ++ direct o.cppArgs.toList ++
+    ((cppFwdArgs o).filter (fun a => !depOptionNames.contains (a.name?.getD ""))).toArray.flatMap
+      (fun a => a.words.toArray.flatMap (#["-Xpreprocessor", ·])) ++
+    (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+where
+  direct : List String → Array String
+  | [] => #[]
+  | a :: v :: rest =>
+    if a == "-Xpreprocessor" then direct rest
+    else if cppJoinable.contains a || cppSeparate.contains a then #[a, v] ++ direct rest
+    else if a.startsWith "-Wp," then direct (v :: rest)
+    else #[a] ++ direct (v :: rest)
+  | [a] => if a.startsWith "-Wp," then #[] else #[a]
+
+/-- The words forwarded to the assembler that only affect what it reads
+and assembles: all but those that write (`--MD`, listings). -/
+def asReadWords (o : Options) : Array String :=
+  (((parseAsmForwarded (asmWordsSrc o.asmArgs)).toOption.getD []).filter fun
+    | .opt s _ _ => !s.writes && s.name != "-a"
+    | .operand _ => true).toArray.flatMap fun a => a.words.toArray.flatMap (#["-Xassembler", ·])
+
+/-- Files named by the words forwarded to the assembler and the linker
+(their inputs, and the operands of their options that do not write, such
+as a linker script or a version script), and by `-T`, `-include` and
+`-imacros`: all are files a host tool may read. (Names that are not
+files, such as a symbol, are dropped when they do not exist.) -/
+def forwardedReads (o : Options) : List String :=
+  let fromArgs (as : List Arg) : List String := as.filterMap fun
+    | .opt s (some v) _ => if s.writes then none else some v
+    | .opt _ none _ => none
+    | .operand w => some w
+  let asm := fromArgs ((parseAsmForwarded (asmWordsSrc o.asmArgs)).toOption.getD [])
+  let ld := fromArgs ((parseLdForwarded (linkerWords o.items)).toOption.getD [])
+  let after (flag : String) (l : List String) : List String :=
+    (l.zip (l.drop 1)).filterMap fun (a, v) => if a == flag then some v else none
+  let items := o.items.toList.filterMap fun | .arg a => some a | .input _ => none
+  asm ++ ld ++ after "-T" items ++ after "-include" o.cppArgs.toList ++ after "-imacros" o.cppArgs.toList
+
+/-- Run a pre-pass command, failing with its diagnostics. -/
+def runPrePass (what : String) (args : Array String) : IO Unit := do
+  let out ← IO.Process.output { cmd := "gcc", args, env := (depEnvVars.map (·, none)).toArray }
+  if out.exitCode != 0 then
+    IO.eprint out.stderr
+    die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {out.exitCode})"
+
+/-- The files the host tools read for the user's input `i`, found by
+running the reading part of the steps on their own in the private
+directory `tmp` (`n` numbers the pre-pass): the files a preprocessed
+input includes (a `-M` pass of the host preprocessor with this build's
+arguments), and the files an assembled input includes with `.include` or
+`.incbin` (a pass of the assembler with `--MD`, on the preprocessed text
+for `.S`). Standard input cannot be read twice, so nothing is listed for
+it (`docs/DRIVER.md`, known restrictions). Each listed file must exist,
+but a missing header that `-MG` accepts. -/
+def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List String) := do
+  if i.path == "-" then return []
+  let preprocessed := i.lang == .c || i.lang == .asmCpp
+  let assembled := (i.lang == .asm || i.lang == .asmCpp) && (o.mode == .compile || o.mode == .link)
+    && !o.depsOnly
+  let mg := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
+  let mut reads : List String := []
+  if preprocessed then
+    let d := tmp ++ s!"/reads{n}.d"
+    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-M"] ++
+      (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
+    reads := reads ++ makePrereqs (← IO.FS.readFile d)
+  if assembled then
+    let mut src := i.path
+    if i.lang == .asmCpp then
+      src := tmp ++ s!"/reads{n}.s"
+      runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-x", langFlag i.lang, i.path, "-o", src])
+    let d := tmp ++ s!"/reads{n}.ad"
+    let dir := ((System.FilePath.mk i.path).parent.map (·.toString)).getD "."
+    runPrePass s!"assembling '{i.path}'" (#["-c"] ++ toolSelection o ++ hostBaseline ++ asReadWords o ++
+      #["-Xassembler", "-I", "-Xassembler", if dir.isEmpty then "." else dir,
+        "-Xassembler", "--MD", "-Xassembler", d, "-x", "assembler", src, "-o", tmp ++ s!"/reads{n}.o"])
+    reads := reads ++ (makePrereqs (← IO.FS.readFile d)).filter (· != src)
+  for f in reads do
+    unless (← System.FilePath.pathExists f) || mg do
+      die s!"lean-cc: cannot identify the file '{f}' that the host tools read for '{i.path}' (a name the dependency output cannot spell); not supported"
+  return reads
+
+/-- Refuse a plan that would write over a file it reads: an intermediate
 (a `-save-temps` file, a dependency file) can have the name of another
 input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
-GCC carries out, overwriting `a.s` before assembling it. Every file every
-step can write counts: for a host `gcc` step, those gcc itself plans
-(`gccWrites`: its effective destinations, which include the step's own
-`-o` and `-MF`), or, if gcc rejects the step's arguments, the outputs the
-step names; for the other steps, those the plan names. A file is an input's if it
-has the same real path or the same device and inode (a hard link).
-Checked before any step runs, in every mode. -/
+GCC carries out, overwriting `a.s` before assembling it, or of a header
+an input includes (`a.c` including `a.i` under `-c -save-temps`).
+
+Every file every step can write counts: for a host `gcc` step, those gcc
+itself plans (`gccWrites`: its effective destinations, which include the
+step's own `-o` and `-MF`), with the dependency file named by
+`DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` where the step runs the
+preprocessor with them, or, if gcc rejects the step's arguments, the
+outputs the step names; for the other steps, those the plan names.
+
+Every file the build reads counts: the inputs, the files named by the
+words forwarded to the assembler and the linker (`forwardedReads`), and
+the files the host tools read for each input (`inputReads`: headers,
+`.include`d files), listed only if some file the build writes exists
+already. A file is read if it has the same real path or the same device
+and inode (a hard link). Checked before any step runs, in every mode. -/
 def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
-  let mut ins : Array (String × System.FilePath) := #[]
-  for i in o.inputs do
-    if i.lang != .fixture && i.path != "-" && (← System.FilePath.pathExists i.path) then
-      ins := ins.push (i.path, ← IO.FS.realPath i.path)
-  if ins.isEmpty then return
+  let envDeps ← depEnvVars.filterMapM fun v => do
+    match ← IO.getEnv v with
+    | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
+    | none => pure none
   let mut ws : Array (String × System.FilePath) := #[]
   for s in p.steps do
     let writes ← match s with
-      | .host _ "gcc" args => do pure ((← gccWrites args).getD s.writes)
+      | .host _ "gcc" args side => do
+        match ← gccWrites args with
+        | some (fs, runsCpp) => pure (fs ++ (if runsCpp && !side then envDeps else []))
+        | none => pure s.writes
       | _ => pure s.writes
     for w in writes do
-      if w != "-" && w != "/dev/null" && (← System.FilePath.pathExists w) then
+      if w != "/dev/null" && (← System.FilePath.pathExists w) then
         ws := ws.push (w, ← IO.FS.realPath w)
+  if ws.isEmpty then return
+  let mut named : List String := o.inputs.toList.filterMap fun i =>
+    if i.lang == .fixture || i.path == "-" then none else some i.path
+  named := named ++ forwardedReads o
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-reads.XXXXXX"] }
+  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
+  let tmp := out.stdout.trimAscii.toString
+  try
+    let mut n := 0
+    for i in o.inputs do
+      if i.lang != .fixture then
+        named := named ++ (← inputReads o tmp n i)
+        n := n + 1
+  finally
+    IO.FS.removeDirAll tmp
+  let mut ins : Array (String × System.FilePath) := #[]
+  for f in named.eraseDups do
+    if (← System.FilePath.pathExists f) then ins := ins.push (f, ← IO.FS.realPath f)
+  if ins.isEmpty then return
   let inIds ← fileIds (ins.map (·.1))
   let wIds ← fileIds (ws.map (·.1))
   for ((w, wr), wid) in ws.zip wIds do
@@ -600,9 +794,12 @@ def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
 `placeholderRefusal`), so that none is accepted without being carried
-out. -/
+out. `preflight` refuses, after planning (so that a planning refusal is
+reported first) and before any step runs, what the backend is already
+known to refuse (an option its frontend does not take). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
-    (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp) : IO Unit := do
+    (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
+    (preflight : IO Unit := pure ()) : IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
   -- In link mode, `-l` arguments alone are inputs too.
@@ -613,7 +810,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   if o.dryRun then
     match planBuild o cpp dryRunScratch with
     | .error e => die e
-    | .ok p => execute ref o (compile o.codegen) p
+    | .ok p => preflight; execute ref o (compile o.codegen) p
     return
   checkInputsExist o
   let tmp ← mkTempDir
@@ -621,6 +818,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     match planBuild o cpp tmp with
     | .error e => die e
     | .ok p =>
+      preflight
       checkWritesNotInputs o p
       execute ref o (compile o.codegen) p
   finally

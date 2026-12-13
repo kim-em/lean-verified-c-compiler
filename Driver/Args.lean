@@ -362,7 +362,11 @@ where
       else throw s!"lean-cc: unsupported dialect '{a}'"
     -- Code generation, warnings and machine flags (`Driver/Flags.lean`).
     else match classify a with
-    | .accept f => next { o with codegen := f o.codegen, cppFlags := o.cppFlags.push a }
+    | .accept f =>
+      -- One spelling of each alias, so that a later check sees it
+      -- (`--pedantic-errors` is `-pedantic-errors`).
+      let a := if a == "--pedantic-errors" then "-pedantic-errors" else if a == "--pedantic" then "-pedantic" else a
+      next { o with codegen := f o.codegen, cppFlags := o.cppFlags.push a }
     | .reject msg => throw msg
     | .other =>
     if a == "-" then

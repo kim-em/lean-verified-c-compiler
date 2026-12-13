@@ -27,7 +27,8 @@ The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
 warnings. `-Werror` (and `-Werror=…`, `-pedantic-errors`), which would
 make warnings errors, is rejected with C input: the frontend cannot apply
-it. Any other preprocessor argument (`-isystem`, `-iquote`,
+it. So is `-ffreestanding`, which changes the standard macro
+`__STDC_HOSTED__` that the frontend predefines as `1`. Any other preprocessor argument (`-isystem`, `-iquote`,
 `-idirafter`, `-imacros`, `-Wp,`, `-Xpreprocessor`) is rejected with C
 input until the frontend supports it, rather than dropped. The dependency
 options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
@@ -54,8 +55,15 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.
-  if let some a := o.cppFlags.find? fun a => a == "-Werror" || a.startsWith "-Werror=" || a == "-pedantic-errors" then
+  if let some a := o.cppFlags.find? fun a => a == "-Werror" || a.startsWith "-Werror=" || a == "-pedantic-errors"
+      || a == "--pedantic-errors" then
     throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
+  -- `-ffreestanding` asks for a freestanding implementation, which
+  -- `__STDC_HOSTED__` (C17 6.10.8.1) reports; the frontend's predefined
+  -- macros are a hosted implementation's, so the slice would be checked
+  -- for another translation unit than the one asked for.
+  if o.codegen.freestanding then
+    throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
   let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
     | [], f => pure f
     | a :: rest, f =>

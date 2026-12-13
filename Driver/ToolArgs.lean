@@ -306,7 +306,7 @@ def ldShortFlags : List String :=
 /-- GNU ld's long options taking an operand (the next word, or after
 `=`), read with one dash or two. -/
 def ldLongOperand : List String :=
-  ["format", "dependency-file", "entry", "gpsize", "soname", "dynamic-linker", "sysroot", "plugin",
+  ["dependency-file", "entry", "gpsize", "soname", "dynamic-linker", "sysroot", "plugin",
    "plugin-opt", "just-symbols", "remap-inputs-file", "remap-inputs", "script",
    "default-script", "dT", "undefined", "require-defined", "trace-symbol", "assert", "defsym",
    "fini", "init", "Map", "retain-symbols-file", "rpath", "rpath-link", "sort-section",
@@ -320,9 +320,10 @@ def ldLongOperand : List String :=
 /-- GNU ld's long options taking an operand that it reads with two dashes
 only: with one dash, ld takes them for a single-letter option with its
 operand joined (`-library` is `-l ibrary`, `-mri-script` selects the
-emulation `ri-script`). -/
+emulation `ri-script`). `-format` is `--format` for ld 2.41 but `-f ormat`
+for ld 2.42, so only `--format` is read (and `-format` is refused). -/
 def ldLongOperand2 : List String :=
-  ["mri-script", "library", "library-path", "export-dynamic-symbol",
+  ["format", "mri-script", "library", "library-path", "export-dynamic-symbol",
    "export-dynamic-symbol-list", "max-cache-size"]
 
 /-- GNU ld's long options with an optional operand after `=`. -/
@@ -334,7 +335,8 @@ def ldLongOptional : List String :=
 for the host's ELF x86-64 emulation, but the requests for a shared object
 (refused), `--force-exe-suffix` (read on its own: it writes a second
 output) and those this linker refuses in every link lean-cc allows:
-`-EB` (big-endian objects) and `--no-define-common` (only with
+`-EB` (big-endian objects, a change of target, which ld 2.42 ignores
+with a warning, and lean-cc refuses) and `--no-define-common` (only with
 `-shared`), like `-f`/`--auxiliary` and `-F`/`--filter`; and `-A`'s long
 spelling `--architecture`, which ld 2.41 refuses as ambiguous with either
 dash. The options of the PE emulations (`--dll`, `--image-base`, …) are
@@ -509,7 +511,7 @@ def Tool.parse : Tool → List String → Except String (List Arg)
 
 /-- The files one command of `gcc -###` writes, run by `tool` with `args`:
 the operands of the options marked `writes`, separate or joined, the last
-of each destination (`effectiveWrites`). For the linker, the map is placed
+of each destination (`effectiveWrites`), standard output excluded. For the linker, the map is placed
 against the effective output (`a.out` by default), and `--force-exe-suffix`
 also writes the output with `.exe` appended (unless it ends so). -/
 def toolWrites (tool : Tool) (args : List String) : List Dest :=
@@ -517,7 +519,11 @@ def toolWrites (tool : Tool) (args : List String) : List Dest :=
   | .error _ => []
   | .ok as =>
     let ws := effectiveWrites as
-    if tool != .ld then ws.map (.file ·.2) else
+    -- `-` is standard output for the preprocessor (`-o -`, `-MF -`); GNU
+    -- as and ld write a file named `-` (`--MD -`, `-a=-`, `-o -`,
+    -- `--dependency-file -`), but for a link map (`ldMapFile`).
+    if tool == .cpp then (ws.filter (·.2 != "-")).map (.file ·.2)
+    else if tool != .ld then ws.map (.file ·.2) else
       let out := ((ws.find? (·.1.slotName == "o")).map (·.2)).getD "a.out"
       let exe := as.any fun a => a.name? == some "--force-exe-suffix" || a.name? == some "-force-exe-suffix"
       let lower := out.toList.map Char.toLower |> String.ofList

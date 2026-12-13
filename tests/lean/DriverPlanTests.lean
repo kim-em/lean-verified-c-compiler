@@ -43,7 +43,7 @@ private def compiles (args : List String) : Option (Array (String × String)) :=
 
 /-- The arguments of the host steps of one stage. -/
 private def hostArgs (stage : String) (args : List String) : Option (Array (Array String)) :=
-  (steps args).map fun ss => ss.filterMap fun | .host s _ a => if s == stage then some a else none | _ => none
+  (steps args).map fun ss => ss.filterMap fun | .host s _ a _ => if s == stage then some a else none | _ => none
 
 private def has (xs : Array String) (w : List String) : Bool :=
   (List.range (xs.size + 1)).any fun k => (xs.toList.drop k).take w.length == w
@@ -169,7 +169,7 @@ private def copies (args : List String) : Option (Array (String × String)) :=
   some #["preprocess", "compile", "assemble", "copy"]
 -- Standard input is read once, by the one preprocessing pass.
 #guard (steps ["-x", "c", "-MD", "-c", "-", "-o", "s.o"]).map (fun ss =>
-  (ss.filter fun | .host _ _ a => a.contains "-" | .compile i _ _ => i.path == "-" | _ => false).size) == some 1
+  (ss.filter fun | .host _ _ a _ => a.contains "-" | .compile i _ _ => i.path == "-" | _ => false).size) == some 1
 #guard compiles ["-x", "c", "-MD", "-c", "-", "-o", "s.o"] == some #[("/T/0--.i", "/T/0--.s")]
 -- With -c, gcc's object replaces a dependency file of the same name; with
 -- -S, gcc's dependency file replaces the assembly.
@@ -179,10 +179,10 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- A dependency target given through the preprocessor options is respected.
 #guard (hostArgs "preprocess" ["-c", "-MD", "-Wp,-MT,custom", "x.c"]).map (·.map fun a => !has a ["-MQ"]) == some #[true]
 #guard (match parse ["-E", "-MD", "-Wp,-MT,custom", "x.c", "-o", "out.i"] with
-  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => !has a ["-MQ"] && has a ["-MF", "out.d"] | _ => false)
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => !has a ["-MQ"] && has a ["-MF", "out.d"] | _ => false)
   | .error _ => none) == some #[true]
 #guard (match parse ["-E", "-MD", "-Xpreprocessor", "-MQ", "q", "x.c"] with
-  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => !has a ["-MQ", "x.o"] | _ => false)
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => !has a ["-MQ", "x.o"] | _ => false)
   | .error _ => none) == some #[true]
 -- -M of standard input needs -E or -x, as in gcc.
 #guard (match parse ["-M", "-"] with
@@ -192,7 +192,7 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard (match parse ["-E", "-M", "-"] with | .ok o => (planPreprocess o hostCpp).toOption.isSome | .error _ => false)
 -- -E -MD of C, through the C preprocessor command.
 #guard (match parse ["-E", "-MD", "x.c", "-o", "out.i"] with
-  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "out.d", "-MQ", "x.o", "-o", "out.i"] | _ => false)
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => has a ["-MF", "out.d", "-MQ", "x.o", "-o", "out.i"] | _ => false)
   | .error _ => none) == some #[true]
 
 -- -save-temps names for compiled C.
@@ -268,7 +268,7 @@ private def refusal (args : List String) : Option String :=
 
 -- Standard input's default dependency target under -E is `-`, as gcc's.
 #guard (match parse ["-E", "-MD", "-x", "c", "-", "-o", "out.i"] with
-  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "out.d", "-MQ", "-"] | _ => false)
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => has a ["-MF", "out.d", "-MQ", "-"] | _ => false)
   | .error _ => none) == some #[true]
 #guard (hostArgs "preprocess" ["-c", "-MD", "-x", "c", "-", "-o", "s.o"]).map (·.map (has · ["-MQ", "s.o"])) == some #[true]
 
@@ -311,7 +311,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
   (·.map fun a => has a ["-MT", "-MFcustom"] && !has a ["-MQ"]) == some #[true]
 -- -M/-MM give the dependency-only mode its default target, whatever -c says.
 #guard (match parse ["-MM", "-c", "-MD", "x.c", "-o", "all.d"] with
-  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a => has a ["-MF", "all.d", "-MQ", "x.o"] | _ => false)
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => has a ["-MF", "all.d", "-MQ", "x.o"] | _ => false)
   | .error _ => none) == some #[true]
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
@@ -414,3 +414,57 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (hostArgs "preprocess" ["-S", "-MD", "x.S", "-o", "sub/e.s"]).map (·.map fun a => !a.contains "-o") == some #[true]
 #guard (hostArgs "preprocess" ["-S", "-MD", "-MT", "tt", "x.S", "-o", "sub/e.s"]).map (·.map fun a => has a ["-MF", "sub/e.d"] && !a.contains "-MQ") == some #[true]
 #guard (hostArgs "preprocess" ["-S", "x.S", "-o", "sub/e.s"]).map (·.map fun a => !a.contains "-MF") == some #[true]
+
+/-! Round 5 of the review. -/
+
+-- Dependency flags are found at option positions only: in `-M -MT -MD`
+-- the target is `-MD`, so no dependency file is named (GCC prints the
+-- rule to standard output).
+#guard (ok ["-M", "-MT", "-MD", "a.c"]).map hasDepFile == some false
+#guard (match parse ["-M", "-MT", "-MD", "a.c"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => !a.contains "-MF" | _ => false)
+  | .error _ => none) == some #[true]
+#guard (ok ["-c", "-MD", "a.c"]).map hasDepFile == some true
+-- When linking without -o (also with -M), the auxiliary base is `a-STEM`,
+-- but `a` for a single input `a.c` (GCC 11 and 13).
+#guard (ok ["-M", "-MD", "a.c"]).map (depFileDefault · ⟨"a.c", .c⟩) == some "a.d"
+#guard (ok ["-MD", "a.c"]).map (depFileDefault · ⟨"a.c", .c⟩) == some "a.d"
+#guard (ok ["-M", "-MD", "t.c"]).map (depFileDefault · ⟨"t.c", .c⟩) == some "a-t.d"
+#guard (ok ["-M", "-MD", "a.c", "b.c"]).map (depFileDefault · ⟨"a.c", .c⟩) == some "a-a.d"
+#guard (ok ["-M", "-MD", "-c", "t.c"]).map (depFileDefault · ⟨"t.c", .c⟩) == some "t.d"
+#guard compiles ["-save-temps", "a.c"] == some #[("a.i", "a.s")]
+#guard compiles ["-save-temps", "a.c", "b.c"] == some #[("a-a.i", "a-a.s"), ("a-b.i", "a-b.s")]
+-- The host preprocessing pass of compiled C runs without the implicit
+-- dependency-output variables; the other host steps keep them.
+#guard (steps ["-c", "-H", "x.c"]).map (·.toList.filterMap fun | .host s _ _ side => some (s, side) | _ => none) ==
+  some [("preprocess", true), ("assemble", false)]
+#guard (steps ["-c", "x.S"]).map (·.toList.filterMap fun | .host _ _ _ side => some side | _ => none) == some [false]
+-- `-` is standard output for the preprocessor's outputs, a file for the
+-- assembler's and the linker's (but for a link map).
+#guard commandWrites .cpp ["-E", "-M", "-MF", "-", "-o", "-", "t.c"] == []
+#guard commandWrites .cpp ["-E", "-MD", "-", "t.c"] == []
+#guard commandWrites .as ["--MD", "-", "-o", "x.o", "x.s"] == ["-", "x.o"]
+#guard commandWrites .as ["-al=-", "-o", "x.o", "x.s"] == ["-", "x.o"]
+#guard commandWrites .ld ["-o", "-", "--dependency-file=-", "x.o"] == ["-", "-"]
+#guard (toolWrites .ld ["-Map", "-", "-o", "p", "x.o"]).filterMap (·.resolve fun _ => false) == ["p"]
+-- Diagnostic formats that write a file are refused; the others are accepted.
+#guard rejected ["-fdiagnostics-format=json-file", "x.c"]
+#guard rejected ["-fdiagnostics-format=sarif-file", "x.c"]
+#guard rejected ["-fdiagnostics-add-output=sarif:file=x.sarif", "x.c"]
+#guard rejected ["-fdiagnostics-set-output=sarif", "x.c"]
+#guard (ok ["-fdiagnostics-format=json", "x.c"]).isSome
+#guard (ok ["-fdiagnostics-format=text", "x.c"]).isSome
+-- `--pedantic-errors` is recorded as `-pedantic-errors`.
+#guard (ok ["--pedantic-errors", "x.c"]).map (·.cppFlags) == some #["-pedantic-errors"]
+#guard (ok ["--pedantic", "x.c"]).map (·.cppFlags) == some #["-pedantic"]
+-- Dependency files read as make rules (GCC's and GNU as's escapes).
+#guard makePrereqs "t: a.c sp\\ ace.h ha\\#sh.h do$$ll.h \\\n /usr/x.h\n" == ["a.c", "sp ace.h", "ha#sh.h", "do$ll.h", "/usr/x.h"]
+#guard makePrereqs "x.o: ha#sh.h sp\\ ace.h e.s\n" == ["ha#sh.h", "sp ace.h", "e.s"]
+-- The reads pre-pass keeps what selects the files read, without any
+-- dependency output (also a forwarded one).
+#guard (ok ["-E", "-Iinc", "-I", "-Xpreprocessor", "-Wp,-MD,x.d,-DA", "-Xpreprocessor", "-MF",
+    "-Xpreprocessor", "y.d", "-include", "h.h", "-MD", "x.c"]).map cppReadArgs ==
+  some #["-march=x86-64", "-mtune=generic", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
+-- Files named by forwarded assembler and linker words are read.
+#guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
+    "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]

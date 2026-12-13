@@ -15,7 +15,14 @@
 #  * an option the table marks as writing a file writes it.
 #
 # Each entry needs a sample operand below (an entry without one fails), so
-# a new table entry cannot go unchecked.
+# a new table entry cannot go unchecked. An entry the host's tool does not
+# know at all (an option of a newer or older binutils: the tool reports
+# its double-dash spelling as an unrecognized option) is skipped, and
+# reported as skipped.
+#
+# The runs do not depend on the host gcc's defaults: every link is made
+# with -no-pie (a default PIE link refuses -r and the --omagic family),
+# so the same entries are checked on every host.
 #
 # Usage: tests/driver/tooltables.sh LEAN-CC OUTDIR (LEAN-CC is unused: the
 # tables are printed by tests/driver/ToolTables.lean).
@@ -23,9 +30,10 @@ set -uo pipefail
 out=$2
 root=$(cd "$(dirname "$0")/../.." && pwd)
 rm -rf "$out"; mkdir -p "$out"
-passes=0; fails=0
+passes=0; fails=0; skips=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
+skip() { skips=$((skips+1)); echo "SKIP $1"; }
 
 tables=$(cd "$root" && lake env lean --run tests/driver/ToolTables.lean) \
   || { fail "cannot print the tables (tests/driver/ToolTables.lean)"; echo "---"; echo "$passes passed, $fails failed"; exit 1; }
@@ -109,7 +117,7 @@ work="$out/work"
 run() {
   rm -rf "$work"; cp -a "$tmpl" "$work"
   if [ "$1" = as ]; then (cd "$work" && gcc -c "-Wa,$2" "${src}f.s" -o t.o >"$out/stdout" 2>"$out/err" </dev/null)
-  else (cd "$work" && gcc -nostdlib -nostartfiles -L. start.o fdef.o "-Wl,$2" -o prog >"$out/stdout" 2>"$out/err" </dev/null); fi
+  else (cd "$work" && gcc -no-pie -nostdlib -nostartfiles -L. start.o fdef.o "-Wl,$2" -o prog >"$out/stdout" 2>"$out/err" </dev/null); fi
   rc=$?
 }
 # The word that must still be read as an input after the option.
@@ -162,6 +170,16 @@ check() {
   [ -z "$why" ]
 }
 
+# host_lacks TOOL KEY ARITY VALUE: the host's tool does not know the long
+# option KEY at all (it reports --KEY as unrecognized).
+host_lacks() {
+  local w
+  [ ${#2} -le 1 ] && return 1
+  case $3 in flag) w="--$2" ;; *) w="--$2=$4" ;; esac
+  src=""; run "$1" "$w"
+  grep -Eq -- "unrecogni[sz]ed option '--$2" "$out/err"
+}
+
 while read -r tool name arity writes _forward; do
   key=${name#-}; key=${key#-}
   v=${V[$tool:$key]-}
@@ -186,7 +204,9 @@ while read -r tool name arity writes _forward; do
     if [ "$writes" = true ] && [ "$key" != o ] && [ "$key" != output ] && [ "$w" != "$name" ]; then writes_file=$v; fi
     check "$tool" "$key" "$w" || { bad=$why; break; }
   done
-  if [ -n "$bad" ]; then fail "$tool $name ($arity): $bad"
+  if [ -n "$bad" ] && host_lacks "$tool" "$key" "$arity" "$v"; then
+    skip "$tool $name ($arity): this host's $tool does not know --$key"
+  elif [ -n "$bad" ]; then fail "$tool $name ($arity): $bad"
   else pass "$tool $name ($arity${writes_file:+, writes}): ${forms[*]}"; fi
 done <<< "$tables"
 
@@ -201,5 +221,5 @@ for w in --force-exe-suffix -force-exe-suffix; do
   writes_file=prog.exe; check ld force-exe-suffix "$w" && pass "ld $w writes prog.exe too" || fail "ld $w: $why"
 done
 
-echo "---"; echo "$passes passed, $fails failed"
+echo "---"; echo "$passes passed, $fails failed, $skips skipped"
 [ "$fails" -eq 0 ]

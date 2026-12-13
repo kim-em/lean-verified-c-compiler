@@ -57,9 +57,9 @@ def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) : IO U
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
-unsupported preprocessor flag), reported here, for a C input only, so
-that a refusal made while planning (`Driver/Build.lean`) is reported
-first. The settings this backend cannot honour
+unsupported preprocessor flag), for a C input only; that reason is
+reported before any step runs (`cPreflight`), after the refusals made
+while planning (`Driver/Build.lean`). The settings this backend cannot honour
 were refused before anything ran (`placeholderRefusal`); it honours all
 the others as it is. -/
 def compileToAsm (ref : IO.Ref Timing) (fo : Except String LeanCFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
@@ -84,6 +84,28 @@ def compileToAsm (ref : IO.Ref Timing) (fo : Except String LeanCFrontend.Options
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
   | _ => die s!"lean-cc: {i.path}: not a compilable input"
 
+/-- Refuse to check C while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES`
+is set: the frontend's host preprocessor inherits the environment, so it
+would write (append to) the file named there, outside any plan. -/
+def checkDepEnv : IO Unit := do
+  for v in depEnvVars do
+    if let some val ← IO.getEnv v then
+      unless val.isEmpty do
+        die s!"lean-cc: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which lean-cc does not plan or check; it is not supported with C input (unset it, or use -MD/-MF)"
+
+/-- What compiling C is known to refuse, checked before any step runs
+(`build`'s `preflight`), so that no host step writes a file for an
+invocation that cannot succeed: options the frontend cannot take
+(`frontendOptions`), and C from standard input. -/
+def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Unit := do
+  let cs := o.inputs.filter (·.lang == .c)
+  if cs.isEmpty then return
+  if let .error e := fo then die e
+  unless o.dryRun do checkDepEnv
+  -- (`-###` still shows how standard input would be read.)
+  if cs.any (·.path == "-") && !o.dryRun then
+    die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
   if !o.queries.isEmpty then
@@ -97,6 +119,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let fo := frontendOptions o
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
+    -- As in compilation, and as GCC: standard input needs `-x`.
+    if o.stdinNoLang then die "lean-cc: -E or -x required when input is from standard input"
     let fo ← if ins.any (·.lang == .c) then
         match fo with
         | .ok f => pure f
@@ -113,6 +137,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       die "lean-cc: '-save-temps' is not supported with -fsyntax-only (no intermediate file would be written)"
     let cs := ins.filter (·.lang == .c)
     if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
+    if cs.any (·.path == "-") then
+      die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+    -- `-###` shows the check and runs nothing (no input need exist).
+    if o.dryRun then
+      for i in cs do
+        IO.eprintln (" " ++ " ".intercalate (["lean-cc", "-cc1", "-fsyntax-only", i.path].map quoteWord))
+      return
+    checkDepEnv
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
@@ -122,7 +154,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
     return
   -- `-S`, `-c` and linking (`Driver/Build.lean`), with this backend.
-  build ref o (compileToAsm ref fo) placeholderRefusal
+  build ref o (compileToAsm ref fo) placeholderRefusal (preflight := cPreflight o fo)
 
 def main (args : List String) : IO UInt32 := do
   try
@@ -134,7 +166,9 @@ def main (args : List String) : IO UInt32 := do
       let ref ← IO.mkRef ({} : Timing)
       try driver ref o
       finally
-        if let some f := o.timeReport then writeTiming f args (← ref.get)
+        -- `-###` runs nothing, so it writes no time report either.
+        if let some f := o.timeReport then
+          unless o.dryRun do writeTiming f args (← ref.get)
       return 0
   catch e =>
     IO.eprintln (toString e)

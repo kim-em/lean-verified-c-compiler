@@ -617,13 +617,23 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" main.S f.s -Wl,-omagic -o prog 2>"$out/om.err") && fail "-Wl,-omagic accepted" \
   || { grep -q "unsupported linker option '-omagic'" "$out/om.err" && pass "-Wl,-omagic (-o magic) refused" || fail "-Wl,-omagic: $(head -1 "$out/om.err")"; }
 same_as_gcc "-Wl,--omagic" main.S f.s -Wl,--omagic -o prog
-# Options this host's linker refuses in every link lean-cc allows.
-for f in -Wl,-EB -Wl,--kill-at -Wl,--subsystem=console -Wl,-f,libx.so -Wl,--no-define-common; do
+# Options this host's linker refuses in every link lean-cc allows, or, for
+# -EB (big-endian objects, a change of target), ignores with a warning
+# (binutils 2.42); lean-cc refuses them all. -format is --format for ld
+# 2.41 but -f ormat for 2.42, so it is refused too (--format is accepted).
+for f in -Wl,-EB -Wl,--kill-at -Wl,--subsystem=console -Wl,-f,libx.so -Wl,--no-define-common \
+         -Wl,-format,elf64-x86-64; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   if (cd "$work" && "$cc" main.S f.s "$f" -o prog 2>"$out/ldr.err"); then fail "$f accepted"
-  elif (cd "$work" && gcc main.S f.s "$f" -o g 2>/dev/null); then fail "$f: gcc links with it (refusal not justified)"
+  elif (cd "$work" && gcc main.S f.s "$f" -o g 2>"$out/ldg.err"); then
+    if [ "$f" = -Wl,-EB ] && grep -q "endianness" "$out/ldg.err"; then
+      pass "$f refused (this ld ignores the big-endian request with a warning)"
+    elif [ "$f" = -Wl,-format,elf64-x86-64 ] && grep -q "unsupported linker option '-format'" "$out/ldr.err"; then
+      pass "$f refused (read differently by ld 2.41 and 2.42)"
+    else fail "$f: gcc links with it (refusal not justified)"; fi
   else pass "$f refused (ld fails with it too: $(head -1 "$out/ldr.err" | cut -c1-50)...)"; fi
 done
+same_as_gcc "-Wl,--format,elf64-x86-64" main.S f.s -Wl,--format,elf64-x86-64 -o prog
 rm -rf "$work"; cp -a "$tmpl" "$work"
 # gcc places -L outside the words it passes in order, so -Map's operand is -shared.
 (cd "$work" && gcc main.S f.s -Wl,-Map -L. -Wl,-shared -o gprog) && [ -s "$work/-shared" ] \
@@ -706,6 +716,103 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && TMPDIR="$out/no-such-dir" "$cc" -### --fixture=two-unit/a -c -o fx.o 2>"$out/dry3.err") \
   && grep -q '"-cc1"' "$out/dry3.err" && [ ! -e "$out/no-such-dir" ] \
   && pass "-### makes no scratch directory" || fail "-### needs a scratch directory: $(tail -1 "$out/dry3.err")"
+
+echo "# review round 5"
+# refused_with DESC PATTERN ARGS...: lean-cc fails, with a diagnostic
+# matching PATTERN, and the work tree is the template's (nothing written).
+refused_with() {
+  local desc=$1 pat=$2; shift 2
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  if (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r5.err" </dev/null); then fail "$desc: accepted"
+  elif ! grep -q -- "$pat" "$out/r5.err"; then fail "$desc: $(head -1 "$out/r5.err")"
+  elif ! diff -r "$tmpl" "$work" >/dev/null; then fail "$desc: refused, but files changed: $(diff -rq "$tmpl" "$work" | head -1)"
+  else pass "$desc: refused, nothing written"; fi
+}
+# -ffreestanding changes __STDC_HOSTED__, which the frontend predefines as
+# 1, so C is not checked under it; -fhosted undoes it; -E keeps it.
+printf '#if __STDC_HOSTED__\nint x;\n#else\nint f(void) { for (;;) {} }\n#endif\n' > "$tmpl/fs.c"
+refused_with "-fsyntax-only -ffreestanding" "'-ffreestanding' is not supported" -fsyntax-only -ffreestanding fs.c
+refused_with "-c -save-temps -ffreestanding" "'-ffreestanding' is not supported" -c -save-temps -ffreestanding fs.c
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -fsyntax-only -ffreestanding -fhosted fs.c) && pass "-ffreestanding -fhosted: checked as hosted" \
+  || fail "-ffreestanding -fhosted"
+same_as_gcc "-E -ffreestanding (the host preprocessor's __STDC_HOSTED__)" -E -ffreestanding fs.c
+rm -f "$tmpl/fs.c"
+# Files the host tools read count as inputs: a header, an assembler
+# source given with -Xassembler, a file an assembly input .includes.
+printf '#include "a.i"\nint y;\n' > "$tmpl/a.c"; printf 'int x;\n' > "$tmpl/a.i"
+printf '\t.include "inc.s"\n' > "$tmpl/incl.s"; cp "$tmpl/f.s" "$tmpl/inc.s"
+printf '\t.text\n\t.globl g\ng:\n\tret\n' > "$tmpl/extra.s"
+printf '#include "hx.s"\n' > "$tmpl/hx.S"; printf '\t.text\n' > "$tmpl/hx.s"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-c -save-temps a.c, which includes a.i" a.i -c -save-temps a.c
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-E -o naming a header the input includes" hdr.h -E t.c -o hdr.h
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-c -save-temps hx.S, which includes hx.s" hx.s -c -save-temps hx.S
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wa,--MD naming a source given with -Xassembler" extra.s -c f.s -Xassembler extra.s -Wa,--MD=extra.s
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wa,--MD naming a file an input .includes" inc.s -c incl.s -Wa,--MD=inc.s
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,-Map naming a version script" vers.map main.S f.s -Wl,--version-script,vers.map -Wl,-Map=vers.map -o prog
+# A rebuild over the previous outputs is not refused.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c -save-temps main.S -MD && "$cc" -c -save-temps main.S -MD && "$cc" -c incl.s && "$cc" -c incl.s) \
+  && pass "a rebuild over its own outputs (headers and .include read)" || fail "a rebuild over its own outputs"
+rm -f "$tmpl/a.c" "$tmpl/a.i" "$tmpl/incl.s" "$tmpl/inc.s" "$tmpl/extra.s" "$tmpl/hx.S" "$tmpl/hx.s"
+# An argument with a newline cannot be read back from gcc -###: refused,
+# also when the name is a hard link of the input.
+rm -rf "$work"; cp -a "$tmpl" "$work"; nl=$'x\ny'; ln "$work/t.c" "$work/$nl"; cp "$work/t.c" "$out/t.c.orig"
+if (cd "$work" && "$cc" -E t.c -o "$nl" 2>"$out/nl.err"); then fail "-E -o NAME-WITH-NEWLINE: accepted"
+elif grep -q "contains a newline" "$out/nl.err" && cmp -s "$out/t.c.orig" "$work/t.c"; then pass "-E -o NAME-WITH-NEWLINE (a hard link of the input): refused, the input intact"
+else fail "-E -o NAME-WITH-NEWLINE: $(head -1 "$out/nl.err")"; fi
+# A dash is a file for as --MD and ld -o, standard output for cpp.
+cp "$tmpl/lib.o" "$tmpl/-"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wa,--MD,- (a file named -) with the input ./-" - main.S f.s -Wa,--MD,- ./- -o prog
+rm -f "$tmpl/-"
+same_as_gcc "-E -MD -MF - -o - (standard output)" -E -MD -MF - -o - main.S
+# A map name with % is GNU ld's substitution only.
+refused_with "-fuse-ld=gold -Wl,-Map=%.map" "the link map '%.map' is not supported with the linker" main.S f.s -fuse-ld=gold -Wl,-Map=%.map -o prog
+# Diagnostic formats that write a file are refused.
+refused_with "-fdiagnostics-format=json-file" "'-fdiagnostics-format=json-file' is not supported" -E -fdiagnostics-format=json-file t.c
+refused_with "-fdiagnostics-format=sarif-file" "'-fdiagnostics-format=sarif-file' is not supported" -E -fdiagnostics-format=sarif-file main.S
+# The implicit dependency output of the environment: counted for the
+# host steps, refused where the frontend would write it.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+DEPENDENCIES_OUTPUT=main.S refused_overwrite "DEPENDENCIES_OUTPUT naming the input of -E" main.S -E main.S
+for v in DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$work/t.c" "$out/t.c.orig"
+  if (cd "$work" && env "$v=t.c" "$cc" -c -H t.c >/dev/null 2>"$out/env.err"); then fail "$v=t.c -c -H t.c: accepted"
+  elif grep -q "environment variable $v is set" "$out/env.err" && cmp -s "$out/t.c.orig" "$work/t.c"; then
+    pass "$v=t.c -c -H t.c: refused, t.c intact"
+  else fail "$v=t.c -c -H t.c: $(head -1 "$out/env.err")"; fi
+done
+# Unsupported frontend options are refused before any step writes.
+refused_with "-c -save-temps -isystem . (no t.i written)" "'-isystem' is not supported with C input" -c -save-temps -isystem . t.c
+refused_with "-c -MD -iquote . (no t.d written)" "'-iquote' is not supported with C input" -c -MD -iquote . t.c
+# Dependency flags at option positions only, named for the effective mode.
+same_as_gcc "-M -MT -MD: the target is -MD, the rule goes to stdout" -M -MT -MD t.c
+same_as_gcc "-M -MD t.c writes a-t.d" -M -MD t.c
+cp "$tmpl/main.S" "$tmpl/a.S"
+same_as_gcc "-M -MD a.S writes a.d (a single input named a)" -M -MD a.S
+same_as_gcc "-MD a.S f.s writes a-a.d and a-f.d" -MD a.S f.s
+same_as_gcc "-save-temps a.S f.s" -save-temps a.S f.s
+rm -f "$tmpl/a.S"
+cp "$tmpl/solo.S" "$tmpl/a.S"
+same_as_gcc "-MD a.S writes a.d" -MD a.S
+same_as_gcc "-save-temps a.S keeps a.s and a.o" -save-temps a.S
+rm -f "$tmpl/a.S"
+# -### runs nothing: no frontend, no time report.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -### -fsyntax-only absent.c 2>"$out/dry5.err") && grep -q '"-fsyntax-only" "absent.c"' "$out/dry5.err" \
+  && pass "-### -fsyntax-only of a missing file prints the check" || fail "-### -fsyntax-only absent.c: $(tail -1 "$out/dry5.err")"
+(cd "$work" && "$cc" -### --time-report=tr.json -c main.S 2>/dev/null) && [ ! -e "$work/tr.json" ] \
+  && pass "-### --time-report writes no report" || fail "-### --time-report wrote a report"
+# --pedantic-errors is -pedantic-errors; -fsyntax-only - needs -x.
+refused_with "-fsyntax-only --pedantic-errors" "'-pedantic-errors' is not supported with C input" -fsyntax-only -std=c11 --pedantic-errors t.c
+refused_with "-fsyntax-only -" "-E or -x required when input is from standard input" -fsyntax-only -
 
 echo "# response files"
 rm -rf "$work"; cp -a "$tmpl" "$work"

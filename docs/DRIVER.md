@@ -83,6 +83,37 @@ input's if it has the same real path or the same device and inode (a hard
 link). This is checked before any step runs, in every mode (`-c`, `-S`,
 `-E`, `-M`, `-MM`, linking).
 
+What a build *reads* is protected the same way, not only its positional
+inputs: the files named by the words forwarded to the assembler and the
+linker (an assembler source given with `-Xassembler`, a version script,
+a linker script given with `-T`), `-include` and `-imacros` files, and,
+when some file the build writes exists already (as in a rebuild), the
+files the host tools read for each input, found by running the reading
+part of each step on its own in a private directory: a `-M` pass of the
+host preprocessor (with the build's preprocessor arguments, without any
+dependency output) lists the headers a C or `.S` input includes, and a
+pass of the assembler with `--MD` lists what an assembly input reads with
+`.include` and `.incbin`. So `-c -save-temps a.c`, where `a.c` includes
+`a.i`, and `-c x.s -Wa,--MD=inc.s`, where `x.s` includes `inc.s`, are
+refused before anything runs. A listed file that does not exist (a name
+the dependency syntax cannot spell back) refuses the build, but a missing
+header that `-MG` accepts. Known restrictions: standard input can be
+read only once, so the headers it includes are not listed; nor are the
+libraries `-l` finds by searching, or gcc's own start files and
+libraries. `-` is standard output where the tool reads it
+so (the preprocessor's `-o -` and `-MF -`, ld's `-Map -`), and a file
+named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
+`--dependency-file -`). When `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` is set, the dependency file it names counts as a
+write of every host step that runs the preprocessor; the host
+preprocessing of compiled C runs without them, and C input is refused
+while either is set, because `lean-c-frontend`'s host preprocessor would
+write that file outside any plan. An argument containing a newline is
+refused: `gcc -###` prints it across lines, so the plan could not be read
+back. A link map with `%` is read with GNU ld's (BFD's) substitution
+only: with another linker (`-fuse-ld=gold`, which takes `%` literally,
+or any program whose `--version` is not GNU ld's) such a map is refused.
+
 **Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
 `-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
@@ -101,7 +132,11 @@ GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (suffix
 replaced), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
-(`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. All of
+(`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
+linking without `-o` (also with `-M`/`-MM`, as GCC 11 and 13 name it:
+`-M -MD t.c` writes `a-t.d`), a single input whose stem is `a` gets `a`
+alone, as `a.out`'s auxiliary files do: `-MD a.c` writes `a.d` and
+`-save-temps a.c` keeps `a.i`, while `-MD a.c b.c` writes `a-a.d`. All of
 these read the options with their operands (`-MT -MFx` is the target
 `-MFx`, not a file). A `-MF`,
 `-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
@@ -160,12 +195,14 @@ option `as --help` and `ld --help` list for x86-64 ELF (GNU binutils
 2.41), with the spellings each reads (one dash or two; GNU ld reads its
 options beginning with `o` with two dashes only, `-omagic` being `-o
 magic`, and a few others, such as `--library` and `--undefined-version`,
-the same way) and, for the assembler, the old spellings builds still pass
+the same way, and `-format`, which ld 2.41 reads as `--format` but ld
+2.42 as `-f ormat`, so only `--format` is accepted) and, for the assembler, the old spellings builds still pass
 (`-gdwarf2`, `-Qy`). `tests/driver/tooltables.sh` runs every entry
 through gcc against the host's tools. Not in the tables, and so refused:
 the target switches and requests for shared objects (below); the options
 of the PE emulations (`--kill-at`, `--subsystem`, …); options this linker
-refuses in every link lean-cc allows (`-EB`; `-f`/`--auxiliary`,
+refuses in every link lean-cc allows, or ignores (`-EB`, a change of
+target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `-F`/`--filter` and `--no-define-common`, which need `-shared`;
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
 `-K`, which this assembler does not take; and abbreviations of long
@@ -248,8 +285,30 @@ when it lands.
 
 **Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
 error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),
-`-w`, `-pedantic`, `-pedantic-errors`, and the diagnostic-format `-f`
-options (`-fdiagnostics-*`, `-fmax-errors=`, `-fmessage-length=`, …).
+`-w`, `-pedantic`, `-pedantic-errors` (and their `--` spellings, recorded
+as these), and the diagnostic-format `-f` options (`-fdiagnostics-*`,
+`-fmax-errors=`, `-fmessage-length=`, …), but the formats that write a
+file named after the input (`-fdiagnostics-format=json-file`,
+`=sarif-file`, any `=…-file`, and GCC 15's `-fdiagnostics-add-output=`
+and `-fdiagnostics-set-output=`), which are refused: that file is not in
+gcc's plan, so the overwrite check could not see it. With C input,
+`-Werror`, `-Werror=…` and `-pedantic-errors` are refused
+(`lean-c-frontend` cannot make warnings errors).
+
+**C input and predefined macros.** C input is preprocessed by
+`lean-c-frontend`, with its own predefined macros, which describe this
+compiler, not the host gcc's under the same flags. `-ffreestanding`
+changes a standard macro (`__STDC_HOSTED__`, C17 6.10.8.1) that the
+frontend predefines as `1`, so it is refused with C input wherever the
+slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
+assembly inputs keep it, through the host preprocessor. The GCC-specific
+macros that reflect the host compiler's own code-generation state
+(`__OPTIMIZE__`, `__OPTIMIZE_SIZE__` and `__NO_INLINE__` under `-O…`,
+`__pie__`/`__PIE__` under `-fpie`, `__EXCEPTIONS` under `-fexceptions`,
+the `__tune_…__` macros of `-mtune=`) are, in the checked translation
+unit, the frontend's own (`__NO_INLINE__` defined, the others not), the
+macros of what this compiler compiles: a known restriction, kept so that
+common build flags stay accepted.
 
 **Machine.** `-m64`, `-mtune=` (any), `-march=x86-64`, `-mfpmath=sse`,
 `-msse`, `-msse2`, `-mmmx`, `-mno-FEATURE` for features beyond the
@@ -270,8 +329,10 @@ ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
 version, each step before it runs, and `-v` for every host step, so that
 the host reports its include search list and link line, which CMake
 parses for implicit directories), `-###` (print the steps, quoted, and run
-none; as with GCC, the inputs need not exist, and no scratch directory is
-made: the plan shows `/tmp/lean-cc.XXXXXX` in its place), `@file` response files (quotes and backslashes as GCC; nested; a
+none, and writes no `--time-report` line; as with GCC, the inputs need not exist, and no scratch directory is
+made: the plan shows `/tmp/lean-cc.XXXXXX` in its place; with
+`-fsyntax-only` it shows the check, `lean-cc -cc1 -fsyntax-only FILE`,
+without running the frontend), `@file` response files (quotes and backslashes as GCC; nested; a
 cycle is an error; a missing file is an ordinary argument).
 `--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md).
 
@@ -365,7 +426,12 @@ compiler detection, and each is tested:
   writes, and, spelled with one dash, do exactly what its two-dash
   spelling does (so `-undefined-version`, which ld reads as `-u
   ndefined-version`, is caught). Each entry needs a sample operand in the
-  script, so a new entry cannot go unchecked.
+  script, so a new entry cannot go unchecked. The links are made with
+  `-no-pie`, so the result does not depend on the host gcc's default
+  (Ubuntu's gcc links PIE by default, which refuses `-r` and
+  `--omagic`); an entry the host's tool does not know at all (it reports
+  the option's `--` spelling as unrecognized, as ld 2.42 does
+  `--section-ordering-file`, new in 2.43) is reported as skipped.
 - `tests/driver/probes.sh`, run by `tests/run.sh`: the compiler-detection
   phase of Autoconf (`AC_PROG_CC`, `AC_PROG_CPP`, `AC_PROG_CC_C_O`, a header
   check), CMake (`project(… C)`, `check_c_source_compiles`) and Meson
