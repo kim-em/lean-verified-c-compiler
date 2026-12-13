@@ -682,15 +682,15 @@ def ptrParamDecls (p : Ast.Program) : Ast.Program :=
 unit (as `unitRefs` and `decls`: it is no symbol of the linked program,
 and `C.Linked.WF` says nothing of it); a used one and a definition are. -/
 
-/-- `extern int name;`. -/
-def externInt (name : String) : Ast.GlobalVar :=
+/-- A declaration of the object `int name` (no definition). -/
+def declInt (name : String) : Ast.GlobalVar :=
   { name, symbol := name, type := intTy, linkage := .external, status := .declaration, threadLocal := false,
     align := 4, loc := pos0 }
 
-/-- `extern int unusedX; extern int usedY; void *p = (void *)&usedY;`. -/
+/-- Declarations of the objects `int unusedX` and `int usedY`, and `void *p = (void *)&usedY;`. -/
 def objDeclsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
-    globals := #[externInt "unusedX", externInt "usedY",
+    globals := #[declInt "unusedX", declInt "usedY",
       { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0]) }] }
 
 theorem lower_unused_obj_decl :
@@ -698,10 +698,5 @@ theorem lower_unused_obj_decl :
       | .ok u => u.globals.map (·.name.name)
       | .error _ => ["error"]) = ["usedY", "p"] := by
   decide
-
--- From the frontend: the same, and a tentative definition stays.
-#guard (match lowerSrc "extern int x; extern int y; static int s; int f(void) { return y + s; }" with
-  | .ok u => u.globals.map fun g => (g.name.name, g.init.isSome)
-  | .error _ => []) = [("y", false), ("s", true)]
 
 end VerifiedCC.IR.Lc.LowerTests

@@ -699,7 +699,7 @@ def unitRefs (P : Program) : List SymRef :=
 def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
   -- The objects the unit defines, or declares and uses (as `unitRefs`: an
-  -- unused declaration, an `extern` from a header, say, is no symbol of the
+  -- unused declaration, one from a header, say, is no symbol of the
   -- linked program, has no startup block, and is no part of the unit's
   -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
   let globals ← (P.globals.toList.filter fun g =>
