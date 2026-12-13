@@ -194,6 +194,11 @@ inductive LinkError where
   /-- A foreign function our units may call takes more than six integer
   arguments. -/
   | arity (name : Label)
+  /-- One of our units refers to the foreign function `name`, whose
+  definition gives no ABI arity: it would not be an external of the
+  image (`Linked.externs`, `Image.extArity`), so a call of it would reach
+  an opaque foreign address and get stuck (PR 10's fourth review). -/
+  | noArity (name : Label)
   /-- A piece's kind and contents disagree: an instruction outside `.text`,
   or `.bss` holding anything but labels and zero fill. -/
   | content (base : Nat)
@@ -203,6 +208,11 @@ inductive LinkError where
   linked-image check does not compare it with the image (PR 10's first
   review). -/
   | notOpaque (base : Nat)
+  /-- A directive of the piece at `base` uses the relocation modifier `m`
+  on `name` (`name@m`, for instance `call helper@PLT`): milestone 3 has no
+  GOT, PLT or TLS, so `Linked.exe` resolves no modifier (PR 10's third
+  review). -/
+  | modifier (base : Nat) (m : SymModifier) (name : Label)
   deriving DecidableEq, Repr
 
 /-- The linked program the target semantics runs: the placed pieces, in
@@ -262,6 +272,91 @@ def insertBy {α : Type} (key : α → Nat) (x : α) : List α → List α
 def sortBy {α : Type} (key : α → Nat) (l : List α) : List α := l.foldr (insertBy key) []
 
 /-! ## The linked program -/
+
+/-! ## Relocation modifiers
+
+Milestone 3 links statically with no GOT, PLT or TLS, and `Linked.exe`
+resolves no modifier (`LinkModel.modValue` is `none`). Kraken evaluates an
+unresolved `sym@MOD` to an unspecified value (`unresolvedSymbol`), and its
+`Directive.usedLabels` omits such symbols, so `X64.Loaded.labels` does not
+catch them either. Well-formedness therefore rejects every `sym@MOD` in a
+linked program (`LinkError.modifier`; PR 10's third review). The traversal
+mirrors Kraken's `Directive.usedLabels`, collecting `(m, l)` for each
+`ConstExpr.sym m l` instead of the plain labels. -/
+
+/-- The relocation modifiers `(m, l)` (`l@m`) of a constant expression. -/
+def _root_.ConstExpr.symMods : ConstExpr → List (SymModifier × Label)
+  | .label _ => []
+  | .sym m l => [(m, l)]
+  | .int64 _ | .before_current_instruction | .after_current_instruction => []
+  | .add a b | .sub a b => a.symMods ++ b.symMods
+
+def _root_.AddrExpr.symMods (a : AddrExpr) : List (SymModifier × Label) := a.disp.symMods
+
+def _root_.RegOrMem.symMods {w} : RegOrMem w → List (SymModifier × Label)
+  | .reg _ => []
+  | .mem a => a.symMods
+
+def _root_.AvxRegOrMem.symMods {w} : AvxRegOrMem w → List (SymModifier × Label)
+  | .avx _ => []
+  | .mem a => a.symMods
+
+def _root_.Operand.symMods {w} : Operand w → List (SymModifier × Label)
+  | .regOrMem o => o.symMods
+  | .imm c => c.symMods
+
+def _root_.ShiftCountExpr.symMods : ShiftCountExpr → List (SymModifier × Label)
+  | .cl => []
+  | .imm8 c => c.symMods
+
+def _root_.RelRegOrMem.symMods : RelRegOrMem → List (SymModifier × Label)
+  | .rel c => c.symMods
+  | .reg _ => []
+  | .mem a => a.symMods
+
+def _root_.Operation.symMods {w} : Operation w → List (SymModifier × Label)
+  | .mov d o | .add d o | .adc d o | .sub d o | .sbb d o | .and d o | .or d o | .xor d o
+  | .cmp d o | .test d o | .bt d o | .bts d o | .btr d o | .btc d o => d.symMods ++ o.symMods
+  | .movsx d m | .movzx d m => d.symMods ++ m.symMods
+  | .push o => o.symMods
+  | .pop d | .setcc _ d | .inc d | .dec d | .neg d | .not d | .mul d | .imul1 d
+  | .div d | .idiv d | .xchg d _ | .xadd d _ | .cmpxchg d _ => d.symMods
+  | .cmovcc _ _ m | .adcx _ m | .adox _ m | .mulx _ _ m
+  | .tzcnt _ m | .lzcnt _ m | .bsf _ m | .bsr _ m | .popcnt _ m
+  | .shlx _ m _ | .shrx _ m _ | .sarx _ m _ => m.symMods
+  | .rorx _ m i => m.symMods ++ i.symMods
+  | .imul d m o => (d.elim [] RegOrMem.symMods) ++ m.symMods ++ o.symMods
+  | .lea _ a | .prefetch _ a | .cmpxchg16b a => a.symMods
+  | .shl d c | .shr d c | .sar d c | .rol d c | .ror d c | .rcl d c | .rcr d c
+  | .shld d _ c | .shrd d _ c => d.symMods ++ c.symMods
+  | .jcc _ _ | .jrcxz _ => []
+  | .jmp t _ | .call t _ => t.symMods
+  | .cbw | .cwd | .leave | .movs _ | .stos _ | .bswap _ | .cld | .std | .ret | .ud2 | .hlt
+  | .endbr64 | .nop _ | .nopalign _ _ | .mfence => []
+
+def _root_.AvxOperation.symMods {w} : AvxOperation w → List (SymModifier × Label)
+  | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .vmovdqa d m | .subps d m | .addps d m | .movdqu d m
+  | .movdqa d m | .paddd d m | .pshufb d m | .vmovdqu d m | .sha256rnds2 d m | .sha256msg1 d m
+  | .sha256msg2 d m | .vmovdqu32 d m | .vmovdqa32 d m | .movapd d m | .movss d m | .movsd d m =>
+    d.symMods ++ m.symMods
+  | .pshufd d m i | .palignr d m i | .pblendw d m i | .vprord d m i | .vpsrld d m i =>
+    d.symMods ++ m.symMods ++ i.symMods
+  | .vpaddd d m₁ m₂ | .vpshufb d m₁ m₂ | .vpermi2q d m₁ m₂ | .vpermi2d d m₁ m₂ =>
+    d.symMods ++ m₁.symMods ++ m₂.symMods
+  | .vpternlogd d m₁ m₂ i | .vshufps d m₁ m₂ i | .vinserti64x4 d m₁ m₂ i =>
+    d.symMods ++ m₁.symMods ++ m₂.symMods ++ i.symMods
+  | .vmovIn _ _ m | .movIn _ _ m => m.symMods
+  | .vmovOut _ d _ | .movOut _ d _ => d.symMods
+  | .vmovq _ _ | .movq _ _ | .vzeroupper => []
+
+def _root_.Instr.symMods : Instr → List (SymModifier × Label)
+  | .regular _ _ op _ => op.symMods
+  | .avx _ _ op => op.symMods
+
+def _root_.Directive.symMods : Directive → List (SymModifier × Label)
+  | .instr i => i.symMods
+  | .word _ e => e.symMods
+  | .label _ | .byteArray _ => []
 
 namespace Linked
 
@@ -396,8 +491,9 @@ twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no
 instruction, so control enters foreign code only at an intercepted label,
 and every other foreign address fails `X64.Fetch`; PR 10's first review),
-and every foreign function our units may call takes at most six integer
-arguments. -/
+every foreign function our units may call takes at most six integer
+arguments, and no directive uses a relocation modifier (`sym@MOD`: no GOT,
+PLT or TLS, and `Linked.exe` resolves none; PR 10's third review). -/
 def wfErrors : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>
     if p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none else some (LinkError.layout q.base)
@@ -420,7 +516,9 @@ def wfErrors : List LinkError :=
       | _ => false
     if !p.foreign || ok then none else some (LinkError.notOpaque p.base)
   let arity := L.externs.filterMap fun (g, n) => if n ≤ 6 then none else some (LinkError.arity g)
-  order ++ high ++ dups ++ content ++ opq ++ arity
+  let mods := L.pieces.flatMap fun p =>
+    p.dirs.flatMap fun d => (Directive.symMods d.directive).map fun (m, l) => LinkError.modifier p.base m l
+  order ++ high ++ dups ++ content ++ opq ++ arity ++ mods
 
 /-- The loader's stack: the guard `[guardLo, stackLo)` and the stack
 `[stackLo, top)`. -/
@@ -452,7 +550,9 @@ end Linked
 symbols (`winner`), erase preempted definitions, place the pieces in
 address order, and take as the boundary the foreign functions with an
 arity (the externals) and our units' functions (the exported ones) that
-won resolution; `envRet` is a label of a foreign `.text` piece. Fails with
+won resolution; `envRet` is a label of a foreign `.text` piece; every
+foreign function our units refer to has an arity (`LinkError.noArity`:
+otherwise it is no external, and a call of it gets stuck). Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -472,7 +572,12 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       symbols := wins.map (·.2) }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
-  let errs := multi ++ undef ++ notLabel ++ L.wfErrors ++ env
+  let noArity := ((cs.filter (!·.foreign)).flatMap Component.refs).eraseDups.filterMap fun l =>
+    match winner cs l with
+    | some (i, d) =>
+      if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
+    | none => none
+  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env
   if errs.isEmpty then .ok L else .error errs
 
 /-! ## The loader assumption for a linked program -/

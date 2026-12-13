@@ -21,7 +21,8 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
-  (`Step.envIdle`);
+  (`Step.envIdle`), `lc_idle_forbidden_envBad` (`Step.envIdleBad`);
+* the environment's calls: `lc_callIn_by_address` (`CallInTarget`);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
 * well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
   `lc_ok_accepts` (`Stmt.check`, `Func.check`).
@@ -167,9 +168,9 @@ from a non-`void` one (C11 6.9.1p12, the C semantics' `nullStop`); the
 call is defined, and so is discarding its result in a caller (only a use
 of the value is undefined). -/
 theorem lc_fall_off_void (E : EnvSpec) (m : Mem) (k : Cont) (a : Act) :
-    Step [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
-    Step [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
-    Step [] E (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
+    Step [] E [] (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
   ⟨.skipStop, .skipStop, .retInternal (by simp [Val.Indet])⟩
 
 /-! ### Symbols: two units, each with an external `x` and its own static `s` -/
@@ -219,17 +220,47 @@ theorem lc_ok_accepts :
 /-! ### The environment's silent step -/
 
 /-- An environment whose contracts allow no silent divergence. -/
-def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ => False } }
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
 
 /-- During an external call, the environment computes silently only if
 the call's contract allows it (`C.Contract.diverge`, as the C
 semantics' `envIdle`). -/
 theorem lc_idle_needs_contract (m : Mem) (a : Act) :
-    ¬ Step [] noIdle (.wait [.pending "f" [] [] none none .stop a] m) none
+    ¬ Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) ∧
-    Step [] EnvSpec.any (.wait [.pending "f" [] [] none none .stop a] m) none
+    Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) :=
   ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+
+/-! ### The environment's operations during a call, and the trace -/
+
+/-- An environment whose contracts allow no response. -/
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+
+/-- During an external call, the environment makes operations and keeps
+control, the call still pending, only if the call's contract allows it
+(`C.Step.envStep`; otherwise the step is a violation, `envBad`); the
+operations are recorded in the call's history. -/
+theorem lc_envStep_needs_contract (m : Mem) (a : Act) :
+    ¬ Step [] noResp [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
+      (.wait [.pending "f" [] [.envStep []] none none .stop a] m) ∧
+    Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
+      (.wait [.pending "f" [] [.envStep []] none none .stop a] m) :=
+  ⟨fun h => by cases h with | envStep h _ => exact h, .envStep trivial .nil⟩
+
+/-- An environment whose contracts allow a response only as the first
+event of the execution. -/
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun log _ _ _ => log = [] } }
+
+/-- The contracts see the trace of the whole execution (`C.Contract.allowed`
+takes it): an external call may return when nothing has happened, not
+after an earlier event. -/
+theorem lc_contract_sees_log (m : Mem) (a : Act) :
+    Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
+      (.stmt .skip .stop a [] m) ∧
+    ¬ Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
+      (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
+  ⟨.extRet rfl .nil .void, fun h => by cases h with | extRet h _ _ => cases h⟩
 
 /-! ### Pointer-to-integer conversion -/
 
@@ -243,7 +274,7 @@ def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
 
-theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a + 4 < 2 ^ 64) :
+theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a + 4 ≤ Mem.addrBound) :
     Mem.Consistent (memObj none) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [memObj] at hc⟩
   · by_cases h : b = 0
@@ -287,5 +318,36 @@ theorem lc_ptrToInt_placed :
       cases hr with
       | known hb' _ ha => simp [memObj, obj] at hb'; subst hb'; simp at ha; subst ha; decide
       | fresh hb' _ ha => simp [memObj, obj] at hb'; subst hb'; simp at ha
+
+/-! ### After the C semantics' fourth review -/
+
+/-- Silent divergence the call's contract forbids is the environment's
+contract violation (`C.Step.envIdleBad`), not a step `Lc` lacks. -/
+theorem lc_idle_forbidden_envBad (m : Mem) (a : Act) :
+    Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong ∧
+    ¬ Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) none .envWrong :=
+  ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
+
+/-- A function `f` with no parameters that returns. -/
+def fnF : Func := { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], body := .ret none }
+
+def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], globals := [], decls := [], funcs := [fnF] }
+
+/-- `f`'s function block, shared, revealed at address 100. -/
+def blkF : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
+    born := 0, died := none, shared := true, kind := .function (some 0) "f" }
+
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1 }
+
+/-- The environment calls a function by its address (`C.CallInTarget`):
+a call-in at 100 runs `f`, one at 200 runs nothing. -/
+theorem lc_callIn_by_address :
+    CallInTarget [unitF] memF 100 0 fnF ∧ ¬ ∃ u fn, CallInTarget [unitF] memF 200 u fn := by
+  refine ⟨⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+  rintro ⟨u, fn, b, blk, f, hb, -, -, ha, -⟩
+  by_cases h : b = 0
+  · subst h; simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkF] at ha
+  · simp [memF, h] at hb
 
 end VerifiedCC.IR.Lc.SemTests

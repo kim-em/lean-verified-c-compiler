@@ -51,7 +51,9 @@ closure, independently of Lean's `collectAxioms`.
      `leanchecker-paranoid` (about 40 s);
 3. self-tests on a probe module: each kernel accepts a good theorem
    (`12345678901 + 1 = 12345678902 := rfl`) and rejects the same export
-   with the statement's literal changed to `12345678903`; nanoda rejects a
+   with the statement's literal changed to `12345678903` (with `--paranoid`
+   the paranoid checker too, so the nightly run shows that it rejects a
+   bad export; PR 10's third review); nanoda rejects a
    theorem proved by a declared axiom, and the script notices a theorem
    missing from the export.
 
@@ -92,10 +94,24 @@ identical to the conclusion, say) changes it (PR 10, second review).
 Other theorems are not followed or listed: by proof irrelevance no proof changes
 what a statement means, so the list is stable under proof refactoring.
 Each constant is listed as `NAME KIND FINGERPRINT MODULE`, sorted by name.
-The fingerprint is Lean's structural hash of the type and body (plus the
-universe parameters, and for inductives the constructor list and arity),
-so a changed definition body is a change even when the names stay the
-same. Binder names and metadata do not contribute. Proofs inside
+The fingerprint is the SHA-256 digest (64 hex digits; SHA-256 written in
+Lean in `scripts/StatementDeps.lean`, checked against the FIPS 180-2
+examples by `--selftest`, which the script runs) of a canonical structural
+encoding of the constant: its kind, universe parameters, type and body,
+and for inductives and constructors their mutual block, constructor list
+and arities. Expressions are encoded with constants by name and universe
+levels, binder types and binder info, de Bruijn indices, literals in full
+and projections, in post-order with references to equal subterms already
+encoded, so the encoding is linear in the size of the term's DAG and a
+decoder could rebuild the term from it. A changed definition body is
+therefore a change even when the names stay the same. Until PR 10's third
+review the fingerprint was Lean's `hash Expr`, a cached 32-bit hash: on
+the pinned toolchain the definitions `116525` and `190205` (with theorems
+`probeK = 116525` and `probeK = 190205`) gave byte-for-byte identical
+listings; the self-test now checks that they differ. Binder names and
+metadata are not encoded (sharing is decided by `Expr.equal`, which does
+compare binder names, so a renamed binder may change a fingerprint: a
+false alarm, on the safe side). Proofs inside
 definition bodies (termination arguments, subtype witnesses) do, so such a
 change is reported too: a false alarm, on the safe side.
 
@@ -136,12 +152,17 @@ printing the changed lines and the reason a change needs human review
 (PLAN.md, *Ground rules*, "Changes that wait for the human"): update the
 documentation of the trusted base to match, run
 `scripts/statement-deps.sh --update`, commit the golden files with the
-change, and label the PR `needs-human-review`. A toolchain or Kraken bump
+change, and label the PR `needs-human-review`. `--update` writes each
+golden file at its exact path and fails if that path is a directory (PR
+10's third review: `cp` into it used to succeed) or a symlink, or if the
+golden directory itself is a symlink (PR 10's fourth review: `cp -T`
+followed the link and wrote outside the golden directory). A toolchain or Kraken bump
 that changes a definition in the closure fails the check too, which is
 intended: the reviewer sees exactly which trusted definitions changed.
 The self-test runs the listing on probe modules and checks that a changed
-semantic definition, a new dependency and an added hypothesis over the
-same constants are reported, that a changed
+semantic definition, a new dependency, an added hypothesis over the
+same constants, a changed literal whose 32-bit hash collides and a
+changed binder info are reported, that a changed
 proof and a changed elided body are not, and that an elided constant used
 by a listed definition is refused.
 

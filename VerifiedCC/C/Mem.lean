@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.Mem
+import LeanCFrontend.Ast.Types
 
 /-!
 # The memory model of the C semantics
@@ -112,17 +113,21 @@ def intOfBytes (signed : Bool) (bs : List (BitVec 8)) : Int :=
   if signed then (BitVec.ofNat (8 * bs.length) (natOfBytes bs)).toInt else natOfBytes bs
 
 /-- Memory chunks: an integer of `size` bytes (1, 2, 4 or 8), signed or
-not; `_Bool`; a pointer (8 bytes). -/
+not; `_Bool`; a pointer to an object type or `void` (8 bytes); a pointer
+to a function type (8 bytes). The two pointer chunks differ only in how
+bytes that are not one pointer's fragments are read (`Decode.ptrInts`,
+`Decode.fnInts`): as the address of an object, or of a function. -/
 inductive Chunk where
   | int (size : Nat) (signed : Bool)
   | bool
   | ptr
+  | fnPtr
   deriving DecidableEq, Repr
 
 def Chunk.size : Chunk → Nat
   | .int n _ => n
   | .bool => 1
-  | .ptr => 8
+  | .ptr | .fnPtr => 8
 
 /-- A character-sized chunk: reading an indeterminate byte through it
 yields an indeterminate value rather than a partly indeterminate one. -/
@@ -160,6 +165,12 @@ structure Mem where
   ambChoice : Nat → Option Bool := fun _ => none
   ambNext : Nat := 0
   constraints : List PlaceCon := []
+  /-- The definition of each external function, once a call has fixed
+  it: its type and whether it is old-style (`ExtCallOK`). The
+  environment's definitions do not change during an execution (C11
+  6.5.2.2p6, p9 are about the one definition of the function), so every
+  later call is checked against the same one. -/
+  extDefs : String → Option (LeanCFrontend.Ast.FunType × Bool) := fun _ => none
 
 namespace Mem
 
@@ -240,24 +251,36 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
   | .addr a => a.toNat
   | .amb _ b₂ _ => pl b₂
 
+/-- The bound of the address space every block lies in: the lower
+canonical half `[0, 2 ^ 47)` of x86-64, which is the only memory a loaded
+image maps (`Target.X64.Canonical`). A placement beyond it is no
+placement of any execution, so it cannot make a conversion undefined
+(`RedUB.ptrToIntRange`: `(long)&x` is defined for every object `x`, as
+`2 ^ 47 ≤ 2 ^ 63 - 1`). One past the end of a block is at most the
+bound. -/
+def addrBound : Nat := 2 ^ 47
+
 /-- `pl` is a placement of all the blocks of `m` consistent with
 everything observed: each block at a nonzero multiple of its own
-alignment, not wrapping, at its revealed address if it has one; blocks
-whose lifetimes overlap disjoint; every recorded comparison with its
-outcome. (The spike's `Consistent`, with per-block alignment.) -/
+alignment, below the bound of the address space (`addrBound`, one past
+its end included), at its revealed address if it has one; blocks whose
+lifetimes overlap disjoint; every recorded comparison with its outcome.
+(The spike's `Consistent`, with per-block alignment and the target's
+address space.) -/
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
-  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ pl b + blk.size < 2 ^ 64 ∧
+  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ pl b + blk.size ≤ addrBound ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
   (∀ b b' blk blk', b ≠ b' → m.blocks b = some blk → m.blocks b' = some blk' →
     lifetimesOverlap blk blk' → lifetimesOverlap blk' blk →
     pl b + blk.size ≤ pl b' ∨ pl b' + blk'.size ≤ pl b) ∧
   ∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq
 
-/-- A valid address for block `b`: a nonzero multiple of its alignment, no
-wrap, disjoint from every revealed block whose lifetime overlaps, and its
-address in some consistent placement. -/
+/-- A valid address for block `b`: a nonzero multiple of its alignment,
+below the bound of the address space (`addrBound`), disjoint from every
+revealed block whose lifetime overlaps, and its address in some
+consistent placement. -/
 def ValidAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
-  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size < 2 ^ 64 ∧
+  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧
   (∀ b' blk' a', b' ≠ b → m.blocks b' = some blk' → blk'.addr = some a' →
     lifetimesOverlap blk blk' → a + blk.size ≤ a' ∨ a' + blk'.size ≤ a) ∧
   ∃ pl, Consistent m pl ∧ pl b = a
@@ -267,6 +290,16 @@ inductive Reveal (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | known {blk a} : m.blocks b = some blk → blk.alive → blk.addr = some a → Reveal m b m a
   | fresh {blk a} : m.blocks b = some blk → blk.alive → blk.addr = none →
       ValidAddr m b blk a → Reveal m b (m.update b { blk with addr := some a }) a
+
+/-- `m'` is `m` with the addresses of some more live blocks revealed, each
+at an address valid for it (`Reveal.fresh`): a refinement of the
+placement, fixing part of a placement consistent with `m` in advance.
+The implementation chooses the placement (TS 6010, PNVI-ae-udi), so what
+a step would do in `m'` is what it may do in `m` in the executions with
+that placement (`RedUB.placed`). -/
+inductive RevealMore : Mem → Mem → Prop
+  | refl {m} : RevealMore m m
+  | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealMore m₁ m₂ → RevealMore m m₂
 
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
@@ -498,16 +531,27 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   /-- Any indeterminate byte makes the value indeterminate: a byte-sized
   read yields `undef`, a wider read the partly indeterminate value of its
   bytes read as integers. -/
-  | indet {c bs m'} : c ≠ .ptr → ExposeFrags m bs m' → intBytes m' bs = none →
+  | indet {c bs m'} : c ≠ .ptr → c ≠ .fnPtr → ExposeFrags m bs m' → intBytes m' bs = none →
       Decode m c bs m' (if c.isByte then .undef else .mixed (bs.map m'.intAByte))
   | ptrIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →
       Decode m .ptr bs m' (.mixed (bs.map m'.intAByte))
+  /-- A function pointer copied whole keeps its provenance. -/
+  | fnWhole {bs p} : wholePtr bs = some p → Decode m .fnPtr bs m (.ptr p)
+  /-- Other bytes read as a pointer to a function type (integer bytes the
+  environment wrote, say): the function exposed at the address they
+  spell, as for an integer-to-pointer conversion to a function pointer
+  type (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store
+  a callback the units then call. -/
+  | fnInts {bs m' ints p} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = some ints →
+      IntToFunPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .fnPtr bs m' (.ptr p)
+  | fnIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →
+      Decode m .fnPtr bs m' (.mixed (bs.map m'.intAByte))
 
 /-- Encode a value stored as `chunk`. -/
 def encode : Chunk → Val → Option (List AByte)
   | .int n _, .int v => some ((bytesOfInt n v).map .int)
   | .bool, .int v => some ((bytesOfInt 1 v).map .int)
-  | .ptr, .ptr p => some ((List.range 8).map (fun i => (.frag p i : AByte)))
+  | .ptr, .ptr p | .fnPtr, .ptr p => some ((List.range 8).map (fun i => (.frag p i : AByte)))
   | c, .undef => some (List.replicate c.size .undef)
   | c, .mixed bs => if bs.length = c.size then some bs else none
   | _, _ => none
@@ -523,6 +567,14 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 inductive Store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
   | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable →
       encode c v = some bs → Store m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
+
+/-- The initialisation of (a scalar subobject of) an object with its
+initial value (C11 6.7.9, 6.9.1p10): a store, also into an object
+defined with a `const`-qualified type, which only a later modification
+may not change (6.7.3p6). -/
+inductive Initialise (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
+  | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk →
+      encode c v = some bs → Initialise m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- The truth value of a pointer: whether it compares unequal to a null
 pointer (C11 6.8.4.1p2, 6.8.5p4, 6.3.2.3p3); the spike's

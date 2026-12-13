@@ -13,9 +13,9 @@ semantics, so it needs to know what code each construct lowers to.
 (`rvalue X e`) from fresh temporary `n` emits `code` and returns `r`,
 with `n'` the next fresh temporary; `LowL` is the same for designators
 (`lvalue`), `LowArgs` for argument lists. The constructors follow
-`rvalueNode` and `lvalueNode` case by case. The inversion theorem,
-that every successful lowering is described by them, is still to be
-proved.
+`rvalueNode` and `lvalueNode` case by case; `CodeInv.lean` proves that
+every successful lowering is described by them (`rvalue_inv`,
+`lvalue_inv`, `list_inv`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -62,6 +62,12 @@ inductive PtrAddR (p : Expr .ptr) (scale : Nat) : AExpr → Bool → Nat → Lis
 inductive OffR (base : Expr .ptr) : Nat → Nat → List St → Expr .ptr → Nat → Prop
   | zero {n} : OffR base 0 n [] base n
   | pos {off n} : off ≠ 0 → OffR base off n [.instr (.ptrAdd ⟨n⟩ base (constOf .b64 true off) 1)] (.temp ⟨n⟩) (n + 1)
+
+/-- The function a callee designates by name, as `rvalueNode` lowers it
+to a direct call. -/
+def directOf : Ast.Expr → Option String
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => some f
+  | _ => none
 
 mutual
 /-- `rvalue X e`, from fresh temporary `n`: emits `code`, returns `r`,
@@ -153,15 +159,15 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
   | assign {lv rv ty c l n cl a n₁ t cr v n₂ al} : LowL X lv n cl a n₁ → styOf? X.T lv.ty.ty = some t →
       LowR X rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
       LowR X (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
-  | compound {op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al r} :
+  | compound {op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er} :
       LowL X lv n cl a n₁ → LowR X rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty = some (.int wl sl) →
       styOf? X.T ct.ty = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →
-      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr r →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
       LowR X (.mk (.compoundAssign op k lv rv ct tc fc) ty c l) n
         (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
-          .instr (.set (⟨n₂ + 2⟩ : Temp r.1) r.2),
-          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (match r with | ⟨.int _ _, _⟩ => .conv (.temp ⟨n₂ + 2⟩) | _ => .temp ⟨n₂ + 3⟩)),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)])
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {lv i sz sub ty c l n cl a n₁ ci vi n₂ al cx x n₃} :
@@ -188,12 +194,25 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
-  /-- A direct call of the named function `f`. -/
-  | callDirect {f fty₀ c₀ l₀ cf lf args fty ty c l n ln cargs vs n₁ sig} :
-      C.declLinkage X.P f = some ln → LowArgs X args.toList n cargs vs n₁ → sigOf? X.T fty = some sig →
-      LowR X (.mk (.call (.mk (.conv .functionDecay (.mk (.var (.global f)) fty₀ c₀ l₀)) cf lf l₀) args fty) ty c l) n
-        (cargs ++ [.instr (.call (sig.ret.map fun t => ⟨t, ⟨n₁⟩⟩) (.direct (refOf f ln)) sig vs)])
-        (sig.ret.map fun t => ⟨t, .temp ⟨n₁⟩⟩) (if sig.ret.isSome then n₁ + 1 else n₁)
+  /-- A call of a function with no result. -/
+  | callVoid {fn args fty ty c l n cc callee n₁ ca vs n₂ sig} :
+      CalleeR X fn n cc callee n₁ → LowArgs X args.toList n₁ ca vs n₂ → sigOf? X.T fty = some sig →
+      sig.ret = none →
+      LowR X (.mk (.call fn args fty) ty c l) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
+  /-- A call of a function with a result of type `t`. -/
+  | callVal {fn args fty ty c l n cc callee n₁ ca vs n₂ sig t} :
+      CalleeR X fn n cc callee n₁ → LowArgs X args.toList n₁ ca vs n₂ → sigOf? X.T fty = some sig →
+      sig.ret = some t →
+      LowR X (.mk (.call fn args fty) ty c l) n
+        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+
+/-- The callee of a call: a named function directly, any other function
+pointer indirectly. -/
+inductive CalleeR (X : ECtx) : Ast.Expr → Nat → List St → Callee → Nat → Prop
+  | direct {fn f n ln} : directOf fn = some f → C.declLinkage X.P f = some ln →
+      CalleeR X fn n [] (.direct (refOf f ln)) n
+  | indirect {fn n code p n₁} : directOf fn = none → LowR X fn n code (some ⟨.ptr, p⟩) n₁ →
+      CalleeR X fn n code (.indirect p) n₁
 
 /-- `lvalue X e`. -/
 inductive LowL (X : ECtx) : Ast.Expr → Nat → List St → Expr .ptr → Nat → Prop

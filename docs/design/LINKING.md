@@ -58,7 +58,10 @@ from the trace. So a linked program is again one `Image`:
   was vacuous for them; `fixture_loaded` now proves it for the test
   fixture);
 * its externals are the foreign functions with an arity (from their
-  contracts) that won resolution; its exported functions are our units'
+  contracts) that won resolution, and every foreign function one of our
+  units refers to must have one (`LinkError.noArity`, PR 10's fourth
+  review: without it the function is no external, so a call of it from
+  our code would reach an opaque foreign address and get stuck); its exported functions are our units'
   functions that won; `envRet` is a label of a foreign `.text` piece (the
   startup code's return site).
 
@@ -225,7 +228,11 @@ What the check does not do yet, and where it goes:
 ## Hooks for later milestones
 
 * GOT, PLT: `Linked.model.got`/`plt` are `none`; `Linked.exe` resolves no
-  modifier (`resolve? = none`); later `exe` uses
+  modifier (`resolve? = none`), and `Linked.wfErrors` rejects every
+  `sym@MOD` in a linked program (`LinkError.modifier`, collected by
+  `Directive.symMods`; PR 10's third review, tests `plt_call_rejected`
+  and `tpoff_word_rejected`), so `LinkLoaded` enforces the no-modifier
+  invariant rather than relying on the byte check; later `exe` uses
   `withResolver model.resolver`, and the checker accepts the GOT kinds
   and checks the GOT's contents (`GotFilled`) as data.
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,
