@@ -245,8 +245,9 @@ review).
 
 `File.toRawImage` is the loader's view, which is what the check must see:
 
-* static and non-PIC only: no `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`,
-  dynamic symbol table, TLS section or symbol, or `STT_GNU_IFUNC`;
+* non-PIC only (`ET_EXEC`): static, or dynamically linked with eager
+  binding (*Dynamically linked executables* below); no `PT_TLS`, TLS
+  section or symbol, or `STT_GNU_IFUNC`;
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
   x86-64, so 73 entries of 56 bytes); with 74 it refuses the file
@@ -460,7 +461,7 @@ is checked:
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
 | part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link in `Driver/Main.lean`; inactive until the verified backend produces `CompiledUnit`s (no units today) |
-| executable or shared object | static executables only; shared objects and PIE come with milestone 6 (*Hooks*) |
+| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); shared objects and PIE come with milestone 6 (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
@@ -590,6 +591,23 @@ expectEq`), as the kernel does not reduce the string functions; the
 mutation blocks of `Target/Elf.lean`, `ImageCheck.lean` and
 `Disasm.lean` (docs/design/MUTATIONS.md) are killed by them.
 
+Lane D adds (*Dynamically linked executables*): passing, the `dynMain`
+unit (`main` calls `labs` and reads `environ`) linked by gcc against
+`libc.so.6` with `-no-pie -z now`, also with IBT PLT entries
+(`-z ibtplt`), and `demo`/`aux`/`helper.c` likewise (both run), and the
+loader's view of a minimal `-z now` executable; rejected, lazy binding
+(gcc's default here, and `DT_FLAGS`/`DT_FLAGS_1` cleared), a PIE, a
+corrupted `.plt` or `.plt.sec` byte, a corrupted GOT byte, the
+`R_X86_64_JUMP_SLOT` moved off its slot, a corrupted byte of our call of
+`labs`, another interpreter, `main` exported (`-E`), a dynamic relocation
+retargeted at our `counter`, and `PT_GNU_RELRO` grown over our `.data`.
+`Target/ElfTests.lean` checks the reader's dynamic parts on a hand-built
+parsed file (`dynF`: `dyn_ok`, `dyn_lazy`, `dyn_interp`, `dyn_tables`,
+`dyn_relocs`, `plt_symbols`, `plt_got`, `dyn_meta`) and
+`ImageCheck.dynamicProblems` against the linking fixture
+(`dyn_problems`); `Target/OpenTests.lean` `fixture_libc_ret` the
+environment's return addresses outside the image.
+
 ### Weak ties (a restriction)
 
 `checkFile_nil` describes the link `fc :: ours` (the image's foreign part
@@ -619,13 +637,99 @@ is refused; after, it passes.
   `objdump` may lose synchronisation after them (it then reports no
   instruction at our next one, which fails the check, not passes it).
 * **The startup code of the C library**: with glibc's `crt1.o` the
-  environment's return site has no symbol, and a static glibc has
-  `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the reader
-  refuses; the tests use their own startup file. The C library's linking
-  comes with its foreign-component contracts.
+  environment's return site has no symbol (the checker then takes the
+  startup symbol as the environment's return label, which the open
+  semantics does not use; *Dynamically linked executables*); a static
+  glibc has `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the
+  reader refuses. Linking against the shared `libc.so.6` with `-no-pie
+  -z now` is covered.
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
   come with the GOT and TLS.
+
+## Dynamically linked executables (lane D)
+
+A non-PIE executable linked against the shared C library (`gcc -no-pie
+-Wl,-z,now,--emit-relocs`, `Driver.CheckImage.dynLinkFlags`) is checked
+like a static one. Measured on this host (gcc 11.5, ld 2.41, glibc 2.34):
+such a link has `PT_PHDR`, `PT_INTERP` (`/lib64/ld-linux-x86-64.so.2`),
+`PT_DYNAMIC` and `PT_GNU_RELRO` besides the loadable segments; read-only
+dynamic-linking metadata before `.text` (`.interp`, `.gnu.hash`,
+`.dynsym`, `.dynstr`, `.gnu.version`, `.gnu.version_r`, `.rela.dyn`,
+`.rela.plt`); `.init`, `.plt` (and `.plt.sec` with `-z ibtplt`), `.text`,
+`.fini` in the code; `.dynamic` and `.got` (with `-z now` the PLT's slots
+are in `.got`, inside RELRO) before `.data`. The dynamic relocations are
+`R_X86_64_GLOB_DAT` (only `crt1.o`'s, for `__libc_start_main` and the
+weak `__gmon_start__`/`_ITM_*`), one `R_X86_64_JUMP_SLOT` per function of
+a shared library our code calls, and `R_X86_64_COPY` for each object of
+a shared library our non-PIC code reads (`environ` is copied as
+`__environ`, and defined in `.dynsym` under its three names).
+
+The model:
+
+* **the PLT entries are the shared libraries' functions**
+  (`Elf.File.pltSymbols`): an entry of `.plt` or `.plt.sec` that is `jmp
+  *G(%rip)` (after an `endbr64` and/or a `bnd` prefix) through the field
+  `G` of a `R_X86_64_JUMP_SLOT` relocation against the undefined function
+  `f` is `f`'s address. Our call of `f` is resolved by `ld` to the entry
+  (`call f`, `R_X86_64_PLT32` or `_PC32`, no `@PLT` modifier), and the
+  boundary intercepts it there as a call of `f` (`extCall`), with `f`'s
+  contract (`--foreign`). As a consistency check, `G` holds what `ld`
+  writes there, the entry's lazy stub (`push $i` of the relocation's
+  index), though eager binding overwrites it: so a corrupted PLT byte, a
+  corrupted GOT byte, and a relocation moved off its slot are each
+  rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
+  `plt_got`);
+* **the shared libraries' objects are the executable's copies**
+  (`dynDefSymbols`): the dynamic symbols the executable defines (the
+  `R_X86_64_COPY` targets, under each name) are image symbols, so our
+  `environ` is the copy; the symbol table's versioned names of them
+  (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
+* **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as
+  any foreign data; **`.interp`, the hash and version tables, `.dynsym`,
+  `.dynstr` and the dynamic relocation tables** are loader metadata, like
+  the notes, not part of the program (`dynMeta`): they lie before `.text`,
+  where the model has no section kind;
+* **the dynamic loader is trusted** (docs/TRUST.md, *The dynamic
+  loader*): before control reaches `e_entry` it resolves every relocation
+  to the named symbol's definition. The reader checks that the file asks
+  for no more (`Elf.File.dynamicErrors`): the psABI's interpreter; the
+  dynamic section at `PT_DYNAMIC`; known tags only, the ones it reads
+  once each; eager binding (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`;
+  lazy binding is refused); `DT_SYMTAB`, `DT_STRTAB`, `DT_RELA` and
+  `DT_JMPREL` exactly the sections it reads; no text relocations; the
+  dynamic relocations of the kinds above, their fields inside writable
+  sections that are not executable;
+* **what the loader may not touch** (`ImageCheck.dynamicProblems`): no
+  dynamic relocation's field meets our pieces (our bytes are the file's
+  once loaded: a function pointer to a library function in our data,
+  which needs a run-time `R_X86_64_64`, is refused); no dynamic symbol the
+  executable defines lies in our pieces (a shared library binding to a
+  definition of ours, say our `malloc` called by `libc.so.6` before
+  `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
+  which the loader makes read-only after relocation and the model maps
+  writable, meets none of our pieces nor any object symbol's extent (a
+  store there is to no object of the source).
+
+**The environment's return address.** In a dynamic link `main` is called
+by `__libc_start_call_main` in `libc.so.6` (measured: its return address
+is in `/lib64/libc.so.6`, outside the image, at no symbol). The open
+semantics takes the environment's return addresses in the image's
+foreign code *or* outside the image (`Open.EnvCode`, part of
+`Open.ForeignRet`), so the real run, and every callback from a shared
+library, is a behaviour of the model. The single `envRet` label of
+`Link.link` and `X64.Loaded` is not used by `Open.lts`; the checker
+takes `__vcc_env_ret` if the image defines it, else the startup symbol
+(`_start`, `Driver.CheckImage.envRetFor`), which satisfies `X64.Boundary`
+(a foreign code label, no external's or export's address).
+
+**Restrictions**: eager binding only; no PIE; a shared library's
+function our units call needs a PLT entry in `.plt`/`.plt.sec` (a
+`.plt.got` entry, which `ld` makes when foreign code also takes the
+function's GOT slot, gives no address); no function pointer to a shared
+library's function in our data; no definition of ours exported to the
+shared libraries; the hash tables (`.gnu.hash`) are trusted to be what
+`ld` writes (the loader finds the executable's copies through them).
 
 ## Hooks for later milestones
 
@@ -640,6 +744,13 @@ is refused; after, it passes.
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,
   and the image gets a TLS block per thread.
 * PIE and shared objects: `pre` from `CodeModel.indirectName`,
-  interposition (`LinkModel.interpose`), dynamic relocations, RELRO
-  (read-only after relocation).
+  interposition (`LinkModel.interpose`), dynamic relocations of our
+  pieces (`R_X86_64_RELATIVE`), RELRO (read-only after relocation). PIE
+  is a milestone-6 item (lane D measured it: not cheap): our units use
+  absolute relocations (`demo`'s `.long buf` is an `R_X86_64_32`, which
+  `ld` refuses in a PIE), and a PIE is loaded at a random bias `b`,
+  while the Kraken model is at the link addresses, so the statements
+  need either a bias parameter or a proof that `check` and `Linked` are
+  invariant under translation. Lazy binding (the PLT's lazy stubs and
+  the loader's resolver) is not covered either; `-z now` is required.
 * Common symbols (`.comm`) and undefined weak references.

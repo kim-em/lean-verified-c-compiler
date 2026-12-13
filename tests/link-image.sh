@@ -259,8 +259,59 @@ reject "a piece placed off its alignment" "ImageError.misaligned" check "$out/mi
 if "$cc" --check-image="$out/aligned-c" --c-unit="$src/aligned-data.c" 2>"$out/err" && { "$out/aligned-c"; [ $? -eq 7 ]; }; then
   pass "a compiled 4-aligned .data after a foreign byte: placed aligned, passes (and runs)"
 else fail "the compiled aligned-data.c after odd.s must pass and exit 7: $(head -3 "$out/err")"; fi
-printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
-reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
+# Lane D: dynamically linked executables (docs/design/LINKING.md,
+# *Dynamically linked executables*). Lazy binding is refused; with -z now
+# a gcc link against libc.so.6 passes, with the PLT entries as the
+# library's functions and the library's objects copied into the image.
+printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie "$out/dyn.c" -o "$out/dyn" \
+  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie "$out/dyn.c" -o "$out/dyn-pie" \
+  || fail "link the dynamically linked minimal executables"
+reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
+reject "a PIE" "e_type (ET_EXEC = 2)" "$cc" --check-image="$out/dyn-pie" --loader-only
+if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
+else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
+"$cc" --emit-unit=dynMain -o "$out/dynMain.s" && as "$out/dynMain.s" -o "$out/dynMain.o" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/dynMain.o" -o "$out/dynm" \
+  && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \
+  && gcc -no-pie -Wl,--emit-relocs "$out/dynMain.o" -o "$out/dynm-lazy" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs,-E "$out/dynMain.o" -o "$out/dynm-export" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
+  || fail "link the dynamically linked units"
+checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
+# Ends by exiting, not by a signal (dynMain's status is a byte of a pointer).
+runs() { python3 -I -c 'import subprocess, sys; sys.exit(subprocess.run([sys.argv[1]]).returncode < 0)' "$1"; }
+if checkd "$out/dynm" 2>"$out/err" && runs "$out/dynm"; then
+  pass "a unit calling libc.so.6's labs and reading its environ (gcc -no-pie -z now) passes (and runs)"
+else fail "the dynamically linked dynMain must pass and run: $(head -5 "$out/err")"; fi
+if checkd "$out/dynm-ibt" 2>"$out/err"; then pass "the same with IBT PLT entries (.plt.sec) passes"
+else fail "the dynamically linked dynMain with -z ibtplt must pass: $(head -5 "$out/err")"; fi
+if "$cc" --check-image="$out/dyndemo" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" && runs "$out/dyndemo"; then pass "demo and aux linked by gcc against libc.so.6 (-no-pie -z now) pass (and run)"
+else fail "the dynamically linked demo must pass and run: $(head -5 "$out/err")"; fi
+reject "dynMain, lazy binding" "lazy binding" checkd "$out/dynm-lazy"
+reject "dynMain without labs's contract" "foreign code label labs, which has no declared contract" \
+  "$cc" --check-image="$out/dynm" --unit=dynMain
+corrupt_from dynm dynm-plt secbyte .plt 18 \
+  && reject "a corrupted PLT byte (labs's jmp)" "declared foreign function labs is not a function defined outside our units" checkd "$out/dynm-plt"
+corrupt_from dynm-ibt dynm-pltsec secbyte .plt.sec 6 \
+  && reject "a corrupted .plt.sec byte (labs's jmp)" "declared foreign function labs is not a function defined outside our units" \
+    checkd "$out/dynm-pltsec"
+corrupt_from dynm dynm-got slotbyte .rela.plt 0 \
+  && reject "a corrupted GOT byte (labs's slot)" "does not hold its lazy stub" checkd "$out/dynm-got"
+corrupt_from dynm dynm-slot reloff .rela.plt 0 8 \
+  && reject "labs's JUMP_SLOT relocation moved off its GOT slot" "labs is not a function defined outside our units" \
+    checkd "$out/dynm-slot"
+corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 dyntag 0x6ffffffb 0 \
+  && reject "BIND_NOW cleared in the dynamic section" "lazy binding" checkd "$out/dynm-lazy3"
+corrupt_from dynm dynm-code code main 1 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
+corrupt_from dynm dynm-interp secbyte .interp 1 \
+  && reject "another program interpreter" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" checkd "$out/dynm-interp"
+reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table defines main in our pieces" checkd "$out/dynm-export"
+corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
+  && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
+    "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
+corrupt_from dyndemo dyndemo-relro relro 0x100 \
+  && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces" \
+    "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1

@@ -1377,7 +1377,7 @@ Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
 | `elf-pages` | Elf | Segment.pages: segments are compared by bytes, not pages, so two sharing a page load | ElfTests `elf_page_overlap` | none |
 | `elf-offset` | Elf | File.rawSection: a section's file offset is not checked against its segment's mapping | ElfTests `elf_offset` | none |
 | `elf-nobits` | Elf | File.rawSection: a SHT_NOBITS section may lie in its segment's file part | ElfTests `elf_nobits_in_file` | none |
-| `elf-interp` | Elf | File.staticErrors: a program interpreter (a dynamic executable) is accepted | ElfTests `elf_interp` | none |
+| `elf-interp` | Elf | File.isDynamic: a program interpreter alone does not make the file dynamic, so it is read as static (lane D; before it, File.staticErrors refused every interpreter) | ElfTests `elf_interp` | none |
 | `elf-locals` | Elf | File.rawSymbols: local symbols are taken as the image's global symbols | ElfTests `elf_ok_syms` | none |
 | `img-reloc-got` | ImageCheck | staticRelocTypes: R_X86_64_GOTPCREL is taken as a static relocation | ImageTests `reloc_gotpcrel` | none |
 | `img-subtract` | ImageCheck | subtract: a piece inside an earlier one moves the cursor back, so foreign pieces overlap ours | ImageTests `subtract_nested` | none |
@@ -1945,3 +1945,33 @@ returns 0 (a nonempty call/return trace).
 |---|---|---|---|---|
 | `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
 | `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |
+
+## Lane D: dynamically linked executables
+
+The reader's dynamic checks (`Elf.File.dynamicErrors`, `dynRelocErrors`,
+`pltSlot`, `pltSymbols`, `dynMeta`, `versionedDynName`), the loader's
+writes in the image (`ImageCheck.dynamicProblems`) and the open
+semantics' return addresses outside the image (`Open.EnvCode` in
+`Open.ForeignRet`; docs/design/LINKING.md, *Dynamically linked
+executables*). `open-ra-ext`'s hunk follows `ForeignRet`'s new first
+conjunct. `tests/link-image.sh` also rejects the corresponding
+corrupted gcc-linked images (not measured as mutation kills).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `open-ra-envcode` | Target/Open | ForeignRet: return addresses only in the image's foreign code | OpenTests `fixture_libc_ret` | not measured |
+| `open-envcode-code` | Target/Open | EnvCode: may lie in the code range | OpenTests `fixture_libc_ret` | not measured |
+| `elf-dyn-bindnow` | Elf | dynamicErrors: lazy binding accepted | ElfTests `dyn_lazy` | tests/link-image.sh (not measured) |
+| `elf-dyn-interp` | Elf | dynamicErrors: any interpreter | ElfTests `dyn_interp` | tests/link-image.sh (not measured) |
+| `elf-dyn-symtab` | Elf | dynamicErrors: DT_SYMTAB unchecked | ElfTests `dyn_tables` | not measured |
+| `elf-dyn-jmprel` | Elf | dynamicErrors: DT_RELA/DT_JMPREL need name no section | ElfTests `dyn_tables` | not measured |
+| `elf-dyn-tags` | Elf | dynamicErrors: unknown tags accepted | ElfTests `dyn_tables` | not measured |
+| `elf-dynreloc-type` | Elf | dynRelocErrors: R_X86_64_RELATIVE accepted | ElfTests `dyn_relocs` | not measured |
+| `elf-dynreloc-field` | Elf | dynRelocErrors: a field in a section that is not writable | ElfTests `dyn_relocs` | not measured |
+| `elf-plt-disp` | Elf | pltSlot: displacement from the jmp's start | ElfTests `plt_symbols` | tests/link-image.sh (not measured) |
+| `elf-plt-gotcheck` | Elf | pltSymbols: GOT slot not checked against the lazy stub | ElfTests `plt_got` | tests/link-image.sh (not measured) |
+| `elf-dyn-meta` | Elf | dynMeta: `.dynsym` part of the program | ElfTests `dyn_meta` | not measured |
+| `elf-dyn-versioned` | Elf | versionedDynName: at any address | ElfTests `dyn_meta` | not measured |
+| `img-dyn-reloc` | ImageCheck | dynamicProblems: a relocation field in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+| `img-dyn-export` | ImageCheck | dynamicProblems: a dynamic symbol in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+| `img-dyn-relro` | ImageCheck | dynamicProblems: RELRO over our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |

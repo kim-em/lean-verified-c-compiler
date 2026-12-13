@@ -38,6 +38,10 @@ linked file against the model of the units (`ImageCheck.checkFile`).
   not (`LinkError.readOnlyObject`).
 * `alignedData`: a `.data` piece needing a 64-byte alignment, printed
   without one (the misaligned placement the check refuses).
+* `dynMain`: `main` calls `labs` and reads `environ`, both the C
+  library's: linked against the shared `libc.so.6` (`gcc -no-pie
+  -Wl,-z,now`), the call reaches `labs`'s PLT entry and `environ` is the
+  executable's copy of the library's object (`R_X86_64_COPY`; lane D).
 
 Every instruction has one encoding `as` can choose (no branches within a
 section, which `as` may relax to a short form), so the layout's sizes are
@@ -136,9 +140,18 @@ def alignedData : CompiledUnit where
   pieces := [{ kind := .data, align := 64, dirs := alignedDirs }]
   defs := [{ name := "aval", func := false, size := 4 }]
 
+/-- `main` calls the C library's `labs` and reads its `environ` (lane D:
+a dynamically linked executable). -/
+def dynMain : CompiledUnit where
+  name := "dynMain"
+  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr (callTo "labs"), 5⟩,
+    ⟨.instr (loadRip "environ"), 7⟩, ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "main", size := 13 }]
+
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=
   [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff),
-    ("roMain", roMain), ("rwMain", rwMain), ("alignedData", alignedData)]
+    ("roMain", roMain), ("rwMain", rwMain), ("alignedData", alignedData),
+    ("dynMain", dynMain)]
 
 end VerifiedCC.Target.ImageUnits

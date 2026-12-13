@@ -261,7 +261,12 @@ its boundary assumes of the other code in the process:
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns
-  into its caller's code. The single `envRet` of the milestone-2 lifting
+  into its caller's code. Foreign code is the image's foreign `.text` or,
+  in a dynamically linked program, the environment's code outside the
+  image (`EnvCode`: canonical, outside the code range, the guard, the
+  stack and the units' objects), where the dynamic loader maps the shared
+  libraries: `main` returns into `libc.so.6`'s `__libc_start_call_main`
+  (lane D). The single `envRet` of the milestone-2 lifting
   is not used.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
@@ -505,6 +510,57 @@ review, `foreign_instr`), so no foreign instruction, which the check does
 not compare with the image, is fetched. `LinkLoaded` is satisfiable for a
 linked program with data (`fixture_loaded`).
 
+### The dynamic loader (lane D, dynamically linked executables)
+
+A non-PIE executable linked against shared libraries with eager binding
+(`gcc -no-pie -Wl,-z,now`; docs/design/LINKING.md, *Dynamically linked
+executables*) passes the linked-image check when the reader
+(`Elf.File.dynamicErrors`, `pltSymbols`, `dynDefSymbols`) and
+`ImageCheck.dynamicProblems` accept it. Trusted, beyond the static case:
+
+- **The kernel** loads the `ET_EXEC` file's segments as for a static
+  image, and maps the interpreter `PT_INTERP` names (the reader requires
+  the psABI's `/lib64/ld-linux-x86-64.so.2`) elsewhere.
+- **The dynamic loader** (that interpreter, glibc's `ld.so`):
+  - maps the shared libraries outside the executable's pages (their code
+    and data are the environment's private memory, `Open.Private`, and
+    their code is where its return addresses lie, `Open.EnvCode`);
+  - before transferring control to `e_entry`, applies every relocation
+    of `DT_RELA` and `DT_JMPREL` (eager binding, `DT_BIND_NOW`/
+    `DF_BIND_NOW`/`DF_1_NOW`, which the reader requires): a
+    `R_X86_64_JUMP_SLOT` or `R_X86_64_GLOB_DAT` field gets the address of
+    the named (versioned) symbol's definition in the global scope; a
+    `R_X86_64_COPY` copies the definition's initial bytes into the
+    executable, and every reference to the object, the libraries'
+    included, binds to the copy; an `R_X86_64_64` writes `S + A`;
+  - writes no other byte of the image, except the `DT_DEBUG` entry of
+    `.dynamic` (foreign data);
+  - makes `PT_GNU_RELRO` read-only after relocation (the model maps it
+    writable; the check keeps our pieces and every object out of it);
+  - finds the executable's definitions through its hash tables, which
+    are trusted to be what `ld` wrote.
+- Hence a jump to a PLT entry (`jmp *G(%rip)` through `f`'s
+  `R_X86_64_JUMP_SLOT` field `G`, checked by the reader), with the call's
+  registers and stack, is a call of `f`: the boundary intercepting
+  `extCall f` at the entry is faithful. Interposition (`LD_PRELOAD`,
+  library order) changes which definition that is, not its name, and the
+  contracts are by name. The GOT's initial contents are overwritten; the
+  reader checks them against `ld`'s lazy stubs only as a consistency
+  check.
+- The environment's return label `envRet` of `Link.link` and
+  `X64.Loaded` is the startup symbol when the image has no
+  `__vcc_env_ret` (`Driver.CheckImage.envRetFor`): sound because the
+  milestone-3 semantics (`Open.lts`, `Open.closedLTS`) never uses
+  `Image.envRet` (its returns go to `ForeignRet` addresses); the label
+  only discharges `X64.Boundary`'s requirements of it, which the check
+  verifies.
+- **Restrictions** (refused by the check, not assumed): a dynamic
+  relocation whose field meets our pieces (for instance a function
+  pointer to a shared library's function in our data); a definition of
+  ours in the executable's dynamic symbol table (a shared library could
+  bind to it, say calling our `malloc` before `main`; `-rdynamic` is
+  refused). Lazy binding and PIE are not covered (milestone 6).
+
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
 - **Exhaustion is a behaviour only when witnessed.** The only permitted
@@ -554,10 +610,10 @@ None of them is used by `spike_correct`:
 - the driver;
 - the native compiler and runtime, with the inventory of native
   primitives;
-- the remaining linker and loader facts: the GOT, the PLT, TLS,
-  position-independent code and dynamic linking (milestone 3 models
-  static non-PIC linking with relocations, `.rodata` permissions and
-  preemption, `Target/Link.lean`, but no theorem of the compiler uses it
-  yet beyond the single-unit case, `Spike/LinkedSingle.lean`);
+- the remaining linker and loader facts: TLS, position-independent code,
+  lazy binding and shared objects (milestone 3 models static non-PIC
+  linking with relocations, `.rodata` permissions and preemption,
+  `Target/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
+  *The dynamic loader* above);
 - external-function contracts beyond the spike's;
 - inline-assembly contracts.

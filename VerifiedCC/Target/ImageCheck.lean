@@ -210,6 +210,18 @@ inductive Problem where
   `names` are the objects that fail its first part (none: another part
   fails). -/
   | declsFit (names : List Label)
+  /-- The dynamic loader writes the field `[lo, hi)` of a dynamic
+  relocation, which meets our pieces (lane D: our bytes would not be the
+  file's once loaded). -/
+  | dynReloc (lo hi : Nat)
+  /-- The executable's dynamic symbol table defines `name` inside our
+  pieces: a shared library could bind to our definition, which the
+  model does not cover (interposition by our units; lane D). -/
+  | dynExport (name : Label)
+  /-- The range the loader makes read-only after relocation
+  (`PT_GNU_RELRO`, which the model maps writable) meets our pieces or an
+  object symbol's extent (lane D). -/
+  | relro (lo hi : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -240,6 +252,9 @@ instance : ToString Problem where
     | .link e => s!"link: {reprStr e}"
     | .image e => s!"image: {reprStr e}"
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
+    | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
+    | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
+    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object"
     | .declsFit ns =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
         "misaligned, outside one foreign data piece, not an object, overlapping, or a function outside foreign code)"
@@ -577,13 +592,38 @@ def callTargetProblems (L : Linked) : List Problem :=
         | none => some (.callTarget a (branchTargets i) none)
     | _ => []
 
+/-- **The dynamic loader's writes and permissions** (lane D;
+docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
+write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
+the file's once loaded; no dynamic symbol the executable defines lies in
+our pieces (a shared library binding to a definition of ours is not
+modelled); and the range the loader makes read-only after relocation
+(`PT_GNU_RELRO` from the page holding its start, which the model maps
+writable) meets none of our pieces
+nor any object symbol's extent, so a store there is to no object of the
+source. Empty for a static file. -/
+def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
+  let ours := L.pieces.filter (!·.foreign)
+  let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
+  let objs := L.symbols.filterMap fun d => if d.func then none else
+    (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+  (f.dynTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
+  (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
+  ((f.segments.filter (·.type == Elf.PT_GNU_RELRO)).filterMap fun g =>
+    -- The loader protects from the page holding `p_vaddr` (and up to
+    -- the end's page boundary, below `hi`).
+    let lo := g.vaddr / 4096 * 4096
+    let hi := g.vaddr + g.memsz
+    if meetsOurs lo hi || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi) else none)
+
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
-addresses, the segments in our code range, the entry point and our
-branches' destinations (our symbols' ELF types are checked in `model`,
-which knows the winners). -/
+addresses, the segments in our code range, the entry point, our
+branches' destinations and the dynamic loader's writes (our symbols' ELF
+types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L ++
+    dynamicProblems f L
 
 /-- **The loader assumption's fit of the foreign definitions** (PR 21's
 second review), with the source interface `F` of our units: the problems
@@ -914,7 +954,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,

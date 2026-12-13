@@ -53,6 +53,11 @@ section-name table, a symbol table with a local and two global symbols.
   string-table offset).
 * PR 18's fifth review: `reloc_overlap` (relocation tables overlapping in
   the file are refused before they are decoded).
+* Lane D, dynamically linked executables (`dynF`): `dyn_ok`, `dyn_lazy`
+  (eager binding required), `dyn_interp`, `dyn_tables` (the dynamic
+  section's tables are the reader's), `dyn_relocs`, `plt_symbols` and
+  `plt_got` (the PLT entries as the library's functions, the GOT's lazy
+  stubs), `dyn_meta`, and `dyn_problems` (`ImageCheck.dynamicProblems`).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -322,10 +327,13 @@ theorem elf_phnum : True := by
   run_tac expectEq (phnumErr 0) (some (.unsupported "no program headers"))
   trivial
 
-def interpMsg : String := "a program interpreter (PT_INTERP): not a static executable"
+def interpMsg : String := "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed"
 
+/-- A program interpreter alone (no dynamic section): refused (lane D:
+a dynamically linked executable needs all of its dynamic linking
+information, `File.dynamicErrors`). -/
 theorem elf_interp : True := by
-  run_tac expectEq (viewErr { seg0type := 3 }) (some (.unsupported interpMsg))
+  run_tac expectEq (viewErr { seg0type := 3 }) (some (.dynamic interpMsg))
   trivial
 
 /-- `main` renamed `x`: two global symbols named `x`. -/
@@ -440,6 +448,166 @@ theorem reloc_overlap : True := by
   run_tac expectEq (overlapErr [relaAt 3 0x100 2, relaAt 4 0x118 0]) none
   run_tac expectEq (overlapErr [relaAt 4 0x118 2, relaAt 3 0x100 2]) (some (.badSection 4 overlapMsg))
   run_tac expectEq (overlapErr [relaAt 3 0x100 2, relaAt 4 0x200 1, relaAt 5 0x100 1]).isSome true
+  trivial
+
+/-! ### Dynamically linked executables (lane D)
+
+`dynF`, a parsed file standing for `gcc -no-pie -Wl,-z,now`'s output (its
+file offsets are its addresses less `0x400000`): `.interp` naming the
+psABI's interpreter; `.plt` at `0x400040` with `labs`'s entry at
+`0x400050` (`jmp *0x400100(%rip)`, then its lazy stub `push $0` at
+`0x400056`); `.got` at `0x400100` holding `0x400056`; `labs`'s
+`R_X86_64_JUMP_SLOT` there (`.rela.plt`, the `DT_JMPREL` table);
+`environ`, a weak object copied to `.dynbss` at `0x400180`
+(`R_X86_64_COPY`, `.rela.dyn`); the dynamic section with `DF_BIND_NOW`.
+The tests call the reader's dynamic checks on it (`File.dynamicErrors`,
+`pltSymbols`, `dynDefSymbols`, `dynMeta`, `versionedDynName`), changed
+one thing at a time. -/
+
+def dsec (index : Nat) (name : String) (type flags addr size : Nat) (link info entsize : Nat := 0) : Elf.Section :=
+  { index, name, type, flags, addr, offset := addr - 0x400000, size, link, info, entsize }
+
+def dynSections : List Elf.Section :=
+  [ImageTests.sec0, dsec 1 ".interp" 1 2 0x400000 28, dsec 2 ".plt" 1 6 0x400040 32, dsec 3 ".got" 1 3 0x400100 8,
+    dsec 4 ".dynsym" 11 2 0x400110 72 5 1 24, dsec 5 ".dynstr" 3 2 0x400128 20, dsec 6 ".dynbss" 8 3 0x400180 8,
+    dsec 7 ".rela.plt" 4 0x42 0x400140 24 4 3 24, dsec 8 ".rela.dyn" 4 2 0x400160 24 4 0 24,
+    dsec 9 ".dynamic" 6 3 0x400190 0x80 5 0 16]
+
+/-- The file's bytes: the interpreter's name, the PLT (`PLT0`, then
+`labs`'s entry, its displacement `disp`) and the GOT slot `got`. -/
+def dynBytes (interp : String := Elf.File.interpreter) (disp : Nat := 0xaa) (got : Nat := 0x400056) : ByteArray :=
+  let plt := [0xff, 0x35] ++ List.replicate 14 0 ++ [0xff, 0x25] ++ le 4 disp ++ [0x68] ++ le 4 0 ++ [0xe9] ++ le 4 0
+  ⟨(pad (pad (pad (interp.toUTF8.toList ++ [0]) 0x40 ++ plt) 0x100 ++ le 8 got) 0x200).toArray⟩
+
+def dynSyms : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+    { index := 1, name := "labs", value := 0, size := 0, bind := 1, type := 2, shndx := 0 },
+    { index := 2, name := "environ", value := 0x400180, size := 8, bind := 2, type := 1, shndx := 6 }]
+
+def dynTagsOk : List (Nat × Nat) :=
+  [(1, 1), (5, 0x400128), (10, 20), (6, 0x400110), (11, 24), (23, 0x400140), (2, 24), (20, 7), (7, 0x400160),
+    (8, 24), (9, 24), (30, 8)]
+
+def plt7 : Elf.Reloc := { offset := 0x400100, type := 7, sym := 1, addend := 0 }
+def copy5 : Elf.Reloc := { offset := 0x400180, type := 5, sym := 2, addend := 0 }
+
+def dynF (bytes : ByteArray := dynBytes) (tags : List (Nat × Nat) := dynTagsOk) (pltRel : Elf.Reloc := plt7)
+    (dynRel : Elf.Reloc := copy5) (interpSz : Nat := 28) : Elf.File :=
+  { bytes
+    header := { type := 2, entry := 0x400050, phoff := 0, shoff := 0, phnum := 2, shnum := 10, shstrndx := 0 }
+    segments := [{ index := 0, type := 3, flags := 4, offset := 0, vaddr := 0x400000, filesz := interpSz, memsz := interpSz, align := 1 },
+      { index := 1, type := 2, flags := 6, offset := 0x190, vaddr := 0x400190, filesz := 0x80, memsz := 0x80, align := 8 }]
+    sections := dynSections
+    symbols := []
+    hasSymtab := true
+    relocs := []
+    dynsyms := dynSyms
+    dynRelocs := [{ index := 7, name := ".rela.plt", target := 3, relocs := [pltRel] },
+      { index := 8, name := ".rela.dyn", target := 0, relocs := [dynRel] }]
+    dynamic := tags }
+
+def dynErr (f : Elf.File) : Option Elf.Error :=
+  match f.dynamicErrors with | .ok () => none | .error e => some e
+
+/-- The file passes; its PLT gives `labs` at its entry, and its dynamic
+symbols `environ`, a weak object. -/
+theorem dyn_ok : True := by
+  run_tac expectEq ((dynF).isDynamic) true
+  run_tac expectEq (dynErr (dynF)) none
+  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true }])
+  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, weak := true }]
+  run_tac expectEq ((dynF).dynTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  trivial
+
+/-- Lazy binding: no `DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW` (the
+loader would resolve the slot at the first call, through the lazy stub,
+which the reader does not cover). `DF_1_NOW` or `DT_BIND_NOW` alone
+suffices. -/
+theorem dyn_lazy : True := by
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter (·.1 != 30)))) (some (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter (·.1 != 30) ++ [(0x6ffffffb, 1)]))) none
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter (·.1 != 30) ++ [(24, 0)]))) none
+  trivial
+
+/-- Another interpreter (one byte changed), or the name without its NUL. -/
+theorem dyn_interp : True := by
+  run_tac expectEq (dynErr (dynF (bytes := dynBytes "/lib64/ld-linux-x86-64.so.3"))) (some (.dynamic "the program interpreter is not /lib64/ld-linux-x86-64.so.2"))
+  run_tac expectEq (dynErr (dynF (interpSz := 27))) (some (.dynamic "the program interpreter is not /lib64/ld-linux-x86-64.so.2"))
+  trivial
+
+/-- The loader's tables are the reader's: `DT_SYMTAB` elsewhere,
+`DT_JMPREL` naming no relocation section, an unknown tag, a text
+relocation, a tag twice. -/
+theorem dyn_tables : True := by
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.map fun (t, v) => if t == 6 then (t, v + 24) else (t, v)))) (some (.dynamic "DT_SYMTAB is not the dynamic symbol table"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.map fun (t, v) => if t == 23 then (t, v + 8) else (t, v)))) (some (.dynamic "the relocation table at 0x400148 is no dynamic relocation section"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(22, 0)]))) (some (.dynamic "unsupported dynamic tag 0x16"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(30, 4)]))) (some (.dynamic "dynamic tag 0x1e more than once"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.map fun (t, v) => if t == 30 then (t, 12) else (t, v)))) (some (.dynamic "DT_FLAGS 0xc: only DF_ORIGIN and DF_BIND_NOW are supported"))
+  trivial
+
+/-- The dynamic relocations: a `R_X86_64_RELATIVE`, a `R_X86_64_JUMP_SLOT`
+outside the `DT_JMPREL` table, a `R_X86_64_COPY` whose field is in
+`.plt` (not writable), and a `R_X86_64_GLOB_DAT` field in `.interp`. -/
+theorem dyn_relocs : True := by
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 8 }))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 7 }))) (some (.dynReloc 8 0 "R_X86_64_JUMP_SLOT outside the DT_JMPREL table"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with offset := 0x400040 }))) (some (.dynReloc 8 0 "its field at 0x400040 is not inside one writable section that is not executable"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400000 }))) (some (.dynReloc 8 0 "its field at 0x400000 is not inside one writable section that is not executable"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, addend := 8 }))) (some (.dynReloc 8 0 "addend 8, not 0"))
+  trivial
+
+/-- The PLT: a corrupted displacement (the entry jumps through another
+field, no `R_X86_64_JUMP_SLOT`'s, so `labs` has no address); the
+relocation moved off the slot (likewise); a corrupted GOT slot, which no
+longer holds the entry's lazy stub (the consistency check); an `endbr64`
+entry (`.plt.sec`'s form) through the same slot. -/
+theorem plt_symbols : True := by
+  run_tac expectEq ((dynF (bytes := dynBytes (disp := 0xab))).pltSymbols.toOption) (some [])
+  run_tac expectEq ((dynF (pltRel := { plt7 with offset := 0x400108 })).pltSymbols.toOption) (some [])
+  run_tac expectEq (Elf.File.pltSlot ⟨#[0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25, 0xa6, 0, 0, 0]⟩ 0 0x400050) (some 0x400100)
+  run_tac expectEq (Elf.File.pltSlot ⟨#[0xf3, 0x0f, 0x1e, 0xfa, 0xf2, 0xff, 0x25, 0xa5, 0, 0, 0]⟩ 0 0x400050) (some 0x400100)
+  run_tac expectEq (Elf.File.pltSlot ⟨#[0xff, 0x25, 0xfa, 0xff, 0xff, 0xff]⟩ 0 0x400050) (some 0x400050)
+  run_tac expectEq (Elf.File.pltSlot ⟨#[0xff, 0x35, 0xaa, 0, 0, 0]⟩ 0 0x400050) none
+  trivial
+
+theorem plt_got : True := by
+  run_tac expectEq ((dynF (bytes := dynBytes (got := 0x400057))).pltSymbols.toOption) none
+  run_tac expectEq ((dynF (bytes := dynBytes (got := 0x400050))).pltSymbols.toOption) none
+  trivial
+
+/-- The dynamic-linking metadata is not part of the program; `.got`,
+`.dynbss` and `.dynamic` (writable) and `.plt` are; and a symbol-table
+name `environ@GLIBC_2.2.5` at the copied object is `ld`'s versioned name
+of it, left out, but not at another address. -/
+theorem dyn_meta : True := by
+  run_tac expectEq (dynSections.map (dynF).dynMeta) [false, true, false, false, true, true, false, true, true, false]
+  run_tac expectEq ((dynF).versionedDynName { index := 9, name := "environ@GLIBC_2.2.5", value := 0x400180, size := 8, bind := 2, type := 1, shndx := 6 }) true
+  run_tac expectEq ((dynF).versionedDynName { index := 9, name := "environ@GLIBC_2.2.5", value := 0x400188, size := 8, bind := 2, type := 1, shndx := 6 }) false
+  run_tac expectEq ((dynF).versionedDynName { index := 9, name := "environ", value := 0x400180, size := 8, bind := 2, type := 1, shndx := 6 }) false
+  trivial
+
+/-- The dynamic loader's writes in the image (`ImageCheck.dynamicProblems`)
+against the linking fixture (our pieces at `0x401000`, `0x402000`,
+`0x403000`, `0x404000`): a relocation field in our `.data`, a dynamic
+symbol defined at our `main`, a `PT_GNU_RELRO` over our `.data` (and its
+objects) or over our `.rodata` (no object there). -/
+def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) : List ImageCheck.Problem :=
+  ImageCheck.dynamicProblems
+    { ImageTests.relocFile 1 with
+      dynsyms := dynSyms.take 1 ++ [dsym]
+      dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
+      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := 0x10, memsz := 0x10, align := 1 }] }
+    LinkTests.fixtureL
+
+def far : Elf.Symbol := { index := 1, name := "far", value := 0x405000, size := 8, bind := 1, type := 1, shndx := 1 }
+
+theorem dyn_problems : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x403004, sym := 1 } far 0x405100) [.dynReloc 0x403004 0x40300c]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } { far with name := "main", value := 0x401000 } 0x405100) [.dynExport "main"]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8) [.relro 0x402000 0x403008]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8) [.relro 0x401000 0x402008]
   trivial
 
 end VerifiedCC.Target.ElfTests

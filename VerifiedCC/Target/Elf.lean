@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.LinkCheck
 
 /-!
-# Reading a statically linked x86-64 ELF executable
+# Reading a linked x86-64 ELF executable
 
 `Elf.parse` reads the bytes of an ELF file as the gABI lays it out (ELF64,
 little-endian, `EM_X86_64`, `ET_EXEC`): the file header, the program
@@ -21,10 +21,12 @@ used.
 `File.toRawImage` turns a parsed file into the linked-image check's
 `LinkCheck.RawImage`, as the loader sees the file:
 
-* a static non-PIC executable: no `PT_INTERP`, no `PT_DYNAMIC`, no
-  `PT_TLS`, no thread-local or indirect-function (`STT_GNU_IFUNC`)
-  symbols (milestone 3's scope; PIE and shared objects are milestone 6,
-  TLS milestone 9);
+* a non-PIC executable (`ET_EXEC`), static, or dynamically linked
+  against shared libraries with eager binding (lane D; *Dynamically
+  linked executables* below, `dynamicErrors`); no `PT_TLS`, no
+  thread-local or indirect-function (`STT_GNU_IFUNC`) symbols
+  (milestone 3's scope; PIE and shared objects are milestone 6, TLS
+  milestone 9);
 * the loadable segments (`PT_LOAD`) do not overlap, even at page
   granularity (the loader maps whole 4 KiB pages, so two segments sharing
   a page would share its permissions);
@@ -49,8 +51,13 @@ used.
   that it is the startup code's is `ImageCheck`'s);
 * read-only notes (`SHT_NOTE`, such as `.note.gnu.property`) are loader
   metadata, like the file and program headers that the first segment also
-  maps: they are not part of the program and are left out;
-* the symbols are the global and weak defined symbols, each name once;
+  maps: they are not part of the program and are left out, as is a
+  dynamically linked file's read-only dynamic-linking metadata
+  (`dynMeta`);
+* the symbols are the global and weak defined symbols, each name once,
+  with, in a dynamically linked file, the dynamic symbols the executable
+  defines and the shared libraries' functions at their PLT entries
+  (`dynDefSymbols`, `pltSymbols`);
   a symbol's section index names a section, or is `SHN_ABS`;
 * the program-header table is one Linux loads: one to 73 entries (at
   most 4096 bytes, the page; Linux also caps it at 64 KiB);
@@ -118,6 +125,15 @@ inductive Error where
   | noSymtab
   /-- Two global or weak symbols of the same name. -/
   | duplicateSymbol (name : String)
+  /-- The dynamic linking information is not what the reader covers
+  (eager binding of a non-PIE executable by the psABI's interpreter;
+  docs/design/LINKING.md, *Dynamically linked executables*). -/
+  | dynamic (why : String)
+  /-- Dynamic relocation `i` of section `sec` is not one the reader covers. -/
+  | dynReloc (sec i : Nat) (why : String)
+  /-- The PLT entry at `addr`, of the function `name`, is not what `ld`
+  writes for it. -/
+  | plt (addr : Nat) (name : String) (why : String)
   deriving DecidableEq, Repr
 
 def hex (n : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 n)
@@ -144,6 +160,9 @@ instance : ToString Error where
     | .duplicateSection n => s!"two sections named {n}"
     | .noSymtab => "no symbol table (was the image stripped?)"
     | .duplicateSymbol n => s!"two global or weak symbols named {n}"
+    | .dynamic w => s!"dynamic linking: {w}"
+    | .dynReloc s i w => s!"dynamic relocation {i} of section {s}: {w}"
+    | .plt a n w => s!"the PLT entry at {hex a} of {n}: {w}"
 
 abbrev R := Except Error
 
@@ -176,6 +195,7 @@ def PT_LOAD := 1
 def PT_DYNAMIC := 2
 def PT_INTERP := 3
 def PT_TLS := 7
+def PT_GNU_RELRO := 0x6474e552
 def PF_X := 1
 def PF_W := 2
 def PF_R := 4
@@ -187,6 +207,11 @@ def SHT_NOTE := 7
 def SHT_NOBITS := 8
 def SHT_REL := 9
 def SHT_DYNSYM := 11
+def SHT_HASH := 5
+def SHT_GNU_HASH := 0x6ffffff6
+def SHT_GNU_VERDEF := 0x6ffffffd
+def SHT_GNU_VERNEED := 0x6ffffffe
+def SHT_GNU_VERSYM := 0x6fffffff
 def SHF_WRITE := 1
 def SHF_ALLOC := 2
 def SHF_EXECINSTR := 4
@@ -307,6 +332,15 @@ structure File where
   symbols : List Symbol
   hasSymtab : Bool
   relocs : List RelocSection
+  /-- The dynamic symbol table (`SHT_DYNSYM`), entry 0 included; empty in
+  a static file. -/
+  dynsyms : List Symbol := []
+  /-- The dynamic relocation sections: the `SHT_RELA` sections whose
+  symbol table is the dynamic one (`.rela.dyn`, `.rela.plt`). -/
+  dynRelocs : List RelocSection := []
+  /-- The entries (`d_tag`, `d_val`) of the dynamic section
+  (`SHT_DYNAMIC`) before its `DT_NULL`; empty without one. -/
+  dynamic : List (Nat × Nat) := []
 
 /-! ## Parsing -/
 
@@ -471,6 +505,15 @@ def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Sectio
     pure { offset, type := info % 2 ^ 32, sym, addend := ← sfield64 b "r_addend" (o + 16) }
   pure { index := rs.index, name := rs.name, target := rs.info, relocs }
 
+/-- The entries (`d_tag`, `d_val`) of the dynamic section `d` before its
+`DT_NULL`, which it must have: the loader reads the entries up to it. -/
+def parseDynamic (b : ByteArray) (d : Section) : R (List (Nat × Nat)) := do
+  unless d.entsize == 16 do throw (.badSection d.index s!"dynamic section entry size {d.entsize}, not 16")
+  unless d.size % 16 == 0 do throw (.badSection d.index "dynamic section size not a multiple of 16")
+  let es := (List.range (d.size / 16)).map fun i => (le b (d.offset + 16 * i) 8, le b (d.offset + 16 * i + 8) 8)
+  unless es.any (·.1 == 0) do throw (.badSection d.index "the dynamic section has no DT_NULL entry")
+  pure (es.takeWhile (·.1 != 0))
+
 /-- The relocation tables' file ranges are disjoint (empty ones aside),
 checked before any table is decoded: section headers describing one
 table again and again would make the reader decode it again and again
@@ -493,16 +536,32 @@ def parse (b : ByteArray) : R File := do
     | st :: _ => parseSymbols b sections st
     | [] => pure []
   if sections.any (·.type == SHT_REL) then throw (.unsupported "SHT_REL relocations (x86-64 uses SHT_RELA)")
-  -- Dynamic relocations (against `.dynsym`) are not read: a file with a
-  -- dynamic symbol table is not static, and `File.staticErrors` says so.
+  -- The dynamic symbol table and the dynamic relocations against it
+  -- (lane D: dynamically linked executables); `File.dynamicErrors`
+  -- checks them against the dynamic section, which the loader reads.
+  let dynsymtabs := sections.filter (·.type == SHT_DYNSYM)
+  if dynsymtabs.length > 1 then throw (.unsupported "more than one SHT_DYNSYM section")
+  let dynsyms ← match dynsymtabs with
+    | st :: _ => parseSymbols b sections st
+    | [] => pure []
   let dynsym (i : Nat) := (sections[i]?.map (·.type == SHT_DYNSYM)).getD false
   let relas := sections.filter fun s => s.type == SHT_RELA && !dynsym s.link
-  relocOverlapErrors relas
+  let drelas := sections.filter fun s => s.type == SHT_RELA && dynsym s.link
+  relocOverlapErrors (relas ++ drelas)
   let relocs ← relas.mapM fun rs => do
     unless symtabs.any (·.index == rs.link) do
       throw (.badSection rs.index s!"sh_link {rs.link} is not the symbol table")
     parseRelocs b sections symbols.length rs
-  pure { bytes := b, header := h, segments, sections, symbols, hasSymtab := !symtabs.isEmpty, relocs }
+  let dynRelocs ← drelas.mapM fun rs => do
+    unless rs.alloc do throw (.badSection rs.index "a relocation section of the dynamic symbol table that is not allocated")
+    parseRelocs b sections dynsyms.length rs
+  let dyns := sections.filter (·.type == SHT_DYNAMIC)
+  if dyns.length > 1 then throw (.unsupported "more than one SHT_DYNAMIC section")
+  let dynamic ← match dyns with
+    | d :: _ => parseDynamic b d
+    | [] => pure []
+  pure { bytes := b, header := h, segments, sections, symbols, hasSymtab := !symtabs.isEmpty, relocs,
+         dynsyms, dynRelocs, dynamic }
 
 /-! ## The loader's view -/
 
@@ -530,11 +589,8 @@ def staticErrors : R Unit := do
     throw (.unsupported "e_phnum is PN_XNUM (0xffff): Linux applies its program-header limit to e_phnum itself")
   if 56 * f.header.phnum > 4096 then
     throw (.unsupported s!"{f.header.phnum} program headers: Linux loads a table of at most 4096 bytes (73 entries)")
-  if f.segments.any (·.type == PT_INTERP) then throw (.unsupported "a program interpreter (PT_INTERP): not a static executable")
-  if f.segments.any (·.type == PT_DYNAMIC) then throw (.unsupported "a dynamic section (PT_DYNAMIC): not a static executable")
+  -- A program interpreter or dynamic section: `dynamicErrors`.
   if f.segments.any (·.type == PT_TLS) then throw (.unsupported "thread-local storage (PT_TLS)")
-  if f.sections.any (fun s => s.type == SHT_DYNAMIC || s.type == SHT_DYNSYM) then
-    throw (.unsupported "a dynamic symbol table or dynamic section")
   -- Linux zero-fills a segment's tail (`p_memsz > p_filesz`) by clearing
   -- the rest of the last file page, which it does not ensure in a segment
   -- that is not writable, and maps the further pages anonymously: not
@@ -546,6 +602,245 @@ def staticErrors : R Unit := do
   let ls := Link.sortBy (·.pages.1) f.loads
   for (s, t) in ls.zip ls.tail do
     if t.pages.1 < s.pages.2 then throw (.segmentsOverlap s.index t.index)
+
+/-! ## Dynamically linked executables (lane D)
+
+A non-PIE executable linked against shared libraries (`gcc -no-pie
+-Wl,-z,now`) is loaded by the kernel as a static one is, and then, before
+control reaches `e_entry`, by the dynamic loader, the psABI's
+interpreter `/lib64/ld-linux-x86-64.so.2`, which maps the shared
+libraries outside the image and applies the dynamic relocations
+(docs/TRUST.md, *The dynamic loader*). The reader checks that the file
+asks the loader for no more than that (`dynamicErrors`):
+
+* one `PT_INTERP`, naming the psABI's interpreter, and one `PT_DYNAMIC`,
+  the dynamic section (`SHT_DYNAMIC`), with one dynamic symbol table;
+* the dynamic section's tags are among those the reader knows
+  (`knownTags`), each that it reads at most once; no text relocations
+  (`DT_TEXTREL`, `DF_TEXTREL`), no `SHT_REL`/`DT_RELR` relocations;
+* **eager binding**: `DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`, so the
+  loader resolves every relocation before `e_entry`, and the GOT's
+  initial contents are overwritten (lazy binding is not covered);
+* the tables the loader reads are the sections the reader reads:
+  `DT_SYMTAB`/`DT_SYMENT` the dynamic symbol table, `DT_STRTAB`/`DT_STRSZ`
+  its string table, `DT_RELA`/`DT_RELASZ`/`DT_RELAENT` and
+  `DT_JMPREL`/`DT_PLTRELSZ`/`DT_PLTREL` exactly the dynamic relocation
+  sections, each once;
+* every dynamic relocation (`dynRelocErrors`) is `R_X86_64_64`,
+  `R_X86_64_COPY`, `R_X86_64_GLOB_DAT` or `R_X86_64_JUMP_SLOT` (only in
+  the `DT_JMPREL` table), against a symbol, with addend 0 but for
+  `R_X86_64_64`, and its field (8 bytes; a `COPY`'s, its defined
+  symbol's size, not 0) inside one allocated writable section that is not
+  executable;
+* no dynamic symbol is thread-local or an indirect function.
+
+The loader's view then gains the functions the shared libraries define,
+at their PLT entries (`pltSymbols`): an entry of `.plt` or `.plt.sec` (16
+bytes each) that is `jmp *G(%rip)` (`ff 25`, after an `endbr64` and/or a
+`bnd` prefix) through the field `G` of a `R_X86_64_JUMP_SLOT` relocation
+against an undefined function `f` is the address of `f`. The loader fills
+`G` with `f`'s definition, so a call of the entry is a call of `f`. As a
+consistency check the field's initial contents are what `ld` writes
+there, the entry's lazy stub (`push $i` of the relocation's index `i`,
+after an `endbr64`), though eager binding overwrites them. And it gains
+the dynamic symbols the executable defines (`dynDefSymbols`: a
+shared library's object copied into the executable by `R_X86_64_COPY`,
+under each of its names), whose versioned names in the symbol table
+(`environ@GLIBC_2.2.5`) are left out. The dynamic-linking metadata
+(`.interp`, the hash tables, `.dynsym`, `.dynstr`, the version tables,
+the dynamic relocation tables) is, like the notes, not part of the
+program. -/
+
+/-- The file is dynamically linked: it has a program interpreter, a
+dynamic segment or section, or a dynamic symbol table. -/
+def isDynamic : Bool :=
+  f.segments.any (fun g => g.type == PT_INTERP || g.type == PT_DYNAMIC) ||
+    f.sections.any (fun s => s.type == SHT_DYNAMIC || s.type == SHT_DYNSYM)
+
+/-- The psABI's program interpreter (x86-64 psABI §5.2.1). -/
+def interpreter : String := "/lib64/ld-linux-x86-64.so.2"
+
+/-- The dynamic tags the reader knows (`DT_*`): the others are refused. -/
+def knownTags : List Nat :=
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33,
+    0x6ffffef5, 0x6ffffff0, 0x6ffffff9, 0x6ffffffb, 0x6ffffffc, 0x6ffffffd, 0x6ffffffe, 0x6fffffff]
+
+/-- The dynamic tags the reader reads, each of which may occur once. -/
+def readTags : List Nat := [2, 3, 5, 6, 7, 8, 9, 10, 11, 20, 23, 24, 30, 0x6ffffffb]
+
+/-- The value of the dynamic tag `t`, if present. -/
+def tag (t : Nat) : Option Nat := (f.dynamic.find? (·.1 == t)).map (·.2)
+
+/-- The dynamic symbol table's section. -/
+def dynsymSection : Option Section := f.sections.find? (·.type == SHT_DYNSYM)
+
+/-- The dynamic relocation section at `addr` of `size` bytes. -/
+def dynRelaAt (addr size : Nat) : List RelocSection :=
+  f.dynRelocs.filter fun rs => match f.sections[rs.index]? with
+    | some s => s.addr == addr && s.size == size
+    | none => false
+
+/-- The dynamic relocation table `DT_JMPREL` names (the PLT's). -/
+def jmprel : Option RelocSection := do
+  let a ← f.tag 23
+  let n ← f.tag 2
+  (f.dynRelaAt a n).head?
+
+/-- The bytes `[a, a + n)` of the image's file contents at address `a`, if
+one allocated section with contents holds them all. -/
+def readAddr (a n : Nat) : Option Nat :=
+  (f.sections.find? fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size).map fun s =>
+    le f.bytes (s.offset + (a - s.addr)) n
+
+/-- The size of the field a dynamic relocation writes: 8 bytes, or the
+copied symbol's size for `R_X86_64_COPY`. -/
+def dynFieldSize (r : Reloc) : Nat :=
+  if r.type == 5 then ((f.dynsyms[r.sym]?).map (·.size)).getD 0 else 8
+
+/-- The fields `[r_offset, r_offset + size)` the dynamic relocations
+write: the loader changes the image's bytes there and nowhere else. -/
+def dynTargets : List (Nat × Nat) :=
+  (f.dynRelocs.flatMap (·.relocs)).map fun r => (r.offset, r.offset + f.dynFieldSize r)
+
+/-- The dynamic relocations (see the section documentation). -/
+def dynRelocErrors : R Unit := do
+  let jmp := (f.jmprel.map (·.index)).getD 0
+  for rs in f.dynRelocs do
+    for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
+      unless [1, 5, 6, 7].contains r.type do
+        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT")
+      if r.type == 7 && rs.index != jmp then throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT outside the DT_JMPREL table")
+      if r.type != 7 && rs.index == jmp then throw (.dynReloc rs.index i "only R_X86_64_JUMP_SLOT in the DT_JMPREL table")
+      if r.sym == 0 then throw (.dynReloc rs.index i "no symbol")
+      if r.type != 1 && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
+      if r.type == 5 && !((f.dynsyms[r.sym]?).map (·.defined)).getD false then
+        throw (.dynReloc rs.index i "R_X86_64_COPY against an undefined symbol")
+      let n := f.dynFieldSize r
+      if n == 0 then throw (.dynReloc rs.index i "an empty field")
+      unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
+        throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
+
+/-- **The dynamic linking information** (see the section documentation). -/
+def dynamicErrors : R Unit := do
+  let interps := f.segments.filter (·.type == PT_INTERP)
+  let dsegs := f.segments.filter (·.type == PT_DYNAMIC)
+  let dsecs := f.sections.filter (·.type == SHT_DYNAMIC)
+  let (some ip, some dg, some ds, some st) := (interps.head?, dsegs.head?, dsecs.head?, f.dynsymSection)
+    | throw (.dynamic "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed")
+  unless interps.length == 1 && dsegs.length == 1 do throw (.dynamic "more than one PT_INTERP or PT_DYNAMIC")
+  -- The interpreter's name, NUL-terminated, as the kernel reads it from the file.
+  need f.bytes "the program interpreter's name" ip.offset ip.filesz
+  unless f.bytes.extract ip.offset (ip.offset + ip.filesz) == (interpreter.toUTF8.push 0) do
+    throw (.dynamic s!"the program interpreter is not {interpreter}")
+  -- The loader reads the dynamic section where `PT_DYNAMIC` says.
+  unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
+    throw (.dynamic "PT_DYNAMIC is not the dynamic section")
+  for (t, _) in f.dynamic do
+    unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
+  for t in readTags do
+    if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")
+  let flags := (f.tag 30).getD 0
+  let flags1 := (f.tag 0x6ffffffb).getD 0
+  unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
+  unless flags1 &&& (0xffffffff - 1) == 0 do throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW is supported")
+  unless (f.tag 24).isSome || flags &&& 8 != 0 || flags1 &&& 1 != 0 do
+    throw (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)")
+  -- The tables the loader reads are the reader's.
+  let some strs := f.sections[st.link]? | throw (.dynamic "the dynamic symbol table has no string table")
+  unless f.tag 6 == some st.addr && f.tag 11 == some 24 do throw (.dynamic "DT_SYMTAB is not the dynamic symbol table")
+  unless f.tag 5 == some strs.addr && f.tag 10 == some strs.size do throw (.dynamic "DT_STRTAB is not its string table")
+  let named := (match f.tag 7, f.tag 8 with
+    | some a, some n => [(a, n)] | _, _ => []) ++ (match f.tag 23, f.tag 2 with
+    | some a, some n => [(a, n)] | _, _ => [])
+  if (f.tag 7).isSome != (f.tag 8).isSome || ((f.tag 7).isSome && f.tag 9 != some 24) then
+    throw (.dynamic "DT_RELA needs DT_RELASZ and DT_RELAENT = 24")
+  if (f.tag 23).isSome != (f.tag 2).isSome || ((f.tag 23).isSome && f.tag 20 != some 7) then
+    throw (.dynamic "DT_JMPREL needs DT_PLTRELSZ and DT_PLTREL = DT_RELA")
+  for (a, n) in named do
+    unless n == 0 || (f.dynRelaAt a n).length == 1 do throw (.dynamic s!"the relocation table at {hex a} is no dynamic relocation section")
+  if named.length == 2 && named.head? == named.tail.head? then throw (.dynamic "DT_RELA and DT_JMPREL name one table")
+  for rs in f.dynRelocs do
+    let some s := f.sections[rs.index]? | throw (.dynamic "a relocation section")
+    unless s.size == 0 || named.any (fun (a, n) => s.addr == a && s.size == n) do
+      throw (.dynamic s!"the dynamic relocation section {s.name} is not one the dynamic section names")
+  for d in f.dynsyms do
+    if d.type == STT_TLS || d.type == STT_GNU_IFUNC then throw (.unsupported s!"dynamic symbol {d.name}: TLS or STT_GNU_IFUNC")
+  f.dynRelocErrors
+
+/-- The field a PLT entry at address `p` (its bytes at file offset `o`)
+jumps through: `jmp *G(%rip)` (`ff 25` and a 32-bit displacement), after
+an `endbr64` (`f3 0f 1e fa`, IBT) and/or a `bnd` prefix (`f2`, MPX). -/
+def pltSlot (b : ByteArray) (o p : Nat) : Option Nat :=
+  let disp (n : Nat) : Option Nat :=
+    let d := le b (o + n) 4
+    some ((p + n + 4 + d + (if d < 2 ^ 31 then 0 else 2 ^ 64 - 2 ^ 32)) % 2 ^ 64)
+  if le b o 2 == 0x25ff then disp 2
+  else if le b o 3 == 0x25fff2 then disp 3
+  else if le b o 4 == 0xfa1e0ff3 && le b (o + 4) 2 == 0x25ff then disp 6
+  else if le b o 4 == 0xfa1e0ff3 && le b (o + 4) 3 == 0x25fff2 then disp 7
+  else none
+
+/-- `ld`'s lazy stub of the PLT relocation `i` is at `v`: `push $i`
+(`68` and `i`), after an `endbr64`, in an executable `.plt`. -/
+def lazyStub (v i : Nat) : Bool :=
+  f.sections.any (fun s => s.alloc && s.exec && s.name == ".plt" && s.addr ≤ v && v + 9 ≤ s.addr + s.size) &&
+    (f.readAddr v 5 == some (0x68 + 256 * i) || (f.readAddr v 4 == some 0xfa1e0ff3 && f.readAddr (v + 4) 5 == some (0x68 + 256 * i)))
+
+/-- **The shared libraries' functions, at their PLT entries** (see the
+section documentation). -/
+def pltSymbols : R (List RawSym) := do
+  let some jr := f.jmprel | return []
+  let slots := jr.relocs.zip (List.range jr.relocs.length)
+  let mut out : Array RawSym := #[]
+  for s in f.sections do
+    if s.alloc && s.exec && !s.nobits && (s.name == ".plt" || s.name == ".plt.sec") then
+      for k in List.range (s.size / 16) do
+        let p := s.addr + 16 * k
+        match pltSlot f.bytes (s.offset + 16 * k) p with
+        | none => pure ()
+        | some g =>
+          match slots.filter (·.1.offset == g) with
+          | [] => pure ()
+          | [(r, i)] =>
+            let some d := f.dynsyms[r.sym]? | throw (.plt p "" "no symbol")
+            if d.defined then throw (.plt p d.name "its function is defined in the executable")
+            unless d.type == STT_FUNC || d.type == STT_NOTYPE do throw (.plt p d.name s!"symbol type {d.type}")
+            if d.name.isEmpty then throw (.plt p d.name "no name")
+            -- What `ld` writes in the field (a consistency check: eager
+            -- binding overwrites it before `e_entry`).
+            match f.readAddr g 8 with
+            | some v => unless f.lazyStub v i do throw (.plt p d.name s!"its GOT field at {hex g} does not hold its lazy stub")
+            | none => throw (.plt p d.name s!"its GOT field at {hex g} is not in the file")
+            out := out.push { name := d.name, value := p, size := 16, func := true, weak := d.bind == STB_WEAK }
+          | _ => throw (.plt p "" s!"two R_X86_64_JUMP_SLOT relocations at {hex g}")
+  pure out.toList
+
+/-- The global and weak symbols the executable defines in its dynamic
+symbol table (a shared library's object copied into it by
+`R_X86_64_COPY`, under each of its names). -/
+def dynDefs : List Symbol := f.dynsyms.filter fun d => d.index != 0 && d.defined && d.isGlobal
+
+def dynDefSymbols : List RawSym :=
+  f.dynDefs.map fun d =>
+    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
+
+/-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
+`n` the executable defines at the same address: `ld`'s versioned name of
+it, left out of the loader's view (`dynDefSymbols` has `n`). -/
+def versionedDynName (s : Symbol) : Bool :=
+  match s.name.splitOn "@" with
+  | n :: _ :: _ => f.dynDefs.any fun d => d.name == n && d.value == s.value
+  | _ => false
+
+/-- The section is dynamic-linking metadata (read-only, not executable):
+`.interp`, a hash or version table, the dynamic symbol table or its
+strings, a dynamic relocation table. -/
+def dynMeta (s : Section) : Bool :=
+  !s.write && !s.exec && f.isDynamic &&
+    ([SHT_HASH, SHT_GNU_HASH, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM].contains s.type ||
+      (s.type == SHT_RELA && f.dynRelocs.any (·.index == s.index)) ||
+      (s.type == SHT_STRTAB && (f.dynsymSection.map (·.link == s.index)).getD false) ||
+      f.segments.any (fun g => g.type == PT_INTERP && g.vaddr == s.addr && g.filesz == s.size))
 
 /-- The segment loading the section, and the section as the check sees it. -/
 def rawSection (s : Section) : R RawSection := do
@@ -584,7 +879,8 @@ def rawSections : R (List RawSection) := do
   f.sectionOverlapErrors
   let ss ← (f.sections.filter fun s => s.alloc && s.size > 0).mapM fun s => do
     pure (s, ← f.rawSection s)
-  let kept := ss.filterMap fun (s, r) => if s.type == SHT_NOTE && !r.write && !r.exec then none else some r
+  let kept := ss.filterMap fun (s, r) =>
+    if (s.type == SHT_NOTE || f.dynMeta s) && !r.write && !r.exec then none else some r
   -- A checked section's name is the file's only section of that name, so
   -- `objdump`'s rows, listed by section name, are this section's (PR 18's
   -- second review).
@@ -600,7 +896,7 @@ def definedSymbols : List Symbol :=
 /-- The global and weak symbols the check sees. -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
-  let gs := f.definedSymbols.filter (·.isGlobal)
+  let gs := f.definedSymbols.filter fun s => s.isGlobal && !f.versionedDynName s
   -- The names seen so far, in a hash set: a linear scan of `out` would
   -- make the check quadratic in the number of symbols (PR 18's fifth
   -- review).
@@ -614,12 +910,20 @@ def rawSymbols : R (List RawSym) := do
     out := out.push
       { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC,
         weak := s.bind == STB_WEAK }
+  -- The dynamic symbols the executable defines (unless the symbol table
+  -- has them, at the same address) and the PLT's functions.
+  let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value
+  for s in dyn ++ (← f.pltSymbols) do
+    if seen.contains s.name then throw (.duplicateSymbol s.name)
+    seen := seen.insert s.name
+    out := out.push s
   pure out.toList
 
 /-- **The image the linked-image check reads** (see the module
 documentation). -/
 def toRawImage : R RawImage := do
   f.staticErrors
+  if f.isDynamic then f.dynamicErrors
   let R : RawImage := { sections := ← f.rawSections, symbols := ← f.rawSymbols }
   -- The loader starts the process at `e_entry`: it must be code.
   if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
