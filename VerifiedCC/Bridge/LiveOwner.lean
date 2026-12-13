@@ -116,8 +116,11 @@ theorem decode {m : Mem} {c : Chunk} {bs : List AByte} {m' : Mem} {v : Val} (h :
   | ptrInts _ hr _ _ => exact (ofGrow (revealFrags_grow hr)).trans (ofEq rfl rfl)
   | int he _ => exact ofGrow (exposeFrags_grow he)
   | bool he _ _ => exact ofGrow (exposeFrags_grow he)
-  | indet _ he _ => exact ofGrow (exposeFrags_grow he)
+  | indet _ _ he _ => exact ofGrow (exposeFrags_grow he)
   | ptrIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
+  | fnWhole => exact refl _
+  | fnInts _ hr _ _ => exact ofGrow (revealFrags_grow hr)
+  | fnIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
 
 theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
     (h : Mem.Load m c al p b off m' v) : OwnK m m' := by
@@ -260,7 +263,8 @@ theorem setDst_live (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst
 `next`. -/
 def LO (s : Cfg.State) : Prop := Good (memOf s) (liveOf s)
 
-theorem lo_step {s s' : Cfg.State} {l : Option Event} (hs : (Cfg.lts gs E).step s l s') (h : LO s) : LO s' := by
+theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Step instrSem gs E log s l s')
+    (h : LO s) : LO s' := by
   cases hs with
   | op _ hx => exact Good.mono (OwnK.instr hx) h
   | opUB => exact good_nil _
@@ -331,17 +335,23 @@ theorem lo_step {s s' : Cfg.State} {l : Option Event} (hs : (Cfg.lts gs E).step 
   | exit => exact good_nil _
   | abort => exact good_nil _
   | envIdle _ => exact h
+  | envIdleBad _ => exact good_nil _
+  | envStep _ hops =>
+    refine Good.sub ?_ (h.mono (OwnK.envOps hops))
+    intro x hx
+    simpa [liveOf, stkLive_cons, frameAct] using hx
   | envBad _ => exact good_nil _
 
-theorem lo_star {s s' : Cfg.State} {tr : List Event} (hs : Star (Cfg.lts gs E) s tr s') (h : LO s) : LO s' := by
+theorem lo_star {c c' : Cfg.State × List Event} {tr : List Event} (hs : Star (Cfg.lts gs E) c tr c')
+    (h : LO c.1) : LO c'.1 := by
   induction hs with
   | refl => exact h
-  | step h₁ _ ih => exact ih (lo_step h₁ h)
+  | step h₁ _ ih => exact ih (lo_step h₁.1 h)
 
 /-- **Live slot instances are never the environment's allocations**, in
 every reachable state. -/
 theorem liveNotEnv : WaitStep.LiveNotEnv gs E m₀ := by
-  intro tr s hs b hb blk hblk
+  intro tr s log hs b hb blk hblk
   have h := lo_star hs (show LO (.wait [] m₀) from fun _ hb => by simp [liveOf, stkLive] at hb)
   obtain ⟨_, blk', h1, h2⟩ := h b hb
   rw [hblk] at h1

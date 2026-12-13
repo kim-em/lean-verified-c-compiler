@@ -15,8 +15,8 @@ operations (`wResp`: the source makes the same ones, or breaks its
 contract), then a return into the pending external call, a call into the
 units, or termination.
 
-Besides the two gaps of `Bridge/Inv.lean` (`EnvAllocOwnedBad`,
-`IdleAllowed`), the proof takes three facts as premises
+Besides the gap of `Bridge/Inv.lean` (`EnvAllocOwnedBad`), the proof
+takes three facts as premises
 (`WaitStep.LiveNotEnv`, a fact of the block semantics that `Inv` does
 not record, proved in `Bridge/LiveOwner.lean`; `WaitStep.HaltedMapped`
 and `WaitStep.CallInUnknownChecked`, which hold, proved here).

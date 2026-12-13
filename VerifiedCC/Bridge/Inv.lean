@@ -193,52 +193,40 @@ def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
   ∀ tr ss body term a stk m log, Sem.Star (Cfg.lts gs E) (.wait [] m₀, []) tr
     (.run (.alloc ss :: body) term a stk m, log) → ss.Nodup ∧ ∀ s ∈ ss, a.instances [s] = []
 
-/-! ### Open semantic gaps
+/-! ### The open semantic gap
 
-Three places where the flat semantics, as specified, has behaviours the
+One place where the flat semantics, as specified, has behaviours the
 block semantics lacks, so that `Bridge.correct` needs a decision outside
-this lane (reported to the coordinator). They are stated as the
-properties the proof would use, and are premises of the step obligation
-until resolved.
+this lane (reported to the coordinator). It is stated as the property the
+proof uses, and is a premise of the step obligation until resolved.
 
-* **Environment allocation over the units' memory.** The flat
-  environment's allocation over `Owned` memory (the stack, the units'
-  defined objects, their functions) is a contract violation
-  (`Flat.EnvBadOps.allocBad`, so the flat machine steps to `envWrong`),
-  but the C semantics' `Mem.EnvOps.alloc` allows it whenever some
-  consistent placement puts the units' unrevealed blocks elsewhere. Then
-  the flat `envWrong` has no source counterpart. `EnvAllocOwnedBad` is
-  the missing source fact (false of the current C semantics).
-* **Silent divergence of the environment.** The block semantics lets the
-  environment idle during an external call only if the call's contract
-  allows it (`Step.envIdle`, `Contract.diverge`); the flat machine has
-  no contracts and idles during every external call. `IdleAllowed E` is
-  the missing fact.
-* **Calls in by C name.** Static functions of different units may share
-  a name; the `callIn` event does not say which is meant
-  (`CallInNamesUnambiguous`). -/
+**Environment allocation over the units' memory.** The flat environment's
+allocation over `Owned` memory (the stack and the 16 bytes below it, the
+units' defined objects, their functions) is a contract violation
+(`Flat.EnvBadOps.allocBad`, so the flat machine steps to `envWrong`), but
+the C semantics' `Mem.EnvOps.alloc` allows it whenever some consistent
+placement puts the units' unrevealed blocks elsewhere (`Mem.ValidAddr`
+constrains only revealed blocks; the C semantics knows no layout, and no
+stack). Then the flat `envWrong` has no source counterpart. This part is
+false of the C semantics and cannot be proved here.
+
+The gap also covers an allocation meeting the extent of any symbol of
+the units (`InSym`), which the flat machine accepts but then treats as
+not writable by the program (`Cfg.writableB`, lane D3). For the symbols
+the source has revealed (every symbol not the units' own unrevealed
+object) the source rejects such an allocation too (`Mem.ValidAddr`: the
+symbol's block is live and revealed at the symbol's address with the
+symbol's one size, `FlatLayout.WF.oneSize`); proving that needs an
+invariant that the symbols' blocks stay live and revealed, which `Inv`
+does not record yet (deferred, as it adds nothing while the `Owned` part
+stands). -/
 
 /-- The source rejects every environment allocation that meets the
-units' memory under the layout. -/
+units' memory or a symbol's extent under the layout. -/
 def EnvAllocOwnedBad (gs : List Cfg.Unit) (FL : FlatLayout) : Prop :=
   ∀ (m : Mem) (a n : Nat), (∃ i, i < n ∧ (Owned gs FL (a + i) ∨ InSym gs FL (a + i))) →
     ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
       ¬ Mem.ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a
-
-/-- Every contract allows the environment to diverge at every point. -/
-def IdleAllowed (E : EnvSpec) : Prop := ∀ log f args hist, (E.contract f).diverge log args hist
-
-/-- Two functions of the units with one C name are one symbol: no static
-function shares its name with another function of the units. The
-environment calls in by C name (the `callIn` event, docs/C-SEMANTICS.md,
-*Known imprecisions*), and the flat machine finds the function by it, so
-with two static functions `f` of different units both callable (their
-addresses shared) the block semantics may enter either and the flat
-machine only the first. Distinct symbols (`FuncSymsUnique`) do not rule
-this out; a `callIn` event naming the symbol would. -/
-def CallInNamesUnambiguous (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn u' fn', (u, fn) ∈ funcsOf gs → (u', fn') ∈ funcsOf gs → fn.name.name = fn'.name.name →
-    symOfRef u fn.name = symOfRef u' fn'.name
 
 /-! ### The invariant -/
 

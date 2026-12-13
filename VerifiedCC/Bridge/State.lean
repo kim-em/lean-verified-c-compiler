@@ -32,9 +32,9 @@ the source silently goes wrong.
 
 `Correct` is the statement of `Bridge.correct` (COMPILER-ARCH.md 3.3),
 with the premises the proof needs beyond `FL.WF` and `InitRel`:
-function names are unique across the units (`FuncNamesUnique`: the link
-check rules out duplicate labels, but static functions are qualified only
-at emission, so it does not give this of `Cfg` names), and an `alloc`
+function symbols are distinct across the units (`FuncSymsUnique`: the
+environment calls in at an address, which the layout gives one symbol),
+and an `alloc`
 never names a slot whose current instance is live (`FreshAllocs`: the flat
 machine places every instance of a slot at the same address; `Cfg.Ok`
 does not ensure it, linearisation does).
@@ -193,11 +193,6 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
     exact h.readOnly b blk a i hb hal ho (by rw [isWritable_eq]; exact hw) hta hi
 
 /-! ### The statement -/
-
-/-- Function names are unique across the units (the flat machine finds
-the function the environment calls in by name). It follows from
-`FuncSymsUnique` and the gap `CallInNamesUnambiguous` (`Bridge/Main.lean`). -/
-def FuncNamesUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => p.2.name.name).Nodup
 
 /-- The units' function symbols are distinct (`symOfRef`: static
 functions of different units with one name are distinct symbols). This
