@@ -690,6 +690,33 @@ MUTATIONS += [
          test=(TGTTESTS, "envData_not_boundary")),
 ]
 
+# --- Twenty-fourth review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-loaded-extent",
+         what="Loaded.extent: only the executable's start address need lie in the code (its "
+              "directives' sizes are not summed), so an image whose oversized directive wraps a "
+              "later instruction round onto an external's stub is loaded (review 24)",
+         file=X64,
+         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n",
+                 "    I.exe.startAddr.toBitVec.toNat < I.codeHi\n")],
+         test=(TGTTESTS, "wrapStub_not_loaded")),
+    dict(id="src-envbad-extret",
+         what="EnvViolation: a return with a bad access is a violation with no external call "
+              "pending (the prerequisite becomes True), so an unsolicited return from the "
+              "quiescent state steps to envWrong (review 24)",
+         file=LANG,
+         hunks=[("  | .extRet _ acc => (∃ x k env stk', stk = .pending x k env :: stk') ∧ Mem.EnvBadAccess m acc\n",
+                 "  | .extRet _ acc => True ∧ Mem.EnvBadAccess m acc\n")],
+         test=(SEMTESTS, "unsolicited_extRet_no_step")),
+    dict(id="src-envbad-callin",
+         what="EnvViolation: a call in with a bad access is a violation inside an internal call "
+              "(the prerequisite becomes True), where Step.callIn has no step (review 24)",
+         file=LANG,
+         hunks=[("  | .callIn f args acc => (∀ x k env stk', stk ≠ .internal x k env :: stk') ∧ (Mem.EnvBadAccess m acc ∨\n",
+                 "  | .callIn f args acc => True ∧ (Mem.EnvBadAccess m acc ∨\n")],
+         test=(SEMTESTS, "callIn_internal_no_step")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

@@ -874,7 +874,7 @@ theorem no_step_after_mismatch (fm : FloatModel) (P : Prog) (genv : String → O
   cases h with
   | extRet hr => cases hr with | read h _ => exact hbad _ h
   | envBad hv =>
-    cases hv with
+    cases hv.2 with
     | readBad h => exact h 0 oneByteBlk 8 ⟨rfl, rfl, rfl, rfl, by decide, by decide⟩
     | read h _ => exact hbad _ h
 

@@ -61,7 +61,9 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   refuse every fetch, an execute check has exactly one outcome, the fault
   `noExec` (eleventh review);
 * `wrapNop_no_step`: a NOP whose directive claims `2 ^ 64` bytes, at
-  `0x1000` in a loaded image (`wrapNop_loaded`): Kraken fetches it on the
+  `0x1000` in an image loaded but for its extent (`wrapNop_not_loaded`;
+  since the twenty-fourth review `Loaded.extent` excludes the image, and
+  `Fetch` still refuses the directive): Kraken fetches it on the
   empty span `[0x1000, 0x1000)`, which `Image.canExec` grants, and returns to
   the same state (`wrapNop_stutters`), yet the machine has no step there,
   since the directive's extent, computed without wrapping, runs past
@@ -171,7 +173,11 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   `rsp + 8`; twenty-third review, before which it had no step);
 * `envData_not_boundary`: an image whose `envRet` is at a label in data
   outside the code, the guard and the stack, where `retOut` would return
-  from data, is not loaded (`Boundary.inCode`; twenty-third review).
+  from data, is not loaded (`Boundary.inCode`; twenty-third review);
+* `wrapStub_not_loaded`: an image whose oversized directive wraps a later
+  instruction round onto an external's stub, where `Boundary.stub`, which
+  sees only the first group of directives at an address, cannot see it,
+  is not loaded (`Loaded.extent`; twenty-fourth review).
 -/
 
 namespace VerifiedCC.Spike.TargetTests
@@ -524,12 +530,23 @@ theorem wrap_labels (l : Label) : wrapImage.addr l = none := by
   unfold Image.addr Kraken.Executable.labels
   simp [wrapImage, Kraken.Executable.withAddresses, wrapNop, Kraken.Directive.isLabel]
 
-/-- The loader assumption holds of `wrapImage` with nothing mapped. -/
-theorem wrapNop_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded wrapImage s := by
+/-- The loader assumption holds of `wrapImage` with nothing mapped, but
+for the executable's extent (`Loaded.extent`, twenty-fourth review), which
+`wrapNop` runs past `codeHi`: every other field holds. `Fetch` refuses the
+wrapped directive in any case (`wrapNop_no_step`), whether or not the image
+is loaded. -/
+theorem wrapNop_not_loaded (s : MachineState) (hm : s.data.dmem = ∅) :
+    ¬ Loaded wrapImage s ∧
+      (∀ a, wrapImage.codeLo ≤ a → a < wrapImage.codeHi → byte s.data.dmem a = none) ∧
+      (∀ a, wrapImage.guardLo ≤ a → a < wrapImage.stackLo → byte s.data.dmem a = none) ∧
+      (∀ a, wrapImage.stackLo ≤ a → a < wrapImage.top → (byte s.data.dmem a).isSome) ∧
+      Boundary wrapImage := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [wrapImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide,
+  refine ⟨fun h => ?_, fun a _ _ => hb a, fun a _ _ => hb a, fun a h1 h2 => by simp [wrapImage] at h1 h2; omega,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (wrap_labels _)⟩
+  have := h.extent
+  revert this
+  simp [wrapImage, wrapNop]
 
 /-- **Kraken's step at the wrapped NOP stutters.** Its span ends modulo
 `2 ^ 64`, at `0x1000`, so `Image.canExec` grants the fetch, and the step
@@ -596,7 +613,8 @@ theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Ima
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [jmp0Image] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
-    Boundary.of_none (fun _ => rfl) (fun _ h => h) (jmp0_labels _)⟩
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (jmp0_labels _),
+    by simp [jmp0Image, jmp0, nop1]⟩
 
 /-- **Kraken's step at the zero-size jump stutters.** Kraken runs the
 directives at `0x1000` in order, so it executes `jmp0` first, on the empty
@@ -663,7 +681,8 @@ theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded s
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a,
       fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
-    Boundary.of_none (fun _ => rfl) (fun _ h => h) (sizedLabel_env)⟩
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (sizedLabel_env),
+    by simp [sizedLabelImage, label1, nop1]⟩
 
 /-- **Kraken's step at the sized label moves past it.** Kraken runs a label
 by moving on to `pc + size`, so its step at `0x1000` gives the same data at
@@ -749,7 +768,8 @@ theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permIma
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [permImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
-    Boundary.of_none (fun _ => rfl) (fun _ h => h) (perm_labels _)⟩
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (perm_labels _),
+    by simp [permImage, pushRax, loadGuard, loadCode]⟩
 
 /-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
 single span `[a, a + n)`. -/
@@ -1827,7 +1847,8 @@ theorem zData_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded zDataI
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
   exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [zDataImage] at h1 h2; omega,
     by decide, hb _, .inl (by decide), by decide,
-    Boundary.of_none (fun _ => rfl) (fun _ h => h) (zData_labels _)⟩
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (zData_labels _),
+    by simp [zDataImage, zData, nop1]⟩
 
 /-- **Kraken runs the data before the instruction.** At `0x1000` Kraken's
 step runs `zData` first, whatever size it declares, and reports
@@ -2128,5 +2149,80 @@ theorem envData_not_boundary : ¬ Boundary envDataImage ∧
   simp [envDataImage]
 
 end Rev23
+
+section Rev24
+
+/-! ### The executable's extent (twenty-fourth review) -/
+
+/-- A NOP whose directive claims `2 ^ 64 - 1` bytes. -/
+def bigNop : Kraken.Sized Directive := { directive := .instr (.regular .W64 .W64 (.nop 1)), size := 2 ^ 64 - 1 }
+
+/-- A raw image whose code `[0x1000, 0x2000)` holds the external `g`'s
+label and one-byte stub at `0x1000`, then `bigNop` at `0x1001`, then a
+one-byte NOP, which `bigNop`'s size wraps round to `0x1000`, the stub's
+address. -/
+def wrapStubImage : Image where
+  exe := ⟨Int64.ofNat 0x1000, [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 },
+    bigNop, nop1]⟩
+  extArity := fun g => if g = "g" then some 0 else none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0x1000
+  codeHi := 0x2000
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem wrapStub_g : wrapStubImage.addr "g" = some (Int64.ofNat 0x1000) := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [wrapStubImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel, bigNop, nop1]
+
+theorem wrapStub_env : wrapStubImage.addr "env" = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [wrapStubImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel, bigNop, nop1]
+
+theorem wrapStub_at : wrapStubImage.exe.directivesAtAddress (Int64.ofNat 0x1000) =
+    [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }] := by
+  simp [wrapStubImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, bigNop, nop1]
+
+/-- **No directive wraps round the address space** (twenty-fourth
+review). In `wrapStubImage` the NOP after `bigNop` is at `0x1000`, the
+address of the external `g`'s stub, but Kraken's `directivesAtAddress`
+returns only the first group of directives at an address (the label and
+the stub), so `Boundary.stub` cannot see it, and the boundary holds. The
+image is not loaded: its directives' sizes, from the start address,
+run past `codeHi` (`Loaded.extent`; before the twenty-fourth review it
+was loaded, as far as the boundary and the code range go). -/
+theorem wrapStub_not_loaded (s : MachineState) :
+    ¬ Loaded wrapStubImage s ∧ Boundary wrapStubImage ∧
+      { nop1 with addr := Int64.ofNat 0x1000 } ∈ wrapStubImage.exe.withAddresses := by
+  have hint : ∀ pc, Intercepted wrapStubImage pc → pc = Int64.ofNat 0x1000 := by
+    rintro pc (h | ⟨g, n, hg, h⟩)
+    · rw [show wrapStubImage.envRet = "env" from rfl, wrapStub_env] at h; cases h
+    · simp only [wrapStubImage] at hg
+      split at hg
+      · subst g; rw [wrapStub_g] at h; exact (Option.some.inj h).symm
+      · cases hg
+  refine ⟨fun hL => ?_, ⟨fun pc hpc d hd i hi => ?_, fun pc hpc => ?_, fun g n hg => ?_,
+    fun g g' n n' pc hg hg' _ _ => ?_, fun g n pc _ _ h => ?_, fun f _ hf => hf.elim, fun g n hg => ?_,
+    fun f hf => hf.elim, fun f hf => hf.elim⟩, ?_⟩
+  · -- what `Loaded` asserts of the executable's extent, which wraps
+    have h := hL.extent
+    revert h
+    simp [wrapStubImage, bigNop, nop1]
+  · rw [hint pc hpc, wrapStub_at] at hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> cases hi
+  · rw [hint pc hpc]; decide
+  · simp only [wrapStubImage] at hg; split at hg <;> cases hg; decide
+  · simp only [wrapStubImage] at hg hg'
+    split at hg <;> split at hg' <;> simp_all
+  · rw [show wrapStubImage.envRet = "env" from rfl, wrapStub_env] at h; cases h
+  · simp only [wrapStubImage] at hg; split at hg
+    · subst g; exact ⟨_, wrapStub_g⟩
+    · cases hg
+  · simp [wrapStubImage, Kraken.Executable.withAddresses, bigNop, nop1]
+
+end Rev24
 
 end VerifiedCC.Spike.TargetTests

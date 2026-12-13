@@ -423,6 +423,20 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     rw [← label_pc hlab]
     exact fetch_at hexe hi (size_pos hi) (inCode_of hcode (lt_length hi))
 
+omit l in
+/-- **The executable's extent, for an image of a compiled unit**
+(`Loaded.extent`; twenty-fourth review): the image's executable is the
+unit's code laid out from `l.start`, whose directives' sizes sum to
+`Program.size`, so the code range `hcode` that `compile_correct` takes is
+the whole extent. -/
+theorem extent_of_compile {prog : Program} [l : WellFormedLayout prog] {I : Image}
+    (hexe : I.exe = prog.toExecutable)
+    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size prog ≤ I.codeHi) :
+    I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
+      I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi := by
+  rw [hexe, Kraken.Program.map_size_toExecutable_eq]
+  exact hcode
+
 /-- The static facts, for an image of a compiled unit. -/
 theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Layout}
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)

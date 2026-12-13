@@ -226,13 +226,13 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
     cases hS with
     | @pending _ base _ k _ env _ stk₀ _ hK hE hP hS =>
       rcases (hI.envMem hem).envAccess hacc with hbad | ⟨m', haw, hI', hle⟩
-      · exact Or.inr ⟨_, .envWrong, .envBad (e := .extRet v acc) hbad⟩
+      · exact Or.inr ⟨_, .envWrong, .envBad (e := .extRet v acc) ⟨⟨_, _, _, _, rfl⟩, hbad⟩⟩
       · exact Or.inr ⟨_, .run hI' hsp ((hle 0).globOK hG) ((hle 0).contRel hK (Nat.zero_le _))
           (((hle 0).locRel hE).set (show ValRel ta m' (.int v) v from rfl) _) hP
           ((hle 0).stackRel hS (Nat.zero_le _)), .extRet haw⟩
   | @callIn _ _ _ sp' g args acc fn fh f' hni' hf hexp hlen _ hem hacc hsp' hfit =>
     rcases (hI.envMem hem).envAccess hacc with hbad | ⟨m', haw, hI'', hle⟩
-    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args acc) (Or.inl hbad)⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args acc) ⟨hni, Or.inl hbad⟩⟩
     · obtain ⟨h16, hlo8, htop'⟩ := hsp'
       have htl := envTop_le stk' sp
       have ho := hLo.ovh_align g
@@ -248,16 +248,19 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
         ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen haw⟩
   | @callInFault _ _ _ sp' g args acc fn fh f' hni' hf hexp hlen _ hem hacc _ _ =>
     rcases (hI.envMem hem).envAccess hacc with hbad | ⟨m', haw, -, -⟩
-    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args acc) (Or.inl hbad)⟩
+    · exact Or.inr ⟨_, .envWrong, .envBad (e := .callIn g args acc) ⟨hni, Or.inl hbad⟩⟩
     · exact Or.inr ⟨_, .fault, .callIn hni hf hexp hlen haw⟩
   | @envWrong _ _ _ e he =>
     refine Or.inr ⟨_, .envWrong, .envBad ?_⟩
     have hR : ∀ a, StackReserved stk' sp a → NoLive ta m a := fun a hr => wait_reserved hI hS hr
     cases e with
     | extRet v acc =>
-      obtain ⟨fh, hem, he⟩ := he
-      exact (hI.envMem hem).envBadAccess hR he
+      obtain ⟨⟨x, k', env', stk'', rfl⟩, fh, hem, he⟩ := he
+      cases hS with
+      | pending => exact ⟨⟨_, _, _, _, rfl⟩, (hI.envMem hem).envBadAccess hR he⟩
     | callIn g args acc =>
+      obtain ⟨-, he⟩ := he
+      refine ⟨hni, ?_⟩
       rcases he with ⟨fh, hem, he⟩ | he
       · exact Or.inl ((hI.envMem hem).envBadAccess hR he)
       · exact Or.inr he

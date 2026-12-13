@@ -336,7 +336,8 @@ theorem react_loaded : Loaded reactImage tinyState := by
     | none => rfl
     | some => rw [h] at this; cases this
   refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega),
-    Or.inl (by decide), by decide, fix_boundary (fixOut_ok react_compiles) (by decide) (by decide +kernel)⟩
+    Or.inl (by decide), by decide, fix_boundary (fixOut_ok react_compiles) (by decide) (by decide +kernel),
+    fix_extent (by decide) (by decide +kernel)⟩
   all_goals simp only [reactImage, fixImage] at *
   · omega
   · omega

@@ -59,7 +59,12 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md):
   review);
 * `zero_block_cast_one` (`IntToPtr.two`): casting the address of the one
   exposed zero-size object gives that object only, not an ambiguity of the
-  object with itself (twenty-first review).
+  object with itself (twenty-first review);
+* `unsolicited_extRet_no_step` (`EnvViolation`): a return from the
+  environment with no external call pending has no step, even when its
+  access is outside shared memory, while the same response to a pending
+  call is a contract violation; `callIn_internal_no_step`: likewise a call
+  in while the unit is inside an internal call (twenty-fourth review).
 -/
 
 namespace VerifiedCC.Spike.SemTests
@@ -721,5 +726,57 @@ theorem bytecopy_reload_access :
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
         (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
           (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))))))) rfl)⟩
+
+/-! ### Environment events need their prerequisites (twenty-fourth review) -/
+
+/-- Address 100 is not shared memory of `oneByte`. -/
+theorem oneByte_bad100 : Mem.EnvBadAccess oneByte [.read 100 0] :=
+  .readBad fun b blk base h => by
+    obtain ⟨hb, -, -, ha, h1, h2⟩ := h
+    by_cases h0 : b = 0
+    · subst h0; simp [oneByte] at hb; subst hb
+      simp only [oneByteBlk, Option.some.injEq] at ha h1 h2; omega
+    · simp [oneByte, h0] at hb
+
+/-- The same response to a pending external call is a contract
+violation. -/
+theorem pending_extRet_bad (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (x : Var) (k : Cont) (env : Locals) (v : BitVec 64) :
+    Step fm P genv (.wait [.pending x k env] oneByte) (some (.extRet v [.read 100 0])) .envWrong :=
+  .envBad ⟨⟨_, _, _, _, rfl⟩, oneByte_bad100⟩
+
+/-- **An unsolicited return has no step.** From the quiescent state (no
+external call pending) a return whose read is outside shared memory is not
+a contract violation (it is one in response to a pending call,
+`pending_extRet_bad`), as a return without accesses has no step either
+(`Step.extRet` needs a pending call). -/
+theorem unsolicited_extRet_no_step (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (v : BitVec 64) (s : State) :
+    ¬ Step fm P genv (.wait [] oneByte) (some (.extRet v [.read 100 0])) s := by
+  intro h
+  cases h with
+  | envBad hv =>
+    -- what the violation asserts of the empty call stack
+    revert hv
+    simp [EnvViolation]
+
+/-- The unit is inside an internal call. -/
+theorem internal_head (x : Var) (k : Cont) (env : Locals) :
+    (∀ x' k' env' stk', [Frame.internal x k env] ≠ .internal x' k' env' :: stk') ↔ False :=
+  ⟨fun h => h _ _ _ _ rfl, False.elim⟩
+
+/-- **A call in from inside an internal call has no step**, even when its
+read is outside shared memory (`Step.callIn` needs the unit not to be in
+an internal call). -/
+theorem callIn_internal_no_step (fm : FloatModel) (P : Prog) (genv : String → Option BlockId)
+    (x : Var) (k : Cont) (env : Locals) (f : String) (args : List (BitVec 64)) (s : State) :
+    ¬ Step fm P genv (.wait [.internal x k env] oneByte) (some (.callIn f args [.read 100 0])) s := by
+  intro h
+  cases h with
+  | callIn hni => exact hni _ _ _ _ rfl
+  | envBad hv =>
+    -- what the violation asserts of the internal call
+    revert hv
+    simp only [EnvViolation, internal_head, false_and, imp_self]
 
 end VerifiedCC.Spike.SemTests
