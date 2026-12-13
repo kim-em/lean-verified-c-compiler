@@ -32,18 +32,46 @@ calls from `simAt_call_body` and `simAt_callInd_body`, the call in from
 
 `RetNotExt` is the second half of `Open.ForeignRet` (`retNotExt`), and
 `GuardBig` is `Open.Boundary.guard` of the loaded image (`guardBig_of`).
+Derived too (lane E5):
 
-What `EmitGaps` still assumes:
+* `TermInv.frame` (`termFrame_of`): `Match`'s `FrameOK` puts the frame in
+  the stack, which the machine has mapped (`MemShape`, so the field now
+  takes it) and which holds no read-only byte (`X64.Loaded.readOnly`,
+  `stackRW_of_loaded`);
+* `CallPlaced.direct` and `.indirect` from the functions' labels
+  (`callDirect_of`, `callIndirect_of`, `Proof/Emit/LinkFacts.lean`),
+  `CallPlaced.guardRW` from `X64.Loaded.readOnly` (`guardRW_of`);
+* `ExtIntercepted.extInj` from `Open.Boundary.extInj`;
+* from emission's checks (`unitChecks`, `Proof/Emit/EmitChecks.lean`):
+  `CallPlaced.noUndefInternal`, `EntryIface.retW` and at most six
+  parameters (`ParamsFit`).
 
-* `TermInv.frame` (a running state's frame is placed);
-* `StoreWritable` (no read-only byte of the image is `Mx.writable`);
-* the calls' link facts (`CallPlaced`'s `direct`, `indirect`,
-  `noUndefInternal`, `guardRW`) and `ExtIntercepted` (the units' foreign
-  calls are the boundary's, at the callee's widths);
-* `ShapeStep` (`OInv` is an invariant of `Open`);
-* the interface's entries (found by `Mx.findByAddr` at their labels'
-  addresses, with the functions' widths), the returns' widths, and at
-  most six parameters.
+What `EmitGaps` still assumes, none of it derivable from the premises
+of `EmitCorrectStatement`:
+
+* `StoreWritable` (no read-only byte of the image is `Mx.writable`):
+  false as stated. `Mx.writable` makes the environment's allocations
+  writable outside the units' symbols, and `Open.Ops.alloc` may record
+  mapped read-only bytes; and it makes a declared (not defined)
+  non-`const` object writable, whose foreign definition may lie in
+  read-only data (undefined in C, 6.2.7p2, but not excluded by the
+  link). Needs the open semantics' allocations to be writable bytes and
+  read-only foreign definitions of the units' writable declarations to
+  be excluded (trusted), or `Mx.writable` to exclude the image's
+  read-only data;
+* `ExtIntercepted.direct` and `.indirect` and `EntryIface.entry` (the
+  interface `F` against the units' functions and calls): `F` is any
+  interface in `EmitCorrectStatement`, so these need a premise relating
+  `F` to `ms` (the chain's `emit_correct` field, with `F := ifaceOf
+  units`). The indirect case needs more: the call's widths are those of
+  the pointer's type, which may differ from the declaration's; such a
+  call is undefined (C17 6.5.2.2p9), but the C semantics makes it so only
+  through a contract's `type` and `Mx`'s `callIndExt` does not go wrong
+  on it;
+* `ShapeStep` (`OInv` is an invariant of `Open`): for Kraken's
+  instructions this is that every store is preceded by its span's write
+  check (a property of Kraken's semantics); the environment's steps keep
+  it (`Open.Scribble` and `Open.Ops` keep the guard and the stack).
 -/
 
 set_option linter.unusedVariables false

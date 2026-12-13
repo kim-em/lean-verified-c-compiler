@@ -876,8 +876,24 @@ theorem PiecesPlaceable.zeroInert {L : Link.Linked} (h : PiecesPlaceable L) :
 
 /-! ## What the link does not give (yet) -/
 
-/-- **The facts about the link `placed_ctxOf` assumes**, each true of the
-real link (lanes F and G3 to discharge them). -/
+/-- **The facts about the link `placed_ctxOf` assumes.** Derived
+elsewhere (lane E5): the guard's 16 bytes (`guard16_of`), the functions'
+distinct labels (`funcLabelsDistinct_of`, from `cover`), the directives'
+sizes (`PiecesPlaceable`, `piecesPlaceable_of`). What remains:
+
+* `cover` does not follow from `EmitCorrectStatement`, whose `bases`
+  need only have one list per object: `Obj.component` drops the sections
+  without a base, so a shorter list links a unit without some of its
+  code. The statements are to ask for one base per section (trusted).
+* `symsCovered` holds of the units' functions and defined objects (their
+  labels are in our pieces) but not of every declared symbol: a declared
+  function whose label is foreign data without a symbol definition, or
+  lies at the end of the code, and a declared object whose foreign
+  definition is smaller than the declaration (`Open.objsFit` checks this
+  for the interface's `F.objs`, but `F` is any interface in
+  `EmitCorrectStatement`). With `F` tied to the units, `objsFit` rejects
+  a foreign object of size `0` declared with a positive size, so no
+  further link check is needed for objects. -/
 structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
     (L : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
   /-- Every section of each object is placed (`Obj.component` drops

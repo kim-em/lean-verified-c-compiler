@@ -939,6 +939,27 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (`Stmt.check`), and linearisation and selection keeping the
     terminators' types (lane C2's `ProgOk.rets`); not provable on this
     branch until `Mx` and the lowering are merged.
+  - `Emit.correct`'s remaining gaps (lane E5; `EmitGaps`,
+    `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
+    list them with their reasons). Derived: `TermInv.frame`,
+    `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
+    `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
+    link's `guard16`, `funcLabels`, `instrSized`, `zeroInert`; the last
+    three of the units' facts and the directives' sizes come from
+    emission's checks (`unitChecks`, an internal error of `emit`, owed by
+    `Emit.total'`). Not derivable from `EmitCorrectStatement`'s premises:
+    the interface `F` against the units (`ExtIntercepted.direct`,
+    `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
+    declared objects of `symsCovered`) needs a premise relating `F` to
+    `ms` in the chain's `emit_correct`; one base per section (`cover`)
+    needs the statements to ask for it; `StoreWritable` is false as stated
+    (the environment's allocations may name read-only data, and a
+    declared non-`const` object may be defined in foreign read-only
+    data); `ShapeStep` needs Kraken's stores to be preceded by their
+    spans' write checks; an indirect external call at widths other than
+    the declaration's (undefined, C17 6.5.2.2p9) needs a C-side rule
+    independent of the contract's `type`, and `Mx`'s `callIndExt` to go
+    wrong on it.
   - Where the owed chain fields can be proved: `prog_ok`, `syms_unique`,
     `layout_wf` and `RetW` are about predicates that lanes C and E
     define (`Bridge.ProgOk`, `Bridge.FuncSymsUnique`, `FlatLayout.WF`,
