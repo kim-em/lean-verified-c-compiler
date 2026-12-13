@@ -1635,6 +1635,15 @@ MUTATIONS += [
          test=("VerifiedCC/Bridge/FlatTests.lean", "exit_read_reserved_bad")),
 ]
 
+# --- Milestone 3, lane C2: a call into an unknown name checks the operations first ---
+MUTATIONS += [
+    dict(id="flat-callin-unknown-ops-unchecked",
+         what="Flat.EnvWrong: a call into an unknown name is a violation whatever the operations",
+         file="VerifiedCC/IR/Cfg/Flat.lean",
+         hunks=[("(∃ m', EnvResp gs FL stk sp m ops m' ∧ findByName gs f = none) ∨", "findByName gs f = none ∨")],
+         test=("VerifiedCC/Bridge/FlatTests.lean", "callIn_unknown_impossible")),
+]
+
 
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")

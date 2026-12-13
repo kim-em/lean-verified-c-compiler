@@ -26,6 +26,11 @@ lane C*):
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
   nor allocate over the stack (`env_alloc_stack_bad`); it may allocate
   over mapped memory the units do not own (`env_alloc_heap_ok`);
+* `exit` carries the environment's operations (`exit_read_reserved_bad`,
+  `exit_halts`);
+* a call into a name no unit defines is a violation after permitted
+  operations (`callIn_unknown_bad`), and impossible operations make it
+  no step (`callIn_unknown_impossible`);
 * an internal call puts the callee's frame at `frameBase` of the caller's
   stack pointer (`internal_call_base`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
@@ -221,6 +226,31 @@ theorem env_alloc_stack_bad :
 
 /-- Mapped memory the units do not own may hold an environment object. -/
 def m2 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
+
+/-- A call into a name no unit defines is a contract violation, after
+permitted operations; with operations that are neither permitted nor
+rejected (a read of `0x8000`, which holds 0, seeing 1) the response is
+impossible: no violation. -/
+theorem callIn_unknown_bad :
+    (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn "zz" [] [])) .envWrong :=
+  .envWrong ⟨notInternal_nil, Or.inr (Or.inl ⟨m2, envResp_nil _ _ _, rfl⟩)⟩
+
+theorem callIn_unknown_impossible :
+    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn "zz" [] [.read 0x8000 1])) .envWrong := by
+  intro h
+  cases h with
+  | envWrong hw =>
+    have hm : ∀ mh, EnvMem FL1.stackLo FL1.top m2 mh → mh 0x8000 = some 0 := fun mh he =>
+      ((he 0x8000).2 (by simp [FL1])).trans (by simp [m2])
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, he, ho⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [stackReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
 
 theorem env_alloc_heap_ok : EnvResp [unit1] FL1 [] 0x20000 m2 [.alloc 0x8000 16] m2 := by
   refine ⟨m2, envMem_refl _ _ _, .alloc (fun i hi => ⟨?_, by simp [m2]; omega⟩) .nil⟩

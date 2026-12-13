@@ -90,11 +90,12 @@ def liveOf : Cfg.State → List BlockId
   | .wait stk _ => stkLive stk
   | _ => []
 
-/-- The flat memory of a flat state (none mapped if it has none). -/
+/-- The flat memory of a flat state (every byte mapped, to zero, if it
+has none: the memory facts of `Inv` say nothing of the final states). -/
 def fmemOf : FState → FMem
   | .run _ _ _ _ f => f
   | .wait _ f _ => f
-  | _ => fun _ => none
+  | _ => fun _ => some 0
 
 /-- `[x, x + n)` lies outside the stack and the 16 bytes below it. -/
 def OutStack (FL : FlatLayout) (x n : Nat) : Prop := x + n + 16 ≤ FL.stackLo ∨ FL.top ≤ x

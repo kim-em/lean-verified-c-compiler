@@ -354,13 +354,15 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
 call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
 whose values do not have the types' widths; or a call in of a function
-the units do not define; or an `exit` or `abort` whose operations are
+the units do not define, after permitted operations (operations that are
+neither permitted nor impermissible, such as a read that disagrees with
+memory, make the response impossible, as in the block semantics); or an `exit` or `abort` whose operations are
 impermissible. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
       (EnvRespBad gs FL stk sp m ops ∨ (∃ m', EnvResp gs FL stk sp m ops m' ∧ ofAbiRet ret r = none))
   | .callIn f args ops => NotInternal stk ∧
-      (EnvRespBad gs FL stk sp m ops ∨ findByName gs f = none ∨
+      (EnvRespBad gs FL stk sp m ops ∨ (∃ m', EnvResp gs FL stk sp m ops m' ∧ findByName gs f = none) ∨
         ∃ u fn m', findByName gs f = some (u, fn) ∧ EnvResp gs FL stk sp m ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
   | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m ops

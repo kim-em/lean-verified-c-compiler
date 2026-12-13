@@ -16,11 +16,10 @@ contract), then a return into the pending external call, a call into the
 units, or termination.
 
 Besides the two gaps of `Bridge/Inv.lean` (`EnvAllocOwnedBad`,
-`IdleAllowed`), the proof takes three stated as premises
-(`WaitStep.LiveNotEnv`, `WaitStep.HaltedMapped`,
-`WaitStep.CallInUnknownChecked`): one a fact of the block semantics that
-`Inv` does not record, two places where `Inv` or the flat semantics need
-a change (see their doc comments).
+`IdleAllowed`), the proof takes three facts as premises
+(`WaitStep.LiveNotEnv`, a fact of the block semantics that `Inv` does
+not record, proved in `Bridge/LiveOwner.lean`; `WaitStep.HaltedMapped`
+and `WaitStep.CallInUnknownChecked`, which hold, proved here).
 
 Owner: lane C.
 -/
@@ -858,27 +857,29 @@ def LiveNotEnv (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
   ∀ tr s, Star (Cfg.lts gs E) (.wait [] m₀) tr s → ∀ b ∈ liveOf s, ∀ blk, (memOf s).blocks b = some blk →
     blk.owner ≠ .envHeap
 
-/-- **Gap: the halted state.** `Inv` asks the flat memory of every state
-to map the stack (`Inv.mapped`), but `fmemOf .halted` maps nothing, so no
-halted state satisfies `Inv` and a flat `exit` or `abort` cannot be
-matched as `Rel` stands. This is the fact the proof needs; it holds once
-`fmemOf` gives the halted state a memory that maps everything (e.g.
-`| _ => fun _ => some 0`), or `Inv.mapped` is asked of running and
-waiting states only. -/
+/-- **The halted state is mapped.** `Inv` asks the flat memory of every
+state to map the stack (`Inv.mapped`); `fmemOf` maps every byte of the
+states without memory, so this holds (`haltedMapped`). -/
 def HaltedMapped (FL : FlatLayout) : Prop := StackMapped FL (fmemOf .halted)
 
-/-- **Gap: calls into an unknown function.** The flat machine's
-`EnvWrong` for a call into a name no unit defines does not check the
-environment's operations (`findByName gs f = none` alone), whereas the
-source's `EnvViolation` needs the operations to be made (or rejected)
-first: with operations that are neither (a read that disagrees with
-memory) the flat machine goes to `envWrong` and the source has no step.
-This is the fact the proof needs; it holds if the flat disjunct is
-`∃ m', EnvResp gs FL stk sp m ops m' ∧ findByName gs f = none` (with the
-`EnvRespBad` disjunct already there). -/
+/-- **Calls into an unknown function are checked.** The flat machine's
+`EnvWrong` for a call into a name no unit defines needs the environment's
+operations to be permitted or rejected first, as the source's
+`EnvViolation` does (with operations that are neither, a read that
+disagrees with memory, neither has a step). Holds by `EnvWrong`'s
+definition (`callInUnknownChecked`). -/
 def CallInUnknownChecked (gs : List Cfg.Unit) (FL : FlatLayout) : Prop :=
   ∀ stk m sp f args ops, findByName gs f = none → EnvWrong gs FL stk m sp (.callIn f args ops) →
     (∃ m', EnvResp gs FL stk sp m ops m') ∨ EnvRespBad gs FL stk sp m ops
+
+theorem haltedMapped : HaltedMapped FL := fun _ _ _ => rfl
+
+theorem callInUnknownChecked : CallInUnknownChecked gs FL := by
+  intro stk m sp f args ops hf hw
+  obtain ⟨-, hb | ⟨m', hr, -⟩ | ⟨u, fn, m', hs, -⟩⟩ := hw
+  · exact .inr hb
+  · exact .inl ⟨m', hr⟩
+  · rw [hf] at hs; cases hs
 
 theorem halted_inv (hhalt : HaltedMapped FL) (ta : TA)
     (hr : ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀) tr .halted) : Inv gs E FL m₀ ta .halted .halted where
@@ -949,7 +950,7 @@ theorem idle_case (hidle : IdleAllowed E) {ta : TA} {fa : FAct} {dst : Option AT
 
 /-- A flat contract violation is a source one. -/
 theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncNamesUnique gs)
-    (hgap : EnvAllocOwnedBad gs FL) (hci : CallInUnknownChecked gs FL) {ta : TA} {fstk : List FFrame} {f : FMem}
+    (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk : List FFrame} {f : FMem}
     {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {ev : Event}
     (hI : Inv gs E FL m₀ ta (.wait fstk f sp) (.wait stk m)) (hw : EnvWrong gs FL fstk f sp ev) :
     EnvViolation gs E stk m ev := by
@@ -971,11 +972,10 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncNames
     obtain ⟨-, h⟩ := id hw
     rcases h with h | h | ⟨u, fn, f', hf, hR, hargs⟩
     · exact .inl (bad _ h)
-    · rcases hci fstk f sp fname args ops h hw with ⟨f', hR⟩ | h'
-      · rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta', m', hops, -⟩
-        · exact .inl hb
-        · exact .inr ⟨m', hops, .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hct h)⟩
-      · exact .inl (bad _ h')
+    · obtain ⟨f', hR, h⟩ := h
+      rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta', m', hops, -⟩
+      · exact .inl hb
+      · exact .inr ⟨m', hops, .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hct h)⟩
     · rcases resp_of_inv hwf hlu hI hR with hb | ⟨ta', m', hops, -⟩
       · exact .inl hb
       · by_cases hex : ∃ u' fn', CallInTarget gs m fname u' fn'
@@ -1247,12 +1247,12 @@ end Cases
 end WaitStep
 
 open WaitStep in
-/-- **The environment's steps** (`WaitSim`), given the three gaps stated
-in `WaitStep` (`LiveNotEnv`, `HaltedMapped`, `CallInUnknownChecked`)
-besides the two of `Bridge/Inv.lean`. -/
+/-- **The environment's steps** (`WaitSim`), given `WaitStep.LiveNotEnv`
+(proved in `Bridge/LiveOwner.lean`) and the two gaps of
+`Bridge/Inv.lean`. -/
 theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem} (hwf : FL.WF gs)
     (hok : ProgOk gs) (hn : FuncNamesUnique gs) (hgap : EnvAllocOwnedBad gs FL) (hidle : IdleAllowed E)
-    (hlu : LiveNotEnv gs E m₀) (hhalt : HaltedMapped FL) (hci : CallInUnknownChecked gs FL) :
+    (hlu : LiveNotEnv gs E m₀) :
     WaitSim gs E FL m₀ := by
   intro ta fstk f sp s l t' hI hst
   obtain ⟨stk, m, rfl⟩ : ∃ stk m, s = .wait stk m := by
@@ -1266,9 +1266,9 @@ theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem
   | callIn hni hfind hR hargs hsp hfr hlo hbp hblk =>
     exact callIn_case hwf hlu hok hn hI hni hfind hR hargs hsp hfr hlo hbp hblk fun h => hv' _ ⟨rfl, h⟩
   | callInFault _ _ hR _ _ _ _ => exact callInFault_case hwf hlu hok hI hR fun h => hv' _ ⟨rfl, h⟩
-  | exit hR => exact exit_case hwf hlu hhalt hI (.inl ⟨_, rfl⟩) hR fun h => hv' _ ⟨rfl, h⟩
-  | abort hR => exact exit_case hwf hlu hhalt hI (.inr rfl) hR fun h => hv' _ ⟨rfl, h⟩
+  | exit hR => exact exit_case hwf hlu haltedMapped hI (.inl ⟨_, rfl⟩) hR fun h => hv' _ ⟨rfl, h⟩
+  | abort hR => exact exit_case hwf hlu haltedMapped hI (.inr rfl) hR fun h => hv' _ ⟨rfl, h⟩
   | envIdle => exact idle_case hidle hI
-  | envWrong hw => exact absurd ⟨rfl, wrong_case hwf hlu hn hgap hci hI hw⟩ (hv' _)
+  | envWrong hw => exact absurd ⟨rfl, wrong_case hwf hlu hn hgap hI hw⟩ (hv' _)
 
 end VerifiedCC.Bridge
