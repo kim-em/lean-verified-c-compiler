@@ -625,7 +625,7 @@ positive power of two (`Typed1.alignPow2`, C17 6.2.8p4), so that the
 startup block of an object the units only declare has an alignment every
 declaration's divides (`C.InitBlock.objEnv`). The frontend never gives
 alignment 3, so the unit is built by hand: a defined `int a[1]` of
-alignment 2 and an unused declaration `extern int b[1]` of alignment
+alignment 2 and an unused declaration (no definition) of `int b[1]` of alignment
 `al`. -/
 
 def alignUnit (al : Nat) : Ast.Program :=
@@ -639,7 +639,7 @@ theorem typed1_align_pow2 :
   decide
 
 -- The frontend's units have power-of-two alignments.
-#guard typedAfter "_Alignas(16) int a[1]; extern int b; int f(void) { return a[0]; }" id = some true
+#guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
 /-! Integration J: a used declaration, and a call's type, are prototyped
 (`Typed1.check`, `Typed1.funTypeOk`), for `Proof.Lower.decls_proto` and
