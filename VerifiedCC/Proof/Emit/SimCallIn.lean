@@ -274,4 +274,79 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
   have h16 := size_ge16 f
   exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi (by omega) (by omega) (by omega)
 
+/-! ## The registers of a new activation of a call in -/
+
+/-- The registers of an activation entered with argument registers `xs`:
+each parameter its argument zero-extended from its width, every other
+register `d`. -/
+def entryRegs : List (Bits × Mx.VReg) → List (BitVec 64) → (Mx.VReg → BitVec 64) → Mx.Regs
+  | (w, p) :: ps, x :: xs, d => fun v => if v = p then Val.zext w x else entryRegs ps xs d v
+  | _, _, d => d
+
+theorem entryRegs_other (d : Mx.VReg → BitVec 64) {v : Mx.VReg} :
+    ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), (∀ p ∈ ps, p.2 ≠ v) → entryRegs ps xs d v = d v
+  | [], _, _ => rfl
+  | (_, _) :: _, [], _ => rfl
+  | (w, p) :: ps, x :: xs, hv => by
+    simp only [entryRegs]
+    rw [if_neg (fun h => hv (w, p) (List.mem_cons_self ..) h.symm)]
+    exact entryRegs_other d ps xs fun q hq => hv q (List.mem_cons_of_mem _ hq)
+
+theorem entryRegs_param (d : Mx.VReg → BitVec 64) :
+    ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), (ps.map (·.2)).Nodup →
+      ∀ (j : Nat) (p : Bits × Mx.VReg) (x : BitVec 64), ps[j]? = some p → xs[j]? = some x →
+        entryRegs ps xs d p.2 = Val.zext p.1 x
+  | [], _, _, j, p, x, hp, _ => by simp at hp
+  | _ :: _, [], _, j, p, x, _, hx => by simp at hx
+  | (w, q) :: ps, y :: xs, hn, 0, p, x, hp, hx => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hp hx
+    subst hp hx; simp [entryRegs]
+  | (w, q) :: ps, y :: xs, hn, j + 1, p, x, hp, hx => by
+    simp only [List.getElem?_cons_succ] at hp hx
+    rw [List.map_cons, List.nodup_cons] at hn
+    have hne : p.2 ≠ q := fun h => hn.1 (h ▸ List.mem_map.mpr ⟨p, List.mem_of_getElem? hp, rfl⟩)
+    simp only [entryRegs, if_neg hne]
+    exact entryRegs_param d ps xs hn.2 j p x hp hx
+
+theorem argsIn_congr {ρ ρ' : Mx.Regs} :
+    ∀ (ps : List (Bits × Mx.VReg)) (vs : List C.AbiVal), (∀ q ∈ ps, ρ' q.2 = ρ q.2) →
+      Mx.ArgsIn ps vs ρ → Mx.ArgsIn ps vs ρ'
+  | [], [], _, h => h
+  | [], _ :: _, _, h => h.elim
+  | _ :: _, [], _, h => h.elim
+  | (w, r) :: ps, .mk n x :: vs, hq, ⟨hn, hx, h⟩ =>
+    ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
+      argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
+
+/-- The arguments of the widths of the parameters, in the registers. -/
+def entryArgs (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)) : List C.AbiVal :=
+  ((ps.map (·.1.n)).zip xs).map fun (w, x) => Open.abiOf w x
+
+theorem argsIn_entry (d : Mx.VReg → BitVec 64) :
+    ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), (ps.map (·.2)).Nodup → ps.length ≤ xs.length →
+      Mx.ArgsIn ps (entryArgs ps xs) (entryRegs ps xs d)
+  | [], xs, _, _ => by cases xs <;> trivial
+  | _ :: _, [], _, hl => by simp at hl
+  | (w, q) :: ps, y :: xs, hn, hl => by
+    rw [List.map_cons, List.nodup_cons] at hn
+    refine ⟨rfl, ?_, argsIn_congr ps _ (fun p hp => ?_) (argsIn_entry d ps xs hn.2 (by simp at hl; omega))⟩
+    · show Mx.low w (entryRegs ((w, q) :: ps) (y :: xs) d q) = y.setWidth w.n
+      simp only [entryRegs, ↓reduceIte, low_zext]; rfl
+    · have hne : p.2 ≠ q := fun h => hn.1 (h ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
+      simp only [entryRegs, if_neg hne]
+
+theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), ps.length ≤ xs.length →
+    Mx.argsFit ps (entryArgs ps xs) = true
+  | [], xs, _ => by cases xs <;> rfl
+  | _ :: _, [], hl => by simp at hl
+  | (w, q) :: ps, y :: xs, hl => by
+    have := argsFit_entry ps xs (by simp at hl; omega)
+    simpa [entryArgs, Mx.argsFit, Open.abiOf] using this
+
+theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argRegs[j]? = some R →
+    (X64.argRegs r)[j]? = some (r.get64 R)
+  | 0, R, h | 1, R, h | 2, R, h | 3, R, h | 4, R, h | 5, R, h => by
+    simp [Backend.X64.argRegs] at h; subst h; rfl
+  | j + 6, R, h => by simp [Backend.X64.argRegs] at h
+
 end VerifiedCC.Proof.Emit
