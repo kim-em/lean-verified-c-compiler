@@ -1,0 +1,151 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprPtr
+
+/-!
+# Step lemmas: the stuck forms of a node's own instruction
+
+When the lowered instruction of a node that `ExprInstr.lean` handles
+has no step, C goes wrong at the node: either C catches up on the
+operands and the redex has no rule, or a rule's step would give the
+lowered instruction its step. Loads, `-`/`~`, integer comparisons,
+pointer comparisons, integer to pointer and assignment are covered
+(`step_load_stuck`, …).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.CStep
+
+section
+variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- A designator operand, once it is a location, with no rule. -/
+theorem Wrongs.op1L {n ty k p} (hk : CUL L a G ρ k m p)
+    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → Wrongs L a (.op n ty [.loc q fp]) m) :
+    Wrongs L a (.op n ty [k]) m := by
+  rcases hk with ⟨q, fp, hs, hq⟩ | hw
+  · exact Wrongs.pre (hs.ctx (isCtx_one n ty)) (h q fp hq)
+  · exact hw.ctx (isCtx_one n ty)
+
+theorem Wrongs.op1 {n ty k r} (hk : CU L a G ρ k m r)
+    (h : ∀ v fp, ValR G ρ v r → Wrongs L a (.op n ty [.val v fp]) m) : Wrongs L a (.op n ty [k]) m := by
+  rcases hk with ⟨v, fp, hs, hv⟩ | hw
+  · exact Wrongs.pre (hs.ctx (isCtx_one n ty)) (h v fp hv)
+  · exact hw.ctx (isCtx_one n ty)
+
+theorem Wrongs.op2L {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a G ρ kb m rb)
+    (h : ∀ q fx y fy, pa.eval G ρ = some (.ptr q) → ValR G ρ y rb → Wrongs L a (.op n ty [.loc q fx, .val y fy]) m) :
+    Wrongs L a (.op n ty [ka, kb]) m := by
+  rcases ha with ⟨q, fx, hsa, hq⟩ | hw
+  · rcases hb with ⟨y, fy, hsb, hy⟩ | hw
+    · exact Wrongs.pre ((hsa.ctx (isCtx_two_left n ty kb)).trans (hsb.ctx (isCtx_two_right n ty _))) (h q fx y fy hq hy)
+    · exact Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _))
+  · exact hw.ctx (isCtx_two_left n ty kb)
+
+/-- **A load with no lowered step**: C's `Red.load` would give it one. -/
+theorem step_load_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
+    (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
+    Wrongs L a (.op (.conv .lvalue e) ty [k]) m := by
+  refine Wrongs.op1L hk fun q fp hq => Wrongs.of_nored (inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩) ?_
+  rintro ⟨r', m'', hr⟩
+  cases hr with
+  | load _ hacc' hl =>
+    rw [hacc] at hacc'; cases hacc'
+    exact h ⟨_, _, .load hq hl⟩
+
+/-- **`-e`, `~e` with no lowered step**: C's `Red.unary` would give it
+one. -/
+theorem step_unary_stuck {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+    {v : Expr (.int w s)} {n₁ : Nat} (hn : C.NodeInSlice L.target (.unary op ak e) ty) (hka : KindR ak (.int w s))
+    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (h : ¬ ∃ ρ' m', InstrStep G ρ
+      (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v)) m ρ' m') :
+    Wrongs L a (.op (.unary op ak e) ty [k]) m := by
+  refine Wrongs.op1 hk fun x fp hx => Wrongs.of_nored (inSlice1 rfl hn) ?_
+  rintro ⟨r', m'', hr⟩
+  cases hr with
+  | @unary _ _ _ _ xi _ _ _ _ r hk' hz =>
+    rw [kindR_arith hka] at hk'; cases hk'
+    cases op <;> exact h ⟨_, _, .set (v := .int r) (by simp only [Expr.eval, hx.1, IR.asInt]; exact congrArg (Option.map _) hz)⟩
+
+/-- **An integer comparison with no lowered step**: the operands are not
+both integers, and C's redex has no rule either. -/
+theorem step_cmpInt_stuck {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
+    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : ck ≠ .pointer) (hn : C.NodeInSlice L.target (.cmp op ck x y) ty)
+    (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩))
+    (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') :
+    Wrongs L a (.op (.cmp op ck x y) ty [ka, kb]) m := by
+  refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
+  rintro ⟨r', m'', hr⟩
+  cases hr with
+  | @cmpInt _ _ _ _ _ xi yi =>
+    exact h ⟨_, _, .set (v := .int (if C.cmpNum op xi yi then 1 else 0))
+      (by simp [Expr.eval, hx.1, hy.1, IR.asInt, cmpOf_op])⟩
+  | ptrEq => exact hck rfl
+  | ptrRel => exact hck rfl
+
+/-- **A pointer comparison with no lowered step**: C's `Red.ptrEq` or
+`Red.ptrRel` would give it one. -/
+theorem step_cmpPtr_stuck {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr}
+    {n₂ : Nat} (hn : C.NodeInSlice L.target (.cmp op .pointer x y) ty)
+    (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
+    (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
+    Wrongs L a (.op (.cmp op .pointer x y) ty [ka, kb]) m := by
+  refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
+  rintro ⟨r', m'', hr⟩
+  cases hr with
+  | cmpInt hck => simp [C.cmpIsInt] at hck
+  | ptrEq hop _ he =>
+    have hb' : (cmpOf op == .eq) = (op == .eq) := by cases op <;> rfl
+    have hop' : cmpOf op = .eq ∨ cmpOf op = .ne := by rcases hop with rfl | rfl <;> simp [cmpOf]
+    exact h ⟨_, _, .ptrEq hop' hx.1 hy.1 he⟩
+  | ptrRel hop _ he =>
+    have hop' : cmpOf op = .lt ∨ cmpOf op = .gt ∨ cmpOf op = .le ∨ cmpOf op = .ge := by
+      rcases hop with rfl | rfl | rfl | rfl <;> simp [cmpOf]
+    exact h ⟨_, _, .ptrRel hop' hx.1 hy.1 he⟩
+
+/-- **An integer to pointer conversion with no lowered step**: C's
+`Conv.intToPtr` would give it one. -/
+theorem step_intToPtr_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
+    {q : QualType} (hty : ty.ty = .pointer q) (hq : ∀ f, q.ty ≠ .function f)
+    (hn : C.NodeInSlice L.target (.conv .intToPointer e) ty) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (h : ¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') :
+    Wrongs L a (.op (.conv .intToPointer e) ty [k]) m := by
+  refine Wrongs.op1 hk fun x fp hx => Wrongs.of_nored (inSlice1 rfl hn) ?_
+  rintro ⟨r', m'', hr⟩
+  cases hr with
+  | conv hc =>
+    cases hc with
+    | intToPtr _ _ hp => exact h ⟨_, _, .intToPtr hx.1 hp⟩
+    | intToFunPtr hty' hf' _ =>
+      rw [hty] at hty'; cases hty'
+      exact hq _ hf'
+    | _ => simp_all
+
+/-- **An assignment with no lowered step**: C's `Red.assign` would give
+it one. -/
+theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr}
+    {v : Expr t} {al : Nat} (hv : lv.ty.quals.volatile = false)
+    (hacc : C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al))
+    (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
+    (h : ¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') :
+    Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m := by
+  refine Wrongs.op2L hkl hkr fun q fx y fy hq hy => Wrongs.of_nored
+    ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
+      hv, by rw [hacc]; rfl⟩ ?_
+  rintro ⟨r', m'', hr⟩
+  cases hr with
+  | assign _ hacc' _ hst _ =>
+    rw [hacc] at hacc'; cases hacc'
+    exact h ⟨_, _, .store hq hy.1 hst⟩
+
+end
+
+end VerifiedCC.Proof.Lower

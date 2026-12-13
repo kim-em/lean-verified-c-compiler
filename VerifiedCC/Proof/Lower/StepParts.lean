@@ -134,17 +134,33 @@ inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))]
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
 
+/-- The index of typed pointer arithmetic is an `int` operand of `Typed1`. -/
+theorem ptrAdd_idx {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isInt i = true := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+    exact ⟨h.1.1.1.2, h.1.2⟩
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- The lowered index of typed pointer arithmetic has the lowered type of
+its slice type (`lowR_valOk`), for `MR.ptrAdd`. -/
+theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} {p i : Ast.Expr}
+    {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : ValOk i.ty (some vi) :=
+  lowR_valOk hT i hb (ptrAdd_idx h).1
+
 /-- **Pointer arithmetic at the conversion of its offset** (both
 operands' code has run, `MR.ptrAdd`; the conversion of the integer
 operand to `ptrdiff_t` is next) **or at its negation** (`MR.ptrAddTail`
 with `PtrTail.neg`). -/
 inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁ →
-      MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ →
+      MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
-  | neg {p i sz sub ty q f₁ j f₂ n vp o x n₃} : vp.eval G ρ = some (.ptr q) → ReadsBelow n vp →
-      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → n ≤ n₃ →
-      WritesIn n n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
+  | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
+      sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
+      WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
         .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)] →
       ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
@@ -213,8 +229,8 @@ structure StepParts : Prop where
   ptrConv : HeadSteps PtrConvHead
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
-    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}, L.target = Target.x86_64_linux →
-    C.NodeInSlice L.target (.conv .lvalue e) ty → styOf? L.target ty.ty = some t → C.alignOf L.target e.ty.ty = some al →
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}, e.ty.quals.volatile = false →
+    C.accessOf L.target e.ty = some (Cfg.chunkOf t, al) →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') →
     Wrongs L a (.op (.conv .lvalue e) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
@@ -240,15 +256,15 @@ structure StepParts : Prop where
     Wrongs L a (.op (.cmp op .pointer x y) ty [ka, kb]) m
   /-- An integer to pointer conversion with no lowered step. -/
   intToPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr}
-    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
+    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType},
+    ty.ty = .pointer q → (∀ f, q.ty ≠ .function f) →
     C.NodeInSlice L.target (.conv .intToPointer e) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') →
     Wrongs L a (.op (.conv .intToPointer e) ty [k]) m
   /-- An assignment with no lowered step. -/
   assignStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
     {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t} {al : Nat},
-    L.target = Target.x86_64_linux → C.NodeInSlice L.target (.assign lv rv) ty →
-    styOf? L.target lv.ty.ty = some t → C.alignOf L.target lv.ty.ty = some al →
+    lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al) →
     CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
