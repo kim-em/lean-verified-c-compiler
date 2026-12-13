@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Frame
 import VerifiedCC.Proof.Lower.SimCtl
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.Progress.Pres
+import VerifiedCC.Proof.Lower.Acts
 
 /-!
 # The overall relation of `Lower.correct`
@@ -41,7 +42,8 @@ environment's states, whatever that is, as no internal caller is on
 top), and the memories are equal but for `extDefs` (`MemEq`). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
-includes `MInv`), live objects of positive size (`ObjPos`), and the slot
+includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
+of the units (`ActsOK`, `Acts.lean`), and the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`).
 
@@ -75,8 +77,10 @@ def memOf : C.State → Option C.Mem
   | _ => none
 
 /-- The invariants of the C states the relation relates. -/
-def Inv (ps : List Program) (s : C.State) : Prop :=
-  Progress.SInv (srcL ps) s ∧ ∀ m, memOf s = some m → CStep.ObjPos m
+structure Inv (ps : List Program) (s : C.State) : Prop where
+  sinv : Progress.SInv (srcL ps) s
+  pos : ∀ m, memOf s = some m → CStep.ObjPos m
+  acts : ActsOK (srcL ps) s
 
 section
 variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
