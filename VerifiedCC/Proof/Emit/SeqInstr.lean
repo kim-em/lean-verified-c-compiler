@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Proof.Emit.Scratch
+import VerifiedCC.Proof.Emit.FrameFacts
 import VerifiedCC.Backend.X64.Mx.Sem
 
 /-!
@@ -285,5 +286,103 @@ theorem instr_setcc {w : Bits} {cc : Mx.Cond} {dst a : Mx.VReg} {b : Mx.Opnd} {x
       (fun m pc' h1 h2 hp => setccCore_ok cc w x y m pc' h1 h2 hp) hk) hd hQ
 
 end Instrs
+
+/-! ### What an instruction leaves -/
+
+/-- The homes of the virtual registers `vs` fit together, with the stack
+pointer `sp`: no home is a scratch register (`HomesSafe`), distinct
+registers have distinct homes, and every spill slot lies in the frame and
+below `2 ^ 64`. -/
+structure HomesFit (c : FCtx) (sp : BitVec 64) (vs : List Mx.VReg) : Prop where
+  safe : HomesSafe c.a vs
+  inj : ∀ v ∈ vs, ∀ v' ∈ vs, c.a.loc v = c.a.loc v' → v = v'
+  spill : ∀ v ∈ vs, ∀ k, c.a.loc v = .spill k →
+    c.fr.spillBase + 8 * (k + 1) ≤ c.fr.size ∧ sp.toNat + c.fr.spillOff k + 8 ≤ 2 ^ 64
+
+theorem rsp_not_mem_scratchRegs : Reg64.rsp ∉ scratchRegs := rsp_not_mem (fun _ h => h)
+
+theorem HomesSafe.not_rsp {a : Assignment} {vs : List Mx.VReg} (h : HomesSafe a vs) {v : Mx.VReg}
+    (hv : v ∈ vs) : ∀ S, a.loc v = .reg S → S ≠ .rsp :=
+  fun S hS e => h v hv S hS (by rw [e]; simp [scratch])
+
+namespace InstrPost
+
+variable {c : FCtx} {s e : MachineData} {dst : Mx.VReg} {x : BitVec 64} {vs : List Mx.VReg}
+
+theorem df (h : InstrPost c s e dst x) : e.df = s.df := by
+  obtain ⟨m, hm, he⟩ := h
+  exact he.1.trans hm.df
+
+theorem rsp (h : InstrPost c s e dst x) (hs : HomesSafe c.a vs) (hd : dst ∈ vs) :
+    e.regs.get64 .rsp = s.regs.get64 .rsp := by
+  obtain ⟨m, hm, he⟩ := h
+  rw [he.rsp (hs.not_rsp hd), hm.regs .rsp rsp_not_mem_scratchRegs]
+
+/-- The destination holds the value. -/
+theorem homeVal (h : InstrPost c s e dst x) (hf : HomesFit c (s.regs.get64 .rsp) vs) (hd : dst ∈ vs) :
+    HomeVal c e dst x := by
+  obtain ⟨m, hm, he⟩ := h
+  refine he.homeVal fun k hk => ?_
+  rw [hm.regs .rsp rsp_not_mem_scratchRegs]
+  exact (hf.spill dst hd k hk).2
+
+/-- Every other home of `vs` keeps its value. -/
+theorem homeVal_other (h : InstrPost c s e dst x) (hf : HomesFit c (s.regs.get64 .rsp) vs) (hd : dst ∈ vs)
+    {v : Mx.VReg} (hv : v ∈ vs) (hne : v ≠ dst) {y : BitVec 64} (hy : HomeVal c s v y) :
+    HomeVal c e v y := by
+  obtain ⟨m, hm, he⟩ := h
+  have hy' : HomeVal c m v y := HomeVal.keep hm (hf.safe.homeOut hv (fun _ h => h)) hy
+  have hsp : m.regs.get64 .rsp = s.regs.get64 .rsp := hm.regs .rsp rsp_not_mem_scratchRegs
+  refine he.homeVal_other hy' (fun S' hS' => ⟨?_, fun S hS e' => ?_⟩) (fun k' hk' => ⟨hf.safe.not_rsp hd, fun k hk => ?_⟩)
+  · intro e'; exact hf.safe v hv S' hS' (by rw [e']; simp [scratch])
+  · subst e'; exact hne (hf.inj v hv dst hd (hS'.trans hS.symm))
+  · rw [hsp]
+    refine ⟨(hf.spill dst hd k hk).2, ?_⟩
+    have hkk : k ≠ k' := fun e' => hne (hf.inj v hv dst hd (by rw [hk', hk, e']))
+    have h1 := (hf.spill dst hd k hk).1
+    have h2 := (hf.spill v hv k' hk').1
+    unfold Frame.spillOff Frame.rspOff
+    omega
+
+/-- Memory outside the destination's spill slot is unchanged. -/
+theorem byte_out (h : InstrPost c s e dst x) (hf : HomesFit c (s.regs.get64 .rsp) vs) (hd : dst ∈ vs)
+    (a : Nat) (ha : ∀ k, c.a.loc dst = .spill k →
+      ¬ ((s.regs.get64 .rsp).toNat + c.fr.spillOff k ≤ a ∧ a < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8)) :
+    byte e.dmem a = byte s.dmem a := by
+  obtain ⟨m, hm, he⟩ := h
+  have hsp : m.regs.get64 .rsp = s.regs.get64 .rsp := hm.regs .rsp rsp_not_mem_scratchRegs
+  cases hk : c.a.loc dst with
+  | reg S => rw [he.dmem_reg hk, hm.dmem]
+  | spill k =>
+    rw [he.byte_out hk (by rw [hsp]; exact (hf.spill dst hd k hk).2) a (by rw [hsp]; exact ha k hk), hm.dmem]
+
+/-- Registers other than scratch registers and `dst`'s home are kept. -/
+theorem regs_keep (h : InstrPost c s e dst x) (r : Reg64) (hr : r ∉ scratchRegs)
+    (hh : ∀ S, c.a.loc dst = .reg S → r ≠ S) : e.regs.get64 r = s.regs.get64 r := by
+  obtain ⟨m, hm, he⟩ := h
+  obtain ⟨-, he⟩ := he
+  rw [← hm.regs r hr]
+  split at he
+  · rename_i S hS
+    rw [he.1, get64_set64_other _ (hh S hS)]
+  · exact he.1 r (fun hm' => hr (by simp at hm'; subst hm'; simp [scratchRegs]))
+
+end InstrPost
+
+/-- **`HomesFit` from a valid assignment**: for the frame emission builds
+for `f` (`Frame.ofFunc f a`), the homes of `f`'s virtual registers fit
+when the frame is below `2 ^ 64` from `sp`. -/
+theorem homesFit_of_valid {f : Mx.Func} {a : Assignment}
+    (hv : a.Valid f) {sp : BitVec 64} (hsp : sp.toNat + (Frame.ofFunc f a).size ≤ 2 ^ 64) :
+    HomesFit ({ fr := Frame.ofFunc f a, a } : FCtx) sp f.vregs where
+  safe := Assignment.Valid.homesSafe hv
+  inj := hv.inj
+  spill v hvv k hk := by
+    have hlt := spill_lt hvv hk
+    have h1 := spill_in (a := a) hlt
+    have h2 := spillOff_add8 (a := a) hlt
+    show (Frame.ofFunc f a).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a).size ∧
+      sp.toNat + (Frame.ofFunc f a).spillOff k + 8 ≤ 2 ^ 64
+    exact ⟨by omega, by omega⟩
 
 end VerifiedCC.Proof.Emit
