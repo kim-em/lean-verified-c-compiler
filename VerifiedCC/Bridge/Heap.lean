@@ -25,6 +25,44 @@ open C IR Flat IR.Cfg
 
 variable {gs : List Cfg.Unit} {FL : FlatLayout}
 
+theorem writableB_stack {H : Heap} {x : Nat} (h1 : FL.stackLo ≤ x) (h2 : x < FL.top) :
+    writableB gs FL H x = true := by
+  simp [writableB, h1, h2]
+
+theorem writableB_mono {H : Heap} {x : Nat} (h : writableB gs FL [] x = true) : writableB gs FL H x = true := by
+  unfold writableB at h ⊢
+  simp only [inHeap, List.any_nil, Bool.false_and, Bool.or_false] at h
+  rw [h, Bool.true_or]
+
+theorem inSym_of_any {x : Nat} (h : ((symsOf gs).any fun (s, n) => covers (FL.symAddr s) n x) = true) :
+    InSym gs FL x := by
+  obtain ⟨⟨s, n⟩, hm, hc⟩ := List.any_eq_true.1 h
+  cases hb : FL.symAddr s with
+  | none => simp [hb, covers] at hc
+  | some b =>
+    simp only [hb, covers, Bool.and_eq_true, decide_eq_true_eq] at hc
+    exact ⟨s, n, b, hm, hb, hc.1, hc.2⟩
+
+theorem inHeap_of_mem {H : Heap} {x y n : Nat} (h : (x, x + n) ∈ H) (hy : x ≤ y) (hy' : y < x + n) :
+    inHeap H y = true :=
+  List.any_eq_true.2 ⟨_, h, by simp [hy, hy']⟩
+
+/-- **Program stores**: every byte of a live writable object is writable
+in the flat machine (`writableB`). -/
+theorem HeapInv.writable {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) :
+    Avoids ta m (fun x => !writableB gs FL H x) kindWritable := by
+  intro b blk x i hb hal ho hw hta hi
+  simp only [Bool.not_eq_false']
+  by_cases hown : blk.owner = .envHeap
+  · have hr := h.recorded b blk x hb hal hown hta
+    have hs := h.apart b blk x hb hal hown hta i hi
+    simp only [writableB, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true']
+    refine .inr ⟨inHeap_of_mem hr (by omega) (by omega), ?_⟩
+    cases hc : ((symsOf gs).any fun (s, n) => covers (FL.symAddr s) n (x + i))
+    · rfl
+    · exact absurd (inSym_of_any hc) hs
+  · exact writableB_mono (h.homeW b blk x hb hal ho hw hown hta i hi)
+
 /-- A live object's bytes are not private to the environment. -/
 theorem HeapInv.notPrivate {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) {b : BlockId}
     {blk : C.Block} {x i : Nat} (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true)
@@ -54,6 +92,16 @@ theorem HeapInv.step {ta ta' : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta
     · refine h.home b blk x hb₀ hal₀ ?_ (e2 ▸ hown) (e4 ▸ hta) i (e1 ▸ hi)
       unfold Block.isObject at ho ⊢; rw [← e3]; exact ho
     · have := hst x hta; exact .inl ⟨by omega, by omega⟩
+  homeW b blk' x hb hal ho hw hown hta i hi := by
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, e3, e4⟩ | ⟨-, hst⟩
+    · refine h.homeW b blk x hb₀ hal₀ ?_ (e3 ▸ hw) (e2 ▸ hown) (e4 ▸ hta) i (e1 ▸ hi)
+      unfold Block.isObject at ho ⊢; rw [← e3]; exact ho
+    · have := hst x hta
+      exact writableB_stack (by omega) (by omega)
+  apart b blk' x hb hal hown hta i hi := by
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, -, e4⟩ | ⟨hne, -⟩
+    · exact h.apart b blk x hb₀ hal₀ (e2 ▸ hown) (e4 ▸ hta) i (e1 ▸ hi)
+    · exact absurd hown hne
 
 /-- Instructions keep the blocks. -/
 theorem HeapInv.keeps {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (hk : Keeps m m') :
@@ -69,13 +117,14 @@ theorem HeapInv.keeps {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m 
 /-- Only the heap's record matters. -/
 theorem HeapInv.heap {ta : TA} {m : Mem} {H H' : Heap} (h : HeapInv gs FL ta m H) (hH : ∀ r ∈ H, r ∈ H') :
     HeapInv gs FL ta m H' :=
-  ⟨fun b blk x hb hal ho hta => hH _ (h.recorded b blk x hb hal ho hta), h.home⟩
+  ⟨fun b blk x hb hal ho hta => hH _ (h.recorded b blk x hb hal ho hta), h.home, h.homeW, h.apart⟩
 
 /-- The same blocks, in a memory differing only in what the invariant
 does not see. -/
 theorem HeapInv.blocks {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (hb : m'.blocks = m.blocks) :
     HeapInv gs FL ta m' H :=
-  ⟨fun b blk x h' => h.recorded b blk x (hb ▸ h'), fun b blk x h' => h.home b blk x (hb ▸ h')⟩
+  ⟨fun b blk x h' => h.recorded b blk x (hb ▸ h'), fun b blk x h' => h.home b blk x (hb ▸ h'),
+    fun b blk x h' => h.homeW b blk x (hb ▸ h'), fun b blk x h' => h.apart b blk x (hb ▸ h')⟩
 
 /-! ### The environment's operations -/
 

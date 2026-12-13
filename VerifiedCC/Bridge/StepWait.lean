@@ -504,7 +504,7 @@ theorem mod_sub {a b k : Nat} (ha : a % k = 0) (hb : b % k = 0) (_hle : b ≤ a)
 /-- **Binding parameters**: the source's allocations and stores of the
 parameters are the flat machine's writes to the frame's slots. -/
 theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
-    (hbase : FL.stackLo + fl.size ≤ base) (hb16 : base % 16 = 0) (htop : base ≤ FL.top) (h64 : FL.top < 2 ^ 64)
+    (hbase : FL.stackLo + fl.size ≤ base) (hb16 : base % 16 = 0) (htop : base ≤ FL.top) (h64 : FL.top ≤ Mem.addrBound)
     (hlo : 16 ≤ FL.stackLo) :
     ∀ {σ m ps svs σ' m' bs}, BindParams fn σ m ps svs σ' m' bs →
       ∀ {ta : TA} {f : FMem} {fvs : List FVal} {f' : FMem}, MemInv ta m f → StackMapped FL f →
@@ -816,15 +816,6 @@ theorem lookup_mem {l : List (Label × Cfg.Block)} {k : Label} {b : Cfg.Block} (
     (k, b) ∈ l := by
   obtain ⟨l₁, l₂, rfl, -⟩ := List.lookup_eq_some_iff.1 h
   simp
-
-theorem plus1 {s s' : Cfg.State} {l : Option Event} (h : Step instrSem gs E s l s') :
-    Plus (Cfg.lts gs E) s l.toList s' := by
-  simpa using Plus.step (L := Cfg.lts gs E) h (Star.refl _)
-
-theorem reach_step {s s' : Cfg.State} {l : Option Event} (h : ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀) tr s)
-    (hs : Step instrSem gs E s l s') : ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀) tr s' := by
-  obtain ⟨tr, h⟩ := h
-  exact ⟨_, h.trans (Star.single (L := Cfg.lts gs E) hs)⟩
 
 theorem stackRel_recordEv {ta : TA} {m : Mem} {ev : Event} :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta m (recordEv stk ev) fstk

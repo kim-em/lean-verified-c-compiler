@@ -502,7 +502,7 @@ the parameter slots, and the flat stores of the arguments into the
 frame with base `B`, keep the memory invariant, at target addresses
 extended by the slots' addresses. -/
 theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB : B % 16 = 0)
-    (hlo : 16 + fl.size ≤ B) (h64 : B < 2 ^ 64) (hpos : ∀ d ∈ fn.slots, 0 < d.size)
+    (hlo : 16 + fl.size ≤ B) (h64 : B ≤ Mem.addrBound) (hpos : ∀ d ∈ fn.slots, 0 < d.size)
     {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     (hbp : BindParams fn σ m ps vs σ' m' bs) :

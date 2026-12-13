@@ -107,8 +107,8 @@ theorem fn_ok (hok : ProgOk gs) {u : Nat} {fn : Func} (hf : (u, fn) ∈ funcsOf 
     (h : fn.block l = some blk) : BodyOk blk.body :=
   fun i hi => hok.calls _ _ hf l blk (lookup_mem h) i hi
 
-theorem typed_step (hok : ProgOk gs) {s s' : Cfg.State} {l : Option Event}
-    (hs : (Cfg.lts gs E).step s l s') (h : Typed gs s) : Typed gs s' := by
+theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : Option Event}
+    (hs : Step instrSem gs E log s l s') (h : Typed gs s) : Typed gs s' := by
   cases hs with
   | op _ _ =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
@@ -159,25 +159,27 @@ theorem typed_step (hok : ProgOk gs) {s s' : Cfg.State} {l : Option Event}
     cases dst <;> exact ⟨hb, hf, hbl, hc⟩
   | callIn _ ht _ _ _ heb =>
     obtain ⟨hc, hni⟩ := h
-    obtain ⟨_, _, _, _, _, _, hfn⟩ := ht
+    obtain ⟨_, _, _, _, _, _, _, _, hfn⟩ := ht
     have hm := funcIn_mem hfn
     exact ⟨fn_ok hok hm heb, hm, below_notInt (notInt_recordEv _ hni), chain_recordEv _ hc⟩
   | callInUB => trivial
   | exit => trivial
   | abort => trivial
   | envIdle _ => exact h
+  | envIdleBad _ => trivial
+  | envStep _ _ => exact ⟨h.1, fun _ _ _ _ _ e => by cases e⟩
   | envBad _ => trivial
 
-theorem typed_star (hok : ProgOk gs) {s s' : Cfg.State} {tr : List Event}
-    (hs : Star (Cfg.lts gs E) s tr s') (h : Typed gs s) : Typed gs s' := by
+theorem typed_star (hok : ProgOk gs) {c c' : Cfg.State × List Event} {tr : List Event}
+    (hs : Star (Cfg.lts gs E) c tr c') (h : Typed gs c.1) : Typed gs c'.1 := by
   induction hs with
   | refl => exact h
-  | step h₁ _ ih => exact ih (typed_step hok h₁ h)
+  | step h₁ _ ih => exact ih (typed_step hok h₁.1 h)
 
 /-- **Internal calls' destinations are typed** in every reachable state,
 from `ProgOk`. -/
 theorem retDstTyped (hok : ProgOk gs) : TermStep.RetDstTyped gs E m₀ := by
-  intro tr r a dst body term a' stk m hs x hx
+  intro tr r a dst body term a' stk m log hs x hx
   have h := typed_star hok hs (show Typed gs (.wait [] m₀) from ⟨trivial, fun _ _ _ _ _ h => by cases h⟩)
   exact h.2.2.1 x hx
 

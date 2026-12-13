@@ -81,11 +81,11 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
     Mem.EnvBadOps m ops ∨
       ∃ ta' m', Mem.EnvOps m ops m' ∧ MemInv ta' m' f' ∧ MemExt ta ta' m m' ∧ Covered ta' m' O ∧
         Persist m m' ∧ NewIn ta' m m' O ∧
-        ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), HeapInv gs FL ta m H →
+        ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), EnvAllocOwnedBad gs FL → HeapInv gs FL ta m H →
           HeapInv gs FL ta' m' (heapAfter H ops) := by
   induction hops generalizing ta m with
   | nil => exact Or.inr ⟨ta, m, .nil, hI, MemExt.refl ta m, hc, Persist.refl m, NewIn.none_of fun _ h => h,
-      fun _ _ _ hH => hH⟩
+      fun _ _ _ _ hH => hH⟩
   | output _ ih =>
     rcases ih hI hc with h | ⟨ta', m', haw, hI', hle, hc', hp, hn, hH'⟩
     · exact Or.inl (.output h)
@@ -101,7 +101,7 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
       rcases ih hI₁ (hc.grow hg₁) with h | ⟨ta', m', haw, hI', hle, hc', hp, hn, hH'⟩
       · exact Or.inl (.read hok h)
       · refine Or.inr ⟨ta', m', .read hok haw, hI', (hg₁.memExt ta).trans hle, hc',
-          (Persist.ofKeeps (Keeps.ofGrow hg₁)).trans hp, ?_, fun gs FL H hH => hH' gs FL H (hH.keeps (Keeps.ofGrow hg₁))⟩
+          (Persist.ofKeeps (Keeps.ofGrow hg₁)).trans hp, ?_, fun gs FL H hg hH => hH' gs FL H hg (hH.keeps (Keeps.ofGrow hg₁))⟩
         exact NewIn.trans (NewIn.none_of fun b h => (hg₁.none_iff b).2 h) hp hle hn
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
   | @write f₀ f₁ f₂ a v ops _ _ hwb _ ih =>
@@ -114,7 +114,7 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
       · exact Or.inl (.write he hwr h)
       · have hx := memExt_update (ta := ta) (x := Mem.setBytes blk (a - base) [.int v]) he.1 rfl id
         exact Or.inr ⟨ta', m', .write he hwr haw, hI', hx.trans hle, hc', (Persist.ofKeeps hk).trans hp,
-          NewIn.trans (NewIn.none_of hk.gone) hp hle hn, fun gs FL H hH => hH' gs FL H (hH.keeps hk)⟩
+          NewIn.trans (NewIn.none_of hk.gone) hp hle hn, fun gs FL H hg hH => hH' gs FL H hg (hH.keeps hk)⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
     let m₀ := (m.alloc n 1 (.object true) .envHeap).1
@@ -169,11 +169,12 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
         · simp [exposeM, m₀, alloc_blocks, hbb, hnb] at h'
       have hext₁ := hext₀.trans (memExt_update (x := (newBlock m n 1 (.object true) .envHeap).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))
-      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), HeapInv gs FL ta m H →
+      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), EnvAllocOwnedBad gs FL → HeapInv gs FL ta m H →
           HeapInv gs FL (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 (.object true) .envHeap) x true)
           ((x, x + n) :: H) := by
-        intro gs FL H hH
-        refine ⟨fun b blk' x' hb hal hown hta => ?_, fun b blk' x' hb hal ho hown hta i hi => ?_⟩
+        intro gs FL H hg hH
+        refine ⟨fun b blk' x' hb hal hown hta => ?_, fun b blk' x' hb hal ho hown hta i hi => ?_,
+          fun b blk' x' hb hal ho hw hown hta i hi => ?_, fun b blk' x' hb hal hown hta i hi => ?_⟩
         · by_cases hbb : b = m.next
           · subst hbb; simp [exposeM] at hb; subst hb
             simp [extTa] at hta; subst hta
@@ -187,10 +188,24 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
           · simp [exposeM, m₀, alloc_blocks, hbb] at hb
             simp [extTa, hbb] at hta
             exact hH.home b blk' x' hb hal ho hown hta i hi
+        · by_cases hbb : b = m.next
+          · subst hbb; simp [exposeM] at hb; subst hb
+            simp [newBlock] at hown
+          · simp [exposeM, m₀, alloc_blocks, hbb] at hb
+            simp [extTa, hbb] at hta
+            exact hH.homeW b blk' x' hb hal ho hw hown hta i hi
+        · by_cases hbb : b = m.next
+          · subst hbb; simp [exposeM] at hb; subst hb
+            simp [extTa] at hta; subst hta
+            intro hs
+            exact hg m x n ⟨i, by simpa [newBlock] using hi, .inr hs⟩ _ hblk₀ hva
+          · simp [exposeM, m₀, alloc_blocks, hbb] at hb
+            simp [extTa, hbb] at hta
+            exact hH.apart b blk' x' hb hal hown hta i hi
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc', hp, hn', hH'⟩
       · exact Or.inl (.alloc hn hblk₀ hva h)
       · exact Or.inr ⟨ta', m', .alloc hn hblk₀ hva haw, hI', hext₁.trans hle, hc', hp₁.trans hp,
-          NewIn.trans hn₁ hp hle hn', fun gs FL H hH => hH' gs FL _ (hH₁ gs FL H hH)⟩
+          NewIn.trans hn₁ hp hle hn', fun gs FL H hg hH => hH' gs FL _ hg (hH₁ gs FL H hg hH)⟩
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0
       · exact Or.inl hn
@@ -215,11 +230,12 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
         rw [free_blocks]; by_cases hbb : b' = b
         · subst hbb; rw [hb] at h; cases h
         · simp [hbb, h]
-      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), HeapInv gs FL ta m H →
+      have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), EnvAllocOwnedBad gs FL → HeapInv gs FL ta m H →
           HeapInv gs FL ta (m.free b blk) (unrecord x H) := by
-        intro gs FL H hH
+        intro gs FL H _ hH
         have htab := hI.revealed b blk x hb hadd
-        refine ⟨fun b' blk' x' h' hl hown' hta => ?_, fun b' blk' x' h' hl ho hown' hta i hi => ?_⟩
+        refine ⟨fun b' blk' x' h' hl hown' hta => ?_, fun b' blk' x' h' hl ho hown' hta i hi => ?_,
+          fun b' blk' x' h' hl ho hw hown' hta i hi => ?_, fun b' blk' x' h' hl hown' hta i hi => ?_⟩
         · rw [free_blocks] at h'
           by_cases hbb : b' = b
           · subst hbb; simp at h'; subst h'; simp at hl
@@ -236,10 +252,20 @@ theorem wEnvOps {R O W : Nat → Prop} (hI : MemInv ta m f)
           · subst hbb; simp at h'; subst h'; simp at hl
           · simp [hbb] at h'
             exact hH.home b' blk' x' h' hl ho hown' hta i hi
+        · rw [free_blocks] at h'
+          by_cases hbb : b' = b
+          · subst hbb; simp at h'; subst h'; simp at hl
+          · simp [hbb] at h'
+            exact hH.homeW b' blk' x' h' hl ho hw hown' hta i hi
+        · rw [free_blocks] at h'
+          by_cases hbb : b' = b
+          · subst hbb; simp at h'; subst h'; simp at hl
+          · simp [hbb] at h'
+            exact hH.apart b' blk' x' h' hl hown' hta i hi
       rcases ih (hI.free hb hal) hc₁ with h | ⟨ta', m', haw, hI', hle, hc', hp, hn', hH'⟩
       · exact Or.inl (.free hb hal hown hadd h)
       · exact Or.inr ⟨ta', m', .free hb hal hown hadd haw, hI', (memExt_free hb).trans hle, hc', hp₁.trans hp,
-          NewIn.trans hn₁ hp hle hn', fun gs FL H hH => hH' gs FL _ (hH₁ gs FL H hH)⟩
+          NewIn.trans hn₁ hp hle hn', fun gs FL H hg hH => hH' gs FL _ hg (hH₁ gs FL H hg hH)⟩
     · exact Or.inl (.freeBad fun b blk hb hal hown hadd => hex ⟨b, blk, hb, hal, hown, hadd⟩)
 
 end VerifiedCC.Bridge

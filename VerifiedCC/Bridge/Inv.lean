@@ -133,6 +133,15 @@ structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H 
     (x, x + blk.size) ∈ H
   home : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.owner ≠ .envHeap →
     ta b = some x → ∀ i, i < blk.size → (FL.stackLo - 16 ≤ x + i ∧ x + i < FL.top) ∨ InSym gs FL (x + i)
+  /-- A writable live object other than the environment's allocations is
+  writable in the flat machine whatever its heap (a slot in the stack, or
+  a writable object of the units). -/
+  homeW : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.isObject = true →
+    kindWritable blk.kind = true → blk.owner ≠ .envHeap → ta b = some x → ∀ i, i < blk.size →
+    writableB gs FL [] (x + i) = true
+  /-- The environment's live allocations lie outside the symbols' extents. -/
+  apart : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
+    ∀ i, i < blk.size → ¬ InSym gs FL (x + i)
 
 /-! ### Function blocks -/
 
@@ -181,8 +190,8 @@ live, in any execution from `m₀` (`FreshAllocs`, with distinctness: the
 flat machine has one address per slot, so two instances of one slot
 allocated together would be two live objects at one address). -/
 def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr ss body term a stk m, Sem.Star (Cfg.lts gs E) (.wait [] m₀) tr
-    (.run (.alloc ss :: body) term a stk m) → ss.Nodup ∧ ∀ s ∈ ss, a.instances [s] = []
+  ∀ tr ss body term a stk m log, Sem.Star (Cfg.lts gs E) (.wait [] m₀, []) tr
+    (.run (.alloc ss :: body) term a stk m, log) → ss.Nodup ∧ ∀ s ∈ ss, a.instances [s] = []
 
 /-! ### Open semantic gaps
 
@@ -212,12 +221,12 @@ until resolved.
 /-- The source rejects every environment allocation that meets the
 units' memory under the layout. -/
 def EnvAllocOwnedBad (gs : List Cfg.Unit) (FL : FlatLayout) : Prop :=
-  ∀ (m : Mem) (a n : Nat), (∃ i, i < n ∧ Owned gs FL (a + i)) →
+  ∀ (m : Mem) (a n : Nat), (∃ i, i < n ∧ (Owned gs FL (a + i) ∨ InSym gs FL (a + i))) →
     ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
       ¬ Mem.ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a
 
 /-- Every contract allows the environment to diverge at every point. -/
-def IdleAllowed (E : EnvSpec) : Prop := ∀ f args hist, (E.contract f).diverge args hist
+def IdleAllowed (E : EnvSpec) : Prop := ∀ log f args hist, (E.contract f).diverge log args hist
 
 /-- Two functions of the units with one C name are one symbol: no static
 function shares its name with another function of the units. The
@@ -235,8 +244,8 @@ def CallInNamesUnambiguous (gs : List Cfg.Unit) : Prop :=
 
 /-- **The simulation invariant**, for target addresses `ta`. -/
 structure Inv (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) (ta : TA) (t : FState)
-    (s : Cfg.State) : Prop where
-  reach : ∃ tr, Sem.Star (Cfg.lts gs E) (.wait [] m₀) tr s
+    (s : Cfg.State) (log : List Event) : Prop where
+  reach : ∃ tr, Sem.Star (Cfg.lts gs E) (.wait [] m₀, []) tr (s, log)
   rel : StateRel gs FL ta t s
   geo : Geo FL t
   own : StackOwn FL ta (memOf s) (liveOf s)
