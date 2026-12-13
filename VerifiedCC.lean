@@ -133,6 +133,9 @@ import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
+import VerifiedCC.Proof.Lower.SimStmt
+import VerifiedCC.Proof.Lower.SimStmtCtl
+import VerifiedCC.Proof.Lower.SimStmtExpr
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
