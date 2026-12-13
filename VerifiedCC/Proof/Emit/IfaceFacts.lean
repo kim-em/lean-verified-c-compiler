@@ -10,7 +10,9 @@ import VerifiedCC.Proof.Emit.Assemble
 `EmitGaps.entry` of a link's context from `IfaceMx` (the interface's
 entries are the units' functions, at their labels, with their widths),
 the functions' labels (`FuncLabels`) and the uniqueness of the function
-at an address (`FindByAddr`).
+at an address (`FindByAddr`); `EmitGaps.extDirect` from `IfaceMx`'s
+declarations (`callDecl`, `extDecl`, `declArity`) and the boundary's
+addresses (`Open.Boundary.extAddr`).
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -47,5 +49,32 @@ theorem entry_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
   change L.exe.labels.label? _ = _ at this
   rw [L.addr_eq] at this
   rw [this]; rfl
+
+/-- **`EmitGaps.extDirect`** (`ExtIntercepted.direct`) of a link's
+context: a direct call of an external function no unit defines has a
+declaration of the call's widths (`callDecl`), at most six parameters
+(`declArity`), so the interface intercepts it at those widths
+(`extDecl`), at an address (`Boundary.extAddr`). -/
+theorem extDirect_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
+    (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) :
+    let E := ctxOf os ms objs L st F pl
+    ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
+      E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+        ∃ pc, E.I.base.addr f.name = some pc := by
+  intro E u f args ret ⟨un, fn, l, b, k, hu, hfn, hb, hk⟩ hint hfd
+  obtain ⟨d, hd, hdn, hargs, hret⟩ := hI.callDecl u un fn l b k f args ret hu hfn hb hk hint hfd
+  subst hdn
+  have hlen := hI.declArity u un d hu hd
+  have hlk := hI.extDecl u un d hu hd hint hfd hlen
+  have hsig : abiOfSig d.sig = ⟨args.map (·.w.n), ret.map (·.1.n)⟩ := by
+    rw [← hargs, ← hret]
+  have hext : E.I.ext d.name.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ := by
+    show F.ext.lookup d.name.name = _
+    rw [hlk, hsig]
+  refine ⟨hext, ?_, hld.boundary.extAddr _ _ hext⟩
+  have := congrArg List.length hargs
+  simp only [abiOfSig, List.length_map] at this
+  omega
 
 end VerifiedCC.Proof.Emit

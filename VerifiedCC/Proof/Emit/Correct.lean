@@ -731,6 +731,15 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   extDecl : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
     d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none → d.sig.params.length ≤ 6 →
     F.ext.lookup d.name.name = some (abiOfSig d.sig)
+  /-- A direct call of an external function no unit defines has a
+  declaration of the function in its unit, of the call's widths (owed by
+  `iface_lower`: `Lower` emits a direct call with its declaration's
+  `sigOf?`, and linearisation and selection keep both). -/
+  callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
+    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
+    ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
+    f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
+    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧ (abiOfSig d.sig).ret = ret.map (·.1.n)
   /-- Every declared function has at most six parameters. Temporary: to
   be replaced by emission's check over the declarations (`unitChecks`,
   lane E6). Totality: the declarations are the used ones, function
