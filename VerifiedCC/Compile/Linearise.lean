@@ -20,7 +20,7 @@ structured statements become basic blocks, one per straight-line run.
   what follows the construct; a `loop`'s body ends with a back edge to
   its head.
 * `exit n` frees the slots of every scope it leaves, innermost first,
-  then jumps to the continuation of the `n + 1`-th enclosing `block` or
+  with one `free`, then jumps to the continuation of the `n + 1`-th enclosing `block` or
   `loop`.
 * `scope ss body` allocates `ss` at entry and frees them where the body
   falls through; `exit` frees them as above.
@@ -80,12 +80,19 @@ def mat : Tail → St → Label × St
   | ([], .jump ⟨l, []⟩), s => (l, s)
   | t, s => (s.next, emit s.next t (fresh s).2)
 
-/-- `exit n` with the enclosing constructs `env`: free every scope left
-(innermost first), then jump. -/
-def exitTail : List Ctl → Nat → List Cfg.Inst → Tail
-  | [], _, acc => (acc, .ret none)
-  | .scope ss :: env, n, acc => exitTail env n (acc ++ [.free ss])
-  | .target l :: _, 0, acc => (acc, goto l)
+/-- Free the slots `ss`, if there are any. -/
+def freeOf : List SlotId → List Cfg.Inst
+  | [] => []
+  | ss => [.free ss]
+
+/-- `exit n` with the enclosing constructs `env`: one `free` of the slots
+of every scope left (innermost first, `acc` those already left), then
+the jump. Freeing them together makes the `exit` one step of memory
+change, as `Lc`'s `exit` is. -/
+def exitTail : List Ctl → Nat → List SlotId → Tail
+  | [], _, _ => ([], .ret none)
+  | .scope ss :: env, n, acc => exitTail env n (acc ++ ss)
+  | .target l :: _, 0, acc => (freeOf acc, goto l)
   | .target _ :: env, n + 1, acc => exitTail env n acc
 
 /-- Compile `s`, in the enclosing constructs `env`, in front of the code
@@ -132,6 +139,6 @@ def lineariseFunc (f : Lc.Func) : Cfg.Func :=
 
 /-- Linearise one unit. -/
 def linearise (u : Lc.Unit) : Cfg.Unit :=
-  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map lineariseFunc }
+  { target := u.target, syms := u.syms, globals := u.globals, decls := u.decls, funcs := u.funcs.map lineariseFunc }
 
 end VerifiedCC.Compile

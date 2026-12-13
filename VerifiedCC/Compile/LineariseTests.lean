@@ -20,6 +20,9 @@ rejects its mutation (docs/design/MUTATIONS.md, *Milestone 3, lane B*):
   enclosing construct's continuation);
 * `lin_exit_frees` (`exitTail`: an `exit` frees every scope it leaves,
   innermost first);
+* `lin_syms_order` (`linearise` keeps the unit's symbols, and `Cfg.syms`
+  their order: globals, then functions in source order, a declared
+  function after a defined one where the source has it there);
 * `lin_checked` (`Cfg.check` accepts both, and rejects a jump to a
   missing block).
 -/
@@ -64,12 +67,12 @@ theorem lin_loop :
                  (5, blk [.alloc [0]] (.jump ⟨1, []⟩))] } := rfl
 
 /-- `{ slot 0: block { { slots 1, 2: { slot 3: exit 0; } } } }`: the
-`exit` frees slot 3, then slots 1 and 2, then jumps to the continuation
-of the `block`, which frees slot 0. -/
+`exit` frees slot 3, then slots 1 and 2 (in one `free`), then jumps to
+the continuation of the `block`, which frees slot 0. -/
 theorem lin_exit_frees :
     (lineariseFunc (fnOf (.scope [0] (.block (.scope [1, 2] (.scope [3] (.exit 0))))))).blocks =
       [(0, blk [.free [0]] (.ret none)),
-       (1, blk [.alloc [0], .alloc [1, 2], .alloc [3], .free [3], .free [1, 2]] (.jump ⟨0, []⟩))] := rfl
+       (1, blk [.alloc [0], .alloc [1, 2], .alloc [3], .free [3, 1, 2]] (.jump ⟨0, []⟩))] := rfl
 
 /-- `loop { block { if (x0) exit 0; else exit 1; } x1 := 2; }`:
 `exit 0` leaves the `block` (a `continue`: to block 2, then the back
@@ -95,5 +98,16 @@ def badUnit : Cfg.Unit :=
 /-- The checker accepts the linearised unit, and rejects `badUnit`. -/
 theorem lin_checked : Cfg.check (linearise unitL) = true ∧ Cfg.check badUnit = false := by
   decide
+
+/-- A unit with a global `g`, then a defined `f`, then a declared `h`,
+in that source order (`Lc.Unit.syms`, the C semantics' `C.unitSyms`):
+the linearised unit's symbols are in that order, not globals, declared
+functions, defined functions. -/
+def unitSym : Lc.Unit :=
+  { target := "x86_64-linux", syms := [⟨"g", false⟩, ⟨"f", false⟩, ⟨"h", false⟩],
+    globals := [{ name := ⟨"g", false⟩, size := 4, align := 4, readOnly := false, init := none }],
+    decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [fnOf .skip] }
+
+theorem lin_syms_order : Cfg.syms [linearise unitSym] = [⟨none, "g"⟩, ⟨none, "f"⟩, ⟨none, "h"⟩] := by decide
 
 end VerifiedCC.Compile.LineariseTests

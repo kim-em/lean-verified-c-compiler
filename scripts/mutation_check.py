@@ -1280,12 +1280,12 @@ MUTATIONS += [
     dict(id="lin-exit-depth",
          what="exitTail: exit n leaves only the innermost construct, whatever n",
          file=LIN,
-         hunks=[("  | .target _ :: env, n + 1, acc => exitTail env n acc", "  | .target l :: _, n + 1, acc => (acc, goto l)")],
+         hunks=[("  | .target _ :: env, n + 1, acc => exitTail env n acc", "  | .target l :: _, n + 1, acc => (freeOf acc, goto l)")],
          test=(LIN_TESTS, "lin_continue_break")),
     dict(id="lin-exit-order",
          what="exitTail: an exit frees the outer scopes before the inner ones",
          file=LIN,
-         hunks=[("exitTail env n (acc ++ [.free ss])", "exitTail env n ([.free ss] ++ acc)")],
+         hunks=[("exitTail env n (acc ++ ss)", "exitTail env n (ss ++ acc)")],
          test=(LIN_TESTS, "lin_exit_frees")),
 ]
 
@@ -1378,6 +1378,39 @@ MUTATIONS += [
          test=(LC_TESTS, "lc_ok_accepts")),
 ]
 
+# --- Milestone 3, lane B (round 2: symbol order, Cfg.lts, Linearise.correct) ---
+CFG_LTS = "VerifiedCC/IR/Cfg/Lts.lean"
+CFG_LTS_TESTS = "VerifiedCC/IR/Cfg/LtsTests.lean"
+MUTATIONS += [
+    dict(id="lin-syms-dropped",
+         what="linearise: the unit's symbol list is not copied, so the linearised units have no symbols",
+         file=LIN,
+         hunks=[("{ target := u.target, syms := u.syms, globals := u.globals,", "{ target := u.target, globals := u.globals,")],
+         test=(LIN_TESTS, "lin_syms_order")),
+    dict(id="cfg-syms-old-order",
+         what="Cfg.syms: globals, then declared, then defined functions, not the C semantics' source order",
+         file=CFG_SEM,
+         hunks=[("C.dedup (gs.zipIdx.flatMap fun (g, u) => g.syms.map (symOfRef u))",
+                 "C.dedup (gs.zipIdx.flatMap fun (g, u) => g.globals.map (symOfRef u ·.name) ++ "
+                 "g.decls.map (symOfRef u ·.name) ++ g.funcs.map (symOfRef u ·.name))")],
+         test=(LIN_TESTS, "lin_syms_order")),
+    dict(id="cfg-free-noerase",
+         what="eraseEach: a freed instance stays in the live list, so the return frees it again",
+         file=CFG_SEM,
+         hunks=[("  | b :: bs => eraseEach (l.erase b) bs", "  | b :: bs => eraseEach l bs")],
+         test=(CFG_TESTS, "free_kills")),
+    dict(id="lin-exit-nofree",
+         what="freeOf: an exit frees none of the scopes it leaves",
+         file=LIN,
+         hunks=[("  | ss => [.free ss]", "  | _ => []")],
+         test=(LIN_TESTS, "lin_exit_frees")),
+    dict(id="cfg-lts-rules",
+         what="Cfg.lts: no instruction has a step (not lane A's rules)",
+         file=CFG_LTS,
+         hunks=[(":= ltsWith instrSem gs E", ":= ltsWith { instrSem with exec := fun _ _ _ _ _ _ => False } gs E")],
+         test=(CFG_LTS_TESTS, "lts_set_step")),
+]
+
 # --- Milestone 3, lane C ---
 FLAT_EXPR = "VerifiedCC/IR/Expr/Flat.lean"
 FLAT_CFG = "VerifiedCC/IR/Cfg/Flat.lean"
@@ -1422,6 +1455,11 @@ MUTATIONS += [
          hunks=[("(.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero⟩",
                  "(.run ⟨u, fn, fl, a.base, a.sp, FTemps.zero⟩")],
          test=(FLAT_TESTS, "internal_call_base")),
+    dict(id="flat-ptrdiff-order",
+         what="FAct.instr ptrDiff: the distance from the first operand to the second",
+         file=FLAT_CFG,
+         hunks=[("BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / scale)", "BitVec.ofInt 64 (((w.toNat : Int) - v.toNat) / scale)")],
+         test=(FLAT_TESTS, "ptrDiff_dist")),
     dict(id="flat-store-readonly",
          what="storeBytes: a program store may write a read-only object the units define",
          file=FLAT_CFG,

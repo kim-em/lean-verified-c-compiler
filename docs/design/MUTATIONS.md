@@ -890,6 +890,26 @@ new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
 | `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
 | `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |
 
+### Milestone 3, lane B
+
+The `Cfg` semantics (`IR/Cfg/Sem.lean`, `IR/Cfg/Lts.lean`) and
+linearisation (`Compile/Linearise.lean`), against their definitions-only
+tests (`IR/Cfg/SemTests.lean`, `IR/Cfg/LtsTests.lean`,
+`Compile/LineariseTests.lean`). The `cfg-*` blocks before
+`cfg-free-noerase` and the `lin-*` blocks before `lin-syms-dropped` are
+the first round's; `lin-exit-depth` and `lin-exit-order` were adapted
+when an `exit` came to free its scopes with one `free`.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `lin-syms-dropped` | Compile/Linearise | linearise: the unit's symbol list is not copied | Compile/LineariseTests `lin_syms_order` | Proof/Linearise (`syms_linearise`) |
+| `cfg-syms-old-order` | IR/Cfg/Sem | Cfg.syms: globals, declared, then defined functions, not the source order | Compile/LineariseTests `lin_syms_order` | Proof/Linearise (`syms_linearise`) |
+| `cfg-free-noerase` | IR/Cfg/Sem | eraseEach: a freed instance stays live, so the return frees it again | IR/Cfg/SemTests `free_kills` | Proof/Linearise (`eraseEach_append`) |
+| `lin-exit-nofree` | Compile/Linearise | freeOf: an exit frees none of the scopes it leaves | Compile/LineariseTests `lin_exit_frees` | Proof/Linearise (`step_run`) |
+| `cfg-lts-rules` | IR/Cfg/Lts | Cfg.lts: no instruction steps (not lane A's rules) | IR/Cfg/LtsTests `lts_set_step` | Proof/Linearise |
+
+All 24 lane B blocks are killed by their named tests.
+
 ### Milestone 3, lane A
 
 The `Lc` semantics (`IR/Expr/Sem.lean`, `IR/Instr/Sem.lean`,
