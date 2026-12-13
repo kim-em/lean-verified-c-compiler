@@ -77,3 +77,6 @@ import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.Open
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Proof.Progress.Scope
