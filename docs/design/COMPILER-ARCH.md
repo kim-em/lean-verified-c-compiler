@@ -952,7 +952,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to
     `ms` in the chain's `emit_correct`; one base per section (`cover`)
-    needs the statements to ask for it; `StoreWritable` is false as stated
+    is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
+    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
     (the environment's allocations may name read-only data, and a
     declared non-`const` object may be defined in foreign read-only
     data); `ShapeStep` needs Kraken's stores to be preceded by their

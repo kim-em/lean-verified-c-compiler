@@ -706,7 +706,9 @@ def EmitCorrectStatement : Prop :=
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
     (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
-    os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    os.length = ms.length → bases.length = objs.length →
+    (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+    (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     Open.LinkLoaded L st F s₀ →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀)
@@ -721,12 +723,14 @@ theorem correct_of_sims (hw : WriteWZext)
       (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
       (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
-      os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+      os.length = ms.length → bases.length = objs.length →
+      (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+      (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
       Open.LinkLoaded L st F s₀ → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
     EmitCorrectStatement := by
-  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
-  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hf hL hld
+  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
+  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld
   exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

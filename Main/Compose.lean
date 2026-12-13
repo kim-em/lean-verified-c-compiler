@@ -308,7 +308,9 @@ structure Chain where
     (F : Open.Iface) (s₀ : MachineState),
     (∀ m ∈ ms, MxOk m) →
     (os.zip ms).mapM (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs →
-    os.length = ms.length → bases.length = objs.length → (∀ c ∈ foreign, c.foreign = true) →
+    os.length = ms.length → bases.length = objs.length →
+    (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+    (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     Open.LinkLoaded L st F s₀ →
     Refines (Open.lts (Open.image L st F)) (Open.init s₀) (mxLts ms (layout L objs st)) (mxInit (layout L objs st) (flatOf s₀))
@@ -344,7 +346,7 @@ structure Chain where
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement := by
-  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hf, hl⟩ hwf hld
+  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hbs, hf, hl⟩ hwf hld
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
   obtain ⟨m₀, hm₀, hrel⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hf hl hwf hld
   rcases openInit_of_initMem hwf hm₀ with ⟨hok, hinit⟩ | ⟨-, hinit⟩
@@ -356,7 +358,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement := by
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
       exact c.mx_ok g (hsel g hg).1 (hsel g hg).2
     have hE := c.emit_correct _ _ objs bases foreign envRet L st (ifaceOf units) s₀ hmx (emit_of_pipeline hp).1
-      (emit_of_pipeline hp).2 hb hf hl hld
+      (emit_of_pipeline hp).2 hb hbs hf hl hld
     refine ⟨_, hinit, ?_⟩
     exact hE.trans <| (c.select_correct _ _ _ hsel hWF (c.stack_mapped _ _ _ _ hrel)).trans <|
       (c.bridge_correct _ E _ _ _ hWF hrel

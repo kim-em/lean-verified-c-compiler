@@ -97,7 +97,8 @@ def Intake (p : Ast.Program) : Prop :=
 
 /-- **The link of compiled units.** Every unit compiles by `compile`
 (the statements below pass `compileUnit`); the objects, the `i`-th
-placed at `bases[i]` (one base per section), are linked, in order and
+placed at `bases[i]`, one base per section (`Obj.component` places
+only the sections that have a base), are linked, in order and
 before the foreign components `foreign`, into `L`; `envRet` is the label
 the link model requires in foreign code (`Link.link`; the open semantics
 does not use it). The compiler is a parameter so that its body is not
@@ -106,6 +107,8 @@ bodies*): the statements hold of whatever it computes. -/
 def LinkedFrom (compile : Opts → Ast.Program → Except CompileError Backend.X64.Obj) (units : List (Opts × Ast.Program))
     (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) : Prop :=
   ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
+    (∀ (i : Nat) (o : Backend.X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      b.length = o.sections.length) ∧
     (∀ c ∈ foreign, c.foreign = true) ∧
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
 
