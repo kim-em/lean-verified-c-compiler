@@ -138,4 +138,182 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
     · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
       exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
 
+/-! ### `alloc` -/
+
+theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List Inst} {term : Term}
+    {fstk : List FFrame} {f : FMem} {s : Cfg.State} {l : Option Event} {t' : FState}
+    (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀)
+    (hI : Inv gs E FL m₀ ta (.run fa (.alloc ss :: body) term fstk f) s)
+    (hst : FStep gs FL (.run fa (.alloc ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s l t' := by
+  obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap⟩ := hI
+  cases hst
+  match s, hrel, hown, hfn, hcode, hreach with
+  | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach =>
+    subst hb; subst ht
+    obtain ⟨hf, hn⟩ := hgeo
+    obtain ⟨hcd, hstk⟩ := hcode
+    have hdecl := hcd.slotDecl hok
+    by_cases hex : ∃ σ m' bs, Cfg.AllocSlots a.fn a.slots m ss σ m' bs
+    rotate_left
+    · refine .inl ⟨.wrong, Star.single (l := none) (Step.allocUB (fun sl hsl => ?_) hex), Or.inl trivial⟩
+      obtain ⟨d, hd⟩ := hdecl sl hsl; rw [hd]; rfl
+    obtain ⟨σ', m', bs, hAS⟩ := hex
+    have hstep : (Cfg.lts gs E).step (.run (.alloc ss :: body) term a stk m) none
+        (.run body term { a with slots := σ', live := bs ++ a.live } stk m') := Step.alloc hAS
+    obtain ⟨hnd, hfr⟩ := hfresh _ ss body term a stk m hreach.choose_spec
+    have hWF := ha.frame.2
+    have htop := hwf.top; have hlo := hwf.stackLo
+    have hsp := stkSp_le_top hn
+    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.lo; have h4 := hf.base16
+    -- The bounds of a slot of the running function.
+    have hbd : ∀ sl d o, a.fn.slotDecl sl = some d → fa.fl.slotOff sl = some o →
+        d ∈ a.fn.slots ∧ d.id = sl ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
+          o % d.align = 0 := by
+      intro sl d o hd ho
+      obtain ⟨hdm, hid⟩ := slotDecl_mem hd
+      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slot d hdm
+      rw [hid, ho] at ho'; cases ho'
+      exact ⟨hdm, hid, g1, g2, g3, g4, g5⟩
+    have hoff : ∀ sl d, a.fn.slotDecl sl = some d → ∃ o, fa.fl.slotOff sl = some o := by
+      intro sl d hd
+      obtain ⟨hdm, hid⟩ := slotDecl_mem hd
+      obtain ⟨o, ho, -⟩ := hWF.slot d hdm
+      exact ⟨o, hid ▸ ho⟩
+    -- A live instance is not at another slot's place.
+    have hpl : ∀ sl ∈ ss, ∃ d o, SlotPlace a.fn fa.fl fa.base f sl d o ∧
+        Clear ta m (fa.base - o) (fa.base - o + d.size) := by
+      intro sl hsl
+      obtain ⟨d, hd⟩ := hdecl sl hsl
+      obtain ⟨o, ho⟩ := hoff sl d hd
+      obtain ⟨hdm, hid, g1, g2, g3, g4, g5⟩ := hbd sl d o hd ho
+      have hpos := hok.slotPos _ _ hcd.1 d hdm
+      refine ⟨d, o, ⟨hd, ho, hpos, ?_, by omega, by omega, fun i hi => hmap _ (by omega) (by omega)⟩, ?_⟩
+      · have hb : d.align ∣ fa.base :=
+          Nat.dvd_trans (Nat.dvd_of_mod_eq_zero g4) (Nat.dvd_of_mod_eq_zero h4)
+        exact Nat.mod_eq_zero_of_dvd (Nat.dvd_sub hb (Nat.dvd_of_mod_eq_zero g5))
+      · intro b blk y hb hal hy
+        rcases hown b blk y hb hal hy with hout | hl
+        · unfold OutStack at hout; omega
+        · rcases List.mem_append.1 hl with hl | hl
+          · obtain ⟨sl', d', o', blk', hsl', hd', hdm', hid', ho', hta, g1', g2', hb', -, -, hsz⟩ := ha.slotAt hl
+            rw [hy] at hta; cases hta
+            rw [hb] at hb'; cases hb'
+            by_cases e : sl' = sl
+            · subst e
+              have := hfr sl' hsl
+              simp [Act.instances, hsl', hl] at this
+            · have := hWF.disjoint d hdm d' hdm' (by rw [hid, hid']; exact Ne.symm e) o o' (hid ▸ ho) (hid' ▸ ho')
+              unfold Meets at this; omega
+          · obtain ⟨y', blk', hy', hb', g, -⟩ := stkLive_above hs hn b hl
+            rw [hy] at hy'; cases hy'
+            omega
+    have hdisj : ∀ sl ∈ ss, ∀ sl' ∈ ss, sl ≠ sl' → ∀ d o d' o', a.fn.slotDecl sl = some d →
+        fa.fl.slotOff sl = some o → a.fn.slotDecl sl' = some d' → fa.fl.slotOff sl' = some o' →
+        ¬ Meets (fa.base - o) d.size (fa.base - o') d'.size := by
+      intro sl _ sl' _ hne d o d' o' hd ho hd' ho'
+      obtain ⟨hdm, hid, g1, g2, -⟩ := hbd sl d o hd ho
+      obtain ⟨hdm', hid', g1', g2', -⟩ := hbd sl' d' o' hd' ho'
+      have := hWF.disjoint d hdm d' hdm' (by rw [hid, hid']; exact hne) o o' (hid ▸ ho) (hid' ▸ ho')
+      unfold Meets at this ⊢; omega
+    obtain ⟨ta', hMI', hext, hold, hnew, hge, hndb, hσ, hbs, hss⟩ := allocSlots_sim hAS hMI hnd hpl hdisj
+    -- Old blocks and new ones.
+    have hlt : ∀ b blk, m.blocks b = some blk → b < m.next := fun b blk hb => (hMI.alloc b).1 (by rw [hb]; rfl)
+    have hta : ∀ b blk, m.blocks b = some blk → ta' b = ta b := fun b blk hb => hext.ta_eq b (by rw [hb]; rfl)
+    have hcases : ∀ b blk', m'.blocks b = some blk' → m.blocks b = some blk' ∨ b ∈ bs := by
+      intro b blk' hb
+      rcases Nat.lt_or_ge b m.next with h | h
+      · rw [hold b h] at hb; exact .inl hb
+      · exact .inr (hnew b h (by rw [hb]; rfl))
+    have hbsi : ∀ b ∈ bs, ∃ sl d o blk, sl ∈ ss ∧ σ' sl = some b ∧ a.fn.slotDecl sl = some d ∧
+        fa.fl.slotOff sl = some o ∧ ta' b = some (fa.base - o) ∧ m'.blocks b = some blk ∧ SlotBlock d blk ∧
+        d.size + 8 ≤ o ∧ o ≤ fa.fl.size := by
+      intro b hb
+      obtain ⟨sl, hsl, hσb⟩ := hbs b hb
+      obtain ⟨b', d, o, blk, hσb', -, hd, ho, hy, hblk, hsb⟩ := hss sl hsl
+      rw [hσb] at hσb'; cases hσb'
+      obtain ⟨-, -, g1, g2, -⟩ := hbd sl d o hd ho
+      exact ⟨sl, d, o, blk, hsl, hσb, hd, ho, hy, hblk, hsb, g1, g2⟩
+    have hlive_old : ∀ b ∈ a.live, b < m.next := by
+      intro b hb
+      obtain ⟨-, -, blk, -, -, hblk, -⟩ := ha.live b hb
+      exact hlt b blk hblk
+    have ha' : ActRel FL ta' m' { a with slots := σ', live := bs ++ a.live } fa :=
+      { unit := ha.unit, fn := ha.fn, frame := ha.frame, temps := ha.temps.ext hext
+        slots := by
+          intro sl b hsb
+          by_cases hsl : sl ∈ ss
+          · obtain ⟨b', d, o, blk, hσb', -, -, ho, hy, hblk, -⟩ := hss sl hsl
+            change σ' sl = some b at hsb
+            rw [hsb] at hσb'; cases hσb'
+            exact ⟨blk, _, hblk, hy, by simp [FAct.slotAddr, slotAddrAt, ho]⟩
+          · change σ' sl = some b at hsb
+            rw [hσ sl hsl] at hsb
+            exact ha.slots.ext hext sl b hsb
+        live := by
+          intro b hb
+          rcases List.mem_append.1 hb with hb | hb
+          · obtain ⟨sl, d, o, blk, -, hσb, hd, -, -, hblk, ⟨hsz, hal, hkd, -, -⟩, -, -⟩ := hbsi b hb
+            exact ⟨sl, d, blk, hσb, hd, hblk, hal, by unfold Block.isObject; rw [hkd], hsz⟩
+          · obtain ⟨sl, d, blk, hsl, hd, hblk, hal, ho, hsz⟩ := ha.live b hb
+            have hnsl : sl ∉ ss := by
+              intro h
+              have := hfr sl h
+              simp [Act.instances, hsl, hb] at this
+            refine ⟨sl, d, blk, ?_, hd, ?_, hal, ho, hsz⟩
+            · show σ' sl = some b; rw [hσ sl hnsl]; exact hsl
+            · rw [hold b (hlive_old b hb)]; exact hblk
+        liveNodup := List.nodup_append.2 ⟨hndb, ha.liveNodup, fun b hb b' hb' e => by
+          have g1 := hge b hb; have g2 := hlive_old b' hb'
+          rw [e] at g1; exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt g1 g2)⟩ }
+    have hs' : StackRel FL ta' m' stk fstk := hs.preserve hext fun b hb => by
+      obtain ⟨-, blk, -, hblk, -⟩ := stkLive_above hs hn b hb
+      exact hold b (hlt b blk hblk)
+    have hown' : StackOwn FL ta' m' ((bs ++ a.live) ++ stkLive stk) := by
+      intro b blk' y hb hal hy
+      rcases hcases b blk' hb with hb0 | hb0
+      · rw [hta b blk' hb0] at hy
+        rcases hown b blk' y hb0 hal hy with h | h
+        · exact .inl h
+        · rcases List.mem_append.1 h with h | h
+          · exact .inr (List.mem_append_left _ (List.mem_append_right _ h))
+          · exact .inr (List.mem_append_right _ h)
+      · exact .inr (List.mem_append_left _ (List.mem_append_left _ hb0))
+    refine .inr ⟨_, .inr (.inr ⟨ta', ?_⟩), SlotStep.plus_one hstep⟩
+    refine ⟨SlotStep.reach_step hreach hstep,
+      ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs', ⟨reserved_run hlo.2 hf hn hown' ha' hs', ?_, ?_⟩⟩,
+      ⟨hf, hn⟩, hown', ?_, ⟨hcd.tail, hstk⟩, hmap⟩
+    · intro b blk' y i hb hal ho hw hy hi
+      rcases hcases b blk' hb with hb0 | hb0
+      · rw [hta b blk' hb0] at hy
+        exact hfi.readOnly b blk' y i hb0 hal ho hw hy hi
+      · obtain ⟨sl, d, o, blk, -, -, -, -, hy', hblk, ⟨hsz, -⟩, g1, g2⟩ := hbsi b hb0
+        have e := Option.some.inj (hy.symm.trans hy'); subst e
+        rw [hb] at hblk; cases hblk
+        rw [hsz] at hi
+        exact readOnlyB_stack hwf (by omega) (by omega)
+    · intro b blk' y hb hal hadd hy i hi
+      rcases hcases b blk' hb with hb0 | hb0
+      · rw [hta b blk' hb0] at hy
+        exact hfi.covered b blk' y hb0 hal hadd hy i hi
+      · obtain ⟨sl, d, o, blk, -, -, -, -, hy', hblk, ⟨hsz, -⟩, g1, g2⟩ := hbsi b hb0
+        have e := Option.some.inj (hy.symm.trans hy'); subst e
+        rw [hb] at hblk; cases hblk
+        rw [hsz] at hi
+        exact .inl ⟨by omega, by omega⟩
+    · intro b blk' uo x hb hkd
+      change m'.blocks b = some blk' at hb
+      rcases hcases b blk' hb with hb0 | hb0
+      · obtain ⟨g1, g2, sy, g3, g4, g5⟩ := hfn b blk' uo x hb0 hkd
+        exact ⟨g1, g2, sy, g3, by rw [hta b blk' hb0]; exact g4, g5⟩
+      · obtain ⟨-, -, -, blk, -, -, -, -, -, hblk, ⟨-, -, hk, -⟩, -, -⟩ := hbsi b hb0
+        rw [hb] at hblk; cases hblk
+        rw [hk] at hkd; cases hkd
+
+/-- **`alloc` and `free`.** -/
+theorem slotSim (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀) : SlotSim gs E FL m₀ := by
+  intro ta a i body term fstk f s l t' hi hI hst
+  obtain ⟨ss, rfl | rfl⟩ := hi
+  · exact SlotStep.allocSim hwf hok hfresh hI hst
+  · exact SlotStep.freeSim hwf hI hst
+
 end VerifiedCC.Bridge

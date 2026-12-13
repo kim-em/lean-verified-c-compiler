@@ -15,8 +15,10 @@ import VerifiedCC.Bridge.StepCases
 * Relations that only look at some blocks survive changes to the others
   (`ActRel.preserve`, `StackRel.preserve`).
 * `Mem.freeAll` of a list of live blocks, duplicates allowed
-  (`MemInv.freeAll_dup`), and `Cfg.eraseEach` on a list without
+  (`MemInv.freeAll'`), and `Cfg.eraseEach` on a list without
   duplicates.
+* Placing the new instances of an `alloc` (`allocSlots_sim`), and the
+  slots it names being declared (`CodeAt.slotDecl`).
 
 Owner: lane C.
 -/
@@ -570,5 +572,141 @@ theorem Avoids.alive {ta : TA} {m m' : Mem} {R : Nat → Bool} {sel : BlockKind 
 theorem Covered.alive {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : Covered ta m O) (hs : AliveSame m m') :
     Covered ta m' O :=
   fun b blk y hb hal hadd hy i hi => h b blk y (hs b blk hb hal) hal hadd hy i hi
+
+end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+/-! ### `alloc`: placing new slot instances -/
+
+theorem Clear.alloc {ta : TA} {m : Mem} {lo hi x n al : Nat} {kind : BlockKind} {owner : Owner}
+    (h : Clear ta m lo hi) (hx : x + n ≤ lo ∨ hi ≤ x) :
+    Clear (extTa ta m.next x) (m.alloc n al kind owner).1 lo hi := by
+  intro b blk y hb hal hy
+  rw [alloc_blocks] at hb
+  by_cases e : b = m.next
+  · subst e; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb
+    simp only [extTa, ↓reduceIte, Option.some.injEq] at hy; subst hy
+    exact hx
+  · simp only [e, ↓reduceIte] at hb
+    simp only [extTa, e, ↓reduceIte] at hy
+    exact h b blk y hb hal hy
+
+/-- A slot's place in a frame, for `alloc`: declared, at a positive
+multiple of its alignment, not wrapping, mapped. -/
+def SlotPlace (fn : Func) (fl : FrameLayout) (base : Nat) (f : FMem) (s : SlotId) (d : SlotDecl) (o : Nat) : Prop :=
+  fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧ 0 < d.size ∧ (base - o) % d.align = 0 ∧ 0 < base - o ∧
+    base - o + d.size < 2 ^ 64 ∧ ∀ i, i < d.size → (f (base - o + i)).isSome
+
+/-- The block `alloc` creates for a slot. -/
+def SlotBlock (d : SlotDecl) (blk : C.Block) : Prop :=
+  blk.size = d.size ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.owner = .unit ∧ blk.addr = none
+
+/-- **Placing the new instances** of distinct slots, each at its place in
+the frame, which no live block meets and no other's meets. -/
+theorem allocSlots_sim {fn : Func} {fl : FrameLayout} {base : Nat} {f : FMem} :
+    ∀ {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId} {σ' : SlotId → Option BlockId} {m' : Mem}
+      {bs : List BlockId}, Cfg.AllocSlots fn σ m ss σ' m' bs → ∀ {ta : TA}, MemInv ta m f → ss.Nodup →
+    (∀ s ∈ ss, ∃ d o, SlotPlace fn fl base f s d o ∧ Clear ta m (base - o) (base - o + d.size)) →
+    (∀ s ∈ ss, ∀ s' ∈ ss, s ≠ s' → ∀ d o d' o', fn.slotDecl s = some d → fl.slotOff s = some o →
+      fn.slotDecl s' = some d' → fl.slotOff s' = some o' → ¬ Meets (base - o) d.size (base - o') d'.size) →
+    ∃ ta', MemInv ta' m' f ∧ MemExt ta ta' m m' ∧ (∀ b, b < m.next → m'.blocks b = m.blocks b) ∧
+      (∀ b, m.next ≤ b → (m'.blocks b).isSome → b ∈ bs) ∧ (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧
+      (∀ s, s ∉ ss → σ' s = σ s) ∧ (∀ b ∈ bs, ∃ s ∈ ss, σ' s = some b) ∧
+      ∀ s ∈ ss, ∃ b d o blk, σ' s = some b ∧ b ∈ bs ∧ fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧
+        ta' b = some (base - o) ∧ m'.blocks b = some blk ∧ SlotBlock d blk
+  | _, _, _, _, _, _, .nil, ta, hI, _, _, _ =>
+    ⟨ta, hI, MemExt.refl ta _, fun _ _ => rfl, fun b hb hs => absurd ((hI.alloc b).1 hs) (Nat.not_lt.2 hb),
+      fun _ h => (by cases h), List.nodup_nil, fun _ _ => rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩
+  | σ, m, _, σ', m', _, @Cfg.AllocSlots.cons _ _ _ s ss d _ _ bs hd _ hrest, ta, hI, hnd, hpl, hdisj => by
+    obtain ⟨d₀, o, ⟨hd₀, ho, hn, hal, hpos, hlt, hmap⟩, hclear⟩ := hpl s (List.mem_cons_self ..)
+    rw [hd] at hd₀; cases hd₀
+    have hs_ss : s ∉ ss := (List.nodup_cons.1 hnd).1
+    have hI₁ := hI.allocAt (kind := .object true) (owner := .unit) hn hal hpos hlt hclear hmap
+    have hext₁ := hI.memExt_alloc (base - o) d.size d.align (.object true) .unit
+    obtain ⟨ta', hI', hext', hold, hnew, hge, hnd', hσ, hbs, hss⟩ := allocSlots_sim hrest hI₁
+      (List.nodup_cons.1 hnd).2
+      (by
+        intro s' hs'
+        obtain ⟨d', o', hp', hc'⟩ := hpl s' (List.mem_cons_of_mem _ hs')
+        refine ⟨d', o', hp', hc'.alloc ?_⟩
+        have hne : s ≠ s' := fun e => hs_ss (e ▸ hs')
+        have := hdisj s (List.mem_cons_self ..) s' (List.mem_cons_of_mem _ hs') hne d o d' o' hd ho hp'.1 hp'.2.1
+        unfold Meets at this; omega)
+      (fun s₁ h₁ s₂ h₂ => hdisj s₁ (List.mem_cons_of_mem _ h₁) s₂ (List.mem_cons_of_mem _ h₂))
+    have hnext : (m.alloc d.size d.align).1.next = m.next + 1 := rfl
+    have hnb : (m.alloc d.size d.align).1.blocks m.next = some (newBlock m d.size d.align (.object true) .unit) := by
+      rw [alloc_blocks]; simp
+    refine ⟨ta', hI', hext₁.trans hext', fun b hb => ?_, fun b hb hs => ?_, fun b hb => ?_, ?_, fun s' hs' => ?_,
+      fun b hb => ?_, fun s' hs' => ?_⟩
+    · have h1 : b < (m.alloc d.size d.align).1.next := by rw [hnext]; exact Nat.lt_succ_of_lt hb
+      have h2 : b ≠ m.next := Nat.ne_of_lt hb
+      rw [hold b h1, alloc_blocks]; simp [h2]
+    · by_cases e : b = m.next
+      · subst e; exact List.mem_cons_self ..
+      · have h1 : (m.alloc d.size d.align).1.next ≤ b := by rw [hnext]; exact Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hb (Ne.symm e))
+        exact List.mem_cons_of_mem _ (hnew b h1 hs)
+    · rcases List.mem_cons.1 hb with rfl | hb
+      · exact Nat.le_refl _
+      · exact Nat.le_of_succ_le (hge b hb)
+    · refine List.nodup_cons.2 ⟨fun h => ?_, hnd'⟩
+      exact Nat.not_succ_le_self _ (hge _ h)
+    · rw [hσ s' (fun h => hs' (List.mem_cons_of_mem _ h))]
+      simp only [setSlot, alloc_id]
+      have hne : s' ≠ s := fun e => hs' (by rw [e]; exact List.mem_cons_self ..)
+      simp [hne]
+    · rcases List.mem_cons.1 hb with rfl | hb
+      · refine ⟨s, List.mem_cons_self .., ?_⟩
+        rw [hσ s hs_ss]; simp [setSlot]
+      · obtain ⟨s', hs', h⟩ := hbs b hb
+        exact ⟨s', List.mem_cons_of_mem _ hs', h⟩
+    · rcases List.mem_cons.1 hs' with rfl | hs'
+      · refine ⟨m.next, d, o, _, by rw [hσ _ hs_ss]; simp [setSlot], List.mem_cons_self .., hd, ho, ?_,
+          (hold m.next (by rw [hnext]; exact Nat.lt_succ_self _)).trans hnb, rfl, rfl, rfl, rfl, rfl⟩
+        rw [hext'.ta_eq m.next (by rw [hnb]; rfl)]
+        simp [extTa]
+      · obtain ⟨b, d', o', blk, h1, h2, h3⟩ := hss s' hs'
+        exact ⟨b, d', o', blk, h1, List.mem_cons_of_mem _ h2, h3⟩
+
+end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+/-! ### Declared slots -/
+
+theorem slotDecl_mem {fn : Func} {s : SlotId} {d : SlotDecl} (h : fn.slotDecl s = some d) :
+    d ∈ fn.slots ∧ d.id = s :=
+  ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
+
+theorem funcsOf_ok {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} (h : (u, fn) ∈ funcsOf gs) :
+    FuncOk fn := by
+  unfold funcsOf at h
+  obtain ⟨⟨g, u'⟩, hg, hm⟩ := List.mem_flatMap.1 h
+  obtain ⟨fn', hfn', e⟩ := List.mem_map.1 hm
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl⟩ := e
+  exact hok.ok g (List.fst_mem_of_mem_zipIdx hg) _ hfn'
+
+/-- Every slot an instruction of the units' code names is declared. -/
+theorem CodeAt.slotDecl {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} {i : Inst}
+    {body : List Inst} {term : Term} (h : CodeAt gs u fn (i :: body) term) :
+    ∀ s ∈ i.slots, ∃ d, fn.slotDecl s = some d := by
+  intro s hs
+  obtain ⟨hu, l, blk, hl, hsuf, -⟩ := h
+  have hi : i ∈ blk.body := hsuf.subset (List.mem_cons_self ..)
+  have := (funcsOf_ok hok hu).slots l blk hl i hi s hs
+  unfold Func.slotIds at this
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.1 this
+  have : (fn.slots.find? (·.id == d.id)).isSome := List.find?_isSome.2 ⟨d, hd, by simp⟩
+  exact Option.isSome_iff_exists.1 this
+
+theorem CodeAt.tail {gs : List Cfg.Unit} {u : Nat} {fn : Func} {i : Inst} {body : List Inst} {term : Term}
+    (h : CodeAt gs u fn (i :: body) term) : CodeAt gs u fn body term := by
+  obtain ⟨hu, l, blk, hl, hsuf, hterm⟩ := h
+  exact ⟨hu, l, blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩
 
 end VerifiedCC.Bridge
