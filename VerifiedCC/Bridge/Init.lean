@@ -19,11 +19,9 @@ revealed is the units'. `genv` is the block of each symbol in the block
 semantics of `Cfg` (the startup memory has one block per symbol,
 `C.InitMem.blocks`).
 
-`Bridge.correct` (owed) is to state, for `FL.WF gs`,
-`InitRel genv gs FL m₀ f₀ → Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)
-(Cfg.lts gs E) (.wait [] m₀)`, and `Bridge.init` (owed) that a loaded
-image of the emitted units has such an `m₀`; both wait for `Cfg.lts`
-(lane B) and `Emit.data` (lane E).
+`Bridge.Correct` (`Bridge/Correct.lean`) is stated from `InitRel`, and
+`Bridge.init` (`Bridge/Start.lean`) establishes it from a startup memory
+of the units' shape and the loaded data image.
 -/
 
 namespace VerifiedCC.Bridge
