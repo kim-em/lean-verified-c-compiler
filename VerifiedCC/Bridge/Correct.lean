@@ -190,17 +190,17 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, for
-units the bridge applies to (`ProgOk`), whose function names are unique
-(`FuncNamesUnique`: the environment calls in by name) and whose
+units the bridge applies to (`ProgOk`), whose function symbols are
+distinct (`FuncSymsUnique`) and whose
 allocations are fresh (`FreshAllocs'`). -/
 def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
   ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
-    ProgOk gs → FuncNamesUnique gs → FreshAllocs' gs E m₀ →
+    ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
     Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀)
 
 /-- `Bridge.correct` from the step obligation. -/
 theorem correct_of_stepSim
-    (hstep : ∀ FL m₀, FL.WF gs → ProgOk gs → FuncNamesUnique gs → FreshAllocs' gs E m₀ →
+    (hstep : ∀ FL m₀, FL.WF gs → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
       StepSim gs E FL m₀) :
     Correct gs E := by
   intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hok hnames hfresh

@@ -128,3 +128,4 @@ import VerifiedCC.Bridge.CallLemmas
 import VerifiedCC.Bridge.StepCall
 import VerifiedCC.Bridge.RetTyped
 import VerifiedCC.Bridge.StepWait
+import VerifiedCC.Bridge.Main

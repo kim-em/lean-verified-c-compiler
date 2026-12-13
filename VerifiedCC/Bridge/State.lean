@@ -193,7 +193,13 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
 /-! ### The statement -/
 
 /-- Function names are unique across the units (the flat machine finds
-the function the environment calls in by name). -/
+the function the environment calls in by name). It follows from
+`FuncSymsUnique` and the gap `CallInNamesUnambiguous` (`Bridge/Main.lean`). -/
 def FuncNamesUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => p.2.name.name).Nodup
+
+/-- The units' function symbols are distinct (`symOfRef`: static
+functions of different units with one name are distinct symbols). This
+follows from `C.Linked.WF` and each unit's distinctness. -/
+def FuncSymsUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => symOfRef p.1 p.2.name).Nodup
 
 end VerifiedCC.Bridge

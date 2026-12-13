@@ -296,10 +296,18 @@ the target of its simulation).
   offsets instead of objects carved by `scope`; several units and linked
   globals; `exit`, `abort` and the environment's silent step; ABI-width
   event values.
-* **Statement.** `Bridge.correct` *(to prove)*: for every `FL` with
-  `FL.WF gs` and initial memories with `Bridge.InitRel gs FL m₀ f₀`,
+* **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
+  every `FL` with `FL.WF gs` and initial memories with
+  `Bridge.InitRel gs FL m₀ f₀`, for units with `ProgOk gs`,
+  `FuncSymsUnique gs` and `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
-  (.wait [] m₀)`. And `Bridge.init` *(to prove)*: a loaded linked image
+  (.wait [] m₀)`. `Bridge.correct` (`Bridge/Main.lean`) proves it given
+  the open semantic gaps (`EnvAllocOwnedBad`, `IdleAllowed`,
+  `CallInNamesUnambiguous`, `TermStep.RetNoneVoid`) and
+  `WaitStep.LiveNotEnv`. `Bridge.init` (`Bridge/Start.lean`) proves
+  `InitRel` from a start memory (`StartMem`) and a data image
+  (`DataImage`: the loaded bytes are C's initial bytes), parametric in
+  the image. Still to do: a loaded linked image
   (`LinkLoaded L st s₀`) of the emitted units, with linking well formed
   on the source (`C.Linked.WF`), has some `m₀` with `C.InitMem
   (srcOf units) m₀` and `InitRel gs FL m₀ (flatOf s₀)` (it uses lane E's

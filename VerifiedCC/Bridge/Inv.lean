@@ -161,7 +161,7 @@ def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
 
 /-! ### Open semantic gaps
 
-Two places where the flat semantics, as specified, has behaviours the
+Three places where the flat semantics, as specified, has behaviours the
 block semantics lacks, so that `Bridge.correct` needs a decision outside
 this lane (reported to the coordinator). They are stated as the
 properties the proof would use, and are premises of the step obligation
@@ -179,7 +179,10 @@ until resolved.
   environment idle during an external call only if the call's contract
   allows it (`Step.envIdle`, `Contract.diverge`); the flat machine has
   no contracts and idles during every external call. `IdleAllowed E` is
-  the missing fact. -/
+  the missing fact.
+* **Calls in by C name.** Static functions of different units may share
+  a name; the `callIn` event does not say which is meant
+  (`CallInNamesUnambiguous`). -/
 
 /-- The source rejects every environment allocation that meets the
 units' memory under the layout. -/
@@ -190,6 +193,18 @@ def EnvAllocOwnedBad (gs : List Cfg.Unit) (FL : FlatLayout) : Prop :=
 
 /-- Every contract allows the environment to diverge at every point. -/
 def IdleAllowed (E : EnvSpec) : Prop := ∀ f args hist, (E.contract f).diverge args hist
+
+/-- Two functions of the units with one C name are one symbol: no static
+function shares its name with another function of the units. The
+environment calls in by C name (the `callIn` event, docs/C-SEMANTICS.md,
+*Known imprecisions*), and the flat machine finds the function by it, so
+with two static functions `f` of different units both callable (their
+addresses shared) the block semantics may enter either and the flat
+machine only the first. Distinct symbols (`FuncSymsUnique`) do not rule
+this out; a `callIn` event naming the symbol would. -/
+def CallInNamesUnambiguous (gs : List Cfg.Unit) : Prop :=
+  ∀ u fn u' fn', (u, fn) ∈ funcsOf gs → (u', fn') ∈ funcsOf gs → fn.name.name = fn'.name.name →
+    symOfRef u fn.name = symOfRef u' fn'.name
 
 /-! ### The invariant -/
 
