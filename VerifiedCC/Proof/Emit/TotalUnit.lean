@@ -148,8 +148,8 @@ def funRej (p : Ast.Program) (f : FunctionDecl) : Array Slice1.Rejection :=
 theorem bounds_parts (h : Bounds1 p) : (∀ f ∈ p.functions.toList, (funRej p f).isEmpty = true) ∧
     ∀ g ∈ p.globals.toList, (Bounds1.checkGlobal p g).isEmpty = true := by
   unfold Bounds1 Bounds1.check at h
-  rw [isEmpty_append] at h
-  obtain ⟨h1, h2⟩ := h
+  rw [isEmpty_append, isEmpty_append] at h
+  obtain ⟨⟨h1, h2⟩, -⟩ := h
   refine ⟨fun f hf => ?_, fun g hg => (arr_foldl_empty _ _ _ h2).2 g hg⟩
   rw [← Array.foldl_toList] at h1
   exact (arr_foldl_empty_st _ (funRej p) (fun acc f => by
@@ -157,6 +157,20 @@ theorem bounds_parts (h : Bounds1 p) : (∀ f ∈ p.functions.toList, (funRej p 
     cases hb : f.body with
     | some b => simp only [hb]; rw [Array.append_assoc]
     | none => simp only [hb]; split <;> simp) _ _ h1).2 f hf
+
+/-- **`Bounds1` gives every global a positive power-of-two alignment**
+(`Bounds1.alignPow2`). -/
+theorem bounds_aligns (h : Bounds1 p) : Bounds1.alignPow2 p = true := by
+  unfold Bounds1 Bounds1.check at h
+  rw [isEmpty_append] at h
+  have h3 := (arr_foldl_empty _ _ _ h.2).2
+  simp only [Bounds1.alignPow2, List.all_eq_true]
+  intro g hg
+  have := h3 g hg
+  unfold Bounds1.checkAlign at this
+  split at this
+  · assumption
+  · exact nomatch this
 
 theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} (h : (Bounds1.tooMany loc w f).isEmpty = true) :
     f.params.length ≤ 6 := by
@@ -396,8 +410,8 @@ theorem align_of (hs : Slice1.InSlice1 p) (hb : Bounds1 p) (ht : Typed1 p)
   intro y hy items hi
   obtain ⟨g, hg, hk, hgy, hd, hit⟩ := mglobal_src hu hy hi
   obtain ⟨-, hsz, hal, -⟩ := global_ok hgy
-  have hpow := ht.aligns
-  simp only [Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpow
+  have hpow := bounds_aligns hb
+  simp only [Bounds1.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpow
   have hp := (hpow g hg).2
   have hle := slice_align_le (slice_global hs hg hd)
   obtain ⟨hb1, hb2⟩ := bounds_glob hb hg hk
@@ -548,12 +562,12 @@ theorem decls_of (hq : lower p = .ok q) :
 
 /-- **`unitChecks`: every object's alignment is a power of two.** -/
 theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
-  obtain ⟨-, -, -, ht, hu⟩ := src_of_lower hq
+  obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro y hy
   rw [(select_linearise q).1] at hy
   obtain ⟨g, hg, -, hgy⟩ := global_of_mem hu hy
-  have hpow := ht.aligns
-  simp only [Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true] at hpow
+  have hpow := bounds_aligns hb
+  simp only [Bounds1.alignPow2, List.all_eq_true, Bool.and_eq_true] at hpow
   have := hpow g hg
   unfold globalAlignOk
   rw [(global_ok hgy).2.2.1]

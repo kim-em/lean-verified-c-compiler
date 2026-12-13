@@ -10,6 +10,7 @@ import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.Frontend.Names1
 import VerifiedCC.Proof.Progress.Scope
 import LeanX86Asm.Program.Names
+import CFrontend.Check.WellTyped
 
 /-!
 # The main theorems: their statements
@@ -166,6 +167,27 @@ def ImageMem (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : Mach
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
       X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
 
+/-- **The image's placement of the symbols' blocks** (groundwork for PR
+21's fourth review; not used by the statements yet, docs/TRUST.md,
+*Known restrictions*): for each symbol of the source units whose label
+the link places, the recorded placement fact that its block starts at
+the label's address (a `C.PlaceCon` comparing the block's start with
+that address, equal). A placement of the memory (`C.Mem.Consistent`)
+respects every recorded comparison, so with these it puts every block
+at its address in the image, revealed or not: the unspecified
+comparisons of unrevealed addresses (`C.Mem.PtrEq.unknownMay`) and the
+addresses revealed later (`C.Mem.Reveal`) are the image's. Nothing is
+revealed or exposed. -/
+def pins (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
+  (srcOf units).syms.zipIdx.filterMap fun (s, b) => do
+    let a ← Open.addrNat L (← imageLabel units s)
+    pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
+
+/-- A startup memory `m` with the image's placement of its blocks fixed
+(`pins`; groundwork, not used by the statements yet). -/
+def pin (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
+  { m with constraints := pins units L ++ m.constraints }
+
 /-- **The initial states of the source for the loaded image**: those of
 `C.openInit` (the linked units, the empty trace, the environment in
 control with a startup memory, or undefined behaviour from startup if a
@@ -182,13 +204,13 @@ def ImageStart (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : Ma
 library accepts (`Opts.TagOk`), every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
 program (`X64.Obj`, whose `checked` field is the checker's acceptance).
-The premises are the frontend's `WellTyped` and the named source
-predicates `Slice1.InSlice1` and `Bounds1` (COMPILER-ARCH.md, section 4);
-`WellTyped` (lean-c-frontend milestones 5 and 6) does not exist yet, so
-the statement takes the predicate as a parameter, and the theorem will be
-stated for the conjunction. The pipeline's checks between passes
-(`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`) are internal
-errors, so totality owes them: `WellTyped` is to imply `Typed1` and
+The statement takes the premise as a parameter: `TotalIntakeStatement`
+instantiates it with the intake (proved), and `TotalWTStatement` with
+the pinned frontend's `WellTyped` judgement and the named source
+predicates (PLAN.md, *Totality*; not proved yet). The pipeline's checks
+between passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`)
+are internal errors, so totality against `WellTyped` owes them:
+`WellTyped` with the source predicates is to imply `Typed1` and
 `Scoped1` (`Main.total_of_passes`). -/
 def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
   ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileUnit o p = .ok obj
@@ -197,11 +219,25 @@ def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
 that passes the intake check (`Intake`: the first slice, `Typed1` and
 `Scoped1`) and the first slice's implementation limits, `Bounds1` (at
 most six parameters per function type; objects and initialisers below
-`2 ^ 62` bytes) and `Names1` (every symbol an ASCII identifier, not
+`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names1` (every symbol an ASCII identifier, not
 reserved, C17 7.1.3; distinct symbols), compiles, for every unit tag
 the asm library accepts, to the asm library's checked program. -/
 def TotalIntakeStatement : Prop :=
   TotalStatement (fun p => Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p)
+
+/-- **Theorem 1 (totality) against the frontend's judgement, its
+statement** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
+that satisfies the pinned frontend's `WellTyped` judgement for x86-64
+Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
+the named source predicates, the first slice (`Slice1.InSlice1`), its
+implementation limits (`Bounds1`) and its names (`Names1`), compiles,
+for every unit tag the asm library accepts, to the asm library's
+checked program. Not proved yet: it owes `WellTyped ∧ InSlice1 ∧
+Bounds1 ∧ Names1 → Typed1 ∧ Scoped1` (with which it follows from
+`TotalIntakeStatement`), docs/TRUST.md, *What is not proved yet*. -/
+def TotalWTStatement : Prop :=
+  TotalStatement (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice1.InSlice1 p ∧
+    Frontend.Bounds1 p ∧ Frontend.Names1 p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), its statement.** See the module

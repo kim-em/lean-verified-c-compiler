@@ -9,3 +9,4 @@ Main.Correctness VerifiedCC.Main.TotalIntakeStatement
 Main.Correctness VerifiedCC.Main.RefinesStatement
 Main.Correctness VerifiedCC.Main.NoStuckStatement
 Main.Correctness VerifiedCC.Main.SafeStatement
+Main.Correctness VerifiedCC.Main.TotalWTStatement

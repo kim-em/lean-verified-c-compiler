@@ -123,7 +123,11 @@ this implementation, not of C:
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
-  (`Mem.addrBound`).
+  (`Mem.addrBound`). And every global's alignment, declarations
+  included, used or not, is a positive power of two (`Bounds1.alignPow2`,
+  `bounds1.align`): C17 6.2.8p4 allows no other, but the frontend's
+  `WellTyped` does not state it, so it is a named restriction rather than
+  a typing fact (PR 21's fourth review).
 
 TODO (later slices): structs and unions, bit-fields, `switch`/`goto`,
 floating point, varargs, volatile, string literals, compound literals,
@@ -1200,6 +1204,26 @@ justified*):
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target).
+9. **The placement of unrevealed internal blocks** (restricting the
+   guarantee; PR 21's fourth review, deferred to a follow-up issue). The
+   statements' startup memory (`Main.ImageStart`, `Main.ImageMem`)
+   fixes the addresses of the revealed blocks only (those the
+   environment can reach). A block of an internal-linkage object or
+   function stays unrevealed, and a placement of the memory
+   (`Mem.Consistent`) may put it anywhere consistent, not where the
+   image has it. So the source may take an outcome of an unspecified
+   comparison (`&a + 1 == &b` of two `static int`s,
+   `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
+   integer) that the image cannot have, and reach undefined behaviour
+   there: `compile_safe` then does not apply to the image, and the
+   refinement may excuse later target behaviour by that source
+   execution. The fix pins the placement of every symbol's block to its
+   link address through recorded placement facts (`Main.pin`,
+   `Main.pins`, `tests/lean/ImageStartTests.lean`,
+   `pinned_image_placement`), which the statements do not use yet:
+   starting the chain of lemmas from the pinned memory (`Bridge.Start`,
+   `Proof.Lower.correct`, `Linearise.correct` take a memory with no
+   recorded facts) is the follow-up's work.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,

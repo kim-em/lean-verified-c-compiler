@@ -37,7 +37,7 @@ Names1 p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
 `Frontend.Bounds1` (six parameters per function and call, objects below
-`2 ^ 62` bytes) and `Frontend.Names1` (symbols are ASCII identifiers,
+`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names1` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
 entities of a unit share a symbol). Both are trusted: a weaker
 predicate would make the theorem stronger, a stronger one would leave
@@ -48,6 +48,18 @@ reasons (`Compile/Lower.lean`, `sourceRejections`), through the intake's
 one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
+
+**Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
+PR 21's fourth review). `TotalWTStatement := TotalStatement (fun p =>
+WellTyped x86_64_linux p ∧ InSlice1 p ∧ Bounds1 p ∧ Names1 p)` states it
+for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
+**not proved yet** (`scripts/main-unproved.txt`): it owes `WellTyped ∧
+InSlice1 ∧ Bounds1 ∧ Names1 → Typed1 ∧ Scoped1`, with which it follows
+from `TotalIntakeStatement`. The one conjunct of `Typed1` the judgement
+cannot give, every global's power-of-two alignment (`WellTyped` says
+nothing of alignments), is now `Bounds1`'s (`bounds1.align`). A further
+gap is known and filed: `Slice1` checks the declarations its own
+references reach, `Typed1` those of `C.usedSyms`.
 
 ## 1. Lean
 
@@ -352,7 +364,13 @@ its boundary assumes of the other code in the process:
   of a foreign `static int x`) is an integer there, with no provenance,
   and the foreign private storage it points to has no block, so a
   dereference of it in our units is undefined in the source and the
-  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7). Foreign
+  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
+  Also excluded, until a follow-up (PR 21's fourth review): **the
+  placement of unrevealed blocks** (internal statics) is not fixed to
+  the image's, so the source may choose an outcome of `&a + 1 == &b`, or
+  an address, that the image cannot have, and reach undefined behaviour
+  there (docs/C-SEMANTICS.md, *Restrictions*, 9; `Main.pin` is the
+  groundwork). Foreign
   pointers in foreign data are outside the slice-1 guarantee. A
   foreign function that hands out a pointer to its own storage must
   announce the object in that response (`EnvOp.alloc` and `EnvOp.write`

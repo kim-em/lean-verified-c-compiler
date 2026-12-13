@@ -56,8 +56,15 @@ the compiler's census (an unsanitized `d-x` makes the asm library's
 checker reject the program, row 5's branch).
 
 The source predicates of the totality premise (`Accepted`) are the
-frontend's `WellTyped` (lean-c-frontend milestones 5 and 6), `InSlice1`
-(row 1), `Bounds1` (row 2) and `Names1` (row 2a): `Main.TotalIntakeStatement`. None is equivalent to "the compiler
+frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice1`
+(row 1), `Bounds1` (row 2) and `Names1` (row 2a): `Main.TotalWTStatement`,
+not proved yet (it owes `WellTyped ∧ InSlice1 ∧ Bounds1 ∧ Names1 →
+Typed1 ∧ Scoped1`; docs/TRUST.md, *Totality against the frontend's
+`WellTyped`*). The proved form is `Main.TotalIntakeStatement`, for the
+intake (`Typed1` and `Scoped1` in place of `WellTyped`). Every global's
+power-of-two alignment, which `WellTyped` does not state, is `Bounds1`'s
+(`bounds1.align`, PR 21's fourth review), a rejection, not an internal
+error. None is equivalent to "the compiler
 succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
 COMPILER-ARCH.md (*Open points*).

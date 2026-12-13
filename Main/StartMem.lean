@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.StartSize
+import VerifiedCC.Proof.Emit.TotalUnit
 
 /-!
 # Piece 1 of `bridge_init`: the startup memory (`StartMemPiece`)
@@ -17,7 +18,7 @@ symbol's address in the layout) exactly if the environment can reach it
 memory with every block unshared, `preMem`, `exportReach_similar`).
 
 `startMem_spec` proves it a `C.InitMem` of the shape `StartShape` from
-facts of the units (`BlockFacts`: linking's checks, `Typed1.alignPow2`,
+facts of the units (`BlockFacts`: linking's checks, `Bounds1.alignPow2`,
 and complete, positive sizes) and of the layout (`AddrFacts`, which
 `addrFacts_of` derives from `FlatLayout.WF` and `LinkFacts`).
 `startMemPiece_of` assembles `StartMemPiece` from the pipeline, given
@@ -218,7 +219,7 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
         owner := .env }
 
 /-- The facts of the program the startup blocks need: linking's checks,
-power-of-two alignments (`Typed1.alignPow2`), and a declaration of
+power-of-two alignments (`Bounds1.alignPow2`), and a declaration of
 complete, positive size of every object symbol (the lowering's). -/
 structure BlockFacts (S : Linked) : Prop where
   wf : S.WF
@@ -608,9 +609,14 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
 
 /-! ### Piece 1 -/
 
-theorem pow2_of_typed1 {p : Ast.Program} (h : Frontend.Typed1 p) : ∀ g ∈ p.globals.toList, Pow2 g.align := by
-  have := h.aligns
-  simp only [Frontend.Typed1.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at this
+/-- Every global of a unit that lowers has a positive power-of-two
+alignment: the intake's `Bounds1` (`Bounds1.alignPow2`). -/
+theorem pow2_of_lowered {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit}
+    (hl : (units.map (·.2)).mapM lower = .ok lcs) {u : Nat} {P : Ast.Program}
+    (hP : (srcOf units).units[u]? = some P) : ∀ g ∈ P.globals.toList, Pow2 g.align := by
+  obtain ⟨U, -, hU⟩ := Proof.Iface.lower_get_left hl hP
+  have := Proof.Emit.bounds_aligns (Proof.Emit.src_of_lower hU).2.1
+  simp only [Frontend.Bounds1.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at this
   exact this
 
 theorem typed1_of_units {units : List (Opts × Ast.Program)} (h : ∀ u ∈ units, Frontend.Typed1 u.2 ∧ Proof.Progress.Scoped1 u.2)
@@ -637,7 +643,7 @@ theorem startMemPiece_of
   intro units lcs objs bases foreign envRet L st s₀ hP
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
-    (fun _ _ hP g hg => pow2_of_typed1 (typed1_of_units hp.2.2.2.1 hP) g hg)
+    (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => (typed1_of_units hp.2.2.2.1 hP).globalSize g hg hk)
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
@@ -755,7 +761,7 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases fore
       (X64.Emit.layout L objs st).WF (lcs.map linearise) := by
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
-    (fun _ _ hP g hg => pow2_of_typed1 (typed1_of_units hp.2.2.2.1 hP) g hg)
+    (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => (typed1_of_units hp.2.2.2.1 hP).globalSize g hg hk)
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2

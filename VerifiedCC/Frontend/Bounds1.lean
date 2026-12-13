@@ -6,13 +6,16 @@ import VerifiedCC.Frontend.Slice1
 import VerifiedCC.C.Program
 
 /-!
-# `Bounds1`: the first slice's bounds on parameter counts and object sizes
+# `Bounds1`: the first slice's bounds on parameter counts, object sizes and alignments
 
 `docs/design/COMPILER-ARCH.md`, *Lowering* (`Bounds1`): every function
 type the unit defines, declares and uses (calls, or takes the address of
 in an initialiser), or calls has at most six parameters, and every
 object the unit defines, or declares and uses, is smaller than `2 ^ 62`
-bytes, as is its flattened initialiser.
+bytes, as is its flattened initialiser; and every global object's
+alignment, declarations included, used or not, is a positive power of
+two (`alignPow2`, C17 6.2.8p4: no valid program has another, but the
+frontend's `WellTyped` does not say so).
 
 Justification: the first slice passes every argument in the six integer
 argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
@@ -124,9 +127,30 @@ def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
      | none => #[])
   else #[]
 
+/-- Every global object of the unit, declarations included, used or not,
+has a positive power-of-two alignment (C17 6.2.8p4: every valid
+alignment is a nonnegative integral power of two; an object's is
+positive), so that the startup block of an object the units only
+declare has an alignment that every declaration's divides
+(`C.InitBlock.objEnv`): the largest. No valid program is rejected, but
+the frontend's `WellTyped` says nothing of alignments, so this is a
+named source restriction here rather than a typing fact of `Typed1`
+(PR 21's fourth review: an unused declaration of alignment 3 was an
+internal error). -/
+def alignPow2 (p : Program) : Bool :=
+  p.globals.toList.all fun g => decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align
+
+/-- A global whose alignment is not a positive power of two
+(`alignPow2`). -/
+def checkAlign (g : GlobalVar) : Array Rejection :=
+  if decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align then #[] else
+    #[{ id := "bounds1.align", loc := some g.loc,
+        message := s!"the global '{g.name}' has alignment {g.align}, not a positive power of two (C17 6.2.8p4)" }]
+
 /-- Every function type the unit defines (with its body's calls), or
-declares and uses, that has more than six parameters, and every object it defines, or declares and
-uses, that is too large. -/
+declares and uses, that has more than six parameters, every object it defines, or declares and
+uses, that is too large, and every global whose alignment is not a
+positive power of two. -/
 def check (p : Program) : Array Rejection :=
   p.functions.foldl (fun acc f =>
     match f.body with
@@ -137,7 +161,8 @@ def check (p : Program) : Array Rejection :=
       if (VerifiedCC.C.usedSyms p).contains f.symbol then
         acc ++ tooMany f.loc s!"the function '{f.name}'" f.type
       else acc) #[] ++
-  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[]
+  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[] ++
+  p.globals.toList.foldl (fun acc g => acc ++ checkAlign g) #[]
 
 end VerifiedCC.Frontend.Bounds1
 
@@ -145,8 +170,9 @@ namespace VerifiedCC.Frontend
 
 /-- **`Bounds1`**, the first slice's bounds as a source predicate: no
 function the unit defines, or declares and uses, and no call in it, has
-more than six parameters, and no object it defines, or declares and uses, nor the
-initialiser of one, is of `2 ^ 62` bytes or more. -/
+more than six parameters, no object it defines, or declares and uses, nor the
+initialiser of one, is of `2 ^ 62` bytes or more, and every global's
+alignment is a positive power of two (`Bounds1.alignPow2`). -/
 def Bounds1 (p : CFrontend.Ast.Program) : Prop := (Bounds1.check p).isEmpty = true
 
 instance (p : CFrontend.Ast.Program) : Decidable (Bounds1 p) := inferInstanceAs (Decidable (_ = true))

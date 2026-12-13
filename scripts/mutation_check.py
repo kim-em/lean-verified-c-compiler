@@ -3591,11 +3591,11 @@ MUTATIONS += [
 # docs/design/MUTATIONS.md, *Milestone 3, the bridge's startup*).
 MUTATIONS += [
     dict(id="typed1-align-pow2",
-         what="Typed1.alignPow2: any alignment passes, so an unused declaration of alignment 3 beside one of 2 "
+         what="Bounds1.checkAlign: any alignment passes, so an unused declaration of alignment 3 beside one of 2 "
               "leaves no startup block (C.InitBlock.objEnv)",
-         file=TYPED1,
-         hunks=[("  p.globals.toList.all fun g => decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align\n",
-                 "  p.globals.toList.all fun g => true\n")],
+         file="VerifiedCC/Frontend/Bounds1.lean",
+         hunks=[("  if decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align then #[] else\n",
+                 "  if true then #[] else\n")],
          test=(LOWER_TESTS, "typed1_align_pow2")),
 ]
 
@@ -4107,6 +4107,22 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)", "g.type == Elf.PT_GNU_RELRO && false")],
          test=(ELFTESTS, "dyn_relro_static")),
+]
+
+# PR 21's fourth review (R4): the image's placement of the blocks (the
+# groundwork `Main.pin`), and the alignment restriction moved to Bounds1.
+MUTATIONS += [
+    dict(id="corr-pin-drop",
+         what="Main.pin: the image's placement facts are dropped, so an unrevealed static may be placed anywhere",
+         file=MAIN_CORR,
+         hunks=[("  { m with constraints := pins units L ++ m.constraints }", "  { m with constraints := m.constraints }")],
+         test=("tests/lean/ImageStartTests.lean", "pinned_image_placement")),
+    dict(id="bounds1-align-check",
+         what="Bounds1.check: the alignment restriction is not part of the check, so alignment 3 is an internal error again",
+         file=BOUNDS1,
+         hunks=[("  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[] ++\n  p.globals.toList.foldl (fun acc g => acc ++ checkAlign g) #[]\n",
+                 "  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[] ++\n  p.globals.toList.foldl (fun acc g => acc ++ #[]) #[]\n")],
+         test=(LOWER_TESTS, "align3_rejected_not_internal")),
 ]
 
 def module_of(path):

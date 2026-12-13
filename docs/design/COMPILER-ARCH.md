@@ -207,12 +207,18 @@ the target of its simulation).
   typing predicate on the AST that states exactly the typing facts the
   lowering uses (`Frontend.Typed1`), and later `WellTyped p → Typed1 p`;
   `Typed1` is about the AST, never about the lowering's result.
-  `WellTyped p → Typed1 p` owes, among the rest, `Typed1.alignPow2`
-  (every global's alignment, declarations included, used or not, is a
-  positive power of two, C17 6.2.8p4: the frontend's elaborator checks
-  `_Alignas` and `aligned` with `isPow2`, and the natural alignments
-  are powers of two); the startup memory needs it (`C.InitBlock.objEnv`,
-  `Main/StartMem.lean`).
+  The pinned frontend's `WellTyped` says nothing of alignments, so
+  every global's alignment, declarations included, used or not, being a
+  positive power of two (C17 6.2.8p4; the frontend's elaborator checks
+  `_Alignas` and `aligned` with `isPow2`, and the natural alignments are
+  powers of two) is not a `Typed1` fact but the source restriction
+  `Bounds1.alignPow2` (`bounds1.align`, PR 21's fourth review: an unused
+  declaration of alignment 3 passed `checkWellTyped`, `Slice1`, `Bounds1`
+  and `Names1` and was an internal error); the startup memory needs it
+  (`C.InitBlock.objEnv`, `Main/StartMem.lean`). The totality theorem
+  against the frontend's judgement is stated as
+  `Main.TotalWTStatement`, unproved: it owes `WellTyped ∧ InSlice1 ∧
+  Bounds1 ∧ Names1 → Typed1 ∧ Scoped1`.
 * **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
   slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed1`'s
   slice types are `int` and pointers), so no `_Bool` load is emitted and
@@ -1123,7 +1129,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     (`Proof/Lower/LinChecks.lean`); `NamesOk'` of the selected unit
     from the source (`Proof/Emit/TotalUnit.lean`, `namesOk'_of`: names
     from `Names1`, `names1_sound`; sizes from `Bounds1`; alignments from
-    `Typed1.alignPow2` and `Slice1.checkAlign`; references from the
+    `Bounds1.alignPow2` and `Slice1.checkAlign`; references from the
     lowered bodies, `Proof/Lower/EmitFacts.lean` and
     `Proof/Emit/TotalSource.lean`, `select_good`); `unitChecks`
     (`unitChecks_of_lower`: parameter counts from `Bounds1`, which bounds

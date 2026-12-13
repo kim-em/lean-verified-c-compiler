@@ -164,6 +164,106 @@ theorem image_start_witness (s₀ : MachineState) :
     .step s1 (.step s2 (.step s3 (.step s4 (.step s5 (.refl _)))))
   exact .term hst trivial
 
+/-! ### The image fixes the placement of unrevealed blocks (PR 21's fourth review)
+
+Groundwork for the follow-up of PR 21's fourth review (`Main.pin` is not
+used by the statements yet; docs/TRUST.md, *Known restrictions*).
+`static int a, b; int main(void) { return 0; }` (unit tag `u`), against
+the fixture with a further `.bss` piece of ours at `0x405000` holding
+`u.a` and, right after it, `u.b`. Neither block is revealed at startup
+(internal linkage, not shared), so without the image's placement
+(`Main.pin`) a placement of the memory may put `b` right after `a` or
+apart, and `&a + 1 == &b` may be either (`Mem.PtrEq.unknownMay`). With
+it, every placement has `b` right after `a`: the comparison is the
+image's, `true`. -/
+
+def abPiece : Target.Link.Piece :=
+  { foreign := false, kind := .bss, base := 0x405000,
+    dirs := [⟨.label "u.a", 0⟩, Target.Link.blank 4, ⟨.label "u.b", 0⟩, Target.Link.blank 4] }
+
+def abComp : Target.Link.Component :=
+  { Target.LinkTests.unitA with
+    pieces := Target.LinkTests.unitA.pieces ++ [abPiece]
+    defs := Target.LinkTests.unitA.defs ++ [{ name := "u.a", func := false, size := 4 }, { name := "u.b", func := false, size := 4 }] }
+
+def abL : Target.Link.Linked :=
+  match Target.Link.link [abComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+def unitAB : CFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
+
+def unitsAB : List (Compile.Opts × CFrontend.Ast.Program) := [({ unitTag := "u" }, unitAB)]
+
+/-- The symbols are `a`, `b` (blocks 0 and 1) and `main`. -/
+theorem syms_AB : (Main.srcOf unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
+
+theorem pins_AB : (Main.pins unitsAB abL).map (fun c => (c.p, c.q, c.eq)) =
+    [(.blk 0 0, .addr 0x405000, true), (.blk 1 0, .addr 0x405004, true), (.blk 2 0, .addr 0x401000, true)] := by
+  decide +kernel
+
+/-- Two unrevealed `int` blocks (`a` and `b`) and `main`'s. -/
+def blkI : Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none }
+
+def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1 }
+
+/-- Without the image's placement, `b` may be right after `a` or apart. -/
+theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) false := by
+  have hcase : ∀ b blk, mAB.blocks b = some blk → b < 2 ∧ blk = blkI := fun b blk h => by
+    by_cases hb : b < 2
+    · simp [mAB, hb] at h; exact ⟨hb, h.symm⟩
+    · simp [mAB, hb] at h
+  have cons : ∀ d, d = 4 ∨ d = 8 → Mem.Consistent mAB (fun b => (0x405000 : Nat) + b * d) := by
+    intro d hd
+    refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by cases hc⟩
+    · obtain ⟨h2, rfl⟩ := hcase b blk hb
+      have h2' : @LT.lt Nat _ b 2 := h2
+      refine ⟨?_, ?_, ?_, fun a ha => by cases ha⟩
+      · show ((0x405000 : Nat) + b * d) % 4 = 0
+        rcases hd with rfl | rfl <;> omega
+      · show 0 < (0x405000 : Nat) + b * d
+        omega
+      · show (0x405000 : Nat) + b * d + 4 ≤ 2 ^ 47
+        rcases hd with rfl | rfl <;> omega
+    · obtain ⟨h2, rfl⟩ := hcase b blk hb
+      obtain ⟨h3, rfl⟩ := hcase b' blk' hb'
+      have h2n : @LT.lt Nat _ b 2 := h2
+      have h3n : @LT.lt Nat _ b' 2 := h3
+      have hne' : @Ne Nat b b' := hne
+      show (0x405000 : Nat) + b * d + 4 ≤ 0x405000 + b' * d ∨ (0x405000 : Nat) + b' * d + 4 ≤ 0x405000 + b * d
+      rcases hd with rfl | rfl <;> omega
+  exact ⟨⟨_, cons 4 (.inl rfl), by simp [Mem.locOf]⟩, ⟨_, cons 8 (.inr rfl), by simp [Mem.locOf]⟩⟩
+
+/-- **With the image's placement, `&a + 1 == &b` is the image's
+outcome**: no placement of the pinned memory (whatever the memory) puts
+`b` anywhere but right after `a`. -/
+theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin unitsAB abL m) (.blk 0 4) (.blk 1 0) false := by
+  rintro ⟨pl, ⟨_, _, hc⟩, h⟩
+  have hp : ∀ c ∈ Main.pins unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := fun c hc' =>
+    hc c (List.mem_append_left _ hc')
+  have hm : ∀ x ∈ (Main.pins unitsAB abL).map (fun c => (c.p, c.q, c.eq)),
+      decide (Mem.locOf pl x.1 = Mem.locOf pl x.2.1) = x.2.2 := by
+    intro x hx
+    obtain ⟨c, hc', rfl⟩ := List.mem_map.1 hx
+    exact hp c hc'
+  rw [pins_AB] at hm
+  have h0 := hm _ (List.mem_cons_self ..)
+  have h1 := hm _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+  have l0 : Mem.locOf pl (.blk 0 0) = pl 0 := rfl
+  have l1 : Mem.locOf pl (.blk 1 0) = pl 1 := rfl
+  have l4 : Mem.locOf pl (.blk 0 4) = pl 0 + 4 := rfl
+  have a0 : Mem.locOf pl (.addr 0x405000) = 0x405000 := rfl
+  have a1 : Mem.locOf pl (.addr 0x405004) = 0x405004 := rfl
+  have e0 := of_decide_eq_true h0
+  have e1 := of_decide_eq_true h1
+  have e := of_decide_eq_false h
+  rw [l0, a0] at e0
+  rw [l1, a1] at e1
+  rw [l4, l1] at e
+  omega
+
 /-! ### The foreign objects hold the loaded bytes (PR 21's third review)
 
 `int main(void) { return y; }`, with `y` an `int` declared and not defined, against the linked

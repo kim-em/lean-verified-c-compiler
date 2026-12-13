@@ -643,7 +643,9 @@ theorem typed1_unused_decl_unsized :
 #guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true
 
 /-! Every global's alignment, declarations included and used or not, is a
-positive power of two (`Typed1.alignPow2`, C17 6.2.8p4), so that the
+positive power of two (`Bounds1.alignPow2`, C17 6.2.8p4; PR 21's fourth
+review moved it from `Typed1`: it is a rejection, `bounds1.align`, not
+an internal error), so that the
 startup block of an object the units only declare has an alignment every
 declaration's divides (`C.InitBlock.objEnv`). The frontend never gives
 alignment 3, so the unit is built by hand: a defined `int a[1]` of
@@ -656,9 +658,21 @@ def alignUnit (al : Nat) : Ast.Program :=
       { arrGlobal 1 with name := "b", symbol := "b", status := .declaration, align := al }] }
 
 theorem typed1_align_pow2 :
-    (Frontend.Typed1.check (alignUnit 3), Frontend.Typed1.check (alignUnit 0),
-      Frontend.Typed1.check (alignUnit 4), Frontend.Typed1.check (alignUnit 16)) = (false, false, true, true) := by
-  decide
+    ((Frontend.Bounds1.check (alignUnit 3)).map (·.id), (Frontend.Bounds1.check (alignUnit 0)).map (·.id),
+      (Frontend.Bounds1.check (alignUnit 4)).map (·.id), (Frontend.Bounds1.check (alignUnit 16)).map (·.id)) =
+      (#["bounds1.align"], #["bounds1.align"], #[], #[]) := by
+  decide +kernel
+
+/-- The unused declaration of alignment 3 is `Typed1` (a typing fact of
+the frontend's `WellTyped` would not exclude it), and the intake rejects
+it as a source restriction, not as an internal error (PR 21's fourth
+review). -/
+theorem align3_rejected_not_internal :
+    (Frontend.Typed1.check (alignUnit 3),
+      match Compile.sourceCheck (alignUnit 3) with
+      | .error (.rejected rs) => rs.toList.any (·.id == "bounds1.align")
+      | _ => false) = (true, true) := by
+  decide +kernel
 
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
