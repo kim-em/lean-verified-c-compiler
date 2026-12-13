@@ -185,7 +185,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive)
-    (hk : blk.kind = .function none sym) (hpre : (E.contract sym).pre log vs m)
+    (hk : blk.kind = .function none sym) (hpre : (E.contract sym).pre log vs m.envView)
     (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
     ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
       Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m, log)

@@ -1253,3 +1253,19 @@ the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 | `c-c4-area-allocbad` | C/Env | EnvBadOps.allocBad: an allocation meeting the image's area is no contract violation | C/SemTestsR4 `env_alloc_over_unrevealed_bad` | not measured |
 | `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
 | `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |
+
+### Milestone 3, lane A7: contracts do not see `Mem.extDefs`
+
+The precondition of a contract is given the memory with the definitions
+the execution's calls bound erased (`Mem.envView`), in C (`CallStep.external`,
+`CStep.mainRet`, `CStep.mainRetUB`), `Lc` and `Cfg`: the bookkeeping is
+the semantics', which the IRs do not keep (docs/C-SEMANTICS.md, *External
+contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
+`c-r4-mainret-ub` follow the new argument.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-a7-pre-view-call` | C/Step | CallStep.external: the precondition sees the definitions earlier calls bound | C/SemTestsR4 `ext_pre_blind` | not measured |
+| `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
+| `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
+| `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |

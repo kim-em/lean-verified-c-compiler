@@ -591,7 +591,8 @@ A call node whose operands are all evaluated is either:
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
   `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`).
-  The contract's precondition, given the trace so far, must hold. The arguments become ABI values
+  The contract's precondition, given the trace so far and the memory as
+  the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none), everything reachable from them is shared
   (`ExposeClosure`), and the event `extCall f args` hands control to the
@@ -750,6 +751,23 @@ Each external function is specified by a `Contract`:
   `exit` that returning from `main` is is checked too
   (`CStep.mainRet`, `CStep.mainRetUB`: `main_ret_pre_checked`,
   `main_ret_pre_ub`).
+
+  The memory `pre` receives is the environment's view of it,
+  `Mem.envView`: the memory with `Mem.extDefs` erased. `extDefs` records
+  which definition of each external function the execution's calls
+  found (`ExtDefAgrees`); it is the semantics' bookkeeping of a fact
+  about the environment, not state of the program. Nothing the units do
+  reads it, no `EnvOp` observes it, and the environment cannot observe
+  it either: the definitions are its own, fixed before the execution, so
+  a contract that wanted to depend on them can state them in `type` and
+  `knr`. Letting `pre` read it would also let a contract tell C from the
+  compiled IRs, which do not keep it (`Lc` and `Cfg` give their
+  preconditions the same view): a call could then be defined in C and
+  undefined in `Lc`, which no compiler can preserve. With the view, a
+  precondition that reads `extDefs` sees none bound, at every call and
+  in every IR (`env_view_ignores_extDefs`, `ext_pre_blind`,
+  `main_ret_pre_blind`; IR/Lc/SemTests `lc_ext_pre_blind`, IR/Cfg/SemTests
+  `ext_pre_blind`).
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).

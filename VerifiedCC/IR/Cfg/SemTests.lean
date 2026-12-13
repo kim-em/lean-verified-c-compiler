@@ -26,7 +26,8 @@ the rules this file tests, all of them `Cfg`'s own:
   (`retVal`), `retOut_local_exposed` (`Step.retOut`: the value is
   converted while the activation's objects are alive);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
-  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
+  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`), `ext_pre_blind`
+  (`CallStep.external`, `Mem.envView`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
   (`Step.envIdleBad`).
@@ -297,5 +298,21 @@ theorem idle_forbidden_envBad (m : Mem) :
     Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong ∧
     ¬ Step R [] EnvSpec.any [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong :=
   ⟨.envIdleBad (fun h => h), fun h => by cases h with | envIdleBad h => exact h trivial⟩
+
+
+/-- A precondition that would read the bookkeeping of the C semantics'
+external definitions (`Mem.extDefs`): it holds only once one is bound. -/
+def cfgBoundSpec : EnvSpec := { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+
+/-- Contracts see the memory without that bookkeeping (`Mem.envView`), as
+in C (`C.CallStep.external`): `cfgBoundSpec`'s precondition never holds,
+whatever the memory, so no call to the environment is made. -/
+theorem ext_pre_blind (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
+    (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
+    (abis : List VerifiedCC.C.AbiVal) (s' : State) :
+    ¬ CallStep R [] cfgBoundSpec log a dst f sig args body term stk m (some (.extCall "f" abis)) s' := by
+  intro h
+  cases h with
+  | external _ _ _ _ _ _ hpre => exact hpre rfl
 
 end VerifiedCC.IR.Cfg.SemTests

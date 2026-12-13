@@ -133,6 +133,20 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | output {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.output fd v :: ops)
   | input {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.input fd v :: ops)
 
+/-- **The memory as the environment sees it**: `m` with the definitions
+the execution's external calls fixed (`Mem.extDefs`) erased. They are
+the semantics' bookkeeping of which definition each call found
+(`ExtDefAgrees`), not state of the program: no operation of the units or
+of the environment reads them, and the compiled IRs do not keep them.
+So a contract is given this view (`Contract.pre`), and cannot tell two
+executions apart by the definitions they bound
+(docs/C-SEMANTICS.md, *External contracts*). -/
+def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
+
+/-- The environment's view does not depend on `extDefs`. -/
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (LeanCFrontend.Ast.FunType × Bool)) :
+    envView { m with extDefs := d } = envView m := rfl
+
 end Mem
 
 /-! ### External contracts
@@ -197,7 +211,9 @@ structure Contract where
   trace of the execution before the call (`log`, as for `allowed`: a
   second call of `exit`, from an `atexit` handler during the first, is
   undefined, C11 7.22.4.4p2, and `log` has the first), the arguments, as
-  unit values with their provenance, and the memory at the call. -/
+  unit values with their provenance, and the memory at the call as the
+  environment sees it (`Mem.envView`: without the definitions earlier
+  calls bound, which the program does not observe). -/
   pre : List Event → List Val → Mem → Prop := fun _ _ _ => True
   /-- The environment's permitted responses: `allowed log args hist e`. -/
   allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
