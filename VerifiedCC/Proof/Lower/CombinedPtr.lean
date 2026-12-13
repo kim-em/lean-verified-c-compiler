@@ -29,10 +29,12 @@ memory. The lemmas:
 
 The C offset is an unbounded integer; the lowered one a 64-bit
 `ptrdiff_t`. The stages take as a premise that the integer operand and
-its negation are in the range of `ptrdiff_t` (`OffFits`): values of
-integer type of the slice are in range of their type, which the match
-relation does not yet record (`TyOK` says only that they are not
-pointers).
+its negation are in the range of `ptrdiff_t` (`OffFits`). It holds for an
+index of a type narrower than 64 bits, which the match relation records
+in range of its type (`TyOK`, `offFits_of_intFits`); otherwise the index
+is at least `2 ^ 63` in size, and at a positive element size C's pointer
+arithmetic has no result, the blocks of a memory with the invariants
+fitting the address space (`ptrAdd_none_of_not_offFits`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -45,6 +47,55 @@ open VerifiedCC.Proof.CStep
 /-- The integer operand of pointer arithmetic, and its negation, fit
 `ptrdiff_t`. -/
 def OffFits (y : Int) : Prop := C.FitsSigned 64 y ∧ C.FitsSigned 64 (-y)
+
+/-- An index of a type narrower than 64 bits, in range of it, fits. -/
+theorem offFits_of_intFits {w : Bits} {s : Bool} {y : Int} (h : Sty.IntFits w s y) (hw : w ≠ .b64) : OffFits y := by
+  cases w <;> cases s <;> first | exact absurd rfl hw |
+    (simp only [Sty.IntFits, C.FitsSigned, Bits.n, Bool.false_eq_true, ite_false, ite_true] at h
+     simp only [OffFits, C.FitsSigned]; omega)
+
+/-- An index that does not fit is at least `2 ^ 63` in size. -/
+theorem big_of_not_offFits {y : Int} (h : ¬ OffFits y) : 2 ^ 63 ≤ y ∨ y ≤ -2 ^ 63 := by
+  simp only [OffFits, C.FitsSigned] at h; omega
+
+/-- The blocks of a memory with the invariants fit the address space. -/
+theorem block_size_le {M : C.Mem} (hw : MInv M) {b : C.BlockId} {blk : C.Block} (hb : M.blocks b = some blk) :
+    blk.size ≤ C.Mem.addrBound := by
+  obtain ⟨pl, hc⟩ := hw.consistent
+  have := (hc.1 b blk hb).2.2.1
+  omega
+
+/-- **Pointer arithmetic by more than the address space** has no result. -/
+theorem ptrAdd_none_big {M : C.Mem} (hw : MInv M) {p q : C.Ptr} {k : Int}
+    (hk : (C.Mem.addrBound : Int) < k ∨ k < -(C.Mem.addrBound : Int)) : ¬ M.PtrAdd p k q := by
+  intro h
+  cases h with
+  | blk hb _ _ h1 h2 h3 => have := block_size_le hw hb; omega
+  | ambZero => omega
+  | ambUp hb _ _ h2 => have := block_size_le hw hb; omega
+  | ambDown hb _ _ h2 => have := block_size_le hw hb; omega
+
+/-- **An index that does not fit `ptrdiff_t`** gives pointer arithmetic
+with no result, at a positive element size. -/
+theorem ptrAdd_none_of_not_offFits {M : C.Mem} (hw : MInv M) {p q : C.Ptr} {y : Int} {sz : Nat} (sub : Bool)
+    (hy : ¬ OffFits y) (hsz : 0 < sz) : ¬ M.PtrAdd p ((if sub then -y else y) * sz) q := by
+  apply ptrAdd_none_big hw
+  have hb : C.Mem.addrBound = 2 ^ 47 := rfl
+  rw [hb]
+  have h1 : (1 : Int) ≤ sz := by omega
+  have key : ∀ d : Int, (2 ^ 63 ≤ d ∨ d ≤ -2 ^ 63) → (2 ^ 47 : Int) < d * sz ∨ d * sz < -(2 ^ 47 : Int) := by
+    intro d hd
+    rcases hd with hd | hd
+    · left
+      have : d * 1 ≤ d * sz := Int.mul_le_mul_of_nonneg_left h1 (by omega)
+      omega
+    · right
+      have : d * sz ≤ d * 1 := Int.mul_le_mul_of_nonpos_left (by omega) h1
+      omega
+  have := big_of_not_offFits hy
+  cases sub
+  · simpa using key y this
+  · simpa using key (-y) (by omega)
 
 theorem convTo_b64 {y : Int} (h : C.FitsSigned 64 y) : convTo .b64 true y = y := by
   simp only [convTo, ite_true, C.wrapS, Bits.n, BitVec.toInt_ofInt]
