@@ -509,4 +509,104 @@ theorem enc_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Enc 
   exact (((((Enc.one (Enc.label _)).append (enc_prologue _ _)).append (enc_jumpTo _)).append hb.1).append
     hb.2).append (Enc.one (Enc.label _))
 
+/-! ## Sections -/
+
+/-- An item whose directive, if an instruction, encodes. -/
+def EOk : EItem → Prop
+  | .dir d => encB d = true
+  | _ => True
+
+theorem dirPlaceable_dir {d : Directive} (h : encB d = true) : dirPlaceable ⟨d, dirSize d⟩ = true := by
+  cases d with
+  | instr i => exact decide_eq_true (by simpa [encB, dirSize] using h)
+  | label l => rfl
+  | byteArray b =>
+    simp only [dirPlaceable, dirSize, bne_iff_ne, ne_eq, Bool.or_eq_true]
+    by_cases hb : b.size = 0
+    · right; simp [ByteArray.isEmpty, hb]
+    · left; exact hb
+  | word n e => simp only [dirPlaceable, dirSize]; cases n <;> rfl
+
+theorem dirPlaceable_blank (n : Nat) : dirPlaceable (Link.blank n) = true := by
+  simp only [dirPlaceable, Link.blank]; cases n <;> rfl
+
+theorem lower_placeable : ∀ (pos : Nat) (es : List EItem), (∀ e ∈ es, EOk e) →
+    ∀ d ∈ (EItem.lower pos es).2, dirPlaceable d = true
+  | _, [], _, d, hd => nomatch hd
+  | pos, e :: es, h, d, hd => by
+    have he := h e (List.mem_cons_self ..)
+    have hes := fun e' he' => h e' (List.mem_cons_of_mem _ he')
+    cases e with
+    | dir d' =>
+      simp only [EItem.lower, List.mem_cons] at hd
+      rcases hd with rfl | hd
+      · exact dirPlaceable_dir he
+      · exact lower_placeable _ es hes d hd
+    | zero n =>
+      simp only [EItem.lower, List.mem_cons] at hd
+      rcases hd with rfl | hd
+      · exact dirPlaceable_blank n
+      · exact lower_placeable _ es hes d hd
+    | align k =>
+      simp only [EItem.lower, List.mem_cons] at hd
+      rcases hd with rfl | hd
+      · exact dirPlaceable_blank _
+      · exact lower_placeable _ es hes d hd
+
+theorem ofCode_ok {c : Code} (h : Enc c) : ∀ e ∈ EItem.ofCode c, EOk e := by
+  intro e he
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.1 he
+  exact h d hd
+
+theorem emitGlobal_ok (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) (bss : Bool) :
+    ∀ e ∈ emitGlobal o u g items bss, EOk e := by
+  intro e he
+  simp only [emitGlobal, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with ((rfl | rfl) | he) | he
+  · trivial
+  · rfl
+  · split at he
+    · simp only [List.mem_singleton] at he; subst he; trivial
+    · obtain ⟨x, -, rfl⟩ := List.mem_map.1 he
+      cases x <;> first | trivial | rfl
+  · split at he
+    · simp only [List.mem_singleton] at he; subst he; trivial
+    · nomatch he
+
+/-- **Every directive emission produces is placeable**, for every unit
+and every assignment: every instruction encodes (`instrSize` is
+positive). -/
+theorem emitUnit_placeable' (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    (emitUnit o m alloc).sections.all (fun s => s.dirs.all dirPlaceable) = true := by
+  simp only [List.all_eq_true]
+  intro s hs d hd
+  simp only [emitUnit, List.mem_map] at hs
+  obtain ⟨⟨k, its, sds⟩, hk, rfl⟩ := hs
+  obtain ⟨⟨k', es⟩, hp, he⟩ := hk
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, he⟩ := he
+  have hes : ∀ e ∈ (.dir (.label (startLabel o k')) :: es : List EItem), EOk e := by
+    intro e he'
+    rcases List.mem_cons.1 he' with rfl | he'
+    · rfl
+    have hp := (List.mem_filter.1 hp).1
+    simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hp
+    rcases hp with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · obtain ⟨⟨f, c⟩, hfc, he'⟩ := List.mem_flatMap.1 he'
+      obtain ⟨⟨f', fi⟩, -, hfc⟩ := List.mem_map.1 hfc
+      simp only [Prod.mk.injEq] at hfc
+      obtain ⟨rfl, rfl⟩ := hfc
+      exact ofCode_ok (enc_emitFunc o fi f' (alloc f')) e he'
+    all_goals
+      obtain ⟨⟨g, items, kd⟩, -, he'⟩ := List.mem_flatMap.1 he'
+      exact emitGlobal_ok o m g items _ e he'
+  have := lower_placeable 0 _ hes d
+  rw [he] at this
+  exact this hd
+
+/-- `unitChecks`' clause `dirPlaceable`, as `Emit.total'` takes it. -/
+theorem emitUnit_placeable {o : Opts} {m : Mx.Unit} (_hm : Mx.Unit.Ok m) (_hn : NamesOk' o m) :
+    (emitUnit o m spillAll).sections.all (fun s => s.dirs.all dirPlaceable) = true :=
+  emitUnit_placeable' o m spillAll
+
 end VerifiedCC.Proof.Emit.Placeable
