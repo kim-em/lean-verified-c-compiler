@@ -132,6 +132,6 @@ theorem exprMatch_start {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m cod
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
   | ret hl hk => exact start_mr hl (.ret hk) rfl
   | init hb _ ht hal hl ho his hk =>
-    exact start_mr hl (.init hb ht hal ho (.initRest his hk)) (by simp)
+    exact start_mr hl (.init hb ht hal ho his hk) (by simp)
 
 end VerifiedCC.Proof.Lower
