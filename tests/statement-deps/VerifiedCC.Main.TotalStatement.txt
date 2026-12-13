@@ -1,5 +1,7 @@
 # Constants the statement of VerifiedCC.Main.TotalStatement depends on (scripts/StatementDeps.lean).
-# NAME KIND FINGERPRINT MODULE. Changes need human review (PLAN.md, *Ground rules*).
+# NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).
+# Changes need human review (PLAN.md, *Ground rules*).
+VerifiedCC.Main.TotalStatement statement 75db095d191cd2f1 Main.Correctness
 Add inductive 074785c968ece609 Init.Prelude
 Add.add def 01e2d6e91a9a4cc1 Init.Prelude
 Add.mk ctor 3f64ce454ae2b912 Init.Prelude

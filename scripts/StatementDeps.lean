@@ -98,10 +98,12 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
   -- definition of it (`Main/Correctness.lean`, `…Statement : Prop`, or a
   -- function to `Prop` of its parameters): its type and value. The
   -- definition itself is not listed.
-  let start ← match env.find? thm with
-    | some (.thmInfo t) => pure t.type.getUsedConstants
+  let (start, tfp) ← match env.find? thm with
+    | some (.thmInfo t) => pure (t.type.getUsedConstants, mixHash (hashNames t.levelParams) (hash t.type))
     | some (.defnInfo d) =>
-      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants)
+      if (d.type.getForallBody).isProp then
+        pure (d.type.getUsedConstants ++ d.value.getUsedConstants,
+          mixHash (mixHash (hashNames d.levelParams) (hash d.type)) (hash d.value))
       else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
     | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
   let mut seen : NameSet := {}
@@ -134,7 +136,6 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
     | some i => toString (env.header.moduleNames[i.toNat]!)
     | none => "(current)"
   -- The statement itself: its type, not its proof.
-  let tfp := mixHash (hashNames t.levelParams) (hash t.type)
   return #[s!"{thm} statement {hex16 tfp} {tmod}"] ++ sorted.map (·.2)
 
 unsafe def main (args : List String) : IO UInt32 := do
