@@ -196,4 +196,76 @@ theorem seq_argMovesOf {Q : MachineData → Prop} {c : FCtx} (val : Mx.VReg → 
 
 end ArgSeq
 
+/-! ## The `call` step in the open process -/
+
+section OpenCall
+
+variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
+
+/-- One instruction of the open process, as `OSteps.instr`, whose faults
+are guard faults by a stack access of the instruction at its address
+(`StackFaultAt`: for `call`, its implicit push). -/
+theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
+    (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hpc : s.pc = I.base.exe.addrOf k)
+    (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f)
+    (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
+      WpF I.base s.data.dmem F P
+        (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
+          (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
+    OSteps I ctl h P s := by
+  obtain ⟨c, hc, hi, hz, -⟩ := hk.at_.at_
+  have hstep : Executable.step I.base.exe s .done = (letI := I.base.exe.labels; letI := I.base.exe.resolver
+      Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
+        (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
+    rw [step_at hG hc hz s hpc, hi]
+  rw [← hstep] at hw
+  have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
+  refine ⟨fun l t' ht => ?_, fun s' ht => ?_, ?_⟩
+  · obtain ⟨hl, h'⟩ := open_steps_all hni hw l t' ht
+    refine ⟨hl, ?_⟩
+    rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
+    · exact Or.inl h'
+    · exact absurd (hF f hf) hn
+    · exact Or.inr ⟨s', h1⟩
+  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni hw none _ ht
+    rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
+    · cases h'
+    · cases h'
+    · cases h1; exact h2
+  · obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
+    have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
+    have := WpF.out hw ho
+    match o, this with
+    | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
+    | .fault f, h' => exact ⟨_, .guard hni hsz ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
+    | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
+
+variable {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
+
+/-- **The call instruction**: placed at `kc`, its effects (`JumpWp`) land
+in `J`, from where every state completes the source step or runs it in
+`k` more steps. -/
+theorem ev_jumpAt {J : MachineState → Prop} {k kc : Nat} {c : Kraken.Sized Directive} {i : _root_.Instr}
+    {t : MachineState} {F : Fault → Prop}
+    (hG : ExeGood I.base) (hk : OInstrAt I ctl kc i) (hc : I.base.exe.program[kc]? = some c)
+    (hi : c.directive = .instr i) (hpc : t.pc = I.base.exe.addrOf kc)
+    (hF : ∀ f, F f → GuardFault I.base t.data.dmem f ∧ StackFaultAt I.base t.pc t.data.regs f)
+    (hw : JumpWp I.base F (I.base.exe.addrOf kc) c J t.data)
+    (hJ : ∀ t', J t' → (∃ s', Plus S s₀ [] s' ∧ M (.run t' ctl h) s') ∨ Ev (Open.lts I) S M s₀ k (.run t' ctl h)) :
+    Ev (Open.lts I) S M s₀ (k + 1) (.run t ctl h) := by
+  have hs : OSteps I ctl h J t := by
+    refine OSteps.instrF hG hk hpc hF ?_
+    rw [← hi, hpc, ← addrOf_succ_eq hc]
+    exact hw
+  refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hst => ?_⟩
+  · obtain ⟨t', ht'⟩ := hs.2.2; exact ⟨none, t', ht'⟩
+  · obtain ⟨rfl, ht'⟩ := hs.1 l t' hst
+    rcases ht' with rfl | ⟨s', rfl⟩
+    · exact .inr ⟨rfl, .inl trivial⟩
+    · rcases hJ s' (hs.2.1 s' hst) with hq | he
+      · exact .inl (by simpa using hq)
+      · exact .inr ⟨rfl, .inr he⟩
+
+end OpenCall
+
 end VerifiedCC.Proof.Emit
