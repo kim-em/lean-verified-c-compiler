@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Place
+import VerifiedCC.Backend.X64.Mx.Sem
 
 /-!
 # Emission proof toolkit: terminators and edges
@@ -150,5 +151,85 @@ theorem reach_jumpTo {ctl : List Ctl} {stk : Prop} {J : MachineState → Prop} (
     rw [show (sized [leaLabel .r11 l]).length = 1 from rfl, ← addrOf_succ_eq hc]
   rw [hadd]
   exact seq_jumpTo hS (by rw [hlA]; exact hJ)
+
+/-! ### Conditional branches -/
+
+/-- The conditional-branch sequence before its jump: both edge labels
+into `r11` and `r10`, the operands into `rcx` and `rax`, the comparison,
+and the selection of the taken label into `r11`. -/
+def brPre (c : SCtx) (w : Bits) (cc : Mx.Cond) (a : Mx.VReg) (b : Mx.Opnd) (lt lf : Kraken.Label) : Code :=
+  leaLabel .r11 lt :: leaLabel .r10 lf :: (c.ldOp w .rcx b ++ (c.ldV .rax a ++
+    (cmpCore w ++ [i64 (w := .W64) (.cmovcc (kcond (negCond cc)) (r64 .r11) (.reg (r64 .r10)))])))
+
+theorem term_br (c : SCtx) (n : Nat) (w : Bits) (cc : Mx.Cond) (a : Mx.VReg) (b : Mx.Opnd) (t f : Mx.Edge) :
+    (c.term n (.br w cc a b t f)).1 = brPre c w cc a b (c.edgeLabel t n) (c.edgeLabel f (n + 1)) ++ [jmpR .r11] := by
+  simp [SCtx.term, brPre, jmpR, List.append_assoc]
+
+/-- `Val.cond` is the `Mx` condition on the low `w` bits. -/
+theorem cond_eq_eval (cc : Mx.Cond) (w : Bits) (x y : BitVec 64) :
+    Val.cond cc w x y = Mx.Cond.eval cc (Mx.low w x) (Mx.low w y) := by
+  cases cc <;> rfl
+
+/-- The branch after the two labels are loaded (`r11 = T`, `r10 = Fv`). -/
+theorem seq_brTail {J : MachineState → Prop} {pc P0 : Int64} {s0 s : MachineData} {c : SCtx} {w : Bits}
+    {cc : Mx.Cond} {a : Mx.VReg} {b : Mx.Opnd} {x y T Fv : BitVec 64}
+    (hS : Spans I pc (sized (c.ldOp w .rcx b ++ (c.ldV .rax a ++
+      (cmpCore w ++ [i64 (w := .W64) (.cmovcc (kcond (negCond cc)) (r64 .r11) (.reg (r64 .r10)))])))))
+    (hj : I.canExec ⟨P0, P0 + .ofNat (dirSize (jmpR .r11))⟩)
+    (he2 : RegEffect s0 s [.r11, .r10]) (h11 : s.regs.get64 .r11 = T) (h10 : s.regs.get64 .r10 = Fv)
+    (hb : OpVal c I s w b y) (hok : OpOK c b)
+    (ha : HomeVal c.toFCtx s a x) (hao : HomeOut c.toFCtx a [.rcx, .rdx])
+    (hJ : ∀ d, RegEffect s0 d [.r11, .r10, .rax, .rcx, .rdx] →
+      J ⟨d, Int64.ofBitVec (if Val.cond cc w x y then T else Fv)⟩) :
+    SeqWp I F (JumpWp I F P0 ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc
+      (sized (c.ldOp w .rcx b ++ (c.ldV .rax a ++
+        (cmpCore w ++ [i64 (w := .W64) (.cmovcc (kcond (negCond cc)) (r64 .r11) (.reg (r64 .r10)))])))) s := by
+  refine seq_then (P := fun d => RegEffect s d [.rcx, .rcx, .rdx] ∧ d.regs.get64 .rcx = y) hS
+    (fun hS' hk => seq_ldOp hS' (by decide) hb hok fun d hd hdy => hk d ⟨hd, hdy⟩)
+    fun d ⟨hd, hdy⟩ hS3 => ?_
+  refine seq_then (P := fun e => RegEffect d e [.rax] ∧ e.regs.get64 .rax = x) hS3
+    (fun hS' hk => seq_ldV' hS' (by decide) (ha.keep hd (hao.mono (by simp))) fun e he hex => hk e ⟨he, hex⟩)
+    fun e ⟨he, hex⟩ hS4 => ?_
+  have he11 : e.regs.get64 .r11 = T := by
+    rw [he.regs .r11 (by simp), hd.regs .r11 (by simp), h11]
+  have he10 : e.regs.get64 .r10 = Fv := by
+    rw [he.regs .r10 (by simp), hd.regs .r10 (by simp), h10]
+  have hey : e.regs.get64 .rcx = y := by rw [he.regs .rcx (by simp), hdy]
+  refine SeqWp.mono (fun g ⟨hg, hge⟩ => ?_) (branchSel_ok cc w x y T Fv e _ hex hey he11 he10 hS4)
+  refine jumpWp_jmpR hj ?_
+  have hall : RegEffect s0 g [.r11, .r10, .rax, .rcx, .rdx] :=
+    RegEffect.comp (rs₁ := [.r11, .r10, .rax, .rcx, .rdx])
+      (RegEffect.comp (rs₁ := [.r11, .r10, .rax, .rcx, .rdx])
+        (RegEffect.comp (rs := [.r11, .r10, .rax, .rcx, .rdx]) he2 hd (by simp) (by simp)) he (by simp) (by simp))
+      hge (by simp) (by simp)
+  rw [hg]; exact hJ g hall
+
+/-- **The conditional branch.** With `a`'s home holding `x` and the
+operand `b` the value `y` (at width `w`), the sequence ends in a jump to
+`lt` when `Val.cond cc w x y`, else to `lf`; only the scratch registers
+`r11`, `r10`, `rax`, `rcx`, `rdx` change. The homes `a` and `b` read must
+not be those scratch registers (`HomesSafe` gives it). -/
+theorem seq_br {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c : SCtx} {w : Bits}
+    {cc : Mx.Cond} {a : Mx.VReg} {b : Mx.Opnd} {lt lf : Kraken.Label} {x y : BitVec 64}
+    (hS : Spans I pc (sized (brPre c w cc a b lt lf)))
+    (hj : I.canExec ⟨P0, P0 + .ofNat (dirSize (jmpR .r11))⟩)
+    (hb : OpVal c I s w b y) (hok : OpOK c b) (hbo : OpOut c b [.r11, .r10])
+    (ha : HomeVal c.toFCtx s a x) (hao : HomeOut c.toFCtx a [.r11, .r10, .rcx, .rdx])
+    (hJ : ∀ d, RegEffect s d [.r11, .r10, .rax, .rcx, .rdx] →
+      J ⟨d, if Val.cond cc w x y then @Kraken.label! I.exe.labels lt else @Kraken.label! I.exe.labels lf⟩) :
+    SeqWp I F (JumpWp I F P0 ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc (sized (brPre c w cc a b lt lf)) s := by
+  letI := I.exe.labels
+  unfold brPre at hS ⊢
+  refine seq_leaLabel hS.head (seq_leaLabel hS.tail.head ?_)
+  have he2 : RegEffect s { { s with regs := s.regs.set64 .r11 (Kraken.label! lt).toBitVec } with
+      regs := (s.regs.set64 .r11 (Kraken.label! lt).toBitVec).set64 .r10 (Kraken.label! lf).toBitVec }
+      [.r11, .r10] :=
+    RegEffect.comp (RegEffect.setReg (R := .r11) (rs := [.r11]) (by simp))
+      (RegEffect.setReg (R := .r10) (rs := [.r10]) (by simp)) (by simp) (by simp)
+  refine seq_brTail (T := (Kraken.label! lt).toBitVec) (Fv := (Kraken.label! lf).toBitVec)
+    hS.tail.tail hj he2 (by simp [get64_set64]) (by simp [get64_set64])
+    (hb.keep he2 hbo) hok (ha.keep he2 (hao.mono (by simp))) (hao.mono (by simp)) fun d hd => ?_
+  have := hJ d hd
+  revert this; cases Val.cond cc w x y <;> simp
 
 end VerifiedCC.Proof.Emit
