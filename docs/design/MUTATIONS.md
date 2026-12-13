@@ -1814,3 +1814,13 @@ declaration of the lowered units (`Bridge.StartBlock.size`, `func`).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `typed1-used-decl-slice` | Frontend/Typed1 | usedDeclsOk: a used declaration need only be prototyped | IR/Lc/LowerTests `typed1_usedDecl_slice` | |
+
+`Typed1` asks every global of a unit, declarations included and used or
+not, to have a positive power-of-two alignment (`Typed1.alignPow2`; C17
+6.2.8p4, so no valid program is rejected): the startup block of an object
+the units only declare has an alignment every declaration's divides
+(`C.InitBlock.objEnv`), the largest of them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-align-pow2` | Frontend/Typed1 | alignPow2: any alignment passes | IR/Lc/LowerTests `typed1_align_pow2` | not measured |

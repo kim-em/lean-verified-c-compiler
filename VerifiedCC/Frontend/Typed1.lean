@@ -336,6 +336,15 @@ semantics' notion of use. -/
 def usedDeclsOk (p : Program) : Bool :=
   p.functions.toList.all fun f => f.body.isSome || !(C.usedSyms p).contains f.symbol || funTypeOk f.type
 
+/-- Every global object of the unit, declarations included, used or not,
+has a positive power-of-two alignment (C17 6.2.8p4: every valid
+alignment is a nonnegative integral power of two; an object's is
+positive), so that the startup block of an object the units only
+declare has an alignment that every declaration's divides
+(`C.InitBlock.objEnv`): the largest. No valid program is rejected. -/
+def alignPow2 (p : Program) : Bool :=
+  p.globals.toList.all fun g => decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align
+
 /-- **`Typed1`**: the functions the unit defines have distinct symbols,
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
@@ -344,7 +353,8 @@ declaration the unit uses is prototyped (as `Slice1` checks; the
 lowering's `decls`, `Lower.unit`, are those declarations), with a
 function type of the slice (`usedDeclsOk`), and every
 global object has a type of positive size (C17 6.7.6.2p1: an array's
-length is greater than zero, so `int a[0]` is a constraint violation). -/
+length is greater than zero, so `int a[0]` is a constraint violation)
+and a positive power-of-two alignment (`alignPow2`). -/
 def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
@@ -352,7 +362,8 @@ def check (p : Program) : Bool :=
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
-  usedDeclsOk p
+  usedDeclsOk p &&
+  alignPow2 p
 
 end VerifiedCC.Frontend.Typed1
 
@@ -363,5 +374,30 @@ lowering (`Typed1.check`). -/
 def Typed1 (p : CFrontend.Ast.Program) : Prop := Typed1.check p = true
 
 instance (p : CFrontend.Ast.Program) : Decidable (Typed1 p) := inferInstanceAs (Decidable (_ = true))
+
+/-! The conjuncts of `Typed1.check`, by name (so that a new conjunct
+does not move every proof's projections). -/
+
+section
+open CFrontend CFrontend.Ast
+variable {p : Program}
+
+theorem Typed1.defsNodup (h : Typed1 p) :
+    (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1.1
+theorem Typed1.funcsNodup (h : Typed1 p) : (p.functions.toList.map (·.symbol)).Nodup := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1.2
+theorem Typed1.globalSize (h : Typed1 p) :
+    ∀ g ∈ p.globals.toList, (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·) = true := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.1.1.2
+theorem Typed1.funcs (h : Typed1 p) : ∀ f ∈ p.functions.toList, (match f.body with
+    | some b => Typed1.func Target.x86_64_linux p f b
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.1.2
+theorem Typed1.usedDecls (h : Typed1 p) : Typed1.usedDeclsOk p = true := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true] at h; exact h.1.2
+theorem Typed1.aligns (h : Typed1 p) : Typed1.alignPow2 p = true := by
+  simp only [Typed1, Typed1.check, Bool.and_eq_true] at h; exact h.2
+end
 
 end VerifiedCC.Frontend

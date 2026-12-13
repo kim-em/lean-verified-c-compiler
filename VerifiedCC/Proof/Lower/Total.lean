@@ -265,8 +265,9 @@ theorem option_any {α : Type} {o : Option α} {p : α → Bool} (h : o.any p = 
 a well-formed result. -/
 theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
     ∃ q, Lower.unit Target.x86_64_linux p = .ok q ∧ Lc.Ok q := by
-  simp only [Frontend.Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨hnd, -⟩, hg⟩, hf⟩, -⟩ := h
+  have hnd := h.defsNodup
+  have hg := h.globalSize
+  have hf := h.funcs
   unfold Lower.unit
   dsimp only
   obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux)

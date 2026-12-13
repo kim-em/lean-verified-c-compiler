@@ -620,6 +620,27 @@ theorem typed1_global_size :
 #guard (typedAfter "int a[0]; int f(void) { return 0; }" id).getD false = false
 #guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true
 
+/-! Every global's alignment, declarations included and used or not, is a
+positive power of two (`Typed1.alignPow2`, C17 6.2.8p4), so that the
+startup block of an object the units only declare has an alignment every
+declaration's divides (`C.InitBlock.objEnv`). The frontend never gives
+alignment 3, so the unit is built by hand: a defined `int a[1]` of
+alignment 2 and an unused declaration `extern int b[1]` of alignment
+`al`. -/
+
+def alignUnit (al : Nat) : Ast.Program :=
+  { (default : Ast.Program) with
+    globals := #[{ arrGlobal 1 with align := 2 },
+      { arrGlobal 1 with name := "b", symbol := "b", status := .declaration, align := al }] }
+
+theorem typed1_align_pow2 :
+    (Frontend.Typed1.check (alignUnit 3), Frontend.Typed1.check (alignUnit 0),
+      Frontend.Typed1.check (alignUnit 4), Frontend.Typed1.check (alignUnit 16)) = (false, false, true, true) := by
+  decide
+
+-- The frontend's units have power-of-two alignments.
+#guard typedAfter "_Alignas(16) int a[1]; extern int b; int f(void) { return a[0]; }" id = some true
+
 /-! Integration J: a used declaration, and a call's type, are prototyped
 (`Typed1.check`, `Typed1.funTypeOk`), for `Proof.Lower.decls_proto` and
 `Proof.Common.extSigOK_of_extCallOK`. The frontend's units are

@@ -3566,6 +3566,18 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed1_usedDecl_slice")),
 ]
 
+# Every global's alignment is a positive power of two (`Typed1.alignPow2`,
+# docs/design/MUTATIONS.md, *Milestone 3, the bridge's startup*).
+MUTATIONS += [
+    dict(id="typed1-align-pow2",
+         what="Typed1.alignPow2: any alignment passes, so an unused declaration of alignment 3 beside one of 2 "
+              "leaves no startup block (C.InitBlock.objEnv)",
+         file=TYPED1,
+         hunks=[("  p.globals.toList.all fun g => decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align\n",
+                 "  p.globals.toList.all fun g => true\n")],
+         test=(LOWER_TESTS, "typed1_align_pow2")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

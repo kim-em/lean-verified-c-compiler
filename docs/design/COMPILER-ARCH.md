@@ -207,6 +207,12 @@ the target of its simulation).
   typing predicate on the AST that states exactly the typing facts the
   lowering uses (`Frontend.Typed1`), and later `WellTyped p → Typed1 p`;
   `Typed1` is about the AST, never about the lowering's result.
+  `WellTyped p → Typed1 p` owes, among the rest, `Typed1.alignPow2`
+  (every global's alignment, declarations included, used or not, is a
+  positive power of two, C17 6.2.8p4: the frontend's elaborator checks
+  `_Alignas` and `aligned` with `isPow2`, and the natural alignments
+  are powers of two); the startup memory needs it (`C.InitBlock.objEnv`,
+  `Main/StartMem.lean`).
 * **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
   slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed1`'s
   slice types are `int` and pointers), so no `_Bool` load is emitted and

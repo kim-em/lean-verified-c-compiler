@@ -96,8 +96,7 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
   have hok : Frontend.Typed1.usedDeclsOk P = true := by
-    simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true] at ht
-    exact ht.2
+    exact ht.usedDecls
   have hft : Frontend.Typed1.funTypeOk f.type = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
@@ -174,9 +173,8 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hs
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
-      simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, List.all_eq_true] at ht
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
-        (Option.isSome_of_any (ht.1.1.2 g hg))
+        (Option.isSome_of_any (ht.globalSize g hg))
       rw [hsizes _ (mem_objDecls hP hg) n hn]
       exact global_symsOf hl hP hg hk hn
     · exfalso

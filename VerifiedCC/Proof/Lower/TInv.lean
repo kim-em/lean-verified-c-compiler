@@ -104,10 +104,7 @@ theorem find?_mem {α : Type} {p : α → Bool} : ∀ {l : List α} {x : α}, l.
 theorem typed1_func {P : Program} (hP : Typed1 P) {sym : String} {f : FunctionDecl} {b : FunctionBody}
     (hf : P.functions.toList.find? (·.symbol == sym) = some f) (hb : f.body = some b) :
     Typed1.func Target.x86_64_linux P f b = true := by
-  have h := hP
-  unfold Typed1 Typed1.check at h
-  simp only [Bool.and_eq_true, List.all_eq_true] at h
-  have := h.1.2 f (find?_mem hf)
+  have := hP.funcs f (find?_mem hf)
   rw [hb] at this; exact this
 
 /-- **Entering a definition**: its body, and the end of the function's
