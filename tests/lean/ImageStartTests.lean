@@ -6,6 +6,7 @@ import Main.Correctness
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.ImageTests
+import Driver.CLinkCheck
 
 /-!
 # The statements' initial states match the loaded image (PR 21's second review)
@@ -25,6 +26,13 @@ safety premise unsatisfiable for programs the image runs safely.
 object `y` loaded with a nonzero byte, the startup memory whose block of
 `y` holds the loaded bytes matches the image, and one with that byte
 changed does not (the clause `blk.contents i = .int w` of `ImageMem`).
+
+`foreign_start_witness` (PR 21's fourth review): the same unit with a
+full `ImageStart` witness, `y` shared, exposed and revealed at its linked
+address `0x403100` and `main` at `0x401000` (as `C.InitMem.sharedIff` and
+`revealed` require of external symbols), and the witness fails once the
+loaded byte of `y` changes. The units link (`C.Linked.WF`) by the
+driver's decision procedure (`Driver.CLinkCheck.wfCheck_sound`).
 -/
 
 namespace ImageStartTests
@@ -323,5 +331,136 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     rw [addr_y] at ha; cases ha
     rw [hb.1] at hw; cases hw
     simp [bY] at hc
+
+/-! ### A startup witness with the foreign `y` revealed (PR 21's fourth review) -/
+
+/-- The environment's block of `y`, revealed (shared, exposed) at its
+linked address `0x403100`, holding `b0` at offset 0 and zeros. -/
+def bYr (b0 : BitVec 8) : Block := { bY b0 with addr := some 0x403100, exposed := true }
+
+/-- `main`'s block, at its link address in `yL`. -/
+def bMainY : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
+    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit }
+
+def mYr (b0 : BitVec 8) : Mem :=
+  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1 }
+
+theorem mYr_cases (b0 : BitVec 8) (b : BlockId) (blk : Block) (h : (mYr b0).blocks b = some blk) :
+    (b = 0 ∧ blk = bYr b0) ∨ (b = 1 ∧ blk = bMainY) := by
+  by_cases h0 : b = 0
+  · subst h0; exact .inl ⟨rfl, (Option.some.inj h).symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; exact .inr ⟨rfl, (Option.some.inj h).symm⟩
+    · simp [mYr, h0, h1] at h
+
+theorem unitsY_wf : (Main.srcOf unitsY).WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
+
+theorem addr_main_y : Target.Open.addrNat (Target.ImageTests.yL 4 0) "main" = some 0x401000 := by
+  decide +kernel
+
+theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
+  have hfd : (Main.srcOf unitsY).funDefs ⟨none, "main"⟩ =
+      [(0, mainFd { params := #[], locals := #[], body := .ret (some yRead) },
+        { params := #[], locals := #[], body := .ret (some yRead) })] := rfl
+  have hod : (Main.srcOf unitsY).objDecls ⟨none, "y"⟩ = [(0, gv "y" .external .declaration)] := rfl
+  have hdf : (Main.srcOf unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
+  refine ⟨by rw [syms_Y]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩⟩
+  · rw [syms_Y] at h
+    match b, h with
+    | 0, h =>
+      cases h
+      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
+        (by show 0 < 4; decide), rfl, rfl, rfl⟩
+      · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
+      · intro d hd e n he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
+      · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
+    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | _ + 2, h => cases h
+  · rw [syms_Y] at h₁
+    have : (mYr b0).next = 2 := rfl
+    rw [this] at h₂; simp only [List.length_cons, List.length_nil] at h₁; omega
+  · have h' : 2 ≤ b := h
+    show (if b = 0 then _ else if b = 1 then _ else none) = none
+    have h0 : b ≠ 0 := fun e => by subst e; exact absurd h' (by decide)
+    have h1 : b ≠ 1 := fun e => by subst e; exact absurd h' (by decide)
+    simp [h0, h1]
+  · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · intro i _; left; by_cases hi : i = 0
+      · exact ⟨b0, by simp [bYr, bY, hi]⟩
+      · exact ⟨0, by simp [bYr, bY, hi]⟩
+    · cases ho
+  · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "y"⟩) (by rw [syms_Y]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [syms_Y]; rfl) rfl, fun _ => rfl⟩
+  · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · intro b blk hb
+    rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨by show 0x403100 % 4 = 0; decide, by show 0 < 0x403100; decide,
+        by show 0x403100 + 4 ≤ 2 ^ 47; decide, fun a ha => by cases ha; rfl⟩
+    · exact ⟨by show 0x401000 % 1 = 0; decide, by show 0 < 0x401000; decide,
+        by show 0x401000 + 1 ≤ 2 ^ 47; decide, fun a ha => by cases ha; rfl⟩
+  · intro b b' blk blk' hne hb hb' _ _
+    rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      rcases mYr_cases b0 b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · right; decide
+    · left; decide
+    · exact absurd rfl hne
+
+theorem mYr_startupOK (b0 : BitVec 8) : StartupOK (Main.srcOf unitsY) (mYr b0) := by
+  have hy : (Main.srcOf unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
+  have hm : (Main.srcOf unitsY).objDefs ⟨none, "main"⟩ = [] := rfl
+  refine ⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩ <;>
+    (rw [syms_Y] at hs; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+     rcases hs with rfl | rfl
+     · rw [hy] at hd; cases hd
+     · rw [hm] at hd; cases hd)
+
+/-- `mYr b0` matches the image whose loaded byte of `y` at `0x403100` is
+`b0` (and the next three are zero). -/
+theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
+    (hb : Target.X64.byte s₀.data.dmem 0x403100 = some b0 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
+      Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
+    Main.ImageMem unitsY (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
+  refine ⟨by rw [syms_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
+  · rw [syms_Y] at hs
+    rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · cases hs; cases ha; exact ⟨"y", rfl, addr_y⟩
+    · cases hs; cases ha; exact ⟨"main", rfl, addr_main_y⟩
+  · rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rw [syms_Y] at hs; cases hs
+      have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by simp [bYr, bY] at hi; omega
+      rcases this with rfl | rfl | rfl | rfl
+      · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.1, rfl⟩
+      · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.1, rfl⟩
+      · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.1, rfl⟩
+      · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.2, rfl⟩
+    · cases ho
+
+/-- **A startup witness with a foreign object revealed at its linked
+address**: with `y`'s loaded bytes `5, 0, 0, 0`, the environment in
+control with `mYr 5` is an initial state of the statements
+(`ImageStart`); with the loaded byte at `0x403100` changed to `6`, the
+same state is not. -/
+theorem foreign_start_witness (s₀ s₀' : MachineState)
+    (hb : Target.X64.byte s₀.data.dmem 0x403100 = some 5 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
+      Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0)
+    (hb' : Target.X64.byte s₀'.data.dmem 0x403100 = some 6) :
+    Main.ImageStart unitsY (Target.ImageTests.yL 4 0) s₀ (.wait [] (mYr 5), []) ∧
+      ¬ Main.ImageStart unitsY (Target.ImageTests.yL 4 0) s₀' (.wait [] (mYr 5), []) := by
+  refine ⟨⟨unitsY_wf, rfl, mYr 5, mYr_init 5, mYr_image 5 s₀ hb, .inl ⟨mYr_startupOK 5, rfl⟩⟩, ?_⟩
+  rintro ⟨_, _, m, _, hm, hc⟩
+  have hm5 : m = mYr 5 := by
+    rcases hc with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; rfl
+  subst hm5
+  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  cases hl
+  rw [addr_y] at ha; cases ha
+  rw [hb'] at hw; cases hw
+  simp [bYr, bY] at hc
 
 end ImageStartTests

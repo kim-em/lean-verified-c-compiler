@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.ImageUnits
 import Driver.CUnit
+import Driver.CLinkCheck
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -32,7 +33,7 @@ registered units (`ImageUnits.registry`):
 
 ```
 lean-cc --check-image=FILE (--unit=NAME... | --c-unit=FILE.c... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
-        [--start=SYMBOL] [--objdump=CMD]
+        [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE]
 ```
@@ -42,7 +43,10 @@ lean-cc --emit-c-unit=FILE.c [-o FILE]
 with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
 image against that compiled unit (`CUnit.unitOfObj`: its sections,
 symbols and writable objects), as `postLink` does with the units the
-driver compiles.
+driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
+`-I`, `-include`, `-std`, `-w`, wherever they appear) replay the units'
+compilation: every `--c-unit` is elaborated with them, as the driver
+elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -140,15 +144,16 @@ the verified backend compiled for it (and, given their source interface
 `iface`, the fit of the foreign definitions of their declarations,
 `ImageCheck.ifaceProblems`), and fail if it does not match. With
 no verified units there is no model to check, and nothing is done (the
-driver calls it only with units). -/
+driver calls it only with units). `display` names the output in the
+diagnostic (the driver checks its staged file, `Driver.build`). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (iface : Option VerifiedCC.Target.Open.Iface := none)
-    (envRet : Option String := none) (start : String := defaultStart) : IO Unit := do
+    (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
   let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
-      (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+      (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -162,6 +167,20 @@ def parseForeign (s : String) : Except String ForeignFn :=
     | some k => if n.isEmpty then .error s!"lean-cc: --foreign={s}: empty name" else .ok { name := n, arity := k }
     | none => .error s!"lean-cc: --foreign={s}: the arity is not a number"
   | _ => .error s!"lean-cc: --foreign={s}: expected NAME:ARITY"
+
+/-- The frontend options that `--check-image` takes for its `--c-unit`s,
+with their operand in the next argument. -/
+def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
+
+/-- A frontend option that `--check-image` takes for its `--c-unit`s, in
+one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD` and `-w`
+(the options `frontendOptions` maps that change the elaborated unit).
+The compilation of the units in the image is replayed with them, as the
+driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
+with `-DVAL=2` is checked as compiled. -/
+def frontendArg (a : String) : Bool :=
+  (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
+    a.startsWith "-std=" || a == "-w"
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -203,6 +222,10 @@ def main (args : List String) : IO UInt32 := do
   let mut srcs : Array (String × CFrontend.Ast.Program) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
+  -- The C units, compiled after every option is read, with the frontend
+  -- options given (`frontendArg`), which replay the unit's compilation.
+  let mut cUnits : Array String := #[]
+  let mut cOpts : Array String := #[]
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -213,10 +236,10 @@ def main (args : List String) : IO UInt32 := do
       match lookupUnit v with
       | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
-    else if let some v := valueOf "--c-unit=" a then
-      match ← CUnit.compileCSrc v with
-      | .ok (p, o) => units := units.push (CUnit.unitOfObj v o); srcs := srcs.push (← CUnit.canonical v, p)
-      | .error e => return ← fail e
+    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push v
+    else if frontendSeparate.contains a && !rest.isEmpty then
+      cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
+    else if frontendArg a then cOpts := cOpts.push a
     else if let some v := valueOf "--foreign=" a then
       match parseForeign v with
       | .ok g => foreign := foreign.push g
@@ -227,6 +250,16 @@ def main (args : List String) : IO UInt32 := do
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
+  if !cOpts.isEmpty && cUnits.isEmpty then
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w) apply to --c-unit only"
+  if !cUnits.isEmpty then
+    let o ← match Driver.parse cOpts.toList with
+      | .ok o => pure o
+      | .error e => return ← fail e
+    for v in cUnits do
+      match ← CUnit.compileCSrc v o with
+      | .ok (p, ob) => units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (← CUnit.canonical v, p)
+      | .error e => return ← fail e
   match image, emit with
   | some path, none =>
     if units.isEmpty && !loaderOnly then
@@ -241,7 +274,11 @@ def main (args : List String) : IO UInt32 := do
       -- foreign definitions of their declarations fit, `Open.objsFit`,
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
       -- source, so a mix is checked without it.
-      else checkPath path units.toList foreign.toList envRet start objdump ifc
+      else do
+        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
+        let wf := if registryUnits then [] else
+          ((CLinkCheck.problem (srcs.toList.map (·.2))).map (s!"the C units do not link: " ++ ·)).toList
+        pure (wf ++ (← checkPath path units.toList foreign.toList envRet start objdump ifc))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

@@ -367,8 +367,11 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
   return p
 
 /-- The plan for `-S`, `-c` and linking. `tmp` is a private temporary
-directory. -/
-def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Plan := do
+directory. `linkOut`, if given, is where the link step writes instead of
+the output (`build`'s staging path, published only after the post-link
+step passes); nothing else derived from the output changes. -/
+def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none) :
+    Except String Plan := do
   if o.stdinNoLang then throw "lean-cc: -E or -x required when input is from standard input"
   let ins := o.inputs
   let save := o.saveTemps.isSome
@@ -436,7 +439,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Pl
           linkArgs := linkArgs.push i.path
     -- Without `-o`, gcc's own default (`a.out`) applies, and the link line
     -- is the one gcc itself would run (Meson's `-Wl,--version` probe).
-    p := p.push (.host "link" "gcc" (linkArgs ++ (match o.output with | some f => #["-o", f] | none => #[])))
+    p := p.push (.host "link" "gcc" (linkArgs ++ (match linkOut <|> o.output with | some f => #["-o", f] | none => #[])))
   return p
 
 /-- Quote one word as `-###` does. -/
@@ -790,6 +793,17 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
 creating one. -/
 def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 
+/-- The staging path of a link to `out`: a hidden file in `out`'s
+directory (so that publishing it is a `rename` within one file system),
+named after this process. -/
+def stagingPath (out : String) : IO String := do
+  let fp := System.FilePath.mk out
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let name := fp.fileName.getD "a.out"
+  let pid ← IO.Process.getPID
+  let staged := s!".{name}.lean-cc-{pid}.tmp"
+  return if dir.isEmpty then staged else (System.FilePath.mk dir / staged).toString
+
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
@@ -798,10 +812,19 @@ out. `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the
-linked-image check (`Driver/CheckImage.lean`). -/
+linked-image check (`Driver/CheckImage.lean`). It gets the path of the
+file to check and the output's name (for diagnostics).
+
+With `stage`, the link writes to a staging path in the output's
+directory (`stagingPath`), `postLink` checks that file, and only then is
+it renamed to the output: an image the check rejects (or a link or check
+that fails) is removed and never published, so a timestamp-based build
+cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
+link to the output itself. -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
-    (preflight : IO Unit := pure ()) (postLink : String → IO Unit := fun _ => pure ()) :
+    (preflight : IO Unit := pure ()) (postLink : String → String → IO Unit := fun _ _ => pure ())
+    (stage : Bool := false) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -816,16 +839,25 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     | .ok p => preflight; execute ref o (compile o.codegen) p
     return
   checkInputsExist o
+  -- Without `-o`, gcc links to `a.out`.
+  let final := o.output.getD "a.out"
+  let staged ← if stage && o.mode == .link then some <$> stagingPath final else pure none
   let tmp ← mkTempDir
   try
-    match planBuild o cpp tmp with
+    match planBuild o cpp tmp staged with
     | .error e => die e
     | .ok p =>
       preflight
       checkWritesNotInputs o p
-      execute ref o (compile o.codegen) p
-      -- Without `-o`, gcc links to `a.out`.
-      if o.mode == .link then postLink (o.output.getD "a.out")
+      let run : IO Unit := do
+        execute ref o (compile o.codegen) p
+        if o.mode == .link then
+          postLink (staged.getD final) final
+          if let some s := staged then IO.FS.rename s final
+      let unstage : IO Unit := do
+        if let some s := staged then
+          if ← System.FilePath.pathExists s then IO.FS.removeFile s
+      tryCatch run fun e => do unstage; throw e
   finally
     IO.FS.removeDirAll tmp
 
@@ -937,27 +969,62 @@ def zKeywords (items : Array LinkItem) : List String := Id.run do
     | [], acc => acc
   return (go ws ks).toList
 
+/-- The words the linker reads from `-Wl,…` and `-Xlinker`, in order. -/
+def ldWords (items : Array LinkItem) : List String := (linkerWords items).map (·.1)
+
+/-- A partial (relocatable) link, `-r` (the driver's, or the linker's
+`-r`, `-relocatable` or `--relocatable`): its output is an object, not an
+executable, so it gets no startup code, no C library flags and no
+linked-image check; the image is checked when it is linked into an
+executable (PR 21's fourth review). -/
+def isPartialLink (o : Options) : Bool :=
+  o.items.contains (.arg "-r") ||
+    (ldWords o.items).any fun w => w == "-r" || w == "-relocatable" || w == "--relocatable"
+
+/-- The effective position independence of a link: the last of the
+driver's `-pie` and `-no-pie` wins (they negate each other in GCC), so
+`-pie -no-pie` is not a PIE. `none` if neither is given. -/
+def effectivePie (items : Array LinkItem) : Option Bool :=
+  items.foldl (fun acc it => match it with
+    | .arg "-pie" => some true
+    | .arg "-no-pie" => some false
+    | _ => acc) none
+
+/-- The effective binding of a link: the last of the `-z lazy` and
+`-z now` keywords in the order the linker reads them (`zKeywords`: the
+driver's `-z KEYWORD`s, which GCC passes before the `-Wl,…` words, then
+those), so `-Wl,-z,lazy,-z,now` binds eagerly. -/
+def effectiveLazy (items : Array LinkItem) : Bool :=
+  (zKeywords items).foldl (fun acc k => if k == "lazy" then true else if k == "now" then false else acc) false
+
 /-- Why a link of C compiled here with the host C library is outside the
 linked-image check's scope, as the user asked for: a position-independent
 executable (`-pie`), a static glibc (`-static`: IFUNC, TLS and IRELATIVE
-relocations the reader refuses) or lazy binding (`-z lazy`). Every other
+relocations the reader refuses) or lazy binding (`-z lazy`). Each is
+decided on the effective options of the link the driver runs (`hostLink`:
+the driver's own flags first, then the user's, in link order;
+`effectivePie`, `effectiveLazy`), so that a later `-no-pie` or `-z now`
+of the user's, which makes the image one the check reads, is checked.
+(`-static` has no negation in GCC: given anywhere, it holds.) Every other
 such link is checked (docs/TRUST.md, *The linked-image check in the
 driver*). Were one missed, the check itself refuses the image (a PIE is
 `ET_DYN`, lazy binding and a static glibc's relocations are reader
 errors), so the build fails rather than passing unchecked. -/
 def uncheckedReason (o : Options) : Option String :=
-  if o.items.contains (.arg "-pie") then some "-pie links a position-independent executable"
-  else if o.items.contains (.arg "-static") then some "-static links the host C library statically"
-  else if (zKeywords o.items).contains "lazy" then some "-z lazy binds the C library's functions lazily"
+  let items := (hostLink o).items
+  if effectivePie items == some true then some "-pie links a position-independent executable"
+  else if items.contains (.arg "-static") then some "-static links the host C library statically"
+  else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
   else none
 
 /-- Why a link of C compiled here cannot go ahead, decided before anything
-runs: `-pie` with a freestanding link (the check reads static non-PIE
-executables), and, under `-fvcc-require-image-check`, a link outside the
-check's scope (`uncheckedReason`). -/
+runs: an effective `-pie` with a freestanding link (the check reads
+static non-PIE executables), and, under `-fvcc-require-image-check`, a
+link outside the check's scope (`uncheckedReason`). A partial link
+(`-r`, `isPartialLink`) is an object, checked when it is linked. -/
 def linkRefusal (o : Options) : Option String :=
-  if o.mode != .link || !o.inputs.any (·.lang == .c) then none
-  else if isFreestanding o && o.items.contains (.arg "-pie") then
+  if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
+  else if isFreestanding o && effectivePie o.items == some true then
     some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
   else if o.requireImageCheck && !isFreestanding o then
     (uncheckedReason o).map fun r =>

@@ -250,6 +250,12 @@ reject "lean-cc -nostdlib rw-main.c with a 1-byte foreign y" 'Open.objsFit: the 
   "$cc" -nostdlib "$src/rw-main.c" "$out/ysmall.o" -o "$out/rw-drv-small"
 reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit' \
   "$cc" -nostdlib "$src/rw-main.c" "$out/ymis.o" -o "$out/rw-drv-mis"
+# PR 21's fourth review: a rejected image is not published (the driver
+# links to a staging path and renames it only after the check passes).
+for f in rw-drv-small rw-drv-mis; do
+  if [ -e "$out/$f" ]; then fail "lean-cc published the rejected image $f"; else pass "the rejected image $f is not published"; fi
+done
+if ls -a "$out" | grep -q "\.lean-cc-.*\.tmp$"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,

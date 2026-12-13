@@ -323,14 +323,34 @@ otherwise `lean-cc` fails listing every problem:
 
 Only a link the user asks to be outside the check's scope is not
 checked (`Driver.uncheckedReason`): their `-pie`, `-static` (a static
-glibc) or `-z lazy` (`-Wl,-z,lazy`, `-Xlinker`, `-z lazy`), which win
-over the driver's flags. The driver says so on standard error
+glibc) or `-z lazy` (`-Wl,-z,lazy`, `-Xlinker`), which win over the
+driver's flags. Each is decided on the effective options, in link order:
+the last of `-pie` and `-no-pie`, and the last of the linker's `-z lazy`
+and `-z now` (`-pie -no-pie` and `-Wl,-z,lazy,-z,now` are checked; the
+driver's `-z lazy` reaches the linker before every `-Wl,` word, so the
+driver's own `-Wl,-z,now` wins over it). `-static` has no negation. The driver says so on standard error
 (`lean-cc: note: OUT: the linked-image check was not run: …`), and
 `-fvcc-require-image-check` refuses such a link before anything runs,
 instead of noting it. This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A link of objects compiled earlier by
 `lean-cc -c` is not checked (the driver does not know them as ours) and
-gets no note; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it.
+gets no note; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
+with the frontend options the units were compiled with (`-D`, `-U`,
+`-I`, `-include`, `-std=`, `-w`, given to `--check-image`, which replays
+them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
+`-DVAL=2`).
+
+The checked link is written to a staging path in the output's directory
+(`.NAME.lean-cc-PID.tmp`) and renamed to the output only after the check
+passes; when the link or the check fails, the staged file is removed, so
+no rejected image is ever at the output (an existing output is left as
+it was). The check also requires the compiled C units to link as C
+(`C.Linked.WF`: one definition per symbol, compatible declarations
+across units, …; `Driver/CLinkCheck.lean`), so `int a[4]` declared in
+one unit against `int a[1]` defined in another is refused. A partial
+link (`-r`) of C produces an object: it gets neither the driver's
+startup code or C library flags nor the check (which runs when the
+object is linked into an executable).
 
 **Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
 error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),

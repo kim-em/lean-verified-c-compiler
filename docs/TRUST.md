@@ -649,12 +649,30 @@ shared C library with eager binding and the relocations kept
 -Wl,--emit-relocs`; the environment's return label is then `_start`,
 `CheckImage.envRetFor`; *The dynamic loader* above).
 
+The check is on the delivery path in time, too (PR 21's fourth review):
+the driver links to a staging path in the output's directory
+(`Driver.stagingPath`), runs the check on it, and only then renames it
+to the output; a link or check that fails removes the staged file, so a
+rejected image is never published (and an existing output is left as
+it was). The post-link gate also checks that the compiled C units link
+as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
+procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`), so that
+`int a[4]` declared in one unit and `int a[1]` defined in another, which
+`ld` links, is refused. A partial link (`-r`, `Driver.isPartialLink`)
+produces an object, not an executable: it gets no startup code and no
+check, which runs when the object is linked into an executable.
+
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **PIE** (the
 user's `-pie`), a **static glibc** (`-static`: IFUNC, TLS and IRELATIVE
 relocations, which the reader refuses) and **lazy binding** (the user's
-`-z lazy`, as `-Wl,-z,lazy`, `-Xlinker -z -Xlinker lazy` or `-z lazy`).
-For those the check is **not run**; the driver says so on standard
+`-z lazy`, as `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each
+decided on the effective options of the link the driver runs, in link
+order (`Driver.effectivePie`, `Driver.effectiveLazy`): the last of `-pie`
+and `-no-pie` wins, and the last of the linker's `-z lazy` and `-z now`
+(GCC passes the driver's own `-z KEYWORD` before every `-Wl,` word, so
+the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
+and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before anything runs.
 (Were one of them missed, the check itself refuses the image: an

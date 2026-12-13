@@ -4020,7 +4020,7 @@ MUTATIONS += [
     dict(id="build-free-pie",
          what="linkRefusal: -nostdlib -pie (a PIE the check does not read) is not refused",
          file="Driver/Build.lean",
-         hunks=[('isFreestanding o && o.items.contains (.arg "-pie")', 'false && o.items.contains (.arg "-pie")')],
+         hunks=[('isFreestanding o && effectivePie o.items == some true', 'false && effectivePie o.items == some true')],
          test=(DTESTS, "link_refusals")),
     dict(id="build-freestanding",
          what="isFreestanding: a -nostdlib link is not taken for freestanding (so not checked)",
@@ -4050,7 +4050,7 @@ MUTATIONS += [
     dict(id="build-unchecked-lazy",
          what="uncheckedReason: the user's -z lazy is not recognised (the check would run on a lazily bound image)",
          file="Driver/Build.lean",
-         hunks=[('(zKeywords o.items).contains "lazy"', '(zKeywords o.items).contains "lazy-x"')],
+         hunks=[('if k == "lazy" then true else', 'if k == "lazy-x" then true else')],
          test=(DTESTS, "link_refusals")),
     dict(id="build-unchecked-wl",
          what="zKeywords: the -z keywords of -Wl, and -Xlinker are not read",
@@ -4060,7 +4060,7 @@ MUTATIONS += [
     dict(id="build-unchecked-static",
          what="uncheckedReason: -static (a static glibc) is taken for a checked link",
          file="Driver/Build.lean",
-         hunks=[('o.items.contains (.arg "-static") then', 'false then')],
+         hunks=[('if items.contains (.arg "-static") then', 'if false then')],
          test=(DTESTS, "link_refusals")),
 ]
 
@@ -4123,6 +4123,47 @@ MUTATIONS += [
          hunks=[("  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[] ++\n  p.globals.toList.foldl (fun acc g => acc ++ checkAlign g) #[]\n",
                  "  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[] ++\n  p.globals.toList.foldl (fun acc g => acc ++ #[]) #[]\n")],
          test=(LOWER_TESTS, "align3_rejected_not_internal")),
+]
+
+# PR 21's fourth review (lane R4): the driver's delivery path. The
+# effective link options decide (Driver/Build.lean), a partial link is not
+# checked, the standalone check replays the frontend options
+# (Driver/CheckImage.lean), and the post-link gate checks that the C units
+# link (Driver/CLinkCheck.lean); the foreign `y` of a startup witness is
+# revealed at its loaded bytes (tests/lean/ImageStartTests.lean).
+ISTESTS = "tests/lean/ImageStartTests.lean"
+MUTATIONS += [
+    dict(id="r4-pie-last",
+         what="effectivePie: a later -no-pie does not undo -pie (-pie -no-pie taken for a PIE, left unchecked)",
+         file="Driver/Build.lean",
+         hunks=[('    | .arg "-no-pie" => some false\n', '    | .arg "-no-pie" => acc\n')],
+         test=(DTESTS, "effective_link_options")),
+    dict(id="r4-lazy-last",
+         what="effectiveLazy: a later -z now does not undo -z lazy (-z lazy,-z now left unchecked)",
+         file="Driver/Build.lean",
+         hunks=[('else if k == "now" then false else acc', 'else acc')],
+         test=(DTESTS, "effective_link_options")),
+    dict(id="r4-partial-link",
+         what="isPartialLink: -r is not a partial link (it gets startup code and the executable check)",
+         file="Driver/Build.lean",
+         hunks=[('o.items.contains (.arg "-r") ||', 'false ||')],
+         test=(DTESTS, "effective_link_options")),
+    dict(id="r4-frontend-args",
+         what="CheckImage.frontendArg: -D is not replayed for --c-unit (a unit compiled with -DVAL=2 is checked with VAL=1)",
+         file="Driver/CheckImage.lean",
+         hunks=[('(a.startsWith "-D" && a.length > 2) ||', 'false ||')],
+         test=(DTESTS, "check_image_frontend_args")),
+    dict(id="r4-link-gate",
+         what="CLinkCheck.problem: units that do not link as C (int a[4] against int a[1]) are reported as linking",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  if wfCheck L then none\n", "  if true then none\n")],
+         test=(DTESTS, "c_units_link")),
+    dict(id="r4-image-start-bytes",
+         what="ImageMem: the foreign objects' bytes are not compared with the loaded ones (any byte of y passes)",
+         file="Main/Correctness.lean",
+         hunks=[("      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)",
+                 "      X64.byte s₀.data.dmem (a + i) = some w)")],
+         test=(ISTESTS, "foreign_start_witness")),
 ]
 
 def module_of(path):

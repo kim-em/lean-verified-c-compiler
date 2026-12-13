@@ -117,6 +117,10 @@ elif PATH="$out/badld:$PATH" "$cc" -nostdlib "$fx/a.c" "$fx/b.c" "$out/putchar.o
 elif grep -q "the linked image does not match the compiled program" "$out/badimg.err" && grep -q "ImageError.code" "$out/badimg.err"; then
   pass "freestanding: a corrupted image makes lean-cc fail (the check is on the delivery path)"
 else fail "freestanding: corrupted image: wrong diagnostic: $(head -3 "$out/badimg.err")"; fi
+# PR 21's fourth review: the rejected image is not published at the output.
+if [ "$(gcc -print-prog-name=ld)" == ld ]; then
+  [ ! -e "$out/badimg" ] && pass "freestanding: the rejected image is not published" || fail "freestanding: lean-cc left the rejected image at the output"
+fi
 # The same with the C library (a default link, dynamic): the check runs
 # and the corrupted image makes lean-cc fail.
 if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP glibc link: a corrupted image (gcc names its linker by path)"
@@ -125,6 +129,66 @@ elif PATH="$out/badld:$PATH" "$cc" "$fx/a.c" "$fx/b.c" -o "$out/badimg-dyn" 2>"$
 elif grep -q "the linked image does not match the compiled program" "$out/badimg-dyn.err" && grep -q "ImageError.code" "$out/badimg-dyn.err"; then
   pass "glibc link: a corrupted image makes lean-cc fail (the check is on the delivery path)"
 else fail "glibc link: corrupted image: wrong diagnostic: $(head -3 "$out/badimg-dyn.err")"; fi
+if [ "$(gcc -print-prog-name=ld)" == ld ]; then
+  [ ! -e "$out/badimg-dyn" ] && pass "glibc link: the rejected image is not published" || fail "glibc link: lean-cc left the rejected image at the output"
+fi
+
+# --- PR 21's fourth review: the driver's delivery path.
+#     A link is staged and published only after the check passes: with
+#     no independent disassembler the check fails, and neither the output
+#     nor a staged file is left (also over an existing output, which
+#     stays as it was).
+mkdir -p "$out/stage"
+if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$out/stage/noobjdump" 2>"$out/stage.err"; then
+  fail "delivery: a failed check (no objdump) must make lean-cc fail"
+elif [ -e "$out/stage/noobjdump" ]; then fail "delivery: the unchecked image was published"
+elif ls -a "$out/stage" | grep -q "lean-cc"; then fail "delivery: a staged image is left behind"
+else pass "delivery: a failed check publishes nothing and leaves no staged file"; fi
+echo old > "$out/stage/keep"
+VCC_OBJDUMP=/nonexistent/objdump "$cc" "$fx/a.c" "$fx/b.c" -o "$out/stage/keep" 2>/dev/null
+[ "$(cat "$out/stage/keep")" == old ] && pass "delivery: a failed check leaves an existing output as it was" \
+  || fail "delivery: a failed check replaced the existing output"
+(cd "$out/stage" && "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" 2>"$out/stage.err") && [ -x "$out/stage/a.out" ] \
+  && ! ls -a "$out/stage" | grep -q "lean-cc" && pass "delivery: a checked link without -o is published at a.out" \
+  || fail "delivery: link without -o: $(head -3 "$out/stage.err")"
+#     The source units must link as C (C.Linked.WF): a declaration
+#     `int a[4]` against a definition `int a[1]` links with ld, not as C.
+printf 'extern int a[4];\nint main(void) { return a[0]; }\n' > "$out/stage/wa.c"
+printf 'int a[1];\n' > "$out/stage/wb.c"
+if "$cc" -fvcc-require-image-check "$out/stage/wa.c" "$out/stage/wb.c" -o "$out/stage/wab" 2>"$out/stage.err"; then
+  fail "delivery: units whose declarations of a disagree must not pass the check"
+elif grep -q "the C units do not link" "$out/stage.err" && [ ! -e "$out/stage/wab" ]; then
+  pass "delivery: units that do not link as C (int a[4] against int a[1]) are refused, nothing published"
+else fail "delivery: int a[4] against int a[1]: $(head -3 "$out/stage.err")"; fi
+"$cc" -c "$out/stage/wa.c" -o "$out/stage/wa.o" && "$cc" -c "$out/stage/wb.c" -o "$out/stage/wb.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/stage/wa.o" "$out/stage/wb.o" -o "$out/stage/wab-ld" 2>/dev/null
+if "$cc" --check-image="$out/stage/wab-ld" --c-unit="$out/stage/wa.c" --c-unit="$out/stage/wb.c" 2>"$out/stage.err"; then
+  fail "--check-image: units that do not link as C must be refused"
+else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: units that do not link as C are refused" \
+  || fail "--check-image int a[4]/int a[1]: $(head -3 "$out/stage.err")"; fi
+#     Opposing link flags: the last wins, so these links are checked.
+for flags in "-pie -no-pie" "-Wl,-z,lazy,-z,now"; do
+  # shellcheck disable=SC2086
+  "$cc" -fvcc-require-image-check $flags "$fx/a.c" "$fx/b.c" -o "$out/stage/opp" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
+    && check_run "link flags '$flags': the effective (last) one wins, the image checked" "$out/stage/opp" \
+    || fail "link flags '$flags': $(head -3 "$out/stage.err")"
+done
+"$cc" -fvcc-require-image-check -no-pie -pie "$fx/a.c" "$fx/b.c" -o "$out/stage/opp2" 2>"$out/stage.err" \
+  && fail "link flags '-no-pie -pie' must be refused under -fvcc-require-image-check" \
+  || { grep -q "fvcc-require-image-check: -pie" "$out/stage.err" && pass "link flags '-no-pie -pie': the PIE is refused" \
+    || fail "link flags '-no-pie -pie': $(head -3 "$out/stage.err")"; }
+#     A partial link (-r) of C: an object, no startup code and no check.
+if "$cc" -fvcc-require-image-check -r "$fx/a.c" "$fx/b.c" -o "$out/stage/comb.o" 2>"$out/stage.err" \
+   && readelf -h "$out/stage/comb.o" 2>/dev/null | grep -q "Type: *REL" && ! nm "$out/stage/comb.o" | grep -q " _start$"; then
+  gcc "$out/stage/comb.o" -o "$out/stage/comb" && check_run "-r of C: a relocatable object (unchecked), linked by gcc, runs" "$out/stage/comb"
+else fail "-r of C: $(head -3 "$out/stage.err")"; fi
+#     The standalone check replays the unit's frontend options.
+printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > "$out/stage/val.c"
+"$cc" -c -DVAL=2 "$out/stage/val.c" -o "$out/stage/val.o" && ld -static --emit-relocs "$out/start.o" "$out/stage/val.o" -o "$out/stage/val"
+"$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" -DVAL=2 2>"$out/stage.err" \
+  && pass "--check-image --c-unit -DVAL=2 checks a unit compiled with -DVAL=2" || fail "--check-image -DVAL=2: $(head -3 "$out/stage.err")"
+"$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" 2>/dev/null \
+  && fail "--check-image without -DVAL=2 must reject the unit compiled with it" || pass "--check-image without the unit's -DVAL=2 rejects it"
 
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by

@@ -6,6 +6,8 @@ import Driver.Args
 import Driver.Frontend
 import Driver.CUnit
 import Driver.Build
+import Driver.CheckImage
+import Driver.CLinkCheck
 import VerifiedCC.IR.Lc.LowerTests
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
@@ -291,15 +293,36 @@ def unchecked (args : List String) : Bool :=
 def uncheckedCases : List (List String) :=
   [["-pie"], ["-static"], ["-Wl,-z,lazy"], ["-Wl,-zlazy"], ["-z", "lazy"],
    ["-Xlinker", "-z", "-Xlinker", "lazy"], ["-Wl,-z,now"], ["-no-pie"], []]
+-- (The driver's `-z lazy` is not among them: GCC passes it to the linker
+-- before every `-Wl,` word, so the driver's own `-Wl,-z,now` wins.)
 
 theorem link_refusals : True := by
   run_tac expectEq ((linkRef ["-fvcc-require-image-check", "a.c"]).isSome,
     (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (false, false)
   run_tac expectEq (["-pie", "-static", "-Wl,-z,lazy"].map (fun a =>
     (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [true, true, true]
-  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, true, true, false, false, false]
+  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, false, true, false, false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
     (linkRef ["-fvcc-require-image-check", "a.o"]).isSome) (true, false, false)
+  trivial
+
+/-- The effective link options decide (`uncheckedReason`, PR 21's fourth
+review): the last of `-pie` and `-no-pie` wins, and the last of the
+linker's `-z lazy` and `-z now`; `-static` holds wherever it is. A
+partial link (`-r`) is neither refused nor checked (`isPartialLink`). -/
+def effectiveCases : List (List String) :=
+  [["-pie", "-no-pie"], ["-no-pie", "-pie"], ["-Wl,-z,lazy,-z,now"], ["-Wl,-z,now", "-Wl,-z,lazy"],
+   ["-Wl,-z,lazy", "-Xlinker", "-z", "-Xlinker", "now"], ["-static", "-no-pie"], ["-no-pie", "-static"]]
+
+theorem effective_link_options : True := by
+  run_tac expectEq (effectiveCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, true, false, true, false, true, true]
+  run_tac expectEq (["-pie", "-no-pie"].map (fun a =>
+    (linkRef ["-fvcc-require-image-check", "-pie", a, "a.c"]).isSome)) [true, false]
+  run_tac expectEq ((linkRef ["-nostdlib", "-pie", "-no-pie", "a.c"]).isSome,
+    (linkRef ["-nostdlib", "-no-pie", "-pie", "a.c"]).isSome) (false, true)
+  run_tac expectEq ((linkRef ["-fvcc-require-image-check", "-r", "-pie", "a.c"]).isSome,
+    (ok ["-r", "a.c"]).map isPartialLink, (ok ["-Wl,-r", "a.c"]).map isPartialLink,
+    (ok ["a.c"]).map isPartialLink) (false, some true, some true, some false)
   trivial
 
 /-- The link of C compiled here with the host C library (`hostLink`): a
@@ -354,4 +377,40 @@ theorem tagOf_distinct : True := by
   run_tac expectEq ((CUnit.tagOf "/src/a/io.c").startsWith "io_") true
   run_tac expectEq ([CUnit.tagOf "/src/a/io.c", CUnit.tagOf "/t/rw-main.c", CUnit.tagOf "/t/1x.c",
     CUnit.tagOf "/t/__vcc_x.c"].all tagOkB) true
+  trivial
+
+/-! The standalone check replays the frontend options of `--c-unit`s
+(`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
+other frontend options are taken, other words are not. -/
+def frontendArgCases : List Bool :=
+  ["-DVAL=2", "-UX", "-Iinc", "-std=c11", "-w", "-D", "-O2", "--unit=x"].map CheckImage.frontendArg
+
+def replayedMacros : Option Nat :=
+  match parse ["-DVAL=2"] with
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size)
+  | .error _ => none
+
+theorem check_image_frontend_args : True := by
+  run_tac expectEq frontendArgCases [true, true, true, true, true, false, false, false]
+  run_tac expectEq replayedMacros (some 1)
+  trivial
+
+/-! The post-link gate's check that the C units link
+(`CLinkCheck.problem`, `C.Linked.WF`; PR 21's fourth review): a unit
+declaring `int a[4]` does not link with one defining `int a[1]`, and does
+with one defining `int a[4]`. -/
+
+/-- The unit `src`, its objects made declarations. -/
+def declsOnly (src : String) : Option CFrontend.Ast.Program :=
+  (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p =>
+    { p with globals := p.globals.map ({ · with status := .declaration }) }
+
+def linkProblems : Option (Bool × Bool) := do
+  let a ← declsOnly "int a[4]; int main(void) { return a[0]; }"
+  let b1 ← (VerifiedCC.IR.Lc.LowerTests.parse "int a[1];").toOption
+  let b4 ← (VerifiedCC.IR.Lc.LowerTests.parse "int a[4];").toOption
+  pure ((CLinkCheck.problem [a, b1]).isSome, (CLinkCheck.problem [a, b4]).isSome)
+
+theorem c_units_link : True := by
+  run_tac expectEq linkProblems (some (true, false))
   trivial

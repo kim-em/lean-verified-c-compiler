@@ -6,6 +6,7 @@ import Driver.Args
 import Driver.Build
 import Driver.Frontend
 import Driver.CheckImage
+import Driver.CLinkCheck
 import VerifiedCC
 
 /-!
@@ -35,7 +36,10 @@ check's scope (`uncheckedReason`: their `-pie`, `-static` or `-z lazy`)
 is not checked: the driver says so on standard error (`uncheckedNote`),
 or, under `-fvcc-require-image-check`, refuses the link (`linkRefusal`).
 This is a temporary deviation from PLAN.md (Testing, item 6), recorded
-in `docs/TRUST.md`.
+in `docs/TRUST.md`. The checked link is staged and published only after
+the check, which also asks that the C units link as C (`C.Linked.WF`,
+`CLinkCheck`), passes (`build`'s `stage`); a partial link (`-r`) is an
+object, with no startup code and no check (`isPartialLink`).
 -/
 
 open Driver VerifiedCC
@@ -181,9 +185,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- backend, then the linked-image check of a link of C compiled here.
   if let some e := linkRefusal o then die e
   let units ← IO.mkRef (#[] : Array Compiled)
-  let free := o.mode == .link && isFreestanding o && o.inputs.any (·.lang == .c)
+  -- A partial link (`-r`) of C is an object: no startup code, no C
+  -- library flags and no linked-image check (`isPartialLink`).
+  let exe := o.mode == .link && o.inputs.any (·.lang == .c) && !isPartialLink o
+  let free := exe && isFreestanding o
   -- A link with the C library the user asked to be outside the check's
-  -- scope (decided on the user's options, before the driver's own).
+  -- scope (decided on the effective options of the link, `uncheckedReason`).
   let unchecked := if free then none else uncheckedReason o
   -- A freestanding link gets the driver's startup object, assembled in a
   -- private directory (shown, not made, under `-###`).
@@ -195,20 +202,26 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           IO.FS.writeFile (d ++ "/vcc-start.s") startupAsm
           timed ref "host:assemble-startup" (runOrDie "gcc" #["-c", "-x", "assembler", d ++ "/vcc-start.s", "-o", start])
         pure (freestandingLink o start)
-      else if o.mode == .link && o.inputs.any (·.lang == .c) then pure (hostLink o)
+      else if exe then pure (hostLink o)
       else pure o
-    build ref o (compileToAsm ref units fo) verifiedRefusal (preflight := cPreflight o fo)
-      (postLink := fun out => do
+    -- The executable is linked to a staging path and published only after
+    -- the check passes (`build`'s `stage`).
+    build ref o (compileToAsm ref units fo) verifiedRefusal (preflight := cPreflight o fo) (stage := exe)
+      (postLink := fun path out => do
         let us := (← units.get).toList
-        if us.isEmpty then return
+        if us.isEmpty || !exe then return
         match unchecked with
         | some why => IO.eprintln (uncheckedNote out why)
         | none =>
+          -- The source units link (`C.Linked.WF`, a premise of the
+          -- refinement theorem), decided by `CLinkCheck.wfCheck`.
+          if let some e := CLinkCheck.problem (us.map (·.prog)) then
+            die s!"lean-cc: {out}: the C units do not link: {e}"
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
-          timed ref "check-image" (CheckImage.postLink out
+          timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
-            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))))
+            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag)))) (display := out)))
   finally
     if let some d := startDir then IO.FS.removeDirAll d
 

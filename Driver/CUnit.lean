@@ -76,9 +76,13 @@ def compileProgram (path tag : String) (p : CFrontend.Ast.Program) : Except Stri
   | .error e => .error (errorMessage path e)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, with the elaborated source, or say why it cannot be. -/
-def compileCSrc (path : String) : IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj)) := do
-  let fo ← match frontendOptions {} with
+pipeline, with the elaborated source, or say why it cannot be. `o` are
+the driver options whose frontend options (`frontendOptions`: `-D`, `-U`,
+`-I`, `-include`, `-std`, …) the unit is elaborated with: the standalone
+check replays those the unit was compiled with (PR 21's fourth review). -/
+def compileCSrc (path : String) (o : Options := {}) :
+    IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj)) := do
+  let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
   match ← frontendSlice1 fo path with
