@@ -293,7 +293,7 @@ the truth values of conditions ready for the lowered `ite` are in:
 a loop's condition runs inside the loop's `loop`, not before the code of
 the continuation after the loop. Given by `MatchFull.lean`. -/
 structure EMatch where
-  cur : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → C.Mem → List St → Lc.Cont → Lc.Act → Prop
+  cur : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → C.Mem → C.Mem → List St → Lc.Cont → Lc.Act → Prop
   susp : SCtx → C.RExpr → C.ExprCont → C.Cont → C.Act → Option ATemp → List St → Lc.Cont → Lc.Act → Prop
 
 /-- A value of a lowered result type: none (`.void`) for a `void`

@@ -10,7 +10,8 @@ import VerifiedCC.Proof.Lower.MatchFull
 
 `exprMatch us : EMatch` (`Frame.lean`), the `EM` of `ExprFacts`:
 
-* `cur X e c k a m code B a'` (`FullM`): the code still to run is that of
+* `cur X e c k a m mL code B a'` (`FullM`, with the C memory `m` equal to
+  the lowered one `mL` but for `extDefs`; or `MidM`): the code still to run is that of
   the operand match (`MR`, in the lowered activation's evaluation context
   and temporaries, and the C memory), then the code of the full
   expression's use and of the continuation (`FullR`). Or a condition of a
@@ -64,17 +65,33 @@ def FullM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.C
   ∃ v fp r n cc cv n₁, e = .val v fp ∧ Ready (a'.ctx us) a'.temps m v cv ∧ CondR r n cc cv n₁ ∧ IsCond c ∧
     FullR (a'.ctx us) X c k (some r) n (cc ++ code) B
 
-/-- **The expression match.** -/
+/-- **A combined redex between its lowered load and its lowered store**
+(`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`): the C
+memory `m` is the one before the combined step, the lowered memory `mL`
+the one after the load. To be given by lane A11 (`Combined.lean`,
+`CombinedPtr.lean`); it has no states yet. -/
+def MidM (_us : List Lc.Unit) (_X : SCtx) (_e : C.RExpr) (_c : C.ExprCont) (_k : C.Cont) (_m _mL : C.Mem)
+    (_code : List St) (_B : Lc.Cont) (_a' : Lc.Act) : Prop :=
+  False
+
+/-- In a combined redex's in-between states the code still to run starts
+with an instruction that is not a call. -/
+theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
+    (h : MidM us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false :=
+  h.elim
+
+/-- **The expression match.** The memories are equal (but for `extDefs`),
+or a combined redex is in between its lowered load and store (`MidM`). -/
 def exprMatch (us : List Lc.Unit) : EMatch where
-  cur X e c k _ m code B a' := FullM us X e c k m code B a'
+  cur X e c k _ m mL code B a' := (FullM us X e c k m code B a' ∧ MemEq m mL) ∨ MidM us X e c k m mL code B a'
   susp X e c k _ dst code B a' := ∀ fp e' v m, C.Plug e (.hole fp) (.val v fp.settle) e' → DstOK dst v →
     FullM us X e' c k m code B (a'.setDst dst v)
 
 theorem exprMatch_resumesExt (us : List Lc.Unit) : ResumesExt (exprMatch us) :=
-  fun _ _ _ _ _ _ _ _ _ _ fp e' v m hs hp hv hd => hs fp e' v m hp (dstOK_of hd hv)
+  fun _ _ _ _ _ _ _ _ _ _ fp e' v m _ hs hp hv hd hm => .inl ⟨hs fp e' v m hp (dstOK_of hd hv), hm⟩
 
 theorem exprMatch_resumesInt (us : List Lc.Unit) : ResumesInt (exprMatch us) :=
-  fun _ _ _ _ _ _ _ _ _ fp e' v m hs hp _ hd => hs fp e' v m hp hd
+  fun _ _ _ _ _ _ _ _ _ fp e' v m _ hs hp _ hd hm => .inl ⟨hs fp e' v m hp hd, hm⟩
 
 /-! ### Starting a full expression -/
 

@@ -164,9 +164,9 @@ structure ExprFacts where
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {ps us}, Setting ps us → ∀ {P X e c k code B a a' stk m}, ActR ps us P a a' →
+  start : ∀ {ps us}, Setting ps us → ∀ {P X e c k code B a a' stk m mL}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → Inv ps (.expr (.src e) c k a stk m) →
-    Start (a'.ctx us) X e c k code B → (EM ps us).cur X (.src e) c k a m code B a'
+    Start (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
   step : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MS (EM ps us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) → Inv ps (.expr e c k a stk m) →
