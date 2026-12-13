@@ -331,7 +331,8 @@ exposure and sharing (which `InitMem` constrains):
   one declaration has an alignment specifier, the definition has an
   equivalent one, so a declaration of `_Alignas(32) int x` in one unit
   and of `int x` in another give a block aligned to 32), holding bytes
-  the environment chose (`EnvBytes`, constrained by `InitMem`).
+  the environment chose (`EnvBytes`, constrained by `InitMem`), of
+  positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
 Writability comes from the declared type (`objKind`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
@@ -348,7 +349,7 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → InitBlock L s blk
+      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
@@ -365,9 +366,10 @@ inductive ExportReach (L : Linked) (m : Mem) : BlockId → Prop
 the units names (the private static object of a foreign component, say),
 reachable at startup through the external objects (as a pointer `int *p`
 the environment defines to point to it): a live object the environment
-owns, born at time 0, holding integer bytes it chose. -/
+owns, born at time 0, of positive size (C17 6.2.6.1p2: an object is one
+or more bytes), holding integer bytes it chose. -/
 def EnvStatic (blk : Block) : Prop :=
-  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it

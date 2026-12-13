@@ -1880,6 +1880,15 @@ MUTATIONS += [
          test=(LOWER_TESTS, "lower_fnptr_ret")),
 ]
 
+# --- Milestone 3, lane A15: objects of the startup memory have positive sizes (C17 6.2.6.1p2) ---
+MUTATIONS += [
+    dict(id="c-env-static-size",
+         what="EnvStatic: the environment's own static storage may have size 0 (an object is one or more bytes)",
+         file=C_PROG,
+         hunks=[("blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size", "blk.born = 0 ∧ blk.died = none")],
+         test=(C_TESTS_R1, "env_static_zero_size")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 

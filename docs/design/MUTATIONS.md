@@ -1118,3 +1118,16 @@ two semantics therefore stay equal on `const` objects.
 | `lc-init-store` | IR/Instr/Sem | InstrStep.init: an initialisation is a store (undefined on a read-only object) | IR/Lc/SemTests `lc_init_const` | none |
 | `lower-slot-writable` | Compile/Lower | Lower.func: a `const` object's slot is declared writable | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeFunc, Proof/Lower/Total |
 | `lower-init-as-store` | Compile/Lower | Lower.initStep: an initialiser is lowered to a store | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeStmt |
+
+## Milestone 3, lane A15: the facts of the first slice
+
+`Lower.func` rejects a function returning a function pointer
+(`retFnPtr`), so that a lowered function's C result type lowers to its
+own (`RetsOK`). Every object of the startup memory has a positive size
+(C17 6.2.6.1p2): the environment's own static storage (`EnvStatic`) and
+its external objects (`InitBlock.objEnv`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-ret-fnptr` | Compile/Lower | Lower.func: a function returning a function pointer is lowered | IR/Lc/LowerTests `lower_fnptr_ret` | Proof/Lower/Total, Proof/Lower/CodeFunc |
+| `c-env-static-size` | C/Program | EnvStatic: the environment's own static storage may have size 0 | C/SemTestsR1 `env_static_zero_size` | Proof/Lower/SliceFacts |
