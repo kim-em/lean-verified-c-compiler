@@ -17,6 +17,7 @@ import VerifiedCC.Bridge.Start
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
 import VerifiedCC.Proof.Select.Correct
+import VerifiedCC.Proof.Lower.LinChecks
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -506,5 +507,12 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
     TotalStatement Accepted :=
   total_of_passes lower_total intake (fun _ h => Linearise.ok h) lin_checks
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
+
+/-- `total_of_passes`'s premise `lin_checks`, for any totality premise
+that implies the first slice (`Proof.Lower.lin_checks_of_lower`). -/
+theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice1.InSlice1 p) :
+    ∀ p q, Accepted p → lower p = .ok q →
+      X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true :=
+  fun p q hp hq => Proof.Lower.lin_checks_of_lower (h p hp) hq
 
 end VerifiedCC.Main
