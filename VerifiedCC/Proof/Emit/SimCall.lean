@@ -340,11 +340,11 @@ def GuardBig (E : ECtx) : Prop := E.I.base.guardLo + 4096 ≤ E.I.base.stackLo
 def CallIn (E : ECtx) (u : Nat) (i : Mx.Instr) : Prop :=
   ∃ (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat), E.P[u]? = some un ∧ fn ∈ un.funcs ∧ fn.block l = some b ∧ b.body[k]? = some i
 
-/-- **The units' external calls are the boundary's** (lane G3 is adding a
+/-- **The units' foreign calls are the boundary's** (lane G3 is adding a
 matching premise or property of `Open`): a direct call of a function no
-unit defines, with external linkage, is a call of a foreign function of
+unit defines, with outside linkage, is a call of a foreign function of
 the interface (`Open.Image.ext`) with the call's widths, at an address;
-an indirect call to the address of a function symbol with external
+an indirect call to the address of a function symbol with outside
 linkage that no unit defines is a call of that foreign function, at that
 address. -/
 structure ExtIntercepted (E : ECtx) : Prop where
@@ -572,7 +572,7 @@ theorem savedView_of (r : Reg64s) : ∀ R ∈ allocatable, savedView (Saved.of r
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at hR
   rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
-/-- **The pending external call matches**: after the push of `RA` at a
+/-- **The pending foreign call matches**: after the push of `RA` at a
 call of a foreign function, the environment has control. -/
 theorem pend_match {E : ECtx} {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
@@ -678,7 +678,7 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
     exact .inr (by show (accSpan _ 8).lower.val = _; rw [accSpan_lower]; rfl)
 
 /-- **At a foreign function's address**: the boundary's call out, the
-source's external call. -/
+source's foreign call. -/
 theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {g : _root_.Label} {sig : Open.AbiSig} {ra : BitVec 64}
     {s₀ s' : Mx.State}
@@ -821,7 +821,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) ?_
   rintro t' rfl
   rcases hfd : Mx.findDirect E.P a.unit f with _ | ⟨u, fn⟩
-  · -- external
+  · -- foreign
     have hint := hC.noUndefInternal _ _ _ _ hcall hfd
     obtain ⟨hext, hlen, pc0, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
     have hLf : L = f.name := by rw [← hL]; simp [symLabel, hint]
@@ -1021,7 +1021,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       show PFault E _ ctl
       refine pfault_match hst.rsp hlo hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
-  · -- external
+  · -- foreign
     obtain ⟨hext, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩)
