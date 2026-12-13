@@ -138,11 +138,11 @@ alignments dividing 16) are stated in `FrameLayout.WF` as conditions the
 back end checks against the function. -/
 structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   stackLo : 16 ≤ FL.stackLo ∧ FL.stackLo % 16 = 0
-  top : FL.stackLo ≤ FL.top ∧ FL.top % 16 = 0 ∧ FL.top < 2 ^ 64
+  top : FL.stackLo ≤ FL.top ∧ FL.top % 16 = 0 ∧ FL.top ≤ C.Mem.addrBound
   frame : ∀ u f, (u, f) ∈ funcsOf gs → ∃ fl, FL.frame (Cfg.symOfRef u f.name) = some fl ∧ fl.WF f
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a, FL.symAddr (Cfg.symOfRef u x.name) = some a →
     0 < x.align ∧ a % x.align = 0
-  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, FL.symAddr s = some a ∧ 0 < a ∧ a + n < 2 ^ 64 ∧
+  sym : ∀ s n, (s, n) ∈ symsOf gs → ∃ a, FL.symAddr s = some a ∧ 0 < a ∧ a + n ≤ C.Mem.addrBound ∧
     (a + n + 16 ≤ FL.stackLo ∨ FL.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →

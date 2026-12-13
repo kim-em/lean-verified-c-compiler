@@ -88,7 +88,7 @@ def Clear (ta : TA) (m : Mem) (lo hi : Nat) : Prop :=
 structure MemInv (ta : TA) (m : Mem) (f : FMem) : Prop where
   alloc : ∀ b, (m.blocks b).isSome ↔ b < m.next
   placed : ∀ b blk, m.blocks b = some blk →
-    ∃ a, ta b = some a ∧ a % blk.align = 0 ∧ 0 < a ∧ a + blk.size < 2 ^ 64
+    ∃ a, ta b = some a ∧ a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ Mem.addrBound
   pos : ∀ b blk, m.blocks b = some blk → 0 < blk.size
   revealed : ∀ b blk a, m.blocks b = some blk → blk.addr = some a → ta b = some a
   exposed : ∀ b blk, m.blocks b = some blk → blk.exposed = true → blk.addr.isSome
@@ -294,12 +294,12 @@ theorem lt_of_ptrTgt (hI : MemInv ta m f) {p : Ptr} {t : Nat} (h : PtrTgt ta m p
   | blk b off =>
     obtain ⟨blk, a, hb, hta, hoff, rfl⟩ := h
     obtain ⟨a', hta', -, -, hlt⟩ := hI.placed b blk hb
-    rw [hta] at hta'; cases hta'; omega
+    rw [hta] at hta'; cases hta'; unfold Mem.addrBound at hlt; omega
   | addr a => rw [h]; exact a.isLt
   | amb b₁ b₂ =>
     obtain ⟨blk₁, blk₂, a₁, h₁, -, hta₁, -, rfl, -⟩ := h
     obtain ⟨a', hta', -, -, hlt⟩ := hI.placed b₁ blk₁ h₁
-    rw [hta₁] at hta'; cases hta'; omega
+    rw [hta₁] at hta'; cases hta'; unfold Mem.addrBound at hlt; omega
 
 theorem disjoint_alive (hI : MemInv ta m f) {b b' : BlockId} {blk blk' : Block} {a a' : Nat}
     (hne : b ≠ b') (hb : m.blocks b = some blk) (hb' : m.blocks b' = some blk')

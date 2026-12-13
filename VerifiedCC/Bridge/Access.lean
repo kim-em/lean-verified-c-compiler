@@ -188,18 +188,20 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
     obtain ⟨-, t, ht, -⟩ := this
     exact ⟨t, ht⟩
   -- A pointer-typed load reveals the fragments' blocks; any other load exposes them.
-  obtain ⟨m₁, hef₁, hef₂, hI₁, hg₁⟩ : ∃ m₁, (c = .ptr → Mem.RevealFrags m (Mem.getBytes blk off c.size) m₁) ∧
-      (c ≠ .ptr → Mem.ExposeFrags m (Mem.getBytes blk off c.size) m₁) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
-    by_cases hc : c = .ptr
+  obtain ⟨m₁, hef₁, hef₂, hI₁, hg₁⟩ : ∃ m₁, (c = .ptr ∨ c = .fnPtr → Mem.RevealFrags m (Mem.getBytes blk off c.size) m₁) ∧
+      (c ≠ .ptr → c ≠ .fnPtr → Mem.ExposeFrags m (Mem.getBytes blk off c.size) m₁) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
+    by_cases hc : c = .ptr ∨ c = .fnPtr
     · obtain ⟨m₁, h, hI₁, hg₁⟩ := MemInv.revealFrags_exists _ hI hwf
-      exact ⟨m₁, fun _ => h, fun h' => absurd hc h', hI₁, hg₁⟩
+      exact ⟨m₁, fun _ => h, fun h' h'' => absurd hc (by rintro (h | h) <;> contradiction), hI₁, hg₁⟩
     · obtain ⟨m₁, h, hI₁, hg₁, -⟩ := MemInv.exposeFrags_exists _ hI hwf
-      exact ⟨m₁, fun h' => absurd h' hc, fun _ => h, hI₁, hg₁⟩
+      exact ⟨m₁, fun h' => absurd h' hc, fun _ _ => h, hI₁, hg₁⟩
   have hle₁ := hg₁.memExt ta
   -- Case: a pointer copied whole.
-  by_cases hw : c = .ptr ∧ ∃ q, Mem.wholePtr (Mem.getBytes blk off c.size) = some q
-  · obtain ⟨rfl, q, hq⟩ := hw
-    refine ⟨m, .ptr q, .ptrWhole hq, hI, MemExt.refl ta m, Keeps.refl m, ?_⟩
+  by_cases hw : (c = .ptr ∨ c = .fnPtr) ∧ ∃ q, Mem.wholePtr (Mem.getBytes blk off c.size) = some q
+  · obtain ⟨hc, q, hq⟩ := hw
+    rcases hc with rfl | rfl
+    all_goals
+    refine ⟨m, .ptr q, by first | exact .ptrWhole hq | exact .fnWhole hq, hI, MemExt.refl ta m, Keeps.refl m, ?_⟩
     have hxs := wholePtr_eq hq
     have h0 := hrel' 0 (by simp [Chunk.size, Mem.getBytes])
     simp only [hxs, List.getElem_map, List.getElem_range] at h0
@@ -228,16 +230,26 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
       have hwn : Mem.wholePtr (Mem.getBytes blk off Chunk.ptr.size) = none := by
         cases h : Mem.wholePtr (Mem.getBytes blk off Chunk.ptr.size) with
         | none => rfl
-        | some q => exact absurd ⟨rfl, q, h⟩ hw
+        | some q => exact absurd ⟨.inl rfl, q, h⟩ hw
       obtain ⟨q, hq⟩ := hI₁.intToPtr_exists (BitVec.ofNat 64 (natOfBytes ints))
-      refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn (hef₁ rfl) hib hq, hI₁.bumpAmb,
+      refine ⟨m₁.bumpAmb, .ptr q, .ptrInts hwn (hef₁ (.inl rfl)) hib hq, hI₁.bumpAmb,
         hle₁.trans (MemExt.ofBlocks rfl), (Keeps.ofGrow hg₁).trans (Keeps.ofBlocks rfl), ?_⟩
       exact ⟨_, PtrTgt.congr rfl (hI₁.intToPtr_tgt hq), by apply BitVec.eq_of_toNat_eq; simp [ofBytes, Chunk.size]⟩
+    by_cases hcf : c = .fnPtr
+    · subst hcf
+      have hwn : Mem.wholePtr (Mem.getBytes blk off Chunk.fnPtr.size) = none := by
+        cases h : Mem.wholePtr (Mem.getBytes blk off Chunk.fnPtr.size) with
+        | none => rfl
+        | some q => exact absurd ⟨.inr rfl, q, h⟩ hw
+      obtain ⟨q, hq⟩ := hI₁.intToFunPtr_exists (BitVec.ofNat 64 (natOfBytes ints))
+      refine ⟨m₁, .ptr q, .fnInts hwn (hef₁ (.inr rfl)) hib hq, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
+      exact ⟨_, hI₁.intToFunPtr_tgt hq, by apply BitVec.eq_of_toNat_eq; simp [ofBytes, Chunk.size]⟩
     · cases c with
       | bool => exact absurd rfl hcb
       | ptr => exact absurd rfl hc
+      | fnPtr => exact absurd rfl hcf
       | int n s =>
-        refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
+        refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         show ofBytes (8 * n) ints = BitVec.ofInt (8 * n) (intOfBytes s ints)
         have hl' : ints.length = n := hl
         subst hl'
@@ -253,9 +265,16 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
       have hwn : Mem.wholePtr (Mem.getBytes blk off Chunk.ptr.size) = none := by
         cases h : Mem.wholePtr (Mem.getBytes blk off Chunk.ptr.size) with
         | none => rfl
-        | some q => exact absurd ⟨rfl, q, h⟩ hw
-      exact ⟨m₁, _, .ptrIndet hwn (hef₁ rfl) hib, hI₁, hle₁, Keeps.ofGrow hg₁, hmix⟩
-    · refine ⟨m₁, _, .indet hcp (hef₂ hcp) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
+        | some q => exact absurd ⟨.inl rfl, q, h⟩ hw
+      exact ⟨m₁, _, .ptrIndet hwn (hef₁ (.inl rfl)) hib, hI₁, hle₁, Keeps.ofGrow hg₁, hmix⟩
+    by_cases hcf : c = .fnPtr
+    · subst hcf
+      have hwn : Mem.wholePtr (Mem.getBytes blk off Chunk.fnPtr.size) = none := by
+        cases h : Mem.wholePtr (Mem.getBytes blk off Chunk.fnPtr.size) with
+        | none => rfl
+        | some q => exact absurd ⟨.inr rfl, q, h⟩ hw
+      exact ⟨m₁, _, .fnIndet hwn (hef₁ (.inr rfl)) hib, hI₁, hle₁, Keeps.ofGrow hg₁, hmix⟩
+    · refine ⟨m₁, _, .indet hcp hcf (hef₂ hcp hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
       by_cases hc : c.isByte = true
       · simp only [hc, ↓reduceIte]; trivial
       · simp only [hc]; exact hmix
@@ -297,6 +316,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     cases c with
     | bool => exact absurd rfl hcb
     | ptr => simp [Mem.encode] at h
+    | fnPtr => simp [Mem.encode] at h
     | int n s =>
       simp only [Mem.encode, Option.some.injEq] at h; subst h
       exact ⟨by simp [C.bytesOfInt, Chunk.size], fun i hi => by
@@ -305,7 +325,8 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
   | ptr q =>
     obtain ⟨t, ht, rfl⟩ := hv
     cases c <;> simp [Mem.encode] at h
-    · subst h
+    all_goals
+      subst h
       exact ⟨by simp [Chunk.size], fun i hi => by
         simp only [List.getElem_map, List.getElem_range, ByteRel]
         refine ⟨by simpa using hi, t, ht, ?_⟩

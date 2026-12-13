@@ -150,7 +150,7 @@ theorem memExt_alloc (hI : MemInv ta m f) (x n al : Nat) (kind : BlockKind) (own
 positive multiple of its alignment, does not wrap, is mapped, and that no
 live block meets. -/
 theorem allocAt (hI : MemInv ta m f) {n al x : Nat} {kind : BlockKind} {owner : Owner}
-    (hn : 0 < n) (hx : x % al = 0) (hpos : 0 < x) (hlt : x + n < 2 ^ 64)
+    (hn : 0 < n) (hx : x % al = 0) (hpos : 0 < x) (hlt : x + n ≤ Mem.addrBound)
     (hclear : Clear ta m x (x + n)) (hmap : ∀ i, i < n → (f (x + i)).isSome) :
     MemInv (extTa ta m.next x) (m.alloc n al kind owner).1 f := by
   have hle := hI.memExt_alloc x n al kind owner
