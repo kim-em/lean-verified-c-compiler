@@ -1,0 +1,120 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Expr
+import VerifiedCC.C.Value
+
+/-!
+# Flat evaluation of expressions
+
+The meaning of `IR.Expr` below the memory bridge (`docs/design/COMPILER-
+ARCH.md`, *The memory bridge*): a temporary of type `t` holds a bit
+vector of `t.width` bits (an integer's two's-complement pattern, a
+pointer's address), and an expression evaluates to one. Shared by the
+flat `Cfg` semantics (`IR/Cfg/Flat.lean`) and lane D's selection proof.
+
+The integer operators are the C semantics' (`C.intArith`, `C.intUnary`,
+`C.cmpNum`) on the values the bit vectors denote at the type's
+signedness, so that the bridge relates the two evaluations value by
+value: a C integer `v` of type `.int w s` is the bit vector
+`BitVec.ofInt w.n v` (and `v` is that vector read at signedness `s`).
+Where the C operator is undefined (signed overflow, division by zero,
+`INT_MIN / -1`, out-of-range shifts), flat evaluation has no result
+either: the flat semantics goes wrong there, exactly where the block
+semantics does, and the machine (whose division faults and whose shifts
+mask) refines it.
+
+Symbol and slot addresses come from the caller (`sym`, `slot`): the flat
+semantics resolves them through the layout and the current frame.
+
+Owner: lane C.
+-/
+
+namespace VerifiedCC.IR
+
+/-- The number of bits of a value of type `t` below the bridge. -/
+@[reducible] def Sty.width : Sty → Nat
+  | .int w _ => w.n
+  | .ptr => 64
+
+/-- The value a bit vector denotes at signedness `s`. -/
+def ival {n : Nat} (s : Bool) (x : BitVec n) : Int := if s then x.toInt else x.toNat
+
+/-- Flat temporaries: every temporary of type `t` holds `t.width` bits.
+Temporaries are named by their type and index (`Temp t`). -/
+abbrev FTemps := (t : Sty) → Nat → BitVec t.width
+
+/-- Every temporary zero (the flat semantics' temporaries are never
+indeterminate; the bridge relates any value to an indeterminate one). -/
+def FTemps.zero : FTemps := fun _ _ => 0
+
+def FTemps.get (env : FTemps) {t : Sty} (x : Temp t) : BitVec t.width := env t x.idx
+
+def FTemps.set (env : FTemps) {t : Sty} (x : Temp t) (v : BitVec t.width) : FTemps :=
+  fun t' i => if h : t' = t ∧ i = x.idx then h.1 ▸ v else env t' i
+
+/-- A flat value with its type. -/
+abbrev FVal := Σ t : Sty, BitVec t.width
+
+/-- The C operator of a binary integer operator. -/
+def IntBin.arith : IntBin → LeanCFrontend.Ast.ArithOp
+  | .add => .add | .sub => .sub | .mul => .mul | .div => .div | .rem => .rem
+  | .and => .bitAnd | .or => .bitOr | .xor => .bitXor
+
+def Shift.arith : Shift → LeanCFrontend.Ast.ArithOp
+  | .shl => .shl | .shr => .shr
+
+def IntUn.arith : IntUn → LeanCFrontend.Ast.UnaryArith
+  | .neg => .neg | .not => .bitNot
+
+def Cmp.op : Cmp → LeanCFrontend.Ast.CmpOp
+  | .eq => .eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
+
+/-- A C `int` 0 or 1. -/
+def boolBits (b : Bool) : BitVec 32 := if b then 1 else 0
+
+/-- Flat evaluation. `none`: the C operator is undefined, or a symbol or
+slot has no address. -/
+def Expr.feval (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env : FTemps) :
+    {t : Sty} → Expr t → Option (BitVec t.width)
+  | _, .temp x => some (env.get x)
+  | _, .const v => some v
+  | _, @Expr.bin w s op a b => do
+      let x ← a.feval sym slot env
+      let y ← b.feval sym slot env
+      let r ← C.intArith op.arith s w.n (ival s x) (ival s y)
+      pure (BitVec.ofInt w.n r)
+  | _, @Expr.shift w _ s s' op a n => do
+      let x ← a.feval sym slot env
+      let y ← n.feval sym slot env
+      let r ← C.intArith op.arith s w.n (ival s x) (ival s' y)
+      pure (BitVec.ofInt w.n r)
+  | _, @Expr.un w s op a => do
+      let x ← a.feval sym slot env
+      let r ← C.intUnary op.arith s w.n (ival s x)
+      pure (BitVec.ofInt w.n r)
+  | _, @Expr.cmp _ s op a b => do
+      let x ← a.feval sym slot env
+      let y ← b.feval sym slot env
+      pure (boolBits (C.cmpNum op.op (ival s x) (ival s y)))
+  | _, @Expr.lnot _ s a => do
+      let x ← a.feval sym slot env
+      pure (boolBits (ival s x == 0))
+  | _, @Expr.conv _ w' s _ a => do
+      let x ← a.feval sym slot env
+      pure (BitVec.ofInt w'.n (ival s x))
+  | _, .sym g => (sym g).map (BitVec.ofNat 64)
+  | _, .slot s => (slot s).map (BitVec.ofNat 64)
+  | _, .null => some 0
+
+/-- Evaluate a list of expressions of any types. -/
+def Expr.fevalList (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env : FTemps) :
+    List AExpr → Option (List FVal)
+  | [] => some []
+  | ⟨t, e⟩ :: es => do
+      let v ← e.feval sym slot env
+      let vs ← Expr.fevalList sym slot env es
+      pure (⟨t, v⟩ :: vs)
+
+end VerifiedCC.IR

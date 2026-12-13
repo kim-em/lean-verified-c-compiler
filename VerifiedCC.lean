@@ -91,3 +91,7 @@ import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
+import VerifiedCC.Bridge.FlatMem
+import VerifiedCC.IR.Expr.Flat
+import VerifiedCC.IR.Cfg.Flat
+import VerifiedCC.Bridge.FlatTests
