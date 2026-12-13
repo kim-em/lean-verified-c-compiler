@@ -237,4 +237,69 @@ theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
     show _ = K.scopes
     rw [← scopes_kflat] at ih; exact ih
 
+
+/-! ### The code of an expression runs as a list of statements -/
+
+/-- Statements the lowered code runs one by one: none is `skip` or a
+`seq`, so the code's `cfg` lists them. -/
+def Atoms (code : List St) : Prop := code.flatMap flatS = code
+
+theorem Atoms.append {a b : List St} (ha : Atoms a) (hb : Atoms b) : Atoms (a ++ b) := by
+  simp only [Atoms, List.flatMap_append] at *; rw [ha, hb]
+
+theorem Atoms.nil : Atoms [] := rfl
+theorem Atoms.instr (i : Instr) : Atoms [.instr i] := rfl
+theorem Atoms.ite {w s} (c : Expr (.int w s)) (a b : St) : Atoms [.ite c a b] := rfl
+
+theorem condR_atoms {v n cc cv n'} (h : CondR v n cc cv n') : Atoms cc := by
+  cases h <;> rfl
+
+theorem ptrAddR_atoms {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : Atoms c := by
+  cases h <;> rfl
+
+mutual
+theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms code
+  | .intConst _ => .nil
+  | .load h _ _ => (lowL_atoms h).append (.instr _)
+  | .arrayDecay h | .funDecay h => lowL_atoms h
+  | .toVoid h | .nullPtr h | .ptrPtr h => lowR_atoms h
+  | .ptrToInt h _ => (lowR_atoms h).append (.instr _)
+  | .intToPtr h => (lowR_atoms h).append (.instr _)
+  | .convInt _ h _ => (lowR_atoms h).append (.instr _)
+  | .convPtr _ h _ => lowR_atoms h
+  | .unary h _ => (lowR_atoms h).append (.instr _)
+  | .logNot h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
+  | .arith ha hb _ _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
+  | .cmpPtr ha hb => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
+  | .cmpInt _ ha hb => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
+  | .ptrAdd ha hb hx => ((lowR_atoms ha).append (lowR_atoms hb)).append (ptrAddR_atoms hx)
+  | .ptrDiff ha hb _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
+  | .logAnd ha hc _ _ => ((lowR_atoms ha).append (condR_atoms hc)).append (.ite _ _ _)
+  | .logOr ha hc _ _ => ((lowR_atoms ha).append (condR_atoms hc)).append (.ite _ _ _)
+  | .condVoid _ ha hc _ _ => ((lowR_atoms ha).append (condR_atoms hc)).append (.ite _ _ _)
+  | .condVal _ ha hc _ _ _ => ((lowR_atoms ha).append (condR_atoms hc)).append (.ite _ _ _)
+  | .comma ha hb => (lowR_atoms ha).append (lowR_atoms hb)
+  | .addrOf h => lowL_atoms h
+  | .assign hl _ hr _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)
+  | .compound hl hr _ _ _ _ _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
+  | .ptrCompound hl hr _ hx =>
+    ((((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)).append (ptrAddR_atoms hx)).append (.instr _)
+  | .incDec hl _ _ _ _ => (lowL_atoms hl).append (by rfl)
+  | .ptrIncDec hl _ => (lowL_atoms hl).append (by rfl)
+  | .callVoid hc ha _ _ => ((calleeR_atoms hc).append (lowArgs_atoms ha)).append (.instr _)
+  | .callVal hc ha _ _ => ((calleeR_atoms hc).append (lowArgs_atoms ha)).append (.instr _)
+theorem lowL_atoms {X : ECtx} {e n code a n'} : LowL X e n code a n' → Atoms code
+  | .local _ | .global _ => .nil
+  | .deref h => lowR_atoms h
+theorem calleeR_atoms {X : ECtx} {e n code c n'} : CalleeR X e n code c n' → Atoms code
+  | .direct _ _ => .nil
+  | .indirect _ h => lowR_atoms h
+theorem lowArgs_atoms {X : ECtx} {es n code vs n'} : LowArgs X es n code vs n' → Atoms code
+  | .nil => .nil
+  | .cons h hs => (lowR_atoms h).append (lowArgs_atoms hs)
+end
+
+theorem Atoms.seqList {code : List St} (h : Atoms code) : flatS (seqList code) = code := by
+  rw [flatS_seqList]; exact h
+
 end VerifiedCC.Proof.Lower
