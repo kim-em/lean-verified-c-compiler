@@ -191,7 +191,8 @@ def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   `2 ^ 16` bytes, and its size and initialiser length are below `2 ^ 63`;
 * `frame`: every frame is smaller than `2 ^ 63` bytes;
 * `refs`: every symbol an instruction or terminator refers to is one of
-  the unit's;
+  the unit's; `dataRefs`: no initialiser refers to a reserved name
+  (`_GLOBAL_OFFSET_TABLE_`);
 * `imm`: no immediate is `2 ^ 63` (`Int64.minValue`, which Kraken's
   printer cannot render, `operandShape`), and no displacement that does
   not fit 32 bits is `2 ^ 63` modulo `2 ^ 64` (emission lowers it through
@@ -210,6 +211,8 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
   refs : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks,
     (∀ i ∈ lb.2.body, ∀ g ∈ instrSyms i, g ∈ unitRefs o m) ∧ ∀ g ∈ termSyms lb.2.term, g ∈ unitRefs o m
   imm : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, instrImmOk i) ∧ termImmOk lb.2.term
+  dataRefs : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
+    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames
 
 /-! ## Totality from the specification -/
 
@@ -331,5 +334,205 @@ theorem check_nil_of {p : Program x86_64} (h : CheckOk p)
   rw [sectionErrors_nil p h.sections, itemErrors_nil p h.sections h.items, hl, hs, hr,
     fileErrors_nil p h.files, locErrors_nil p h.noLoc]
   rfl
+
+/-! ## The emitted program's structural clauses -/
+
+/-- The program item of an item. -/
+def EItem.toItem : EItem → Item x86_64
+  | .dir d => .kraken d
+  | .zero n => .zero n
+  | .align k => .align k
+
+theorem EItem.lower_fst (pos : Nat) (es : List EItem) : (EItem.lower pos es).1 = es.map EItem.toItem := by
+  induction es generalizing pos with
+  | nil => rfl
+  | cons e es ih =>
+    cases e <;> simp [EItem.lower, ih, EItem.toItem]
+
+theorem emitUnit_sections (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ s ∈ (emitUnit o m alloc).asm.sections, StdSection s.name := by
+  intro s hs
+  simp only [emitUnit, List.mem_map] at hs
+  obtain ⟨⟨k, _⟩, -, rfl⟩ := hs
+  cases k <;> simp [secName, StdSection]
+
+theorem emitUnit_files (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    (emitUnit o m alloc).asm.files = [] := rfl
+theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {s : Section x86_64}
+    (hs : s ∈ (emitUnit o m alloc).asm.sections) :
+    ∃ k es, s = { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem } ∧
+      (k = .text ∧ es = (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fi f (alloc f))).flatMap
+          (fun (_, c) => EItem.ofCode c) ∨
+       k ≠ .text ∧ es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+          (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)) := by
+  simp only [emitUnit, List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hs
+  obtain ⟨_, ⟨⟨k, es⟩, ⟨hk, -⟩, rfl⟩, rfl⟩ := hs
+  refine ⟨k, es, by simp [EItem.lower_fst], ?_⟩
+  rcases hk with h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h
+  · exact .inl ⟨rfl, rfl⟩
+  · exact .inr ⟨by decide, rfl⟩
+  · exact .inr ⟨by decide, rfl⟩
+  · exact .inr ⟨by decide, rfl⟩
+
+theorem wordShape_addr (l : String) (x : Int64) :
+    LeanX86Asm.X86.wordShape 8 (.add (.label l) (.int64 x)) = some (.abs l x.toInt) := rfl
+theorem wordShape_addr_sub (l : String) (x : Int64) :
+    LeanX86Asm.X86.wordShape 8 (.sub (.label l) (.int64 x)) = some (.abs l (-x.toInt)) := rfl
+
+theorem mem_names_undef {A : List Symbol} {R : List String} {n : String} (hn : n ∈ R) :
+    n ∈ (A ++ (R.eraseDups.filter (· ∉ A.map (·.name))).map
+      (fun n => ({ name := n, binding := .global } : Symbol))).map (·.name) := by
+  by_cases h : n ∈ A.map (·.name)
+  · simp only [List.map_append, List.mem_append]; exact .inl h
+  · simp only [List.map_append, List.mem_append, List.map_map]
+    refine .inr ?_
+    simp only [List.mem_map, List.mem_filter, Function.comp_def]
+    exact ⟨n, ⟨List.mem_eraseDups.mpr hn, by simpa using h⟩, rfl⟩
+
+/-- A name a defined object's initialiser refers to is a symbol of the
+emitted program. -/
+theorem emitUnit_ref_symbol {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ m.globals) (hi : g.init = some items)
+    {s : String} {off : Int} (hs : LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList) :
+    refLabel o m s ∈ (emitUnit o m alloc).asm.symbols.map (·.name) := by
+  simp only [emitUnit]
+  apply mem_names_undef
+  simp only [List.mem_append, List.mem_flatMap, List.mem_filterMap]
+  refine .inr ⟨(g, items, globalKind g items), ⟨g, hg, by simp [hi]⟩, ?_⟩
+  exact ⟨_, hs, rfl⟩
+
+theorem localLabel_not_reserved (t s : String) : t ++ "." ++ s ∉ LeanX86Asm.Check.reservedNames := by
+  intro h
+  simp only [LeanX86Asm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
+  have := congrArg (fun x => '.' ∈ String.toList x) h
+  simp at this
+
+theorem refLabel_not_reserved {o : Opts} {m : Mx.Unit} {s : String} (hs : s ∉ LeanX86Asm.Check.reservedNames) :
+    refLabel o m s ∉ LeanX86Asm.Check.reservedNames := by
+  unfold refLabel symLabel
+  dsimp only
+  split
+  · exact localLabel_not_reserved _ _
+  · exact hs
+
+theorem sum_le_of_mem {l : List Nat} {x : Nat} (h : x ∈ l) : x ≤ l.sum := by
+  induction l with
+  | nil => cases h
+  | cons a l ih =>
+    simp only [List.mem_cons] at h
+    simp only [List.sum_cons]
+    rcases h with rfl | h
+    · exact Nat.le_add_right _ _
+    · exact Nat.le_trans (ih h) (Nat.le_add_left _ _)
+
+theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.Global}
+    {items : Array LeanCFrontend.Ast.DataItem} {k : Target.Link.SecKind}
+    (halign : ∃ j, g.align = 2 ^ j ∧ j ≤ 16) (hsize : g.size < 2 ^ 63)
+    (hlen : (items.toList.map DataItem.size).sum < 2 ^ 63)
+    (hrefs : ∀ s off, LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList →
+      refLabel o m s ∈ p.symbols.map (·.name) ∧ s ∉ LeanX86Asm.Check.reservedNames) :
+    ∀ e ∈ emitGlobal o m g items (k == .bss), ItemOk p (secName k) (EItem.toItem e) := by
+  intro e he
+  simp only [emitGlobal, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with ((rfl | rfl) | he) | he
+  · obtain ⟨j, hj, hj16⟩ := halign
+    simp only [EItem.toItem, ItemOk, hj, Nat.log2_two_pow]
+    exact hj16
+  · exact trivial
+  · cases hk : (k == .bss)
+    · rw [hk] at he
+      simp only [Bool.false_eq_true, ite_false, List.mem_map] at he
+      obtain ⟨d, hd, rfl⟩ := he
+      have hkb : secName k ≠ .bss := by
+        intro h; cases k <;> simp_all [secName]
+      cases d with
+      | zeros n =>
+        have := sum_le_of_mem (List.mem_map_of_mem (f := DataItem.size) hd)
+        simp only [DataItem.size] at this
+        exact Nat.lt_of_le_of_lt this hlen
+      | int w v => exact hkb
+      | float32 b => exact hkb
+      | float64 b => exact hkb
+      | addr s off =>
+        obtain ⟨hk1, hk2⟩ := hrefs s off hd
+        simp only [dataItem, EItem.toItem]
+        split
+        · exact ⟨hkb, _, _, wordShape_addr_sub _ _, .inr hk1, refLabel_not_reserved hk2⟩
+        · exact ⟨hkb, _, _, wordShape_addr _ _, .inr hk1, refLabel_not_reserved hk2⟩
+    · rw [hk] at he
+      simp only [ite_true, List.mem_cons, List.not_mem_nil, or_false] at he
+      subst he
+      exact hlen
+  · split at he
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+      subst he
+      exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) hsize
+    · cases he
+
+/-- Every item of the emitted program is as `CheckOk` requires, given that
+the items of the functions' code are (`text`, owed: the instruction forms
+and references of `Backend/X64/Seq.lean`'s sequences). -/
+theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} (hn : NamesOk o m)
+    (text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (alloc f),
+      ItemOk (emitUnit o m alloc).asm .text (.kraken d)) :
+    ∀ s ∈ (emitUnit o m alloc).asm.sections, ∀ it ∈ s.items, ItemOk (emitUnit o m alloc).asm s.name it := by
+  intro s hs it hit
+  obtain ⟨k, es, rfl, hk⟩ := emitUnit_mem_sections hs
+  simp only [List.map_cons, List.mem_cons] at hit
+  rcases hit with rfl | hit
+  · exact trivial
+  rcases hk with ⟨rfl, rfl⟩ | ⟨-, rfl⟩
+  · simp only [List.mem_map, List.mem_flatMap, EItem.ofCode] at hit
+    obtain ⟨e, ⟨⟨f, c⟩, hfc, he⟩, rfl⟩ := hit
+    obtain ⟨⟨f', fi⟩, hf', hfc'⟩ := hfc
+    simp only [Prod.mk.injEq] at hfc'
+    obtain ⟨rfl, rfl⟩ := hfc'
+    obtain ⟨d, hd, rfl⟩ := he
+    exact text fi _ hf' d hd
+  · simp only [List.mem_map, List.mem_flatMap, List.mem_filter, List.mem_filterMap] at hit
+    obtain ⟨e, ⟨⟨g, items, kd⟩, ⟨⟨g', hg', hgi⟩, -⟩, he⟩, rfl⟩ := hit
+    cases hi : g'.init with
+    | none => rw [hi] at hgi; cases hgi
+    | some its =>
+      rw [hi] at hgi
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hgi
+      obtain ⟨rfl, rfl, rfl⟩ := hgi
+      obtain ⟨ha, hsz, hlen⟩ := hn.align g' hg'
+      exact emitGlobal_itemOk ha hsz (hlen _ hi)
+        (fun s off hd => ⟨emitUnit_ref_symbol hg' hi hd, hn.dataRefs g' hg' _ hi s off hd⟩) e he
+
+/-- The clauses of `CheckOk` of the emitted program not yet proved from
+`NamesOk`: the items of the functions' code (instruction forms and
+references), and the label and symbol tables (validity and distinctness
+of the generated names). -/
+structure EmitResidual (o : Opts) (m : Mx.Unit) : Prop where
+  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (spillAll f),
+    ItemOk (emitUnit o m spillAll).asm .text (.kraken d)
+  labelsNodup : ((labelsOf (emitUnit o m spillAll).asm).map (·.1)).Nodup
+  labels : ∀ l ∈ (labelsOf (emitUnit o m spillAll).asm).map (·.1), LeanX86Asm.Names.validName l = true ∧
+    l ∉ LeanX86Asm.Check.reservedNames ∧
+    l ∉ (emitUnit o m spillAll).asm.sections.map (·.name.name) ++ SectionName.standardNames ∧
+    (LeanX86Asm.Names.isLocalLabel l = false →
+      ∃ s ∈ (emitUnit o m spillAll).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
+  symbolsNodup : ((emitUnit o m spillAll).asm.symbols.map (·.name)).Nodup
+  symbols : ∀ s ∈ (emitUnit o m spillAll).asm.symbols, SymbolOk (emitUnit o m spillAll).asm s
+
+theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) (hr : EmitResidual o m) :
+    CheckOk (emitUnit o m spillAll).asm where
+  sections := emitUnit_sections o m spillAll
+  files := emitUnit_files o m spillAll
+  items := emitUnit_items hn hr.text
+  labelsNodup := hr.labelsNodup
+  labels := hr.labels
+  symbolsNodup := hr.symbolsNodup
+  symbols := hr.symbols
+
+/-- **`Emit.total`**, as far as it is proved: from the checker's
+specification on emission's fragment (`CheckSpec`, requested from the asm
+library) and the clauses of `EmitResidual` (owed), emission succeeds on
+every `Mx.Ok` unit satisfying `NamesOk`. -/
+theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} (_hok : Mx.Unit.Ok m) (hn : NamesOk o m)
+    (hr : EmitResidual o m) : ∃ obj, emit o m spillAll = .ok obj :=
+  Emit.total_of_spec hspec (checkOk_emitUnit hn hr)
 
 end VerifiedCC.Proof.Emit
