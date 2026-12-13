@@ -517,7 +517,7 @@ theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_jmp_body hP hI hhp hdf hMA hb hterm.symm hbody hi).toI
+    exact (simAt_jmp_body hP hI hhp hdf hMA hb hterm.symm hbody hi.1).toI
   · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 /-! ## `br` -/

@@ -953,10 +953,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     declared objects of `symsCovered`) needs a premise relating `F` to
     `ms` in the chain's `emit_correct`; one base per section (`cover`)
     is now a premise of `LinkedFrom`, `EmitCorrectStatement` and
-    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is false as stated
-    (the environment's allocations may name read-only data, and a
-    declared non-`const` object may be defined in foreign read-only
-    data); `ShapeStep` needs Kraken's stores to be preceded by their
+    `Chain.emit_correct` (lane E6, `BasesCover`); `StoreWritable` is
+    derived (lane E6, `storeWritable_of`: `Open.Ops.alloc` allocates no
+    read-only byte, `OInv` carries `HeapRO`, and the link rejects a
+    modifiable object of ours in read-only data,
+    `Link.LinkError.readOnlyObject`; a `const` declaration is read-only
+    once lowering marks it, Integration A); `ShapeStep` needs Kraken's stores to be preceded by their
     spans' write checks. An indirect external call at widths other than
     the declaration's is undefined in C already (lane E6 corrects E5's
     note): `C.ExtDefOK` checks every declaration against the definition

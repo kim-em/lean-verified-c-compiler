@@ -465,10 +465,16 @@ def MemShape (I : Open.Image) (M : DataMem) : Prop :=
   (∀ x, I.base.guardLo ≤ x → x < I.base.stackLo → byte M x = none) ∧
     (∀ x, I.base.stackLo ≤ x → x < I.base.top → (byte M x).isSome) ∧ byte M (2 ^ 64 - 1) = none
 
-/-- The invariant of the open process's states (`MemShape`). -/
+/-- The environment's live allocations hold no read-only byte of the
+image (`Open.Ops`'s `alloc` allocates none). -/
+def HeapRO (I : Open.Image) (h : Open.Heap) : Prop :=
+  ∀ r ∈ h, ∀ x, r.1 ≤ x → x < r.2 → ¬ I.base.ReadOnlyAt x
+
+/-- The invariant of the open process's states (`MemShape`, and the
+environment's live allocations hold no read-only byte, `HeapRO`). -/
 def OInv (I : Open.Image) : Open.OState → Prop
-  | .run s _ _ => MemShape I s.data.dmem
-  | .wait s _ _ => MemShape I s.data.dmem
+  | .run s _ h => MemShape I s.data.dmem ∧ HeapRO I h
+  | .wait s _ h => MemShape I s.data.dmem ∧ HeapRO I h
   | _ => True
 
 /-- Every step of the open process keeps `OInv`: our code and the
@@ -681,7 +687,8 @@ def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linke
 theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
     (hi : MemShape E.I s₀.data.dmem) :
     Refines (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
-  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) hi (init_match E htop s₀ hi)
+  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) (show OInv E.I (Open.init s₀) from ⟨hi, fun _ hr => by cases hr⟩)
+    (init_match E htop s₀ hi)
 
 /-- The loaded machine's stack has the invariant's shape. -/
 theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
