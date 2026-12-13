@@ -66,6 +66,34 @@ theorem termEdges_of_ok {E : ECtx} (hOk : UnitsOk E) :
     rw [hb'] at hedge
     exact ⟨b', rfl, by simpa using hedge, hok.blockParams _ (block_mem hb')⟩
 
+/-- **The calls at body positions** (`call`, `callInd`: the argument
+moves, the push, the callee's entry or the boundary's call out). -/
+def CallBodySim (E : ECtx) : Prop :=
+  ∀ s ctl h a i is term stk m l b k, ((∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret) →
+    a.fn.block l = some b → b.body.drop k = i :: is → term = b.term → a.heap = h → s.data.df = false →
+    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    OInv E.I (.run s ctl h) → BodyAt E s a l k stk ctl → SimAtI E (.run s ctl h) (.run a (i :: is) term stk m)
+
+/-- **Every body position simulates** (`BodySim`): the instructions
+(`simAt_instr_bodyM`), the calls, and the terminators. -/
+theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) (hN : SlotsNodup E)
+    (hSW : StoreWritable E) (hRM : RetMapped E) (hRX : RetNotExt E) (hC : CallBodySim E) : BodySim E := by
+  intro s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
+  subst hcode hterm
+  cases hd : b.body.drop k with
+  | nil =>
+    have hkl := drop_eq_nil_len hd hk
+    subst hkl
+    cases ht : b.term with
+    | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody).toI
+    | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody).toI
+    | ret v => exact (simAt_ret_body hP hRM hRX hhp hdf hMA hb ht hbody).toI
+  | cons i is =>
+    by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
+    · exact hC s ctl h a i is _ stk m l b k hcall hb hd rfl hhp hdf hMA hi hbody
+    · refine (simAt_instr_bodyM hP hN hSW (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
+        (fun g args ret he => hcall (.inr ⟨g, args, ret, he⟩)) hhp hdf hMA hb hd rfl hbody).toI
+
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
   term : TermInv E
@@ -74,46 +102,42 @@ structure EmitHyps (E : ECtx) : Prop where
   store : StoreWritable E
   retMapped : RetMapped E
   retNotExt : RetNotExt E
-  entryCont : EntryCont E
-  call : ∀ s ctl h a f args ret is term stk m,
-    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
-    SimAtI E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
-  callInd : ∀ s ctl h a g args ret is term stk m,
-    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
-    SimAtI E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
+  callBody : CallBodySim E
+  paramsFit : ParamsFit E
   envAgree : EnvAgree E
   waitFrames : WaitFrames E
-  callIn : ∀ s ctl h stk m sp hp f args ops t',
-    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
-    E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
-    ∃ s', Plus E.src (.wait stk m sp hp) [.callIn f args ops] s' ∧ Match E t' s'
-  pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
+  entryIface : EntryIface E
+  guardBig : GuardBig E
   shape : ShapeStep E.I
 
-/-- **The `instr` field**: body positions, and `EntryCont`. -/
-theorem emitSim_instr {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
-    ∀ s ctl h a i is term stk m, (∀ f args ret, i ≠ .call f args ret) →
-    (∀ g args ret, i ≠ .callInd g args ret) →
-    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (i :: is) term stk m) →
-    SimAtI E (.run s ctl h) (.run a (i :: is) term stk m) := by
-  intro s ctl h a i is term stk m hc hci hi hm
+theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCont E :=
+  entryCont_of_body hP H.term H.paramsFit H.shape
+    (bodySim_of hP H.term H.tramp H.slots H.store H.retMapped H.retNotExt H.callBody)
+
+/-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
+or after a call. -/
+theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
+    ∀ s ctl h a code term stk m, OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a code term stk m) →
+      SimAtI E (.run s ctl h) (.run a code term stk m) := by
+  intro s ctl h a code term stk m hi hm
   obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact (simAt_instr_bodyM hP H.slots H.store hc hci hhp hdf hMA hb hcode.symm hterm hbody).toI
-  · exact H.entryCont s ctl h a _ term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
+  · exact bodySim_of hP H.term H.tramp H.slots H.store H.retMapped H.retNotExt H.callBody
+      s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
+  · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
 /-- **The obligations from the hypotheses.** -/
 theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E where
-  instr := emitSim_instr hP H
-  call := H.call
-  callInd := H.callInd
-  jmp := emitSim_jmp hP H.term fun e => H.entryCont.term _
-  br := emitSim_br' hP H.term H.tramp fun _ _ _ _ _ _ => H.entryCont.term _
-  ret := emitSim_ret hP H.retMapped H.retNotExt fun _ => H.entryCont.term _
+  instr := fun s ctl h a i is term stk m _ _ => simAt_match hP H s ctl h a _ term stk m
+  call := fun s ctl h a f args ret is term stk m => simAt_match hP H s ctl h a _ term stk m
+  callInd := fun s ctl h a g args ret is term stk m => simAt_match hP H s ctl h a _ term stk m
+  jmp := fun s ctl h a e stk m => simAt_match hP H s ctl h a _ _ stk m
+  br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
+  ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
   extRet := emitSim_extRet H.slots H.envAgree H.waitFrames
   envEnd := emitSim_envEnd H.envAgree H.waitFrames
-  callIn := H.callIn
-  pfault := H.pfault
+  callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
+  pfault := emitSim_pfault hP H.guardBig
   shape := H.shape
 
 /-- **`Emit.correct` from the hypotheses**: a placement of every link of
