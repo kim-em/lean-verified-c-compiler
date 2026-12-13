@@ -25,7 +25,7 @@ definition is checked here even when it also breaks a proof downstream.
   `Act.reserved`, `readOnly`): `store_slot_ok`, `store_retaddr_wrong`,
   `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
-* writable bytes (`writable`): `store_global_ok`, `store_extern_ok`,
+* writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
   `store_foreign_wrong` (mapped foreign bytes),
@@ -209,7 +209,7 @@ def storeAt (x : BitVec 64) (h : Flat.Heap) : Res (Regs × FMem) :=
     (.store .b8 { base := .reg (r 0) } (.imm 1))
 
 theorem store_global_ok : isWrong (storeAt 0x2013 []) = false := by decide
-theorem store_extern_ok : isWrong (storeAt 0x2020 []) = false := by decide
+theorem store_declared_ok : isWrong (storeAt 0x2020 []) = false := by decide
 theorem store_stack_ok : isWrong (storeAt 0x200 []) = false := by decide
 theorem store_rodata_wrong : isWrong (storeAt 0x2007 []) = true := by decide
 /-- Padding after a read-only object is mapped but not writable. -/

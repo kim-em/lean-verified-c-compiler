@@ -46,7 +46,7 @@ lane C*):
   stack pointer (`internal_call_base`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
 * a program store writes only bytes known to be writable (`writableB`):
-  `store_global_ok`, `store_extern_ok`, `store_stack_ok`,
+  `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
   `store_heap_over_rodata_wrong`;
 * pointer subtraction is the distance from the second operand to the
@@ -428,7 +428,7 @@ they declare (the environment's), the stack, and the environment's live
 allocations ... -/
 theorem store_global_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9013 []) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
-theorem store_extern_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9020 []) none s ∧ s ≠ .wrong :=
+theorem store_declared_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9020 []) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 theorem store_stack_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x18000 []) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩

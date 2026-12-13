@@ -1227,12 +1227,12 @@ environment's writes only, so `mx-readonly-none` is killed by
 | `mx-writable-heap-syms` | Backend/X64/Mx/Sem | writable: an allocation of the environment makes the units' symbols writable | Backend/X64/Mx/SemTests `store_heap_over_rodata_wrong` | not measured |
 | `mx-writable-no-heap` | Backend/X64/Mx/Sem | writable: the environment's live allocations are not writable | Backend/X64/Mx/SemTests `store_heap_ok` | not measured |
 | `mx-writable-no-globals` | Backend/X64/Mx/Sem | writable: the units' writable objects are not writable | Backend/X64/Mx/SemTests `store_global_ok` | not measured |
-| `mx-writable-defs-only` | Backend/X64/Mx/Sem | writable: an object the units only declare is not writable | Backend/X64/Mx/SemTests `store_extern_ok` | not measured |
+| `mx-writable-defs-only` | Backend/X64/Mx/Sem | writable: an object the units only declare is not writable | Backend/X64/Mx/SemTests `store_declared_ok` | not measured |
 | `mx-writable-readonly` | Backend/X64/Mx/Sem | writable: read-only objects are writable | Backend/X64/Mx/SemTests `store_rodata_wrong` | not measured |
 | `mx-writable-no-stack` | Backend/X64/Mx/Sem | writable: the stack is not writable | Backend/X64/Mx/SemTests `store_stack_ok` | not measured |
 | `flat-store-mapped` | IR/Cfg/Flat | FStep.instrWrong: every mapped byte that is not read-only is writable | Bridge/FlatTests `store_padding_wrong` | not measured |
 | `flat-store-heap-ignored` | IR/Cfg/Flat | FStep.instr: the activation's live allocations are not passed | Bridge/FlatTests `store_heap_ok` | not measured |
 | `flat-writable-heap-syms` | IR/Cfg/Flat | writableB: an allocation of the environment makes the units' symbols writable | Bridge/FlatTests `store_heap_over_rodata_wrong` | not measured |
 | `flat-writable-no-globals` | IR/Cfg/Flat | writableB: the units' writable objects are not writable | Bridge/FlatTests `store_global_ok` | not measured |
-| `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_extern_ok` | not measured |
+| `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_declared_ok` | not measured |
 | `flat-writable-no-stack` | IR/Cfg/Flat | writableB: the stack is not writable | Bridge/FlatTests `store_stack_ok` | not measured |

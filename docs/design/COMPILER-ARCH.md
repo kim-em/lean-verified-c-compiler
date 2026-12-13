@@ -791,7 +791,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
   layout to know the foreign writable data. And a declaration's
   `readOnly` (the frontend's `GlobalVar.readOnly`) is false for a `const
-  volatile` object, so a store to a declared `extern const volatile`
+  volatile` object, so a store to a declared (not defined) `const volatile`
   object is defined in `Mx` (undefined in the C semantics, whose
   writability is the type's); if the foreign definition is in read-only
   memory the machine faults where `Mx` is defined, which emission's
