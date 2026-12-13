@@ -318,4 +318,100 @@ theorem funcAt_exists {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
   obtain ⟨X, Y, hXY, haddr⟩ := exe_split hwf hp hlab
   exact ⟨_, un, f, p, pre, post, X, Y, hu, hf, hp, hpf, hpk, hd, hXY, haddr, rfl⟩
 
+/-! ## `Placed`, field by field -/
+
+section Fields
+
+variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked} {st : Link.Linked.Stack}
+  {F : Open.Iface}
+
+/-- The context of the link with its placement. -/
+noncomputable abbrev ctxL (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) (F : Open.Iface) : ECtx :=
+  ctxOf os ms objs L st F (placementOf L os ms)
+
+/-- `FuncAt` with the function named. -/
+theorem funcAt_of {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
+    ∃ (p : Link.Piece) (pre post X Y : List Link.SDir), p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧
+      p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (spillAll f)) ++ post ∧
+      L.exe.program = X ++ p.dirs ++ Y ∧
+      (∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k))) ∧
+      j = X.length + (1 + pre.length) := by
+  obtain ⟨un', f', p, pre, post, X, Y, hu', hf', h1, h2, h3, h4, h5, h6, h7⟩ := h
+  rw [hu] at hu'; cases hu'
+  rw [hf] at hf'; cases hf'
+  exact ⟨p, pre, post, X, Y, h1, h2, h3, h4, h5, h6, h7⟩
+
+theorem getElem?_mid {α : Type _} (X P C Q Y : List α) {m : Nat} (hm : m < C.length) :
+    (X ++ (P ++ C ++ Q) ++ Y)[X.length + P.length + m]? = C[m]? := by
+  rw [List.append_assoc X, List.getElem?_append_right (by omega), Nat.add_assoc, Nat.add_sub_cancel_left,
+    List.append_assoc, List.append_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
+    List.getElem?_append_left hm]
+
+/-- `Placed.func` from `FuncAt`. -/
+theorem placedAt_of_funcAt {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
+    PlacedAt (L.toImage st) j (sized (emitFunc (optsOf os u) fi f (spillAll f))) := by
+  obtain ⟨p, pre, post, X, Y, -, -, -, hd, hXY, -, rfl⟩ := funcAt_of h hu hf
+  intro m hm
+  show L.exe.program[_]? = _
+  rw [hXY, hd, List.cons_append]
+  have := getElem?_mid X (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre)
+    (sized (emitFunc (optsOf os u) fi f (spillAll f))) post Y hm
+  simp only [List.length_cons, List.cons_append] at this
+  rw [← this]; congr 1; omega
+
+theorem placed_body {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (k : Nat)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b) :
+    (placementOf L os ms).body u fi l k = (placementOf L os ms).entry u fi + instrOff (optsOf os u) fi f (spillAll f) l b k := by
+  simp only [placementOf, funcOf_eq hu hf, hb]
+
+theorem placed_cont {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    {i : Mx.Instr} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b)
+    (hi : b.body[k]? = some i) :
+    (placementOf L os ms).cont u fi l k = (placementOf L os ms).body u fi l k +
+      (callPre (sctxOf (optsOf os u) fi f (spillAll f)) i).length := by
+  simp only [placementOf, funcOf_eq hu hf, hb, hi, Option.map_some, Option.getD_some]
+
+theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) :
+    ∀ x, (L.toImage st).stackLo ≤ x → x < (L.toImage st).top → ¬ (L.toImage st).ReadOnlyAt x := by
+  rintro x h1 h2 ⟨r, hr, hr1, hr2⟩
+  have := hld.loaded.readOnly r hr
+  have := hld.loaded.order
+  omega
+
+theorem sym_of {s₀ : MachineState} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = ms.length) :
+    ∀ (u : Nat) (g : IR.SymRef) (A : Nat), (Emit.layout L objs st).symAddr (IR.Cfg.symOfRef u g) = some A →
+      ∃ ad, (L.toImage st).addr (symLabel (optsOf os u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A := by
+  intro u g A h
+  simp only [Emit.layout, IR.Cfg.symOfRef] at h
+  have haddr : ∀ n, (Option.bind (some n) fun n => (L.addr n).map (·.toBitVec.toNat)) = some A →
+      n = symLabel (optsOf os u) g → ∃ ad, (L.toImage st).addr (symLabel (optsOf os u) g) = some ad ∧
+        ad.toBitVec = BitVec.ofNat 64 A := by
+    intro n hn hnl
+    subst hnl
+    simp only [Option.bind_some, Option.map_eq_some_iff] at hn
+    obtain ⟨ad, had, rfl⟩ := hn
+    exact ⟨ad, by rw [Image.addr]; exact (L.addr_eq _).trans had, by simp⟩
+  cases hg : g.internal
+  · simp only [hg, Bool.false_eq_true, ite_false, Emit.symName] at h
+    exact haddr _ h (by simp [symLabel, hg])
+  · simp only [hg, ite_true, Emit.symName] at h
+    cases ho : objs[u]? with
+    | none => rw [ho] at h; simp at h
+    | some o =>
+      rw [ho] at h
+      have hu : u < ms.length := by
+        rw [← objs_length os ms objs he hl]
+        rcases Nat.lt_or_ge u objs.length with h' | h'
+        · exact h'
+        · rw [List.getElem?_eq_none h'] at ho; cases ho
+      obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u ms[u] (List.getElem?_eq_getElem hu)
+      rw [ho] at ho'; cases ho'
+      exact haddr _ h (by simp [symLabel, hg, emit_tag heo])
+
+end Fields
+
 end VerifiedCC.Proof.Emit
