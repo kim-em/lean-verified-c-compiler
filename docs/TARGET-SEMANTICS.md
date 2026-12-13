@@ -605,7 +605,9 @@ mentions and does not define has a definition (`undefinedRef`). A losing
 definition is preempted: its label is erased (`erase`), so the name
 resolves to the winner everywhere. Every definition names a label of its
 component (`defNotLabel`); the environment's return label is a label of
-a foreign `.text` piece (`envRet`). The result is a `Linked` program: the
+a foreign `.text` piece (`envRet`); every foreign function one of our
+units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
+is otherwise no external of the image, and a call of it gets stuck). The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
@@ -617,7 +619,11 @@ pieces do not overlap and come in section order (`.text`, `.rodata`,
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
 pieces opaque (`notOpaque`); externals take at most six integer
-arguments.
+arguments; no directive uses a relocation modifier (`modifier`: a
+`sym@MOD` such as `call helper@PLT` or a `counter@tpoff` word; PR 10's
+third review). Kraken's `usedLabels` omits modified symbols, so
+`Loaded.labels` does not catch them, and since `Linked.exe` resolves no
+modifier Kraken would use its unresolved-symbol fallback.
 
 **The executable** (`Linked.exe`): the pieces' directives in address
 order, gaps `blank`, starting at the first piece. It runs past the code

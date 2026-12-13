@@ -29,7 +29,7 @@ Proved:
 * `Expr.flat_eq_flatVal`: lane C's flat evaluation `Expr.feval`, where
   defined, is `flatVal` (`Proof/Select/Flat.lean`).
 * `selInstr_flat`: for every instruction but a call, a flat step
-  `Cfg.FAct.instr FL R (readOnly P FL) m i = some (temps, m')` is matched
+  `Cfg.FAct.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')` is matched
   by its tile, run in a related activation (`ActRel`), to the same memory
   with registers holding `temps` (`Proof/Select/Tiles.lean`); `ptrDiff`
   for scales `0 < scale < 2 ^ 63` (`ScaleOk`).
@@ -51,7 +51,7 @@ Proved:
   (`Sim.lean`), calls and entering a function (`Calls.lean`, with the
   entry block's zeroing and parameter stores against `Cfg.bindParams` in
   `Entry.lean`), terminators (`Terms.lean`), the environment
-  (`Correct.lean`, `Env.lean`), symbols (`Syms.lean`: `readOnly`,
+  (`Correct.lean`, `Env.lean`), symbols (`Syms.lean`: `readOnly`, `writable`, `findByAddr`,
   `findDef`, `symAt` of the selected units).
 
 What `Select.correct` assumes beyond `Cfg.Ok` (`ShapeExtra.funcs`,

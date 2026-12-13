@@ -25,8 +25,20 @@ definition is checked here even when it also breaks a proof downstream.
   `Act.reserved`, `readOnly`): `store_slot_ok`, `store_retaddr_wrong`,
   `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
+* writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
+  `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
+  `store_padding_wrong` (padding after a read-only object),
+  `store_foreign_wrong` (mapped foreign bytes),
+  `store_heap_over_rodata_wrong` (an allocation of the environment does
+  not make the units' symbols writable);
 * the boundary (`Step`): `inc_trace` (a call in, the body, the return
-  out), `callIn_wrong_width_envBad`, `env_write_retaddr_envBad`,
+  out; the environment calls `inc` at its address), `callIn_wrong_width_envBad`,
+  `callIn_unknown_envBad`, `callIn_object_addr_envBad` and
+  `callIn_unknown_impossible` (a call in at an address where no function
+  is defined is a violation after permitted operations),
+  `envStep_output`, `envStep_alloc_heap`, `envStep_retaddr_envBad`,
+  `envStep_needs_pending` (operations during a pending external call),
+  `env_write_retaddr_envBad`, `env_write_readonly_envBad`,
   `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
   allocation covers mapped bytes, and the environment may not map a
   function's address), `env_alloc_mapped_ok`, `env_scribble_alloc_kept`
@@ -168,6 +180,47 @@ theorem load_unmapped_wrong :
 theorem store_readonly_wrong :
     isWrong (run (regs2 0 0) (.store .b8 { base := .sym { name := "k" }, disp := 7 } (.imm 0))) = true := by decide
 
+/-! ### Writable bytes
+
+A unit with the read-only `k` (8 bytes at `0x2000`), the writable `w` (4
+bytes at `0x2010`) and the declared external `y` (4 bytes at `0x2020`),
+over a memory that also maps the padding `[0x2008, 0x2010)` after `k`
+and foreign bytes `[0x5000, 0x5010)`. A program store may write only the
+stack, the units' objects that are not read-only, and the environment's
+live allocations outside the units' symbols (`writable`). -/
+
+def wG : Lc.Global := { name := { name := "w" }, size := 4, align := 4, readOnly := false, init := some #[] }
+def yG : Lc.Global := { name := { name := "y" }, size := 4, align := 4, readOnly := false, init := none }
+
+def UW : Unit := { target := "x86_64-linux", globals := [kG, wG, yG], decls := [], funcs := [incF] }
+
+def FLW : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "k"⟩ then some 0x2000 else if s = ⟨none, "w"⟩ then some 0x2010
+      else if s = ⟨none, "y"⟩ then some 0x2020 else none,
+    frame := fun _ => none, stackLo := 0x100, top := 0x400 }
+
+def memW : FMem := fun x =>
+  if (0x100 ≤ x ∧ x < 0x400) ∨ (0x2000 ≤ x ∧ x < 0x2030) ∨ (0x5000 ≤ x ∧ x < 0x5010) then some 0 else none
+
+/-- A store of one byte at the address in `r 0`, by an activation with
+live allocations `h`. -/
+def storeAt (x : BitVec 64) (h : Flat.Heap) : Res (Regs × FMem) :=
+  exec [UW] FLW (fun _ => false) { act0 (regs2 x 0) with heap := h } memW
+    (.store .b8 { base := .reg (r 0) } (.imm 1))
+
+theorem store_global_ok : isWrong (storeAt 0x2013 []) = false := by decide
+theorem store_declared_ok : isWrong (storeAt 0x2020 []) = false := by decide
+theorem store_stack_ok : isWrong (storeAt 0x200 []) = false := by decide
+theorem store_rodata_wrong : isWrong (storeAt 0x2007 []) = true := by decide
+/-- Padding after a read-only object is mapped but not writable. -/
+theorem store_padding_wrong : isWrong (storeAt 0x2008 []) = true := by decide
+/-- Foreign mapped bytes are not known to be writable ... -/
+theorem store_foreign_wrong : isWrong (storeAt 0x5000 []) = true := by decide
+/-- ... unless they are a live allocation of the environment ... -/
+theorem store_heap_ok : isWrong (storeAt 0x5000 [(0x5000, 0x5010)]) = false := by decide
+/-- ... which makes no symbol of the units writable. -/
+theorem store_heap_over_rodata_wrong : isWrong (storeAt 0x2000 [(0x2000, 0x2010)]) = true := by decide
+
 theorem load_le :
     regAfter (regs2 0 0) (.mov .b16 (r 1) (.mem { base := .sym { name := "k" }, disp := 1 })) (r 1) = some 0x1211 := by
   decide
@@ -185,10 +238,10 @@ theorem scr {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo s
 def ρin : Regs := fun x => if x = r 0 then 5 else 0
 
 /-- The environment calls `inc(5)`; it returns 6. -/
-theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn "inc" [.mk 32 5] [], .retOut (some (.mk 32 6))]
+theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6))]
     (.wait [] m' 0x400 []) := by
   refine ⟨mem0, ?_⟩
-  have h1 : L.step (init FL mem0) (some (.callIn "inc" [.mk 32 5] []))
+  have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] []))
       (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) := by
     exact Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
       ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
@@ -204,8 +257,35 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn "inc" [.mk 32 5] [], 
 
 /-- A call in with a 64-bit argument for the 32-bit parameter breaks
 the contract. -/
-theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn "inc" [.mk 64 5] [])) .envWrong :=
+theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong :=
   Step.envBad (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+/-- A call in at an address where no unit defines a function is a contract violation, after
+permitted operations; with operations that are neither permitted nor
+rejected (a read of `k`'s first byte, which holds `0x10`, not private to
+the environment, seeing 0) the response is impossible: no violation (as
+`Cfg.EnvWrong`). -/
+theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn 0x3000 [] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+theorem callIn_unknown_impossible :
+    ¬ L.step (init FL mem0) (some (.callIn 0x3000 [] [.read 0x2000 0])) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    have hk : (⟨none, "k"⟩, 8) ∈ symsOf [U] := by simp [symsOf, U, kG, Cfg.symOfRef]
+    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
+      fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
+        by omega⟩)).trans (by simp [mem0])
+    obtain ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [stkReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
 
 /-- The state during an external call of `inc`'s activation, at its
 stack pointer `0x3E8`. -/
@@ -222,12 +302,44 @@ operations halts. -/
 theorem exit_write_retaddr_envBad : L.step pendSt (some (.exit 0 [.write 0x3F8 0])) .envWrong :=
   Step.envBad ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩
 
+/-- The environment writing the read-only `k` breaks the contract (a
+program store there is undefined, `store_readonly_wrong`). -/
+theorem env_write_readonly_envBad : L.step (init FL mem0) (some (.exit 0 [.write 0x2000 0])) .envWrong :=
+  Step.envBad ⟨mem0, scr, .writeBad (Or.inr (Or.inl (by decide)))⟩
+
 theorem exit_halts : L.step pendSt (some (.exit 0 [])) .halted :=
   Step.exit ⟨mem0, mem0, scr, .nil, scr⟩
 
 /-- Output and input do not touch memory. -/
 theorem exit_output_halts : L.step pendSt (some (.exit 0 [.output 1 65, .input 0 10])) .halted :=
   Step.exit ⟨mem0, mem0, scr, .output (.input .nil), scr⟩
+
+/-- During an external call the environment may make operations and keep
+control (`envStep`): the call stays pending, with the allocations the
+operations record ... -/
+theorem envStep_output : L.step pendSt (some (.envStep [.output 1 65])) pendSt :=
+  Step.envStep ⟨mem0, mem0, scr, .output .nil, scr⟩
+
+theorem envStep_alloc_heap :
+    L.step pendSt (some (.envStep [.alloc 0x2000 8]))
+      (.wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] mem0 0x3E8 [(0x2000, 0x2008)]) :=
+  Step.envStep ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
+
+/-- ... an impermissible operation there breaks the contract ... -/
+theorem envStep_retaddr_envBad : L.step pendSt (some (.envStep [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨_, _, _, _, _, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- ... and without a pending external call there is no `envStep` (as
+there is no `extRet`). -/
+theorem envStep_needs_pending (s : State) : ¬ L.step (init FL mem0) (some (.envStep [])) s := by
+  intro h
+  cases h with
+  | envBad hw => obtain ⟨_, _, _, _, _, h, _⟩ := hw; cases h
+
+/-- The environment calls by address: at the address of the object `k`
+no function is defined, a contract violation. -/
+theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 [] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
 
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :

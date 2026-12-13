@@ -1,0 +1,228 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Bridge.Heap
+
+/-!
+# The memory bridge: the backward simulation
+
+The relation of the backward simulation (`Sem.BSim`) from the flat
+semantics (`Cfg.flatLTS`) to the block semantics (`Cfg.lts`): a flat
+state is related to a source state if the source silently reaches
+undefined behaviour or a contract violation (after which the target is
+unconstrained), if it is the fault state (a fault is permitted after any
+trace the source produces), or if the invariant `Inv` holds. The index
+is unused: every flat step is matched by at least one source step.
+
+This file proves the simulation's obligations about final, undefined,
+contract-violating and stuck states, and reduces `Bridge.correct` to the
+obligation for steps from states satisfying `Inv` (`StepSim`).
+
+Owner: lane C.
+-/
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
+
+/-- The simulation relation. -/
+def Rel (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) (_ : Nat) (t : FState)
+    (s : Cfg.State) : Prop :=
+  SilentBad (Cfg.lts gs E) s ∨ t = .fault ∨ ∃ ta, Inv gs E FL m₀ ta t s
+
+/-- What a flat step from related states must be matched by. -/
+def StepGoal (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) (s : Cfg.State)
+    (l : Option Event) (t' : FState) : Prop :=
+  SilentBad (Cfg.lts gs E) s ∨ ∃ s', Rel gs E FL m₀ 0 t' s' ∧ Plus (Cfg.lts gs E) s l.toList s'
+
+/-- **The step obligation**: every flat step from a state satisfying the
+invariant is matched. -/
+def StepSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : Prop :=
+  ∀ ta t s l t', Inv gs E FL m₀ ta t s → FStep gs FL t l t' → StepGoal gs E FL m₀ s l t'
+
+/-! ### Final, bad and stuck states -/
+
+theorem stackRel_nil {ta : TA} {m : Mem} {stk : List Cfg.Frame} (h : StackRel FL ta m stk []) : stk = [] := by
+  cases h; rfl
+
+theorem rel_final {ta : TA} {t : FState} {s : Cfg.State} (h : StateRel gs FL ta t s) (hf : (flatLTS gs FL).final t) :
+    ∃ s', Star (Cfg.lts gs E) s [] s' ∧ (Cfg.lts gs E).final s' := by
+  cases t with
+  | wait stk f sp h =>
+    cases s with
+    | wait stk' m =>
+      cases stk with
+      | nil =>
+        obtain ⟨-, -, hs, -⟩ := h
+        cases stackRel_nil hs
+        exact ⟨_, .refl _, trivial⟩
+      | cons => exact hf.elim
+    | _ => exact h.elim
+  | halted =>
+    cases s with
+    | halted => exact ⟨_, .refl _, trivial⟩
+    | _ => exact h.elim
+  | _ => exact hf.elim
+
+/-- Related states are not the flat machine's bad or fault states. -/
+theorem rel_good {ta : TA} {t : FState} {s : Cfg.State} (h : StateRel gs FL ta t s) :
+    t ≠ .wrong ∧ t ≠ .envWrong ∧ t ≠ .fault := by
+  cases t <;> cases s <;> first | exact h.elim | exact ⟨nofun, nofun, nofun⟩
+
+theorem scribble_refl (Pv : Nat → Prop) (lo sp : Nat) (m : FMem) : Scribble Pv lo sp m m :=
+  fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
+
+theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvResp gs FL stk sp m h [] m :=
+  ⟨m, m, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
+
+theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+
+/-- A running flat state always has a step. -/
+theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem) :
+    ∃ l t', FStep gs FL (.run a body term stk f) l t' := by
+  match body with
+  | .alloc _ :: _ => exact ⟨_, _, .alloc⟩
+  | .free _ :: _ => exact ⟨_, _, .free⟩
+  | .op (.call dst g sig args) :: rest =>
+    by_cases h : ∃ l s, FCallStep gs FL a dst g sig args rest term stk f l s
+    · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
+    · exact ⟨_, _, .callWrong h⟩
+  | .op i :: rest =>
+    by_cases hc : ∃ dst g sig args, i = .call dst g sig args
+    · obtain ⟨dst, g, sig, args, rfl⟩ := hc
+      by_cases h : ∃ l s, FCallStep gs FL a dst g sig args rest term stk f l s
+      · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
+      · exact ⟨_, _, .callWrong h⟩
+    · have hc' : ∀ dst g sig args, i ≠ .call dst g sig args := fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩
+      cases h : a.instr FL (runReserved a stk) (readOnlyB gs FL) f i with
+      | none => exact ⟨_, _, .instrWrong hc' h⟩
+      | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
+  | [] =>
+    match term with
+    | .jump e =>
+      cases h : a.edge FL e with
+      | none => exact ⟨_, _, .jumpWrong h⟩
+      | some r => obtain ⟨a', blk⟩ := r; exact ⟨_, _, .jump h⟩
+    | .branch c t e =>
+      cases hc : a.eval FL c with
+      | none => exact ⟨_, _, .branchWrong (.inl hc)⟩
+      | some v =>
+        cases h : a.edge FL (if v ≠ 0 then t else e) with
+        | none => exact ⟨_, _, .branchWrong (.inr ⟨v, hc, h⟩)⟩
+        | some r => obtain ⟨a', blk⟩ := r; exact ⟨_, _, .branch hc h⟩
+    | .ret v =>
+      by_cases hr : ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
+          (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
+            (setDst c.temps dst r).isSome
+      · obtain ⟨r, h1, h2, h3⟩ := hr
+        match stk with
+        | .internal c dst rest term' :: stk' =>
+          obtain ⟨temps, ht⟩ := Option.isSome_iff_exists.1 (h3 c dst rest term' stk' rfl)
+          exact ⟨_, _, .retInternal h1 h2 (frameMem_refl _ _ _) ht⟩
+        | [] => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _)⟩
+        | .pending .. :: _ => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _)⟩
+      · by_cases hm : ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk',
+            stk = .internal c dst rest term :: stk' → (setDst c.temps dst (some ⟨t, x⟩)).isSome
+        · obtain ⟨t, x, rfl, h1, h3⟩ := hm
+          match stk with
+          | .internal c dst rest term' :: stk' =>
+            obtain ⟨temps, ht⟩ := Option.isSome_iff_exists.1 (h3 c dst rest term' stk' rfl)
+            exact ⟨_, _, .retInternalMissing h1 (frameMem_refl _ _ _) ht⟩
+          | [] => exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
+          | .pending .. :: _ =>
+            exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
+        · exact ⟨_, _, .retWrong hr hm⟩
+
+/-! ### The simulation -/
+
+/-- The backward simulation, given the step obligation. -/
+def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) where
+  R := Rel gs E FL m₀
+  final := by
+    rintro i t s (hb | rfl | ⟨ta, hI⟩) hf
+    · exact .inl hb
+    · exact absurd hf id
+    · exact .inr (rel_final hI.rel hf)
+  ub := by
+    rintro i t s (hb | rfl | ⟨ta, hI⟩) hu
+    · exact hb
+    · exact absurd hu id
+    · have := (rel_good hI.rel).1
+      cases t <;> first | exact absurd rfl this | exact hu.elim
+  envBad := by
+    rintro i t s (hb | rfl | ⟨ta, hI⟩) hu
+    · exact hb
+    · exact absurd hu id
+    · have := (rel_good hI.rel).2.1
+      cases t <;> first | exact absurd rfl this | exact hu.elim
+  progress := by
+    rintro i t s (hb | rfl | ⟨ta, hI⟩) hnf
+    · exact .inl hb
+    · exact .inr (.inr (.inl trivial))
+    · refine .inr (.inr (.inr ?_))
+      have hg := rel_good hI.rel
+      cases t with
+      | run a body term stk f => exact run_progress a body term stk f
+      | wait stk f sp h => exact ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩
+      | halted => exact absurd trivial hnf
+      | fault => exact absurd rfl hg.2.2
+      | wrong => exact absurd rfl hg.1
+      | envWrong => exact absurd rfl hg.2.1
+  step := by
+    rintro i t s l t' (hb | rfl | ⟨ta, hI⟩) hst
+    · exact .inl hb
+    · cases hst
+    · rcases hstep ta t s l t' hI hst with hb | ⟨s', hr, hp⟩
+      · exact .inl hb
+      · exact .inr ⟨0, s', hr, .inl hp⟩
+
+/-- The flat semantics refines the block semantics from states satisfying
+the invariant, given the step obligation. -/
+theorem refines_of_inv (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State}
+    (h : Inv gs E FL m₀ ta t s) : Refines (flatLTS gs FL) t (Cfg.lts gs E) s :=
+  (sim hstep).refines (i := 0) (.inr (.inr ⟨ta, h⟩))
+
+/-! ### The startup states -/
+
+theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf gs) gs FL ta m₀ f₀) :
+    Inv gs E FL m₀ ta (flatInit FL f₀) (.wait [] m₀) where
+  reach := ⟨[], .refl _⟩
+  rel := init_rel h
+  geo := ⟨Nat.le_refl _, trivial⟩
+  own b blk x hb hal hta := by
+    have h1 := h.stack b blk x hb hal hta
+    have := hwf.stackLo.1
+    unfold OutStack
+    omega
+  fn := h.funcs
+  code := trivial
+  mapped := h.stackMapped
+  heap :=
+    ⟨fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb), fun b blk x hb _ _ _ hta i hi => by
+      obtain ⟨s, hs, hsz⟩ := h.symSize b blk hb
+      have hx := (h.sym s b hs).2
+      rw [hta] at hx
+      exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩⟩
+
+/-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
+semantics refines the block semantics from related startup states, for
+units the bridge applies to (`ProgOk`), whose function symbols are
+distinct (`FuncSymsUnique`) and whose
+allocations are fresh (`FreshAllocs'`). -/
+def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
+  ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
+    ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
+    Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀)
+
+/-- `Bridge.correct` from the step obligation. -/
+theorem correct_of_stepSim
+    (hstep : ∀ FL m₀, FL.WF gs → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
+      StepSim gs E FL m₀) :
+    Correct gs E := by
+  intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hok hnames hfresh
+  exact refines_of_inv (hstep FL m₀ hwf hok hnames hfresh) (init_inv hwf hinit)
+
+end VerifiedCC.Bridge

@@ -178,14 +178,6 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
 
 /-! ### The initial states -/
 
-/-- The block of each symbol: its index among the units' symbols (the
-blocks `Cfg.resolve` names). -/
-def genvOf (gs : List Cfg.Unit) (s : C.Sym) : Option BlockId :=
-  if s ∈ Cfg.syms gs then some ((Cfg.syms gs).idxOf s) else none
-
-theorem resolve_eq_genvOf (gs : List Cfg.Unit) (u : Nat) (r : SymRef) :
-    Cfg.resolve gs u r = genvOf gs (Cfg.symOfRef u r) := rfl
-
 /-- The startup states are related. -/
 theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {f₀ : FMem}
     (h : InitInv (genvOf gs) gs FL ta m₀ f₀) : StateRel gs FL ta (flatInit FL f₀) (.wait [] m₀) := by
@@ -201,20 +193,13 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
 /-! ### The statement -/
 
 /-- Function names are unique across the units (the flat machine finds
-the function the environment calls in by name). -/
+the function the environment calls in by name). It follows from
+`FuncSymsUnique` and the gap `CallInNamesUnambiguous` (`Bridge/Main.lean`). -/
 def FuncNamesUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => p.2.name.name).Nodup
 
-/-- An `alloc` never names a slot whose current instance is live, in any
-execution from `m₀` (the flat machine has one address per slot). -/
-def FreshAllocs (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr ss body term a stk m, Sem.Star (Cfg.lts gs E) (.wait [] m₀) tr
-    (.run (.alloc ss :: body) term a stk m) → ∀ s ∈ ss, a.instances [s] = []
-
-/-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
-semantics refines the block semantics from related startup states. -/
-def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
-  ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
-    FuncNamesUnique gs → FreshAllocs gs E m₀ →
-    Sem.Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀)
+/-- The units' function symbols are distinct (`symOfRef`: static
+functions of different units with one name are distinct symbols). This
+follows from `C.Linked.WF` and each unit's distinctness. -/
+def FuncSymsUnique (gs : List Cfg.Unit) : Prop := ((funcsOf gs).map fun p => symOfRef p.1 p.2.name).Nodup
 
 end VerifiedCC.Bridge

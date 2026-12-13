@@ -211,7 +211,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     {fstk : List Cfg.FFrame} (hB : Bnd gs FL a code term stk m fa (.op i :: b) fterm fstk)
     (hi : ∀ dst f sig args, i ≠ .call dst f sig args) :
     ItemOK gs FL a code term stk m fa (.op i :: b) fterm fstk := by
-  cases hfi : fa.instr FL (Cfg.runReserved fa fstk) (Cfg.readOnlyB gs FL) m i with
+  cases hfi : fa.instr FL (Cfg.runReserved fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
@@ -220,8 +220,8 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
-  have hfi' : fa.instr FL (rsv a stk) (readOnly (gs.map select) FL) m i = some (temps, m') := by
-    rw [rsv_eq hB.act hB.srel, readOnly_select]; exact hfi
+  have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (gs.map select) FL a.heap x) m i = some (temps, m') := by
+    rw [rsv_eq hB.act hB.srel, writable_select, hB.act.heap]; exact hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (scaleOk_of hx.1) hfi'
   have hne := selInstr_ne_nil i
   have hsplit := List.dropLast_concat_getLast hne

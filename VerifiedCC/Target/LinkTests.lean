@@ -260,6 +260,14 @@ def libcNoHelper : Component :=
 theorem undefined_ref : errors (link [unitA, libcNoHelper] envRetL) = [.undefinedRef 0 "helper"] := by
   decide +kernel
 
+/-- A foreign function our unit calls, whose definition gives no ABI
+arity, would be no external of the image: the call would get stuck, so
+the components do not link (PR 10's fourth review). -/
+def libcNoArity : Component := { libc with defs := [{ name := "helper", size := 8 }, { name := envRetL }] }
+
+theorem no_arity_rejected : errors (link [unitA, libcNoArity] envRetL) = [.noArity "helper"] := by
+  decide +kernel
+
 theorem pieces_overlap : errors (link [unitA, { libc with pieces := [opaquePiece .text 0x401008 16 [("helper", 0), (envRetL, 8)]] }] envRetL) =
     [.layout 0x401008] := by
   decide +kernel
@@ -331,6 +339,28 @@ def helperRet : Piece where
 def libcInstr : Component := { libc with pieces := [helperRet] }
 
 theorem foreign_instr : errors (link [unitA, libcInstr] envRetL) = [.notOpaque 0x401010] := by
+  decide +kernel
+
+/-! ### Relocation modifiers (PR 10's third review) -/
+
+/-- `call helper@PLT`, as Kraken's parser elaborates it. -/
+def callPltI : Instr :=
+  .regular .W64 .W64 (.call (.rel (.sub (.sym .plt "helper") .after_current_instruction)) false) false
+
+/-- The fixture's unit with its `call helper` replaced by `call helper@PLT`. -/
+def unitPlt : Component := { unitA with pieces := unitA.pieces.map fun p =>
+  { p with dirs := p.dirs.map fun d => if d.directive == .instr callI then ⟨.instr callPltI, 5⟩ else d } }
+
+/-- **A relocation modifier does not link**: `helper` is defined, but
+`call helper@PLT` needs a PLT, which milestone 3 does not have, so
+`Linked.exe` would leave it unresolved. -/
+theorem plt_call_rejected : errors (link [unitPlt, libc] envRetL) = [.modifier 0x401000 .plt "helper"] := by
+  decide +kernel
+
+/-- A `.data` word holding `counter@tpoff` is rejected too. -/
+theorem tpoff_word_rejected : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .data, base := 0x403100, dirs := [⟨.word 8 (.sym .tpoff "counter"), 8⟩] }] },
+    libc] envRetL) = [.modifier 0x403100 .tpoff "counter"] := by
   decide +kernel
 
 /-- A `.bss` piece ending above `2 ^ 47`, outside the canonical lower half. -/

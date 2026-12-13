@@ -193,6 +193,14 @@ the target of its simulation).
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: `C.progress1`, that an `InSlice1`
   program's C execution is never stuck, for the no-stuck theorem.
+  *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed1` and
+  `Scoped1` (`Proof/Progress/Scope.lean`) of each unit, not `InSlice1`:
+  neither `InSlice1` nor `Typed1` requires a local to be used inside a
+  block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
+  binding of `x`), and `Typed1` admits an integer conversion kind between
+  identical pointer types (stuck: `Conv.int` is for integers). The
+  frontend emits neither (`ScopeTests`), so `Scoped1` is to follow from
+  the frontend's `WellTyped`, as `Typed1` is.
 * **Totality.** `Lower.total` *(to prove)*: `Accepted p → ∃ q, lower p =
   .ok q ∧ Lc.Ok q`. Until the frontend's `WellTyped` exists
   (lean-c-frontend milestones 5 and 6), lane A proves it from a decidable
@@ -270,6 +278,22 @@ the target of its simulation).
   (`catchup`, `retnorm`); the index is 1 at a bare jump and 0 otherwise,
   bounding the one `Cfg` step with no `Lc` step (a jump in front of an
   `if` arm or after an `exit`'s `free`). No fuel.
+  Every `Cfg` step from a related state reaches a related state (where
+  `Lc` goes wrong first, the step goes wrong or the environment breaks
+  its contract, related to themselves), so every reachable state is
+  related (`Linearise.reach`).
+* **Facts for the later passes** (proved). `Linearise.ok : Lc.Ok q →
+  Cfg.Ok (linearise q)` (`Proof/Linearise/Corresp.lean`).
+  `Linearise.freshAllocs : (∀ U ∈ us, Lc.Ok U) → ∀ E m₀,
+  Bridge.FreshAllocs' (us.map linearise) E m₀`
+  (`Proof/Linearise/Fresh.lean`): an `alloc ss` of the linearised code
+  allocates distinct slots, none with a live instance. From `reach`, an
+  `alloc ss` is a scope of the body under the related enclosing scopes,
+  its slots none of theirs nor a parameter (`StmtOK`), and the live
+  instances are those of the enclosing scopes and the parameters (`KI`);
+  and in every reachable state distinct slots have distinct instances,
+  all below the memory's next block (`SV`, a property of the block
+  semantics alone).
 * **Totality.** `Linearise.ok_of_pre` (proved): `Linearise.Pre q → Cfg.Ok
   (linearise q)`, and with lane A's `pre_of_ok`, `Lc.Ok q → Cfg.Ok
   (linearise q)`; `Cfg.check` decides `Cfg.Ok` (`check_iff`).
@@ -290,7 +314,23 @@ the target of its simulation).
   canonical bytes outside the stack and the 16 bytes below it, outside
   every symbol's extent and outside the environment's live allocations,
   which every state records, `FAct.heap` and the heap of a wait state,
-  `Flat.heapAfter`); its output and input do not touch memory. A `ret
+  `Flat.heapAfter`); its output and input do not touch memory. It calls
+  a function at its address (`C.Event.callIn fa`: `Cfg.findByAddr`, the
+  function whose symbol `FL.symAddr` puts at `fa`, as `Cfg.CallInTarget`
+  is the function block revealed at `fa`), and during a pending
+  external call it may make operations and keep control
+  (`FStep.envStep`, as `Cfg.Step.envStep`) or compute silently for ever
+  (`FStep.envIdle`, whatever the contract's `diverge`: a forbidden
+  divergence is the block side's `Cfg.Step.envIdleBad`). A program store
+  writes only bytes known to be writable (`Cfg.writableB`): the stack,
+  the extent of an object the units define or declare that is not
+  read-only, and the environment's live allocations outside the units'
+  symbols; a store to any other byte (foreign read-only data, padding
+  inside the units' read-only data, code) is `wrong`, as the machine may
+  fault there. The block side agrees (a store needs a live writable
+  block); the bridge has to show a defined block store's bytes
+  `writableB` (slots in the stack, symbols' objects, the environment's
+  allocations in the flat heap, `HeapInv`). A `ret
   none` of a non-`void` function returns any bits of the type (the
   source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract
@@ -316,10 +356,24 @@ the target of its simulation).
   offsets instead of objects carved by `scope`; several units and linked
   globals; `exit`, `abort` and the environment's silent step; ABI-width
   event values.
-* **Statement.** `Bridge.correct` *(to prove)*: for every `FL` with
-  `FL.WF gs` and initial memories with `Bridge.InitRel gs FL m₀ f₀`,
+* **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
+  every `FL` with `FL.WF gs` and initial memories with
+  `Bridge.InitRel gs FL m₀ f₀`, for units with `ProgOk gs`,
+  `FuncSymsUnique gs` and `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
-  (.wait [] m₀)`. And `Bridge.init` *(to prove)*: a loaded linked image
+  (.wait [] m₀)`. `Bridge.correct` (`Bridge/Main.lean`) proves it given
+  the open semantic gaps (`EnvAllocOwnedBad`, `IdleAllowed`,
+  `CallInNamesUnambiguous`); `FreshAllocs'` holds of linearised units
+  (`Linearise.freshAllocs`) and is discharged at composition. Its
+  invariant records the environment's live allocations in the flat
+  heap and keeps every other live object in the stack or a symbol's
+  extent (`HeapInv`), so no live object is private to the environment
+  and its unlisted changes (`Flat.Scribble`) keep the memory relation.
+  `Bridge.init` (`Bridge/Start.lean`) proves
+  `InitRel` from a start memory (`StartMem`: its blocks are of their
+  symbols' sizes and none is the environment's allocation) and a data image
+  (`DataImage`: the loaded bytes are C's initial bytes), parametric in
+  the image. Still to do: a loaded linked image
   (`LinkLoaded L st s₀`) of the emitted units, with linking well formed
   on the source (`C.Linked.WF`), has some `m₀` with `C.InitMem
   (srcOf units) m₀` and `InitRel gs FL m₀ (flatOf s₀)` (it uses lane E's
@@ -344,7 +398,9 @@ the target of its simulation).
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
-  (including the private bytes and the record of live allocations).
+  (including the private bytes, the record of live allocations, the call
+  in by address, `Mx.findByAddr`, and `envStep`), and the same writable
+  bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
@@ -624,7 +680,7 @@ Owns `VerifiedCC/IR/Types.lean`, `IR/Expr.lean`, `IR/Instr.lean`,
 `IR/Instr/Sem.lean` (instruction rules over `C.Mem`, shared with lane B),
 `IR/Lc/Sem.lean`, `IR/Lc/SemTests.lean`; `Compile/Lower.lean`; new
 `Frontend/Bounds1.lean`, `Frontend/Typed1.lean`; new `Proof/Lower/*`,
-`C/Progress.lean` (proofs only; no change to the C definitions).
+`Proof/Progress/*` and `Proof/CStep/*` (proofs only; no change to the C definitions).
 Delivers `Lc.lts`, `Lc.Ok`, `Lower.correct`, `Lower.total`,
 `C.progress1`.
 
@@ -775,3 +831,20 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   justifies because it always writes a temporary before it reads it; then
   `Select` can drop the entry zeroing and `Select.correct` relates only
   temporaries written so far.
+* **Writable bytes and the environment's own objects** (lane D3). A
+  program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
+  bytes: the stack, the units' objects that are not read-only (also the
+  objects they only declare, writable as the declaration says), and the
+  environment's live allocations outside the units' symbols. Two gaps
+  remain. The environment's own static objects (`C.EnvStatic`, reached
+  through external objects at startup) have no place in the layout, so a
+  defined store to one would be `wrong` on the flat side: the bridge
+  excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
+  layout to know the foreign writable data. And a declaration's
+  `readOnly` (the frontend's `GlobalVar.readOnly`) is false for a `const
+  volatile` object, so a store to a declared (not defined) `const volatile`
+  object is defined in `Mx` (undefined in the C semantics, whose
+  writability is the type's); if the foreign definition is in read-only
+  memory the machine faults where `Mx` is defined, which emission's
+  simulation must rule out (by the declaration's type, once `Lc.Global`
+  records it).

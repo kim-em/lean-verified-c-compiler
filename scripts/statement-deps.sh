@@ -37,13 +37,27 @@ trap cleanup EXIT
 lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: SHA-256 self-test" >&2; exit 2; }
 
 status=0
 if [ $update -eq 1 ]; then
   # Any failure to write or remove a golden file fails the update.
   mkdir -p "$golden" || { echo "statement-deps: cannot create $golden" >&2; exit 2; }
+  [ -L "$golden" ] && { echo "statement-deps: $golden is a symlink, not the golden directory" >&2; exit 2; }
   for n in "${mt_names[@]}"; do
-    cp "$scratch/now/$n.txt" "$golden/$n.txt" || { echo "FAIL statement-deps: could not write $golden/$n.txt" >&2; status=1; }
+    # The destination is an exact file path: `cp` into a directory there
+    # would succeed by writing inside it (PR 10's third review).
+    # A symlink would be followed by `cp`, writing outside the golden
+    # directory and leaving the checked-in entry unchanged (PR 10's fourth
+    # review).
+    if [ -L "$golden/$n.txt" ]; then
+      echo "FAIL statement-deps: $golden/$n.txt is a symlink, not a golden file" >&2; status=1; continue
+    fi
+    if [ -d "$golden/$n.txt" ]; then
+      echo "FAIL statement-deps: $golden/$n.txt is a directory, not a golden file" >&2; status=1; continue
+    fi
+    cp -T -- "$scratch/now/$n.txt" "$golden/$n.txt" && [ -f "$golden/$n.txt" ] && [ ! -L "$golden/$n.txt" ] \
+      || { echo "FAIL statement-deps: could not write $golden/$n.txt" >&2; status=1; }
   done
   # Golden files of theorems no longer listed.
   for f in "$golden"/*.txt; do
@@ -90,8 +104,9 @@ MSG
 fi
 
 # --- Self-test: the check sees a changed definition, a changed type, a
-#     new dependency and a changed statement over the same constants, and
-#     ignores a changed proof and an elided body.
+#     new dependency, a changed statement over the same constants, a changed
+#     literal and a changed binder info, and ignores a changed proof and an
+#     elided body.
 st() { # description, expect (same|differs), source A, source B
   local a b
   for v in A B; do
@@ -133,6 +148,14 @@ else echo "FAIL statement-deps selftest: a statement definition's dependencies a
 st "added redundant hypothesis (same constants)" differs \
   "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
   "$base"$'\n''theorem probeThm (n : Nat) (_h : probeSem (probeCompile n)) : probeSem (probeCompile n) := Nat.succ_pos n'
+# Two literals whose 32-bit `hash Expr` collides on the pinned toolchain gave
+# identical listings before the SHA-256 fingerprints (PR 10's third review).
+st "changed Nat literal (32-bit hash collision)" differs \
+  "$base"$'\n''def probeK : Nat := 116525'$'\n''theorem probeThm : probeK = 116525 := rfl' \
+  "$base"$'\n''def probeK : Nat := 190205'$'\n''theorem probeThm : probeK = 190205 := rfl'
+st "changed binder info only" differs \
+  "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
+  "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'
 # An elided body used by a listed definition matters, so the listing refuses.
 printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem (n : Nat) : Prop := probeCompile n > 0' \
   'theorem probeThm (n : Nat) : probeSem n := Nat.succ_pos n' > "$probe"

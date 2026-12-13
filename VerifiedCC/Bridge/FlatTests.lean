@@ -26,6 +26,18 @@ lane C*):
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
   nor allocate over the stack (`env_alloc_stack_bad`); it may allocate
   over mapped memory the units do not own (`env_alloc_heap_ok`);
+* `exit` carries the environment's operations (`exit_read_reserved_bad`,
+  `exit_halts`);
+* the environment calls a function at its address: a call in at an
+  address where no unit defines a function is a violation after
+  permitted operations (`callIn_unknown_bad`, `callIn_decl_addr_bad`:
+  the address of a function the units only declare), and impossible
+  operations make it no step (`callIn_unknown_impossible`);
+* during a pending external call the environment may make operations
+  and keep control (`envStep_output`, `envStep_alloc_heap`), an
+  impermissible one breaks its contract (`envStep_read_reserved_bad`),
+  and there is no `envStep` without a pending call
+  (`envStep_needs_pending`);
 * the environment may change its private bytes without listing it
   (`env_scribble_private_ok`), but not the bytes of its live allocations
   (`env_scribble_alloc_kept`), which its operations record and end
@@ -33,6 +45,10 @@ lane C*):
 * an internal call puts the callee's frame at `frameBase` of the caller's
   stack pointer (`internal_call_base`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
+* a program store writes only bytes known to be writable (`writableB`):
+  `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
+  `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
+  `store_heap_over_rodata_wrong`;
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`).
 -/
@@ -161,7 +177,7 @@ theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => 
 /-- The environment calls `f`, which stores 42 into its slot (at frame
 base `0x20000`, slot offset 12), loads it back and returns it. -/
 theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
-    [.callIn "f" [] [], .retOut (some (.mk 32 42))] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [] [], .retOut (some (.mk 32 42))] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl (envResp_nil _ _ _ _)
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
@@ -191,7 +207,7 @@ theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
 
 /-- A call in with the stack pointer 16 bytes above the stack's bottom
 cannot hold `f`'s 32-byte frame: the probe faults. -/
-theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn "f" [] [])) .fault :=
+theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [])) .fault :=
   .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
 
@@ -233,13 +249,38 @@ theorem output_read_reserved_bad :
 
 /-- An allocation by the environment over the stack is a violation. -/
 theorem env_alloc_stack_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn "f" [] [.alloc 0x18000 16])) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0x18000 16])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, Or.inl ⟨m1, scribble_refl _ _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
 
 /-- Mapped memory the units do not own may hold an environment object. -/
 def m2 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
+
+/-- A call in at an address where no unit defines a function is a contract violation, after
+permitted operations; with operations that are neither permitted nor
+rejected (a read of `0xFFF0`, just below the stack and so not private,
+which holds 0, seeing 1) the response is impossible: no violation. -/
+theorem callIn_unknown_bad :
+    (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [])) .envWrong :=
+  .envWrong ⟨notInternal_nil, Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
+
+theorem callIn_unknown_impossible :
+    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1])) .envWrong := by
+  intro h
+  cases h with
+  | envWrong hw =>
+    have hm : ∀ m₁, Scribble (FL1.Private (symsOf [unit1]) []) FL1.stackLo FL1.top m2 m₁ → m₁ 0xFFF0 = some 0 :=
+      fun m₁ he => ((he 0xFFF0).2 (by simp [FL1]) (fun hp => hp.2.1 (by simp [FL1]))).trans (by simp [m2])
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [stackReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
 
 theorem env_alloc_heap_ok : EnvResp [unit1] FL1 [] 0x20000 m2 [] [.alloc 0x8000 16] m2 := by
   refine ⟨m2, m2, scribble_refl _ _ _ _, .alloc (fun i hi => ⟨?_, by simp [m2]; omega⟩) .nil, scribble_refl _ _ _ _⟩
@@ -250,6 +291,47 @@ theorem env_alloc_heap_ok : EnvResp [unit1] FL1 [] 0x20000 m2 [] [.alloc 0x8000 
       simpa [funcsOf, unit1, List.zipIdx] using hf
     rcases this with h | h | h <;> cases h <;>
       simp [FL1, symOfRef, fFun, gFun, hFun, fSym, gSym, hSym] at ha <;> omega
+
+/-! ### Operations during a pending external call, and calls by address -/
+
+/-- During `g`'s call of `e` the environment may make operations and
+keep control (`envStep`): the call stays pending ... -/
+def gPend : List FFrame := [.pending gAct none none "e" [] (.ret none)]
+
+theorem envStep_output :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gAct.sp []) (some (.envStep [.output 1 65])) (.wait gPend m1 gAct.sp []) :=
+  .envStep ⟨m1, m1, scribble_refl _ _ _ _, .output .nil, scribble_refl _ _ _ _⟩
+
+/-- ... with the allocations its operations record ... -/
+theorem envStep_alloc_heap :
+    (flatLTS [unit1] FL1).step (.wait gPend m2 gAct.sp []) (some (.envStep [.alloc 0x8000 16]))
+      (.wait gPend m2 gAct.sp [(0x8000, 0x8010)]) := by
+  refine .envStep ⟨m2, m2, scribble_refl _ _ _ _,
+    .alloc (fun i hi => ⟨?_, by simp [m2]; omega⟩) .nil, scribble_refl _ _ _ _⟩
+  rintro (⟨h1, -⟩ | ⟨u, g, y, a, hg, hy, -⟩ | ⟨u, f, hf, ha⟩)
+  · simp [FL1] at h1; omega
+  · rcases u with _ | u <;> simp at hg; subst hg; simp [unit1] at hy
+  · have : (u, f) = (0, fFun) ∨ (u, f) = (0, gFun) ∨ (u, f) = (0, hFun) := by
+      simpa [funcsOf, unit1, List.zipIdx] using hf
+    rcases this with h | h | h <;> cases h <;>
+      simp [FL1, symOfRef, fFun, gFun, hFun, fSym, gSym, hSym] at ha <;> omega
+
+/-- ... an impermissible operation there breaks the contract ... -/
+theorem envStep_read_reserved_bad :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gAct.sp []) (some (.envStep [.read (0x20000 - 8) 0])) .envWrong :=
+  .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _ _, .readBad (by decide)⟩⟩
+
+/-- ... and without a pending external call there is no `envStep`. -/
+theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.envStep [])) s := by
+  intro h
+  cases h with
+  | envWrong hw => obtain ⟨_, _, _, _, _, _, _, h, _⟩ := hw; cases h
+
+/-- The environment calls by address: at the address of the external `e`,
+which no unit defines, the call in is a contract violation. -/
+theorem callIn_decl_addr_bad :
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [])) .envWrong :=
+  .envWrong ⟨notInternal_nil, Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
 def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, []⟩
@@ -298,17 +380,72 @@ theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
 
 /-- The environment writing `k` breaks its contract. -/
 theorem env_write_readonly_bad :
-    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn "f" [] [.write 0x9000 1])) .envWrong :=
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, Or.inl ⟨m3, scribble_refl _ _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
 
 /-- The environment reading unmapped memory breaks its contract. -/
 theorem env_read_unmapped_bad :
-    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn "f" [] [.read 0x100 0])) .envWrong :=
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, Or.inl ⟨m3, scribble_refl _ _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+
+/-! ### Writable bytes -/
+
+/-- A unit with the read-only `k` (4 bytes at `0x9000`), the writable `w`
+(4 bytes at `0x9010`) and the declared external `y` (4 bytes at
+`0x9020`), over memory mapped from `0x8000` to the top of the stack (so
+the padding `[0x9004, 0x9010)` after `k` and the foreign bytes below
+`0x9000` are mapped too). -/
+def wGlobal : Lc.Global := { name := ⟨"w", false⟩, size := 4, align := 4, readOnly := false, init := some #[] }
+def yGlobal : Lc.Global := { name := ⟨"y", false⟩, size := 4, align := 4, readOnly := false, init := none }
+
+def unitW : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := [kGlobal, wGlobal, yGlobal]
+  decls := []
+  funcs := [gFun]
+
+def FLW : FlatLayout where
+  symAddr s := if s = ⟨none, "k"⟩ then some 0x9000 else if s = ⟨none, "w"⟩ then some 0x9010
+    else if s = ⟨none, "y"⟩ then some 0x9020 else if s = gSym then some 0x1010 else none
+  frame s := if s = gSym then some frame16 else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- `g`'s activation with the address `x` in temporary 1 and the
+environment's live allocations `h`, about to store a byte there. -/
+def wAct (x : BitVec 64) (h : Heap) : FAct := { gAct with temps := gAct.temps.set (⟨1⟩ : Temp .ptr) x, heap := h }
+
+def storeIt : Inst := .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 1) 1)
+
+def stW (x : BitVec 64) (h : Heap) : FState := .run (wAct x h) [storeIt] (.ret none) [] m3
+
+/-- A program store may write the units' writable objects, the objects
+they declare (the environment's), the stack, and the environment's live
+allocations ... -/
+theorem store_global_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9013 []) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem store_declared_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x9020 []) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem store_stack_ok : ∃ s, (flatLTS [unitW] FLW).step (stW 0x18000 []) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem store_heap_ok :
+    ∃ s, (flatLTS [unitW] FLW).step (stW 0x8000 [(0x8000, 0x8010)]) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+
+/-- ... and nothing else: not the padding after a read-only object, nor
+mapped foreign bytes, nor a symbol of the units an allocation of the
+environment covers. -/
+theorem store_padding_wrong : (flatLTS [unitW] FLW).step (stW 0x9004 []) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+theorem store_foreign_wrong : (flatLTS [unitW] FLW).step (stW 0x8000 []) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+theorem store_heap_over_rodata_wrong :
+    (flatLTS [unitW] FLW).step (stW 0x9000 [(0x9000, 0x9010)]) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11

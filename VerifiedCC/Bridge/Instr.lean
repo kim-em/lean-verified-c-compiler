@@ -125,6 +125,17 @@ theorem load_ptr_not_int {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Me
     | indet hc => exact hc rfl
     | ptrIndet => cases hv
 
+/-- The source never loads a pointer at an integer type. -/
+theorem load_int_not_ptr {w : Bits} {s : Bool} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {q : Ptr}
+    (h : Mem.Load m (Cfg.chunkOf (.int w s)) al p b off m' (.ptr q)) : False := by
+  change Mem.Load m (.int w.bytes s) al p b off m' (.ptr q) at h
+  cases h with
+  | mk _ _ hD =>
+    generalize hv : Val.ptr q = v at hD
+    cases hD with
+    | int => cases hv
+    | indet _ _ _ => split at hv <;> cases hv
+
 theorem valRel_cast {n n' : Nat} (h : n = n') {v : Val} {ws : List (BitVec 8)}
     (hv : ValRel ta m n v (ofBytes n ws)) : ValRel ta m n' v (ofBytes n' ws) := by subst h; exact hv
 
@@ -137,11 +148,11 @@ theorem load_trel {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' :
     (hv : ValRel ta m' (8 * (Cfg.chunkOf t).size) v (ofBytes (8 * (Cfg.chunkOf t).size) ws)) :
     TRel ta m' t v (ofBytes t.width ws) := by
   cases t with
-  | ptr => exact ⟨hv, fun i e => by subst e; exact (load_ptr_not_int hL).elim⟩
+  | ptr => exact ⟨hv, (fun i e => by subst e; exact (load_ptr_not_int hL).elim), fun _ _ => rfl⟩
   | int w s =>
     have hf : ∀ i, v = .int i → Sty.IntFits w s i := fun i e => by subst e; exact load_int_fits hL
     have e8 := width_eq (.int w s)
-    refine ⟨valRel_cast e8.symm hv, fun i e => ?_⟩
+    refine ⟨valRel_cast e8.symm hv, fun i e => ?_, fun q e => by subst e; exact (load_int_not_ptr hL).elim⟩
     have hfi := hf i e; subst e
     show ival s (ofBytes (Sty.int w s).width ws) = i
     rw [ofBytes_cast e8.symm hv]; exact ival_ofInt hfi
@@ -193,7 +204,7 @@ theorem ptr_of_trel {ta : TA} {m : Mem} {q : Ptr} {x : BitVec 64} (h : TRel ta m
     ∃ t, PtrTgt ta m q t ∧ x = BitVec.ofNat 64 t := h.1
 
 theorem trel_ptr {ta : TA} {m : Mem} {q : Ptr} {t : Nat} (h : PtrTgt ta m q t) :
-    TRel ta m .ptr (.ptr q) (BitVec.ofNat 64 t) := ⟨⟨t, h, rfl⟩, fun _ e => by cases e⟩
+    TRel ta m .ptr (.ptr q) (BitVec.ofNat 64 t) := ⟨⟨t, h, rfl⟩, (fun _ e => by cases e), fun _ _ => rfl⟩
 
 theorem trel_bool {ta : TA} {m : Mem} (b : Bool) :
     TRel ta m .cint (.int (if b then 1 else 0)) (boolBits b) := by
@@ -343,7 +354,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     rfl
   | @intToPtr w s x e _ v q he hq =>
     obtain ⟨xe, hxe, hre⟩ := ev e he
-    have hiv : ival s xe = v := hre.2 v rfl
+    have hiv : ival s xe = v := hre.2.1 v rfl
     have ht := hI.intToPtr_tgt hq
     have hm : m.bumpAmb.blocks = m.blocks := rfl
     have e2 : BitVec.ofInt 64 v = BitVec.ofNat 64 (BitVec.ofInt 64 v).toNat := by
@@ -367,7 +378,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
             have := congrArg BitVec.toNat h; rwa [ofNat_toNat hlt] at this)
           simp only [h0, ne_eq, decide_false, decide_not, Bool.not_false, bne_iff_ne]
           exact this
-      | int i => exact (hra.2 i rfl).elim
+      | int i => exact (hra.2.1 i rfl).elim
       | undef => simp [truth] at ht
       | mixed => simp [truth] at ht
       | void => simp [truth] at ht

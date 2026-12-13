@@ -79,6 +79,16 @@ abbrev Heap := List (Nat × Nat)
 /-- `a` lies in one of the ranges `[lo, hi)`. -/
 def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
 
+/-- `a` lies in one of the live allocations (`InRanges`, decided). -/
+def inHeap (h : Heap) (a : Nat) : Bool := h.any fun r => decide (r.1 ≤ a) && decide (a < r.2)
+
+/-- `x` lies in the `n` bytes at the address `b?`, if there is one (a
+symbol's extent). -/
+def covers (b? : Option Nat) (n x : Nat) : Bool :=
+  match b? with
+  | some b => decide (b ≤ x) && decide (x < b + n)
+  | none => false
+
 /-- Remove the first recorded allocation at `a`. -/
 def unrecord (a : Nat) : Heap → Heap
   | [] => []

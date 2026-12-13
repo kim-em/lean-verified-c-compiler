@@ -799,6 +799,8 @@ directives run past `.text`), so the fixture is not loaded; the two
 | `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
 | `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
 | `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
+| `link-r3-plt` | Link | `ConstExpr.symMods`: a `sym@MOD` is not collected, so `call helper@PLT` links (PR 10's third review; block `PR 10 review 3, linking`) | LinkTests `plt_call_rejected` |
+| `link-r3-mods-unchecked` | Link | `wfErrors`: the relocation-modifier errors are not reported | LinkTests `tpoff_word_rejected` |
 
 ### Milestone 3, C semantics
 
@@ -1070,7 +1072,7 @@ measured.
 | `mx-cond-l-unsigned` | Backend/X64/Mx/Sem | Cond.eval: `l` compares unsigned | Backend/X64/Mx/SemTests `setcc_signed` | not measured |
 | `mx-reserved-slots` | Backend/X64/Mx/Sem | Act.reserved: the slots are reserved too | Backend/X64/Mx/SemTests `store_slot_ok` | not measured |
 | `mx-reserved-none` | Backend/X64/Mx/Sem | Act.reserved: nothing is reserved (the return address is the program's) | Backend/X64/Mx/SemTests `store_retaddr_wrong` | not measured |
-| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `store_readonly_wrong` | not measured |
+| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `env_write_readonly_envBad` (since lane D3: `readOnly` guards the environment's writes; a program store needs `writable`) | not measured |
 | `mx-ofbytes-be` | Backend/X64/Mx/Sem | ofBytes: big-endian | Backend/X64/Mx/SemTests `load_le` | not measured |
 | `mx-slot-above` | Backend/X64/Mx/Sem | baseVal: a slot is at B + off instead of B - off | Backend/X64/Mx/SemTests `lea_slot` | not measured |
 | `mx-argsfit-width` | Backend/X64/Mx/Sem | argsFit: argument widths are not checked | Backend/X64/Mx/SemTests `callIn_wrong_width_envBad` | not measured |
@@ -1119,3 +1121,152 @@ and `Backend/X64/Mx/SemTests.lean`; `Proof/Select` was not measured.
 | `mx-ret-missing-zero` | Backend/X64/Mx/Sem | Step.retOutMissing: a `ret none` of a non-void function returns 0 | Backend/X64/Mx/SemTests `retOut_heap` | not measured |
 
 All 30 lane D blocks are killed by their named tests.
+
+### PR 10 review 3, C semantics
+
+The fixes of the third review of the C semantics (PR 10, round 3) have
+their own block at the very end of the list, each killed by a
+definitions-only test in `VerifiedCC/C/SemTestsR3.lean`. Six earlier
+hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
+(the contracts now see the trace, `allowed log ...`, `diverge log ...`),
+`c-r1-openinit-wf` (`openInit` is over a state and its trace),
+`c-r1-main-exit` (`CState.run` carries the trace), `c-r2-knr-entry`
+(parameters are allocated with `localKind`) and `c-r2-ext-def-type`
+(`ExtTypeOK` takes whether the definition is old-style). The `const`
+parameter test `const_param_readonly` guards the same definition as
+`c-r3-const-local`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r3-contract-log` | C/Step | ContractOK: the contracts do not see the trace before the call, so exit cannot see the handlers atexit registered | C/SemTestsR3 `exit_sees_atexit` | none |
+| `c-r3-open-log` | C/Step | openLTS: a step does not extend the trace the contracts see | C/SemTestsR3 `open_step_logs` | none |
+| `c-r3-closed-log` | C/Closed | CStep.step: a step of the closed program does not extend the trace the contracts see | C/SemTestsR3 `closed_step_logs` | none |
+| `c-r3-addr-bound` | C/Mem | Mem.addrBound: blocks may be placed anywhere below 2^64, so (long)&x may be undefined | C/SemTestsR3 `long_ptrToInt_defined` | none |
+| `c-r3-early-conflict` | C/Expr | KidsConflict: unsequenced conflicting accesses are undefined only when the node reduces, after the later calls | C/SemTestsR3 `conflict_before_calls_ub` | none |
+| `c-r3-env-step` | C/Step | Step.envStep: the environment cannot make operations while a call stays pending, so the output of a function that then diverges is lost | C/SemTestsR3 `output_then_diverge` | none |
+| `c-r3-env-step-bad` | C/Step | EnvViolation: an envStep the contract forbids is no violation | C/SemTestsR3 `envStep_contract_checked` | none |
+| `c-r3-ext-knr` | C/Step | ExtTypeOK: a call without a prototype to an old-style definition of the environment has no exceptions of 6.5.2.2p6 (f(1u) for int f(x) int x; is undefined) | C/SemTestsR3 `ext_knr_arg_exception` | none |
+| `c-r3-empty-oldstyle` | C/Program | Linked.WF.knrProto: an empty old-style definition int f() { ... } is not checked against prototypes | C/SemTestsR3 `empty_oldstyle_proto_unlinkable` | none |
+| `c-r3-incomplete-decay` | C/Expr | arrayExtent: an array of unknown length has extent 0, so a one-past designator decays | C/SemTestsR3 `one_past_incomplete_decay_ub` | none |
+| `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
+| `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
+| `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
+| `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |
+
+### Milestone 3, lane A4: Lc after the C semantics' third review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the third review of the C semantics: their open semantics carry
+the trace so far, which the contracts see (`allowed log`, `diverge log`,
+`ContractOK E log`, `EnvViolation log`), with states `State × List
+Event` as `C.openLTS`'s; the environment may make operations during an
+external call and keep control (`Step.envStep`, `Event.envStep`, a
+violation when no call is pending or the contract forbids it). The two
+`*-idle-free` blocks follow the new rule text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-envstep-free` | IR/Lc/Sem | Step.envStep: the environment may make operations during a call whatever its contract says | IR/Lc/SemTests `lc_envStep_needs_contract` | none |
+| `lc-extret-no-log` | IR/Lc/Sem | Step.extRet: the contract sees an empty trace, not the execution's | IR/Lc/SemTests `lc_contract_sees_log` | none |
+
+### PR 10 review 4, C semantics and linking
+
+The fixes of the fourth review (PR 10, round 4), and the requests of the
+bridge lanes (forbidden silent divergence, call-ins by address,
+environment allocations over the units' objects), have their own block at
+the very end of the list, each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsR4.lean` (or, for linking, `Target/LinkTests.lean`).
+Four earlier hunks follow the new text: `c-callin-shared` (`CallInTarget`
+identifies the callee by its address), `c-r1-ext-type` (the declarations
+are checked in `ExtDefOK`), `c-r1-conv-align` (a conversion from `void *`
+is not checked) and `c-r2-ext-def-type` (`ExtCallOK` also asks
+`ExtDefAgrees`); `exit_contract_no_idle` now shows that the only silent
+step during `exit` is the violation `envIdleBad`, and a few earlier tests
+take the mutated premise either way (`first | ... | trivial`) so that
+the new mutants are rejected by their own test, not before it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r4-env-ptr-init` | C/Program | EnvBytes: a foreign static initialiser holds only integer bytes, so int (*p)(void) = f; in a foreign unit gives no callable pointer | C/SemTestsR4 `foreign_fnptr_bytes` | none |
+| `c-r4-fn-ints` | C/Mem | Decode.fnInts: integer bytes read as a function pointer find objects only (as IntToPtr), so a callback the environment stored cannot be called | C/SemTestsR4 `env_callback_bytes` | none |
+| `c-r4-fn-chunk` | C/Value | chunkOf: a function pointer is accessed with the object-pointer chunk | C/SemTestsR4 `env_callback_bytes` | none |
+| `c-r4-ext-def-agree` | C/Step | ExtDefAgrees: each call picks a fresh definition, so f() and f(1) both complete | C/SemTestsR4 `ext_def_fixed` | none |
+| `c-r4-ext-def-bind` | C/Step | CallStep.external: the definition a call found is not recorded for later calls | C/SemTestsR4 `ext_call_binds` | none |
+| `c-r4-pre-log` | C/Step | CallStep.external: the precondition does not see the trace, so a second exit is defined | C/SemTestsR4 `second_call_pre_ub` | none |
+| `c-r4-mainret-pre` | C/Closed | CStep.mainRet: returning from main calls exit without checking its precondition | C/SemTestsR4 `main_ret_pre_checked` | none |
+| `c-r4-mainret-ub` | C/Closed | CStep.mainRetUB: a failed precondition of the implicit exit is not undefined | C/SemTestsR4 `main_ret_pre_ub` | none |
+| `c-r4-conflict-red` | C/Step | Step.exprStep: redexes still step in a conflicting expression | C/SemTestsR4 `conflict_only_ub` | none |
+| `c-r4-conflict-call` | C/Step | Step.call: calls are still made in a conflicting expression, so a later exit ends normally | C/SemTestsR4 `conflict_only_ub` | none |
+| `c-r4-char-alias` | C/Expr | Touch.Same: a byte access to a scalar is another object, so (x = 1) + (*(unsigned char *)&x = 2) is defined | C/SemTestsR4 `char_alias_conflicts` | none |
+| `c-r4-char-alias-span` | C/Expr | Touch.Same: any two accesses to one block are to one scalar, so distinct array elements conflict | C/SemTestsR4 `elements_independent` | none |
+| `c-r4-tentative-const` | C/Program | InitBlock.objUnit: writability from GlobalVar.readOnly, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
+| `c-r4-extern-const` | C/Program | InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable | C/SemTestsR4 `extern_const_readonly` | none |
+| `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
+| `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
+| `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
+| `c-r4-idle-bad` | C/Step | Step.envIdleBad: silent divergence the contract forbids is no contract violation | C/SemTestsR4 `idle_forbidden_envBad` | none |
+| `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
+| `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
+| `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |
+
+### Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the fourth review of the C semantics: the precondition of a
+contract sees the trace (`pre log`, so `CallStep` takes it); the
+environment calls an address (`Event.callIn fa`, `CallInTarget` matches
+the block revealed at `fa`); silent divergence the contract forbids is a
+contract violation (`Step.envIdleBad`). Neither records the environment's
+definition of an external function (`Mem.extDefs`): they have no C types
+to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
+| `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
+| `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
+
+### Milestone 3, lane D3: flat and Mx after the C semantics' fourth review
+
+The flat `Cfg` semantics (`IR/Cfg/Flat.lean`) and `Mx`
+(`Backend/X64/Mx/Sem.lean`) follow lane A5's port: the environment calls
+an address (`Event.callIn fa`; `findByAddr`, the function whose symbol
+the layout puts at `fa`), and during a pending external call it may make
+operations and keep control (`Event.envStep`). Neither has an `EnvSpec`,
+so neither checks `pre` or `diverge`: their environment is the more
+permissive side, and a divergence the contract forbids is the block
+side's `envIdleBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `flat-callin-any-addr` | IR/Cfg/Flat | findByAddr: the call in ignores the address | Bridge/FlatTests `callIn_decl_addr_bad` | not measured |
+| `mx-callin-any-addr` | Backend/X64/Mx/Sem | findByAddr: the call in ignores the address | Backend/X64/Mx/SemTests `callIn_object_addr_envBad` | not measured |
+| `flat-envstep-heap` | IR/Cfg/Flat | FStep.envStep: the operations' allocations are not recorded | Bridge/FlatTests `envStep_alloc_heap` | not measured |
+| `mx-envstep-heap` | Backend/X64/Mx/Sem | Step.envStep: the operations' allocations are not recorded | Backend/X64/Mx/SemTests `envStep_alloc_heap` | not measured |
+| `flat-envstep-bad-unchecked` | IR/Cfg/Flat | EnvWrong: impermissible operations of an envStep are no violation | Bridge/FlatTests `envStep_read_reserved_bad` | not measured |
+| `mx-envstep-bad-unchecked` | Backend/X64/Mx/Sem | EnvWrong: impermissible operations of an envStep are no violation | Backend/X64/Mx/SemTests `envStep_retaddr_envBad` | not measured |
+
+A program store writes only bytes known to be writable (`Mx.writable`,
+`Cfg.writableB`: the stack, the units' objects that are not read-only,
+including the objects they declare, and the environment's live
+allocations outside the units' symbols), so that `Mx` is no more defined
+than the machine, which faults on foreign read-only data and on padding
+inside the units' `.rodata`. `readOnly` (`readOnlyB`) now guards the
+environment's writes only, so `mx-readonly-none` is killed by
+`env_write_readonly_envBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mx-store-mapped` | Backend/X64/Mx/Sem | exec .store: every mapped byte that is not read-only is writable | Backend/X64/Mx/SemTests `store_padding_wrong` | not measured |
+| `mx-writable-heap-syms` | Backend/X64/Mx/Sem | writable: an allocation of the environment makes the units' symbols writable | Backend/X64/Mx/SemTests `store_heap_over_rodata_wrong` | not measured |
+| `mx-writable-no-heap` | Backend/X64/Mx/Sem | writable: the environment's live allocations are not writable | Backend/X64/Mx/SemTests `store_heap_ok` | not measured |
+| `mx-writable-no-globals` | Backend/X64/Mx/Sem | writable: the units' writable objects are not writable | Backend/X64/Mx/SemTests `store_global_ok` | not measured |
+| `mx-writable-defs-only` | Backend/X64/Mx/Sem | writable: an object the units only declare is not writable | Backend/X64/Mx/SemTests `store_declared_ok` | not measured |
+| `mx-writable-readonly` | Backend/X64/Mx/Sem | writable: read-only objects are writable | Backend/X64/Mx/SemTests `store_rodata_wrong` | not measured |
+| `mx-writable-no-stack` | Backend/X64/Mx/Sem | writable: the stack is not writable | Backend/X64/Mx/SemTests `store_stack_ok` | not measured |
+| `flat-store-mapped` | IR/Cfg/Flat | FStep.instrWrong: every mapped byte that is not read-only is writable | Bridge/FlatTests `store_padding_wrong` | not measured |
+| `flat-store-heap-ignored` | IR/Cfg/Flat | FStep.instr: the activation's live allocations are not passed | Bridge/FlatTests `store_heap_ok` | not measured |
+| `flat-writable-heap-syms` | IR/Cfg/Flat | writableB: an allocation of the environment makes the units' symbols writable | Bridge/FlatTests `store_heap_over_rodata_wrong` | not measured |
+| `flat-writable-no-globals` | IR/Cfg/Flat | writableB: the units' writable objects are not writable | Bridge/FlatTests `store_global_ok` | not measured |
+| `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_declared_ok` | not measured |
+| `flat-writable-no-stack` | IR/Cfg/Flat | writableB: the stack is not writable | Bridge/FlatTests `store_stack_ok` | not measured |

@@ -13,7 +13,9 @@ bits) are related by `TRel`: their values are related (`ValRel`), and an
 integer is the flat bits read at the type's signedness, so it is
 representable in the type. Every source integer is: constants, the
 results of the C operators (`intArith_fits`, `intUnary_fits`), of
-conversions, comparisons and loads are.
+conversions, comparisons and loads are. A pointer is held only by a
+temporary of pointer type (so the truth of an integer condition is the
+flat word's).
 
 `MemInv.eval`: whenever the source evaluates an expression, the flat
 machine evaluates it too, to a related value (`Expr.eval` and
@@ -34,12 +36,13 @@ def IntOf : (t : Sty) → BitVec t.width → Int → Prop
   | .int _ s, x, i => ival s x = i
   | .ptr, _, _ => False
 
-/-- Source and flat values of a temporary of type `t`. -/
+/-- Source and flat values of a temporary of type `t` (only a pointer
+temporary holds a pointer). -/
 def TRel (ta : TA) (m : Mem) (t : Sty) (v : Val) (x : BitVec t.width) : Prop :=
-  ValRel ta m t.width v x ∧ ∀ i, v = .int i → IntOf t x i
+  ValRel ta m t.width v x ∧ (∀ i, v = .int i → IntOf t x i) ∧ ∀ p, v = .ptr p → t = .ptr
 
 theorem TRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') {t : Sty} {v : Val} {x : BitVec t.width}
-    (hr : TRel ta m t v x) : TRel ta' m' t v x := ⟨h.valRel hr.1, hr.2⟩
+    (hr : TRel ta m t v x) : TRel ta' m' t v x := ⟨h.valRel hr.1, hr.2.1, hr.2.2⟩
 
 theorem ival_ofInt {w : Bits} {s : Bool} {v : Int} (h : Sty.IntFits w s v) : ival s (BitVec.ofInt w.n v) = v := by
   unfold Sty.IntFits at h
@@ -74,7 +77,7 @@ theorem intOf_int {w : Bits} {s : Bool} {x : BitVec w.n} {i : Int} (h : IntOf (.
 
 theorem trel_int {ta : TA} {m : Mem} {w : Bits} {s : Bool} {i : Int} (h : Sty.IntFits w s i) :
     TRel ta m (.int w s) (.int i) (BitVec.ofInt w.n i) :=
-  ⟨rfl, fun i' e => by cases e; exact ival_ofInt h⟩
+  ⟨rfl, (fun i' e => by cases e; exact ival_ofInt h), fun _ e => by cases e⟩
 
 /-! ### The C operators give integers of their type -/
 
@@ -272,7 +275,7 @@ theorem asInt_eq {v : Option Val} {i : Int} (h : asInt v = some i) : v = some (.
   · cases h
 
 theorem intOf_of_trel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVec w.n} {i : Int}
-    (h : TRel ta m (.int w s) v x) (hv : v = .int i) : ival s x = i := h.2 i hv
+    (h : TRel ta m (.int w s) v x) (hv : v = .int i) : ival s x = i := h.2.1 i hv
 
 variable {ta : TA} {m : Mem} {f : FMem}
 
@@ -293,7 +296,7 @@ theorem eval_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat} {s
     rw [this, ← ofInt_ival s c]
     rw [show ival s (BitVec.ofInt w.n (ival s c)) = ival s c from ival_ofInt (ival_fits s c)]
     rw [ofInt_ival]
-    exact ⟨by show c = BitVec.ofInt w.n (ival s c); rw [ofInt_ival], fun i e => by cases e; rfl⟩
+    exact ⟨by show c = BitVec.ofInt w.n (ival s c); rw [ofInt_ival], (fun i e => by cases e; rfl), fun _ e => by cases e⟩
   | _, .bin (w := w) (s := s) op a b, v, h => by
     simp only [Expr.eval] at h
     split at h
@@ -364,7 +367,7 @@ theorem eval_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat} {s
       obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ a (asInt_eq hx)
       have ea := intOf_of_trel hra rfl
       refine ⟨BitVec.ofInt w'.n x, by simp [Expr.feval, hxa, ea], ?_⟩
-      refine ⟨?_, fun i e => ?_⟩
+      refine ⟨?_, fun i e => ?_, fun _ e => by cases e⟩
       · show BitVec.ofInt w'.n x = BitVec.ofInt w'.n (convTo w' s' x)
         rw [← ival_ofInt_conv, ofInt_ival]
       · cases e; exact ival_ofInt_conv w' s' x
@@ -374,15 +377,15 @@ theorem eval_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat} {s
     obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 h
     obtain ⟨blk, a, hblk, hta, ha⟩ := hsym g b hb
     exact ⟨BitVec.ofNat 64 a, by simp [Expr.feval, ha], ⟨a, ⟨blk, a, hblk, hta, Nat.zero_le _, rfl⟩, rfl⟩,
-      fun i e => by cases e⟩
+      (fun i e => by cases e), fun _ _ => rfl⟩
   | _, .slot s, v, h => by
     simp only [Expr.eval] at h
     obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 h
     obtain ⟨blk, a, hblk, hta, ha⟩ := hslot s b hb
     exact ⟨BitVec.ofNat 64 a, by simp [Expr.feval, ha], ⟨a, ⟨blk, a, hblk, hta, Nat.zero_le _, rfl⟩, rfl⟩,
-      fun i e => by cases e⟩
+      (fun i e => by cases e), fun _ _ => rfl⟩
   | _, .null, v, h => by
     simp only [Expr.eval, Option.some.injEq] at h; subst h
-    exact ⟨0, rfl, ⟨0, rfl, rfl⟩, fun i e => by cases e⟩
+    exact ⟨0, rfl, ⟨0, rfl, rfl⟩, (fun i e => by cases e), fun _ _ => rfl⟩
 
 end VerifiedCC.Bridge

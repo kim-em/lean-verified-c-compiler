@@ -188,11 +188,11 @@ theorem length_mxBytesOf (w : Bits) (v : BitVec 64) : (Mx.bytesOf w v).length = 
 
 /-- A store of an argument into its parameter slot does what
 `bindParams`'s write does: the slot lies in the frame, outside every
-reserved and read-only byte. -/
+reserved byte, and the frame's bytes writable (`hro`). -/
 theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
     {fl : FrameLayout} (hslots : a.fn.slots = fn.slots) (hfr : a.frame = fl) (hfl : fl.WF fn)
     (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
-    (hro : ∀ x, readOnly P FL x = true → a.base - fl.size ≤ x → x < a.base → False) :
+    (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true) :
     ∀ (ps : List (SlotId × Sty)) (k : Nat) {m m' : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
       ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) a.regs →
       Cfg.bindParams (Cfg.slotAddrAt fl a.base) m ps vs = some m' →
@@ -242,13 +242,12 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
           intro h'
           have := hstk _ h'
           omega
-        have hW : touches (readOnly P FL) (a.base - o) (Mx.bytesOf (width t') (a.regs (paramReg k))).length = false := by
+        have hW : touches (fun x => !writable P FL a.heap x) (a.base - o)
+            (Mx.bytesOf (width t') (a.regs (paramReg k))).length = false := by
           rw [hlen]
           refine touches_false fun i hi => ?_
-          rw [Bool.eq_false_iff]
-          intro h'
-          exact hro _ h' (by omega) (by omega)
-        have hst : Mx.storeBytes (fun x => a.reserved x || stkR x) (readOnly P FL) m (a.base - o)
+          rw [hro _ (by omega) (by omega)]; rfl
+        have hst : Mx.storeBytes (fun x => a.reserved x || stkR x) (fun x => !writable P FL a.heap x) m (a.base - o)
             (Mx.bytesOf (width t') (a.regs (paramReg k))) = .ok m₁ := by
           unfold Mx.storeBytes
           rw [hR, hW, hbytes]
@@ -265,7 +264,7 @@ arguments in their parameter slots, as `bindParams` stores them. -/
 theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
     {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc fn) (hfr : a.frame = fl)
     (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
-    (hro : ∀ x, readOnly P FL x = true → a.base - fl.size ≤ x → x < a.base → False)
+    (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
     (hpar : ∀ p ∈ fn.params, paramOkB fn p = true)
     (hin : ArgsIn (selFunc fn).params (vs.map Cfg.FVal.abi) a.regs)
     (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params vs = some m') :

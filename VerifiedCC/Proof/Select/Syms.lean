@@ -10,9 +10,10 @@ import VerifiedCC.IR.Cfg.Flat
 
 Selection keeps each unit's globals and declarations and each function's
 name, so the `Mx` semantics of `gs.map select` finds the same functions
-(`findDef_select`, `findByName_select`), the same function symbol at an
+(`findDef_select`, `findByAddr_select`), the same function symbol at an
 address (`symAt_select`), and the same read-only bytes
-(`readOnly_select`) as the flat semantics of `gs`.
+(`readOnly_select`) and the same writable bytes (`writable_select`) as
+the flat semantics of `gs`.
 
 Owner: lane D.
 -/
@@ -31,9 +32,9 @@ theorem findDef_select (s : C.Sym) :
   simp only [Mx.findDef, Cfg.findDef, funcsOf_select, List.find?_map]
   rfl
 
-theorem findByName_select (f : String) :
-    Mx.findByName (gs.map select) f = (Cfg.findByName gs f).map (fun p => (p.1, selFunc p.2)) := by
-  simp only [Mx.findByName, Cfg.findByName, funcsOf_select, List.find?_map]
+theorem findByAddr_select (f : Nat) :
+    Mx.findByAddr (gs.map select) FL f = (Cfg.findByAddr gs FL f).map (fun p => (p.1, selFunc p.2)) := by
+  simp only [Mx.findByAddr, Cfg.findByAddr, funcsOf_select, List.find?_map]
   rfl
 
 theorem symsOf_select : Mx.symsOf (gs.map select) = Bridge.symsOf gs := by
@@ -47,6 +48,11 @@ theorem readOnly_select : Mx.readOnly (gs.map select) FL = Cfg.readOnlyB gs FL :
   funext x
   simp only [Mx.readOnly, Cfg.readOnlyB, List.zipIdx_map, select, List.any_map, Function.comp_def, Prod.map]
   congr 1
+
+theorem writable_select (h : Flat.Heap) : Mx.writable (gs.map select) FL h = Cfg.writableB gs FL h := by
+  funext x
+  simp only [Mx.writable, Cfg.writableB, symsOf_select, List.zipIdx_map, select, List.any_map, Function.comp_def,
+    Prod.map, id]
 
 theorem symAt_select (x : Nat) :
     Mx.symAt (gs.map select) FL x =
