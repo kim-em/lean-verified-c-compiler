@@ -732,9 +732,10 @@ def LabelPlacement (L : Link.Linked) : Prop :=
   ∀ p ∈ L.pieces, ∀ (pre : List Link.SDir) (l : Kraken.Label) (post : List Link.SDir),
     p.dirs = pre ++ ⟨.label l, 0⟩ :: post → symNat L l = some (p.base + sizeOf pre)
 
-/-- The flat layout's symbol addresses are `symNat`. -/
-theorem layout_symAddr (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) :
-    (Emit.layout L objs st).symAddr = symNat L := rfl
+/-- The flat layout's symbol addresses are `symNat` of the symbols'
+linked names (`Emit.symName`). -/
+theorem layout_symAddr (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) (s : C.Sym) :
+    (Emit.layout L objs st).symAddr s = (Emit.symName objs s).bind (symNat L) := rfl
 
 theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
     (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
