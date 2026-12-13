@@ -63,7 +63,11 @@ def defaultObjdump : IO String := do
 is none. -/
 def listing (objdump path : String) : IO (Except String String) := do
   try
-    let r ← IO.Process.output { cmd := objdump, args := VerifiedCC.Target.Disasm.listingArgs path }
+    -- The C locale: `Disasm.parseListing` reads objdump's English headings
+    -- (PR 18's second review).
+    let r ← IO.Process.output
+      { cmd := objdump, args := VerifiedCC.Target.Disasm.listingArgs path,
+        env := #[("LC_ALL", some "C"), ("LANG", some "C"), ("LANGUAGE", none)] }
     if r.exitCode == 0 then return .ok r.stdout
     return .error s!"{objdump} exited with status {r.exitCode}: {r.stderr.trimAscii}"
   catch e => return .error s!"cannot run {objdump}: {e}"

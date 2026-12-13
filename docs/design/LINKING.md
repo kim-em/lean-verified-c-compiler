@@ -250,6 +250,16 @@ relocation. It recurses only over `List.range` of checked counts.
   them so, which `check` refuses;
 * the entry point `e_entry` is in an executable section
   (`Elf.Error.entry`);
+* every `PT_LOAD` ends, page-rounded, at most at `2 ^ 47` (the canonical
+  user half; sectionless segments included), and one that is not
+  writable has no zero-filled tail (`p_memsz = p_filesz`): Linux does
+  not ensure the zero fill of a read-only segment's last file page, and
+  maps its further tail pages anonymously, which the reader does not
+  model, so it refuses the case (`ld` puts `.bss` in the writable data
+  segment, so ordinary output passes);
+* a section the check reads is the only section of the file with its
+  name (`Elf.Error.duplicateSection`), so the rows `objdump` lists under
+  that name are this section's;
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
   maps below `.text`, and are not part of the program. Mapped bytes
@@ -271,7 +281,10 @@ units** and **the declared foreign components**:
   one of its strong symbols, matched with a global one, in a section; a
   weak symbol is no anchor (`anchorWeak`), since when it loses
   resolution the image's symbol of its name is the winner's (so `aux`'s
-  weak `tally` piece is placed by the local label `aux_data`). Where the linker put each
+  weak `tally` piece is placed by the local label `aux_data`). The
+  anchor's symbol has exactly the binding asked for (`STB_LOCAL` or
+  `STB_GLOBAL`), and the piece lies inside the allocated section its
+  section index names (`anchorSection`). Where the linker put each
   input section is its choice; everything else about our pieces is
   checked, not read. `CompiledUnit.asm` prints the unit through the asm
   library's `Program` (checked by `Program.check`) as the `as` source the
@@ -306,7 +319,17 @@ units** and **the declared foreign components**:
   executable section, outside our pieces, and, with a startup contract
   (`--start`, by default `_start`), the startup symbol's value
   (`entryProblems`); our winning symbols have the ELF type the unit
-  declares, `STT_FUNC` or `STT_OBJECT` (`symTypeProblems`);
+  declares, `STT_FUNC` or `STT_OBJECT` (`symTypeProblems`); no
+  writable segment, and none that is not executable, meets the code
+  range; every exported function's address is one the model can fetch an
+  instruction at (`exportProblems`, `fetchOk`, which implies `X64.Fetch`:
+  `Boundary.entryFetch`);
+* every foreign label in code that our units refer to (a call's or
+  jump's target, or an address taken), weak definitions of ours that
+  lost included, needs a declared contract (`noContract`), whatever its
+  ELF type: a declared foreign function is a function with its
+  contract's arity even as an untyped assembly label; a function
+  declared with two arities is refused (`foreignConflict`);
 * finally our code is read back (`Target/Disasm.lean`), each reading
   compared with the model's instruction normalised and resolved at its
   address (`LeanX86Asm.Decode.normalise`): by the asm library's decoder
@@ -337,7 +360,8 @@ nothing; `pieceMapped_spec` and `bssOk_spec` give the byte-wise facts
 foreign component and our units placed by `place`; `check L R = []`, and
 the relocation, read-back and `imageProblems` lists are empty. Hence
 `L.wfErrors = []`, `InitMem L R.dataByte`, no code mapped as data by a
-section or by a segment, the boundary's address facts (`BoundaryAddrs`),
+section or by a segment (nor writable), the boundary's address facts
+(`BoundaryAddrs`), every exported function fetchable (`entryFetch`),
 and the entry point in an executable section, outside our pieces, at the
 startup symbol: the `wf` and `init` parts of `LinkLoaded`, the image's
 part of `Loaded.code`, and `Boundary.extAddr`, `extInj` and `extRet`.
@@ -374,7 +398,8 @@ is live on every build. `lean-cc --check-image=FILE --unit=NAME...
 mode). Without a `--unit` every byte would be foreign and the
 comparisons vacuous, so the check refuses to run unless `--loader-only`
 asks for the loader's view alone. The disassembler is `objdump` (or `$VCC_OBJDUMP`); if it
-cannot be run the check fails.
+cannot be run the check fails. It runs with `LC_ALL=C` (the listing's
+headings are read in English) and gets `--` before the file name.
 
 ### Tests
 
@@ -399,7 +424,13 @@ dynamically linked executable; a file that is not ELF; a check without
 a failure, and the script's status is nonzero on any failure. These
 pass: `aux`'s weak `tally` losing to a strong foreign `tally`; a 4 GiB
 foreign `.bss` (checked by interval); `--loader-only` alone; and
-`-c x.s -o --emit-unit=demo` compiles (an option's value is no mode). The flipped call byte is also reported by the
+`-c x.s -o --emit-unit=demo` compiles (an option's value is no mode). PR 18's second review adds: rejected, a
+read-only segment with a zero-filled tail, two sections named `.text`,
+an anchor indexing a section that is not allocated, an untyped assembly
+`helper` called without a contract, two arities for `helper`; passing,
+an image with compressed debug sections (`--compress-debug-sections`),
+the check under a French locale, an image file named `-image`, and the
+untyped `helper` with its contract. The flipped call byte is also reported by the
 decoder and by `objdump`. Then the independent disassembler is replaced
 by a wrong one (`tests/link-image/fake-objdump.sh`, `--objdump`): a wrong
 mnemonic, register or branch target, a missing instruction, a moved

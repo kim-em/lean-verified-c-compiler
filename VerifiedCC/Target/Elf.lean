@@ -40,12 +40,23 @@ used.
 * the loadable segments map the file by pages: `p_offset` and `p_vaddr`
   have the same offset in a 4 KiB page, and `p_align` is a power of two
   (or 0 or 1) they are congruent modulo;
+* every loadable segment ends, page-rounded, in the canonical user half
+  (at most `2 ^ 47`); one that is not writable has no zero-filled tail
+  (`p_memsz = p_filesz`: Linux's zero fill of a read-only tail is not
+  modelled);
+* a section the check reads is the only section of its name;
 * the entry point `e_entry` is in an executable section (`Error.entry`;
   that it is the startup code's is `ImageCheck`'s);
 * read-only notes (`SHT_NOTE`, such as `.note.gnu.property`) are loader
   metadata, like the file and program headers that the first segment also
   maps: they are not part of the program and are left out;
-* the symbols are the global and weak defined symbols, each name once.
+* the symbols are the global and weak defined symbols, each name once;
+  a symbol's section index names a section, or is `SHN_ABS`;
+* a retained relocation's address lies in the section its relocation
+  section applies to (`sh_info`; not checked for a compressed section
+  that is not allocated, whose `sh_size` is the compressed size);
+* string-table names are read up to their terminator, without copying
+  the rest of the table.
 
 `File.definedSymbols` lists every defined symbol, local ones included (the
 model's placement of our units' pieces uses them; `ImageCheck`), and
@@ -92,6 +103,8 @@ inductive Error where
   | permission (name : String) (why : String)
   /-- The entry point `e_entry` is not in an executable section. -/
   | entry (addr : Nat)
+  /-- A section the check reads shares its name with another section. -/
+  | duplicateSection (name : String)
   /-- The file has no symbol table (linked with `-s`?). -/
   | noSymtab
   /-- Two global or weak symbols of the same name. -/
@@ -118,6 +131,7 @@ instance : ToString Error where
     | .nobitsInFile n => s!"section {n} is SHT_NOBITS but overlaps its segment's file contents"
     | .permission n w => s!"section {n}: {w}"
     | .entry a => s!"the entry point {hex a} is not in an executable section"
+    | .duplicateSection n => s!"two sections named {n}"
     | .noSymtab => "no symbol table (was the image stripped?)"
     | .duplicateSymbol n => s!"two global or weak symbols named {n}"
 
@@ -167,10 +181,12 @@ def SHF_WRITE := 1
 def SHF_ALLOC := 2
 def SHF_EXECINSTR := 4
 def SHF_TLS := 0x400
+def SHF_COMPRESSED := 0x800
 def SHN_UNDEF := 0
 def SHN_LORESERVE := 0xff00
 def SHN_ABS := 0xfff1
 def SHN_XINDEX := 0xffff
+def STB_LOCAL := 0
 def STB_GLOBAL := 1
 def STB_WEAK := 2
 def STT_NOTYPE := 0
@@ -286,13 +302,17 @@ structure File where
 def str (b : ByteArray) (index : Nat) (sec : Section) (off : Nat) : R String := do
   if sec.type != SHT_STRTAB then throw (.badString index off "the table is not SHT_STRTAB")
   if off ≥ sec.size then throw (.badString index off s!"outside the table ({sec.size} bytes)")
-  let tail := (b.extract (sec.offset + off) (sec.offset + sec.size)).toList
-  match tail.idxOf? 0 with
+  -- Scan the file's bytes for the terminator, and copy only the name (not
+  -- the rest of the table: PR 18's second review).
+  let start := sec.offset + off
+  match b.findIdx? (· == 0) start with
+  | some e =>
+    if e < sec.offset + sec.size then
+      match String.fromUTF8? (b.extract start e) with
+      | some s => pure s
+      | none => throw (.badString index off "not UTF-8")
+    else throw (.badString index off "not NUL-terminated")
   | none => throw (.badString index off "not NUL-terminated")
-  | some n =>
-    match String.fromUTF8? ⟨(tail.take n).toArray⟩ with
-    | some s => pure s
-    | none => throw (.badString index off "not UTF-8")
 
 def parseHeader (b : ByteArray) : R Header := do
   need b "the ELF identification" 0 16
@@ -341,6 +361,10 @@ def parseSegment (b : ByteArray) (h : Header) (i : Nat) : R Segment := do
     if s.filesz > s.memsz then throw (.badSegment i "p_filesz exceeds p_memsz")
     if s.offset + s.filesz > b.size then throw (.badSegment i s!"file contents end beyond the file ({b.size} bytes)")
     if s.vaddr + s.memsz > 2 ^ 64 then throw (.badSegment i "ends beyond the address space")
+    -- The canonical user half of x86-64, page-rounded end included
+    -- (`Link.LinkError.tooHigh` bounds the pieces; this bounds every
+    -- mapping, sectionless ones too: PR 18's second review).
+    if s.pages.2 > 2 ^ 47 then throw (.badSegment i "ends beyond the canonical user address space (2^47)")
     -- The loader maps the file by pages: whatever `p_align` says, the
     -- file offset and the address must have the same offset in a page.
     if s.vaddr % 4096 != s.offset % 4096 then
@@ -413,7 +437,11 @@ def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Sectio
       unless t.addr ≤ offset && offset < t.addr + t.size do
         throw (.badReloc rs.index i s!"address {hex offset} is not in its section {t.name}")
     else
-      unless offset < t.size do
+      -- A compressed section's `sh_size` is its compressed size, while
+      -- `r_offset` addresses its contents: not checked (the relocations
+      -- of sections that are not allocated do not enter the check,
+      -- `allocRelocs`; PR 18's second review).
+      unless t.flags &&& SHF_COMPRESSED != 0 || offset < t.size do
         throw (.badReloc rs.index i s!"offset {hex offset} is not in its section {t.name}")
     pure { offset, type := info % 2 ^ 32, sym, addend := ← sfield64 b "r_addend" (o + 16) }
   pure { index := rs.index, name := rs.name, target := rs.info, relocs }
@@ -456,6 +484,14 @@ def staticErrors : R Unit := do
   if f.segments.any (·.type == PT_TLS) then throw (.unsupported "thread-local storage (PT_TLS)")
   if f.sections.any (fun s => s.type == SHT_DYNAMIC || s.type == SHT_DYNSYM) then
     throw (.unsupported "a dynamic symbol table or dynamic section")
+  -- Linux zero-fills a segment's tail (`p_memsz > p_filesz`) by clearing
+  -- the rest of the last file page, which it does not ensure in a segment
+  -- that is not writable, and maps the further pages anonymously: not
+  -- modelled, so refused (`ld` gives the zero-filled `.bss` a writable
+  -- segment; PR 18's second review).
+  for g in f.loads do
+    if !g.write && g.memsz > g.filesz then
+      throw (.unsupported s!"loadable segment {g.index} is not writable but has a zero-filled tail (p_memsz > p_filesz)")
   let ls := Link.sortBy (·.pages.1) f.loads
   for (s, t) in ls.zip ls.tail do
     if t.pages.1 < s.pages.2 then throw (.segmentsOverlap s.index t.index)
@@ -484,7 +520,13 @@ def rawSection (s : Section) : R RawSection := do
 def rawSections : R (List RawSection) := do
   let ss ← (f.sections.filter fun s => s.alloc && s.size > 0).mapM fun s => do
     pure (s, ← f.rawSection s)
-  pure (ss.filterMap fun (s, r) => if s.type == SHT_NOTE && !r.write && !r.exec then none else some r)
+  let kept := ss.filterMap fun (s, r) => if s.type == SHT_NOTE && !r.write && !r.exec then none else some r
+  -- A checked section's name is the file's only section of that name, so
+  -- `objdump`'s rows, listed by section name, are this section's (PR 18's
+  -- second review).
+  for r in kept do
+    if (f.sections.filter (·.name == r.name)).length > 1 then throw (.duplicateSection r.name)
+  pure kept
 
 /-- Every defined symbol, local ones included, except section and file
 symbols. -/

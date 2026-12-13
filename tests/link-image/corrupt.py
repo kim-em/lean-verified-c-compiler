@@ -15,6 +15,9 @@ usage: corrupt.py IN OUT KIND ARG...
   segvaddr SECTION D  add D to p_vaddr of the loadable segment holding SECTION
   segalign SECTION A  set p_align of the loadable segment holding SECTION to A
   relinfo RELA SECTION  make the relocation section RELA apply to SECTION (sh_info)
+  segmemsz SECTION D  add D to p_memsz of the loadable segment holding SECTION
+  secname A B       give section A the name of section B (sh_name)
+  symsec SYM SECTION  set the section index of the symbol SYM to SECTION's
 """
 import struct
 import sys
@@ -113,6 +116,18 @@ def main():
     elif kind == "segalign":
         o, *_ = segment_of(b, section(b, args[0])["addr"])
         struct.pack_into("<Q", b, o + 48, int(args[1], 0))
+    elif kind == "segmemsz":
+        o, *_ = segment_of(b, section(b, args[0])["addr"])
+        memsz, = struct.unpack_from("<Q", b, o + 40)
+        struct.pack_into("<Q", b, o + 40, memsz + int(args[1], 0))
+    elif kind == "secname":
+        o = section(b, args[0])["o"]
+        shoff, = struct.unpack_from("<Q", b, 40)
+        name, = struct.unpack_from("<I", b, shoff + 64 * section_index(b, args[1]))
+        struct.pack_into("<I", b, o, name)
+    elif kind == "symsec":
+        o = symbol(b, args[0])
+        struct.pack_into("<H", b, o + 6, section_index(b, args[1]))
     elif kind == "relinfo":
         h = section(b, args[0])
         struct.pack_into("<I", b, h["o"] + 44, section_index(b, args[1]))

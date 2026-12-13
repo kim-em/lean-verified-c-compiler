@@ -113,6 +113,17 @@ inductive Problem where
   /-- The anchor is a weak symbol of the unit: if it loses resolution, the
   image's symbol of that name is the winner's, not our piece's. -/
   | anchorWeak (unit : String) (l : Label)
+  /-- The anchor's piece is not inside the allocated section its symbol's
+  section index names. -/
+  | anchorSection (unit : String) (l : Label)
+  /-- One of our units refers to a foreign label in code with no declared
+  contract (`ForeignFn`): the boundary could not intercept a call to it. -/
+  | noContract (name : Label)
+  /-- A foreign function is declared with two different arities. -/
+  | foreignConflict (name : Label)
+  /-- An exported function's address is not one the model can fetch an
+  instruction at (`X64.Fetch`). -/
+  | notFetchable (name : Label)
   /-- The environment's return label is not a symbol of the image. -/
   | envRetMissing (l : Label)
   /-- A declared foreign function is not a function the image defines
@@ -153,6 +164,10 @@ instance : ToString Problem where
     | .anchorAmbiguous u l => s!"unit {u}: the label {l} that places a piece names several symbols of the image"
     | .envRetMissing l => s!"the environment's return label {l} is not a symbol of the image"
     | .anchorWeak u l => s!"unit {u}: the label {l} that places a piece is a weak symbol of the unit"
+    | .anchorSection u l => s!"unit {u}: the piece placed by {l} is not inside the section its symbol names"
+    | .noContract n => s!"our code refers to the foreign code label {n}, which has no declared contract (--foreign)"
+    | .foreignConflict n => s!"foreign function {n} is declared with different arities"
+    | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
     | .segmentInCode i => s!"loadable segment {i} is not executable but maps memory in our code range"
@@ -178,13 +193,23 @@ symbol, or one of its strong symbols, matched with a global one; a weak
 symbol of the unit is no anchor (if it loses resolution, its symbol is the
 winner's; PR 18's first review). The symbol is in a section (not
 `SHN_ABS`). -/
-def place (syms : List Elf.Symbol) (u : CompiledUnit) : Except Problem Component := do
+def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) : Except Problem Component := do
   let pieces ← u.pieces.zipIdx.mapM fun (p, i) => do
     let some l := p.anchor? | throw (.noAnchor u.name i)
     if u.defs.any fun d => d.name == l && d.weak then throw (.anchorWeak u.name l)
     let global := u.defs.any (·.name == l)
-    match syms.filter fun s => s.name == l && s.isGlobal == global && s.shndx < Elf.SHN_LORESERVE with
-    | [s] => pure ({ foreign := false, kind := p.kind, base := s.value, dirs := p.dirs } : Piece)
+    let bind := if global then Elf.STB_GLOBAL else Elf.STB_LOCAL
+    match syms.filter fun s => s.name == l && s.bind == bind && s.shndx < Elf.SHN_LORESERVE with
+    | [s] =>
+      -- The piece lies in the allocated section its anchor's symbol names
+      -- (PR 18's second review).
+      let size := (p.dirs.map (·.size)).sum
+      match secs[s.shndx]? with
+      | some t =>
+        if t.alloc && t.addr ≤ s.value && s.value + size ≤ t.addr + t.size then
+          pure ({ foreign := false, kind := p.kind, base := s.value, dirs := p.dirs } : Piece)
+        else throw (.anchorSection u.name l)
+      | none => throw (.anchorSection u.name l)
     | [] => throw (.anchorMissing u.name l)
     | _ => throw (.anchorAmbiguous u.name l)
   pure { foreign := false, pieces, defs := u.defs }
@@ -208,6 +233,17 @@ def foreignPieces (R : RawImage) (ours : List Piece) (labels : List (Label × Na
       let ls := sortBy (·.2) (labels.filter fun (_, v) => a ≤ v && v < b)
       opaquePiece k a (b - a) (ls.map fun (l, v) => (l, v - a))
 
+/-- The foreign functions declared with two different arities. -/
+def foreignConflicts (foreign : List ForeignFn) : List Problem :=
+  (foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g'.arity != g.arity).map (·.name)
+    |>.eraseDups.map .foreignConflict
+
+/-- The foreign labels in code (`code`) our units refer to without a
+declared contract. -/
+def contractProblems (ours : List Component) (code : List Label) (foreign : List ForeignFn) : List Problem :=
+  ((ours.flatMap Component.refs).eraseDups.filter fun l => code.contains l && !foreign.any (·.name == l)).map
+    .noContract
+
 /-- The relocation types the static model supports in our code and data. -/
 def staticRelocTypes : List Nat := [1, 2, 4, 10, 11]
 
@@ -217,7 +253,7 @@ found building it. -/
 def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) : Except (List Problem) (List Problem × Linked) := do
   let syms := f.definedSymbols
-  let ours ← (units.mapM (place syms)).mapError ([·])
+  let ours ← (units.mapM (place f.sections syms)).mapError ([·])
   let ourPieces := ours.flatMap (·.pieces)
   let inOurs (v : Nat) := ourPieces.any fun p => p.base ≤ v && v < p.hi
   let strongOurs := units.flatMap fun u => (u.defs.filter (!·.weak)).map (·.name)
@@ -226,9 +262,11 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   -- no foreign byte and are left out.
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
   let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value
+  -- A declared foreign function is a function with its contract's arity,
+  -- whatever its ELF type (an assembly label may be `STT_NOTYPE`).
   let fdefs : List SymDef := fsyms.map fun s =>
-    { name := s.name, weak := s.weak, func := s.func, size := s.size,
-      arity := if s.func then (foreign.find? (·.name == s.name)).map (·.arity) else none }
+    let decl := (foreign.find? (·.name == s.name)).map (·.arity)
+    { name := s.name, weak := s.weak, func := s.func || decl.isSome, size := s.size, arity := decl }
   let envLabel ← match syms.filter (·.name == envRet) with
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]
@@ -237,6 +275,10 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
       defs := fdefs }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
+  -- Every foreign label in code our units refer to (a call's or jump's
+  -- target, or an address taken) needs a contract (PR 18's second review).
+  let code := (fsyms.filter fun s => (R.codeByte s.value).isSome).map (·.name) ++ [envRet]
+  let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign
   match link (fc :: ours) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
@@ -280,7 +322,8 @@ image's sections, `RawImage`) is mapped as data all the same. -/
 def segmentProblems (f : Elf.File) (L : Linked) : List Problem :=
   let lo := (L.hull .text).1
   let hi := (L.hull .text).2
-  f.loads.filterMap fun g => if g.exec || g.pages.2 ≤ lo || hi ≤ g.pages.1 then none else some (.segmentInCode g.index)
+  f.loads.filterMap fun g =>
+    if (g.exec && !g.write) || g.pages.2 ≤ lo || hi ≤ g.pages.1 then none else some (.segmentInCode g.index)
 
 /-- **The entry point**: the loader starts at `entry` (`e_entry`), which
 must be in an executable section, outside our units' pieces (the startup
@@ -312,13 +355,33 @@ def symTypeProblems (syms : List Elf.Symbol) (ours : List Component) : List Prob
       else none
     | _, _ => none
 
+/-- **The directives at `pc` may be fetched**, checked: one is an
+instruction of positive size, every instruction there has a positive
+size, every other directive there is a label, and each lies in the
+model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
+def fetchOk (L : Linked) (pc : Int64) : Bool :=
+  let ds := L.exe.directivesAtAddress pc
+  ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
+    (match d.directive with | .instr _ => 0 < d.size | .label _ => true | _ => false) &&
+      (L.hull .text).1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ (L.hull .text).2
+
+/-- **Our exported functions are fetchable** (`X64.Boundary.entryFetch`):
+each has an address where `fetchOk` holds. A label at the end of a piece
+of ours may be the first byte of the next, foreign, piece, where there is
+no instruction of ours (PR 18's second review). -/
+def exportProblems (L : Linked) : List Problem :=
+  L.exported.filterMap fun f => match L.addr f with
+    | some pc => if fetchOk L pc then none else some (.notFetchable f)
+    | none => some (.notFetchable f)
+
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point and our
 symbols' ELF types. -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (start : Option Label) :
     List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ entryProblems f.definedSymbols R L f.header.entry start ++
-    match units.mapM (place f.definedSymbols) with
+    exportProblems L ++
+    match units.mapM (place f.sections f.definedSymbols) with
     | .ok ours => symTypeProblems f.definedSymbols ours
     | .error e => [e]
 
@@ -368,7 +431,7 @@ theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledU
     {foreign : List ForeignFn} {envRet : Label} {ps : List Problem}
     (h : model f R units foreign envRet = .error ps) : ps ≠ [] := by
   unfold model at h
-  cases hu : units.mapM (place f.definedSymbols) with
+  cases hu : units.mapM (place f.sections f.definedSymbols) with
   | error e => simp [hu, bind, Except.bind, Except.mapError] at h; simp [← h]
   | ok ours =>
     simp only [hu, bind, Except.bind, Except.mapError, pure, Except.pure] at h
@@ -383,10 +446,10 @@ theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledU
 placement of our units (`place`), in that order. -/
 theorem model_link {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {foreign : List ForeignFn}
     {envRet : Label} {ps : List Problem} {L : Linked} (h : model f R units foreign envRet = .ok (ps, L)) :
-    ∃ ours fc, units.mapM (place f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
+    ∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
       link (fc :: ours) envRet = .ok L := by
   unfold model at h
-  cases hu : units.mapM (place f.definedSymbols) with
+  cases hu : units.mapM (place f.sections f.definedSymbols) with
   | error e => simp [hu, bind, Except.bind, Except.mapError] at h
   | ok ours =>
     simp only [hu, bind, Except.bind, Except.mapError, pure, Except.pure] at h
@@ -461,12 +524,52 @@ theorem boundaryProblems_nil {L : Linked} {R : RawImage} (h : boundaryProblems L
 /-- `segmentProblems`: no loadable segment that is not executable meets the
 model's code range, at page granularity. -/
 theorem segmentProblems_nil {f : Elf.File} {L : Linked} (h : segmentProblems f L = []) :
-    ∀ g ∈ f.loads, g.exec = false → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
+    ∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
       ¬ (g.pages.1 ≤ a ∧ a < g.pages.2) := by
   intro g hg he a h1 h2 ⟨h3, h4⟩
   have := filterMap_nil h g hg
-  simp only [he, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq] at this
+  have hx : (g.exec && !g.write) = false := by rcases he with he | he <;> simp [he]
+  simp only [hx, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq] at this
   omega
+
+/-- `fetchOk` implies the target semantics' fetch predicate. -/
+theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : Linked.Stack) :
+    Fetch (L.toImage st) pc := by
+  unfold fetchOk at h
+  simp only [Bool.and_eq_true, List.any_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨d, hd, hi⟩, hall⟩ := h
+  have he : (L.toImage st).exe = L.exe := rfl
+  refine ⟨⟨d, by rw [he]; exact hd, ?_⟩, fun d' hd' i hi' => ?_, fun d' hd' hn => ?_, fun d' hd' => ?_⟩
+  · revert hi; cases hdd : d.directive <;> simp_all
+  · rw [he] at hd'
+    have := (hall d' hd').1.1
+    rw [hi'] at this; simpa using this
+  · rw [he] at hd'
+    have := (hall d' hd').1.1
+    revert this hn
+    cases hdd : d'.directive with
+    | label l => intro _ _ s p next jmp; rfl
+    | instr i => intro hn _; exact absurd rfl (hn i)
+    | _ => intro _ h; simp at h
+  · rw [he] at hd'
+    have := hall d' hd'
+    simp only [decide_eq_true_eq] at this
+    exact ⟨this.1.2, this.2⟩
+
+/-- `exportProblems`: every exported function has an address the model
+can fetch at (`X64.Boundary.entryFetch`). -/
+theorem exportProblems_nil {L : Linked} (h : exportProblems L = []) (st : Linked.Stack) :
+    ∀ f, (L.toImage st).exported f → ∃ pc, (L.toImage st).addr f = some pc ∧ Fetch (L.toImage st) pc := by
+  intro f hf
+  have := List.filterMap_eq_nil_iff.mp h f hf
+  revert this
+  cases ha : L.addr f with
+  | none => intro h; cases h
+  | some pc =>
+    simp only
+    cases hfo : fetchOk L pc
+    · intro h; cases h
+    · intro _; exact ⟨pc, by rw [← ha]; exact L.addr_eq f, fetchOk_spec hfo st⟩
 
 /-- `entryProblems`: the entry point is in an executable section, outside
 our pieces, and, with a startup contract, the startup symbol's value. -/
@@ -521,15 +624,16 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label}
     (h : checkFile b listing units foreign envRet start = []) :
     ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
-      (∃ ours fc, units.mapM (place f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
+      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (fc :: ours) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
       imageProblems f R L units start = [] ∧
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
       (∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none) ∧
-      (∀ g ∈ f.loads, g.exec = false → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
+      (∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
         ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) ∧
       (∀ st, BoundaryAddrs (L.toImage st) R) ∧
+      (∀ st f, (L.toImage st).exported f → ∃ pc, (L.toImage st).addr f = some pc ∧ Fetch (L.toImage st) pc) ∧
       (R.codeByte f.header.entry).isSome ∧
       (∀ p ∈ L.pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) ∧
       (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) := by
@@ -552,11 +656,11 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨hb, hs⟩, he⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨hb, hs⟩, he⟩, hx⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs,
-          boundaryProblems_nil hb, he1, he2, he3⟩
+          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3⟩
 
 /-! ## The unit as assembly source -/
 

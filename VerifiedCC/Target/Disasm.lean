@@ -81,9 +81,12 @@ def decodeErrors (L : Linked) (R : RawImage) : List (Nat × String) :=
 executable section, zero runs disassembled too (`-z`: no `...`
 elision), each instruction's bytes on its line (`--insn-width=16`; an
 x86-64 instruction has at most 15), raw numbers (no symbolic offsets
-replacing the values `Encoding.checkText` compares). -/
+replacing the values `Encoding.checkText` compares); `--` before the
+file, so a file name starting with `-` is not an option (PR 18's second
+review). The driver runs it with `LC_ALL=C`: the listing's headings are
+read in English. -/
 def listingArgs (file : String) : Array String :=
-  #["-d", "-z", "-w", "--insn-width=16", file]
+  #["-d", "-z", "-w", "--insn-width=16", "--", file]
 
 def hexVal? (s : String) : Option Nat :=
   if s.isEmpty then none

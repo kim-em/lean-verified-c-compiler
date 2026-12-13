@@ -111,6 +111,12 @@ theorem seg_page : True := by
   run_tac expectEq (err (withSegAt 0x401000 0x1000)) none
   trivial
 
+/-- A segment ending, page-rounded, above `2 ^ 47` (PR 18's second review). -/
+theorem seg_canonical : True := by
+  run_tac expectEq (err (withSegAt (2 ^ 47 - 0x1000) 0x1000)) none
+  run_tac expectEq (err (withSegAt (2 ^ 47 - 0x10) 0x10)) (some (.badSegment 0 "ends beyond the canonical user address space (2^47)"))
+  trivial
+
 theorem seg_align_pow2 : True := by
   run_tac expectEq (err (withSegAt 0x400000 0x3000)) (some (.badSegment 0 "p_align 12288 is not a power of two"))
   trivial
@@ -129,6 +135,9 @@ structure Spec where
   mainName : Nat := 1
   mainShndx : Nat := 1
   entry : Nat := 0x400100
+  seg0memsz : Nat := 0x104
+  dataName : Nat := 7
+  textFlags : Nat := 6
 
 def pad (bs : List UInt8) (n : Nat) : List UInt8 := bs ++ List.replicate (n - bs.length) 0
 
@@ -152,11 +161,11 @@ bytes of file contents, 16 in memory); symbols `loc` (local, in `.data`),
 def elf (sp : Spec := {}) : ByteArray :=
   let ehdr := [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1] ++ List.replicate 9 0 ++ le 2 2 ++ le 2 62 ++ le 4 1 ++
     le 8 sp.entry ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
-  let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 0x104 ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
+  let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 sp.seg0memsz ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
   let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
-  let shdrs := List.replicate 64 0 ++ shdr 1 1 6 0x400100 0x100 4 ++ shdr 7 1 sp.dataFlags 0x401200 sp.dataOff 8 ++
+  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff 8 ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
     shdr 28 2 0 0 0x280 symtab.length 6 2 24 ++ shdr 36 3 0 0 0x2e0 strtab.length
   let bs := pad (pad (pad (pad (pad (pad (ehdr ++ phdrs) 0x100 ++ [0xc3, 0x90, 0x90, 0x90]) 0x200 ++
@@ -209,12 +218,31 @@ theorem elf_seg_exec : True := by
 
 /-- The loader grants the segment's permissions, and the segment must
 grant what the section asks for (PR 18's first review): `.text`
-(`SHF_EXECINSTR`) in a read-only segment, `.data` (`SHF_WRITE`) in a
-read-only one, `.text` in an execute-only one. -/
+(`SHF_EXECINSTR`) in a read-only segment, `.text` made `SHF_WRITE` in a
+read-and-execute one, `.text` in an execute-only one. -/
 theorem elf_seg_perm : True := by
   run_tac expectEq (viewErr { seg0flags := 4 }) (some (.permission ".text" "SHF_EXECINSTR, but its segment 0 is not executable (PF_X)"))
-  run_tac expectEq (viewErr { seg1flags := 4 }) (some (.permission ".data" "SHF_WRITE, but its segment 1 is not writable (PF_W)"))
+  run_tac expectEq (viewErr { textFlags := 7 }) (some (.permission ".text" "SHF_WRITE, but its segment 0 is not writable (PF_W)"))
   run_tac expectEq (viewErr { seg0flags := 1 }) (some (.permission ".text" "its segment 0 is not readable (PF_R)"))
+  trivial
+
+/-- A read-and-execute segment with a zero-filled tail (PR 18's second
+review): Linux's zero fill there is not modelled. -/
+theorem elf_ro_tail : True := by
+  run_tac expectEq (viewErr { seg0memsz := 0x200 }) (some (.unsupported "loadable segment 0 is not writable but has a zero-filled tail (p_memsz > p_filesz)"))
+  trivial
+
+/-- `.data` named `.text`: two sections of one name (PR 18's second review). -/
+theorem elf_dup_section : True := by
+  run_tac expectEq (viewErr { dataName := 1 }) (some (.duplicateSection ".text"))
+  trivial
+
+/-- A string not terminated inside its table (the scan stops at the
+table's end, not the file's). -/
+theorem str_unterminated : True := by
+  run_tac expectEq ((Elf.str ⟨#[0x61, 0x62, 0]⟩ 5 { ImageTests.sec0 with type := 3, size := 2 } 0).toOption) none
+  run_tac expectEq ((Elf.str ⟨#[0x61, 0x62, 0]⟩ 5 { ImageTests.sec0 with type := 3, size := 3 } 0).toOption) (some "ab")
+  run_tac expectEq ((Elf.str ⟨#[0x61, 0x62, 0]⟩ 5 { ImageTests.sec0 with type := 3, size := 3 } 1).toOption) (some "b")
   trivial
 
 /-- The entry point in `.data`, or in no section: not code. -/
@@ -276,6 +304,13 @@ theorem reloc_in_section : True := by
   run_tac expectEq (relocErr 0x8 2) none
   run_tac expectEq (relocErr 0x401020 1) (some (.badReloc 3 0 "address 0x401020 is not in its section .text"))
   run_tac expectEq (relocErr 0x401001 2) (some (.badReloc 3 0 "offset 0x401001 is not in its section .debug_x"))
+  trivial
+
+/-- A compressed `.debug_x` (`SHF_COMPRESSED`): its `sh_size` is not the
+size its relocations address, so the offset is not checked (PR 18's
+second review). -/
+theorem reloc_compressed : True := by
+  run_tac expectEq (match Elf.parseRelocs (relaBytes 0x401001) [ImageTests.sec0, ImageTests.textSec, { debugSec with flags := 0x800 }] 1 (relaSec 2) with | .ok _ => true | .error _ => false) true
   trivial
 
 end VerifiedCC.Target.ElfTests

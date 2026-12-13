@@ -41,6 +41,12 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
 * `segment_in_code`: a loadable data segment in the code range is refused;
 * `entry_checks`, `entry_ours`, `entry_data`: the entry point is the
   startup symbol, not in our pieces, and executable.
+* `place_section_binding`, `foreign_conflict`, `contract_needed`,
+  `export_fetch`, `segment_wx_in_code`, `listing_dashdash` (PR 18's
+  second review): an anchor's exact binding and section, conflicting
+  arities, a contract for every foreign code label our units refer to,
+  fetchable exports, no writable segment in the code range, `--` before
+  objdump's file.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -174,17 +180,25 @@ theorem subtract_nested : subtract 0 100 [(0, 50), (10, 20)] = [(50, 100)] := by
 
 /-! ### Placing our pieces -/
 
+/-- The sections the placement tests' symbols index: `.text` (1) at
+`0x401000`, `.data` (2) at `0x403000`, `.strtab` (3, not allocated). -/
+def placeSecs : List Elf.Section :=
+  [sec0, { textSec with size := 0x100 },
+    { sec0 with index := 2, name := ".data", type := 1, flags := 3, addr := 0x403000, size := 0x200 },
+    { sec0 with index := 3, name := ".strtab", type := 3, size := 0x100 }]
+
+/-- A global symbol, in `.text` below `0x403000` and in `.data` above. -/
 def symAt (name : String) (v : Nat) : Elf.Symbol :=
-  { index := 1, name, value := v, size := 0, bind := 1, type := 2, shndx := 1 }
+  { index := 1, name, value := v, size := 0, bind := 1, type := 2, shndx := if v < 0x403000 then 1 else 2 }
 
 /-- A local symbol. -/
 def symLocal (name : String) (v : Nat) : Elf.Symbol := { symAt name v with bind := 0, type := 1 }
 
 def placed (syms : List Elf.Symbol) : Option (List Nat) :=
-  ((place syms ImageUnits.aux).map fun c => c.pieces.map (·.base)).toOption
+  ((place placeSecs syms ImageUnits.aux).map fun c => c.pieces.map (·.base)).toOption
 
 def placeProblem (syms : List Elf.Symbol) : Bool × Bool :=
-  match place syms ImageUnits.aux with
+  match place placeSecs syms ImageUnits.aux with
   | .error (.anchorAmbiguous _ _) => (true, false)
   | .error (.anchorMissing _ _) => (false, true)
   | _ => (false, false)
@@ -216,9 +230,21 @@ def weakAnchored : CompiledUnit :=
       { kind := .data, dirs := [⟨.label "tally", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩] }] }
 
 def weakAnchorRefused : Bool :=
-  match place [symAt "aux" 0x401020, symAt "tally" 0x403100] weakAnchored with
+  match place placeSecs [symAt "aux" 0x401020, symAt "tally" 0x403100] weakAnchored with
   | .error (.anchorWeak _ "tally") => true
   | _ => false
+
+/-- The anchor's symbol must be in the allocated section it indexes
+(here `.strtab`), and of the binding asked for: `STB_LOCAL` for a local
+anchor, not `STB_WEAK` (2) or `STB_GNU_UNIQUE` (10) (PR 18's second
+review). -/
+theorem place_section_binding : True := by
+  run_tac expectEq (placed [symAt "aux" 0x401020, { symLocal "aux_data" 0x403010 with shndx := 3 }]) none
+  run_tac expectEq (placed [symAt "aux" 0x401020, { symLocal "aux_data" 0x403010 with bind := 2 }]) none
+  run_tac expectEq (placed [symAt "aux" 0x401020, { symLocal "aux_data" 0x403010 with bind := 10 }]) none
+  run_tac expectEq (placed [symAt "aux" 0x401020, symLocal "aux_data" 0x4031fc]) none
+  run_tac expectEq (placed [symAt "aux" 0x401020, symLocal "aux_data" 0x4031f8]) (some [0x401020, 0x4031f8])
+  trivial
 
 theorem place_weak_anchor : True := by
   run_tac expectEq weakAnchorRefused true
@@ -227,7 +253,7 @@ theorem place_weak_anchor : True := by
 /-! ### Our symbols' ELF types -/
 
 def auxPlaced (syms : List Elf.Symbol) : List Component :=
-  match place syms ImageUnits.aux with
+  match place placeSecs syms ImageUnits.aux with
   | .ok c => [c]
   | .error _ => []
 
@@ -321,5 +347,38 @@ theorem entry_ours : True := by
 theorem entry_data : True := by
   run_tac expectEq (entryProblems [startSym 0x403000] image fixtureL 0x403000 (some "_start")).length 2
   trivial
+
+/-! ### PR 18's second review -/
+
+/-- A foreign function declared with two arities is refused; twice with
+one arity is not. -/
+theorem foreign_conflict : True := by
+  run_tac expectEq (foreignConflicts [⟨"helper", 1⟩, ⟨"helper", 2⟩]) [.foreignConflict "helper"]
+  run_tac expectEq (foreignConflicts [⟨"helper", 1⟩, ⟨"helper", 1⟩]) []
+  trivial
+
+/-- `unitA` calls `helper`: a foreign label in code, which needs a contract
+whatever its ELF type. -/
+theorem contract_needed : True := by
+  run_tac expectEq (contractProblems [unitA] ["helper"] []) [.noContract "helper"]
+  run_tac expectEq (contractProblems [unitA] ["helper"] [⟨"helper", 1⟩]) []
+  run_tac expectEq (contractProblems [unitA] [] []) []
+  trivial
+
+/-- `main` is fetchable; an exported name at the environment's return
+label, in opaque foreign code, is not (`X64.Boundary.entryFetch`). -/
+theorem export_fetch : True := by
+  run_tac expectEq (exportProblems fixtureL) []
+  run_tac expectEq (exportProblems { fixtureL with exported := ["main", envRetL] }) [.notFetchable envRetL]
+  trivial
+
+/-- A writable and executable segment in the code range is refused, as a
+data one is. -/
+theorem segment_wx_in_code : True := by
+  run_tac expectEq (segmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 7 0x401018 4]) fixtureL) [.segmentInCode 1]
+  trivial
+
+/-- `objdump` gets `--` before the file name. -/
+theorem listing_dashdash : listingArgs "-image" = #["-d", "-z", "-w", "--insn-width=16", "--", "-image"] := by decide
 
 end VerifiedCC.Target.ImageTests

@@ -27,6 +27,8 @@ as "$src/start.s" -o "$out/start.o" && as "$out/demo.s" -o "$out/demo.o" && as "
   && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/tally.c" -o "$out/tally.o" \
   && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/alias.c" -o "$out/alias.o" \
   && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/big.c" -o "$out/big.o" \
+  && gcc -c -g -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/helper.c" -o "$out/helper-g.o" \
+  && as "$src/helper-notype.s" -o "$out/helper-notype.o" \
   || fail "assemble and compile"
 ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/a.out" \
   || fail "ld --emit-relocs"
@@ -38,6 +40,10 @@ ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.
 ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/alias.o" -o "$out/alias" || fail "ld (alias)"
 ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper.o" "$out/big.o" -o "$out/big" \
   || fail "ld (big)"
+ld -static --emit-relocs --compress-debug-sections=zlib "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper-g.o" \
+  -o "$out/zdebug" || fail "ld (compressed debug sections)"
+ld -static --emit-relocs "$out/start.o" "$out/demo.o" "$out/aux.o" "$out/helper-notype.o" -o "$out/notype" \
+  || fail "ld (untyped helper)"
 
 if check "$out/a.out" 2>"$out/err"; then pass "the linked image (relocations kept) passes"
 else fail "the linked image must pass: $(head -5 "$out/err")"; fi
@@ -53,6 +59,20 @@ else fail "the image with a foreign tally must pass: $(head -5 "$out/err")"; fi
 if timeout 120 "$cc" --check-image="$out/big" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
   pass "a large foreign .bss passes (checked by interval)"
 else fail "the image with a large .bss must pass quickly: $(head -5 "$out/err")"; fi
+# PR 18's second review: compressed debug sections (their relocations'
+# offsets address the uncompressed contents); objdump under another
+# locale (the driver runs it with LC_ALL=C); an image file named `-image`
+# (objdump gets `--`); an untyped assembly `helper` with its contract.
+if check "$out/zdebug" 2>"$out/err"; then pass "an image with compressed debug sections passes"
+else fail "the image with compressed debug sections must pass: $(head -5 "$out/err")"; fi
+if LC_ALL=fr_FR.UTF-8 LANG=fr_FR.UTF-8 check "$out/a.out" 2>"$out/err"; then pass "the check under a French locale passes"
+else fail "the check under LC_ALL=fr_FR.UTF-8 must pass: $(head -5 "$out/err")"; fi
+cp "$out/a.out" "$out/-image"
+if (cd "$out" && "$cc" --check-image=-image --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"); then
+  pass "an image file named -image passes"
+else fail "the image named -image must pass: $(head -5 "$out/err")"; fi
+if check "$out/notype" 2>"$out/err"; then pass "an untyped assembly helper with its contract passes"
+else fail "the untyped helper with --foreign=helper:1 must pass: $(head -5 "$out/err")"; fi
 
 # Must be rejected: name, the problem's text, then the lean-cc arguments.
 reject() {
@@ -75,7 +95,7 @@ corrupt data2 code limit 2 && reject "flipped byte in our .long word" "ImageErro
 corrupt data1 code counter 1 && reject "flipped byte in our .data word" "ImageError.data" check "$out/data1"
 corrupt ro1 code msg 0 && reject "flipped byte in our .rodata" "ImageError.data" check "$out/ro1"
 corrupt sym1 symval limit 4 && reject "wrong value of our symbol limit" 'ImageError.symbol "limit"' check "$out/sym1"
-corrupt sym4 symval buf 8 && reject "wrong value of the anchor buf" "ImageError.piece" check "$out/sym4"
+corrupt sym4 symval buf 8 && reject "wrong value of the anchor buf" "is not inside the section its symbol names" check "$out/sym4"
 corrupt sym2 symval helper 1 && reject "wrong value of the foreign symbol helper" "ImageError.code" check "$out/sym2"
 corrupt sym3 symval main 4 && reject "wrong value of the anchor main" "LinkError.layout" check "$out/sym3"
 corrupt ovl overlap .rodata .data && reject "overlapping segments" "overlap" check "$out/ovl"
@@ -90,6 +110,9 @@ corrupt ent2 entry main && reject "entry point in our code" "is in our units' pi
 corrupt ent3 entry helper && reject "entry point not the startup symbol" "is not the startup symbol _start" check "$out/ent3"
 corrupt styp symtype counter 0 && reject "our object counter as STT_NOTYPE" "our symbol counter has ELF type 0" check "$out/styp"
 corrupt shx symshndx limit 999 && reject "a symbol's section index past the table" "names no section" check "$out/shx"
+corrupt rotail segmemsz .rodata 16 && reject "a read-only segment with a zero-filled tail" "zero-filled tail" check "$out/rotail"
+corrupt dupname secname .rodata .text && reject "two sections named .text" "two sections named .text" check "$out/dupname"
+corrupt ancsec symsec aux_data .strtab && reject "an anchor indexing a section that is not allocated" "is not inside the section its symbol names" check "$out/ancsec"
 corrupt rinfo relinfo .rela.text .comment && reject "a relocation applying to another section than its address's" "is not in its section" check "$out/rinfo"
 corrupt textw segw .text && reject "writable .text" 'ImageError.writeExec ".text"' check "$out/textw"
 corrupt trunc truncate 1000 && reject "truncated file" "end beyond the file" check "$out/trunc"
@@ -104,6 +127,9 @@ reject "a foreign alias: two declared functions at one address" "another foreign
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1
 # Without a --unit the comparisons would be vacuous: refused unless
 # --loader-only asks for the loader's view alone (PR 18's first review).
+reject "an untyped assembly helper without a contract" "has no declared contract" \
+  "$cc" --check-image="$out/notype" --unit=demo --unit=aux
+reject "conflicting arities for one foreign function" "declared with different arities" check "$out/a.out" --foreign=helper:2
 reject "no --unit, no --loader-only" "needs a --unit" "$cc" --check-image="$out/code1"
 if "$cc" --check-image="$out/code1" --loader-only 2>"$out/err"; then pass "--loader-only checks the loader's view alone"
 else fail "--loader-only on a well-formed image must pass: $(head -3 "$out/err")"; fi

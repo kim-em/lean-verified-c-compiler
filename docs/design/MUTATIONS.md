@@ -1074,3 +1074,27 @@ and `bssOk_spec`) rejects their mutants.
 | `img-symtype-object` | ImageCheck | symTypeProblems: an object of ours may have any ELF type (STT_NOTYPE) | ImageTests `symtype_object` | none |
 | `dis-objdump-section` | Disasm | disasmErrors: objdump's rows of every section at the address are read, not the image's section's | ImageTests `disasm_other_section` | none |
 | `dis-objdump-bytes` | Disasm | disasmErrors: objdump's bytes are not compared with the image's | ImageTests `disasm_wrong_bytes` | none |
+
+PR 18's second review adds the blocks below, and `img-anchor-binding`
+follows the exact binding test (`s.bind == bind`). Mutants of
+`exportProblems`, `fetchOk` and of the writable-segment condition of
+`segmentProblems` are not listed: `exportProblems_nil`, `fetchOk_spec`
+and `segmentProblems_nil` reject them (the regression tests
+`export_fetch` and `segment_wx_in_code` stay). The driver's `LC_ALL=C`
+for `objdump` is checked by `tests/link-image.sh` only (a French locale).
+
+Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
+247/247 killed, about 470 s).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-ro-tail` | Elf | File.staticErrors: a segment that is not writable may have a zero-filled tail | ElfTests `elf_ro_tail` | none |
+| `elf-canonical` | Elf | parseSegment: a loadable segment may end above 2^47 | ElfTests `seg_canonical` | none |
+| `elf-dup-section` | Elf | File.rawSections: a checked section may share its name with another section | ElfTests `elf_dup_section` | none |
+| `elf-str-end` | Elf | str: a string may run past the end of its table | ElfTests `str_unterminated` | none |
+| `elf-reloc-compressed` | Elf | parseRelocs: a compressed section's relocation offsets are checked against its compressed size | ElfTests `reloc_compressed` | none |
+| `img-anchor-section` | ImageCheck | place: an anchor's piece need not be inside the allocated section its symbol indexes | ImageTests `place_section_binding` | none |
+| `img-anchor-bind-exact` | ImageCheck | place: a local anchor may match any binding but STB_GLOBAL (weak, GNU unique) | ImageTests `place_section_binding` | none |
+| `img-foreign-conflict` | ImageCheck | foreignConflicts: two arities for one foreign function are accepted | ImageTests `foreign_conflict` | none |
+| `img-contract` | ImageCheck | contractProblems: our units may refer to a foreign code label without a contract | ImageTests `contract_needed` | none |
+| `dis-dashdash` | Disasm | listingArgs: no -- before the file, so a name starting with - is an option | ImageTests `listing_dashdash` | none |
