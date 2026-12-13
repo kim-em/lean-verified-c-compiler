@@ -480,7 +480,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     by show (frameOf fn (spillAll fn)).size ≤ r + 8; omega,
     by show r + 8 ≤ _; omega, hP.topLe⟩
   have hasp : a.sp = r + 8 - fr.size := rfl
-  refine ⟨hheap.symm, hdf, fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
+  refine ⟨hheap.symm, hdf, hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
   · simp only [Bool.or_eq_false_iff] at hx
     rw [hdm]; exact hMA' x hx.2
   have hfidx : fidx E a = un.funcs.idxOf fn := by simp [fidx, a, Mx.enter, hu]

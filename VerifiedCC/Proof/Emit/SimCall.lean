@@ -530,7 +530,7 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : Mach
   subst ha'
   refine ⟨hhp, by rw [pushed_df]; exact hdf, ?_, fn.entry, b', 0, hb', (List.drop_zero).symm, rfl,
     Nat.zero_le _, .inr (.inl ?_)⟩
-  · intro x hx
+  · refine hMA.mono fun x hx => ?_
     simp only [Mx.stkReserved, Bool.or_eq_false_iff] at hx
     show byte (pushed d RA).dmem x = m x
     by_cases hxr : a.sp - 8 ≤ x ∧ x < a.sp
@@ -594,7 +594,7 @@ theorem pend_match {E : ECtx} {d : MachineData}
     have := sp_le_ra hok
     exact hrest.congr (fun y hy => pushed_out d RA hsp8 (by omega)) fun r hr => by
       rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]
-  · intro x hx
+  · refine ⟨fun x hx => ?_, hMA.mapped⟩
     simp only [Mx.stkReserved, Bool.or_eq_false_iff] at hx
     have hm : byte d.dmem x = m x := hMA x (by simp [hx.1.1, hx.2])
     by_cases hxr : a.sp - 8 ≤ x ∧ x < a.sp

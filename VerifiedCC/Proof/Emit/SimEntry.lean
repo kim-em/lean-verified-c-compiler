@@ -468,7 +468,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   have hok' := hrest.frameOK
   have htrsp : (d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels L).toBitVec).get64 .rsp = d.regs.get64 .rsp :=
     get64_set64_other _ (by decide) _
-  refine ⟨⟨by rw [hlA], by show (BitVec.toNat _) = _; rw [htrsp, hdsp], fun v hv => ?_, ?_⟩, hdf, fun x hx => ?_⟩
+  refine ⟨⟨by rw [hlA], by show (BitVec.toNat _) = _; rw [htrsp, hdsp], fun v hv => ?_, ?_⟩, hdf, hMA.mono fun x hx => ?_⟩
   · show HomeIn (fctx a) _ d.dmem a.sp v (a.regs v)
     rw [homeIn_spill]
     by_cases hvp : ∃ p ∈ a.fn.params, p.2 = v
@@ -611,7 +611,7 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       subst this; rw [hsp]; exact hx
     have hsp' : (t.data.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hsp]
     have hok' := hrest.frameOK
-    refine ⟨⟨?_, hsp', fun v hv => ?_, ?_⟩, hpost.df, fun x hx => ?_⟩
+    refine ⟨⟨?_, hsp', fun v hv => ?_, ?_⟩, hpost.df, hMA.mono fun x hx => ?_⟩
     · rw [htpc, hnext]; rfl
     · show HomeIn (fctx a) t.data.regs.get64 t.data.dmem a.sp v (a.regs v)
       by_cases hvd : v = r

@@ -102,7 +102,7 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
       · rw [List.getElem?_eq_none h] at h'; cases h'
   have hregs : ∀ x ∈ allocatable, d'.regs.get64 x = savedView sv x := savedView_holds hholds
   refine ⟨hheap.symm, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
-  · intro x hx
+  · refine hMA'.mono fun x hx => ?_
     rw [hd1]
     refine hMA' x ?_
     simp only [Mx.stkReserved, Bool.or_eq_false_iff, decide_eq_true_eq, Bool.and_eq_false_iff,

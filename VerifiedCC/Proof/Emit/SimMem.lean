@@ -303,6 +303,15 @@ theorem storeBytes_ok {R ro : Nat → Bool} {m m' : Mx.FMem} {p : Nat} {bs : Lis
         exact ⟨fun i hi => ⟨ht.1 i hi, ht.2 i hi⟩, hc, rfl⟩
       · simp only [hc] at hw; cases hw
 
+/-- A write keeps the source's stack mapped. -/
+theorem stackMapped_write {E : ECtx} {m : Mx.FMem} {p : Nat} {bs : List (BitVec 8)} (hm : StackMapped E m) :
+    StackMapped E (fun j => if p ≤ j ∧ j < p + bs.length then bs[j - p]? else m j) := by
+  intro x h1 h2
+  show (if p ≤ x ∧ x < p + bs.length then bs[x - p]? else m x).isSome
+  split
+  · next hx => rw [List.getElem?_eq_getElem (by omega)]; rfl
+  · exact hm x h1 h2
+
 theorem exec_store_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → Bool} {a : Mx.Act} {m : Mx.FMem}
     {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {ρ : Mx.Regs} {m' : Mx.FMem}
     (h : Mx.exec P FL R a m (.store w x o) = .ok (ρ, m')) :
@@ -443,7 +452,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
   have hrsp : e.regs.get64 .rsp = s.data.regs.get64 .rsp := hke .rsp (by simp [scratchRegs])
   have hv : Inv E e a stk ctl h
       (fun j => if p ≤ j ∧ j < p + (Mx.bytesOf w v).length then (Mx.bytesOf w v)[j - p]? else m j) := by
-    refine ⟨by rw [hdfe]; exact hdf, fun y hy => ?_, by rw [hrsp]; exact hbody.2.1,
+    refine ⟨by rw [hdfe]; exact hdf, ⟨fun y hy => ?_, stackMapped_write hmem.mapped⟩, by rw [hrsp]; exact hbody.2.1,
       actHomes_congrR hok (fun y hy => hkeep y (by simp [hy])) hbody.2.2.1, ?_⟩
     · rw [hbyte y, bytesOf_length]
       split

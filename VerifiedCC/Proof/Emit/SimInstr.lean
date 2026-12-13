@@ -246,7 +246,7 @@ theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h :
   have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
   have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
   have hin8 := spill_in (a := spillAll a.fn) hlt
-  refine ⟨hhp, by rw [hpost.df]; exact hdf, fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
+  refine ⟨hhp, by rw [hpost.df]; exact hdf, hmem.mono fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
   · rw [hout x ?_]
     · exact hmem x hx
     · intro hxs
@@ -738,7 +738,7 @@ theorem Inv.stored {E : ECtx} {d e : MachineData} {a : Mx.Act} {stk : List Mx.Fr
     have : k = dst.id := by simp [fctx, spillAll] at hk; exact hk.symm
     subst this; rw [hv.rsp]; exact hx
   have hsp' : (e.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hv.rsp]
-  refine ⟨by rw [hpost.df]; exact hv.df, fun x hx => ?_, hsp', fun v hvv => ?_, ?_⟩
+  refine ⟨by rw [hpost.df]; exact hv.df, hv.mem.mono fun x hx => ?_, hsp', fun v hvv => ?_, ?_⟩
   · rw [hout x ?_]
     · exact hv.mem x hx
     · intro hxs
