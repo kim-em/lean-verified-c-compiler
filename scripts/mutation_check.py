@@ -4273,6 +4273,18 @@ MUTATIONS += [
          hunks=[('def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none',
                  'def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none')],
          test=(OPEN_TESTS, "exit_bound")),
+    dict(id="r6-boundary-unsat-import",
+         what="Open.Boundary: a new requirement no image with an import meets (no foreign function our units call)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[("  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n",
+                 "  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n  unsat : ∀ g sig, I.ext g = some sig → False\n")],
+         test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_loaded")),
+    dict(id="r6-extcall-no-slot",
+         what="Open.Step.extCall: the return slot need not be in the stack (a call out with rsp at top is accepted)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[("      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g",
+                 "      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 16 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g")],
+         test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_call_out")),
 ]
 
 
