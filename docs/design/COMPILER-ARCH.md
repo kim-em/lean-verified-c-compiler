@@ -258,6 +258,22 @@ the target of its simulation).
   (`catchup`, `retnorm`); the index is 1 at a bare jump and 0 otherwise,
   bounding the one `Cfg` step with no `Lc` step (a jump in front of an
   `if` arm or after an `exit`'s `free`). No fuel.
+  Every `Cfg` step from a related state reaches a related state (where
+  `Lc` goes wrong first, the step goes wrong or the environment breaks
+  its contract, related to themselves), so every reachable state is
+  related (`Linearise.reach`).
+* **Facts for the later passes** (proved). `Linearise.ok : Lc.Ok q →
+  Cfg.Ok (linearise q)` (`Proof/Linearise/Corresp.lean`).
+  `Linearise.freshAllocs : (∀ U ∈ us, Lc.Ok U) → ∀ E m₀,
+  Bridge.FreshAllocs' (us.map linearise) E m₀`
+  (`Proof/Linearise/Fresh.lean`): an `alloc ss` of the linearised code
+  allocates distinct slots, none with a live instance. From `reach`, an
+  `alloc ss` is a scope of the body under the related enclosing scopes,
+  its slots none of theirs nor a parameter (`StmtOK`), and the live
+  instances are those of the enclosing scopes and the parameters (`KI`);
+  and in every reachable state distinct slots have distinct instances,
+  all below the memory's next block (`SV`, a property of the block
+  semantics alone).
 * **Totality.** `Linearise.ok_of_pre` (proved): `Linearise.Pre q → Cfg.Ok
   (linearise q)`, and with lane A's `pre_of_ok`, `Lc.Ok q → Cfg.Ok
   (linearise q)`; `Cfg.check` decides `Cfg.Ok` (`check_iff`).

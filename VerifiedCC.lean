@@ -112,6 +112,7 @@ import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
+import VerifiedCC.Proof.Linearise.Fresh
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.Statement
