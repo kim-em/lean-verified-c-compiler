@@ -2,13 +2,13 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Emit.SimRet
+import VerifiedCC.Proof.Emit.SimEnv
 
 /-!
 # Assembling `Emit.correct`
 
 The obligations proved so far (`simAt_instr_bodyM`, `simAt_jmp_body`,
-`simAt_br_body`, `simAt_ret_body`), together with what is not yet proved,
+`simAt_br_body`, `simAt_ret_body`, `emitSim_extRet`), together with what is not yet proved,
 stated as the fields of `EmitHyps`, give `EmitSim` (`emitSim_of_hyps`),
 and so `EmitCorrectStatement` (`emitCorrect_of_hyps`).
 
@@ -20,7 +20,9 @@ What `EmitHyps` still assumes:
   `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
 * the code at the positions after a call in or a call (`EntryCont`: the
   prologue, the result's store), before an instruction or a terminator;
-* the `call`, `callInd`, `extRet` and `callIn` fields.
+* `EnvMirror` (the source's environment mirrors the target's memory
+  changes: lane D2's change (1));
+* the `call`, `callInd` and `callIn` fields.
 -/
 
 set_option linter.unusedVariables false
@@ -58,10 +60,7 @@ structure EmitHyps (E : ECtx) : Prop where
   callInd : ∀ s ctl h a g args ret is term stk m,
     Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
     SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
-  extRet : ∀ s g sv ra w ctl h stk m sp v ops t',
-    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp) →
-    E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
-    ∃ s', Plus E.src (.wait stk m sp) [.extRet v ops] s' ∧ Match E t' s'
+  envMirror : EnvMirror E
   callIn : ∀ s ctl h stk m sp f args ops t',
     Match E (.wait s ctl h) (.wait stk m sp) →
     E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
@@ -86,7 +85,7 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   jmp := emitSim_jmp hP H.term fun e => H.entryCont.term _
   br := emitSim_br' hP H.term H.tramp fun _ _ _ _ _ _ => H.entryCont.term _
   ret := emitSim_ret hP H.retMapped H.retNotExt fun _ => H.entryCont.term _
-  extRet := H.extRet
+  extRet := emitSim_extRet H.slots H.envMirror
   callIn := H.callIn
 
 /-- **`Emit.correct` from the hypotheses**: a placement of every link of
