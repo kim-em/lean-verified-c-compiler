@@ -232,4 +232,205 @@ theorem seq_br {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c 
   have := hJ d hd
   revert this; cases Val.cond cc w x y <;> simp
 
+/-! ### Bytes -/
+
+theorem mapM_isSome {β : Type} {f : Nat → Option β} :
+    ∀ (l : List Nat), (∀ i ∈ l, (f i).isSome) → (l.mapM f).isSome
+  | [], _ => rfl
+  | i :: l, h => by
+    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (h i (by simp))
+    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (mapM_isSome l fun j hj => h j (by simp [hj]))
+    simp [List.mapM_cons, hb, hbs]
+
+theorem readBytes_isSome {m : Nat → Option (BitVec 8)} {a n : Nat} (h : ∀ i < n, (m (a + i)).isSome) :
+    (readBytes m a n).isSome :=
+  mapM_isSome _ fun i hi => h i (List.mem_range.mp hi)
+
+theorem load64_congr {m m' : DataMem} {A : Nat} (h : ∀ i < 8, byte m (A + i) = byte m' (A + i)) :
+    load64 m A = load64 m' A := by
+  rw [load64_cat8, load64_cat8, readBytes_congr h]
+
+theorem load64_storeInt_same (m : DataMem) {A : Nat} (x : BitVec 64) (hA : A + 8 ≤ 2 ^ 64) :
+    load64 (Mem.storeInt m (BitVec.ofNat 64 A) 8 x.toInt) A = some x := by
+  rw [load64_cat8]
+  have : readBytes (byte (Mem.storeInt m (BitVec.ofNat 64 A) 8 x.toInt)) A 8 = some (bytesOf x) := by
+    apply mapM_range_of 8 _ (by simp [bytesOf])
+    intro i hi
+    rw [byte_storeInt8 _ _ _ hA, ite_eq_left_of_eq_true _ _ (eq_true (by omega))]
+    simp
+  rw [this]; simp [ofBytes_bytesOf]
+
+theorem byte_storeInt8_out (m : DataMem) {A : Nat} (x : BitVec 64) (hA : A + 8 ≤ 2 ^ 64) {a : Nat}
+    (ha : a < A ∨ A + 8 ≤ a) : byte (Mem.storeInt m (BitVec.ofNat 64 A) 8 x.toInt) a = byte m a := by
+  rw [byte_storeInt8 _ _ _ hA, ite_eq_right_of_eq_false _ _ (eq_false (by omega))]
+
+theorem byte_storeInt8_isSome (m : DataMem) {A : Nat} (x : BitVec 64) (hA : A + 8 ≤ 2 ^ 64) {a : Nat}
+    (h : (byte m a).isSome) : (byte (Mem.storeInt m (BitVec.ofNat 64 A) 8 x.toInt) a).isSome := by
+  rw [byte_storeInt8 _ _ _ hA]
+  split
+  · rename_i hin
+    rw [List.getElem?_eq_getElem (by simp [bytesOf]; omega)]; rfl
+  · exact h
+
+/-! ### Edges -/
+
+/-- The frame of `fr` at `rsp`'s value in `s` is mapped and writable:
+every byte from `rsp` to the frame base. -/
+def FrameOk (I : Image) (s : MachineData) (fr : Frame) : Prop :=
+  (s.regs.get64 .rsp).toNat + fr.size ≤ 2 ^ 64 ∧
+  ∀ a, (s.regs.get64 .rsp).toNat ≤ a → a < (s.regs.get64 .rsp).toNat + fr.size →
+    (byte s.dmem a).isSome ∧ ¬ I.ReadOnlyAt a
+
+/-- `v`'s home is above the edge buffer and is no scratch register. -/
+def HomeAbove (c : FCtx) (v : Mx.VReg) : Prop :=
+  (∀ S, c.a.loc v = .reg S → S ≠ .rax ∧ S ≠ .r11 ∧ S ≠ .rsp) ∧
+  (∀ k, c.a.loc v = .spill k → c.fr.spillBase + 8 * (k + 1) ≤ c.fr.edgeBase)
+
+theorem FrameOk.slot {s : MachineData} {fr : Frame} (h : FrameOk I s fr) {off : Nat} (ho : off + 8 ≤ fr.size) :
+    (readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + off) 8).isSome ∧
+    ∀ a, (s.regs.get64 .rsp).toNat + off ≤ a → a < (s.regs.get64 .rsp).toNat + off + 8 → ¬ I.ReadOnlyAt a :=
+  ⟨readBytes_isSome fun i hi => (h.2 _ (by omega) (by omega)).1, fun a h1 h2 => (h.2 a (by omega) (by omega)).2⟩
+
+/-- A memory and register change that keeps `rsp` and the bytes from
+`rsp + lo` on keeps the frame mapped. -/
+theorem FrameOk.keep {s d : MachineData} {fr : Frame} (h : FrameOk I s fr)
+    (hsp : d.regs.get64 .rsp = s.regs.get64 .rsp)
+    (hb : ∀ a, (byte s.dmem a).isSome → (byte d.dmem a).isSome) : FrameOk I d fr := by
+  refine ⟨hsp ▸ h.1, fun a h1 h2 => ?_⟩
+  rw [hsp] at h1 h2
+  exact ⟨hb a (h.2 a h1 h2).1, (h.2 a h1 h2).2⟩
+
+/-- A home above the edge buffer keeps its value when `rsp`, the registers
+but `rax` and `r11`, and the bytes from the edge buffer's end up are kept. -/
+theorem HomeVal.keepAbove {c : FCtx} {s d : MachineData} {v : Mx.VReg} {x : BitVec 64}
+    (hk : RegsKeep s d [.rax, .r11]) (hA : HomeAbove c v)
+    (hb : ∀ a, (s.regs.get64 .rsp).toNat + (c.fr.size - c.fr.edgeBase) ≤ a → byte d.dmem a = byte s.dmem a)
+    (hle : c.fr.edgeBase ≤ c.fr.size)
+    (h : HomeVal c s v x) : HomeVal c d v x := by
+  unfold HomeVal at h ⊢
+  split at h
+  · rename_i S hS
+    obtain ⟨h1, h2, -⟩ := hA.1 S hS
+    rw [hk S (by simp [h1, h2])]; exact h
+  · rename_i k hk'
+    have hsp : d.regs.get64 .rsp = s.regs.get64 .rsp := hk .rsp (by simp)
+    have := hA.2 k hk'
+    rw [hsp, load64_congr fun i hi => hb _ (by unfold Frame.spillOff Frame.rspOff; omega)]
+    exact h
+
+/-- One argument into the edge buffer: `rax := v`, `[rsp + off] := rax`. -/
+theorem seq_edgeIn {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {v : Mx.VReg}
+    {x : BitVec 64} {off : Nat} (hS : Spans I pc (sized (c.ldV .rax v ++ stRsp off .rax)))
+    (hv : HomeVal c s v x)
+    (hm : (readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + off) 8).isSome)
+    (hW : ∀ a, (s.regs.get64 .rsp).toNat + off ≤ a → a < (s.regs.get64 .rsp).toNat + off + 8 → ¬ I.ReadOnlyAt a)
+    (hQ : ∀ d, d.df = s.df → RegsKeep s d [.rax, .r11] →
+      d.dmem = Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 .rsp).toNat + off)) 8 x.toInt → Q d) :
+    SeqWp I F Q pc (sized (c.ldV .rax v ++ stRsp off .rax)) s := by
+  refine seq_then (P := fun d => d = { s with regs := s.regs.set64 .rax x }) hS
+    (fun hS' hk => seq_ldV hS' (by decide) hv (hk _ rfl)) fun d hd hS2 => ?_
+  subst hd
+  have hsp : (s.regs.set64 .rax x).get64 .rsp = s.regs.get64 .rsp := get64_set64_other _ (by decide) _
+  obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hm
+  refine seq_stRsp (old := old) hS2 (by decide) (by simpa [hsp] using hold) (by simpa [hsp] using hW)
+    fun r hr => hQ _ rfl ?_ ?_
+  · intro r' hr'
+    have h1 : r' ≠ .rax := fun e => hr' (by simp [e])
+    have h2 : r' ≠ .r11 := fun e => hr' (by simp [e])
+    rcases hr with rfl | rfl
+    · exact get64_set64_other _ h1 _
+    · simp only [get64_set64_other _ h2, get64_set64_other _ h1]
+  · simp [hsp, get64_set64_same]
+
+/-- The first phase of `edgeMoves` on the pairs `l` (parameter,
+argument), from edge entry `n`. -/
+def ph1 (c : FCtx) : List (Mx.VReg × Mx.VReg) → Nat → Code
+  | [], _ => []
+  | (_, v) :: l, n => c.ldV .rax v ++ stRsp (c.fr.edgeOff n) .rax ++ ph1 c l (n + 1)
+
+/-- The second phase. -/
+def ph2 (c : FCtx) : List (Mx.VReg × Mx.VReg) → Nat → Code
+  | [], _ => []
+  | (p, _) :: l, n => ldRsp .rax (c.fr.edgeOff n) ++ c.stV p .rax ++ ph2 c l (n + 1)
+
+theorem ph1_eq (c : FCtx) : ∀ (l : List (Mx.VReg × Mx.VReg)) (n : Nat),
+    (l.zipIdx n).flatMap (fun ((_, v), j) => c.ldV .rax v ++ stRsp (c.fr.edgeOff j) .rax) = ph1 c l n
+  | [], _ => rfl
+  | (p, v) :: l, n => by simp only [List.zipIdx_cons, List.flatMap_cons, ph1, ph1_eq c l (n + 1)]
+
+theorem ph2_eq (c : FCtx) : ∀ (l : List (Mx.VReg × Mx.VReg)) (n : Nat),
+    (l.zipIdx n).flatMap (fun ((p, _), j) => ldRsp .rax (c.fr.edgeOff j) ++ c.stV p .rax) = ph2 c l n
+  | [], _ => rfl
+  | (p, v) :: l, n => by simp only [List.zipIdx_cons, List.flatMap_cons, ph2, ph2_eq c l (n + 1)]
+
+theorem edgeMoves_eq (c : SCtx) (e : Mx.Edge) :
+    c.edgeMoves e = ph1 c.toFCtx ((c.params e.target).zip e.args) 0 ++
+      ph2 c.toFCtx ((c.params e.target).zip e.args) 0 := by
+  simp only [SCtx.edgeMoves]
+  rw [← ph1_eq, ← ph2_eq]
+
+/-- What the first phase leaves: registers but `rax`, `r11` and the
+direction flag kept, every byte outside entries `[n, n + len)` kept,
+entry `n + i` holding `xs[i]`. -/
+def Post1 (c : FCtx) (s d : MachineData) (n len : Nat) (xs : List (BitVec 64)) : Prop :=
+  d.df = s.df ∧ RegsKeep s d [.rax, .r11] ∧
+  (∀ a, (a < (s.regs.get64 .rsp).toNat + (c.fr.size - c.fr.edgeBase) - 8 * (n + len) ∨
+      (s.regs.get64 .rsp).toNat + (c.fr.size - c.fr.edgeBase) - 8 * n ≤ a) → byte d.dmem a = byte s.dmem a) ∧
+  ∀ i (h : i < xs.length), load64 d.dmem ((s.regs.get64 .rsp).toNat + c.fr.edgeOff (n + i)) = some xs[i]
+
+/-- **The first phase**: every argument into its edge entry. -/
+theorem seq_ph1 {c : FCtx} : ∀ (l : List (Mx.VReg × Mx.VReg)) (n : Nat) (xs : List (BitVec 64))
+    {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
+    Spans I pc (sized (ph1 c l n)) → xs.length = l.length →
+    (∀ i (h : i < l.length) (h' : i < xs.length), HomeVal c s l[i].2 xs[i]) →
+    (∀ i (h : i < l.length), HomeAbove c l[i].2) →
+    c.fr.edgeBase + 8 * (n + l.length) ≤ c.fr.size → FrameOk I s c.fr →
+    (∀ d, Post1 c s d n l.length xs → Q d) → SeqWp I F Q pc (sized (ph1 c l n)) s
+  | [], n, xs, Q, pc, s, _, hl, _, _, _, _, hQ => by
+    cases xs with
+    | cons => cases hl
+    | nil =>
+      refine SeqWp.nil (hQ s ⟨rfl, RegsKeep.refl _ _, fun _ _ => rfl, fun i h => absurd h (by simp)⟩)
+  | (p, v) :: l, n, xs, Q, pc, s, hS, hl, hv, hA, hsz, hF, hQ => by
+    cases xs with
+    | nil => cases hl
+    | cons x xs =>
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+    simp only [ph1] at hS ⊢
+    have hlen : c.fr.edgeBase + 8 * (n + 1) ≤ c.fr.size := by simp at hsz; omega
+    have hoff : c.fr.edgeOff n + 8 ≤ c.fr.size := by unfold Frame.edgeOff Frame.rspOff; omega
+    obtain ⟨hm, hW⟩ := hF.slot hoff
+    have hE : c.fr.edgeOff n = c.fr.size - c.fr.edgeBase - 8 * (n + 1) := by
+      unfold Frame.edgeOff Frame.rspOff; omega
+    have hF1 := hF.1
+    refine seq_then (P := fun d => d.df = s.df ∧ RegsKeep s d [.rax, .r11] ∧
+      d.dmem = Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 .rsp).toNat + c.fr.edgeOff n)) 8 x.toInt) hS
+      (fun hS' hk => seq_edgeIn hS' (hv 0 (by simp) (by simp)) hm hW fun d h1 h2 h3 => hk d ⟨h1, h2, h3⟩)
+      fun d1 ⟨hd1f, hd1k, hd1m⟩ hS2 => ?_
+    have hsp1 : d1.regs.get64 .rsp = s.regs.get64 .rsp := hd1k .rsp (by simp)
+    have hA8 : (s.regs.get64 .rsp).toNat + c.fr.edgeOff n + 8 ≤ 2 ^ 64 := by omega
+    have hb1 : ∀ a, (a < (s.regs.get64 .rsp).toNat + c.fr.edgeOff n ∨
+        (s.regs.get64 .rsp).toNat + c.fr.edgeOff n + 8 ≤ a) → byte d1.dmem a = byte s.dmem a := by
+      intro a ha; rw [hd1m]; exact byte_storeInt8_out _ _ hA8 ha
+    refine seq_ph1 l (n + 1) xs hS2 hl (fun i h h' => ?_) (fun i h => hA (i + 1) (by simp; omega))
+      (by simp at hsz; rw [hsp1] at *; omega) (hF.keep hsp1 fun a ha => by
+        rw [hd1m]; exact byte_storeInt8_isSome _ _ hA8 ha) fun d hd => hQ d ?_
+    · have := hv (i + 1) (by simp; omega) (by simp; omega)
+      simp only [List.getElem_cons_succ] at this
+      refine HomeVal.keepAbove hd1k (hA (i + 1) (by simp; omega)) (fun a ha => hb1 a (.inr (by omega)))
+        (by omega) this
+    · obtain ⟨hdf, hdk, hdb, hdv⟩ := hd
+      rw [hsp1] at hdb hdv
+      refine ⟨hdf.trans hd1f, hd1k.trans hdk, fun a ha => ?_, fun i h => ?_⟩
+      · rw [hdb a (by simp at ha ⊢; omega), hb1 a (by simp at ha; omega)]
+      · cases i with
+        | zero =>
+          simp only [Nat.add_zero, List.getElem_cons_zero]
+          rw [load64_congr (m' := d1.dmem) fun j hj => hdb _ (by omega), hd1m]
+          exact load64_storeInt_same _ _ hA8
+        | succ i =>
+          simp only [List.getElem_cons_succ]
+          rw [show n + (i + 1) = n + 1 + i by omega]
+          exact hdv i (by simp at h; omega)
+
 end VerifiedCC.Proof.Emit
