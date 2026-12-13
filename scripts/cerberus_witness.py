@@ -53,6 +53,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -632,9 +633,25 @@ def lean_list_diff(verdicts, exp):
     return problems
 
 
-def sha256_file(path):
+def snapshot(path, scratch, i):
+    """Read the probe PATH once and write those bytes to a private file in
+    the private scratch directory SCRATCH (mode 0700, from mkdtemp), under
+    the probe's own basename in a subdirectory of its own (argument I), so
+    that two probes with one basename do not collide. Returns (bytes,
+    snapshot path). The verdict and the hash are taken from these bytes,
+    and Cerberus and the host cc are given only the snapshot, so a probe
+    replaced after it is read cannot be the one that is run (twenty-third
+    review: the helper read the verdict, then hashed the file, then gave
+    Cerberus the original pathname)."""
     with open(path, 'rb') as f:
-        return hashlib.sha256(f.read()).hexdigest()
+        data = f.read()
+    d = os.path.join(scratch, str(i))
+    os.mkdir(d, 0o700)
+    snap = os.path.join(d, os.path.basename(path))
+    fd = os.open(snap, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(data)
+    return data, snap
 
 
 def lean_status(verdicts, hashes, name, ours, outside, sha):
@@ -700,14 +717,25 @@ def main():
     if lean_on:
         lean_fail += ['list: %s' % c for c in lean_list_diff(thms, exp)]
     names = []
+    scratch = tempfile.mkdtemp(prefix='cerberus-witness-')
+    try:
+        return probe_rows(a, probes, bound, scratch, exp, thms, hashes, lean_on,
+                          rows, errors, changes, lean_fail, names)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def probe_rows(a, probes, bound, scratch, exp, thms, hashes, lean_on,
+               rows, errors, changes, lean_fail, names):
     for i, f in enumerate(probes):
         n = os.path.basename(f)[:-2] if f.endswith('.c') else os.path.basename(f)
         names.append(n)
         try:
-            ours, outside = probe_verdict(read(f))
-            sha = sha256_file(f)
-            run = run_cerberus([a.cerberus] + FLAGS + [f], bound)
-            cat, execs, outs = classify(run, f, bound)
+            data, snap = snapshot(f, scratch, i)
+            ours, outside = probe_verdict(data.decode('utf-8'))
+            sha = hashlib.sha256(data).hexdigest()
+            run = run_cerberus([a.cerberus] + FLAGS + [snap], bound)
+            cat, execs, outs = classify(run, snap, bound)
         except (RunnerError, OSError, ValueError, RecursionError) as e:
             errors.append('%s (argument %d): %s' % (f, i + 1, e))
             rows.append((n, '?', 'ERROR', 'ERROR', '', '', str(e)[:80]))

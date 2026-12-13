@@ -12,7 +12,7 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"); it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one) |
+| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"); it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one); and refuses a record directory (`$BENCH_CACHE/<record>`) that is a symlink, since that scan does not follow a symlinked record root (twenty-third review; `$BENCH_CACHE` itself may be a symlink) |
 | `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file. Before building anything it verifies exactly the `tests/MANIFEST` records whose cached files the run uses (each workload's `record`, and `[sqlite]` for the compile-time experiment), with `bench/fetch.sh --verify-only --kind=bench <records>`, and refuses (exit 1, no results file) unless each is of `kind: bench` and verifies, so a cached input cannot bypass its checksums by being in a record of another kind. `run.py` also checks that every cached path a workload uses lies in its own record's directory, so these records cover every cached input. `--help` and `--list` need no inputs |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
@@ -142,7 +142,13 @@ workload, and a failed workload cannot drop out of a comparison silently
    deleted and recreated: one path component of letters, digits and
    `. + _ -`, starting with a letter or digit). A compiler given by a
    relative path, and a relative `BENCH_CACHE`, are resolved against the
-   caller's directory. `run.py` refuses to start unless
+   caller's directory. `BENCH_CACHE` is resolved once as the kernel
+   resolves it (`os.path.realpath`: a symlinked directory is followed
+   before a later `..` is applied, not collapsed lexically), and that one
+   path is used for the cached inputs, for the ownership checks of
+   *Compile time*, and as the `BENCH_CACHE` of the `fetch.sh
+   --verify-only` it runs, so all three name the same directory
+   (twenty-third review). `run.py` refuses to start unless
    `bench/embench/`, the repository directory on the include path, holds
    exactly the files it expects.
 3. `python3 -I bench/compare.py <gcc-O1.json> <new.json> --targets`.
@@ -304,7 +310,12 @@ followed, and as finally resolved; and a file inside the resolved target
 of a record directory that is itself a symlink (e.g. `$BENCH_CACHE/sqlite`
 pointing to another disk) belongs to that record, however it is named
 (twenty-second review: such a file, named through the record's symlink,
-was resolved outside the cache first and so went unverified). A GCC
+was resolved outside the cache first and so went unverified). Since
+`fetch.sh` refuses every symlinked record directory (twenty-third review:
+its unlisted-file scan did not follow the link, so a stray C file in the
+target beside a verified one was compiled), such an input is always
+refused: the one rule for both scripts is that record directories are
+real directories. A GCC
 response file (`@FILE`, or an option whose value starts with `@`) is
 refused (a usage error, exit 2), since the arguments it holds would not
 be checked (twenty-second review). An
@@ -318,7 +329,9 @@ would turn `link/../sqlite3.c`, with `link` a symlink to a directory in
 the cache, into a file beside `link`, outside the cache: the cached file
 the compiler opens would go unverified (twentieth review;
 `tests/bench-smoke.sh` checks both the plain and the `--src=` form, a
-symlinked record directory, and the refused response files).
+symlinked record directory with an unlisted file in its target, a
+`BENCH_CACHE` named through a directory symlink and `..`, and the refused
+response files).
 
 ## CoreMark and its run rules
 

@@ -426,6 +426,49 @@ python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/defined" --version
 expect "repository WitnessCheck.lean: a same-named replacement of p01 is refused" 1 $rc \
   'lean: p01_roundtrip_exposed: the C source has sha256 .* re-review'
 
+# The probe is read once (twenty-third review): the verdict and the hash
+# come from those bytes, and Cerberus and the host cc are given only a
+# private snapshot of them, never the original pathname. Each fake below
+# first replaces the original probe (as a concurrent writer would, after
+# the helper has read it) and records the path it was given; it reports
+# a result only if that path is not the original and still holds the
+# original bytes, so a helper that ran the original would see the swap.
+mkdir "$t/swap"; cp "$probe" "$t/swap/p90_loop.c"; cp "$probe" "$t/swap.orig"
+swapfake() { # name record-to-print: replace the original, check the given path
+  fake "$1" "for a; do last=\$a; done
+printf 'int main(void) { return *(int *)0; }\\n' > '$t/swap/p90_loop.c'
+echo \"\$last\" > '$t/swap.arg'
+if [ \"\$last\" != '$t/swap/p90_loop.c' ] && cmp -s \"\$last\" '$t/swap.orig'; then $2
+else echo '{\"status\":\"Undefined\",\"details\":{\"ub\":\"SWAPPED\"}}'; exit 1; fi"
+}
+swapfake swapdef "$defrec"
+cp "$t/swap.orig" "$t/swap/p90_loop.c"
+helper "$t/swapdef" 30 "$st/EXPECTED" /nonexistent off "$t/swap/p90_loop.c"; rc=$?
+expect "a probe replaced after it is read: Cerberus runs the snapshot of what was read" 1 $rc \
+  '^p90_loop +none +none +agree +CHANGED +off +1 exec: Specified\(0\)$'
+grep -q '^/.*/p90_loop.c$' "$t/swap.arg" && [ ! -e "$(cat "$t/swap.arg")" ] \
+  && pass "the snapshot is a private copy, removed afterwards" \
+  || fail "the snapshot is a private copy, removed afterwards ($(cat "$t/swap.arg"))"
+# The host cc check (on a Cerberus Error record) is given the snapshot too:
+# a fake cc on PATH replaces the original and accepts only the snapshot.
+mkdir "$t/ccbin"
+cat > "$t/ccbin/cc" <<SH
+#!/bin/sh
+for a; do last=\$a; done
+printf 'not C\\n' > '$t/swap/p90_loop.c'
+echo "\$last" > '$t/swap.ccarg'
+[ "\$last" != '$t/swap/p90_loop.c' ] && cmp -s "\$last" '$t/swap.orig'
+SH
+chmod +x "$t/ccbin/cc"
+swapfake swaperr "echo '{\"status\":\"Error\",\"details\":{\"kind\":\"desugar\",\"msg\":\"unsupported\"}}'; exit 1"
+cp "$t/swap.orig" "$t/swap/p90_loop.c"
+PATH="$t/ccbin:$PATH" helper "$t/swaperr" 30 "$st/EXPECTED" /nonexistent off "$t/swap/p90_loop.c"; rc=$?
+expect "a probe replaced after it is read: the host cc checks the snapshot" 1 $rc \
+  '^p90_loop +none +unsupported +known-disagreement +CHANGED +off +1 exec: desugar: unsupported$'
+grep -q '^/.*/p90_loop.c$' "$t/swap.ccarg" && [ "$(cat "$t/swap.ccarg")" != "$t/swap/p90_loop.c" ] \
+  && pass "the host cc is not given the original pathname" \
+  || fail "the host cc is not given the original pathname ($(cat "$t/swap.ccarg" 2>/dev/null))"
+
 # The wrapper with --lean-check and no WitnessCheck.lean: a setup error
 # (exit 2), found before Lake is invoked (twenty-first review). It runs
 # from a copy of the scripts in a scratch root that has no check file, with

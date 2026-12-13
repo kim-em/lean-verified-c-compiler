@@ -735,13 +735,17 @@ def make_copy(dest):
 #   modifiers, is a keyword that only starts a command (COMMAND): no term,
 #   tactic or declaration clause begins with one.
 #
+# A line is judged by its first token after any leading plain block
+# comments (first_token), as if that token began the line (review 23).
+#
 # An indented line whose first token may start either a command or part
 # of the declaration (AMBIGUOUS: `open ... in` and `set_option ... in` are
 # also tactics and terms, a `/--` doc comment, `@[...]` or a modifier may
 # begin a structure field, a `#guard`-like `#` command may also be a
 # tactic; `#[` is an array literal and is not ambiguous) is not decided: if
 # one occurs inside the span, the span is refused (SpanError), as is a
-# name declared more than once. The test files are written so that
+# name declared more than once or a span running into a block comment
+# never closed. The test files are written so that
 # neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
                           r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
@@ -803,29 +807,79 @@ def lex_state(line, depth, in_str):
     return depth, in_str
 
 
+def first_token(line, depth):
+    """Skip, from the start of LINE (inside DEPTH open block comments), the
+    rest of those comments, whitespace and any further plain `/- -/`
+    comments (nested, possibly several; a `/--` or `/-!` doc comment is a
+    token). Returns (index of the first token or None, depth at that point
+    or at the end of LINE)."""
+    i, n = 0, len(line)
+    while i < n:
+        if depth > 0:
+            if line.startswith("/-", i):
+                depth, i = depth + 1, i + 2
+            elif line.startswith("-/", i):
+                depth, i = depth - 1, i + 2
+            else:
+                i += 1
+        elif line[i] in " \t":
+            i += 1
+        elif line.startswith("/-", i) and not line.startswith(("/--", "/-!"), i):
+            depth, i = 1, i + 2
+        else:
+            return i, depth
+    return None, depth
+
+
 def decl_span_lines(lines, name):
     """The 1-based line range [start, end) of top-level declaration `name`
     in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
-    SpanError if `name` is declared more than once or an AMBIGUOUS line
-    occurs inside its span."""
+    SpanError if `name` is declared more than once, an AMBIGUOUS line
+    occurs inside its span, or the span runs into a block comment that is
+    never closed. A line that begins with plain block comments is judged
+    by its first token after them (review 23: `/- c -/ opaque o` starts a
+    command), as if that token began the line: in column 0 if the line (or
+    the line where the comments began) does, indented otherwise."""
     pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
                      + re.escape(name) + r"(?![\w'!?.])")
     depth, in_str, span, start = 0, False, None, None
+    # Column mode ("0" or "indent") of a leading comment still open at the
+    # end of the previous line, whose first token is still to come.
+    pending = None
     for i, l in enumerate(lines):
-        top = depth == 0 and not in_str
-        if top and pat.match(l):
+        eff = None  # the line as judged, or None (nothing to judge)
+        if depth == 0 and not in_str:
+            pos, d = first_token(l, 0)
+            col0 = l[:1] not in ("", " ", "\t")
+            if pos is None:
+                pending = ("0" if col0 else "indent") if d > 0 else None
+            elif pos == 0 or not l[:pos].strip():
+                eff = l
+            else:
+                eff = l[pos:] if col0 else " " + l[pos:]
+        elif pending is not None and not in_str:
+            pos, d = first_token(l, depth)
+            if pos is not None:
+                eff = l[pos:] if pending == "0" else " " + l[pos:]
+                pending = None
+            elif d == 0:
+                pending = None
+        if eff is not None and pat.match(eff):
             if span is not None or start is not None:
                 raise SpanError(f"{name} is declared more than once (lines "
                                 f"{(span or (start + 1,))[0]} and {i + 1})")
             start = i
-        elif start is not None and top:
-            if (l[:1] not in ("", " ", "\t") and not CONTINUATION.match(l)) or COMMAND.match(l):
+        elif start is not None and eff is not None:
+            if (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
                 span, start = (start + 1, i + 1), None
-            elif AMBIGUOUS.match(l):
-                raise SpanError(f"line {i + 1} ({l.strip()[:40]!r}) inside {name} may start a "
+            elif AMBIGUOUS.match(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
                                 f"command; cannot determine where {name} ends")
         depth, in_str = lex_state(l, depth, in_str)
     if start is not None:
+        if depth > 0 or in_str:
+            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
+                            f"end of the file; cannot determine where {name} ends")
         span = (start + 1, len(lines) + 1)
     return span
 
