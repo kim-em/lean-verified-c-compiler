@@ -114,7 +114,7 @@ this implementation, not of C:
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
 * `Frontend.Bounds1` (`VerifiedCC/Frontend/Bounds1.lean`): no function
-  the unit defines, and no call, has more than six parameters (all in
+  the unit defines, or declares and uses, and no call, has more than six parameters (all in
   registers, until the ABI slice), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes

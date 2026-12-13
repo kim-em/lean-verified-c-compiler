@@ -304,3 +304,18 @@ theorem bounds1_init_rejected :
 theorem bounds1_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
   decide +kernel
+
+/-- A declaration of a function of seven parameters. -/
+private def decl7 : FunctionDecl :=
+  { fnSym "g" with type := .mk intQ (List.replicate 7 intQ) false true, body := none, definition := .none }
+
+-- A used declaration has at most six parameters, even when it is never
+-- called and only an initialiser takes its address (an AST whose flat
+-- items name it; lane T, totality: `Lower.unit` keeps it in `decls`).
+theorem bounds1_used_decl_rejected :
+    boundsOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })]
+      #[decl7]) = ["bounds1.params"] := by
+  decide +kernel
+-- An unused one is no function of the unit.
+theorem bounds1_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
+  decide +kernel

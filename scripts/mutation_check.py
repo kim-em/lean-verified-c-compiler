@@ -3746,6 +3746,11 @@ MUTATIONS += [
          hunks=[("  if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then",
                  "  if true then")],
          test=(SLICE1_TESTS, "bounds1_unused_decl_accepted")),
+    dict(id="bounds1-used-decl",
+         what="Bounds1.check: a used declaration that is never called is not bounded to six parameters",
+         file=BOUNDS1,
+         hunks=[("      if (VerifiedCC.C.usedSyms p).contains f.symbol then\n", "      if false then\n")],
+         test=(SLICE1_TESTS, "bounds1_used_decl_rejected")),
 ]
 
 

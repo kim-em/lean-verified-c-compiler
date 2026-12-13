@@ -1923,3 +1923,4 @@ field says.
 | `bounds1-size` | Frontend/Bounds1 | maxObjSize: `2 ^ 62 + 1` | Slice1Tests `bounds1_size_rejected` | not measured |
 | `bounds1-init` | Frontend/Bounds1 | checkGlobal: initialiser length not bounded | Slice1Tests `bounds1_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds1 | checkGlobal: unused declarations bounded | Slice1Tests `bounds1_unused_decl_accepted` | not measured |
+| `bounds1-used-decl` | Frontend/Bounds1 | check: a used declaration never called is not bounded | Slice1Tests `bounds1_used_decl_rejected` | not measured |

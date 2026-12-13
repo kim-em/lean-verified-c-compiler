@@ -9,7 +9,8 @@ import VerifiedCC.C.Program
 # `Bounds1`: the first slice's bounds on parameter counts and object sizes
 
 `docs/design/COMPILER-ARCH.md`, *Lowering* (`Bounds1`): every function
-type the unit defines or calls has at most six parameters, and every
+type the unit defines, declares and uses (calls, or takes the address of
+in an initialiser), or calls has at most six parameters, and every
 object the unit defines, or declares and uses, is smaller than `2 ^ 62`
 bytes, as is its flattened initialiser.
 
@@ -123,14 +124,19 @@ def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
      | none => #[])
   else #[]
 
-/-- Every function type the unit defines (with its body's calls) that has
-more than six parameters, and every object it defines, or declares and
+/-- Every function type the unit defines (with its body's calls), or
+declares and uses, that has more than six parameters, and every object it defines, or declares and
 uses, that is too large. -/
 def check (p : Program) : Array Rejection :=
   p.functions.foldl (fun acc f =>
     match f.body with
     | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" f.type ++ checkStmt b.body
-    | none => acc) #[] ++
+    | none =>
+      -- A declaration the unit uses (as `Lower.unit` keeps it), whether
+      -- called or not: an initialiser may take its address.
+      if (VerifiedCC.C.usedSyms p).contains f.symbol then
+        acc ++ tooMany f.loc s!"the function '{f.name}'" f.type
+      else acc) #[] ++
   p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[]
 
 end VerifiedCC.Frontend.Bounds1
@@ -138,8 +144,8 @@ end VerifiedCC.Frontend.Bounds1
 namespace VerifiedCC.Frontend
 
 /-- **`Bounds1`**, the first slice's bounds as a source predicate: no
-function the unit defines, and no call in it, has more than six
-parameters, and no object it defines, or declares and uses, nor the
+function the unit defines, or declares and uses, and no call in it, has
+more than six parameters, and no object it defines, or declares and uses, nor the
 initialiser of one, is of `2 ^ 62` bytes or more. -/
 def Bounds1 (p : CFrontend.Ast.Program) : Prop := (Bounds1.check p).isEmpty = true
 
