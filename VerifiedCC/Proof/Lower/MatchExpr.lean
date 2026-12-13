@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.MatchTemps
+import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.IR.Lc.Sem
 
 /-!
@@ -55,12 +55,48 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-- A value of lowered type `t`: an integer-typed one is not a pointer,
-a pointer-typed one not an integer (the C semantics' operations, loads
-and conversions give an integer type integers or indeterminate values,
-and a pointer type pointers or indeterminate values). -/
+and an integer in range of the type (`Sty.IntFits`); a pointer-typed one
+not an integer (the C semantics' operations, loads and conversions give
+an integer type integers of the type or indeterminate values, and a
+pointer type pointers or indeterminate values). -/
 def TyOK : Sty → C.Val → Prop
-  | .int _ _, v => ∀ p, v ≠ .ptr p
+  | .int w s, v => (∀ p, v ≠ .ptr p) ∧ ∀ z, v = .int z → Sty.IntFits w s z
   | .ptr, v => ∀ z, v ≠ .int z
+
+/-- An integer in range of the type. -/
+theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
+  unfold TyOK; exact ⟨fun _ h => (by cases h), fun _ h' => by cases h'; exact h⟩
+
+/-- An integer-typed value is not a pointer. -/
+theorem TyOK.notPtr {w : Bits} {s : Bool} {v : C.Val} (h : TyOK (.int w s) v) : ∀ p, v ≠ .ptr p := h.1
+
+/-- An integer of an integer-typed value is in range. -/
+theorem TyOK.fits {w : Bits} {s : Bool} {z : Int} (h : TyOK (.int w s) (.int z)) : Sty.IntFits w s z := h.2 z rfl
+
+/-- A value loaded at a lowered type has the shape of the type, and an
+integer one is in range of it. -/
+theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
+    (h : m.Load (Cfg.chunkOf t) al q b off m' v) : TyOK t v := by
+  cases h with
+  | mk _ _ hd =>
+    cases t with
+    | int w s =>
+      simp only [Cfg.chunkOf] at hd
+      cases hd with
+      | int _ hi =>
+        unfold C.Mem.intBytes at hi
+        exact TyOK.int (intOfBytes_fits (by rw [length_of_mapM hi]; simp [C.Mem.getBytes, C.Chunk.size]))
+      | indet =>
+        unfold TyOK
+        exact ⟨fun p hp => (by split at hp <;> cases hp), fun z hz => by split at hz <;> cases hz⟩
+    | ptr =>
+      intro z hz
+      simp only [Cfg.chunkOf] at hd
+      cases hd with
+      | ptrWhole => cases hz
+      | ptrInts => cases hz
+      | ptrIndet => cases hz
+      | indet h₁ => exact absurd rfl h₁
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed1` gives a `void` `?:`

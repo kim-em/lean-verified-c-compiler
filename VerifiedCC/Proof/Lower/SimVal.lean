@@ -43,6 +43,20 @@ theorem styOf_int {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨hb, bitsOf_n hw, rfl⟩
 
+/-- **The range of a lowered integer type** is the C type's: `C.InRange`
+at the C type is `Sty.IntFits` at the lowered one. -/
+theorem inRange_iff_intFits {T : Target} {k : IntKind} {w : Bits} {s : Bool}
+    (h : styOf? T (.int k) = some (.int w s)) (v : Int) : C.InRange T k v ↔ Sty.IntFits w s v := by
+  obtain ⟨-, hw, hs⟩ := styOf_int h
+  unfold C.InRange Target.intMin Target.intMax Sty.IntFits
+  rw [← hs, ← hw]
+  cases s <;> cases w <;> simp [Bits.n, C.FitsSigned] <;> omega
+
+/-- The range of `ptrdiff_t`, lowered to `.offset`. -/
+theorem inRange_offset {T : Target} {k : IntKind} (h : styOf? T (.int k) = some .offset) (v : Int) :
+    C.InRange T k v ↔ C.FitsSigned 64 v := by
+  rw [inRange_iff_intFits h]; simp [Sty.IntFits, Bits.n]
+
 /-- The lowered integer conversion is `C.convInt`. -/
 theorem convTo_convInt {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s))
     (x : Int) : convTo w s x = C.convInt T k x := by
@@ -86,6 +100,19 @@ theorem arithR_eval {G : Cfg.Ctx} {ρ : Cfg.Temps} {op : ArithOp} {va vb r : AEx
   | bin _ hb' =>
     refine ⟨_, _, rfl, rfl, ?_⟩
     simp only [Expr.eval, ha, hb, IR.asInt, binOf_op hb']
+
+/-- The result of lowered arithmetic on operands in range is in range. -/
+theorem arithR_fits {op : ArithOp} {va vb r : AExpr} (h : ArithR op va vb r) {x y z : Int} {w : Bits} {s : Bool}
+    (hw : va.1 = .int w s) (hx : TyOK va.1 (.int x)) (hy : TyOK vb.1 (.int y))
+    (hz : C.intArith op s w.n x y = some z) : Sty.IntFits w s z := by
+  cases h with
+  | shift hs =>
+    cases hw
+    have : op = .shl ∨ op = .shr := by cases op <;> simp_all [shiftOf]
+    exact intFits_intArith hx.fits (.inr this) hz
+  | bin _ _ =>
+    cases hw
+    exact intFits_intArith hx.fits (.inl hy.fits) hz
 
 /-- An arithmetic result that does not evaluate: an operand is not an
 integer, or the C operator is undefined. -/

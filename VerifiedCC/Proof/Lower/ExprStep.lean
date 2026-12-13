@@ -72,8 +72,11 @@ theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
       obtain ⟨xi, rfl, rfl, rfl⟩ := conv_int_inv hck hc
       simp only [IR.asInt, Option.some.injEq] at he
       subst he
-      refine ⟨rfl, _, _, rfl, ?_, fun _ h => by cases h⟩
-      rw [eval_temp_set, convTo_convInt (hT ▸ hs)]
+      refine ⟨rfl, _, _, rfl, ?_, ?_⟩
+      · rw [eval_temp_set, convTo_convInt (hT ▸ hs)]
+      · have := intFits_convTo w' s' xi
+        rw [convTo_convInt (hT ▸ hs)] at this
+        exact TyOK.int this
 
 /-- An integer conversion with no lowered step: the operand is no
 integer, and C's conversion has no rule either. -/
@@ -153,7 +156,7 @@ theorem step_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualTy
       simp only [Option.map_some, Option.some.injEq] at he
       subst he
       refine ⟨rfl, _, _, rfl, by rw [eval_temp_set], ?_⟩
-      rw [h₂]; exact fun _ h => by cases h
+      rw [h₂]; exact TyOK.int (arithR_fits har h₁ hx.2 hy.2 hi)
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
 theorem step_arith_stuck {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}

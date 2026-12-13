@@ -99,27 +99,6 @@ theorem CUL.agree {k : C.RExpr} {p : Expr .ptr} {hi : Nat} (h : CUL L a G ρ k m
   · exact .inl ⟨q, fp, hs, by rw [← eval_agree ha _ hr]; exact hq⟩
   · exact .inr hw
 
-/-- A value loaded at a lowered type has the shape of the type. -/
-theorem load_tyOK {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
-    (h : m.Load (Cfg.chunkOf t) al q b off m' v) : TyOK t v := by
-  cases h with
-  | mk _ _ hd =>
-    cases t with
-    | int w s =>
-      intro p hp
-      simp only [Cfg.chunkOf] at hd
-      cases hd with
-      | int => cases hp
-      | indet => split at hp <;> cases hp
-    | ptr =>
-      intro z hz
-      simp only [Cfg.chunkOf] at hd
-      cases hd with
-      | ptrWhole => cases hz
-      | ptrInts => cases hz
-      | ptrIndet => cases hz
-      | indet h₁ => exact absurd rfl h₁
-
 theorem valR_set {t : Sty} {x : Nat} {v : C.Val} (ht : TyOK t v) :
     ValR G (ρ.set ⟨t, ⟨x⟩⟩ v) v (some ⟨t, .temp ⟨x⟩⟩) := ⟨eval_temp_set, ht⟩
 
@@ -161,7 +140,7 @@ theorem step_unary {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualT
       obtain ⟨z, hz, rfl⟩ := he
       have hop : (match op with | .neg => IntUn.neg | .bitNot => .not).op = op := by cases op <;> rfl
       rw [hop] at hz
-      exact CUm.red (.unary (kindR_arith hka) hz) (valR_set fun _ h => by cases h)
+      exact CUm.red (.unary (kindR_arith hka) hz) (valR_set (TyOK.int (intFits_intUnary hz)))
     | _ => simp [IR.asInt] at he
 
 /-! ### Comparisons -/
@@ -192,7 +171,7 @@ theorem step_cmpInt {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType}
         by_cases hnc : C.NoConflict [fx, fy]
         · have hop : (cmpOf op).op = op := by cases op <;> rfl
           rw [hop]
-          exact CUm.red (.cmpInt hck hnc) (valR_set fun _ h => by cases h)
+          exact CUm.red (.cmpInt hck hnc) (valR_set (TyOK.int (intFits_ite _ _ _)))
         · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
           rintro ⟨r', m'', hr⟩
           cases hr with
@@ -221,7 +200,7 @@ theorem step_ptrEq {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExp
     have hb' : (cmpOf op == .eq) = (op == .eq) := by cases op <;> rfl
     rw [hb']
     by_cases hnc : C.NoConflict [fx, fy]
-    · exact CUm.red (.ptrEq hop hnc he) (valR_set fun _ h => by cases h)
+    · exact CUm.red (.ptrEq hop hnc he) (valR_set (TyOK.int (intFits_ite _ _ _)))
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
@@ -252,7 +231,7 @@ theorem step_ptrRel {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.REx
     rw [← eval_agree hag _ hrb, hq] at hy'; cases hy'
     rw [cmpOf_op]
     by_cases hnc : C.NoConflict [fx, fy]
-    · exact CUm.red (.ptrRel hop hnc he) (valR_set fun _ h => by cases h)
+    · exact CUm.red (.ptrRel hop hnc he) (valR_set (TyOK.int (intFits_ite _ _ _)))
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
@@ -334,7 +313,7 @@ theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
   refine ⟨.logAndL (ready_truth hr hv hb), ?_⟩
   have := (lowR_temps hy).1
   cases b
-  · exact .valSet rfl (fun _ h => by cases h) hn (by omega)
+  · exact .valSet rfl (TyOK.int (intFits_zero _ _)) hn (by omega)
   · exact .logRight (.inl ⟨_, _, rfl⟩) hn (.src hy) hsb
 
 /-- **`a || b` from its ready state**: C's `Red.logOrL`; when true the
@@ -350,7 +329,7 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
   have := (lowR_temps hy).1
   cases b
   · exact .logRight (.inr ⟨_, _, rfl⟩) hn (.src hy) hsb
-  · exact .valSet rfl (fun _ h => by cases h) hn (by omega)
+  · exact .valSet rfl (TyOK.int (intFits_one _ _)) hn (by omega)
 
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
 operand runs (`MR.condVoidRight`; it has no lowered result by `Typed1`,
