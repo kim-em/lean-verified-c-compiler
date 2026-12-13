@@ -1870,6 +1870,16 @@ MUTATIONS += [
          test=(LOWER_TESTS, "lower_const_local")),
 ]
 
+# --- Milestone 3, lane A15: the facts of the first slice (RetsOK) ---
+MUTATIONS += [
+    dict(id="lower-ret-fnptr",
+         what="Lower.func: a function returning a function pointer is lowered (its C result type does not "
+              "lower to the lowered result type, RetsOK)",
+         file=LOWER,
+         hunks=[("    (if retFnPtr f.type.ret then none else sigOf? T f.type)", "    (sigOf? T f.type)")],
+         test=(LOWER_TESTS, "lower_fnptr_ret")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
@@ -1920,6 +1930,7 @@ def make_copy(dest):
     lake = os.path.join(ROOT, ".lake")
     if os.path.isdir(lake):
         copy_private(lake, os.path.join(dest, ".lake"))
+
 
 
 # Declaration spans. Lean ignores indentation between commands, so a

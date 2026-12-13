@@ -498,4 +498,26 @@ theorem lower_const_local :
       | .error _ => ([], [])) = ([false, true], [true]) := by
   decide
 
+/-! ### A result that is a function pointer
+
+Outside the slice (`Slice1.checkFunType`), and outside what the
+lowering's calls return: `Lower.func` rejects it itself (`retFnPtr`), so
+that every lowered function's C result type lowers to its own
+(`RetsOK`). A pointer to an object is lowered. -/
+
+def retPtrFn (pointee : Ast.QualType) : Ast.FunctionDecl :=
+  { constFn with name := "h", symbol := "h", type := .mk (.mk (.pointer pointee) {} none) [] false true }
+
+def nullBody : Ast.FunctionBody := { params := #[], locals := #[], body := .null }
+
+def lowers (f : Ast.FunctionDecl) : Bool :=
+  match Lower.func Target.x86_64_linux default f nullBody with
+  | .ok _ => true
+  | .error _ => false
+
+theorem lower_fnptr_ret :
+    (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
+      (false, true) := by
+  decide
+
 end VerifiedCC.IR.Lc.LowerTests

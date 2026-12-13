@@ -127,6 +127,28 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
     i < vars.length :=
   (List.findIdx?_eq_some_iff_getElem.mp h).1
 
+/-- A slice type is no pointer to a function. -/
+theorem retFnPtr_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
+    retFnPtr q = false := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, -⟩
+  · rfl
+  · cases hq : Slice1.QualType.slice? q' with
+    | none => simp [Slice1.CType.slice?, hq] at ht
+    | some τ'' =>
+      obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hq
+      rcases ctype_slice ht' with ⟨rfl, rfl⟩ | ⟨q'', τ''', rfl, -⟩ <;> rfl
+
+/-- The result type of a function type of the slice is no pointer to a
+function. -/
+theorem retFnPtr_ok {f : FunType} (h : Typed1.funTypeOk f = true) : retFnPtr f.ret = false := by
+  simp only [Typed1.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at h
+  rcases h.2 with h | h
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    exact retFnPtr_slice hτ
+  · cases hr : f.ret with
+    | mk t q w => rw [hr] at h; cases t <;> simp_all [Slice1.isVoidTy, retFnPtr, QualType.ty]
+
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     (h : Typed1.func Target.x86_64_linux P f b = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
@@ -154,7 +176,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
       exact ⟨_, by rw [styOf?_slice hτ]; rfl, by simp [styOf?_slice hτ]⟩
   rw [hparams]
   obtain ⟨sig, hsig, hret⟩ := sigOf?_ok hft
-  rw [hsig]
+  rw [retFnPtr_ok hft]; simp only [Bool.false_eq_true, ↓reduceIte]; rw [hsig]
   have hc : SCompat
       { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
