@@ -30,12 +30,12 @@ continuation `k`, is followed in the lowered code by the statements
 The step lemmas once the expression's own code has run: the C
 expression catches up on what has no lowered code (`CU`), then takes its
 full-expression step (`full_discard`, `full_cond`, `full_forStep`,
-`full_ret`, `full_init`); `ptrTruth_ready` is the truth value of a pointer condition,
+`full_ret`, `full_ret_none`, `full_init`); `ptrTruth_ready` is the truth value of a pointer condition,
 which C takes in the same step as the branch (`TruthAgree`).
 
-Not yet here: `return` of an expression with no lowered result (the
-lowered `ret none` returns `.void`; C returns the expression's value,
-which `ValR` only says is not a pointer).
+`return` of an expression with no lowered result is `full_ret_none`:
+the lowered `ret none` returns `.void`, which is C's value of it
+(`ValR`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -196,6 +196,20 @@ theorem full_ret {e : C.RExpr} {r : AExpr} {k : C.Cont} {v : C.Val} (hcu : CU L 
       · exact .inl (.retV fun _ => hr)
       · exact .inr (.retMissingUB (by simpa using hr))
     · exact .inl (.retV fun h => absurd h hvd)
+
+/-- **`return e`** of an expression with no lowered result (a `void`
+one): the lowered `ret none` returns `.void`, the value C returns
+(`ValR`), or C returns it from a non-`void` function, which is
+undefined. -/
+theorem full_ret_none {e : C.RExpr} {k : C.Cont} (hcu : CU L a G ρ e m none) :
+    Plus (C.openLTS L E) (.expr e .ret k a stk m, log) [] (.ret .void k a stk m, log) ∨
+      SilentBad (C.openLTS L E) (.expr e .ret k a stk m, log) :=
+  cu_then hcu fun w _ hw => by
+    change w = .void at hw
+    subst hw
+    by_cases hr : C.isVoid a.fn.type.ret.ty = true
+    · exact .inl (.retV fun _ => hr)
+    · exact .inr (.retMissingUB (by simpa using hr))
 
 /-- **An initialiser**: the lowered initialising store into the
 subobject is C's initialisation of it with the value. -/
