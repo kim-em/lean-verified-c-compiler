@@ -20,8 +20,10 @@ What `EmitHyps` still assumes:
   `RetNotExt` (an overlap of `Open`'s `retOut` and `extCall`);
 * the code at the positions after a call in or a call (`EntryCont`: the
   prologue, the result's store), before an instruction or a terminator;
-* `EnvMirror` (the source's environment mirrors the target's memory
-  changes: lane D2's change (1));
+* `EnvAgree` (the layout's private bytes contain the open process's,
+  `Proof/Emit/EnvMirror.lean`) and `WaitFrames` (a waiting source's
+  reserved bytes lie above the free stack and are mapped: `Match` is to
+  carry it);
 * the `call`, `callInd` and `callIn` fields.
 -/
 
@@ -37,14 +39,14 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 runs to the body position. -/
 def EntryCont (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
-    k ≤ b.body.length → s.data.df = false →
+    k ≤ b.body.length → a.heap = h → s.data.df = false →
     MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
     OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
     SimAtI E (.run s ctl h) (.run a code term stk m)
 
 theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim E t :=
-  fun s ctl hp a stk m l b k hb ht hd hk hdf hMA hi hpos =>
-    h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hdf hMA hi hpos
+  fun s ctl hp a stk m l b k hb ht hd hk hhp hdf hMA hi hpos =>
+    h s ctl hp a [] t stk m l b k hb ht.symm hd.symm hk hhp hdf hMA hi hpos
 
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
@@ -61,11 +63,12 @@ structure EmitHyps (E : ECtx) : Prop where
   callInd : ∀ s ctl h a g args ret is term stk m,
     OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
     SimAtI E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
-  envMirror : EnvMirror E
-  callIn : ∀ s ctl h stk m sp f args ops t',
-    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp) →
+  envAgree : EnvAgree E
+  waitFrames : WaitFrames E
+  callIn : ∀ s ctl h stk m sp hp f args ops t',
+    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
     E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
-    ∃ s', Plus E.src (.wait stk m sp) [.callIn f args ops] s' ∧ Match E t' s'
+    ∃ s', Plus E.src (.wait stk m sp hp) [.callIn f args ops] s' ∧ Match E t' s'
   pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
   shape : ShapeStep E.I
 
@@ -76,10 +79,10 @@ theorem emitSim_instr {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
     OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (i :: is) term stk m) →
     SimAtI E (.run s ctl h) (.run a (i :: is) term stk m) := by
   intro s ctl h a i is term stk m hc hci hi hm
-  obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact (simAt_instr_bodyM hP H.slots H.store hc hci hdf hMA hb hcode.symm hterm hbody).toI
-  · exact H.entryCont s ctl h a _ term stk m l b k hb hterm hcode hk hdf hMA hi hec
+  · exact (simAt_instr_bodyM hP H.slots H.store hc hci hhp hdf hMA hb hcode.symm hterm hbody).toI
+  · exact H.entryCont s ctl h a _ term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
 /-- **The obligations from the hypotheses.** -/
 theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E where
@@ -89,7 +92,8 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   jmp := emitSim_jmp hP H.term fun e => H.entryCont.term _
   br := emitSim_br' hP H.term H.tramp fun _ _ _ _ _ _ => H.entryCont.term _
   ret := emitSim_ret hP H.retMapped H.retNotExt fun _ => H.entryCont.term _
-  extRet := emitSim_extRet H.slots H.envMirror
+  extRet := emitSim_extRet H.slots H.envAgree H.waitFrames
+  envEnd := emitSim_envEnd H.envAgree H.waitFrames
   callIn := H.callIn
   pfault := H.pfault
   shape := H.shape

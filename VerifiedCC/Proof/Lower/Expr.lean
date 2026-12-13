@@ -217,6 +217,18 @@ theorem succ_symRef {X : ECtx} {Y : Typed1.Ctx} (hc : Compat X Y) {s : String}
   obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
   rw [hl]; exact Succ.pure trivial
 
+theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) :
+    f.params.mapM (fun q => styOf? T q.ty) = some sig.params := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? T q.ty) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · cases hs : styOf? T _ <;> rw [hs] at h <;> cases h; rfl
+
 theorem sigOf?_ok {f : FunType} (h : Typed1.funTypeOk f = true) :
     ∃ sig, sigOf? Target.x86_64_linux f = some sig ∧
       ∀ τ, Slice1.QualType.slice? f.ret = some τ → sig.ret = some (sty τ) := by

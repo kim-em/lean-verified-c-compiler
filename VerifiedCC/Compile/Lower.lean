@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Error
 import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.Frontend.Typed1
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.C.Step
@@ -661,10 +662,20 @@ def global (T : Target) (g : GlobalVar) : Except CompileError Lc.Global := do
     some ((g.init.map (·.flat)).getD #[.zeros size])
   pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly := g.readOnly, init }
 
+/-- The symbols of a unit, as references, in the C semantics' order
+(`C.unitSyms`): the objects it defines, or declares and uses
+(`C.usedSyms`), then the functions likewise. An unused declaration is no
+symbol of the linked program, so that block `i` of the startup memory is
+the same symbol for the C units and for their lowerings. -/
+def unitRefs (P : Program) : List SymRef :=
+  (P.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms P).contains g.symbol).map
+      (fun g => refOf g.symbol g.linkage) ++
+    (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
+      (fun f => refOf f.symbol f.linkage)
+
 /-- Lower a translation unit. -/
 def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
-  let syms := P.globals.toList.map (fun g => refOf g.symbol g.linkage) ++
-    P.functions.toList.map (fun f => refOf f.symbol f.linkage)
+  let syms := unitRefs P
   let globals ← P.globals.toList.mapM (global T)
   -- Declarations whose types are outside the lowering's (unused, as the
   -- slice check makes sure) are left out.
@@ -684,9 +695,16 @@ def sourceRejections (p : Program) : Array Frontend.Slice1.Rejection :=
   Frontend.Slice1.check p ++ Frontend.Bounds1.check p
 
 /-- Lower one translation unit: reject it with every reason if it is
-outside the source domain, otherwise lower it for x86-64 Linux. -/
+outside the source domain, otherwise lower it for x86-64 Linux. A unit
+that does not have the typing facts the lowering relies on
+(`Frontend.Typed1`, which the frontend's `WellTyped` is to imply) is an
+internal error: the lowering's correctness is proved for `Typed1` units
+only, so that a successful lowering carries them. -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   let rs := sourceRejections p
-  if rs.isEmpty then Lower.unit Target.x86_64_linux p else .error (.rejected rs)
+  if rs.isEmpty then
+    if Frontend.Typed1.check p then Lower.unit Target.x86_64_linux p
+    else .error (.internal "lower" "the unit does not have the typing facts of Typed1")
+  else .error (.rejected rs)
 
 end VerifiedCC.Compile

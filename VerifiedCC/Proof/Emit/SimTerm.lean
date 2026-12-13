@@ -318,13 +318,13 @@ jump run to the target block's first body position, matching the
 source's `jmp` step. -/
 theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState} {ctl : List Open.Ctl}
     {h : Open.Heap} {a : Mx.Act} {e : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label}
-    {b : Mx.Block} (hdf : s.data.df = false)
+    {b : Mx.Block} (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .jmp e)
     (hbody : BodyAt E s a l b.body.length stk ctl) :
     SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
   have hmatch : Match E (.run s ctl h) (.run a [] (.jmp e) stk m) :=
-    ⟨hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
+    ⟨hhp, hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
   obtain ⟨hpc, hsp, hhomes, hrest⟩ := hbody
   have hok := hrest.frameOK
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
@@ -449,7 +449,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
     rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
     exact hMA x hx
   have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
-  refine ⟨hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hhp, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
   · show @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target) = _
     rw [hco, hcfi]
     exact Kraken.Labels.label!_of_label? (hI.labels _ _ _ _ _ _ hu hf hb')
@@ -497,7 +497,7 @@ terminator's body position, which is the reduction owed by the entry and
 continuation simulation (not proved in this file). -/
 def EntryContSim (E : ECtx) (term : Mx.Term) : Prop :=
   ∀ s ctl h a stk m l b k, a.fn.block l = some b → b.term = term → b.body.drop k = [] →
-    k ≤ b.body.length → s.data.df = false →
+    k ≤ b.body.length → a.heap = h → s.data.df = false →
     MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
     OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
     SimAtI E (.run s ctl h) (.run a [] term stk m)
@@ -513,12 +513,12 @@ theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.jmp e) stk m) →
       SimAtI E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
   intro s ctl h a e stk m hi hm
-  obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_jmp_body hP hI hdf hMA hb hterm.symm hbody).toI
-  · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hi hec
+    exact (simAt_jmp_body hP hI hhp hdf hMA hb hterm.symm hbody).toI
+  · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 /-! ## `br` -/
 

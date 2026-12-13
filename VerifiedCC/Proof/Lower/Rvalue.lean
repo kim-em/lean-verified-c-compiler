@@ -34,11 +34,11 @@ abbrev IHL (X : ECtx) (Y : Typed1.Ctx) (e : Ast.Expr) : Prop :=
 
 theorem node_intConst (hc : Compat X Y) {ty : QualType} {v : Int} (h : Typed1.node' Y ty (.intConst v) = true) :
     Succ (rvalueNode X ty (.intConst v)) (ValOk ty) := by
-  simp only [Typed1.node'] at h
+  simp only [Typed1.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  refine Succ.bind (succ_styOf' hc.T (slice_int h)) fun t ht => ?_
+  refine Succ.bind (succ_styOf' hc.T (slice_int h.1)) fun t ht => ?_
   subst ht
-  exact Succ.pure (valOk_int h _)
+  exact Succ.pure (valOk_int h.1 _)
 
 theorem node_arith {ty : QualType} {op k a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.arith op k a b) = true) : Succ (rvalueNode X ty (.arith op k a b)) (ValOk ty) := by
@@ -208,9 +208,10 @@ theorem node_logAnd {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
   rw [rvalueNode]
   refine Succ.bindVal (iha ha) hτa fun va hva => Succ.bind (succ_condOf (hva ▸ sty_scalar τa)) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun x _ => ?_
-  refine Succ.bind (succ_sub (P := fun _ => True)
-    (Succ.bindVal (ihb hb) hτb fun vb hvb => succ_truthInto (hvb ▸ sty_scalar τb))) fun _ _ => ?_
-  exact Succ.bind (succ_emit _) fun _ _ => Succ.pure (valOk_int hty _)
+  refine Succ.bind (succ_sub' (P := fun _ => True)
+    (Succ.bindVal (ihb hb) hτb fun vb hvb => succ_truthInto (hvb ▸ sty_scalar τb))) fun r hr => ?_
+  exact Succ.bind (succ_emit _ (by first | exact stOk_ite hr.2 stOk_instr | exact stOk_ite stOk_instr hr.2))
+    fun _ _ => Succ.pure (valOk_int hty _)
 
 theorem node_logOr {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.logOr a b) = true) : Succ (rvalueNode X ty (.logOr a b)) (ValOk ty) := by
@@ -221,9 +222,10 @@ theorem node_logOr {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
   rw [rvalueNode]
   refine Succ.bindVal (iha ha) hτa fun va hva => Succ.bind (succ_condOf (hva ▸ sty_scalar τa)) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun x _ => ?_
-  refine Succ.bind (succ_sub (P := fun _ => True)
-    (Succ.bindVal (ihb hb) hτb fun vb hvb => succ_truthInto (hvb ▸ sty_scalar τb))) fun _ _ => ?_
-  exact Succ.bind (succ_emit _) fun _ _ => Succ.pure (valOk_int hty _)
+  refine Succ.bind (succ_sub' (P := fun _ => True)
+    (Succ.bindVal (ihb hb) hτb fun vb hvb => succ_truthInto (hvb ▸ sty_scalar τb))) fun r hr => ?_
+  exact Succ.bind (succ_emit _ (by first | exact stOk_ite hr.2 stOk_instr | exact stOk_ite stOk_instr hr.2))
+    fun _ _ => Succ.pure (valOk_int hty _)
 
 theorem node_comma {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.comma a b) = true) : Succ (rvalueNode X ty (.comma a b)) (ValOk ty) := by
@@ -245,8 +247,8 @@ theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c) (ih
     cases t <;> simp [Slice1.isVoidTy] at hv
     rw [rvalueNode]
     refine Succ.bindVal (ihc hcc) hτc fun vc hvc => Succ.bind (succ_condOf (hvc ▸ sty_scalar τc)) fun _ _ => ?_
-    refine Succ.bind (succ_sub (iha ha)) fun _ _ => Succ.bind (succ_sub (ihb hb)) fun _ _ => ?_
-    exact Succ.bind (succ_emit _) fun _ _ => Succ.pure (valOk_none hvoid)
+    refine Succ.bind (succ_sub' (iha ha)) fun ra hra => Succ.bind (succ_sub' (ihb hb)) fun rb hrb => ?_
+    exact Succ.bind (succ_emit _ (stOk_ite hra.2 hrb.2)) fun _ _ => Succ.pure (valOk_none hvoid)
   · obtain ⟨τc, hτc⟩ := scalar_of hsc
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     rw [hτ] at hta htb
@@ -259,11 +261,11 @@ theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c) (ih
       refine Succ.bind (succ_styOf' hc.T hτ) fun t ht => ?_
       subst ht
       refine Succ.bind (succ_fresh _) fun _ _ => ?_
-      refine Succ.bind (succ_sub (P := fun _ => True) (Succ.bindVal (iha ha) hta fun va hva =>
-        Succ.bind (succ_asTy hva) fun _ _ => succ_emitI _)) fun _ _ => ?_
-      refine Succ.bind (succ_sub (P := fun _ => True) (Succ.bindVal (ihb hb) htb fun vb hvb =>
-        Succ.bind (succ_asTy hvb) fun _ _ => succ_emitI _)) fun _ _ => ?_
-      exact Succ.bind (succ_emit _) fun _ _ => Succ.pure (valOk_sty hτ _)
+      refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindVal (iha ha) hta fun va hva =>
+        Succ.bind (succ_asTy hva) fun _ _ => succ_emitI _)) fun ra hra => ?_
+      refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindVal (ihb hb) htb fun vb hvb =>
+        Succ.bind (succ_asTy hvb) fun _ _ => succ_emitI _)) fun rb hrb => ?_
+      exact Succ.bind (succ_emit _ (stOk_ite hra.2 hrb.2)) fun _ _ => Succ.pure (valOk_sty hτ _)
 
 theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e)
     (h : Typed1.node' Y ty (.addrOf e) = true) : Succ (rvalueNode X ty (.addrOf e)) (ValOk ty) := by
@@ -360,10 +362,11 @@ theorem node_ptrIncDec (hc : Compat X Y) {ty : QualType} {pre inc l sz} (ihl : I
   exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_sty (τ := .ptr τ) (hty.trans hτ) _)
 
 theorem succ_sigOf {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h : Typed1.funTypeOk f = true) :
-    Succ (sigOf T f) (fun sig => ∀ τ, Slice1.QualType.slice? f.ret = some τ → sig.ret = some (sty τ)) := by
+    Succ (sigOf T f) (fun sig => (∀ τ, Slice1.QualType.slice? f.ret = some τ → sig.ret = some (sty τ)) ∧
+      f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some sig.params) := by
   subst hT
   obtain ⟨sig, hs, hr⟩ := sigOf?_ok h
-  unfold sigOf; rw [hs]; exact Succ.pure hr
+  unfold sigOf; rw [hs]; exact Succ.pure ⟨hr, sigOf?_params hs⟩
 
 theorem callee_inv {e : Ast.Expr} (h : Typed1.callee Y e = true) :
     ∃ f t c l t' c' l', e = .mk (.conv .functionDecay (.mk (.var (.global f)) t c l)) t' c' l' ∧
@@ -373,9 +376,13 @@ theorem callee_inv {e : Ast.Expr} (h : Typed1.callee Y e = true) :
   · exact ⟨_, _, _, _, _, _, _, rfl, h⟩
   · cases h
 
+/-- The arguments have the lowered types of the parameters `qs`. -/
+def ArgsOk (qs : List QualType) (vs : List AExpr) : Prop :=
+  qs.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some (vs.map (·.1))
+
 /-- The induction hypothesis for a call's arguments. -/
 abbrev IHA (X : ECtx) (Y : Typed1.Ctx) (args : Array Ast.Expr) : Prop :=
-  ∀ qs, Typed1.argList Y args.toList qs = true → Succ (rvalueArgs X args) (fun _ => True)
+  ∀ qs, Typed1.argList Y args.toList qs = true → Succ (rvalueArgs X args) (ArgsOk qs)
 
 theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty} (iha : IHA X Y args)
     (h : Typed1.node' Y ty (.call fn args fty) = true) : Succ (rvalueNode X ty (.call fn args fty)) (ValOk ty) := by
@@ -387,15 +394,18 @@ theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty} (iha : IHA X Y
   dsimp only
   refine Succ.bind (succ_symRef hc hf) fun _ _ => ?_
   refine Succ.bind (Succ.pure (P := fun _ => True) trivial) fun _ _ => ?_
-  refine Succ.bind (iha _ hargs) fun _ _ => ?_
-  refine Succ.bind (succ_sigOf hc.T hft) fun sig hsig => ?_
+  refine Succ.bind (iha _ hargs) fun vs hvs => ?_
+  refine Succ.bind (succ_sigOf hc.T hft) fun sig ⟨hsig, hps⟩ => ?_
+  have hp : vs.map (·.1) = sig.params := by
+    unfold ArgsOk at hvs; exact Option.some.inj (hvs.symm.trans hps)
   cases hr : sig.ret with
   | none =>
-    refine Succ.bind (succ_emitI _) fun _ _ => Succ.pure fun τ hτ => ?_
+    refine Succ.bind (succ_emitI _ (by simp [Instr.sigOk, hp])) fun _ _ => Succ.pure fun τ hτ => ?_
     rw [← hret.1] at hτ
     rw [hsig τ hτ] at hr; cases hr
   | some t =>
-    refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure ?_
+    refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _ (by simp [Instr.sigOk, hp, hr]))
+      fun _ _ => Succ.pure ?_
     refine valOk_some fun τ hτ => ?_
     rw [← hret.1] at hτ
     rw [hsig τ hτ] at hr; cases hr; rfl
@@ -421,13 +431,15 @@ theorem lvalue_deref {e t c l} (ih : IH X Y e) (h : Typed1.lvalue Y (.mk (.deref
   exact Succ.bindVal (ih h.1) hτ fun v hv => Succ.mono (succ_asTy hv) fun _ _ => trivial
 
 theorem list_cons {e es q qs} (ih : IH X Y e)
-    (ihs : Typed1.argList Y es qs = true → Succ (rvalueList X es) (fun _ => True))
-    (h : Typed1.argList Y (e :: es) (q :: qs) = true) : Succ (rvalueList X (e :: es)) (fun _ => True) := by
+    (ihs : Typed1.argList Y es qs = true → Succ (rvalueList X es) (ArgsOk qs))
+    (h : Typed1.argList Y (e :: es) (q :: qs) = true) : Succ (rvalueList X (e :: es)) (ArgsOk (q :: qs)) := by
   simp only [Typed1.argList, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨he, hq, hs, hl⟩ := h
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
   rw [rvalueList]
-  exact Succ.bindVal (ih he) (hq.trans hτ) fun _ _ => Succ.bind (ihs hl) fun _ _ => Succ.pure trivial
+  exact Succ.bindVal (ih he) (hq.trans hτ) fun v hv => Succ.bind (ihs hl) fun vs hvs => Succ.pure (by
+    unfold ArgsOk at hvs ⊢
+    simp [List.mapM_cons, styOf?_slice hτ, hvs, hv])
 
 /-! ### The induction over expressions -/
 
@@ -529,8 +541,9 @@ theorem args_succ (hc : Compat X Y) : ∀ args : Array Ast.Expr, IHA X Y args
 
 /-- **Arguments**: lowering `Typed1` arguments succeeds. -/
 theorem list_succ (hc : Compat X Y) :
-    ∀ (es : List Ast.Expr) (qs : List QualType), Typed1.argList Y es qs = true → Succ (rvalueList X es) (fun _ => True)
-  | [], _, _ => by rw [rvalueList]; exact Succ.pure trivial
+    ∀ (es : List Ast.Expr) (qs : List QualType), Typed1.argList Y es qs = true → Succ (rvalueList X es) (ArgsOk qs)
+  | [], [], _ => by rw [rvalueList]; exact Succ.pure rfl
+  | [], _ :: _, h => by simp [Typed1.argList] at h
   | e :: es, q :: qs, h => list_cons (rvalue_succ hc e) (list_succ hc es qs) h
   | _ :: _, [], h => by simp [Typed1.argList] at h
 end

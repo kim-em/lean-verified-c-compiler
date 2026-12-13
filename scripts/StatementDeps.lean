@@ -15,10 +15,17 @@ close under:
   mutual block; a constructor or recursor: its type and its inductive type;
 - an axiom or `Quot` primitive: its type.
 
-Theorems are not followed and not listed: by proof irrelevance no proof
-contributes to what a statement means, so the set does not change when a
-proof does. Every other constant reached is listed, one per line, as
-`NAME KIND FINGERPRINT MODULE`, sorted by name. The fingerprint is a
+The listing starts with the theorem itself, as `NAME statement
+FINGERPRINT MODULE`, the fingerprint a structural hash of its universe
+parameters and its type only, never its proof (PR 10, second review): a
+change to the statement that keeps the same constants, say an added
+hypothesis identical to the conclusion, changes this line. Other theorems
+are not followed and not listed: by proof irrelevance no proof
+contributes to what a statement means, so the listing does not change when
+a proof does. Every other constant reached is listed, one per line, as
+`NAME KIND FINGERPRINT MODULE`, sorted by name. A definition the statement
+uses (a `Prop`-valued statement definition, say) is fingerprinted by its
+type and its body, like every other listed definition. The fingerprint is a
 structural hash of the constant's type and (for definitions) value, so a
 changed definition body changes the file even when the set of names does
 not. Binder names and metadata do not contribute to the hash; proofs that
@@ -123,7 +130,12 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
         throw s!"elided constant {e} is used by {n}, so its body is part of the statement's meaning"
       work := work ++ succ
   let sorted := out.qsort (fun a b => a.1 < b.1)
-  return sorted.map (·.2)
+  let tmod := match env.getModuleIdxFor? thm with
+    | some i => toString (env.header.moduleNames[i.toNat]!)
+    | none => "(current)"
+  -- The statement itself: its type, not its proof.
+  let tfp := mixHash (hashNames t.levelParams) (hash t.type)
+  return #[s!"{thm} statement {hex16 tfp} {tmod}"] ++ sorted.map (·.2)
 
 unsafe def main (args : List String) : IO UInt32 := do
   let outDir :: mods :: names := args
@@ -154,8 +166,9 @@ unsafe def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln s!"statement-deps: {e}"; ok := false
     | .ok lines =>
       let header := s!"# Constants the statement of {s} depends on (scripts/StatementDeps.lean).\n\
-        # NAME KIND FINGERPRINT MODULE. Changes need human review (PLAN.md, *Ground rules*).\n"
+        # NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).\n\
+        # Changes need human review (PLAN.md, *Ground rules*).\n"
       IO.FS.writeFile (System.FilePath.mk outDir / s!"{s}.txt")
         (header ++ "\n".intercalate lines.toList ++ "\n")
-      IO.println s!"statement-deps: {s}: {lines.size} constants"
+      IO.println s!"statement-deps: {s}: the statement and {lines.size - 1} constants"
   return if ok then 0 else 1

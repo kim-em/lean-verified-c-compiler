@@ -12,6 +12,7 @@ import VerifiedCC.C.Step
 import VerifiedCC.C.Closed
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsR2
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -144,6 +145,7 @@ import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
+import VerifiedCC.Proof.Emit.EnvMirror
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.Assemble
 import VerifiedCC.Proof.Emit.TotalText
@@ -166,3 +168,7 @@ import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.IR.Cfg.LtsTests
+import VerifiedCC.Proof.Lower.Syms
+import VerifiedCC.Proof.Lower.Statement
+import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.CStep.SimPlug

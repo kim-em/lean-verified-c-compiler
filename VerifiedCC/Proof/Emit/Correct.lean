@@ -347,9 +347,11 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Mx.VRe
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 
-/-- Every return of the function returns a value of width `w`. -/
+/-- The function's result has width `w` (`none`: `void`), and every
+return with a value returns one of width `w`. -/
 def RetW (a : Mx.Act) (w : Option Nat) : Prop :=
-  ∀ l b v, a.fn.block l = some b → b.term = .ret v → w = v.map (·.1.n)
+  w = a.fn.sig.ret.map (fun t => (Mx.width t).n) ∧
+    ∀ l b w' r, a.fn.block l = some b → b.term = .ret (some (w', r)) → w = some w'.n
 
 mutual
 /-- Below the activation `a`, whose caller sees the registers `ρc`: its
@@ -459,12 +461,13 @@ def Match (E : ECtx) : Open.OState → Mx.State → Prop
   | _, .wrong => True
   | _, .envWrong => True
   | .run s ctl h, .run a code term stk m =>
-      s.data.df = false ∧
+      a.heap = h ∧ s.data.df = false ∧
       MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m ∧
       ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
-  | .wait s ctl h, .wait stk m sp =>
-      Pend E s.data.dmem stk ctl ∧ MemAgree E h (Mx.stkReserved stk) s.data.dmem m ∧ sp = Open.bound E.I ctl
+  | .wait s ctl h, .wait stk m sp hp =>
+      Pend E s.data.dmem stk ctl ∧ MemAgree E h (Mx.stkReserved stk) s.data.dmem m ∧ sp = Open.bound E.I ctl ∧
+        hp = h
   | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
   | .halted, .halted => True
@@ -517,16 +520,21 @@ structure EmitSim (E : ECtx) : Prop where
   /-- The environment returns from the pending external call: the
 source's `extRet` (its result's upper bits as the code after the call
 will zero-extend them), to the continuation (`ContAt`). -/
-  extRet : ∀ s g sv ra w ctl h stk m sp v ops t',
-    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp) →
+  extRet : ∀ s g sv ra w ctl h stk m sp hp v ops t',
+    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
     E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
-    ∃ s', Plus E.src (.wait stk m sp) [.extRet v ops] s' ∧ Match E t' s'
+    ∃ s', Plus E.src (.wait stk m sp hp) [.extRet v ops] s' ∧ Match E t' s'
   /-- The environment calls in: the source's `callIn` (or its contract
   violation `envBad`), to the function's label (`EntryAt`). -/
-  callIn : ∀ s ctl h stk m sp f args ops t',
-    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp) →
+  callIn : ∀ s ctl h stk m sp hp f args ops t',
+    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
     E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
-    ∃ s', Plus E.src (.wait stk m sp) [.callIn f args ops] s' ∧ Match E t' s'
+    ∃ s', Plus E.src (.wait stk m sp hp) [.callIn f args ops] s' ∧ Match E t' s'
+  /-- The environment ends the process (`exit`, `abort`, after its
+  operations): the source's `exit`, `abort` (or `envBad`). -/
+  envEnd : ∀ s ctl h stk m sp hp l,
+    Match E (.wait s ctl h) (.wait stk m sp hp) → E.tgt.step (.wait s ctl h) l .halted →
+    ∃ s', Plus E.src (.wait stk m sp hp) l.toList s' ∧ Match E .halted s'
   /-- A running state that is to fault (`PFault`): the prologue faults in
   the guard. -/
   pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
@@ -556,22 +564,23 @@ theorem pend_ext {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {g sv ra w ctl}
 
 /-- **The environment's turn**, from `extRet` and `callIn`: `exit`,
 `abort` and `envIdle` are the source's own. -/
-theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp} (hi : OInv E.I (.wait s ctl h))
-    (hm : Match E (.wait s ctl h) (.wait stk m sp)) : SimAt E (.wait s ctl h) (.wait stk m sp) := by
+theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp hp} (hi : OInv E.I (.wait s ctl h))
+    (hm : Match E (.wait s ctl h) (.wait stk m sp hp)) : SimAt E (.wait s ctl h) (.wait stk m sp hp) := by
   refine Or.inr ⟨1, ?_, ?_, ?_⟩
   · intro hf
     cases ctl with
     | nil => rw [pend_nil hm.1]; exact ⟨_, .refl _, trivial⟩
     | cons _ _ => exact absurd hf (by simp [ECtx.tgt, Open.lts])
   · intro _
-    exact .inl ⟨_, _, Open.Step.exit (st := 0)⟩
+    exact .inl ⟨_, _, Open.Step.exit (st := 0) (ops := []) ⟨_, _, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil,
+      fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩⟩
   · intro l t' hst
     have hst' := hst
     cases hst with
-    | extRet => exact .inl (hs.extRet _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
-    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ hi hm hst')
-    | exit => exact .inl ⟨.halted, plus_one (L := E.src) Mx.Step.exit, trivial⟩
-    | abort => exact .inl ⟨.halted, plus_one (L := E.src) Mx.Step.abort, trivial⟩
+    | extRet => exact .inl (hs.extRet _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
+    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
+    | exit => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
+    | abort => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
     | envIdle =>
       obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hm.1
       exact .inl ⟨_, plus_one (L := E.src) Mx.Step.envIdle, hm⟩
@@ -590,7 +599,7 @@ theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) (OInv E.I
   | halted =>
     cases t <;> simp only [Match] at h
     exact (simAt_halted E).toI
-  | wait stk m sp =>
+  | wait stk m sp hp =>
     cases t with
     | wait st ctl hp => exact (simAt_wait hs hi h).toI
     | _ => simp only [Match] at h
@@ -619,7 +628,7 @@ def flatOf (s : MachineState) : Mx.FMem := byte s.data.dmem
 pending, the same memory, the top of the stack. -/
 theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
     Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
-  ⟨.nil, fun _ _ => rfl, htop⟩
+  ⟨.nil, fun _ _ => rfl, htop, rfl⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)

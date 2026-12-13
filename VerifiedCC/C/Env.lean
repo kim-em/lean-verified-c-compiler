@@ -24,15 +24,22 @@ docs/C-SEMANTICS.md, *The environment* and *External contracts*.
 
 namespace VerifiedCC.C
 
-/-- One operation of the environment on memory, in the order it made
-them: a read of the byte at `a` that saw `v`; a write of `v` to `a`; the
-allocation of an object of its own, of `n` bytes at `a`; the end of the
-lifetime of its object at `a`. -/
+/-- One operation of the environment, in the order it made them: on
+memory, a read of the byte at `a` that saw `v`, a write of `v` to `a`,
+the allocation of an object of its own, of `n` bytes at `a`, the end of
+the lifetime of its object at `a`; and its observable input and output
+(C11 5.1.2.3p6: the data written to files): the byte `v` written to, or
+read from, the file (descriptor) `fd`. The I/O operations do not touch
+the units' memory; they put what the process observably does into the
+trace, where contracts constrain it (a `putchar(c)` whose response
+writes a byte other than `c` to `fd` 1 breaks its contract). -/
 inductive EnvOp where
   | read (a : Nat) (v : BitVec 8)
   | write (a : Nat) (v : BitVec 8)
   | alloc (a : Nat) (n : Nat)
   | free (a : Nat)
+  | output (fd : Nat) (v : BitVec 8)
+  | input (fd : Nat) (v : BitVec 8)
   deriving DecidableEq, Repr
 
 /-- Trace events. `none` values are the results of `void` functions. -/
@@ -49,10 +56,13 @@ inductive Event where
   /-- The process terminates with status `status`: the environment
   ends an `exit` call (C11 7.22.4.4), including the one that returning
   from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
-  contract specifies. -/
-  | exit (status : BitVec 32)
-  /-- The process terminates abnormally (`abort`, C11 7.22.4.1). -/
-  | abort
+  contract specifies, whose operations are `ops` (the output of flushing
+  the streams, 7.22.4.4p4, and the reads of the buffers it flushes). -/
+  | exit (status : BitVec 32) (ops : List EnvOp)
+  /-- The process terminates abnormally (`abort`, C11 7.22.4.1), after
+  `ops` (whether streams are flushed is implementation-defined,
+  7.22.4.1p2: the contract says). -/
+  | abort (ops : List EnvOp)
   deriving DecidableEq, Repr
 
 namespace Mem
@@ -79,6 +89,8 @@ inductive EnvOps : Mem → List EnvOp → Mem → Prop
       EnvOps m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
       EnvOps (m.free b blk) ops m' → EnvOps m (.free a :: ops) m'
+  | output {m m' fd v ops} : EnvOps m ops m' → EnvOps m (.output fd v :: ops) m'
+  | input {m m' fd v ops} : EnvOps m ops m' → EnvOps m (.input fd v :: ops) m'
 
 /-- The environment's operations break its contract: the first operation
 that is not permitted (a read or write outside live shared memory, a
@@ -105,6 +117,8 @@ inductive EnvBadOps : Mem → List EnvOp → Prop
       EnvBadOps m (.free a :: ops)
   | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
       EnvBadOps (m.free b blk) ops → EnvBadOps m (.free a :: ops)
+  | output {m fd v ops} : EnvBadOps m ops → EnvBadOps m (.output fd v :: ops)
+  | input {m fd v ops} : EnvBadOps m ops → EnvBadOps m (.input fd v :: ops)
 
 end Mem
 
@@ -124,13 +138,17 @@ source semantics. It has two parts:
   is a contract violation of the environment (`Beh.envBad`), not undefined
   behaviour.
 
-A response is an `extRet` (the call returns, with its memory operations),
-a `callIn` (a callback), `exit` or `abort` (non-return). A function that
-never returns is one whose contract allows no `extRet`; the environment
-may also compute silently forever (`Step.envIdle`). Memory effects,
-including on exported objects the function was never given a pointer
-to, allocation and deallocation (`EnvOp.alloc`, `EnvOp.free`) and
-observable I/O (as the response's events) are all constraints on the
+A response is an `extRet` (the call returns, with its operations), a
+`callIn` (a callback), `exit` or `abort` (non-return, with the operations
+of the termination). Besides responding, the environment may compute
+silently forever (`Step.envIdle`), if `diverge` allows it at that point
+of the call: a contract can so tell a function that never returns but
+computes forever from one that must respond (`exit`, which terminates).
+A function that never returns is one whose contract allows no `extRet`.
+Memory effects, including on exported objects the function was never
+given a pointer to, allocation and deallocation (`EnvOp.alloc`,
+`EnvOp.free`) and observable I/O (`EnvOp.output`, `EnvOp.input`, in the
+operations of the response, so in the trace) are all constraints on the
 responses.
 
 TODO (cross-repo, PLAN.md *External functions*): the format is to be
@@ -141,16 +159,23 @@ exist yet at the pinned commit; this is the proposal. -/
 structure Contract where
   /-- The function's type as the environment defines it, if the contract
   knows it: a call through a type not compatible with it is undefined
-  (C11 6.5.2.2p9; `CallStep.external`). -/
+  (C11 6.5.2.2p9; `CallStep.external`, `ExtCallOK`), and so is a
+  declaration in the units not compatible with it (6.2.7p2). It has a
+  prototype (a definition has a definite parameter list; for a K&R
+  definition, give the prototype of its promoted parameter types,
+  6.7.6.3p15); a type without one makes every call undefined. -/
   type : Option LeanCFrontend.Ast.FunType := none
   /-- The units' precondition on a call: the arguments, as unit values
   with their provenance, and the memory at the call. -/
   pre : List Val → Mem → Prop := fun _ _ => True
   /-- The environment's permitted responses: `allowed args hist e`. -/
   allowed : List AbiVal → List Event → Event → Prop := fun _ _ _ => True
+  /-- Whether the environment may, after `hist`, compute silently for ever
+  instead of responding (`diverge args hist`; `Step.envIdle`). -/
+  diverge : List AbiVal → List Event → Prop := fun _ _ => True
 
 /-- The contract of a function about which nothing is known: any
-response, no precondition. -/
+response, or none (divergence), and no precondition. -/
 def Contract.any : Contract := {}
 
 /-- The contracts of the environment's functions. -/

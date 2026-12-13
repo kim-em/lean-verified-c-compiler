@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.C.Program
+import VerifiedCC.Bridge.FlatMem
 
 /-!
 # The flat layout: the contract between the memory bridge and the back end
@@ -88,6 +89,24 @@ def funcsOf (gs : List Cfg.Unit) : List (Nat × Cfg.Func) :=
 
 /-- The address range `[a, a + n)` meets `[a', a' + n')`. -/
 def Meets (a n a' n' : Nat) : Prop := a < a' + n' ∧ a' < a + n
+
+/-! ### The environment's private bytes -/
+
+/-- The byte at `a` is private to the environment (`Target.Open.Private`
+over what the layout knows): canonical (below `2 ^ 47`), outside the
+stack and the 16 bytes below it, outside the extent of every symbol of
+`syms` (the units' objects and functions, and the objects they declare),
+and outside every live allocation of the environment (`h`). While it has
+control the environment may change, map or unmap these bytes without
+listing it (`Flat.Scribble`): the C library's own state, which no C
+object of the source semantics occupies. `Target.Open.Private` also
+excludes the code and the whole guard, which the layout does not know;
+it is therefore contained in this predicate when the guard covers the
+16 bytes below the stack, the units' functions lie in the code and the
+units' objects in `Image.visible` (lane E). -/
+def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.Heap) (a : Nat) : Prop :=
+  a < 2 ^ 47 ∧ ¬ (FL.stackLo - 16 ≤ a ∧ a < FL.top) ∧
+    ¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n) ∧ ¬ Flat.InRanges h a
 
 /-! ### Well-formedness -/
 

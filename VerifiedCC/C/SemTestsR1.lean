@@ -23,7 +23,7 @@ C semantics*):
   parameters bound and an internal frame);
 * unused declarations: `unused_decl_ignored` (`unitSyms`);
 * linking at open startup: `openInit_requires_WF`;
-* external calls: `ext_call_type_ub` (`ExtTypeOK`);
+* external calls: `ext_call_type_ub` (`ExtCallOK`);
 * function pointers from the environment: `abi_fun_ptr_roundtrip`
   (`OfAbi.funPtr`);
 * bounds: `static_addr_out_of_bounds_ub` (`InitAddrsOK`),
@@ -198,7 +198,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
   have hod : LU.objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : LU.funDecls ⟨none, "main"⟩ = [(0, mainFd mainRet0)] := rfl
   have hfd : LU.funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -287,8 +287,15 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       subst hb
       cases hk
       have hd : LF.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := fTy })] := rfl
-      have := (hdecl _ (by rw [hd]; exact List.mem_singleton_self _)).1
-      exact absurd this (by decide : ¬ tyCompat (.function fTy) (.function voidFty) = true)
+      obtain ⟨⟨r, ps, v, pr⟩, hpr, -, hdecl, hcall⟩ := hdecl
+      have h₁ := hdecl _ (by rw [hd]; exact List.mem_singleton_self _)
+      have h₂ : LF.CompatTy 0 0 (.function (.mk r ps v pr)) (.function voidFty) := by
+        first | exact hcall.1 | exact hcall.1.1
+      cases hpr
+      simp only [Linked.CompatTy, tyCompat, fTy, voidFty, funCompat, Bool.and_eq_true, ↓reduceIte, Bool.and_true] at h₁ h₂
+      cases ps with
+      | nil => simp [paramsCompat] at h₁
+      | cons _ _ => simp [paramsCompat] at h₂
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with
@@ -537,10 +544,10 @@ def parBlk (t : Nat) : Block :=
     died := none }
 
 /-- After allocating and assigning `a`. -/
-def m1 : Mem := (mC.alloc 4 4).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 40).map .int))
+def m1 : Mem := (mC.alloc 4 4).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 
 /-- After allocating and assigning `b`. -/
-def m2 : Mem := (m1.alloc 4 4).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 2).map .int))
+def m2 : Mem := (m1.alloc 4 4).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` written through the typedef `I f(I, I)` that spells the
 definition's type differently (C11 6.2.7: the same type). -/
@@ -556,15 +563,16 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
       a'.unit = 1 ∧ a'.fn = fd "add" .external .external (some addBody) ∧ a'.locals "a" = some 5 ∧
       a'.locals "b" = some 6 ∧ bs = [5, 6] := by
   have h₁ := small_alloc mC 4 4 mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Store (mC.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int 40) 5 0 m1 :=
+  have hs₁ : Mem.Store (mC.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl
   have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Store (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int 2) 6 0 m2 :=
+  have hs₂ : Mem.Store (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl
   refine ⟨_, _, _, .call (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
     (show tyCompat (.function addTy) (.function addTyI) = true by decide)
     (.cons (.inl rfl) (.cons (.inl rfl) .nil)) (by simp [Passable, Val.Indet])
-    (.cons rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁ (.cons rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))),
+    (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
+      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))),
     rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ### The environment's static storage at startup
@@ -634,7 +642,8 @@ theorem env_static_startup : InitMem LE mE := by
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ rfl rfl rfl
+      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
+        (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl rfl rfl
         fun i _ => ⟨_, rfl⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'

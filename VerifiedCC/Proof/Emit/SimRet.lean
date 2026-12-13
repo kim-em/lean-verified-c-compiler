@@ -197,13 +197,13 @@ theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → 
 theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : RetNotExt E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {v : Option (Bits × Mx.VReg)}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .ret v)
     (hbody : BodyAt E s a l b.body.length stk ctl) :
     SimAt E (.run s ctl h) (.run a [] (.ret v) stk m) := by
   have hmatch : Match E (.run s ctl h) (.run a [] (.ret v) stk m) :=
-    ⟨hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
+    ⟨hhp, hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
   have hmap := hRM _ _ _ _ _ _ _ _ hmatch
   obtain ⟨hpc0, hsp, hhomes, hrest⟩ := hbody
   have hok := hrest.frameOK
@@ -318,10 +318,11 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
       · rcases Nat.lt_or_ge k' bb.body.length with h | h
         · exact h
         · rw [List.getElem?_eq_none h] at h'; cases h'
-    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) ret } is t stk' (retMem a s.data.dmem m),
+    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) ret, heap := a.heap } is t stk'
+      (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
         (resultIn_ret c'.regs a.regs v _ (hrax d hd5) ret)), ?_⟩
-    refine ⟨hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
+    refine ⟨hhp, hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
     · rw [hd1]; exact memAgree_retMem hMA
     refine ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
     · show (Int64.ofBitVec (ofBytes bs)).toBitVec = _
@@ -339,7 +340,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
       show HomeIn (fctx c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) ret v')
       rw [hrv]; exact hh v' hv'
     · rw [callerView_eq]
-      apply Rest.withRegs
+      apply Rest.withRegsHeap
       rw [callerView_eq, callerView_eq] at hr
       refine hr.congr (fun y _ => by rw [hd1]) fun r hr' => ?_
       have := allocatable_not_scratch hr'
@@ -348,7 +349,6 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
   | @env _ _ stk0 ctl' sv ra' w hok' hra' hni hsv hsp' hout hw' hfr hbo hp =>
     have hra0 := hraEq ra' hra'
     have hlt : a.base < 2 ^ 64 := by rw [← hsp']; exact sv.rsp.toNat_lt_size
-    have hW := hw' l b v hb hterm
     refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) ?_
       (oreach_of_seqJump hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
@@ -373,20 +373,36 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hlab : Open.retVal w d.regs.rax = v.map fun (w, r) => C.AbiVal.mk w.n (Mx.low w (a.regs r)) := by
-      rw [hW]
+    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal w d.regs.rax)]
+        (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) := by
       cases hv : v with
-      | none => rfl
       | some p =>
         obtain ⟨w', r'⟩ := p
-        show some (Open.abiOf w'.n d.regs.rax.toBitVec) = some (C.AbiVal.mk w'.n (Mx.low w' (a.regs r')))
-        rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]; rfl
-    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal w d.regs.rax)]
-        (.wait stk (retMem a s.data.dmem m) a.outSP) := by
-      rw [hlab]
-      exact plus_one (L := E.src) (l := some _) (Mx.Step.retOut hni (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
-    have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h) (.wait stk (retMem a s.data.dmem m) a.outSP) :=
-      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact memAgree_retMem hMA, hout⟩
+        have hW := hw'.2 l b w' r' hb (by rw [hterm, hv])
+        have hlab : Open.retVal w d.regs.rax =
+            (some (w', r')).map fun (w, r) => C.AbiVal.mk w.n (Mx.low w (a.regs r)) := by
+          rw [hW]
+          show some (Open.abiOf w'.n d.regs.rax.toBitVec) = some (C.AbiVal.mk w'.n (Mx.low w' (a.regs r')))
+          rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]; rfl
+        rw [hlab]
+        exact plus_one (L := E.src) (l := some _)
+          (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+      | none =>
+        cases hsig : a.fn.sig.ret with
+        | none =>
+          have : Open.retVal w d.regs.rax = none := by rw [hw'.1, hsig]; rfl
+          rw [this]
+          exact plus_one (L := E.src) (l := some (.retOut none))
+            (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+        | some t0 =>
+          have : Open.retVal w d.regs.rax = some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)) := by
+            rw [hw'.1, hsig]; rfl
+          rw [this]
+          exact plus_one (L := E.src) (l := some _)
+            (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+    have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
+        (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
+      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact memAgree_retMem hMA, hout, hhp⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
     have hint : Open.Intercepted E.I (.env sv ra' w :: ctl') (Int64.ofBitVec (ofBytes bs)) :=
@@ -409,11 +425,11 @@ theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : RetNot
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) →
       SimAtI E (.run s ctl h) (.run a [] (.ret v) stk m) := by
   intro s ctl h a v stk m hi hm
-  obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_ret_body hP hRM hRX hdf hMA hb hterm.symm hbody).toI
-  · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hi hec
+    exact (simAt_ret_body hP hRM hRX hhp hdf hMA hb hterm.symm hbody).toI
+  · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

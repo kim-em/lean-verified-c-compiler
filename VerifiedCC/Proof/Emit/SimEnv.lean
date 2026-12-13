@@ -3,18 +3,18 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimRet
+import VerifiedCC.Proof.Emit.EnvMirror
 
 /-!
 # The environment's turn: returns from external calls
 
-* **The environment's memory** (`EnvMirror`, a hypothesis): whatever the
-  open process's environment does to memory (`Open.EnvMem`) while it has
-  control, the source's environment does too (`Mx.EnvResp`), keeping the
-  reserved bytes and agreeing elsewhere, or the source's environment
-  breaks its contract (`Mx.EnvRespBad`). Owed by lane D2's change (1)
-  (the environment's private bytes and live allocations in `Mx`) and the
-  correspondence of `Open.Scribble`/`Open.Ops` with `Bridge.Flat.EnvMem`/
-  `EnvOps`.
+* **The environment's memory** (`envMirror`, `Proof/Emit/EnvMirror.lean`,
+  under `EnvAgree`): whatever the open process's environment does to
+  memory (`Open.EnvMem`) while it has control, the source's environment
+  does too (`Mx.EnvResp`), keeping the reserved bytes and agreeing
+  elsewhere, or the source's environment breaks its contract
+  (`Mx.EnvRespBad`). It needs the reserved bytes above the free stack and
+  mapped (`WaitFrames`, a hypothesis).
 * **`extRet`** (`emitSim_extRet`): the pending call's continuation
   (`ContAt`), the result's upper bits as the code after the call will
   zero-extend them (`retRegs`).
@@ -28,14 +28,13 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
-/-- **The source's environment mirrors the target's memory changes**
-(see the module documentation; a hypothesis). -/
-def EnvMirror (E : ECtx) : Prop :=
-  ∀ (stk : List Mx.Frame) (m : Mx.FMem) (sp : Nat) (M : DataMem) (h : Open.Heap) (ops : List C.EnvOp)
-    (M' : DataMem) (h' : Open.Heap),
-    MemAgree E h (Mx.stkReserved stk) M m → Open.EnvMem E.I sp M h ops M' h' →
-    (∃ m', Mx.EnvResp E.P E.FL stk sp m ops m' ∧ (∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) ∧
-      MemAgree E h' (Mx.stkReserved stk) M' m') ∨ Mx.EnvRespBad E.P E.FL stk sp m ops
+/-- The reserved bytes of a waiting source lie above the environment's
+free stack and in the stack, and are mapped in its memory (a hypothesis:
+`Match` is to carry it, with `RetMapped`). -/
+def WaitFrames (E : ECtx) : Prop :=
+  ∀ s ctl h stk m sp hp, Match E (.wait s ctl h) (.wait stk m sp hp) →
+    ∀ y, Mx.stkReserved stk y = true →
+      (sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top) ∧ (m y).isSome
 
 theorem savedView_holds {sv : Saved} {r : Reg64s} (hh : sv.Holds { r with rsp := sv.rsp }) :
     ∀ x ∈ allocatable, r.get64 x = savedView sv x := by
@@ -57,24 +56,25 @@ theorem sp_aligned {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) : Bridge.Flat.fra
   have hcsz : c.frame.size % 16 = 0 := by rw [hok.2.1, frameOf_size]; exact size_mod16 _ _
   unfold Bridge.Flat.frameBase Mx.Act.sp; have := hin.2.1; omega
 
-/-- **The `extRet` field**, from `EnvMirror`. -/
-theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEM : EnvMirror E) :
-    ∀ s g sv ra w ctl h stk m sp v ops t',
-      Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp) →
+/-- **The `extRet` field**, from `envMirror`. -/
+theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+    ∀ s g sv ra w ctl h stk m sp hp v ops t',
+      Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
       E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
-      ∃ s', Plus E.src (.wait stk m sp) [.extRet v ops] s' ∧ Match E t' s' := by
-  intro s g sv ra w ctl h stk m sp v ops t' hm hst
-  obtain ⟨hpend, hMA, hsp⟩ := hm
+      ∃ s', Plus E.src (.wait stk m sp hp) [.extRet v ops] s' ∧ Match E t' s' := by
+  intro s g sv ra w ctl h stk m sp hp v ops t' hm hst
+  have hwf := hWF _ _ _ _ _ _ _ hm
+  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
   cases hst with
   | @extRet _ _ _ _ _ _ _ _ M' h' d' henv hd1 hholds hrsp hdf =>
   cases hpend with
   | @pending c ret is t stk' _ l k _ _ _ _ hok hcs hra hsp' hw hh hr =>
   rw [hsp, bound_ext] at *
-  rcases hEM _ _ _ _ _ _ _ _ hMA henv with hgood | hbad
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
     exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, .inl hbad⟩),
       trivial⟩
-  obtain ⟨m', hresp, hkeep, hMA'⟩ := hgood
+  obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have hin := hok.frameIn
   have halign := sp_aligned hok
   have hclt : c.sp < 2 ^ 64 := by
@@ -101,7 +101,7 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEM : EnvMirror E) :
       · exact h
       · rw [List.getElem?_eq_none h] at h'; cases h'
   have hregs : ∀ x ∈ allocatable, d'.regs.get64 x = savedView sv x := savedView_holds hholds
-  refine ⟨hdf, ?_, l, bb, k + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
+  refine ⟨hheap.symm, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
   · intro x hx
     rw [hd1]
     refine hMA' x ?_
@@ -126,12 +126,34 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEM : EnvMirror E) :
     rw [hrv, hd1]
     exact homeIn_regs (ρ := savedView sv) (actHomes_congrR (ρ' := savedView sv) hok (fun y hy => hkeep y (by simp [Mx.stkReserved, hy])) hh v' hv')
   · rw [callerView_eq]
-    apply Rest.withRegs
+    apply Rest.withRegsHeap
     rw [callerView_eq] at hr
     show Rest E d'.dmem c d'.regs.get64 stk' ctl
     rw [hd1]
     exact hr.congrR hN (fun y hy => hkeep y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
       rcases hy with hy | hy <;> simp [hy])) hregs
+
+/-- **The `envEnd` field**: `exit` and `abort`, after the environment's
+operations, from `envMirror`. -/
+theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E) :
+    ∀ s ctl h stk m sp hp l,
+      Match E (.wait s ctl h) (.wait stk m sp hp) → E.tgt.step (.wait s ctl h) l .halted →
+      ∃ s', Plus E.src (.wait stk m sp hp) l.toList s' ∧ Match E .halted s' := by
+  intro s ctl h stk m sp hp l hm hst
+  have hwf := hWF _ _ _ _ _ _ _ hm
+  obtain ⟨-, hMA, hsp, rfl⟩ := hm
+  subst hsp
+  cases hst with
+  | exit henv =>
+    obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+    · obtain ⟨m', hresp, -⟩ := hgood
+      exact ⟨.halted, plus_one (L := E.src) (l := some _) (Mx.Step.exit hresp), trivial⟩
+    · exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
+  | abort henv =>
+    obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+    · obtain ⟨m', hresp, -⟩ := hgood
+      exact ⟨.halted, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
+    · exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
 
 end VerifiedCC.Proof.Emit

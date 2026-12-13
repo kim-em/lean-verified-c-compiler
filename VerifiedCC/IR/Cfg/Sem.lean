@@ -103,10 +103,20 @@ inductive OfAbiList : Mem → List Sty → List AbiVal → Mem → List Val → 
   | cons {m m₁ m' t ts a as v vs} : OfAbi m t a m₁ v → OfAbiList m₁ ts as m' vs →
       OfAbiList m (t :: ts) (a :: as) m' (v :: vs)
 
-/-- A value returned to the environment (`none`: a `void` function). -/
+/-- The width in bits of the ABI value of an IR type (`C.abiWidth`). -/
+def abiBits : Sty → Nat
+  | .int w _ => w.n
+  | .ptr => 64
+
+/-- A value returned to the environment (`none`: a `void` function), as
+`C.ToAbiRet`. A non-`void` function that returns no value (`.void`: it
+reached the end of its body, or ran `return;`) gives the environment bits
+of the right width that mean nothing, any of them (C11 6.9.1p12: only a
+use of the value by the caller is undefined). -/
 inductive ToAbiRet : Mem → Option Sty → Val → Mem → Option AbiVal → Prop
   | void {m v} : ToAbiRet m none v m none
   | val {m t v m' a} : ToAbi m t v m' a → ToAbiRet m (some t) v m' (some a)
+  | missing {m t} {a : BitVec (abiBits t)} : ToAbiRet m (some t) .void m (some (.mk (abiBits t) a))
 
 /-- The value an external function returns. -/
 inductive OfAbiRet : Mem → Option Sty → Option AbiVal → Mem → Val → Prop
@@ -326,22 +336,23 @@ def CallInTarget (m : Mem) (f : String) (u : Nat) (fn : Func) : Prop :=
 /-- The environment broke its contract with event `ev` (as
 `C.EnvViolation`). -/
 def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => (∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
-      m.EnvBadOps ops ∨ ¬ ContractOK E stk (.extRet r ops) ∨
-      ∃ f args hist rt dst body term a stk' m₁, stk = .pending f args hist rt dst body term a :: stk' ∧
-        m.EnvOps ops m₁ ∧ ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v
-  | .callIn f args ops => m.EnvBadOps ops ∨ ¬ ContractOK E stk (.callIn f args ops) ∨
-      (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
-      ∃ u fn m₁, CallInTarget gs m f u fn ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs
-  | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
+  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
+        ¬ ContractOK E stk (.extRet r ops) ∨
+        ∃ f args hist rt dst body term a stk', stk = .pending f args hist rt dst body term a :: stk' ∧
+          ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v)
+  | .callIn f args ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      (¬ ContractOK E stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
+        ∃ u fn, CallInTarget gs m f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E stk ev
   | _ => False
 
-/-- The value a `ret` returns: `none` returns nothing from a `void`
-function and an indeterminate value from any other (as falling off the
-end of a C function, C11 6.9.1p12). -/
+/-- The value a `ret` returns: `none` returns no value (`.void`), also
+from a non-`void` function, as falling off the end of a C function does
+(C11 6.9.1p12, the C semantics' `nullStop`): only a use of it by the
+caller is undefined. -/
 def retVal (a : Act) : Option AExpr → Option Val
-  | none => some (if a.fn.sig.ret = none then .void else .undef)
+  | none => some .void
   | some e => R.eval (a.ctx gs) a.temps e.2
 
 /-- Remove one occurrence of each of `bs` from `l`, in order. An
@@ -446,14 +457,18 @@ inductive Step : State → Option Event → State → Prop
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
       CallInTarget gs m f u fn → m.EnvOps ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
-      (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) → Step (.wait stk m) none .wrong
-  /-- The environment terminates the process, as the contract of the
-  pending call (if any) allows. -/
-  | exit {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
-  | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
+      (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) →
+      Step (.wait stk m) (some (.callIn f args ops)) .wrong
+  /-- The environment terminates the process, after its operations, as
+  the contract of the pending call (if any) allows. -/
+  | exit {stk m s ops m₁} : ContractOK E stk (.exit s ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.exit s ops)) .halted
+  | abort {stk m ops m₁} : ContractOK E stk (.abort ops) → m.EnvOps ops m₁ →
+      Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute without
-  interacting, for ever. -/
-  | envIdle {f args hist rt dst body term a stk m} :
+  interacting, for ever, if the call's contract allows it at this point
+  (`C.Contract.diverge`). -/
+  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge args hist →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) none
         (.wait (.pending f args hist rt dst body term a :: stk) m)
   /-- The environment broke its contract. -/

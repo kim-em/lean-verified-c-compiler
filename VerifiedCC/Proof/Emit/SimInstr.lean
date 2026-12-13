@@ -205,6 +205,13 @@ theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitV
   | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
   | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
 
+theorem Rest.withRegsHeap {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (h : Rest E M a ρ stk ctl) :
+    Rest E M { a with regs := r, heap := hp } ρ stk ctl := by
+  cases h with
+  | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
+  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+
 theorem not_mem_scratchRegs_of_allocatable {r : Reg64} (h : r ∈ allocatable) : r ∉ scratchRegs := by
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at h
   rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [scratchRegs]
@@ -215,7 +222,7 @@ source's registers `a.regs.set dst X` and the same memory. -/
 theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
     {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat} {e : MachineData} {dst : Mx.VReg} {X : BitVec 64}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (hdst : dst ∈ a.fn.vregs)
@@ -239,7 +246,7 @@ theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h :
   have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
   have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
   have hin8 := spill_in (a := spillAll a.fn) hlt
-  refine ⟨by rw [hpost.df]; exact hdf, fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
+  refine ⟨hhp, by rw [hpost.df]; exact hdf, fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
   · rw [hout x ?_]
     · exact hmem x hx
     · intro hxs
@@ -432,7 +439,7 @@ the pair is `SimAt`. -/
 theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
@@ -462,7 +469,7 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
     (hw (fun e => InstrPost (fctx a) s.data e dst X) hS fun _ h => h) fun e he => ?_
   refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
-  exact match_after_dst hdf hmem hb hdrop hterm hbody hin hdst' he
+  exact match_after_dst hhp hdf hmem hb hdrop hterm hbody hin hdst' he
 
 /-! ## The straight-line instructions -/
 
@@ -525,7 +532,7 @@ whose operand the source reads as `v` (`hrd`) and the code loads as `v`
 theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
@@ -545,33 +552,33 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
   have hV := fun {v} (hv : v ∈ a.fn.vregs) => homeVal_of_body hbody hv
   cases i with
   | mov w dst o =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Val.zext w v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [mov_mx_of writeWZext w (a.regs dst)]; rfl
     · exact instr_mov hS hsafe hvs hov
         (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | movx e w dst o =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := extVal e w v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [extVal_mx]; rfl
     · exact instr_movx hS hsafe hvs hov
         (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | alu op w dst x o =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Val.aluW op w (a.regs x) v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [alu_mx_of writeWZext op w (a.regs dst)]; rfl
     · exact instr_alu hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
         hov
         (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | shift op w dst x o =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Val.shiftW op w (a.regs x) v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [shift_mx_of writeWZext op w (a.regs dst)]; rfl
     · exact instr_shift hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
         hov
         (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | setcc w cc dst x o =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := if Val.cond cc w (a.regs x) v then 1 else 0) (by simp [Mx.Instr.vregs]) ?_
       fun Q hS hQ => ?_
     · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [setcc_mx cc w (a.regs dst)]; rfl
@@ -579,12 +586,12 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
         hov
         (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | neg w dst x =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Val.negW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [Mx.exec]; rw [neg_mx_of writeWZext w (a.regs dst)]; rfl
     · exact instr_neg hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
   | not w dst x =>
-    refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Val.notW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [Mx.exec]; rw [not_mx_of writeWZext w (a.regs dst)]; rfl
     · exact instr_not hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
@@ -650,7 +657,7 @@ stuck). -/
 theorem simAt_lea {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {dst : Mx.VReg} {x : Mx.Addr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame}
     {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .lea dst x :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
@@ -659,7 +666,7 @@ theorem simAt_lea {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
   have hib : Mx.Instr.lea dst x ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ (Mx.Instr.lea dst x).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
   have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
-  refine simAt_write hP hdf hmem hb hdrop hterm hbody hin henv
+  refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv
     (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h))
     (List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)) (dst := dst) (X := BitVec.ofNat 64 p)
     (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
@@ -683,18 +690,18 @@ structure Inv (E : ECtx) (d : MachineData) (a : Mx.Act) (stk : List Mx.Frame) (c
   rest : Rest E d.dmem a (callerView a d.regs.get64 d.dmem) stk ctl
 
 theorem Inv.of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat} {stk : List Mx.Frame}
-    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hdf : s.data.df = false)
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hbody : BodyAt E s a l k stk ctl) : Inv E s.data a stk ctl h m :=
   ⟨hdf, hmem, hbody.2.1, hbody.2.2.1, hbody.2.2.2⟩
 
 /-- The invariant at the next instruction's position is `Match`. -/
 theorem Inv.toMatch {E : ECtx} {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
-    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) {l : IR.Label} {b : Mx.Block} {k : Nat}
-    {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term}
+    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hhp : a.heap = h) {l : IR.Label} {b : Mx.Block}
+    {k : Nat} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term}
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term) :
     Match E (.run ⟨d, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ ctl h) (.run a is term stk m) := by
-  refine ⟨hv.df, hv.mem, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, hv.rsp, hv.homes, hv.rest⟩⟩
+  refine ⟨hhp, hv.df, hv.mem, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, hv.rsp, hv.homes, hv.rest⟩⟩
   · rw [← List.drop_drop, hdrop]; rfl
   · have : (b.body.drop k).length = b.body.length - k := List.length_drop ..
     rw [hdrop] at this; simp at this; omega
@@ -950,7 +957,7 @@ quotient and the remainder. -/
 theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {sg : Bool} {w : Bits} {q r : Option Mx.VReg} {x y : Mx.VReg} {is : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .div sg w q r x y :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl) :
@@ -988,8 +995,8 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
-    (seq_div hP (Inv.of_body hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
-  exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch hb hdrop hterm⟩
+    (seq_div hP (Inv.of_body hhp hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
+  exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch hhp hb hdrop hterm⟩
 
 /-! ## The `instr` field at body positions -/
 
@@ -1010,7 +1017,7 @@ theorem simAt_instr_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Li
     (hnb : ∀ l k, ¬ EntryAt E s a l k stk ctl) (hnc : ∀ l k, ¬ ContAt E s a l k stk ctl)
     (hin : FrameIn E a) (henv : EnvForeign E.I ctl) (hi : BodyInstr E a i) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
-  obtain ⟨hdf, hmem, l, b, k, hb, hcode, hterm, -, hpos⟩ := hM
+  obtain ⟨hhp, hdf, hmem, l, b, k, hb, hcode, hterm, -, hpos⟩ := hM
   have hbody : BodyAt E s a l k stk ctl := by
     rcases hpos with h1 | h2 | h3
     · exact h1
@@ -1021,11 +1028,11 @@ theorem simAt_instr_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Li
   · have hk : StraightK i := by cases i <;> first | exact absurd hs id | trivial
     have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
     have hnm : NoMem (opndOf i).2 := by cases i <;> first | exact absurd hs id | exact hs | trivial
-    exact simAt_straight hP hdf hmem hb hdrop hterm hbody hin henv hk
+    exact simAt_straight hP hhp hdf hmem hb hdrop hterm hbody hin henv hk
       (readOp_noMem E.P E.FL _ a m _ hnm)
       (opVal_of_body hbody _ rfl _ hnm fun v hv => vregs_of_block hb hib (by
         cases i <;> first | exact absurd hs id | simp_all [opndOf, Mx.Instr.vregs, Mx.Opnd.vregs]))
-  · exact simAt_lea hP hdf hmem hb hdrop hterm hbody hin henv hA
-  · exact simAt_div hP hdf hmem hb hdrop hterm hbody hin henv
+  · exact simAt_lea hP hhp hdf hmem hb hdrop hterm hbody hin henv hA
+  · exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hin henv
 
 end VerifiedCC.Proof.Emit

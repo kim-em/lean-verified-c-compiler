@@ -199,6 +199,23 @@ the target of its simulation).
   typing predicate on the AST that states exactly the typing facts the
   lowering uses (`Frontend.Typed1`), and later `WellTyped p → Typed1 p`;
   `Typed1` is about the AST, never about the lowering's result.
+* **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
+  slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed1`'s
+  slice types are `int` and pointers), so no `_Bool` load is emitted and
+  the bridge's exclusion costs nothing now. When `_Bool` enters, a
+  `_Bool` load is lowered as a `u8` load followed by an explicit check
+  that the value is 0 or 1, undefined otherwise. *C steps that load and
+  then compute in one step* (a compound assignment through a pointer
+  with a signed overflow, and the like): the Lc instruction rules stay
+  the shared `IR.instrSem` (lanes B to D use them unchanged), and
+  `Lower.correct` uses C-side lemmas about `C.Step`, in `Proof/Lower/`,
+  that commit the reveal choice of the combined step's load before its
+  arithmetic, so the Lc load followed by the Lc arithmetic matches one C
+  step or its undefined behaviour. Mirroring C's combined steps in Lc
+  was rejected because it would change the shared rules. *This plan
+  does not work as it stands* (lane A3, see *Open points*): the C step
+  chooses the load's reveal existentially, so the C program can have no
+  undefined behaviour where the Lc code has some.
 * **`Bounds1`** (new, `Frontend/Bounds1.lean`): every function type the
   unit defines or calls has at most six parameters. Justification: the
   first slice passes arguments in the six integer argument registers, and
@@ -266,8 +283,16 @@ the target of its simulation).
   with slot `s` at `B - off s`, the rest of the frame reserved, values
   64-bit patterns, pointer operations as integer operations, `alloc` and
   `free` without effect on bytes, the environment's accesses checked
-  against the reserved regions (the spike's `EnvBadAccess`, `EnvMem`,
-  `envTop`, `StackReserved`). The flat semantics has no `EnvSpec`: the
+  against the reserved regions (the spike's `EnvBadAccess`,
+  `envTop`, `StackReserved`). While it has control the environment may
+  change the free stack below its stack pointer and the bytes private to
+  it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
+  canonical bytes outside the stack and the 16 bytes below it, outside
+  every symbol's extent and outside the environment's live allocations,
+  which every state records, `FAct.heap` and the heap of a wait state,
+  `Flat.heapAfter`); its output and input do not touch memory. A `ret
+  none` of a non-`void` function returns any bits of the type (the
+  source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract
   violations are `envBad` on the block side only, which `Improves`
   permits.
@@ -318,7 +343,8 @@ the target of its simulation).
   check is then this exhaustiveness.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events and environment rules.
+  holding 64-bit values, the same events and environment rules
+  (including the private bytes and the record of live allocations).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
@@ -722,5 +748,30 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   it. Open for lane F: either undefined references get hidden visibility
   (which changes what LinkCheck's checks of global symbols see), or the
   link model's no-preemption assumption is what replaces the check.
+* **Combined load-and-compute steps and reveal choices** (lane A3; needs
+  a decision on the trusted C semantics). `Red.compound`, `Red.incDec`,
+  `Red.ptrCompound` and `Red.ptrIncDec` load and compute in one step,
+  with the load's reveal or expose placement chosen existentially, and
+  `Step.exprUB` needs a `RedWrong` redex. The Lc code loads first (the
+  placement is chosen then) and computes afterwards. Counterexample in
+  slice 1: the environment calls back `void cb(int *q)` with `q == &gp`,
+  `gp` a shared `int *` global; `cb` does `gp = &z;` (`z` a static `int`,
+  not yet placed) then `*q += 4;`. The `int` load of `gp`'s pointer
+  fragments exposes `z` at a fresh address; the placement whose low 32
+  bits are `0x7FFFFFFC` makes the addition overflow, so the Lc code may
+  be undefined, while the C step is defined (other placements succeed)
+  and no `RedUB` covers the redex. Proposed fix: `RedUB` cases making
+  each combined step undefined if some result of its `Load` has no
+  completion, as `RedUB.ptrToIntRange` does for the conversion. Until
+  then `Lower.correct` cannot be proved for these steps.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`.
+* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
+  temporary of an activation at zero (`FTemps.zero`), so the selected
+  entry block zeroes the registers of all the function's temporaries,
+  which costs code size and time on every call. A later pass should make
+  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
+  (any value, or indeterminate on the block side), which the lowering
+  justifies because it always writes a temporary before it reads it; then
+  `Select` can drop the entry zeroing and `Select.correct` relates only
+  temporaries written so far.

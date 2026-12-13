@@ -299,10 +299,14 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   `rsp` as the environment left them and the direction flag clear. -/
   | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →
       Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data.regs.rax))) (.wait s ctl h)
-  /-- The environment ends the process with `exit(status)`. -/
-  | exit {s ctl h st} : Step I (.wait s ctl h) (some (.exit st)) .halted
-  /-- The environment ends the process abnormally (`abort`). -/
-  | abort {s ctl h} : Step I (.wait s ctl h) (some .abort) .halted
+  /-- The environment ends the process with `exit(status)`, after its
+  memory operations and output. -/
+  | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      Step I (.wait s ctl h) (some (.exit st ops)) .halted
+  /-- The environment ends the process abnormally (`abort`), after its
+  memory operations and output. -/
+  | abort {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      Step I (.wait s ctl h) (some (.abort ops)) .halted
   /-- During an external call, the environment computes without
   interacting. -/
   | envIdle {s g sv ra w ctl h} :

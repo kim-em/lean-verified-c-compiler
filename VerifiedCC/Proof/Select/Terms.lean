@@ -273,15 +273,99 @@ theorem ret_code {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List M
         refine ⟨ρs, some (width t, rr), by simp [selTerm, ht], by simpa [selTerm, ht] using hex,
           hB.act.on.regs.frame hf, rfl, hval⟩
 
+/-- The destination of a `ret none` of a non-`void` function: any bits
+of the return type, as `Mx` leaves them in the register. -/
+theorem missing_regs {S : List (Nat × Sty)} {ρc ρ : Regs} {env : FTemps} {dst : Option ATemp} {t : Sty}
+    {x0 : BitVec t.width} (hs : (Cfg.setDst env dst (some ⟨t, x0⟩)).isSome)
+    (hres : ResultIn ρc ρ (selDst dst) none) (hon : RegsOn S (ofFTemps env) ρc) :
+    ∃ x temps, Cfg.setDst env dst (some ⟨t, x⟩) = some temps ∧ RegsOn S (ofFTemps temps) ρ := by
+  cases dst with
+  | none =>
+    simp only [selDst, ResultIn] at hres; subst hres
+    exact ⟨x0, env, rfl, hon⟩
+  | some d =>
+    obtain ⟨t', z⟩ := d
+    simp only [Cfg.setDst] at hs
+    split at hs
+    · rename_i h; subst h
+      obtain ⟨y, rfl, -⟩ := hres
+      exact ⟨ofW (low (width t) y), _, by simp [Cfg.setDst], hon.setFull z _ y (toW_ofW _).symm⟩
+    · cases hs
+
+theorem missing_abi (t : Sty) (y : BitVec (width t).n) : C.AbiVal.mk (width t).n y = Cfg.FVal.abi ⟨t, ofW y⟩ := by
+  have h := abi_eq (t := t) (y.setWidth 64) (ofW y) (by rw [low_setWidth, toW_ofW])
+  rwa [low_setWidth] at h
+
+/-- A `ret none` of a non-`void` function. -/
+theorem item_ret_missing {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa : Cfg.FAct} {fstk : List Cfg.FFrame} {t : Sty} (ht : fa.fn.sig.ret = some t)
+    (hB : Bnd gs FL a code term stk m fa [] (.ret none) fstk) :
+    ItemOK gs FL a code term stk m fa [] (.ret none) fstk := by
+  have hat : a.fn.sig.ret = some t := by rw [hB.act.fn]; exact ht
+  by_cases hgood : ¬ ∃ t x, (none : Option AExpr) = none ∧ fa.fn.sig.ret = some t ∧
+      ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
+        (Cfg.setDst c.temps dst (some ⟨t, x⟩)).isSome
+  · refine .inl (silentBad_wrong (Cfg.FStep.retWrong ?_ hgood))
+    rintro ⟨r, hr, hsig, -⟩
+    cases r with
+    | none => rw [ht] at hsig; cases hsig
+    | some _ => simp at hr
+  obtain ⟨t₁, x0, -, ht₁, hset⟩ := Classical.not_not.mp hgood
+  rw [ht] at ht₁; cases ht₁
+  have hterm : term = .ret none := by rw [hB.term]; rfl
+  subst hterm
+  have hfm : ∀ {m'}, FrameMem a.sp a.base m m' → FrameMem fa.sp fa.base m m' := fun h => by
+    rw [← hB.act.sp, ← hB.act.on.base]; exact h
+  refine .inr ⟨a.regs, m, [], by rw [hB.code]; simp [stut, selRest, selTerm], by simp [stut, selTerm]; rfl, ?_, ?_⟩
+  · cases stk with
+    | nil => exact ⟨_, _, Step.retOutMissing (y := 0) (m' := m) (fun _ _ _ _ _ h => by cases h) hat
+        fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+    | cons fr stk' =>
+      cases fr with
+      | internal c ret is t =>
+        obtain ⟨ρ, hρ⟩ := resultIn_exists c.regs ret none
+        exact ⟨_, _, Step.retInt (m' := m) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) hρ⟩
+      | pending c ret is t =>
+        exact ⟨_, _, Step.retOutMissing (y := 0) (m' := m) (fun _ _ _ _ _ h => by cases h) hat
+          fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+  · intro l' t' hs
+    cases hs with
+    | @retInt _ _ _ _ cc _ _ _ _ _ hfm' hρ =>
+      have hsr := hB.srel
+      have hsi := hB.sinv
+      cases hsr with
+      | cons hfr hrest hout =>
+        cases hfr with
+        | @internal c' fc dst rest fterm' hc hbody =>
+          obtain ⟨x, temps, htemps, hregs⟩ := missing_regs (hset fc dst rest fterm' _ rfl) hρ hc.on.regs
+          refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternalMissing ht (hfm hfm') htemps),
+            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+          exact { code := rfl, term := rfl, act := hc.updateH hregs hB.act.heap, body := hbody, srel := hrest,
+                  sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
+    | retOut _ hv _ => rw [hv rfl] at hat; cases hat
+    | @retOutMissing _ t₂ y _ _ m2 hni ht₂ hfm' =>
+      rw [hat] at ht₂; cases ht₂
+      have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
+      have hcs : a.outSP = fa.callerSp := hB.out hnot
+      obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
+      refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
+      · rw [missing_abi]
+        exact Plus.single' (l := some _) (Cfg.FStep.retOutMissing hnot ht (hfm hfm'))
+      · rw [← hcs]
+        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hB.act.heap
+
 /-- A return. -/
 theorem item_ret {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
     (hB : Bnd gs FL a code term stk m fa [] (.ret v) fstk) :
     ItemOK gs FL a code term stk m fa [] (.ret v) fstk := by
+  by_cases hmiss : v = none ∧ ∃ t, fa.fn.sig.ret = some t
+  · obtain ⟨rfl, t, ht⟩ := hmiss
+    exact item_ret_missing ht hB
   by_cases hgood : ¬ ∃ r, (v.map fun e => (fa.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
       (r.map (·.1)) = fa.fn.sig.ret ∧ ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
         (Cfg.setDst c.temps dst r).isSome
-  · exact .inl (silentBad_wrong (Cfg.FStep.retWrong hgood))
+  · exact .inl (silentBad_wrong (Cfg.FStep.retWrong hgood fun ⟨t, _, hv, ht, _⟩ => hmiss ⟨hv, t, ht⟩))
   obtain ⟨r, hr, hsig, hset⟩ := Classical.not_not.mp hgood
   obtain ⟨ρs, mv, hmv, he, hon, hret⟩ := ret_code hB hr
   have hA := hB.act.withRegs hon
@@ -290,16 +374,23 @@ theorem item_ret {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List M
   have hab := hret.abi
   have hfm : ∀ {m'}, FrameMem ({ a with regs := ρs } : Act).sp ({ a with regs := ρs } : Act).base m m' →
       FrameMem fa.sp fa.base m m' := fun h => by rw [← hA.sp, ← hA.on.base]; exact h
+  have hvoid : mv = none → ({ a with regs := ρs } : Act).fn.sig.ret = none := by
+    rintro rfl
+    cases r with
+    | none => show a.fn.sig.ret = none; rw [hB.act.fn]; exact hsig.symm
+    | some _ => exact hret.elim
   refine .inr ⟨ρs, m, [], by rw [hB.code]; simp [stut, selRest], by simpa [stut] using he, ?_, ?_⟩
   · cases stk with
-    | nil => exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+    | nil => exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) hvoid
+        fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
     | cons fr stk' =>
       cases fr with
       | internal c ret is t =>
         obtain ⟨ρ, hρ⟩ := resultIn_exists c.regs ret (mv.map fun (w, r) => C.AbiVal.mk w.n (low w (ρs r)))
         exact ⟨_, _, Step.retInt (m' := m) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) hρ⟩
       | pending c ret is t =>
-        exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+        exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) hvoid
+          fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
   · intro l' t' hs
     cases hs with
     | @retInt _ _ _ _ cc _ _ _ _ _ hfm' hρ =>
@@ -313,17 +404,18 @@ theorem item_ret {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List M
           obtain ⟨temps, htemps⟩ := Option.isSome_iff_exists.mp hs'
           have hregs := ret_regs hret htemps hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternal hr hsig (hfm hfm') htemps),
-            R.bnd (a := { cc with regs := _ }) ?_⟩
-          exact { code := rfl, term := rfl, act := hc.update hregs, body := hbody, srel := hrest,
+            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+          exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
-    | @retOut _ _ _ _ m2 hni hfm' =>
+    | retOutMissing _ ht _ => rw [hvoid rfl] at ht; cases ht
+    | @retOut _ _ _ _ m2 hni _ hfm' =>
       have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
       have hcs : a.outSP = fa.callerSp := hB.out hnot
       obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
-      refine ⟨0, .wait fstk m2 fa.callerSp, ?_, ?_⟩
+      refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
       · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm'))
       · rw [← hcs]
-        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm'))
+        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
 
 end
 

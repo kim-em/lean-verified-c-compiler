@@ -365,7 +365,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {is : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .store w x o :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) :
@@ -452,7 +452,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     · have hr := hbody.2.2.2
       rw [callerView_eq] at hr ⊢
       exact hr.congrR hN hkeep fun r hr => hke r (not_mem_scratchRegs_of_allocatable hr)
-  exact hv.toMatch hb hdrop hterm
+  exact hv.toMatch hhp hb hdrop hterm
 
 /-! ## Every instruction other than a call, at a body position -/
 
@@ -484,7 +484,7 @@ theorem exec_straight_wrong {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat
 theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hi : StraightK i) :
@@ -496,7 +496,7 @@ theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
       Or.inl trivial⟩
   | stuck => exact absurd hr (readOp_ne_stuck _ _ _ _ _ _)
   | ok v =>
-    exact simAt_straight hP hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv hi hr
+    exact simAt_straight hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv hi hr
       (opVal_of_read hP hbody hmem _ (fun v hv => vregs_of_block hb hib (by
         cases i <;> first | exact absurd hi id | simp_all [opndOf, Mx.Instr.vregs, Mx.Opnd.vregs])) hr)
 
@@ -504,7 +504,7 @@ theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
 theorem simAt_leaM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {dst : Mx.VReg} {x : Mx.Addr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame}
     {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .lea dst x :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) :
@@ -514,7 +514,7 @@ theorem simAt_leaM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Ope
     refine .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
     simp [Mx.exec, hA, bind, Mx.Res.ofOption]
   | some p =>
-    exact simAt_lea hP hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv (by rw [hA]; rfl)
+    exact simAt_lea hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv (by rw [hA]; rfl)
 
 /-- **Every instruction other than a call at a body position.** -/
 theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
@@ -522,18 +522,18 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
     (hc : ∀ f args ret, i ≠ .call f args ret) (hci : ∀ g args ret, i ≠ .callInd g args ret)
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have henv := hbody.2.2.2.envForeign
   cases i with
-  | store w x o => exact simAt_store hP hN hSW hdf hmem hb hdrop hterm hbody henv
-  | lea dst x => exact simAt_leaM hP hdf hmem hb hdrop hterm hbody henv
-  | div => exact simAt_div hP hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv
+  | store w x o => exact simAt_store hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv
+  | lea dst x => exact simAt_leaM hP hhp hdf hmem hb hdrop hterm hbody henv
+  | div => exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv
   | call f args ret => exact absurd rfl (hc f args ret)
   | callInd g args ret => exact absurd rfl (hci g args ret)
-  | _ => exact simAt_straightM hP hdf hmem hb hdrop hterm hbody henv trivial
+  | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

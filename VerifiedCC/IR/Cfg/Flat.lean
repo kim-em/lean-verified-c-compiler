@@ -50,8 +50,12 @@ promoted:
   innermost pending external call, call any function the units define
   (with a stack pointer of its choice, below the current one), exit,
   abort, or compute silently during an external call; and whenever it
-  has control it may use the free stack below the stack pointer
-  (`EnvMem`), as a System V process does.
+  has control it may use the free stack below the stack pointer, as a
+  System V process does, and change its private bytes
+  (`FlatLayout.Private`: outside the stack, the units' symbols and its
+  live allocations) without listing it (`Flat.Scribble`, as
+  `Target.Open`). Its live allocations are recorded (`FAct.heap`, the
+  `heap` of a wait state).
 
 Events are the C semantics' (`C.Event`): an argument or result of type
 `t` crosses the boundary as its `t.width` bits.
@@ -76,7 +80,9 @@ open VerifiedCC.Bridge VerifiedCC.Bridge.Flat VerifiedCC.Sem
 
 /-- An activation of a function of unit `unit`: its frame layout, its
 frame base `base`, the stack pointer to give back to the environment
-when it returns there (`callerSp`), and its temporaries. -/
+when it returns there (`callerSp`), its temporaries, and the
+environment's live allocations (`heap`: the running activation's is
+current, a suspended one's is replaced when it resumes). -/
 structure FAct where
   unit : Nat
   fn : Func
@@ -84,6 +90,7 @@ structure FAct where
   base : Nat
   callerSp : Nat
   temps : FTemps
+  heap : Heap
 
 /-- The stack pointer during the activation's body. -/
 def FAct.sp (a : FAct) : Nat := a.base - a.fl.size
@@ -287,8 +294,9 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
 inductive FState where
   /-- Activation `a` runs the rest `body` of a block, then its terminator. -/
   | run (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (m : FMem)
-  /-- The environment has control, with stack pointer `sp`. -/
-  | wait (stk : List FFrame) (m : FMem) (sp : Nat)
+  /-- The environment has control, with stack pointer `sp` and live
+  allocations `heap`. -/
+  | wait (stk : List FFrame) (m : FMem) (sp : Nat) (heap : Heap)
   /-- Stack exhaustion, witnessed at the guard. -/
   | fault
   /-- Undefined behaviour. -/
@@ -319,12 +327,18 @@ section Semantics
 variable (gs : List Unit) (FL : FlatLayout)
 
 /-- The environment's operations at a wait state (call stack `stk`, stack
-pointer `sp`), after its use of the free stack. -/
-def EnvResp (stk : List FFrame) (sp : Nat) (m : FMem) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ mh, EnvMem FL.stackLo sp m mh ∧ EnvOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) mh ops m'
+pointer `sp`, live allocations `h`): its unlisted changes to the free
+stack and its private bytes, its operations, and its unlisted changes
+again, private as the operations left its allocations (`heapAfter h ops`;
+as `Target.Open.EnvMem`). -/
+def EnvResp (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) (m' : FMem) : Prop :=
+  ∃ m₁ m₂, Scribble (FL.Private (symsOf gs) h) FL.stackLo sp m m₁ ∧
+    EnvOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops m₂ ∧
+    Scribble (FL.Private (symsOf gs) (heapAfter h ops)) FL.stackLo sp m₂ m'
 
-def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (ops : List C.EnvOp) : Prop :=
-  ∃ mh, EnvMem FL.stackLo sp m mh ∧ EnvBadOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) mh ops
+def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) : Prop :=
+  ∃ m₁, Scribble (FL.Private (symsOf gs) h) FL.stackLo sp m m₁ ∧
+    EnvBadOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops
 
 /-- A call instruction whose operands are evaluated: into a function the
 units define (its frame below the aligned stack pointer), a fault if
@@ -338,7 +352,8 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
       bindParams (slotAddrAt fl (frameBase a.sp)) m fn.params vs = some m' →
       fn.blocks.lookup fn.entry = some blk →
       FCallStep a dst f sig args rest term stk m none
-        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero⟩ blk.body blk.term (.internal a dst rest term :: stk) m')
+        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap⟩ blk.body blk.term
+          (.internal a dst rest term :: stk) m')
   | fault {a dst f sig args rest term stk m s u fn fl vs} :
       resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → fn.sig = sig →
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
@@ -348,20 +363,22 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
       resolveCallee gs FL a f = some s → findDef gs s = none → s.unit = none →
       a.evalList FL args = some vs →
       FCallStep a dst f sig args rest term stk m (some (.extCall s.name (vs.map FVal.abi)))
-        (.wait (.pending a dst sig.ret s.name rest term :: stk) m a.sp)
+        (.wait (.pending a dst sig.ret s.name rest term :: stk) m a.sp a.heap)
 
 /-- The environment breaks its contract: a return to a pending external
 call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
 whose values do not have the types' widths; or a call in of a function
-the units do not define. -/
-def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) : C.Event → Prop
+the units do not define; or an `exit` or `abort` whose operations are
+impermissible. -/
+def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
-      (EnvRespBad gs FL stk sp m ops ∨ (∃ m', EnvResp gs FL stk sp m ops m' ∧ ofAbiRet ret r = none))
+      (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))
   | .callIn f args ops => NotInternal stk ∧
-      (EnvRespBad gs FL stk sp m ops ∨ findByName gs f = none ∨
-        ∃ u fn m', findByName gs f = some (u, fn) ∧ EnvResp gs FL stk sp m ops m' ∧
+      (EnvRespBad gs FL stk sp m h ops ∨ findByName gs f = none ∨
+        ∃ u fn m', findByName gs f = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
+  | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m h ops
   | _ => False
 
 inductive FStep : FState → Option C.Event → FState → Prop
@@ -394,59 +411,80 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | retInternal {a v r stk m m' c dst rest term temps} :
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → setDst c.temps dst r = some temps →
-      FStep (.run a [] (.ret v) (.internal c dst rest term :: stk) m) none (.run { c with temps } rest term stk m')
+      FStep (.run a [] (.ret v) (.internal c dst rest term :: stk) m) none
+        (.run { c with temps, heap := a.heap } rest term stk m')
   /-- Returning to the environment, which resumes with the stack pointer
   it called in with. -/
   | retOut {a v r stk m m'} : NotInternal stk →
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' →
-      FStep (.run a [] (.ret v) stk m) (some (.retOut (r.map FVal.abi))) (.wait stk m' a.callerSp)
+      FStep (.run a [] (.ret v) stk m) (some (.retOut (r.map FVal.abi))) (.wait stk m' a.callerSp a.heap)
+  /-- A `ret none` of a non-`void` function (it reached the end of its
+  body, or ran `return;`) returns bits of the function's type that mean
+  nothing, any of them: the source returns `.void`, which only a use by
+  the caller makes undefined (C11 6.9.1p12; `Cfg.ToAbiRet.missing`). Into
+  a caller of the units ... -/
+  | retInternalMissing {a t x stk m m' c dst rest term temps} : a.fn.sig.ret = some t →
+      FrameMem a.sp a.base m m' → setDst c.temps dst (some ⟨t, x⟩) = some temps →
+      FStep (.run a [] (.ret none) (.internal c dst rest term :: stk) m) none
+        (.run { c with temps, heap := a.heap } rest term stk m')
+  /-- ... and to the environment. -/
+  | retOutMissing {a t x stk m m'} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
+      FStep (.run a [] (.ret none) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)))) (.wait stk m' a.callerSp a.heap)
   /-- A return whose value is undefined or not of the function's type. -/
   | retWrong {a v stk m} :
       (¬ ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
         (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
           (setDst c.temps dst r).isSome) →
+      (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
+          (setDst c.temps dst (some ⟨t, x⟩)).isSome) →
       FStep (.run a [] (.ret v) stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns. -/
-  | extRet {a dst ret f rest term stk m sp r ops m' res temps} :
-      EnvResp gs FL (.pending a dst ret f rest term :: stk) sp m ops m' → ofAbiRet ret r = some res →
+  | extRet {a dst ret f rest term stk m sp h r ops m' res temps} :
+      EnvResp gs FL (.pending a dst ret f rest term :: stk) sp m h ops m' → ofAbiRet ret r = some res →
       setDst a.temps dst res = some temps →
-      FStep (.wait (.pending a dst ret f rest term :: stk) m sp) (some (.extRet r ops)) (.run { a with temps } rest term stk m')
+      FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) (some (.extRet r ops))
+        (.run { a with temps, heap := heapAfter h ops } rest term stk m')
   /-- The environment calls a function of the units, with a stack pointer
   of its choice; returning gives control back at `sp`. -/
-  | callIn {stk m sp sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
-      findByName gs f = some (u, fn) → EnvResp gs FL stk sp m ops m₁ →
+  | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
+      findByName gs f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
-      FStep (.wait stk m sp) (some (.callIn f args ops))
-        (.run ⟨u, fn, fl, sp', sp, FTemps.zero⟩ blk.body blk.term stk m')
+      FStep (.wait stk m sp h) (some (.callIn f args ops))
+        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter h ops⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
-  | callInFault {stk m sp sp' f args ops u fn m₁ vs fl} : NotInternal stk →
-      findByName gs f = some (u, fn) → EnvResp gs FL stk sp m ops m₁ →
+  | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
+      findByName gs f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
-      FStep (.wait stk m sp) (some (.callIn f args ops)) .fault
-  | exit {stk m sp s} : FStep (.wait stk m sp) (some (.exit s)) .halted
-  | abort {stk m sp} : FStep (.wait stk m sp) (some .abort) .halted
+      FStep (.wait stk m sp h) (some (.callIn f args ops)) .fault
+  /-- The environment terminates the process, after its operations. -/
+  | exit {stk m sp h s ops m'} : EnvResp gs FL stk sp m h ops m' →
+      FStep (.wait stk m sp h) (some (.exit s ops)) .halted
+  | abort {stk m sp h ops m'} : EnvResp gs FL stk sp m h ops m' →
+      FStep (.wait stk m sp h) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute silently. -/
-  | envIdle {a dst ret f rest term stk m sp} :
-      FStep (.wait (.pending a dst ret f rest term :: stk) m sp) none (.wait (.pending a dst ret f rest term :: stk) m sp)
-  | envWrong {stk m sp e} : EnvWrong gs FL stk m sp e → FStep (.wait stk m sp) (some e) .envWrong
+  | envIdle {a dst ret f rest term stk m sp h} :
+      FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) none
+        (.wait (.pending a dst ret f rest term :: stk) m sp h)
+  | envWrong {stk m sp h e} : EnvWrong gs FL stk m sp h e → FStep (.wait stk m sp h) (some e) .envWrong
 
 end Semantics
 
 /-- The flat semantics of the units `gs` under the layout `FL`. -/
 def flatLTS (gs : List Unit) (FL : FlatLayout) : LTS FState C.Event where
   step := FStep gs FL
-  final := fun | .wait [] _ _ => True | .halted => True | _ => False
+  final := fun | .wait [] _ _ _ => True | .halted => True | _ => False
   ub := fun | .wrong => True | _ => False
   envBad := fun | .envWrong => True | _ => False
   fault := fun | .fault => True | _ => False
 
 /-- The initial flat state: the loaded image `f₀`, the environment in
-control with the stack pointer at the top of the stack. -/
-def flatInit (FL : FlatLayout) (f₀ : FMem) : FState := .wait [] f₀ FL.top
+control with the stack pointer at the top of the stack, no live
+allocation of the environment. -/
+def flatInit (FL : FlatLayout) (f₀ : FMem) : FState := .wait [] f₀ FL.top []
 
 end VerifiedCC.IR.Cfg

@@ -56,16 +56,41 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     exact Goal.step hr (.callIn ((contractOK_iff hs).1 h1) ⟨b, blk, h2a, h2b, h2c, h2d, hfi⟩ h3 h4 (bindParams_iff.1 h5))
   | callInUB h1 h2 h3 h4 h5 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
-    exact Goal.bad (.callInUB ((contractOK_iff hs).1 h1) h2' h3 h4
+    exact Goal.step .wrong (.callInUB ((contractOK_iff hs).1 h1) h2' h3 h4
       fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.2 h⟩)
-  | exit h => exact Goal.step .halted (.exit_ ((contractOK_iff hs).1 h))
-  | abort h => exact Goal.step .halted (.abort ((contractOK_iff hs).1 h))
-  | envIdle =>
+  | exit h hm => exact Goal.step .halted (.exit_ ((contractOK_iff hs).1 h) hm)
+  | abort h hm => exact Goal.step .halted (.abort ((contractOK_iff hs).1 h) hm)
+  | envIdle hd =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) .envIdle
+      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) (.envIdle hd)
   | envBad h => exact Goal.step .envWrong (.envBad (envViolation hs h))
+
+/-- Every `Lc` step of the environment is one of the linearised units. -/
+theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
+    (hs : StackR stk stk') {l s} (h : Lc.Step us E (.wait stk' m) l s) :
+    ∃ c, Cfg.Step instrSem (us.map linearise) E (.wait stk m) l c := by
+  cases h with
+  | extRet h1 h2 h3 =>
+    cases hs with
+    | cons hf hs' => cases hf with
+      | pending => exact ⟨_, .extRet h1 h2 h3⟩
+  | callIn h1 h2 h3 h4 h5 =>
+    have h2' := h2
+    obtain ⟨b, blk, -, -, -, -, hfi⟩ := h2'
+    obtain ⟨-, -, hentry, -⟩ := lineariseFunc_spec (check_of_funcIn hok hfi)
+    exact ⟨_, .callIn ((contractOK_iff hs).2 h1) (callInTarget_iff.2 ⟨_, rfl, h2⟩) h3 h4 (bindParams_iff.2 h5) hentry⟩
+  | callInUB h1 h2 h3 h4 h5 =>
+    exact ⟨_, .callInUB ((contractOK_iff hs).2 h1) (callInTarget_iff.2 ⟨_, rfl, h2⟩) h3 h4
+      fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.1 h⟩⟩
+  | exit_ h hm => exact ⟨_, .exit ((contractOK_iff hs).2 h) hm⟩
+  | abort h hm => exact ⟨_, .abort ((contractOK_iff hs).2 h) hm⟩
+  | envIdle hd =>
+    cases hs with
+    | cons hf hs' => cases hf with
+      | pending => exact ⟨_, .envIdle hd⟩
+  | envBad h => exact ⟨_, .envBad (envViolation' hs h)⟩
 
 theorem lookup_mem {β : Type} : ∀ {xs : List (Label × β)} {l : Label} {b : β}, xs.lookup l = some b → (l, b) ∈ xs
   | [], _, _, h => by simp [List.lookup] at h
@@ -212,9 +237,12 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
       | cons => simp [Cfg.lts, Cfg.ltsWith] at hf
     | halted => exact .inr ⟨_, .refl _, trivial⟩
     | envWrong => simp [Cfg.lts, Cfg.ltsWith] at hf
+    | wrong => simp [Cfg.lts, Cfg.ltsWith] at hf
   ub := by
     intro i t s h hu
-    cases h <;> simp [Cfg.lts, Cfg.ltsWith] at hu
+    cases h with
+    | wrong => exact ⟨_, .refl _, .inl trivial⟩
+    | _ => simp [Cfg.lts, Cfg.ltsWith] at hu
   envBad := by
     intro i t s h he
     cases h with
@@ -230,12 +258,18 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
     | wait hs =>
       cases hs with
       | nil => exact absurd trivial hnf
-      | cons hf hs' =>
-        cases hf with
-        | internal => exact .inr (.inr (.inr ⟨_, _, Cfg.Step.exit (s := 0) trivial⟩))
-        | pending => exact .inr (.inr (.inr ⟨_, _, .envIdle⟩))
+      | @cons f f' stk₀ stk₀' hf hs' =>
+        classical
+        rename_i m₀
+        by_cases hc : ∃ l c, Cfg.Step instrSem (us.map linearise) E (.wait (f :: stk₀) m₀) l c
+        · exact .inr (.inr (.inr hc))
+        · refine .inr (.inl ⟨_, .refl _, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts],
+            fun l s' h => ?_⟩)
+          obtain ⟨c, hc'⟩ := wait_back hok (.cons hf hs') h
+          exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
     | envWrong => exact .inl ⟨_, .refl _, .inr trivial⟩
+    | wrong => exact .inl ⟨_, .refl _, .inl trivial⟩
   step := by
     intro i t s l t' h hs
     cases h with
@@ -243,6 +277,7 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
     | wait hstk => exact step_wait hok hstk hs
     | halted => cases hs
     | envWrong => cases hs
+    | wrong => cases hs
 
 /-- **`Linearise.correct`**: the linearised units refine the `Lc` units,
 from every startup memory, in every environment, if every unit is well

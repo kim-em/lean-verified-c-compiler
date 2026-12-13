@@ -36,6 +36,8 @@ theorem envOps_widen {R W O : Nat → Prop} :
           ⟨fun h => ho ⟨i, hi, h⟩, (hall i hi).2⟩
         rcases ih with ih | ih; exact .inl (.alloc hall' ih); exact .inr (.alloc hall' ih)
   | free _ ih => rcases ih with ih | ih; exact .inl (.free ih); exact .inr (.free ih)
+  | output _ ih => rcases ih with ih | ih; exact .inl (.output ih); exact .inr (.output ih)
+  | input _ ih => rcases ih with ih | ih; exact .inl (.input ih); exact .inr (.input ih)
 
 theorem envBadOps_widen {R W O : Nat → Prop} :
     ∀ {m : FMem} {ops : List C.EnvOp}, EnvBadOps R (fun _ => False) W m ops → EnvBadOps R O W m ops := by
@@ -51,6 +53,8 @@ theorem envBadOps_widen {R W O : Nat → Prop} :
       · exact .allocBad ho
       · exact .alloc (fun i hi => ⟨fun h => ho ⟨i, hi, h⟩, (hall i hi).2⟩) ih
   | free _ ih => exact .free ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
 
 /-! ### Mapped bytes -/
 
@@ -100,6 +104,8 @@ theorem envOps_dom {R O W : Nat → Prop} {m : FMem} {ops : List C.EnvOp} {m' : 
   | write _ _ hm _ ih => exact (writeBytes_dom hm).trans ih
   | alloc _ _ ih => exact ih
   | free _ ih => exact ih
+  | output _ ih => exact ih
+  | input _ ih => exact ih
 
 /-- The stack's bytes are mapped. -/
 def Mapped (FL : FlatLayout) (m : FMem) : Prop := ∀ x, FL.stackLo ≤ x → x < FL.top → (m x).isSome

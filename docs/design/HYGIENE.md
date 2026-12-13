@@ -85,7 +85,11 @@ target) computes, for each main theorem, the closure of its *type* under:
   constructor or recursor: its type and its inductive type;
 - an axiom or `Quot` primitive: its type.
 
-Theorems are not followed or listed: by proof irrelevance no proof changes
+The list starts with the theorem itself, `NAME statement FINGERPRINT
+MODULE`, fingerprinting its universe parameters and type only, never its
+proof: a statement change over the same constants (an added hypothesis
+identical to the conclusion, say) changes it (PR 10, second review).
+Other theorems are not followed or listed: by proof irrelevance no proof changes
 what a statement means, so the list is stable under proof refactoring.
 Each constant is listed as `NAME KIND FINGERPRINT MODULE`, sorted by name.
 The fingerprint is Lean's structural hash of the type and body (plus the
@@ -141,8 +145,8 @@ and then elide its entry point alone.
 
 ### The golden files
 
-The lists are committed as `tests/statement-deps/<NAME>.txt` (2,576,
-2,576 and 2,766 constants, from Lean core, `Std`, Kraken and this
+The lists are committed as `tests/statement-deps/<NAME>.txt` (the
+statement and 2,664, 2,664 and 2,829 constants, from Lean core, `Std`, Kraken and this
 repository's semantics).
 `scripts/statement-deps.sh` recomputes them and fails on any difference,
 printing the changed lines and the reason a change needs human review
@@ -153,7 +157,8 @@ change, and label the PR `needs-human-review`. A toolchain or Kraken bump
 that changes a definition in the closure fails the check too, which is
 intended: the reviewer sees exactly which trusted definitions changed.
 The self-test runs the listing on probe modules and checks that a changed
-semantic definition and a new dependency are reported, that a changed
+semantic definition, a new dependency and an added hypothesis over the
+same constants are reported, that a changed
 proof and a changed elided body are not, and that an elided constant used
 by a listed definition is refused.
 

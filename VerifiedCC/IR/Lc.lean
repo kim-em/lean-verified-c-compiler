@@ -210,16 +210,21 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .exit n => decide (n < depth)
   | .ret v => v.map (·.1) == ret
 
-/-- The checks of one function. -/
+/-- The checks of one function: its slot declarations are distinct and
+aligned, its parameters and its scopes' slots are declared slots, each
+bound once, the parameters have the signature's types, and its body
+passes `Stmt.check`. (Temporaries are identified with their types,
+`ATemp`, so a number used at two types is two temporaries; and a slot
+that is not declared has no instance, so naming one is undefined
+behaviour of the instruction, not an ill-formed function. Neither is
+checked here: `Expr.slotRefs` and `Stmt.temps` remain for diagnostics.) -/
 def Func.check (f : Func) : Bool :=
   let ids := f.slots.map (·.id)
   let bound := f.params.map (·.1) ++ f.body.binders
-  let ts := f.body.temps
   ids.Nodup && f.slots.all (0 < ·.align) &&
-  bound.Nodup && bound.all (· ∈ ids) && f.body.slotRefs.all (· ∈ ids) &&
+  bound.Nodup && bound.all (· ∈ ids) &&
   f.params.map (·.2) == f.sig.params &&
-  f.body.check f.sig.ret 0 &&
-  ts.all fun a => ts.all fun b => a.1 != b.1 || a.2 == b.2
+  f.body.check f.sig.ret 0
 
 /-- The checks of a unit: its functions' names are distinct, and each
 function is well formed. -/

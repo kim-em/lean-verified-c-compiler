@@ -102,6 +102,7 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   fl : FL.frame (Cfg.symOfRef fa.unit fa.fn.name) = some fa.fl
   top : fa.base ≤ FL.top
   lo : FL.stackLo + fa.fl.size ≤ fa.base
+  heap : a.heap = fa.heap
 
 /-- `body` and `term` are the rest of a block of `fn`. -/
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=

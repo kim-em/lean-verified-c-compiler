@@ -38,7 +38,7 @@ theorem edge_vregs {t : Mx.Term} {e : Mx.Edge} (he : e ∈ t.edges) {v : Mx.VReg
 /-- **An edge's code, run from its start.** -/
 theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState} {ctl : List Open.Ctl}
     {h : Open.Heap} {a : Mx.Act} {e : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label}
-    {b : Mx.Block} {j : Nat} (hpc : s.pc = E.addr j) (hdf : s.data.df = false)
+    {b : Mx.Block} {j : Nat} (hpc : s.pc = E.addr j) (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (he : e ∈ b.term.edges)
     (hsp : (s.data.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes a s.data.regs.get64 s.data.dmem)
@@ -50,7 +50,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
         ((ectxOf E a.unit (fidx E a) a.fn).edge e).length s := by
   have hmatch : Match E (.run ⟨s.data, E.addr (E.pl.body a.unit (fidx E a) l b.body.length)⟩ ctl h)
       (.run a [] b.term stk m) :=
-    ⟨hdf, hMA, l, b, b.body.length, hb, by simp, rfl, Nat.le_refl _, .inl ⟨rfl, hsp, hhomes, hrest⟩⟩
+    ⟨hhp, hdf, hMA, l, b, b.body.length, hb, by simp, rfl, Nat.le_refl _, .inl ⟨rfl, hsp, hhomes, hrest⟩⟩
   have hok := hrest.frameOK
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hf := fidx_at hu hfm
@@ -150,7 +150,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
     rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
     exact hMA x hx
   have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
-  refine ⟨hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hhp, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
   · show @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target) = _
     rw [hco, hcfi]
     exact Kraken.Labels.label!_of_label? (hI.labels _ _ _ _ _ _ hu hf hb')
@@ -248,7 +248,7 @@ block's first body position. -/
 theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) {s : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {w : Bits} {cc : Mx.Cond} {x : Mx.VReg} {y : Mx.Opnd}
     {t f : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
-    (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .br w cc x y t f)
     (hbody : BodyAt E s a l b.body.length stk ctl) :
@@ -380,7 +380,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
             (2 * (blocksBefore l a.fn.blocks).length + i) := by
           simp [SCtx.edgeLabel, hae, hco, hcfi, hn]
         rw [hlabel, Kraken.Labels.label!_of_label? hlab]
-        obtain ⟨ρ', b'', htake', hor⟩ := edge_reach hP hI (s := ⟨d, E.addr jt⟩) rfl hdfd hMAd hb he hspd hhd hrd
+        obtain ⟨ρ', b'', htake', hor⟩ := edge_reach hP hI (s := ⟨d, E.addr jt⟩) rfl hhp hdfd hMAd hb he hspd hhd hrd
           hplt (hrunt ctl henv)
         rw [htake] at htake'
         cases htake'
@@ -396,7 +396,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
         show Match E _ (.run { a with regs := Mx.assignParams a.regs b'.params.reverse (e.args.map a.regs).reverse }
           b'.body b'.term stk m)
         rw [hρ, hlabel, Kraken.Labels.label!_of_label? (hI.labels _ _ _ _ _ _ hu hf hb')]
-        exact ⟨hdfd, hMAd, e.target, b', 0, hb', rfl, rfl, Nat.zero_le _, .inl ⟨rfl, hspd, hhd, hrd⟩⟩
+        exact ⟨hhp, hdfd, hMAd, e.target, b', 0, hb', rfl, rfl, Nat.zero_le _, .inl ⟨rfl, hspd, hhd, hrd⟩⟩
     by_cases hc : cnd = true
     · have het : e = t := by show (if cnd then t else f) = t; simp [hc]
       have := hk 0 (.inl ⟨rfl, het⟩)
@@ -416,11 +416,11 @@ theorem emitSim_br' {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlace
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
       SimAtI E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) := by
   intro s ctl h a w c x y e₁ e₂ stk m hi hm
-  obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_br_body hP hI hT hdf hMA hb hterm.symm hbody).toI
-  · exact hEC w c x y e₁ e₂ s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hi hec
+    exact (simAt_br_body hP hI hT hhp hdf hMA hb hterm.symm hbody).toI
+  · exact hEC w c x y e₁ e₂ s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit
