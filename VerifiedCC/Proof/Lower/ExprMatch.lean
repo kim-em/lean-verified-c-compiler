@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.ExprFacts
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.RetTy
+import VerifiedCC.Proof.Lower.MidStage
 
 /-!
 # The expression match, as the overall relation takes it
@@ -69,19 +70,23 @@ def FullM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.C
     FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ code) B
 
 /-- **A combined redex between its lowered load and its lowered store**
-(`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`): the C
-memory `m` is the one before the combined step, the lowered memory `mL`
-the one after the load. To be given by lane A11 (`Combined.lean`,
-`CombinedPtr.lean`); it has no states yet. -/
-def MidM (_us : List Lc.Unit) (_X : SCtx) (_e : C.RExpr) (_c : C.ExprCont) (_k : C.Cont) (_m _mL : C.Mem)
-    (_code : List St) (_B : Lc.Cont) (_a' : Lc.Act) : Prop :=
-  False
+(`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`): the
+operand match is a `MidR` (`MidStage.lean`), with the C memory `m` the
+one before the combined step and the lowered memory `mL` the one of the
+stage; then the code of the full expression's use and of the
+continuation (`FullR`). -/
+def MidM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m mL : C.Mem)
+    (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
+  ∃ n code₀ r n' tail, MidR X.E (a'.ctx us) a'.temps m mL e n code₀ r n' ∧ code = code₀ ++ tail ∧
+    FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail B
 
 /-- In a combined redex's in-between states the code still to run starts
 with an instruction that is not a call. -/
 theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
-    (h : MidM us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false :=
-  h.elim
+    (h : MidM us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
+  obtain ⟨_, _, _, _, tail, hm, rfl, -⟩ := h
+  obtain ⟨i, rest, rfl, hi⟩ := hm.head
+  exact ⟨i, rest ++ tail, rfl, hi⟩
 
 /-- **The expression match.** The memories are equal (but for `extDefs`),
 or a combined redex is in between its lowered load and store (`MidM`). -/

@@ -112,6 +112,7 @@ import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
 import VerifiedCC.Proof.Lower.Combined
 import VerifiedCC.Proof.Lower.CombinedPtr
+import VerifiedCC.Proof.Lower.MidStage
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.ExprStep
 import VerifiedCC.Proof.Lower.ExprInstr
@@ -154,6 +155,8 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprCall
 import VerifiedCC.Proof.Lower.CallSearch
+import VerifiedCC.Proof.Lower.ExprOwnMore
+import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr

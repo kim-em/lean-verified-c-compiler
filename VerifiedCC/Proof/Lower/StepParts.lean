@@ -269,4 +269,17 @@ structure StepParts : Prop where
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
 
+/-! ### The mid-stage of a combined redex -/
+
+/-- **The step of a combined redex between its lowered load and store**
+(`MidM`, lane A21): the parts of a matched expression state
+(`MS.expr`) but for `MemEq`, the expression match being `MidM`. -/
+def MidStep : Prop :=
+  ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+    ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+    meas S K ≤ i → StkR (exprMatch us) ps us stk stk' → DstChain a'.fn.sig.ret stk' →
+    Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MidM us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+
 end VerifiedCC.Proof.Lower
