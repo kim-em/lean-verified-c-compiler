@@ -98,6 +98,17 @@ inductive ShiftOp where
   | shl | shr | sar
   deriving DecidableEq, Repr
 
+/-- A call argument: the register holding it in its low `w` bits, and its
+signedness. The semantics passes the low `w` bits (`C.AbiVal`); the
+signedness is for emission, which sign- or zero-extends 8- and 16-bit
+arguments to 32 bits, as System V callees compiled by other compilers
+expect. -/
+structure Arg where
+  w : Bits
+  signed : Bool
+  reg : VReg
+  deriving DecidableEq, Repr
+
 /-- x86 condition codes (signed: `l le g ge`; unsigned: `b be a ae`). -/
 inductive Cond where
   | e | ne | l | le | g | ge | b | be | a | ae
@@ -131,13 +142,14 @@ inductive Instr where
   /-- `dst := (a c b) ? 1 : 0` at width `w`, 32-bit result. -/
   | setcc (w : Bits) (c : Cond) (dst a : VReg) (b : Opnd)
   /-- A call by the System V convention: arguments of the given widths
-  (at most six integer arguments in the first slice), result if any. -/
-  | call (f : SymRef) (args : List (Bits × VReg)) (ret : Option (Bits × VReg))
+  and signedness (at most six integer arguments in the first slice),
+  result if any. -/
+  | call (f : SymRef) (args : List Arg) (ret : Option (Bits × VReg))
   /-- A call through the address in `f`, otherwise as `call`. Function
   pointers are outside the first slice; this is here so that selection is
   total on every `Cfg` program (`IR.Callee.indirect`), and so that the
   later slice does not change the type. -/
-  | callInd (f : VReg) (args : List (Bits × VReg)) (ret : Option (Bits × VReg))
+  | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × VReg))
   deriving DecidableEq, Repr
 
 structure Edge where

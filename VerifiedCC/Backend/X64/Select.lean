@@ -164,13 +164,19 @@ def selAddr (p : Expr .ptr) (k : Nat) : List Mx.Instr × Mx.Addr × Nat :=
       let (is, r, k') := toReg (selExpr p k)
       (is, { base := .reg r }, k')
 
-/-- Compute a list of expressions into registers, with their widths. -/
-def selArgs : List AExpr → Nat → List Mx.Instr × List (Bits × Mx.VReg) × Nat
+/-- The signedness of a scalar type's values (pointers: unsigned). -/
+def stySigned : Sty → Bool
+  | .int _ s => s
+  | .ptr => false
+
+/-- Compute a list of expressions into registers, with their widths and
+signedness. -/
+def selArgs : List AExpr → Nat → List Mx.Instr × List Mx.Arg × Nat
   | [], k => ([], [], k)
   | ⟨t, e⟩ :: es, k =>
       let (ie, r, k₁) := toReg (selExpr e k)
       let (is, rs, k₂) := selArgs es k₁
-      (ie ++ is, (Mx.width t, r) :: rs, k₂)
+      (ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)
 
 /-- The register of the destination of a call, with its width. -/
 def selDst : Option ATemp → Option (Bits × Mx.VReg)
@@ -230,7 +236,7 @@ def selInst : Cfg.Inst → List Mx.Instr
 /-- An edge: its arguments computed into registers first. -/
 def selEdge (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=
   let (is, rs, k') := selArgs e.args k
-  (is, { target := e.target, args := rs.map (·.2) }, k')
+  (is, { target := e.target, args := rs.map (·.reg) }, k')
 
 /-- The code before a terminator, and the terminator. -/
 def selTerm : Cfg.Term → List Mx.Instr × Mx.Term

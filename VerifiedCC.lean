@@ -11,6 +11,7 @@ import VerifiedCC.C.Expr
 import VerifiedCC.C.Step
 import VerifiedCC.C.Closed
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -72,6 +73,17 @@ import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Bridge.FlatMem
+import VerifiedCC.IR.Expr.Flat
+import VerifiedCC.IR.Cfg.Flat
+import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.Basic
+import VerifiedCC.Bridge.Rel
+import VerifiedCC.Bridge.Ops
+import VerifiedCC.Bridge.Lemmas
+import VerifiedCC.Bridge.Ptr
+import VerifiedCC.Bridge.Access
+import VerifiedCC.Bridge.Init
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
@@ -80,3 +92,4 @@ import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.Expr
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Main
+import VerifiedCC.Proof.Select.Flat

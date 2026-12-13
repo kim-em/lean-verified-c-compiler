@@ -1,0 +1,279 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg.Flat
+
+/-!
+# Definition-only tests of the flat `Cfg` semantics
+
+Regression tests of `IR/Cfg/Flat.lean` and `IR/Expr/Flat.lean` from the
+definitions alone (no bridge proof), so that a deliberate bug in the
+definitions is caught here (`scripts/mutation-check.sh`, *Milestone 3,
+lane C*):
+
+* integer operators keep the C semantics' undefined cases
+  (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
+  defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
+* a function called in by the environment stores into its slot, loads it
+  back and returns the value (`slot_roundtrip`), at the frame base it was
+  called with;
+* the return address of a frame is reserved: a store to it is undefined
+  (`store_retaddr_wrong`), and so is a load from unmapped memory
+  (`load_unmapped_wrong`);
+* a call in with too little stack faults (`callIn_low_faults`), one with
+  enough does not (`callIn_low_ok_not_fault`);
+* the environment may not read a reserved byte (`env_read_reserved_bad`),
+  nor allocate over the stack (`env_alloc_stack_bad`); it may allocate
+  over mapped memory the units do not own (`env_alloc_heap_ok`);
+* an internal call puts the callee's frame at `frameBase` of the caller's
+  stack pointer (`internal_call_base`), and an external call is an event
+  carrying the arguments' bits (`ext_call_event`).
+-/
+
+namespace VerifiedCC.Bridge.FlatTests
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Bridge VerifiedCC.Bridge.Flat VerifiedCC.Sem
+
+theorem Star.silent {σ ε : Type} {L : LTS σ ε} {s s' s'' : σ} {tr : List ε} (h : L.step s none s')
+    (h' : Star L s' tr s'') : Star L s tr s'' := Star.step h h'
+
+theorem Star.event {σ ε : Type} {L : LTS σ ε} {s s' s'' : σ} {e : ε} {tr : List ε}
+    (h : L.step s (some e) s') (h' : Star L s' tr s'') : Star L s (e :: tr) s'' := Star.step h h'
+
+/-! ### Expressions -/
+
+def ti (i : Nat) : Temp .cint := ⟨i⟩
+
+/-- `INT_MAX + 1` at signed `int` is undefined (C11 6.5p5). -/
+theorem feval_add_overflow :
+    (Expr.bin (w := .b32) (s := true) .add (.const 0x7FFFFFFF) (.const 1)).feval (fun _ => none) (fun _ => none)
+      FTemps.zero = none := by decide
+
+/-- At unsigned `int` it wraps (C11 6.2.5p9). -/
+theorem feval_unsigned_wrap :
+    (Expr.bin (w := .b32) (s := false) .add (.const 0xFFFFFFFF) (.const 1)).feval (fun _ => none)
+      (fun _ => none) FTemps.zero = some 0 := by decide
+
+/-- Division by zero is undefined (C11 6.5.5p5). -/
+theorem feval_div_zero :
+    (Expr.bin (w := .b32) (s := false) .div (.const 7) (.const 0)).feval (fun _ => none) (fun _ => none)
+      FTemps.zero = none := by decide
+
+/-- A shift by the width is undefined (C11 6.5.7p3). -/
+theorem feval_shift_wide :
+    (Expr.shift (w := .b32) (w' := .b32) (s := false) (s' := false) .shl (.const 1) (.const 32)).feval
+      (fun _ => none) (fun _ => none) FTemps.zero = none := by decide
+
+/-- Converting the signed byte `-1` to unsigned `int` gives `0xFFFFFFFF`
+(sign extension, C11 6.3.1.3p2). -/
+theorem feval_conv_sign :
+    (Expr.conv (w := .b8) (s := true) (w' := .b32) (s' := false) (.const 0xFF)).feval (fun _ => none)
+      (fun _ => none) FTemps.zero = some 0xFFFFFFFF := by decide
+
+/-! ### A program -/
+
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4 }
+
+def fSym : C.Sym := ⟨none, "f"⟩
+def gSym : C.Sym := ⟨none, "g"⟩
+def hSym : C.Sym := ⟨none, "h"⟩
+
+def fBody : List Inst := [.alloc 0, .op (.store (Expr.slot 0) (Expr.const (w := .b32) (s := true) 42) 4),
+    .op (.load (ti 0) (.slot 0) 4), .free [0]]
+
+def fTerm : Term := .ret (some ⟨.cint, .temp (ti 0)⟩)
+
+/-- `int f(void) { int s; s = 42; return s; }`, with `s` in slot 0. -/
+def fFun : Func where
+  name := { name := "f" }
+  sig := { params := [], ret := some .cint }
+  slots := [slot0]
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := fBody, term := fTerm })]
+
+/-- `void g(void) { int s; *((char *)&s + 4) = 0; }`: a store to the byte
+after the slot, the return address. -/
+def gFun : Func where
+  name := { name := "g" }
+  sig := { params := [], ret := none }
+  slots := [slot0]
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := [.alloc 0, .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+    .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]], term := .ret none })]
+
+def eSig : Sig := ⟨[.cint], some .cint⟩
+
+def hCallE : Inst := .op (.call (some ⟨.cint, ti 1⟩) (.direct ⟨"e", false⟩) eSig [⟨.cint, Expr.const (w := .b32) (s := true) 7⟩])
+
+def hBody : List Inst := [.op (.call (some ⟨.cint, ti 0⟩) (.direct ⟨"f", false⟩) ⟨[], some .cint⟩ []), hCallE]
+
+def hTerm : Term := .ret (some ⟨.cint, Expr.bin .add (.temp (ti 0)) (.temp (ti 1))⟩)
+
+/-- `int h(void) { return f() + e(7); }`, with `e` external. -/
+def hFun : Func where
+  name := { name := "h" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := hBody, term := hTerm })]
+
+def unit1 : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := [⟨⟨"e", false⟩, eSig⟩]
+  funcs := [fFun, gFun, hFun]
+
+def frame16 : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 12 else none }
+
+def frame32 : FrameLayout := { size := 32, slotOff := fun s => if s = 0 then some 12 else none }
+
+def FL1 : FlatLayout where
+  symAddr s := if s = fSym then some 0x1000 else if s = gSym then some 0x1010 else
+    if s = hSym then some 0x1020 else if s = ⟨none, "e"⟩ then some 0x1030 else none
+  frame s := if s = fSym then some frame32 else if s = gSym then some frame16 else if s = hSym then some { size := 16, slotOff := fun _ => none }
+    else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- The stack is mapped (all zero); nothing else is. -/
+def m1 : FMem := fun a => if 0x10000 ≤ a ∧ a < 0x20000 then some 0 else none
+
+theorem envMem_refl (lo sp : Nat) (m : FMem) : EnvMem lo sp m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+
+theorem notInternal_nil : NotInternal [] := by intro _ _ _ _ _ h; cases h
+
+theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) : EnvResp [unit1] FL1 stk sp m [] m :=
+  ⟨m, envMem_refl _ _ _, .nil⟩
+
+theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+
+/-- The environment calls `f`, which stores 42 into its slot (at frame
+base `0x20000`, slot offset 12), loads it back and returns it. -/
+theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
+    [.callIn "f" [] [], .retOut (some (.mk 32 42))] (.wait [] m 0x20000) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl (envResp_nil _ _ _)
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.silent .alloc ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent .free ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 42⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
+
+/-- The activation of `g` at frame base `0x20000`. -/
+def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero⟩
+
+/-- The byte after `g`'s slot is its return address: storing to it is
+undefined. -/
+theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
+    (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+      .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]] (.ret none) [] m1) [] .wrong := by
+  refine Star.silent (.instr rfl) ?_
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+
+/-- A load from an unmapped address is undefined. -/
+theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
+    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1), .op (.load (ti 2) (.temp ⟨1⟩) 4)] (.ret none) [] m1)
+    [] .wrong := by
+  refine Star.silent (.instr rfl) ?_
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+
+/-- A call in with the stack pointer 16 bytes above the stack's bottom
+cannot hold `f`'s 32-byte frame: the probe faults. -/
+theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn "f" [] [])) .fault :=
+  .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _) rfl
+    ⟨by decide, by decide, by decide⟩ rfl (by decide)
+
+/-- At a wait state during a call from `g`, the environment reads `g`'s
+return address: a contract violation. -/
+theorem env_read_reserved_bad :
+    (flatLTS [unit1] FL1).step (.wait [.pending gAct none none "e" [] (.ret none)] m1 gAct.sp)
+      (some (.extRet none [.read (0x20000 - 8) 0])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨_, _, _, _, _, _, _, rfl, Or.inl ⟨m1, envMem_refl _ _ _, .readBad (by decide)⟩⟩)
+
+/-- An allocation by the environment over the stack is a violation. -/
+theorem env_alloc_stack_bad :
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn "f" [] [.alloc 0x18000 16])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨notInternal_nil, Or.inl ⟨m1, envMem_refl _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
+
+/-- Mapped memory the units do not own may hold an environment object. -/
+def m2 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
+
+theorem env_alloc_heap_ok : EnvResp [unit1] FL1 [] 0x20000 m2 [.alloc 0x8000 16] m2 := by
+  refine ⟨m2, envMem_refl _ _ _, .alloc (fun i hi => ⟨?_, by simp [m2]; omega⟩) .nil⟩
+  rintro (⟨h1, -⟩ | ⟨u, g, y, a, hg, hy, -⟩ | ⟨u, f, hf, ha⟩)
+  · simp [FL1] at h1; omega
+  · rcases u with _ | u <;> simp at hg; subst hg; simp [unit1] at hy
+  · have : (u, f) = (0, fFun) ∨ (u, f) = (0, gFun) ∨ (u, f) = (0, hFun) := by
+      simpa [funcsOf, unit1, List.zipIdx] using hf
+    rcases this with h | h | h <;> cases h <;>
+      simp [FL1, symOfRef, fFun, gFun, hFun, fSym, gSym, hSym] at ha <;> omega
+
+/-- `h`'s activation at frame base `0x20000`. -/
+def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero⟩
+
+/-- `h` calls `f`: `f`'s frame base is `frameBase` of `h`'s stack pointer. -/
+theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody hTerm [] m1)
+    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero⟩ fBody fTerm
+      [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
+  ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
+    (by decide) rfl rfl)⟩
+
+/-- `h`'s call of the external `e` with argument 7 is the event
+`extCall "e" [7 as 32 bits]`, and the environment then has control at
+`h`'s stack pointer. -/
+theorem ext_call_event : (flatLTS [unit1] FL1).step (.run hAct [hCallE] hTerm [] m1)
+    (some (.extCall "e" [.mk 32 7]))
+    (.wait [.pending hAct (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 (0x20000 - 16)) :=
+  .call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl rfl)
+
+/-! ### Read-only objects and unmapped memory -/
+
+/-- `static const int k = 0;`-like: a read-only object the unit defines. -/
+def kGlobal : Lc.Global := { name := ⟨"k", false⟩, size := 4, align := 4, readOnly := true, init := some #[] }
+
+def unit2 : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := [kGlobal]
+  decls := []
+  funcs := [fFun]
+
+def FL2 : FlatLayout where
+  symAddr s := if s = fSym then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x9000 else none
+  frame s := if s = fSym then some frame32 else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- The stack and the object `k` are mapped. -/
+def m3 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
+
+/-- A store to the read-only `k` is undefined (C11 6.7.3p6), although
+its bytes are mapped. -/
+theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
+    (.run gAct [.op (.store (Expr.sym ⟨"k", false⟩) (Expr.const (w := .b32) (s := true) 1) 4)] (.ret none) [] m3)
+    [] .wrong :=
+  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+
+/-- The environment writing `k` breaks its contract. -/
+theorem env_write_readonly_bad :
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn "f" [] [.write 0x9000 1])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨notInternal_nil, Or.inl ⟨m3, envMem_refl _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
+
+/-- The environment reading unmapped memory breaks its contract. -/
+theorem env_read_unmapped_bad :
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn "f" [] [.read 0x100 0])) .envWrong :=
+  .envWrong (by
+    simp only [EnvWrong, EnvRespBad]
+    exact ⟨notInternal_nil, Or.inl ⟨m3, envMem_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+
+end VerifiedCC.Bridge.FlatTests

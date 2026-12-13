@@ -554,7 +554,7 @@ theorem wrap_labels (l : Label) : wrapImage.addr l = none := by
 
 /-- The loader assumption holds of `wrapImage` with nothing mapped, but
 for the executable's extent (`Loaded.extent`, twenty-fourth review), which
-`wrapNop` runs past `codeHi`: every other field holds. `Fetch` refuses the
+`wrapNop` runs past `2 ^ 47` (it wraps): every other field holds. `Fetch` refuses the
 wrapped directive in any case (`wrapNop_no_step`), whether or not the image
 is loaded. -/
 theorem wrapNop_not_loaded (s : MachineState) (hm : s.data.dmem = ∅) :
@@ -2236,7 +2236,8 @@ address of the external `g`'s stub, but Kraken's `directivesAtAddress`
 returns only the first group of directives at an address (the label and
 the stub), so `Boundary.stub` cannot see it, and the boundary holds. The
 image is not loaded: its directives' sizes, from the start address,
-run past `codeHi` (`Loaded.extent`; before the twenty-fourth review it
+run past `2 ^ 47` (`Loaded.extent`, which since PR 10's first review bounds
+the executable by the canonical lower half rather than by `codeHi`; before the twenty-fourth review it
 was loaded, as far as the boundary and the code range go). -/
 theorem wrapStub_not_loaded (s : MachineState) :
     ¬ Loaded wrapStubImage s ∧ Boundary wrapStubImage ∧

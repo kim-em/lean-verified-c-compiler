@@ -95,8 +95,10 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
   around the address space).
 - **Read-only data outside the stack** (milestone 3, `readOnly`): every
-  read-only range `[lo, hi)` ends below `2^64` and lies outside the guard
-  and the stack (`hi ≤ guardLo` or `top ≤ lo`), so the stack is writable.
+  read-only range `[lo, hi)` ends at most at `2^47` (in the canonical
+  lower half, where `canonical` puts every mapped byte; PR 10's first
+  review: it was `2^64`) and lies outside the guard and the stack
+  (`hi ≤ guardLo` or `top ≤ lo`), so the stack is writable.
 - **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
   without it an inverted stack range, `top < stackLo`, satisfied the
   separation condition while executable code lay inside the declared
@@ -157,8 +159,15 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   code, so `boundary_of_compile` no longer takes `hsep`.
 - **Executable extent** (`extent`): the executable's start address is at
   least `codeLo`, and the start address plus the sum of its directives'
-  sizes is at most `codeHi` (so, with `codeHi < 2^64`, no directive's
-  address wraps). Twenty-fourth review: without it an oversized
+  sizes is at most `2^47` (so no directive's address wraps, and every
+  label lies in the canonical lower half). The executable may run past
+  `codeHi`: a linked program's executable is its code followed by the
+  labels and data directives of its data sections, which give the data
+  labels their addresses and are never fetched (`Fetch` asks for the code
+  range). Until PR 10's first review the bound was `codeHi`, which no
+  linked program with data could meet, so its loader assumption was
+  vacuous; `fixture_loaded` (`Target/LinkTests.lean`) shows a linked
+  program with `.rodata`, `.data` and `.bss` that is loaded. Twenty-fourth review: without it an oversized
   directive could wrap a later instruction round the address space onto
   an external's stub; Kraken's `directivesAtAddress` returns only the
   first group of directives at an address (the label and the stub), so
@@ -168,8 +177,8 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   that the eleventh review's `wrapImage`, whose one directive claims
   `2^64` bytes, is no longer loaded either (`Fetch` still refuses that
   directive, `wrapNop_no_step`). For a compiled unit the extent is the
-  code range `compile_correct` takes (`extent_of_compile`,
-  `Spike/CodegenProof/Compile.lean`).
+  code range `compile_correct` takes, below `2^47` with the code
+  (`extent_of_compile`, `Spike/CodegenProof/Compile.lean`).
 - **Referenced labels resolve** (`labels`, `LabelsResolve`): every label
   any directive of the executable references (Kraken's
   `Directive.usedLabels`: the target of a `jcc` or `jrcxz`, a label in a
@@ -573,7 +582,11 @@ piece is opaque (`opaquePiece`): the labels of its symbols, and between
 them `blank n`, an empty `byteArray` claiming `n` bytes, which Kraken runs
 as a no-op and `Fetch` refuses (no instruction): foreign code is the
 environment, entered only at a foreign function's label, where `extCall`
-intercepts it.
+intercepts it. Well-formedness enforces it (`notOpaque`, PR 10's first
+review): a foreign piece holding anything but labels and empty
+`byteArray`s does not link, so no foreign instruction, which the
+linked-image check never compares with the image, can be fetched
+(`foreign_instr`).
 
 **Resolution** (`link cs envRet`). Every name has at most one strong
 definition (`multiplyDefined`); a reference binds to the strong one, else
@@ -589,13 +602,18 @@ the symbol table (the winners).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
 pieces do not overlap and come in section order (`.text`, `.rodata`,
-`.data`, `.bss`); the image ends below `2^64`; no label is defined twice
+`.data`, `.bss`); the image ends at most at `2^47` (`tooHigh`; it was
+`2^64` until PR 10's first review); no label is defined twice
 (local labels and static symbols of different units have distinct names);
-instructions only in `.text`; `.bss` only labels and zero fill; externals
-take at most six integer arguments.
+instructions only in `.text`; `.bss` only labels and zero fill; foreign
+pieces opaque (`notOpaque`); externals take at most six integer
+arguments.
 
 **The executable** (`Linked.exe`): the pieces' directives in address
-order, gaps `blank`, starting at the first piece. Kraken resolves labels
+order, gaps `blank`, starting at the first piece. It runs past the code
+range: after `.text` come the data pieces' labels and directives, never
+fetched; their bytes are data memory (`InitMem`), and `Loaded.extent`
+bounds the executable by `2^47`, not by `codeHi`. Kraken resolves labels
 within it (`addr_eq`: `exe.labels.label? l = Linked.addr l`, computed
 structurally); no relocation modifier is resolved (no GOT, PLT or TLS).
 
@@ -621,7 +639,10 @@ and `.data` hold their directives' bytes; our `.bss` is zero; foreign data
 is mapped with any contents.
 
 **The loader assumption** (`LinkLoaded L st s₀`): `L.wfErrors = []`,
-`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`.
+`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`. It is
+satisfiable for a program with data: `fixture_loaded`
+(`Target/LinkTests.lean`) proves it for the test fixture, with the stack
+and the image's data sections mapped.
 
 **A single unit** (`Linked.single`): one `.text` piece holding the
 unit's code with its stubs. Its executable is the unit's laid-out code

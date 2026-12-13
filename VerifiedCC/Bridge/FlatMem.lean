@@ -1,0 +1,111 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.Env
+
+/-!
+# Flat memory and the environment's operations on it
+
+The memory of the semantics below the memory bridge (the flat `Cfg`
+semantics, `IR/Cfg/Flat.lean`, and lane D's `Mx`): a partial map from
+addresses to bytes, as Kraken's `DataMem` is. These are the spike's
+definitions (`Spike/Flat.lean`) with the C semantics' environment
+operations (`C.EnvOp`: reads, writes, allocations and frees), shared by
+both semantics so that the environment behaves identically in each.
+
+The flat machine does not know which objects are alive or shared, so it
+constrains the environment only where the back end needs it to:
+* reading or writing a byte the back end reserved (frame bytes that are
+  not slots, a pending call's pad; the predicate `R`) breaks the
+  environment's contract (as in the spike);
+* allocating an object over memory the units own (their static objects,
+  the stack and the 16 bytes below it; the predicate `O`) breaks it too:
+  the units' objects stay where the layout put them whether or not their
+  addresses were ever observed, so an environment object placed over one
+  would be a second live object at its address;
+* writing the units' read-only objects breaks it, as does reading or
+  writing unmapped memory;
+* every other access to mapped memory is allowed; an allocation over
+  unmapped memory is impossible (no step: the environment maps memory
+  before using it).
+
+Everything else the C semantics forbids the environment (touching
+unshared or dead objects, writing read-only objects it owns, freeing
+what it did not allocate) is a contract violation on the block side only, which
+refinement permits (`Beh.Improves`).
+-/
+
+namespace VerifiedCC.Bridge.Flat
+
+/-- Flat memory: the mapped bytes. -/
+abbrev FMem := Nat → Option (BitVec 8)
+
+/-- Read `n` mapped bytes. -/
+def readBytes (m : FMem) (a n : Nat) : Option (List (BitVec 8)) :=
+  (List.range n).mapM fun i => m (a + i)
+
+/-- Write bytes, if every target byte is mapped (stores never map memory). -/
+def writeBytes (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
+  if (List.range bs.length).all fun i => (m (a + i)).isSome then
+    some fun j => if a ≤ j ∧ j < a + bs.length then bs[j - a]? else m j
+  else none
+
+/-- Some byte of `[a, a + n)` satisfies `R`. -/
+def touches (R : Nat → Bool) (a n : Nat) : Bool := (List.range n).any fun i => R (a + i)
+
+/-- The `n` little-endian bytes of a bit vector of width `w` (`n = w / 8`
+for the scalar types). -/
+def bytesOf {w : Nat} (v : BitVec w) (n : Nat) : List (BitVec 8) :=
+  (List.range n).map fun i => v.extractLsb' (8 * i) 8
+
+/-- The bit vector of width `w` spelled by little-endian bytes. -/
+def ofBytes (w : Nat) (bs : List (BitVec 8)) : BitVec w := BitVec.ofNat w (C.natOfBytes bs)
+
+/-- The 16-byte-aligned stack pointer at or below `sp` at which a frame
+starts (System V: the stack is 16-byte aligned at a call). -/
+def frameBase (sp : Nat) : Nat := sp / 16 * 16
+
+/-- The environment's use of the free stack `[lo, sp)` while it has
+control: those bytes may hold anything, with the mapping unchanged;
+every other byte is as before (the spike's `Flat.EnvMem`). -/
+def EnvMem (lo sp : Nat) (m m' : FMem) : Prop :=
+  ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → m' a = m a)
+
+/-- What a returning activation leaves in memory: its frame `[lo, hi)`
+may hold anything (the back end kept its return address, saved
+registers and spills there), with the mapping unchanged. -/
+def FrameMem (lo hi : Nat) (m m' : FMem) : Prop :=
+  ∀ a, (lo ≤ a ∧ a < hi → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < hi) → m' a = m a)
+
+/-- The environment's operations, in order (`R`: reserved bytes; `O`:
+bytes the units own; `W`: bytes the environment may not write, the
+units' read-only objects). A read sees the mapped byte, as left by the
+earlier writes; a write hits a mapped, writable byte; an allocation
+covers mapped bytes; a free changes nothing in flat memory. -/
+inductive EnvOps (R O W : Nat → Prop) : FMem → List C.EnvOp → FMem → Prop
+  | nil {m} : EnvOps R O W m [] m
+  | read {m m' a v ops} : ¬ R a → m a = some v → EnvOps R O W m ops m' → EnvOps R O W m (.read a v :: ops) m'
+  | write {m m₁ m' a v ops} : ¬ R a → ¬ W a → writeBytes m a [v] = some m₁ → EnvOps R O W m₁ ops m' →
+      EnvOps R O W m (.write a v :: ops) m'
+  | alloc {m m' a n ops} : (∀ i, i < n → ¬ O (a + i) ∧ (m (a + i)).isSome) → EnvOps R O W m ops m' →
+      EnvOps R O W m (.alloc a n :: ops) m'
+  | free {m m' a ops} : EnvOps R O W m ops m' → EnvOps R O W m (.free a :: ops) m'
+
+/-- The environment's operations break its contract: the first
+operation that reads a reserved or unmapped byte, writes a reserved,
+read-only or unmapped byte, or allocates over the units' memory, comes
+after operations that were permitted. (An allocation over unmapped
+memory is impossible: the environment maps memory before using it.) -/
+inductive EnvBadOps (R O W : Nat → Prop) : FMem → List C.EnvOp → Prop
+  | readBad {m a v ops} : R a ∨ m a = none → EnvBadOps R O W m (.read a v :: ops)
+  | read {m a v ops} : ¬ R a → m a = some v → EnvBadOps R O W m ops → EnvBadOps R O W m (.read a v :: ops)
+  | writeBad {m a v ops} : R a ∨ W a ∨ m a = none → EnvBadOps R O W m (.write a v :: ops)
+  | write {m m₁ a v ops} : ¬ R a → ¬ W a → writeBytes m a [v] = some m₁ → EnvBadOps R O W m₁ ops →
+      EnvBadOps R O W m (.write a v :: ops)
+  | allocBad {m a n ops} : (∃ i, i < n ∧ O (a + i)) → EnvBadOps R O W m (.alloc a n :: ops)
+  | alloc {m a n ops} : (∀ i, i < n → ¬ O (a + i) ∧ (m (a + i)).isSome) → EnvBadOps R O W m ops →
+      EnvBadOps R O W m (.alloc a n :: ops)
+  | free {m a ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.free a :: ops)
+
+end VerifiedCC.Bridge.Flat

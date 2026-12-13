@@ -22,6 +22,8 @@ definitions.
   `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
 * `all_select_ok`: a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
+* `call_args_signedness`: call arguments carry their widths and
+  signedness (for emission's extension of 8- and 16-bit arguments);
 * `regs_disjoint`: temporaries of different types get different
   registers.
 -/
@@ -58,18 +60,16 @@ theorem inc_select : selFunc incF = incMx := by decide
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
-def nm : Nat → SymRef → String := fun _ g => g.name
-
 /-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
 def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
 
 def FL : FlatLayout :=
-  { symAddr := fun s => if s = "inc" then some 0x1000 else none,
-    frame := fun s => if s = "inc" then some fr else none, stackLo := 0x100 }
+  { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else none,
+    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
-def L := lts nm [select incU] FL
+def L := lts [select incU] FL
 
 def ρin : Regs := fun x => if x = paramReg 0 then 41 else 0
 
@@ -86,19 +86,19 @@ theorem star_some {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : L.st
     (h' : Star L s' tr s'') : Star L s (e :: tr) s'' := .step h h'
 
 /-- The selected `inc` returns 42 for 41. -/
-theorem inc_select_runs : ∃ m', Star L (init 0x400 mem0)
+theorem inc_select_runs : ∃ m', Star L (init FL mem0)
     [.callIn "inc" [.mk 32 41] [], .retOut (some (.mk 32 42))] (.wait [] m' 0x400) := by
   have hb : incMx.block 1 = some ⟨[], [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
-  refine ⟨memAfter, star_some (Step.callIn (f := "inc") (args := [.mk 32 41]) (ops := []) (mh := mem0) (u := 0)
+  refine ⟨memAfter, star_some (Step.callIn (f := "inc") (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
-    (fun x => ⟨fun _ => rfl, fun _ => rfl⟩) .nil rfl rfl rfl (by decide) (by decide) (by decide) hb
+    ⟨mem0, fun _ => ⟨fun _ => rfl, fun _ => rfl⟩, .nil⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.jmp rfl) ?_
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
-  exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)) (.refl _)
+  exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)) (.refl _)
 
 /-! ### Tile choices -/
 
@@ -185,6 +185,12 @@ theorem all_select_ok : (select allU).check = true := by decide +kernel
 
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc allF).entry = 4 := by decide
+
+theorem call_args_signedness :
+    (selInstr (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
+      [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩])).getLast? =
+    some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true))⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false))⟩]
+      none) := by decide
 
 theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
     tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide
