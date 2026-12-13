@@ -1986,3 +1986,44 @@ returns 0 (a nonempty call/return trace).
 |---|---|---|---|---|
 | `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
 | `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |
+
+## Milestone 3, lane F: C input through the verified pipeline in the driver
+
+The driver compiles C with `compileUnit` (`Driver/CUnit.lean`): unit tags
+from the file's stem, sanitized to the plain labels `Opts.TagOk` asks
+and distinct within an invocation; the foreign functions' contracts for
+the linked-image check from the units' prototyped declarations
+(`Open.extOf`); `compileUnit`'s rejections reported with their reasons.
+`Driver/Build.lean` states what the verified backend does not carry out
+(`verifiedUnhonoured`) and which links of C it refuses (`linkRefusal`:
+`-nostdlib -pie`, and a link with the C library under
+`-fvcc-require-image-check`). `tests/run.sh` covers the same behaviours
+end to end (not measured).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cunit-tag-chars` | Driver/CUnit | sanitizeTag keeps every character | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (unit tags; not measured) |
+| `cunit-tag-prefix` | Driver/CUnit | sanitizeTag adds no `u_` prefix | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (not measured) |
+| `cunit-unique-tag` | Driver/CUnit | uniqueTag keeps a used tag | tests/lean/DriverTests `unique_tag` | tests/run.sh (not measured) |
+| `cunit-foreign-arity` | Driver/CUnit | foreignOf: every arity 0 | tests/lean/DriverTests `foreign_arities` | tests/run.sh (freestanding links; not measured) |
+| `cunit-reject-reasons` | Driver/CUnit | errorMessage drops the reasons | tests/lean/DriverTests `rejection_reported` | tests/run.sh (bounds1.params; not measured) |
+| `build-frame-pointer` | Driver/Build | refuse `-fomit-frame-pointer` instead of `-fno-omit-frame-pointer` | tests/lean/DriverTests `verified_refusals` | tests/driver/flags.sh (not measured) |
+| `build-require-check` | Driver/Build | `-fvcc-require-image-check` refuses nothing | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+| `build-free-pie` | Driver/Build | `-nostdlib -pie` not refused | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+| `build-freestanding` | Driver/Build | `-nostdlib` not recognised as a freestanding link | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+
+## Integration K: one intake decision for `-fsyntax-only` and compilation
+
+`Compile.sourceCheck` (the first slice, `Bounds1`, `Names1`, `Typed1`,
+`Scoped1`) is called by `lower` and by the driver's `-fsyntax-only`
+(`Driver.frontendSlice1`), and accepts exactly the units of
+`TotalIntakeStatement` (`Main.sourceCheck_ok_iff`, a proof). Both report
+a rejection with `intakeMessage`; tests/run.sh runs `-fsyntax-only` and
+`-S` on `tests/slice1/reject/names1.c`. The driver's check after a link
+carries the C units' interface (`CUnit.ifaceOfTagged`), as
+`--check-image --c-unit` does; tests/link-image.sh links `rw-main.c`
+against an undersized and a misaligned foreign `y` (not measured).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cunit-error-differs` | Driver/CUnit | errorMessage: not `intakeMessage path` | tests/lean/DriverTests `intake_agrees` | tests/run.sh (not measured) |

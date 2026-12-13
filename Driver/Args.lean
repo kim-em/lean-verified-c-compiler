@@ -46,8 +46,6 @@ def Mode.combine (a b : Mode) : Mode := if b.rank > a.rank then b else a
 /-- The language of an input, from `-x` or the file suffix. -/
 inductive Lang where
   | c | cpp_output | asm | asmCpp | object | archive | sharedObject
-  /-- A milestone-1 hand-built AST from the fixture registry. -/
-  | fixture
   deriving Repr, BEq, Inhabited
 
 structure Input where
@@ -124,6 +122,11 @@ structure Options where
   /-- The words forwarded to the preprocessor (`-Wp,…`, `-Xpreprocessor
   …`), in order, each with the argument it came from. -/
   cppFwd : Array (String × String) := #[]
+  /-- `-fvcc-require-image-check`: a link of C compiled here whose image
+  the linked-image check cannot read (a link with the C library, outside
+  its static scope) is refused before anything runs, instead of being
+  done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
+  requireImageCheck : Bool := false
   deriving Repr, Inhabited
 
 def Options.inputs (o : Options) : Array Input :=
@@ -278,8 +281,7 @@ where
       next { o with queries := o.queries.push (.printProgName (dropS a "-print-prog-name=".length)) }
     else if a.startsWith "--time-report=" then
       next { o with timeReport := some (dropS a "--time-report=".length) }
-    else if a.startsWith "--fixture=" then
-      next { o with items := o.items.push (.input ⟨dropS a "--fixture=".length, .fixture⟩) }
+    else if a == "-fvcc-require-image-check" then next { o with requireImageCheck := true }
     -- Preprocessor.
     else if cppJoinable.contains a || cppSeparate.contains a then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }

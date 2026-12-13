@@ -435,12 +435,14 @@ py bench/compare.py "$t/full.json" "$t/full.json" --json "$t/cmp-full.json" > /d
   && json_has "$t/cmp-full.json" '"bg-nbody" in d["excluded"] and "bg-nbody" not in d["runtime"]' \
   && pass "compare.py excludes a workload with wrong output" || fail "compare.py: wrong-output workload not excluded"
 
-# --- Per-pass timings from the driver's --time-report, on the fixture.
+# --- Per-pass timings from the driver's --time-report, on a fixture source
+#     compiled through the verified pipeline (its compileUnit pass).
 cc="$root/.lake/build/bin/lean-cc"
 if [ -x "$cc" ]; then
   bench/run.sh --cc .lake/build/bin/lean-cc -O1 --compile-time-only --compile-reps 2 --cpu -1 \
-      --compile-input=--fixture=two-unit/a --out "$rel/perpass.json" > "$t/perpass.log" 2>&1
-  if json_has "$t/perpass.json" 'len(d["compile_time"]["--fixture=two-unit/a"]["per_pass"]["reps"]) == 2 and all(any(p["name"] == "placeholder-backend:two-unit/a" and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["--fixture=two-unit/a"]["per_pass"]["reps"]) and "placeholder-backend:two-unit/a" in d["compile_time"]["--fixture=two-unit/a"]["per_pass"]["median_ns"]'; then
+      --compile-input=tests/fixtures/two-unit/a.c --out "$rel/perpass.json" > "$t/perpass.log" 2>&1
+  k=tests/fixtures/two-unit/a.c
+  if json_has "$t/perpass.json" 'len(d["compile_time"]["'$k'"]["per_pass"]["reps"]) == 2 and all(any(p["name"].startswith("compileUnit:") and p["name"].endswith("/'$k'") and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["'$k'"]["per_pass"]["reps"]) and any(n.startswith("compileUnit:") for n in d["compile_time"]["'$k'"]["per_pass"]["median_ns"])'; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
 else

@@ -72,17 +72,37 @@ theorem unit_syms {T : Target} {P : Program} {U : Lc.Unit} (h : Lower.unit T P =
     · cases h
     · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
 
+/-- What the intake's decision accepts: the source predicates, `Typed1`
+and `Scoped1`. -/
+theorem sourceCheck_ok {p : Program} (h : sourceCheck p = .ok ()) :
+    (sourceRejections p).isEmpty = true ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p := by
+  unfold sourceCheck at h
+  dsimp only at h
+  split at h
+  · rename_i hr
+    split at h
+    · rename_i ht
+      rw [Bool.and_eq_true] at ht
+      exact ⟨hr, ht.1, ht.2⟩
+    · cases h
+  · cases h
+
+/-- The intake's decision accepts every unit with the source predicates,
+`Typed1` and `Scoped1`. -/
+theorem sourceCheck_of {p : Program} (hr : (sourceRejections p).isEmpty = true) (ht : Frontend.Typed1 p)
+    (hs : Proof.Progress.Scoped1 p) : sourceCheck p = .ok () := by
+  unfold sourceCheck
+  simp only [hr, ite_true, show Frontend.Typed1.check p = true from ht,
+    show Proof.Progress.Scoped1.check p = true from hs, Bool.and_self]
+
 /-- What a successful lowering gives: the source predicates, `Typed1`, and
 the lowered unit. -/
 theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
     (sourceRejections p).isEmpty = true ∧ Frontend.Typed1 p ∧ Lower.unit Target.x86_64_linux p = .ok U := by
   unfold lower at h
-  dsimp only at h
   split at h
-  · rename_i hr
-    split at h
-    · rename_i ht; exact ⟨hr, ht, h⟩
-    · cases h
+  · rename_i hc
+    exact ⟨(sourceCheck_ok hc).1, (sourceCheck_ok hc).2.1, h⟩
   · cases h
 
 theorem lower_syms_unit {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : U.syms = Lower.unitRefs p :=

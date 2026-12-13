@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.Frontend
 import Driver.CUnit
+import Driver.Build
 import VerifiedCC.IR.Lc.LowerTests
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
@@ -190,4 +191,135 @@ def rwMainObjs : IO (Option (List (String × Nat × Nat))) := do
 
 theorem ifaceOfC_objs : True := by
   run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
+  trivial
+
+/-! Milestone 3, lane F: C input through the verified pipeline in the
+driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
+
+/-- A unit through the intake's parser and `compileUnit`, with the tag of
+the file name `path` (`CUnit.tagOf`). -/
+def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) p).toOption
+  | .error _ => none
+
+/-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
+whatever the file is called; a unit with an internal function, named
+`d-x.c` or `9x.c`, compiles (its tag is `d_x`, `u_9x`). -/
+theorem tag_sanitized : True := by
+  run_tac expectEq (CUnit.sanitizeTag "d-x") "d_x"
+  run_tac expectEq (CUnit.sanitizeTag "9x") "u_9x"
+  run_tac expectEq (CUnit.sanitizeTag "__vcc_a") "u___vcc_a"
+  run_tac expectEq (CUnit.sanitizeTag "") "u_"
+  run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
+  run_tac expectEq (CUnit.tagOf "sub/two-unit.c") "two_unit"
+  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
+    let t := CUnit.tagOf f
+    LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+  run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
+    (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
+  trivial
+
+/-- The tags of one invocation are distinct: a second unit of stem `a`
+gets `a_2`, a third `a_3`. -/
+theorem unique_tag : True := by
+  run_tac expectEq (CUnit.uniqueTag [] "x/a.c") "a"
+  run_tac expectEq (CUnit.uniqueTag ["a"] "y/a.c") "a_2"
+  run_tac expectEq (CUnit.uniqueTag ["a", "a_2"] "z/a.c") "a_3"
+  run_tac expectEq (CUnit.uniqueTag ["a", "a_2"] "a_2.c") "a_2_2"
+  trivial
+
+/-- A unit `compileUnit` rejects (`Bounds1`: seven parameters) gets every
+reason, rendered as the intake's, and the summary line. -/
+def rejectionMsg : String :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
+    | .ok p => match CUnit.compileProgram "s.c" "s" p with
+      | .error e => e
+      | .ok _ => ""
+    | .error _ => ""
+
+theorem rejection_reported : True := by
+  run_tac expectEq ((rejectionMsg.splitOn "[bounds1.params]").length,
+    (rejectionMsg.splitOn "lean-cc: s.c: outside the first slice (1 reason above)").length) (2, 2)
+  trivial
+
+/-- The foreign functions of the units, with their contracts' arities
+(`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
+argument; `bump`, defined by the other unit, is not foreign. -/
+def foreignUnits : List CFrontend.Ast.Program :=
+  ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",
+             "int bump(int x) { return x + 1; }"].filterMap fun s =>
+    (VerifiedCC.IR.Lc.LowerTests.parse s).toOption
+
+theorem foreign_arities : True := by
+  run_tac expectEq (foreignUnits.length, CUnit.foreignOf foreignUnits) (2, [{ name := "putchar", arity := 1 }])
+  trivial
+
+/-- The verified backend's refusals (`verifiedRefusal`): its frames are
+addressed from `%rsp`, so `-fno-omit-frame-pointer` is refused and
+`-fomit-frame-pointer` honoured; `-g` and `-fno-plt` are refused; none
+applies to assembly. -/
+def cRefusal (args : List String) : Option String :=
+  match parse args with
+  | .ok o => o.inputs.findSome? (verifiedRefusal o.codegen)
+  | .error _ => some "parse"
+
+theorem verified_refusals : True := by
+  run_tac expectEq ((cRefusal ["-fno-omit-frame-pointer", "f.c"]).isSome, (cRefusal ["-fomit-frame-pointer", "f.c"]).isSome) (true, false)
+  run_tac expectEq ((cRefusal ["-g", "f.c"]).isSome, (cRefusal ["-fno-plt", "f.c"]).isSome, (cRefusal ["-g", "f.s"]).isSome) (true, true, false)
+  run_tac expectEq ((cRefusal ["-fpie", "f.c"]).isSome, (cRefusal ["-fno-pie", "f.c"]).isSome) (false, false)
+  trivial
+
+/-- The link of C compiled here (`linkRefusal`, `isFreestanding`):
+`-fvcc-require-image-check` refuses a link with the C library and accepts
+a freestanding one; `-nostdlib -pie` is refused. -/
+def linkRef (args : List String) : Option String :=
+  match parse args with
+  | .ok o => linkRefusal o
+  | .error _ => some "parse"
+
+theorem link_refusals : True := by
+  run_tac expectEq ((linkRef ["-fvcc-require-image-check", "a.c"]).isSome,
+    (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (true, false)
+  run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
+    (linkRef ["-fvcc-require-image-check", "a.o"]).isSome) (true, false, false)
+  trivial
+
+/-- The link of C compiled here with the host C library (`hostLink`): a
+non-PIE executable with eager binding and its relocations kept, the
+driver's arguments before the user's so that the user's (`-pie`,
+`-Wl,-z,lazy`) win. -/
+def hostItems (args : List String) : Array String :=
+  match parse args with
+  | .ok o => (hostLink o).items.filterMap fun | .arg a => some a | _ => none
+  | .error _ => #["parse"]
+
+theorem host_link_args : True := by
+  run_tac expectEq (hostItems ["a.c", "-pie"]) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
+  trivial
+
+/-! The intake's one decision (`Compile.sourceCheck`, which both the
+driver's `-fsyntax-only` and `lower` call; `Main.sourceCheck_ok_iff`):
+a `Names1` rejection is reported by both with the same reason
+(tests/run.sh runs `-fsyntax-only` and `-S` on
+`tests/slice1/reject/names1.c`). -/
+
+/-- The intake's verdict and diagnostic of `src`, and `compileUnit`'s. -/
+def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p =>
+    let i := VerifiedCC.Compile.sourceCheck p
+    let c := CUnit.compileProgram "n.c" "n" p
+    some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
+      c.toBool, (match c with | .error e => e | .ok _ => ""))
+  | .error _ => none
+
+theorem intake_agrees : True := by
+  run_tac do
+    let some (iok, imsg, cok, cmsg) := intakeAndCompile "int __vcc_f(void) { return 0; }\nint g(void) { return __vcc_f(); }"
+      | throwError "parse"
+    expectEq (iok, cok, imsg == cmsg, decide ((imsg.splitOn "[names1.symbol]").length > 1)) (false, false, true, true)
+  run_tac do
+    let some (iok, _, cok, _) := intakeAndCompile "int g(void) { return 1; }" | throwError "parse"
+    expectEq (iok, cok) (true, true)
   trivial

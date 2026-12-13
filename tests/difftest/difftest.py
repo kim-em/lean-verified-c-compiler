@@ -137,7 +137,7 @@ def observe(exe, timeout, env=None, merge=False):
     """An observation: exit status and standard output (with merge, the
     standard output and error in one stream, as c-testsuite's runner
     takes them)."""
-    st, out, err = harness.run([exe], timeout=timeout, env=env, merge=merge)
+    st, out, err = harness.run([exe], timeout=timeout, env=env, merge=merge, stack=True)
     return {"status": st, "stdout": out, "stderr": err}
 
 

@@ -244,6 +244,12 @@ reject "compiled rw-main.c against a 1-byte foreign y" 'Open.objsFit: the foreig
   "$cc" --check-image="$out/rw-c-small" --c-unit="$src/rw-main.c"
 reject "compiled rw-main.c against a misaligned foreign y" 'Open.declsFit' \
   "$cc" --check-image="$out/rw-c-mis" --c-unit="$src/rw-main.c"
+# The driver's own check after a link (Driver/Main.lean, postLink) carries
+# the same interface (CUnit.ifaceOfTagged, with the invocation's tags).
+reject "lean-cc -nostdlib rw-main.c with a 1-byte foreign y" 'Open.objsFit: the foreign definition of [y]' \
+  "$cc" -nostdlib "$src/rw-main.c" "$out/ysmall.o" -o "$out/rw-drv-small"
+reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit' \
+  "$cc" -nostdlib "$src/rw-main.c" "$out/ymis.o" -o "$out/rw-drv-mis"
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,

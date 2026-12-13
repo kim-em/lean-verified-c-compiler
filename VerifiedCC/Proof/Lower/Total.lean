@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Stmt
+import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.Frontend.Typed1Facts
 
@@ -293,20 +294,20 @@ theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
 /-- **`Lower.total`**: on every unit in the first slice, within
-`Bounds1`, with the typing facts of `Typed1`, `lower` succeeds with a
+`Bounds1` and `Names1`, with the typing facts of `Typed1` and `Scoped1`, `lower` succeeds with a
 well-formed `Lc` unit. -/
 theorem total {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (hn : Frontend.Names1 p)
-    (h3 : Frontend.Typed1 p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
+    (h3 : Frontend.Typed1 p) (h4 : Proof.Progress.Scoped1 p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
   have he : (sourceRejections p).isEmpty = true := by
     simp only [Slice1.InSlice1, Frontend.Bounds1, Frontend.Names1, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejections, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lower
-  simp only [he, ite_true, show Typed1.check p = true from h3]
+  rw [sourceCheck_of he h3 h4]
   exact unit_ok h3
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (hn : Frontend.Names1 p)
-    (h3 : Frontend.Typed1 p) : ∃ q, lower p = .ok q :=
-  (total h1 h2 hn h3).imp fun _ h => h.1
+    (h3 : Frontend.Typed1 p) (h4 : Proof.Progress.Scoped1 p) : ∃ q, lower p = .ok q :=
+  (total h1 h2 hn h3 h4).imp fun _ h => h.1
 
 end VerifiedCC.Proof.Lower

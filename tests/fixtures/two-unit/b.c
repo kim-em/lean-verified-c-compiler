@@ -1,6 +1,5 @@
 /* Two-translation-unit fixture, unit B (original work, Apache-2.0).
-   The hand-built AST in VerifiedCC/Skeleton/Fixture.lean must stay in
-   step with this file. */
+   Compiled by lean-cc through the verified pipeline (tests/run.sh). */
 int counter = 5;
 static int scale = 3;
 

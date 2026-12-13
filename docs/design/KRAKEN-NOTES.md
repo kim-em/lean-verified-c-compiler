@@ -62,7 +62,7 @@ lifting (`docs/TARGET-SEMANTICS.md`, milestone 2/3) must account for.
 Scalar SSE floating point (`addsd`, `movsd`, `cvt*`, `ucomisd`), `cqo`/`cdq`,
 `bt*`, `leave`, `cmps`/`scas`/`lods`, `lock` and atomics, `fs:`/`gs:`,
 `ud2`, `syscall`. These are `lean-verified-asm` fork work (its milestones 3, 10).
-The placeholder backend's `cltd` and `leave` are among them.
+The milestone-1 placeholder backend (now removed) used `cltd` and `leave`.
 
 ## Build
 No dependencies (Lean core and `Std` only); module system on; ~25k lines;

@@ -459,18 +459,34 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link in `Driver/Main.lean`; inactive until the verified backend produces `CompiledUnit`s (no units today) |
+| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every freestanding (`-nostdlib`) link of C compiled in the invocation, which the driver makes static and non-PIE; a link with the host C library is dynamic, outside the reader's scope: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
 | executable or shared object | static executables only; shared objects and PIE come with milestone 6 (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
-`postLink` runs after every link `lean-cc` performs, with the units the
-verified backend compiled for that link, and fails the build listing
-every problem. No unit comes from the verified backend yet (the
-placeholder backend emits text, with no model), so it is called with none
-and does nothing; when the backend returns `CompiledUnit`s, the driver
-passes them, links with `-static -no-pie -Wl,--emit-relocs`, and the step
-is live on every build. `lean-cc --check-image=FILE --unit=NAME...
+`postLink` runs after a link `lean-cc` performs of C units it compiled in
+the same invocation, with those units (`CUnit.unitOfObj`) and the
+foreign functions their prototyped declarations name with their
+arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
+every problem. It runs on **freestanding links** (`-nostdlib`): the
+driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
+startup object first (`Driver.startupAsm`: `_start` calls `main`, the
+return site is `__vcc_env_ret`, the process exits with `main`'s result),
+so the image is in the reader's scope and the check is mandatory. A link
+with the host C library is dynamically linked, and a static glibc is
+outside the reader's scope too (*Known restrictions*), so the check
+cannot run there: the driver prints a note on standard error
+(`Driver.uncheckedNote`), and `-fvcc-require-image-check` refuses the
+link instead. This is a temporary deviation from PLAN.md (*Testing*,
+item 6), recorded in docs/TRUST.md; reading dynamically linked non-PIE
+executables with eager binding is a follow-up lane, and the driver
+already links C with the host C library that way (`-no-pie -Wl,-z,now
+-Wl,--emit-relocs`, `Driver.hostLinkArgs`), so that afterwards only a
+PIE (`-pie`), a static glibc (`-static`) and lazy binding
+(`-Wl,-z,lazy`), each asked for explicitly, stay outside its scope. Objects compiled by `lean-cc -c` are
+foreign to a later link (the driver does not know them as ours);
+`--check-image --c-unit=FILE.c...` checks such an image.
+`lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
@@ -621,8 +637,10 @@ is refused; after, it passes.
 * **The startup code of the C library**: with glibc's `crt1.o` the
   environment's return site has no symbol, and a static glibc has
   `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the reader
-  refuses; the tests use their own startup file. The C library's linking
-  comes with its foreign-component contracts.
+  refuses; the tests, and the driver's freestanding links, use their own
+  startup file. The C library's linking comes with its foreign-component
+  contracts; until then the driver does not check links with it
+  (*In the driver*).
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
   come with the GOT and TLS.

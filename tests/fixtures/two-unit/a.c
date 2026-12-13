@@ -1,8 +1,9 @@
 /* Two-translation-unit fixture, unit A (original work, Apache-2.0).
    Exercises: integers, initialised and zero-initialised globals,
    internal linkage, recursion, calls across units, and an external call
-   (putchar from the C library). The hand-built AST in
-   VerifiedCC/Skeleton/Fixture.lean must stay in step with this file. */
+   (putchar from the C library, or tests/freestanding/putchar.c in a
+   freestanding link). Compiled by lean-cc through the verified pipeline
+   (tests/run.sh). */
 int putchar(int c);
 extern int counter;
 int bump(int x);

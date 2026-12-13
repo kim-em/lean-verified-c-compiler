@@ -93,7 +93,7 @@ def dropExt (p : String) : String :=
   | some e => (p.dropEnd (e.length + 1)).toString
   | none => p
 
-def isCompilable (i : Input) : Bool := i.lang == .c || i.lang == .cpp_output || i.lang == .fixture
+def isCompilable (i : Input) : Bool := i.lang == .c || i.lang == .cpp_output
 
 def langFlag : Lang → String
   | .asm => "assembler" | .asmCpp => "assembler-with-cpp" | .c => "c"
@@ -579,7 +579,7 @@ def checkOutputNotInput (o : Options) : IO Unit := do
   if out == "-" || !(← System.FilePath.pathExists out) then return
   let outReal ← IO.FS.realPath out
   for i in o.inputs do
-    if i.lang != .fixture && i.path != "-" && (← System.FilePath.pathExists i.path) then
+    if i.path != "-" && (← System.FilePath.pathExists i.path) then
       if (← IO.FS.realPath i.path) == outReal then
         die s!"lean-cc: input file '{i.path}' is the same as output file"
 
@@ -741,7 +741,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
         ws := ws.push (w, ← IO.FS.realPath w)
   if ws.isEmpty then return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
-    if i.lang == .fixture || i.path == "-" then none else some i.path
+    if i.path == "-" then none else some i.path
   named := named ++ forwardedReads o
   let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-reads.XXXXXX"] }
   if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
@@ -749,9 +749,8 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
   try
     let mut n := 0
     for i in o.inputs do
-      if i.lang != .fixture then
-        named := named ++ (← inputReads o tmp n i)
-        n := n + 1
+      named := named ++ (← inputReads o tmp n i)
+      n := n + 1
   finally
     IO.FS.removeDirAll tmp
   let mut ins : Array (String × System.FilePath) := #[]
@@ -768,7 +767,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
 /-- Every input file must exist, as GCC checks before running anything. -/
 def checkInputsExist (o : Options) : IO Unit := do
   for i in o.inputs do
-    if i.lang != .fixture && i.path != "-" && !(← System.FilePath.pathExists i.path) then
+    if i.path != "-" && !(← System.FilePath.pathExists i.path) then
       die s!"lean-cc: error: {i.path}: No such file or directory"
 
 def mkTempDir : IO String := do
@@ -793,7 +792,7 @@ def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
-`placeholderRefusal`), so that none is accepted without being carried
+`verifiedRefusal`), so that none is accepted without being carried
 out. `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
@@ -829,39 +828,113 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   finally
     IO.FS.removeDirAll tmp
 
-/-! ## What the placeholder backend honours -/
+/-! ## What the verified backend honours -/
 
-/-- The flags asking for code-generation settings that the placeholder
-backend (milestone 1's, which compiles the fixture inputs) does not carry
-out. Its output keeps the frame pointer, calls through the PLT, addresses
-data PC-relatively (so it is PIE-compatible, and also links without PIE),
-gives every definition default visibility in `.text`, `.data` or `.bss`,
-contains no debug information, no CFI, no `.ident` and no path but the
-fixture's own file name, and gives no library function its library
-semantics. So it honours every setting except: debug information, a
-visibility other than `default`, per-function or per-object sections,
-omitting the frame pointer, either kind of unwind tables, `-fexceptions`
-and `-fno-plt`. -/
-def placeholderUnhonoured (c : Codegen) : Array String :=
+/-- The flags asking for code-generation settings that the verified
+backend (`Compile.compileUnit`, which compiles every C input) does not
+carry out. Its output addresses code and data PC-relatively and calls
+directly (so it is PIE-compatible, and also links without PIE), keeps no
+frame pointer (frames are addressed from `%rsp`), gives every definition
+default visibility in `.text`, `.data` or `.bss`, contains no debug
+information, no CFI, no `.ident` and no path, and gives no library
+function its library semantics. So it honours every setting except: debug
+information, a visibility other than `default`, per-function or
+per-object sections, keeping the frame pointer, either kind of unwind
+tables, `-fexceptions` and `-fno-plt`. -/
+def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
     | .default => #[] | .hidden => #["-fvisibility=hidden"]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.functionSections then #["-ffunction-sections"] else #[]) ++
   (if c.dataSections then #["-fdata-sections"] else #[]) ++
-  (if c.omitFramePointer == some true then #["-fomit-frame-pointer"] else #[]) ++
+  (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
   (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++
   (if c.exceptions then #["-fexceptions"] else #[]) ++
   (if c.plt then #[] else #["-fno-plt"])
 
-/-- The refusal of the placeholder backend: for a fixture input, the first
-setting it does not honour. C input is refused by the compilation itself
-(it needs `lean-c-frontend`), whatever the settings. -/
-def placeholderRefusal (c : Codegen) (i : Input) : Option String :=
-  if i.lang != .fixture then none else
-    (placeholderUnhonoured c)[0]?.map fun f =>
-      rejectMsg f s!"the placeholder backend that compiles '{i.path}' does not implement it (docs/DRIVER.md, Code-generation settings)"
+/-- The refusal of the verified backend: for a C input, the first setting
+it does not honour. -/
+def verifiedRefusal (c : Codegen) (i : Input) : Option String :=
+  if i.lang != .c then none else
+    (verifiedUnhonoured c)[0]?.map fun f =>
+      rejectMsg f s!"the verified backend that compiles '{i.path}' does not implement it (docs/DRIVER.md, Code-generation settings)"
+
+/-! ## The link and the linked-image check -/
+
+/-- A link without the C library: `-nostdlib` on the link line. The
+linked-image check reads such an image (static, non-PIE, every byte of it
+from our units and the user's own objects): the driver links it
+statically with its own startup code (`freestandingLink`), and the check
+is mandatory. Any other link of C compiled here links the host C library
+dynamically, outside the check's scope (`docs/TRUST.md`, *The linked-image
+check*). -/
+def isFreestanding (o : Options) : Bool := o.items.contains (.arg "-nostdlib")
+
+/-- The driver's startup code for a freestanding link (a foreign
+component, the environment's): the loader enters at `_start`, which calls
+`main` with the stack aligned as at a call (psABI 3.4.1: `%rsp` is
+16-byte aligned at process entry), and ends the process with `main`'s
+result as the exit status (`exit_group`), as returning from `main` does
+(C11 5.1.2.2.3) when no `atexit` handler or stream needs flushing. The
+return site of the call is the environment's return label
+`__vcc_env_ret` (`CheckImage.defaultEnvRet`), the label the check asks
+for. -/
+def startupAsm : String :=
+  "\t.text\n\t.globl _start\n\t.type _start, @function\n_start:\n\tcall main\n" ++
+  "\t.globl __vcc_env_ret\n__vcc_env_ret:\n\tmovl %eax, %edi\n\tmovl $231, %eax\n\tsyscall\n\thlt\n" ++
+  "\t.size _start, .-_start\n\t.section .note.GNU-stack,\"\",@progbits\n"
+
+/-- The link arguments the driver adds in front of the user's for a
+freestanding link: a static non-PIE executable with the relocations kept
+(`--emit-relocs`, which the check reads), and the startup object `start`
+first. -/
+def freestandingArgs (start : String) : Array String :=
+  #["-static", "-no-pie", "-Wl,--emit-relocs", start]
+
+/-- The options of a freestanding link: `freestandingArgs` before the
+user's link items (as link arguments, not inputs, so that no input-derived
+name changes). -/
+def freestandingLink (o : Options) (start : String) : Options :=
+  { o with items := (freestandingArgs start).map LinkItem.arg ++ o.items }
+
+/-- The link arguments the driver adds in front of the user's for any
+other link of C compiled here (a link with the host C library): a non-PIE
+executable, with every dynamic symbol bound at load time (`-z now`, no
+lazy binding) and the relocations kept (`--emit-relocs`). These are the
+executables the image check's extension to dynamically linked glibc
+programs reads (a follow-up; `docs/TRUST.md`, *The linked-image check in
+the driver*), so that once it lands only what the user asks for
+explicitly stays outside its scope: `-pie`, `-static` (static glibc) and
+`-Wl,-z,lazy`. The user's own arguments come later and win. This is the
+one place these flags are set. -/
+def hostLinkArgs : Array String :=
+  #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+
+/-- The options of a link of C compiled here with the host C library:
+`hostLinkArgs` before the user's link items (as link arguments, not
+inputs). -/
+def hostLink (o : Options) : Options :=
+  { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
+
+/-- Why a link of C compiled here cannot go ahead, decided before anything
+runs: `-pie` with a freestanding link (the check reads static non-PIE
+executables), and, under `-fvcc-require-image-check`, a link outside the
+check's scope. -/
+def linkRefusal (o : Options) : Option String :=
+  if o.mode != .link || !o.inputs.any (·.lang == .c) then none
+  else if isFreestanding o && o.items.contains (.arg "-pie") then
+    some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
+  else if o.requireImageCheck && !isFreestanding o then
+    some "lean-cc: -fvcc-require-image-check: this link includes the host C library (linked dynamically), whose image the linked-image check cannot read; link with -nostdlib (and your own foreign objects) for a checked image (docs/DRIVER.md)"
+  else none
+
+/-- The note for a link of C compiled here that the linked-image check
+cannot read (`isFreestanding` is false): printed on standard error, so
+that the check is never skipped silently. -/
+def uncheckedNote (out : String) : String :=
+  s!"lean-cc: note: {out}: the linked-image check was not run: the image links the host C library dynamically, outside the check's scope (docs/TRUST.md); -nostdlib links a checked image, -fvcc-require-image-check refuses an unchecked one"
 
 /-! ## Informational queries -/
 

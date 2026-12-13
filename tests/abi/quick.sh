@@ -5,10 +5,11 @@
 # tests/abi/quick.sh: the quick mode of the ABI interop harness and its
 # self-tests (docs/TESTING.md), run by tests/run.sh. Prints one
 # PASS/FAIL/SKIP line per test; exits non-zero if any test fails.
-#   - the generator is seed-reproducible, stays in the first slice
-#     (lexically, and under the real slice check whenever lean-cc has it),
-#     and always passes arguments on the stack and calls back into the
-#     other unit;
+#   - the generator is seed-reproducible, stays in the first slice but
+#     for its parameter bound (lexically, and under the real slice check
+#     whenever lean-cc has it, which rejects the pairs for Bounds1 alone,
+#     [bounds1.params]), and always passes arguments on the stack and calls
+#     back into the other unit;
 #   - empty seed ranges are rejected;
 #   - gcc against gcc passes in all four combinations and the delivery path;
 #   - each injected ABI fault (tests/difftest/fault_cc.py) is detected,
@@ -17,8 +18,10 @@
 #     (the trusted runtime's call-sequence check), and a fault only in the
 #     delivered program;
 #   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the
-#     quick seed range, or is skipped only while lean-cc gives one of its
-#     two documented refusals of C input.
+#     quick seed range; lean-cc, whose first slice has at most six
+#     parameters, rejects every pair as expected ([bounds1.params] alone,
+#     reported, not counted as a pass of the interop), and a compiler
+#     rejecting a pair for any other reason fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here="$root/tests/abi"
@@ -56,7 +59,7 @@ done
 [ "$ok" -eq 1 ] && pass "50 generated caller/callee pairs stay in the first slice (lexical check), with stack arguments and callbacks with stack arguments" \
   || fail "generated pairs: $(head -3 "$out/slice.log")"
 if [ "$real_slice" -eq 1 ]; then
-  if abi slice --seeds 0:200 > "$out/real-slice.log" 2>&1; then pass "200 generated caller/callee pairs pass the real slice check (lean-cc -fsyntax-only)"
+  if abi slice --seeds 0:200 > "$out/real-slice.log" 2>&1; then pass "200 generated caller/callee pairs pass the real slice check (lean-cc -fsyntax-only) but for Bounds1 (stack arguments)"
   else fail "generated pairs fail the real slice check: $(grep -E '^(FAIL|abi)' "$out/real-slice.log" | head -3)"; fi
 else skip "real slice check of generated pairs (lean-cc has no frontend yet: lexical check only)"; fi
 for r in 2:2 5:2; do
@@ -157,13 +160,35 @@ sys.exit(0 if ms and all(not m["delivered-by-cut"]["ok"] and all(v.get("ok") for
 then pass "a fault only in the delivered program fails exactly the delivery path"
 else fail "a fault only in the delivered program (exit $rc)"; fi
 
+# --- Expected rejections: a compiler under test that rejects a pair for
+#     Bounds1 alone ([bounds1.params], stack arguments) is reported as an
+#     expected rejection; one that rejects it for another reason fails.
+mkdir -p "$out/rejcc"
+for kind in bounds other; do
+  id=$([ "$kind" = bounds ] && echo bounds1.params || echo slice1.type)
+  printf '#!/usr/bin/env bash
+for a in "$@"; do case "$a" in *.c) echo "$a:1:1: error: rejected [%s]" >&2; echo "lean-cc: $a: outside the first slice (1 reason above)" >&2; exit 1;; esac; done
+exec gcc "$@"
+' "$id" > "$out/rejcc/$kind"
+  chmod +x "$out/rejcc/$kind"
+done
+if abi run --seeds 0:3 --cc "$out/rejcc/bounds" --out "$out/rej-bounds" $SL > "$out/rej-bounds.log" 2>&1 \
+   && grep -q "3 of 3 seeds rejected by the compiler under test as expected" "$out/rej-bounds.log"; then
+  pass "a compiler rejecting the pairs for Bounds1 alone: an expected rejection, reported"
+else fail "a Bounds1-only rejection: $(tail -3 "$out/rej-bounds.log")"; fi
+if abi run --seeds 0:3 --cc "$out/rejcc/other" --out "$out/rej-other" $SL > "$out/rej-other.log" 2>&1; then
+  fail "a compiler rejecting the pairs for another reason ([slice1.type]) must fail"
+else pass "a compiler rejecting the pairs for another reason fails"; fi
+
 # --- The compiler under test.
 if [ "$prc" -eq 3 ]; then skip "lean-cc does not compile C yet ($probe)"
 elif [ "$prc" -eq 4 ]; then
   skip "lean-cc has the frontend and slice check but no code generation yet (generated pairs checked with the real slice check above)"
 elif [ "$prc" -ne 0 ]; then fail "compiler under test cannot compile a trivial program: $probe"
 else
-  if abi run --seeds "$SEEDS" --cc "$cut" --out "$out/cut" $SL > "$out/cut.log" 2>&1; then pass "$cut vs gcc: $nseeds seeds, all four combinations and the delivery path"
+  if abi run --seeds "$SEEDS" --cc "$cut" --out "$out/cut" $SL > "$out/cut.log" 2>&1; then
+    rej=$(grep -o "[0-9]* of [0-9]* seeds rejected by the compiler under test as expected" "$out/cut.log")
+    pass "$cut vs gcc: $nseeds seeds, all four combinations and the delivery path${rej:+ ($rej: stack arguments are outside the first slice, [bounds1.params])}"
   else fail "$cut vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/cut.log" | head -5) (cases in $out/cut/cases)"; fi
 fi
 [ "$fails" -eq 0 ]

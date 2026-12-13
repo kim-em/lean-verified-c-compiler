@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Error
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.Frontend.Names1
 import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Proof.Progress.Scope
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.C.Step
@@ -15,7 +16,7 @@ import VerifiedCC.C.Step
 
 `docs/design/COMPILER-ARCH.md`, *Lowering*. `lower` is the only pass
 that may reject a unit: it first decides the source predicates
-(`Slice1.check`, `Bounds1.check`) and returns `rejected` with every
+(`sourceCheck`: `Slice1.check`, `Bounds1.check`, `Names1.check`) and returns `rejected` with every
 reason; otherwise it must succeed (`Lower.total`, in the design
 document). It is total by structural recursion over the AST.
 
@@ -731,17 +732,29 @@ end Lower
 def sourceRejections (p : Program) : Array Frontend.Slice1.Rejection :=
   Frontend.Slice1.check p ++ Frontend.Bounds1.check p ++ Frontend.Names1.check p
 
-/-- Lower one translation unit: reject it with every reason if it is
-outside the source domain, otherwise lower it for x86-64 Linux. A unit
-that does not have the typing facts the lowering relies on
-(`Frontend.Typed1`, which the frontend's `WellTyped` is to imply) is an
-internal error: the lowering's correctness is proved for `Typed1` units
-only, so that a successful lowering carries them. -/
-def lower (p : Program) : Except CompileError Lc.Unit :=
+/-- **The intake's decision**, the one function both `lower` and the
+driver's `-fsyntax-only` call (`Driver.frontendSlice1`), so that the two
+cannot drift apart: `.ok` exactly on the units of the totality premise
+`Main.TotalIntakeStatement` (`Intake ∧ Bounds1 ∧ Names1`, with `Intake`
+the first slice, `Typed1` and `Scoped1`; `Main.sourceCheck_ok_iff`).
+A unit outside the source domain is rejected with every reason
+(`sourceRejections`). A unit without the typing and scoping facts the
+lowering and the pipeline rely on (`Frontend.Typed1` and
+`Proof.Progress.Scoped1`, which the frontend's `WellTyped` is to imply)
+is an internal error: the lowering's correctness is proved for `Typed1`
+units only, so that a successful lowering carries them. -/
+def sourceCheck (p : Program) : Except CompileError Unit :=
   let rs := sourceRejections p
   if rs.isEmpty then
-    if Frontend.Typed1.check p then Lower.unit Target.x86_64_linux p
-    else .error (.internal "lower" "the unit does not have the typing facts of Typed1")
+    if Frontend.Typed1.check p && Proof.Progress.Scoped1.check p then .ok ()
+    else .error (.internal "lower" "the unit does not have the facts of Typed1 and Scoped1")
   else .error (.rejected rs)
+
+/-- Lower one translation unit: reject it if the intake does not accept
+it (`sourceCheck`), otherwise lower it for x86-64 Linux. -/
+def lower (p : Program) : Except CompileError Lc.Unit :=
+  match sourceCheck p with
+  | .ok () => Lower.unit Target.x86_64_linux p
+  | .error e => .error e
 
 end VerifiedCC.Compile

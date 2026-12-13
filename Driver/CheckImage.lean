@@ -8,18 +8,20 @@ import Driver.CUnit
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
 
-The check is part of the delivery path: `postLink` runs after every link
-the driver performs, on the linked file, with the units the verified
-backend compiled for it and the foreign functions their contracts
-declare, and fails the build when the image does not match
-(`ImageCheck.checkFile`, which reads the file's code back with the asm
-library's decoder and with `objdump`, the independent disassembler,
-whose listing `listing` gets). Today no unit comes from the verified backend
-(C code generation is not there yet, and the placeholder backend emits
-text, with no model), so the list is empty and the step does nothing;
-once the backend returns `CompiledUnit`s, the driver passes them here and
-links them statically without PIE (`-static -no-pie`), keeping the
-relocations (`-Wl,--emit-relocs`) and the symbol table.
+The check is part of the delivery path: `postLink` runs after a link the
+driver performs of C units it compiled in the same invocation, on the
+linked file, with those units and the foreign functions their
+prototyped declarations name (`CUnit.foreignOf`), and fails the build
+when the image does not match (`ImageCheck.checkFile`, which reads the
+file's code back with the asm library's decoder and with `objdump`, the
+independent disassembler, whose listing `listing` gets). The driver runs
+it on freestanding links (`-nostdlib`), which it links statically
+without PIE (`-static -no-pie`), keeping the relocations
+(`-Wl,--emit-relocs`) and the symbol table, with its own startup code
+(`Driver.startupAsm`, whose return site is `defaultEnvRet`). A link with
+the host C library is dynamically linked, outside the reader's scope:
+the driver notes it instead (`Driver/Main.lean`; docs/TRUST.md records
+this temporary deviation from PLAN.md).
 
 The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
@@ -35,8 +37,8 @@ lean-cc --emit-c-unit=FILE.c [-o FILE]
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
 with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
 image against that compiled unit (`CUnit.unitOfObj`: its sections,
-symbols and writable objects), as `postLink` will once the driver
-compiles C.
+symbols and writable objects), as `postLink` does with the units the
+driver compiles.
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -95,12 +97,16 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
   return err ++ (checkFile b lst units foreign envRet start iface).map toString
 
 /-- **The post-link step**: check the linked image `out` against the units
-the verified backend compiled for it, and fail if it does not match. With
-no verified units there is no model to check, and nothing is done. -/
+the verified backend compiled for it (and, given their source interface
+`iface`, the fit of the foreign definitions of their declarations,
+`ImageCheck.ifaceProblems`), and fail if it does not match. With
+no verified units there is no model to check, and nothing is done (the
+driver calls it only with units). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (iface : Option VerifiedCC.Target.Open.Iface := none)
     (envRet : String := defaultEnvRet) (start : String := defaultStart) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump)
+  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))

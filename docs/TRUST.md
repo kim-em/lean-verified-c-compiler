@@ -44,7 +44,10 @@ predicate would make the theorem stronger, a stronger one would leave
 programs out unnoticed, so they are written to be read, tested
 (`tests/lean/Slice1Tests.lean`, `names1_*`, `bounds1_*`) and
 mutation-checked. `lower` rejects a unit failing either, with their
-reasons (`Compile/Lower.lean`, `sourceRejections`).
+reasons (`Compile/Lower.lean`, `sourceRejections`), through the intake's
+one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
+calls too and which accepts exactly the units of
+`TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
 ## 1. Lean
 
@@ -113,11 +116,13 @@ reasons (`Compile/Lower.lean`, `sourceRejections`).
   would hide it from the check.
 - **Native code.** The theorem is about Lean definitions, which the
   kernel evaluates (`decide +kernel`). The compiler executable does not
-  run the spike's code generator yet: the driver calls the placeholder
-  back end (`Driver/Main.lean:112`). The inventory of native primitives
-  reachable from the executable (PLAN.md, *Proofs*) is therefore not
-  needed for `spike_correct`. It is to be added here when the verified
-  back end runs in the executable.
+  run the spike's code generator: since milestone 3 the driver compiles
+  every C input with the milestone-3 pipeline `Compile.compileUnit`
+  (`Driver/Main.lean`, `compileToAsm`; the milestone-1 placeholder back
+  end is removed), compiled natively by Lean. The inventory of native
+  primitives reachable from the executable (PLAN.md, *Proofs*) is not
+  needed for `spike_correct`; it is owed for the milestone-3 theorems and
+  not written yet (see section 6).
 
 ## 2. Semantics
 
@@ -318,7 +323,9 @@ its boundary assumes of the other code in the process:
   undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
   linked-image check establishes both for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfC`, to
-  `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review);
+  `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review;
+  and the driver's own check after a link of C it compiled,
+  `CUnit.ifaceOfTagged` with the invocation's unit tags);
   with a registry unit (`--unit`, no source) they are assumed.
 - **Intercepted functions** (`Open.extOf`, integration round 3): the
   interface intercepts a declared foreign function only if a unit that
@@ -522,6 +529,50 @@ review, `foreign_instr`), so no foreign instruction, which the check does
 not compare with the image, is fetched. `LinkLoaded` is satisfiable for a
 linked program with data (`fixture_loaded`).
 
+### The linked-image check in the driver: a temporary deviation from PLAN.md
+
+PLAN.md (*Testing*, item 6) asks the linked-image check for every
+compiled program, with `lean-cc` failing if the image does not match.
+Until the check reads dynamically linked executables, the driver
+(`Driver/Main.lean`, `Driver/Build.lean`) runs it only on the links it
+can read:
+
+* a **freestanding link** (`-nostdlib` with C compiled in the same
+  invocation): the driver links a static non-PIE executable
+  (`-static -no-pie -Wl,--emit-relocs`) with its own startup code
+  (`Driver.startupAsm`: `_start` calls `main`, whose return site is the
+  environment's return label `__vcc_env_ret`, and exits with its
+  result), and the check (`CheckImage.postLink`, against the units
+  compiled for the link and the foreign functions their prototyped
+  declarations name, `CUnit.foreignOf`) is mandatory: `lean-cc` fails if
+  the image does not match;
+* a **link with the host C library** (the default): the image is
+  dynamically linked, which the ELF reader refuses (`PT_INTERP`,
+  `PT_DYNAMIC`), and a static glibc has IFUNC, TLS and IRELATIVE
+  relocations, which it refuses too (docs/design/LINKING.md, *Known
+  restrictions*). The check is **not run**; the driver says so on
+  standard error (`Driver.uncheckedNote`), never silently, and
+  `-fvcc-require-image-check` refuses such a link before anything runs.
+  The driver already links it as the follow-up's reader will read it:
+  non-PIE, every dynamic symbol bound at load time, relocations kept
+  (`-no-pie -Wl,-z,now -Wl,--emit-relocs`, `Driver.hostLinkArgs`, the
+  one place these flags are set; the user's own `-pie` or
+  `-Wl,-z,lazy`, given later, win).
+
+Objects compiled by `lean-cc -c` and linked in a later invocation are
+not known to be ours there, so that link is not checked either;
+`lean-cc --check-image=FILE --c-unit=FILE.c...` checks such an image
+(tests/run.sh does, for the fixtures linked by `ld`). The startup code of
+a freestanding link is foreign (the environment's) and trusted to call
+`main` and end the process as the open semantics' environment does. The
+follow-up is a separate lane: reading dynamically linked non-PIE
+executables with eager binding (PLT entries as the foreign functions'
+addresses, the dynamic loader in this file; the environment's return
+label then defaults to `_start` when `__vcc_env_ret` is absent), after
+which the check runs on every link the driver makes by default, and only
+what the user asks for explicitly stays outside its scope: a PIE
+(`-pie`), a static glibc (`-static`) and lazy binding (`-Wl,-z,lazy`).
+
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
 - **Exhaustion is a behaviour only when witnessed.** The only permitted
@@ -572,7 +623,8 @@ None of them is used by `spike_correct`:
   (`GlobalInit.typed`, which only the slice check reads) is the
   frontend's obligation;
 - the asm library's printer;
-- the linker, the C library and the startup objects;
+- the linker, the C library and the startup objects (including the
+  driver's startup code for freestanding links, `Driver.startupAsm`);
 - the driver;
 - the native compiler and runtime, with the inventory of native
   primitives;

@@ -16,8 +16,20 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
-# --- The two-translation-unit fixtures, end to end, in all four
-#     combinations of lean-cc and gcc for the two units.
+# --- The foreign components of the freestanding links: putchar by a
+#     system call, and the startup code of tests/link-image (for links by
+#     ld itself). Compiled by gcc, freestanding.
+fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables)
+"${fcc[@]}" "$root/tests/freestanding/putchar.c" -o "$out/putchar.o" && as "$root/tests/link-image/start.s" -o "$out/start.o" \
+  || fail "compile the freestanding foreign components"
+
+# --- The two-translation-unit fixtures, end to end through the verified
+#     pipeline (lean-cc compiles C with compileUnit), in all four
+#     combinations of lean-cc and gcc for the two units, linked with the
+#     C library as gcc links; then freestanding (-nostdlib) links, which
+#     the linked-image check reads: by the driver, which then requires the
+#     check to pass (-fvcc-require-image-check), and by ld itself from
+#     separately compiled objects, checked with lean-cc --check-image.
 check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   local rc
   "$2" > "$out/stdout.txt"; rc=$?
@@ -31,34 +43,101 @@ for dir in "$root"/tests/fixtures/*/; do
   gcc -O0 -c "$fx/a.c" -o "$o/gcc-a.o" && gcc -O0 -c "$fx/b.c" -o "$o/gcc-b.o"
   gcc "$o/gcc-a.o" "$o/gcc-b.o" -o "$o/gcc-gcc"
   check_run "$name: gcc -O0 reference matches expected" "$o/gcc-gcc"
-  "$cc" -c --fixture="$name/a" -o "$o/lean-a.o" && "$cc" -c --fixture="$name/b" -o "$o/lean-b.o" \
+  "$cc" -c "$fx/a.c" -o "$o/lean-a.o" && "$cc" -c "$fx/b.c" -o "$o/lean-b.o" \
     || fail "$name: lean-cc -c"
   for combo in "lean lean" "lean gcc" "gcc lean"; do
     set -- $combo
     gcc "$o/$1-a.o" "$o/$2-b.o" -o "$o/$1-$2" || { fail "$name: link $1-$2"; continue; }
     check_run "$name: a by $1, b by $2" "$o/$1-$2"
   done
-  "$cc" --fixture="$name/a" --fixture="$name/b" -o "$o/driver-link" || fail "$name: driver link"
+  "$cc" "$fx/a.c" "$fx/b.c" -o "$o/driver-link" 2>"$o/driver-link.err" || fail "$name: driver link"
   check_run "$name: lean-cc compiles and links both units" "$o/driver-link"
-  "$cc" --fixture="$name/a" "$o/gcc-b.o" -o "$o/driver-mixed" || fail "$name: driver mixed link"
+  grep -q "note: $o/driver-link: the linked-image check was not run: the image links the host C library dynamically" "$o/driver-link.err" \
+    && pass "$name: a link with the C library notes that the image is not checked" || fail "$name: no note for the unchecked link: $(head -3 "$o/driver-link.err")"
+  # The link with the C library is non-PIE, binds eagerly and keeps its
+  # relocations (Driver.hostLinkArgs), and the user's -pie still wins.
+  readelf -h "$o/driver-link" > "$o/driver-link.h" 2>&1; readelf -d "$o/driver-link" > "$o/driver-link.d" 2>&1
+  readelf -S -W "$o/driver-link" > "$o/driver-link.S" 2>&1
+  grep -q "Type: *EXEC" "$o/driver-link.h" && grep -q "BIND_NOW" "$o/driver-link.d" && grep -q "\.rela\.text" "$o/driver-link.S" \
+    && pass "$name: the link with the C library is non-PIE, eagerly bound, with its relocations kept" \
+    || fail "$name: the link with the C library is not non-PIE/-z now/--emit-relocs"
+  if "$cc" "$fx/a.c" "$fx/b.c" -pie -o "$o/driver-pie" 2>/dev/null && readelf -h "$o/driver-pie" > "$o/driver-pie.h" 2>&1 \
+     && grep -q "Type: *DYN" "$o/driver-pie.h"; then check_run "$name: a -pie link by lean-cc" "$o/driver-pie"
+  else fail "$name: -pie does not override the driver's -no-pie"; fi
+  "$cc" "$fx/a.c" "$o/gcc-b.o" -o "$o/driver-mixed" 2>/dev/null || fail "$name: driver mixed link"
   check_run "$name: lean-cc links its unit with a gcc object" "$o/driver-mixed"
+  # Freestanding, by the driver: the check runs and must pass.
+  rm -f "$o/time.jsonl"
+  "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$o/free" \
+    --time-report="$o/time.jsonl" 2>"$o/free.err" && [ ! -s "$o/free.err" ] || fail "$name: freestanding driver link: $(head -3 "$o/free.err")"
+  check_run "$name: lean-cc's freestanding link, the image checked, runs as gcc's" "$o/free"
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
+    "$o/time.jsonl" 2>/dev/null && pass "$name: the freestanding link ran the linked-image check" || fail "$name: no check-image pass in the time report"
+  "$cc" -nostdlib "$fx/a.c" "$o/gcc-b.o" "$out/putchar.o" -o "$o/free-mixed" 2>/dev/null || fail "$name: freestanding mixed link"
+  check_run "$name: lean-cc's freestanding link with a gcc unit runs as gcc's" "$o/free-mixed"
+  # Separately compiled, linked by ld against the foreign components, and
+  # checked against both units.
+  ld -static --emit-relocs "$out/start.o" "$o/lean-a.o" "$o/lean-b.o" "$out/putchar.o" -o "$o/ld-free" \
+    || fail "$name: ld of the separately compiled units"
+  check_run "$name: separately compiled, linked by ld with the foreign putchar, runs as gcc's" "$o/ld-free"
+  "$cc" --check-image="$o/ld-free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:1 2>"$o/ld-free.err" \
+    && pass "$name: the ld-linked image passes the linked-image check" || fail "$name: --check-image: $(head -3 "$o/ld-free.err")"
 done
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 
+# --- A freestanding image that does not match the compiled program makes
+#     lean-cc fail: a linker wrapper corrupts one byte of main's code after
+#     linking. gcc runs the linker it finds on PATH (gcc -print-prog-name=ld
+#     is `ld`, a name, not a path), so the wrapper is put first on PATH;
+#     where gcc names a linker by its path, the case is skipped.
+mkdir -p "$out/badld"
+printf '#!/usr/bin/env bash\nset -e\nreal=%s\n"$real" "$@"\nout=a.out; prev=\nfor a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done\n[ -e "$out" ] || exit 0\npython3 -I %s "$out" "$out.bad" code main 6 && mv "$out.bad" "$out" && chmod +x "$out"\n' \
+  "$(command -v ld)" "$root/tests/link-image/corrupt.py" > "$out/badld/ld"; chmod +x "$out/badld/ld"
+if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP freestanding: a corrupted image (gcc names its linker by path)"
+elif PATH="$out/badld:$PATH" "$cc" -nostdlib "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/badimg" 2>"$out/badimg.err"; then
+  fail "freestanding: a corrupted image must make lean-cc fail"
+elif grep -q "the linked image does not match the compiled program" "$out/badimg.err" && grep -q "ImageError.code" "$out/badimg.err"; then
+  pass "freestanding: a corrupted image makes lean-cc fail (the check is on the delivery path)"
+else fail "freestanding: corrupted image: wrong diagnostic: $(head -3 "$out/badimg.err")"; fi
+
+# --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
+#     by gcc, linked with its foreign component (accept-env/NAME.c, by
+#     gcc), with the C library and freestanding (the check required); the
+#     program must print and exit as gcc's.
+for f in "$root"/tests/slice1/accept/*.c; do
+  n=$(basename "$f" .c); o="$out/accept-$n"; mkdir -p "$o"; env=()
+  if [ -e "$root/tests/slice1/accept-env/$n.c" ]; then
+    "${fcc[@]}" "$root/tests/slice1/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
+    env=("$o/env.o")
+  fi
+  gcc -O0 -c "$f" -o "$o/gcc.o" || { fail "accept $n: gcc -c"; continue; }
+  nm "$o/gcc.o" "${env[@]}" > "$o/nm.txt"; grep -q " T main$" "$o/nm.txt" || { fail "accept $n: no main in the unit or its foreign component"; continue; }
+  gcc "$o/gcc.o" "${env[@]}" -o "$o/gcc-run" || { fail "accept $n: gcc link"; continue; }
+  "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
+    && check_run "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    || fail "accept $n: lean-cc -c and gcc link"
+  "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
+    && check_run "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
+    || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"
+done
+exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S --fixture=two-unit/a -o "$out/r1.s"; (cd "$out" && "$cc" -S --fixture=two-unit/a -o r2.s)
+"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
 cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
 
 # --- Per-pass compile-time report.
 rm -f "$out/time.jsonl"
-"$cc" -S --fixture=two-unit/b -o "$out/t.s" --time-report="$out/time.jsonl"
+"$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time.jsonl"
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["passes"] and r["peak_rss_kb"]>0' \
   "$out/time.jsonl" && pass "time report is valid JSON with passes and peak memory" || fail "time report"
 rm -f "$out/time.jsonl"
-"$cc" --fixture=two-unit/a --fixture=two-unit/b -o "$out/tl" --time-report="$out/time.jsonl"
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n, n' \
+"$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" 2>/dev/null
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
 # --- Driver behaviour.
@@ -66,12 +145,11 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p
 [ "$("$cc" -dumpmachine)" == "x86_64-pc-linux-gnu" ] && pass "driver: -dumpmachine" || fail "driver: -dumpmachine"
 [ -n "$("$cc" -dumpversion)" ] && pass "driver: -dumpversion" || fail "driver: -dumpversion"
 [ "$("$cc" -print-prog-name=ld)" == "$(gcc -print-prog-name=ld)" ] && pass "driver: -print-prog-name" || fail "driver: -print-prog-name"
-printf -- "--fixture=two-unit/a\n'--fixture=two-unit/b'\n-o %s\n" "$out/rsp-link" > "$out/args.rsp"
-"$cc" @"$out/args.rsp" && check_run "driver: response file" "$out/rsp-link" || fail "driver: response file"
-if "$cc" -c "$fx/a.c" -o "$out/x.o" 2>"$out/err.txt"; then fail "driver: C input without a C backend must fail"
-else grep -q "code generation for C is not implemented yet" "$out/err.txt" && [ ! -e "$out/x.o" ] \
-  && pass "driver: C input in the slice stops explicitly before code generation" || fail "driver: C stop message"; fi
-if "$cc" -ffast-math --fixture=two-unit/a -S -o "$out/y.s" 2>/dev/null; then fail "driver: -ffast-math must be rejected"
+printf -- "%s\n'%s'\n-o %s\n" "$fx/a.c" "$fx/b.c" "$out/rsp-link" > "$out/args.rsp"
+"$cc" @"$out/args.rsp" 2>/dev/null && check_run "driver: response file" "$out/rsp-link" || fail "driver: response file"
+"$cc" -c "$fx/a.c" -o "$out/x.o" 2>"$out/err.txt" && [ -s "$out/x.o" ] && [ ! -s "$out/err.txt" ] \
+  && pass "driver: C input in the slice compiles to an object, silently" || fail "driver: -c of C: $(head -3 "$out/err.txt")"
+if "$cc" -ffast-math "$fx/a.c" -S -o "$out/y.s" 2>/dev/null; then fail "driver: -ffast-math must be rejected"
 else pass "driver: semantics-changing flag rejected"; fi
 "$cc" -E -DFOO=3 -x c - <<<"int y = FOO;" | grep -q "int y = 3;" && pass "driver: -E reads standard input" || fail "driver: -E from stdin"
 "$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
@@ -109,14 +187,14 @@ printf '#define N 7\n\t.long N\n' > "$out/k.S"
   && pass "driver: -S preprocesses .S to stdout, as GCC does" || fail "driver: -S on .S"
 # -MD in link mode names the dependency file after the output.
 printf '#include "h.h"\n\t.text\n' > "$out/dl.S"
-(cd "$out" && "$cc" -MD -I. dl.S --fixture=two-unit/a --fixture=two-unit/b -o 'dl main') \
+(cd "$out" && "$cc" -MD -I. dl.S two-unit/gcc-a.o two-unit/gcc-b.o -o 'dl main') \
   && grep -q '^dl\\ main: .*dl.S' "$out/dl main.d" && grep -q "h.h" "$out/dl main.d" \
   && pass "driver: -MD in link mode (file and quoted target from -o)" || fail "driver: -MD in link mode"
 cp "$out/dl.S" "$out/dm.S"
-(cd "$out" && rm -f a-*.d && "$cc" -MD -I. dl.S dm.S --fixture=two-unit/a --fixture=two-unit/b) \
+(cd "$out" && rm -f a-*.d && "$cc" -MD -I. dl.S dm.S two-unit/gcc-a.o two-unit/gcc-b.o) \
   && grep -q '^dl.o:' "$out/a-dl.d" && grep -q '^dm.o:' "$out/a-dm.d" \
   && pass "driver: -MD in link mode without -o (a-STEM.d)" || fail "driver: -MD without -o"
-(cd "$out" && "$cc" -MD -MF custom.d -I. dl.S --fixture=two-unit/a --fixture=two-unit/b -o dlapp) \
+(cd "$out" && "$cc" -MD -MF custom.d -I. dl.S two-unit/gcc-a.o two-unit/gcc-b.o -o dlapp) \
   && grep -q '^dlapp:' "$out/custom.d" && pass "driver: -MD -MF in link mode targets the output" || fail "driver: -MD -MF"
 # The output may not be an input (it would overwrite the source).
 cp "$out/k.S" "$out/alias.S"
@@ -128,7 +206,7 @@ cp "$out/k.S" "$out/alias.S"
 "$cc" -E -I"$out" "$out/p.c" "$out/two-unit/gcc-a.o" -o "$out/p.i" 2>/dev/null && grep -q "int x = 41;" "$out/p.i" \
   && pass "driver: -E -o with an object input" || fail "driver: -E with object"
 # -S -o - writes to standard output.
-"$cc" -S --fixture=two-unit/b -o - | grep -q "bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
+"$cc" -S "$fx/b.c" -o - | grep -q "^bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
 
 # --- The driver against the host gcc, flag family by flag family
 #     (tests/driver/flags.sh), the assembler and linker tables against the
@@ -177,12 +255,54 @@ done
 printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
 "$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
   && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
+# -fsyntax-only and compilation make one decision (Compile.sourceCheck,
+# Main.sourceCheck_ok_iff): a Names1 rejection is reported by both, with
+# the same reason at the same position.
+"$cc" -fsyntax-only "$s1/reject/names1.c" 2>"$out/n1s.err"; "$cc" -S "$s1/reject/names1.c" -o "$out/n1.s" 2>"$out/n1c.err"
+if grep -F "[names1.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names1.symbol]" "$out/n1c.err" > "$out/n1c.ids" \
+   && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "slice1: -fsyntax-only and -S agree on a Names1 rejection"
+else fail "slice1: Names1 rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
 # Every input is checked, and the run fails if one is rejected.
 if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/for.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
 else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "slice1: every input is checked" || fail "slice1: mixed inputs: $(tail -1 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
 if "$cc" -c "$s1/reject/for.c" -o "$out/for.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
 else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ ! -e "$out/for.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
+# A unit outside Bounds1 (more than six parameters, which `lower` rejects,
+# CompileError.rejected) gets its reason and a non-zero exit from -c and
+# from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
+# object is written.
+printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a; }\n' > "$out/seven.c"
+if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a seven-parameter function must be rejected"
+else grep -q "seven.c:1:.*\[bounds1.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the first slice (1 reason above)" "$out/s1.err" \
+  && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds1.params) is reported, no object" \
+  || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
+"$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
+  || { grep -q "\[bounds1.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
+"$cc" --emit-c-unit="$s1/reject/for.c" -o "$out/for.s" 2>"$out/s1.err" && fail "--emit-c-unit: for.c must be rejected" \
+  || { grep -q "\[slice1.stmt\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+# Settings the verified backend does not carry out are refused for C input.
+for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \
+    || { grep -q "'$f' is not supported: the verified backend that compiles" "$out/s1.err" && [ ! -e "$out/cg.o" ] \
+         && pass "compile: $f refused with C input" || fail "compile: $f: $(head -3 "$out/s1.err")"; }
+done
+for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables; do
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
+done
+"$cc" -nostdlib -pie "$s1/accept/control.c" -o "$out/pie" 2>"$out/s1.err" && fail "link: -nostdlib -pie must be refused" \
+  || { grep -q "'-pie' is not supported: a freestanding link" "$out/s1.err" && pass "link: -nostdlib -pie refused" || fail "link: -pie: $(head -3 "$out/s1.err")"; }
+# Unit tags: file names that are not plain labels are sanitized (d-x.c,
+# 9x.c), and two units of one stem in one link get distinct tags, so the
+# freestanding image is checked and runs.
+mkdir -p "$out/tags/sub"
+printf 'static int k(void) { return 1; }\nint one(void) { return k(); }\n' > "$out/tags/d-x.c"
+printf 'static int k(void) { return 2; }\nint two(void) { return k(); }\n' > "$out/tags/9x.c"
+printf 'static int k(void) { return 4; }\nint four(void) { return k(); }\n' > "$out/tags/sub/9x.c"
+printf 'int one(void); int two(void); int four(void);\nint main(void) { return one() + two() + four(); }\n' > "$out/tags/m.c"
+"$cc" -nostdlib -fvcc-require-image-check "$out/tags/d-x.c" "$out/tags/9x.c" "$out/tags/sub/9x.c" "$out/tags/m.c" -o "$out/tags/t" 2>"$out/s1.err" \
+  && { "$out/tags/t"; [ $? -eq 7 ]; } && pass "compile: sanitized and distinct unit tags; the image is checked and runs" \
+  || fail "compile: unit tags: $(head -3 "$out/s1.err")"
 # Preprocessor options reach the frontend: -D, -U, -I, -include.
 # The header lives in its own directory, found only through -I.
 mkdir -p "$out/inc"
@@ -224,9 +344,9 @@ if (cd "$out/mdc" && "$cc" -c -save-temps for.c 2>"$out/s1.err"); then fail "sli
 else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ -s "$out/mdc/for.i" ] \
   && pass "slice1: -c -save-temps keeps the .i and reports the slice rejection" || fail "slice1: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
-if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err"); then fail "slice1: -c -MD of C must stop before code generation"
-else grep -q "code generation for C is not implemented yet" "$out/s1.err" && [ ! -e "$out/mdc/control.d" ] \
-  && pass "slice1: -c -MD of an in-slice program stops before code generation" || fail "slice1: -c -MD in slice: $(head -3 "$out/s1.err")"; fi
+if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then
+  pass "slice1: -c -MD of an in-slice program writes the object and publishes the dependency file"
+else fail "slice1: -c -MD in slice: $(head -3 "$out/s1.err")"; fi
 # An option the frontend does not take is refused with -c too.
 "$cc" -c -isystem "$out" "$s1/accept/control.c" -o "$out/is.o" 2>"$out/s1.err" && fail "slice1: -c -isystem must be refused" \
   || { grep -q "not supported with C input" "$out/s1.err" && [ ! -e "$out/is.o" ] && pass "slice1: -c with an unsupported preprocessor option refused" \

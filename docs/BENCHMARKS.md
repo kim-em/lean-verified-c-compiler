@@ -290,9 +290,9 @@ itself: when the compiler accepts `--time-report=FILE` (probed with
 repetition adds that flag, and the results record each repetition's
 per-pass records (pass name, nanoseconds) and peak RSS under
 `compile_time.<input>.per_pass`, with the median per pass. For other
-compilers `per_pass` is `null`. Until `lean-cc` compiles C, this is
-exercised on the fixture: `--compile-time-only
---compile-input=--fixture=two-unit/a` compiles that one argument instead of
+compilers `per_pass` is `null`. While `sqlite3.c` is outside the first
+slice, this is exercised on a fixture source: `--compile-time-only
+--compile-input=tests/fixtures/two-unit/a.c` compiles that one argument instead of
 `sqlite3.c` (a testing option; such a result is not protocol-grade). An
 input that names a file in the bench cache is verified, before anything is built, against the
 manifest record owning it (the first path component below
@@ -447,8 +447,9 @@ not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
   target-mode run and `compare.py --targets` against the baseline.
 - **Quiet-host baseline.** Re-run the `gcc -O1` baseline on an otherwise
   idle machine, and replace the sample results.
-- **Per-pass compile time on `sqlite3.c`**, once `lean-cc` compiles C
-  (collection from `--time-report` is in place and tested on the fixture).
+- **Per-pass compile time on `sqlite3.c`**, once `sqlite3.c` is inside
+  the slices `lean-cc` compiles (collection from `--time-report` is in
+  place and tested on a fixture source).
 - **CPU isolation.** Pinning uses affinity only; no `isolcpus`, IRQ
   steering or hypervisor-level isolation is configured.
 - **More workloads**, if profiling needs them: further permissively
