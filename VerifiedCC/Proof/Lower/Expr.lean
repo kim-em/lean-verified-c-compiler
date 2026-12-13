@@ -233,7 +233,7 @@ theorem sigOf?_ok {f : FunType} (h : Typed1.funTypeOk f = true) :
     ∃ sig, sigOf? Target.x86_64_linux f = some sig ∧
       ∀ τ, Slice1.QualType.slice? f.ret = some τ → sig.ret = some (sty τ) := by
   simp only [Typed1.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-  obtain ⟨hps, hret⟩ := h
+  obtain ⟨⟨-, hps⟩, hret⟩ := h
   have key : ∀ l : List QualType, (∀ q ∈ l, (Slice1.QualType.slice? q).isSome = true) →
       ∃ ps, l.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some ps := by
     intro l hl

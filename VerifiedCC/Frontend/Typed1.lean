@@ -109,10 +109,14 @@ conversion: the lowering converts both by `convTo`. -/
 def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
-/-- A function type of the slice: its parameters and result slice types
-(or `void`). -/
+/-- A function type of the slice: prototyped (`Slice1.checkFunType`), its
+parameters and result slice types (or `void`). A call's type is
+prototyped, so C's check of an external call against the environment's
+definition gives the call's signature to every declaration
+(`Proof.Common.extSigOK_of_extCallOK`). -/
 def funTypeOk (f : FunType) : Bool :=
-  f.params.all (fun q => (QualType.slice? q).isSome) && ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
+  f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
+    ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
@@ -306,7 +310,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
 /-- **`Typed1`**: the functions the unit defines have distinct symbols,
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
-the typing facts the lowering uses hold for each of them, and every
+the typing facts the lowering uses hold for each of them, every
+declaration the unit uses is prototyped (as `Slice1` checks; the
+lowering's `decls`, `Lower.unit`, are those declarations), and every
 global object has a type of positive size (C17 6.7.6.2p1: an array's
 length is greater than zero, so `int a[0]` is a constraint violation). -/
 def check (p : Program) : Bool :=
@@ -315,7 +321,7 @@ def check (p : Program) : Bool :=
   p.globals.toList.all (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
   p.functions.toList.all fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
-    | none => true
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped
 
 end VerifiedCC.Frontend.Typed1
 

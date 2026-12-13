@@ -229,7 +229,7 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
     rw [h₁, h₂, ← h₃]
     exact hA
   have hdps : ∀ q ∈ d.type.params, (Slice1.QualType.slice? q).isSome := by
-    simp only [Typed1.funTypeOk, Bool.and_eq_true, List.all_eq_true] at hdft; exact hdft.1
+    simp only [Typed1.funTypeOk, Bool.and_eq_true, List.all_eq_true] at hdft; exact hdft.1.2
   have hmp := (params_mapM fty.params d.type.params hfsl hpe).trans
     (params_mapM fty.params fty.params hfsl rfl).symm
   -- The result types.

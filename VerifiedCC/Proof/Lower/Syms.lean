@@ -314,4 +314,56 @@ theorem funDefIn_of_funcIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM 
     unfold C.Linked.funDefIn
     simp only [h1, h3, h4, Option.map_some]
 
+/-! ### The declarations of the lowered units -/
+
+/-- The declarations of a lowered unit are those of `Lower.unit`. -/
+theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) :
+    U.decls = P.functions.toList.filterMap fun f =>
+      if f.body.isNone && (C.usedSyms P).contains f.symbol then
+        (Lower.sigOf? T f.type).map fun sig => ({ name := Lower.refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+      else none := by
+  unfold Lower.unit at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
+
+/-- **Every external declaration of the lowered units is a prototyped C
+declaration of its symbol, of its signature** (the premise of
+`Proof.Common.extSigOK_of_extCallOK`): `Lower.unit` lowers the used
+declarations, which `Typed1` asks to be prototyped. -/
+theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
+    ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
+      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
+        Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig := by
+  intro ds hds d hd hn
+  obtain ⟨U, hU, rfl⟩ := List.mem_map.1 hds
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hU
+  rcases pw_getElem? (forall₂_of_mapM h) i with ⟨-, h2⟩ | ⟨P, U', h1, h2, hl⟩
+  · rw [h2] at hi; cases hi
+  · rw [h2] at hi; cases hi
+    obtain ⟨-, ht, hu⟩ := lower_ok hl
+    rw [unit_decls hu] at hd
+    simp only [List.mem_filterMap] at hd
+    obtain ⟨f, hf, hfd⟩ := hd
+    by_cases hc : (f.body.isNone && (C.usedSyms P).contains f.symbol) = true
+    · simp only [hc, ite_true] at hfd
+      obtain ⟨sig, hsig, rfl⟩ := Option.map_eq_some_iff.1 hfd
+      simp only [Lower.refOf, SymRef.mk.injEq] at hn
+      obtain ⟨rfl, hlk⟩ := hn
+      have hlk' : f.linkage = .external := by revert hlk; cases f.linkage <;> decide
+      simp only [Bool.and_eq_true] at hc
+      simp only [Frontend.Typed1, Frontend.Typed1.check, Bool.and_eq_true, List.all_eq_true] at ht
+      have hp := ht.2 f hf
+      have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
+      rw [hb, hc.2] at hp
+      refine ⟨(i, f), ?_, by simpa using hp, hsig⟩
+      simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
+      refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
+      simp [C.symOf, hlk']
+    · simp only [hc, Bool.false_eq_true, ite_false] at hfd
+      simp at hfd
+
 end VerifiedCC.Proof.Lower

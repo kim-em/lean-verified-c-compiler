@@ -608,4 +608,42 @@ theorem typed1_global_size :
 #guard (typedAfter "int a[0]; int f(void) { return 0; }" id).getD false = false
 #guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true
 
+/-! Integration J: a used declaration, and a call's type, are prototyped
+(`Typed1.check`, `Typed1.funTypeOk`), for `Proof.Lower.decls_proto` and
+`Proof.Common.extSigOK_of_extCallOK`. The frontend's units are
+prototyped; dropping the prototype by hand makes them not `Typed1`. -/
+
+def unproto : Ast.FunType → Ast.FunType
+  | .mk r ps v _ => .mk r ps v false
+
+def unprotoDecls (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun f => if f.body.isNone then { f with type := unproto f.type } else f }
+
+def unprotoCallE : Ast.Expr → Ast.Expr
+  | .mk (.call fn args fty) ty c l => .mk (.call fn args (unproto fty)) ty c l
+  | e => e
+
+/-- `declsProg` with the declaration `name` unprototyped (`int name();`). -/
+def declsUnproto (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := unproto f.type } else f }
+
+theorem typed1_decl_proto :
+    (Frontend.Typed1.check declsProg, Frontend.Typed1.check (declsUnproto "used"),
+      Frontend.Typed1.check (declsUnproto "unused")) = (true, false, true) := by
+  decide +kernel
+
+theorem typed1_funType_proto :
+    (Frontend.Typed1.funTypeOk (.mk intTy [] false true), Frontend.Typed1.funTypeOk (.mk intTy [] false false)) =
+      (true, false) := by
+  decide
+
+-- From the frontend: a used declaration without a prototype is not
+-- `Typed1`; an unused one is.
+#guard typedAfter "int g(int); int f(void) { return g(1); }" id = some true
+#guard typedAfter "int g(int); int f(void) { return g(1); }" unprotoDecls = some false
+#guard typedAfter "int g(int); int f(void) { return 1; }" unprotoDecls = some true
+-- A call through a type without a prototype is not `Typed1`.
+#guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
+
 end VerifiedCC.IR.Lc.LowerTests

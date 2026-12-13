@@ -3200,6 +3200,23 @@ MUTATIONS += [
          test=(LC_TESTS, "lc_init_not_slot")),
 ]
 
+# --- Milestone 3, integration J: used declarations and call types are prototyped (Typed1) ---
+MUTATIONS += [
+    dict(id="typed1-decl-proto",
+         what="Typed1.check: a used declaration need not be prototyped (the lowered declaration of an int g(); "
+              "has no arguments, whatever the call's signature: Lc's ExtSigOK does not follow from C's check)",
+         file=TYPED1,
+         hunks=[("    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped", "    | none => true")],
+         test=(LOWER_TESTS, "typed1_decl_proto")),
+    dict(id="typed1-funtype-proto",
+         what="Typed1.funTypeOk: a function type need not be prototyped",
+         file=TYPED1,
+         hunks=[("  f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&",
+                 "  true && f.params.all (fun q => (QualType.slice? q).isSome) &&")],
+         test=(LOWER_TESTS, "typed1_funType_proto")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

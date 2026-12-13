@@ -1611,3 +1611,18 @@ plain store (`FAct.instr`), sound only in the stack.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `lc-init-slot` | IR/Instr/Sem | InstrStep.init: any object, not only a current slot instance, may be initialised | IR/Lc/SemTests `lc_init_not_slot` | |
+
+## Milestone 3, integration J: prototyped declarations and calls
+
+`Lc.CallStep.external` checks a call's signature against every
+declaration of the callee in the units (`Lc.ExtSigOK`, lane E6). C's
+check of the call (`C.ExtCallOK`) implies it for prototyped types only
+(`Proof.Common.extSigOK_of_extCallOK`), so `Typed1` asks every function
+type of the slice to be prototyped (`funTypeOk`, also a call's type) and
+every declaration the unit uses (`check`), as `Slice1.checkFunType` does;
+`Proof.Lower.decls_proto` gives the lowered declarations' premise.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-decl-proto` | Frontend/Typed1 | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed1_decl_proto` | Proof/Lower/Syms |
+| `typed1-funtype-proto` | Frontend/Typed1 | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed1_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
