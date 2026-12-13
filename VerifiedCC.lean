@@ -92,3 +92,4 @@ import VerifiedCC.Proof.Select.Main
 import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Proof.Emit.Home
 import VerifiedCC.Proof.Emit.SeqMov
+import VerifiedCC.Proof.Emit.SeqAlu
