@@ -13,9 +13,9 @@ semantics, so it needs to know what code each construct lowers to.
 (`rvalue X e`) from fresh temporary `n` emits `code` and returns `r`,
 with `n'` the next fresh temporary; `LowL` is the same for designators
 (`lvalue`), `LowArgs` for argument lists. The constructors follow
-`rvalueNode` and `lvalueNode` case by case. The inversion theorem,
-that every successful lowering is described by them, is still to be
-proved.
+`rvalueNode` and `lvalueNode` case by case; `CodeInv.lean` proves that
+every successful lowering is described by them (`rvalue_inv`,
+`lvalue_inv`, `list_inv`).
 
 Owner: lane A (`Lower.correct`).
 -/

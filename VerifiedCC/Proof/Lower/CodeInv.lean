@@ -507,4 +507,295 @@ theorem inv_ptrCompound {lv i sz sb ty c l} (ihl : LInv X lv) (ihi : RInv X i) :
   rw [hn₇]; rw [hn₅, hn₄] at hx
   exact .ptrCompound hll hli hal hx
 
+theorem inv_incDec {pre inc lv k ct ty c l} (ihl : LInv X lv) :
+    RInv X (.mk (.incDec pre inc lv k ct) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₁
+  obtain ⟨htl, rfl⟩ := run_styOf h₃
+  obtain ⟨tc', s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨htc, rfl⟩ := run_styOf h₄
+  obtain ⟨al, s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₅
+  obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
+  obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+  obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
+  obtain ⟨w, sg, e, wc, sc, hy, rfl, rfl, hn₈, hem₈⟩ := run_convFresh h₈
+  cases hy
+  obtain ⟨u', s₉, h₉, k₉⟩ := run_bind k₈
+  obtain ⟨hkr, rfl⟩ := run_checkKind h₉
+  obtain ⟨⟨w₁, sg₁, ey⟩, s₁₀, h₁₀, k₁₀⟩ := run_bind k₉
+  obtain ⟨hy', rfl⟩ := run_asInt h₁₀
+  simp only [Sigma.mk.injEq, Sty.int.injEq] at hy'
+  obtain ⟨⟨rfl, rfl⟩, hh⟩ := hy'
+  cases hh
+  obtain ⟨z, s₁₁, h₁₁, k₁₁⟩ := run_bind k₁₀
+  obtain ⟨rfl, hn₁₁, hem₁₁⟩ := run_setFresh h₁₁
+  obtain ⟨z', s₁₂, h₁₂, k₁₂⟩ := run_bind k₁₁
+  obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₂, hem₁₂⟩ := run_convFresh h₁₂
+  cases hz; cases ht₃
+  obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₁₂
+  obtain ⟨hn₁₃, ho₁₃⟩ := run_emitI h₁₃
+  obtain ⟨rfl, rfl⟩ := run_pure k₁₃
+  refine ⟨_, (((((heml.trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans hem₁₁).trans
+    hem₁₂).trans (Em.push ho₁₃)), ?_⟩
+  have := LowR.incDec (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr
+  simpa only [hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
+    Nat.add_assoc, Nat.reduceAdd] using this
+
+theorem inv_ptrIncDec {pre inc lv sz ty c l} (ihl : LInv X lv) :
+    RInv X (.mk (.ptrIncDec pre inc lv sz) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨al, s₃, h₃, k₃⟩ := run_bind k₁
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₃
+  obtain ⟨q, s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+  obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+  obtain ⟨q', s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
+  obtain ⟨u', s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+  obtain ⟨u'', s₈, h₈, k₈⟩ := run_bind k₇
+  obtain ⟨hn₈, ho₈⟩ := run_emitI h₈
+  obtain ⟨rfl, rfl⟩ := run_pure k₈
+  refine ⟨_, (heml.trans (Em.push (by rw [ho₅, ho₄]))).trans
+    ((Em.push (by rw [ho₇, ho₆])).trans (Em.push ho₈)), ?_⟩
+  have := LowR.ptrIncDec (pre := pre) (inc := inc) (sz := sz) (ty := ty) (c := c) (l := l) hll hal
+  have e : (if pre then (⟨s₃.next + 1⟩ : Temp .ptr) else ⟨s₃.next⟩) = if pre then ⟨s₅.next⟩ else ⟨s₃.next⟩ := by
+    rw [hn₅, hn₄]
+  rw [e] at this
+  simpa only [hn₈, hn₇, hn₆, hn₅, hn₄, List.append_assoc, List.cons_append, List.nil_append,
+    Nat.add_assoc, Nat.reduceAdd] using this
+
+theorem rvalueArgs_eq (X : ECtx) (args : Array Ast.Expr) : rvalueArgs X args = rvalueList X args.toList := by
+  cases args; rfl
+
+theorem directOf_some {fn : Ast.Expr} {f : String} (h : directOf fn = some f) :
+    ∃ ty₁ c₁ l₁ ty₂ c₂ l₂, fn = .mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁)) ty₂ c₂ l₂ := by
+  unfold directOf at h; split at h
+  · cases h; exact ⟨_, _, _, _, _, _, rfl⟩
+  · cases h
+
+theorem inv_call {fn args fty ty c l} (ihf : RInv X fn) (iha : AInv X args.toList) :
+    RInv X (.mk (.call fn args fty) ty c l) := by
+  intro s r s' h
+  rw [rvalue] at h
+  cases hd : directOf fn with
+  | some f =>
+    obtain ⟨ty₁, c₁, l₁, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
+    rw [rvalueNode.eq_30] at h
+    obtain ⟨rf, s₀, h₀, k₀⟩ := run_bind h
+    obtain ⟨ln, hln, rfl, e₀⟩ := run_symRef h₀
+    obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
+    obtain ⟨rfl, e₁⟩ := run_pure h₁
+    have hemc : Em s s₁ [] := Em.refl (by rw [e₁, e₀])
+    have hlc : CalleeR X (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁)) ty₂ c₂ l₂) s.next []
+        (.direct (refOf f ln)) s₁.next := by rw [e₁, e₀]; exact .direct hd hln
+    obtain ⟨vs, s₂, h₂, k₂⟩ := run_bind k₁
+    rw [rvalueArgs_eq] at h₂
+    obtain ⟨ca, hema, hla⟩ := iha _ _ _ h₂
+    obtain ⟨sig, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨hsig, rfl⟩ := run_sigOf h₃
+    split at k₃
+    · rename_i hret
+      obtain ⟨u, s₄, h₄, k₄⟩ := run_bind k₃
+      obtain ⟨hn₄, ho₄⟩ := run_emitI h₄
+      obtain ⟨rfl, rfl⟩ := run_pure k₄
+      refine ⟨_, (hemc.trans hema).trans (Em.push ho₄), ?_⟩
+      rw [hn₄]; exact .callVoid hlc hla hsig hret
+    · rename_i t hret
+      obtain ⟨x, s₄, h₄, k₄⟩ := run_bind k₃
+      obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+      obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
+      obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+      obtain ⟨rfl, rfl⟩ := run_pure k₅
+      refine ⟨_, (hemc.trans hema).trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
+      rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
+
+  | none =>
+    rw [rvalueNode.eq_31] at h
+    · obtain ⟨cc, p, s₀, hemc₀, hlp, k₀⟩ := bindRP ihf h
+      obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
+      obtain ⟨rfl, e₁⟩ := run_pure h₁
+      have hemc : Em s s₁ cc := by rw [e₁]; exact hemc₀
+      have hlc : CalleeR X fn s.next cc (.indirect p) s₁.next := by rw [e₁]; exact .indirect hd hlp
+      obtain ⟨vs, s₂, h₂, k₂⟩ := run_bind k₁
+      rw [rvalueArgs_eq] at h₂
+      obtain ⟨ca, hema, hla⟩ := iha _ _ _ h₂
+      obtain ⟨sig, s₃, h₃, k₃⟩ := run_bind k₂
+      obtain ⟨hsig, rfl⟩ := run_sigOf h₃
+      split at k₃
+      · rename_i hret
+        obtain ⟨u, s₄, h₄, k₄⟩ := run_bind k₃
+        obtain ⟨hn₄, ho₄⟩ := run_emitI h₄
+        obtain ⟨rfl, rfl⟩ := run_pure k₄
+        refine ⟨_, (hemc.trans hema).trans (Em.push ho₄), ?_⟩
+        rw [hn₄]; exact .callVoid hlc hla hsig hret
+      · rename_i t hret
+        obtain ⟨x, s₄, h₄, k₄⟩ := run_bind k₃
+        obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+        obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
+        obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+        obtain ⟨rfl, rfl⟩ := run_pure k₅
+        refine ⟨_, (hemc.trans hema).trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
+        rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
+
+    · intro f _ _ _ _ _ _ he; subst he; cases hd
+
+theorem linv_local {x ty c l} : LInv X (.mk (.var (.local x)) ty c l) := by
+  intro s a s' h
+  rw [lvalue, lvalueNode] at h
+  split at h
+  · obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .local (by assumption)⟩
+  · exact (run_fail h).elim
+
+theorem linv_global {g ty c l} : LInv X (.mk (.var (.global g)) ty c l) := by
+  intro s a s' h
+  rw [lvalue, lvalueNode] at h
+  obtain ⟨rf, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨ln, hln, rfl, rfl⟩ := run_symRef h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨[], Em.refl rfl, .global hln⟩
+
+theorem linv_deref {e ty c l} (ih : RInv X e) : LInv X (.mk (.deref e) ty c l) := by
+  intro s a s' h
+  rw [lvalue, lvalueNode] at h
+  obtain ⟨code, v, s₁, hem, hl, k₁⟩ := bindRV ih h
+  obtain ⟨hv, rfl⟩ := run_asTy k₁
+  subst hv
+  exact ⟨code, hem, .deref hl⟩
+
+theorem linv_other {n ty c l} (h₁ : ∀ x, n ≠ .var (.local x)) (h₂ : ∀ g, n ≠ .var (.global g))
+    (h₃ : ∀ e, n ≠ .deref e) : LInv X (.mk n ty c l) := by
+  intro s a s' h
+  rw [lvalue, lvalueNode.eq_4 X n h₁ h₂ h₃] at h
+  exact (run_fail h).elim
+
+theorem ainv_nil : AInv X [] := by
+  intro s vs s' h
+  rw [rvalueList] at h
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  exact ⟨[], Em.refl rfl, .nil⟩
+
+theorem ainv_cons {e es} (ih : RInv X e) (ihs : AInv X es) : AInv X (e :: es) := by
+  intro s vs s' h
+  rw [rvalueList] at h
+  obtain ⟨c₁, v, s₁, hem, hl, k₁⟩ := bindRV ih h
+  obtain ⟨vs', s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨c₂, hem₂, hl₂⟩ := ihs _ _ _ h₂
+  obtain ⟨rfl, rfl⟩ := run_pure k₂
+  exact ⟨_, hem.trans hem₂, .cons hl hl₂⟩
+
+theorem inv_fail {n ty c l} (h : ∀ s, ∀ p : Option AExpr × LState, (rvalueNode X ty n).run s = .ok p → False) :
+    RInv X (.mk n ty c l) := by
+  intro s r s' h'
+  rw [rvalue] at h'
+  exact (h s _ h').elim
+
+/-! ### The induction over expressions -/
+
+mutual
+/-- **Expressions**: every successful lowering of an expression as a
+value is described by `LowR`. -/
+theorem rvalue_inv : ∀ e : Ast.Expr, RInv X e
+  | .mk n ty c l => node_inv ty c l n
+
+theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode), RInv X (.mk n ty c l)
+  | _, _, _, .intConst _ => inv_intConst
+  | _, _, _, .conv .lvalue e => inv_load (lvalue_inv e)
+  | _, _, _, .conv .arrayDecay e => inv_arrayDecay (lvalue_inv e)
+  | _, _, _, .conv .functionDecay e => inv_funDecay (lvalue_inv e)
+  | _, _, _, .conv .toVoid e => inv_toVoid (rvalue_inv e)
+  | _, _, _, .conv .nullToPointer e => inv_nullPtr (rvalue_inv e)
+  | _, _, _, .conv .pointerToPointer e => inv_ptrPtr (rvalue_inv e)
+  | _, _, _, .conv .pointerToInt e => inv_ptrToInt (rvalue_inv e)
+  | _, _, _, .conv .intToPointer e => inv_intToPtr (rvalue_inv e)
+  | _, _, _, .conv .intPromotion e => inv_conv (rvalue_inv e) (by simp)
+  | _, _, _, .conv .usualArith e => inv_conv (rvalue_inv e) (by simp)
+  | _, _, _, .conv .defaultArgPromotion e => inv_conv (rvalue_inv e) (by simp)
+  | _, _, _, .conv .assign e => inv_conv (rvalue_inv e) (by simp)
+  | _, _, _, .conv .cast e => inv_conv (rvalue_inv e) (by simp)
+  | _, _, _, .conv .toBool _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .unary _ _ e => inv_unary (rvalue_inv e)
+  | _, _, _, .logNot e => inv_logNot (rvalue_inv e)
+  | _, _, _, .arith _ _ a b => inv_arith (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .cmp _ .pointer a b => inv_cmpPtr (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .cmp _ (.signed _) a b => inv_cmpInt nofun (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .cmp _ (.unsigned _) a b => inv_cmpInt nofun (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .cmp _ .float a b => inv_cmpInt nofun (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .cmp _ .double a b => inv_cmpInt nofun (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .ptrAdd p i _ _ => inv_ptrAdd (rvalue_inv p) (rvalue_inv i)
+  | _, _, _, .ptrDiff a b _ => inv_ptrDiff (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .logAnd a b => inv_logAnd (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .logOr a b => inv_logOr (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .cond cnd a b => inv_cond (rvalue_inv cnd) (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .comma a b => inv_comma (rvalue_inv a) (rvalue_inv b)
+  | _, _, _, .addrOf e => inv_addrOf (lvalue_inv e)
+  | _, _, _, .assign lv rv => inv_assign (lvalue_inv lv) (rvalue_inv rv)
+  | _, _, _, .compoundAssign _ _ lv rv _ _ _ => inv_compound (lvalue_inv lv) (rvalue_inv rv)
+  | _, _, _, .ptrCompoundAssign lv i _ _ => inv_ptrCompound (lvalue_inv lv) (rvalue_inv i)
+  | _, _, _, .incDec _ _ lv _ _ => inv_incDec (lvalue_inv lv)
+  | _, _, _, .ptrIncDec _ _ lv _ => inv_ptrIncDec (lvalue_inv lv)
+  | _, _, _, .call fn args _ => inv_call (rvalue_inv fn) (args_inv args)
+  | _, _, _, .var _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .deref _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .floatConst _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .stringLit _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .member _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .bitField _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .builtin _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vaArg _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .compoundLit _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .stmtExpr _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+
+/-- **Designators**: every successful lowering of a designator is
+described by `LowL`. -/
+theorem lvalue_inv : ∀ e : Ast.Expr, LInv X e
+  | .mk (.var (.local _)) _ _ _ => linv_local
+  | .mk (.var (.global _)) _ _ _ => linv_global
+  | .mk (.deref e) _ _ _ => linv_deref (rvalue_inv e)
+  | .mk (.intConst _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.floatConst _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.stringLit _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.conv _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.unary _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.logNot _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.arith _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.cmp _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.ptrAdd _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.ptrDiff _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.logAnd _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.logOr _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.cond _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.comma _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.addrOf _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.member _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.bitField _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.assign _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.compoundAssign _ _ _ _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.ptrCompoundAssign _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.incDec _ _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.ptrIncDec _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.call _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.builtin _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.vaArg _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.compoundLit _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+  | .mk (.stmtExpr _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+
+theorem args_inv : ∀ args : Array Ast.Expr, AInv X args.toList
+  | ⟨es⟩ => list_inv es
+
+/-- **Arguments**: every successful lowering of an argument list is
+described by `LowArgs`. -/
+theorem list_inv : ∀ es : List Ast.Expr, AInv X es
+  | [] => ainv_nil
+  | e :: es => ainv_cons (rvalue_inv e) (list_inv es)
+end
+
 end VerifiedCC.Proof.Lower

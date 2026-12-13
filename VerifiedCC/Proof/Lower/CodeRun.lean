@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.Code
 
 What a successful run of each primitive of the lowering monad (`fresh`,
 `emit`, `sub`, the type lookups, `condOf`, `setFresh`, ...) did to the
-state, for the inversion theorems of `Code/Inv` (`CodeInv.lean`).
+state, for the inversion theorems of `CodeInv.lean`.
 
 Owner: lane A (`Lower.correct`).
 -/

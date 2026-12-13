@@ -95,6 +95,8 @@ import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.Lower.CodeRun
+import VerifiedCC.Proof.Lower.CodeInv
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
