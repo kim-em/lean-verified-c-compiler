@@ -271,8 +271,16 @@ the target of its simulation).
   with slot `s` at `B - off s`, the rest of the frame reserved, values
   64-bit patterns, pointer operations as integer operations, `alloc` and
   `free` without effect on bytes, the environment's accesses checked
-  against the reserved regions (the spike's `EnvBadAccess`, `EnvMem`,
-  `envTop`, `StackReserved`). The flat semantics has no `EnvSpec`: the
+  against the reserved regions (the spike's `EnvBadAccess`,
+  `envTop`, `StackReserved`). While it has control the environment may
+  change the free stack below its stack pointer and the bytes private to
+  it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
+  canonical bytes outside the stack and the 16 bytes below it, outside
+  every symbol's extent and outside the environment's live allocations,
+  which every state records, `FAct.heap` and the heap of a wait state,
+  `Flat.heapAfter`); its output and input do not touch memory. A `ret
+  none` of a non-`void` function returns any bits of the type (the
+  source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment is unconstrained there, as on the machine; contract
   violations are `envBad` on the block side only, which `Improves`
   permits.
@@ -323,7 +331,8 @@ the target of its simulation).
   check is then this exhaustiveness.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events and environment rules.
+  holding 64-bit values, the same events and environment rules
+  (including the private bytes and the record of live allocations).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
@@ -706,3 +715,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   then `Lower.correct` cannot be proved for these steps.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`.
+* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
+  temporary of an activation at zero (`FTemps.zero`), so the selected
+  entry block zeroes the registers of all the function's temporaries,
+  which costs code size and time on every call. A later pass should make
+  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
+  (any value, or indeterminate on the block side), which the lowering
+  justifies because it always writes a temporary before it reads it; then
+  `Select` can drop the entry zeroing and `Select.correct` relates only
+  temporaries written so far.
