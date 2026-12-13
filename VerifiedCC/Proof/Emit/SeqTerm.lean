@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Place
+import VerifiedCC.Proof.Emit.FrameFacts
 import VerifiedCC.Backend.X64.Mx.Sem
 
 /-!
@@ -649,5 +650,85 @@ theorem seq_edgeMoves {Q : MachineData → Prop} {pc : Int64} {s : MachineData} 
   · rw [hdr r h1 h2 h3, hk1 r (by simp [h1, h2])]
   · rw [hdb a ha', hb1 a (by simpa using ha)]
   · refine hdo v y hv' hne (HomeVal.keepAbove hk1 hv' (fun a ha => hb1 a (.inr (by simpa using ha))) hle hvy)
+
+/-! ### The side conditions from the frame and a valid assignment -/
+
+/-- The edges a terminator takes. -/
+def Mx.Term.edges : Mx.Term → List Mx.Edge
+  | .jmp e => [e]
+  | .br _ _ _ _ t f => [t, f]
+  | .ret _ => []
+
+theorem edgeCount_fold : ∀ (bs : List (IR.Label × Mx.Block)) (n : Nat),
+    n ≤ bs.foldl (fun n (_, b) => match b.term with
+      | .jmp e => max n e.args.length
+      | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
+      | .ret _ => n) n ∧
+    ∀ p ∈ bs, ∀ e ∈ p.2.term.edges, e.args.length ≤ bs.foldl (fun n (_, b) => match b.term with
+      | .jmp e => max n e.args.length
+      | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
+      | .ret _ => n) n
+  | [], n => ⟨Nat.le_refl _, by simp⟩
+  | (l, b) :: bs, n => by
+    simp only [List.foldl_cons]
+    generalize hm : (match b.term with
+      | .jmp e => max n e.args.length
+      | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
+      | .ret _ => n) = m
+    obtain ⟨ih1, ih2⟩ := edgeCount_fold bs m
+    have hnm : n ≤ m := by
+      rw [← hm]; split <;> omega
+    refine ⟨Nat.le_trans hnm ih1, fun p hp e he => ?_⟩
+    rcases List.mem_cons.mp hp with rfl | hp
+    · refine Nat.le_trans ?_ ih1
+      rw [← hm]
+      have he' : e ∈ b.term.edges := he
+      cases ht : b.term with
+      | jmp e' =>
+        rw [ht] at he'; change e ∈ [e'] at he'; rw [List.mem_singleton] at he'; subst he'
+        simp only [ht]; omega
+      | br w cc x y t f' =>
+        rw [ht] at he'; change e ∈ [t, f'] at he'
+        simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at he'
+        simp only [ht]; rcases he' with rfl | rfl <;> omega
+      | ret v => rw [ht] at he'; change e ∈ [] at he'; cases he'
+    · exact ih2 p hp e he
+
+/-- An edge of a block of `f` passes at most `edgeCount f` arguments. -/
+theorem edge_le_edgeCount {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : (l, b) ∈ f.blocks)
+    {e : Mx.Edge} (he : e ∈ b.term.edges) : e.args.length ≤ edgeCount f :=
+  (edgeCount_fold f.blocks 0).2 _ hb e he
+
+/-- Under the allocator invariant, every virtual register of `f` has its
+home above the edge buffer of `f`'s frame. -/
+theorem homeAbove_of_safe {c : FCtx} {f : Mx.Func} (hfr : c.fr = Frame.ofFunc f c.a)
+    (hs : HomesSafe c.a f.vregs) {v : Mx.VReg} (hv : v ∈ f.vregs) : HomeAbove c v := by
+  refine ⟨fun S hS => ?_, fun k hk => ?_⟩
+  · have := hs v hv S hS
+    simp only [scratch, List.mem_cons, List.not_mem_nil, or_false, not_or] at this
+    exact ⟨this.1, this.2.2.2.2.1, this.2.2.2.2.2⟩
+  · have hk' := spill_lt hv hk
+    rw [hfr, (ofFunc_layout f c.a).edgeBase]
+    omega
+
+/-- Distinct virtual registers of `f` have distinct homes under a valid
+assignment. -/
+theorem locs_nodup {a : Assignment} {f : Mx.Func} (hval : a.Valid f) :
+    ∀ (l : List (Mx.VReg × Mx.VReg)), (l.map (·.1)).Nodup → (∀ q ∈ l, q.1 ∈ f.vregs) →
+      (l.map fun q => a.loc q.1).Nodup
+  | [], _, _ => List.nodup_nil
+  | q :: l, hn, hin => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at hn ⊢
+    refine ⟨fun r hr e => hn.1 r hr (hval.inj _ (hin r (by simp [hr])) _ (hin q (by simp)) e),
+      locs_nodup hval l hn.2 fun r hr => hin r (by simp [hr])⟩
+
+/-- The edge buffer holds an edge of `f` (its frame is `Frame.ofFunc`). -/
+theorem edge_fits {c : FCtx} {f : Mx.Func} (hfr : c.fr = Frame.ofFunc f c.a) {l : IR.Label} {b : Mx.Block}
+    (hb : (l, b) ∈ f.blocks) {e : Mx.Edge} (he : e ∈ b.term.edges) (ps : List Mx.VReg) :
+    c.fr.edgeBase + 8 * (ps.zip e.args).length ≤ c.fr.size := by
+  have h1 := edge_le_edgeCount hb he
+  have h2 := (ofFunc_layout f c.a).edgeEnd
+  have h3 : (ps.zip e.args).length ≤ e.args.length := by simp; omega
+  rw [hfr]; omega
 
 end VerifiedCC.Proof.Emit
