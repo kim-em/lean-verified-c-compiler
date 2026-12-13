@@ -34,7 +34,7 @@ theorem isVoidTy_ty {q : QualType} (h : Slice1.isVoidTy q = true) : q.ty = .void
 
 /-- A `void` call has no result: the lowered signature of a function type
 with a `void` result has none. -/
-theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) (hv : f.ret.ty = .void) :
+theorem sigOf?_voidTy {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) (hv : f.ret.ty = .void) :
     sig.ret = none := by
   unfold sigOf? at h
   cases hm : f.params.mapM (fun q => styOf? T q.ty) with
@@ -71,7 +71,7 @@ theorem lowR_void {X : ECtx} {Y : Typed1.Ctx} :
       rcases hf₁.2 with h | h
       · rw [hf₂.1] at h; cases h
       · exact isVoidTy_ty h
-    rw [sigOf?_void hs hfv] at hr; cases hr
+    rw [sigOf?_voidTy hs hfv] at hr; cases hr
   | _, _, _, _, _, .convInt hk .., ht, hv | _, _, _, _, _, .convPtr hk .., ht, hv => by
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv

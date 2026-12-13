@@ -16,8 +16,8 @@ a value of the instruction's result, the memory unchanged, or goes
 wrong), or, when the instruction has no step, that C goes wrong
 (`Wrongs`).
 
-Done: integer conversions (`node_convInt`, `node_convInt_stuck`) and
-integer arithmetic (`node_arith`, `node_arith_stuck`). The remaining
+Done: integer conversions (`step_convInt`, `step_convInt_stuck`) and
+integer arithmetic (`step_arith`, `step_arith_stuck`). The remaining
 nodes, and the induction over `MR` that finds the instruction's node and
 rebuilds the match around it (lifting through `IsCtx`), are not yet
 here.
@@ -49,7 +49,7 @@ theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ �
 
 /-- **An integer conversion**: the lowered `set` of `conv v` is C's
 `Conv.int`. -/
-theorem node_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
     (hn : C.NodeInSlice L.target (.conv ck e) ty) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
@@ -76,7 +76,7 @@ theorem node_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
 
 /-- An integer conversion with no lowered step: the operand is no
 integer, and C's conversion has no rule either. -/
-theorem node_convInt_stuck {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt_stuck {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} (hck : IntConv ck)
     (hn : C.NodeInSlice L.target (.conv ck e) ty) (hty : ty.ty = .int k₂)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
@@ -128,7 +128,7 @@ theorem inSlice2 {n ty} {x y : C.RExpr} (hx : x.done.isSome) (hy : y.done.isSome
 
 /-- **Integer arithmetic**: the lowered `set` of the operator is C's
 `Red.arith`, unless the operands' accesses conflict (undefined). -/
-theorem node_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
+theorem step_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
     {va vb r : AExpr} {n₂ : Nat} {m' : C.Mem} (hn : C.NodeInSlice L.target (.arith op ak x y) ty)
     (hka : KindR ak va.1) (har : ArithR op va vb r)
     (ha : CU L a G ρ ka m (some va)) (hb : CU L a G ρ kb m (some vb)) (hra : ReadsBelow n₂ va.2)
@@ -155,7 +155,7 @@ theorem node_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualTy
       rw [h₂]; exact fun _ h => by cases h
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
-theorem node_arith_stuck {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
+theorem step_arith_stuck {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
     {va vb r : AExpr} {n₂ : Nat} (hn : C.NodeInSlice L.target (.arith op ak x y) ty)
     (hka : KindR ak va.1) (har : ArithR op va vb r)
     (ha : CU L a G ρ ka m (some va)) (hb : CU L a G ρ kb m (some vb))
