@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Placement
 import VerifiedCC.Proof.Emit.SeqTerm
+import VerifiedCC.Proof.Emit.SeqDiv
 
 /-!
 # The `instr` obligation of `EmitSim`
@@ -764,5 +765,212 @@ theorem Inv.homeVal {E : ECtx} {d : MachineData} {a : Mx.Act} {stk : List Mx.Fra
     {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m)
     {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeVal (fctx a) d v (a.regs v) := by
   rw [homeVal_iff, hv.rsp]; exact hv.homes v hvv
+
+
+/-! ## Division -/
+
+
+theorem zext_eq_setWidth (w : Bits) (x : BitVec 64) : Val.zext w x = (Mx.low w x).setWidth 64 := by
+  simp [Val.zext, Mx.low, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth]
+
+theorem quot_mx (sg : Bool) (w : Bits) (old a b : BitVec 64)
+    (hov : sg = true → ¬(Mx.low w a = BitVec.intMin w.n ∧ Mx.low w b = BitVec.allOnes w.n)) :
+    Val.quotW sg w a b =
+      writeW w old (if sg then (Mx.low w a).sdiv (Mx.low w b) else (Mx.low w a).udiv (Mx.low w b)) := by
+  cases sg
+  · simp only [Val.quotW, Bool.false_eq_true, ite_false, writeW, zext_eq_setWidth]
+    congr 1
+    have hA := (Mx.low w a).isLt
+    have h64 : 2 ^ w.n ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (Bits.n_le w)
+    have hq : (Mx.low w a).toNat / (Mx.low w b).toNat < 2 ^ w.n := Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hA
+    apply BitVec.eq_of_toNat_eq
+    have hB' := (Mx.low w b).isLt
+    generalize Mx.low w a = A at *
+    generalize Mx.low w b = B at *
+    have e1 : (A.setWidth 64).toNat = A.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    have e2 : (B.setWidth 64).toNat = B.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    rw [e1, e2, show A.udiv B = A / B from rfl, BitVec.toNat_udiv]
+    simp only [Mx.low, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (show A.toNat / B.toNat < 2 ^ 64 by omega), Nat.mod_eq_of_lt hq]
+  · simp only [Val.quotW, ite_true, writeW, zext_eq_setWidth]
+    congr 1
+    rw [sext_toInt, sext_toInt]
+    have hne : Mx.low w a ≠ BitVec.intMin w.n ∨ Mx.low w b ≠ -1#w.n := by
+      rw [BitVec.neg_one_eq_allOnes]
+      by_cases h1 : Mx.low w a = BitVec.intMin w.n
+      · exact .inr fun h2 => hov rfl ⟨h1, h2⟩
+      · exact .inl h1
+    have := BitVec.toInt_sdiv_of_ne_or_ne _ _ hne
+    simp only [Mx.low, BitVec.truncate_eq_setWidth] at this ⊢
+    rw [← this, setWidth_ofInt (Bits.n_le w), BitVec.ofInt_toInt]
+
+theorem rem_mx (sg : Bool) (w : Bits) (old a b : BitVec 64) :
+    Val.remW sg w a b =
+      writeW w old (if sg then (Mx.low w a).srem (Mx.low w b) else (Mx.low w a).umod (Mx.low w b)) := by
+  cases sg
+  · simp only [Val.remW, Bool.false_eq_true, ite_false, writeW, zext_eq_setWidth]
+    congr 1
+    have hB := (Mx.low w a).isLt
+    have h64 : 2 ^ w.n ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (Bits.n_le w)
+    have hq : (Mx.low w a).toNat % (Mx.low w b).toNat < 2 ^ w.n := Nat.lt_of_le_of_lt (Nat.mod_le _ _) hB
+    apply BitVec.eq_of_toNat_eq
+    have hB' := (Mx.low w b).isLt
+    generalize Mx.low w a = A at *
+    generalize Mx.low w b = B at *
+    have e1 : (A.setWidth 64).toNat = A.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    have e2 : (B.setWidth 64).toNat = B.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    rw [e1, e2, show A.umod B = A % B from rfl, BitVec.toNat_umod]
+    simp only [Mx.low, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (show A.toNat % B.toNat < 2 ^ 64 by omega), Nat.mod_eq_of_lt hq]
+  · simp only [Val.remW, ite_true, writeW, zext_eq_setWidth]
+    congr 1
+    rw [sext_toInt, sext_toInt]
+    have := BitVec.toInt_srem (Mx.low w a) (Mx.low w b)
+    simp only [Mx.low, BitVec.truncate_eq_setWidth] at this ⊢
+    rw [← this, setWidth_ofInt (Bits.n_le w), BitVec.ofInt_toInt]
+def isInstrB : Directive → Bool
+  | .instr _ => true
+  | _ => false
+theorem AllI.of_all {code : Code} (h : code.all isInstrB = true) : AllI code := by
+  intro d hd
+  have := List.all_eq_true.mp h d hd
+  cases d <;> simp_all [isInstrB]
+theorem allI_divCore (sg : Bool) (w : Bits) : AllI (divCore sg w) :=
+  AllI.of_all (by cases w <;> cases sg <;> rfl)
+
+/-- Set an optional register. -/
+def optSet (ρ : Mx.Regs) : Option Mx.VReg → BitVec 64 → Mx.Regs
+  | some q, X => ρ.set q X
+  | none, _ => ρ
+
+/-- An optional store. -/
+def optStV (c : FCtx) : Option Mx.VReg → Reg64 → Code
+  | some q, R => c.stV q R
+  | none, _ => []
+
+/-- An optional store of `R` to `q`'s home keeps the invariant, with `q`
+set to `R`'s value; only `r11` changes on the way. -/
+theorem seq_optSt {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    (q : Option Mx.VReg) (hq : ∀ q', q = some q' → q' ∈ a.fn.vregs) {R : Reg64} (hR : R ≠ .r11)
+    {X : BitVec 64} (hX : d.regs.get64 R = X) {pc : Int64} {Q : MachineData → Prop}
+    (hS : Spans E.I.base pc (sized (optStV (fctx a) q R)))
+    (hQ : ∀ e, Inv E e { a with regs := optSet a.regs q X } stk ctl h m → RegsKeep d e [.r11] → Q e) :
+    SeqWp E.I.base (fun _ => False) Q pc (sized (optStV (fctx a) q R)) d := by
+  cases q with
+  | none => exact SeqWp.nil (hQ d hv (RegsKeep.refl _ _))
+  | some q =>
+    have hqv := hq q rfl
+    refine seq_stV hS hR (hv.homeWritable hP hin hqv) fun e hst => ?_
+    rw [hX] at hst
+    refine hQ e (hv.stored hin hqv hst) ?_
+    have := hst.2
+    simp only [fctx, spillAll] at this
+    exact this.1
+
+/-- The registers after `div`: the quotient to `q`, then the remainder to
+`r`. -/
+def divRegs (ρ : Mx.Regs) (sg : Bool) (w : Bits) (q r : Option Mx.VReg) (x y : Mx.VReg) : Mx.Regs :=
+  optSet (optSet ρ q (Val.quotW sg w (ρ x) (ρ y))) r (Val.remW sg w (ρ x) (ρ y))
+
+theorem seq_div {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    {sg : Bool} {w : Bits} {q r : Option Mx.VReg} {x y : Mx.VReg}
+    (hvs : ∀ v ∈ (Mx.Instr.div sg w q r x y).vregs, v ∈ a.fn.vregs)
+    (h0 : (a.regs y).truncate w.n ≠ 0)
+    (hov : sg = true → ¬((a.regs x).truncate w.n = BitVec.intMin w.n ∧ (a.regs y).truncate w.n = BitVec.allOnes w.n))
+    {pc : Int64} (hS : Spans E.I.base pc (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)))) :
+    SeqWp E.I.base (fun _ => False)
+      (fun e => Inv E e { a with regs := divRegs a.regs sg w q r x y } stk ctl h m)
+      pc (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y))) d := by
+  have hx : x ∈ a.fn.vregs := hvs x (by simp [Mx.Instr.vregs])
+  have hy : y ∈ a.fn.vregs := hvs y (by simp [Mx.Instr.vregs])
+  have hq : ∀ q', q = some q' → q' ∈ a.fn.vregs := fun q' e => hvs q' (by subst e; simp [Mx.Instr.vregs])
+  have hr : ∀ r', r = some r' → r' ∈ a.fn.vregs := fun r' e => hvs r' (by subst e; simp [Mx.Instr.vregs])
+  let c := ectxOf E a.unit (fidx E a) a.fn
+  let X := Val.quotW sg w (a.regs x) (a.regs y)
+  let Y := Val.remW sg w (a.regs x) (a.regs y)
+  have heq : c.instr (.div sg w q r x y) = c.ldV .rax x ++ c.ldV .rcx y ++ divCore sg w ++
+      optStV (fctx a) q .rax ++ optStV (fctx a) r .rdx := by
+    cases q <;> cases r <;> rfl
+  rw [heq] at hS ⊢
+  refine seq_then (P := fun e => Inv E e { a with regs := optSet a.regs q X } stk ctl h m ∧ e.regs.get64 .rdx = Y)
+    hS (fun hS1 hk => ?_) fun e1 ⟨hv1, hrdx⟩ hSR => seq_optSt hP hv1 hin r hr (by decide) hrdx hSR fun e he _ => he
+  refine seq_then (P := fun e => Inv E e a stk ctl h m ∧ e.regs.get64 .rax = X ∧ e.regs.get64 .rdx = Y)
+    hS1 (fun hS2 hk3 => ?_) fun e ⟨hve, hrax, hrdx⟩ hSQ =>
+      seq_optSt hP hve hin q hq (by decide) hrax hSQ fun e1 he1 hk1 =>
+        hk e1 ⟨he1, by rw [hk1 .rdx (by simp)]; exact hrdx⟩
+  refine seq_then (P := fun e => RegEffect d e [.rax, .rcx] ∧ e.regs.get64 .rax = a.regs x ∧
+      e.regs.get64 .rcx = a.regs y) hS2 (fun hS3 hk2 => ?_) fun e ⟨he, hex, hey⟩ hSd =>
+    SeqWp.mono (fun f ⟨h1, h2, h3⟩ => hk3 f ⟨hv.regEffect
+      (RegEffect.comp he h3 (mem_scratchRegs_of (by simp)) (mem_scratchRegs_of (by simp))), h1, h2⟩)
+      (divCore_ok sg w _ _ e _ hex hey h0 hov hSd)
+  refine seq_then (P := fun e => RegEffect d e [.rax] ∧ e.regs.get64 .rax = a.regs x) hS3
+    (fun hS4 hk4 => seq_ldV' hS4 (by decide) (hv.homeVal hx) fun e h1 h2 => hk4 e ⟨h1, h2⟩)
+    fun e ⟨h1, h2⟩ hS5 => seq_ldV' hS5 (by decide)
+      ((hv.regEffect (h1.widen (mem_scratchRegs_of (by simp)))).homeVal hy) fun f g1 g2 =>
+        hk2 f ⟨RegEffect.comp h1 g1 (by simp) (by simp), by rw [g1.regs .rax (by simp)]; exact h2, g2⟩
+
+theorem ldV_ne_nil (c : FCtx) (R : Reg64) (v : Mx.VReg) : c.ldV R v ≠ [] := by
+  unfold FCtx.ldV; split
+  · simp
+  · unfold ldRsp; split <;> simp
+
+theorem div_code (c : SCtx) (sg : Bool) (w : Bits) (q r : Option Mx.VReg) (x y : Mx.VReg) :
+    c.instr (.div sg w q r x y) = c.ldV .rax x ++ c.ldV .rcx y ++ divCore sg w ++
+      optStV c.toFCtx q .rax ++ optStV c.toFCtx r .rdx := by
+  cases q <;> cases r <;> rfl
+
+theorem allI_optStV (c : FCtx) (q : Option Mx.VReg) (R : Reg64) : AllI (optStV c q R) := by
+  cases q
+  · exact AllI.nil
+  · exact allI_stV _ _ _
+
+/-- **`div` at a body position**: a zero divisor or the signed overflow
+`INT_MIN / -1` makes the source go wrong; otherwise the code stores the
+quotient and the remainder. -/
+theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {sg : Bool} {w : Bits} {q r : Option Mx.VReg} {x y : Mx.VReg} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .div sg w q r x y :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl) :
+    SimAt E (.run s ctl h) (.run a (.div sg w q r x y :: is) term stk m) := by
+  by_cases h0 : Mx.low w (a.regs y) = 0
+  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
+    simp [Mx.exec, h0]
+  by_cases hov : sg = true ∧ Mx.low w (a.regs x) = BitVec.intMin w.n ∧ Mx.low w (a.regs y) = BitVec.allOnes w.n
+  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
+    simp [Mx.exec, h0, hov]
+  have hov' : sg = true → ¬(Mx.low w (a.regs x) = BitVec.intMin w.n ∧ Mx.low w (a.regs y) = BitVec.allOnes w.n) :=
+    fun hs hc => hov ⟨hs, hc⟩
+  have hexec : Mx.exec E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m (.div sg w q r x y) =
+      .ok (divRegs a.regs sg w q r x y, m) := by
+    simp only [Mx.exec, h0, hov, if_false, divRegs, quot_mx sg w 0 _ _ hov', rem_mx sg w 0]
+    cases q <;> cases r <;> rfl
+  have hib : Mx.Instr.div sg w q r x y ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.div sg w q r x y).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hok := hbody.2.2.2.frameOK
+  obtain ⟨un, hu, hmf⟩ := hok.1
+  have hf := fidx_spec hu hmf
+  have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)) := by
+    rw [div_code]
+    exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append
+      (allI_optStV _ _ _)).append (allI_optStV _ _ _)
+  have hne : (ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y) ≠ [] := by
+    rw [div_code, List.append_assoc, List.append_assoc, List.append_assoc]
+    exact List.append_ne_nil_of_left_ne_nil (ldV_ne_nil _ _ _) _
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)))[0]? = some c ∧
+      c.directive = .instr i' := by
+    obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
+    exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+    (seq_div hP (Inv.of_body hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
+  exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch hb hdrop hterm⟩
 
 end VerifiedCC.Proof.Emit
