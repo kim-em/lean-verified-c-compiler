@@ -26,7 +26,7 @@ frontend's, so that the lowering's simulation relates equal memories:
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
   function of the environment is an `extCall` with ABI values
-  (`C.ToAbiList`), sharing what is reachable (`Mem.ExposeClosure`);
+  (`Cfg.ToAbiList`, the C semantics' `C.ToAbiList` at the IR types), sharing what is reachable (`Mem.ExposeClosure`);
 * returns, the environment's responses (`extRet`, `callIn`, `exit`,
   `abort`, the silent step), its memory operations (`Mem.EnvOps`) and the
   contract checks (`EnvSpec`) are the C semantics', and so is what
@@ -77,23 +77,19 @@ structure Act where
   unit : Nat
   fn : Func
   slots : Slots
-  temps : Temps
+  temps : Cfg.Temps
 
 /-- The evaluation context of an activation. -/
-def Act.ctx (us : List Unit) (a : Act) : EvalCtx :=
-  { sym := resolve us a.unit, slot := a.slots, temps := a.temps }
-
-/-- Apply an instruction's assignment. -/
-def Act.assign (a : Act) (r : Assign) : Act := { a with temps := a.temps.assign r }
+def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots }
 
 /-- Store a call's result in its destination, if it has one. -/
 def Act.setDst (a : Act) : Option ATemp → Val → Act
-  | some d, v => { a with temps := a.temps.set d.2.idx v }
+  | some d, v => { a with temps := a.temps.set d v }
   | none, _ => a
 
 /-- The activation at the entry of function `fn` of unit `u`, before its
 parameters are bound. -/
-def Act.start (u : Nat) (fn : Func) : Act := { unit := u, fn, slots := fun _ => none, temps := Temps.empty }
+def Act.start (u : Nat) (fn : Func) : Act := { unit := u, fn, slots := fun _ => none, temps := Cfg.Temps.init }
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -160,10 +156,7 @@ def ContractOK (E : EnvSpec) : List Frame → Event → Prop
 
 section Semantics
 
-variable (T : Target) (us : List Unit) (E : EnvSpec)
-
-/-- The parameter types of a function, as C types. -/
-def paramCTypes (fn : Func) : List CType := fn.params.map fun p => p.2.ctype T
+variable (us : List Unit) (E : EnvSpec)
 
 /-- A call instruction whose callee and arguments are evaluated: into a
 function of the units (no event), or to the environment (`C.CallStep`). -/
@@ -173,7 +166,8 @@ inductive CallStep : Act → Cont → List Frame → Mem → Instr → Option Ev
   for identical types); no argument may be indeterminate (an explicit
   restriction); the parameters are allocated and assigned. -/
   | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs} :
-      f.eval (a.ctx us) = some v → evalList (a.ctx us) args = some vs →
+      Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
+      Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.sig = sig →
       (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs →
       CallStep a k stk m (.call dst f sig args) none
@@ -182,9 +176,10 @@ inductive CallStep : Act → Cont → List Frame → Mem → Instr → Option Ev
   precondition holds (otherwise undefined), the arguments become ABI
   values, what they reach is shared, and the environment has control. -/
   | external {a k stk m dst f sig args v vs b sym m₁ abis m₂} :
-      f.eval (a.ctx us) = some v → evalList (a.ctx us) args = some vs →
+      Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
+      Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function none sym) → (E.contract sym).pre vs m →
-      ToAbiList T m ((sig.params.map (·.ctype T)).zip vs) m₁ abis → abis.length = vs.length →
+      Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep a k stk m (.call dst f sig args) (some (.extCall sym abis))
         (.wait (.pending sym abis [] sig.ret dst k a :: stk) m₂)
@@ -200,11 +195,11 @@ def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => (∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
       m.EnvBadOps ops ∨ ¬ ContractOK E stk (.extRet r ops) ∨
       ∃ f args hist rt dst k a stk' m₁, stk = .pending f args hist rt dst k a :: stk' ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ v, OfAbiRet ⟨T, []⟩ m₁ (Sty.retCType T rt) r m₂ v
+        ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v
   | .callIn f args ops => m.EnvBadOps ops ∨ ¬ ContractOK E stk (.callIn f args ops) ∨
       (¬ ∃ u fn, CallInTarget us m f u fn) ∨
       ∃ u fn m₁, CallInTarget us m f u fn ∧ m.EnvOps ops m₁ ∧
-        ¬ ∃ m₂ vs, OfAbiList T m₁ (paramCTypes T fn) args m₂ vs
+        ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs
   | ev@(.exit _) | ev@.abort => ¬ ContractOK E stk ev
   | _ => False
 
@@ -224,26 +219,26 @@ inductive Step : State → Option Event → State → Prop
   -- Statements.
   | seq {s₁ s₂ k a stk m} : Step (.stmt (.seq s₁ s₂) k a stk m) none (.stmt s₁ (.seq s₂ k) a stk m)
   /-- An instruction other than a call (`IR.InstrStep`). -/
-  | instr {i k a stk m r m'} : InstrStep (a.ctx us) i m r m' →
-      Step (.stmt (.instr i) k a stk m) none (.stmt .skip k (a.assign r) stk m')
+  | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
+      Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
   /-- An instruction other than a call with no step is undefined (see
   each `InstrStep` rule). -/
-  | instrUB {i k a stk m} : i.isCall = false → (¬ ∃ r m', InstrStep (a.ctx us) i m r m') →
+  | instrUB {i k a stk m} : Cfg.isCall i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
-  | call {i k a stk m l s} : CallStep T us E a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
+  | call {i k a stk m l s} : CallStep us E a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
   /-- A call that cannot be made is undefined (`C.Step.callUB`): the
   callee is not a live function, its signature differs, an argument has
   no value or is indeterminate, the contract's precondition fails, or the
   parameters cannot be placed. -/
-  | callUB {i k a stk m} : i.isCall = true → (¬ ∃ l s, CallStep T us E a k stk m i l s) →
+  | callUB {i k a stk m} : Cfg.isCall i = true → (¬ ∃ l s, CallStep us E a k stk m i l s) →
       Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A conditional branches on its condition's truth value (C11
   6.8.4.1p2, `C.truth`). -/
-  | ite {w s} {c : Expr (.int w s)} {s₁ s₂ k a stk m v} {b : Bool} : c.eval (a.ctx us) = some v → truth m v = some b →
+  | ite {w s} {c : Expr (.int w s)} {s₁ s₂ k a stk m v} {b : Bool} : c.eval (a.ctx us) a.temps = some v → truth m v = some b →
       Step (.stmt (.ite c s₁ s₂) k a stk m) none (.stmt (if b then s₁ else s₂) k a stk m)
   /-- Branching on an indeterminate value, or one with no value, is
   undefined (`C.Step.condUB`). -/
-  | iteUB {w s} {c : Expr (.int w s)} {s₁ s₂ k a stk m} : (∀ v, c.eval (a.ctx us) = some v → truth m v = none) →
+  | iteUB {w s} {c : Expr (.int w s)} {s₁ s₂ k a stk m} : (∀ v, c.eval (a.ctx us) a.temps = some v → truth m v = none) →
       Step (.stmt (.ite c s₁ s₂) k a stk m) none .wrong
   | block {body k a stk m} : Step (.stmt (.block body) k a stk m) none (.stmt body (.block k) a stk m)
   | loop {body k a stk m} : Step (.stmt (.loop body) k a stk m) none (.stmt body (.loop body k) a stk m)
@@ -259,46 +254,49 @@ inductive Step : State → Option Event → State → Prop
   | scopeUB {ss body k a stk m} : (∀ s ∈ ss, (slotDecl a.fn.slots s).isSome) →
       (¬ ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs) →
       Step (.stmt (.scope ss body) k a stk m) none .wrong
-  | retNone {k a stk m} : Step (.stmt (.ret none) k a stk m) none (.ret .void k a stk m)
-  | retSome {e k a stk m v} : e.eval (a.ctx us) = some v → Step (.stmt (.ret (some e)) k a stk m) none (.ret v k a stk m)
-  | retSomeUB {e k a stk m} : e.eval (a.ctx us) = none → Step (.stmt (.ret (some e)) k a stk m) none .wrong
+  /-- `return;` returns nothing from a `void` function and an
+  indeterminate value from any other (as `Cfg`'s `retVal`). -/
+  | retNone {k a stk m} : Step (.stmt (.ret none) k a stk m) none
+      (.ret (if a.fn.sig.ret.isNone then .void else .undef) k a stk m)
+  | retSome {e k a stk m v} : e.2.eval (a.ctx us) a.temps = some v → Step (.stmt (.ret (some e)) k a stk m) none (.ret v k a stk m)
+  | retSomeUB {e k a stk m} : e.2.eval (a.ctx us) a.temps = none → Step (.stmt (.ret (some e)) k a stk m) none .wrong
   -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`).
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
       Step (.ret v k a (.internal dst k' a' :: stk) m) none (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes))
   | retIndetUB {v k a dst k' a' stk m} : v.Indet → Step (.ret v k a (.internal dst k' a' :: stk) m) none .wrong
   | retOut {v k a stk m m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      ToAbiRet ⟨T, []⟩ m (Sty.retCType T a.fn.sig.ret) v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      (¬ ∃ m₁ r, ToAbiRet ⟨T, []⟩ m (Sty.retCType T a.fn.sig.ret) v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} :
       (E.contract f).allowed args hist (.extRet r ops) → m.EnvOps ops m₁ →
-      OfAbiRet ⟨T, []⟩ m₁ (Sty.retCType T rt) r m₂ v →
+      Cfg.OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
   | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E stk (.callIn f args ops) →
-      CallInTarget us m f u fn → m.EnvOps ops m₁ → OfAbiList T m₁ (paramCTypes T fn) args m₂ vs →
+      CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops)) m₃)
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
-      CallInTarget us m f u fn → m.EnvOps ops m₁ → OfAbiList T m₁ (paramCTypes T fn) args m₂ vs →
+      CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
       Step (.wait stk m) none .wrong
   | exit_ {stk m s} : ContractOK E stk (.exit s) → Step (.wait stk m) (some (.exit s)) .halted
   | abort {stk m} : ContractOK E stk .abort → Step (.wait stk m) (some .abort) .halted
   | envIdle {f args hist rt dst k a stk m} :
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
-  | envBad {stk m ev} : EnvViolation T us E stk m ev → Step (.wait stk m) (some ev) .envWrong
+  | envBad {stk m ev} : EnvViolation us E stk m ev → Step (.wait stk m) (some ev) .envWrong
 
 end Semantics
 
-/-- **The open semantics of linked `Lc` units** `us` for target `T`, in
+/-- **The open semantics of linked `Lc` units** `us`, in
 an environment specified by `E` (the shape of `C.openLTS`): quiescent,
 and allowed to stop, when the environment has control and no external
 call is pending; a terminated process is final too. -/
-def lts (T : Target) (us : List Unit) (E : EnvSpec) : LTS State Event where
-  step := Step T us E
+def lts (us : List Unit) (E : EnvSpec) : LTS State Event where
+  step := Lc.Step us E
   final := fun | .wait [] _ => True | .halted => True | _ => False
   ub := fun | .wrong => True | _ => False
   envBad := fun | .envWrong => True | _ => False

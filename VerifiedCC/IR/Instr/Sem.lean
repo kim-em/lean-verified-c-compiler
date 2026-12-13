@@ -44,78 +44,68 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C
 
-/-- The temporary an instruction assigns, and its value (`none` for a
-store). -/
-abbrev Assign := Option (Nat × Val)
-
-/-- Apply an assignment to the temporaries. -/
-def Temps.assign (ts : Temps) : Assign → Temps
-  | some (i, v) => ts.set i v
-  | none => ts
-
-/-- The instruction is a call. -/
-def Instr.isCall : Instr → Bool
-  | .call .. => true
-  | _ => false
-
-/-- One step of an instruction other than a call, in context `X` and
-memory `m`: the assignment it makes and the memory after it. -/
-inductive InstrStep (X : EvalCtx) : Instr → Mem → Assign → Mem → Prop
+/-- One step of an instruction other than a call, in context `X`, with
+temporaries `ρ` and memory `m`: the temporaries and the memory after
+it. -/
+inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
-  | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X = some v →
-      InstrStep X (.set x e) m (some (x.idx, v)) m
+  | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
+      InstrStep X ρ (.set x e) m (ρ.set ⟨_, x⟩ v) m
   /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`): undefined for a
   dead object, out of bounds, misaligned, empty provenance, a `_Bool`
   holding neither 0 nor 1. -/
-  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al m q b off m' v} : p.eval X = some (.ptr q) →
-      m.Load t.chunk al q b off m' v → InstrStep X (.load x p al) m (some (x.idx, v)) m'
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      m.Load (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
-  | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X = some (.ptr q) →
-      e.eval X = some v → m.Store t.chunk al q v b off m' → InstrStep X (.store p e al) m none m'
+  | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
   point into the object or one past its end. -/
-  | ptrAdd {x p k m q n q'} {scale : Nat} : p.eval X = some (.ptr q) → k.eval X = some (.int n) →
+  | ptrAdd {x p k m q n q'} {scale : Nat} : p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) →
       m.PtrAdd (m.norm q) (n * scale) q' →
-      InstrStep X (.ptrAdd x p k scale) m (some (x.idx, .ptr q')) (m.commitAdd q (n * scale))
+      InstrStep X ρ (.ptrAdd x p k scale) m (ρ.set ⟨_, x⟩ (.ptr q')) (m.commitAdd q (n * scale))
   /-- Pointer equality (C11 6.5.9p6; `Mem.PtrEq`): an unspecified outcome
   is recorded as a placement constraint. -/
-  | ptrEq {x op p q m pv qv} {r : Bool} : (op = .eq ∨ op = .ne) → p.eval X = some (.ptr pv) →
-      q.eval X = some (.ptr qv) → m.PtrEq (m.norm pv) (m.norm qv) r →
-      InstrStep X (.ptrCmp x op p q) m (some (x.idx, .int (if r = (op == .eq) then 1 else 0)))
+  | ptrEq {x op p q m pv qv} {r : Bool} : (op = .eq ∨ op = .ne) → p.eval X ρ = some (.ptr pv) →
+      q.eval X ρ = some (.ptr qv) → m.PtrEq (m.norm pv) (m.norm qv) r →
+      InstrStep X ρ (.ptrCmp x op p q) m (ρ.set ⟨_, x⟩ (.int (if r = (op == .eq) then 1 else 0)))
         (m.observe (m.norm pv) (m.norm qv) r)
   /-- Relational comparison (C11 6.5.8p5; `Mem.SameObj`): within one
   object only. -/
   | ptrRel {x op p q m pv qv m' bk} {o₁ o₂ : Nat} : (op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) →
-      p.eval X = some (.ptr pv) → q.eval X = some (.ptr qv) →
+      p.eval X ρ = some (.ptr pv) → q.eval X ρ = some (.ptr qv) →
       m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ →
-      InstrStep X (.ptrCmp x op p q) m (some (x.idx, .int (if cmpNum op.op (o₁ : Int) (o₂ : Int) then 1 else 0))) m'
+      InstrStep X ρ (.ptrCmp x op p q) m (ρ.set ⟨_, x⟩ (.int (if cmpNum op.op (o₁ : Int) (o₂ : Int) then 1 else 0))) m'
   /-- `x := (p - q) / scale` (C11 6.5.6p9): within one object, the
   distance a multiple of `scale`, the result representable. -/
-  | ptrDiff {x p q m pv qv m' bk} {scale o₁ o₂ : Nat} : p.eval X = some (.ptr pv) →
-      q.eval X = some (.ptr qv) → m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < scale →
+  | ptrDiff {x p q m pv qv m' bk} {scale o₁ o₂ : Nat} : p.eval X ρ = some (.ptr pv) →
+      q.eval X ρ = some (.ptr qv) → m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < scale →
       ((o₁ : Int) - o₂) % (scale : Int) = 0 → FitsSigned 64 (((o₁ : Int) - o₂) / scale) →
-      InstrStep X (.ptrDiff x p q scale) m (some (x.idx, .int (((o₁ : Int) - o₂) / scale))) m'
+      InstrStep X ρ (.ptrDiff x p q scale) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / scale))) m'
   /-- Pointer to integer (C11 6.3.2.3p6; `Conv.ptrToInt`): exposes the
   block (TS 6010); undefined for a dead pointer or if not representable. -/
-  | ptrToInt {w : Bits} {s : Bool} {x : Temp (.int w s)} {p m pv m' a} : p.eval X = some (.ptr pv) →
+  | ptrToInt {w : Bits} {s : Bool} {x : Temp (.int w s)} {p m pv m' a} : p.eval X ρ = some (.ptr pv) →
       m.LivePtr (m.norm pv) → m.PtrToInt (m.norm pv) m' a → Sty.IntFits w s a.toNat →
-      InstrStep X (.ptrToInt x p) m (some (x.idx, .int a.toNat)) m'
+      InstrStep X ρ (.ptrToInt x p) m (ρ.set ⟨_, x⟩ (.int a.toNat)) m'
   /-- Integer to pointer (C11 6.3.2.3p5; TS 6010 PNVI-ae-udi;
   `Conv.intToPtr`). -/
-  | intToPtr {w : Bits} {s : Bool} {x : Temp .ptr} {e : Expr (.int w s)} {m v q} : e.eval X = some (.int v) →
-      m.IntToPtr (BitVec.ofInt 64 v) q → InstrStep X (.intToPtr x e) m (some (x.idx, .ptr q)) m.bumpAmb
+  | intToPtr {w : Bits} {s : Bool} {x : Temp .ptr} {e : Expr (.int w s)} {m v q} : e.eval X ρ = some (.int v) →
+      m.IntToPtr (BitVec.ofInt 64 v) q → InstrStep X ρ (.intToPtr x e) m (ρ.set ⟨_, x⟩ (.ptr q)) m.bumpAmb
   /-- The truth value of a pointer (C11 6.3.2.3p3, 6.8.4.1p2; `C.truth`):
   undefined for a pointer to a dead object. -/
-  | ptrTruth {x p m v b} : p.eval X = some v → truth m v = some b →
-      InstrStep X (.ptrTruth x p) m (some (x.idx, .int (if b then 1 else 0))) m
+  | ptrTruth {x p m v b} : p.eval X ρ = some v → truth m v = some b →
+      InstrStep X ρ (.ptrTruth x p) m (ρ.set ⟨_, x⟩ (.int (if b then 1 else 0))) m
+
+/-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
+`Expr.eval`, every instruction other than a call by `InstrStep`.
+`Cfg.lts` is `Cfg.ltsWith instrSem`; `Lc`'s semantics uses the same
+evaluation and steps. -/
+def instrSem : Cfg.InstrSem where
+  eval X ρ _ e := e.eval X ρ
+  exec X ρ m i ρ' m' := InstrStep X ρ i m ρ' m'
 
 /-! ### Shared parts of calls -/
-
-/-- The value of a callee. -/
-def Callee.eval (X : EvalCtx) : Callee → Option Val
-  | .direct f => (X.sym f).map fun b => .ptr (.blk b 0)
-  | .indirect p => p.eval X
 
 /-- A callee value designates the function block `b`, of kind `k`: a
 pointer to the start of a live function block (C11 6.5.2.2p1,
@@ -151,7 +141,7 @@ inductive BindParams (decls : List SlotDecl) : Slots → Mem → List (SlotId ×
   | nil {σ m} : BindParams decls σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
       (∃ pl, Mem.Consistent (m.alloc d.size d.align).1 pl) →
-      (m.alloc d.size d.align).1.Store t.chunk t.align (.blk (m.alloc d.size d.align).2 0) v
+      (m.alloc d.size d.align).1.Store (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align).2 0) v
         (m.alloc d.size d.align).2 0 m₂ →
       BindParams decls (σ.bind s (m.alloc d.size d.align).2) m₂ ps vs σ' m' bs →
       BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align).2 :: bs)

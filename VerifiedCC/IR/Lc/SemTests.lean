@@ -16,7 +16,6 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
 * expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
-* types: `lc_ctype` (`Sty.ctype`, `Sty.chunk`);
 * instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
@@ -33,8 +32,11 @@ open LeanCFrontend
 
 abbrev T : Target := Target.x86_64_linux
 
-/-- A context with no symbols or slots, and temporaries `ts`. -/
-def ctx (ts : Temps) : EvalCtx := { sym := fun _ => none, slot := fun _ => none, temps := ts }
+/-- A context with no symbols or slots. -/
+def ctx : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
+
+/-- No temporary assigned. -/
+abbrev ρ₀ : Cfg.Temps := Cfg.Temps.init
 
 def ci (v : Int) : Expr .cint := .const (BitVec.ofInt 32 v)
 
@@ -42,48 +44,40 @@ def ci (v : Int) : Expr .cint := .const (BitVec.ofInt 32 v)
 
 /-- `INT_MAX + 1` at `int` has no value (C11 6.5p5); `INT_MAX + 0` is
 `INT_MAX`. -/
-theorem lc_add_overflow_ub : (Expr.bin .add (ci 2147483647) (ci 1)).eval (ctx Temps.empty) = none ∧
-    (Expr.bin .add (ci 2147483647) (ci 0)).eval (ctx Temps.empty) = some (.int 2147483647) := by decide
+theorem lc_add_overflow_ub : (Expr.bin .add (ci 2147483647) (ci 1)).eval ctx ρ₀ = none ∧
+    (Expr.bin .add (ci 2147483647) (ci 0)).eval ctx ρ₀ = some (.int 2147483647) := by decide
 
 /-- `UINT_MAX + 1u` is `0` (C11 6.2.5p9). -/
 theorem lc_unsigned_wraps :
     (Expr.bin (s := false) (w := .b32) .add (.const (BitVec.ofNat 32 4294967295)) (.const 1)).eval
-      (ctx Temps.empty) = some (.int 0) := by decide
+      ctx ρ₀ = some (.int 0) := by decide
 
 /-- The constant with all bits set is `-1` at `int` and `UINT_MAX` at
 `unsigned int`. -/
 theorem lc_const_signedness :
-    (Expr.const (s := true) (w := .b32) (BitVec.allOnes 32)).eval (ctx Temps.empty) = some (.int (-1)) ∧
-    (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32)).eval (ctx Temps.empty) = some (.int 4294967295) := by
+    (Expr.const (s := true) (w := .b32) (BitVec.allOnes 32)).eval ctx ρ₀ = some (.int (-1)) ∧
+    (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32)).eval ctx ρ₀ = some (.int 4294967295) := by
   decide
 
 /-- `(signed char)200` is `-56`, `(unsigned char)-1` is `255` (C11
 6.3.1.3; the profile's reduction modulo `2^N`). -/
 theorem lc_conv_wraps :
-    (Expr.conv (w' := .b8) (s' := true) (ci 200)).eval (ctx Temps.empty) = some (.int (-56)) ∧
-    (Expr.conv (w' := .b8) (s' := false) (ci (-1))).eval (ctx Temps.empty) = some (.int 255) := by decide
+    (Expr.conv (w' := .b8) (s' := true) (ci 200)).eval ctx ρ₀ = some (.int (-56)) ∧
+    (Expr.conv (w' := .b8) (s' := false) (ci (-1))).eval ctx ρ₀ = some (.int 255) := by decide
 
 /-- An operator on an indeterminate temporary has no value, but reading
 the temporary does (copying is defined). -/
 theorem lc_indet_operand_ub :
-    (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval (ctx Temps.empty) = none ∧
-    (Expr.temp (t := .cint) ⟨0⟩).eval (ctx Temps.empty) = some .undef ∧
-    (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval (ctx (Temps.empty.set 0 (.int 41))) = some (.int 42) := by decide
+    (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval ctx ρ₀ = none ∧
+    (Expr.temp (t := .cint) ⟨0⟩).eval ctx ρ₀ = some .undef ∧
+    (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval ctx (ρ₀.set ⟨.cint, ⟨0⟩⟩ (.int 41)) = some (.int 42) := by decide
 
 /-- A shift's count has its own type: `1 << 31u` is undefined at `int`
 (6.5.7p4), `1u << 31` is `2^31`; a count of 32 is undefined (6.5.7p3). -/
 theorem lc_shift_count_type :
-    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval (ctx Temps.empty) = none ∧
-    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval (ctx Temps.empty) = some (.int 2147483648) ∧
-    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval (ctx Temps.empty) = none := by decide
-
-/-! ### Types -/
-
-/-- `int`, `unsigned long` and pointers are the C types the C semantics'
-ABI conversions expect, and are accessed with their chunks. -/
-theorem lc_ctype : Sty.ctype T .cint = .int .int ∧ Sty.ctype T (.int .b64 false) = .int .ulong ∧
-    Sty.ctype T (.int .b8 true) = .int .schar ∧ Sty.chunk .cint = .int 4 true ∧ Sty.chunk .ptr = .ptr :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = none ∧
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
 
 /-! ### Instructions -/
 
@@ -96,17 +90,20 @@ def arr : Block :=
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1 }
 
 /-- Slot 0 is block 0. -/
-def ctxArr (ts : Temps) : EvalCtx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none, temps := ts }
+def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
+
+/-- Temporary 1 holds `&a[1]`. -/
+abbrev ρ₁ : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4))
 
 def off (v : Int) : Expr .offset := .const (BitVec.ofInt 64 v)
 
 /-- `&a[0] + 2` on `int a[4]` is `a + 8` (C11 6.5.6p8: scaled by the
 element size). -/
 theorem lc_ptrAdd_scaled :
-    InstrStep (ctxArr Temps.empty) (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4) memArr (some (1, .ptr (.blk 0 8))) memArr := by
-  have h := InstrStep.ptrAdd (X := ctxArr Temps.empty) (x := ⟨1⟩) (p := .slot 0) (k := off 2) (scale := 4)
+    InstrStep ctxArr ρ₀ (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4) memArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) memArr := by
+  have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨1⟩) (p := .slot 0) (k := off 2) (scale := 4)
     (m := memArr) (q := .blk 0 0) (n := 2) (q' := .blk 0 8) (by decide) (by decide)
-    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide))
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   exact h
 
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
@@ -124,10 +121,8 @@ def memArr' : Mem := memArr.update 0 (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .
 /-- `*t1 = 7` with `t1 = &a[1]` stores the four bytes of 7 at offset 4
 (`Mem.Store`), and `t2 = *t1` then reads `7` back (`Mem.Load`). -/
 theorem lc_store_load :
-    InstrStep (ctxArr (Temps.empty.set 1 (.ptr (.blk 0 4)))) (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4)
-      memArr none memArr' ∧
-    ∃ v, InstrStep (ctxArr (Temps.empty.set 1 (.ptr (.blk 0 4)))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4)
-      memArr' (some (2, v)) memArr' ∧ v = .int 7 := by
+    InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ₁ memArr' ∧
+    ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
   refine ⟨.store (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
       (by simp [memArr]) rfl rfl), ?_⟩
@@ -168,8 +163,8 @@ def fnVoid : Func := { fnInt with sig := ⟨[], none⟩ }
 /-- Falling off the end of a non-`void` function returns an
 indeterminate value (C11 6.9.1p12), of a `void` one nothing. -/
 theorem lc_fall_off_undef (E : EnvSpec) (m : Mem) :
-    Step T [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .undef .stop (Act.start 0 fnInt) [] m) ∧
-    Step T [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) :=
+    Step [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .undef .stop (Act.start 0 fnInt) [] m) ∧
+    Step [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) :=
   ⟨.skipStop, .skipStop⟩
 
 /-! ### Symbols: two units, each with an external `x` and its own static `s` -/
