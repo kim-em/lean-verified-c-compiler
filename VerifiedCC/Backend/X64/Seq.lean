@@ -278,6 +278,7 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
       c.ldOp w .rcx b ++ c.ldV .rax a ++ cmpCore w ++
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
   | .call f args ret => callSeq c.toFCtx (symLabel c.o f) args ret
+  | .callInd f args ret => callIndSeq c.toFCtx f args ret
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

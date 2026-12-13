@@ -68,6 +68,7 @@ def Instr.vregs : Instr → List VReg
   | .neg _ d a | .not _ d a => [d, a]
   | .div _ _ q r a b => q.toList ++ r.toList ++ [a, b]
   | .call _ args ret => args.map (·.2) ++ (ret.map (·.2)).toList
+  | .callInd f args ret => f :: args.map (·.2) ++ (ret.map (·.2)).toList
 
 def Edge.vregs (e : Edge) : List VReg := e.args
 

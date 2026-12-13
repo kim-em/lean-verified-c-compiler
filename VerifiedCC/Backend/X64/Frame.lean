@@ -255,6 +255,20 @@ size does not depend on the layout). -/
 def leaLabel (R : Reg64) (l : Kraken.Label) : Directive :=
   i64 (.lea (r64 R) { base := some .rip, idx := none, disp := .sub (.label l) .after_current_instruction })
 
+/-- The result of a call: zero-extended from its width into its home. -/
+def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
+  match ret with
+  | some (w, v) => zext w .rax ++ c.stV v .rax
+  | none => []
+
+/-- A System V call through the address in `f`: the arguments as for
+`callSeq`, then `f` into `r10` (caller-saved, not an argument register),
+`call r10`. -/
+def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List (Bits × Mx.VReg))
+    (ret : Option (Bits × Mx.VReg)) : Code :=
+  (args.zip argRegs).flatMap (fun ((_, v), r) => c.ldV r v) ++ c.ldV .r10 f ++
+  [i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+
 /-- A System V call of `target` with at most six integer arguments
 (further arguments are not passed: `Bounds1` excludes them), the result
 zero-extended from its width into its home. -/

@@ -162,4 +162,20 @@ def unit2 (fname : String) : Mx.Unit where
 #guard !(emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
 #guard (emit opts1 (unit2 "g$x") spillAll).toOption.isNone
 
+-- An indirect call through a parameter (lane D's `callInd`): the program
+-- checks and every instruction encodes.
+def indBlock : Mx.Block :=
+  { params := [], body := [.callInd (v 0) [(.b64, v 1), (.b32, v 1)] (some (.b16, v 2))], term := .ret none }
+
+def unit3 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "h" }, sig := { params := [.int .b64 true, .int .b64 true], ret := none },
+              slots := [], params := [(.b64, v 0), (.b64, v 1)], entry := 0, blocks := [(0, indBlock)] }]
+
+#guard (emitUnit opts1 unit3 spillAll).asm.check.isEmpty
+#guard (emitUnit opts1 unit3 spillAll).sections.all fun s => s.dirs.all fun d =>
+  match d.directive with | .instr _ => d.size > 0 | _ => true
+
 end VerifiedCC.Proof.Emit.Tests

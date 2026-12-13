@@ -81,3 +81,11 @@ import VerifiedCC.Proof.Emit.Data
 import VerifiedCC.Proof.Emit.Exec
 import VerifiedCC.Proof.Emit.Place
 import VerifiedCC.Proof.Emit.FrameFacts
+import VerifiedCC.Backend.X64.Mx.Sem
+import VerifiedCC.Backend.X64.Mx.SemTests
+import VerifiedCC.Backend.X64.Mx.SelectTests
+import VerifiedCC.Proof.Select.Exec
+import VerifiedCC.Proof.Select.Ok
+import VerifiedCC.Proof.Select.Expr
+import VerifiedCC.Proof.Select.Instr
+import VerifiedCC.Proof.Select.Main
