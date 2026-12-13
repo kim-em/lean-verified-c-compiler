@@ -153,22 +153,27 @@ theorem envHavoc_rel {R : Nat → Prop} {lo B sp : Nat} {fmem : Flat.FMem} {m mh
       rw [(hh a).1 hout]
       exact ⟨(hrel a).1, fun hS => (hrel a).2 fun hR => hS ⟨hR, ha⟩⟩
 
-/-- A machine response that touches `R` is a flat contract violation. -/
-theorem env_flat_bad {I : Image} {R : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {acc : List Access}
+/-- A machine response that touches `R₀` is a flat contract violation,
+where the flat memory agrees with the machine's outside `R`, and the bytes
+of `R` outside the flat free stack are in `R₀`. -/
+theorem env_flat_bad {I : Image} {R R₀ : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {acc : List Access}
     {B sp : Nat} (hrel : MemRel R fmem m) (henv : X64.EnvMem I B m acc m') (hB : B ≤ sp)
-    (hT : Flat.EnvTouches R acc) :
-    ∃ fh, Flat.EnvMem I.stackLo sp fmem fh ∧ Flat.EnvBadAccess R fh acc := by
+    (hsub : ∀ a, R a → ¬ (I.stackLo ≤ a ∧ a < sp) → R₀ a) (hT : Flat.EnvTouches R₀ acc) :
+    ∃ fh, Flat.EnvMem I.stackLo sp fmem fh ∧ Flat.EnvBadAccess R₀ fh acc := by
   obtain ⟨mh, hh, hacc⟩ := henv
   obtain ⟨hem, hrel'⟩ := envHavoc_rel hrel hB hh
-  exact ⟨_, hem, envBadAccess_flat (fun _ h => h.1) hacc hrel' hT⟩
+  exact ⟨_, hem, envBadAccess_flat (fun a h => hsub a h.1 h.2) hacc hrel' hT⟩
 
 /-- What the environment's return gives the flat side: the mapping is kept,
 bytes outside the machine's free stack that no access touches keep their
 values, and the flat machine can make the same use of the free stack and
 the same accesses, ending in a memory that agrees with the machine's
-outside `R'` (the bytes reserved afterwards). -/
-theorem env_flat {I : Image} {R R' : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {acc : List Access}
-    {B sp : Nat} (hrel : MemRel R fmem m) (hnt : ¬ Flat.EnvTouches R acc)
+outside `R'` (the bytes reserved afterwards). The flat memory agrees with
+the machine's outside `R`, and the response touches no byte of `R₀`, which
+holds the bytes of `R` outside the flat free stack. -/
+theorem env_flat {I : Image} {R R₀ R' : Nat → Prop} {fmem : Flat.FMem} {m m' : DataMem} {acc : List Access}
+    {B sp : Nat} (hrel : MemRel R fmem m) (hsub : ∀ a, R a → ¬ (I.stackLo ≤ a ∧ a < sp) → R₀ a)
+    (hnt : ¬ Flat.EnvTouches R₀ acc)
     (henv : X64.EnvMem I B m acc m') (hB : B ≤ sp)
     (hR : ∀ a, R a → ¬ R' a → ¬ (I.stackLo ≤ a ∧ a < sp) → byte m a = none) :
     (∀ a, (byte m' a).isSome = (byte m a).isSome) ∧
@@ -183,7 +188,7 @@ theorem env_flat {I : Image} {R R' : Nat → Prop} {fmem : Flat.FMem} {m m' : Da
   have hmap : ∀ a, (byte m' a).isSome = (byte m a).isSome := fun a => (hk a).1.trans (hdom a)
   refine ⟨hmap, fun a ha hw => by rw [(hk a).2 hw, (hh a).1 ha], ?_⟩
   obtain ⟨hem, hrel'⟩ := envHavoc_rel hrel hB hh
-  obtain ⟨f', h1, h2⟩ := accesses_flat hacc hrel' fun x hx hS => hnt ⟨x, hx, hS.1⟩
+  obtain ⟨f', h1, h2⟩ := accesses_flat hacc hrel' fun x hx hS => hnt ⟨x, hx, hsub _ hS.1 hS.2⟩
   refine ⟨_, f', hem, h1, fun a => ⟨(h2 a).1, fun hR'a => ?_⟩⟩
   by_cases hS : R a ∧ ¬ (I.stackLo ≤ a ∧ a < sp)
   · have hn := hR a hS.1 hR'a hS.2

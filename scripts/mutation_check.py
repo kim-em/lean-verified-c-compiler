@@ -642,12 +642,13 @@ MUTATIONS += [
 # --- Twenty-second review, semantics ---
 MUTATIONS += [
     dict(id="tgt-bnd-offstack",
-         what="Boundary.offStack: an intercepted address may lie in the guard or the stack (the "
-              "conclusion becomes True, same arity), so an image whose external is at 0x10800, in "
-              "the guard, is loaded, and extCall intercepts a jump into the guard (review 22)",
+         what="Boundary.inCode (review 22's offStack): an intercepted address may lie anywhere, in "
+              "the guard or the stack too (the conclusion becomes True, same arity), so an image "
+              "whose external is at 0x10800, in the guard, is loaded, and extCall intercepts a "
+              "jump into the guard (review 22; the field is inCode since review 23)",
          file=X64,
-         hunks=[("  offStack : ∀ pc, Intercepted I pc → ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top)\n",
-                 "  offStack : ∀ pc, Intercepted I pc → True\n")],
+         hunks=[("  inCode : ∀ pc, Intercepted I pc → I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.codeHi\n",
+                 "  inCode : ∀ pc, Intercepted I pc → True\n")],
          test=(TGTTESTS, "extGuard_not_boundary")),
     dict(id="tgt-bnd-arity",
          what="Boundary.arity: an external may take more than six arguments (`n ≤ 6` becomes "
@@ -666,6 +667,27 @@ MUTATIONS += [
          hunks=[("      EnvMem I (sv.rsp.toNat + 8) s.data.dmem acc m' →\n",
                  "      EnvMem I sv.rsp.toNat s.data.dmem acc m' →\n")],
          test=(TGTTESTS, "extRet_slot_reused")),
+]
+
+# --- Twenty-third review, semantics ---
+MUTATIONS += [
+    dict(id="tgt-callin-slot",
+         what="bound: inside an external call the environment's stack stops below the call's "
+              "return slot (`sv.rsp.toNat + 8` becomes `sv.rsp.toNat`, review 22's bound), so a "
+              "callback whose return address is pushed into the slot the callee popped has no "
+              "callIn step (review 23)",
+         file=X64,
+         hunks=[("  | .ext sv _ :: _ => sv.rsp.toNat + 8\n",
+                 "  | .ext sv _ :: _ => sv.rsp.toNat\n")],
+         test=(TGTTESTS, "callIn_vacated_slot")),
+    dict(id="tgt-bnd-incode",
+         what="Boundary.inCode: an intercepted address need only lie outside the guard and the "
+              "stack (review 22's offStack, same arity), so an image whose envRet is at 0x30000, "
+              "in data outside the code, is loaded and retOut returns from data (review 23)",
+         file=X64,
+         hunks=[("  inCode : ∀ pc, Intercepted I pc → I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.codeHi\n",
+                 "  inCode : ∀ pc, Intercepted I pc → ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top)\n")],
+         test=(TGTTESTS, "envData_not_boundary")),
 ]
 
 def module_of(path):

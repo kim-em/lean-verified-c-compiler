@@ -30,7 +30,8 @@ the new stack pointer).
   meets `[sp, base)` (the frame overhead and alignment padding).
 * Reserved bytes: frame overheads are covered by `ContRel`; a pending
   external call's pad lies inside the frame of the activation above it
-  (`PadOK`), or, at a wait state, in `[lo - 16, sp)`, which holds no live
+  (`PadOK`), or, at a wait state, in `[lo - 16, sp)` (it is
+  `[frameBase sp, sp)`), which holds no live
   block (`stackFree` keeps 16 bytes below `lo` clear).
 -/
 
@@ -110,9 +111,11 @@ inductive ContRel (ta : TA) (m : Mem) : Nat → Nat → Cont → FCont → Prop
       ContRel ta m sp base (.endScope b k) (.endScope (sp + alignUp blk.size) k')
 
 /-- If the call stack below the activation with continuation `k` is a
-pending external call, the activation's frame lies below that call's pad. -/
+pending external call, the activation's frame lies below that call's pad
+`[frameBase base, base)` (it may cover the call's return slot, just below
+the pad, which the callee may have popped; twenty-third review). -/
 def PadOK (k : FCont) (stk : List FFrame) : Prop :=
-  ∀ x k₁ env s, stk = .pending x k₁ env :: s → k.frame.2 + 16 ≤ k.base
+  ∀ x k₁ env s, stk = .pending x k₁ env :: s → k.frame.2 ≤ frameBase k.base
 
 /-- Call stacks. `StackRel ta m top sp stk stk'`: the top frame resumes with
 stack pointer `sp`. -/

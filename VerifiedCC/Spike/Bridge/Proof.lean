@@ -211,7 +211,9 @@ theorem step_ret {v : Val} {w : BitVec 64} {stk : List Frame} {stk' : List FFram
     · exact Or.inl (silent_ub (.retOutUB hni' hex))
 
 theorem envTop_le (stk : List FFrame) (sp : Nat) : envTop stk sp ≤ sp := by
-  unfold envTop; split <;> omega
+  unfold envTop; split
+  · unfold frameBase; omega
+  · omega
 
 theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame} {f : FMem} {sp : Nat}
     (hI : Inv ta L.stackLo top sp m f) (hsp : sp % 8 = 0) (hG : GlobOK genv L ta m)
@@ -239,8 +241,8 @@ theorem step_wait (hLo : LayoutOK L top) {stk : List Frame} {stk' : List FFrame}
         intro x k₁ env s hs
         subst hs
         simp only [envTop] at htop'
-        show sp' + 16 ≤ sp
-        omega
+        show sp' ≤ frameBase sp
+        exact htop'
       exact Or.inr ⟨_, .run (hI''.lower hsp₀ (by omega)) (by omega) ((hle 0).globOK hG)
         (.stop (by omega) (by omega) hsp (hI''.clear hsp₀)) (bindParams_rel (lrel_int args)) hpad
         ((hle 0).stackRel hS (Nat.zero_le _)), .callIn hni hf hexp hlen haw⟩

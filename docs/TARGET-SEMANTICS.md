@@ -129,13 +129,21 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   no step, since `extCall` passes the six integer argument registers and
   requires `n ≤ 6`. `extGuard_not_boundary` and `extSeven_not_boundary`
   (`Spike/TargetTests.lean`) check that such images are not loaded. For a
-  compiled unit, `boundary_of_compile` now also takes the code's
-  separation from the guard and the stack (`hsep`, which is
-  `Loaded.codeSep`): every stub is a label and one byte inside the code.
-  And it proves the arity bound from the compiler (`externs_le`: code
+  compiled unit, `boundary_of_compile` shows that every stub is a label
+  and one byte inside the code. And it proves the arity bound from the compiler (`externs_le`: code
   generation rejects a call with more than six arguments, `callSeq`).
   `envRet` is treated as every other intercepted address: it is the
   address of a stub in the code, not a sentinel outside the image.
+  Twenty-third review: an intercepted address lies inside the code,
+  `codeLo ≤ pc < codeHi` (`inCode`, replacing `offStack`, which follows
+  from it and `codeSep`: `Loaded.offStack` in `Target/Loaded.lean`). With
+  only `offStack` an image could still put `envRet` (or an external) at a
+  label in mapped non-executable data outside the guard and the stack:
+  `callIn` pushed that address and `retOut` accepted a jump there with no
+  fetch check, against the stub invariant above. `envData_not_boundary`
+  checks that such an image is not loaded (and that `offStack` held
+  there, and `retOut` stepped). For a compiled unit the stubs are in the
+  code, so `boundary_of_compile` no longer takes `hsep`.
 
 No step maps a byte or unmaps one (`Step.sameDom` in
 `Target/Loaded.lean`): a Kraken store to an unmapped byte faults instead of
@@ -375,16 +383,16 @@ Steps:
   have faulted first, so reaching the label with an unmapped slot is a
   broken calling convention. (Seventh spike review: `extCall` used to be
   emitted with `rsp` in unmapped memory; only `extRet` noticed.) The slot
-  must lie in `[stackLo, top)` because the call's `rsp` bounds the free
+  must lie in `[stackLo, top)` because the call's `rsp + 8` bounds the free
   stack while the environment has control: the `extRet` response and any
-  `callIn` before it may change the bytes in `[stackLo, rsp)`, so an `rsp`
+  `callIn` before it may change the bytes in `[stackLo, rsp + 8)`, so an `rsp`
   above `top` (over mapped data such as globals) would let the environment
   silently change those bytes. A call at such an `rsp` is a broken calling
   convention and is stuck. (Ninth spike review: `extCall` used to accept
   any aligned `rsp` whose slot was mapped. With it, every bound on the free
-  stack, the pending call's `rsp` or `top`, is at most `top`, so the
+  stack, the end of the pending call's return slot or `top`, is at most `top`, so the
   free stack of `extRet` and of `callIn` is always inside the stack.)
-- **extRet v accesses.** The free stack below the call's `rsp` may hold
+- **extRet v accesses.** The free stack below the call's `rsp + 8` may hold
   anything (same bytes mapped); then the accesses, an ordered list of
   `read a v` and `write a v`, are applied in order (`Accesses`): a read
   must see the mapped byte as left by the earlier writes, a write must hit
@@ -419,10 +427,22 @@ Steps:
   environment's own reuse of the slot is the unlisted change.)
 - **callIn f args accesses.** For exported `f`, when no `env` frame is
   on top: free stack and accesses as above, with the free stack below the bound
-  (the pending call's `rsp`, or `top`); the environment's `rsp` is any
-  value with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤`
-  bound, the return address `envRet` at `[rsp]`; the argument registers
-  hold `args`; every other register is any value.
+  (`bound`: the end of the pending call's return slot, its `rsp + 8`, or
+  `top`); the environment's `rsp` is any value with
+  `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤` bound, the
+  return address `envRet` at `[rsp]`; the argument registers hold `args`;
+  every other register is any value. Inside an external call the
+  callback's return slot may be the call's own: the callee may pop the
+  return address (as `extRet` allows) and then make an ABI-aligned call
+  in, whose `call` pushes into the vacated slot, so `rsp` may be the
+  call's `rsp` (`callIn_vacated_slot`). (Twenty-third review: the bound
+  was the call's `rsp`, so the callback's whole return slot had to lie
+  below it, and that call in had no step, although `extRet` already
+  counted the slot as the environment's. The flat machine follows: a
+  pending call's return address is no longer reserved, only its
+  alignment pad `[frameBase sp, sp)`, and the environment may call in at
+  or below `frameBase sp`, `Flat.envTop`; before, the 16 bytes below
+  `sp` were reserved and the bound was `sp - 16`.)
 - **retOut.** At `envRet`, if the callee-saved registers and `rsp` are as
   the environment left them and the direction flag is clear: emit
   `retOut rax` and wait. With the direction flag set there is no `retOut`

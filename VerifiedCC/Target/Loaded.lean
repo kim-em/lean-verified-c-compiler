@@ -422,4 +422,12 @@ theorem Loaded.code_star {I : Image} {s₀ : MachineState} (hl : Loaded I s₀) 
     | none => rw [star_dead hb hrest, hb] at hm; cases hm
     | some mb => exact ih mb hb (Step.code hs h₀ hb hc) m hm
 
+/-- An intercepted address lies outside the guard and the stack: it is in
+the code (`Boundary.inCode`; in `Target/X64.lean`), which is outside them (`Loaded.codeSep`). -/
+theorem Loaded.offStack {I : Image} {s₀ : MachineState} (h : Loaded I s₀) {pc : Int64}
+    (hpc : Intercepted I pc) : ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top) := by
+  have := h.boundary.inCode pc hpc
+  have := h.codeSep
+  omega
+
 end VerifiedCC.Target.X64

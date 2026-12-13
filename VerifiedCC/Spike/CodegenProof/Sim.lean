@@ -528,11 +528,24 @@ def Resume (c : Ctx) (x : Var) (k : Flat.FCont) (sp jr : Nat) : Prop :=
   ∃ cx, assignRax c x = .ok cx ∧ At prog jr (padAdd c ++ cx) ∧
     CodeK prog exts c k sp (jr + (padAdd c ++ cx).length) ∧ ActOK P L I c k sp
 
-/-- An activation suspended in an external call made at stack pointer `sp`. -/
+/-- An activation suspended in an external call made at stack pointer `sp`.
+The call's return slot, at `sv.rsp`, need not hold the return address:
+the pending `ext` frame saved it, and the callee may pop it and reuse the
+slot (twenty-third review). -/
 def Pend (c : Ctx) (x : Var) (k : Flat.FCont) (env : Flat.FLocals) (sp : Nat) (sv : Saved) (jr : Nat)
     (m : DataMem) : Prop :=
-  sv.rsp.toNat = Flat.frameBase sp - 8 ∧ RetAddr m sv.rsp.toNat (prog.toExecutable.addrOf jr) ∧
+  sv.rsp.toNat = Flat.frameBase sp - 8 ∧
     Resume P L I prog exts c x k sp jr ∧ SlotsAt c env sp m
+
+/-- The return slot of an external call made at stack pointer `sp`, in the
+stack: the machine's bytes there are the return address it pushed, not
+the flat machine's, until the environment has had control. -/
+def RetSlot (sp a : Nat) : Prop := I.stackLo ≤ a ∧ Flat.frameBase sp - 8 ≤ a ∧ a < Flat.frameBase sp
+
+/-- The return slot of a waiting call stack's pending call, if any. -/
+def WaitSlot : List Flat.FFrame → Nat → Nat → Prop
+  | .pending .. :: _, sp, a => RetSlot I sp a
+  | _, _, _ => False
 
 /-- The activations below one whose frame ends at `hi` and which returns
 with stack pointer `base`. -/
@@ -544,7 +557,7 @@ inductive Chain : Nat → Nat → List Flat.FFrame → List Ctl → DataMem → 
   | top {hi base m cs sv} : RetAddr m (hi - 8) eret → sv.rsp.toNat = hi → CSave.ofSaved sv = cs →
       base = I.top → Chain hi base [] [.env sv] m cs
   | pending {hi base x k env stk ctl m cs sv sv' c jr} :
-      RetAddr m (hi - 8) eret → sv.rsp.toNat = hi → CSave.ofSaved sv = cs → hi + 16 ≤ base →
+      RetAddr m (hi - 8) eret → sv.rsp.toNat = hi → CSave.ofSaved sv = cs → hi ≤ Flat.frameBase base →
       Pend P L I prog exts c x k env base sv' jr m → Chain k.frame.2 k.base stk ctl m (CSave.ofSaved sv') →
       Chain hi base (.pending x k env :: stk) (.env sv :: .ext sv' (prog.toExecutable.addrOf jr).toBitVec :: ctl) m cs
 
@@ -629,8 +642,9 @@ theorem Chain.above {hi base : Nat} {stk : List Flat.FFrame} {ctl : List Ctl} {m
   | pending hra hsv hcs hle hp hch ih =>
     rename_i hi base x k env stk ctl m cs sv sv' c jr
     intro a ha
-    obtain ⟨-, -, hres, -⟩ := hp
+    obtain ⟨-, hres, -⟩ := hp
     obtain ⟨h1, h2, -, -, -⟩ := hres.frame
+    have := frameBase_le base
     simp only [Flat.StackReserved] at ha
     rcases ha with ha | ha | ha
     · omega
@@ -661,13 +675,13 @@ theorem Chain.congr {hi base : Nat} {stk : List Flat.FFrame} {ctl : List Ctl} {m
     exact .top (hra.congr fun b h1 h2 => heq b (by omega) (Or.inl ⟨by omega, by omega⟩)) hsv hcs hb
   | pending hra hsv hcs hle hp hch ih =>
     rename_i hi base x k env stk ctl m cs sv sv' c jr
-    obtain ⟨hsr, hra', hres, hsl⟩ := hp
+    obtain ⟨hsr, hres, hsl⟩ := hp
     obtain ⟨h1, h2, h8, h16, h16'⟩ := hres.frame
     have hfb := frameBase_le base
     have hfb' := frameBase_ge base h8
     have hov := overhead_eq c.fi
     refine .pending (hra.congr fun b h1 h2 => heq b (by omega) (Or.inl ⟨by omega, by omega⟩)) hsv hcs hle
-      ⟨hsr, hra'.congr fun b hb1 hb2 => heq b (by omega) (Or.inr (by simp only [Flat.StackReserved]; omega)), hres,
+      ⟨hsr, hres,
         hsl.congr (fun a ha1 ha2 => heq a (by omega) (Or.inr (by simp only [Flat.StackReserved]; omega))) hm⟩
       (ih (X := X) (by omega) hm fun a ha1 ha2 => heq a ha1 (Or.inr ?_))
     simp only [Flat.StackReserved]
@@ -677,7 +691,7 @@ theorem Chain.congr {hi base : Nat} {stk : List Flat.FFrame} {ctl : List Ctl} {m
 
 /-- A wait state's call stack only depends on the reserved bytes from `X` on. -/
 theorem Wait.congr {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m m' : DataMem}
-    (h : Wait P L I prog exts eret stk sp ctl m) {X : Nat} (hX : ∀ sv ra ctl', ctl = .ext sv ra :: ctl' → X ≤ sv.rsp.toNat)
+    (h : Wait P L I prog exts eret stk sp ctl m) {X : Nat} (hX : ∀ sv ra ctl', ctl = .ext sv ra :: ctl' → X ≤ sv.rsp.toNat + 8)
     (hm : ∀ a, (byte m' a).isSome = (byte m a).isSome)
     (heq : ∀ a, X ≤ a → Flat.StackReserved stk sp a → byte m' a = byte m a) :
     Wait P L I prog exts eret stk sp ctl m' := by
@@ -687,22 +701,18 @@ theorem Wait.congr {stk : List Flat.FFrame} {sp : Nat} {ctl : List Ctl} {m m' : 
     cases fr with
     | internal => exact h.elim
     | pending x k env =>
-    obtain ⟨c, jr, sv, ctl', hctl, ⟨hsr, hra, hres, hsl⟩, hch⟩ := h
+    obtain ⟨c, jr, sv, ctl', hctl, ⟨hsr, hres, hsl⟩, hch⟩ := h
     subst hctl
     have hXs := hX sv _ ctl' rfl
     obtain ⟨h1, h2, h8, h16, h16'⟩ := hres.frame
     have hfb := frameBase_le sp
     have hfb' := frameBase_ge sp h8
     have hov := overhead_eq c.fi
-    have hA : ∀ b, sv.rsp.toNat ≤ b → b < sv.rsp.toNat + 8 → byte m' b = byte m b := by
-      intro b hb1 hb2
-      refine heq b (by omega) ?_
-      simp only [Flat.StackReserved]; left; constructor <;> omega
     have hB : ∀ a, sp + c.depth ≤ a → a < sp + c.depth + c.fi.overhead - 8 → byte m' a = byte m a := by
       intro a ha1 ha2
       refine heq a (by omega) ?_
       simp only [Flat.StackReserved]; right; left; constructor <;> omega
-    refine ⟨c, jr, sv, ctl', rfl, ⟨hsr, hra.congr hA, hres, hsl.congr hB hm⟩,
+    refine ⟨c, jr, sv, ctl', rfl, ⟨hsr, hres, hsl.congr hB hm⟩,
       hch.congr (X := X) (by omega) hm fun a ha1 ha2 => heq a ha1 ?_⟩
     simp only [Flat.StackReserved]
     rcases ha2 with ha2 | ha2
@@ -781,7 +791,8 @@ def ExtRel (x : Var) (f : String) (args : List Expr) (k : Flat.FCont) (env : Fla
     (argRegs m.data.regs).take args.length = args.map (Flat.evalExpr env) ∧
     (m.data.regs.get64 .rsp).toNat = Flat.frameBase sp - 8 ∧
     Pend P L I prog exts c x k env sp (Saved.of m.data.regs) jr m.data.dmem ∧
-    MemRel (Flat.StackReserved (.pending x k env :: stk) sp) fmem m.data.dmem ∧
+    RetAddr m.data.dmem (Flat.frameBase sp - 8) (prog.toExecutable.addrOf jr) ∧
+    MemRel (fun a => Flat.StackReserved (.pending x k env :: stk) sp a ∨ RetSlot I sp a) fmem m.data.dmem ∧
     m.data.df = false ∧ Glob I m.data.dmem ∧
     Chain P L I prog exts eret k.frame.2 k.base stk ctl m.data.dmem (CSave.of m.data.regs)
 
@@ -812,7 +823,7 @@ def Next (s : Flat.FState) (t : XState) : Prop :=
 
 def WaitRel : XState → Flat.FState → Prop
   | .wait m ctl, .wait stk fmem sp => Wait P L I prog exts eret stk sp ctl m.data.dmem ∧
-      MemRel (Flat.StackReserved stk sp) fmem m.data.dmem ∧ Glob I m.data.dmem
+      MemRel (fun a => Flat.StackReserved stk sp a ∨ WaitSlot I stk sp a) fmem m.data.dmem ∧ Glob I m.data.dmem
   | _, _ => False
 
 /-- In the middle of some code. -/
