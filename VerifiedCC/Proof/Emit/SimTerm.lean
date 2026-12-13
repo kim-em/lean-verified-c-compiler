@@ -527,4 +527,35 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
     rw [get64_set64_other _ hns.2.2.2.2.1]
     exact hd3 r hns.1 hns.2.2.2.2.1 (fun q _ => by simp [fctx, spillAll])
 
+/-- **The terminator reached by the prologue or a call's continuation**:
+a source state at a terminator `term` matched at an `EntryAt` or
+`ContAt` position (a block with no body left, entered directly) simulates.
+This is an explicit hypothesis of the terminator fields here: the code
+at those positions (the prologue, the stores after a call) runs to the
+terminator's body position, which is the reduction owed by the entry and
+continuation simulation (not proved in this file). -/
+def EntryContSim (E : ECtx) (term : Mx.Term) : Prop :=
+  ∀ s ctl h a stk m l b k, a.fn.block l = some b → b.term = term → b.body.drop k = [] →
+    k ≤ b.body.length → s.data.df = false →
+    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
+    SimAt E (.run s ctl h) (.run a [] term stk m)
+
+theorem drop_eq_nil_len {α} {xs : List α} {k : Nat} (h : xs.drop k = []) (hk : k ≤ xs.length) :
+    k = xs.length := by
+  have := congrArg List.length h; simp at this; omega
+
+/-- **The `jmp` field of `EmitSim`**. -/
+theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
+    (hEC : ∀ e, EntryContSim E (.jmp e)) :
+    ∀ s ctl h a e stk m,
+      Match E (.run s ctl h) (.run a [] (.jmp e) stk m) → SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
+  intro s ctl h a e stk m hm
+  obtain ⟨hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
+  rcases hpos with hbody | hec
+  · have hkl := drop_eq_nil_len hcode.symm hk
+    subst hkl
+    exact simAt_jmp_body hP hI hdf hMA hb hterm.symm hbody
+  · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hdf hMA hec
+
 end VerifiedCC.Proof.Emit
