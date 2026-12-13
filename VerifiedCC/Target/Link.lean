@@ -194,6 +194,11 @@ inductive LinkError where
   /-- A foreign function our units may call takes more than six integer
   arguments. -/
   | arity (name : Label)
+  /-- One of our units refers to the foreign function `name`, whose
+  definition gives no ABI arity: it would not be an external of the
+  image (`Linked.externs`, `Image.extArity`), so a call of it would reach
+  an opaque foreign address and get stuck (PR 10's fourth review). -/
+  | noArity (name : Label)
   /-- A piece's kind and contents disagree: an instruction outside `.text`,
   or `.bss` holding anything but labels and zero fill. -/
   | content (base : Nat)
@@ -545,7 +550,9 @@ end Linked
 symbols (`winner`), erase preempted definitions, place the pieces in
 address order, and take as the boundary the foreign functions with an
 arity (the externals) and our units' functions (the exported ones) that
-won resolution; `envRet` is a label of a foreign `.text` piece. Fails with
+won resolution; `envRet` is a label of a foreign `.text` piece; every
+foreign function our units refer to has an arity (`LinkError.noArity`:
+otherwise it is no external, and a call of it gets stuck). Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -565,7 +572,12 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       symbols := wins.map (·.2) }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
-  let errs := multi ++ undef ++ notLabel ++ L.wfErrors ++ env
+  let noArity := ((cs.filter (!·.foreign)).flatMap Component.refs).eraseDups.filterMap fun l =>
+    match winner cs l with
+    | some (i, d) =>
+      if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
+    | none => none
+  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env
   if errs.isEmpty then .ok L else .error errs
 
 /-! ## The loader assumption for a linked program -/

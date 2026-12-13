@@ -1,0 +1,405 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsR3
+
+/-!
+# Regression tests of the C semantics: the fourth review of PR 10
+
+Definitions-only tests, like the earlier `SemTests*.lean` (whose fixtures
+they reuse), one or more per finding of the review and of the requests
+of the bridge lanes; `scripts/mutation-check.sh` checks that each
+rejects its mutation (docs/design/MUTATIONS.md, *PR 10 review 4, C
+semantics*):
+
+* whole pointers in foreign static initialisers: `foreign_fnptr_bytes`
+  (`EnvBytes`), and function pointers from integer bytes:
+  `env_callback_bytes` (`Decode.fnInts`, `chunkOf`);
+* one definition per external function: `ext_def_fixed`
+  (`ExtDefAgrees`), `ext_call_binds` (`CallStep.external`);
+* preconditions with the trace: `second_call_pre_ub` (`Contract.pre`,
+  `CallStep.external`);
+* the precondition of `exit` when `main` returns: `main_ret_pre_checked`
+  (`CStep.mainRet`), `main_ret_pre_ub` (`CStep.mainRetUB`);
+* nothing after a conflict: `conflict_only_ub` (`Step.exprStep`,
+  `Step.call`, `ExprConflict`);
+* character aliases of a scalar: `char_alias_conflicts`,
+  `elements_independent` (`Touch.Same`);
+* writability from qualifiers: `tentative_const_readonly`
+  (`InitBlock.objUnit`), `extern_const_readonly` (`InitBlock.objEnv`);
+* `void *` round trips: `void_ptr_round_trip` (`Conv.ptrToPtr`);
+* alignment across declarations: `env_obj_align_all_decls`
+  (`InitBlock.objEnv`), `def_align_unlinkable` (`Linked.WF.alignDef`);
+* forbidden silent divergence: `idle_forbidden_envBad`
+  (`Step.envIdleBad`);
+* call-ins by address: `callIn_by_address` (`CallInTarget`);
+* the environment's allocations over the units' objects:
+  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`).
+-/
+
+namespace VerifiedCC.C.SemTestsR4
+
+open LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsR3
+
+variable (log : List Event)
+
+/-! ### Whole pointers in foreign static initialisers: `int (*p)(void) = f;` -/
+
+/-- The unit defines `int f(void)` and declares (without defining) `int (*p)(void)`. -/
+def fnQT : QualType := .mk (.pointer (.mk (.function voidFty) {} none)) {} none
+
+def gFP : GlobalVar := { gv "p" .external .declaration with type := fnQT, align := 8 }
+
+def unitFP : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gFP]
+  functions := #[{ fd "f" .external .external (some mainRet0) with type := voidFty }]
+
+def LFP : Linked := { target := T, units := [unitFP] }
+
+/-- The foreign `p` (block 1; unused by the unit, so the environment's
+own storage) holds the eight fragments of a pointer to `f` (block 0). -/
+def pBlk : Block :=
+  { blk0 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
+
+def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
+
+def mFP : Mem :=
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1 }
+
+/-- The environment's `p` may hold `f`'s address as a whole pointer, with
+its provenance: a load of `p` then gives a pointer to `f`'s block, which
+the unit can call. -/
+theorem foreign_fnptr_bytes :
+    EnvBytes LFP mFP pBlk ∧ Mem.Decode mFP .fnPtr (Mem.getBytes pBlk 0 8) mFP (.ptr (.blk 0 0)) := by
+  have hs : LFP.syms = [⟨none, "f"⟩] := by decide
+  have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0) k : AByte)) := by
+    simp [Mem.getBytes, pBlk]
+  refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
+    .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide⟩, .fnWhole (by rw [hg]; decide)⟩
+
+/-- Integer bytes as a list of abstract bytes reveal nothing. -/
+theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m (ws.map .int) m
+  | [] => .nil
+  | _ :: ws => .other (fun _ _ h => by cases h) (revealFrags_ints m ws)
+
+/-- `f` exposed at 4096, as after its address escaped. -/
+def fExp : Mem := mem1 (blk0 1 1 (.function (some 0) "f") .unit (some 4096) true)
+
+/-- The environment wrote the integer bytes of `f`'s address into memory
+(`EnvOp.write` writes integers): read through a function pointer type,
+they designate `f` (C11 6.3.2.3p5, `Mem.IntToFunPtr`), so the callback
+can be called. -/
+theorem env_callback_bytes :
+    chunkOf T fnQT.ty = some .fnPtr ∧
+      Mem.Decode fExp .fnPtr ((bytesOfInt 8 4096).map .int) fExp (.ptr (.blk 0 0)) := by
+  refine ⟨rfl, ?_⟩
+  have hd := Mem.Decode.fnInts (m := fExp) (bs := (bytesOfInt 8 4096).map .int) (ints := bytesOfInt 8 4096)
+    (p := .blk 0 0) (by decide) (revealFrags_ints _ _) (by simp [Mem.intBytes, List.mapM_map]; rfl)
+    (.one ⟨_, rfl, rfl, rfl, rfl, by decide⟩ fun b' ⟨blk', hb, _⟩ => by
+      by_cases h : b' = 0
+      · exact h
+      · simp [fExp, mem1, h] at hb)
+  exact hd
+
+/-! ### One definition per external function: `int f();` called as `f()`, then `f(1)` -/
+
+/-- After a call of `f` found the definition `int f(void)`, a call `f(1)`
+is checked against the same definition, not a fresh one (C11 6.5.2.2p6):
+no definition matches it. -/
+theorem ext_def_fixed (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] t knr := by
+  rintro ⟨-, hag, -, hargs⟩
+  have h := hag (voidFty, false) (by simp [Mem.bindExt])
+  simp only [Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  cases hargs rfl with
+  | extra hv => cases hv
+
+/-- A call to the environment records the definition it found, so later
+calls see it. -/
+theorem ext_call_binds (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (sym : String) (abis : List AbiVal) (stk' : List Frame) (m' : Mem)
+    (h : CallStep L E log e c k a stk m (some (.extCall sym abis)) (.wait stk' m')) : ∃ d, m'.extDefs sym = some d := by
+  cases h with
+  | external => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
+
+/-! ### Preconditions with the trace: a second call -/
+
+/-- `int f(void);` -/
+def unitO : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[{ fd "f" .external .none none with type := voidFty }]
+
+def LO : Linked := { target := T, units := [unitO] }
+
+/-- `f` may be called once (as `exit`, C11 7.22.4.4p2). -/
+def onceSpec : EnvSpec :=
+  { contract := fun g => if g = "f" then { pre := fun log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
+
+/-- After a first call, the precondition, which sees the trace, rejects a
+second one: undefined behaviour of the units, not a response the
+environment must refuse. -/
+theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event) (s' : State) :
+    ¬ CallStep LO onceSpec [.extCall "f" []] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+  intro h
+  cases h with
+  | internal hp _ _ _ hb _ hk =>
+    cases hp with
+    | here =>
+      simp only [fMem, mem1] at hb
+      split at hb
+      · cases hb; cases hk
+      · cases hb
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+  | external hp hv _ hn hb _ hk _ hpre =>
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
+      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      obtain ⟨rfl, -⟩ := hn
+      simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
+      subst hb
+      cases hk
+      simp [onceSpec] at hpre
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+
+/-! ### The precondition of `exit` when `main` returns -/
+
+/-- `exit` may not be called with status 0. -/
+def noZeroExit : EnvSpec :=
+  { contract := fun f => if f = "exit" then { pre := fun _ vs _ => vs ≠ [.int 0] } else Contract.any }
+
+/-- Returning 0 from `main` calls `exit(0)`, whose precondition fails:
+undefined, as the explicit call is. -/
+theorem main_ret_pre_ub :
+    CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none (.run .wrong log) :=
+  .mainRetUB (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)) (by simp [noZeroExit])
+
+/-- ... and it does not terminate normally through that `exit`. -/
+theorem main_ret_pre_checked (s' : CState) :
+    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0])) s' := by
+  intro h
+  cases h with
+  | step hs => cases hs
+  | mainRet _ hpre => simp [noZeroExit] at hpre
+
+/-! ### Nothing after a conflict: `(i++, f()) + (i++, f())` once both increments are made -/
+
+def confE : RExpr :=
+  .op plusNode intTy [.seqd commaNode intTy [wI] (.src callE), .seqd commaNode intTy [wI] (.src callE)]
+
+/-- Once the conflict is there, the only step is to undefined behaviour:
+no call is made, so none can end the process normally (C11 6.5p2). -/
+theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event)
+    (s' : State) (h : Step L2 E log (.expr confE c k actA stk m) l s') : s' = .wrong := by
+  have hc : ExprConflict confE := ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
+    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩⟩
+  cases h with
+  | exprStep hn => exact absurd hc hn
+  | call hn => exact absurd hc hn
+  | _ => rfl
+
+/-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/
+
+/-- The write of `int x` and a write of one of its bytes are to the same
+scalar object (C11 6.5p2). -/
+theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 1, 1, false⟩] :=
+  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inr (.inr ⟨rfl, by decide, by decide⟩)⟩,
+    .inl rfl⟩
+
+/-- Distinct elements of an array, and a byte of another element, are
+not. -/
+theorem elements_independent :
+    ¬ Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 4, 4, false⟩, ⟨true, 0, 5, 1, false⟩] := by
+  rintro ⟨x, hx, y, hy, hs, -⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
+  subst hx
+  rcases hy with rfl | rfl <;> simp [Touch.Same] at hs
+
+/-! ### Writability from qualifiers: `const int x;` and a declared `const int y` -/
+
+def gTC : GlobalVar := { gv "x" .external .tentative with type := constInt }
+
+def unitTC : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gTC]
+  functions := #[]
+
+def LTC : Linked := { target := T, units := [unitTC] }
+
+/-- The tentative definition `const int x;` (which the frontend does not
+mark read-only) is a read-only block (C11 6.7.3p6). -/
+theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"⟩ blk) : blk.isWritable = false := by
+  have hd : LTC.objDefs ⟨none, "x"⟩ = [(0, gTC)] := rfl
+  have hf : LTC.funDefs ⟨none, "x"⟩ = [] := rfl
+  have hfd : LTC.funDecls ⟨none, "x"⟩ = [] := rfl
+  cases h with
+  | fnUnit h => rw [hf] at h; cases h
+  | fnEnv hne => exact absurd hfd hne
+  | objUnit hdef _ _ _ _ hk =>
+    rw [hd] at hdef
+    simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdef
+    obtain ⟨rfl, rfl⟩ := hdef
+    simp [Block.isWritable, hk, objKind, constObj, gTC, constInt]
+  | objEnv _ hnd => rw [hd] at hnd; cases hnd
+
+def gEC : GlobalVar := { gv "y" .external .declaration with type := constInt }
+
+def unitEC : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gEC]
+  functions := #[]
+
+def LEC : Linked := { target := T, units := [unitEC] }
+
+/-- The environment's `y`, declared (not defined) as `const int y`, is read-only. -/
+theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ blk) : blk.isWritable = false := by
+  have hd : LEC.objDecls ⟨none, "y"⟩ = [(0, gEC)] := rfl
+  have hd0 : LEC.objDefs ⟨none, "y"⟩ = [] := rfl
+  have hf : LEC.funDefs ⟨none, "y"⟩ = [] := rfl
+  have hfd : LEC.funDecls ⟨none, "y"⟩ = [] := rfl
+  cases h with
+  | fnUnit h => rw [hf] at h; cases h
+  | fnEnv hne => exact absurd hfd hne
+  | objUnit hdef => rw [hd0] at hdef; cases hdef
+  | objEnv hmem _ _ _ _ _ hk =>
+    rw [hd, List.mem_singleton] at hmem
+    simp only [Prod.mk.injEq] at hmem
+    obtain ⟨rfl, rfl⟩ := hmem
+    simp [Block.isWritable, hk, objKind, constObj, gEC, constInt]
+
+/-! ### `void *` round trips: `int *p = (int *)1; void *v = p; (int *)v` -/
+
+def voidQT : QualType := .mk .void {} none
+
+/-- The conversion back from `void *` is defined, though the pointer is
+not aligned for `int` (C11 6.3.2.3p1). -/
+theorem void_ptr_round_trip :
+    Conv T Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
+  .ptrToPtr rfl (.inl rfl)
+
+/-! ### Alignment across declarations: declarations `_Alignas(32) int x` and `int x` -/
+
+def gX32 : GlobalVar := { gv "x" .external .declaration with align := 32 }
+
+def unitX32 : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[gX32]
+  functions := #[]
+
+def unitX4 : Program := { unitX32 with globals := #[gv "x" .external .declaration] }
+
+def LX : Linked := { target := T, units := [unitX32, unitX4] }
+
+/-- The environment's definition honours the alignment of every
+declaration (C11 6.7.5p7), whichever supplies the witness. -/
+theorem env_obj_align_all_decls (blk : Block) (h : InitBlock LX ⟨none, "x"⟩ blk) : 32 ∣ blk.align := by
+  have hd : LX.objDecls ⟨none, "x"⟩ = [(0, gX32), (1, gv "x" .external .declaration)] := rfl
+  have hd0 : LX.objDefs ⟨none, "x"⟩ = [] := rfl
+  have hf : LX.funDefs ⟨none, "x"⟩ = [] := rfl
+  have hfd : LX.funDecls ⟨none, "x"⟩ = [] := rfl
+  cases h with
+  | fnUnit h => rw [hf] at h; cases h
+  | fnEnv hne => exact absurd hfd hne
+  | objUnit hdef => rw [hd0] at hdef; cases hdef
+  | objEnv _ _ _ _ _ hdiv => exact hdiv (0, gX32) (by rw [hd]; exact List.mem_cons_self ..)
+
+def unitD : Program := { unitX32 with globals := #[gv "x" .external .tentative] }
+
+def LDA : Linked := { target := T, units := [unitD, unitX32] }
+
+/-- A definition `int x;` with a declaration of `_Alignas(32) int x`
+in another unit (C11 6.7.5p7) does not link. -/
+theorem def_align_unlinkable : ¬ LDA.WF := by
+  intro hwf
+  have hs : (⟨none, "x"⟩ : Sym) ∈ LDA.syms := by decide
+  have hd : LDA.objDefs ⟨none, "x"⟩ = [(0, gv "x" .external .tentative)] := rfl
+  have hdl : LDA.objDecls ⟨none, "x"⟩ = [(0, gv "x" .external .tentative), (1, gX32)] := rfl
+  have := hwf.alignDef _ hs _ (by rw [hd]; exact List.mem_singleton_self _) (1, gX32) (by rw [hdl]; simp)
+  exact absurd this (by decide)
+
+/-! ### Forbidden silent divergence -/
+
+/-- `exit` must terminate: an environment that computes for ever during
+it breaks the contract (`envBad`). -/
+theorem idle_forbidden_envBad (r : AbiVal) (a : Act) (m : Mem) :
+    Step L2 exitSpec log (.wait [exitFrame r a] m) none .envWrong :=
+  .envIdleBad (by simp [exitSpec])
+
+/-! ### Call-ins by address: two units' `static void f(void)` -/
+
+def sF : FunctionDecl := { fd "f" .internal .external (some mainRet0) with type := voidFty }
+
+def unitS : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[sF]
+
+def LS : Linked := { target := T, units := [unitS, unitS] }
+
+/-- Unit 0's `f` at 64, unit 1's at 128, both escaped. -/
+def mS : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
+      else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
+    next := 2, clock := 1 }
+
+/-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
+theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :
+    u = 1 := by
+  obtain ⟨b, blk, f, hb, -, -, ha, hk, -⟩ := h
+  by_cases h0 : b = 0
+  · subst h0; simp only [mS, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blk0] at ha
+  · by_cases h1 : b = 1
+    · subst h1; simp only [mS, h0, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp only [blk0, BlockKind.function.injEq, Option.some.injEq] at hk
+      exact hk.1.symm
+    · simp [mS, h0, h1] at hb
+
+/-! ### The environment's allocations over the units' objects -/
+
+/-- An allocation of the environment at an address that overlaps a live
+block already placed there (an object of the units, revealed at `base`)
+is a contract violation (`envBad`): no valid address (`Mem.ValidAddr`) is
+disjoint from it. (A block not revealed yet has no address to overlap:
+the allocation then constrains its placement, `Mem.Consistent`.) -/
+theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n : Nat) (ops : List EnvOp)
+    (hb : m.blocks b = some ub) (hne : b ≠ m.next) (hlive : ub.died = none) (ha : ub.addr = some base)
+    (hov : a < base + ub.size ∧ base < a + n) : Mem.EnvBadOps m (.alloc a n :: ops) := by
+  refine .allocBad (.inr fun blk hblk hv => ?_)
+  have hsz : blk.size = n := by
+    simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
+  have hb' : (m.alloc n 1 (.object true) .envHeap).1.blocks b = some ub := by
+    simp [Mem.alloc, Mem.update, hne, hb]
+  rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
+
+end VerifiedCC.C.SemTestsR4

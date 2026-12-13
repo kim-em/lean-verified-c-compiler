@@ -299,10 +299,14 @@ def gSpec : EnvSpec :=
 `int (*)(int (*)[3])`: both are compatible with the definition, though
 not with each other (C11 6.2.7p2, 6.5.2.2p9), so the call matches. -/
 theorem ext_call_def_type_ok (p : Ptr) :
-    ExtCallOK LG gSpec 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] ∧
+    ExtCallOK LG gSpec Mem.empty 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] (.mk intTy [paInc] false true)
+      false ∧
       funCompat (.mk intTy [pa2] false true) (.mk intTy [pa3] false true) = false := by
-  refine ⟨⟨.mk intTy [paInc] false true, false, rfl, fun t' ht => ?_, fun d hd => ?_, by unfold Linked.CompatTy; decide,
-    fun _ => .cons (.inl (by decide)) .nil⟩, by decide⟩
+  refine ⟨⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+    fun _ => ?_⟩, by decide⟩
+  rotate_left 2
+  · unfold Linked.CompatTy; decide
+  · exact .cons (.inl (by decide)) .nil
   · simp [gSpec] at ht; exact ⟨ht, by simp [gSpec]⟩
   · have : LG.funDecls ⟨none, "g"⟩ = [(0, { fd "g" .external .none none with type := .mk intTy [pa2] false true })] :=
       rfl
@@ -332,7 +336,7 @@ def hMem : Mem := mem1 (blk0 1 1 (.function (some 0) "h") .unit (some 64) true)
 
 /-- A foreign caller with the prototype `int h(void);` may call the K&R
 definition: it is a target of the environment's calls. -/
-theorem callIn_knr_ok : CallInTarget LH hMem "h" 0 hF hBody := ⟨0, _, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem callIn_knr_ok : CallInTarget LH hMem 64 0 hF hBody := ⟨0, _, "h", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
 
 /-! ### Pointer-to-integer conversion of an unrevealed object -/
 
@@ -434,13 +438,14 @@ def exitSpec : EnvSpec :=
       else Contract.any }
 
 /-- During the `exit` that returning from `main` is, the environment has
-no silent step: it must respond, and the closing environment can tell a
-terminating `exit` from a function that computes forever. -/
-theorem exit_contract_no_idle (r : AbiVal) (a : Act) (m : Mem) (s' : State) :
-    ¬ Step L2 exitSpec log (.wait [exitFrame r a] m) none s' := by
-  intro h
+no silent step but a contract violation (`envIdleBad`): it must respond,
+and the closing environment can tell a terminating `exit` from a
+function that computes forever. -/
+theorem exit_contract_no_idle (r : AbiVal) (a : Act) (m : Mem) (s' : State)
+    (h : Step L2 exitSpec log (.wait [exitFrame r a] m) none s') : s' = .envWrong := by
   cases h with
   | envIdle hd => simp [exitSpec] at hd
+  | envIdleBad => rfl
 
 /-! ### Contracts and observable I/O -/
 

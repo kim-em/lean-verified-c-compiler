@@ -89,13 +89,21 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
         s ≠ .wait (.pending "exit" args hist rt e c k a :: stk) m) →
       (∀ r m, l = some (.retOut r) → s' ≠ .wait [] m) →
       CStep L E (.run s log) l (.run s' (log ++ l.toList))
-  /-- Returning `r` from `main` is calling `exit` with it (C11 5.1.2.2.3):
-  the event of that call, after which the environment has control during
+  /-- Returning `r` from `main` is calling `exit` with it (C11 5.1.2.2.3),
+  with the value `v` returned, checked against the precondition of the
+  contract of `exit` as an explicit call is: the event of that call,
+  after which the environment has control during
   `exit` (`exitFrame`). The process terminates when the environment ends
   it (`Step.exit`), after the exit processing. -/
   | mainRet {v k a m₀ log r m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r))) (.wait [] m) →
+      (E.contract "exit").pre log [v] m →
       CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r]))
         (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r]]))
+  /-- The call of `exit` that returning from `main` is violates the
+  precondition of `exit`'s contract: undefined, as the explicit call
+  would be (`CallStep.external`, `Step.callUB`). -/
+  | mainRetUB {v k a m₀ log r m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r))) (.wait [] m) →
+      ¬ (E.contract "exit").pre log [v] m → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/

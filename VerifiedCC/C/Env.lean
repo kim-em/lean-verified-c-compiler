@@ -49,8 +49,11 @@ inductive Event where
   /-- The innermost pending external call returns, after the
   environment's operations `ops`. -/
   | extRet (v : Option AbiVal) (ops : List EnvOp)
-  /-- The environment calls the units' function `f`, after `ops`. -/
-  | callIn (f : String) (args : List AbiVal) (ops : List EnvOp)
+  /-- The environment calls the units' function at address `fa` (the
+  ABI calls an address: a function exported or whose address escaped,
+  `CallInTarget`; two units' static functions of one name are different
+  addresses), after `ops`. -/
+  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
   /-- A function the environment called returns. -/
   | retOut (v : Option AbiVal)
   /-- The process terminates with status `status`: the environment
@@ -133,7 +136,9 @@ A contract specifies one external function at the level of the units'
 source semantics. It has two parts:
 
 * `pre`, the units' obligation: a call whose arguments (with their
-  provenance) and memory violate it is undefined behaviour of the units
+  provenance) and memory, after the trace so far, violate it is undefined
+  behaviour of the units, also the call of `exit` that returning from
+  `main` is (`CStep.mainRetUB`)
   (the library clause that makes it undefined is cited where the contract
   is defined, for example C11 7.22.3.3p2 for `free`);
 * `allowed`, the environment's obligation: which response it may give,
@@ -183,9 +188,12 @@ structure Contract where
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
   units. Meaningful only with `type`. -/
   knr : Bool := false
-  /-- The units' precondition on a call: the arguments, as unit values
-  with their provenance, and the memory at the call. -/
-  pre : List Val → Mem → Prop := fun _ _ => True
+  /-- The units' precondition on a call (`pre log args m`): given the
+  trace of the execution before the call (`log`, as for `allowed`: a
+  second call of `exit`, from an `atexit` handler during the first, is
+  undefined, C11 7.22.4.4p2, and `log` has the first), the arguments, as
+  unit values with their provenance, and the memory at the call. -/
+  pre : List Event → List Val → Mem → Prop := fun _ _ _ => True
   /-- The environment's permitted responses: `allowed log args hist e`. -/
   allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute

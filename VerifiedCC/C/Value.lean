@@ -53,6 +53,7 @@ def alignOf (T : Target) : CType → Option Nat
 def chunkOf (T : Target) : CType → Option Chunk
   | .int .bool => some .bool
   | .int k => some (.int (T.intLayout k).size (T.isSigned k))
+  | .pointer (.mk (.function _) _ _) => some .fnPtr
   | .pointer _ => some .ptr
   | _ => none
 
@@ -243,6 +244,11 @@ object type of the slice; 1 for the types without one here (`void`, a
 function type, the types of later slices), which asks nothing. -/
 def ptrAlign (T : Target) (q : QualType) : Nat := (alignOf T q.ty).getD 1
 
+/-- A pointer to (qualified or unqualified) `void`. -/
+def fromVoidPtr : CType → Bool
+  | .pointer (.mk .void _ _) => true
+  | _ => false
+
 /-- The conversions of the slice, as the frontend tags them
 (`ConvKind`), from type `src` to type `dst`: `Conv T m k src dst v m' v'`.
 Lvalue conversion and the decays are not value conversions; the
@@ -279,8 +285,12 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   undefined (6.3.2.3p7), at the conversion itself, whatever is done with
   the result: the pointer must be aligned for it in every consistent
   placement (`Mem.Aligned`, as for an access; docs/C-SEMANTICS.md,
-  *Alignment*). -/
-  | ptrToPtr {src dst q p} : dst = .pointer q → m.Aligned (m.norm p) (ptrAlign T q) →
+  *Alignment*). A conversion from `void *` is not checked: its value may
+  be a pointer to the destination type converted to `void *`, which
+  converts back to a pointer equal to it (6.3.2.3p1), aligned or not (an
+  `int *` from the integer 1, 6.3.2.3p5); an access through the result
+  is still checked. -/
+  | ptrToPtr {src dst q p} : dst = .pointer q → (fromVoidPtr src = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →
       Conv T m .pointerToPointer src dst (.ptr p) m (.ptr p)
   /-- A cast to `void` discards the value (C11 6.3.2.2). -/
   | toVoid {src dst v} : Conv T m .toVoid src dst v m .void
