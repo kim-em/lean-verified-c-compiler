@@ -599,4 +599,49 @@ theorem emitFunc_label (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l :
   · rw [hcode]; exact split_at _ _ _
   · rw [hcode, List.take_left]
 
+/-- `TermInv.labels`: every block's label resolves to its first body
+position. -/
+def LabelsPlaced (E : ECtx) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block),
+    E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
+    E.I.base.exe.labels.label? (blockLabel (E.opts u) fi l) = some (E.addr (E.pl.body u fi l 0))
+
+theorem take_succ_mid {α : Type _} (D : List α) (x : α) (R : List α) :
+    (D ++ x :: R).take (D.length + 1) = D ++ [x] := by
+  induction D with
+  | nil => simp
+  | cons a D ih => simp [ih]
+
+/-- **`LabelsPlaced`**, for the link's placement. -/
+theorem labelsPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hwf : L.wfErrors = [])
+    (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
+    LabelsPlaced (ctxOf os ms objs L st F (placementOf L os ms)) := by
+  intro u un fi f l b hu hf hbl
+  have hu' : ms[u]? = some un := hu
+  have h := entryOf_spec (funcAt_exists he hl hb hL hwf hcover hu' hf)
+  obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu' hf
+  show L.exe.labels.label? (blockLabel (optsOf os u) fi l) = some (L.exe.addrOf ((placementOf L os ms).body u fi l 0))
+  rw [L.addr_eq, placed_body 0 hu' hf hbl]
+  show _ = some (L.exe.addrOf (entryOf L os ms u fi + _))
+  generalize hc : emitFunc (optsOf os u) fi f (spillAll f) = code at hd
+  obtain ⟨n, hn, hsplit, hlen⟩ := emitFunc_label (optsOf os u) fi f (spillAll f) hbl
+  rw [hc] at hsplit hlen
+  rw [hn]
+  generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (code.take n) : List Link.SDir) = D
+  have hd' : p.dirs = D ++ ⟨.label (blockLabel (optsOf os u) fi l), 0⟩ :: (sized (code.drop (n + 1)) ++ post) := by
+    have hs : sized code = sized (code.take n) ++ ⟨.label (blockLabel (optsOf os u) fi l), 0⟩ ::
+        sized (code.drop (n + 1)) := by
+      conv => lhs; rw [hsplit]
+      simp [sized, dirSize]
+    rw [hd, hs, ← hD]; simp
+  have hDl : D.length = 1 + pre.length + n := by rw [← hD]; simp [sized_length, hlen]; omega
+  rw [label_addr hwf hp hd', hj, show X.length + (1 + pre.length) + (n + 1) = X.length + (D.length + 1) by omega,
+    haddr _ (by rw [hd']; simp), hd', take_succ_mid, sizeOf_append]
+  simp [sizeOf]
+
 end VerifiedCC.Proof.Emit
