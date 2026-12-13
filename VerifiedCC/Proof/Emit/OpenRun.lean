@@ -147,7 +147,7 @@ theorem ORunnable.append {j : Nat} {a b : List (Kraken.Sized Directive)} (hr : O
 
 /-- **Placed straight-line code runs in the open process**, fault-free
 (`F` empty), from `addrOf j` to `addrOf (j + code.length)`. -/
-theorem oreach_of_seqWp {Q : MachineData → Prop} (hG : ExeGood I.base) :
+theorem oreach_of_seqWp {ctl : List Open.Ctl} {h : Open.Heap} {Q : MachineData → Prop} (hG : ExeGood I.base) :
     ∀ (code : List (Kraken.Sized Directive)) (j : Nat) (s : MachineState),
       PlacedAt I.base j code → ORunnable I ctl j code → s.pc = I.base.exe.addrOf j →
       SeqWp I.base (fun _ => False) Q (I.base.exe.addrOf j) code s.data →
@@ -157,7 +157,7 @@ theorem oreach_of_seqWp {Q : MachineData → Prop} (hG : ExeGood I.base) :
     obtain ⟨hc, hP'⟩ := hP.cons
     obtain ⟨hk, hR'⟩ := hR.cons
     have hnext := addrOf_succ_eq hc
-    have ih := oreach_of_seqWp hG cs (j + 1)
+    have ih := oreach_of_seqWp (ctl := ctl) (h := h) (Q := Q) hG cs (j + 1)
     rw [show j + (c :: cs).length = j + 1 + cs.length by simp; omega]
     simp only [SeqWp, Step1] at hq
     rw [hnext] at hq
