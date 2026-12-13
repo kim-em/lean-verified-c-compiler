@@ -310,7 +310,12 @@ its boundary assumes of the other code in the process:
   `next()` increments) is private, so the environment changes it
   unlisted (PR 21's sixth review); it stays in the loaded image's
   footprint (`Open.footprint`, every object symbol's extent), which the
-  environment never allocates over. Every other change is
+  environment never allocates over, so the environment cannot announce
+  it to the units either: a foreign function returning the address of
+  such a global (one with a symbol that no unit declares) hands out a
+  pointer with no provenance in the source, and the guarantee ends after
+  that return (PR 21's seventh review; docs/C-SEMANTICS.md,
+  *Restrictions*, 8 (d); declaring it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
@@ -328,7 +333,16 @@ its boundary assumes of the other code in the process:
   are now in both semantics, which closes the spike's gap above (*Silent
   divergence of an external function*). The target checks no contract,
   so it carries no trace in its states; the C semantics' contracts see
-  the whole trace so far.
+  the whole trace so far. **Not covered: the environment's activity at
+  the top level** (nothing pending; PR 21's seventh review). There is no
+  `envStep` then, and the state is final: the environment's operations
+  and output with nothing pending reach the trace only as the operations
+  of the next call in, `exit` or `abort`. An environment that acts at
+  the top level and then never calls in or ends the process (reading the
+  units' exported state, or writing output, for ever after the last
+  return) has those operations in no trace, so the theorems say nothing
+  about them; the behaviour they relate ends at that return
+  (docs/C-SEMANTICS.md, *Restrictions*, 10).
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`, as the closed C semantics boots only that form,

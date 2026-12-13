@@ -1031,6 +1031,14 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
   memory that is not private to it, outside the free stack, are listed
   operations (so its writes to its own objects our units can see, and to
   the frames of its functions above the free stack, are in the trace).
+  With nothing pending the environment has no `envStep` and the state
+  is final: its operations then are in the trace only as those of its
+  next call in, `exit` or `abort`, so top-level activity followed by
+  neither (a host reading the units' state for ever after the last
+  return) is outside the guarantee (PR 21's seventh review;
+  docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
+  declares is in the footprint, so a foreign function cannot announce
+  it when it returns its address (*Restrictions*, 8 (d)).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
   static glibc (`STT_GNU_IFUNC`, TLS), and shared objects and PIE (the

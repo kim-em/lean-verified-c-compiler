@@ -1198,12 +1198,26 @@ justified*):
    area covers, so its allocation is a violation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
    the announced object has its provenance only through the
-   integer-to-pointer rules (exposure, `Mem.IntToPtr`). With such
+   integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) a foreign
+   object *with a symbol* that no unit declares (a GCC unit's global
+   `int count;`, or one only foreign code names) is in the loaded
+   image's footprint too (`Open.footprint` reserves every object
+   symbol's extent, PR 21's sixth review), so a foreign function
+   returning `&count` cannot announce it either: the allocation is a
+   violation (`EnvSpec.imageArea`), and without it the pointer has empty
+   provenance (PR 21's seventh review; the checked image runs normally,
+   the source is undefined at the dereference). A unit that declares the
+   object (`extern int count;`) makes it one of the environment's
+   objects with a block from startup (`Open.Iface.objs`,
+   `C.InitBlock.objEnv`), which avoids the restriction. With such
    storage the pointer has empty provenance in the source and the
    guarantee ends after the return that hands it out. TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
-   target).
+   target), and an announcement of existing foreign storage distinct
+   from an allocation (an `EnvOp` that gives a block to bytes of the
+   footprint that no block of the units holds, matched at the target by
+   the object symbol's extent; FOLLOWUP-6).
 9. **The placement of unrevealed internal blocks** (restricting the
    guarantee; PR 21's fourth review, deferred to issue #29). The
    statements' startup memory (`Main.ImageStart`, `Main.ImageMem`)
@@ -1224,6 +1238,24 @@ justified*):
    starting the chain of lemmas from the pinned memory (`Bridge.Start`,
    `Proof.Lower.correct`, `Linearise.correct` take a memory with no
    recorded facts) is the follow-up's work.
+10. **The environment's activity between top-level calls** (restricting
+   the guarantee; PR 21's seventh review). Both semantics give the
+   environment's memory operations and observable I/O an event only
+   during an external call (`envStep`, `extRet`) or as the operations of
+   the event that ends its turn with nothing pending: its next call in
+   (`callIn fa args ops`), `exit` or `abort`. With nothing pending
+   (before the first call in, between top-level calls, after the last
+   return) there is no `envStep`, and the state is final (`Open.lts`,
+   `C.openLTS`). So an environment that, at the top level, makes
+   operations and then never calls in or ends the process (a host that
+   calls an exported function and then reads its exported state for
+   ever, or writes output for ever) has those operations in no trace:
+   the behaviour the theorems relate ends at the last top-level return
+   (`Beh.term`), and they say nothing about the later reads, writes and
+   output. Interactions at the top level are covered only when a call
+   in, `exit` or `abort` follows and carries them. TODO: top-level
+   environment steps governed by `EnvSpec.topLevel`, in the C semantics,
+   every intermediate language and the target (FOLLOWUP-7).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,

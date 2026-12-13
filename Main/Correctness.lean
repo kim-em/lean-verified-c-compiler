@@ -70,6 +70,19 @@ convention is the target lifting's (trusted), their behaviour is `E`.
 If some source execution reaches undefined behaviour with an empty trace,
 the guarantee is vacuous for that environment (PLAN.md).
 
+**What the traces cover** (PR 21's seventh review). The environment's
+memory operations and I/O are events during an external call
+(`envStep`, `extRet`) or the operations of a call in, `exit` or `abort`.
+With nothing pending neither semantics has an `envStep`, and the state
+is final: an environment that acts at the top level and then never
+calls in or ends the process (reading the units' exported state for ever
+after the last return) has those operations in no trace, and the
+statements say nothing about them (docs/C-SEMANTICS.md, *Restrictions*,
+10). Nor do they cover a foreign function handing out the address of a
+foreign global that no unit declares: it is in the footprint, so its
+announcement is a violation, and the pointer has no provenance in the
+source (*Restrictions*, 8 (d)).
+
 ## The intake predicate
 
 Theorem 2' is stated for units that pass the intake check (`Intake`): the
@@ -241,7 +254,9 @@ def TotalWTStatement : Prop :=
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), its statement.** See the module
-documentation. -/
+documentation, and *What the traces cover* there: the environment's
+activity at the top level is related only as the operations of its next
+call in, `exit` or `abort`. -/
 def RefinesStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
@@ -255,7 +270,10 @@ premises of Theorem 2, for units that pass the intake check (`Intake`), every ma
 behaviour is permitted by a source behaviour that is not stuck: a stuck
 machine (a failed state `failHw` or `unsupported`, or no step) is
 possible only after a trace prefix at which the source reaches undefined
-behaviour or the environment breaks its contract. -/
+behaviour or the environment breaks its contract. The environment's
+activity at the top level is related only as the operations of its next
+call in, `exit` or `abort` (module documentation, *What the traces
+cover*). -/
 def NoStuckStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
@@ -277,7 +295,10 @@ external call (`C.Contract.allowed`) and, with nothing pending, its calls
 into the units (`C.EnvSpec.topLevel`, PR 21's third review), so an
 exported `int f(int x) { return 1 / x; }` can be safe in an environment
 whose top-level caller never passes `0`, a call it forbids being the
-environment's violation (`Beh.envBad`), not undefined behaviour. -/
+environment's violation (`Beh.envBad`), not undefined behaviour. The
+environment's activity at the top level is related only as the
+operations of its next call in, `exit` or `abort` (module documentation,
+*What the traces cover*). -/
 def SafeStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),

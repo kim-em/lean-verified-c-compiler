@@ -62,6 +62,14 @@ failure rules), with the boundary steps labelled by `C.Event`.
   premise, nor does the C semantics' `envIdle`, whatever the call's
   contract says (a forbidden divergence is a silent divergence, which
   permits only this one; PR 21's second review).
+* **Not represented: the environment's activity at the top level**
+  (PR 21's seventh review). With nothing pending there is no `envStep`
+  or `envIdle`, and the state is final (`lts`): the environment's
+  operations then reach the trace only as the operations of its next
+  call in, `exit` or `abort`. Operations followed by neither (a host
+  reading the units' exported state for ever after the last return) are
+  in no trace, so the theorems say nothing about them
+  (docs/C-SEMANTICS.md, *Restrictions*, 10).
 
 The target checks no contract, so, unlike the C semantics' states (a
 `State` and the trace so far, which the contracts see), its states carry
@@ -416,7 +424,11 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
 
 /-- **The open target semantics.** Final: the environment has control
 with nothing pending, or the process has ended. The permitted fault is
-stack exhaustion. -/
+stack exhaustion. With nothing pending the environment's only steps are
+a call in, `exit` and `abort`, whose operations carry what it did since
+the last return: its activity at the top level otherwise is in no
+trace (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+10). -/
 def lts (I : Image) : LTS OState Event where
   step := Step I
   final := fun | .wait _ [] _ => True | .halted => True | _ => False
@@ -546,7 +558,11 @@ units declare lies there, `objsFit`, and so does every foreign object no
 unit declares, which is not in `Image.visible`, so the environment may
 change it unlisted, but not allocate over it). The statements take an environment
 that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
-docs/C-SEMANTICS.md, *The environment*). -/
+docs/C-SEMANTICS.md, *The environment*). So a foreign function cannot
+announce such an undeclared global (`EnvOp.alloc`) when it returns its
+address: the pointer has no provenance in the source, and the guarantee
+ends there (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
