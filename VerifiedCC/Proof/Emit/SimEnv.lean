@@ -14,7 +14,7 @@ import VerifiedCC.Proof.Emit.EnvMirror
   does too (`Mx.EnvResp`), keeping the reserved bytes and agreeing
   elsewhere, or the source's environment breaks its contract
   (`Mx.EnvRespBad`). It needs the reserved bytes above the free stack and
-  mapped (`WaitFrames`, a hypothesis).
+  mapped (`WaitFrames`: `waitFrames`, from `Pend` and `StackMapped`).
 * **`extRet`** (`emitSim_extRet`): the pending call's continuation
   (`ContAt`), the result's upper bits as the code after the call will
   zero-extend them (`retRegs`).
@@ -29,8 +29,7 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
   VerifiedCC.Compile
 
 /-- The reserved bytes of a waiting source lie above the environment's
-free stack and in the stack, and are mapped in its memory (a hypothesis:
-`Match` is to carry it, with `RetMapped`). -/
+free stack and in the stack, and are mapped in its memory (`waitFrames`). -/
 def WaitFrames (E : ECtx) : Prop :=
   ∀ s ctl h stk m sp hp, Match E (.wait s ctl h) (.wait stk m sp hp) →
     ∀ y, Mx.stkReserved stk y = true →
@@ -55,6 +54,56 @@ theorem sp_aligned {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) : Bridge.Flat.fra
   have hc16 : c.base % 16 = 0 := hok.2.2.1
   have hcsz : c.frame.size % 16 = 0 := by rw [hok.2.1, frameOf_size]; exact size_mod16 _ _
   unfold Bridge.Flat.frameBase Mx.Act.sp; have := hin.2.1; omega
+
+theorem reserved_frame {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) {y : Nat} (hy : c.reserved y = true) :
+    E.I.base.stackLo ≤ y ∧ c.sp ≤ y ∧ y < c.base ∧ c.base ≤ E.I.base.top := by
+  have hin := hok.frameIn
+  unfold Mx.Act.reserved at hy
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hy
+  exact ⟨by have := hin.1; omega, hy.1.1, hy.1.2, hin.2.2.1⟩
+
+mutual
+/-- The reserved bytes of the frames below `a` lie at or above `a`'s
+frame base, in the stack. -/
+theorem Rest.reserved_above {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) (y : Nat)
+    (hy : Mx.stkReserved stk y = true) : E.I.base.stackLo ≤ y ∧ a.base ≤ y ∧ y < E.I.base.top := by
+  cases h with
+  | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
+    have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hr.frameOK
+    simp only [Mx.stkReserved, Bool.or_eq_true] at hy
+    rcases hy with hy | hy
+    · have := reserved_frame hr.frameOK hy; omega
+    · have := Rest.reserved_above hr y hy; omega
+  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
+    have := Pend.reserved_above hp y hy; omega
+
+/-- The reserved bytes of the pending calls and the frames below them lie
+at or above the bound of the boundary's calls, in the stack. -/
+theorem Pend.reserved_above {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (y : Nat) (hy : Mx.stkReserved stk y = true) :
+    E.I.base.stackLo ≤ y ∧ Open.bound E.I ctl ≤ y ∧ y < E.I.base.top := by
+  cases h with
+  | nil => simp [Mx.stkReserved] at hy
+  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
+    have halign := sp_aligned hok
+    rw [bound_ext, hsp]
+    simp only [Mx.stkReserved, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hy
+    rcases hy with (hy | hy) | hy
+    · have := reserved_frame hok hy; omega
+    · rw [halign] at hy; omega
+    · have := Rest.reserved_above hr y hy; omega
+end
+
+/-- **`WaitFrames`**, for a guard below the stack. -/
+theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : WaitFrames E := by
+  intro s ctl h stk m sp hp hm y hy
+  obtain ⟨hpend, hMA, hsp, -⟩ := hm
+  have := Pend.reserved_above hpend y hy
+  subst hsp
+  exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
 /-- **The `extRet` field**, from `envMirror`. -/
 theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
@@ -102,7 +151,7 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
       · rw [List.getElem?_eq_none h] at h'; cases h'
   have hregs : ∀ x ∈ allocatable, d'.regs.get64 x = savedView sv x := savedView_holds hholds
   refine ⟨hheap.symm, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
-  · intro x hx
+  · refine hMA'.mono fun x hx => ?_
     rw [hd1]
     refine hMA' x ?_
     simp only [Mx.stkReserved, Bool.or_eq_false_iff, decide_eq_true_eq, Bool.and_eq_false_iff,

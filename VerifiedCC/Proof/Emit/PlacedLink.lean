@@ -1016,6 +1016,7 @@ theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
     {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
     (hg : LinkGaps os ms objs bases L st F) : EnvAgree (ctxOf os ms objs L st F pl) where
   stackLo := rfl
+  top := rfl
   priv h x := by
     rintro ⟨h1, h2, h3, h4, h5⟩
     refine ⟨h1, ?_, ?_, h5⟩

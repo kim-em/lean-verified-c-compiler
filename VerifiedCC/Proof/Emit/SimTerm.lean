@@ -443,7 +443,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
       rw [hfrr] at hx hsz ⊢; rw [spillOff_eq]; omega
   have hMA' : MemAgree E h (fun x => ({ a with regs := ρ } : Mx.Act).reserved x || Mx.stkReserved stk x)
       d.dmem m := by
-    intro x hx
+    refine hMA.mono fun x hx => ?_
     have hr : a.reserved x = false := by
       simp only [Bool.or_eq_false_iff] at hx; exact hx.1
     rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]

@@ -18,9 +18,9 @@ import VerifiedCC.Proof.Emit.SimBr
   (`Rest.env`), where the boundary intercepts it and the open process
   returns with the same value (`RetW`).
 
-Hypotheses: `RetMapped` (the source's memory is mapped on a running
-activation's frame where the machine's is; the relation is to carry it)
-and `RetNotExt` (the environment's return addresses are no foreign
+The source's memory is mapped on a running activation's frame where the
+machine's is (`retMapped`: both map the whole stack). Hypothesis:
+`RetNotExt` (the environment's return addresses are no foreign
 function's address, where `Open` would also let the `ret` be a call out).
 -/
 
@@ -94,10 +94,25 @@ theorem size_ge16 (f : Mx.Func) : 16 ≤ (Frame.ofFunc f (spillAll f)).size := b
 /-! ## The obligations' hypotheses -/
 
 /-- The source's memory is mapped on a running activation's frame
-exactly where the machine's is (a hypothesis: `Match` is to carry it). -/
+exactly where the machine's is (`retMapped`). -/
 def RetMapped (E : ECtx) : Prop :=
-  ∀ s ctl h a code term stk m, Match E (.run s ctl h) (.run a code term stk m) →
+  ∀ s ctl h a code term stk m, OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a code term stk m) →
     ∀ x, a.sp ≤ x → x < a.base → (m x).isSome = (byte s.data.dmem x).isSome
+
+/-- **`RetMapped`**: the frame lies in the stack, which both memories map
+(`StackMapped`, `MemShape`). -/
+theorem retMapped (E : ECtx) : RetMapped E := by
+  intro s ctl h a code term stk m hi hm x h1 h2
+  obtain ⟨-, -, hMA, l, b, k, -, -, -, -, hpos⟩ := hm
+  have hok : FrameOK E a := by
+    rcases hpos with hp | hp | hp
+    · exact hp.2.2.2.frameOK
+    · exact hp.2.2.2.2.2.2.frameOK
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hp; exact hr.frameOK
+  have hin := hok.frameIn
+  have hlo : E.I.base.stackLo ≤ x := by have := hin.1; omega
+  have htop : x < E.I.base.top := by have := hin.2.2.1; omega
+  rw [hMA.mapped x hlo htop, hi.2.1 x hlo htop]
 
 /-- The environment's return addresses (in foreign code) are no foreign
 function's address: there the boundary intercepts a call out, so a `ret`
@@ -186,25 +201,31 @@ theorem not_reserved_out {a : Mx.Act} {x : Nat} (hx : ¬ (a.sp ≤ x ∧ x < a.b
   · simp [h1]
 
 theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
-    (hMA : MemAgree E h (fun x => a.reserved x || R x) M m) : MemAgree E h' R M (retMem a M m) := by
-  intro x hx
-  unfold retMem
-  split
-  · rfl
-  · next hx' => exact hMA x (by simp [not_reserved_out hx', hx])
+    (hMA : MemAgree E h (fun x => a.reserved x || R x) M m)
+    (hmap : ∀ x, a.sp ≤ x → x < a.base → (m x).isSome = (byte M x).isSome) :
+    MemAgree E h' R M (retMem a M m) := by
+  refine ⟨fun x hx => ?_, fun x h1 h2 => ?_⟩
+  · unfold retMem
+    split
+    · rfl
+    · next hx' => exact hMA x (by simp [not_reserved_out hx', hx])
+  · show (if a.sp ≤ x ∧ x < a.base then byte M x else m x).isSome
+    split
+    · next hx => rw [← hmap x hx.1 hx.2]; exact hMA.mapped x h1 h2
+    · exact hMA.mapped x h1 h2
 
 /-- **`ret` at the terminator's body position.** -/
-theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : RetNotExt E)
+theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {v : Option (Bits × Mx.VReg)}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
     (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
-    (hb : a.fn.block l = some b) (hterm : b.term = .ret v)
+    (hi : OInv E.I (.run s ctl h)) (hb : a.fn.block l = some b) (hterm : b.term = .ret v)
     (hbody : BodyAt E s a l b.body.length stk ctl) :
     SimAt E (.run s ctl h) (.run a [] (.ret v) stk m) := by
   have hmatch : Match E (.run s ctl h) (.run a [] (.ret v) stk m) :=
     ⟨hhp, hdf, hMA, l, b, b.body.length, hb, by simp, hterm.symm, Nat.le_refl _, .inl hbody⟩
-  have hmap := hRM _ _ _ _ _ _ _ _ hmatch
+  have hmap := retMapped E _ _ _ _ _ _ _ _ hi hmatch
   obtain ⟨hpc0, hsp, hhomes, hrest⟩ := hbody
   have hok := hrest.frameOK
   have hin := hok.frameIn
@@ -323,7 +344,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
         (resultIn_ret c'.regs a.regs v _ (hrax d hd5) ret)), ?_⟩
     refine ⟨hhp, hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
-    · rw [hd1]; exact memAgree_retMem hMA
+    · rw [hd1]; exact memAgree_retMem hMA hmap
     refine ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
     · show (Int64.ofBitVec (ofBytes bs)).toBitVec = _
       rw [Int64.toBitVec_ofBitVec, ← hraEq ra' hra', hra'']; rfl
@@ -402,7 +423,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
             (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
-      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact (memAgree_retMem (h' := h) hMA).wait _, hout, hhp⟩
+      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _, hout, hhp⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
     have hint : Open.Intercepted E.I (.env sv ra' w :: ctl') (Int64.ofBitVec (ofBytes bs)) :=
@@ -419,7 +440,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : Ret
 
 /-- **The `ret` field of `EmitSim`**, with the positions after a call in
 or a call (`EntryContSim`) as for `jmp`. -/
-theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : RetNotExt E)
+theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
     (hEC : ∀ v, EntryContSim E (.ret v)) :
     ∀ s ctl h a v stk m,
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) →
@@ -429,7 +450,7 @@ theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRM : RetMapped E) (hRX : RetNot
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_ret_body hP hRM hRX hhp hdf hMA hb hterm.symm hbody).toI
+    exact (simAt_ret_body hP hRX hhp hdf hMA hi hb hterm.symm hbody).toI
   · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

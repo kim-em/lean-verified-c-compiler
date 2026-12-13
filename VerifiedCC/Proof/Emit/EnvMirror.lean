@@ -42,7 +42,58 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 documentation; a hypothesis, owed by the link). -/
 structure EnvAgree (E : ECtx) : Prop where
   stackLo : E.FL.stackLo = E.I.base.stackLo
+  top : E.FL.top = E.I.base.top
   priv : ∀ h x, Open.Private E.I h x → E.FL.Private (Mx.symsOf E.P) h x
+
+/-! ## The source's environment keeps its stack mapped -/
+
+theorem writeBytes_isSome {m m' : Mx.FMem} {a : Nat} {bs : List (BitVec 8)}
+    (hw : Bridge.Flat.writeBytes m a bs = some m') : ∀ x, (m' x).isSome = (m x).isSome := by
+  unfold Bridge.Flat.writeBytes at hw
+  split at hw
+  · next hc =>
+    cases hw
+    intro x
+    simp only [List.all_eq_true, List.mem_range] at hc
+    show (if a ≤ x ∧ x < a + bs.length then bs[x - a]? else m x).isSome = _
+    split
+    · next hx =>
+      have h1 : (bs[x - a]?).isSome := by
+        rw [List.getElem?_eq_getElem (by omega)]; rfl
+      have h2 := hc (x - a) (by omega)
+      rw [show a + (x - a) = x by omega] at h2
+      rw [h1, h2]
+    · rfl
+  · cases hw
+
+theorem envOps_isSome {R O W : Nat → Prop} :
+    ∀ {m : Mx.FMem} {ops : List C.EnvOp} {m' : Mx.FMem}, Bridge.Flat.EnvOps R O W m ops m' →
+      ∀ x, (m' x).isSome = (m x).isSome
+  | _, _, _, .nil => fun _ => rfl
+  | _, _, _, .read _ _ h => envOps_isSome h
+  | _, _, _, .write _ _ hw h => fun x => by rw [envOps_isSome h x, writeBytes_isSome hw x]
+  | _, _, _, .alloc _ h => envOps_isSome h
+  | _, _, _, .free h => envOps_isSome h
+  | _, _, _, .output h => envOps_isSome h
+  | _, _, _, .input h => envOps_isSome h
+
+theorem scribble_stackMapped {E : ECtx} (hEA : EnvAgree E) {syms : List (C.Sym × Nat)} {h : Bridge.Flat.Heap}
+    {sp : Nat} {m m' : Mx.FMem} (hs : Bridge.Flat.Scribble (E.FL.Private syms h) E.FL.stackLo sp m m')
+    (hm : StackMapped E m) : StackMapped E m' := by
+  intro x h1 h2
+  by_cases hx : E.FL.stackLo ≤ x ∧ x < sp
+  · rw [(hs x).1 hx]; exact hm x h1 h2
+  · rw [(hs x).2 hx fun hp => hp.2.1 ⟨by rw [hEA.stackLo]; omega, by rw [hEA.top]; exact h2⟩]
+    exact hm x h1 h2
+
+/-- **The source's environment keeps the stack mapped.** -/
+theorem envResp_stackMapped {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {sp : Nat} {m : Mx.FMem}
+    {h : Bridge.Flat.Heap} {ops : List C.EnvOp} {m' : Mx.FMem} (hr : Mx.EnvResp E.P E.FL stk sp m h ops m')
+    (hm : StackMapped E m) : StackMapped E m' := by
+  obtain ⟨m₁, m₂, hs1, ho, hs2⟩ := hr
+  have h1 := scribble_stackMapped hEA hs1 hm
+  have h2 : StackMapped E m₂ := fun x hx1 hx2 => by rw [envOps_isSome ho x]; exact h1 x hx1 hx2
+  exact scribble_stackMapped hEA hs2 h2
 
 theorem byte_insert' (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) (b : Nat) :
     byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) b = if b = a then some v else byte m b := by
@@ -195,9 +246,12 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FM
   generalize (fun x => if Mx.stkReserved stk x = true then m x else byte M₁ x) = m₁ at hm1 hA1 hmap1
   rcases ops_mirror (Mx.stkReserved stk) (Mx.readOnly E.P E.FL) hops m₁ hA1 hmap1 with
     ⟨m₂, ho, hA2, hk2, hmap2⟩ | hb
-  · obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres hs2
-      (MemAgree.wait (E := E) (h := h') hA2 sp)
-    refine .inl ⟨_, ⟨m₁, m₂, hm1, ho, hh ▸ hm3⟩, fun y hy => ?_, hA3, fun y hy => ?_⟩
+  · have hmap₁ : StackMapped E m₁ := scribble_stackMapped hEA hm1 hMA.mapped
+    have hmap₂ : StackMapped E m₂ := fun x hx1 hx2 => by rw [envOps_isSome ho x]; exact hmap₁ x hx1 hx2
+    obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres hs2
+      (MemAgree.wait (E := E) (h := h') ⟨hA2, hmap₂⟩ sp)
+    have hresp : Mx.EnvResp E.P E.FL stk sp m h ops _ := ⟨m₁, m₂, hm1, ho, hh ▸ hm3⟩
+    refine .inl ⟨_, hresp, fun y hy => ?_, ⟨hA3, envResp_stackMapped hEA hresp hMA.mapped⟩, fun y hy => ?_⟩
     · rw [hk3 y hy, hk2 y hy, hk1 y hy]
     · simp only [hy, ↓reduceIte]; exact hmap2 y hy
   · exact .inr ⟨m₁, hm1, hb⟩

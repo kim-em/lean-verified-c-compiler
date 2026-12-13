@@ -384,25 +384,46 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
       Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
 end
 
-/-- Memory agrees outside the reserved bytes `R`. The environment's
+/-- The source's memory is mapped on the whole stack `[stackLo, top)`. -/
+def StackMapped (E : ECtx) (m : Mx.FMem) : Prop :=
+  ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → (m x).isSome
+
+/-- Memory agrees outside the reserved bytes `R`, and the source's stack
+is mapped (`StackMapped`). The environment's
 private bytes (`Open.Private`) agree too: the source's environment makes
 the same changes to them as the target's (lane D2's `Mx` change (a); until
 it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
 `EnvPrivMirror`). The heap `h` is not used. -/
-def MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop :=
-  ∀ x, R x = false → byte M x = m x
+structure MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop where
+  agree : ∀ x, R x = false → byte M x = m x
+  /-- The source's stack is mapped (the source never unmaps a stack byte). -/
+  mapped : StackMapped E m
+
+instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem} :
+    CoeFun (MemAgree E h R M m) (fun _ => ∀ x, R x = false → byte M x = m x) := ⟨MemAgree.agree⟩
 
 /-- Memory agrees outside the reserved bytes `R` while the environment
 has control with free stack below `sp`: on the free stack only the
 mapping (the environment may change those bytes, and the target's `call`
 has written its return address there), elsewhere the bytes. -/
-def WaitAgree (E : ECtx) (R : Nat → Bool) (sp : Nat) (M : DataMem) (m : Mx.FMem) : Prop :=
-  ∀ x, R x = false → (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
+structure WaitAgree (E : ECtx) (R : Nat → Bool) (sp : Nat) (M : DataMem) (m : Mx.FMem) : Prop where
+  agree : ∀ x, R x = false → (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
     (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)
+  mapped : StackMapped E m
+
+instance {E : ECtx} {R : Nat → Bool} {sp : Nat} {M : DataMem} {m : Mx.FMem} :
+    CoeFun (WaitAgree E R sp M m) (fun _ => ∀ x, R x = false →
+      (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
+        (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)) := ⟨WaitAgree.agree⟩
 
 theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
     (hA : MemAgree E h R M m) (sp : Nat) : WaitAgree E R sp M m :=
-  fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩
+  ⟨fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩, hA.mapped⟩
+
+/-- `MemAgree` for other reserved bytes and heap, from agreement outside them. -/
+theorem MemAgree.mono {E : ECtx} {h h' : Open.Heap} {R R' : Nat → Bool} {M M' : DataMem} {m : Mx.FMem}
+    (hA : MemAgree E h R M m) (hag : ∀ x, R' x = false → byte M' x = m x) : MemAgree E h' R' M' m :=
+  ⟨hag, hA.mapped⟩
 
 /-- Before the code of instruction `k` of block `l`. -/
 def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
@@ -638,9 +659,10 @@ def flatOf (s : MachineState) : Mx.FMem := byte s.data.dmem
 
 /-- The initial states match: the environment in control, nothing
 pending, the same memory, the top of the stack. -/
-theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState) :
+theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
+    (hi : MemShape E.I s₀.data.dmem) :
     Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
-  ⟨.nil, MemAgree.wait (h := []) (fun _ _ => rfl) _, htop, rfl⟩
+  ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, rfl⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
@@ -651,7 +673,7 @@ def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linke
 theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
     (hi : MemShape E.I s₀.data.dmem) :
     Refines (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
-  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) hi (init_match E htop s₀)
+  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) hi (init_match E htop s₀ hi)
 
 /-- The loaded machine's stack has the invariant's shape. -/
 theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
