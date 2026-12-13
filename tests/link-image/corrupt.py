@@ -34,6 +34,7 @@ usage: corrupt.py IN OUT KIND ARG...
   relat RELA I SYM  set r_offset of relocation I of RELA to the value of the symbol SYM
   dyntag TAG V      set the value of every dynamic-section entry with tag TAG to V
   relro D           add D to p_memsz of PT_GNU_RELRO
+  phdrvaddr D       add D to p_vaddr of PT_PHDR
   secunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)
   dynadd TAG V      turn the first DT_NULL entry of the dynamic section into (TAG, V),
                     keeping a DT_NULL after it
@@ -220,6 +221,12 @@ def main():
                  if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E552)
         memsz, = struct.unpack_from("<Q", b, o + 40)
         struct.pack_into("<Q", b, o + 40, memsz + int(args[0], 0))
+    elif kind == "phdrvaddr":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        o = next(phoff + 56 * i for i in range(phnum) if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 6)
+        vaddr, = struct.unpack_from("<Q", b, o + 16)
+        struct.pack_into("<Q", b, o + 16, vaddr + int(args[0], 0))
     elif kind == "secunalloc":
         h = section(b, args[0])
         struct.pack_into("<Q", b, h["o"] + 8, h["flags"] & ~2)

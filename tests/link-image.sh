@@ -326,6 +326,19 @@ reject "dynamically linked executable, lazy binding" "lazy binding: link with -z
 reject "a PIE" "e_type (ET_EXEC = 2)" "$cc" --check-image="$out/dyn-pie" --loader-only
 if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
 else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
+# PR 21's seventh review: the hash and version tags name their tables,
+# walkable inside them (both hash styles pass), and PT_PHDR is the
+# program-header table where the first loadable segment maps it.
+if gcc -no-pie -Wl,-z,now,--hash-style=both "$out/dyn.c" -o "$out/dyn-both" \
+  && "$cc" --check-image="$out/dyn-both" --loader-only 2>"$out/err"; then
+  pass "a -z now executable with DT_HASH and DT_GNU_HASH: the loader's view"
+else fail "the --hash-style=both executable's loader view must pass: $(head -3 "$out/err")"; fi
+corrupt_from dyn-both dyn-gnuhash dyntag 0x6ffffef5 0x400000 \
+  && reject "DT_GNU_HASH at the ELF header" "DT_GNU_HASH is not the address of the file's one allocated table" "$cc" --check-image="$out/dyn-gnuhash" --loader-only
+corrupt_from dyn-both dyn-versym dyntag 0x6ffffff0 0x400000 \
+  && reject "DT_VERSYM at the ELF header" "DT_VERSYM is not the address of the file's one allocated table" "$cc" --check-image="$out/dyn-versym" --loader-only
+corrupt_from dyn-now dyn-phdr phdrvaddr 0x1000 \
+  && reject "PT_PHDR off the mapped program headers" "PT_PHDR is not the program-header table" "$cc" --check-image="$out/dyn-phdr" --loader-only
 "$cc" --emit-unit=dynMain -o "$out/dynMain.s" && as "$out/dynMain.s" -o "$out/dynMain.o" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/dynMain.o" -o "$out/dynm" \
   && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \

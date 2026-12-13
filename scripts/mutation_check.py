@@ -4350,6 +4350,63 @@ MUTATIONS += [
 ]
 
 
+# PR 21's seventh review (lane R7): the hash and version tags name the
+# tables the reader checks, which stay walkable inside them, and are in
+# the loader's metadata; the program headers are mapped where AT_PHDR
+# says; an empty loadable segment covers no RELRO page.
+MUTATIONS += [
+    dict(id="r7-dyn-tag-section",
+         what="dynamicErrors: a DT_GNU_HASH (or other lookup tag) naming another address than its table is accepted",
+         file=ELF,
+         hunks=[("    if (f.tag t).isSome then\n      let some s := f.tagSection t ty\n",
+                 "    if false then\n      let some s := f.tagSection t ty\n")],
+         test=(ELFTESTS, "dyn_lookup_tags")),
+    dict(id="r7-dyn-meta-lookup",
+         what="loaderMeta: the ranges the hash and version tags name are left out",
+         file=ELF,
+         hunks=[("  (lookupTags.filterMap fun (t, ty, _) => (f.tag t).map fun a =>\n    (a, a + max 1 (((f.tagSection t ty).map (·.size)).getD 1))) ++\n",
+                 "")],
+         test=(ELFTESTS, "dyn_lookup_meta")),
+    dict(id="r7-dyn-hash-entry",
+         what="lookupTableErrors: a DT_HASH bucket or chain entry may name no dynamic symbol",
+         file=ELF,
+         hunks=[("      unless f.secWord s (8 + 4 * i) 4 < nc do", "      unless true do")],
+         test=(ELFTESTS, "dyn_lookup_walk")),
+    dict(id="r7-dyn-gnu-chain-end",
+         what="lookupTableErrors: the GNU hash chain's last word need not end a chain (a walk may run past the table)",
+         file=ELF,
+         hunks=[("    if nc > 0 && f.secWord s (s.size - 4) 4 % 2 == 0 then", "    if false then")],
+         test=(ELFTESTS, "dyn_lookup_walk")),
+    dict(id="r7-dyn-versym-ndx",
+         what="lookupTableErrors: a DT_VERSYM entry may index a version no table defines",
+         file=ELF,
+         hunks=[("      unless f.secWord s (2 * i) 2 % 0x8000 ≤ hi do", "      unless true do")],
+         test=(ELFTESTS, "dyn_lookup_walk")),
+    dict(id="r7-dyn-verneed-len",
+         what="lookupTableErrors: the version chain may continue past DT_VERNEEDNUM entries",
+         file=ELF,
+         hunks=[("      if (i + 1 == n) != (nx == 0) then", "      if false then")],
+         test=(ELFTESTS, "dyn_lookup_walk")),
+    dict(id="r7-dyn-phdr-mapped",
+         what="dynamicErrors: the program-header table need not be mapped by the first loadable segment",
+         file=ELF,
+         hunks=[("  unless g0.read && g0.offset ≤ f.header.phoff && f.header.phoff + phSz ≤ g0.offset + g0.filesz do",
+                 "  unless true do")],
+         test=(ELFTESTS, "dyn_phdr_mapped")),
+    dict(id="r7-dyn-pt-phdr",
+         what="dynamicErrors: a PT_PHDR may give another address than AT_PHDR (a nonzero load bias)",
+         file=ELF,
+         hunks=[("    unless g.offset == f.header.phoff && f.phdrAddr == some g.vaddr && g.filesz == phSz && g.memsz == phSz do",
+                 "    unless g.offset == f.header.phoff && g.filesz == phSz && g.memsz == phSz do")],
+         test=(ELFTESTS, "dyn_phdr_mapped")),
+    dict(id="r7-relro-empty",
+         what="relroCovered: an empty loadable segment (p_memsz = 0) covers its rounded-out page",
+         file=IMGCHECK,
+         hunks=[("((f.loads.filter (·.memsz > 0)).map (·.pages))", "(f.loads.map (·.pages))")],
+         test=(ELFTESTS, "dyn_relro_empty")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

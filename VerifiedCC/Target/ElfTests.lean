@@ -65,6 +65,11 @@ section-name table, a symbol table with a local and two global symbols.
 * PR 21's sixth review: `dyn_reloc_meta` (no dynamic relocation into the
   loader's metadata) and `dyn_relro_unmapped` (every page of
   `PT_GNU_RELRO` mapped by a loadable segment).
+* PR 21's seventh review (`lkF`): `dyn_lookup_tags` (the hash and version
+  tags name their sections), `dyn_lookup_walk` (the tables are what the
+  loader walks), `dyn_lookup_meta` (their ranges are the loader's
+  metadata), `dyn_phdr_mapped` (the program headers mapped where
+  `AT_PHDR` says) and `dyn_relro_empty` (an empty segment maps no page).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -762,6 +767,118 @@ theorem dyn_relro_unmapped : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x406000 0x10, seg 3 0x405000 0x1000])) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000, seg 3 0x406000 0x10])) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405800 (relroSz := 0x1810) (loads := [seg 2 0x405800 0x1001])) []
+  trivial
+
+/-! ### PR 21's seventh review -/
+
+/-- The lookup and version tables after `dynBytes` (at `0x400210`):
+`.hash` (one bucket, the chain of the three dynamic symbols),
+`.gnu.hash` (one bucket, one Bloom word, the chain of `labs` and
+`environ`), `.gnu.version` (`labs` at version 2, `environ` global) and
+`.gnu.version_r` (one needed file, one version, index 2), each changed
+by the arguments. -/
+def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (glast : Nat := 3)
+    (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) :
+    List UInt8 :=
+  let h := hash.flatMap (le 4)
+  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 6 ++ le 8 0xff ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
+  let v := versym.flatMap (le 2)
+  let r := le 2 1 ++ le 2 1 ++ le 4 vnFile ++ le 4 16 ++ le 4 vnNext ++
+    le 4 0x09691a75 ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
+  pad (pad (pad h 0x18 ++ g) 0x40 ++ v) 0x48 ++ r
+
+def lkSections (hashSz : Nat := 24) : List Elf.Section :=
+  [dsec 10 ".hash" 5 2 0x400210 hashSz 4 0 4, dsec 11 ".gnu.hash" 0x6ffffff6 2 0x400228 36 4 0 0,
+    dsec 12 ".gnu.version" 0x6fffffff 2 0x400250 6 4 0 2, dsec 13 ".gnu.version_r" 0x6ffffffe 2 0x400258 32 5 1 0]
+
+def lkTags : List (Nat × Nat) :=
+  [(4, 0x400210), (0x6ffffef5, 0x400228), (0x6ffffff0, 0x400250), (0x6ffffffe, 0x400258), (0x6fffffff, 1)]
+
+/-- `dynF` with the lookup and version tables loaded after it. -/
+def lkF (bytes : List UInt8 := lkBytes) (tags : List (Nat × Nat) := dynTagsOk ++ lkTags)
+    (sections : List Elf.Section := dynSections ++ lkSections) (dynRel : Elf.Reloc := { copy5 with type := 6 }) : Elf.File :=
+  let f := dynF (bytes := ⟨(pad (dynBytes).toList 0x210 ++ bytes).toArray⟩) (tags := tags) (sections := sections) (dynRel := dynRel)
+  { f with segments := f.segments.map fun g => if g.type == Elf.PT_LOAD then { g with filesz := 0x278, memsz := 0x278 } else g }
+
+def lkMismatch (nm : String) : Option Elf.Error :=
+  some (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
+
+/-- **The tables the loader reads by tag are the reader's** (PR 21's
+seventh review): the four tables pass; each tag naming another address
+than its section (or a second section of its type, or none) is refused,
+as is a table not loaded from its contents. -/
+theorem dyn_lookup_tags : True := by
+  run_tac expectEq (lkF.bytes.size) 0x278
+  run_tac expectEq (dynErr lkF) none
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6ffffef5 then (t, v + 8) else (t, v)))) (lkMismatch "DT_GNU_HASH")
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 4 then (t, 0x400228) else (t, v)))) (lkMismatch "DT_HASH")
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6ffffff0 then (t, v + 2) else (t, v)))) (lkMismatch "DT_VERSYM")
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6ffffffe then (t, v + 16) else (t, v)))) (lkMismatch "DT_VERNEED")
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 1)]))) (lkMismatch "DT_VERDEF")
+  run_tac expectEq (dynErr (lkF (sections := dynSections ++ lkSections ++ [dsec 14 ".hash2" 5 2 0x400160 24]))) (lkMismatch "DT_HASH")
+  run_tac expectEq (dynErr (lkF (sections := dynSections ++ (lkSections.map fun s => if s.index == 11 then { s with offset := s.offset + 4 } else s)))) (some (.dynamic "the table DT_GNU_HASH names is not loaded from its file contents"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags ++ [(4, 0x400210)]))) (some (.dynamic "dynamic tag 0x4 more than once"))
+  trivial
+
+/-- **The tables are what the loader walks** (`File.lookupTableErrors`):
+a hash table whose `nchain` is not the symbol count, or whose chain
+names no symbol; a GNU hash bucket past the chain, or a chain whose
+last word continues it; a version index no table defines, a `DT_VERSYM`
+of the wrong size or without `DT_VERNEED`; a version-needed chain
+longer, or shorter, than `DT_VERNEEDNUM`, or an auxiliary chain longer
+than `vn_cnt`; a name outside the string table; a `DT_VERNEEDNUM`
+without `DT_VERNEED`. -/
+theorem dyn_lookup_walk : True := by
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (hash := [1, 2, 1, 0, 2, 0])))) (some (.dynamic "DT_HASH: the header's counts are not the table's buckets and its dynamic symbols' chain"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (hash := [1, 3, 1, 0, 3, 0])))) (some (.dynamic "DT_HASH: entry 2 is no dynamic symbol"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (gbucket := 3)))) (some (.dynamic "DT_GNU_HASH: bucket 0 is no hashed symbol"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (gbucket := 0)))) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (glast := 2)))) (some (.dynamic "DT_GNU_HASH: the last chain word does not end a chain"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (versym := [0, 3, 1])))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (versym := [0, 0x8002, 1])))) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3)))) none
+  run_tac expectEq (dynErr (lkF (sections := dynSections ++ (lkSections.map fun s => if s.index == 12 then { s with size := 4 } else s)))) (some (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnNext := 16)))) (some (.dynamic "DT_VERNEED: the chain of entries is not DT_VERNEEDNUM long"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6fffffff then (t, 2) else (t, v)))) (some (.dynamic "DT_VERNEED: the chain of entries is not DT_VERNEEDNUM long"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaNext := 16)))) (some (.dynamic "DT_VERNEED: entry 0's auxiliary chain is not its count long"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnFile := 20)))) (some (.dynamic "DT_VERNEED: a name that is no string of the dynamic string table"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 != 0x6fffffff)))) (some (.dynamic "DT_VERNEED without DT_VERNEEDNUM"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ [(0x6ffffffd, 1)]))) (some (.dynamic "DT_VERDEFNUM without DT_VERDEF"))
+  trivial
+
+/-- The ranges the lookup tags name, and the program-header table, are
+the loader's metadata (`File.loaderMeta`): a relocation into a writable
+`.gnu.hash` is refused, and the tag-derived ranges are listed. -/
+theorem dyn_lookup_meta : True := by
+  run_tac expectEq (dynErr (lkF (dynRel := { copy5 with type := 6, offset := 0x400228 }) (sections := dynSections ++ (lkSections.map fun s => if s.index == 11 then { s with flags := 3 } else s)))) (some (.dynReloc 8 0 "its field at 0x400228 meets the dynamic loader's metadata"))
+  run_tac expectEq ((lkF).loaderMeta.drop 14) [(0x400210, 0x400228), (0x400228, 0x40024c), (0x400250, 0x400256), (0x400258, 0x400278), (0x400000, 0x4000a8)]
+  trivial
+
+/-- A `PT_PHDR` at `vaddr` of `sz` bytes, from file offset 0. -/
+def phdrSeg (vaddr : Nat) (sz : Nat := 0xa8) : Elf.Segment :=
+  { index := 3, type := Elf.PT_PHDR, flags := 4, offset := 0, vaddr, filesz := sz, memsz := sz, align := 8 }
+
+/-- **The program headers are mapped** (PR 21's seventh review): the
+loader reads them at `AT_PHDR`, so the first loadable segment must map
+the whole table from the file; a `PT_PHDR` must be the table there. -/
+theorem dyn_phdr_mapped : True := by
+  run_tac expectEq (dynErr { dynF with header := { dynF.header with phoff := 0x200 } }) (some (.dynamic "the first loadable segment does not map the program-header table from the file"))
+  run_tac expectEq (dynErr { dynF with segments := dynF.segments.map fun g => if g.type == Elf.PT_LOAD then { g with flags := 2 } else g }) (some (.dynamic "the first loadable segment does not map the program-header table from the file"))
+  run_tac expectEq (dynErr { dynF with segments := dynF.segments ++ [phdrSeg 0x400000] }) none
+  run_tac expectEq (dynErr { dynF with segments := dynF.segments ++ [phdrSeg 0x400040] }) (some (.dynamic "PT_PHDR is not the program-header table where the first loadable segment maps it"))
+  run_tac expectEq (dynErr { dynF with segments := dynF.segments ++ [phdrSeg 0x400000 0x70] }) (some (.dynamic "PT_PHDR is not the program-header table where the first loadable segment maps it"))
+  trivial
+
+/-- An empty writable loadable segment at `0x406800`. -/
+def emptySeg : Elf.Segment := seg 3 0x406800 0
+
+/-- An empty loadable segment (`p_memsz = 0`) maps nothing, so it does
+not cover a page of `PT_GNU_RELRO` (PR 21's seventh review), though its
+unaligned address would round out to one. -/
+theorem dyn_relro_empty : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000, emptySeg])) [.relroUnmapped 0x405000 0x407000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000, { emptySeg with memsz := 1 }])) []
   trivial
 
 end VerifiedCC.Target.ElfTests

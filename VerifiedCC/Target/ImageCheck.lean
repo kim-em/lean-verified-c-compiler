@@ -636,9 +636,11 @@ theorem zeroPieceProblems_nil {L : Linked} (h : zeroPieceProblems L = []) : ∀ 
 
 /-- The loadable segments' pages (`Elf.Segment.pages`) cover `[lo, hi)`:
 sweeping them in order of their starts, the covered prefix `[lo, c)`
-reaches `hi`. -/
+reaches `hi`. A segment with `p_memsz = 0` maps nothing (Linux maps no
+page for it), though `pages` rounds its address out to one, so it covers
+nothing (PR 21's seventh review). -/
 def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
-  let c := (Link.sortBy (·.1) (f.loads.map (·.pages))).foldl
+  let c := (Link.sortBy (·.1) ((f.loads.filter (·.memsz > 0)).map (·.pages))).foldl
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 

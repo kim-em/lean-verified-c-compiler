@@ -616,9 +616,27 @@ executables*) passes the linked-image check when the reader
     the dynamic section and `PT_DYNAMIC`, `.interp`, the hash, dynamic
     symbol, string and version tables, the relocation tables and the
     ranges `DT_RELA`, `DT_JMPREL` and `DT_STRTAB` name; PR 21's sixth
-    review), so no relocation changes an entry the loader has yet to
-    consume, and its writes are the fields the reader decodes
+    review; the ranges `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED`
+    and `DT_VERDEF` name, and the program-header table at `AT_PHDR`; PR
+    21's seventh review), so no relocation changes an entry the loader has
+    yet to consume, and its writes are the fields the reader decodes
     (`dynTargets`);
+  - reads the hash and version tables at the addresses `DT_HASH`,
+    `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED` and `DT_VERDEF` give, which
+    the reader requires to be its one section of the table's type, loaded
+    from its file bytes, and walks them by their own counts and links,
+    which the reader requires to stay inside the table
+    (`Elf.File.lookupTableErrors`: each hash entry a symbol index, every
+    GNU hash chain ending inside the table, one version index per dynamic
+    symbol and each defined by `DT_VERNEED` or `DT_VERDEF`, the version
+    chains exactly `DT_VERNEEDNUM`/`DT_VERDEFNUM` long; PR 21's seventh
+    review);
+  - reads the program headers at `AT_PHDR`, which the kernel gives as
+    `e_phoff` in the first loadable segment's mapping: the reader
+    requires that segment to be readable and to map the whole table from
+    the file, and a `PT_PHDR` (from which glibc computes the load bias,
+    0 for `ET_EXEC`) to be that table at that address (PR 21's seventh
+    review);
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
@@ -628,15 +646,18 @@ executables*) passes the linked-image check when the reader
     any executable segment: `PROT_READ` removes execute permission) out
     of those pages, and requires every one of those pages to be mapped by a
     loadable segment (its pages, `p_vaddr` to `p_vaddr + p_memsz` rounded
-    out to pages; `ImageCheck.relroCovered`): glibc's `mprotect` of the
+    out to pages; a segment with `p_memsz = 0` maps nothing and covers
+    nothing, PR 21's seventh review; `ImageCheck.relroCovered`): glibc's `mprotect` of the
     range fails on an unmapped page, and the loader aborts before
     `e_entry` (PR 21's sixth review).
     Without a program interpreter nothing applies it: the startup code
     of a static image is trusted not to (a static glibc's, which does, is
     outside the check, refused for its `R_X86_64_IRELATIVE` relocations),
     so the check ignores `PT_GNU_RELRO` there;
-  - finds the executable's definitions through its hash tables, which
-    are trusted to be what `ld` wrote.
+  - finds the executable's definitions through its hash tables, whose
+    contents (which bucket holds which symbol, the Bloom filter's bits)
+    are trusted to be what `ld` wrote; the reader checks only that every
+    walk stays inside the tables (above).
 - **Initializers and finalizers** (PR 21's fifth review). The executable's
   preinitializers (`DT_PREINIT_ARRAY`), which `ld.so` runs before
   `e_entry` and so after the file bytes the check reads, are refused by

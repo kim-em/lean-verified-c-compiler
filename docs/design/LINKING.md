@@ -712,7 +712,11 @@ The model:
   to the named symbol's definition. The reader checks that the file asks
   for no more (`Elf.File.dynamicErrors`): the psABI's interpreter; the
   dynamic section at `PT_DYNAMIC`; known tags only, the ones it reads
-  once each; eager binding (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`;
+  once each; `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED` and
+  `DT_VERDEF` the sections of their types, loaded from their contents,
+  and walkable inside them (`lookupTableErrors`; PR 21's seventh review);
+  the program-header table mapped from the file by the first `PT_LOAD`,
+  and any `PT_PHDR` that table (PR 21's seventh review); eager binding (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`;
   lazy binding is refused); `DT_SYMTAB`, `DT_STRTAB`, `DT_RELA` and
   `DT_JMPREL` exactly the sections it reads, and those sections and
   `.dynamic` allocated, nonempty, with file contents, in the file part of
