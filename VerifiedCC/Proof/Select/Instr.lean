@@ -10,10 +10,9 @@ import VerifiedCC.Proof.Select.Ok
 
 `selSet_correct`: the tile of `x := e` runs, as silent `Mx.lts` steps
 (`selSet_star`), to registers holding the temporaries' values with `x`
-updated to the flat value of `e`. The other instructions' tiles (memory
-accesses, pointer operations, calls) are stated against the flat `Cfg`
-semantics of each instruction, lane C's `IR/Cfg/Flat.lean`, which is not
-on this branch yet (owed).
+updated to the flat value of `e`. Every other instruction's tile but
+calls is proved against lane C's flat semantics in
+`Proof/Select/Tiles.lean` (`selInstr_flat`).
 
 Owner: lane D.
 -/

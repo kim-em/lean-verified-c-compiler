@@ -14,9 +14,9 @@ symbol addresses `A`; `none` exactly where `Cfg`'s expression is
 undefined for a reason the machine can see (division by zero, a signed
 quotient that overflows, a shift count out of range) or an address is
 missing. Signed overflow wraps here: wherever the flat `Cfg` evaluation
-(lane C, `IR/Expr/Flat.lean`, not yet on this branch) is defined it must
-agree with `flatVal` (owed, `Expr.flat_eq_flatVal`; `flatVal` is the
-specification of the tiles, stated without `Mx`).
+(lane C's `Expr.feval`, `IR/Expr/Flat.lean`) is defined it agrees with
+`flatVal` (`Expr.flat_eq_flatVal`, `Proof/Select/Flat.lean`; `flatVal`
+is the specification of the tiles, stated without `Mx`).
 
 `selExpr_correct`: if the registers of the temporaries hold `θ` in their
 low bits (`RegsHold`) and `flatVal` is `some v`, the tile runs (`execs`)
@@ -361,7 +361,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
           obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr a k) = x := ⟨_, rfl⟩
           simp only [toRegT, ht] at ha
           simp only [selExpr, ht]
-          refine tile_one ha fun ρ hra _ => ⟨writeW _ (ρ (tmpReg k₁)) v, ?_, low_writeW _ _ _⟩
+          refine tile_one ha fun ρ hra _ => ⟨v.setWidth 64, ?_, low_setWidth _ _⟩
           have hra' : low w (ρ ra) = va := hra
           rw [← hv']
           cases op <;> simp only [exec, Res.pure_eq, Regs.setW, hra'] <;> rfl
@@ -376,7 +376,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
           obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr a k) = x := ⟨_, rfl⟩
           simp only [toRegT, ht] at ha
           simp only [selExpr, ht]
-          refine tile_one ha fun ρ hra _ => ⟨writeW .b32 (ρ (tmpReg k₁)) v, ?_, low_writeW _ _ _⟩
+          refine tile_one ha fun ρ hra _ => ⟨v.setWidth 64, ?_, low_setWidth _ _⟩
           have hra' : low w (ρ ra) = va := hra
           rw [← hv']
           simp only [exec, readOp, Res.ok_bind, Res.pure_eq, Regs.setW, hra', Cond.eval]
@@ -400,7 +400,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
           obtain ⟨⟨ib, ob, k₂⟩, hb⟩ : ∃ x, selExpr b k₁ = x := ⟨_, rfl⟩
           simp only [selExpr, ht, hb]
           refine tile_two ha (fun ρ hf => hb ▸ ihb { act with regs := ρ } k₁ vb (hf.regsHold hθ) hvb)
-            fun ρ hra hrb _ hob => ⟨writeW .b32 (ρ (tmpReg k₂)) v, ?_, low_writeW _ _ _⟩
+            fun ρ hra hrb _ hob => ⟨v.setWidth 64, ?_, low_setWidth _ _⟩
           have hra' : low w (ρ ra) = va := hra
           have hrb' : low w (opVal ρ ob) = vb := hrb
           rw [← hv']
@@ -457,7 +457,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             obtain ⟨⟨ib, ob, k₂⟩, hb⟩ : ∃ x, selExpr n k₁ = x := ⟨_, rfl⟩
             simp only [selExpr, ht, hb]
             refine tile_two ha (fun ρ hf => hb ▸ ihn { act with regs := ρ } k₁ vn (hf.regsHold hθ) hvn)
-              fun ρ hra hrn _ hob => ⟨writeW w (ρ (tmpReg k₂)) v, ?_, low_writeW _ _ _⟩
+              fun ρ hra hrn _ hob => ⟨v.setWidth 64, ?_, low_setWidth _ _⟩
             have hra' : low w (ρ ra) = va := hra
             have hm := shiftMask_eq (w := w) hrn hc hlt
             rw [← hv']
@@ -485,7 +485,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             refine tile_two ha (fun ρ hf => by
                 have := toReg_ok (ihb { act with regs := ρ } k₁ vb (hf.regsHold hθ) hvb)
                 simpa only [toRegT, hb] using this)
-              fun ρ hra hrb _ _ => ⟨writeW w (ρ (tmpReg k₂)) v, ?_, low_writeW _ _ _⟩
+              fun ρ hra hrb _ _ => ⟨v.setWidth 64, ?_, low_setWidth _ _⟩
             have hra' : low w (ρ ra) = va := hra
             have hrb' : low w (ρ rb) = vb := hrb
             simp only [binVal] at hv
@@ -506,7 +506,7 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
             obtain ⟨⟨ib, ob, k₂⟩, hb⟩ : ∃ x, selExpr b k₁ = x := ⟨_, rfl⟩
             simp only [selExpr, ht, hb, aluOf]
             refine tile_two ha (fun ρ hf => hb ▸ ihb { act with regs := ρ } k₁ vb (hf.regsHold hθ) hvb)
-              fun ρ hra hrb _ hob => ⟨writeW w (ρ (tmpReg k₂)) v, ?_, low_writeW _ _ _⟩
+              fun ρ hra hrb _ hob => ⟨v.setWidth 64, ?_, low_setWidth _ _⟩
             have hra' : low w (ρ ra) = va := hra
             have hrb' : low w (opVal ρ ob) = vb := hrb
             have hv' := Option.some.inj hv
