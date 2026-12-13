@@ -28,7 +28,7 @@ frontend's, so that the lowering's simulation relates equal memories:
   function of the environment is an `extCall` with ABI values
   (`Cfg.ToAbiList`, the C semantics' `C.ToAbiList` at the IR types), sharing what is reachable (`Mem.ExposeClosure`);
 * returns, the environment's responses (`extRet`, `callIn`, `exit`,
-  `abort`, the silent step), its memory operations (`Mem.EnvOps`) and the
+  `abort`, the silent step, `envStep`), its memory operations (`Mem.EnvOps`) and the
   contract checks (`EnvSpec`) are the C semantics', and so is what
   counts as a contract violation (`EnvViolation`).
 
@@ -148,10 +148,10 @@ def recordEv : List Frame → Event → List Frame
   | .pending f args hist rt dst k a :: stk, ev => .pending f args (hist ++ [ev]) rt dst k a :: stk
   | stk, _ => stk
 
-/-- The response is allowed by the innermost pending call's contract
-(`C.ContractOK`). -/
-def ContractOK (E : EnvSpec) : List Frame → Event → Prop
-  | .pending f args hist _ _ _ _ :: _, ev => (E.contract f).allowed args hist ev
+/-- The response is allowed, after the trace `log`, by the innermost
+pending call's contract (`C.ContractOK`). -/
+def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
+  | .pending f args hist _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
   | _, _ => True
 
 section Semantics
@@ -190,20 +190,27 @@ def CallInTarget (m : Mem) (f : String) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.kind = .function (some u) f ∧
     funcIn us u f = some fn
 
-/-- The environment broke its contract with `ev` (`C.EnvViolation`). -/
-def EnvViolation (stk : List Frame) (m : Mem) : Event → Prop
+/-- The environment broke its contract with `ev`, after the trace `log`
+(`C.EnvViolation`). An `envStep` needs a pending call. -/
+def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
-        ¬ ContractOK E stk (.extRet r ops) ∨
+        ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
           ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v)
   | .callIn f args ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
-      (¬ ContractOK E stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m f u fn) ∨
+      (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m f u fn) ∨
         ∃ u fn, CallInTarget us m f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E stk ev
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E log stk ev
+  | .envStep ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+      ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
+        ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
-/-- The step relation. -/
+variable (log : List Event)
+
+/-- The step relation, after the trace `log` of the execution so far
+(which the contracts see, as in `C.Step`). -/
 inductive Step : State → Option Event → State → Prop
   -- The end of a statement.
   | skipSeq {s k a stk m} : Step (.stmt .skip (.seq s k) a stk m) none (.stmt s k a stk m)
@@ -267,38 +274,48 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
-  -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envBad`).
+  -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envStep`,
+  -- `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed args hist (.extRet r ops) → m.EnvOps ops m₁ →
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
-  | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E stk (.callIn f args ops) →
+  | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops)) m₃)
-  | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E stk (.callIn f args ops) →
+  | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
-  | exit_ {stk m s ops m₁} : ContractOK E stk (.exit s ops) → m.EnvOps ops m₁ →
+  | exit_ {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK E stk (.abort ops) → m.EnvOps ops m₁ →
+  | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
-  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge args hist →
+  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
-  | envBad {stk m ev} : EnvViolation us E stk m ev → Step (.wait stk m) (some ev) .envWrong
+  /-- During an external call, the environment makes operations and keeps
+  control, as the call's contract allows; the call stays pending
+  (`C.Step.envStep`). -/
+  | envStep {f args hist rt dst k a stk m ops m₁} : (E.contract f).allowed log args hist (.envStep ops) →
+      m.EnvOps ops m₁ →
+      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.envStep ops))
+        (.wait (.pending f args (hist ++ [.envStep ops]) rt dst k a :: stk) m₁)
+  | envBad {stk m ev} : EnvViolation us E log stk m ev → Step (.wait stk m) (some ev) .envWrong
 
 end Semantics
 
 /-- **The open semantics of linked `Lc` units** `us`, in
-an environment specified by `E` (the shape of `C.openLTS`): quiescent,
-and allowed to stop, when the environment has control and no external
-call is pending; a terminated process is final too. -/
-def lts (us : List Unit) (E : EnvSpec) : LTS State Event where
-  step := Lc.Step us E
-  final := fun | .wait [] _ => True | .halted => True | _ => False
-  ub := fun | .wrong => True | _ => False
-  envBad := fun | .envWrong => True | _ => False
+an environment specified by `E` (the shape of `C.openLTS`): a state and
+the trace so far, which the contracts see, each step extending the trace
+with its event; quiescent, and allowed to stop, when the environment has
+control and no external call is pending; a terminated process is final
+too. -/
+def lts (us : List Unit) (E : EnvSpec) : LTS (State × List Event) Event where
+  step := fun c l c' => Lc.Step us E c.2 c.1 l c'.1 ∧ c'.2 = c.2 ++ l.toList
+  final := fun c => match c.1 with | .wait [] _ => True | .halted => True | _ => False
+  ub := fun c => match c.1 with | .wrong => True | _ => False
+  envBad := fun c => match c.1 with | .envWrong => True | _ => False
 
 end VerifiedCC.IR.Lc

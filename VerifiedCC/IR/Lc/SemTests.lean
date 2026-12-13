@@ -167,9 +167,9 @@ from a non-`void` one (C11 6.9.1p12, the C semantics' `nullStop`); the
 call is defined, and so is discarding its result in a caller (only a use
 of the value is undefined). -/
 theorem lc_fall_off_void (E : EnvSpec) (m : Mem) (k : Cont) (a : Act) :
-    Step [] E (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
-    Step [] E (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
-    Step [] E (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
+    Step [] E [] (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
   ⟨.skipStop, .skipStop, .retInternal (by simp [Val.Indet])⟩
 
 /-! ### Symbols: two units, each with an external `x` and its own static `s` -/
@@ -219,17 +219,47 @@ theorem lc_ok_accepts :
 /-! ### The environment's silent step -/
 
 /-- An environment whose contracts allow no silent divergence. -/
-def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ => False } }
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
 
 /-- During an external call, the environment computes silently only if
 the call's contract allows it (`C.Contract.diverge`, as the C
 semantics' `envIdle`). -/
 theorem lc_idle_needs_contract (m : Mem) (a : Act) :
-    ¬ Step [] noIdle (.wait [.pending "f" [] [] none none .stop a] m) none
+    ¬ Step [] noIdle [] (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) ∧
-    Step [] EnvSpec.any (.wait [.pending "f" [] [] none none .stop a] m) none
+    Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) none
       (.wait [.pending "f" [] [] none none .stop a] m) :=
   ⟨fun h => by cases h; assumption, .envIdle trivial⟩
+
+/-! ### The environment's operations during a call, and the trace -/
+
+/-- An environment whose contracts allow no response. -/
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+
+/-- During an external call, the environment makes operations and keeps
+control, the call still pending, only if the call's contract allows it
+(`C.Step.envStep`; otherwise the step is a violation, `envBad`); the
+operations are recorded in the call's history. -/
+theorem lc_envStep_needs_contract (m : Mem) (a : Act) :
+    ¬ Step [] noResp [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
+      (.wait [.pending "f" [] [.envStep []] none none .stop a] m) ∧
+    Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
+      (.wait [.pending "f" [] [.envStep []] none none .stop a] m) :=
+  ⟨fun h => by cases h with | envStep h _ => exact h, .envStep trivial .nil⟩
+
+/-- An environment whose contracts allow a response only as the first
+event of the execution. -/
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun log _ _ _ => log = [] } }
+
+/-- The contracts see the trace of the whole execution (`C.Contract.allowed`
+takes it): an external call may return when nothing has happened, not
+after an earlier event. -/
+theorem lc_contract_sees_log (m : Mem) (a : Act) :
+    Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
+      (.stmt .skip .stop a [] m) ∧
+    ¬ Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
+      (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
+  ⟨.extRet rfl .nil .void, fun h => by cases h with | extRet h _ _ => cases h⟩
 
 /-! ### Pointer-to-integer conversion -/
 
@@ -243,7 +273,7 @@ def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
 
-theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a + 4 < 2 ^ 64) :
+theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a + 4 ≤ Mem.addrBound) :
     Mem.Consistent (memObj none) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [memObj] at hc⟩
   · by_cases h : b = 0

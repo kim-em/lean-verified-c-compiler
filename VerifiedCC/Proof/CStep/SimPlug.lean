@@ -95,42 +95,62 @@ theorem RStar.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} 
 
 /-- Redex steps are silent steps of an expression state. -/
 theorem RStar.star {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
-    (h : RStar L a x m x' m') : Star (openLTS L E) (.expr x c k a stk m) [] (.expr x' c k a stk m') := by
+    {log : List Event} (h : RStar L a x m x' m') :
+    Star (openLTS L E) (.expr x c k a stk m, log) [] (.expr x' c k a stk m', log) := by
   induction h with
   | refl => exact .refl _
   | step h _ ih =>
     obtain ⟨r, r', hp, hr⟩ := h
-    exact Star.step (l := none) (Step.exprStep hp hr) ih
+    exact Star.step (l := none) ⟨Step.exprStep hp hr, by simp⟩ ih
 
 theorem RStep.plus {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
-    (h : RStep L a x m x' m') : Plus (openLTS L E) (.expr x c k a stk m) [] (.expr x' c k a stk m') := by
+    {log : List Event} (h : RStep L a x m x' m') :
+    Plus (openLTS L E) (.expr x c k a stk m, log) [] (.expr x' c k a stk m', log) := by
   obtain ⟨r, r', hp, hr⟩ := h
-  exact Plus.step (l := none) (Step.exprStep hp hr) (.refl _)
+  exact Plus.step (l := none) ⟨Step.exprStep hp hr, by simp⟩ (.refl _)
 
 /-- A sequence of redex steps followed by one more is `Plus`. -/
 theorem RStar.plus_of_step {a : Act} {x x₁ x' : RExpr} {m m₁ m' : Mem} {c : ExprCont} {k : Cont}
-    {stk : List Frame} (h : RStar L a x m x₁ m₁) (h' : RStep L a x₁ m₁ x' m') :
-    Plus (openLTS L E) (.expr x c k a stk m) [] (.expr x' c k a stk m') := by
+    {stk : List Frame} {log : List Event} (h : RStar L a x m x₁ m₁) (h' : RStep L a x₁ m₁ x' m') :
+    Plus (openLTS L E) (.expr x c k a stk m, log) [] (.expr x' c k a stk m', log) := by
   cases h with
   | refl => exact h'.plus
   | step h₀ hr =>
     obtain ⟨r, r', hp, hred⟩ := h₀
-    exact Plus.step (l := none) (Step.exprStep hp hred) ((hr.trans (.single h')).star)
+    exact Plus.step (l := none) ⟨Step.exprStep hp hred, by simp⟩ ((hr.trans (.single h')).star)
 
 /-- An undefined redex of the slice at an evaluable position: the state
 goes wrong. -/
 theorem wrong_of_redWrong {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : RExpr} {m : Mem} {c : ExprCont}
-    {k : Cont} {stk : List Frame} (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m') :
-    Step L E (.expr (K r) c k a stk m) none .wrong :=
+    {k : Cont} {stk : List Frame} {log : List Event} (hs : RedInSlice L.target r)
+    (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m') : Step L E log (.expr (K r) c k a stk m) none .wrong :=
   Step.exprUB (r' := r) (hK r r) hs hn
+
+/-- A redex that may be undefined (`RedWrong`) at an evaluable position:
+the state goes wrong. -/
+theorem wrong_of_redWrong' {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : RExpr} {m : Mem} {c : ExprCont}
+    {k : Cont} {stk : List Frame} {log : List Event} (h : RedWrong ⟨L, a⟩ r m) :
+    Step L E log (.expr (K r) c k a stk m) none .wrong := by
+  rcases h with ⟨hs, hn⟩ | hu
+  · exact wrong_of_redWrong hK hs hn
+  · exact Step.exprUBSome (r' := r) (hK r r) hu
 
 /-- The source silently reaches undefined behaviour after redex steps and
 an undefined redex. -/
 theorem silentBad_of_rstar {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : RExpr} {r : RExpr} {m m₁ : Mem}
-    {c : ExprCont} {k : Cont} {stk : List Frame} (h : RStar L a x m (K r) m₁) (hs : RedInSlice L.target r)
-    (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m₁ r' m') : SilentBad (openLTS L E) (.expr x c k a stk m) :=
-  ⟨.wrong, (h.star (E := E) (c := c) (k := k) (stk := stk)).trans (Star.single (l := none) (wrong_of_redWrong hK hs hn)),
-    .inl trivial⟩
+    {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event} (h : RStar L a x m (K r) m₁)
+    (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m₁ r' m') :
+    SilentBad (openLTS L E) (.expr x c k a stk m, log) :=
+  ⟨(.wrong, log), (h.star (E := E) (c := c) (k := k) (stk := stk)).trans
+    (Star.single (l := none) ⟨wrong_of_redWrong hK hs hn, by simp⟩), .inl trivial⟩
+
+/-- The source silently reaches undefined behaviour after redex steps and
+a redex that may be undefined. -/
+theorem silentBad_of_redWrong {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : RExpr} {r : RExpr} {m m₁ : Mem}
+    {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event} (h : RStar L a x m (K r) m₁)
+    (hw : RedWrong ⟨L, a⟩ r m₁) : SilentBad (openLTS L E) (.expr x c k a stk m, log) :=
+  ⟨(.wrong, log), (h.star (E := E) (c := c) (k := k) (stk := stk)).trans
+    (Star.single (l := none) ⟨wrong_of_redWrong' hK hw, by simp⟩), .inl trivial⟩
 
 end Steps
 

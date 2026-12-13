@@ -51,15 +51,16 @@ theorem subobject_bound {T : Target} {ty sty : QualType} {path : List SubobjectS
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInv.progress (hU : Units L) {s : State} (hs : SInv L s) :
-    (openLTS L E).final s ∨ (openLTS L E).ub s ∨ (openLTS L E).envBad s ∨ ∃ l s', Step L E s l s' := by
+theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L s) :
+    (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
+      ∃ l s', Step L E log s l s' := by
   cases s with
   | wrong => exact .inr (.inl trivial)
   | envWrong => exact .inr (.inr (.inl trivial))
   | halted => exact .inl trivial
   | wait stk m =>
     refine .inr (.inr (.inr ?_))
-    by_cases hc : ContractOK E stk (.exit 0 [])
+    by_cases hc : ContractOK E log stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>
@@ -118,7 +119,7 @@ theorem SInv.progress (hU : Units L) {s : State} (hs : SInv L s) :
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
           obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc)
-          by_cases hst : ∃ m', m.Store c' al (.blk b off) v b off m'
+          by_cases hst : ∃ m', m.Initialise c' al (.blk b off) v b off m'
           · obtain ⟨m', hst⟩ := hst
             exact ⟨_, _, .initV hca hst⟩
           · exact ⟨_, _, .initUB hca hst⟩

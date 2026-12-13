@@ -1501,13 +1501,13 @@ MUTATIONS += [
     dict(id="lc-idle-free",
          what="Step.envIdle: the environment may compute silently whatever the call's contract says",
          file=LC_SEM,
-         hunks=[("  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge args hist →",
+         hunks=[("  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →",
                  "  | envIdle {f args hist rt dst k a stk m} : True →")],
          test=(LC_TESTS, "lc_idle_needs_contract")),
     dict(id="cfg-idle-free",
          what="Step.envIdle: the environment may compute silently whatever the call's contract says",
          file=CFG_SEM,
-         hunks=[("  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge args hist →",
+         hunks=[("  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge log args hist →",
                  "  | envIdle {f args hist rt dst body term a stk m} : True →")],
          test=(CFG_TESTS, "idle_needs_contract")),
 ]
@@ -1632,6 +1632,22 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("  | placed {r m m₁} : Mem.RevealMore m m₁ →", "  | placed {r m m₁} : m₁ = m →")],
          test=(C_TESTS_R3, "compound_placement_ub")),
+]
+
+# --- Milestone 3, lane A4: Lc after the C semantics' third review ---
+MUTATIONS += [
+    dict(id="lc-envstep-free",
+         what="Step.envStep: the environment may make operations during a call whatever its contract says",
+         file=LC_SEM,
+         hunks=[("  | envStep {f args hist rt dst k a stk m ops m₁} : (E.contract f).allowed log args hist (.envStep ops) →",
+                 "  | envStep {f args hist rt dst k a stk m ops m₁} : True →")],
+         test=(LC_TESTS, "lc_envStep_needs_contract")),
+    dict(id="lc-extret-no-log",
+         what="Step.extRet: the contract sees an empty trace, not the execution's",
+         file=LC_SEM,
+         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ →",
+                 "      (E.contract f).allowed [] args hist (.extRet r ops) → m.EnvOps ops m₁ →")],
+         test=(LC_TESTS, "lc_contract_sees_log")),
 ]
 
 def module_of(path):

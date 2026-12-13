@@ -188,9 +188,9 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     | some _ => exact ⟨_, fun _ => ⟨_, .here⟩, .inr (.inl (by simp [RedInSlice, hrd]))⟩
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
-theorem expr_step (E : EnvSpec) {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem}
-    (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
-    ∃ l s', Step L E (.expr e c k a stk m) l s' := by
+theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
+    {m : Mem} (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
   rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, hall⟩
   · obtain ⟨e', hp⟩ := hr r''

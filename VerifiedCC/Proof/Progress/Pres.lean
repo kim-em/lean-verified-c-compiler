@@ -77,7 +77,7 @@ theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualT
   exact ⟨h₁.1.1, h₁.1.2, by simpa [scStep] using h₂, by simpa [stepRefs] using h₃⟩
 
 /-- **Preservation.** -/
-theorem SInv.step (hU : Units L) {s s' : State} {l : Option Event} (h : Step L E s l s') (hs : SInv L s) :
+theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInv L s) :
     SInv L s' := by
   cases h with
   -- Statements.
@@ -166,6 +166,7 @@ theorem SInv.step (hU : Units L) {s s' : State} {l : Option Event} (h : Step L E
     · exact .inr (plug_notLv hp hl (red_notLv hred))
   | exprUB => trivial
   | exprUBSome => trivial
+  | exprConflictUB => trivial
   | callUB => trivial
   | call hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
@@ -211,7 +212,7 @@ theorem SInv.step (hU : Units L) {s s' : State} {l : Option Event} (h : Step L E
   | retMissingUB => trivial
   | initV _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
-    obtain ⟨hm', hkp⟩ := hm.pres (store_pres hst)
+    obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, hk⟩
   | initUB => trivial
   -- Returns.
@@ -248,15 +249,18 @@ theorem SInv.step (hU : Units L) {s s' : State} {l : Option Event} (h : Step L E
   | exit => trivial
   | abort => trivial
   | envIdle => exact hs
+  | envStep _ hops =>
+    obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
+    exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)
   | envBad => trivial
 
 /-- Every state reachable from one satisfying the invariant satisfies
 it. -/
-theorem SInv.star (hU : Units L) {s s' : State} {tr : List Event} (h : Star (openLTS L E) s tr s') (hs : SInv L s) :
-    SInv L s' := by
+theorem SInv.star (hU : Units L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInv L s.1) : SInv L s'.1 := by
   induction h with
   | refl => exact hs
-  | step h₁ _ ih => exact ih (SInv.step hU h₁ hs)
+  | step h₁ _ ih => exact ih (SInv.step hU h₁.1 hs)
 
 /-- A startup memory satisfies the invariant. -/
 theorem sInv_init {m₀ : Mem} (h : InitMem L m₀) : SInv L (.wait [] m₀) := by

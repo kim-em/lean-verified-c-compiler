@@ -30,16 +30,16 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
 /-- **Progress** of linked units of the first slice. -/
 theorem progress1 (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ : InitMem L m₀) (tr : List Event) :
-    ¬ Behaves (openLTS L E) (.wait [] m₀) (.stuck tr) := by
+    ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with
-  | stuck hst hstk =>
+  | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, -, he, hn⟩ := hstk
-    rcases (SInv.star hU hst (sInv_init h₀)).progress (E := E) hU with h | h | h | ⟨l, s', h⟩
+    rcases (SInv.star hU hst (sInv_init h₀)).progress (E := E) (log := s₁.2) hU with h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
     · exact he h
-    · exact hn l s' h
+    · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
 
 /-- **Progress** for the linked program of a list of units (with their
 options of any type), as lane G's `ProgressStatement` states it, with
@@ -47,7 +47,7 @@ options of any type), as lane G's `ProgressStatement` states it, with
 theorem progress1_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed1 u.2) (hs : ∀ u ∈ units, Scoped1 u.2)
     (h₀ : InitMem { target := Target.x86_64_linux, units := units.map (·.2) } m₀) (tr : List Event) :
-    ¬ Behaves (openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀) (.stuck tr) := by
+    ¬ Behaves (openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress1 E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu

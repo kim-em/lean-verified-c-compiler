@@ -75,9 +75,9 @@ theorem next_of_pres {m m' : Mem} (h : Keep m m') (hw : MInv m') : ∀ b blk, m.
 /-- One allocation, of a block of `n` bytes for `x`, then whatever `m₁`
 does to it (a store, for a parameter), then the rest. -/
 theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List String} {n al : Nat}
-    {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
-    (hc : ∃ pl, Consistent (m.alloc n al).1 pl) (hm₁ : Pres (m.alloc n al).1 m₁)
-    (hn₁ : m₁.next = (m.alloc n al).1.next)
+    {kd : BlockKind} {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
+    (hc : ∃ pl, Consistent (m.alloc n al kd).1 pl) (hm₁ : Pres (m.alloc n al kd).1 m₁)
+    (hn₁ : m₁.next = (m.alloc n al kd).1.next)
     (hlv : ∃ lv, a.localVar x = some lv ∧ sizeOf L.target lv.type.ty = some n)
     (ih : MInv m₁ → AllocFacts L (a.bind x m.next) m₁ xs a' m' bs) :
     AllocFacts L a m (x :: xs) a' m' (m.next :: bs) := by
@@ -130,6 +130,17 @@ theorem allocLocals_facts {L : Linked} {a : Act} {m : Mem} {xs : List String} {a
   | @cons a m x xs lv n a' m' bs hlv hn hc _ ih =>
     exact AllocFacts.cons hw hc (Pres.refl _) rfl ⟨lv, hlv, hn⟩ ih
 
+theorem initialise_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : BlockId} {off : Nat}
+    (h : Initialise m c al p v b off m') : Pres m m' := by
+  cases h with
+  | @mk blk bs _ hb _ =>
+    exact (commit_pres m p true).trans
+      (pres_update (blk := blk) (blk' := setBytes blk off bs) (by rw [commit_blocks]; exact hb) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+
+theorem initialise_next {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : BlockId} {off : Nat}
+    (h : Initialise m c al p v b off m') : m'.next = m.next := by
+  cases h; simp only [update_next, commit_next]
+
 theorem store_next {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : BlockId} {off : Nat}
     (h : Store m c al p v b off m') : m'.next = m.next := by
   cases h; simp only [update_next, commit_next]
@@ -142,7 +153,7 @@ theorem bindParams_facts {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs 
   induction h with
   | nil => exact AllocFacts.nil hw
   | @cons a m p ps v vs n c al m₂ a' m' bs hn _ hc hs _ ih =>
-    exact AllocFacts.cons hw hc (store_pres hs) (store_next hs) ⟨p.var, hlv p (List.mem_cons_self ..), hn⟩
+    exact AllocFacts.cons hw hc (initialise_pres hs) (initialise_next hs) ⟨p.var, hlv p (List.mem_cons_self ..), hn⟩
       fun hw₂ => ih hw₂ fun q hq => hlv q (List.mem_cons_of_mem _ hq)
 
 /-- In a list with distinct names, an object is found by its name. -/

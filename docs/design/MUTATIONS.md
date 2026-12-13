@@ -1026,3 +1026,19 @@ parameter test `const_param_readonly` guards the same definition as
 | `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
 | `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
 | `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |
+
+### Milestone 3, lane A4: Lc after the C semantics' third review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the third review of the C semantics: their open semantics carry
+the trace so far, which the contracts see (`allowed log`, `diverge log`,
+`ContractOK E log`, `EnvViolation log`), with states `State × List
+Event` as `C.openLTS`'s; the environment may make operations during an
+external call and keep control (`Step.envStep`, `Event.envStep`, a
+violation when no call is pending or the contract forbids it). The two
+`*-idle-free` blocks follow the new rule text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-envstep-free` | IR/Lc/Sem | Step.envStep: the environment may make operations during a call whatever its contract says | IR/Lc/SemTests `lc_envStep_needs_contract` | none |
+| `lc-extret-no-log` | IR/Lc/Sem | Step.extRet: the contract sees an empty trace, not the execution's | IR/Lc/SemTests `lc_contract_sees_log` | none |
