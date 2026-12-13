@@ -68,9 +68,9 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
 of that symbol), used by the unit's definitions (`S`), through a
 prototyped type `fty` compatible with `d`'s, at `fty`'s signature. -/
 def CallGood (P : Ast.Program) (S : List String) : IR.Instr → Prop
-  | .call _ f sig _ => ∃ s ln d fty, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+  | .call dst f sig _ => ∃ s ln d fty, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ sigOf? Target.x86_64_linux fty = some sig
+      fty.prototyped = true ∧ sigOf? Target.x86_64_linux fty = some sig ∧ dst.map (·.1) = sig.ret
   | _ => True
 
 /-- What the lowered code's instructions satisfy. -/
@@ -424,7 +424,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.none⟩
     simp only [Typed1.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig⟩
+    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig, hret.symm⟩
   case callVal =>
     intro fn args fty ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
@@ -435,7 +435,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.temp⟩
     simp only [Typed1.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig⟩
+    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig, hret.symm⟩
   case direct =>
     intro fn f n ln hd hl ht hr
     obtain ⟨_, _, _, _, _, _, rfl⟩ := directOf_some hd
