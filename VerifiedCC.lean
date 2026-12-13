@@ -156,6 +156,7 @@ import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Proof.Emit.EmitChecks
 import VerifiedCC.Proof.Emit.Assemble
 import VerifiedCC.Proof.Emit.LayoutWF
+import VerifiedCC.Proof.Emit.SymPlace
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Select.Temps
