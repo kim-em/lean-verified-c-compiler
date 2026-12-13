@@ -100,13 +100,25 @@ def emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
 
 /-! ### Data -/
 
-/-- The label of a name an initialiser refers to: qualified if it is one
-of the unit's internal symbols. -/
+/-- Whether the name `n` an initialiser of unit `u` refers to has internal
+linkage, decided as the C semantics resolves it (`C.declLinkage`, used by
+`C.Linked.resolve`): by the first of the unit's objects named `n`, and
+otherwise by its function named `n` (a definition or a declaration). A
+name the unit uses keeps every object entry of that name (`Lower.unit`),
+in order, so the first is the source's first. -/
+def refInternal (u : Mx.Unit) (n : String) : Bool :=
+  match u.globals.find? (·.name.name == n) with
+  | some g => g.name.internal
+  | none => match u.funcs.find? (·.name.name == n) with
+    | some f => f.name.internal
+    | none => match u.decls.find? (·.name.name == n) with
+      | some d => d.name.internal
+      | none => false
+
+/-- The label of a name an initialiser refers to: qualified if it
+resolves to one of the unit's internal symbols (`refInternal`). -/
 def refLabel (o : Opts) (u : Mx.Unit) (n : String) : String :=
-  let internal := u.globals.any (fun g => g.name.name == n && g.name.internal) ||
-    u.funcs.any (fun f => f.name.name == n && f.name.internal) ||
-    u.decls.any (fun d => d.name.name == n && d.name.internal)
-  symLabel o { name := n, internal }
+  symLabel o { name := n, internal := refInternal u n }
 
 def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
   | .zeros n => .zero n
