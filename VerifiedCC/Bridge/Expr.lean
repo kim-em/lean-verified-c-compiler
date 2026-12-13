@@ -28,10 +28,11 @@ open C IR Flat
 
 theorem Bits.n_pos (w : Bits) : 0 < w.n := by cases w <;> decide
 
-/-- `x`, read at the signedness of `t`, is the integer `i`. -/
+/-- `x`, read at the signedness of `t`, is the integer `i` (a pointer
+temporary never holds an integer). -/
 def IntOf : (t : Sty) → BitVec t.width → Int → Prop
   | .int _ s, x, i => ival s x = i
-  | .ptr, x, i => x = BitVec.ofInt 64 i
+  | .ptr, _, _ => False
 
 /-- Source and flat values of a temporary of type `t`. -/
 def TRel (ta : TA) (m : Mem) (t : Sty) (v : Val) (x : BitVec t.width) : Prop :=

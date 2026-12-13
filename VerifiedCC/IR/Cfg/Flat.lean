@@ -267,7 +267,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | .ptrDiff x p q scale => do
       let v ← a.eval FL p
       let w ← a.eval FL q
-      if scale = 0 then none else pure (a.temps.set x ((w - v).sdiv (BitVec.ofNat 64 scale)), m)
+      -- The exact distance of the addresses, divided by `scale` (an
+      -- implementation must not let the byte distance overflow).
+      if scale = 0 then none else
+        pure (a.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / scale)), m)
   | @Instr.ptrToInt w _ x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (v.setWidth w.n), m)

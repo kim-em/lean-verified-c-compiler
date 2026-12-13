@@ -1,0 +1,160 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Linearise.Static
+import VerifiedCC.Proof.Lower.Pre
+import VerifiedCC.IR.Cfg.Lts
+
+/-!
+# Linearisation: the `Cfg` and `Lc` rules that do not depend on the code
+
+For `Linearise.correct`: the linearised units have the same symbols,
+the same functions (linearised), and allocate and bind slots, call and
+are called by the same rules as the `Lc` units.
+
+Owner: lane B.
+-/
+
+namespace VerifiedCC.Compile.Linearise
+
+open VerifiedCC.IR VerifiedCC.C
+
+variable {us : List Lc.Unit}
+
+/-! ### Symbols and functions -/
+
+/-- **The linearised units have the `Lc` units' symbols, in the same
+order.** -/
+theorem syms_linearise (us : List Lc.Unit) : Cfg.syms (us.map linearise) = Lc.syms us := by
+  simp only [Cfg.syms, Lc.syms, List.zipIdx_map, List.flatMap_map]
+  rfl
+
+theorem resolve_linearise (us : List Lc.Unit) : Cfg.resolve (us.map linearise) = Lc.resolve us := by
+  funext u r
+  simp only [Cfg.resolve, Lc.resolve, syms_linearise]
+  rfl
+
+theorem funcIn_linearise (us : List Lc.Unit) (u : Nat) (sym : String) :
+    Cfg.funcIn (us.map linearise) u sym = (Lc.funcIn us u sym).map lineariseFunc := by
+  simp only [Cfg.funcIn, Lc.funcIn, List.getElem?_map]
+  cases us[u]? with
+  | none => rfl
+  | some U => simp [linearise, List.find?_map, Function.comp_def, lineariseFunc]
+
+/-- The functions the units define are well formed. -/
+theorem check_of_funcIn (hok : ∀ U ∈ us, Lc.Ok U) {u : Nat} {sym : String} {f : Lc.Func}
+    (h : Lc.funcIn us u sym = some f) : f.check = true := by
+  unfold Lc.funcIn at h
+  cases hu : us[u]? with
+  | none => rw [hu] at h; cases h
+  | some U =>
+    rw [hu] at h
+    have hU := hok U (List.mem_of_getElem? hu)
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hU
+    exact hU.2 f (List.mem_of_find?_eq_some h)
+
+/-! ### The code of a function -/
+
+/-- The function's code: its labels are distinct, and its entry block is
+the code of its body. -/
+theorem lineariseFunc_spec {f : Lc.Func} (h : f.check = true) :
+    Labels (lineariseFunc f) ∧ Cfg.FuncOk (lineariseFunc f) ∧
+      (lineariseFunc f).block (lineariseFunc f).entry = some (blkOf (go f.body [] ([], .ret none) ⟨0, []⟩).1) ∧
+      Built (lineariseFunc f) (go f.body [] ([], .ret none) ⟨0, []⟩).2 := by
+  have hp := Proof.Lower.funcPre_of_check h
+  obtain ⟨hi, hm⟩ := body_spec _ f.body hp.scopes
+  refine ⟨hi.nodup, lineariseFunc_ok f hp, lookup_of_mem hi.nodup hm, fun lb hlb => ?_⟩
+  show lb ∈ (body f.body).2.blocks
+  simp only [body, emit]
+  exact List.mem_append_left _ (by simpa [fresh] using hlb)
+
+theorem stmtOK_body {f : Lc.Func} (h : f.check = true) : StmtOK (lineariseFunc f) [] f.body := by
+  simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, -⟩, hc⟩, -⟩ := h
+  exact ⟨hc, (List.nodup_append.mp hnd).2.1, by simp [scopeSlots]⟩
+
+/-! ### Slots -/
+
+theorem slotDecl_linearise (f : Lc.Func) (s : SlotId) : (lineariseFunc f).slotDecl s = slotDecl f.slots s := rfl
+
+theorem allocSlots_iff {f : Lc.Func} {σ m ss σ' m' bs} :
+    Cfg.AllocSlots (lineariseFunc f) σ m ss σ' m' bs ↔ IR.AllocSlots f.slots σ m ss σ' m' bs := by
+  constructor
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | cons hd hp _ ih => exact .cons hd hp ih
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | cons hd hp _ ih => exact .cons hd hp ih
+
+theorem bindParams_iff {f : Lc.Func} {σ m ps vs σ' m' bs} :
+    Cfg.BindParams (lineariseFunc f) σ m ps vs σ' m' bs ↔ IR.BindParams f.slots σ m ps vs σ' m' bs := by
+  constructor
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | cons hd hp hs _ ih => exact .cons hd hp hs ih
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | cons hd hp hs _ ih => exact .cons hd hp hs ih
+
+/-- Allocating distinct slots makes each slot's instance its new block,
+and leaves the other slots alone. -/
+theorem allocSlots_slots {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls σ m ss σ' m' bs) :
+    ss.Nodup → ss.map σ' = bs.map some ∧ ∀ x, x ∉ ss → σ' x = σ x := by
+  induction h with
+  | nil => exact fun _ => ⟨rfl, fun _ _ => rfl⟩
+  | @cons σ₀ m₀ s ss₀ d σ₁ m₁ bs₀ _ _ _ ih =>
+    intro hn
+    obtain ⟨hn₁, hn₂⟩ := List.nodup_cons.1 hn
+    obtain ⟨h1, h2⟩ := ih hn₂
+    refine ⟨?_, fun x hx => ?_⟩
+    · simp only [List.map_cons, h1]
+      rw [h2 s hn₁]; simp [Slots.bind]
+    · rw [h2 x (fun h => hx (List.mem_cons_of_mem _ h))]
+      have : x ≠ s := fun e => hx (e ▸ List.mem_cons_self ..)
+      simp [Slots.bind, this]
+
+theorem filterMap_of_map {σ : Slots} : ∀ {ss : List SlotId} {bs : List BlockId}, ss.map σ = bs.map some →
+    ss.filterMap σ = bs
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+  | s :: ss, b :: bs, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    simp [h.1, filterMap_of_map h.2]
+
+theorem eraseEach_append : ∀ (bs r : List BlockId), Cfg.eraseEach (bs ++ r) bs = r
+  | [], r => rfl
+  | b :: bs, r => by simp only [Cfg.eraseEach, List.cons_append, List.erase_cons_head]; exact eraseEach_append bs r
+
+/-- The live instances of the slots of the scopes being left. -/
+theorem instances_eq {a : Cfg.Act} {ss : List SlotId} {bs r : List BlockId} (hm : ss.map a.slots = bs.map some)
+    (hl : a.live = bs ++ r) : a.instances ss = bs := by
+  simp only [Cfg.Act.instances, filterMap_of_map hm, hl]
+  exact List.filter_eq_self.2 fun b hb => by simp [hb]
+
+/-! ### Evaluation contexts -/
+
+/-- The `Cfg` activation of an `Lc` activation. -/
+def cact (a : Lc.Act) (live : List BlockId) : Cfg.Act :=
+  { unit := a.unit, fn := lineariseFunc a.fn, slots := a.slots, live, temps := a.temps }
+
+theorem ctx_cact (us : List Lc.Unit) (a : Lc.Act) (live : List BlockId) :
+    (cact a live).ctx (us.map linearise) = a.ctx us := by
+  simp only [Cfg.Act.ctx, Lc.Act.ctx, cact, resolve_linearise]
+
+/-! ### Calls -/
+
+theorem callInTarget_iff {m : Mem} {f : String} {u : Nat} {fn : Cfg.Func} :
+    Cfg.CallInTarget (us.map linearise) m f u fn ↔ ∃ lf, fn = lineariseFunc lf ∧ Lc.CallInTarget us m f u lf := by
+  simp only [Cfg.CallInTarget, Lc.CallInTarget, funcIn_linearise, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨b, blk, h1, h2, h3, h4, lf, h5, rfl⟩; exact ⟨lf, rfl, b, blk, h1, h2, h3, h4, h5⟩
+  · rintro ⟨lf, rfl, b, blk, h1, h2, h3, h4, h5⟩; exact ⟨b, blk, h1, h2, h3, h4, lf, h5, rfl⟩
+
+end VerifiedCC.Compile.Linearise

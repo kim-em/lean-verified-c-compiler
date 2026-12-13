@@ -46,6 +46,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
     ∀ i, i < blk.size → Owned gs FL (a + i)
   /-- Unrevealed blocks are the units'. -/
   unrevealedUnit : ∀ b blk, m₀.blocks b = some blk → blk.addr = none → blk.owner = .unit
+  /-- No writable object meets a read-only byte (the read-only objects'
+  blocks are not writable). -/
+  readOnly : ∀ b blk a i, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
+    blk.isWritable = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)

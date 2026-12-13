@@ -92,6 +92,12 @@ structure Func where
 
 structure Unit where
   target : String
+  /-- Every symbol the unit declares or defines, in the C semantics'
+  per-unit order (`Lc.Unit.syms`, copied by linearisation): its globals
+  in source order, then all its functions in source order. Block `i` of
+  the startup memory is symbol `i` of `Cfg.syms`, deduplicated across
+  units as `C.Linked.syms` is. -/
+  syms : List SymRef := []
   globals : List Lc.Global
   decls : List Lc.FuncDecl
   funcs : List Func

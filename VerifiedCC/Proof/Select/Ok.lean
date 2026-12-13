@@ -390,7 +390,10 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc f).Ok where
     intro lb hlb s hs
     simp only [selFunc, List.mem_cons, List.mem_map] at hlb
     rcases hlb with rfl | ⟨⟨l, b⟩, hb, rfl⟩
-    · simp only [entryBlock, Mx.Block.slots, Mx.Term.slots, List.append_nil, List.mem_flatMap, List.mem_map] at hs
+    · simp only [entryBlock, zeroTemps, paramStores, Mx.Block.slots, Mx.Term.slots, List.append_nil,
+        List.flatMap_append, List.mem_append, List.mem_flatMap, List.mem_map] at hs
+      rcases hs with ⟨_, ⟨_, _, rfl⟩, hs⟩ | hs
+      · simp [Mx.Instr.slots, Mx.Opnd.slots] at hs
       obtain ⟨_, ⟨⟨⟨s', t⟩, i⟩, hi, rfl⟩, hs⟩ := hs
       simp only [Mx.Instr.slots, Mx.Addr.slots, Mx.Opnd.slots, List.append_nil, List.mem_singleton] at hs
       subst hs
@@ -416,11 +419,79 @@ theorem Select.ok {g : Cfg.Unit} (h : Shape g) : (select g).Ok where
 
 /-! ### From `Cfg.Ok` -/
 
-/-- What `Shape` needs beyond `Cfg.Ok`. -/
+/-- An argument that is a temporary. -/
+def isTempArg : AExpr → Bool
+  | ⟨_, .temp _⟩ => true
+  | _ => false
+
+/-- The scale of a `ptrDiff` is positive and below `2 ^ 63` (element
+sizes). -/
+def scaleOkB : Instr → Bool
+  | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
+  | _ => true
+
+/-- What selection's correctness needs of an instruction: `ptrDiff`'s
+scale is in range, and a call agrees with its signature (`Instr.sigOk`:
+the arguments have the parameter types, the destination the result
+type). -/
+def instExtra : Cfg.Inst → Bool
+  | .op i => scaleOkB i && i.sigOk
+  | .alloc _ | .free _ => true
+
+/-- A branch passes only temporaries to its blocks' parameters: both
+edges' arguments are computed before the branch, so they must be defined
+whichever edge is taken. -/
+def termExtra : Cfg.Term → Bool
+  | .branch _ t f => t.args.all isTempArg && f.args.all isTempArg
+  | _ => true
+
+/-- A parameter's slot is declared, and large enough for the parameter's
+type (the entry block stores the argument at the type's width). -/
+def paramOkB (f : Cfg.Func) (p : SlotId × Sty) : Bool :=
+  f.slots.any fun d => d.id == p.1 && decide ((Mx.width p.2).bytes ≤ d.size)
+
+/-- What selection's correctness needs of a function beyond `Cfg.Ok`. -/
+structure FuncExtra (f : Cfg.Func) : Prop where
+  insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
+  terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
+  params : ∀ p ∈ f.params, paramOkB f p = true
+
+/-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block
+parameters, declared slot references, distinct function names), and for
+`Select.correct` (`FuncExtra`). Decided by `ShapeExtra.check`; the
+compile pipeline runs the check after linearisation. -/
 structure ShapeExtra (g : Cfg.Unit) : Prop where
   blockParams : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
   slotRefs : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
   names : (g.funcs.map (·.name)).Nodup
+  funcs : ∀ f ∈ g.funcs, FuncExtra f
+
+/-- Decide `FuncExtra`. -/
+def FuncExtra.check (f : Cfg.Func) : Bool :=
+  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f)
+
+theorem FuncExtra.check_iff (f : Cfg.Func) : FuncExtra.check f = true ↔ FuncExtra f := by
+  simp only [FuncExtra.check, Bool.and_eq_true, List.all_eq_true]
+  constructor
+  · rintro ⟨h1, h2⟩
+    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2⟩
+  · rintro ⟨h1, h2, h3⟩
+    exact ⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩
+
+/-- Decide `ShapeExtra`. -/
+def ShapeExtra.check (g : Cfg.Unit) : Bool :=
+  g.funcs.all (fun f => f.blocks.all (fun lb => decide lb.2.params.Nodup &&
+      (blockSlots lb.2).all (fun s => decide (s ∈ f.slots.map (·.id)))) && FuncExtra.check f) &&
+    decide (g.funcs.map (·.name)).Nodup
+
+theorem ShapeExtra.check_iff (g : Cfg.Unit) : ShapeExtra.check g = true ↔ ShapeExtra g := by
+  simp only [ShapeExtra.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, FuncExtra.check_iff]
+  constructor
+  · rintro ⟨h1, h2⟩
+    exact ⟨fun f hf lb hlb => ((h1 f hf).1 lb hlb).1, fun f hf lb hlb => ((h1 f hf).1 lb hlb).2, h2,
+      fun f hf => (h1 f hf).2⟩
+  · rintro ⟨h1, h2, h3, h4⟩
+    exact ⟨fun f hf => ⟨fun lb hlb => ⟨h1 f hf lb hlb, h2 f hf lb hlb⟩, h4 f hf⟩, h3⟩
 
 theorem lookup_eq_block (f : Cfg.Func) (l : Label) : lookup f l = f.block l := by
   simp only [lookup, Cfg.Func.block]
