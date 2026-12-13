@@ -107,6 +107,7 @@ import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.CatchUp
+import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
