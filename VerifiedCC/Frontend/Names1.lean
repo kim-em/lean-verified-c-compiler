@@ -1,0 +1,123 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Frontend.Slice1
+import VerifiedCC.C.Program
+
+/-!
+# `Names1`: the first slice's symbol names
+
+The symbol names the assembler and the link model take (docs/TRUST.md,
+*Implementation limits*). Every symbol of the unit is an ASCII C
+identifier that is not reserved, and the unit's global symbols are
+distinct:
+
+* **identifiers.** Every symbol the unit defines or uses (an object it
+  defines, or declares and uses; a function it defines, or declares and
+  uses), and every symbol an initialiser of an object it defines takes the
+  address of, is an ASCII identifier: a letter or `_`, then letters,
+  digits and `_`. A symbol is its C identifier (C17 6.4.2.1) unless an
+  `__asm__` label renames it, a GNU extension outside C17. So the rule
+  restricts only those labels and identifiers outside the basic character
+  set (universal character names): it excludes the assembler's local
+  labels (`.L…`), section names (`.text`, …), quoted names, and the `.`
+  of the compiler's unit-qualified labels (`tag.name`, LINKING.md);
+* **not reserved.** No such symbol is `_GLOBAL_OFFSET_TABLE_` (the
+  assembler's name of the GOT) or starts with `__vcc_` (the compiler's
+  own labels). Both are identifiers C17 7.1.3 reserves: they begin with
+  an underscore and an uppercase letter, or with two underscores;
+* **distinct.** The unit's objects and functions (all of them, used or
+  not) have distinct symbols: one entry per entity (C17 6.2.1, 6.2.2:
+  an identifier at file scope denotes one object or function in a unit;
+  the frontend merges the declarations of one entity).
+
+Justification: the asm library's checker rejects a symbol or label that is
+reserved, a local label or a section name, and a name it must quote in an
+instruction; a duplicate symbol or label. The compiler's own labels
+(`tag.name` for internal linkage, `__vcc_…` for section starts, `.L…` for
+blocks) are disjoint from identifiers that are not reserved.
+
+Like `Bounds1`, `Names1` is a named, decidable source predicate of the
+totality theorem, checkable independently of the compiler: `check` lists
+every symbol that breaks it.
+
+Owner: lane T.
+-/
+
+namespace VerifiedCC.Frontend.Names1
+
+open CFrontend CFrontend.Ast
+open VerifiedCC.Frontend.Slice1 (Rejection)
+
+/-- A first character of an ASCII identifier. -/
+def isIdentStart (c : Char) : Bool := ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || c == '_'
+
+/-- A later character of an ASCII identifier. -/
+def isIdentChar (c : Char) : Bool := isIdentStart c || ('0' ≤ c && c ≤ '9')
+
+/-- An ASCII identifier. -/
+def isIdent (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs => isIdentStart c && cs.all isIdentChar
+
+/-- The reserved identifiers the assembler gives a meaning: the GOT. -/
+def reservedNames : List String := ["_GLOBAL_OFFSET_TABLE_"]
+
+/-- The prefix of the compiler's own labels. -/
+def reservedPrefix : String := "__vcc_"
+
+/-- A symbol name of the slice. -/
+def nameOk (s : String) : Bool :=
+  isIdent s && !reservedNames.contains s && !s.startsWith reservedPrefix
+
+/-- The objects the unit defines, or declares and uses (`Lower.unit`'s). -/
+def keptGlobals (p : Program) : List GlobalVar :=
+  p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol
+
+/-- The functions the unit defines, or declares and uses. -/
+def keptFunctions (p : Program) : List FunctionDecl :=
+  p.functions.toList.filter fun f => f.body.isSome || (C.usedSyms p).contains f.symbol
+
+/-- The symbols the initialiser of a defined object takes the address
+of. -/
+def initSyms (g : GlobalVar) : List String :=
+  if g.status == .declaration then [] else
+    match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => []
+
+/-- Every symbol name `Names1` checks, with its position. -/
+def names (p : Program) : List (String × SrcPos) :=
+  (keptGlobals p).flatMap (fun g => (g.symbol, g.loc) :: (initSyms g).map (·, g.loc)) ++
+    (keptFunctions p).map fun f => (f.symbol, f.loc)
+
+/-- Every symbol of the unit's objects and functions. -/
+def allSyms (p : Program) : List String :=
+  p.globals.toList.map (·.symbol) ++ p.functions.toList.map (·.symbol)
+
+/-- Every symbol name that breaks `Names1`, and a rejection if two of the
+unit's objects and functions share a symbol. -/
+def check (p : Program) : Array Rejection :=
+  ((names p).filter (fun x => !nameOk x.1)).toArray.map (fun (s, loc) =>
+    { id := "names1.symbol", loc := some loc,
+      message := s!"the symbol '{s}' is not an identifier the first slice takes (ASCII letters, digits and '_', not starting with a digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3)" }) ++
+  (if (allSyms p).Nodup then #[] else
+    #[{ id := "names1.distinct", loc := none,
+        message := "two objects or functions of the unit have the same symbol" }])
+
+end VerifiedCC.Frontend.Names1
+
+namespace VerifiedCC.Frontend
+
+/-- **`Names1`**, the first slice's symbol names as a source predicate:
+every symbol of the unit is an ASCII identifier that is not reserved, and
+the unit's objects and functions have distinct symbols. -/
+def Names1 (p : CFrontend.Ast.Program) : Prop := (Names1.check p).isEmpty = true
+
+instance (p : CFrontend.Ast.Program) : Decidable (Names1 p) := inferInstanceAs (Decidable (_ = true))
+
+end VerifiedCC.Frontend

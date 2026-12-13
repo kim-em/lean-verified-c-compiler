@@ -12,7 +12,8 @@ import VerifiedCC.Frontend.Typed1Facts
 `lower_succeeds`: the success half of `Lower.total`
 (`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*): `lower`
 succeeds on every unit in the first slice (`Slice1.InSlice1`), within the
-bounds of `Bounds1`, with the typing facts of `Typed1`.
+bounds of `Bounds1`, with the symbol names of `Names1` and the typing
+facts of `Typed1`.
 
 Owner: lane A.
 -/
@@ -294,18 +295,18 @@ theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
 /-- **`Lower.total`**: on every unit in the first slice, within
 `Bounds1`, with the typing facts of `Typed1`, `lower` succeeds with a
 well-formed `Lc` unit. -/
-theorem total {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (h3 : Frontend.Typed1 p) :
-    ∃ q, lower p = .ok q ∧ Lc.Ok q := by
+theorem total {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (hn : Frontend.Names1 p)
+    (h3 : Frontend.Typed1 p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
   have he : (sourceRejections p).isEmpty = true := by
-    simp only [Slice1.InSlice1, Frontend.Bounds1, Array.isEmpty_iff_size_eq_zero] at h1 h2
-    simp only [sourceRejections, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2]
+    simp only [Slice1.InSlice1, Frontend.Bounds1, Frontend.Names1, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
+    simp only [sourceRejections, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lower
   simp only [he, ite_true, show Typed1.check p = true from h3]
   exact unit_ok h3
 
 /-- The success half of `Lower.total`. -/
-theorem lower_succeeds {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (h3 : Frontend.Typed1 p) :
-    ∃ q, lower p = .ok q :=
-  (total h1 h2 h3).imp fun _ h => h.1
+theorem lower_succeeds {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (hn : Frontend.Names1 p)
+    (h3 : Frontend.Typed1 p) : ∃ q, lower p = .ok q :=
+  (total h1 h2 hn h3).imp fun _ h => h.1
 
 end VerifiedCC.Proof.Lower

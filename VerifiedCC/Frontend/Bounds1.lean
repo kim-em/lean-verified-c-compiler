@@ -3,19 +3,25 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Frontend.Slice1
+import VerifiedCC.C.Program
 
 /-!
-# `Bounds1`: the first slice's bound on parameter counts
+# `Bounds1`: the first slice's bounds on parameter counts and object sizes
 
 `docs/design/COMPILER-ARCH.md`, *Lowering* (`Bounds1`): every function
-type the unit defines or calls has at most six parameters.
+type the unit defines or calls has at most six parameters, and every
+object the unit defines, or declares and uses, is smaller than `2 ^ 62`
+bytes, as is its flattened initialiser.
 
 Justification: the first slice passes every argument in the six integer
 argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
 `r8`, `r9`; psABI §3.2.3), and the target lifting's external calls read
 exactly those (`Boundary.arity`). Arguments on the stack come with the
-varargs and ABI slice, which removes this predicate. Nothing else is
-bounded: frame sizes and displacements have a general lowering, and
+varargs and ABI slice, which removes this bound. The object size bound is
+an implementation limit (C17 5.2.4.1 allows translation limits; no object
+can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
+emission's sizes and padding are 63-bit assembler operands. Nothing else
+is bounded: frame sizes and displacements have a general lowering, and
 symbol distances are premises on the link (PLAN.md, *Totality*).
 
 Like `Slice1.InSlice1`, `Bounds1` is a named, decidable source predicate
@@ -91,21 +97,50 @@ def checkStmtList : List Stmt → Array Rejection
   | s :: ss => checkStmt s ++ checkStmtList ss
 end
 
+/-- The largest object size of the first slice, exclusive. -/
+def maxObjSize : Nat := 2 ^ 62
+
+/-- The length in bytes of an item of a flattened initialiser. -/
+def itemLen : DataItem → Nat
+  | .zeros n => n
+  | .int w _ => w
+  | .float32 _ => 4
+  | .float64 _ => 8
+  | .addr _ _ => 8
+
+/-- An object the unit defines, or declares and uses (as `Lower.unit`
+keeps it), that is too large: its type's size, or its initialiser's
+length, at least `maxObjSize`. -/
+def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
+  if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then
+    (if (VerifiedCC.C.sizeOf Target.x86_64_linux g.type.ty).all (· < maxObjSize) then #[] else
+      #[{ id := "bounds1.size", loc := some g.loc,
+          message := s!"the global '{g.name}' is of 2^62 bytes or more, beyond the first slice's objects" }]) ++
+    (match g.init with
+     | some i => if (i.flat.toList.map itemLen).sum < maxObjSize then #[] else
+        #[{ id := "bounds1.size", loc := some g.loc,
+            message := s!"the initialiser of the global '{g.name}' is of 2^62 bytes or more, beyond the first slice's objects" }]
+     | none => #[])
+  else #[]
+
 /-- Every function type the unit defines (with its body's calls) that has
-more than six parameters. -/
+more than six parameters, and every object it defines, or declares and
+uses, that is too large. -/
 def check (p : Program) : Array Rejection :=
   p.functions.foldl (fun acc f =>
     match f.body with
     | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" f.type ++ checkStmt b.body
-    | none => acc) #[]
+    | none => acc) #[] ++
+  p.globals.toList.foldl (fun acc g => acc ++ checkGlobal p g) #[]
 
 end VerifiedCC.Frontend.Bounds1
 
 namespace VerifiedCC.Frontend
 
-/-- **`Bounds1`**, the first slice's bound as a source predicate: no
+/-- **`Bounds1`**, the first slice's bounds as a source predicate: no
 function the unit defines, and no call in it, has more than six
-parameters. -/
+parameters, and no object it defines, or declares and uses, nor the
+initialiser of one, is of `2 ^ 62` bytes or more. -/
 def Bounds1 (p : CFrontend.Ast.Program) : Prop := (Bounds1.check p).isEmpty = true
 
 instance (p : CFrontend.Ast.Program) : Decidable (Bounds1 p) := inferInstanceAs (Decidable (_ = true))

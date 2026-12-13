@@ -6,6 +6,8 @@ import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.Open
 import VerifiedCC.C.Closed
 import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.Frontend.Names1
 import VerifiedCC.Proof.Progress.Scope
 import LeanX86Asm.Program.Names
 
@@ -143,6 +145,16 @@ errors, so totality owes them: `WellTyped` is to imply `Typed1` and
 `Scoped1` (`Main.total_of_passes`). -/
 def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
   ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileUnit o p = .ok obj
+
+/-- **Theorem 1 (totality) for the intake, its statement.** Every unit
+that passes the intake check (`Intake`: the first slice, `Typed1` and
+`Scoped1`) and the first slice's implementation limits, `Bounds1` (at
+most six parameters per function type; objects and initialisers below
+`2 ^ 62` bytes) and `Names1` (every symbol an ASCII identifier, not
+reserved, C17 7.1.3; distinct symbols), compiles, for every unit tag
+the asm library accepts, to the asm library's checked program. -/
+def TotalIntakeStatement : Prop :=
+  TotalStatement (fun p => Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), its statement.** See the module

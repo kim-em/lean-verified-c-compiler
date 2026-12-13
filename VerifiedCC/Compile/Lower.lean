@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Error
 import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.Frontend.Names1
 import VerifiedCC.Frontend.Typed1
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
@@ -725,9 +726,10 @@ def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
 end Lower
 
 /-- Every reason the unit is outside the source domain: the first slice
-(`Slice1.check`) and its bound (`Bounds1.check`). -/
+(`Slice1.check`), its bounds (`Bounds1.check`) and its symbol names
+(`Names1.check`). -/
 def sourceRejections (p : Program) : Array Frontend.Slice1.Rejection :=
-  Frontend.Slice1.check p ++ Frontend.Bounds1.check p
+  Frontend.Slice1.check p ++ Frontend.Bounds1.check p ++ Frontend.Names1.check p
 
 /-- Lower one translation unit: reject it with every reason if it is
 outside the source domain, otherwise lower it for x86-64 Linux. A unit
