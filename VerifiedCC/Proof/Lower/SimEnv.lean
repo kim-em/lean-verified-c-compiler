@@ -213,7 +213,7 @@ theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 memory's live objects. -/
 theorem Inv.step (hU : Progress.Units (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
     (hinv : Inv ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) : Inv ps s' :=
-  ⟨Progress.SInv.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts⟩
+  ⟨Progress.SInv.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInv.cstep hU.typed hst hinv.typed⟩
 
 theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : Inv ps (.wait stk m)) :
     Progress.MemOK (srcL ps) m [] stk := hinv.1

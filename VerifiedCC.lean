@@ -128,6 +128,8 @@ import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
+import VerifiedCC.Proof.Lower.TInvStep
+import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
