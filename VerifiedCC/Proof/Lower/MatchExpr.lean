@@ -63,12 +63,12 @@ def TyOK : Sty → C.Val → Prop
   | .ptr, v => ∀ z, v ≠ .int z
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
-an operand with no result (a `void` one) has a value that is not a
-pointer (`.void`, or an integer for a `void` `?:` with an integer
-operand). -/
+an operand with no result (a `void` one: `Typed1` gives a `void` `?:`
+`void` operands and a `void` comma a `void` right operand) has the
+value `.void`, which is what the lowered `ret none` returns. -/
 def ValR (G : Cfg.Ctx) (ρ : Cfg.Temps) (v : C.Val) : Option AExpr → Prop
   | some r => r.2.eval G ρ = some v ∧ TyOK r.1 v
-  | none => ∀ p, v ≠ .ptr p
+  | none => v = .void
 
 /-- A condition is ready for the lowered `ite`: the integer it branches
 on has the truth value, in the C memory, of the operand's value `v`. -/
@@ -206,11 +206,11 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
       MR (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
   /-- The chosen operand of a `void` `?:` running (from `n₂`, within the
-  node's temporaries); it has no pointer result (`Typed1` gives a `void`
-  `?:` `void` operands, which have no lowered result: `condVoid_branch`,
+  node's temporaries); it has no lowered result (`Typed1` gives a `void`
+  `?:` `void` operands, which have none: `condVoid_branch`,
   `SimVoid.lean`, for the step into this state). -/
-  | condVoidRight {cnd a b ty fp kb n n₂ cb rb n₃ n₄} : ty.ty = .void → n ≤ n₂ → n₃ ≤ n₄ →
-      (∀ q, rb ≠ some ⟨.ptr, q⟩) → MR kb n₂ cb rb n₃ →
+  | condVoidRight {cnd a b ty fp kb n n₂ cb n₃ n₄} : ty.ty = .void → n ≤ n₂ → n₃ ≤ n₄ →
+      MR kb n₂ cb none n₃ →
       MR (.seqd (.cond cnd a b) ty fp kb) n cb none n₄
   | condVal {cnd a b ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void →
       MR kc n cc (some vc) n₁ → CondR vc n₁ ct cv n₂ → styOf? X.T ty.ty = some t →
@@ -352,7 +352,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
     have := lowR_temps hb
     exact .comma (MR.done ha' rfl (ha.mono this.1)) hb
   | _, _, _, _, _, .commaRight hn h, hc, ha => .commaRight hn (MR.done h hc ha)
-  | _, _, _, _, _, .condVoidRight hv h₁ h₂ hq h, hc, ha => .condVoidRight hv h₁ h₂ hq (MR.done h hc (ha.mono h₂))
+  | _, _, _, _, _, .condVoidRight hv h₁ h₂ h, hc, ha => .condVoidRight hv h₁ h₂ (MR.done h hc (ha.mono h₂))
   | _, _, _, _, _, .valSet .., hc, _ => by cases hc
   | _, _, _, _, _, .load .., hc, _ | _, _, _, _, _, .ptrToInt .., hc, _ | _, _, _, _, _, .intToPtr .., hc, _
   | _, _, _, _, _, .convInt .., hc, _ | _, _, _, _, _, .unary .., hc, _ | _, _, _, _, _, .logNot .., hc, _
@@ -463,7 +463,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     obtain ⟨h₈, h₉, -⟩ := lowR_temps hb
     exact ⟨by omega, .ite (stWrites_seqList (h₇.mono (by omega) (by omega)))
       (stWrites_seqList (h₉.mono (by omega) (by omega))), .none⟩
-  | _, _, _, _, _, .condVoidRight _ h₁ h₂ _ hb => by
+  | _, _, _, _, _, .condVoidRight _ h₁ h₂ hb => by
     obtain ⟨h₆, h₇, -⟩ := MR.bounds hb
     exact ⟨by omega, h₇.mono (by omega) (by omega), .none⟩
   | _, _, _, _, _, .condVal _ hc ht _ ha hb => by

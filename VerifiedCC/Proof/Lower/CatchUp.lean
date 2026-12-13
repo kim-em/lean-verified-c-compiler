@@ -231,7 +231,7 @@ theorem cu_toVoid {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .toVoid e) t
     (hk : CU L a G ρ k m r₁) : CU L a G ρ (.op (.conv .toVoid e) ty [k]) m none :=
   CU.node1 hn hk fun _ _ _ _ _ hr => by
     cases hr with
-    | conv hc => cases hc <;> first | exact ⟨rfl, _, _, rfl, fun p h => by cases h⟩ | simp_all
+    | conv hc => cases hc <;> first | exact ⟨rfl, _, _, rfl, rfl⟩ | simp_all
 
 theorem cu_nullPtr {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .nullToPointer e) ty)
     (hk : CU L a G ρ k m r₁) (hr₁ : ∀ p, r₁ ≠ some ⟨.ptr, p⟩) :
@@ -239,7 +239,7 @@ theorem cu_nullPtr {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .nullToPoin
   have hnp : ∀ v, ValR G ρ v r₁ → ∀ p, v ≠ .ptr p := by
     intro v hv
     match r₁, hv with
-    | none, hv => exact hv
+    | none, hv => exact fun p h => by rw [hv] at h; cases h
     | some ⟨.int _ _, _⟩, hv => exact hv.2
     | some ⟨.ptr, p⟩, _ => exact absurd rfl (hr₁ p)
   refine CU.node1 hn hk fun v _ _ _ hv hr => ?_
@@ -495,12 +495,8 @@ theorem MR.catchUp (hA : AtomR X G L a) :
       (LowR.catchUp hA hb hcb ((gr_op hg).2.1 y (by simp [seqRest])) (srcT_seqRest hst y (by simp [seqRest])))
   | _, _, _, _, _, .commaRight _ hb, hc, hg, ht =>
     CU.seqd (.inr ⟨_, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
-  | _, _, _, _, _, .condVoidRight (rb := rb) _ _ _ hq hb, hc, hg, ht =>
-    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun v hv => by
-      match rb, hv, hq with
-      | none, hv, _ => exact hv
-      | some ⟨.int _ _, _⟩, hv, _ => exact hv.2
-      | some ⟨.ptr, q⟩, _, hq => exact absurd rfl (hq q)
+  | _, _, _, _, _, .condVoidRight _ _ _ hb, hc, hg, ht =>
+    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
   | _, _, _, _, _, .valSet .., hc, _, _ | _, _, _, _, _, .load .., hc, _, _
   | _, _, _, _, _, .ptrToInt .., hc, _, _ | _, _, _, _, _, .intToPtr .., hc, _, _
   | _, _, _, _, _, .convInt .., hc, _, _ | _, _, _, _, _, .unary .., hc, _, _

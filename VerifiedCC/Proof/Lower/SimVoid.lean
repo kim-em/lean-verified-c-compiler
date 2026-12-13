@@ -12,7 +12,7 @@ operands, a `void` comma a `void` right operand, and every other node
 whose typing facts hold at type `void` is a cast to `void` or a call of
 a `void` function. Its lowering has no result (`lowR_void`). This
 discharges the premise of `MR.condVoidRight` (the chosen operand of a
-`void` `?:` has no pointer result, `condVoid_branch`) and gives the same
+`void` `?:` has no lowered result, `condVoid_branch`) and gives the same
 for the right operand of a `void` comma (`commaVoid_right`).
 
 Owner: lane A (`Lower.correct`).
@@ -110,16 +110,13 @@ theorem condVoid_kids {Y : Typed1.Ctx} {c a b ty cc l} (h : SrcT Y (.mk (.cond c
   · simp [Typed1.callee] at h
 
 /-- **The premise of `MR.condVoidRight`**: the chosen operand of a typed
-`void` `?:` has no pointer result. -/
+`void` `?:` has no lowered result. -/
 theorem condVoid_branch {X : ECtx} {Y : Typed1.Ctx} {c a b ty cc l} (h : SrcT Y (.mk (.cond c a b) ty cc l))
-    (hv : ty.ty = .void) (br : Bool) {n code r n'} (hl : LowR X (if br then a else b) n code r n') :
-    ∀ q, r ≠ some ⟨.ptr, q⟩ := by
+    (hv : ty.ty = .void) (br : Bool) {n code r n'} (hl : LowR X (if br then a else b) n code r n') : r = none := by
   obtain ⟨ha, hav, hb, hbv⟩ := condVoid_kids h hv
-  have : r = none := by
-    cases br
-    · exact lowR_void hl hb hbv
-    · exact lowR_void hl ha hav
-  subst this; intro q h; cases h
+  cases br
+  · exact lowR_void hl hb hbv
+  · exact lowR_void hl ha hav
 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/

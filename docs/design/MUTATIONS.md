@@ -1099,3 +1099,22 @@ to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
 | `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
 | `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
 | `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad: silent divergence the contract forbids is no contract violation | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
+
+### Milestone 3, lane A8: `const` objects in `Lc`
+
+The C semantics allocates a `const` automatic object read-only
+(`localKind`) and writes its initial value by initialisation
+(`Mem.Initialise`, which a read-only object admits). `Lc` follows it: a
+slot declaration records whether its object may be modified
+(`SlotDecl.writable`, from `C.constObj`), `AllocSlots` allocates the
+block of that kind, parameters are initialised (`BindParams`), and the
+lowering emits an initialiser as an `init` instruction
+(`InstrStep.init`, `Mem.Initialise`), not a `store`. The memories of the
+two semantics therefore stay equal on `const` objects.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-slot-kind` | IR/Instr/Sem | AllocSlots: a slot is allocated writable whatever its declaration | IR/Lc/SemTests `lc_slot_readonly` | Proof/Lower/SimAlloc |
+| `lc-init-store` | IR/Instr/Sem | InstrStep.init: an initialisation is a store (undefined on a read-only object) | IR/Lc/SemTests `lc_init_const` | none |
+| `lower-slot-writable` | Compile/Lower | Lower.func: a `const` object's slot is declared writable | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeFunc, Proof/Lower/Total |
+| `lower-init-as-store` | Compile/Lower | Lower.initStep: an initialiser is lowered to a store | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeStmt |
