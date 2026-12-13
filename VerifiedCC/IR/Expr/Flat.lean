@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.IR.Expr
+import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.C.Value
 
 /-!
@@ -57,20 +57,6 @@ def FTemps.set (env : FTemps) {t : Sty} (x : Temp t) (v : BitVec t.width) : FTem
 /-- A flat value with its type. -/
 abbrev FVal := Σ t : Sty, BitVec t.width
 
-/-- The C operator of a binary integer operator. -/
-def IntBin.arith : IntBin → LeanCFrontend.Ast.ArithOp
-  | .add => .add | .sub => .sub | .mul => .mul | .div => .div | .rem => .rem
-  | .and => .bitAnd | .or => .bitOr | .xor => .bitXor
-
-def Shift.arith : Shift → LeanCFrontend.Ast.ArithOp
-  | .shl => .shl | .shr => .shr
-
-def IntUn.arith : IntUn → LeanCFrontend.Ast.UnaryArith
-  | .neg => .neg | .not => .bitNot
-
-def Cmp.op : Cmp → LeanCFrontend.Ast.CmpOp
-  | .eq => .eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
-
 /-- A C `int` 0 or 1. -/
 def boolBits (b : Bool) : BitVec 32 := if b then 1 else 0
 
@@ -83,16 +69,16 @@ def Expr.feval (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env
   | _, @Expr.bin w s op a b => do
       let x ← a.feval sym slot env
       let y ← b.feval sym slot env
-      let r ← C.intArith op.arith s w.n (ival s x) (ival s y)
+      let r ← C.intArith op.op s w.n (ival s x) (ival s y)
       pure (BitVec.ofInt w.n r)
   | _, @Expr.shift w _ s s' op a n => do
       let x ← a.feval sym slot env
       let y ← n.feval sym slot env
-      let r ← C.intArith op.arith s w.n (ival s x) (ival s' y)
+      let r ← C.intArith op.op s w.n (ival s x) (ival s' y)
       pure (BitVec.ofInt w.n r)
   | _, @Expr.un w s op a => do
       let x ← a.feval sym slot env
-      let r ← C.intUnary op.arith s w.n (ival s x)
+      let r ← C.intUnary op.op s w.n (ival s x)
       pure (BitVec.ofInt w.n r)
   | _, @Expr.cmp _ s op a b => do
       let x ← a.feval sym slot env

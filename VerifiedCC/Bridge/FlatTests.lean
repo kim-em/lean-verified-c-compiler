@@ -79,7 +79,7 @@ def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩
 def hSym : C.Sym := ⟨none, "h"⟩
 
-def fBody : List Inst := [.alloc 0, .op (.store (Expr.slot 0) (Expr.const (w := .b32) (s := true) 42) 4),
+def fBody : List Inst := [.alloc [0], .op (.store (Expr.slot 0) (Expr.const (w := .b32) (s := true) 42) 4),
     .op (.load (ti 0) (.slot 0) 4), .free [0]]
 
 def fTerm : Term := .ret (some ⟨.cint, .temp (ti 0)⟩)
@@ -101,7 +101,7 @@ def gFun : Func where
   slots := [slot0]
   params := []
   entry := 0
-  blocks := [(0, { params := [], body := [.alloc 0, .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+  blocks := [(0, { params := [], body := [.alloc [0], .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
     .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]], term := .ret none })]
 
 def eSig : Sig := ⟨[.cint], some .cint⟩
