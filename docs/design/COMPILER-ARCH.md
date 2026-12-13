@@ -351,6 +351,23 @@ the stack and guard) is in `docs/TRUST.md`. The placeholder backend
 
 ## 4. The main theorems (milestone 3)
 
+**As stated (lane G).** The statements are in `Main/Correctness.lean`
+as definitions (`TotalStatement`, `RefinesStatement`,
+`NoStuckStatement`, `SafeStatement`) until they are proved, and
+`Main/Compose.lean` proves them from the lanes' lemmas (`Chain`,
+`total_of_passes`). They differ from the sketch below in these points:
+the units are a `List (Opts × Ast.Program)` (each unit with its options,
+so no unit can be left out of the compilation by a short `opts`); the
+link premise is `LinkedFrom compileUnit units bases foreign envRet L`
+(`bases` one per object, foreign components marked foreign); the target
+is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
+under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
+addresses); `ArityAgrees` is gone, since the open semantics takes the
+widths of every boundary function from the source declarations
+(`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
+parameter of `TotalStatement` until `WellTyped` and `Bounds1` exist. The
+whole-program corollary is not stated yet: see *Open points*.
+
 In `Main/Correctness.lean` (lane G), stated over the trusted definitions
 only (`C.openLTS`, `C.closedLTS`, `C.InitMem`, `C.Linked.WF`,
 `C.EnvSpec`, `Open.lts`, `Link.link`, `Link.LinkLoaded`, `Sem.Refines`,
@@ -623,13 +640,26 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 
 ## 8. Open points
 
-* `Open.lts` and callbacks: the spike's lifting has one `envRet` label
-  for every call in; a real environment calls back from many call sites.
-  Lane G generalises the return address of `callIn` to any address of
-  foreign code, or records the restriction in `docs/TRUST.md`.
+* ~~`Open.lts` and callbacks: the spike's lifting has one `envRet` label
+  for every call in~~. Resolved (lane G, `Target/Open.lean`): each
+  `callIn` pushes a return address of the environment's choice in foreign
+  code, recorded in its `env` frame, and `retOut` happens when control
+  reaches it. Calls in are by address, at the entries of `Open.ifaceOf`;
+  a static function's entry is at `Open.localLabel unitTag name`, which
+  lane E must use for its label.
 * The C semantics identifies callbacks by symbol name (C-SEMANTICS.md,
   *Known imprecisions*); the bridge needs at least that escaped static
   functions of different units have different names, which the unit tag
   gives on the target side.
+* The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
+  does not follow from Theorem 2 as sketched in section 4: the closed C
+  semantics has no `envBad` (its environment keeps every contract), while
+  the closed target's environment is the real C library, whose responses
+  `Open.closedLTS` does not restrict. A target behaviour permitted only by
+  a source contract violation then has no closed source counterpart. The
+  corollary needs the foreign components' `Meets` (PLAN.md: the C library
+  meets its contracts) as a restriction of the target's responses, or a
+  closed source that keeps `envBad`; lane G states it once that is
+  decided.
 * `Bounds1` is the only new source predicate; any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`.

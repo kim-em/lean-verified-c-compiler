@@ -95,6 +95,23 @@ same. Binder names and metadata do not contribute. Proofs inside
 definition bodies (termination arguments, subtype witnesses) do, so such a
 change is reported too: a false alarm, on the safe side.
 
+### Statements not yet proved
+
+The milestone-3 theorems are stated in `Main/Correctness.lean` as
+definitions of their statements (`TotalStatement`, `RefinesStatement`,
+`NoStuckStatement`, `SafeStatement`), until the lanes' lemmas prove them
+(PLAN.md forbids a placeholder theorem). `scripts/main-statements.txt`
+lists them (same format as `main-theorems.txt`), and only
+`statement-deps.sh` reads it: for a definition whose type ends in `Prop`,
+`StatementDeps.lean` starts the closure from its type and value (the
+definition itself is not listed), so their dependencies are tracked from
+now on, with golden files like the theorems' (self-tested: a statement
+definition's changed dependency is reported). Each mentions the compiler
+only in the success hypothesis, through `LinkedFrom compileUnit …` (the
+compiler a parameter of `LinkedFrom`) or `compileUnit o p = .ok obj`, so
+`compileUnit` is elided for each. When a statement is proved, the theorem
+moves to `main-theorems.txt` and its statement leaves this list.
+
 ### Elided bodies
 
 The statements of `spike_correct` and `spike_no_stuck` mention the code

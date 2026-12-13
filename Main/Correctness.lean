@@ -2,42 +2,136 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Target.Open
+import VerifiedCC.C.Closed
 
 /-!
-# The main theorems
+# The main theorems: their statements
 
 PLAN.md requires the refinement and totality theorems to be stated here,
 in a form a reader can audit without reading the proofs.
 
-They do not exist yet: the milestone-3 compiler is being built (its
-architecture is `docs/design/COMPILER-ARCH.md`). No placeholder statement
-is given, because a vacuous statement here would be worse than none.
-Meanwhile `scripts/main-theorems.txt`, the list the proof-hygiene checks
-read (docs/design/HYGIENE.md), names the milestone-2 spike's end-to-end
-theorems in `VerifiedCC/Spike/EndToEnd.lean`.
+The milestone-3 compiler is being built (docs/design/COMPILER-ARCH.md):
+its passes, and the per-pass lemmas the theorems compose from, are not
+proved yet. PLAN.md forbids a `sorry` or a placeholder theorem, so each
+theorem is stated here as a definition of its statement (`…Statement :
+Prop`). `Main/Compose.lean` proves each of them *from* hypotheses that
+name the owning lane's lemma (COMPILER-ARCH.md, section 4, *How they
+compose*). When the lanes deliver their lemmas, the theorems
+`compile_total`, `compile_refines` and `compile_no_stuck` are added here
+as `theorem compile_refines : RefinesStatement := …`, and listed in
+`scripts/main-theorems.txt`. Until then `scripts/main-statements.txt`
+lists the statements, so that `scripts/statement-deps.sh` already tracks
+the constants they depend on (docs/design/HYGIENE.md).
 
-## Milestone 3: the planned statements
+Everything a statement mentions is a definition of the trusted base
+(docs/C-SEMANTICS.md, docs/TARGET-SEMANTICS.md), the compiler
+`Compile.compileUnit` (inside the success hypothesis only), or a
+definition in this file.
 
-The exact statements, their premises and how they compose from the
-per-pass lemmas are in `docs/design/COMPILER-ARCH.md`, section 4. In
-outline, for the compiler `VerifiedCC.Compile.compileUnit`:
+## Reading the refinement statement
 
-* `compile_total`: every unit satisfying the frontend's `WellTyped`,
-  `Slice1.InSlice1` and `Bounds1` compiles to the asm library's checked
-  program (`Backend.X64.Obj`).
-* `compile_refines` (separate compilation with foreign components, the
-  primary form): for every list of compiled units, placed and linked
-  with foreign components by `Target.Link.link` into a linked program
-  whose image is loaded (`Target.Link.LinkLoaded`), there is a startup
-  memory of the source units (`C.InitMem`) from which the machine
-  (`Target/Open.lean`, the X64 lifting with the C semantics' events)
-  refines the open C semantics of the linked units (`C.openLTS`) in every
-  environment specified by contracts (`C.EnvSpec`).
-* `compile_no_stuck`: moreover the permitting source behaviour is never
-  `.stuck`.
-* The whole-program corollary over `C.closedLTS`, and the safe-program
-  corollary.
-
-Lane G of the architecture adds them here, through a `needs-human-review`
-PR, together with `scripts/main-theorems.txt`.
+Units `units` (each with its options, among them the unit tag) compile
+(`compileUnit`); their objects, placed at `bases`, link with the foreign
+components `foreign` (GCC output, the C library, the startup files) into
+`L` (`Link.link`, which checks symbol resolution and the unit tags'
+distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
+and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded` and
+the boundary's addresses). Then some startup memory `m₀` of the source
+units exists (`C.InitMem`) from which every behaviour of the machine
+(`Open.lts`, the C semantics' events) is permitted by a behaviour of the
+linked C units (`C.openLTS`) in every environment that keeps the
+contracts `E` (`Sem.Refines`, `Sem.Beh.Improves`): it is one of them, or
+it extends a trace prefix after which some source execution reaches
+undefined behaviour or the environment breaks its contract, or it is a
+stack-exhaustion fault after a prefix of a source trace. Calls between
+our units are internal on both sides and have no event. The foreign
+components are the environment: their conformance to the calling
+convention is the target lifting's (trusted), their behaviour is `E`.
+If some source execution reaches undefined behaviour with an empty trace,
+the guarantee is vacuous for that environment (PLAN.md).
 -/
+
+namespace VerifiedCC.Main
+
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
+
+/-- The linked C program of a list of units (each with its options). -/
+def srcOf (units : List (Opts × Ast.Program)) : C.Linked :=
+  { target := Target.x86_64_linux, units := units.map (·.2) }
+
+/-- The interface of the units with the environment, at the target: the
+foreign functions they call, and their functions' entries at the labels
+emission gives them (unit-qualified for internal linkage,
+`Open.localLabel`). -/
+def ifaceOf (units : List (Opts × Ast.Program)) : Open.Iface :=
+  Open.ifaceOf (srcOf units) (units.map (·.1.unitTag))
+
+/-- **The link of compiled units.** Every unit compiles by `compile`
+(the statements below pass `compileUnit`); the objects, the `i`-th
+placed at `bases[i]` (one base per section), are linked, in order and
+before the foreign components `foreign`, into `L`; `envRet` is the label
+the link model requires in foreign code (`Link.link`; the open semantics
+does not use it). The compiler is a parameter so that its body is not
+part of what the statements depend on (docs/design/HYGIENE.md, *Elided
+bodies*): the statements hold of whatever it computes. -/
+def LinkedFrom (compile : Opts → Ast.Program → Except CompileError Backend.X64.Obj) (units : List (Opts × Ast.Program))
+    (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) : Prop :=
+  ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
+    (∀ c ∈ foreign, c.foreign = true) ∧
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
+
+/-- **Theorem 1 (totality), its statement.** Every unit that satisfies the
+totality premises `Accepted` compiles to the asm library's checked
+program (`X64.Obj`, whose `checked` field is the checker's acceptance).
+The premises are the frontend's `WellTyped` and the named source
+predicates `Slice1.InSlice1` and `Bounds1` (COMPILER-ARCH.md, section 4);
+`WellTyped` (lean-c-frontend milestones 5 and 6) and `Bounds1` (lane A)
+do not exist yet, so the statement takes the predicate as a parameter,
+and the theorem will be stated for their conjunction. -/
+def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
+  ∀ (o : Opts) (p : Ast.Program), Accepted p → ∃ obj, compileUnit o p = .ok obj
+
+/-- **Theorem 2 (refinement, separate compilation with foreign
+components: the primary form), its statement.** See the module
+documentation. -/
+def RefinesStatement : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+      Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) (.wait [] m₀)
+
+/-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
+premises of Theorem 2, for units of the first slice, every machine
+behaviour is permitted by a source behaviour that is not stuck: a stuck
+machine (a failed state `failHw` or `unsupported`, or no step) is
+possible only after a trace prefix at which the source reaches undefined
+behaviour or the environment breaks its contract. -/
+def NoStuckStatement : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    (∀ u ∈ units, Frontend.Slice1.InSlice1 u.2) →
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf units) E) (.wait [] m₀) bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+
+/-- **The safe-program corollary, its statement.** Under the premises of
+Theorem 2, if no source execution from any startup memory reaches
+undefined behaviour (`Sem.Safe`), every machine behaviour is a source
+behaviour, or extends a trace prefix after which the environment broke
+its contract, or is a stack-exhaustion fault after a source trace
+prefix. -/
+def SafeStatement : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    (∀ m₀, C.InitMem (srcOf units) m₀ → Safe (C.openLTS (srcOf units) E) (.wait [] m₀)) →
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf units) E) (.wait [] m₀) bs ∧
+          (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+
+end VerifiedCC.Main
