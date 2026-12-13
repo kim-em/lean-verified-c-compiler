@@ -24,7 +24,8 @@ lowered code (the subobject's address, `OffR`, then the zero stores,
 * runs: an address computation (`zeroRun_off`), a store then the rest
   (`zeroRun_stores`), the whole lowered step (`zeroRun_zero`);
 * `zeroH_of_obj`: `ZeroH` from the fact that the block of the object is
-  an object (not a function's block).
+  an object (not a function's block); `zeroH`: from `Inv.objs`;
+  `stmtFacts_stmt_of_call`: `StmtFacts.stmt` from the calls' step lemmas.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -217,5 +218,18 @@ theorem zeroH_of_obj (hS : Setting ps us)
   subst hnn
   exact ⟨_, .initZero (i := 0) rfl hsub' hn hblk hal hle,
     zeroRun_zero ho hzr hb hm hblk hal hob (block_size_le hmo.1 hblk) hle⟩
+
+/-- **The start of a zero initialisation** (`ZeroH`): the object's block
+is a block of a scope, so an object (`Inv.objs`). -/
+theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
+  zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h
+
+/-- **`StmtFacts.stmt`**, from the step lemmas of calls alone. -/
+theorem stmtFacts_stmt_of_call (F : ExprFacts)
+    (hcall : ∀ {ps us}, Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E) :
+    ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+      MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
+      Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
+  stmtFacts_stmt F hcall fun hS => zeroH hS
 
 end VerifiedCC.Proof.Lower
