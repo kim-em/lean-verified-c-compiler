@@ -104,7 +104,7 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {lv i sz sub ty kl ki n a n₁ vi n₂ al cx x n₃} :
       ML X G ρ m kl n [] a n₁ → MR X G ρ m ki n₁ [] (some vi) n₂ → C.alignOf X.T lv.ty.ty = some al →
-      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
       Own (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (.instr (.load (⟨n₂⟩ : Temp .ptr) a al) :: (cx ++ [.instr (.store a x al)])) (some ⟨.ptr, x⟩) n₃
   | incDec {pre inc lv ak ct ty kl n a n₁ wl sl wc sc al} :
@@ -494,19 +494,35 @@ theorem dec_compound {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr vr n₂ wl sl
     (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.compound (ML.done hl rfl hag) h (.inl rfl) h₁ h₂ hal hk har)
     (fun h0 h1 => by subst h0 h1; exact .compound hl hr h₁ h₂ hal hk har) hg ht
 
+/-- The index of a typed `p += i` is an `int` operand of `Typed1`. -/
+theorem ptrCompound_idx {Y : Typed1.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isInt i = true := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+    exact ⟨h.1.1.2, h.1.2⟩
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- The lowered index of a typed `p += i` has the lowered type of its
+slice type (`lowR_valOk`), for `MR.ptrCompound`. -/
+theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} {lv i : Ast.Expr}
+    {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
+    (h : SrcT Y (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : ValOk i.ty (some vi) :=
+  lowR_valOk hT i hb (ptrCompound_idx h).1
+
 theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n₃}
     (hl : ML X G ρ m kl n cl p n₁) (hr : MR X G ρ m ki n₁ ci (some vi) n₂) (hq : Seq2 cl ki)
     (hal : C.alignOf X.T lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
-    (da : DL L a X G Y ρ m kl n cl p n₁) (db : DR L a X G Y ρ m ki n₁ ci (some vi) n₂)
+    (hvi : ValOk i.ty (some vi)) (da : DL L a X G Y ρ m kl n cl p n₁) (db : DR L a X G Y ρ m ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
     (ht : TR Y (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
     Decomp L a X G Y ρ m (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
       (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) p al)] ++ cx ++ [.instr (.store p x al)])
       (MRP X G n (some ⟨.ptr, x⟩) n₃) :=
   (dec_twoG (own := .instr (.load (⟨n₂⟩ : Temp .ptr) p al) :: (cx ++ [.instr (.store p x al)])) hq (ML.bounds hl).1 da db
-    (fun _ _ _ _ hsrc h _ => by simpa using MR.ptrCompound h (hr.src_any hsrc) (.inr hsrc) hal hx)
-    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrCompound (ML.done hl rfl hag) h (.inl rfl) hal hx)
-    (fun h0 h1 => by subst h0 h1; exact .ptrCompound hl hr hal hx) hg ht).code (by simp)
+    (fun _ _ _ _ hsrc h _ => by simpa using MR.ptrCompound h (hr.src_any hsrc) (.inr hsrc) hal hx hvi)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.ptrCompound (ML.done hl rfl hag) h (.inl rfl) hal hx hvi)
+    (fun h0 h1 => by subst h0 h1; exact .ptrCompound hl hr hal hx hvi) hg ht).code (by simp)
 
 theorem dec_incDec {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc al} (hl : ML X G ρ m kl n cl p n₁)
     (h₁ : styOf? X.T lv.ty.ty = some (.int wl sl)) (h₂ : styOf? X.T ct.ty = some (.int wc sc))
@@ -753,7 +769,7 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
       (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowR.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .ptrCompound hl hr hal hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrCompound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) hal hx
+    dec_ptrCompound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) hal hx (ptrCompound_idx_valOk hA.T hr ht)
       (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowR.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .incDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -917,8 +933,8 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
   | _, _, _, _, _, .compound hl hr hq h₁ h₂ hal hk har, _, hg, ht =>
     dec_compound hl hr hq h₁ h₂ hal hk har (fun h1 h2 h3 => ML.decomp hl h1 h2 h3)
       (fun h1 h2 h3 => MR.decomp hr h1 h2 h3) hg ht
-  | _, _, _, _, _, .ptrCompound hl hr hq hal hx, _, hg, ht =>
-    dec_ptrCompound hl hr hq hal hx (fun h1 h2 h3 => ML.decomp hl h1 h2 h3)
+  | _, _, _, _, _, .ptrCompound hl hr hq hal hx hvi, _, hg, ht =>
+    dec_ptrCompound hl hr hq hal hx hvi (fun h1 h2 h3 => ML.decomp hl h1 h2 h3)
       (fun h1 h2 h3 => MR.decomp hr h1 h2 h3) hg ht
   | _, _, _, _, _, .incDec hl h₁ h₂ hal hk, _, hg, ht =>
     dec_incDec hl h₁ h₂ hal hk (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht

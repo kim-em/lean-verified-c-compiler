@@ -229,6 +229,8 @@ import VerifiedCC.Proof.Lower.ExprExt
 import VerifiedCC.Proof.Lower.ExprDecomp
 import VerifiedCC.Proof.Lower.ExprOwn
 import VerifiedCC.Proof.Lower.ExprDone
+import VerifiedCC.Proof.Lower.MidStep
+import VerifiedCC.Proof.Lower.ExprMid
 import VerifiedCC.Proof.Lower.ExprStuck
 import VerifiedCC.Proof.Lower.ExprDoneCond
 import VerifiedCC.Proof.Lower.ExprIte
@@ -240,6 +242,7 @@ import VerifiedCC.Proof.Lower.ExprCall
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprStepOf
+import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.SimStmt
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.SimStmtExpr
