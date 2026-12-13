@@ -388,4 +388,19 @@ theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X6
 
 end
 
+/-! ### `unitChecks`, clause by clause -/
+
+theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
+    (hp : ∀ f ∈ m.funcs, f.params.length ≤ argRegs.length)
+    (hr : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved m i = true) ∧ retWidthOk f lb.2.term = true)
+    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true)
+    (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
+    (hdc : ∀ d ∈ m.decls, d.sig.params.length ≤ argRegs.length)
+    (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
+    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true) :
+    unitChecks m secs = true := by
+  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
+  exact ⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩
+
 end VerifiedCC.Proof.Emit
