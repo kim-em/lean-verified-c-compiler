@@ -54,11 +54,21 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
-/-- The value `v` of an evaluated operand is that of its lowered result
-(any, for an operand with no result). -/
+/-- A value of lowered type `t`: an integer-typed one is not a pointer,
+a pointer-typed one not an integer (the C semantics' operations, loads
+and conversions give an integer type integers or indeterminate values,
+and a pointer type pointers or indeterminate values). -/
+def TyOK : Sty → C.Val → Prop
+  | .int _ _, v => ∀ p, v ≠ .ptr p
+  | .ptr, v => ∀ z, v ≠ .int z
+
+/-- The value `v` of an evaluated operand is that of its lowered result;
+an operand with no result (a `void` one) has a value that is not a
+pointer (`.void`, or an integer for a `void` `?:` with an integer
+operand). -/
 def ValR (G : Cfg.Ctx) (ρ : Cfg.Temps) (v : C.Val) : Option AExpr → Prop
-  | some r => r.2.eval G ρ = some v
-  | none => True
+  | some r => r.2.eval G ρ = some v ∧ TyOK r.1 v
+  | none => ∀ p, v ≠ .ptr p
 
 /-- A condition is ready for the lowered `ite`: the integer it branches
 on has the truth value, in the C memory, of the operand's value `v`. -/
@@ -97,7 +107,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   /-- A value: the result's value. -/
   | val {v fp n r n'} : ValR G ρ v r → RB n' r → n ≤ n' → MR (.val v fp) n [] r n'
   /-- A value whose result temporary the lowered code still sets. -/
-  | valSet {v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → n ≤ x → x < n' →
+  | valSet {v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       MR (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   -- Nodes with one operand.
   | load {e ty k n code a n₁ t al} : ML k n code a n₁ → styOf? X.T ty.ty = some t →
@@ -196,8 +206,12 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
       MR (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
   /-- The chosen operand of a `void` `?:` running (from `n₂`, within the
-  node's temporaries). -/
-  | condVoidRight {cnd a b ty fp kb n n₂ cb rb n₃ n₄} : ty.ty = .void → n ≤ n₂ → n₃ ≤ n₄ → MR kb n₂ cb rb n₃ →
+  node's temporaries); it has no pointer result. (`Typed1` admits a
+  `void` `?:` with pointer operands, whose C value is then a pointer, so
+  that a `nullToPointer` of it keeps it (`C.Conv.nullPtr`) where the
+  lowering gives null: the step into this state has to exclude that.) -/
+  | condVoidRight {cnd a b ty fp kb n n₂ cb rb n₃ n₄} : ty.ty = .void → n ≤ n₂ → n₃ ≤ n₄ →
+      (∀ q, rb ≠ some ⟨.ptr, q⟩) → MR kb n₂ cb rb n₃ →
       MR (.seqd (.cond cnd a b) ty fp kb) n cb none n₄
   | condVal {cnd a b ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void →
       MR kc n cc (some vc) n₁ → CondR vc n₁ ct cv n₂ → styOf? X.T ty.ty = some t →
@@ -306,8 +320,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 theorem ValR.agree {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {hi : Nat} (h : AgreeBelow hi ρ ρ') {v : C.Val}
     {r : Option AExpr} (hr : RB hi r) (hv : ValR G ρ v r) : ValR G ρ' v r := by
   cases r with
-  | none => trivial
-  | some r => simpa [ValR, eval_agree h r.2 (hr r rfl)] using hv
+  | none => exact hv
+  | some r => exact ⟨by rw [← eval_agree h r.2 (hr r rfl)]; exact hv.1, hv.2⟩
 
 theorem calleeVal_agree {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {hi : Nat} (h : AgreeBelow hi ρ ρ') {c : Callee}
     (hc : ∀ p, c = .indirect p → ReadsBelow hi p) :
@@ -339,7 +353,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
     have := lowR_temps hb
     exact .comma (MR.done ha' rfl (ha.mono this.1)) hb
   | _, _, _, _, _, .commaRight hn h, hc, ha => .commaRight hn (MR.done h hc ha)
-  | _, _, _, _, _, .condVoidRight hv h₁ h₂ h, hc, ha => .condVoidRight hv h₁ h₂ (MR.done h hc (ha.mono h₂))
+  | _, _, _, _, _, .condVoidRight hv h₁ h₂ hq h, hc, ha => .condVoidRight hv h₁ h₂ hq (MR.done h hc (ha.mono h₂))
   | _, _, _, _, _, .valSet .., hc, _ => by cases hc
   | _, _, _, _, _, .load .., hc, _ | _, _, _, _, _, .ptrToInt .., hc, _ | _, _, _, _, _, .intToPtr .., hc, _
   | _, _, _, _, _, .convInt .., hc, _ | _, _, _, _, _, .unary .., hc, _ | _, _, _, _, _, .logNot .., hc, _
@@ -375,7 +389,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ∀ {e n code r n'}, MR X G ρ m e n code r n' → n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
   | _, _, _, _, _, .src h => lowR_temps h
   | _, _, _, _, _, .val _ hr hn => ⟨hn, .nil, hr⟩
-  | _, _, _, _, _, .valSet _ h₁ h₂ => ⟨by omega, .set h₁ h₂, .some (.temp h₂)⟩
+  | _, _, _, _, _, .valSet _ _ h₁ h₂ => ⟨by omega, .set h₁ h₂, .some (.temp h₂)⟩
   | _, _, _, _, _, .load h _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := ML.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
@@ -450,7 +464,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     obtain ⟨h₈, h₉, -⟩ := lowR_temps hb
     exact ⟨by omega, .ite (stWrites_seqList (h₇.mono (by omega) (by omega)))
       (stWrites_seqList (h₉.mono (by omega) (by omega))), .none⟩
-  | _, _, _, _, _, .condVoidRight _ h₁ h₂ hb => by
+  | _, _, _, _, _, .condVoidRight _ h₁ h₂ _ hb => by
     obtain ⟨h₆, h₇, -⟩ := MR.bounds hb
     exact ⟨by omega, h₇.mono (by omega) (by omega), .none⟩
   | _, _, _, _, _, .condVal _ hc ht _ ha hb => by
