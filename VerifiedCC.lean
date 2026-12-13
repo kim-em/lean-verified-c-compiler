@@ -123,3 +123,4 @@ import VerifiedCC.Bridge.StepCases
 import VerifiedCC.Bridge.Start
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Bridge.StepTerm
+import VerifiedCC.Bridge.StepSlot
