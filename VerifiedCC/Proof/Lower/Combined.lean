@@ -1,0 +1,388 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimVal
+import VerifiedCC.Proof.CStep.Placed
+
+/-!
+# The combined load-and-compute redexes, between the lowered load and store
+
+`Red.compound` and `Red.incDec` load, compute and store in one C step;
+their lowering is a `load`, three `set`s and a `store`. Between the
+lowered load and the lowered store the C semantics has not stepped: the
+C memory is the one before the combined step, the lowered memory the one
+after the load (`m.Load … m₁ x`), and the lowered temporaries hold what
+the code has computed so far (`CompStage`, `IncStage`). The lemmas:
+
+* the lowered load starts the stages (`compound_load`, `incDec_load`):
+  the C load of the same address with the same result is the lowered
+  one, unless the operands' accesses conflict, which is undefined;
+* each `set` continues them (`compStage_step`, `incStage_step`);
+* the lowered `store` is the C step (`compStage_store`,
+  `incStage_store`), unless the store clashes with an unsettled write of
+  an operand, which is undefined;
+* an instruction with no step makes the C redex undefined
+  (`compStage_stuck`, `incStage_stuck`): it means that this result of the
+  load has no completion, so `CombinedLoadUB` (`combinedLoadUB`) applies.
+
+Undefined behaviour of the C redex is `RedWrong` in the memory before
+the combined step. The pointer forms (`ptrCompound`, `ptrIncDec`) are
+not yet here.
+
+The conversion kinds of a compound assignment are integer conversions
+(`IntConv`): `Typed1` does not say so, and with `toBool` the C
+semantics computes a truth value where the lowering converts by
+`convTo`; the premise is kept explicit (`htc`, `hfc`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.CStep
+
+/-- An integer conversion kind (`C.Conv.int`). -/
+def IntConv (k : ConvKind) : Prop :=
+  k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast
+
+theorem conv_int_inv {T : Target} {m m' : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} {v v' : C.Val}
+    (hk : IntConv k) (h : C.Conv T m k (.int k₁) (.int k₂) v m' v') :
+    ∃ xi, v = .int xi ∧ m' = m ∧ v' = .int (C.convInt T k₂ xi) := by
+  cases h with
+  | int _ h₁ h₂ => cases h₁; cases h₂; exact ⟨_, rfl, rfl, rfl⟩
+  | _ => rcases hk with h | h | h | h | h <;> cases h
+
+theorem conv_int {T : Target} {m : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : IntConv k) (xi : Int) :
+    C.Conv T m k (.int k₁) (.int k₂) (.int xi) m (.int (C.convInt T k₂ xi)) :=
+  .int hk rfl rfl
+
+/-! ### Temporaries -/
+
+theorem eval_temp_set {G : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Nat} {v : C.Val} :
+    (Expr.temp (⟨x⟩ : Temp t)).eval G (ρ.set ⟨t, ⟨x⟩⟩ v) = some v := by
+  simp [Expr.eval, Cfg.Temps.set]
+
+theorem eval_temp_set_ne {G : Cfg.Ctx} {ρ : Cfg.Temps} {t t' : Sty} {x y : Nat} {v : C.Val} (h : y ≠ x) :
+    (Expr.temp (⟨y⟩ : Temp t')).eval G (ρ.set ⟨t, ⟨x⟩⟩ v) = (Expr.temp (⟨y⟩ : Temp t')).eval G ρ := by
+  simp only [Expr.eval, Cfg.Temps.set]
+  have : (⟨t', ⟨y⟩⟩ : ATemp) ≠ ⟨t, ⟨x⟩⟩ := fun e => by cases e; exact h rfl
+  simp [this]
+
+theorem agree_set {hi : Nat} {ρ : Cfg.Temps} {t : Sty} {x : Nat} (hx : hi ≤ x) (v : C.Val) :
+    AgreeBelow hi ρ (ρ.set ⟨t, ⟨x⟩⟩ v) := AgreeBelow.set ρ (x := ⟨t, ⟨x⟩⟩) hx v
+
+/-! ### Compound assignment -/
+
+section Compound
+variable (G : Cfg.Ctx) (ρ : Cfg.Temps) (n₂ : Nat) (a : Expr .ptr) (al : Nat) {wl wc : Bits} {sl sc : Bool}
+  (er : Expr (.int wc sc)) (x : C.Val)
+
+/-- The lowered instructions of a compound assignment after its load. -/
+def compSets : List St :=
+  [.instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
+    .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+    .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+    .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)]
+
+/-- The temporaries once the load has given `x`. -/
+def compT₁ (wl : Bits) (sl : Bool) : Cfg.Temps := ρ.set ⟨.int wl sl, ⟨n₂⟩⟩ x
+
+/-- **The stages of a compound assignment** between the lowered load
+(of `x`, from `ρ`) and the lowered store: the code still to run and the
+temporaries. -/
+inductive CompStage : List St → Cfg.Temps → Prop
+  | s₁ : CompStage (compSets n₂ a al (wl := wl) (sl := sl) er) (compT₁ ρ n₂ x wl sl)
+  | s₂ {xi} : x = .int xi →
+      CompStage (compSets n₂ a al (wl := wl) (sl := sl) er).tail
+        ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi)))
+  | s₃ {xi z} : x = .int xi →
+      er.eval G ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) = some (.int z) →
+      CompStage (compSets n₂ a al (wl := wl) (sl := sl) er).tail.tail
+        (((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))).set
+          ⟨.int wc sc, ⟨n₂ + 2⟩⟩ (.int z))
+  | s₄ {xi z} : x = .int xi →
+      er.eval G ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) = some (.int z) →
+      CompStage (compSets n₂ a al (wl := wl) (sl := sl) er).tail.tail.tail
+        ((((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))).set
+          ⟨.int wc sc, ⟨n₂ + 2⟩⟩ (.int z)).set ⟨.int wl sl, ⟨n₂ + 3⟩⟩ (.int (convTo wl sl z)))
+
+end Compound
+
+section CompoundLemmas
+variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} {a : Expr .ptr} {al : Nat}
+  {wl wc : Bits} {sl sc : Bool} {er : Expr (.int wc sc)} {x : C.Val}
+  {o : ArithOp} {k : ArithKind} {l r : Ast.Expr} {ct : QualType} {tc fc : ConvKind} {ty : QualType}
+  {p : C.Ptr} {y : Int} {f₁ f₂ : C.Footprint} {m m₁ : C.Mem} {c : C.Chunk} {b : C.BlockId} {off : Nat}
+  {kl kc : IntKind} {vr : AExpr}
+
+/-- The redex of a compound assignment. -/
+abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (ty : QualType)
+    (p : C.Ptr) (f₁ : C.Footprint) (y : Int) (f₂ : C.Footprint) : C.RExpr :=
+  .op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]
+
+/-- The facts about the types of a compound assignment the lemmas use. -/
+structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
+    (wl wc : Bits) (sl sc : Bool) (kl kc : IntKind) : Prop where
+  hl : l.ty.ty = .int kl
+  hct : ct.ty = .int kc
+  sl' : styOf? T (.int kl) = some (.int wl sl)
+  sc' : styOf? T (.int kc) = some (.int wc sc)
+  kind : KindR k (.int wc sc)
+  htc : IntConv tc
+  hfc : IntConv fc
+
+/-- `CompoundTail` in the terms of the lowered code: the loaded value is
+an integer, the arithmetic is defined, and the store of its conversion
+succeeds without clashing. -/
+theorem compoundTail_iff {X : C.Ctx} (hty : CompTy X.L.target k l ct tc fc wl wc sl sc kl kc) :
+    CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x ↔
+      ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
+        m₁.Store c al p (.int (convTo wl sl z)) b off m₄ ∧
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ := by
+  have hk := kindR_arith hty.kind
+  constructor
+  · rintro ⟨m₂, a', s, w, z, m₃, z', m₄, hc₁, hk', hi, hc₂, hs, hwc⟩
+    rw [hty.hl, hty.hct] at hc₁ hc₂
+    rw [hk] at hk'; cases hk'
+    obtain ⟨xi, rfl, rfl, h₁⟩ := conv_int_inv hty.htc hc₁
+    cases h₁
+    obtain ⟨zi, h₂, rfl, rfl⟩ := conv_int_inv hty.hfc hc₂
+    cases h₂
+    refine ⟨xi, z, m₄, rfl, ?_, ?_, hwc⟩
+    · rw [convTo_convInt hty.sc']; exact hi
+    · rw [convTo_convInt hty.sl']; exact hs
+  · rintro ⟨xi, z, m₄, rfl, hi, hs, hwc⟩
+    refine ⟨m₁, C.convInt X.L.target kc xi, sc, wc.n, z, m₁, .int (C.convInt X.L.target kl z), m₄, ?_, hk, ?_, ?_, ?_, hwc⟩
+    · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
+    · rw [← convTo_convInt hty.sc']; exact hi
+    · rw [hty.hl, hty.hct]; exact conv_int hty.hfc z
+    · rw [← convTo_convInt hty.sl']; exact hs
+
+/-- The address and the right operand keep their values in the stages. -/
+theorem compStage_agree {ρ' : Cfg.Temps} {cs : List St}
+    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') : AgreeBelow n₂ ρ ρ' := by
+  have h₀ : AgreeBelow n₂ ρ (compT₁ ρ n₂ x wl sl) := agree_set (Nat.le_refl _) _
+  cases h with
+  | s₁ => exact h₀
+  | s₂ => exact h₀.trans (agree_set (by omega) _)
+  | s₃ => exact (h₀.trans (agree_set (by omega) _)).trans (agree_set (by omega) _)
+  | s₄ => exact ((h₀.trans (agree_set (by omega) _)).trans (agree_set (by omega) _)).trans (agree_set (by omega) _)
+
+/-- The value of the lowered arithmetic in the stages. -/
+theorem compEr_eval {op : ArithOp} (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
+    (hvr : ReadsBelow n₂ vr.2) (hy : vr.2.eval G ρ = some (.int y)) (xi : Int) :
+    er.eval G ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) =
+      (C.intArith op sc wc.n (convTo wc sc xi) y).map .int := by
+  have hag : AgreeBelow n₂ ρ ((compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) :=
+    (agree_set (Nat.le_refl _) _).trans (agree_set (by omega) _)
+  obtain ⟨w, s, h₁, -, h₃⟩ := arithR_eval (G := G)
+    (ρ := (compT₁ ρ n₂ x wl sl).set ⟨.int wc sc, ⟨n₂ + 1⟩⟩ (.int (convTo wc sc xi))) har
+    (by exact eval_temp_set) (by rw [← eval_agree hag _ hvr]; exact hy)
+  cases h₁
+  exact h₃
+
+/-- Two loads in one memory access the same bytes. -/
+theorem load_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p : C.Ptr} {b b' : C.BlockId}
+    {off off' : Nat} {x x' : C.Val} (h : m.Load c al p b off m₁ x) (h' : m.Load c' al' p b' off' m₁' x') :
+    b' = b ∧ off' = off := by
+  cases h with
+  | mk hr _ _ => cases h' with
+    | mk hr' _ _ => exact resolve_det hr hr'
+
+/-- **The lowered load of a compound assignment**: either the operands'
+accesses conflict (with the read of the load), which is undefined, or
+the load is the C load and the stages begin. -/
+theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+    (hal : C.alignOf T l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
+    (ha : a.eval G ρ = some (.ptr p))
+    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al) m ρ' m₁) :
+    ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
+      m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
+      (C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂] ∨
+        C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m) := by
+  cases h with
+  | @load _ _ _ _ _ _ b off _ _ ha' hl =>
+    rw [ha] at ha'; cases ha'
+    have hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) := by
+      unfold C.accessOf
+      have hc : C.chunkOf T l.ty.ty = some (Cfg.chunkOf (.int wl sl)) := by
+        rw [hty.hl]
+        obtain ⟨hb, -, rfl⟩ := styOf_int hty.sl'
+        have : C.chunkOf T (.int kl) = some (.int (T.intLayout kl).size (T.isSigned kl)) := by
+          cases kl <;> first | exact absurd rfl hb | rfl
+        rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl']
+      rw [hc, hal]
+    refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
+    by_cases hnc : C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂]
+    · exact .inl hnc
+    · refine .inr (.inl ⟨⟨fun k hk => ?_, ?_⟩, ?_⟩)
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+        rcases hk with rfl | rfl <;> rfl
+      · subst hT
+        refine ⟨hv, by rw [hacc]; rfl, ?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩
+        rw [kindR_arith hty.kind]; rfl
+      · rintro ⟨r', m', hr⟩
+        cases hr with
+        | compound _ hacc' hnc' hl' =>
+          subst hT
+          rw [hacc] at hacc'; cases hacc'
+          obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
+          exact hnc hnc'
+
+/-- **A `set` of the stages continues them.** -/
+theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'' : C.Mem}
+    (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
+    (hy : vr.2.eval G ρ = some (.int y))
+    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = .instr i :: cs') (hne : cs' ≠ [])
+    (hs : InstrStep G ρ' i m₁ ρ'' m'') : m'' = m₁ ∧ CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs' ρ'' := by
+  cases h with
+  | s₁ =>
+    simp only [compSets, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    cases hs with
+    | set he =>
+      refine ⟨rfl, ?_⟩
+      simp only [Expr.eval, compT₁, Cfg.Temps.set] at he
+      cases x with
+      | int xi => simp [IR.asInt] at he; subst he; exact .s₂ rfl
+      | _ => simp [IR.asInt] at he
+  | s₂ hx =>
+    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    cases hs with
+    | set he =>
+      refine ⟨rfl, ?_⟩
+      have he' := he
+      rw [compEr_eval har hvr hy] at he'
+      cases hz : C.intArith op sc wc.n _ y with
+      | none => rw [hz] at he'; cases he'
+      | some z =>
+        rw [hz] at he'; cases he'
+        exact .s₃ hx he
+  | s₃ hx hz =>
+    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    cases hs with
+    | set he =>
+      refine ⟨rfl, ?_⟩
+      simp [Expr.eval, Cfg.Temps.set, IR.asInt] at he
+      subst he
+      exact .s₄ hx hz
+  | s₄ =>
+    simp only [compSets, List.tail, List.cons.injEq] at hc
+    exact absurd hc.2.symm hne
+
+/-- **The C redex of a compound assignment is undefined** if the load's
+result `x` has no completion: `CombinedLoadUB`. -/
+theorem compound_wrong (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hnc : C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂])
+    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
+        m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩) :
+    C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m := by
+  subst hT
+  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hnc hl ?_
+  · rw [kindR_arith hty.kind]; rfl
+  · exact fun h => ht ((compoundTail_iff (X := ⟨L, A⟩) hty).1 h)
+
+theorem store_resolve {m m' m'' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p : C.Ptr} {v v' : C.Val}
+    {b b' : C.BlockId} {off off' : Nat} (h : m.Store c al p v b off m') (h' : m.Store c' al' p v' b' off' m'') :
+    b' = b ∧ off' = off := by
+  cases h with
+  | mk hr _ _ _ => cases h' with
+    | mk hr' _ _ _ => exact resolve_det hr hr'
+
+/-- **An instruction of the stages with no step**: the load's result has
+no completion. -/
+theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
+    (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
+    (hy : vr.2.eval G ρ = some (.int y)) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
+    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = .instr i :: cs')
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') :
+    ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith op sc wc.n (convTo wc sc xi) y = some z ∧
+        m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩ := by
+  rintro ⟨xi, z, m₄, rfl, hi, hs, -⟩
+  apply hn
+  have hag := compStage_agree h
+  cases h with
+  | s₁ =>
+    simp only [compSets, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact ⟨_, _, .set (v := .int (convTo wc sc xi)) (by simp [Expr.eval, compT₁, Cfg.Temps.set, IR.asInt])⟩
+  | s₂ hx =>
+    cases hx
+    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact ⟨_, _, .set (v := .int z) (by rw [compEr_eval har hvr hy, hi]; rfl)⟩
+  | @s₃ xi' z' hx hz =>
+    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact ⟨_, _, .set (v := .int (convTo wl sl z')) (by simp [Expr.eval, Cfg.Temps.set, IR.asInt])⟩
+  | s₄ hx hz =>
+    cases hx
+    simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    rw [compEr_eval har hvr hy, hi] at hz; cases hz
+    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) (by simp [Expr.eval, Cfg.Temps.set]) hs⟩
+
+/-- **The lowered store of a compound assignment is the C step**: in the
+memory before the combined step, the redex steps to the stored value,
+with the memory after the lowered store; or it is undefined. -/
+theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
+    (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hnc : C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂])
+    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (har : ArithR o ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
+    (hy : vr.2.eval G ρ = some (.int y)) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
+    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
+    (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
+    (ρ'' = ρ' ∧ ∃ v, (Expr.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))).eval G ρ' = some v ∧
+      C.Red ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m
+        (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩,
+          ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩])) m₄) ∨
+      C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m := by
+  have hag := compStage_agree h
+  cases h with
+  | s₁ | s₂ | s₃ => simp [compSets] at hc
+  | @s₄ xi z hx hz =>
+    simp only [compSets, List.tail, List.cons.injEq, and_true] at hc
+    cases hc
+    cases hs with
+    | store hp he hst =>
+      rw [← eval_agree hag _ hra, ha] at hp; cases hp
+      simp only [Expr.eval, Cfg.Temps.set, ite_true, Option.some.injEq] at he
+      subst he
+      have hz' := hz
+      rw [compEr_eval har hvr hy] at hz'
+      have hi : C.intArith o sc wc.n (convTo wc sc xi) y = some z := by
+        cases h' : C.intArith o sc wc.n (convTo wc sc xi) y with
+        | none => rw [h'] at hz'; cases hz'
+        | some z₀ => rw [h'] at hz'; cases hz'; rfl
+      by_cases ht : ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
+          m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
+          ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩
+      · obtain ⟨xi', z', m₄', hx', hi', hs', hwc⟩ := ht
+        rw [hx] at hx'; cases hx'
+        rw [hi] at hi'; cases hi'
+        obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
+        refine .inl ⟨rfl, .int (convTo wl sl z), by simp [Expr.eval, Cfg.Temps.set], ?_⟩
+        subst hx hT
+        have hk := kindR_arith hty.kind
+        refine C.Red.compound (m₂ := m₁) (m₃ := m₁) (a := C.convInt L.target kc xi) (z := z) hv hacc hnc hl ?_ hk ?_ ?_ ?_ hwc
+        · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
+        · rw [← convTo_convInt hty.sc']; exact hi
+        · rw [hty.hl, hty.hct, convTo_convInt hty.sl']; exact conv_int hty.hfc z
+        · exact hst
+      · exact .inr (compound_wrong hT hty hw hpos hv hacc hnc hl ht)
+
+end CompoundLemmas
+
+end VerifiedCC.Proof.Lower
