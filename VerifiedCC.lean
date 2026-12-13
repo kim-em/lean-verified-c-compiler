@@ -82,6 +82,7 @@ import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.PipelineTests
 import VerifiedCC.Compile.LinkPipelineTests
+import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Proof.Emit.Tests

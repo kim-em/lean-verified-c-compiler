@@ -4231,6 +4231,19 @@ MUTATIONS += [
          test=(DTESTS, "freestanding_main")),
 ]
 
+
+# PR 21's fifth review (lane R5): the full open loader assumption is
+# inhabited for a program with an entry (Compile/OpenLoadedTests.lean), so
+# an unsatisfiable new requirement of Open.Boundary is caught.
+MUTATIONS += [
+    dict(id="r5-boundary-unsat",
+         what="Open.Boundary: a new requirement no image with an entry meets (every entry takes more than six arguments)",
+         file="VerifiedCC/Target/Open.lean",
+         hunks=[("  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n",
+                 "  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n  unsat : ∀ e ∈ I.entries, 6 < e.sig.args.length\n")],
+         test=("VerifiedCC/Compile/OpenLoadedTests.lean", "id_loaded")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

@@ -569,7 +569,10 @@ piece holding an instruction (or any directive but a label or opaque
 bytes) does not satisfy `Linked.wfErrors` (`notOpaque`; PR 10's first
 review, `foreign_instr`), so no foreign instruction, which the check does
 not compare with the image, is fetched. `LinkLoaded` is satisfiable for a
-linked program with data (`fixture_loaded`).
+linked program with data (`fixture_loaded`), and the whole open loader
+assumption `Open.LinkLoaded`, with a call/return trace of the open
+process from it, for one with an entry (`Compile.OpenLoadedTests.id_loaded`,
+`id_call_return`; PR 21's fifth review).
 
 ### The dynamic loader (lane D, dynamically linked executables)
 

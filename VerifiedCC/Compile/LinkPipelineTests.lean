@@ -86,7 +86,12 @@ checked by the interpreter when the file is elaborated (`run_tac`), as
 `Open.LinkLoaded`, is proved in the kernel for a hand-written linked
 program (`Target.LinkTests.fixture_loaded`), and an initial state of the
 statements (`Main.ImageStart`) with a defined start and a call/return
-trace for a hand-written source in `tests/lean/ImageStartTests.lean`. -/
+trace for a hand-written source in `tests/lean/ImageStartTests.lean`.
+The whole of `Open.LinkLoaded`, the boundary's `Open.Boundary`
+included, is inhabited for a hand-built linked program with an entry,
+from which the open process takes a call/return trace
+(`Compile.OpenLoadedTests.id_loaded`, `id_call_return`; PR 21's fifth
+review). -/
 
 /-- The foreign startup component: the environment's return label in
 `.text` after our code. -/

@@ -354,7 +354,7 @@ corrupt_from dynm-ibt dynm-pltsec secbyte .plt.sec 6 \
 corrupt_from dynm dynm-got slotbyte .rela.plt 0 \
   && reject "a corrupted GOT byte (labs's slot)" "does not hold its lazy stub" checkd "$out/dynm-got"
 corrupt_from dynm dynm-slot reloff .rela.plt 0 8 \
-  && reject "labs's JUMP_SLOT relocation moved off its GOT slot" "labs is not a function defined outside our units" \
+  && reject "labs's JUMP_SLOT relocation moved off its GOT slot (onto another relocation's field)" "overlap" \
     checkd "$out/dynm-slot"
 corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 dyntag 0x6ffffffb 0 \
   && reject "BIND_NOW cleared in the dynamic section" "lazy binding" checkd "$out/dynm-lazy3"
@@ -378,9 +378,16 @@ reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table def
 corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
   && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
     "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
-corrupt_from dyndemo dyndemo-relro relro 0x100 \
+corrupt_from dyndemo dyndemo-relro relro 0x1100 \
   && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces" \
     "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1
+#     glibc rounds PT_GNU_RELRO's end down to a page (PR 21's fifth
+#     review): a range ending inside the page of our .data leaves it
+#     writable, so the image passes.
+corrupt_from dyndemo dyndemo-relro-part relro 0x100 \
+  && { if "$cc" --check-image="$out/dyndemo-relro-part" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
+         pass "PT_GNU_RELRO ending inside our .data's page (a trailing partial page) passes"
+       else fail "PT_GNU_RELRO's trailing partial page must pass: $(head -3 "$out/err")"; fi; }
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1
