@@ -2640,6 +2640,15 @@ MUTATIONS += [
          test=(MAIN_COMPOSE, "Chain.refines")),
 ]
 
+# --- Milestone 3, lane E6: the environment allocates no read-only byte ---
+MUTATIONS += [
+    dict(id="open-e6-alloc-readonly",
+         what="Open.Ops.alloc: the environment may allocate the image's read-only bytes",
+         file=OPEN,
+         hunks=[("(byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →", "(byte m x).isSome ∧ True) →")],
+         test=(OPEN_TESTS, "alloc_not_readOnly")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
