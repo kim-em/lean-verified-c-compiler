@@ -898,3 +898,35 @@ the 61 blocks of `X64`, `TargetTests` and `Guard` kills 61/61.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `x64-r2-guard-readonly` | X64 | `GuardFault`: a refused write touching read-only data counts as stack exhaustion when its first unmapped byte is in the guard | TargetTests `readOnly_write_not_guard` | none |
+
+### PR 10 review 2, C semantics
+
+The fixes of the second review of the C semantics (PR 10, round 2) have
+their own block at the very end of the list, each killed by a
+definitions-only test in `VerifiedCC/C/SemTestsR2.lean`. Three earlier
+hunks follow the new text: `c-callext-defined` (`CallStep.external` now
+checks `ExtCallOK`), `c-r1-openinit-wf` (`openInit` checks `StartupOK`)
+and `c-r1-ext-type`, which now drops the check of the declarations
+against the definition's type in `ExtCallOK` (the call is checked against
+that type, not against each declaration). `scripts/mutation-check.sh -j 4`
+on the whole list kills 171/171 mutants by their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-r2-and-settle` | C/Expr | Red.logAndL: a short-circuited && does not settle its left operand's accesses (x = (x++ && 1) is undefined) | C/SemTestsR2 `and_short_circuit_settles` | none |
+| `c-r2-or-settle` | C/Expr | Red.logOrL: a short-circuited \|\| does not settle its left operand's accesses | C/SemTestsR2 `or_short_circuit_settles` | none |
+| `c-r2-compound-read` | C/Expr | Red.compound: the read of the left operand is not in the conflict check (x += (x = 3, 4) is defined) | C/SemTestsR2 `compound_read_conflict_ub` | none |
+| `c-r2-ptrcompound-read` | C/Expr | Red.ptrCompound: the read of the left operand is not in the conflict check | C/SemTestsR2 `ptr_compound_read_conflict_ub` | none |
+| `c-r2-callin-ub-event` | C/Step | Step.callInUB: a callback whose parameters cannot be placed is undefined before its event | C/SemTestsR2 `callIn_ub_has_event` | none |
+| `c-r2-static-typed` | C/Expr | InitExprsOK: the typed static initialisers are not evaluated, so (a + 3) - 2 for int a[2] is defined | C/SemTestsR2 `static_init_ops_ub` | none |
+| `c-r2-decay-check` | C/Expr | Red.arrayDecay: the designator is not checked, so the decay of *p for a null p is defined | C/SemTestsR2 `null_array_decay_ub` | none |
+| `c-r2-knr-entry` | C/Step | BindParams: a K&R parameter holds its promoted argument unconverted (_Bool b holds 2) | C/SemTestsR2 `knr_bool_entry` | none |
+| `c-r2-knr-proto` | C/Program | Linked.WF.knrProto: a prototype need not agree with a K&R definition's parameters | C/SemTestsR2 `knr_proto_unlinkable` | none |
+| `c-r2-ext-def-type` | C/Step | ExtCallOK: the call is checked against every declaration too, so a call compatible with the definition but not with a declaration is undefined | C/SemTestsR2 `ext_call_def_type_ok` | none |
+| `c-r2-callin-knr` | C/Step | CallInTarget: the environment may call only prototyped definitions, not K&R ones | C/SemTestsR2 `callIn_knr_ok` | none |
+| `c-r2-ptrtoint-placement` | C/Expr | RedUB.ptrToIntRange: a placement putting the address out of range is not undefined when another placement fits ((int)&x for an unrevealed x) | C/SemTestsR2 `ptrToInt_high_placement_ub` | none |
+| `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
+| `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
+| `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
+| `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
+| `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |

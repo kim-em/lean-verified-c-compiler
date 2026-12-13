@@ -27,7 +27,7 @@ summarised here, not re-argued.
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean` | definitions-only regression tests (see *Validation*) |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -320,7 +320,12 @@ Each tagged conversion node of the frontend has one meaning:
 * `toBool`: 0 if the scalar compares equal to 0, else 1 (6.3.1.2);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
-  undefined for a dead pointer (6.2.4p2) or if not representable;
+  undefined for a dead pointer (6.2.4p2) or if not representable. For a
+  block whose address is not yet revealed, the conversion reveals one of
+  the consistent placements; if some consistent placement gives an
+  address the type cannot represent, that execution is undefined
+  (`RedUB.ptrToIntRange`, `Step.exprUBSome`), even though the in-range
+  placements give a result (`(int)&x`: `ptrToInt_high_placement_ub`);
 * `intToPointer`: to a pointer to an object type, `Mem.IntToPtr`
   (6.3.2.3p5, TS 6010 PNVI-ae-udi); to a pointer to a function type,
   the function exposed at exactly that address, or empty provenance
@@ -330,8 +335,15 @@ Each tagged conversion node of the frontend has one meaning:
 * `toVoid`: the value is discarded (6.3.2.2);
 * `lvalue`: reading the object (6.3.2.1p2), `Red.load`;
 * `arrayDecay`: a pointer to the initial element, which has the array's
-  address (6.3.2.1p3); `functionDecay`: the function's pointer
-  (6.3.2.1p4).
+  address (6.3.2.1p3). The array designator must be a live object, in
+  bounds for the array's size (0 for an array of unknown length) and
+  aligned for its element (`arrayExtent`, `Mem.Resolve`): the designator
+  of an evaluated `*p` of array type is checked by no access when it
+  decays, so a null, dangling, one-past-the-end or misaligned `p` is an
+  invalid indirection here (6.5.3.2p4, 6.5.6p8; `int (*p)[2] = 0; int *q
+  = *p;` is undefined, `null_array_decay_ub`). `&*p` involves no decay
+  and stays defined (6.5.3.2p3, `addr_deref_null_ok`);
+* `functionDecay`: the function's pointer (6.3.2.1p4).
 
 A conversion in the slice with no result (an indeterminate operand, the
 undefined cases above) is undefined.
@@ -377,7 +389,9 @@ expression: the reads and writes it made (`Touch`), each marked
 expression. A sequence point inside the expression settles everything
 before it: the first operand of `,`, `&&`, `||` and `?:` (6.5.17p2,
 6.5.13p4, 6.5.14p4, 6.5.15p4: `Footprint.settle` in `Red.commaL`,
-`logAndL`, `logOrL`, `condL`), and a call's designator and arguments
+`logAndL`, `logOrL`, `condL`; for `&&` and `||` also when the second
+operand is skipped, so `x = (x++ && 1)` is defined,
+`and_short_circuit_settles`), and a call's designator and arguments
 (6.5.2.2p10: the sequence point before the call; settled when the call's
 value fills its `hole`, `Step.retInternal`, `Step.extRet`).
 
@@ -394,7 +408,12 @@ object they store is undefined too (`WriteClash`: `i = i++`, and
 operand's value, hence before the store (`i = (i++, i)` and
 `i = f(i++)` are defined: `assign_after_seq_ok`, `call_return_settles`).
 Reads never clash with the store: a read is a value computation of an
-operand. The footprints of a callee are not included: they are
+operand. The read that compound assignment makes of its left operand
+(6.5.16.2p3) is a value computation of that operand, unsequenced with
+the right operand's side effects, so it is added to the left operand's
+footprint for the conflict check (`Red.compound`, `Red.ptrCompound`):
+`x += (x = 3, 4)` is undefined (the comma orders the write only within
+the right operand; `compound_read_conflict_ub`). The footprints of a callee are not included: they are
 indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
 full expression the footprint is dropped (6.8p4: a sequence point).
 
@@ -422,7 +441,8 @@ Notable rules: the value of an assignment is the stored value (6.5.16p3);
 compound assignment reads `l` once (6.5.16.2p3); prefix `++` yields the
 new value and postfix the old (6.5.2.4p2, 6.5.3.1p2); `*e` designates the
 pointed-to object, and whether it may be accessed is decided by the
-access (6.5.3.2p4; `&*e` is therefore defined, 6.5.3.2p3).
+access, or for an array by its decay (6.5.3.2p4; `&*e` is therefore
+defined, 6.5.3.2p3).
 
 ## Statements (`Step.lean`)
 
@@ -477,15 +497,28 @@ A call node whose operands are all evaluated is either:
   call without a prototype to a K&R definition, also the two exceptions of
   6.5.2.2p6). Every argument must be passable (`Passable`: not
   indeterminate, not a dangling pointer; restriction). Parameters are
-  allocated and assigned the argument values (6.9.1p10, 6.5.2.2p4); the
-  caller's expression waits with a `hole`. No event.
+  allocated and assigned the argument values (6.9.1p10, 6.5.2.2p4),
+  converted as if by assignment from the type the caller passes to the
+  declared type (`entryVal`): the two differ for a K&R definition, whose
+  arguments are promoted, so `int f(b) _Bool b;` called with 2 holds 1
+  (`knr_bool_entry`). The caller's expression waits with a `hole`. No
+  event.
 * **external**: the callee is a function block of the environment. The
-  call's function type must be compatible with the function's, which is
-  compatible with all its declarations (6.2.7p2): so with every
-  declaration of it in the units, and with the type its contract gives
-  (`Contract.type`), if any; and if one of these has a prototype, the
-  arguments must agree with it (`ExtTypeOK`, 6.5.2.2p6, p9). The
-  contract's precondition must hold. The arguments become ABI values
+  call is checked against the type `t` of the function's definition
+  (`ExtCallOK`): the type its contract gives (`Contract.type`), if any,
+  and otherwise some type, the environment's choice. `t` has a prototype
+  (a definition has a definite parameter list; for a K&R definition, the
+  prototype of its promoted parameter types, which is what 6.7.6.3p15
+  compares declarations with); every declaration of the function in the
+  units must be compatible with `t` (6.2.7p2); the call's function type
+  must be compatible with `t` and the arguments must agree with its
+  parameters (`ExtTypeOK`, 6.5.2.2p6, p9). Compatibility is not
+  transitive, so the call is not checked against the declarations:
+  `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
+  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`). Without
+  a contract type, the call is defined if some definition type would
+  make it so, which is more defined than C, and so only restricts the
+  compiler. The contract's precondition must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none), everything reachable from them is shared
   (`ExposeClosure`), and the event `extCall f args` hands control to the
@@ -513,20 +546,37 @@ environment has control (`State.wait`), it may:
 * return from the innermost pending external call (`extRet v ops`);
 * call any function shared with it (`callIn f args ops`): an exported
   function (external linkage), or one whose address has escaped, at the
-  top level or as a callback during an external call;
-* terminate the process (`exit status`, `abort`);
+  top level or as a callback during an external call. The definition
+  must not be variadic; a K&R definition may be called, its arguments
+  read with the types it receives (the promoted ones, `Param.incoming`),
+  which is how a caller with a matching prototype passes them (a foreign
+  `int f(void);` calling `int f() { ... }`, `callIn_knr_ok`). A callback
+  whose parameters cannot be placed is undefined after its event
+  (`Step.callInUB`, restriction 1): the callback was made, so the trace
+  prefix before the undefined behaviour includes it (PLAN.md, *The
+  correctness theorems*; `callIn_ub_has_event`);
+* terminate the process (`exit status ops`, `abort ops`), after its
+  operations `ops`;
 * compute silently for ever during an external call (`envIdle`), so that
-  a call that never returns is a divergence.
+  a call that never returns is a divergence, if the call's contract
+  allows it at that point (`Contract.diverge`).
 
 Its memory operations (`EnvOp`) are part of its responses, in order, so
 what it observes and changes is in the trace: reads and writes of live
 shared objects (writes to writable ones only), allocations of objects of
 its own (shared and exposed from the start; the units reach them only
 through the addresses they are given), and frees of objects it allocated
-(`Mem.EnvOps`). The first operation that is not permitted, after
-operations that were, is a contract violation (`Mem.EnvBadOps`); a read
-that disagrees with memory before any violation makes the response
-impossible (the spike's rule).
+(`Mem.EnvOps`), and its observable input and output (`EnvOp.output fd v`,
+`EnvOp.input fd v`: a byte written to or read from a file, 5.1.2.3p6),
+which do not touch the units' memory. The first operation that is not
+permitted, after operations that were, is a contract violation
+(`Mem.EnvBadOps`); a read that disagrees with memory before any
+violation makes the response impossible (the spike's rule). An
+impossible response is no contract violation either, whatever else is
+wrong with it (`EnvViolation`: every other violation, of the contract,
+of the stack or of the ABI, needs the operations to be permitted), so a
+target that observes a byte the source memory does not hold never
+matches an `envBad` prefix (`impossible_read_not_envbad`).
 
 What the environment can reach is the spike's sharing rule (ledger
 decision 7a, MEMORY-SPIKE.md, *What reaches the environment*): every
@@ -557,7 +607,10 @@ Each external function is specified by a `Contract`:
 
 * `type : Option FunType`, the function's type as the environment
   defines it, if known: a call through an incompatible type is undefined
-  (6.5.2.2p9).
+  (6.5.2.2p9), and so is a declaration in the units incompatible with it
+  (6.2.7p2; `ExtCallOK`). It has a prototype; for a K&R definition, give
+  the prototype of its promoted parameter types. A type without a
+  prototype makes every call undefined.
 
 * `pre : List Val → Mem → Prop`, the units' obligation, on the arguments
   with their provenance and the memory at the call. A call violating it is
@@ -569,14 +622,31 @@ Each external function is specified by a `Contract`:
   give, given the arguments and everything that has happened during the
   call (`hist`: its earlier responses, and the units' returns from its
   callbacks). A response that is not allowed is a contract violation.
+* `diverge : List AbiVal → List Event → Prop`, whether, after `hist`, the
+  environment may compute silently for ever instead of responding
+  (`Step.envIdle`). Divergence is not an event, so it cannot be a
+  response that `allowed` rejects: without this predicate, a contract
+  could not tell a function that never returns but computes for ever
+  from one that must respond. The contract of `exit` allowing only
+  `exit 0 []` and no divergence leaves the environment no silent step
+  during the `exit` that returning from `main` is
+  (`exit_contract_no_idle`), so closing tells a terminating `exit` from
+  a non-returning function. An environment that diverges where its
+  contract does not allow it has no execution: it is not an environment
+  the theorems quantify over.
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to
 (the response's `EnvOp`s on any shared memory); callbacks (`callIn`
 responses); allocation and deallocation (`EnvOp.alloc`, `EnvOp.free`);
-observable I/O (the response events themselves); non-return (a contract
-allowing no `extRet`, `exit`/`abort`, or silent divergence). A function
-with no specific contract has `Contract.any`.
+observable I/O (the response's `EnvOp.output` and `EnvOp.input`
+operations, which are in the trace: a `putchar('A')` whose response
+writes another byte to `fd` 1 breaks a contract that requires
+`extRet 'A' [output 1 'A']`, `putchar_output_checked`; the output of the
+exit processing is in the operations of the `exit` event); non-return (a
+contract allowing no `extRet`, `exit`/`abort`, and whether silent
+divergence is allowed, `diverge`). A function with no specific contract
+has `Contract.any`, which allows any response and divergence.
 
 TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
@@ -615,8 +685,16 @@ both; all declarations of a symbol have compatible types (6.2.7p2), with
 identical qualifiers for objects (6.7.3p10); objects are declared with a
 type of the slice, or as an array of scalars of unknown length (6.7.6.2p4,
 completed by another declaration); the units were elaborated for the
-same target. The open semantics, like the closed one, starts only from
-units that link (`openInit`, `openInit_requires_WF`).
+same target; a K&R definition agrees with every declaration of it that
+has a prototype: no ellipsis, as many parameters, each compatible with
+the promoted type of the definition's parameter (6.7.6.3p15, 6.2.7p2;
+`Linked.WF.knrProto`, `knr_proto_unlinkable`), whether or not any call
+is made through the prototype; and a symbol with internal linkage that
+the program uses is defined in its own unit (6.9p3: the environment
+cannot define it, so `static int f(void);` called but never defined does
+not link; `Linked.WF.localDef`, `static_fn_undefined_unlinkable`). The
+open semantics, like the closed one, starts only from units that link
+(`openInit`, `openInit_requires_WF`).
 
 ### Type compatibility (`tyCompat`, `qtCompat`, `funCompat`, `Linked.CompatTy`)
 
@@ -641,8 +719,10 @@ which it is to be merged. TODO (with that merge): enumerated, structure
 and union types across units are compared member by member (6.2.7p1);
 here they are compared by index, which is exact within one unit. For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
-the definition's promoted ones; the linking check does not, and a call
-checks the arguments against them instead (`ArgsOK`).
+the definition's promoted ones (`funCompat` cannot: a function type does
+not record the definition's parameters); the linking check does
+(`Linked.WF.knrProto`), and a call checks the arguments against them
+too (`ArgsOK`).
 
 **Tentative definitions.** The frontend merges the tentative definitions
 of one unit into one zero-initialised definition (6.9.2p2). Two units
@@ -670,8 +750,10 @@ static storage duration are initialised before program startup):
   a tentative definition (6.9.2p2, 6.7.9p10); read-only if the frontend
   marks it so;
 * an object no unit defines (`extern`), owned by the environment, of the
-  size its declarations give (the environment's choice if all declare an
-  incomplete array), holding integer bytes the environment chose;
+  size its declarations give (if all declare an incomplete array, the
+  environment's choice of a positive multiple of the element size, as
+  any definition of it has: 6.7.6.2p1, 6.2.5p20; `extern_array_size`),
+  holding integer bytes the environment chose;
 * after the symbols' blocks, any number of blocks of the environment's
   own static storage that no symbol of the units names (`EnvStatic`): the
   private static objects of a foreign component, reachable through the
@@ -682,8 +764,18 @@ static storage duration are initialised before program startup):
 
 Every address in a static initialiser must be within its object, one
 past the end included (`InitAddrsOK`: an address constant `&x + n`, 6.6p9,
-is pointer arithmetic, 6.5.6p8); otherwise the program is undefined from
-startup (`openInit` starts in `wrong`, `CStep.bootUB`;
+is pointer arithmetic, 6.5.6p8), and the operations of the typed
+initialiser (`StaticInit`, which the frontend keeps beside the flattened
+items) must be defined: each scalar initialiser is evaluated by the
+expression rules (`RedStar`, in a context with no automatic objects,
+from the startup memory), and must reach no undefined redex
+(`InitExprsOK`, `StaticExprUB`). An address constant is evaluated with
+the semantic rules of the expression it is (6.6p9, p11), so
+`(a + 3) - 2` for `int a[2]` and `(int *)(a + 1)` for an
+`_Alignas(16) char a[16]` are undefined although their flattened
+relocations `a + 4` and `a + 1` are within their objects
+(`static_init_ops_ub`). Otherwise (`StartupOK` fails) the program is
+undefined from startup (`openInit` starts in `wrong`, `CStep.bootUB`;
 `static_addr_out_of_bounds_ub`).
 
 The blocks the environment can reach (`ExportReach`: symbols with
@@ -707,7 +799,8 @@ rest of the process:
   processing (7.22.4.4p2–5: `atexit` handlers in reverse order, which may
   call back into the units, then flushing and closing streams) is what
   the contract of `exit` allows; the process terminates with the
-  environment's `exit status` event;
+  environment's `exit status ops` event (`ops`: the output of the exit
+  processing);
 * `exit` never returns to its caller (7.22.4.4p6): the closing
   environment makes no `extRet` from it, whatever the contract says
   (`exit_never_returns`);
@@ -776,7 +869,9 @@ checked for compatibility (*Type compatibility*).
   target lifting identifies them.
 * The target lifting (`docs/TARGET-SEMANTICS.md`) must carry the new
   `EnvOp.alloc`/`EnvOp.free` annotations and the silent environment step,
-  and the ABI-width events.
+  the ABI-width events, the I/O operations (`EnvOp.output`,
+  `EnvOp.input`), the operations of `exit` and `abort`, and the event of
+  a callback whose parameters cannot be placed.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
   the compiler; the semantics does not depend on it.
 * No proofs about the semantics yet (progress, the interpreter soundness
@@ -803,4 +898,13 @@ type of external calls, function pointers from the environment, bounds of
 static addresses and of pointer arithmetic, character views of arrays,
 alignment at conversions, falling off a non-`void` function, dangling
 arguments, initialiser order, the environment's static storage, and
-returning from `main` through `exit`.
+returning from `main` through `exit`. `VerifiedCC/C/SemTestsR2.lean`
+covers the second review (*PR 10 review 2, C semantics*): sequence
+points of short-circuited `&&` and `||`, the read of compound
+assignment, the event of a callback that is undefined, typed static
+initialisers, indirection before array decay, K&R parameters on entry
+and against prototypes, external calls against the definition's type,
+callbacks into K&R definitions, out-of-range placements at
+pointer-to-integer conversions, the size of external incomplete arrays,
+unresolved internal-linkage references, impossible reads, contracts and
+divergence, and contracts and observable I/O.
