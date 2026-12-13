@@ -223,5 +223,40 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
 if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
   fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
 
+# --- The workflows: no context GitHub rejects (which stops a workflow
+#     from starting any job), and actionlint if it is installed.
+python3 -I "$root/tests/workflow_check.py" "$root"/.github/workflows/*.yml \
+  && pass "workflows: contexts allowed where used (and actionlint$([ "${REQUIRE_ACTIONLINT:-}" = 1 ] && echo ", required" || echo ", if installed"))" \
+  || fail "workflows: tests/workflow_check.py"
+printf 'on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    env:\n      TMPDIR: ${{ runner.temp }}\n    steps:\n      - run: "true"\n' > "$out/bad-workflow.yml"
+wc_out=$(python3 -I "$root/tests/workflow_check.py" --no-actionlint "$out/bad-workflow.yml"); wc_rc=$?
+if [ "$wc_rc" -eq 1 ] && grep -q 'context "runner" is not available in job-level env' <<< "$wc_out"
+then pass "workflows: the runner context in job-level env is rejected"
+else fail "workflows: the runner context in job-level env is not rejected"; fi
+# Each scope has its own allowlist: matrix exists for a job, not for the
+# workflow-level env.
+printf 'on: push\nenv:\n  X: ${{ matrix.foo }}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    env:\n      Y: ${{ matrix.foo }}\n    steps:\n      - run: "true"\n' > "$out/bad-workflow-env.yml"
+wc_out=$(python3 -I "$root/tests/workflow_check.py" --no-actionlint "$out/bad-workflow-env.yml"); wc_rc=$?
+if [ "$wc_rc" -eq 1 ] && grep -q ':3: context "matrix" is not available in workflow-level env' <<< "$wc_out" \
+   && ! grep -q ':8:' <<< "$wc_out"
+then pass "workflows: matrix in workflow-level env is rejected, in job-level env accepted"
+else fail "workflows: per-scope env contexts: $wc_out"; fi
+# Where actionlint is required (CI), a missing one is an error.
+wc_rc=0; ACTIONLINT= PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
+if [ "$wc_rc" -eq 1 ]; then pass "workflows: REQUIRE_ACTIONLINT=1 without actionlint fails"
+else fail "workflows: REQUIRE_ACTIONLINT=1 without actionlint passes (exit $wc_rc)"; fi
+
+# --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
+#     self-tests against gcc and injected faults, and the compiler under
+#     test once it compiles C.
+for h in difftest abi; do
+  "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/$h-quick.log"
+  passes=$((passes + $(grep -c '^PASS ' "$out/$h-quick.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/$h-quick.log")))
+  if [ "$hrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$h-quick.log"; then
+    fail "$h quick mode exited $hrc: $(tail -3 "$out/$h-quick.log")"; fi
+done
+
 echo "---"; echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

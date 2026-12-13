@@ -10,7 +10,8 @@
 # Usage: bench/fetch.sh [--verify-only] [--kind=bench|tool] [--] [record ...]
 #   With no records, processes every record of kind "bench" in
 #   tests/MANIFEST (the benchmark inputs). Records of kind "tool"
-#   (Cerberus's licence files) are processed only when named.
+#   (Cerberus's licence files, the c-testsuite corpus) are processed
+#   only when named.
 #   --verify-only: no network; only check what is already in the cache.
 #   --kind=K: refuse unless every named record is of kind K (bench/run.sh
 #   verifies the records its workloads use with --verify-only --kind=bench).
