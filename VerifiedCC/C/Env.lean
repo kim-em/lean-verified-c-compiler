@@ -76,57 +76,62 @@ inductive Event where
 namespace Mem
 
 /-- The environment's operations, applied in order, each in the memory
-the earlier ones left (the spike's `EnvAccesses`, with allocation):
+the earlier ones left (the spike's `EnvAccesses`, with allocation), for
+the image's area `A` (`EnvSpec.imageArea`: the addresses the loaded
+program occupies, at which the environment never allocates):
 * a read sees a byte of a live shared object (`ReadOK`);
 * a write hits a byte of a live, shared, writable object;
 * an allocation creates an object owned by the environment (`.envHeap`),
-  of positive size, at an address valid for it, shared and exposed from
-  the start: the units can reach it only through the addresses the
-  environment gives them;
+  of positive size, outside the image's area, at an address valid for it,
+  shared and exposed from the start: the units can reach it only through
+  the addresses the environment gives them;
 * a free ends the lifetime of a live object the environment allocated,
   given its address. -/
-inductive EnvOps : Mem → List EnvOp → Mem → Prop
-  | nil {m} : EnvOps m [] m
-  | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps m₁ ops m' → EnvOps m (.read a v :: ops) m'
+inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
+  | nil {m} : EnvOps A m [] m
+  | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
   | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
-      EnvOps (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps m (.write a v :: ops) m'
-  | alloc {m m' a n ops blk} : 0 < n → (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
+      EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
+  | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
+      (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a →
-      EnvOps ((m.alloc n 1 (.object true) .envHeap).1.update m.next
+      EnvOps A ((m.alloc n 1 (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
-      EnvOps m (.alloc a n :: ops) m'
+      EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
-      EnvOps (m.free b blk) ops m' → EnvOps m (.free a :: ops) m'
-  | output {m m' fd v ops} : EnvOps m ops m' → EnvOps m (.output fd v :: ops) m'
-  | input {m m' fd v ops} : EnvOps m ops m' → EnvOps m (.input fd v :: ops) m'
+      EnvOps A (m.free b blk) ops m' → EnvOps A m (.free a :: ops) m'
+  | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
+  | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
 /-- The environment's operations break its contract: the first operation
 that is not permitted (a read or write outside live shared memory, a
-write to a read-only object, an allocation with no valid address, a free
-of something that is not a live object it allocated) comes after
-operations that were. As in the spike, a read that disagrees with the
+write to a read-only object, an allocation that meets the image's area
+or has no valid address, a free of something that is not a live object
+it allocated) comes after operations that were. As in the spike, a read that disagrees with the
 memory before any violation makes the response impossible: it is neither
 accepted nor a violation. -/
-inductive EnvBadOps : Mem → List EnvOp → Prop
-  | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps m (.read a v :: ops)
-  | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps m₁ ops → EnvBadOps m (.read a v :: ops)
+inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
+  | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
+  | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
   | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.isWritable) →
-      EnvBadOps m (.write a v :: ops)
+      EnvBadOps A m (.write a v :: ops)
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
-      EnvBadOps (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps m (.write a v :: ops)
-  | allocBad {m a n ops} : (n = 0 ∨ ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a) → EnvBadOps m (.alloc a n :: ops)
-  | alloc {m a n ops blk} : 0 < n → (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
+      EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
+  | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
+      ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
+      ¬ ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
+  | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
+      (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a →
-      EnvBadOps ((m.alloc n 1 (.object true) .envHeap).1.update m.next
+      EnvBadOps A ((m.alloc n 1 (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
-      EnvBadOps m (.alloc a n :: ops)
+      EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →
-      EnvBadOps m (.free a :: ops)
+      EnvBadOps A m (.free a :: ops)
   | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
-      EnvBadOps (m.free b blk) ops → EnvBadOps m (.free a :: ops)
-  | output {m fd v ops} : EnvBadOps m ops → EnvBadOps m (.output fd v :: ops)
-  | input {m fd v ops} : EnvBadOps m ops → EnvBadOps m (.input fd v :: ops)
+      EnvBadOps A (m.free b blk) ops → EnvBadOps A m (.free a :: ops)
+  | output {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.output fd v :: ops)
+  | input {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.input fd v :: ops)
 
 end Mem
 
@@ -205,11 +210,25 @@ structure Contract where
 response, or none (divergence), and no precondition. -/
 def Contract.any : Contract := {}
 
-/-- The contracts of the environment's functions. -/
+/-- The contracts of the environment's functions, and the image's area. -/
 structure EnvSpec where
   contract : String → Contract := fun _ => Contract.any
+  /-- **The image's area**: the addresses the program occupies once it
+  is linked and loaded, at which the environment never allocates: the
+  stack, and the static storage and code of the image (the units' objects
+  and functions, and the objects and functions of the environment that
+  they declare). C11 7.22.3p1: an allocation yields an object disjoint
+  from every other object; System V: `mmap` and `brk` return no range
+  already mapped, so never the stack or a loaded segment. An allocation
+  meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
+  over a block of the units whose address the semantics has not
+  revealed, and over the stack, which the semantics does not know
+  (docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
+  blocks are placed as before (`Mem.Consistent`). -/
+  imageArea : Nat → Prop := fun _ => False
 
-/-- The most general environment: no contract restricts it. -/
+/-- The most general environment: no contract restricts it, and no
+address is set aside for the program. -/
 def EnvSpec.any : EnvSpec := {}
 
 end VerifiedCC.C

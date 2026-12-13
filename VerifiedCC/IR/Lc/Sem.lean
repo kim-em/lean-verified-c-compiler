@@ -200,16 +200,16 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
 /-- The environment broke its contract with `ev`, after the trace `log`
 (`C.EnvViolation`). An `envStep` needs a pending call. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
           ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v)
-  | .callIn f args ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+  | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m f u fn) ∨
         ∃ u fn, CallInTarget us m f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E log stk ev
-  | .envStep ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
+  | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
@@ -284,21 +284,21 @@ inductive Step : State → Option Event → State → Prop
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`, `envIdleBad`,
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ →
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
   | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget us m f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops)) m₃)
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget us m f u fn → m.EnvOps ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget us m f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
-  | exit_ {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps ops m₁ →
+  | exit_ {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps ops m₁ →
+  | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
@@ -310,7 +310,7 @@ inductive Step : State → Option Event → State → Prop
   control, as the call's contract allows; the call stays pending
   (`C.Step.envStep`). -/
   | envStep {f args hist rt dst k a stk m ops m₁} : (E.contract f).allowed log args hist (.envStep ops) →
-      m.EnvOps ops m₁ →
+      m.EnvOps E.imageArea ops m₁ →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst k a :: stk) m₁)
   | envBad {stk m ev} : EnvViolation us E log stk m ev → Step (.wait stk m) (some ev) .envWrong

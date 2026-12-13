@@ -339,16 +339,16 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
 /-- The environment broke its contract with event `ev`, after the trace
 `log` (as `C.EnvViolation`). An `envStep` needs a pending call. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt dst body term a stk', stk = .pending f args hist rt dst body term a :: stk' ∧
           ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v)
-  | .callIn f args ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+  | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
         ∃ u fn, CallInTarget gs m f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧ ¬ ContractOK E log stk ev
-  | .envStep ops => m.EnvBadOps ops ∨ ∃ m₁, m.EnvOps ops m₁ ∧
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
+  | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
@@ -454,26 +454,26 @@ inductive Step : State → Option Event → State → Prop
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. -/
   | extRet {f args hist rt dst body term a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps ops m₁ → OfAbiRet m₁ rt r m₂ v →
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.extRet r ops))
         (.run body term (a.setDst dst v) stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget gs m f u fn → m.EnvOps ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget gs m f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb →
       Step (.wait stk m) (some (.callIn f args ops))
         (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget gs m f u fn → m.EnvOps ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget gs m f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process, after its operations, as
   the contract of the pending call (if any) allows. -/
-  | exit {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps ops m₁ →
+  | exit {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps ops m₁ →
+  | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment may compute without
   interacting, for ever, if the call's contract allows it at this point
@@ -489,7 +489,7 @@ inductive Step : State → Option Event → State → Prop
   control, as the call's contract allows; the call stays pending (as
   `C.Step.envStep`). -/
   | envStep {f args hist rt dst body term a stk m ops m₁} :
-      (E.contract f).allowed log args hist (.envStep ops) → m.EnvOps ops m₁ →
+      (E.contract f).allowed log args hist (.envStep ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst body term a :: stk) m₁)
   /-- The environment broke its contract. -/

@@ -394,8 +394,8 @@ disjoint from it. (A block not revealed yet has no address to overlap:
 the allocation then constrains its placement, `Mem.Consistent`.) -/
 theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n : Nat) (ops : List EnvOp)
     (hb : m.blocks b = some ub) (hne : b ≠ m.next) (hlive : ub.died = none) (ha : ub.addr = some base)
-    (hov : a < base + ub.size ∧ base < a + n) : Mem.EnvBadOps m (.alloc a n :: ops) := by
-  refine .allocBad (.inr fun blk hblk hv => ?_)
+    (hov : a < base + ub.size ∧ base < a + n) : Mem.EnvBadOps EnvSpec.any.imageArea m (.alloc a n :: ops) := by
+  refine .allocBad (.inr (.inr fun blk hblk hv => ?_))
   have hsz : blk.size = n := by
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
   have hb' : (m.alloc n 1 (.object true) .envHeap).1.blocks b = some ub := by

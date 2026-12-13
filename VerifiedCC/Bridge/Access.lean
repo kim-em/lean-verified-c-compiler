@@ -468,10 +468,10 @@ theorem Covered.ext {O : Nat → Prop} {ta' : TA} (hc : Covered ta m O) (h : ∀
 /-- The flat environment's operations, in order: the source either sees
 a contract violation first, or makes the same operations, keeping the
 invariant. -/
-theorem MemInv.envOps {R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covered ta m O) {ops : List EnvOp}
+theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covered ta m O) {ops : List EnvOp}
     {f' : FMem} (hops : Flat.EnvOps R O W f ops f') :
-    Mem.EnvBadOps m ops ∨
-      ∃ ta' m', Mem.EnvOps m ops m' ∧ MemInv ta' m' f' ∧ MemExt ta ta' m m' ∧ Covered ta' m' O := by
+    Mem.EnvBadOps A m ops ∨
+      ∃ ta' m', Mem.EnvOps A m ops m' ∧ MemInv ta' m' f' ∧ MemExt ta ta' m m' ∧ Covered ta' m' O := by
   induction hops generalizing ta m with
   | nil => exact Or.inr ⟨ta, m, .nil, hI, MemExt.refl ta m, hc⟩
   | @read f₀ f₁ a v ops _ hv _ ih =>
@@ -495,8 +495,9 @@ theorem MemInv.envOps {R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covered 
     let m₀ := (m.alloc n 1 (.object true) .envHeap).1
     have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 (.object true) .envHeap) := by
       simp [m₀, alloc_blocks]
-    by_cases hok : 0 < n ∧ Mem.ValidAddr m₀ m.next (newBlock m n 1 (.object true) .envHeap) x
-    · obtain ⟨hn, hva⟩ := hok
+    by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 (.object true) .envHeap) x
+    · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       -- No live block meets the new one.
       have hclear : Clear ta m x (x + n) := by
@@ -532,15 +533,17 @@ theorem MemInv.envOps {R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covered 
           simp [extTa, hbb] at hta
           exact hc b blk a h hal hadd hta i hi
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc'⟩
-      · exact Or.inl (.alloc hn hblk₀ hva h)
-      · refine Or.inr ⟨ta', m', .alloc hn hblk₀ hva haw, hI', ?_, hc'⟩
+      · exact Or.inl (.alloc hn hnA hblk₀ hva h)
+      · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva haw, hI', ?_, hc'⟩
         exact (hext₀.trans (memExt_update (x := (newBlock m n 1 (.object true) .envHeap).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))).trans hle
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0
       · exact Or.inl hn
-      · refine Or.inr fun blk h hva => hok ⟨by omega, ?_⟩
-        rw [hblk₀] at h; cases h; exact hva
+      · by_cases hnA : ∀ i, i < n → ¬ A (x + i)
+        · refine Or.inr (Or.inr fun blk h hva => hok ⟨by omega, hnA, ?_⟩)
+          rw [hblk₀] at h; cases h; exact hva
+        · refine Or.inr (Or.inl (Classical.byContradiction fun hno => hnA fun i hi hAi => hno ⟨i, hi, hAi⟩))
   | @free f₀ f₁ x ops _ ih =>
     by_cases hex : ∃ b blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some x
     · obtain ⟨b, blk, hb, hal, hown, hadd⟩ := hex

@@ -44,11 +44,10 @@ namespace VerifiedCC.Bridge
 
 open C IR Flat IR.Cfg Sem
 
-/-- **The memory bridge**, given the open semantic gap. -/
-theorem correct {gs : List Cfg.Unit} {E : EnvSpec} (hgap : ∀ FL, EnvAllocOwnedBad gs FL) :
-    Correct gs E :=
-  correct_of_stepSim fun FL _ hwf hok hs hfresh =>
-    stepSim_of_cases (waitSim hwf hok hs (hgap FL) LiveOwner.liveNotEnv) (slotSim hwf hok hfresh) opSim
+/-- **The memory bridge.** -/
+theorem correct {gs : List Cfg.Unit} {E : EnvSpec} : Correct gs E :=
+  correct_of_stepSim fun _ _ hwf hA hok hs hfresh =>
+    stepSim_of_cases (waitSim hwf hok hs hA LiveOwner.liveNotEnv) (slotSim hwf hok hfresh) opSim
       (callSim hwf hok) (TermStep.termSim hok (RetTyped.retDstTyped hok))
 
 end VerifiedCC.Bridge

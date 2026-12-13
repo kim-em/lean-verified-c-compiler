@@ -15,8 +15,9 @@ operations (`wResp`: the source makes the same ones, or breaks its
 contract), then a return into the pending external call, a call into the
 units, or termination.
 
-Besides the gap of `Bridge/Inv.lean` (`EnvAllocOwnedBad`), the proof
-takes three facts as premises
+Besides `Bridge.Correct`'s premise on the image's area
+(`ImageAreaOK`, `Bridge/Inv.lean`), the proof takes three facts as
+premises
 (`WaitStep.LiveNotEnv`, a fact of the block semantics that `Inv` does
 not record, proved in `Bridge/LiveOwner.lean`; `WaitStep.HaltedMapped`
 and `WaitStep.CallInUnknownChecked`, which hold, proved here).
@@ -322,14 +323,14 @@ theorem scribble_stack {H : Heap} {sp : Nat} {f f' : FMem}
 /-- **The environment's operations at a wait state**: the source breaks
 its contract, or makes the same operations, keeping the wait state's
 relations. -/
-theorem wResp (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame}
+theorem wResp (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame}
     {m : Mem} {H : Heap} {ops : List EnvOp} {f' : FMem} (hI : MemInv ta m f) (hs : SymRel gs FL ta m)
     (hst : StackRel FL ta m stk fstk) (hfi : FrameInv gs FL ta m (stackReserved fstk))
     (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hown : StackOwn FL ta m (stkLive stk))
     (hfn : FunInv (genvOf gs) gs FL ta m) (hH : HeapInv gs FL ta m H)
     (hlu : ∀ b ∈ stkLive stk, ∀ blk, m.blocks b = some blk → blk.owner ≠ .envHeap)
     (hR : EnvResp gs FL fstk sp f H ops f') :
-    m.EnvBadOps ops ∨ ∃ ta' m', m.EnvOps ops m' ∧ MemInv ta' m' f' ∧ SymRel gs FL ta' m' ∧
+    m.EnvBadOps E.imageArea ops ∨ ∃ ta' m', m.EnvOps E.imageArea ops m' ∧ MemInv ta' m' f' ∧ SymRel gs FL ta' m' ∧
       StackRel FL ta' m' stk fstk ∧ FrameInv gs FL ta' m' (stackReserved fstk) ∧
       StackOwn FL ta' m' (stkLive stk) ∧ FunInv (genvOf gs) gs FL ta' m' ∧ MemExt ta ta' m m' ∧ Persist m m' ∧
       HeapInv gs FL ta' m' (heapAfter H ops) ∧
@@ -340,7 +341,7 @@ theorem wResp (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk :
   · exact .inl hb
   · have hst' := stackRel_env he hp hst hlu
     have hown' := stackOwn_env hwf hown hI' he hp hn
-    have hH₂ := hH' gs FL H hgap hH
+    have hH₂ := hH' gs FL H (fun y h => hA y (.inr h)) hH
     refine .inr ⟨ta', m', hops', memInv_scribble hI' hst' hg hown' hH₂ hm₂, hs.ext he, hst',
       ⟨avoids_env hfi.reserved (fun x h => stackReserved_owned hg.2 h) he hp hn,
         avoids_env hfi.readOnly (fun x h => readOnly_owned h) he hp hn, hc'⟩,
@@ -646,25 +647,26 @@ end Bind
 
 /-! ### Operations the flat machine rejects -/
 
-theorem badOps_head {m : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvBadOps [op]) : m.EnvBadOps (op :: ops) := by
+theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvBadOps A [op]) :
+    m.EnvBadOps A (op :: ops) := by
   cases h with
   | readBad h => exact .readBad h
   | read _ h => cases h
   | writeBad h => exact .writeBad h
   | write _ _ h => cases h
   | allocBad h => exact .allocBad h
-  | alloc _ _ _ h => cases h
+  | alloc _ _ _ _ h => cases h
   | freeBad h => exact .freeBad h
   | free _ _ _ _ h => cases h
   | output h => cases h
   | input h => cases h
 
-theorem badOps_step {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps [op] m₁) (hb : m₁.EnvBadOps ops) :
-    m.EnvBadOps (op :: ops) := by
+theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps A [op] m₁)
+    (hb : m₁.EnvBadOps A ops) : m.EnvBadOps A (op :: ops) := by
   cases h with
   | read hok h => cases h; exact .read hok hb
   | write he hw h => cases h; exact .write he hw hb
-  | alloc hn hblk hva h => cases h; exact .alloc hn hblk hva hb
+  | alloc hn hnA hblk hva h => cases h; exact .alloc hn hnA hblk hva hb
   | free hb' hal hown hadd h => cases h; exact .free hb' hal hown hadd hb
   | output h => cases h; exact .output hb
   | input h => cases h; exact .input hb
@@ -672,15 +674,13 @@ theorem badOps_step {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps
 /-- **Rejected operations**: an operation sequence the flat environment
 may not make is a contract violation of the source, given that no live
 object meets a reserved byte and no writable one a read-only byte, and
-that the source rejects allocations over `O`. -/
-theorem wEnvBadOps {R W : Nat → Bool} {O : Nat → Prop}
-    (hgap : ∀ (m : Mem) (a n : Nat), (∃ i, i < n ∧ O (a + i)) →
-      ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-        ¬ Mem.ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a)
+that the source's image area `A` covers `O`. -/
+theorem wEnvBadOps {R W : Nat → Bool} {A O : Nat → Prop}
+    (hA : ∀ x, O x → A x)
     (hRO : ∀ x, R x = true → O x) (hWO : ∀ x, W x = true → O x) {f : FMem} {ops : List EnvOp}
     (hops : Flat.EnvBadOps (fun x => R x = true) O (fun x => W x = true) f ops) :
     ∀ {ta : TA} {m : Mem}, MemInv ta m f → Covered ta m O → Avoids ta m R (fun _ => true) →
-      Avoids ta m W kindWritable → m.EnvBadOps ops := by
+      Avoids ta m W kindWritable → m.EnvBadOps A ops := by
   induction hops with
   | @readBad f₀ a v ops h =>
     intro ta m hI _ hR _
@@ -718,7 +718,8 @@ theorem wEnvBadOps {R W : Nat → Bool} {O : Nat → Prop}
     · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
   | @allocBad f₀ a n ops h =>
     intro ta m _ _ _ _
-    exact .allocBad (.inr (hgap m a n h))
+    obtain ⟨i, hi, h⟩ := h
+    exact .allocBad (.inr (.inl ⟨i, hi, hA _ h⟩))
   | @alloc f₀ a n ops h1 _ ih =>
     intro ta m hI hc hR hW
     rcases wEnvOps hI hc (Flat.EnvOps.alloc (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 .nil)
@@ -740,14 +741,14 @@ theorem wEnvBadOps {R W : Nat → Bool} {O : Nat → Prop}
 
 /-- A flat response the environment may not make is a source contract
 violation. -/
-theorem respBad (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat}
+theorem respBad (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat}
     {stk : List Cfg.Frame} {m : Mem} {H : Heap} {ops : List EnvOp} (hI : MemInv ta m f)
     (hst : StackRel FL ta m stk fstk)
     (hfi : FrameInv gs FL ta m (stackReserved fstk)) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
     (hown : StackOwn FL ta m (stkLive stk)) (hH : HeapInv gs FL ta m H) (hR : EnvRespBad gs FL fstk sp f H ops) :
-    m.EnvBadOps ops := by
+    m.EnvBadOps E.imageArea ops := by
   obtain ⟨mh, hm, hops⟩ := hR
-  exact wEnvBadOps (fun m a n ⟨i, hi, h⟩ => hgap m a n ⟨i, hi, .inl h⟩) (fun x h => stackReserved_owned hg.2 h) (fun x h => readOnly_owned h) hops
+  exact wEnvBadOps (fun x h => hA x (.inl h)) (fun x h => stackReserved_owned hg.2 h) (fun x h => readOnly_owned h) hops
     (memInv_scribble hI hst hg hown hH hm) hfi.covered hfi.reserved hfi.readOnly
 
 /-! ### Functions, frames and steps -/
@@ -949,29 +950,29 @@ section Cases
 
 /-- The environment's operations at a wait state satisfying the
 invariant. -/
-theorem resp_of_inv (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem}
+theorem resp_of_inv (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem}
     {H : Heap} {ops : List EnvOp} {f' : FMem} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log) (hR : EnvResp gs FL fstk sp f H ops f') :
-    m.EnvBadOps ops ∨ ∃ ta' m', m.EnvOps ops m' ∧ MemInv ta' m' f' ∧ SymRel gs FL ta' m' ∧
+    m.EnvBadOps E.imageArea ops ∨ ∃ ta' m', m.EnvOps E.imageArea ops m' ∧ MemInv ta' m' f' ∧ SymRel gs FL ta' m' ∧
       StackRel FL ta' m' stk fstk ∧ FrameInv gs FL ta' m' (stackReserved fstk) ∧
       StackOwn FL ta' m' (stkLive stk) ∧ FunInv (genvOf gs) gs FL ta' m' ∧ MemExt ta ta' m m' ∧ Persist m m' ∧
       StackMapped FL f' ∧ HeapInv gs FL ta' m' (heapAfter H ops) := by
   obtain ⟨hmi, hsym, hsr, hfi⟩ := hI.rel
   obtain ⟨tr, hr⟩ := hI.reach
-  rcases wResp hwf hgap hmi hsym hsr hfi hI.geo hI.own hI.fn hI.heap (hlu tr _ _ hr) hR with
+  rcases wResp hwf hA hmi hsym hsr hfi hI.geo hI.own hI.fn hI.heap (hlu tr _ _ hr) hR with
     hb | ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, hH, h10⟩
   · exact .inl hb
   · refine .inr ⟨ta', m', h1, h2, h3, h4, h5, h6, h7, h8, h9, fun x hx1 hx2 => ?_, hH⟩
     rw [h10 x hx1 hx2]; exact hI.mapped x hx1 hx2
 
 /-- Termination. -/
-theorem exit_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) (hhalt : HaltedMapped FL) {ta : TA} {fstk : List FFrame} {f : FMem}
+theorem exit_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hhalt : HaltedMapped FL) {ta : TA} {fstk : List FFrame} {f : FMem}
     {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {ev : Event} {ops : List EnvOp} {f' : FMem}
     {H : Heap} {log : List Event} (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log)
     (hev : (∃ s, ev = .exit s ops) ∨ ev = .abort ops)
     (hR : EnvResp gs FL fstk sp f H ops f') (hv : ¬ EnvViolation gs E log stk m ev) :
     StepGoal gs E FL m₀ (.wait stk m) log (some ev) .halted := by
-  rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta', m', hops, -⟩
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
   · exfalso; apply hv
     rcases hev with ⟨s, rfl⟩ | rfl
     · exact .inl hb
@@ -1009,14 +1010,14 @@ theorem idle_case {ta : TA} {fa : FAct} {dst : Option ATemp} {ret : Option Sty}
 
 /-- A flat contract violation is a source one. -/
 theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsUnique gs)
-    (hgap : EnvAllocOwnedBad gs FL) {ta : TA} {fstk : List FFrame} {f : FMem}
+    (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List FFrame} {f : FMem}
     {sp : Nat} {H : Heap} {stk : List Cfg.Frame} {m : Mem} {ev : Event}
     {log : List Event}
     (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log) (hw : EnvWrong gs FL fstk f sp H ev) :
     EnvViolation gs E log stk m ev := by
   obtain ⟨hmi, -, hsr, hfi⟩ := hI.rel
-  have bad : ∀ ops, EnvRespBad gs FL fstk sp f H ops → m.EnvBadOps ops :=
-    fun ops h => respBad hgap hmi hsr hfi hI.geo hI.own hI.heap h
+  have bad : ∀ ops, EnvRespBad gs FL fstk sp f H ops → m.EnvBadOps E.imageArea ops :=
+    fun ops h => respBad hA hmi hsr hfi hI.geo hI.own hI.heap h
   cases ev with
   | extRet r ops =>
     obtain ⟨fa, dst, ret, fname, rest, term, fstk', rfl, h⟩ := hw
@@ -1024,7 +1025,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
     | pending ha hs =>
     rcases h with h | ⟨f', hR, hret⟩
     · exact .inl (bad _ h)
-    · rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta', m', hops, -⟩
+    · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
       · exact .inl hb
       · refine .inr ⟨m', hops, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, fun ⟨m₂, v, h⟩ => ?_⟩)⟩
         have := ofAbiRet_some h; rw [hret] at this; cases this
@@ -1033,10 +1034,10 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
     rcases h with h | h | ⟨u, fn, f', hf, hR, hargs⟩
     · exact .inl (bad _ h)
     · obtain ⟨f', hR, h⟩ := h
-      rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta', m', hops, -⟩
+      rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
       · exact .inl hb
       · exact .inr ⟨m', hops, .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hmi hI.fn hct h)⟩
-    · rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta', m', hops, -⟩
+    · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
       · exact .inl hb
       · by_cases hex : ∃ u' fn', CallInTarget gs m fname u' fn'
         · obtain ⟨u', fn', hct⟩ := hex
@@ -1062,7 +1063,7 @@ theorem setDst_eq (a : Cfg.Act) (dst : Option ATemp) (v : Val) :
   cases dst <;> rfl
 
 /-- The innermost external call returns. -/
-theorem extRet_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fa : FAct} {dst : Option ATemp}
+theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {ret : Option Sty} {fname : String} {rest : List Inst} {term : Term} {fstk : List FFrame} {f : FMem}
     {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {r : Option AbiVal} {ops : List EnvOp} {f' : FMem}
     {res : Option FVal} {temps : FTemps} {H : Heap} {log : List Event}
@@ -1072,7 +1073,7 @@ theorem extRet_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : Live
     (hv : ¬ EnvViolation gs E log stk m (.extRet r ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.extRet r ops))
       (.run { fa with temps, heap := heapAfter H ops } rest term fstk f') := by
-  rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl hb) hv
   cases hsr₁ with
   | pending ha₁ hs₁ =>
@@ -1125,13 +1126,13 @@ theorem extRet_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : Live
   · exact hH₁.blocks hb₂
 
 /-- The environment calls in with too little stack. -/
-theorem callInFault_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) {ta : TA}
+theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) {ta : TA}
     {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : Nat}
     {args : List AbiVal} {ops : List EnvOp} {f₁ : FMem} {H : Heap} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log) (hR : EnvResp gs FL fstk sp f H ops f₁)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops)) .fault := by
-  rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta₁, m₁, hops, -⟩
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, -⟩
   · exact absurd (.inl hb) hv
   have hc : ContractOK E log stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inl hc⟩)
@@ -1160,7 +1161,7 @@ theorem envTop_reserved {fstk : List FFrame} {sp : Nat} (hni : NotInternal fstk)
   | .pending .. :: _, _, hg, _, hr => exact Nat.le_trans (frameBase_mono hg.1) hr.1
 
 /-- **The environment calls a function of the units.** -/
-theorem callIn_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs)
+theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs)
     (hn : FuncSymsUnique gs)
     {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : Nat}
     {args : List AbiVal} {ops : List EnvOp} {u : Nat} {fn : Func} {f₁ : FMem} {vs : List FVal} {sp' : Nat}
@@ -1173,7 +1174,7 @@ theorem callIn_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : Live
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops))
       (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ blk.body blk.term fstk f') := by
-  rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl hb) hv
   have hc : ContractOK E log stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inl hc⟩)
@@ -1322,7 +1323,7 @@ theorem callIn_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : Live
 
 /-- The environment's operations during a pending external call
 (`Step.envStep`). -/
-theorem envStep_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) {ta : TA}
+theorem envStep_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) {ta : TA}
     {fa : FAct} {dst : Option ATemp} {ret : Option Sty} {fname : String} {rest : List Inst} {term : Term}
     {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {ops : List EnvOp} {f' : FMem}
     {H : Heap} {log : List Event}
@@ -1331,7 +1332,7 @@ theorem envStep_case (hwf : FL.WF gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : Liv
     (hv : ¬ EnvViolation gs E log stk m (.envStep ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.envStep ops))
       (.wait (.pending fa dst ret fname rest term :: fstk) f' sp (heapAfter H ops)) := by
-  rcases resp_of_inv hwf hgap hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl hb) hv
   cases hsr₁ with
   | pending ha₁ hs₁ =>
@@ -1361,7 +1362,7 @@ open WaitStep in
 (proved in `Bridge/LiveOwner.lean`) and the two gaps of
 `Bridge/Inv.lean`. -/
 theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem} (hwf : FL.WF gs)
-    (hok : ProgOk gs) (hn : FuncSymsUnique gs) (hgap : EnvAllocOwnedBad gs FL) (hlu : LiveNotEnv gs E m₀) :
+    (hok : ProgOk gs) (hn : FuncSymsUnique gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) :
     WaitSim gs E FL m₀ := by
   intro ta fstk f sp H s log l t' hI hst
   obtain ⟨stk, m, rfl⟩ : ∃ stk m, s = .wait stk m := by
@@ -1372,14 +1373,14 @@ theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem
     exact ⟨_, .refl _, .inr trivial⟩
   have hv' : ∀ ev, ¬ (l = some ev ∧ EnvViolation gs E log stk m ev) := fun ev h => hv ⟨ev, h⟩
   cases hst with
-  | extRet hR hres hset => exact extRet_case hwf hgap hlu hI hR hres hset fun h => hv' _ ⟨rfl, h⟩
+  | extRet hR hres hset => exact extRet_case hwf hA hlu hI hR hres hset fun h => hv' _ ⟨rfl, h⟩
   | callIn hni hfind hR hargs hsp hfr hlo hbp hblk =>
-    exact callIn_case hwf hgap hlu hok hn hI hni hfind hR hargs hsp hfr hlo hbp hblk fun h => hv' _ ⟨rfl, h⟩
-  | callInFault _ _ hR _ _ _ _ => exact callInFault_case hwf hgap hlu hok hI hR fun h => hv' _ ⟨rfl, h⟩
-  | exit hR => exact exit_case hwf hgap hlu haltedMapped hI (.inl ⟨_, rfl⟩) hR fun h => hv' _ ⟨rfl, h⟩
-  | abort hR => exact exit_case hwf hgap hlu haltedMapped hI (.inr rfl) hR fun h => hv' _ ⟨rfl, h⟩
+    exact callIn_case hwf hA hlu hok hn hI hni hfind hR hargs hsp hfr hlo hbp hblk fun h => hv' _ ⟨rfl, h⟩
+  | callInFault _ _ hR _ _ _ _ => exact callInFault_case hwf hA hlu hok hI hR fun h => hv' _ ⟨rfl, h⟩
+  | exit hR => exact exit_case hwf hA hlu haltedMapped hI (.inl ⟨_, rfl⟩) hR fun h => hv' _ ⟨rfl, h⟩
+  | abort hR => exact exit_case hwf hA hlu haltedMapped hI (.inr rfl) hR fun h => hv' _ ⟨rfl, h⟩
   | envIdle => exact idle_case hI
-  | envStep hR => exact envStep_case hwf hgap hlu hI hR fun h => hv' _ ⟨rfl, h⟩
-  | envWrong hw => exact absurd ⟨rfl, wrong_case hwf hlu hn hgap hI hw⟩ (hv' _)
+  | envStep hR => exact envStep_case hwf hA hlu hI hR fun h => hv' _ ⟨rfl, h⟩
+  | envWrong hw => exact absurd ⟨rfl, wrong_case hwf hlu hn hA hI hw⟩ (hv' _)
 
 end VerifiedCC.Bridge
