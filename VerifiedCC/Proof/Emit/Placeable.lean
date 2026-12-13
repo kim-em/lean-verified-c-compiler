@@ -35,7 +35,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Emit.Placeable
 
-open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
+open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
 
 set_option maxRecDepth 10000
 
@@ -465,5 +465,48 @@ theorem enc_term (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (n : Nat) 
     split
     · exact enc_ldV _ _ (by decide) _
     · exact Enc.nil
+
+/-! ### Functions -/
+
+theorem saves_ne (f : Mx.Func) (a : Assignment) : ∀ p ∈ (Frame.ofFunc f a).saves, p.1 ≠ .rsp := by
+  intro p hp
+  have : p.1 ∈ usedSaved f a := by
+    simp only [Frame.ofFunc] at hp
+    obtain ⟨⟨r, i⟩, hm, rfl⟩ := List.mem_map.1 hp
+    show r ∈ _
+    exact List.fst_mem_of_mem_zipIdx hm
+  have : p.1 ∈ allocatable := (List.mem_filter.1 this).1
+  simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at this
+  rcases this with h | h | h | h | h | h <;> rw [h] <;> decide
+
+theorem enc_blocks (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (o : Opts) (fi : Nat) :
+    ∀ (bl : List (IR.Label × Mx.Block)) (acc : Code × Code × Nat), Enc acc.1 → Enc acc.2.1 →
+      Enc (bl.foldl (fun (acc : Code × Code × Nat) (l, b) =>
+        let (bs, ts, n) := acc
+        let (tc, tt) := c.term n b.term
+        (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) acc).1 ∧
+      Enc (bl.foldl (fun (acc : Code × Code × Nat) (l, b) =>
+        let (bs, ts, n) := acc
+        let (tc, tt) := c.term n b.term
+        (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) acc).2.1
+  | [], _, h1, h2 => ⟨h1, h2⟩
+  | (l, b) :: bl, ⟨bs, ts, n⟩, h1, h2 => by
+    rw [List.foldl_cons]
+    have ht := enc_term c hs n b.term
+    exact enc_blocks c hs o fi bl _
+      (((h1.append (Enc.one (Enc.label _))).append (Enc.flatMap fun i _ => enc_instr c i)).append ht.1)
+      (h2.append ht.2)
+
+/-- The context `emitFunc` emits a function in. -/
+def fnCtx (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  { fr := Frame.ofFunc f a, a := a, o := o, fi := fi,
+    params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+
+theorem enc_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Enc (emitFunc o fi f a) := by
+  unfold emitFunc
+  have hs := saves_ne f a
+  have hb := enc_blocks (fnCtx o fi f a) hs o fi f.blocks ([], [], 0) Enc.nil Enc.nil
+  exact (((((Enc.one (Enc.label _)).append (enc_prologue _ _)).append (enc_jumpTo _)).append hb.1).append
+    hb.2).append (Enc.one (Enc.label _))
 
 end VerifiedCC.Proof.Emit.Placeable
