@@ -244,6 +244,107 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
     | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho hpa⟩
     | _ => simp_all
 
+/-! ### A head matches its own code -/
+
+theorem CondHead.toMR {k n c r n'} (h : CondHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+  cases h with
+  | logAnd ha hc hy hs => simpa using MR.logAnd ha hc hy hs
+  | logAndReady hr hn hy hs => exact .logAndReady hr hn hy hs
+  | logOr ha hc hy hs => simpa using MR.logOr ha hc hy hs
+  | logOrReady hr hn hy hs => exact .logOrReady hr hn hy hs
+  | condVoid hv hk hc hx hy => simpa using MR.condVoid hv hk hc hx hy
+  | condVoidReady hv hr hn hx hy => exact .condVoidReady hv hr hn hx hy
+  | condVal hv hk hc hs hx hy => simpa using MR.condVal hv hk hc hs hx hy
+  | condValReady hv hr hn hs hx hy => exact .condValReady hv hr hn hs hx hy
+
+theorem PtrConvHead.toMR {k n c r n'} (h : PtrConvHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+  cases h with
+  | conv ha hb hx hvi => simpa using MR.ptrAdd ha hb (.inl rfl) hx hvi
+  | neg hv h₀ hr hsub ho hf hn hw hxr => exact .ptrAddTail hv h₀ hr (.neg hsub ho hf) hn hw hxr
+
+/-- **A head matches its own code.** -/
+theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+  cases h with
+  | cond h => exact h.toMR
+  | ptrConv h => exact h.toMR
+  | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
+  | load hl hs hal => simpa using MR.load hl hs hal
+  | ptrToInt h hs => simpa using MR.ptrToInt h hs
+  | intToPtr h => simpa using MR.intToPtr h
+  | convInt hck h hs => simpa using MR.convInt hck h hs
+  | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MR.unary h hk
+  | logNot h hc => simpa using MR.logNot h hc
+  | logNotReady hr hn => exact .logNotReady hr hn
+  | arith ha hb hk har => simpa using MR.arith ha hb (.inl rfl) hk har
+  | cmpPtr ha hb => simpa using MR.cmpPtr ha hb (.inl rfl)
+  | cmpInt hck ha hb => simpa using MR.cmpInt hck ha hb (.inl rfl)
+  | ptrAddLast hv h₀ hr ho hn hw hxr => exact .ptrAddTail hv h₀ hr (.last ho) hn hw hxr
+  | ptrDiff ha hb hs => simpa using MR.ptrDiff ha hb (.inl rfl) hs
+  | logRight hnd hn hb hsb => simpa using MR.logRight hnd hn hb hsb
+  | condValRight hv hn h₅ h₃ hb => simpa using MR.condValRight hv hn h₅ h₃ hb
+  | assign hl hs hr hal => simpa using MR.assign hl hs hr (.inl rfl) hal
+  | compound hl hr hs₁ hs₂ hal hk har => simpa [compSets] using MR.compound hl hr (.inl rfl) hs₁ hs₂ hal hk har
+  | ptrCompound hl hr hal hx => simpa using MR.ptrCompound hl hr (.inl rfl) hal hx
+  | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MR.incDec hl hs₁ hs₂ hal hk
+  | ptrIncDec hl hal => simpa using MR.ptrIncDec hl hal
+  | call hcal hargs hsig hres hvo =>
+    rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
+    · simpa using MR.callVoid hcal hargs (.inl rfl) hsig hret hvo
+    · simpa using MR.callVal hcal hargs (.inl rfl) hsig hret hvo
+
+/-! ### Every head but a combined redex -/
+
+/-- The combined redexes (`compoundAssign`, `incDec` and their pointer
+forms): their load leads to the mid-stage `MidM` (lane A21). -/
+def CombinedHead : C.RExpr → Prop
+  | .op (.compoundAssign ..) _ _ | .op (.ptrCompoundAssign ..) _ _ | .op (.incDec ..) _ _
+  | .op (.ptrIncDec ..) _ _ => True
+  | _ => False
+
+/-- **Every head other than a combined redex has `HeadOK`.** -/
+theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k) (ht : TR Y k)
+    (ho : Own X G ρ m k n (s :: rest) r n') (hnc : ¬ CombinedHead k) : HeadOK L a X G ρ m k n s rest r n' := by
+  have hA := henv.atom
+  have hT : X.T = L.target := hA.T.trans henv.T.symm
+  generalize hc : s :: rest = code at ho
+  cases ho with
+  | cond h => subst hc; exact head_steps hP.cond henv hg ht h
+  | ptrConv h => subst hc; exact head_steps hP.ptrConv henv hg ht h
+  | valSet hv hty hx hx' =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
+  | load hl hs hal =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T hg ht hl hs hal
+  | ptrToInt h hs =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
+  | intToPtr => exact (tr_intToPtr hA ht).elim
+  | convInt hck h hs =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_convInt hA hT hck hg ht h hs
+  | @unary op _ _ _ _ _ _ _ _ _ h hk =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
+    cases op <;> exact head_unary hA hP hg ht h hk
+  | logNot h hcr => exact head_logNot hA hg ht h hcr hc
+  | logNotReady hr hn =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logNotReady hr hn
+  | arith ha hb hk har =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_arith hA hg ht ha hb hk har
+  | cmpPtr ha hb =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_cmpPtr hA hP hg ht ha hb
+  | cmpInt hck ha hb =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_cmpInt hA hP hck hg ht ha hb
+  | ptrAddLast hv h₀ _ ho hn _ hxr =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrAddLast hv h₀ ho hn hxr
+  | ptrDiff ha hb hs =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrDiff hA hT hg ht ha hb hs
+  | logRight hnd hn hb hsb =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logRight hA hg ht hnd hn hb hsb
+  | condValRight _ hn h₅ h₃ hb =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hg ht hn h₅ h₃ hb
+  | assign hl hs hr hal =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T hg ht hl hs hr hal
+  | compound | ptrCompound | incDec | ptrIncDec => exact (hnc trivial).elim
+  | call =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call
+
 end
 
 end VerifiedCC.Proof.Lower
