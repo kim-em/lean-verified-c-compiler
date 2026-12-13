@@ -216,3 +216,4 @@ import VerifiedCC.Bridge.RetTyped
 import VerifiedCC.Bridge.StepWait
 import VerifiedCC.Bridge.Main
 import VerifiedCC.Bridge.LiveOwner
+import VerifiedCC.Proof.Common.CompatSig

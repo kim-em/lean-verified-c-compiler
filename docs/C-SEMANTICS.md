@@ -583,7 +583,14 @@ A call node whose operands are all evaluated is either:
   parameters (`ExtTypeOK`, 6.5.2.2p6, p9). Compatibility is not
   transitive, so the call is not checked against the declarations:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
-  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`). Without
+  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
+  Since every declaration is checked against `t` with or without a
+  contract, a call whose lowered signature differs from a prototyped
+  declaration's (an indirect call through a pointer type of other
+  widths, say) is undefined (`Step.callUB`): compatible prototyped types
+  lower to one signature (`Proof.Common.sigOf?_compat`), which the
+  intermediate languages check as `Lc.ExtSigOK`
+  (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without
   a contract type, the first call is defined if some definition type
   would make it so, which is more defined than C, and so only restricts
   the compiler; the definition it found (type and old-style status) is

@@ -2649,6 +2649,23 @@ MUTATIONS += [
          test=(OPEN_TESTS, "alloc_not_readOnly")),
 ]
 
+# --- Milestone 3, lane E6: an external call agrees with the declarations
+#     (Lc.ExtSigOK, untrusted IR semantics; C has it through ExtDefOK) ---
+MUTATIONS += [
+    dict(id="lc-e6-ext-sig",
+         what="Lc CallStep.external: the call's signature need not be the declarations'",
+         file=LC_SEM,
+         hunks=[("CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →",
+                 "CalleeBlock m v b (.function none sym) → True →")],
+         test=(LC_TESTS, "lc_ext_sig_mismatch")),
+    dict(id="cfg-e6-ext-sig",
+         what="Cfg CallStep.external: the call's signature need not be the declarations'",
+         file=CFG_SEM,
+         hunks=[("      Lc.ExtSigOK (gs.map (·.decls)) sym sig → (E.contract sym).pre log vs m.envView →",
+                 "      True → (E.contract sym).pre log vs m.envView →")],
+         test=(CFG_TESTS, "ext_sig_mismatch")),
+]
+
 def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
