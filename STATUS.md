@@ -22,7 +22,30 @@ not.
 Milestone 4 (language slices) has started: *all the integer types* (lane
 A, below) is in the intake but for `_Bool`.
 
+Milestone 5 (the driver for real builds) has started: the Autoconf,
+CMake and Meson toy projects configure, build and pass their tests with
+`CC=lean-cc` (lane D, below); the pinned real projects fail cleanly,
+waiting for the language slices.
+
 ## Available
+
+- *(milestone 5, real builds)* `tests/build-systems/run.sh`: an
+  Autoconf/Automake, a CMake and a Meson project (two translation units
+  in a static library, two configure-time link probes, `make check`,
+  `ctest`, `meson test`) configure, build and pass their tests with
+  `CC=lean-cc`, with gcc's configuration headers and dependency files,
+  every object lean-cc's, and both programs of each passing the
+  linked-image check (`--check-image`). Two tool defaults wait for later
+  milestones and are worked around, after checking that the default
+  fails as an expected rejection: Autoconf's cross-compilation check
+  (`FILE *`, the structs slice: configured as a cross build) and Meson's
+  `-fPIC` for static libraries and `-g` (milestones 6 and 11:
+  `-Db_staticpic=false -Ddebug=false`). The pinned real projects (expat,
+  Autoconf; zlib, CMake; inih, Meson; tests/MANIFEST) build with gcc and
+  fail cleanly with lean-cc, with the reasons summarised
+  (docs/TESTING.md, *Build systems*). Driver: `-pthread` with C input is
+  GCC's `-D_REENTRANT` (before the command line's `-D`/`-U`), no longer
+  refused.
 
 - *(milestone 4, integer types)* The intake (`Slice1`, `Typed1`) accepts
   every integer type but `_Bool`, `__int128` and `unsigned __int128`:

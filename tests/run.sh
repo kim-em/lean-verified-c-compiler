@@ -504,6 +504,16 @@ for t in flags tooltables probes; do
     fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
 done
 
+# --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
+#     the Autoconf, CMake and Meson toy projects, configured, built and
+#     tested, and the pinned real projects when their cache is present.
+"$root/tests/build-systems/run.sh" "$cc" "$out/build-systems" > "$out/build-systems.log" 2>&1; trc=$?
+grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems: /"
+passes=$((passes + $(grep -c '^PASS ' "$out/build-systems.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems.log")))
+if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems.log"; then
+  fail "tests/build-systems/run.sh exited $trc: $(tail -3 "$out/build-systems.log")"; fi
+
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names.

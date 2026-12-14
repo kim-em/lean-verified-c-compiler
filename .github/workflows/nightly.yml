@@ -31,6 +31,13 @@ jobs:
           bash elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
+      # The build tools and the pinned real projects of
+      # tests/build-systems/run.sh (tests/MANIFEST, kind tool), which
+      # tests/run.sh builds with CC=lean-cc when their cache is present.
+      - name: Install Autoconf, Automake, CMake and Meson
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build
+      - name: Fetch the pinned build-system projects
+        run: bench/fetch.sh expat zlib inih
       - run: tests/run.sh
       - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh && scripts/statement-deps.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)

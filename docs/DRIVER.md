@@ -604,3 +604,9 @@ compiler detection, and each is tested:
   with gcc as a control. In both cases every option lean-cc refused
   during detection must be one gcc refuses too. CI installs the three
   tools.
+- `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
+  `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
+  toy project configured, built and tested, with gcc's configuration
+  header, dependency files and test results, and their programs checked
+  with `--check-image`; and the pinned expat, zlib and inih, which must
+  build or fail cleanly (docs/TESTING.md, *Build systems*).

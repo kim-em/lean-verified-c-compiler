@@ -839,3 +839,72 @@ produce. Each gets a `kind: tool` record in `tests/MANIFEST`, with:
 
 They plug into `difftest.py` as further generators, through the same
 `classify` path.
+
+## Build systems (PLAN.md, *Testing* item 3; milestone 5)
+
+`tests/build-systems/run.sh LEAN-CC OUTDIR`, run by `tests/run.sh`,
+builds real projects with `CC=lean-cc` (its header comment lists every
+check).
+
+**The toy projects** (original work, Apache-2.0), one per build system:
+`tests/build-systems/autoconf` (Autoconf and Automake), `cmake` and
+`meson`, sharing the C sources of `tests/build-systems/common`. Each has
+two translation units in a static library (`arith.c`, `seq.c`), a
+demonstration program and a test program, two configure-time link probes
+(`putchar`, which must link, and `mini_no_such_function`, which must not;
+both programs are in the slice), and its own test runner (`make check`,
+`ctest`, `meson test`). Each is built with gcc (the control) and with
+lean-cc. With lean-cc it must configure with the configuration header
+gcc's gets, build with every object lean-cc's (listed), pass its tests,
+keep the dependency information gcc's gives (Automake's `.deps`, Ninja's
+deps log) and rebuild after a header changes, and both programs must pass
+the linked-image check (`lean-cc --check-image --c-unit`: a build system
+links in an invocation that compiles no C, which the driver notes but does
+not check itself; the projects are linked with
+`-no-pie -Wl,-z,now -Wl,--emit-relocs` so that the check can read them).
+
+Two tool defaults need what the slice or the backend does not have yet.
+The default is tried first, and must fail as an expected rejection; then
+the documented workaround is used:
+
+| Tool | Default that fails | Why | Workaround | Until |
+|---|---|---|---|---|
+| Autoconf >= 2.70 | "checking whether we are cross compiling" runs a program with `FILE *` | a pointer to a structure is outside the slice | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which skips that one run | the structs slice |
+| Meson | `b_staticpic` compiles static libraries with `-fPIC`; the default `debug` build type passes `-g` | `-fPIC` arrives in milestone 6; the verified backend emits no debug information (milestone 11) | `-Db_staticpic=false -Ddebug=false` | milestones 6 and 11 |
+
+Autoconf 2.69 is skipped (its test program `int main ()` has no
+prototype); CMake identifies lean-cc as an unknown compiler
+(`CMakeCCompilerId.c` is outside the slice), so it passes no
+compiler-specific flags (no `-MD` dependency files, no `-fPIC`) until the
+slice covers that file.
+
+**The pinned real projects** (`tests/MANIFEST`, kind tool): expat 2.6.4
+(Autoconf and Libtool, MIT), zlib 1.3.1 (CMake, Zlib) and inih r58 (Meson,
+BSD-3-Clause), built when `bench/fetch.sh expat zlib inih` has fetched them
+(the nightly `long` job does; CI does not). Each is configured and built
+with gcc as the control, then with lean-cc, whose build must either succeed
+or fail cleanly: every lean-cc error a slice rejection with its reasons, a
+rejection by lean-c-frontend with its diagnostics, or the refusal of a
+named option with its reason. The log summarises the reasons, so it says
+what each project waits for. At milestone 4:
+
+| Project | Where lean-cc stops | Waiting for |
+|---|---|---|
+| expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
+| zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
+| inih | the build: `-fvisibility=hidden` (its `gnu_symbol_visibility`) refused by the verified backend; under `-fsyntax-only`, `ini.c` is outside the slice | hidden visibility in the backend; structs, `for`, `const`, strings, attributes |
+
+There is no fallback to another compiler (PLAN.md, *Goal*: "There is no
+fallback path that would hide a failure"; *Testing* item 7: zero
+fallbacks): a project outside the slice fails.
+
+**Host tools.** The toy projects need Autoconf >= 2.70 with Automake,
+CMake >= 3.16, and Meson with Ninja; each part is skipped when its tool is
+missing. CI's runner (`ubuntu-latest`) installs `autoconf automake cmake
+meson ninja-build` from apt (Autoconf 2.71). On the development host
+(Autoconf 2.69, no Meson or Ninja) they were installed user-locally under
+`/var/tmp/m5-buildtools`, put first on `PATH`: Meson 1.12.1 and Ninja
+1.13.2 in a Python virtual environment (`python3 -m venv`, `pip install
+meson ninja`), and Autoconf 2.72 built from `autoconf-2.72.tar.gz`
+(sha256 `afb181a76e1ee72832f6581c0eddf8df032b83e2e0239ef79ebedc4467d92d6e`,
+from ftp.gnu.org) with `--prefix=/var/tmp/m5-buildtools`.
