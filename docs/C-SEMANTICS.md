@@ -1457,7 +1457,10 @@ header: the frontend drops the warnings of system headers, and user code
 can pass for one (a system macro such as `<stdbool.h>`'s `true` expanded
 into it, a `#line` to a header's name, a line marker written in the
 source), so the driver elaborates the unit again with no system headers
-and refuses an overflow anywhere, `Driver/Overflow.lean`, PR #53); a `%` or `%=` that the elaborated
+and refuses an overflow anywhere; without the leniency the frontend gives
+system headers (under `-std=c17`, `sizeof (void)` in one) that pass may
+stop at an error before an overflow, and then the unit is refused too,
+as depending on that leniency, `Driver/Overflow.lean`, PR #53); a `%` or `%=` that the elaborated
 program does not evaluate at run time: one the frontend folds (in an
 array bound, a static initialiser, an enumerator, a `case` label) could
 hide undefined behaviour, as its fold does not check that the quotient is
@@ -1477,7 +1480,8 @@ a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour; a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no identifier and no `_Bool` outside the
-operand of `sizeof`, which is not evaluated (this also refuses the defined
+operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`;
+this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a function declared

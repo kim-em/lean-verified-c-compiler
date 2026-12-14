@@ -5175,8 +5175,8 @@ MUTATIONS += [
               "flagged as in a system header, so an overflow in user code expanding a system macro, or "
               "after a forged line marker, passes",
          file="Driver/Overflow.lean",
-         hunks=[("  let (tu, _, _) := Syntax.parseTextFull fo.dialect file text\n  (Elab.elaborate fo {} tu)",
-                 "  let (tu, _, sys) := Syntax.parseTextFull fo.dialect file text\n  (Elab.elaborate fo sys tu)")],
+         hunks=[("  let (tu, _, _) := Syntax.parseTextFull fo.dialect file text\n  let ds := (Elab.elaborate fo {} tu).2",
+                 "  let (tu, _, sys) := Syntax.parseTextFull fo.dialect file text\n  let ds := (Elab.elaborate fo sys tu).2")],
          test=(DTESTS, "overflow_anywhere")),
     dict(id="m4b-boolinit-ident",
          what="BoolInit.intInitBad: an identifier in an integer object's static initialiser is accepted, "
@@ -5255,6 +5255,19 @@ MUTATIONS += [
                  "    let ⟨w, s, c⟩ ← condOf v\n    some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne "
                  "(if v.1 = .ptr then constOf w s 1 else c) (constOf _ _ 0))⟩")],
          test=(BOOL_TESTS, "toBool_values")),
+    dict(id="m4b-boolinit-generic",
+         what="BoolInit.intInitBad: an unparenthesised generic selection ends the sizeof operand, so "
+              "`sizeof _Generic(0, int: a)` is refused",
+         file=BINIT,
+         hunks=[("        -- A generic selection: its parenthesised group is skipped next.\n"
+                 "        | .kw .generic => intInitBad ts 0 1\n", "")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-overflow-errors",
+         what="Overflow.overflowIn: an error of the second elaboration (without the system headers' "
+              "leniency) is ignored, so an overflow it never reaches passes",
+         file="Driver/Overflow.lean",
+         hunks=[("    | some d => .incomplete d", "    | some _ => .clean")],
+         test=(DTESTS, "overflow_fail_closed")),
 ]
 
 def module_of(path):

@@ -20,16 +20,40 @@ through as if the header were entered (PR #53, reviews 2 and 3). So the
 driver elaborates the parsed unit a second time with no system headers
 (`overflowIn`) and refuses an overflow anywhere, system headers included.
 None of the slice's glibc headers has one (`tests/run.sh`).
+
+The second pass is not only quieter: under `-std=c17` the elaborator is
+lenient with system headers (a header marked `#pragma GCC system_header`
+may take `sizeof (void)`), and without that leniency it stops at an error
+before it reaches, say, an initialiser that overflows (PR #53, review 4).
+So the check fails closed: an error of the second pass that the first did
+not report makes the check incomplete, and the driver refuses the unit.
 -/
 
 namespace Driver.Overflow
 
 open CFrontend
 
-/-- The first `const.overflow` diagnostic of the preprocessed `text` of
-`file`, elaborated with no file taken for a system header. -/
-def overflowIn (fo : Options) (file text : String) : Option Diagnostic :=
+/-- The outcome of the second elaboration. -/
+inductive Outcome where
+  /-- No overflow, and no error the first pass did not report. -/
+  | clean
+  /-- A constant expression overflows. -/
+  | overflow (d : Diagnostic)
+  /-- An error the first pass did not report: the unit depends on the
+  leniency for system headers, so the check could not be completed. -/
+  | incomplete (d : Diagnostic)
+
+/-- The second elaboration of the preprocessed `text` of `file`, with no
+file taken for a system header, against the diagnostics `first` of the
+first: its first `const.overflow`, else its first error not in `first`. -/
+def overflowIn (fo : Options) (file text : String) (first : Array Diagnostic) : Outcome :=
   let (tu, _, _) := Syntax.parseTextFull fo.dialect file text
-  (Elab.elaborate fo {} tu).2.find? (·.id == "const.overflow")
+  let ds := (Elab.elaborate fo {} tu).2
+  match ds.find? (·.id == "const.overflow") with
+  | some d => .overflow d
+  | none =>
+    match ds.find? (fun d => d.severity == .error && !first.contains d) with
+    | some d => .incomplete d
+    | none => .clean
 
 end Driver.Overflow

@@ -2427,21 +2427,25 @@ scoped on its own.
 | `m4b-typed-tobool` | Frontend/Typed1 | a `toBool` conversion of any type is typed | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
 | `m4b-arith-bool` | Frontend/Typed1 | arithOk: arithmetic typed in `_Bool` | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
 
-PR #53, reviews 1 to 3 (Codex): folded and discarded remainders (no
+PR #53, reviews 1 to 4 (Codex): folded and discarded remainders (no
 system-header exemption, `%=` too), overflowing constant expressions
 anywhere (`Driver/Overflow.lean` elaborates again with no system
-headers, as user code can pass for one), the allowlist of static integer
+headers, as user code can pass for one, and refuses the unit if that
+pass reports an error the first did not), the allowlist of static integer
 initialisers (a pointer's conversion to `_Bool` is folded unchecked; one
-pass over each initialiser, and implicit zero initialisation accepted),
-and the conversion of a null pointer to `_Bool`. The harness fixes of
-the same reviews (`tests/abi/narrow/probe.c`'s `_Bool` inputs without
-undefined shifts, `check_slice1.py`'s pointer casts after an integer cast
-or a control statement's condition) are checked by `tests/abi/quick.sh`
-(the probe under the shift sanitizer) and `tests/difftest/quick.sh`
-(`ptrcast2.c`, `ptrcast3.c`, `ptrcast4.c`); each check fails on the code before its
-fix. `m4b-folded-rem-off` and `m4b-folded-rem-kept` were updated for the
-new text of `foldedRems` and `exprRems`, and `m4b-boolinit-qcomma` and
-`m4b-boolinit-postfix` for the index-based scan of review 3.
+pass over each initialiser, implicit zero initialisation accepted, and
+`sizeof _Generic(...)` skipped), and the conversion of a null pointer to
+`_Bool`. The harness fixes of the same reviews (`tests/abi/narrow/probe.c`'s
+`_Bool` inputs without undefined shifts, `check_slice1.py`'s pointer casts
+after an integer cast or a control statement's condition, and its
+parenthesised function declarators) are checked by `tests/abi/quick.sh`
+(the probe under the shift sanitizer, where clang links it) and
+`tests/difftest/quick.sh` (`ptrcast2.c`, `ptrcast3.c`, `ptrcast4.c`,
+`fdecl.c`); each check fails on the code before its fix.
+`m4b-folded-rem-off` and `m4b-folded-rem-kept` were updated for the new
+text of `foldedRems` and `exprRems`, `m4b-boolinit-qcomma` and
+`m4b-boolinit-postfix` for the index-based scan of review 3, and
+`m4b-overflow-sys` for the fail-closed second pass of review 4.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2459,4 +2463,6 @@ new text of `foldedRems` and `exprRems`, and `m4b-boolinit-qcomma` and
 | `m4b-boolinit-braces` | Driver/BoolInit | boolInitBad: the outer braces are refused (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-eager` | Driver/BoolInit | intInitBad: the ordinary step is computed also where a `sizeof` operand is skipped (exponential) | tests/lean/DriverTests `bool_init_linear` | tests/run.sh `sizeofs.c` (not measured) |
 | `m4b-boolinit-zero` | Driver/BoolInit | boolInitPtrs: an object without an initialiser is refused (completeness) | tests/lean/DriverTests `bool_init_zero` | tests/run.sh `bstatic.c` (not measured) |
+| `m4b-boolinit-generic` | Driver/BoolInit | intInitBad: an unparenthesised generic selection ends a `sizeof` operand (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `m4b-overflow-errors` | Driver/Overflow | overflowIn: an error of the second elaboration is ignored, so an overflow it never reaches passes | tests/lean/DriverTests `overflow_fail_closed` | tests/run.sh `sysvoid.c` (not measured) |
 | `m4b-tobool-ptr-one` | Compile/Lower | a pointer converted to `_Bool` is 1 whatever its truth | tests/lean/BoolTests `toBool_values` | tests/slice1/accept/toBool.c (run), the Lower proofs (not measured) |

@@ -644,6 +644,14 @@ for f in ovfline ovfmark; do
   else grep -q "a constant expression overflows" "$out/s1.err" \
     && pass "slice1: an overflow in user code passing for a system header ($f.c) refused" || fail "slice1: $f.c: $(head -3 "$out/s1.err")"; fi
 done
+# PR #53, review 4: without the system headers' leniency the second pass
+# may stop before an overflow (strict C17, sizeof (void) in a header marked
+# as a system header): the check fails closed.
+printf '#pragma GCC system_header\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' > "$out/sysvoid.h"
+printf '#include "sysvoid.h"\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "slice1: an overflow behind system-header leniency (sysvoid.c, -std=c17) must be refused"
+else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency" "$out/s1.err" \
+  && pass "slice1: an overflow check that system-header leniency stops is refused (sysvoid.c, -std=c17)" || fail "slice1: sysvoid.c: $(head -3 "$out/s1.err")"; fi
 { for h in stdio.h stdlib.h string.h limits.h stdint.h stddef.h stdbool.h inttypes.h ctype.h errno.h assert.h; do printf '#include <%s>\n' "$h"; done
   printf 'int main(void) { return 0; }\n'; } > "$out/allhdr.c"
 for std in "" "-std=c17"; do
@@ -670,8 +678,11 @@ if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a p
 else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
-"$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; "$out/frem-ok"; rc=$?
-[ "$rc" -eq 4 ] && pass "slice1: remainders evaluated at run time are compiled" || fail "slice1: run-time remainders (exit $rc): $(head -3 "$out/s1.err")"
+rm -f "$out/frem-ok"
+if "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
+  "$out/frem-ok"; rc=$?
+  [ "$rc" -eq 4 ] && pass "slice1: remainders evaluated at run time are compiled" || fail "slice1: run-time remainders (exit $rc)"
+else fail "slice1: run-time remainders not compiled cleanly: $(head -3 "$out/s1.err")"; fi
 # -fsyntax-only and compilation make one decision (Compile.sourceCheck,
 # Main.sourceCheck_ok_iff): a Names1 rejection is reported by both, with
 # the same reason at the same position.

@@ -135,7 +135,7 @@ def boolInitBad (ts : List Token) : Option SrcPos :=
 /-- The first identifier or `_Bool` keyword of an integer object's
 initialiser, outside the operands of `sizeof` and `_Alignof` (not
 evaluated, C17 6.5.3.4p2), which are skipped: a parenthesised group, or
-unary operators, a primary token and its postfix groups (`[...]`,
+unary operators, a primary token (or `_Generic` and its group) and its postfix groups (`[...]`,
 `(...)`), members (`.`, `->`) and `++`/`--` (`sizeof a[0]`). Skipping
 less than the operand only refuses more. `sd` is the nesting depth inside
 a skipped group (0 outside); `m` the mode: 0 ordinary, 1 after `sizeof`
@@ -163,6 +163,8 @@ def intInitBad : List Token → Nat → Nat → Option SrcPos
         | .kw .sizeof | .kw .alignof | .kw .gnuAlignof
         | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
         | .punct .inc | .punct .dec => intInitBad ts 0 1
+        -- A generic selection: its parenthesised group is skipped next.
+        | .kw .generic => intInitBad ts 0 1
         | .ident _ | .int _ | .char _ | .float _ | .str _ => intInitBad ts 0 2
         | _ => ordinary ()
     else if m == 2 then

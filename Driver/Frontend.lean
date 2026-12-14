@@ -350,8 +350,14 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   -- can pass for one (a system macro expanded into it, `#line`, a line
   -- marker in the source), so the overflow check is made again with no
   -- system headers, and an overflow anywhere is refused (`Driver.Overflow`).
-  if let some d := Overflow.overflowIn fo' (displayName path) (text?.getD "") then
+  -- Without the system headers' leniency the second pass may stop at an
+  -- error before an overflow: then the check fails closed.
+  match Overflow.overflowIn fo' (displayName path) (text?.getD "") ds with
+  | .overflow d =>
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4){(d.range.map fun r => s!" at {r.start}").getD ""}; the frontend folded it, so it is outside the verified subset (checked in system headers too)"
+  | .incomplete d =>
+    return .error s!"lean-cc: {path}: the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency the frontend gives system headers, and elaborated without it, it is rejected ({d.render}); outside the verified subset"
+  | .clean => pure ()
   -- A remainder the frontend folded may hide an unrepresentable quotient
   -- (C17 6.5.5p6), which its fold does not check (`Driver.FoldedRem`).
   if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then

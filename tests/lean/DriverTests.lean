@@ -696,16 +696,46 @@ theorem folded_rems_assign : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
   trivial
 
+/-- The diagnostics of the driver's first elaboration of `src` (with the
+frontend's system files). -/
+def firstPass (fo : CFrontend.Options) (src : String) : Array CFrontend.Diagnostic :=
+  let (tu, _, sys) := CFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  (CFrontend.Elab.elaborate fo sys tu).2
+
+/-- The second elaboration's outcome as a number: 0 clean, 1 an overflow,
+2 incomplete (an error the first pass did not report). -/
+def ovf (fo : CFrontend.Options) (src : String) : Nat :=
+  match Overflow.overflowIn fo "m.c" src (firstPass fo src) with
+  | .clean => 0
+  | .overflow _ => 1
+  | .incomplete _ => 2
+
 /-- PR #53, reviews 2 and 3: an overflowing constant expression is found
 wherever it is (`Driver.Overflow`): in a user file that expands a system
 macro (GCC flags the expansion as in a system header), in user code a
 `#line` gives a system header's name, after a line marker written in the
 source that claims to enter a system header, and in a system header. -/
 theorem overflow_anywhere : True := by
-  run_tac expectEq ((Overflow.overflowIn {} "m.c" "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n_Bool b =\n# 2 \"m.c\" 3 4\n 1\n# 2 \"m.c\"\n + 2147483647;\n").isSome) true
-  run_tac expectEq ((Overflow.overflowIn {} "m.c" "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n# 1 \"/usr/include/stdbool.h\"\nint x = 2147483647 + 1;\n").isSome) true
-  run_tac expectEq ((Overflow.overflowIn {} "m.c" "# 1 \"m.c\"\n# 7 \"/usr/include/stdbool.h\" 1 3 4\n\n# 7 \"/usr/include/stdbool.h\" 3 4\nint y = 2147483647 + 1;\n# 5 \"m.c\" 2\nint w;\n").isSome) true
-  run_tac expectEq ((Overflow.overflowIn {} "m.c" "int z = 2147483647;\nint v = 1 + 2;\n").isSome) false
+  run_tac expectEq (ovf {} "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n_Bool b =\n# 2 \"m.c\" 3 4\n 1\n# 2 \"m.c\"\n + 2147483647;\n") 1
+  run_tac expectEq (ovf {} "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n# 1 \"/usr/include/stdbool.h\"\nint x = 2147483647 + 1;\n") 1
+  run_tac expectEq (ovf {} "# 1 \"m.c\"\n# 7 \"/usr/include/stdbool.h\" 1 3 4\n\n# 7 \"/usr/include/stdbool.h\" 3 4\nint y = 2147483647 + 1;\n# 5 \"m.c\" 2\nint w;\n") 1
+  run_tac expectEq (ovf {} "int z = 2147483647;\nint v = 1 + 2;\n") 0
+  trivial
+
+/-- Strict C17. -/
+def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } }
+
+/-- `sizeof (void)` and an overflow in a header marked as a system header. -/
+def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
+/-- PR #53, review 4: under strict C17 the elaborator is lenient with
+system headers (`sizeof (void)` in a header marked `#pragma GCC
+system_header`); without that leniency the second pass stops at the
+bound before the overflowing initialiser, and the check fails closed. -/
+theorem overflow_fail_closed : True := by
+  run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) false
+  run_tac expectEq (ovf strictC17 sysVoidSrc) 2
+  run_tac expectEq (ovf strictC17 "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n") 2
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
@@ -732,6 +762,7 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
+  run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(3, 27)])
   trivial
 
 /-- PR #53, review 3: block-scope statics without an initialiser (the
