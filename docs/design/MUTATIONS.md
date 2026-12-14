@@ -2163,3 +2163,30 @@ fixed by the same proofs.
 | `r7-cc-foreign-in-code` | Target/Open | Boundary.foreignInCode: the foreign code ends before the code's end | tests/lean/CompiledLoadedTests `cc_loaded'` | Compile/OpenLoadedTests (not measured) |
 | `r7-cc-iface-ext` | Target/Open | ifaceOf: no import listed | tests/lean/CompiledLoadedTests `cc_compiled` | not measured |
 | `r7-cc-linked-foreign` | Main/Correctness | LinkedFrom: the foreign components must be marked ours | tests/lean/CompiledLoadedTests `cc_linkedFrom` | not measured |
+
+## PR 21, round 8
+
+The image check's model links our units before the foreign component,
+the order of `Main.LinkedFrom` (`ImageCheck.model`, `model_link`,
+`checkFile_nil`); the driver's alias check keeps a symlink target's
+trailing whitespace (`Build.canonicalPath`); the reader checks that
+`DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH` name strings of the dynamic
+string table, bounds `DT_VERNEEDNUM`/`DT_VERDEFNUM` by their tables
+before walking them, asks a writable `.dynamic` with `DT_DEBUG`, and a
+power-of-two GNU hash Bloom word count (`Elf.dynamicErrors`,
+`Elf.lookupTableErrors`); an empty rounded RELRO range meets nothing, and
+`--loader-only` checks RELRO's page coverage (`ImageCheck.dynamicProblems`,
+`relroMapProblems`, `loaderFileProblems`). The existing mutations
+`imagecheck-no-align`, `r6-relro-unmapped` and `img-loader-start` were
+updated for the moved text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r8-model-order` | Target/ImageCheck | model: the foreign component linked before our units (`fc :: ours`) | Target/ImageTests `model_linkedFrom_order` | Target/ImageTests `model_link_order` (not measured) |
+| `r8-drv-readlink-trim` | Driver/Build | canonicalPath: readlink's output trimmed of all whitespace | tests/lean/DriverTests `aliases_trailing_space` | tests/run.sh (not measured) |
+| `r8-elf-name-offsets` | Target/Elf | dynamicErrors: DT_NEEDED/DT_RPATH/DT_RUNPATH offsets unchecked | Target/ElfTests `dyn_name_offsets` | tests/link-image.sh (not measured) |
+| `r8-elf-vernum-bound` | Target/Elf | lookupTableErrors: version counts not bounded by the table | Target/ElfTests `dyn_version_count` | not measured |
+| `r8-elf-debug-write` | Target/Elf | dynamicErrors: DT_DEBUG with a read-only `.dynamic` | Target/ElfTests `dyn_debug_writable` | not measured |
+| `r8-elf-bloom-pow2` | Target/Elf | lookupTableErrors: any positive Bloom word count | Target/ElfTests `dyn_gnu_bloom` | not measured |
+| `r8-relro-empty-range` | Target/ImageCheck | dynamicProblems: an empty rounded RELRO range checked for collisions | Target/ElfTests `dyn_relro_empty_range` | not measured |
+| `r8-loader-relro` | Target/ImageCheck | loaderFileProblems: RELRO page coverage not checked | Target/ElfTests `loader_relro_unmapped` | tests/link-image.sh (not measured) |
