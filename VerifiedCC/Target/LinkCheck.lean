@@ -224,15 +224,15 @@ def pieceErrors : List ImageError :=
 
 /-- A relocation milestone 3 supports: one without modifier (no GOT, PLT or
 TLS). Its range is checked when it is resolved. -/
-def relocOk (k : LeanX86Asm.Encode.RelocKind) : Bool := k.modifier?.isNone
+def relocOk (k : X86Asm.Encode.RelocKind) : Bool := k.modifier?.isNone
 
 /-- The instruction `i` of size `n` at `a` is in the image: an encoding of
 it (near or short branches) of `n` bytes, with supported relocations, that
 resolves against the model's addresses without overflow to the image's
 code bytes at `a`. -/
 def instrOk (a n : Nat) (i : Instr) : Bool :=
-  [LeanX86Asm.Encode.BranchSize.near, .short].any fun bs =>
-    match LeanX86Asm.Encode.encode i bs with
+  [X86Asm.Encode.BranchSize.near, .short].any fun bs =>
+    match X86Asm.Encode.encode i bs with
     | .ok frag =>
       frag.size == n && frag.fixups.all (relocOk ·.kind) &&
         match frag.resolve L.symValue a L.modValue with

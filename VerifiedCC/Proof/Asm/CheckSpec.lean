@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Emit.TotalOk
 
 `checkSpec : CheckSpec` (`Proof/Emit/TotalOk.lean`): every `CheckOk`
 program passes `Program.check`. It is proved against the checker's code
-(`LeanX86Asm/Program/Check.lean`). `TotalOk.lean` proves the section, item,
+(`X86Asm/Program/Check.lean`). `TotalOk.lean` proves the section, item,
 label, file and location passes (`check_nil_of`). This file proves the two
 passes that read the label table's entries:
 
@@ -31,7 +31,8 @@ proof is here so that it can move there.
 
 namespace VerifiedCC.Proof.Emit
 
-open LeanX86Asm (Item Symbol Section SectionName Program x86_64 Pos)
+open VerifiedAsm (Item Symbol Section SectionName Program Pos)
+open X86Asm (x86_64)
 
 abbrev PItem := Pos × SectionName × Item x86_64
 
@@ -84,22 +85,22 @@ theorem mem_labelsIn_of_getElem {pre : List ((Pos × SectionName × Item x86_64)
 /-- **The label table**: on distinct, valid labels, every label's entry
 records its item's position, section, index and the alignment state just
 after it. -/
-theorem labelDefs_get (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.items p).zipIdx).Nodup)
-    (hok : ∀ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx, LeanX86Asm.Names.validName l = true ∧
-      l ∉ LeanX86Asm.Check.reservedNames ∧ l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames)
-    {i : Nat} {x : PItem} {l : String} (hx : (LeanX86Asm.Check.items p)[i]? = some x)
+theorem labelDefs_get (p : Program x86_64) (hnd : (labelsIn (VerifiedAsm.Check.items p).zipIdx).Nodup)
+    (hok : ∀ l ∈ labelsIn (VerifiedAsm.Check.items p).zipIdx, VerifiedAsm.Names.validName l = true ∧
+      l ∉ VerifiedAsm.Check.reservedNames ∧ l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames)
+    {i : Nat} {x : PItem} {l : String} (hx : (VerifiedAsm.Check.items p)[i]? = some x)
     (hl : x.2.2 = .kraken (.label l)) :
-    (LeanX86Asm.Check.labelDefs p).1[l]? =
-      some ⟨x.1, x.2.1, i, (alignState ((LeanX86Asm.Check.items p).take (i + 1))).1⟩ := by
-  unfold LeanX86Asm.Check.labelDefs
-  change (forIn (m := Id) (LeanX86Asm.Check.items p).zipIdx
-    (((∅ : Std.HashMap String LeanX86Asm.Check.LabelDef), (#[] : Array LeanX86Asm.CheckError), (0 : Nat), (none : Option Nat))) _).1[l]? = _
-  refine forIn_id_inv' (fun pre (st : Std.HashMap String LeanX86Asm.Check.LabelDef × Array LeanX86Asm.CheckError × Nat × Option Nat) =>
+    (VerifiedAsm.Check.labelDefs p).1[l]? =
+      some ⟨x.1, x.2.1, i, (alignState ((VerifiedAsm.Check.items p).take (i + 1))).1⟩ := by
+  unfold VerifiedAsm.Check.labelDefs
+  change (forIn (m := Id) (VerifiedAsm.Check.items p).zipIdx
+    (((∅ : Std.HashMap String VerifiedAsm.Check.LabelDef), (#[] : Array VerifiedAsm.CheckError), (0 : Nat), (none : Option Nat))) _).1[l]? = _
+  refine forIn_id_inv' (fun pre (st : Std.HashMap String VerifiedAsm.Check.LabelDef × Array VerifiedAsm.CheckError × Nat × Option Nat) =>
       st.2.1 = #[] ∧ (st.2.2.1, st.2.2.2) = alignState (pre.map (·.1)) ∧
       (∀ l, st.1.contains l = true ↔ l ∈ labelsIn pre) ∧
       ∀ (i : Nat) (x : PItem) (l : String), (pre.map (·.1))[i]? = some x → x.2.2 = .kraken (.label l) →
-        st.1[l]? = some (⟨x.1, x.2.1, i, (alignState ((pre.map (·.1)).take (i + 1))).1⟩ : LeanX86Asm.Check.LabelDef))
-    (fun (r : Std.HashMap String LeanX86Asm.Check.LabelDef × Array LeanX86Asm.CheckError × Nat × Option Nat) => r.1[l]? = some (⟨x.1, x.2.1, i, (alignState ((LeanX86Asm.Check.items p).take (i + 1))).1⟩ : LeanX86Asm.Check.LabelDef))
+        st.1[l]? = some (⟨x.1, x.2.1, i, (alignState ((pre.map (·.1)).take (i + 1))).1⟩ : VerifiedAsm.Check.LabelDef))
+    (fun (r : Std.HashMap String VerifiedAsm.Check.LabelDef × Array VerifiedAsm.CheckError × Nat × Option Nat) => r.1[l]? = some (⟨x.1, x.2.1, i, (alignState ((VerifiedAsm.Check.items p).take (i + 1))).1⟩ : VerifiedAsm.Check.LabelDef))
     ⟨rfl, rfl, by simp [labelsIn], by simp⟩ ?_ ?_
   · intro pre a suf b hsplit hP
     obtain ⟨hrk, -⟩ := zipIdx_split_rank hsplit
@@ -142,7 +143,7 @@ theorem labelDefs_get (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.it
         rw [List.take_of_length_le (by simp)]
     by_cases hlab : ∃ l, it = .kraken (.label l)
     · obtain ⟨l, rfl⟩ := hlab
-      have hmem : l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx := by
+      have hmem : l ∈ labelsIn (VerifiedAsm.Check.items p).zipIdx := by
         rw [hsplit]; simp [labelsIn, List.filterMap_append, itemLabel]
       obtain ⟨hv, hr, hsn⟩ := hok l hmem
       have hnd' := hnd
@@ -156,8 +157,8 @@ theorem labelDefs_get (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.it
         · rfl
         · exact absurd ((hc l).mp h) hfresh
       simp only [hv, hcl, Bool.not_true, Bool.false_eq_true, ite_false]
-      have hr' : LeanX86Asm.Check.reservedNames.contains l = false := by
-        cases h : LeanX86Asm.Check.reservedNames.contains l
+      have hr' : VerifiedAsm.Check.reservedNames.contains l = false := by
+        cases h : VerifiedAsm.Check.reservedNames.contains l
         · rfl
         · exact absurd (List.contains_iff_mem.mp h) hr
       have hsn' : (List.map (fun x => x.name.name) p.sections ++ SectionName.standardNames).contains l = false := by
@@ -198,20 +199,20 @@ theorem labelDefs_get (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.it
       have hg' : ∀ (i : Nat) (x : PItem) (l : String),
           ((pre ++ [((pos, sec, it), pre.length)]).map (·.1))[i]? = some x → x.2.2 = .kraken (.label l) →
           defs[l]? = some (⟨x.1, x.2.1, i, (alignState (((pre ++ [((pos, sec, it), pre.length)]).map (·.1)).take (i + 1))).1⟩ :
-            LeanX86Asm.Check.LabelDef) := by
+            VerifiedAsm.Check.LabelDef) := by
         intro i' x' l' h hl'
         rcases hidx i' x' h with ⟨-, h1, ht⟩ | ⟨rfl, rfl, ht⟩
         · rw [ht]; exact hg i' x' l' h1 hl'
         · exact absurd ⟨l', hl'⟩ hlab
       have fin : ∀ al' fr', (al', fr') = alignStep (al, fr) (pos, sec, it) →
-          ∃ b', (pure (ForInStep.yield (defs, (#[] : Array LeanX86Asm.CheckError), al', fr')) :
-            Id (ForInStep (Std.HashMap String LeanX86Asm.Check.LabelDef × Array LeanX86Asm.CheckError × Nat × Option Nat))) = ForInStep.yield b' ∧
+          ∃ b', (pure (ForInStep.yield (defs, (#[] : Array VerifiedAsm.CheckError), al', fr')) :
+            Id (ForInStep (Std.HashMap String VerifiedAsm.Check.LabelDef × Array VerifiedAsm.CheckError × Nat × Option Nat))) = ForInStep.yield b' ∧
             b'.2.1 = #[] ∧ (b'.2.2.1, b'.2.2.2) = alignState ((pre ++ [((pos, sec, it), pre.length)]).map (·.1)) ∧
             (∀ l, b'.1.contains l = true ↔ l ∈ labelsIn (pre ++ [((pos, sec, it), pre.length)])) ∧
             ∀ (i : Nat) (x : PItem) (l : String),
               ((pre ++ [((pos, sec, it), pre.length)]).map (·.1))[i]? = some x → x.2.2 = .kraken (.label l) →
               b'.1[l]? = some (⟨x.1, x.2.1, i, (alignState (((pre ++ [((pos, sec, it), pre.length)]).map (·.1)).take (i + 1))).1⟩ :
-                LeanX86Asm.Check.LabelDef) :=
+                VerifiedAsm.Check.LabelDef) :=
         fun al' fr' h => ⟨_, rfl, rfl, h.trans hA'.symm, hc', hg'⟩
       cases it with
       | kraken d =>
@@ -225,7 +226,7 @@ theorem labelDefs_get (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.it
             ((try simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hfr); first | (subst hfr; simp [alignStep, fragOf]; done) | simp [alignStep, fragOf, hfr])
   · intro b hb
     obtain ⟨-, -, -, hg⟩ := hb
-    have hm : ((LeanX86Asm.Check.items p).zipIdx.map (·.1)) = LeanX86Asm.Check.items p := List.zipIdx_map_fst ..
+    have hm : ((VerifiedAsm.Check.items p).zipIdx.map (·.1)) = VerifiedAsm.Check.items p := List.zipIdx_map_fst ..
     rw [← hm] at hx ⊢
     exact hg i x l hx hl
 
@@ -245,14 +246,14 @@ theorem secItems_cons (si : Nat) (s : Section x86_64) (k : Nat) (a : Item x86_64
   simp [secItems, List.zipIdx_cons]
 
 theorem items_section {p : Program x86_64} {s : Section x86_64} (hs : s ∈ p.sections) :
-    ∃ si X Y, LeanX86Asm.Check.items p = X ++ secItems si s 0 s.items ++ Y := by
+    ∃ si X Y, VerifiedAsm.Check.items p = X ++ secItems si s 0 s.items ++ Y := by
   obtain ⟨si, hsi⟩ : ∃ si, (s, si) ∈ p.sections.zipIdx := by
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hs
     exact ⟨i, List.mem_zipIdx_iff_getElem?.mpr hi⟩
   obtain ⟨A, B, hAB⟩ := List.append_of_mem hsi
   refine ⟨si, A.flatMap (fun (x : Section x86_64 × Nat) => x.1.items.zipIdx.map fun (it, ii) => (Pos.item x.2 ii, x.1.name, it)),
     B.flatMap (fun (x : Section x86_64 × Nat) => x.1.items.zipIdx.map fun (it, ii) => (Pos.item x.2 ii, x.1.name, it)), ?_⟩
-  unfold LeanX86Asm.Check.items
+  unfold VerifiedAsm.Check.items
   rw [hAB]
   simp [secItems, List.flatMap_append]
 
@@ -294,15 +295,15 @@ theorem alignState_label_ge {X M : List PItem} {si a b j : Nat} {sn : SectionNam
   simpa [alignState, List.foldl_append] using this.1
 
 /-- An item of the program lies in one of its sections. -/
-theorem items_sec {p : Program x86_64} {x : PItem} (hx : x ∈ LeanX86Asm.Check.items p) :
+theorem items_sec {p : Program x86_64} {x : PItem} (hx : x ∈ VerifiedAsm.Check.items p) :
     ∃ s ∈ p.sections, x.2.1 = s.name := by
-  simp only [LeanX86Asm.Check.items, List.mem_flatMap, List.mem_map] at hx
+  simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
   obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, -, rfl⟩ := hx
   exact ⟨s, List.fst_mem_of_mem_zipIdx hs, rfl⟩
 
 /-- A label of `labelsOf` is an item of the program, in its section. -/
 theorem labelsOf_item {p : Program x86_64} {l : String} {sec : SectionName} (h : (l, sec) ∈ labelsOf p) :
-    ∃ (i : Nat) (x : PItem), (LeanX86Asm.Check.items p)[i]? = some x ∧ x.2 = (sec, .kraken (.label l)) := by
+    ∃ (i : Nat) (x : PItem), (VerifiedAsm.Check.items p)[i]? = some x ∧ x.2 = (sec, .kraken (.label l)) := by
   simp only [labelsOf, List.mem_flatMap, List.mem_filterMap] at h
   obtain ⟨s, hs, it, hit, he⟩ := h
   cases it with
@@ -314,7 +315,7 @@ theorem labelsOf_item {p : Program x86_64} {l : String} {sec : SectionName} (h :
       obtain ⟨si, X, Y, hL⟩ := items_section hs
       obtain ⟨P, Q, hPQ⟩ := List.append_of_mem hit
       rw [hPQ, secItems_append, secItems_cons] at hL
-      have := getElem_take_of_split (L := LeanX86Asm.Check.items p) (X := X ++ secItems si s 0 P) (y := (Pos.item si (0 + P.length), s.name, .kraken (.label l')))
+      have := getElem_take_of_split (L := VerifiedAsm.Check.items p) (X := X ++ secItems si s 0 P) (y := (Pos.item si (0 + P.length), s.name, .kraken (.label l')))
         (Y := secItems si s (0 + P.length + 1) Q ++ Y) (by rw [hL]; simp)
       exact ⟨_, _, this.1, rfl⟩
     | _ => cases he
@@ -324,8 +325,8 @@ theorem labelsOf_item {p : Program x86_64} {l : String} {sec : SectionName} (h :
 /-! ### The label table of a `CheckOk` program -/
 
 theorem CheckOk.get {p : Program x86_64} (h : CheckOk p) {X Y : List PItem} {y : PItem} {l : String}
-    (hL : LeanX86Asm.Check.items p = X ++ y :: Y) (hl : y.2.2 = .kraken (.label l)) :
-    (LeanX86Asm.Check.labelDefs p).1[l]? = some ⟨y.1, y.2.1, X.length, (alignState (X ++ [y])).1⟩ := by
+    (hL : VerifiedAsm.Check.items p = X ++ y :: Y) (hl : y.2.2 = .kraken (.label l)) :
+    (VerifiedAsm.Check.labelDefs p).1[l]? = some ⟨y.1, y.2.1, X.length, (alignState (X ++ [y])).1⟩ := by
   obtain ⟨h1, h2⟩ := getElem_take_of_split hL
   rw [labelDefs_get p (by rw [labelsIn_items]; exact h.labelsNodup)
     (fun l hl => by
@@ -335,11 +336,11 @@ theorem CheckOk.get {p : Program x86_64} (h : CheckOk p) {X Y : List PItem} {y :
 
 /-- A label of a `CheckOk` program has an entry in its section. -/
 theorem CheckOk.get_sec {p : Program x86_64} (h : CheckOk p) {l : String} {sec : SectionName}
-    (hl : (l, sec) ∈ labelsOf p) : ∃ d, (LeanX86Asm.Check.labelDefs p).1[l]? = some d ∧ d.sec = sec := by
+    (hl : (l, sec) ∈ labelsOf p) : ∃ d, (VerifiedAsm.Check.labelDefs p).1[l]? = some d ∧ d.sec = sec := by
   obtain ⟨i, x, hx, hxe⟩ := labelsOf_item hl
-  obtain ⟨X, Y, hL, hlen⟩ : ∃ X Y, LeanX86Asm.Check.items p = X ++ x :: Y ∧ X.length = i := by
+  obtain ⟨X, Y, hL, hlen⟩ : ∃ X Y, VerifiedAsm.Check.items p = X ++ x :: Y ∧ X.length = i := by
     obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.mp hx
-    refine ⟨(LeanX86Asm.Check.items p).take i, (LeanX86Asm.Check.items p).drop (i + 1), ?_, by simp; omega⟩
+    refine ⟨(VerifiedAsm.Check.items p).take i, (VerifiedAsm.Check.items p).drop (i + 1), ?_, by simp; omega⟩
     rw [← he, List.getElem_cons_drop, List.take_append_drop]
   refine ⟨_, h.get hL (by rw [hxe]), ?_⟩
   simp [hxe]
@@ -348,9 +349,9 @@ theorem std_not_tls {s : SectionName} (h : StdSection s) : s.isTls = false := by
   rcases h with rfl | rfl | rfl | rfl <;> rfl
 
 /-- Every entry of the label table is in a standard section. -/
-theorem CheckOk.get_std {p : Program x86_64} (h : CheckOk p) {l : String} {d : LeanX86Asm.Check.LabelDef}
-    (hd : (LeanX86Asm.Check.labelDefs p).1[l]? = some d) : StdSection d.sec := by
-  have hc : (LeanX86Asm.Check.labelDefs p).1.contains l = true := by
+theorem CheckOk.get_std {p : Program x86_64} (h : CheckOk p) {l : String} {d : VerifiedAsm.Check.LabelDef}
+    (hd : (VerifiedAsm.Check.labelDefs p).1[l]? = some d) : StdSection d.sec := by
+  have hc : (VerifiedAsm.Check.labelDefs p).1.contains l = true := by
     rw [Std.HashMap.contains_eq_isSome_getElem?, hd]; rfl
   have hm := (h.labelDefs.2 l).mp hc
   simp only [List.mem_map] at hm
@@ -365,14 +366,14 @@ theorem CheckOk.get_std {p : Program x86_64} (h : CheckOk p) {l : String} {d : L
 
 /-- An alignment before a symbol's label is recorded in its entry. -/
 theorem CheckOk.get_align {p : Program x86_64} (h : CheckOk p) {n : String} {k : Nat} (ha : AlignedAt p n k)
-    {d : LeanX86Asm.Check.LabelDef} (hd : (LeanX86Asm.Check.labelDefs p).1[n]? = some d) : k ≤ d.align := by
+    {d : VerifiedAsm.Check.LabelDef} (hd : (VerifiedAsm.Check.labelDefs p).1[n]? = some d) : k ≤ d.align := by
   rcases ha with rfl | ⟨s, hs, pre, mid, post, j, hit, hk, hmid⟩
   · exact Nat.zero_le _
   obtain ⟨si, X, Y, hL⟩ := items_section hs
   rw [hit] at hL
   simp only [secItems_append, secItems_cons, List.append_assoc, List.cons_append,
     List.nil_append] at hL
-  have hL' : LeanX86Asm.Check.items p = (X ++ secItems si s 0 pre ++ (Pos.item si (0 + pre.length), s.name, .align j) ::
+  have hL' : VerifiedAsm.Check.items p = (X ++ secItems si s 0 pre ++ (Pos.item si (0 + pre.length), s.name, .align j) ::
       secItems si s (0 + pre.length + 1) mid) ++ (Pos.item si (0 + pre.length + 1 + mid.length), s.name, .kraken (.label n)) ::
       (secItems si s (0 + pre.length + 1 + mid.length + 1) post ++ Y) := by
     rw [hL]; simp
@@ -391,18 +392,18 @@ theorem CheckOk.get_align {p : Program x86_64} (h : CheckOk p) {n : String} {k :
 
 /-- A size label after a symbol's label is in its section, at a later rank. -/
 theorem CheckOk.get_later {p : Program x86_64} (h : CheckOk p) {n e : String} (hl : LaterIn p n e)
-    {d : LeanX86Asm.Check.LabelDef} (hd : (LeanX86Asm.Check.labelDefs p).1[n]? = some d) :
-    ∃ de, (LeanX86Asm.Check.labelDefs p).1[e]? = some de ∧ de.sec = d.sec ∧ d.rank ≤ de.rank := by
+    {d : VerifiedAsm.Check.LabelDef} (hd : (VerifiedAsm.Check.labelDefs p).1[n]? = some d) :
+    ∃ de, (VerifiedAsm.Check.labelDefs p).1[e]? = some de ∧ de.sec = d.sec ∧ d.rank ≤ de.rank := by
   obtain ⟨s, hs, pre, mid, post, hit⟩ := hl
   obtain ⟨si, X, Y, hL⟩ := items_section hs
   rw [hit] at hL
   simp only [secItems_append, secItems_cons, List.append_assoc, List.cons_append,
     List.nil_append] at hL
-  have h1 : LeanX86Asm.Check.items p = (X ++ secItems si s 0 pre) ++ (Pos.item si (0 + pre.length), s.name, .kraken (.label n)) ::
+  have h1 : VerifiedAsm.Check.items p = (X ++ secItems si s 0 pre) ++ (Pos.item si (0 + pre.length), s.name, .kraken (.label n)) ::
       (secItems si s (0 + pre.length + 1) mid ++ (Pos.item si (0 + pre.length + 1 + mid.length), s.name, .kraken (.label e)) ::
       (secItems si s (0 + pre.length + 1 + mid.length + 1) post ++ Y)) := by
     rw [hL]; simp
-  have h2 : LeanX86Asm.Check.items p = (X ++ secItems si s 0 pre ++ (Pos.item si (0 + pre.length), s.name, .kraken (.label n)) ::
+  have h2 : VerifiedAsm.Check.items p = (X ++ secItems si s 0 pre ++ (Pos.item si (0 + pre.length), s.name, .kraken (.label n)) ::
       secItems si s (0 + pre.length + 1) mid) ++ (Pos.item si (0 + pre.length + 1 + mid.length), s.name, .kraken (.label e)) ::
       (secItems si s (0 + pre.length + 1 + mid.length + 1) post ++ Y) := by
     rw [hL]; simp
@@ -420,18 +421,18 @@ theorem bool_contains_false {l : List String} {n : String} (h : n ∉ l) : l.con
   · exact absurd (List.contains_iff_mem.mp hc) h
 
 theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
-    LeanX86Asm.Check.symbolErrors p (LeanX86Asm.Check.labelDefs p).1 = [] := by
-  unfold LeanX86Asm.Check.symbolErrors
-  change (forIn (m := Id) (LeanX86Asm.Check.items p)
-    (forIn (m := Id) p.symbols.zipIdx ((#[] : Array LeanX86Asm.CheckError), (∅ : Std.HashMap String Symbol)) _).1 _).toList = []
-  generalize hr : forIn (m := Id) p.symbols.zipIdx ((#[] : Array LeanX86Asm.CheckError), (∅ : Std.HashMap String Symbol)) _ = r
+    VerifiedAsm.Check.symbolErrors p (VerifiedAsm.Check.labelDefs p).1 = [] := by
+  unfold VerifiedAsm.Check.symbolErrors
+  change (forIn (m := Id) (VerifiedAsm.Check.items p)
+    (forIn (m := Id) p.symbols.zipIdx ((#[] : Array VerifiedAsm.CheckError), (∅ : Std.HashMap String Symbol)) _).1 _).toList = []
+  generalize hr : forIn (m := Id) p.symbols.zipIdx ((#[] : Array VerifiedAsm.CheckError), (∅ : Std.HashMap String Symbol)) _ = r
   have key : r.1 = #[] ∧ ∀ s ∈ p.symbols, r.2[s.name]? = some s := by
     rw [← hr]
     clear hr
-    refine forIn_id_inv' (fun pre (st : Array LeanX86Asm.CheckError × Std.HashMap String Symbol) =>
+    refine forIn_id_inv' (fun pre (st : Array VerifiedAsm.CheckError × Std.HashMap String Symbol) =>
         st.1 = #[] ∧ (∀ n, st.2.contains n = true ↔ n ∈ pre.map (·.1.name)) ∧
           ∀ s ∈ pre.map (·.1), st.2[s.name]? = some s)
-      (fun (r : Array LeanX86Asm.CheckError × Std.HashMap String Symbol) => r.1 = #[] ∧ ∀ s ∈ p.symbols, r.2[s.name]? = some s)
+      (fun (r : Array VerifiedAsm.CheckError × Std.HashMap String Symbol) => r.1 = #[] ∧ ∀ s ∈ p.symbols, r.2[s.name]? = some s)
       ⟨rfl, by simp, by simp⟩ ?_ ?_
     · intro pre a suf b hsplit hP
       obtain ⟨s, i⟩ := a
@@ -461,8 +462,8 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
       have hsec' : (List.map (fun x => x.name.name) p.sections ++ SectionName.standardNames ++
           [".note.GNU-stack", ".note.gnu.property"]).contains s.name = false := bool_contains_false hsec
       simp only [hsec', Bool.false_eq_true, ite_false]
-      have fin : ∃ b', (pure (ForInStep.yield ((#[] : Array LeanX86Asm.CheckError), syms.insert s.name s)) :
-          Id (ForInStep (Array LeanX86Asm.CheckError × Std.HashMap String Symbol))) = ForInStep.yield b' ∧
+      have fin : ∃ b', (pure (ForInStep.yield ((#[] : Array VerifiedAsm.CheckError), syms.insert s.name s)) :
+          Id (ForInStep (Array VerifiedAsm.CheckError × Std.HashMap String Symbol))) = ForInStep.yield b' ∧
           b'.1 = #[] ∧ (∀ n, b'.2.contains n = true ↔ n ∈ (pre ++ [(s, i)]).map (·.1.name)) ∧
           ∀ s' ∈ (pre ++ [(s, i)]).map (·.1), b'.2[s'.name]? = some s' := by
         refine ⟨_, rfl, rfl, fun n => ?_, fun s' hs' => ?_⟩
@@ -485,7 +486,7 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
       cases hd : s.definition with
       | none =>
         rw [hd] at hdef
-        have hb : (s.binding == LeanX86Asm.Binding.local) = false := by
+        have hb : (s.binding == VerifiedAsm.Binding.local) = false := by
           cases hh : s.binding <;> rw [hh] at hdef <;> first | rfl | exact absurd rfl hdef
         simp only [hb, Bool.false_eq_true, ite_false]
         exact fin
@@ -498,7 +499,7 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
           obtain ⟨d, hdd, hds⟩ := h.get_sec hsl
           simp only [hdd]
           have hstd := h.get_std hdd
-          have hk' : ¬ k > LeanX86Asm.maxLog2Align := Nat.not_lt.mpr hk
+          have hk' : ¬ k > VerifiedAsm.maxLog2Align := Nat.not_lt.mpr hk
           have hal' : ¬ d.align < k := Nat.not_lt.mpr (h.get_align hal hdd)
           have hdt : d.sec.isTls = false := std_not_tls hstd
           cases ht : s.type
@@ -584,9 +585,9 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
 
 /-! ### The reference pass -/
 
-theorem items_mem {p : Program x86_64} {x : PItem} (hx : x ∈ LeanX86Asm.Check.items p) :
+theorem items_mem {p : Program x86_64} {x : PItem} (hx : x ∈ VerifiedAsm.Check.items p) :
     ∃ s ∈ p.sections, x.2.1 = s.name ∧ x.2.2 ∈ s.items := by
-  simp only [LeanX86Asm.Check.items, List.mem_flatMap, List.mem_map] at hx
+  simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
   obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hii, rfl⟩ := hx
   exact ⟨s, List.fst_mem_of_mem_zipIdx hs, rfl, List.fst_mem_of_mem_zipIdx hii⟩
 
@@ -633,26 +634,26 @@ theorem declared_facts {P : Symbol → Prop} : ∀ (syms : List Symbol) (m : Std
         · exact .inr h
 
 theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
-    LeanX86Asm.Check.referenceErrors p (LeanX86Asm.Check.labelDefs p).1 = [] := by
-  unfold LeanX86Asm.Check.referenceErrors
+    VerifiedAsm.Check.referenceErrors p (VerifiedAsm.Check.labelDefs p).1 = [] := by
+  unfold VerifiedAsm.Check.referenceErrors
   dsimp only
   have hdecl := declared_facts (P := fun s => s ∈ p.symbols) p.symbols ∅ (by simp) (fun s hs => hs)
   simp only at hdecl
   generalize p.symbols.foldl (fun (m : Std.HashMap String Symbol) s => if m.contains s.name then m else m.insert s.name s) ∅ = decl at hdecl ⊢
   obtain ⟨hdc, hdg⟩ := hdecl
-  have hknown : ∀ l, Known p l → ((LeanX86Asm.Check.labelDefs p).1.contains l || decl.contains l) = true := by
+  have hknown : ∀ l, Known p l → ((VerifiedAsm.Check.labelDefs p).1.contains l || decl.contains l) = true := by
     intro l hl
     rcases hl with hl | hl
     · simp [(h.labelDefs.2 l).mpr hl]
     · simp [(hdc l).mpr (.inr hl)]
-  have htls : ∀ l : String, (((LeanX86Asm.Check.labelDefs p).1[l]?.any (fun (x : LeanX86Asm.Check.LabelDef) => x.sec.isTls)) ||
-      (decl[l]?.any (fun (x : Symbol) => x.type == LeanX86Asm.SymType.tlsObject))) = false := by
+  have htls : ∀ l : String, (((VerifiedAsm.Check.labelDefs p).1[l]?.any (fun (x : VerifiedAsm.Check.LabelDef) => x.sec.isTls)) ||
+      (decl[l]?.any (fun (x : Symbol) => x.type == VerifiedAsm.SymType.tlsObject))) = false := by
     intro l
-    have e1 : ((LeanX86Asm.Check.labelDefs p).1[l]?.any (fun (x : LeanX86Asm.Check.LabelDef) => x.sec.isTls)) = false := by
-      cases h1 : (LeanX86Asm.Check.labelDefs p).1[l]? with
+    have e1 : ((VerifiedAsm.Check.labelDefs p).1[l]?.any (fun (x : VerifiedAsm.Check.LabelDef) => x.sec.isTls)) = false := by
+      cases h1 : (VerifiedAsm.Check.labelDefs p).1[l]? with
       | none => rfl
       | some d => simp only [Option.any_some, std_not_tls (h.get_std h1)]
-    have e2 : (decl[l]?.any (fun (x : Symbol) => x.type == LeanX86Asm.SymType.tlsObject)) = false := by
+    have e2 : (decl[l]?.any (fun (x : Symbol) => x.type == VerifiedAsm.SymType.tlsObject)) = false := by
       cases h2 : decl[l]? with
       | none => rfl
       | some s =>
@@ -667,7 +668,7 @@ theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
   simp only at hsec hit ⊢
   subst hsec
   have hok := h.items s hs it hit
-  have hres : ∀ l, l ∉ LeanX86Asm.Check.reservedNames → LeanX86Asm.Check.reservedNames.contains l = false :=
+  have hres : ∀ l, l ∉ VerifiedAsm.Check.reservedNames → VerifiedAsm.Check.reservedNames.contains l = false :=
     fun l hl => bool_contains_false hl
   cases it with
   | kraken dd =>
@@ -677,8 +678,8 @@ theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
       have e1 : x86_64.instrModRefs i = [] := hmod
       have e2 : x86_64.instrPltRefs i = [] := hplt
       have e3 : x86_64.instrDiffs i = [] := hdiff
-      have hrefs' : ∀ l ∈ x86_64.instrRefs i, LeanX86Asm.Names.isPlain l = true ∧ Known p l ∧
-          l ∉ LeanX86Asm.Check.reservedNames := hrefs
+      have hrefs' : ∀ l ∈ x86_64.instrRefs i, VerifiedAsm.Names.isPlain l = true ∧ Known p l ∧
+          l ∉ VerifiedAsm.Check.reservedNames := hrefs
       simp only [e1, e2, e3, List.flatMap_nil, List.filterMap_nil, List.append_nil, List.append_eq_nil_iff]
       refine ⟨⟨?_, ?_⟩, ?_⟩
       · rw [List.flatMap_eq_nil_iff]

@@ -5,8 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.Open
-import LeanX86Asm.Program.Print
-import LeanX86Asm.Program.Check
+import VerifiedAsm.Program.Print
+import VerifiedAsm.Program.Check
 
 /-!
 # The linked-image check of a linked file (PLAN.md, *Testing*, item 6)
@@ -348,8 +348,8 @@ def foreignConflicts (foreign : List ForeignFn) : List Problem :=
 /-- The direct branch targets of an instruction: the labels of a `jcc` or
 `jrcxz`, and those of a `call`'s or `jmp`'s `.rel` operand. -/
 def branchTargets (i : Instr) : List Label :=
-  LeanX86Asm.X86.branchLabels i ++ (LeanX86Asm.X86.instrConsts i).flatMap fun (c, e) =>
-    if c == .branch then LeanX86Asm.X86.constLabels e else []
+  X86Asm.X86.branchLabels i ++ (X86Asm.X86.instrConsts i).flatMap fun (c, e) =>
+    if c == .branch then X86Asm.X86.constLabels e else []
 
 /-- The direct branch targets of the pieces' instructions. -/
 def piecesCallees (ps : List Piece) : List Label :=
@@ -1113,7 +1113,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
 
 /-! ## The unit as assembly source -/
 
-open LeanX86Asm in
+open VerifiedAsm X86Asm in
 /-- The unit as an asm-library program: one section per piece, the
 directives as items (zero fill as `.zero`), its symbols, and every other
 non-`.L` label as a local symbol; the names it refers to and does not

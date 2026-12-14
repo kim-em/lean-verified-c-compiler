@@ -66,20 +66,20 @@ theorem toList_mk (a : Array UInt8) : (ByteArray.mk a).toList = a.toList := by
   simp only [ByteArray.toList]; rw [toList_loop_eq _ _ 0 [] rfl]; simp
 
 theorem leBytesNat_get : ∀ (n y j : Nat) (h : j < n),
-    (LeanX86Asm.Encode.leBytesNat n y)[j]'(by rw [VerifiedCC.Proof.Emit.leBytesNat_length]; exact h) = UInt8.ofNat (y / 256 ^ j)
+    (X86Asm.Encode.leBytesNat n y)[j]'(by rw [VerifiedCC.Proof.Emit.leBytesNat_length]; exact h) = UInt8.ofNat (y / 256 ^ j)
   | 0, _, _, h => absurd h (Nat.not_lt_zero _)
-  | n + 1, y, 0, _ => by simp [LeanX86Asm.Encode.leBytesNat]
+  | n + 1, y, 0, _ => by simp [X86Asm.Encode.leBytesNat]
   | n + 1, y, j + 1, h => by
-    simp only [LeanX86Asm.Encode.leBytesNat, List.getElem_cons_succ]
+    simp only [X86Asm.Encode.leBytesNat, List.getElem_cons_succ]
     rw [leBytesNat_get n (y / 256) j (by omega), Nat.div_div_eq_div_mul, Nat.pow_succ, Nat.mul_comm (256 ^ j)]
 
 theorem itemInt_toList (w : Nat) (v : Int) :
-    (LeanX86Asm.Item.leBytes w v).toList =
+    (VerifiedAsm.Item.leBytes w v).toList =
       (List.range w).map (fun i => ((v % (2 ^ (8 * w) : Int)).toNat / 2 ^ (8 * i) % 256).toUInt8) := by
-  simp only [LeanX86Asm.Item.leBytes, toList_mk]
+  simp only [VerifiedAsm.Item.leBytes, toList_mk]
 
 theorem itemInt_byte (w : Nat) (v : Int) (j : Nat) (hj : j < w) :
-    ∃ x, (LeanX86Asm.Item.leBytes w v).toList[j]? = some x ∧ x.toBitVec = (VerifiedCC.C.bytesOfInt w v)[j]'(by simp [VerifiedCC.C.bytesOfInt]; exact hj) := by
+    ∃ x, (VerifiedAsm.Item.leBytes w v).toList[j]? = some x ∧ x.toBitVec = (VerifiedCC.C.bytesOfInt w v)[j]'(by simp [VerifiedCC.C.bytesOfInt]; exact hj) := by
   rw [itemInt_toList]
   refine ⟨((v % (2 ^ (8 * w) : Int)).toNat / 2 ^ (8 * j) % 256).toUInt8, by simp [hj], ?_⟩
   simp only [VerifiedCC.C.bytesOfInt, List.getElem_map, List.getElem_range]
@@ -87,11 +87,11 @@ theorem itemInt_byte (w : Nat) (v : Int) (j : Nat) (hj : j < w) :
   simp [BitVec.extractLsb'_toNat, BitVec.toNat_ofInt, Nat.shiftRight_eq_div_pow]
 
 theorem addr_byte (t j : Nat) (hj : j < 8) :
-    ∃ x, (LeanX86Asm.Encode.leBytes 8 (t : Int))[j]? = some x ∧ VerifiedCC.Bridge.addrByte t j = some x.toBitVec := by
-  have hl : j < (LeanX86Asm.Encode.leBytes 8 (t : Int)).length := by
+    ∃ x, (X86Asm.Encode.leBytes 8 (t : Int))[j]? = some x ∧ VerifiedCC.Bridge.addrByte t j = some x.toBitVec := by
+  have hl : j < (X86Asm.Encode.leBytes 8 (t : Int)).length := by
     rw [VerifiedCC.Proof.Emit.leBytes_length']; exact hj
   refine ⟨_, List.getElem?_eq_getElem hl, ?_⟩
-  simp only [LeanX86Asm.Encode.leBytes] at hl ⊢
+  simp only [X86Asm.Encode.leBytes] at hl ⊢
   rw [leBytesNat_get 8 _ j hj]
   simp only [VerifiedCC.Bridge.addrByte, VerifiedCC.Bridge.Flat.bytesOf, List.getElem?_map, List.getElem?_range hj,
     Option.map_some, Option.some.injEq]
@@ -164,7 +164,7 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
       simp only [Option.some.injEq] at hcb; subst hcb
       obtain ⟨hoff, blk, a, hblk, hta, hle, hsa⟩ := haddr sy off b rfl hb
       have hint : ((a : Int) + off) = ((a + off.toNat : Nat) : Int) := by omega
-      refine ⟨LeanX86Asm.Encode.leBytes 8 ((a + off.toNat : Nat) : Int),
+      refine ⟨X86Asm.Encode.leBytes 8 ((a + off.toNat : Nat) : Int),
         by simp only [Proof.Emit.itemBytesAt, hsa, Option.map_some, hint], by simp [Proof.Emit.leBytes_length'],
         fun j c hc => ?_⟩
       simp only [List.getElem?_map] at hc
@@ -224,11 +224,11 @@ end items
 /-! ### The loaded words -/
 
 theorem wordBytes_abs_none (L : Target.Link.Linked) (l : Kraken.Label) (c : Int) (hA : L.addr l = none)
-    (a : Nat) (e : ConstExpr) (he : LeanX86Asm.X86.wordShape 8 e = some (.abs l c))
-    (hf : LeanX86Asm.X86.wordFixup 8 e = some { offset := 0, kind := .abs64, symbol := l, addend := c }) :
+    (a : Nat) (e : ConstExpr) (he : X86Asm.X86.wordShape 8 e = some (.abs l c))
+    (hf : X86Asm.X86.wordFixup 8 e = some { offset := 0, kind := .abs64, symbol := l, addend := c }) :
     L.wordBytes 8 e a = none := by
-  simp only [Target.Link.Linked.wordBytes, he, hf, bind, Option.bind, LeanX86Asm.Encode.Fixup.value, Proof.Emit.symValue_eq, hA]
-  simp [Except.bind, LeanX86Asm.Encode.RelocKind.modifier?, throw, throwThe, MonadExceptOf.throw]
+  simp only [Target.Link.Linked.wordBytes, he, hf, bind, Option.bind, X86Asm.Encode.Fixup.value, Proof.Emit.symValue_eq, hA]
+  simp [Except.bind, X86Asm.Encode.RelocKind.modifier?, throw, throwThe, MonadExceptOf.throw]
 
 theorem addr_word_sym (L : Target.Link.Linked) (o : Opts) (u : Mx.Unit) (s : String) (off : Int) (a : Nat)
     (h : (L.dirBytes (Proof.Emit.itemSd o u (.addr s off)) a).isSome) : (Proof.Emit.symNat L (refLabel o u s)).isSome := by

@@ -17,10 +17,10 @@ same bytes, each compared with the **model's** instruction, not with each
 other's output:
 
 * `decodeErrors`: at every instruction of our units' `.text`, the asm
-  library's decoder (`LeanX86Asm.Decode.decodeList`), run on the image's
+  library's decoder (`X86Asm.Decode.decodeList`), run on the image's
   bytes there, reads one instruction of the layout's size, and it is the
   model's instruction normalised and resolved at its address
-  (`LeanX86Asm.Decode.normalise` with the model's symbol values: the
+  (`X86Asm.Decode.normalise` with the model's symbol values: the
   resolved operands, displacements and branch targets);
 * `disasmErrors`: `objdump -d` (GNU binutils, the independent
   disassembler; its listing is `listingCmd`, run by the driver) starts an
@@ -41,7 +41,7 @@ same instruction.
 namespace VerifiedCC.Target.Disasm
 
 open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck
-open LeanX86Asm.Encode
+open X86Asm.Encode
 
 /-- Our units' instructions in `.text`: address, layout size, instruction. -/
 def ourInstrs (L : Linked) : List (Nat × Nat × Instr) :=
@@ -59,7 +59,7 @@ def expected (L : Linked) (a n : Nat) (i : Instr) : Except String (NormInstr Int
     | .error _ => false
   match [BranchSize.near, .short].find? fits with
   | none => .error s!"no encoding of the instruction has the layout's {n} bytes"
-  | some bs => (LeanX86Asm.Decode.normalise L.symValue a i bs (R := L.modValue)).mapError toString
+  | some bs => (X86Asm.Decode.normalise L.symValue a i bs (R := L.modValue)).mapError toString
 
 /-- **The decoder on the image**: every instruction of our units' code
 where the asm library's decoder reads something other than the model's
@@ -69,7 +69,7 @@ def decodeErrors (L : Linked) (R : RawImage) : List (Nat × String) :=
     match bytesOf R.codeByte a n with
     | none => some (a, "not in the image's code")
     | some bs =>
-      match LeanX86Asm.Decode.decodeList bs, expected L a n i with
+      match X86Asm.Decode.decodeList bs, expected L a n i with
       | .error e, _ => some (a, s!"the decoder rejects the image's bytes: {e}")
       | _, .error e => some (a, e)
       | .ok (d, len), .ok want =>

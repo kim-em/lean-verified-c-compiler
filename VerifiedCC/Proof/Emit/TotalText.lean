@@ -6,13 +6,14 @@ import VerifiedCC.Proof.Emit.TotalOk
 
 namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Backend.X64 VerifiedCC.Compile VerifiedCC.IR
-open LeanX86Asm (Item Symbol Section SectionName Program x86_64 Pos)
+open VerifiedAsm (Item Symbol Section SectionName Program Pos)
+open X86Asm (x86_64)
 
 /-- An instruction the checker accepts, its names satisfying `R`. -/
 def InsOk (R : String → Prop) (i : _root_.Instr) : Prop :=
-  LeanX86Asm.X86.instrIssues i = [] ∧ LeanX86Asm.X86.instrModRefs i = [] ∧
-    LeanX86Asm.X86.instrPltRefs i = [] ∧ LeanX86Asm.X86.instrDiffs i = [] ∧
-    ∀ l ∈ LeanX86Asm.X86.instrRefs i, R l
+  X86Asm.X86.instrIssues i = [] ∧ X86Asm.X86.instrModRefs i = [] ∧
+    X86Asm.X86.instrPltRefs i = [] ∧ X86Asm.X86.instrDiffs i = [] ∧
+    ∀ l ∈ X86Asm.X86.instrRefs i, R l
 
 /-- An instruction directive the checker accepts. -/
 def DOk (R : String → Prop) : Directive → Prop
@@ -99,13 +100,13 @@ theorem w64_ne_32 : (Width.W64 == Width.W32) = false := by decide
 theorem zero_ne_min : (0 : Int64) ≠ Int64.minValue := by decide
 
 macro "dir_ok" : tactic => `(tactic| simp [DOk, DirOk, InsOk, zero_ne_min, i64, movReg, movImm, r64, r32, rw, atReg, atRegIdx,
-  leaLabel, relTo, LeanX86Asm.X86.instrIssues, LeanX86Asm.X86.instrConsts, LeanX86Asm.X86.operation,
-  LeanX86Asm.X86.rm, LeanX86Asm.X86.addr, LeanX86Asm.X86.operand, LeanX86Asm.X86.count,
-  LeanX86Asm.X86.target, LeanX86Asm.X86.constIssues, LeanX86Asm.X86.simpleShape, LeanX86Asm.X86.modIssues,
-  LeanX86Asm.X86.fieldIssues, LeanX86Asm.X86.tlsRelaxIssues, LeanX86Asm.X86.constMods,
-  LeanX86Asm.X86.instrModRefs, LeanX86Asm.X86.instrPltRefs, LeanX86Asm.X86.instrDiffs,
-  LeanX86Asm.X86.instrRefs, LeanX86Asm.X86.branchLabels, LeanX86Asm.X86.constRefs, LeanX86Asm.X86.isTarget,
-  LeanX86Asm.X86.isAtom, LeanX86Asm.X86.branchModIssues, w64_ne_8, w64_ne_16, w64_ne_32])
+  leaLabel, relTo, X86Asm.X86.instrIssues, X86Asm.X86.instrConsts, X86Asm.X86.operation,
+  X86Asm.X86.rm, X86Asm.X86.addr, X86Asm.X86.operand, X86Asm.X86.count,
+  X86Asm.X86.target, X86Asm.X86.constIssues, X86Asm.X86.simpleShape, X86Asm.X86.modIssues,
+  X86Asm.X86.fieldIssues, X86Asm.X86.tlsRelaxIssues, X86Asm.X86.constMods,
+  X86Asm.X86.instrModRefs, X86Asm.X86.instrPltRefs, X86Asm.X86.instrDiffs,
+  X86Asm.X86.instrRefs, X86Asm.X86.branchLabels, X86Asm.X86.constRefs, X86Asm.X86.isTarget,
+  X86Asm.X86.isAtom, X86Asm.X86.branchModIssues, w64_ne_8, w64_ne_16, w64_ne_32])
 
 section builders
 variable {R : String → Prop}
@@ -610,7 +611,7 @@ theorem LocalLbl.str_inj (o : Opts) {x y : LocalLbl} (h : x.str o = y.str o) : x
 /-! ## Plain names -/
 
 section plain
-open LeanX86Asm.Names
+open VerifiedAsm.Names
 
 theorem char_eq_iff (a b : Char) : a = b ↔ a.toNat = b.toNat :=
   ⟨fun h => h ▸ rfl, fun h => Char.ext (UInt32.toNat_inj.mp h)⟩
@@ -725,7 +726,7 @@ end plain
 /-! ## Symbol labels -/
 
 section syms
-open LeanX86Asm.Names
+open VerifiedAsm.Names
 
 theorem startsWith_iff {s p : String} : s.startsWith p = true ↔ p.toList <+: s.toList :=
   String.startsWith_string_iff
@@ -737,7 +738,7 @@ theorem dotL_tl : ".L".toList = ['.', 'L'] := by decide
 tables need. -/
 structure SymFacts (s : String) : Prop where
   plain : isPlain s = true
-  notReserved : s ∉ LeanX86Asm.Check.reservedNames
+  notReserved : s ∉ VerifiedAsm.Check.reservedNames
   head : ∃ c cs, s.toList = c :: cs ∧ c ≠ '.'
   notVcc : ¬ ['_', '_', 'v', 'c', 'c', '_'] <+: s.toList
 
@@ -760,7 +761,7 @@ def TagOk (t : String) : Prop :=
 
 /-- What `NamesOk.plain` asks of a symbol's name. -/
 def NameOk (s : String) : Prop :=
-  isPlain s = true ∧ s ∉ LeanX86Asm.Check.reservedNames ∧ ¬ s.startsWith ".L" ∧ ¬ s.startsWith "__vcc_" ∧
+  isPlain s = true ∧ s ∉ VerifiedAsm.Check.reservedNames ∧ ¬ s.startsWith ".L" ∧ ¬ s.startsWith "__vcc_" ∧
     '.' ∉ s.toList
 
 theorem symLabel_facts' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : NameOk g.name) :
@@ -802,7 +803,7 @@ theorem symLabel_facts' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : Nam
       · simp only [List.forall_mem_append, List.forall_mem_cons]
         exact ⟨hts, by decide, plain_chars hp⟩
     · intro h
-      simp only [LeanX86Asm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
+      simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
       have := congrArg (fun x => '.' ∈ String.toList x) h
       simp [String.toList_append, dot_toList] at this
     · intro h
@@ -1193,7 +1194,7 @@ end labelsSec
 /-! ## The classes of labels -/
 
 section classes
-open LeanX86Asm.Names
+open VerifiedAsm.Names
 
 theorem startLabel_cons (o : Opts) (k : Target.Link.SecKind) : (startLabel o k).toList =
     '_' :: '_' :: 'v' :: 'c' :: 'c' :: '_' :: ((secTag k).toList ++ ['.', 'L', 'v'] ++ (encTag o.unitTag).toList) := by
@@ -1246,19 +1247,19 @@ theorem reserved_toList : "_GLOBAL_OFFSET_TABLE_".toList = '_' :: 'G' :: "LOBAL_
   decide
 
 theorem not_reserved_of {s : String} {c d : Char} {r : List Char} (h : s.toList = c :: d :: r) (hd : d ≠ 'G') :
-    s ∉ LeanX86Asm.Check.reservedNames := by
+    s ∉ VerifiedAsm.Check.reservedNames := by
   intro hm
-  simp only [LeanX86Asm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at hm
+  simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at hm
   subst hm
   rw [reserved_toList] at h
   simp only [List.cons.injEq] at h
   exact hd h.2.1.symm
 
 theorem startLabel_not_reserved (o : Opts) (k : Target.Link.SecKind) :
-    startLabel o k ∉ LeanX86Asm.Check.reservedNames :=
+    startLabel o k ∉ VerifiedAsm.Check.reservedNames :=
   not_reserved_of (startLabel_cons o k) (by decide)
 
-theorem LocalLbl.not_reserved (o : Opts) (x : LocalLbl) : x.str o ∉ LeanX86Asm.Check.reservedNames := by
+theorem LocalLbl.not_reserved (o : Opts) (x : LocalLbl) : x.str o ∉ VerifiedAsm.Check.reservedNames := by
   obtain ⟨r, hr⟩ := x.str_cons o
   exact not_reserved_of hr (by decide)
 
@@ -1454,10 +1455,10 @@ theorem mem_startSyms {x : Target.Link.SecKind × List EItem} (hx : x ∈ uParts
   simp only [List.mem_append]
   exact .inl (.inr (List.mem_map.mpr ⟨x, hx, rfl⟩))
 
-open LeanX86Asm.Names in
+open VerifiedAsm.Names in
 theorem emitUnit_labelsOk (hn : NamesOk o m) :
     ∀ l ∈ (labelsOf (emitUnit o m a).asm).map (·.1), validName l = true ∧
-      l ∉ LeanX86Asm.Check.reservedNames ∧
+      l ∉ VerifiedAsm.Check.reservedNames ∧
       l ∉ (emitUnit o m a).asm.sections.map (·.name.name) ++ SectionName.standardNames ∧
       (isLocalLabel l = false →
         ∃ s ∈ (emitUnit o m a).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k)) := by
@@ -1519,8 +1520,8 @@ theorem unitRef_symbol {g : SymRef} (hg : g ∈ unitRefs o m) :
 theorem code_label {f : Mx.Func} {fi : Nat} (hn : NamesOk o m)
     (hp : (f, fi) ∈ m.funcs.zipIdx) {l : String}
     (hl : (.label l : Directive) ∈ emitFunc o fi f (a f)) :
-    l ∈ (labelsOf (emitUnit o m a).asm).map (·.1) ∧ LeanX86Asm.Names.isPlain l = true ∧
-      l ∉ LeanX86Asm.Check.reservedNames := by
+    l ∈ (labelsOf (emitUnit o m a).asm).map (·.1) ∧ VerifiedAsm.Names.isPlain l = true ∧
+      l ∉ VerifiedAsm.Check.reservedNames := by
   have hl' := mem_labs hl
   obtain ⟨L, -, he⟩ := emitFunc_labs o fi f (a f)
   rw [he] at hl'
@@ -1681,10 +1682,10 @@ theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
       List.nil_append, EItem.toItem]
     rfl
 
-theorem symType_ne {t : LeanX86Asm.SymType} (h : t = .function ∨ t = .object ∨ t = .notype) : t ≠ .tlsObject := by
+theorem symType_ne {t : VerifiedAsm.SymType} (h : t = .function ∨ t = .object ∨ t = .notype) : t ≠ .tlsObject := by
   rcases h with rfl | rfl | rfl <;> nofun
 
-open LeanX86Asm.Names in
+open VerifiedAsm.Names in
 /-- **The `symbols` clause**. -/
 theorem emitUnit_symbols (hn : NamesOk' o m) :
     ∀ s ∈ (emitUnit o m a).asm.symbols, SymbolOk (emitUnit o m a).asm s := by

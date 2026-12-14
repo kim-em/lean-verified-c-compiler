@@ -44,7 +44,8 @@ theorem WpF.out {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState
   | done s =>
     simp only [WpF] at hw
     exact ⟨fun _ h => by cases h; exact hw, fun _ h => (by cases h), fun _ h => (by cases h)⟩
-  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp => simp [WpF] at hw
+  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | breakpoint | pacFail =>
+    simp [WpF] at hw
   | readBad h | writeBad h =>
     simp only [WpF] at hw
     exact ⟨fun _ h => (by cases h), fun _ e => by cases e; exact hw.2 h, fun _ h => (by cases h)⟩

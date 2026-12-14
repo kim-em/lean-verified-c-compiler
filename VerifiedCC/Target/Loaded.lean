@@ -45,7 +45,8 @@ theorem Keeps.out {P : Perms} {m : DataMem} {e : Effects} {o : Outcome MachineDa
     (hk : Keeps m e) (ho : Out P e o) : ∀ s, o = .next s → SameDom m s.data.dmem := by
   induction ho with
   | done s => intro s' h; cases h; exact hk
-  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | nonmemLoad | nonmemStore
+  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | breakpoint | pacFail
+  | nonmemLoad | nonmemStore
   | readBad | writeBad | execBad => intro _ h; cases h
   | undefined ret a _ ih => exact ih (hk a)
   | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih => exact ih hk
@@ -280,7 +281,9 @@ theorem keeps_op {w : Width} (op : Operation w) (p : Std.Rco Int64) {next : Mach
 theorem keeps_avxOp {w : AvxWidth} (op : AvxOperation w) (p : Std.Rco Int64) {next : MachineData → Effects}
     (hs : SameDom m s.dmem) (hn : ∀ s', SameDom m s'.dmem → Keeps m (next s')) :
     Keeps m (op.interp p s next) := by
-  cases op <;> simp only [AvxOperation.interp, MachineData.movScalar] <;> keeps hn hn
+  cases op <;>
+    simp only [AvxOperation.interp, MachineData.movScalar, MachineData.sseScalar, AvxRegOrMem.interpScalar,
+      MachineData.vexFmaScalar] <;> keeps hn hn
 
 end
 

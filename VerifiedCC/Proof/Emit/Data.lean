@@ -28,9 +28,9 @@ open VerifiedCC.Backend.X64 VerifiedCC.Target
 /-- The encoding of an initialiser item that holds no address. -/
 def itemBytes : CFrontend.Ast.DataItem → Option (List UInt8)
   | .zeros n => some (List.replicate n 0)
-  | .int w v => some (LeanX86Asm.Item.leBytes w v).toList
-  | .float32 b => some (LeanX86Asm.Item.leBytes 4 b).toList
-  | .float64 b => some (LeanX86Asm.Item.leBytes 8 b).toList
+  | .int w v => some (VerifiedAsm.Item.leBytes w v).toList
+  | .float32 b => some (VerifiedAsm.Item.leBytes 4 b).toList
+  | .float64 b => some (VerifiedAsm.Item.leBytes 8 b).toList
   | .addr _ _ => none
 
 /-- The model directive of a non-address item has the item's bytes,

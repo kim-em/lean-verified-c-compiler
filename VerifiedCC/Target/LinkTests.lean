@@ -238,8 +238,8 @@ def farImage : RawImage where
   symbols := []
 
 theorem reloc_out_of_range :
-    [LeanX86Asm.Encode.BranchSize.near, .short].all (fun bs =>
-      match LeanX86Asm.Encode.encode farCall bs with
+    [X86Asm.Encode.BranchSize.near, .short].all (fun bs =>
+      match X86Asm.Encode.encode farCall bs with
       | .ok f => (f.resolve farL.symValue 0x401000 farL.modValue).toOption.isNone
       | .error _ => true) = true ∧
     (check farL farImage).contains (.code 0x401000) = true := by
