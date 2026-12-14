@@ -609,6 +609,21 @@ for f in frem1 frem2 frem3 frem4; do
       && pass "slice1: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "slice1: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
   done
 done
+# PR #53, review 1: a system header's macro expanded into user code (GCC
+# flags those tokens as in a system header) is checked like the user's own
+# text (tests/lean/DriverTests folded_rems_sys_macro: a '%' written in a
+# system header itself is not).
+printf '#pragma GCC system_header\n#define FREM_N (1 + ((-2147483647 - 1) %% -1))\n' > "$out/fremh.h"
+printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
+if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder from a system-header macro (frem5.c) must be refused"
+else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' that the frontend evaluates at translation time" "$out/s1.err" \
+  && pass "slice1: a folded remainder from a system-header macro, expanded in user code, refused" || fail "slice1: frem5.c: $(head -3 "$out/s1.err")"; fi
+# PR #53, review 1: a pointer converted to a static _Bool is folded by
+# the frontend without checking its arithmetic (Driver/BoolInit.lean).
+printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
+if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
+else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: the initialiser of a static _Bool may convert a pointer" "$out/s1.err" \
+  && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
 "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; "$out/frem-ok"; rc=$?
 [ "$rc" -eq 4 ] && pass "slice1: remainders evaluated at run time are compiled" || fail "slice1: run-time remainders (exit $rc): $(head -3 "$out/s1.err")"

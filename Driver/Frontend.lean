@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.FoldedRem
+import Driver.BoolInit
 import CFrontend.Frontend
 import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
@@ -34,7 +35,10 @@ is dropped by the frontend, so an overflow there is not seen: a known
 restriction, docs/C-SEMANTICS.md.) The fold does not check that a
 remainder's quotient is representable (C17 6.5.5p6), so `INT_MIN % -1`
 folds to 0 with no warning: `lean-cc` refuses every `%` that the
-frontend folded (`Driver.FoldedRem`, issue #48).
+frontend folded (`Driver.FoldedRem`, issue #48). The fold of a pointer
+converted to a static `_Bool` checks neither its arithmetic nor its
+index's overflow, so `lean-cc` refuses a static `_Bool` initialiser that
+could form a pointer (`Driver.BoolInit`, PR #53).
 
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
@@ -341,6 +345,10 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   -- (C17 6.5.5p6), which its fold does not check (`Driver.FoldedRem`).
   if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error s!"lean-cc: {pos}: a '%' that the frontend evaluates at translation time (in a constant expression, or an operand that is not evaluated) is outside the verified subset: its fold does not check that the quotient is representable (C17 6.5.5p6), so it could hide undefined behaviour"
+  -- A pointer converted to a static `_Bool` is folded without checking
+  -- its arithmetic (`Driver.BoolInit`).
+  if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
+    return .error s!"lean-cc: {pos}: the initialiser of a static _Bool may convert a pointer, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

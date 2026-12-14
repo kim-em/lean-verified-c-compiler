@@ -32,9 +32,21 @@ that is evaluated at run time, where the semantics sees it, is matched,
 and one folded at translation time is not. This also refuses a
 remainder that is never evaluated (`sizeof (x % y)`), and a folded one
 whose value is defined (`int a[10 % 3];`): a restriction, not a
-semantic rule (docs/C-SEMANTICS.md, *Known restrictions*). A `%` inside
-a system header is not looked at, as for `const.overflow`, whose
-warnings the frontend drops there.
+semantic rule (docs/C-SEMANTICS.md, *Known restrictions*).
+
+A `%` written in a system header and left there is not looked at, as for
+`const.overflow`, whose warnings the frontend drops there. The token's
+system-header flag alone does not say that: GCC also marks with flag 3
+(`# 2 "m.c" 3`) the tokens of a system-header macro expanded into a
+user file (PR #53, review 1: `int a[N];` with `N` defined in a system
+header as `1 + ((-2147483647 - 1) % -1)`). So a `%` is exempt only when
+its presumed file is a system header itself (`sysFiles`): a file that
+some line marker enters or returns to (flag 1 or 2) with flag 3. A user
+file is never entered with flag 3 (unless the user puts it on a system
+include path), so every `%` expanded into user code is checked, wherever
+its macro was defined. A user header marked `#pragma GCC system_header`
+is entered without flag 3, so its own `%` tokens are checked too (a
+restriction).
 -/
 
 namespace Driver.FoldedRem
@@ -106,16 +118,52 @@ def programRems (p : Program) : Std.HashSet SrcPos :=
     | some b => (stmtRems b.body).foldl (·.insert ·) acc
     | none => acc) {}
 
-/-- The `%` tokens of `toks` outside the system headers that are no
-remainder node of `p`: remainders the frontend folded (or dropped). -/
-def foldedRems (toks : Array Syntax.Token) (p : Program) : List SrcPos :=
+/-- The flags of a line marker `# N "file" flags` (the words after the
+file name's closing quote), or `none` for any other line. -/
+def markerFlags (l : String) : Option (List String) :=
+  match l.toList with
+  | '#' :: rest =>
+    match rest.dropWhile (fun c => c == ' ' || c == '\t') with
+    | c :: _ =>
+      if c.isDigit then
+        match l.splitOn "\"" with
+        | _ :: _ :: q :: qs => some (((q :: qs).getLastD "").splitOn " " |>.filter (· ≠ ""))
+        | _ => none
+      else none
+    | [] => none
+  | _ => none
+
+/-- A line marker that enters (flag 1) or returns to (flag 2) a file the
+preprocessor flags as a system header (flag 3). -/
+def entersSysHeader (l : String) : Bool :=
+  match markerFlags l with
+  | some fs => fs.contains "3" && (fs.contains "1" || fs.contains "2")
+  | none => false
+
+/-- The system headers of the preprocessed `text`: the presumed files of
+the line markers that enter or return to a system header. The names are
+the lexer's (its unescaping of the marker's file name): each such marker
+is lexed again followed by one token, whose presumed file is the
+marker's. -/
+def sysFiles (d : Dialect) (file text : String) : Std.HashSet String :=
+  let marks := (text.splitOn "\n").filter entersSysHeader
+  let derived := String.intercalate "\n" (marks.flatMap fun l => [l, "x"])
+  (Syntax.lex d file derived).1.foldl (fun acc t =>
+    if t.kind == .ident "x" then acc.insert t.pos.file else acc) {}
+
+/-- The `%` tokens of `toks` that are no remainder node of `p`
+(remainders the frontend folded, or dropped), but for those of a system
+header `sys` (a token flagged as in a system header whose presumed file
+is one; not one expanded from a system header's macro into user code). -/
+def foldedRems (toks : Array Syntax.Token) (sys : Std.HashSet String) (p : Program) : List SrcPos :=
   let kept := programRems p
   toks.toList.filterMap fun t =>
-    if t.kind == .punct .percent && !t.sysHeader && !kept.contains t.pos then some t.pos else none
+    if t.kind == .punct .percent && !(t.sysHeader && sys.contains t.pos.file) && !kept.contains t.pos
+    then some t.pos else none
 
 /-- `foldedRems` of the tokens of the preprocessed `text` of `file` (as
 the frontend lexes it, `Syntax.parseTextFull`), elaborated as `p`. -/
 def foldedRemsIn (d : Dialect) (file text : String) (p : Program) : List SrcPos :=
-  foldedRems (Syntax.lex d file text).1 p
+  foldedRems (Syntax.lex d file text).1 (sysFiles d file text) p
 
 end Driver.FoldedRem
