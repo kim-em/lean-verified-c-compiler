@@ -4912,6 +4912,21 @@ MUTATIONS += [
          test=(LIN_TESTS, "lin_switch_exit_depth")),
 ]
 
+# Issue 55: a switch from its statement, and a jump that can be placed is
+# not also undefined.
+MUTATIONS += [
+    dict(id="m4-switchS-discard",
+         what="Step.switchS: the controlling expression's value is discarded",
+         file=C_STEP,
+         hunks=[("      (.expr (.src e) (.switchCond body) k a stk m)", "      (.expr (.src e) .discard k a stk m)")],
+         test=(JUMPTESTS, "switch_entry_skip")),
+    dict(id="m4-switch-enterub-always",
+         what="Step.switchEnterUB: a jump whose blocks can be placed may be undefined too",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k') →\n", "")],
+         test=(JUMPTESTS, "switch_placed_defined")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

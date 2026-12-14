@@ -2360,3 +2360,10 @@ docs/DRIVER.md, *C input and predefined macros*).
 | `m5d-pthread-last` | Driver/Frontend | pthreadFirst: `_REENTRANT` after the user's `-D`/`-U` | tests/lean/DriverTests `pthread_reentrant` | tests/run.sh (`-pthread -U_REENTRANT`) |
 | `m5d-pthread-drop` | Driver/Frontend | pthreadIn: `-pthread` never seen | tests/lean/DriverTests `pthread_reentrant` | tests/run.sh (`-pthread`) |
 | `m5d-pthread-operand` | Driver/Frontend | pthreadIn: an `-include` operand taken for `-pthread` | tests/lean/DriverTests `pthread_reentrant` | not measured |
+
+## Issue 55 (`switch` from its statement, placed jumps)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-switchS-discard` | C/Step | Step.switchS: the controlling expression's value is discarded | C/SemTestsJump `switch_entry_skip` | not measured |
+| `m4-switch-enterub-always` | C/Step | Step.switchEnterUB: a jump whose blocks can be placed may be undefined too | C/SemTestsJump `switch_placed_defined` | not measured |

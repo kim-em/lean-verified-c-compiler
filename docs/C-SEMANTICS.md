@@ -728,10 +728,22 @@ integers.
   no statement at the declaration (its elaborator returns none for an
   automatic object without an initialiser), so the object keeps its
   value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
-  returns 7 here, where C makes the read of `x` undefined. This is more
-  defined than C, so, as for 6.3.2.1p2 (*Bytes and the uninitialised-read
-  rule*), it only restricts the compiler, which must keep the value. It
-  is a known imprecision (*Known imprecisions*).
+  returns 7 here, where C makes the read of `x` undefined. That is not
+  only more defined than C: keeping the old bytes can also make a
+  program undefined that C defines. Store `2` through an `unsigned char *`
+  into an uninitialised `_Bool x`, jump back across `x`'s declaration,
+  then run `_Bool y = x;`. In C, `x` is indeterminate again, and its read
+  gives an indeterminate value that may be copied. Here the stale byte 2
+  is a non-value representation of `_Bool`, and the read is undefined. So
+  for a `goto` back across a declaration without an initialiser, this
+  semantics is not a safe over-approximation of C. The intake therefore
+  refuses such a jump until the frontend marks the declaration (*Known
+  imprecisions*, kim-em/lean-c-frontend#60). The AST does not say where
+  such a declaration was, so the rule is coarse. A `goto` whose label is
+  at or before it in source order is refused if a block enclosing both
+  has an object without an `init` statement. Only such a `goto` reaches
+  a declaration again while its block stays live: a `switch` and a loop
+  enter their blocks anew.
 
 ## Calls (`CallStep`)
 
@@ -1453,9 +1465,13 @@ checked for compatibility (*Type compatibility*).
   AST has no statement at that declaration. The fix needs the frontend to
   emit one there, for example `Stmt.init x #[]` (an initialisation with
   no steps) for every automatic object `x` declared without an
-  initialiser. The semantics would then make `init` first store an
-  indeterminate value over the whole object (keeping its block and its
-  lifetime) and then run the steps.
+  initialiser. The semantics would then make that marker, and only it,
+  store an indeterminate value over the whole object (keeping its block
+  and its lifetime). An `init` with an initialiser must not reset the
+  object first: `int x = again ? x + 1 : 10;`, reached again by a
+  backward `goto`, reads `x`'s current value (C17 6.2.4p6 keeps the
+  object, and 6.8p3 makes only an object without an initialiser
+  indeterminate).
 
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
