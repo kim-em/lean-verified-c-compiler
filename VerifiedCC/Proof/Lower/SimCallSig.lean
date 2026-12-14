@@ -175,7 +175,7 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
   subst hexc
   obtain ⟨-, hfs, -⟩ := func_inv hf
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, hps⟩, hpty⟩, hdft⟩, -⟩, -⟩, -⟩ := htf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hps⟩, hpty⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩ := htf
   obtain ⟨hsl, hfsl⟩ := argList_slices hal
   -- The incoming types slice as the declared ones (`Slice1.check`).
   have hinc : ∀ p ∈ body.params.toList, Slice1.CType.slice? p.incoming.ty = Slice1.CType.slice? p.var.type.ty := by

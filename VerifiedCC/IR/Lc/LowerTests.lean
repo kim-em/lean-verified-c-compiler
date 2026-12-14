@@ -260,7 +260,7 @@ interface with the environment; a used one does. -/
 /-! ### The source predicates -/
 
 /- Outside the first slice: rejected with the slice's reasons. -/
-#guard rejections "int f(int n) { for (;;) {} return n; }" = ["slice1.stmt"]
+#guard rejections "int f(int n) { switch (n) { default: ; } return n; }" = ["slice1.stmt"]
 
 /- Seven parameters: rejected by `Bounds1`, at the definition and at the
 call; six are accepted. -/
@@ -533,6 +533,64 @@ def lowers (f : Ast.FunctionDecl) : Bool :=
 
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
+      (false, true) := by
+  decide
+
+/-! ### Loops, `break` and `continue` (`Typed1`)
+
+The condition of `do` and of `for` is scalar (C17 6.8.5p2), and a `for`
+may omit it; the step of a `for` is a typed expression of any type, and
+the bodies are typed. `break` and `continue` are inside a loop (6.8.6.2p1,
+6.8.6.3p1; the frontend rejects them elsewhere, and `Typed1.jumps` checks
+it, for the proofs: `Cont.breakOut` and `Cont.continueAt` find the loop,
+and `Lower.stmt` its exit). -/
+
+def stmtOk (s : Ast.Stmt) : Bool := Frontend.Typed1.stmt ctxPv intTy s
+
+theorem typed1_loop_conds :
+    (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
+    (stmtOk (.for (some readP) (some voidP) .null), stmtOk (.for (some voidP) none .null),
+      stmtOk (.for none none .null)) = (true, false, true) := by
+  decide
+
+theorem typed1_loop_parts :
+    (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
+      stmtOk (.for none (some (nullP voidP)) .null), stmtOk (.for none none (.expr (nullP voidP)))) =
+      (false, false, false, false) := by
+  decide
+
+theorem typed1_jumps :
+    (Frontend.Typed1.jumps false .break, Frontend.Typed1.jumps false .continue,
+      Frontend.Typed1.jumps false (.block #[] #[.null, .break]),
+      Frontend.Typed1.jumps false (.ite readP .null .continue)) = (false, false, false, false) ∧
+    (Frontend.Typed1.jumps false (.for none none (.block #[] #[.break, .continue])),
+      Frontend.Typed1.jumps false (.doWhile (.ite readP .break .continue) readP),
+      Frontend.Typed1.jumps false (.while readP .break)) = (true, true, true) := by
+  decide
+
+/-- `0`, an `int` constant: a condition that uses no object. -/
+def zeroC : Ast.Expr :=
+  .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0
+
+/-- The condition, the step and the body of a loop are scoped
+(`Typed1.stmtScoped`), also the body alone of a `do` loop with a
+constant condition. -/
+theorem typed1_loop_scoped :
+    (Frontend.Typed1.stmtScoped [] (.doWhile .null readP), Frontend.Typed1.stmtScoped [] (.for (some readP) none .null),
+      Frontend.Typed1.stmtScoped [] (.for none (some readP) .null),
+      Frontend.Typed1.stmtScoped [] (.for none none (.expr readP)),
+      Frontend.Typed1.stmtScoped [] (.doWhile (.expr readP) zeroC),
+      Frontend.Typed1.stmtScoped [] (.doWhile .null zeroC),
+      Frontend.Typed1.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP))) =
+      (false, false, false, false, false, true, true) := by
+  decide
+
+/-- `int f(void) { body }`. -/
+def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := #[], body }
+
+theorem typed1_func_jumps :
+    (Frontend.Typed1.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
+      Frontend.Typed1.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break])))) =
       (false, true) := by
   decide
 

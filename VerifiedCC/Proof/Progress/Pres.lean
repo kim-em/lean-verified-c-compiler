@@ -94,9 +94,17 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | nullWhile =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     exact ⟨hm, hact, P, B, hP, hk.1, hk.2⟩
-  | nullDo => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
-  | nullForStep => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
-  | nullFor => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
+  | nullDo =>
+    obtain ⟨hm, hact, P, B, hP, -, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.doWhile.1
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+  | nullForStep =>
+    obtain ⟨hm, hact, P, B, hP, -, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.for.2.1 _ rfl)
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+  | nullFor =>
+    obtain ⟨hm, hact, P, B, hP, -, hg, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hg, hk⟩
   | nullStop => exact hs.1
   | exprS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
@@ -144,11 +152,28 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.while.1
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
-  | doS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
-  | forS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
-  | forNone => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
-  | breakS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
-  | continueS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | doS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hg.doWhile.2, hg, hk⟩
+  | forS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.for.1 _ rfl)
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+  | forNone =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hg.for.2.2, hg, hk⟩
+  | breakS hb =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨B', hk', hsc⟩ := hk.breakOut hb
+    rw [hsc] at hm
+    obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
+    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk'⟩
+  | continueS hb =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨B', hk', hsc⟩ := hk.continueAt hb
+    rw [hsc] at hm
+    obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
+    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk'⟩
   | switchS | labelS | caseS | defaultS | gotoLeave | gotoS =>
     obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
   | gotoUB => trivial
@@ -210,9 +235,19 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     split
     · exact ⟨hm, hact, P, B, hP, hw.while.2, hw, hk⟩
     · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
-  | doV => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
-  | forV => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
-  | forStepV => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
+  | doV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
+    split
+    · exact ⟨hm, hact, P, B, hP, hw, hk⟩
+    · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+  | forV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
+    split
+    · exact ⟨hm, hact, P, B, hP, hw.for.2.2, hw, hk⟩
+    · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+  | forStepV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hw, hk⟩
   | condUB => trivial
   | retV => exact hs.1
   | retMissingUB => trivial

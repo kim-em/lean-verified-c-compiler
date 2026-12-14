@@ -73,4 +73,23 @@ def checkGap : IO PUnit := do
 
 #eval checkGap
 
+/-- `x`, an `int` local, read. -/
+def readX : Ast.Expr :=
+  let q : Ast.QualType := .mk (.int .int) {} none
+  .mk (.conv .lvalue (.mk (.var (.local "x")) q .lvalue default)) q .rvalue default
+
+/-- `0`, an `int` constant: a condition that uses no object. -/
+def zero : Ast.Expr :=
+  .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue default
+
+/-- The condition, the step and the body of a loop are scoped (`scS`):
+a use of `x` outside its scope in any of them is not `Scoped1`, also
+when it is only in the body of a `do` loop with a constant condition. -/
+theorem scS_loops :
+    (scS [] (.doWhile .null readX), scS [] (.doWhile (.expr readX) zero), scS [] (.for (some readX) none .null),
+      scS [] (.for none (some readX) .null), scS [] (.for none none (.expr readX)),
+      scS ["x"] (.for (some readX) (some readX) (.doWhile (.expr readX) readX))) =
+      (false, false, false, false, false, true) := by
+  decide
+
 end VerifiedCC.Proof.Progress.ScopeTests

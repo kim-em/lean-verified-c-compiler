@@ -249,6 +249,28 @@ theorem rejection_reported : True := by
     (rejectionMsg.splitOn "lean-cc: s.c: outside the first slice (1 reason above)").length) (2, 2)
   trivial
 
+/-- The `for` clause-1 declarators `forDeclFunctions` reports (C17
+6.8.5p3): one per declarator that may declare a function, directly,
+parenthesised, returning a pointer, through a file- or block-scope
+`typedef`, or through `typeof`; none for objects, pointers to functions,
+arrays or object `typedef`s. -/
+def forDeclCount (src : String) : Nat :=
+  (forDeclFunctions (CFrontend.Syntax.parseText CFrontend.Dialect.default "t.c" src).1).size
+
+theorem for_decl_functions : True := by
+  run_tac expectEq ([
+    "int main(void) { for (int f(void); 0;) ; return 0; }",
+    "int main(void) { for (int x = 0, f(void), *g(int); 0;) ; return 0; }",
+    "int main(void) { for (int (f)(void); 0;) ; return 0; }",
+    "typedef int F(void); int main(void) { for (F g; 0;) ; return 0; }",
+    "int main(void) { typedef int F(void); typedef F G; for (G g; 0;) ; return 0; }",
+    "int main(void) { for (__typeof__(main) g; 0;) ; return 0; }",
+    "int main(void) { while (1) { if (1) { for (int f(int); 0;) ; } break; } return 0; }",
+    "int main(void) { for (int a[2], *p = a, (*fp)(void) = 0; 0;) ; return 0; }",
+    "typedef int I; typedef int *P; int main(void) { for (I i = 0; i < 2; ++i) for (register P p = 0; p;) ; return 0; }"
+    ].map forDeclCount) [1, 2, 1, 1, 1, 1, 1, 0, 0]
+  trivial
+
 /-- The foreign functions of the units, with their contracts' arities
 (`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
 argument; `bump`, defined by the other unit, is not foreign. -/

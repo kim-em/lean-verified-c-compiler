@@ -16,8 +16,7 @@ statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
 caller with a hole (`plug_TR`) and enter a typed definition
-(`tinv_entry`), and returns fill the hole. `do` and `for` are not in
-`Typed1`, so their continuations and contexts do not arise.
+(`tinv_entry`), and returns fill the hole.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -70,8 +69,7 @@ theorem typedK_breakOut {Y ret} : ∀ {k : C.Cont} {bs k'}, k.breakOut = some (b
     cases he
     exact typedK_breakOut (k := k) h ht
   | .loopWhile _ _ k, _, _, h, ht => by cases h; exact ht.2.2.2
-  | .loopDo .., _, _, _, ht => ht.elim
-  | .loopFor .., _, _, _, ht => ht.elim
+  | .loopDo _ _ k, _, _, h, ht | .loopFor _ _ _ k, _, _, h, ht => by cases h; exact ht.2
 
 theorem typedK_continueAt {Y ret} :
     ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → TypedK Y ret k → TypedK Y ret k'
@@ -84,8 +82,7 @@ theorem typedK_continueAt {Y ret} :
     cases he
     exact typedK_continueAt (k := k) h ht
   | .loopWhile .., _, _, h, ht => by cases h; exact ht
-  | .loopDo .., _, _, _, ht => ht.elim
-  | .loopFor .., _, _, _, ht => ht.elim
+  | .loopDo .., _, _, h, ht | .loopFor .., _, _, h, ht => by cases h; exact ht
 
 theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedF ps f) (ev : C.Event) :
     ∀ f ∈ C.recordEv stk ev, TypedF ps f := by
@@ -120,6 +117,18 @@ theorem stmt_while {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed1.stmt Y ret (.wh
     Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret b = true := by
   simp only [Typed1.stmt, Bool.and_eq_true] at h; exact ⟨h.1.1, h.1.2, h.2⟩
 
+theorem stmt_doWhile {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed1.stmt Y ret (.doWhile b c) = true) :
+    Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret b = true := by
+  simp only [Typed1.stmt, Bool.and_eq_true] at h; exact ⟨h.1.1, h.1.2, h.2⟩
+
+theorem stmt_for {Y ret} {c st : Option Ast.Expr} {b : Stmt} (h : Typed1.stmt Y ret (.for c st b) = true) :
+    (∀ e, c = some e → Typed1.expr Y e = true ∧ Typed1.isScalar e = true) ∧
+      (∀ e, st = some e → Typed1.expr Y e = true) ∧ Typed1.stmt Y ret b = true := by
+  simp only [Typed1.stmt, Bool.and_eq_true] at h
+  refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩
+  · subst he; simpa using h.1.1
+  · subst he; exact h.1.2
+
 /-- **Every C step keeps the typing invariant**, for units with
 `Typed1`. -/
 theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
@@ -129,9 +138,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
   | nullSeqEnd => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨h₁, h.2⟩, hs.2⟩
   | nullEnd => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨h₁, h⟩, hs.2⟩
   | nullWhile => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨by simp [Typed1.stmt, h.1, h.2.1, h.2.2.1], h.2.2.2⟩, hs.2⟩
-  | nullDo => obtain ⟨⟨_, _, _, h⟩, _⟩ := hs; exact h.elim
-  | nullForStep => obtain ⟨⟨_, _, _, h⟩, _⟩ := hs; exact h.elim
-  | nullFor => obtain ⟨⟨_, _, _, h⟩, _⟩ := hs; exact h.elim
+  | nullDo => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨.src (.inl (stmt_doWhile h.1).1), h.1, h.2⟩, hs.2⟩
+  | nullForStep => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨.src (.inl ((stmt_for h.1).2.1 _ rfl)), h.1, h.2⟩, hs.2⟩
+  | nullFor => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨h.1, h.2⟩, hs.2⟩
   | nullStop => exact hs.2
   | exprS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨.src (.inl h₁), trivial, h⟩, hs.2⟩
   | @block xs body _ _ _ _ _ _ _ hal =>
@@ -165,9 +174,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_while h₁; ⟨.src (.inl h'.1), h', h⟩, hs.2⟩
-  | doS => obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
-  | forS => obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
-  | forNone => obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
+  | doS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨(stmt_doWhile h₁).2.2, h₁, h⟩, hs.2⟩
+  | forS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨.src (.inl ((stmt_for h₁).1 _ rfl).1), h₁, h⟩, hs.2⟩
+  | forNone => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨(stmt_for h₁).2.2, h₁, h⟩, hs.2⟩
   | breakS hb => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, typedK_breakOut hb h⟩, hs.2⟩
   | continueS hb => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, typedK_continueAt hb h⟩, hs.2⟩
   | switchS | labelS | caseS | defaultS | gotoLeave | gotoS =>
@@ -198,9 +207,15 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     split
     · exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨hc.2.2, hc.1, hc.2.1, hc.2.2, h⟩, hs.2⟩
     · exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
-  | doV => obtain ⟨⟨_, _, _, h, _⟩, _⟩ := hs; exact h.elim
-  | forV => obtain ⟨⟨_, _, _, h, _⟩, _⟩ := hs; exact h.elim
-  | forStepV => obtain ⟨⟨_, _, _, h, _⟩, _⟩ := hs; exact h.elim
+  | doV =>
+    split
+    · exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨hc, h⟩, hs.2⟩
+    · exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | forV =>
+    split
+    · exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨(stmt_for hc).2.2, hc, h⟩, hs.2⟩
+    · exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | forStepV => exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨hc, h⟩, hs.2⟩
   | condUB | retMissingUB | initUB => trivial
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩

@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "abi"))
 import difftest  # noqa: E402
 import gen_abi  # noqa: E402
 import gen_slice1  # noqa: E402
+import check_slice1  # noqa: E402
 import harness  # noqa: E402
 import reduce as reducer  # noqa: E402
 
@@ -417,6 +418,15 @@ def run(d):
                   if re.match(r"^  (?:dt_out\(\*?)?(f\d+)\(", body[k + 1])}
         ok = ok and len(resets) == nf + 1 and called == {f"f{i}" for i in range(nf)}
     t("generator: main resets the call budget before every top-level call", ok)
+    t("generator: default programs have no do, for, break or continue",
+      not any(re.search(r"\b(do|for|break|continue)\b", x) for x in texts))
+    loops = [gen_slice1.generate(s, gen_slice1.parse_features("+loops"), "medium") for s in range(40)]
+    for what, pat in (("do-while", r"\} while \("), ("for with a step", r"for \(; .*; lc\d+ = lc\d+ - 1\)"),
+                      ("for (;;)", r"for \(;;\)"), ("break", r"^\s+break;"), ("continue", r"^\s+continue;")):
+        n = sum(1 for x in loops if re.search(pat, x, re.M))
+        t(f"generator: {what} occurs with +loops ({n} of {len(loops)})", n >= len(loops) // 4)
+    t("lexical slice check: +loops programs are in the first slice",
+      all(not check_slice1.check(x, ()) for x in loops))
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

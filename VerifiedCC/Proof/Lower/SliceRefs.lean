@@ -161,15 +161,22 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .ret (some e) => expr_rc e
   | _, .ret none => RC.nil _
   | _, .null => RC.nil _
-  | _, .doWhile _ _ => RC.reject _
-  | _, .for _ _ _ => RC.reject _
+  | _, .doWhile b c => RC.app (stmt_rc _ b) (expr_rc c)
+  | _, .for c st b => by
+    refine RC.app (RC.app ?_ ?_) (stmt_rc _ b)
+    · cases c with
+      | some c => exact expr_rc c
+      | none => exact RC.nil _
+    · cases st with
+      | some e => exact expr_rc e
+      | none => exact RC.nil _
   | _, .switch _ _ => RC.reject _
   | _, .case _ _ _ => RC.reject _
   | _, .default _ => RC.reject _
   | _, .label _ _ => RC.reject _
   | _, .goto _ => RC.reject _
-  | _, .break => RC.reject _
-  | _, .continue => RC.reject _
+  | _, .break => RC.nil _
+  | _, .continue => RC.nil _
 
 theorem stmtList_rc : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss) (C.stmtListRefs ss)
   | _, [] => RC.nil _

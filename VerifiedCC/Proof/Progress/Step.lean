@@ -2,13 +2,13 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Progress.Pres
+import VerifiedCC.Proof.Progress.Jumps
 
 /-!
 # A state satisfying the invariant is not stuck
 
 `SInv.progress`: a state of units of the first slice (`Units`) that
-satisfies the progress invariant is final, undefined behaviour or an
+satisfies the progress invariant and the jump invariant (`JInv`) is final, undefined behaviour or an
 environment violation, or has a step, by its form: statements,
 expressions (`expr_step`) and their values, returns, and the
 environment's turn.
@@ -51,7 +51,7 @@ theorem subobject_bound {T : Target} {ty sty : QualType} {path : List SubobjectS
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L s) :
+theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       ∃ l s', Step L E log s l s' := by
   cases s with
@@ -206,6 +206,12 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
               exact ⟨_, _, .initZero (i := 0) rfl hsub hn hblk hal hle⟩
             · cases h₁
           | string => simp [Typed1.initStep] at h₁
+    | «break» =>
+      obtain ⟨bs, k', h⟩ := inLoop_breakOut (k := k) (by simpa [Typed1.jumps] using hj.1)
+      exact ⟨_, _, .breakS h⟩
+    | «continue» =>
+      obtain ⟨bs, k', h⟩ := inLoop_continueAt (k := k) (by simpa [Typed1.jumps] using hj.1)
+      exact ⟨_, _, .continueS h⟩
     | _ => exact absurd hg.1 (by simp [Typed1.stmt])
 
 end VerifiedCC.Proof.Progress

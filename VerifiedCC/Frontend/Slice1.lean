@@ -9,7 +9,8 @@ import VerifiedCC.C.Program
 # Frontend intake: the first slice
 
 The first language slice (PLAN.md, milestone 3) is `int`, pointers,
-functions, `if`/`while`, globals and calls to external functions. This
+functions, `if`/`while`, globals and calls to external functions;
+milestone 4 adds `do`, `for`, `break` and `continue`. This
 module decides whether an elaborated translation unit of
 `lean-c-frontend` (`CFrontend.Ast.Program`, `docs/AST.md` of that
 repository) lies in the slice, and otherwise says precisely why not.
@@ -61,8 +62,9 @@ the first slice (milestone 3) and *all the integer types* (milestone 4).
   element; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`),
   blocks, `if`,
-  `while`, `return` and the null statement. Not `do`, `for`, `switch`,
-  labels, `goto`, `break` or `continue`.
+  `while`, `do`, `for` (its clause-1 declaration is a block around it, in
+  the frontend's AST), `break`, `continue`, `return` and the null
+  statement. Not `switch`, labels or `goto`.
 * **Expressions.** Locals and globals; integer constants of the slice's
   integer types (with any suffix, and `sizeof`, which the frontend folds
   to an `unsigned long` constant); lvalue
@@ -437,14 +439,19 @@ def checkStmt (loc : SrcPos) : Stmt → Result
   | .while c b => checkExpr c ++ checkStmt c.loc b
   | .ret (some e) => checkExpr e
   | .ret none | .null => ok
-  | .doWhile _ c => reject "slice1.stmt" c.loc "do statements are outside the first slice"
-  | .for _ _ _ => reject "slice1.stmt" loc "for statements are outside the first slice"
+  | .doWhile b c => checkStmt loc b ++ checkExpr c
+  | .for c st b =>
+    (match c with
+      | some c => checkExpr c
+      | none => ok) ++
+    (match st with
+      | some e => checkExpr e
+      | none => ok) ++ checkStmt loc b
   | .switch e _ => reject "slice1.stmt" e.loc "switch statements are a later slice"
   | .case _ _ _ | .default _ => reject "slice1.stmt" loc "case labels are a later slice"
   | .label n _ => reject "slice1.stmt" loc s!"the label '{n}' is outside the first slice (labels and goto are a later slice)"
   | .goto n => reject "slice1.stmt" loc s!"'goto {n}' is outside the first slice (labels and goto are a later slice)"
-  | .break => reject "slice1.stmt" loc "break statements are outside the first slice"
-  | .continue => reject "slice1.stmt" loc "continue statements are outside the first slice"
+  | .break | .continue => ok
 
 def checkStmts (loc : SrcPos) : Array Stmt → Result
   | ⟨ss⟩ => checkStmtList loc ss

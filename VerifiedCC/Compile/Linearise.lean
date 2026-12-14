@@ -37,8 +37,12 @@ structured statements become basic blocks, one per straight-line run.
 * `switch e body` is a compare chain: for each `case lo ... hi` label of
   `body` in order, a `branch` on `lo ≤ e ∧ e ≤ hi` to the code that
   enters the scopes on the way to the label and jumps to it; then the
-  `default` label, or after the `switch`. `exit 0` inside `body` goes
-  after the `switch`.
+  `default` label, or after the `switch`. The `switch` is an exit target
+  as a `block` is (`Lc.Stmt.switch`): `exit n` inside `body` counts it
+  among the enclosing `block`s, `loop`s and `switch`es, so `exit 0` goes
+  after the `switch` only where the `switch` is the innermost of them;
+  inside a `block` or `loop` nested in `body` it leaves that instead
+  (`lin_switch_exit_depth`).
 
 Every block has no parameters and every edge no arguments (temporaries
 are mutable until SSA construction, milestone 7). The labels of the

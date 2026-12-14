@@ -61,22 +61,16 @@ theorem cfg_eqD {S : St} {K : Lc.Cont} {L : List St} {B : Lc.Cont} (h₁ : (kfla
     cfg S K = (flatS S ++ L, B) := by
   simp only [cfg, h₁, h₂]
 
-/-- `do` and `for` conditions and the step of a `for` are not typed in
-the first slice. -/
-theorem typedC_doCond {ps : List Program} {e : C.RExpr} {body cnd k a stk m}
-    (h : Inv ps (.expr e (.doCond body cnd) k a stk m)) : False := by
-  obtain ⟨⟨_, _, _, hc, _⟩, _⟩ := h.typed
-  simp [TypedC] at hc
-
-theorem typedC_forCond {ps : List Program} {e : C.RExpr} {c st body k a stk m}
-    (h : Inv ps (.expr e (.forCond c st body) k a stk m)) : False := by
-  obtain ⟨⟨_, _, _, hc, _⟩, _⟩ := h.typed
-  simp [TypedC] at hc
-
-theorem typedC_forStep {ps : List Program} {e : C.RExpr} {c st body k a stk m}
-    (h : Inv ps (.expr e (.forStep c st body) k a stk m)) : False := by
-  obtain ⟨⟨_, _, _, hc, _⟩, _⟩ := h.typed
-  simp [TypedC] at hc
+/-- A non-stuttering state with no code before its boundary is at
+`skip` before it. -/
+theorem cfg_nilD {S : St} {K : Lc.Cont} (h : (cfg S K).1 = []) (hn : NoStutter S K) : S = .skip ∧ K = (cfg S K).2 := by
+  cases S with
+  | skip =>
+    cases K with
+    | seq s k' => exact absurd (.inr ⟨rfl, s, k', rfl⟩) hn
+    | _ => exact ⟨rfl, by simp [cfg, kflat]⟩
+  | seq a b => exact absurd (.inl ⟨a, b, rfl⟩) hn
+  | _ => simp [cfg, flatS] at h
 
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
@@ -123,8 +117,52 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
   generalize hro : (some r : Option AExpr) = ro at hf
   cases hf with
   | discard | forStep | ret | init => simp [IsCond] at hcond
-  | doCond => exact (typedC_doCond hinv).elim
-  | forCond => exact (typedC_forCond hinv).elim
+  | @doCond _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb hl hc' hk =>
+    cases hro
+    obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
+    obtain ⟨w, sg, ce⟩ := cv
+    have h₁ := List.append_cancel_left hT
+    simp only [testIte] at h₁
+    obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+    have hm₀ := hx.meas
+    cases hst with
+    | ite he ht =>
+      rw [hz] at he; cases he
+      rw [← truth_memEqC hx.mem, htz] at ht; cases ht
+      refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
+      · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      have hd := DecR.doCond (t := b') hb hl hc' hk
+      have hc₁ : ∀ S', (cfg S' K).1 = flatS S' := fun S' => by simp only [cfg, hK, List.append_nil]
+      have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
+      rw [hc₁, hc₂, hB]
+      cases b' <;> exact hd
+    | iteUB hall =>
+      have := hall _ hz
+      rw [← truth_memEqC hx.mem, htz] at this; cases this
+  | @forCond _ _ _ _ _ _ _ _ _ _ _ _ bb _ st _ _ hl hc' hb hs hk =>
+    cases hro
+    obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
+    obtain ⟨w, sg, ce⟩ := cv
+    have h₁ := List.append_cancel_left (hT.trans (List.append_assoc _ _ _))
+    simp only [testIte, List.cons_append, List.nil_append] at h₁
+    obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+    have hm₀ := hx.meas
+    cases hst with
+    | ite he ht =>
+      rw [hz] at he; cases he
+      rw [← truth_memEqC hx.mem, htz] at ht; cases ht
+      refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
+      · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      have hd := DecR.forCond (t := b') hl hc' hb hs hk
+      have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ (.block bb :: flatS st) := fun S' => by simp only [cfg, hK]
+      have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
+      rw [hc₁, hc₂, hB]
+      cases b' <;> simpa [flatS] using hd
+    | iteUB hall =>
+      have := hall _ hz
+      rw [← truth_memEqC hx.mem, htz] at this; cases this
   | ite hc' hst' hse hk =>
     cases hro
     obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
@@ -178,8 +216,48 @@ theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
   generalize hT : (cfg S K).1 = tl at hd
   generalize hB : (cfg S K).2 = B at hd
   cases hd with
-  | doCond => exact (typedC_doCond hinv).elim
-  | forCond => exact (typedC_forCond hinv).elim
+  | @doCond X₀ body cnd _ _ b _ code _ _ cc cv _ K₁ _ hb hl hcr hk =>
+    cases t
+    · -- false: `exit 0` leaves the loop
+      have h₁ : (cfg S K).1 = [.exit 0] := by simpa using hT
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+      cases hst with
+      | @exit _ _ _ _ _ bs k' hout =>
+        have hB' : (kflat K).2 = _ := hB
+        rw [exitOut_kflat, hB'] at hout
+        simp only [Lc.Cont.exitOut, Option.some.injEq, Prod.mk.injEq] at hout
+        obtain ⟨rfl, rfl⟩ := hout
+        exact .inr ⟨_, _, .inl (cstep_plusD (.doV ht)),
+          .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+    · -- true: the next iteration of the loop
+      obtain ⟨rfl, hK⟩ := cfg_nilD (by simpa using hT) hns
+      rw [hB] at hK
+      subst hK
+      cases hst with
+      | skipLoop =>
+        exact .inr ⟨_, _, .inl (cstep_plusD (.doV ht)), .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars
+          (.run (.doWhile hb (.mk (.mk hl hcr))) hk (by simp [cfg, flatS, testIte]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+  | @forCond X₀ cnd step body _ _ code _ _ cc cv _ b _ st _ K₁ _ hl hcr hb hs hk =>
+    cases t
+    · -- false: `exit 0` leaves the loop
+      have h₁ : (cfg S K).1 = .exit 0 :: .block b :: flatS st := by simpa using hT
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+      cases hst with
+      | @exit _ _ _ _ _ bs k' hout =>
+        have hB' : (kflat K).2 = _ := hB
+        rw [exitOut_kflat, hB'] at hout
+        simp only [Lc.Cont.exitOut, Option.some.injEq, Prod.mk.injEq] at hout
+        obtain ⟨rfl, rfl⟩ := hout
+        exact .inr ⟨_, _, .inl (cstep_plusD (.forV ht)),
+          .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars (.run (n := 0) .null hk (by simp [cfg, flatS]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
+    · -- true: into the body's `block`
+      have h₁ : (cfg S K).1 = .block b :: flatS st := by simpa using hT
+      obtain ⟨rfl, hK⟩ := cfg_consD h₁ hns
+      cases hst with
+      | block =>
+        have hK₀ : kflat K = (flatS st, _) := Prod.ext hK hB
+        exact .inr ⟨_, _, .inl (cstep_plusD (.forV ht)), .inl (.stmt hx.act hx.ctx hx.vars
+          (.run hb (.loopForTest hk (.mk (.mk hl hcr)) hb hs hK₀) (by simp [cfg, kflat]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
   | @whileCond X₀ cnd body _ _ code _ _ cc cv _ bb _ K₁ _ hl hcr hb hk =>
     cases t
     · -- false: `exit 0` leaves the loop

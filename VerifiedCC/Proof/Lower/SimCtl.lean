@@ -37,7 +37,7 @@ theorem break_step {X : SCtx} {k : C.Cont} {K : Lc.Cont} {d : Nat} (hd : X.brk =
     {stk' : List Lc.Frame} {m : C.Mem} {l t} (h : Lc.Step us E log (.stmt (.exit d) K a' stk' m) l t) :
     l = none ∧ ∃ bs k' K' X', t = .stmt .skip K' a' stk' (m.freeAll bs) ∧
       C.Step L E log' (.stmt .break k a stk m) none (.stmt .null k' a stk (m.freeAll bs)) ∧
-      LowK X' k' (kflat K').1 (kflat K').2 := by
+      LowK X' k' (kflat K').1 (kflat K').2 ∧ X'.E = X.E ∧ X'.vars = X.vars := by
   obtain ⟨bs, k', K', X', h₁, h₂, h₃⟩ := lowK_break hk hd
   cases h with
   | exit he =>
@@ -53,7 +53,7 @@ theorem continue_step {X : SCtx} {k : C.Cont} {K : Lc.Cont} {d : Nat} (hd : X.co
     {stk' : List Lc.Frame} {m : C.Mem} {l t} (h : Lc.Step us E log (.stmt (.exit d) K a' stk' m) l t) :
     l = none ∧ ∃ bs k' K' X', t = .stmt .skip K' a' stk' (m.freeAll bs) ∧
       C.Step L E log' (.stmt .continue k a stk m) none (.stmt .null k' a stk (m.freeAll bs)) ∧
-      LowK X' k' [] (.block K') := by
+      LowK X' k' [] (.block K') ∧ LoopK k' ∧ X'.E = X.E ∧ X'.vars = X.vars := by
   obtain ⟨bs, k', K', X', h₁, h₂, h₃⟩ := lowK_continue hk hd
   cases h with
   | exit he =>

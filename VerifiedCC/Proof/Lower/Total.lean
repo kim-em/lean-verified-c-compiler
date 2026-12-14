@@ -156,7 +156,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     (h : Typed1.func Target.x86_64_linux P f b = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩ := h
   unfold Lower.func
   dsimp only
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
@@ -188,7 +188,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     rw [List.findIdx?_isSome, List.any_eq_true]
     exact List.find?_isSome.mp hx
   have hr : RetOk f.type.ret sig.ret := ⟨hret, sigOf?_void hsig⟩
-  obtain ⟨body, s', hrun, -, hbody⟩ := stmt_succ hr _ b.body hc hst {} (by simp [OutOk])
+  obtain ⟨body, s', hrun, -, hbody⟩ := stmt_succ hr _ b.body false hc (fun h => by cases h) hst hj {} (by simp [OutOk])
   refine ⟨_, by simp only [run, hrun]; rfl, ?_, rfl⟩
   -- The checks.
   have hN := List.zipIdx_map_snd 0 (List.map (fun x => x.var) b.params.toList ++ b.locals.toList)
@@ -203,7 +203,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     rw [← List.zipIdx_map_snd 0]; exact this
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq]
   have hlab := jumpFree_labels hbody.2.2
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0⟩, by rw [hlab]; exact List.nodup_nil⟩, by simp [hlab]⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩, by rw [hlab]; exact List.nodup_nil⟩, by simp [hlab]⟩,
     by simp [hlab]⟩, jumpFree_gotosOk _ hbody.2.2⟩
   · rw [hids]; exact List.nodup_range'
   · intro d hd

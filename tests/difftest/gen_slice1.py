@@ -29,8 +29,9 @@ observation (its standard output and exit status), by construction:
   - array indices go through `dt_idx`, which is always in bounds;
   - every call other than the pure helpers is a whole statement, so no
     expression has two side effects whose order is unspecified;
-  - every `while` loop counts down a dedicated counter that nothing else
-    can write, and every generated function decrements a global budget
+  - every loop (`while`, and with loops `do` and `for`) counts down a
+    dedicated counter that nothing else can write, decremented before
+    any `continue` can run, and every generated function decrements a global budget
     on entry and returns at once when it is exhausted, so recursion
     (direct, mutual, or through callbacks from the runtime) terminates;
     main gives every top-level call a fresh budget, so each called
@@ -78,6 +79,7 @@ FEATURES = {
     "arrays": (True, "one-dimensional int arrays, indexing and pointer + int"),
     "compound": (True, "compound assignment += -= &= |= ^="),
     "incdec": (True, "++ and -- on int"),
+    "loops": (False, "do-while and for loops, break and continue (each loop still counts down its own counter, decremented before break or continue can run)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -238,6 +240,7 @@ class Gen:
         self.counter = 0
         self.cur = None             # current Func
         self.scopes = []            # list of lists of Var
+        self.loopdepth = 0          # loops around the current statement
         self.loopvars = set()
 
     # ---- helpers ----
@@ -539,6 +542,8 @@ class Gen:
             opts.append("ret")
         if self.has("compound") or self.has("incdec"):
             opts.append("cassign")
+        if self.has("loops") and self.loopdepth > 0:
+            opts.append("jump")
         k = r.choice(opts)
         if k == "assign":
             lv = self.int_lvalues()
@@ -593,13 +598,43 @@ class Gen:
             cond = f"{lc} > 0"
             if self.p(0.4):
                 cond += f" && {self.int_expr(1)}"
-            out.append(f"{ind}  while ({cond}) {{")
-            out.append(f"{ind}    {lc} = {lc} - 1;")
-            out += self.block(ind + "    ", depth + 2)
-            out.append(f"{ind}  }}")
+            form = r.choice(["while", "do", "for", "forstep", "forever"]) if self.has("loops") else "while"
+            self.loopdepth += 1
+            if form == "while":
+                out.append(f"{ind}  while ({cond}) {{")
+                out.append(f"{ind}    {lc} = {lc} - 1;")
+                out += self.block(ind + "    ", depth + 2)
+                out.append(f"{ind}  }}")
+            elif form == "do":
+                # The body runs at least once: the counter starts at least 1.
+                out.append(f"{ind}  do {{")
+                out.append(f"{ind}    {lc} = {lc} - 1;")
+                out += self.block(ind + "    ", depth + 2)
+                out.append(f"{ind}  }} while ({cond});")
+            elif form == "for":
+                out.append(f"{ind}  for (; {cond};) {{")
+                out.append(f"{ind}    {lc} = {lc} - 1;")
+                out += self.block(ind + "    ", depth + 2)
+                out.append(f"{ind}  }}")
+            elif form == "forstep":
+                # The step is the decrement, so continue still counts down.
+                out.append(f"{ind}  for (; {cond}; {lc} = {lc} - 1) {{")
+                out += self.block(ind + "    ", depth + 2)
+                out.append(f"{ind}  }}")
+            else:
+                out.append(f"{ind}  for (;;) {{")
+                out.append(f"{ind}    if (!({cond})) {{")
+                out.append(f"{ind}      break;")
+                out.append(f"{ind}    }}")
+                out.append(f"{ind}    {lc} = {lc} - 1;")
+                out += self.block(ind + "    ", depth + 2)
+                out.append(f"{ind}  }}")
+            self.loopdepth -= 1
             out.append(f"{ind}}}")
             self.scopes.pop()
             return out
+        if k == "jump":
+            return [f"{ind}if ({self.int_expr(1)}) {{", f"{ind}  {r.choice(['break', 'continue'])};", f"{ind}}}"]
         if k == "block":
             return [f"{ind}{{"] + self.block(ind + "  ", depth + 1) + [f"{ind}}}"]
         raise AssertionError(k)

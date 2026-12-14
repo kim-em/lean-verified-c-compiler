@@ -15,7 +15,10 @@ call instruction, `CallH`), whose hand-offs back to the statements
 (`Handoff`) reach C states of smaller measure (`CMeas`), where the
 statement step lemmas apply again (`StmtIH`): `expr_dispatch`,
 `start_stay`. A `while` starts its condition with the target's `loop`
-step (`while_step`); `return;` returns with it (`retNone_step`).
+step (`while_step`); `return;` returns with it (`retNone_step`). The
+other loops (`doWhile_run`, `forTest_run`, `forNone_run`, `enter_run`,
+`null_ahead`) and `break` and `continue` (`brk_run`, `cont_run`) are
+here too.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -158,5 +161,178 @@ theorem while_run (F : ExprFacts) (hS : Setting ps us) {log i S K a' stk' m' cnd
     simpa [cfg, flatS, kflat] using Start.whileCond (G := a'.ctx us) ht hb hk'
   exact reach_step hst (.expr (i := meas (.seq test (.block b)) (.loop (.seq test (.block b)) K)) (X := X.loopBody) hA hX hV
     (F.start hS hA hX (Inv.cstep hS.units hS.objs hst hinv) hs hm) (Nat.le_refl _) hstk hd)
+
+/-- **`do … while`**: the target enters its `loop`, C starts the body;
+the target is then about to enter the `block` around it (`StR.enter`). -/
+theorem doWhile_run {EM : EMatch} {log i S K a' stk' m' body cnd k a stk m l t' P X n₀ b n₁ test n₂ L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
+    (hb : LowS X.loopBody body n₀ b n₁) (ht : TestS X cnd n₁ test n₂) (hk : LowK X k L B)
+    (hc : cfg S K = (.loop (.seq (.block b) test) :: L, B))
+    (hm : MemEq m m') (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt (.doWhile body cnd) k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  cases h
+  have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
+  exact reach_step .doS (.stmt (X := X.loopBody) (i := meas (.seq (.block b) test) (.loop (.seq (.block b) test) K))
+    hA hX hV (.enter hb (.loopDo hk' hb ht (K₀ := .seq test (.loop (.seq (.block b) test) K)) (by simp [kflat]))
+      (by simp [cfg, flatS, kflat]) hm) (Nat.le_refl _) hstk hd)
+
+/-- **`for` with a condition**: the target enters its `loop`, C starts
+the condition. -/
+theorem forTest_run (F : ExprFacts) (hS : Setting ps us)
+    {log i S K a' stk' m' cnd step body k a stk m l t' P X n₀ test n₁ b n₂ st n₃ L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
+    (ht : TestS X cnd n₀ test n₁) (hb : LowS X.loopBody body n₁ b n₂) (hst : LowStep X step n₂ st n₃)
+    (hk : LowK X k L B) (hc : cfg S K = (.loop (.seq test (.seq (.block b) st)) :: L, B))
+    (hm : MemEq m m') (hstk : StkR (F.EM ps us) ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hinv : Inv ps (.stmt (.for (some cnd) step body) k a stk m)) (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (F.EM ps us) ps us E i (.stmt (.for (some cnd) step body) k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  cases h
+  have hc₀ : C.Step (srcL ps) E log (.stmt (.for (some cnd) step body) k a stk m) none
+      (.expr (.src cnd) (.forCond (some cnd) step body) k a stk m) := .forS
+  have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
+  have hs : Start (a'.ctx us) X.loopBody cnd (.forCond (some cnd) step body) k
+      (cfg (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K)).1
+      (cfg (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K)).2 := by
+    simpa [cfg, flatS, kflat] using Start.forCond (G := a'.ctx us) ht hb hst hk'
+  exact reach_step hc₀ (.expr (i := meas (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K))
+    (X := X.loopBody) hA hX hV (F.start hS hA hX (Inv.cstep hS.units hS.objs hc₀ hinv) hs hm) (Nat.le_refl _) hstk hd)
+
+/-- **`for` without a condition**: the target enters its `loop`, C
+starts the body; the target is then about to enter the `block` around it
+(`StR.enter`). -/
+theorem forNone_run {EM : EMatch} {log i S K a' stk' m' step body k a stk m l t' P X n₀ b n₂ st n₃ L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
+    (hb : LowS X.loopBody body n₀ b n₂) (hst : LowStep X step n₂ st n₃) (hk : LowK X k L B)
+    (hc : cfg S K = (.loop (.seq .skip (.seq (.block b) st)) :: L, B))
+    (hm : MemEq m m') (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt (.for none step body) k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  cases h
+  have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
+  exact reach_step .forNone (.stmt (X := X.loopBody)
+    (i := meas (.seq .skip (.seq (.block b) st)) (.loop (.seq .skip (.seq (.block b) st)) K))
+    hA hX hV (.enter hb (.loopForNone hk' hb hst (K₀ := .seq st (.loop (.seq .skip (.seq (.block b) st)) K))
+      (by simp [kflat])) (by simp [cfg, flatS, kflat]) hm) (Nat.le_refl _) hstk hd)
+
+/-- **Entering the body of a `do` or of a `for` without a condition**:
+the target enters the `block` around it, C has already started it. -/
+theorem enter_run {EM : EMatch} {log i S K a' stk' m' s k a stk m l t' P X n₀ S₀ n₁ K₀}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (hs : LowS X s n₀ S₀ n₁) (hk : LowK X k [] (.block K₀))
+    (hc : cfg S K = (.block S₀ :: (kflat K₀).1, (kflat K₀).2)) (hm : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt s k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  cases h
+  exact reach_stay (.stmt hA hX hV (.run hs (hk.block_congr (by rw [hK])) (by simp [cfg, kflat]) hm) (Nat.le_refl _)
+    hstk hd) (by have := meas_block S₀ K; omega)
+
+/-- **`break`**: both leave the same blocks, to the end of the loop. -/
+theorem brk_run {EM : EMatch} {log i S K a' stk' m' k a stk m l t' P X d L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (hb : X.brk = some d) (hk : LowK X k L B)
+    (hc : cfg S K = (.exit d :: L, B)) (hm : MemEq m m')
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt .break k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
+  obtain ⟨bs, k', K', X', h₁, h₂, hk'', hE, hVv⟩ := lowK_break hk' hb
+  cases h with
+  | exit he =>
+  rw [exitOut_kflat, h₂] at he; cases he
+  exact reach_step (.breakS h₁) (.stmt (X := X') (i := meas .skip K') hA (hE.trans hX) (hVv.trans hV)
+    (.run (LowS.null (n := 0)) hk'' (by simp [cfg_skip, flatS]) (hm.freeAll bs).2) (Nat.le_refl _) hstk hd)
+
+/-- **`continue`**: both leave the same blocks, to the end of the loop's
+body (`StR.ahead`). -/
+theorem cont_run {EM : EMatch} {log i S K a' stk' m' k a stk m l t' P X d L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (hb : X.cont = some d) (hk : LowK X k L B)
+    (hc : cfg S K = (.exit d :: L, B)) (hm : MemEq m m')
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt .continue k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
+  obtain ⟨bs, k', K', X', h₁, h₂, hk'', hlk, hE, hVv⟩ := lowK_continue hk' hb
+  cases h with
+  | exit he =>
+  rw [exitOut_kflat, h₂] at he; cases he
+  exact reach_step (.continueS h₁) (.stmt (X := X') (i := meas .skip K') hA (hE.trans hX) (hVv.trans hV)
+    (.ahead hk'' hlk (cfg_skip _) (hm.freeAll bs).2) (Nat.le_refl _) hstk hd)
+
+/-- **The end of a loop's body, once the target has left the `block`
+around it** (`StR.ahead`): the next iteration of a `while` (the target's
+`skipLoop`, C's `nullWhile`) or of a `for` without a step (`nullFor`),
+or the condition of a `do` (`nullDo`) or the step of a `for`
+(`nullForStep`), which C starts while the target stays. -/
+theorem null_ahead (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIH (F.EM ps us) ps us E n) {log i S K a' stk' m' k a stk m l t' P X K₀}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
+    (hk : LowK X k [] (.block K₀)) (hlk : LoopK k) (hc : cfg S K = kflat K₀) (hm : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkR (F.EM ps us) ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : Inv ps (.stmt .null k a stk m)) (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (F.EM ps us) ps us E i (.stmt .null k a stk m, log) l t' := by
+  generalize hL : ([] : List St) = L at hk
+  generalize hB : Lc.Cont.block K₀ = B at hk
+  cases hk with
+  | seq => exact hlk.elim
+  | stop | endBlock => cases hB
+  | @loopWhile X₀ _ _ _ n₀ test n₁ b n₂ K' _ hk' ht hb hK₀ =>
+    cases hB
+    rw [hK₀] at hc
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_step .nullWhile (.stmt (X := X₀) (i := meas (.loop (.seq test (.block b))) K') hA hX hV
+      (.run (.while ht hb) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
+  | loopDo hk' hb ht hK₀ =>
+    cases hB
+    rw [hK₀] at hc
+    obtain ⟨h1, h2⟩ := cfg_eq_parts hc
+    refine start_stay F hS hcall IH .nullDo hA hX hV (by rw [h1, h2]; exact Start.doCond hb ht hk') hm hi hstk hd
+      ?_ hinv h
+    simp only [CMeas, cMeas, kMeas] at hlt ⊢; omega
+  | @loopForTest X₀ _ _ _ _ _ test _ b _ st _ K' _ hk' ht hb hs hK₀ =>
+    cases hB
+    cases hs with
+    | some hl =>
+      rw [hK₀, (lowR_atoms hl).seqList] at hc
+      obtain ⟨h1, h2⟩ := cfg_eq_parts hc
+      refine start_stay F hS hcall IH (X := X₀) .nullForStep hA hX hV
+        (by rw [h1, h2]; exact Start.forStep hl (.forTest ht hb (.some hl)) hk') hm hi hstk hd ?_ hinv h
+      simp only [CMeas, cMeas, kMeas] at hlt ⊢; omega
+    | none =>
+      rw [hK₀] at hc
+      obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn (by simpa [flatS] using hc)
+      cases h
+      exact reach_step .nullFor (.stmt (X := X₀) (i := meas (.loop (.seq test (.seq (.block b) .skip))) K') hA hX hV
+        (.run (.forTest ht hb .none) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
+  | @loopForNone X₀ _ _ _ _ b _ st _ K' _ hk' hb hs hK₀ =>
+    cases hB
+    cases hs with
+    | some hl =>
+      rw [hK₀, (lowR_atoms hl).seqList] at hc
+      obtain ⟨h1, h2⟩ := cfg_eq_parts hc
+      refine start_stay F hS hcall IH (X := X₀) .nullForStep hA hX hV
+        (by rw [h1, h2]; exact Start.forStep hl (.forNone hb (.some hl)) hk') hm hi hstk hd ?_ hinv h
+      simp only [CMeas, cMeas, kMeas] at hlt ⊢; omega
+    | none =>
+      rw [hK₀] at hc
+      obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn (by simpa [flatS] using hc)
+      cases h
+      exact reach_step .nullFor (.stmt (X := X₀) (i := meas (.loop (.seq .skip (.seq (.block b) .skip))) K') hA hX hV
+        (.run (.forNone hb .none) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
 
 end VerifiedCC.Proof.Lower

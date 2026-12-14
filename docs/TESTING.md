@@ -139,12 +139,12 @@ initialisers), functions (up to eight parameters), `if`/`else`, `while`,
 `return`, globals (`static` and external, initialised or not, and global
 pointers initialised with addresses), and direct calls of named
 functions, including external ones. There is no function pointer, no
-`for`, `do`, `break`, `continue`, `switch` or `goto`, no other type, no
+`switch` or `goto`, no other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
 none). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 360 generated programs, and the lexical check to
+quick mode applies it to 480 generated programs (120 of them with `+loops`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -162,8 +162,14 @@ default until generator version 3, when lean-cc began compiling C. The opt-in fe
 function pointers (`int (*)(int, int)` locals, indirect calls,
 `dt_apply`), which are outside the first slice; it is kept for later
 slices, and both slice checks reject its output (the lexical fallback
-checks the first slice whatever features were generated). `gen_slice1.py
---list-features` lists all features.
+checks the first slice whatever features were generated). The opt-in
+feature `+loops` adds `do`-`while` and `for` loops (with and without a
+step, and `for (;;)` left by `break`) and guarded `break` and `continue`
+inside loop bodies, all in the first slice since milestone 4; every loop
+still counts down its own counter, which is decremented before any
+`continue` can run, so each loop terminates. The quick mode runs the
+compiler under test on it too. `gen_slice1.py --list-features` lists all
+features.
 
 **No undefined behaviour, and a unique observation, by construction.**
 Each item below makes this hold:

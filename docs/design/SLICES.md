@@ -100,3 +100,37 @@ prologue's extensions) were already width-general. `_Bool` is left for a
 later step: its loads must check the stored byte (C17 6.2.6.1p5, the
 semantics' `.bool` chunk) and its conversions are `toBool` rather than
 `convInt`.
+
+## `do`, `for`, `break` and `continue` (milestone 4, lane B)
+
+The intake now accepts `do body while (c);`, `for (init; c; step) body`
+(each part may be omitted; a declaration in `init` is the frontend's
+block around the loop), `break` and `continue` (C17 6.8.5, 6.8.6.2,
+6.8.6.3). The semantics had their rules already (*Statements* in
+`docs/C-SEMANTICS.md`), and the lowering its cases (`Lower.stmt`:
+`loop`, `block` and `exit`); only the intake and the proofs changed.
+
+* `Slice1.checkStmt` checks the condition, the step and the body.
+* `Typed1.stmt`: the condition of `do` and of `for` is typed and scalar
+  (6.8.5p2), as `while`'s is; the step of a `for` is a typed expression
+  of any type, its value discarded; the bodies are typed.
+  `Typed1.stmtScoped` and `Scoped1` (`scS`) scope the condition, the
+  step and the body.
+* `Typed1.jumps`, a new conjunct of `Typed1.func`: every `break` and
+  `continue` of a function body is inside a loop of it (6.8.6.2p1,
+  6.8.6.3p1). The frontend already rejects one outside a loop (as gcc
+  does: `tests/run.sh`), but the proofs need it of the AST: in such a
+  state the C semantics' `Cont.breakOut` and `Cont.continueAt` find the
+  loop (`Proof/Progress/Jumps.lean`, `JInv`, the invariant of progress
+  that carries it along the steps), and the lowering its exit (`X.brk`,
+  `X.cont`). For now a `switch` body is treated as part of the context
+  around it, so a `break` inside a `switch` must also be inside a loop;
+  the `switch` slice widens this.
+
+In the proofs, the simulation of the lowering (`Proof/Lower`) relates the
+end of a loop's body to the lowered code that has left the `block`
+around it (`StR.ahead`, for every loop now), and the start of the body of
+a `do`, or of a `for` without a condition, to the lowered code about to
+enter that `block` (`StR.enter`); the continuations of the bodies
+(`LowK.loopDo`, `loopForTest`, `loopForNone`) are known up to `kflat`,
+as `while`'s was.

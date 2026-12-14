@@ -48,7 +48,9 @@ def TypedK (Y : Typed1.Ctx) (ret : QualType) : C.Cont → Prop
   | .endBlock _ k => TypedK Y ret k
   | .loopWhile c body k =>
       Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true ∧ TypedK Y ret k
-  | .loopDo .. | .loopFor .. | .endSwitch _ => False
+  | .loopDo body c k => Typed1.stmt Y ret (.doWhile body c) = true ∧ TypedK Y ret k
+  | .loopFor cond step body k => Typed1.stmt Y ret (.for cond step body) = true ∧ TypedK Y ret k
+  | .endSwitch _ => False
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed1.initStep Y ty st = true) ∧ TypedK Y ret k
 
 /-- What is done with the value of the full expression `e`, with the
@@ -61,7 +63,9 @@ def TypedC (Y : Typed1.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .ret => ∀ e₀, e = .src e₀ → Typed1.stmt Y ret (.ret (some e₀)) = true
   | .ite t e => Typed1.stmt Y ret t = true ∧ Typed1.stmt Y ret e = true
   | .whileCond c body => Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true
-  | .doCond .. | .forCond .. | .forStep .. | .switchCond _ => False
+  | .doCond body c => Typed1.stmt Y ret (.doWhile body c) = true
+  | .forCond cond step body | .forStep cond step body => Typed1.stmt Y ret (.for cond step body) = true
+  | .switchCond _ => False
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed1.Ctx → QualType → Prop) : Prop :=
@@ -128,7 +132,7 @@ theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {
       simp only [Typed1.func, Bool.and_eq_true] at h
       refine ⟨P, by rw [hu]; exact hP, ?_, trivial⟩
       subst hu hfn hb
-      exact h.1.2
+      exact h.1.1.2
 
 /-! ### C's redex steps -/
 

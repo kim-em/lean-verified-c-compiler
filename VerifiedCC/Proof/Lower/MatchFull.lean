@@ -91,8 +91,8 @@ inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
   /-- The step of `for (; c; e) body`: the next iteration of the loop
   the `for` is lowered to follows. -/
-  | forStep {X X₀ cond e body k r n n₀ body' n' K} : LowS X₀ (.for cond (some e) body) n₀ (.loop body') n' →
-      LowK X₀ k (kflat K).1 (kflat K).2 → FullR G rt X (.forStep cond (some e) body) k r n [] (.loop body' K)
+  | forStep {X cond e body k r n n₀ body' n' K} : LowS X (.for cond (some e) body) n₀ (.loop body') n' →
+      LowK X k (kflat K).1 (kflat K).2 → FullR G rt X (.forStep cond (some e) body) k r n [] (.loop body' K)
   /-- `return e`, whose result has the function's result type. -/
   | ret {X k r n L B} : RetR r rt → LowK X k L B → FullR G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`

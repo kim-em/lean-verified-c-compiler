@@ -63,7 +63,8 @@ theorem StR.cfg {G ρ X s k m S K m' S' K'} (h : StR G ρ X s k m S K m') (hc : 
     StR G ρ X s k m S' K' m' := by
   cases h with
   | run h1 h2 h3 h4 => exact .run h1 h2 (hc.trans h3) h4
-  | ahead h1 h2 h3 => exact .ahead h1 (hc.trans h2) h3
+  | ahead h1 h2 h3 h4 => exact .ahead h1 h2 (hc.trans h3) h4
+  | enter h1 h2 h3 h4 => exact .enter h1 h2 (hc.trans h3) h4
   | init h1 h2 h3 h4 h5 => exact .init h1 h2 h3 (hc.trans h4) h5
   | zero h1 h2 h3 h4 h5 => exact .zero h1 h2 h3 (hc.trans h4) h5
 

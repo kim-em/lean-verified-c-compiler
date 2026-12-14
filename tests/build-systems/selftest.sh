@@ -144,13 +144,15 @@ for s in run selftest; do
 done
 
 # --- Failures judged per invocation (lean-cc-wrap.sh records them).
-printf 'int f(int n) { int s = 0; for (; n > 0; n--) s += n; return s; }\n' > "$out/for.c"
+# Outside the first slice (a structure type); do, for, break and continue are
+# in it since milestone 4.
+printf 'struct s { int a; };\nint f(struct s *p) { return p->a; }\n' > "$out/rej.c"
 # Stand-ins for lean-cc (the wrapper runs nothing not named lean-cc): one
 # that crashes, one that fails silently.
 mkdir "$out/crashing" "$out/silent"
 printf '#!/usr/bin/env bash\nkill -SEGV $$\n' > "$out/crashing/lean-cc"; chmod +x "$out/crashing/lean-cc"
 printf '#!/bin/sh\nexit 1\n' > "$out/silent/lean-cc"; chmod +x "$out/silent/lean-cc"
-rej() { "$wrap" -c "$out/for.c" -o "$out/for.o" 2>/dev/null; }
+rej() { "$wrap" -c "$out/rej.c" -o "$out/rej.o" 2>/dev/null; }
 inv() { new_invocations "$out" "$1"; I=$LEANCC_INVOCATIONS; }
 inv clean; rej
 clean_failure "clean" "$I" 2; expect pass "clean_failure: a build whose one failure is a slice rejection is clean"
@@ -182,7 +184,7 @@ build_ok "segv0" "$I"; expect fail "build_ok: a crash marker in a record that ex
 inv noreason; fake_rec "$I" 1 "lean-cc: '-fPIC' is not supported:  \n"
 clean_failure "noreason" "$I" 1; expect fail "clean_failure: a refusal without its reason fails"
 newdir gccfake; printf '#!/bin/sh\nexec gcc "$@"\n' > "$D/lean-cc"; chmod +x "$D/lean-cc"
-inv gccout; LEANCC_REAL="$D/lean-cc" "$wrap" -fno-ident -c "$out/for.c" -o "$out/gccout.o" 2>/dev/null; rc=$?
+inv gccout; LEANCC_REAL="$D/lean-cc" "$wrap" -fno-ident -c "$out/rej.c" -o "$out/gccout.o" 2>/dev/null; rc=$?
 [ "$rc" -eq 99 ] && grep -q "is not lean-cc's; failing the compile" "$I"/inv.*.err && ! grep -q . "$I"/inv.*.out 2>/dev/null \
   && ok "lean-cc-wrap.sh fails a compile whose object has no __vcc_ symbols (exit 99), before the build can use it" || bad "lean-cc-wrap.sh accepted a gcc object (exit $rc)"
 printf '/* only comments, as Automake'"'"'s dependency probes */\n' > "$out/empty.c"
@@ -190,7 +192,7 @@ inv emptyout; "$wrap" -c "$out/empty.c" -o "$out/empty.o" 2>/dev/null && grep -q
   && ok "lean-cc-wrap.sh accepts lean-cc's empty object (a unit that defines nothing)" || bad "lean-cc-wrap.sh refused lean-cc's empty object"
 inv gccempty; LEANCC_REAL="$D/lean-cc" "$wrap" -fno-ident -c "$out/empty.c" -o "$out/gccempty.o" 2>/dev/null; rc=$?
 [ "$rc" -eq 99 ] && ok "lean-cc-wrap.sh fails gcc's empty object (its FILE symbol), exit 99" || bad "lean-cc-wrap.sh accepted gcc's empty object (exit $rc)"
-inv gccexe; LEANCC_REAL="$D/lean-cc" "$wrap" "$out/for.c" -nostartfiles -e f -o "$out/gccexe" 2>/dev/null; rc=$?
+inv gccexe; LEANCC_REAL="$D/lean-cc" "$wrap" "$out/rej.c" -nostartfiles -e f -o "$out/gccexe" 2>/dev/null; rc=$?
 [ "$rc" -eq 99 ] && ok "lean-cc-wrap.sh fails a link whose executable has no __vcc_ symbols (exit 99)" || bad "lean-cc-wrap.sh accepted a gcc executable (exit $rc)"
 inv killedsig; fake_rec "$I" 1 "gcc: fatal error: Killed signal terminated program collect2\ncompilation terminated.\nlean-cc: 'gcc' failed with exit status 1\n"
 configure_ok "killedsig" "$I"; expect fail "configure_ok: gcc's \"Killed signal terminated program collect2\" (status 1) fails"
@@ -198,7 +200,7 @@ inv hostcrash; fake_rec "$I" 1 "lean-cc: 'gcc' failed with exit status 139\n"
 configure_ok "hostcrash" "$I"; expect fail "configure_ok: a host tool's crash (status 139), reported with lean-cc's status 1, fails"
 inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"
 configure_ok "cfgfe" "$I"; expect fail "configure_ok: a probe's frontend rejection without its error fails"
-inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a for statement [slice1.stmt]\nlean-cc: /a b/y.c: outside the first slice (1 reason above)\n"
+inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a switch statement [slice1.stmt]\nlean-cc: /a b/y.c: outside the first slice (1 reason above)\n"
 clean_failure "spaces" "$I" 2; expect pass "clean_failure: a rejection of a source whose path has a space is recognised"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"

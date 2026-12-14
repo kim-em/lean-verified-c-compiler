@@ -557,6 +557,30 @@ printf 'int f(void) { return 1 +; }\n' > "$out/bad.c"
 if "$cc" -fsyntax-only "$out/bad.c" 2>"$out/s1.err"; then fail "slice1: a syntax error must fail"
 else grep -q "rejected by lean-c-frontend" "$out/s1.err" && grep -q "^$out/bad.c:1:" "$out/s1.err" \
   && pass "slice1: frontend diagnostics are reported" || fail "slice1: frontend diagnostics: $(head -3 "$out/s1.err")"; fi
+# break outside a loop or switch, and continue outside a loop (also in a
+# switch that no loop encloses), are constraint violations (C17 6.8.6.2p1,
+# 6.8.6.3p1): the frontend rejects them, as gcc does, before the slice check.
+printf 'int main(void) { break; return 0; }\n' > "$out/brk.c"
+printf 'int main(void) { if (1) { continue; } return 0; }\n' > "$out/cnt.c"
+printf 'int f(int n) { switch (n) { default: continue; } return 0; }\n' > "$out/cnts.c"
+for j in brk cnt cnts; do
+  if "$cc" -fsyntax-only "$out/$j.c" 2>"$out/s1.err" || gcc -fsyntax-only "$out/$j.c" 2>/dev/null; then fail "slice1: $j.c must be rejected by lean-cc and gcc"
+  else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
+    && pass "slice1: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "slice1: $j.c: $(head -3 "$out/s1.err")"; fi
+done
+# A for clause 1 declares only auto or register objects (C17 6.8.5p3):
+# a function declarator there, which elaboration erases, is rejected from
+# the syntax tree, under -fsyntax-only and -c, as by gcc; a valid clause 1
+# with a typedef name is accepted.
+printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
+for m in -fsyntax-only -c; do
+  if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "slice1: forfn.c must be rejected by lean-cc $m and gcc"
+  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
+    && pass "slice1: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "slice1: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+done
+printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
+"$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \
+  && pass "slice1: objects declared in a for clause 1 are accepted, as by gcc" || fail "slice1: forobj.c: $(head -3 "$out/s1.err")"
 # A static initialiser whose constant folding overflowed (C11 6.6p4) is
 # rejected, also under -w (PR 10's fourth review); one that does not
 # overflow is accepted.
@@ -577,11 +601,11 @@ if grep -F "[names1.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names1
    && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "slice1: -fsyntax-only and -S agree on a Names1 rejection"
 else fail "slice1: Names1 rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
 # Every input is checked, and the run fails if one is rejected.
-if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/for.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
+if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/struct.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
 else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "slice1: every input is checked" || fail "slice1: mixed inputs: $(tail -1 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
-if "$cc" -c "$s1/reject/for.c" -o "$out/for.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
-else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ ! -e "$out/for.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
+if "$cc" -c "$s1/reject/struct.c" -o "$out/struct.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
+else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/struct.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
 # A unit outside Bounds1 (more than six parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
@@ -593,8 +617,8 @@ else grep -q "seven.c:1:.*\[bounds1.params\]" "$out/s1.err" && grep -q "lean-cc:
   || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
 "$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
   || { grep -q "\[bounds1.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
-"$cc" --emit-c-unit="$s1/reject/for.c" -o "$out/for.s" 2>"$out/s1.err" && fail "--emit-c-unit: for.c must be rejected" \
-  || { grep -q "\[slice1.stmt\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+"$cc" --emit-c-unit="$s1/reject/struct.c" -o "$out/struct.s" 2>"$out/s1.err" && fail "--emit-c-unit: struct.c must be rejected" \
+  || { grep -q "\[slice1.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \
@@ -662,12 +686,12 @@ done
 # Where the driver host-preprocesses C (a dependency file, -save-temps),
 # the frontend still checks the C source itself: a rejected program is
 # reported as such, and no dependency file is published.
-mkdir -p "$out/mdc"; cp "$s1/reject/for.c" "$out/mdc/"
-if (cd "$out/mdc" && "$cc" -c -MD for.c 2>"$out/s1.err"); then fail "slice1: -c -MD on a rejected program must fail"
-else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ ! -e "$out/mdc/for.d" ] && [ ! -e "$out/mdc/for.o" ] \
+mkdir -p "$out/mdc"; cp "$s1/reject/struct.c" "$out/mdc/"
+if (cd "$out/mdc" && "$cc" -c -MD struct.c 2>"$out/s1.err"); then fail "slice1: -c -MD on a rejected program must fail"
+else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/mdc/struct.d" ] && [ ! -e "$out/mdc/struct.o" ] \
   && pass "slice1: -c -MD reports the slice rejection, publishes nothing" || fail "slice1: -c -MD: $(head -3 "$out/s1.err")"; fi
-if (cd "$out/mdc" && "$cc" -c -save-temps for.c 2>"$out/s1.err"); then fail "slice1: -c -save-temps on a rejected program must fail"
-else grep -q "\[slice1.stmt\]" "$out/s1.err" && [ -s "$out/mdc/for.i" ] \
+if (cd "$out/mdc" && "$cc" -c -save-temps struct.c 2>"$out/s1.err"); then fail "slice1: -c -save-temps on a rejected program must fail"
+else grep -q "\[slice1.type\]" "$out/s1.err" && [ -s "$out/mdc/struct.i" ] \
   && pass "slice1: -c -save-temps keeps the .i and reports the slice rejection" || fail "slice1: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then

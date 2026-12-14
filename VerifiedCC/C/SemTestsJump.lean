@@ -23,11 +23,17 @@ rules of `C.Step`; docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
   undefined (`switch_indet_ub`), and so is one on the missing value of
   a call (`switch_void_ub`); the jump enters the blocks on its way with
   new, indeterminate objects, past their initialisers
-  (`switch_enters_scope`);
+  (`switch_enters_scope`), and where they can be placed it is not also
+  undefined (`switch_placed_defined`); from the statement, the
+  controlling expression is evaluated, then the jump made
+  (`switch_entry_skip`, `switch_entry_case`);
 * `break` inside a `switch` leaves only the `switch`, `continue` inside
   one continues the enclosing loop (`break_leaves_switch`,
   `continue_skips_switch`); a `case` label reached in order falls
   through (`case_falls_through`);
+* `continue` in a `do` loop goes to its condition (`continue_do_cond`),
+  in a `for` loop with a step but no condition to the step, which
+  `break` skips (`for_no_cond_step`);
 * `goto` (C11 6.8.6.1): back within the block it is in, it leaves and
   enters nothing, so the block's object keeps its value
   (`goto_back_keeps`); out of a block, it first ends the block's object
@@ -111,6 +117,29 @@ theorem continue_skips_switch (k : Cont) :
 /-- `continue` inside a `switch` outside any loop has nowhere to go
 (a constraint violation, 6.8.6.2p1). -/
 theorem continue_no_loop : (Cont.seq [] (.endSwitch .stop)).continueAt = none := rfl
+
+/-- `continue` in the body block of a `do` loop leaves the block and
+then evaluates the loop's condition (C11 6.8.6.2p2: the jump is to the
+end of the body, 6.8.5.2: the condition is evaluated after each
+execution of the body), rather than leaving the loop or running the body
+again unconditionally. -/
+theorem continue_do_cond (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.stmt .continue (.seq [sx] (.endBlock [5] (.loopDo sx cn k))) a stk m) none
+      (.stmt .null (.loopDo sx cn k) a stk (m.freeAll [5])) ∧
+    Step LU E log (.stmt .null (.loopDo sx cn k) a stk (m.freeAll [5])) none
+      (.expr (.src cn) (.doCond sx cn) k a stk (m.freeAll [5])) :=
+  ⟨.continueS rfl, .nullDo⟩
+
+/-- In `for (; ; e) body`, `continue` runs the step `e` (6.8.5.3p1: the
+step is evaluated after each execution of the body, which `continue`
+ends), and `break` leaves the loop without running it. -/
+theorem for_no_cond_step (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.stmt .continue (.seq [sx] (.loopFor none (some cn) sx k)) a stk m) none
+      (.stmt .null (.loopFor none (some cn) sx k) a stk (m.freeAll [])) ∧
+    Step LU E log (.stmt .null (.loopFor none (some cn) sx k) a stk (m.freeAll [])) none
+      (.expr (.src cn) (.forStep none (some cn) sx) k a stk (m.freeAll [])) ∧
+    (Cont.seq [sx] (.loopFor none (some cn) sx k)).breakOut = some ([], k) :=
+  ⟨.continueS rfl, .nullForStep, rfl⟩
 
 /-- A `case` label reached in order falls through to its statement. -/
 theorem case_falls_through (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
@@ -262,5 +291,77 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   all_goals first | exact .inl rfl | skip
   case exprStep hp hr => cases plug_val hp; cases hr
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
+
+/-- The memory after `y`'s allocation in `switch_enters_scope`. -/
+def mY (m : Mem) : Mem := (m.alloc 4 4 (localKind intTy)).1
+
+/-- The jump of `switch_enters_scope` where `y` can be placed: then it
+is not also undefined. Its one step is the jump (`switchV`), not
+`switchEnterUB` (which needs that no entry exists), `switchUB` (the
+value is an integer) nor any expression rule (a value is no redex). -/
+theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) (m : Mem) (s' : State)
+    (hc : ∃ pl, (mY m).Consistent pl)
+    (h : Step LU E log (.expr (.val (.int 2) fp) (.switchCond sw2) k actF stk m) none s') :
+    s' = .stmt (.case 2 2 sx) (.seq [.null] (.endBlock [m.next] (.endSwitch k))) (actF.bind "y" m.next) stk (mY m) := by
+  have hen : Enter LU actF m [.block ["y"], .seq [.null]] (.endSwitch k) (actF.bind "y" m.next) (mY m)
+      (.seq [.null] (.endBlock [m.next] (.endSwitch k))) :=
+    .block (.cons (lv := lvy) rfl rfl hc .nil) (.seq .nil)
+  cases h
+  case switchV hsel hen' =>
+    rw [sw2_select] at hsel; cases hsel
+    cases hen' with
+    | block hal hen' =>
+      cases hal with
+      | cons hlv hsz _ hal =>
+        cases hal
+        cases hen' with
+        | seq hen' =>
+          cases hen'
+          have h1 : actF.localVar "y" = some lvy := rfl
+          rw [h1] at hlv; cases hlv
+          have h2 : sizeOf LU.target lvy.type.ty = some 4 := rfl
+          rw [h2] at hsz; cases hsz
+          rfl
+  case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
+  case switchEnterUB hsel _ hno => rw [sw2_select] at hsel; cases hsel; exact absurd ⟨_, _, _, hen⟩ hno
+  case switchUB hv => rcases hv with hv | hv <;> cases hv
+  case exprStep hp hr => cases plug_val hp; cases hr
+  case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
+  case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with | placed _ hr _ => simp [RedInSlice] at hr
+  case exprConflictUB => cases plug_val ‹Plug _ _ _ _›
+  case callUB => cases plug_val ‹Plug _ _ _ _›
+  case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
+
+/-! ### `switch` from its statement -/
+
+/-- A source expression has no unsequenced conflict: it is no node yet. -/
+theorem src_no_conflict (e : Ast.Expr) : ¬ ExprConflict (.src e) := by
+  rintro ⟨_, _, _, _, _, hp, _⟩; cases hp
+
+/-- `switch (7)` on Duff's body, from the statement: the controlling
+expression is evaluated as a full expression (`switchS`, then the
+constant's step), and with no `case` 7 nor `default` the `switch` runs
+none of its body (`switchSkip`). -/
+theorem switch_entry_skip (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.stmt (.switch (ex (.intConst 7)) duffBody) k a stk m) none
+        (.expr (.src (ex (.intConst 7))) (.switchCond duffBody) k a stk m) ∧
+      Step LU E log (.expr (.src (ex (.intConst 7))) (.switchCond duffBody) k a stk m) none
+        (.expr (.val (.int 7) []) (.switchCond duffBody) k a stk m) ∧
+      Step LU E log (.expr (.val (.int 7) []) (.switchCond duffBody) k a stk m) none (.stmt .null k a stk m) :=
+  ⟨.switchS, .exprStep (src_no_conflict _) .here .intConst, .switchSkip rfl⟩
+
+/-- `switch (2)` on Duff's body, from the statement: after the same
+evaluation, the jump enters the body, the loop and the loop body's block
+and continues at `case 2` (`switchV`, `duff_enter`). -/
+theorem switch_entry_case (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.stmt (.switch (ex (.intConst 2)) duffBody) k a stk m) none
+        (.expr (.src (ex (.intConst 2))) (.switchCond duffBody) k a stk m) ∧
+      Step LU E log (.expr (.src (ex (.intConst 2))) (.switchCond duffBody) k a stk m) none
+        (.expr (.val (.int 2) []) (.switchCond duffBody) k a stk m) ∧
+      Step LU E log (.expr (.val (.int 2) []) (.switchCond duffBody) k a stk m) none
+        (.stmt (.case 2 2 sx)
+          (.seq [.case 1 1 sx] (.endBlock [] (.loopDo duffLoop cn (.seq [] (.endBlock [] (.endSwitch k)))))) a stk m) :=
+  ⟨.switchS, .exprStep (src_no_conflict _) .here .intConst, .switchV duff_case_in_loop (duff_enter a m k)⟩
 
 end VerifiedCC.C.SemTestsJump
