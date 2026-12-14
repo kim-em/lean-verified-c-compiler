@@ -21,9 +21,9 @@ runtime geomean                                  -  over 0 workloads; worst -
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
 coremark                          0.879            0.814            0.980            0.802            0.974
-embench-md5sum                    0.871            0.461            4.643            0.387            4.976
-embench-tarfind                   0.971            0.785            0.951            0.711            0.945
-embench-depthconv                 0.954            0.924            0.951            0.911            0.945
+embench-md5sum                    0.876            0.485            3.588            0.406            3.727
+embench-tarfind                   0.972            0.805            0.935            0.734            0.929
+embench-depthconv                 0.954            0.928            0.935            0.916            0.929
 bg-nbody                          0.928            0.800            1.000            0.736            1.000
 bg-fannkuchredux                  1.009            0.953            1.000            0.882            1.000
 bg-spectralnorm                   0.926            0.813            1.000            0.715            1.000
@@ -32,8 +32,4 @@ bg-fasta                          0.935            0.846            1.000       
 bg-binarytrees                    0.973            0.898            0.947            0.811            0.953
 sqlite-speedtest1                 0.856            0.816            0.945            0.816            0.947
 lua-tables                        0.900            0.884            0.810            0.883            0.824
-geomean                           0.931            0.814            1.095            0.757            1.102
-
-warning: BASE was measured on a host that was not idle; not protocol-grade
-
-warning: NEW was measured on a host that was not idle; not protocol-grade
+geomean                           0.931            0.819            1.069            0.763            1.073
