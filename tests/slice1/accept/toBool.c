@@ -11,6 +11,10 @@ int f(int *p) {
   return p != 0 && (_Bool)p && g == 1 && nz(0) == 0 && flag(p) + b;
 }
 int main(void) {
+  /* g's static initialiser (7 converted to _Bool is 1), read before f
+     stores to it. */
+  if (g != 1)
+    return 9;
   int x = 0;
   int r = 10 * f(&x);
   r = r + f(0) + 100 * g + 1000 * nz(-1);

@@ -126,10 +126,19 @@ def check(text, allow=()):
                     # (int *)p;`, PR #53 review 3) is no declarator, even
                     # when it starts with "*".
                     control = k >= 1 and toks[k - 1][2] in ("if", "while", "for", "switch")
-                    # A parenthesised declarator name after a type keyword
-                    # (`int (f)(void);`, PR #53 review 4) is a declarator too.
-                    named = (k >= 1 and k + 2 == i - 1 and toks[k + 1][1] == "id"
-                             and toks[k + 1][2] not in C_KEYWORDS and toks[k - 1][2] in DECL_KEYWORDS)
+                    # A parenthesised declarator name (in any number of
+                    # parentheses) after a type keyword, or after the `*`s
+                    # (and qualifiers) that follow one, is a declarator too:
+                    # `int (f)(void);` (PR #53 review 4), `int ((f))(void);`
+                    # and `int *(f)(void);` (issue #62).
+                    inner = toks[k + 1:i - 1] if k >= 0 else []
+                    while len(inner) >= 3 and inner[0][2] == "(" and inner[-1][2] == ")":
+                        inner = inner[1:-1]
+                    b = k - 1
+                    while b >= 0 and toks[b][2] in ("*", "const", "volatile", "restrict"):
+                        b -= 1
+                    named = (k >= 1 and len(inner) == 1 and inner[0][1] == "id"
+                             and inner[0][2] not in C_KEYWORDS and b >= 0 and toks[b][2] in DECL_KEYWORDS)
                     if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*" or named):
                         prev = None
                 j = i + 1
