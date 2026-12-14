@@ -102,6 +102,8 @@ printf 'int (*g)(int);\nint f(int x) { return (int)(unsigned char)x; }\n' > "$ou
 printf 'int f(int c) { if (c) (_Bool *)c; return c; }\n' > "$out/ptrcast3.c"
 printf 'int f(unsigned *p) { if (*p + 1) (int *)p; while (*p) (unsigned char)*p; return 0; }\n' > "$out/ptrcast4.c"
 printf 'int (f)(void);\nint (f)(void) { return 0; }\nint g(void) { return f(); }\n' > "$out/fdecl.c"
+printf 'int ((f))(void);\nint *(g)(void);\nint (f)(void) { return 0; }\nint h(void) { return f(); }\n' > "$out/fdecl2.c"
+printf 'int g(int *p, int a) { return a * (a)(int *)p; }\n' > "$out/ptrcast5.c"
 printf 'unsigned long f(int x) { return (long)x + (unsigned char)x + sizeof (int *) + sizeof(unsigned long); }\n' > "$out/intcast.c"
 if ! py "$here/check_slice1.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
    && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast2.c" > "$out/ptrcast2.log" && grep -q "cast to a pointer or void type" "$out/ptrcast2.log" \
@@ -109,6 +111,8 @@ if ! py "$here/check_slice1.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.lo
    && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast4.c" > "$out/ptrcast4.log" && [ "$(grep -c "cast to a pointer or void type" "$out/ptrcast4.log")" -eq 1 ] \
    && py "$here/check_slice1.py" --allow ints "$out/intcast.c" > /dev/null \
    && py "$here/check_slice1.py" --allow ints "$out/fdecl.c" > /dev/null \
+   && py "$here/check_slice1.py" --allow ints "$out/fdecl2.c" > /dev/null \
+   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast5.c" > "$out/ptrcast5.log" && grep -q "cast to a pointer or void type" "$out/ptrcast5.log" \
    && py "$here/check_slice1.py" --allow ints,fnptr "$out/intcast2.c" > /dev/null
 then pass "feature ints: the lexical check admits integer casts (also chained), sizeof of a pointer type and parenthesised function declarators, and still refuses pointer casts (also after an integer cast or a control statement's condition)"
 else fail "feature ints: the lexical check on casts: $(head -2 "$out/ptrcast.log")"; fi

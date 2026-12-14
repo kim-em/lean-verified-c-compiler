@@ -749,6 +749,27 @@ def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
       fun q => (q.line, q.col))
   | .error _ => none
 
+/-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
+`src` there. -/
+def boolInitColsIn (d : CFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
+  let opts : CFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull d "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds) := CFrontend.Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then none else
+  some ((BoolInit.boolInitPtrsIn d "test.c" src p).map fun q => (q.line, q.col))
+
+/-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
+GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
+frontend folds `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
+null-pointer arithmetic; `bool` is the `_Bool` keyword. All are refused
+outside `sizeof`. -/
+theorem bool_init_typeof : True := by
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") (some [(1, 10)])
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
+  run_tac expectEq (boolInitCols "int g[2];\nint w = (__typeof__((_Bool)0))1;\nint v = (__typeof__(1))3;") (some [(2, 10), (3, 10)])
+  trivial
+
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;

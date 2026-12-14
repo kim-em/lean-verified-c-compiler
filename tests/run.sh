@@ -677,6 +677,12 @@ printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { r
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
+# Issue #62: in C23 a cast to typeof(true) converts to _Bool with no
+# _Bool keyword; the fold would hide the null-pointer arithmetic.
+printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
+if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "slice1: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
+else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+  && pass "slice1: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "slice1: booltypeof.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
 rm -f "$out/frem-ok"
 if "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then

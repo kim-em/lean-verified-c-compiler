@@ -34,13 +34,17 @@ allowlists:
   parentheses, commas, the arithmetic, bitwise, relational, logical and
   conditional operators, and one outer pair of braces. No identifier,
   keyword (so no cast and no `sizeof`), string or other brace;
-* any other integer object: no identifier and no `_Bool` keyword (no
-  conversion to `_Bool` by a cast, written or through a typedef name),
-  outside the operand of `sizeof` or `_Alignof`, which is not evaluated.
+* any other integer object: no identifier, no `_Bool` (or C23 `bool`)
+  keyword and no `typeof`, `typeof_unqual` or `__typeof__` (no
+  conversion to `_Bool` by a cast, written, through a typedef name or
+  through `typeof`, as `(typeof(true))p` in C23: issue #62), outside the
+  operand of `sizeof` or `_Alignof`, which is not evaluated.
 
 A pointer, and so a conversion of one to `_Bool`, needs an identifier, a
-string, a compound literal (braces) or a cast; an integer object's
-initialiser converts to `_Bool` only by a cast. Defined initialisers are
+string, a compound literal (braces), `nullptr` (C23) or a cast; an
+integer object's initialiser converts to `_Bool` only by a cast (or a
+compound literal) whose type name says `_Bool`, `bool`, a typedef name or
+`typeof`. Defined initialisers are
 refused too (`_Bool f = a;`, `int x = E;` with an enumerator `E`,
 `_Bool b = (_Bool)1;`): a restriction, not a
 semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
@@ -152,6 +156,9 @@ def intInitBad : List Token → Nat → Nat → Option SrcPos
     let ordinary : Unit → Option SrcPos := fun _ => match k with
       | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1
       | .ident _ | .kw .bool => some t.pos
+      -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be
+      -- `_Bool` (`(typeof(true))p`, issue #62).
+      | .kw .typeof | .kw .typeofUnqual => some t.pos
       | _ => intInitBad ts 0 0
     if sd > 0 then
       if op then intInitBad ts (sd + 1) m

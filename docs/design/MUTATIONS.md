@@ -2466,3 +2466,14 @@ text of `foldedRems` and `exprRems`, `m4b-boolinit-qcomma` and
 | `m4b-boolinit-generic` | Driver/BoolInit | intInitBad: an unparenthesised generic selection ends a `sizeof` operand (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-overflow-errors` | Driver/Overflow | overflowIn: an error of the second elaboration is ignored, so an overflow it never reaches passes | tests/lean/DriverTests `overflow_fail_closed` | tests/run.sh `sysvoid.c` (not measured) |
 | `m4b-tobool-ptr-one` | Compile/Lower | a pointer converted to `_Bool` is 1 whatever its truth | tests/lean/BoolTests `toBool_values` | tests/slice1/accept/toBool.c (run), the Lower proofs (not measured) |
+
+Issue #62 (PR #53, Codex round 5): a cast to `typeof(true)` converts to
+`_Bool` in C23 with no `_Bool` keyword. The other fixes of the issue are
+in the harness (`check_slice1.py`'s `int ((f))(void)` and
+`int *(f)(void)`, checked by `tests/difftest/quick.sh`'s `fdecl2.c` and
+`ptrcast5.c`; `tests/slice1/accept/toBool.c` reads its static `_Bool`
+first) and the docs.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4c-boolinit-typeof` | Driver/BoolInit | intInitBad: a type name spelled with `typeof` accepted | tests/lean/DriverTests `bool_init_typeof` | tests/run.sh `booltypeof.c` (not measured) |

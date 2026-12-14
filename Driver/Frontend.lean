@@ -365,7 +365,7 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier or _Bool outside sizeof)"
+    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier, _Bool or typeof outside sizeof)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

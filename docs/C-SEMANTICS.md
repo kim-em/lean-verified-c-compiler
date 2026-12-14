@@ -1479,8 +1479,9 @@ its index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f =
 a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour; a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
-another integer object's no identifier and no `_Bool` outside the
-operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`;
+another integer object's no identifier, no `_Bool` (or C23 `bool`) and
+no `typeof` (C23 `(typeof(true))p` converts to `_Bool`: issue #62)
+outside the operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`;
 this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it

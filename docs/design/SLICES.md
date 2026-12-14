@@ -114,9 +114,13 @@ prologue's extensions) were already width-general.
 * `_Bool` is lowered to the unsigned 8-bit type (`Lower.styOf?`, when
   the target's `_Bool` is one byte). Its values in the lowered program
   are 0 and 1.
-* A conversion to `_Bool` (the frontend's `toBool` conversion: from any
+* A conversion to `_Bool` (the frontend's `toBool` conversion: from an
   integer or pointer type, by assignment, cast, argument passing or
-  return, C17 6.3.1.2) is in the intake (`Slice1.toBoolConv`,
+  return, C17 6.3.1.2) is in the intake when its source type is in the
+  slice (`Slice1.QualType.slice?`: an unqualified integer type other
+  than `__int128`, or an unqualified pointer to a slice type; so not
+  from a floating type, a structure or a `void *`; issue #62)
+  (`Slice1.toBoolConv`,
   `Typed1`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
   `(_Bool)256` and `(_Bool)p` for a non-null pointer `p` are 1, and
