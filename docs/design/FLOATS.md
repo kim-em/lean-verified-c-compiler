@@ -54,10 +54,24 @@ No other compiler, verified compiler or formal C semantics was consulted.
 
 ## 1. Where the dependencies stand
 
-The slice cannot start on the current pins: **every floating-point
-capability it needs is on the companions' `main`, but after the commits
-this repository pins.** This is our own work (a repin PR), not a
-request.
+The slice cannot start on the current pins. The dependencies are in two
+groups:
+- **available now:** Kraken's scalar SSE, `lean-verified-asm`'s SSE
+  encoder, classifier and blocks, and `lean-hardware-float` `6e4f0bc5`
+  through Kraken are on their `main` branches, after the commits pinned
+  here. The asm/Kraken repin can start now (lane R has started it);
+- **pending:** the frontend's bit-pattern float AST and C-view
+  interpreter are still on its `float-bitvec` branch (#41), and the
+  float-library revision it shares with Kraken is not yet validated.
+
+Against the current frontend pin (`Nat` float constants, no
+interpreter), everything up to and including the compiled code can
+proceed once the asm/Kraken repin lands: the C semantics, the lifting,
+the IR, the bridge, selection, emission and their proofs (taking the
+`Nat` bit patterns through one conversion function, to be removed at
+the frontend repin), and the gcc-referenced difftests and ABI tests.
+What waits for the frontend repin is the `BitVec` adaptation, the
+interpreter-referenced difftests, and R8's oracle for the corpora.
 
 | Dependency | Pinned here | What the slice needs | First on `main` at |
 |---|---|---|---|
@@ -200,7 +214,16 @@ it is conforming: an implementation may always decline to contract.
     scope of F6. In between, foreign code may change them, as the psABI
     allows a callee to do if it restores them before returning; such
     executions are covered. This changes the wording of PROFILE.md's
-    *MXCSR* entry (profile change P2, confirmed in R6). It is the same kind of premise as "the loader maps the image
+    *MXCSR* entry (profile change P2, confirmed in R6), and narrows
+    two lines this note does not own: PLAN.md's shared decision
+    ("MXCSR at its default for every covered execution") and
+    PROFILE.md's *Floating point at external calls* row ("external
+    contracts may not change the rounding mode"). The proposed wording
+    for both is in Q4; until it is adopted, the plan's narrower scope
+    governs, and executions in which foreign code changes and restores
+    the control bits are not covered. A callback entered with non-default
+    control bits violates this premise; it is not `envBad`. It is the
+    same kind of premise as "the loader maps the image
     as stated": it relates the model to the hardware. Request R3 asks
     for the Kraken-side counterpart; if Kraken ever models the control
     bits, the premise becomes a hypothesis of the theorem instead.
@@ -631,10 +654,21 @@ an exact and therefore valid upper bound).
   signatures with more than six arguments, `OStep.extCall` and
   `OStep.callIn` require `sig.args.length ≤ 6`, and `Boundary.arity`/
   `entryArity` assume it of the image. An eight-`double` call fits the
-  SysV registers but would be dropped or have no boundary step. All
-  five are replaced by one predicate, `AbiSig.fitsRegs sig := (int
+  SysV registers but would be dropped or have no boundary step. The
+  checked link repeats the bound: `Driver/CUnit.lean`'s `foreignOf`
+  records each foreign function's arity as `sig.args.length`, and
+  `Target/Link.lean`'s link check rejects an arity above six
+  (`LinkError.arity`), so `ImageCheck.checkFile`, on the normal
+  delivery path, would reject a call to a GCC callee with eight
+  `double` parameters after emission succeeded. All seven uses (the
+  five above, `foreignOf`'s arity and the link check) are replaced by
+  one predicate, `AbiSig.fitsRegs sig := (int
   slots ≤ 6) ∧ (SSE slots ≤ 8) ∧ every width ≤ 64`, defined once in
   `Target/Open.lean` and used by `extOf`, both steps and `Boundary`.
+  `ImageCheck.ForeignFn` carries the foreign function's `AbiSig` (its
+  slot list) instead of a count, and the link check tests `fitsRegs`
+  on it. `Link.lean`, `ImageCheck` and the driver are trusted, so this
+  is part of the TRUSTED lifting commit.
   The compiler's intake (`Bounds1`'s `[bounds1.params]`) and the
   interface construction use the same predicate (imported, not
   restated), so a signature the intake admits always has a boundary
@@ -649,7 +683,7 @@ an exact and therefore valid upper bound).
   every admitted unit (`Proof/Emit/EmitChecks.lean`) is updated with
   them: its premise becomes the intake's per-bank predicate instead of
   `Bounds1`'s six. A test with 6 `long` and 8 `double` parameters, called in both
-  directions, pins it, and a mutation that reverts any one of the five
+  directions, pins it, and a mutation that reverts any one of the seven
   uses to the total count is killed by it.
 
 These are new cases plus one changed parameter type, so the
@@ -939,7 +973,7 @@ excludes.
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (new) | `X86Asm.Call.Properties` (exists, unpinned) |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the F16 predicates; `select` and `emit` total | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, single-eightbyte signatures, prototypes, no `__int128` conversions) and `[floats.fenv]`; `select` and `emit` total on every unit that passes them | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 
@@ -982,10 +1016,15 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
   store and reload, `memcpy`, same-type cast, argument passing, `-x`,
   `fabs`, `signbit` through a union) copies it with the value. So all
   observations derived from one execution share `(id, k)`, and no
-  others do. The harness then checks:
+  others do. The producer itself always emits one untransformed
+  observation of its result, the *anchor*, before any derived one, so
+  that `v` below is the producer's raw bits, never `-x`, `fabs(x)` or a
+  sign. A sign is observed as `signbit(x) != 0`, a 0 or 1: C17 7.12.3.6
+  only promises a nonzero value for a negative sign, and GCC 11.5
+  returns `-2147483648` for a run-time `-0.0f` where the frontend's
+  union-based macro returns `1`. The harness then checks:
   - **within one run, one choice per execution.** All observations with
-    one `(id, k)` must be consistent with a single bit pattern `v`, the
-    first observed: a copy must equal `v` bit for bit, `-x` must be `v`
+    one `(id, k)` must be consistent with the anchor's bit pattern `v`: a copy must equal `v` bit for bit, `-x` must be `v`
     with the sign flipped, `fabs` `v` with the sign cleared, `signbit`
     the sign of `v`. This enforces payload stability (two different
     quiet NaNs, one before and one after a copy, fail here although
@@ -1052,8 +1091,23 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
 - **Corpora:**
   - c-testsuite's floating-point programs;
   - `lean-c-frontend`'s float programs (`tests/emitc/progs`);
-  - Csmith with its floating-point option once the slice lands, with
-    the same membership comparison.
+  - Csmith with its floating-point option once the slice lands.
+
+  These are not instrumented: they print or hash values on standard
+  output, with no producer tags. A single gcc or interpreter run cannot
+  show that their output is unique, so they need their own oracle. A run
+  of the frontend interpreter shows it when **no free producer executes
+  in that run** (no floating operation with a NaN result from a
+  non-exact operation, and none with a signalling-NaN operand). Then,
+  for the interpreter's evaluation order, every choice along the run was
+  forced, so every permitted execution in that order produces the same
+  output, and the interpreter's all-orders exploration covers the
+  orders. The interpreter does not report this yet (request R8). Until
+  it does, and for every run in which a free producer does execute, a
+  corpus program that performs floating-point operations is reported as
+  **inconclusive**, not compared exactly. Programs with no
+  floating-point operation (decided on the frontend's AST) are compared
+  as before.
 
 **ABI interop** (`tests/abi`; PLAN.md, *Testing* 2). `gen_abi.py`
 gains `float`/`double` parameters and results, and float callbacks.
@@ -1436,6 +1490,27 @@ Title: `[from lean-verified-c-compiler] Kraken integration on a lean-hardware-fl
 >
 > This is AI-generated (Claude Code).
 
+**R8, to `kim-em/lean-c-frontend`.**
+Title: `[from lean-verified-c-compiler] Interpreter: report whether a run executed a floating operation with a free result`
+
+> **From:** `lean-verified-c-compiler`. It blocks the exact comparison
+> of uninstrumented floating-point corpus programs (c-testsuite, your
+> `tests/emitc/progs`, Csmith) in the floats slice of its milestone 4.
+> Until it lands, those programs are reported as inconclusive.
+>
+> **What:** With the C view's permitted-result relation, a floating
+> operation has more than one permitted result only when its result is
+> a NaN from a non-exact operation, or an operand is a signalling NaN.
+> Please have the interpreter report, per run, whether any executed
+> floating operation (arithmetic, conversion, or a library call it
+> models) was of either kind. A run that reports none had every
+> floating result forced, so its output is the only one its evaluation
+> order permits, and a compiler's output can be compared with it
+> exactly. A Boolean in the run's result, or a counter, is enough; the
+> location of the first such operation would help diagnose a mismatch.
+>
+> This is AI-generated (Claude Code).
+
 Also, not a new issue: comment on **kim-em/lean-verified-asm#6** (ours,
 still open) that scalar SSE is on its `main` at `5f42cf0`, and ask for
 it to be closed.
@@ -1470,6 +1545,37 @@ it to be closed.
   doing it). Then the frontend repin, once #41 merges and one float
   library revision builds with both Kraken and the frontend (R7 if
   Kraken must move).
+- **Q4. The scope of the MXCSR premise (PLAN.md and PROFILE.md; not
+  edited here).** Section 3 covers executions in which foreign code
+  changes the MXCSR control bits and restores them before control
+  returns to compiled code, as psABI §3.2.1 allows. PLAN.md and
+  PROFILE.md are narrower. **Recommendation: adopt the wider scope**,
+  with this wording:
+  - PLAN.md, in the shared decisions, replace
+    "the C dialect, and MXCSR at its default for every covered
+    execution;" with
+    "the C dialect, and the MXCSR control bits at their default
+    whenever compiled code has control (foreign code may change and
+    restore them, as the psABI allows), as a premise on concrete
+    executions;".
+  - PROFILE.md, *Floating point at external calls*, replace the
+    contract column's
+    "external contracts may not change the rounding mode" with
+    "at every transfer of control into compiled code (process entry, a
+    return from foreign code, a callback) the MXCSR control bits and
+    the x87 control word are at their defaults; this is a premise on
+    concrete executions, not a contract restriction, and an execution
+    that violates it (for example a callback entered with a changed
+    rounding mode) is outside the theorems rather than `envBad`".
+  - PROFILE.md, *MXCSR*, replace "at every point of every covered
+    execution; code that changes a control bit is outside the covered
+    executions" with "at every point where compiled code has control;
+    compiled code never changes a control bit, and foreign code that
+    changes one must restore it before control returns".
+
+  If the narrower scope is kept, section 3's premise reads "at every
+  point of every covered execution", and executions in which foreign
+  code changes the control bits at all are not covered.
 
 ## 16. Order of work
 
