@@ -690,11 +690,14 @@ executables*) passes the linked-image check when the reader
     dynamic string table, which the reader requires to be NUL-terminated
     strings of it (PR 21's eighth review);
   - reads the program headers at `AT_PHDR`, which the kernel gives as
-    `e_phoff` in the first loadable segment's mapping: the reader
-    requires that segment to be readable and to map the whole table from
-    the file, and a `PT_PHDR` (from which glibc computes the load bias,
-    0 for `ET_EXEC`) to be that table at that address (PR 21's seventh
-    review);
+    `e_phoff` in the mapping of the last loadable segment whose file
+    range contains it (Linux 5.18 on; earlier kernels used the first
+    loadable segment's mapping): the reader requires the first loadable
+    segment to be readable and to map the whole table from the file, no
+    other loadable segment's file range to contain `e_phoff` (so both
+    rules give that address; PR 21's tenth review), and a `PT_PHDR`
+    (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
+    table at that address (PR 21's seventh review);
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page

@@ -2227,9 +2227,13 @@ an executable for which the build plan compiles no C in the invocation
 (`Build.uncheckedFinalLink`, `Plan.linksExecutable`,
 `Plan.compiledUnits`; it was `objectOnlyLink`, which recognised only
 `.o` and `.a` inputs, so an `-l` archive or `lean-cc -S` assembly
-passed unchecked). The existing mutation `r9-drv-object-only` was
-updated for the renamed predicate.
+passed unchecked). The reader asks that no loadable segment but the
+first map `e_phoff` from the file (`Elf.File.phdrLoads`, `phdrAddr`:
+Linux passes the last such mapping as `AT_PHDR`). The existing mutation
+`r9-drv-object-only` was updated for the renamed predicate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `r10-drv-plan-unchecked` | Driver/Build | uncheckedFinalLink: decided by input kinds (objects, archives) again | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |
+| `r10-elf-phdr-unique` | Target/Elf | dynamicErrors: a second loadable segment may map e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |
+| `r10-elf-phdr-addr` | Target/Elf | phdrAddr: the first loadable segment's mapping, whatever else maps e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |

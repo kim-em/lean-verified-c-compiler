@@ -4559,6 +4559,16 @@ MUTATIONS += [
          hunks=[("    | .ok p => p.linksExecutable o && p.compiledUnits == 0\n",
                  "    | .ok p => p.linksExecutable o && p.compiledUnits == 0 && o.inputs.any fun i => i.lang == .object || i.lang == .archive\n")],
          test=(DTESTS, "object_only_links")),
+    dict(id="r10-elf-phdr-unique",
+         what="dynamicErrors: a second loadable segment may map e_phoff (Linux's AT_PHDR is the last one's)",
+         file=ELF,
+         hunks=[("  unless f.phdrLoads.length == 1 do\n", "  unless true do\n")],
+         test=(ELFTESTS, "dyn_phdr_unique")),
+    dict(id="r10-elf-phdr-addr",
+         what="phdrAddr: AT_PHDR from the first loadable segment, whatever else maps e_phoff",
+         file=ELF,
+         hunks=[("  match f.phdrLoads with\n  | [g] =>", "  match f.loads.take 1 with\n  | [g] =>")],
+         test=(ELFTESTS, "dyn_phdr_unique")),
 ]
 
 

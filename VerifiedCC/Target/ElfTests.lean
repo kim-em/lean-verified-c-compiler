@@ -1056,7 +1056,11 @@ theorem dyn_interp_mapped : True := by
   run_tac expectEq (dynErr (interpAt 0x400000)) none
   run_tac expectEq (dynErr (interpAt 0x500000)) (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr"))
   run_tac expectEq (dynErr (interpAt 0x400040)) (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr"))
-  run_tac (expectEq (dynErr { interpAt 0x600000 with segments := (interpAt 0x600000).segments ++ [unreadable] })
+  -- (The program headers at file offset 0x100, so that `unreadable`'s
+  -- file range does not contain `e_phoff`; PR 21's tenth review.)
+  run_tac (expectEq (dynErr { interpAt 0x600000 with
+      header := { dynF.header with phoff := 0x100 }
+      segments := (interpAt 0x600000).segments ++ [unreadable] })
     (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr")))
   trivial
 
@@ -1088,6 +1092,34 @@ theorem loader_relro_exec : True := by
   run_tac expectEq (ImageCheck.relroExecProblems (relroExecF 0x1000)) [.relro 0x400000 0x401000]
   run_tac expectEq (ImageCheck.loaderFileProblems (relroExecF 0x800) { sections := [], symbols := [] } none) []
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x1000) { sections := [], symbols := [] } none) []
+  trivial
+
+
+/-! ### PR 21's tenth review -/
+
+/-- `dynF` with a second loadable segment, `filesz` bytes from file
+offset `off` at `0x500000 + off`: away from the first in memory. -/
+def twoLoadF (off filesz : Nat) (extra : List Elf.Segment := []) : Elf.File :=
+  let g : Elf.Segment :=
+    { index := 3, type := Elf.PT_LOAD, flags := 4, offset := off, vaddr := 0x500000 + off, filesz, memsz := filesz, align := 0x1000 }
+  { dynF with
+    header := { dynF.header with phnum := 4 + extra.length }
+    segments := dynF.segments ++ [g] ++ extra }
+
+/-- **`AT_PHDR` is the one mapping of `e_phoff`** (PR 21's tenth
+review): Linux passes `e_phoff` in the last loadable segment whose file
+range contains it, so a second segment mapping the table's bytes
+elsewhere is refused (with or without a `PT_PHDR` at either address),
+and `phdrAddr` is then undefined; a second segment of other file bytes
+passes, and `AT_PHDR` stays the first's mapping. (A second segment
+mapping only part of the table, from `e_phoff`, counts too.) -/
+theorem dyn_phdr_unique : True := by
+  run_tac expectEq (dynErr (twoLoadF 0 0x210)) (some (.dynamic "more than one loadable segment maps e_phoff from the file (Linux passes the last one's address as AT_PHDR)"))
+  run_tac expectEq (dynErr (twoLoadF 0 0x10 [{ phdrSeg 0x400000 (56 * 5) with index := 4 }])) (some (.dynamic "more than one loadable segment maps e_phoff from the file (Linux passes the last one's address as AT_PHDR)"))
+  run_tac expectEq (dynErr (twoLoadF 0 0x210 [{ phdrSeg 0x500000 (56 * 5) with index := 4 }])) (some (.dynamic "more than one loadable segment maps e_phoff from the file (Linux passes the last one's address as AT_PHDR)"))
+  run_tac expectEq ((twoLoadF 0 0x210).phdrAddr) none
+  run_tac expectEq (dynErr (twoLoadF 0x100 0x110)) none
+  run_tac expectEq ((twoLoadF 0x100 0x110).phdrAddr) (some 0x400000)
   trivial
 
 end VerifiedCC.Target.ElfTests

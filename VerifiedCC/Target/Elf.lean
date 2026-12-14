@@ -641,8 +641,10 @@ asks the loader for no more than that (`dynamicErrors`):
   dynamic section is in a writable loadable segment (PR 21's eighth
   review);
 * the program-header table, which the loader reads at `AT_PHDR`, is
-  mapped from the file by the first loadable segment (readable), and a
-  `PT_PHDR` is that table at that address (PR 21's seventh review);
+  mapped from the file by the first loadable segment (readable), no
+  other loadable segment's file range contains `e_phoff` (Linux passes
+  the last such mapping; PR 21's tenth review), and a `PT_PHDR` is that
+  table at that address (PR 21's seventh review);
 * no preinitializers (`DT_PREINIT_ARRAY`, which run before `e_entry`);
 * every dynamic relocation (`dynRelocErrors`) is `R_X86_64_64`,
   `R_X86_64_COPY`, `R_X86_64_GLOB_DAT` or `R_X86_64_JUMP_SLOT` (only in
@@ -747,10 +749,24 @@ def tagSection (t ty : Nat) : Option Section := do
   | [s] => if s.addr == a then some s else none
   | _ => none
 
+/-- The loadable segments whose file range contains `e_phoff`. Linux
+(`load_elf_binary`, from 5.18) sets `AT_PHDR` from each of them in turn,
+so the last one wins; earlier kernels took `e_phoff` in the first
+loadable segment's mapping. Two segments can map the same file bytes at
+different addresses without overlapping in memory (PR 21's tenth
+review), so the reader asks for exactly one (`dynamicErrors`), the first
+loadable segment, where both rules agree. -/
+def phdrLoads : List Segment :=
+  f.loads.filter fun g => g.offset ≤ f.header.phoff && f.header.phoff < g.offset + g.filesz
+
 /-- The program-header table's address as the kernel passes it to the
-loader (`AT_PHDR`): `e_phoff` in the first loadable segment's mapping. -/
+loader (`AT_PHDR`): `e_phoff` in the mapping of the one loadable segment
+whose file range contains it (`phdrLoads`); `none` if there is not
+exactly one. -/
 def phdrAddr : Option Nat :=
-  f.loads.head?.map fun g => g.vaddr + (f.header.phoff - g.offset)
+  match f.phdrLoads with
+  | [g] => some (g.vaddr + (f.header.phoff - g.offset))
+  | _ => none
 
 /-- **The loader's metadata** (PR 21's sixth review): the ranges the
 dynamic loader reads while it applies the relocations, the dynamic
@@ -1034,10 +1050,15 @@ def dynamicErrors : R Unit := do
   -- kernel's address for `e_phoff`: in the first loadable segment), is
   -- mapped from the file there; a `PT_PHDR`, from which glibc computes
   -- the executable's load bias, says the same (PR 21's seventh review).
+  -- No other loadable segment's file range contains `e_phoff`: Linux
+  -- would pass the last such mapping as `AT_PHDR` (`phdrLoads`; PR 21's
+  -- tenth review).
   let phSz := 56 * f.header.phnum
   let some g0 := f.loads.head? | throw (.dynamic "no loadable segment")
   unless g0.read && g0.offset ≤ f.header.phoff && f.header.phoff + phSz ≤ g0.offset + g0.filesz do
     throw (.dynamic "the first loadable segment does not map the program-header table from the file")
+  unless f.phdrLoads.length == 1 do
+    throw (.dynamic "more than one loadable segment maps e_phoff from the file (Linux passes the last one's address as AT_PHDR)")
   let phdrs := f.segments.filter (·.type == PT_PHDR)
   if phdrs.length > 1 then throw (.dynamic "more than one PT_PHDR")
   for g in phdrs do
