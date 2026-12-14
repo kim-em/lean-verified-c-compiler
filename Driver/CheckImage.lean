@@ -232,14 +232,15 @@ with their operand in the next argument. -/
 def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
 
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
-one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD` and `-w`
+one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w` and
+`-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
 (the options `frontendOptions` maps that change the elaborated unit).
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
-    a.startsWith "-std=" || a == "-w"
+    a.startsWith "-std=" || a == "-w" || a == "-pthread"
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -310,7 +311,7 @@ def main (args : List String) : IO UInt32 := do
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread) apply to --c-unit only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o

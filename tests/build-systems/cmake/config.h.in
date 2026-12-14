@@ -1,0 +1,3 @@
+/* The CMake toy project's configuration header (original work, Apache-2.0). */
+#cmakedefine MINI_HAVE_PUTCHAR 1
+#cmakedefine MINI_HAVE_NO_SUCH_FUNCTION 1

@@ -2347,3 +2347,16 @@ change), and the jump kinds and exit depth of Lc.
 | `m4-fe-case-nodup` | CFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
 | `m4-lc-goto-case` | IR/Lc | JumpTo.hits: a goto reaches a case label with its number | Compile/LineariseTests `lc_jump_kinds` | not measured |
 | `m4-lin-block-exit` | Compile/Linearise | go: a block nested in a switch body is no exit target | Compile/LineariseTests `lin_switch_exit_depth` | not measured |
+
+## Milestone 5, lane D: `-pthread` with C input
+
+`-pthread` with C input is GCC's `-D_REENTRANT` at preprocessing, put
+before the command line's `-D` and `-U` as GCC's specs put it
+(`Driver.pthreadIn`, `Driver.pthreadFirst` in `Driver/Frontend.lean`;
+docs/DRIVER.md, *C input and predefined macros*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m5d-pthread-last` | Driver/Frontend | pthreadFirst: `_REENTRANT` after the user's `-D`/`-U` | tests/lean/DriverTests `pthread_reentrant` | tests/run.sh (`-pthread -U_REENTRANT`) |
+| `m5d-pthread-drop` | Driver/Frontend | pthreadIn: `-pthread` never seen | tests/lean/DriverTests `pthread_reentrant` | tests/run.sh (`-pthread`) |
+| `m5d-pthread-operand` | Driver/Frontend | pthreadIn: an `-include` operand taken for `-pthread` | tests/lean/DriverTests `pthread_reentrant` | not measured |

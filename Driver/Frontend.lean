@@ -34,7 +34,8 @@ restriction, docs/C-SEMANTICS.md.)
 
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
-warnings. `-Werror` (and `-Werror=…`, `-pedantic-errors`), which would
+warnings; `-pthread` is GCC's `-D_REENTRANT`, before the other macros
+(`pthreadFirst`). `-Werror` (and `-Werror=…`, `-pedantic-errors`), which would
 make warnings errors, is rejected with C input: the frontend cannot apply
 it. So is `-ffreestanding`, which changes the standard macro
 `__STDC_HOSTED__` that the frontend predefines as `1`. Any other preprocessor argument (`-isystem`, `-iquote`,
@@ -98,6 +99,25 @@ def reservedMacroArg? : List String → Option (String × String)
       (hit a (dropS a 2)).orElse fun _ => reservedMacroArg? rest
     else reservedMacroArg? rest
 
+/-- Is `-pthread` among the preprocessor arguments `args` as an option,
+not as the operand of one (`-include -pthread` names a file)? -/
+def pthreadIn : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if a == "-pthread" then true
+    else if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
+      match rest with
+      | _ :: rest' => pthreadIn rest'
+      | [] => false
+    else pthreadIn rest
+
+/-- The frontend's options with GCC's preprocessing of `-pthread` when
+`pthread` holds: `_REENTRANT` defined (to `1`) before every macro of the
+command line (GCC 11's Linux specs: `%{pthread:-D_REENTRANT}` in
+`cpp_options`, which come before `%{D*&U*&A*}`). -/
+def pthreadFirst (pthread : Bool) (f : CFrontend.Options) : CFrontend.Options :=
+  if pthread then { f with macros := #[.define "_REENTRANT"] ++ f.macros } else f
+
 /-- The frontend's options for the C inputs of `o`. -/
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
@@ -122,7 +142,13 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let rec go : List String → CFrontend.Options → Except String CFrontend.Options
     | [], f => pure f
     | a :: rest, f =>
-      if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
+      -- `-pthread` is GCC's `-D_REENTRANT` at preprocessing (its Linux
+      -- spec, `%{pthread:-D_REENTRANT}`; the link gets it separately),
+      -- placed before every `-D` and `-U` of the user's, as GCC's
+      -- `cpp_options` come before them: `-pthread -U_REENTRANT` and
+      -- `-U_REENTRANT -pthread` both leave it undefined (`pthreadFirst`).
+      if a == "-pthread" then go rest f
+      else if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
         match rest with
         | v :: rest' =>
           let f := if a == "-I" then { f with includeDirs := f.includeDirs.push v }
@@ -135,7 +161,8 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc" }
+  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc" }
+  pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under
 `-w` (and without the notes of a suppressed warning). -/

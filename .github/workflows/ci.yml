@@ -39,9 +39,10 @@ jobs:
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
 
       # The build tools whose compiler detection tests/driver/probes.sh
-      # runs with CC=lean-cc (it skips any that is missing).
-      - name: Install Autoconf, CMake and Meson
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf cmake meson ninja-build
+      # runs with CC=lean-cc, and with which tests/build-systems/run.sh
+      # builds its toy projects (each skips any tool that is missing).
+      - name: Install Autoconf, Automake, CMake and Meson
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build
 
       # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
       # checksum, so that the differential harness's quick mode runs its
@@ -59,7 +60,7 @@ jobs:
       - name: Test suite
         run: |
           export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
-          REQUIRE_ACTIONLINT=1 tests/run.sh
+          REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy tests/run.sh
 
       - name: Audit for forbidden constructs
         run: |

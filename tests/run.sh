@@ -245,6 +245,21 @@ printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > 
   && pass "--check-image --c-unit -DVAL=2 checks a unit compiled with -DVAL=2" || fail "--check-image -DVAL=2: $(head -3 "$out/stage.err")"
 "$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" 2>/dev/null \
   && fail "--check-image without -DVAL=2 must reject the unit compiled with it" || pass "--check-image without the unit's -DVAL=2 rejects it"
+#     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
+#     separately with -pthread, linked by the driver from its object (as
+#     build systems link), is checked with -pthread, and not without it.
+printf '#ifdef _REENTRANT\nint main(void) { return 3; }\n#else\nint main(void) { return 4; }\n#endif\n' > "$out/stage/pth.c"
+"$cc" -pthread -c "$out/stage/pth.c" -o "$out/stage/pth.o" \
+  && "$cc" -pthread -no-pie -Wl,-z,now -Wl,--emit-relocs "$out/stage/pth.o" -o "$out/stage/pth" 2>/dev/null \
+  || fail "--check-image -pthread: the separate compile and link"
+"$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" -pthread 2>"$out/stage.err" \
+  && pass "--check-image --c-unit -pthread checks a unit compiled separately with -pthread" || fail "--check-image -pthread: $(head -3 "$out/stage.err")"
+#     The rejection must be the model mismatch (exit 1), not some other
+#     failure (PR 50's second review).
+"$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" 2>"$out/stage.err"; prc=$?
+[ "$prc" -eq 1 ] && grep -q "the linked image does not match the model" "$out/stage.err" \
+  && pass "--check-image without the unit's -pthread rejects it as a model mismatch" \
+  || fail "--check-image without -pthread: exit $prc, not the model mismatch: $(head -3 "$out/stage.err")"
 
 # --- PR 21's fifth review: the delivery path.
 r5="$out/r5"; mkdir -p "$r5"
@@ -504,6 +519,22 @@ for t in flags tooltables probes; do
     fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
 done
 
+# --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
+#     the Autoconf, CMake and Meson toy projects, configured, built and
+#     tested, and the pinned real projects when their cache is present
+#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     that cannot run a failure). The harness pins CMake's generator, so
+#     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
+#     (PR 50's first review). Then its self-tests (selftest.sh).
+for t in run selftest; do
+  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems-$t.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems-$t: /"
+  passes=$((passes + $(grep -c '^PASS ' "$out/build-systems-$t.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems-$t.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems-$t.log"; then
+    fail "tests/build-systems/$t.sh exited $trc: $(tail -3 "$out/build-systems-$t.log")"; fi
+done
+
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names.
@@ -616,6 +647,18 @@ printf '#warning w\nint x;\n' > "$out/warn.c"
        || fail "slice1: -Werror message: $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -Werror=unused "$s1/accept/control.c" 2>/dev/null && fail "slice1: -Werror= must be refused" \
   || pass "slice1: -Werror= refused with C input"
+# Milestone 5: -pthread with C input is GCC's -D_REENTRANT, before the
+# command line's -D and -U (so -pthread -U_REENTRANT leaves it undefined),
+# and -lpthread at the link: the program's exit status is gcc's.
+printf '#ifdef _REENTRANT\nint main(void) { return _REENTRANT + 40; }\n#else\nint main(void) { return 7; }\n#endif\n' > "$out/pth.c"
+for pa in "-pthread" "-pthread -U_REENTRANT" "-U_REENTRANT -pthread" "-pthread -D_REENTRANT=3" ""; do
+  # shellcheck disable=SC2086
+  if gcc $pa "$out/pth.c" -o "$out/pth-gcc" 2>/dev/null && "$cc" $pa "$out/pth.c" -o "$out/pth-lean" 2>"$out/s1.err"; then
+    "$out/pth-gcc"; grc=$?; "$out/pth-lean"; lrc=$?
+    [ "$grc" -eq "$lrc" ] && pass "slice1: C with '$pa' preprocesses as gcc's (_REENTRANT: exit $lrc)" \
+      || fail "slice1: C with '$pa': exit $lrc, gcc's $grc"
+  else fail "slice1: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
+done
 # Where the driver host-preprocesses C (a dependency file, -save-temps),
 # the frontend still checks the C source itself: a rejected program is
 # reported as such, and no dependency file is published.

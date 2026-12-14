@@ -345,7 +345,7 @@ ninth and tenth reviews; `-r`, `-c`, `-S`, `-E` and the queries such as
 `-print-*`, `--version` and `-dumpversion` link no executable and are
 not affected); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, given to `--check-image`, which replays
+`-I`, `-include`, `-std=`, `-w`, `-pthread`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`).
 
@@ -451,6 +451,17 @@ the `__tune_…__` macros of `-mtune=`) are, in the checked translation
 unit, the frontend's own (`__NO_INLINE__` defined, the others not), the
 macros of what this compiler compiles: a known restriction, kept so that
 common build flags stay accepted.
+
+`-pthread` with C input (milestone 5: Meson's `dependency('threads')`,
+CMake's `Threads` and Autoconf's pthread checks pass it when compiling) is
+what GCC makes of it when preprocessing, `-D_REENTRANT` (GCC 11's Linux
+specs, `%{pthread:-D_REENTRANT}`), given to the frontend before every
+`-D` and `-U` of the command line, as GCC's specs place it, whatever
+`-pthread`'s own position: `-pthread -U_REENTRANT` and `-U_REENTRANT
+-pthread` both leave `_REENTRANT` undefined, as in GCC
+(`Driver.pthreadFirst`). It still reaches the link, where GCC adds
+`-lpthread`. Code generation is unchanged by it (GCC's only other use of
+it, `-fprofile-update=prefer-atomic`, needs profiling, which is refused).
 
 **Machine.** `-m64`, `-mtune=` (any), `-march=x86-64`, `-mfpmath=sse`,
 `-msse`, `-msse2`, `-mmmx`, `-mno-FEATURE` for features beyond the
@@ -593,3 +604,12 @@ compiler detection, and each is tested:
   with gcc as a control. In both cases every option lean-cc refused
   during detection must be one gcc refuses too. CI installs the three
   tools.
+- `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
+  `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
+  toy project configured, built and tested, with gcc's configuration
+  header and test results, gcc's dependency files for the Autoconf and
+  Meson projects (CMake passes no `-MD` to a compiler it does not
+  identify, so its dependency tracking is not compared), and their
+  programs checked with `--check-image`; and the pinned expat, zlib and
+  inih, which must build or fail cleanly, judged per lean-cc invocation
+  (docs/TESTING.md, *Build systems*).

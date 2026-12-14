@@ -439,7 +439,7 @@ theorem tagOf_distinct : True := by
 (`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
 other frontend options are taken, other words are not. -/
 def frontendArgCases : List Bool :=
-  ["-DVAL=2", "-UX", "-Iinc", "-std=c11", "-w", "-D", "-O2", "--unit=x"].map CheckImage.frontendArg
+  ["-DVAL=2", "-UX", "-Iinc", "-std=c11", "-w", "-D", "-O2", "--unit=x", "-pthread", "-pthreads"].map CheckImage.frontendArg
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
@@ -447,7 +447,7 @@ def replayedMacros : Option Nat :=
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
-  run_tac expectEq frontendArgCases [true, true, true, true, true, false, false, false]
+  run_tac expectEq frontendArgCases [true, true, true, true, true, false, false, false, true, false]
   run_tac expectEq replayedMacros (some 1)
   trivial
 
@@ -618,4 +618,21 @@ theorem start_calls_main : True := by
   run_tac expectEq ((startProblemOf (startFile (d := 2 ^ 32 - 0x4005 + 0x10))).map (·.startsWith "the startup code calls 0x401010")) (some true)
   run_tac expectEq ((startProblemOf (startFile (tail := [0x89, 0xc7, 0xc3]))).isSome) true
   run_tac expectEq ((startProblemOf (startFile (ret := 0x405006))).isSome) true
+  trivial
+
+/-! Milestone 5: `-pthread` with C input is GCC's `-D_REENTRANT` at
+preprocessing (Meson's `dependency('threads')`, CMake's `Threads`), put
+before every `-D` and `-U` of the command line, as GCC's specs put it,
+whatever its position; an operand `-pthread` (`-include -pthread`, a file)
+is not the option. -/
+def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
+  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros)
+
+theorem pthread_reentrant : True := by
+  run_tac expectEq (feMacros ["-pthread", "x.c"]) (some #[.define "_REENTRANT"])
+  run_tac expectEq (feMacros ["-DA=1", "-pthread", "-U_REENTRANT", "x.c"]) (some #[.define "_REENTRANT", .define "A=1", .undef "_REENTRANT"])
+  run_tac expectEq (feMacros ["-U_REENTRANT", "-pthread", "x.c"]) (some #[.define "_REENTRANT", .undef "_REENTRANT"])
+  run_tac expectEq (feMacros ["-DA", "x.c"]) (some #[.define "A"])
+  run_tac expectEq (feMacros ["-include", "-pthread", "x.c"]) (some #[])
+  run_tac expectEq ((ok ["-pthread", "x.c"]).map fun o => o.items.contains (.arg "-pthread")) (some true)
   trivial
